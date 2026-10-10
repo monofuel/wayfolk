@@ -4,13 +4,24 @@ A Minecraft mod that adds AI-controlled fake players to the world.
 
 ## Status
 
-Forge MDK scaffold. Java loads a Nim library (`native/`) through genny's JNI
-backend and logs a hello world from Nim on load.
+A fake player, `Wayfarer`, joins when a world starts and answers chat using an
+LLM (Nemotron 3.5 Lightning on Azem by default). The mod logic is a Nim
+library (`native/`) loaded through genny's JNI backend.
+
+Commands (op): `/wayfolk spawn <name>`, `/wayfolk despawn <name>`,
+`/wayfolk list`.
+
+LLM config via env vars on the game process: `WAYFOLK_LLM_BASE_URL`,
+`WAYFOLK_LLM_MODEL`, `WAYFOLK_LLM_API_KEY`.
 
 ## Build
 
-Requires `nim` on PATH and a sibling `../genny` checkout on the `java-jni`
-branch.
+Requires `nim` on PATH, a sibling `../genny` checkout on the `java-jni`
+branch, and a Nimby workspace in the parent directory:
+
+```
+cd .. && nimby create && cd wayfolk && nimby sync -g nimby.lock
+```
 
 ```
 nix develop -c ./gradlew build
@@ -18,6 +29,12 @@ nix develop -c ./gradlew build
 
 The jar lands in `build/libs/`. Copy it into the `wayfolk` Prism instance's
 `minecraft/mods/` to play-test.
+
+Nim chat test against the LLM (no Minecraft):
+
+```
+nix develop -c nim r native/tests/test_chat.nim
+```
 
 Headless load check (boots a GameTest server, then exits):
 

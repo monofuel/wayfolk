@@ -86,23 +86,37 @@ Modeled on `python_native`.
 - `NativeLoader` extracts it to `<gameDir>/wayfolk/natives/` and loads it.
 - Verified: `Hello world from Nim!` in `runGameTestServer`.
 
-### M3: genny parity
+### M3: genny parity (done)
 
-Enums, objects, ref objects (Java handle class with `close()`), seqs, strings,
-errors. Match the feature table in genny's README for the other languages.
+Enums (Java enums), value objects (classes converted field by field in C,
+nested objects and enum fields supported), ref objects and seqs
+(`AutoCloseable` handle classes, released by a `Cleaner` if not closed),
+procs on objects as instance methods, and raising procs throwing
+`<Lib>Exception`. The standard `tests/test.nim` passes through Java
+(`TestJavaStandard`). The Cleaner releases on its own thread; close objects
+shared across threads explicitly.
 
-### M4: tick bridge
+### M4: tick bridge (done, chat scope)
 
-- One Nim call per server tick.
-- World state goes through a direct `ByteBuffer` (`GetDirectBufferAddress`),
-  so there is no copy or serialization each tick. Nim writes actions back into
-  a buffer.
-- Measure the per-tick call cost.
+`Folks.tick` calls `pendingReplies()` every server tick (~40 ns, no
+allocation when idle) and drains `takeReply()` only when replies are ready.
+The direct `ByteBuffer` world-state snapshot is deferred until fake players
+act in the world.
 
-### M5: first fake player
+### M5: first fake player (done, chat scope)
 
-Spawn one AI-controlled player entity from Java and drive its movement from
-Nim actions.
+- A folk is a real `ServerPlayer` placed with `FolkConnection` (an
+  `EmbeddedChannel`-backed `Connection` that drops packets). `Wayfarer`
+  auto-spawns on server start; `/wayfolk spawn|despawn <name>` and
+  `/wayfolk list` (op level 2) manage folks. Despawn goes through the
+  disconnect handler so "left the game" is broadcast.
+- Every human chat message goes to every folk. `native/folks.nim` keeps the
+  last 20 lines per folk and a worker thread calls Azem through openai_leap;
+  replies are posted as unsigned player chat.
+- LLM config: `WAYFOLK_LLM_BASE_URL`, `WAYFOLK_LLM_MODEL`,
+  `WAYFOLK_LLM_API_KEY` env vars, defaulting to Azem + Lightning. Replies
+  take ~12 s because Lightning thinks server-side.
+- The folk does not move or act; it is not ticked.
 
 ### M6: LLM-driven fake player (V1)
 

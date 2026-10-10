@@ -18,8 +18,13 @@ Minecraft mod that spawns AI-controlled fake players into the world.
 - Verify mod loading headlessly with `nix develop -c ./gradlew runGameTestServer`.
   Do not launch the game client.
 - Most mod logic belongs in Nim under `native/`; Java stays a thin shim.
-- The Nim library must be built with `-d:noSignalHandler` (set in
-  `native/config.nims`).
+- The Nim library must be built with `-d:noSignalHandler`. Library build
+  flags live in `native/wayfolk.nims` (not `config.nims`, which would leak
+  `--app:lib` into `native/tests/`).
+- Nim deps come from `nimby.lock` (global storage, workspace `nim.cfg` in the
+  parent dir). genny is the sibling `../genny` checkout, not in the lock.
+- libcurl is linked with an rpath from the Nix shell (`WAYFOLK_CURL_LIB`);
+  a bare `dlopen` of libcurl fails inside the JVM on NixOS.
 
 ## Working rules
 
