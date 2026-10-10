@@ -120,6 +120,10 @@ Nim actions.
 
 ## Open questions
 
+- genny string returns: under ARC/ORC the returned `char*` points at an
+  already-freed Nim temporary. Safe only because bindings copy it
+  immediately (JNI `NewStringUTF`). Revisit later (threadvar holder).
+
 - Fake player implementation: `ServerPlayer` with a dummy connection, or a
   custom entity?
 - Is a direct `ByteBuffer` a genny feature, or wayfolk-specific glue?
