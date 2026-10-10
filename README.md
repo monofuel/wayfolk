@@ -4,7 +4,22 @@ A Minecraft mod that adds AI-controlled fake players to the world.
 
 ## Status
 
-Early setup. No code yet.
+Forge MDK scaffold. The mod logs a hello world on load.
+
+## Build
+
+```
+nix develop -c ./gradlew build
+```
+
+The jar lands in `build/libs/`. Copy it into the `wayfolk` Prism instance's
+`minecraft/mods/` to play-test.
+
+Headless load check (boots a GameTest server, then exits):
+
+```
+nix develop -c ./gradlew runGameTestServer
+```
 
 ## Targets
 

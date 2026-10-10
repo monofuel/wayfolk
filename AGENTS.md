@@ -12,6 +12,12 @@ Minecraft mod that spawns AI-controlled fake players into the world.
   after it works there.
 - Test in a dedicated modpack on a peaceful world, not in other modpacks.
 
+## Build
+
+- Use the Nix dev shell (JDK 17): `nix develop -c ./gradlew build`.
+- Verify mod loading headlessly with `nix develop -c ./gradlew runGameTestServer`.
+  Do not launch the game client.
+
 ## Working rules
 
 - Avoid making changes without being directed by the user.
