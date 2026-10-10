@@ -4,9 +4,13 @@ A Minecraft mod that adds AI-controlled fake players to the world.
 
 ## Status
 
-Forge MDK scaffold. The mod logs a hello world on load.
+Forge MDK scaffold. Java loads a Nim library (`native/`) through genny's JNI
+backend and logs a hello world from Nim on load.
 
 ## Build
+
+Requires `nim` on PATH and a sibling `../genny` checkout on the `java-jni`
+branch.
 
 ```
 nix develop -c ./gradlew build

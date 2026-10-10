@@ -1,0 +1,8 @@
+--path:"../../genny/src"
+--mm:orc
+--threads:on
+--app:lib
+--hints:off
+--define:gennyJava
+--define:"gennyJavaPackage=dev.monofuel.wayfolk.nim"
+--define:noSignalHandler

@@ -15,8 +15,35 @@ Nim, bound to Java through a new genny JNI backend.
 | Mod logic | Nim, compiled to `libwayfolk.so` (Linux x86_64 first). |
 | Java ↔ Nim | In-process JNI. No sockets or second process. |
 | Bindings | genny, new `java` backend on the `java-jni` branch. |
+| AI, V1 | LLMs via openai_leap. Jev-style decision models later. |
+| Scripting | Lua embedded in the Nim library, as in decompbound. |
 | Not used | Mineflayer, JNA, FFM (final only in Java 22+; MC runs 17/21). |
 | Test env | `wayfolk` Prism instance, peaceful world, no other mods. |
+
+## Performance
+
+Performance is a first-class requirement. Nothing between the game world and
+the AI should limit how fast it gets feedback. Avoid per-tick allocation,
+copying and serialization on the hot path, and measure before and after
+changes to the bridge.
+
+## LLM providers
+
+Configurable, OpenAI-compatible, through openai_leap (`newOpenAiApi(baseUrl,
+...)`). First two providers:
+
+| Provider | Base URL | Notes |
+|---|---|---|
+| OpenRouter | `https://openrouter.ai/api/v1` | Key from `OPENROUTER_API_KEY`. |
+| Azem LM Studio | `http://10.11.2.22:1234/v1` | Local, always on. Free to use heavily. |
+
+Models loaded on Azem as of 2026-10-10:
+
+- `nvidia/nemotron-3-nano-4b@q8_0`
+- `nvidia/nemotron-3.5-lightning-30b-a3b@q8_0`
+
+Azem details: racha_notes `AI/azem.md`. Nemotron request settings:
+racha_notes `AI/models/nemotron_agentic_settings.md`.
 
 ## Repos
 
@@ -32,28 +59,32 @@ Nim, bound to Java through a new genny JNI backend.
 MDK trimmed to one class that logs hello world. Verified in the headless
 GameTest server and in the Prism client.
 
-### M1: genny `java` backend, minimum
+### M1: genny `java` backend, minimum (done)
 
-Modeled on `python_native`, which already generates C wrappers against a host
-runtime's native API plus a module init table.
+`src/genny/languages/java.nim` on genny `java-jni`, enabled by `-d:gennyJava`.
+Modeled on `python_native`.
 
-- `-d:gennyJava` generates:
-  - a C file with JNI wrapper functions and a `JNI_OnLoad` that calls
-    `RegisterNatives` (no `Java_pkg_Class_method` name mangling, so package
-    renames don't break symbols);
-  - a `.java` class with `System.load` and `native` declarations, plus the
-    "nice API" wrappers genny makes for other languages.
-- Hand-declare the few `JNIEnv` functions used, so genny stays stdlib-only.
-- Start with procs and consts on primitive types.
-- Test in `tests/` the same way as the other languages: a Java test file
-  against the existing test library.
+- Generates `<lib>_jni.c` against the JDK's `jni.h` (`JAVA_HOME` must be set)
+  with a `JNI_OnLoad` that calls `NimMain` and `RegisterNatives`, and a Java
+  class with `load(path)`, `public static native` methods and
+  `public static final` consts. `-d:gennyJavaPackage=<pkg>` sets the package.
+- Supports procs and consts on `int`/`int32`/`int16`/`byte`/`bool`/`float32`/
+  `float`/`string`. Objects, ref objects, seqs and enums are skipped with a
+  compile-time warning.
+- Requires `-d:noSignalHandler` (enforced). The JVM raises SIGSEGV on purpose;
+  Nim's handler kills the process.
+- Tests: `tests/test_java.nim` + `tests/TestJavaMain.java`,
+  `.github/workflows/java.yml`. The standard `tests/test.nim` also compiles
+  with the Java backend.
 
-### M2: Nim hello world inside wayfolk
+### M2: Nim hello world inside wayfolk (done)
 
-- Add a Nim source tree to wayfolk that builds `libwayfolk.so` with genny.
-- Bundle the `.so` in the jar; extract and `System.load` it at mod init.
-- Java calls a Nim proc at mod load and logs the result.
-- Pass bar: hello line from Nim in `runGameTestServer` and in the client log.
+- `native/wayfolk.nim` builds `libwayfolk.so`; `native/config.nims` points at
+  the sibling `../genny` clone.
+- Gradle `buildNative` runs `nim c`, adds `build/genny/java` to the Java
+  sources and bundles the `.so` as `natives/linux-x86_64/libwayfolk.so`.
+- `NativeLoader` extracts it to `<gameDir>/wayfolk/natives/` and loads it.
+- Verified: `Hello world from Nim!` in `runGameTestServer`.
 
 ### M3: genny parity
 
@@ -73,9 +104,17 @@ errors. Match the feature table in genny's README for the other languages.
 Spawn one AI-controlled player entity from Java and drive its movement from
 Nim actions.
 
+### M6: LLM-driven fake player (V1)
+
+- Provider config (OpenRouter, Azem) loaded by the Nim library.
+- openai_leap calls run off the server thread so a slow LLM never stalls a
+  tick.
+- Embedded Lua as the per-tick policy layer, same pattern as decompbound.
+
 ### Later
 
-- AI brain design.
+- AI brain design beyond V1.
+- Jev-style decision models (OpenJev, Laya, etc. via llama.cpp).
 - Fabric support.
 - Upstream PR of the genny `java` backend to treeform/genny.
 
@@ -88,3 +127,6 @@ Nim actions.
 - Nim threading and memory model when the server thread calls in (ORC, no
   Nim-spawned threads calling back into Java).
 - Error handling across JNI: Nim exceptions → Java exceptions?
+- Where provider config lives (mod config file, env vars, or both).
+- Lua version and sandbox API surface for wayfolk (decompbound uses 5.3 with
+  read-only memory + input bindings).

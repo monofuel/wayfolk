@@ -17,6 +17,9 @@ Minecraft mod that spawns AI-controlled fake players into the world.
 - Use the Nix dev shell (JDK 17): `nix develop -c ./gradlew build`.
 - Verify mod loading headlessly with `nix develop -c ./gradlew runGameTestServer`.
   Do not launch the game client.
+- Most mod logic belongs in Nim under `native/`; Java stays a thin shim.
+- The Nim library must be built with `-d:noSignalHandler` (set in
+  `native/config.nims`).
 
 ## Working rules
 
