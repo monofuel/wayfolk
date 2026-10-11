@@ -12,7 +12,8 @@ Commands (op): `/wayfolk spawn <name>`, `/wayfolk despawn <name>`,
 `/wayfolk list`.
 
 LLM config via env vars on the game process: `WAYFOLK_LLM_BASE_URL`,
-`WAYFOLK_LLM_MODEL`, `WAYFOLK_LLM_API_KEY`.
+`WAYFOLK_LLM_MODEL`, `WAYFOLK_LLM_API_KEY`, `WAYFOLK_LLM_REASONING`
+(Responses API reasoning effort, default `none`).
 
 ## Build
 
@@ -28,7 +29,9 @@ nix develop -c ./gradlew build
 ```
 
 The jar lands in `build/libs/`. Copy it into the `wayfolk` Prism instance's
-`minecraft/mods/` to play-test.
+`minecraft/mods/` to play-test. Launch Prism with `nix run ../2026-modding`
+and set the instance's Java to the path it prints; the game's JVM has to come
+from the same nixpkgs pin as this flake.
 
 Nim chat test against the LLM (no Minecraft):
 

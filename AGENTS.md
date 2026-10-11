@@ -25,6 +25,10 @@ Minecraft mod that spawns AI-controlled fake players into the world.
   parent dir). genny is the sibling `../genny` checkout, not in the lock.
 - libcurl is linked with an rpath from the Nix shell (`WAYFOLK_CURL_LIB`);
   a bare `dlopen` of libcurl fails inside the JVM on NixOS.
+- The game must run on a JVM from the same nixpkgs pin as this flake, or the
+  `.so` fails with a `GLIBC_x.yy not found` error. Launch Prism with
+  `nix run ../2026-modding` and keep both `flake.lock` files on the same
+  nixpkgs rev.
 
 ## Working rules
 

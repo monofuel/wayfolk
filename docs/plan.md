@@ -134,6 +134,11 @@ act in the world.
 
 ## Open questions
 
+- Prompt caching for folk chat: the rolling 20-line window misses the cache
+  once it starts dropping lines. Candidates: `previous_response_id` chains
+  (with a reset rule), or forking one stored base-context response and
+  sending only the recent window. Rolling window is fast enough for now.
+
 - genny string returns: under ARC/ORC the returned `char*` points at an
   already-freed Nim temporary. Safe only because bindings copy it
   immediately (JNI `NewStringUTF`). Revisit later (threadvar holder).

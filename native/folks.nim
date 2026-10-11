@@ -1,10 +1,11 @@
 import
-  std/[locks, os, strutils, tables],
+  std/[json, locks, options, os, strutils, tables],
   openai_leap
 
 const
   DefaultBaseUrl = "http://10.11.2.22:1234/v1"
   DefaultModel = "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0"
+  DefaultReasoning = "none"
   HistoryLines = 20
   MaxReplyLen = 256
 
@@ -18,6 +19,8 @@ type
     systemPrompt: string
     transcript: string
 
+  WorkerConfig = tuple[baseUrl, apiKey, model, reasoning: string]
+
   FolkReply* = object
     folk*: string
     text*: string
@@ -26,7 +29,7 @@ type
 var
   jobs: Channel[Job]
   results: Channel[FolkReply]
-  worker: Thread[tuple[baseUrl, apiKey, model: string]]
+  worker: Thread[WorkerConfig]
   running: bool
   stateLock: Lock
   folks: OrderedTable[string, seq[string]]
@@ -49,15 +52,43 @@ proc cleanReply(text: string): string =
   if result.len > MaxReplyLen:
     result.setLen(MaxReplyLen)
 
-proc workerLoop(cfg: tuple[baseUrl, apiKey, model: string]) {.thread.} =
+proc outputText(resp: OpenAiResponse): string =
+  for item in resp.output:
+    if item.`type` == "message" and item.content.isSome:
+      for part in item.content.get:
+        if part.`type` == "output_text" and part.text.isSome:
+          result.add part.text.get
+
+# TODO: prompt caching. Every request resends the rolling window, so once a
+# folk's history passes HistoryLines the transcript prefix changes and the
+# server's prompt cache misses. Options: chain turns with
+# previous_response_id (needs store and a reset rule as chains grow), or fork
+# one stored "base context" response (long persona/world context, cached
+# once) and send only the recent window on top of it each time.
+proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job): string =
+  let req = CreateResponseReq()
+  req.model = cfg.model
+  req.instructions = option(job.systemPrompt)
+  req.input = option(@[ResponseInput(
+    `type`: "message",
+    role: option("user"),
+    content: option(@[ResponseInputContent(
+      `type`: "input_text",
+      text: option(job.transcript)
+    )])
+  )])
+  if cfg.reasoning != "":
+    req.reasoning = option(%*{"effort": cfg.reasoning})
+  api.createResponse(req).outputText()
+
+proc workerLoop(cfg: WorkerConfig) {.thread.} =
   let api = newOpenAiApi(cfg.baseUrl, cfg.apiKey)
   while true:
     let job = jobs.recv()
     if job.kind == jkStop:
       break
     try:
-      let text = api.createChatCompletion(cfg.model, job.systemPrompt, job.transcript)
-      let reply = cleanReply(text)
+      let reply = cleanReply(api.ask(cfg, job))
       if reply.len > 0:
         results.send(FolkReply(folk: job.folk, text: reply))
     except CatchableError as e:
@@ -66,15 +97,17 @@ proc workerLoop(cfg: tuple[baseUrl, apiKey, model: string]) {.thread.} =
 
 proc start*() =
   ## Starts the LLM worker. Configured from WAYFOLK_LLM_BASE_URL,
-  ## WAYFOLK_LLM_MODEL and WAYFOLK_LLM_API_KEY.
+  ## WAYFOLK_LLM_MODEL, WAYFOLK_LLM_API_KEY and WAYFOLK_LLM_REASONING
+  ## (Responses API reasoning effort; empty sends none).
   if running:
     return
   jobs.open()
   results.open()
-  let cfg = (
+  let cfg: WorkerConfig = (
     baseUrl: getEnv("WAYFOLK_LLM_BASE_URL", DefaultBaseUrl),
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
-    model: getEnv("WAYFOLK_LLM_MODEL", DefaultModel)
+    model: getEnv("WAYFOLK_LLM_MODEL", DefaultModel),
+    reasoning: getEnv("WAYFOLK_LLM_REASONING", DefaultReasoning)
   )
   createThread(worker, workerLoop, cfg)
   running = true
