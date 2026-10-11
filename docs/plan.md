@@ -6,6 +6,8 @@ A Forge 1.20.1 mod that adds AI-controlled fake players. Java is a thin shim
 for Forge events and world access. Most of the mod is a Linux `.so` written in
 Nim, bound to Java through a new genny JNI backend.
 
+Harness design, self-improvement ideas and testing notes: [harness.md](harness.md).
+
 ## Decisions
 
 | | |
@@ -150,6 +152,33 @@ act in the world.
   `<gameDir>/wayfolk/lua/` on first start, never overwritten, and hot
   reload within a second of being saved.
 - Next: the LLM writes and patches Lua at runtime (reasoning on).
+
+### Goal: "build me a house here" (survival, not started)
+
+North-star goal: talk to a folk and ask it to build a house somewhere.
+**Survival rules**: folks gather, craft and carry their own materials.
+
+Approach: split design from building. The LLM (reasoning on) writes a
+**blueprint** (Lua returning `{x, y, z, block}` relative to an origin); a
+tested `build(blueprint, origin)` skill places it bottom-up within reach and
+re-places failures.
+
+Ladder (each rung has an automatic success check):
+
+1. Hands: `placeAt`, `breakAt` (Java checks reach / line of sight), held
+   item and inventory in the snapshot.
+2. Task scripts: coroutine runtime (`task`, `waitTicks`, yielding skills).
+3. GameTest harness: first skill tests (walk onto gold, place one block).
+4. Build primitives with tests: pillar, wall, floor, clear a site.
+5. `build(blueprint)` skill, tested on a hollow 5×5×4 box.
+6. Survival logistics: gather wood/stone, craft basics (planks, sticks,
+   tools, door), manage inventory, carry enough for a blueprint.
+7. LLM blueprints: chat → blueprint → validate (fits area, block budget,
+   walls/roof/door) → gather what's missing → build → check the structure
+   exists.
+8. Polish: windows, materials, style, "next to the station".
+
+Open: what counts as a "house" for the first success check.
 
 ### M6: LLM-driven fake player (V1)
 
