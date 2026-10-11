@@ -10,10 +10,12 @@ import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.event.ServerChatEvent;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.server.ServerStartedEvent;
 import net.minecraftforge.event.server.ServerStoppingEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.loading.FMLPaths;
 import org.slf4j.Logger;
 
 @Mod(Wayfolk.MODID)
@@ -31,7 +33,8 @@ public class Wayfolk {
 
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
-        dev.monofuel.wayfolk.nim.Wayfolk.start();
+        dev.monofuel.wayfolk.nim.Wayfolk.start(
+            FMLPaths.GAMEDIR.get().resolve("wayfolk").resolve("lua").toAbsolutePath().toString());
         Bridge.bind();
         logTickBridgeCost();
         if (Folks.spawn(event.getServer(), DEFAULT_FOLK)) {
@@ -55,6 +58,19 @@ public class Wayfolk {
             Folks.tick(event.getServer());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: tick failed", e);
+        }
+    }
+
+    @SubscribeEvent
+    public void onPlayerJoined(PlayerEvent.PlayerLoggedInEvent event) {
+        if (event.getEntity() instanceof FolkPlayer) {
+            return;
+        }
+        try {
+            dev.monofuel.wayfolk.nim.Wayfolk.playerJoined(
+                event.getEntity().getId(), event.getEntity().getGameProfile().getName());
+        } catch (RuntimeException e) {
+            LOGGER.error("wayfolk: playerJoined failed", e);
         }
     }
 

@@ -1,0 +1,4 @@
+[submodule "native/vendor/lua"]
+	path = native/vendor/lua
+	url = https://github.com/lua/lua.git
+	branch = v5.3

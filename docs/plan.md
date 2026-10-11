@@ -133,6 +133,24 @@ act in the world.
   in the snapshot but unused by v0.
 - `/wayfolk stats` reports average snapshot fill and Nim tick time.
 
+### Lua policy layer (done, foundation + decide)
+
+- Lua 5.3 (`native/vendor/lua` submodule, decompbound's commit) is compiled
+  straight into `libwayfolk.so`; `native/lua53.nim` is a small FFI.
+- `native/policy.nim` runs one sandboxed Lua state per folk each tick: reads
+  `me`, `players`, `blocks.at/solid`, `tick`; writes inputs via `move`,
+  `look`, `lookAt`, `jump`, `sprint`, `sneak`; plus `say` and `log`. Events:
+  `on_chat`, `on_decision`. 200k-instruction budget per call; errors idle
+  the folk and are logged once.
+- `decide(key, instructions, options, state)` asks the local LLM
+  (`native/decide.nim`, Chat Completions structured output, reasoning off,
+  ~0.6 s) and answers through `on_decision`. Kev / `/v1/systemone` can
+  replace the backend later.
+- Cloud-written `native/lua/skills.lua` + `policy.lua` are copied to
+  `<gameDir>/wayfolk/lua/` on first start, never overwritten, and hot
+  reload within a second of being saved.
+- Next: the LLM writes and patches Lua at runtime (reasoning on).
+
 ### M6: LLM-driven fake player (V1)
 
 - Provider config (OpenRouter, Azem) loaded by the Nim library.
@@ -148,6 +166,15 @@ act in the world.
 - Upstream PR of the genny `java` backend to treeform/genny.
 
 ## Open questions
+
+- Chat and body are two separate brains: the chat LLM doesn't know the
+  folk's current mode or actions, so it can say "I'll look around" while the
+  policy chose stay, or claim "sneaking over now" when sneaking isn't an
+  option. Give the chat prompt the mode and available actions, or produce
+  the reply and the intent from one decision. (Seen in play, 2026-10-11.)
+- Movement pace isn't decided: sneak/sprint requests are ignored ("come"
+  always walks, sprinting only past 8 blocks). Add a `decide("pace", …)` or
+  pace options in the intent menu.
 
 - Prompt caching for folk chat: the rolling 20-line window misses the cache
   once it starts dropping lines. Candidates: `previous_response_id` chains

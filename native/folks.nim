@@ -170,3 +170,9 @@ proc takeReply*(): FolkReply =
     withLock stateLock:
       if result.folk in folks:
         folks[result.folk].remember("<" & result.folk & "> " & result.text)
+
+proc say*(folk, text: string) =
+  ## Posts a chat line as the folk, through the same queue as LLM replies.
+  let line = cleanReply(text)
+  if running and line.len > 0:
+    results.send(FolkReply(folk: folk, text: line))

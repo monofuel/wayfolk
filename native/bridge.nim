@@ -27,7 +27,7 @@ const
   FolkOnGround* = 52         ## uint8
   FolkHorizontalCollision* = 53
   FolkHealth* = 56           ## float32
-  FolkGrid* = 60             ## int32 block state ids, index x + z*W + y*W*D
+  FolkGrid* = 60             ## int32 block state ids (0 = any air), index x + z*W + y*W*D
   FolkSlotSize* = FolkGrid + GridWidth * GridHeight * GridDepth * 4
 
   PlayerEntityId* = 0  ## int32

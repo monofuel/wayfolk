@@ -43,7 +43,7 @@ public final class Folks {
         FolkPlayer player = new FolkPlayer(server, server.overworld(), profile);
         server.getPlayerList().placeNewPlayer(new FolkConnection(), player);
         FOLKS.put(name, player);
-        dev.monofuel.wayfolk.nim.Wayfolk.addFolk(name);
+        dev.monofuel.wayfolk.nim.Wayfolk.addFolk(name, player.getId());
         return true;
     }
 
@@ -68,6 +68,9 @@ public final class Folks {
     /** Runs the Nim brain and delivers finished LLM replies. Called every server tick. */
     public static void tick(MinecraftServer server) {
         Bridge.tick(server, FOLKS.values());
+        while (dev.monofuel.wayfolk.nim.Wayfolk.pendingLogs() > 0) {
+            LOGGER.info("wayfolk lua: {}", dev.monofuel.wayfolk.nim.Wayfolk.takeLog());
+        }
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
                 if (reply.getIsError()) {

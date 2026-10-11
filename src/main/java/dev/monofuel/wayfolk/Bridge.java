@@ -10,6 +10,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -153,7 +154,8 @@ public final class Bridge {
             for (int z = 0; z < GRID_DEPTH; z++) {
                 for (int x = 0; x < GRID_WIDTH; x++) {
                     CURSOR.set(baseX + x, baseY + y, baseZ + z);
-                    world.putInt(g, Block.getId(level.getBlockState(CURSOR)));
+                    BlockState state = level.getBlockState(CURSOR);
+                    world.putInt(g, state.isAir() ? 0 : Block.getId(state));
                     g += 4;
                 }
             }

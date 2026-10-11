@@ -24,6 +24,12 @@ Minecraft mod that spawns AI-controlled fake players into the world.
 - The Java/Nim buffer layout is defined only in `native/bridge.nim` and
   exported as constants; Java (`Bridge.java`) must read offsets from the
   generated `Wayfolk` class, never hard-code them.
+- Default Lua lives in `native/lua/`. The copies in `<gameDir>/wayfolk/lua/`
+  are user-editable and never overwritten by the mod.
+- Lua C code runs inside the JVM: a Lua error raised from a Nim callback
+  `longjmp`s through Nim frames. Only the instruction-budget hook may raise,
+  and it holds no Nim-managed values (`stackTrace: off`).
+- After cloning: `git submodule update --init` (Lua sources).
 - Nim deps come from `nimby.lock` (global storage, workspace `nim.cfg` in the
   parent dir). genny is the sibling `../genny` checkout, not in the lock.
 - libcurl is linked with an rpath from the Nix shell (`WAYFOLK_CURL_LIB`);

@@ -1,6 +1,8 @@
 import genny, bridge
 from folks import nil
 from brain import nil
+from decide import nil
+from policy import nil
 
 type
   Reply* = ref object
@@ -28,28 +30,49 @@ proc takeError(): string =
 proc helloWorld(): string =
   "Hello world from Nim!"
 
-proc start() {.raises: [WayfolkError].} =
-  guard folks.start()
+proc start(luaDir: string) {.raises: [WayfolkError].} =
+  guard:
+    folks.start()
+    decide.start()
+    policy.start(luaDir)
 
 proc shutdown() {.raises: [WayfolkError].} =
-  guard folks.shutdown()
+  guard:
+    policy.shutdown()
+    decide.shutdown()
+    folks.shutdown()
 
-proc addFolk(name: string) {.raises: [WayfolkError].} =
-  guard folks.addFolk(name)
+proc addFolk(name: string, entityId: int32) {.raises: [WayfolkError].} =
+  guard:
+    folks.addFolk(name)
+    policy.addFolk(name, entityId)
 
 proc removeFolk(name: string) {.raises: [WayfolkError].} =
-  guard folks.removeFolk(name)
+  guard:
+    folks.removeFolk(name)
+    policy.removeFolk(name)
+
+proc playerJoined(entityId: int32, name: string) {.raises: [WayfolkError].} =
+  guard policy.playerJoined(entityId, name)
 
 proc onChat(senderId: int32, sender, text: string) {.raises: [WayfolkError].} =
   guard:
-    brain.heard(senderId)
+    policy.heard(senderId, sender, text)
     folks.onChat(sender, text)
 
 proc bindBuffers(world: pointer, worldLen: int, actions: pointer, actionsLen: int) {.raises: [WayfolkError].} =
   guard brain.bindBuffers(world, worldLen, actions, actionsLen)
 
-proc tick() =
-  brain.tick()
+proc tick() {.raises: [WayfolkError].} =
+  guard brain.tick()
+
+proc pendingLogs(): int {.raises: [WayfolkError].} =
+  guard:
+    result = policy.pendingLogs()
+
+proc takeLog(): string {.raises: [WayfolkError].} =
+  guard:
+    result = policy.takeLog()
 
 proc pendingReplies(): int =
   folks.pendingReplies()
@@ -114,9 +137,12 @@ exportProcs:
   shutdown
   addFolk
   removeFolk
+  playerJoined
   onChat
   bindBuffers
   tick
+  pendingLogs
+  takeLog
   pendingReplies
   takeReply
 
