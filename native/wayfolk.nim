@@ -1,5 +1,6 @@
-import genny
+import genny, bridge
 from folks import nil
+from brain import nil
 
 type
   Reply* = ref object
@@ -39,8 +40,16 @@ proc addFolk(name: string) {.raises: [WayfolkError].} =
 proc removeFolk(name: string) {.raises: [WayfolkError].} =
   guard folks.removeFolk(name)
 
-proc onChat(sender, text: string) {.raises: [WayfolkError].} =
-  guard folks.onChat(sender, text)
+proc onChat(senderId: int32, sender, text: string) {.raises: [WayfolkError].} =
+  guard:
+    brain.heard(senderId)
+    folks.onChat(sender, text)
+
+proc bindBuffers(world: pointer, worldLen: int, actions: pointer, actionsLen: int) {.raises: [WayfolkError].} =
+  guard brain.bindBuffers(world, worldLen, actions, actionsLen)
+
+proc tick() =
+  brain.tick()
 
 proc pendingReplies(): int =
   folks.pendingReplies()
@@ -49,6 +58,47 @@ proc takeReply(): Reply {.raises: [WayfolkError].} =
   guard:
     let r = folks.takeReply()
     result = Reply(speaker: r.folk, text: r.text, isError: r.isError)
+
+exportConsts:
+  MaxFolks
+  MaxPlayers
+  GridWidth
+  GridHeight
+  GridDepth
+  HeaderTick
+  HeaderFolkCount
+  HeaderPlayerCount
+  FolkEntityId
+  FolkPosX
+  FolkPosY
+  FolkPosZ
+  FolkVelX
+  FolkVelY
+  FolkVelZ
+  FolkYaw
+  FolkPitch
+  FolkOnGround
+  FolkHorizontalCollision
+  FolkHealth
+  FolkGrid
+  FolkSlotSize
+  PlayerEntityId
+  PlayerPosX
+  PlayerPosY
+  PlayerPosZ
+  PlayerSlotSize
+  FolksOffset
+  PlayersOffset
+  WorldBufferSize
+  ActionForward
+  ActionStrafe
+  ActionYaw
+  ActionPitch
+  ActionJump
+  ActionSprint
+  ActionSneak
+  ActionSlotSize
+  ActionBufferSize
 
 exportRefObject Reply:
   fields:
@@ -65,6 +115,8 @@ exportProcs:
   addFolk
   removeFolk
   onChat
+  bindBuffers
+  tick
   pendingReplies
   takeReply
 

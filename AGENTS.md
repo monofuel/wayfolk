@@ -21,6 +21,9 @@ Minecraft mod that spawns AI-controlled fake players into the world.
 - The Nim library must be built with `-d:noSignalHandler`. Library build
   flags live in `native/wayfolk.nims` (not `config.nims`, which would leak
   `--app:lib` into `native/tests/`).
+- The Java/Nim buffer layout is defined only in `native/bridge.nim` and
+  exported as constants; Java (`Bridge.java`) must read offsets from the
+  generated `Wayfolk` class, never hard-code them.
 - Nim deps come from `nimby.lock` (global storage, workspace `nim.cfg` in the
   parent dir). genny is the sibling `../genny` checkout, not in the lock.
 - libcurl is linked with an rpath from the Nix shell (`WAYFOLK_CURL_LIB`);

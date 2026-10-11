@@ -118,6 +118,21 @@ act in the world.
   take ~12 s because Lightning thinks server-side.
 - The folk does not move or act; it is not ticked.
 
+### Body, snapshot bridge, Nim actions (done, v0)
+
+- `FolkPlayer` (a `ServerPlayer` with `isControlledByLocalInstance()` true)
+  is ticked like a connected player (`doTick()`), so it gets normal player
+  physics. Its inputs come from the Nim action buffer.
+- Two direct `ByteBuffer`s are bound once per server start (genny maps Nim
+  `pointer` params to direct buffers). Each tick Java writes the snapshot
+  (folk state + a 9×5×9 block-id grid per folk + human player positions)
+  and calls `tick()`; Nim writes one action slot per folk. The layout lives
+  in `native/bridge.nim` and reaches Java as generated constants.
+- v0 brain (`native/brain.nim`): face whoever spoke in the last 60 s and walk
+  to ~3.5 blocks, sprinting past 8, jumping when blocked. The block grid is
+  in the snapshot but unused by v0.
+- `/wayfolk stats` reports average snapshot fill and Nim tick time.
+
 ### M6: LLM-driven fake player (V1)
 
 - Provider config (OpenRouter, Azem) loaded by the Nim library.

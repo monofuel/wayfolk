@@ -32,6 +32,7 @@ public class Wayfolk {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         dev.monofuel.wayfolk.nim.Wayfolk.start();
+        Bridge.bind();
         logTickBridgeCost();
         if (Folks.spawn(event.getServer(), DEFAULT_FOLK)) {
             LOGGER.info("wayfolk: spawned {}", DEFAULT_FOLK);
@@ -40,6 +41,7 @@ public class Wayfolk {
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
+        LOGGER.info("wayfolk: bridge {}", Bridge.stats());
         Folks.despawnAll(event.getServer());
         dev.monofuel.wayfolk.nim.Wayfolk.shutdown();
     }
@@ -62,7 +64,7 @@ public class Wayfolk {
             return;
         }
         try {
-            dev.monofuel.wayfolk.nim.Wayfolk.onChat(event.getUsername(), event.getRawText());
+            dev.monofuel.wayfolk.nim.Wayfolk.onChat(event.getPlayer().getId(), event.getUsername(), event.getRawText());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: chat forwarding failed", e);
         }
@@ -79,7 +81,12 @@ public class Wayfolk {
                 .then(Commands.argument("name", StringArgumentType.word())
                     .executes(ctx -> despawn(ctx.getSource(), StringArgumentType.getString(ctx, "name")))))
             .then(Commands.literal("list")
-                .executes(ctx -> list(ctx.getSource()))));
+                .executes(ctx -> list(ctx.getSource())))
+            .then(Commands.literal("stats")
+                .executes(ctx -> {
+                    ctx.getSource().sendSuccess(() -> Component.literal(Bridge.stats()), false);
+                    return 1;
+                })));
     }
 
     private static int spawn(CommandSourceStack source, String name) {

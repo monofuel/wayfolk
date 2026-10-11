@@ -5,11 +5,12 @@ A Minecraft mod that adds AI-controlled fake players to the world.
 ## Status
 
 A fake player, `Wayfarer`, joins when a world starts and answers chat using an
-LLM (Nemotron 3.5 Lightning on Azem by default). The mod logic is a Nim
+LLM (Nemotron 3.5 Lightning on Azem by default). When someone chats it turns
+to face them and walks over. The mod logic is a Nim
 library (`native/`) loaded through genny's JNI backend.
 
 Commands (op): `/wayfolk spawn <name>`, `/wayfolk despawn <name>`,
-`/wayfolk list`.
+`/wayfolk list`, `/wayfolk stats`.
 
 LLM config via env vars on the game process: `WAYFOLK_LLM_BASE_URL`,
 `WAYFOLK_LLM_MODEL`, `WAYFOLK_LLM_API_KEY`, `WAYFOLK_LLM_REASONING`

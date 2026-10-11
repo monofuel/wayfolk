@@ -18,7 +18,7 @@ import org.slf4j.Logger;
 /** The fake players in the world. Called on the server thread. */
 public final class Folks {
     private static final Logger LOGGER = LogUtils.getLogger();
-    private static final Map<String, ServerPlayer> FOLKS = new LinkedHashMap<>();
+    private static final Map<String, FolkPlayer> FOLKS = new LinkedHashMap<>();
 
     private Folks() {}
 
@@ -40,7 +40,7 @@ public final class Folks {
             return false;
         }
         GameProfile profile = new GameProfile(uuidFor(name), name);
-        ServerPlayer player = new ServerPlayer(server, server.overworld(), profile);
+        FolkPlayer player = new FolkPlayer(server, server.overworld(), profile);
         server.getPlayerList().placeNewPlayer(new FolkConnection(), player);
         FOLKS.put(name, player);
         dev.monofuel.wayfolk.nim.Wayfolk.addFolk(name);
@@ -49,7 +49,7 @@ public final class Folks {
 
     /** Returns false if there is no folk with that name. */
     public static boolean despawn(MinecraftServer server, String name) {
-        ServerPlayer player = FOLKS.remove(name);
+        FolkPlayer player = FOLKS.remove(name);
         if (player == null) {
             return false;
         }
@@ -65,15 +65,16 @@ public final class Folks {
         }
     }
 
-    /** Delivers finished LLM replies. Called every server tick. */
+    /** Runs the Nim brain and delivers finished LLM replies. Called every server tick. */
     public static void tick(MinecraftServer server) {
+        Bridge.tick(server, FOLKS.values());
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
                 if (reply.getIsError()) {
                     LOGGER.warn("wayfolk: LLM request for {} failed: {}", reply.getSpeaker(), reply.getText());
                     continue;
                 }
-                ServerPlayer player = FOLKS.get(reply.getSpeaker());
+                FolkPlayer player = FOLKS.get(reply.getSpeaker());
                 if (player == null) {
                     continue;
                 }
