@@ -55,8 +55,30 @@ public final class Folks {
         }
         dev.monofuel.wayfolk.nim.Wayfolk.removeFolk(name);
         player.connection.onDisconnect(Component.literal("Despawned"));
-        LOGGER.info("wayfolk: despawned {}", name);
+        DevLog.info("despawned " + name);
         return true;
+    }
+
+    /** Starts the native side and hands it every live folk and player. */
+    public static void attach(MinecraftServer server) {
+        dev.monofuel.wayfolk.nim.Wayfolk.start(Wayfolk.luaDir());
+        Bridge.bind();
+        for (Map.Entry<String, FolkPlayer> e : FOLKS.entrySet()) {
+            dev.monofuel.wayfolk.nim.Wayfolk.addFolk(e.getKey(), e.getValue().getId());
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!(player instanceof FolkPlayer)) {
+                dev.monofuel.wayfolk.nim.Wayfolk.playerJoined(player.getId(), player.getGameProfile().getName());
+            }
+        }
+    }
+
+    /** Stops the native side (Lua states, worker threads); folks stay in the world. */
+    public static void detach(MinecraftServer server) {
+        for (FolkPlayer folk : FOLKS.values()) {
+            folk.slot = -1;
+        }
+        dev.monofuel.wayfolk.nim.Wayfolk.shutdown();
     }
 
     public static void despawnAll(MinecraftServer server) {
@@ -69,18 +91,19 @@ public final class Folks {
     public static void tick(MinecraftServer server) {
         Bridge.tick(server, FOLKS.values());
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingLogs() > 0) {
-            LOGGER.info("wayfolk lua: {}", dev.monofuel.wayfolk.nim.Wayfolk.takeLog());
+            DevLog.info("lua: " + dev.monofuel.wayfolk.nim.Wayfolk.takeLog());
         }
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
                 if (reply.getIsError()) {
-                    LOGGER.warn("wayfolk: LLM request for {} failed: {}", reply.getSpeaker(), reply.getText());
+                    DevLog.info("LLM request for " + reply.getSpeaker() + " failed: " + reply.getText());
                     continue;
                 }
                 FolkPlayer player = FOLKS.get(reply.getSpeaker());
                 if (player == null) {
                     continue;
                 }
+                DevLog.info("chat <" + reply.getSpeaker() + "> " + reply.getText());
                 server.getPlayerList().broadcastChatMessage(
                     PlayerChatMessage.unsigned(player.getUUID(), reply.getText()),
                     player,

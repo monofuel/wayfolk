@@ -45,6 +45,12 @@ Nim chat test against the LLM (no Minecraft):
 nix develop -c nim r native/tests/test_chat.nim
 ```
 
+Dev loop (hot reload): launch Prism with `WAYFOLK_DEV=1 nix run ../2026-modding`,
+then edit Nim and run `nix develop -c ./gradlew buildNative`; the running game
+reloads the library. Lua edits in `<gameDir>/wayfolk/lua/` reload on save.
+Coding agents can drive the game through the dev API (`scripts/wf`, see
+`AGENTS.md`).
+
 Headless load check (boots a GameTest server, then exits):
 
 ```

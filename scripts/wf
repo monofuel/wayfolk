@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Talks to the wayfolk dev API of a running game (dev mode only).
+#   wf status | wf logs [since] | wf cmd "time set day"
+#   wf chat <player> "follow me" | wf lua <folk> "return me.x"
+#   wf reload native|lua
+set -euo pipefail
+base="http://127.0.0.1:${WAYFOLK_DEV_PORT:-25595}"
+post() { curl -sS -X POST "$base$1" -H 'Content-Type: application/json' -d "$2"; }
+case "${1:-}" in
+  status) curl -sS "$base/status" ;;
+  logs) curl -sS "$base/logs?since=${2:-0}" ;;
+  cmd) post /command "$(jq -nc --arg c "$2" '{command: $c}')" ;;
+  chat) post /chat "$(jq -nc --arg f "$2" --arg t "$3" '{from: $f, text: $t}')" ;;
+  lua) post /lua "$(jq -nc --arg f "$2" --arg c "$3" '{folk: $f, code: $c}')" ;;
+  reload) post "/reload/$2" '{}' ;;
+  *) sed -n '2,5p' "$0" | sed 's/^# //'; exit 1 ;;
+esac
+echo

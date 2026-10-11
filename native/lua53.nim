@@ -64,6 +64,7 @@ proc seti*(L: PState, idx: cint, n: Integer) {.importc: "lua_seti".}
 proc setglobal*(L: PState, name: cstring) {.importc: "lua_setglobal".}
 proc getglobal*(L: PState, name: cstring): cint {.importc: "lua_getglobal".}
 proc next*(L: PState, idx: cint): cint {.importc: "lua_next".}
+proc luaLTolstring(L: PState, idx: cint, len: ptr csize_t): cstring {.importc: "luaL_tolstring".}
 {.pop.}
 
 proc pop*(L: PState, n = 1) {.inline.} =
@@ -110,6 +111,26 @@ proc load*(L: PState, code, name: string): string =
       L.pcallk(0, 0, 0, 0, nil) != OK:
     result = L.toString(-1)
     L.pop()
+
+proc eval*(L: PState, code: string): string =
+  ## Runs a snippet and returns its first result as text (Lua `tostring`),
+  ## trying it as an expression first. Errors come back as "error: ...".
+  var status = L.loadbufferx(cstring("return " & code), csize_t(code.len + 7), "eval", "t")
+  if status != OK:
+    L.pop()
+    status = L.loadbufferx(code.cstring, code.len.csize_t, "eval", "t")
+  if status == OK:
+    status = L.pcallk(0, 1, 0, 0, nil)
+  if status != OK:
+    result = "error: " & L.toString(-1)
+    L.pop()
+    return
+  var len: csize_t
+  let s = L.luaLTolstring(-1, len.addr)
+  result = newString(len)
+  if len > 0:
+    copyMem(result[0].addr, s, len)
+  L.pop(2)
 
 proc call*(L: PState, nargs: int): string =
   ## Calls the function below `nargs` arguments. Returns "" or the error.

@@ -142,6 +142,17 @@ doAssert "policy.lua" in drainLogs()
 step()
 doAssert action[float32](ActionForward) == 1
 
+# evalLua runs snippets against the latest snapshot; reloadLua reports errors.
+setup(10, 0)
+step()
+doAssert evalLua("Wayfarer", "me.y") == "64.0", evalLua("Wayfarer", "me.y")
+doAssert evalLua("Wayfarer", "local a = 2; return a * 21") == "42"
+doAssert evalLua("Wayfarer", "while true do end").startsWith("error:")
+doAssert evalLua("Nobody", "1").startsWith("error: no folk")
+doAssert "policy.lua" in reloadLua()
+writeFile(dir / "policy.lua", "function update() end")
+doAssert reloadLua() == ""
+
 policy.shutdown()
 removeDir(dir)
 echo "ok"

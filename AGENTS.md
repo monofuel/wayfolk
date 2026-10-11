@@ -11,6 +11,9 @@ Minecraft mod that spawns AI-controlled fake players into the world.
 - First target is Minecraft 1.20.1 on Forge. Fabric and newer versions come
   after it works there.
 - Test in a dedicated modpack on a peaceful world, not in other modpacks.
+- Scope: a harness for LLMs to drive player bots in Minecraft. No model
+  training, fine-tuning or weight changes; improvement comes from the
+  harness (skills, memory, tests, prompts).
 
 ## Build
 
@@ -38,6 +41,36 @@ Minecraft mod that spawns AI-controlled fake players into the world.
   `.so` fails with a `GLIBC_x.yy not found` error. Launch Prism with
   `nix run ../2026-modding` and keep both `flake.lock` files on the same
   nixpkgs rev.
+
+## Dev mode
+
+Enabled only by env vars on the game process; normal play is unaffected.
+
+- `WAYFOLK_DEV_NATIVE=<path to build/native/libwayfolk.so>` turns on native
+  hot reload and the dev API. Launch Prism with
+  `WAYFOLK_DEV=1 nix run ../2026-modding` to set it. After
+  `nix develop -c ./gradlew buildNative`, the running game swaps in the new
+  library within ~2 s (or `/wayfolk reload-native`).
+- `WAYFOLK_DEV_API=1` turns on only the dev API.
+- Reload rules: every Nim thread must be joined in `shutdown()`, and Java
+  must not hold Nim handles across ticks. Everything else is rebuilt from
+  Java on reload (`Folks.attach`).
+
+### Dev API (for agents)
+
+JSON over HTTP on `127.0.0.1:${WAYFOLK_DEV_PORT:-25595}`, dev mode only.
+Use `scripts/wf`:
+
+- `wf status`: tick, folks and players with positions, bridge timing,
+  native generation.
+- `wf logs [since]`: wayfolk log lines (chat, Lua logs, LLM errors,
+  reloads) with sequence numbers; pass the last `next` to tail.
+- `wf cmd "time set day"`: run a server command as op, returns its output.
+- `wf chat <player> "follow me"`: inject chat as an online player (folks
+  hear it and reply), for testing behavior without a human typing.
+- `wf lua <folk> "return me.x"`: evaluate Lua in a folk's sandbox against
+  the latest snapshot.
+- `wf reload native|lua`: force a reload.
 
 ## Working rules
 

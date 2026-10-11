@@ -22,6 +22,10 @@ import org.slf4j.Logger;
 public class Wayfolk {
     public static final String MODID = "wayfolk";
     public static final String DEFAULT_FOLK = "Wayfarer";
+
+    public static String luaDir() {
+        return FMLPaths.GAMEDIR.get().resolve("wayfolk").resolve("lua").toAbsolutePath().toString();
+    }
     private static final Logger LOGGER = LogUtils.getLogger();
 
     public Wayfolk() {
@@ -33,17 +37,19 @@ public class Wayfolk {
 
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
-        dev.monofuel.wayfolk.nim.Wayfolk.start(
-            FMLPaths.GAMEDIR.get().resolve("wayfolk").resolve("lua").toAbsolutePath().toString());
-        Bridge.bind();
+        Folks.attach(event.getServer());
+        if (DevMode.api()) {
+            DevApi.start(event.getServer());
+        }
         logTickBridgeCost();
         if (Folks.spawn(event.getServer(), DEFAULT_FOLK)) {
-            LOGGER.info("wayfolk: spawned {}", DEFAULT_FOLK);
+            DevLog.info("spawned " + DEFAULT_FOLK);
         }
     }
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
+        DevApi.stop();
         LOGGER.info("wayfolk: bridge {}", Bridge.stats());
         Folks.despawnAll(event.getServer());
         dev.monofuel.wayfolk.nim.Wayfolk.shutdown();
@@ -55,6 +61,7 @@ public class Wayfolk {
             return;
         }
         try {
+            DevMode.tick(event.getServer());
             Folks.tick(event.getServer());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: tick failed", e);
@@ -80,6 +87,7 @@ public class Wayfolk {
             return;
         }
         try {
+            DevLog.info("chat <" + event.getUsername() + "> " + event.getRawText());
             dev.monofuel.wayfolk.nim.Wayfolk.onChat(event.getPlayer().getId(), event.getUsername(), event.getRawText());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: chat forwarding failed", e);
@@ -98,6 +106,12 @@ public class Wayfolk {
                     .executes(ctx -> despawn(ctx.getSource(), StringArgumentType.getString(ctx, "name")))))
             .then(Commands.literal("list")
                 .executes(ctx -> list(ctx.getSource())))
+            .then(Commands.literal("reload-native")
+                .executes(ctx -> {
+                    String result = DevMode.reload(ctx.getSource().getServer());
+                    ctx.getSource().sendSuccess(() -> Component.literal(result), false);
+                    return 1;
+                }))
             .then(Commands.literal("stats")
                 .executes(ctx -> {
                     ctx.getSource().sendSuccess(() -> Component.literal(Bridge.stats()), false);

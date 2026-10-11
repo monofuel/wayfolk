@@ -49,6 +49,7 @@ var
   world: Buffer
   tickNow: int64
   ticksSinceReload: int
+  lastPlayerCount: int
 
 initLock(eventLock)
 logs.open()
@@ -275,6 +276,14 @@ proc deliverDecision*(d: Decision) =
   withLock eventLock:
     folk.events.add Event(kind: ekDecision, key: d.key, choice: d.choice)
 
+proc reloadLua*(): string =
+  ## Rebuilds every folk's Lua state now. Returns the errors, if any.
+  stamps = fileStamps()
+  for folk in folkByName.values:
+    folk.rebuild()
+    if folk.lastError != "":
+      result.add folk.name & ": " & folk.lastError & "\n"
+
 proc checkReload() =
   if luaDir == "":
     return
@@ -380,6 +389,22 @@ proc runFolk(folk: Folk, playerCount: int) =
     folk.action = Action(yaw: folk.action.yaw, pitch: folk.action.pitch)
   cur = nil
 
+proc evalLua*(folkName, code: string): string =
+  ## Runs a snippet in a folk's Lua state against the latest snapshot.
+  if folkName notin folkByName:
+    return "error: no folk named " & folkName
+  let folk = folkByName[folkName]
+  if folk.L == nil:
+    return "error: " & folk.name & " has no working Lua state: " & folk.lastError
+  if world == nil:
+    return "error: no snapshot yet"
+  cur = folk
+  pushWorld(folk.L, lastPlayerCount)
+  folk.L.sethook(countHook, MASKCOUNT, InstrBudget)
+  result = folk.L.eval(code)
+  folk.L.sethook(nil, 0, 0)
+  cur = nil
+
 proc writeAction(actions: Buffer, i: int, a: Action) =
   let s = actionSlot(i)
   actions.write(s + ActionForward, a.forward)
@@ -403,6 +428,7 @@ proc tick*(worldBuf, actions: Buffer) =
   let
     folkCount = min(world.read[:int32](HeaderFolkCount).int, MaxFolks)
     playerCount = min(world.read[:int32](HeaderPlayerCount).int, MaxPlayers)
+  lastPlayerCount = playerCount
   for i in 0 ..< folkCount:
     let
       slot = folkSlot(i)

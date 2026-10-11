@@ -122,6 +122,19 @@ def buildNative = tasks.register('buildNative', Exec) {
     commandLine 'nim', 'c', '-d:release', '-o:build/native/libwayfolk.so', 'native/wayfolk.nim'
 }
 
+// The dev-mode loader: the same generated JNI C, built on its own so it
+// dlopens libwayfolk.so instead of linking it (see genny's hot reload).
+def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
+    dependsOn buildNative
+    inputs.dir 'build/genny'
+    outputs.file 'build/native/libwayfolk_loader.so'
+    workingDir projectDir
+    def javaHome = System.getenv('JAVA_HOME')
+    commandLine 'cc', '-shared', '-fPIC', '-O2', '-DGENNY_JAVA_HOT_RELOAD',
+        "-I${javaHome}/include", "-I${javaHome}/include/linux",
+        'build/genny/wayfolk_jni.c', '-ldl', '-o', 'build/native/libwayfolk_loader.so'
+}
+
 sourceSets.main.java { srcDir 'build/genny/java' }
 tasks.named('compileJava') { dependsOn buildNative }
 
@@ -178,9 +191,9 @@ tasks.named('processResources', ProcessResources).configure {
         expand replaceProperties + [project: project]
     }
 
-    dependsOn buildNative
+    dependsOn buildNative, buildNativeLoader
     from('build/native') {
-        include 'libwayfolk.so'
+        include 'libwayfolk.so', 'libwayfolk_loader.so'
         into 'natives/linux-x86_64'
     }
 }

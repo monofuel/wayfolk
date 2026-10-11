@@ -66,6 +66,14 @@ proc bindBuffers(world: pointer, worldLen: int, actions: pointer, actionsLen: in
 proc tick() {.raises: [WayfolkError].} =
   guard brain.tick()
 
+proc evalLua(folk, code: string): string {.raises: [WayfolkError].} =
+  guard:
+    result = policy.evalLua(folk, code)
+
+proc reloadLua(): string {.raises: [WayfolkError].} =
+  guard:
+    result = policy.reloadLua()
+
 proc pendingLogs(): int {.raises: [WayfolkError].} =
   guard:
     result = policy.pendingLogs()
@@ -143,6 +151,8 @@ exportProcs:
   tick
   pendingLogs
   takeLog
+  evalLua
+  reloadLua
   pendingReplies
   takeReply
 

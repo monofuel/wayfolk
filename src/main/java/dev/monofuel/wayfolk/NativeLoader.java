@@ -8,22 +8,33 @@ import java.nio.file.StandardCopyOption;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 public final class NativeLoader {
-    private static final String RESOURCE = "/natives/linux-x86_64/libwayfolk.so";
+    private static final String RESOURCE_DIR = "/natives/linux-x86_64/";
 
     private NativeLoader() {}
 
     public static void load() {
+        if (DevMode.nativeReload()) {
+            dev.monofuel.wayfolk.nim.Wayfolk.load(extract("libwayfolk_loader.so").toString());
+            DevMode.initialLoad();
+            DevLog.info("dev mode: native hot reload from " + DevMode.target());
+            return;
+        }
+        dev.monofuel.wayfolk.nim.Wayfolk.load(extract("libwayfolk.so").toString());
+    }
+
+    private static Path extract(String name) {
+        String resource = RESOURCE_DIR + name;
         Path dir = FMLPaths.GAMEDIR.get().resolve("wayfolk").resolve("natives");
-        Path lib = dir.resolve("libwayfolk.so");
-        try (InputStream in = NativeLoader.class.getResourceAsStream(RESOURCE)) {
+        Path lib = dir.resolve(name);
+        try (InputStream in = NativeLoader.class.getResourceAsStream(resource)) {
             if (in == null) {
-                throw new IllegalStateException("missing " + RESOURCE + " in the wayfolk jar");
+                throw new IllegalStateException("missing " + resource + " in the wayfolk jar");
             }
             Files.createDirectories(dir);
             Files.copy(in, lib, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            throw new IllegalStateException("failed to extract " + RESOURCE, e);
+            throw new IllegalStateException("failed to extract " + resource, e);
         }
-        dev.monofuel.wayfolk.nim.Wayfolk.load(lib.toAbsolutePath().toString());
+        return lib.toAbsolutePath();
     }
 }
