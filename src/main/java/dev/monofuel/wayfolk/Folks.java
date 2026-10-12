@@ -8,17 +8,20 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.levelgen.Heightmap;
 import org.slf4j.Logger;
 
 /** The fake players in the world. Called on the server thread. */
 public final class Folks {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<String, FolkPlayer> FOLKS = new LinkedHashMap<>();
+    private static final int RESPAWN_AFTER_TICKS = 20;
 
     private Folks() {}
 
@@ -28,6 +31,10 @@ public final class Folks {
 
     public static boolean isFolk(ServerPlayer player) {
         return FOLKS.get(player.getGameProfile().getName()) == player;
+    }
+
+    public static FolkPlayer get(String name) {
+        return FOLKS.get(name);
     }
 
     public static Set<String> names() {
@@ -42,6 +49,11 @@ public final class Folks {
         GameProfile profile = new GameProfile(uuidFor(name), name);
         FolkPlayer player = new FolkPlayer(server, server.overworld(), profile);
         server.getPlayerList().placeNewPlayer(new FolkConnection(), player);
+        if (player.isDeadOrDying()) {
+            // Saved dead: a fake player has no client to press "Respawn".
+            player.setHealth(player.getMaxHealth());
+            player.deathTime = 0;
+        }
         FOLKS.put(name, player);
         dev.monofuel.wayfolk.nim.Wayfolk.addFolk(name, player.getId());
         return true;
@@ -87,9 +99,31 @@ public final class Folks {
         }
     }
 
+    /** Respawns folks that died; nobody is there to press "Respawn" for them. */
+    private static void respawnDead(MinecraftServer server) {
+        for (Map.Entry<String, FolkPlayer> e : FOLKS.entrySet().toArray(new Map.Entry[0])) {
+            FolkPlayer folk = e.getValue();
+            if (folk.isDeadOrDying() && folk.deathTime >= RESPAWN_AFTER_TICKS) {
+                String name = e.getKey();
+                DevLog.info(name + " died (" + folk.getCombatTracker().getDeathMessage().getString()
+                    + ") at " + folk.blockPosition().toShortString() + ", respawning");
+                despawn(server, name);
+                spawn(server, name);
+                FolkPlayer fresh = FOLKS.get(name);
+                if (fresh != null) {
+                    BlockPos top = server.overworld().getHeightmapPos(
+                        Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, server.overworld().getSharedSpawnPos());
+                    fresh.teleportTo(server.overworld(), top.getX() + 0.5, top.getY(), top.getZ() + 0.5, 0, 0);
+                }
+            }
+        }
+    }
+
     /** Runs the Nim brain and delivers finished LLM replies. Called every server tick. */
     public static void tick(MinecraftServer server) {
+        respawnDead(server);
         Bridge.tick(server, FOLKS.values());
+        Queries.answerPending();
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingLogs() > 0) {
             DevLog.info("lua: " + dev.monofuel.wayfolk.nim.Wayfolk.takeLog());
         }

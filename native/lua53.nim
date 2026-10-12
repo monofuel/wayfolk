@@ -64,6 +64,9 @@ proc seti*(L: PState, idx: cint, n: Integer) {.importc: "lua_seti".}
 proc setglobal*(L: PState, name: cstring) {.importc: "lua_setglobal".}
 proc getglobal*(L: PState, name: cstring): cint {.importc: "lua_getglobal".}
 proc next*(L: PState, idx: cint): cint {.importc: "lua_next".}
+proc tothread*(L: PState, idx: cint): PState {.importc: "lua_tothread".}
+proc pushvalue*(L: PState, idx: cint) {.importc: "lua_pushvalue".}
+proc geti*(L: PState, idx: cint, n: Integer): cint {.importc: "lua_geti".}
 proc luaLTolstring(L: PState, idx: cint, len: ptr csize_t): cstring {.importc: "luaL_tolstring".}
 {.pop.}
 

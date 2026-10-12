@@ -10,6 +10,11 @@ type
     text*: string
     isError*: bool
 
+  Query* = ref object
+    id*: int
+    folk*, kind*, name*: string
+    radius*: int
+
   WayfolkError = object of ValueError
 
 var lastError: ref WayfolkError
@@ -26,6 +31,9 @@ proc checkError(): bool =
 proc takeError(): string =
   result = lastError.msg
   lastError = nil
+
+proc layoutHash(): int =
+  LayoutHash
 
 proc helloWorld(): string =
   "Hello world from Nim!"
@@ -74,6 +82,25 @@ proc reloadLua(): string {.raises: [WayfolkError].} =
   guard:
     result = policy.reloadLua()
 
+proc setNames(kind: int, names: string) {.raises: [WayfolkError].} =
+  guard policy.setNames(kind, names)
+
+proc setPolicy(folk, code: string): string {.raises: [WayfolkError].} =
+  guard:
+    result = policy.setPolicy(folk, code)
+
+proc pendingQueries(): int {.raises: [WayfolkError].} =
+  guard:
+    result = policy.pendingQueries()
+
+proc takeQuery(): Query {.raises: [WayfolkError].} =
+  guard:
+    let q = policy.takeQuery()
+    result = Query(id: q.id, folk: q.folk, kind: q.kind, name: q.name, radius: q.radius)
+
+proc queryResult(id: int, folk, results: string) {.raises: [WayfolkError].} =
+  guard policy.queryResult(id, folk, results)
+
 proc pendingLogs(): int {.raises: [WayfolkError].} =
   guard:
     result = policy.pendingLogs()
@@ -91,8 +118,18 @@ proc takeReply(): Reply {.raises: [WayfolkError].} =
     result = Reply(speaker: r.folk, text: r.text, isError: r.isError)
 
 exportConsts:
+  LayoutHash
   MaxFolks
   MaxPlayers
+  InventorySize
+  MaxDrops
+  MaxContainerSlots
+  DropPosX
+  DropPosY
+  DropPosZ
+  DropItem
+  DropCount
+  DropSize
   GridWidth
   GridHeight
   GridDepth
@@ -111,12 +148,30 @@ exportConsts:
   FolkOnGround
   FolkHorizontalCollision
   FolkHealth
+  FolkLookHit
+  FolkLookFace
+  FolkLookX
+  FolkLookY
+  FolkLookZ
+  FolkLookBlock
+  FolkSelectedSlot
+  FolkMining
+  FolkDropCount
+  FolkInventory
+  FolkDrops
+  FolkContainerCount
+  FolkContainer
   FolkGrid
   FolkSlotSize
   PlayerEntityId
+  PlayerLookHit
   PlayerPosX
   PlayerPosY
   PlayerPosZ
+  PlayerLookX
+  PlayerLookY
+  PlayerLookZ
+  PlayerLookBlock
   PlayerSlotSize
   FolksOffset
   PlayersOffset
@@ -128,8 +183,27 @@ exportConsts:
   ActionJump
   ActionSprint
   ActionSneak
+  ActionMine
+  ActionUse
+  ActionDeposit
+  ActionSelectSlot
+  ActionDepositItem
+  ActionWithdraw
+  ActionWithdrawItem
+  ActionCraft
+  ActionCraftItem
+  ActionSwapFrom
+  ActionSwapTo
   ActionSlotSize
   ActionBufferSize
+
+exportRefObject Query:
+  fields:
+    id
+    folk
+    kind
+    name
+    radius
 
 exportRefObject Reply:
   fields:
@@ -140,6 +214,7 @@ exportRefObject Reply:
 exportProcs:
   checkError
   takeError
+  layoutHash
   helloWorld
   start
   shutdown
@@ -153,6 +228,11 @@ exportProcs:
   takeLog
   evalLua
   reloadLua
+  setNames
+  setPolicy
+  pendingQueries
+  takeQuery
+  queryResult
   pendingReplies
   takeReply
 

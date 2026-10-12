@@ -8,6 +8,7 @@ const
   DefaultReasoning = "none"
   HistoryLines = 20
   MaxReplyLen = 256
+  MaxReplyTokens = 256
 
 type
   JobKind = enum
@@ -33,14 +34,17 @@ var
   running: bool
   stateLock: Lock
   folks: OrderedTable[string, seq[string]]
+  statuses: Table[string, string]
 
 initLock(stateLock)
 
-proc systemPrompt(name: string): string =
-  "You are " & name & ", a friendly player in a peaceful Minecraft world. " &
-  "You are talking with other players in the in-game chat. Reply with one " &
-  "short, casual chat message under 200 characters. No markdown, no emoji, " &
-  "and do not prefix the message with your name."
+proc systemPrompt(name, status: string): string =
+  result = "You are " & name & ", a friendly player in a peaceful Minecraft world. " &
+    "You are talking with other players in the in-game chat. Reply with one " &
+    "short, casual chat message under 200 characters. No markdown, no emoji, " &
+    "and do not prefix the message with your name."
+  if status != "":
+    result.add " Right now you are: " & status & ". Don't claim to be doing anything else."
 
 proc cleanReply(text: string): string =
   for line in text.splitLines:
@@ -68,6 +72,7 @@ proc outputText(resp: OpenAiResponse): string =
 proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job): string =
   let req = CreateResponseReq()
   req.model = cfg.model
+  req.max_output_tokens = option(MaxReplyTokens)
   req.instructions = option(job.systemPrompt)
   req.input = option(@[ResponseInput(
     `type`: "message",
@@ -118,10 +123,15 @@ proc shutdown*() =
     return
   jobs.send(Job(kind: jkStop))
   joinThread(worker)
+  while results.tryRecv().dataAvailable:
+    discard
   jobs.close()
   results.close()
+  jobs = default(Channel[Job])
+  results = default(Channel[FolkReply])
   withLock stateLock:
     folks.clear()
+    statuses.clear()
   running = false
 
 proc addFolk*(name: string) =
@@ -132,6 +142,11 @@ proc addFolk*(name: string) =
 proc removeFolk*(name: string) =
   withLock stateLock:
     folks.del(name)
+    statuses.del(name)
+
+proc setStatus*(name, status: string) =
+  withLock stateLock:
+    statuses[name] = status
 
 proc remember(history: var seq[string], line: string) =
   history.add line
@@ -139,22 +154,28 @@ proc remember(history: var seq[string], line: string) =
     history.delete(0)
 
 proc onChat*(sender, text: string) =
-  ## A human said something. Every folk hears it and gets a reply job.
-  if not running:
-    return
+  ## A human said something. Every folk hears it; the policy decides whether
+  ## and how to answer (see `reply`).
   let line = "<" & sender & "> " & text
-  var toSend: seq[Job]
   withLock stateLock:
     for name, history in folks.mpairs:
       history.remember(line)
-      toSend.add Job(
-        kind: jkChat,
-        folk: name,
-        systemPrompt: systemPrompt(name),
-        transcript: history.join("\n") & "\n\nWrite " & name & "'s next chat message."
-      )
-  for job in toSend:
-    jobs.send(job)
+
+proc reply*(name, hint: string) =
+  ## Asks the LLM for this folk's next chat line. `hint` tells it what the
+  ## folk just decided, so the words match what the body does.
+  if not running:
+    return
+  var job: Job
+  withLock stateLock:
+    if name notin folks:
+      return
+    var prompt = systemPrompt(name, statuses.getOrDefault(name))
+    if hint != "":
+      prompt.add " " & hint
+    job = Job(kind: jkChat, folk: name, systemPrompt: prompt,
+      transcript: folks[name].join("\n") & "\n\nWrite " & name & "'s next chat message.")
+  jobs.send(job)
 
 proc pendingReplies*(): int =
   ## Cheap enough to call every tick.

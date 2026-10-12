@@ -20,6 +20,13 @@ Minecraft mod that spawns AI-controlled fake players into the world.
 - Use the Nix dev shell (JDK 17): `nix develop -c ./gradlew build`.
 - Verify mod loading headlessly with `nix develop -c ./gradlew runGameTestServer`.
   Do not launch the game client.
+- `nix develop -c ./gradlew check` includes 100 JNI lifecycle cycles, alternating
+  native reloads and worker restarts. Run the Nim regressions with
+  `nix develop -c nim r native/tests/test_lifecycle.nim` and
+  `nix develop -c nim r native/tests/test_navigation.nim`.
+- `native/tests/test_routes.nim` checks surveyed routes around walls and short
+  pillars for escaping cliffs. Surveyed navigation stays within a 32x16x32 box;
+  it never assumes unknown terrain is walkable or jumps at an unclimbable wall.
 - Most mod logic belongs in Nim under `native/`; Java stays a thin shim.
 - The Nim library must be built with `-d:noSignalHandler`. Library build
   flags live in `native/wayfolk.nims` (not `config.nims`, which would leak
@@ -52,9 +59,21 @@ Enabled only by env vars on the game process; normal play is unaffected.
   `nix develop -c ./gradlew buildNative`, the running game swaps in the new
   library within ~2 s (or `/wayfolk reload-native`).
 - `WAYFOLK_DEV_API=1` turns on only the dev API.
+- Never replace or overwrite the installed mod jar while Minecraft is
+  running. Forge loads classes lazily from the open archive; changing it can
+  crash the server with missing-class errors. Use native/Lua hot reload while
+  the game runs and install Java or JNI changes only after it stops.
 - Reload rules: every Nim thread must be joined in `shutdown()`, and Java
   must not hold Nim handles across ticks. Everything else is rebuilt from
   Java on reload (`Folks.attach`).
+- Drain worker result channels after joining, close them, and reset their
+  storage before reuse. Nim 2.2.4's channel `close()` leaves a freed queue
+  pointer behind; reopening the same storage without resetting it corrupts
+  memory.
+- Keep yielding Lua tasks within the per-tick instruction budget. Spread
+  building-site scoring over ticks instead of raising the budget.
+- Snow layers are replaceable during construction. Skip them during site
+  clearing, and confirm placed blocks from the world rather than visibility.
 
 ### Dev API (for agents)
 

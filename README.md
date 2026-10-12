@@ -9,6 +9,12 @@ LLM (Nemotron 3.5 Lightning on Azem by default). Its behavior is a Lua policy:
 ask it to follow you, come over or wait, and it works out what you meant with
 the local LLM and does it.
 
+The policies can gather wood, build a house around the remembered chest and
+crafting table, and start a wheat patch with seeds, a hoe and torches. Stalled
+navigation surveys nearby terrain for a supported route, using up to three
+dirt blocks to climb when walking alone cannot reach the destination. House
+construction replaces snow as it builds, so snowfall does not stall clearing.
+
 Policies live in `<gameDir>/wayfolk/lua/` (`skills.lua`, `policy.lua`) and
 reload as soon as you save them. The mod logic is a Nim
 library (`native/`) loaded through genny's JNI backend.
@@ -34,8 +40,8 @@ cd .. && nimby create && cd wayfolk && nimby sync -g nimby.lock
 nix develop -c ./gradlew build
 ```
 
-The jar lands in `build/libs/`. Copy it into the `wayfolk` Prism instance's
-`minecraft/mods/` to play-test. Launch Prism with `nix run ../2026-modding`
+The jar lands in `build/libs/`. With Minecraft stopped, copy it into the
+`wayfolk` Prism instance's `minecraft/mods/` to play-test. Launch Prism with `nix run ../2026-modding`
 and set the instance's Java to the path it prints; the game's JVM has to come
 from the same nixpkgs pin as this flake.
 
@@ -69,3 +75,11 @@ nix develop -c ./gradlew runGameTestServer
 
 Developed and played in its own test modpack on a peaceful world, with no other
 mods installed.
+
+`nix develop -c ./gradlew check` stress-tests native reloads and worker restarts
+through JNI. `runGameTestServer` checks movement, mining, crafting, placement,
+and house construction in a disposable test world. Native regressions include
+`native/tests/test_lifecycle.nim`, `test_navigation.nim`, and `test_policy.nim`;
+run them with `nix develop -c nim r <test path>`.
+`native/tests/test_routes.nim` checks the terrain planner; game tests include
+construction around the chest and bench on snow and planting a lit wheat patch.

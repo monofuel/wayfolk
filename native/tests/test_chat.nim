@@ -3,6 +3,7 @@ import std/[monotimes, os, times], folks
 start()
 addFolk("Wayfarer")
 onChat("monofuel", "hey Wayfarer, how is your day going?")
+reply("Wayfarer", "Reply to the greeting.")
 
 let started = getMonoTime()
 while pendingReplies() == 0:

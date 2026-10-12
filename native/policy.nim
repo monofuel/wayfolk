@@ -2,31 +2,44 @@
 ## buffers. Lua can read the snapshot and set the folk's inputs, nothing else.
 
 import
-  std/[locks, math, os, tables, times],
-  bridge, lua53, decide
+  std/[hashes, json, locks, math, monotimes, os, strutils, tables, times],
+  bridge, lua53, decide, navigation
 from folks import nil
 
 const
   InstrBudget = 200_000
   ReloadEveryTicks = 20
+  SaveMemoryEveryTicks = 100
+  MaxQueryRadius = 24
   EyeHeight = 1.62
   DefaultFiles = [
+    ("lib.lua", staticRead("lua/lib.lua")),
     ("skills.lua", staticRead("lua/skills.lua")),
+    ("build.lua", staticRead("lua/build.lua")),
     ("policy.lua", staticRead("lua/policy.lua"))
   ]
 
 type
   EventKind = enum
-    ekChat, ekDecision
+    ekChat, ekDecision, ekQuery
 
   Event = object
     kind: EventKind
     senderId: int32
     sender, text, key, choice: string
+    queryId: int
+    results: string
 
   Action = object
     forward, strafe, yaw, pitch: float32
-    jump, sprint, sneak: bool
+    jump, sprint, sneak, mine, use, deposit, withdraw, craft: bool
+    selectSlot, swapFrom, swapTo: int8
+    depositItem, withdrawItem, craftItem: int32
+
+  QueryReq* = object
+    id*: int
+    folk*, kind*, name*: string
+    radius*: int
 
   Folk = ref object
     name: string
@@ -37,19 +50,38 @@ type
     lastError: string
     action: Action
     slot: int
+    policyOverride: string
+    memory: JsonNode
+    memoryDirty: bool
+    invHash, dropsHash, playersHash: Hash
 
 var
   luaDir: string
   stamps: seq[Time]
   folkByName: OrderedTable[string, Folk]
   playerNames: Table[int32, string]
+  blockNames, itemNames: seq[string]
+  blockIds, itemIds: Table[string, int32]
+  queries: seq[QueryReq]
+  nextQueryId = 1
   eventLock: Lock
   logs: Channel[string]
   cur: Folk
   world: Buffer
   tickNow: int64
-  ticksSinceReload: int
+  ticksSinceReload, ticksSinceSave: int
   lastPlayerCount: int
+  profile: array[5, int64]
+  profileTicks: int
+
+const
+  ProfileEveryTicks = 1200
+  ProfileNames = ["poll", "reload", "snapshot", "events", "update"]
+
+template timed(phase: int, body: untyped) =
+  let t0 = getMonoTime()
+  body
+  profile[phase] += (getMonoTime() - t0).inNanoseconds
 
 initLock(eventLock)
 logs.open()
@@ -69,6 +101,105 @@ proc fail(folk: Folk, msg: string) =
   if msg != folk.lastError:
     folk.lastError = msg
     log(folk.name & ": " & msg)
+
+proc setNames*(kind: int, names: string) =
+  ## Registry names by numeric id: kind 0 = blocks, 1 = items.
+  var list = names.split('\n')
+  var ids: Table[string, int32]
+  for i, name in list:
+    ids[name] = i.int32
+    ids[name.replace("minecraft:", "")] = i.int32
+  if kind == 0:
+    blockNames = list
+    blockIds = ids
+  else:
+    itemNames = list
+    itemIds = ids
+
+proc shortName(names: seq[string], id: int32): string =
+  if id >= 0 and id < names.len:
+    names[id].replace("minecraft:", "")
+  else:
+    ""
+
+# --- Lua <-> JSON (memory) --------------------------------------------------
+
+proc absIndex(L: PState, idx: cint): cint =
+  if idx < 0: L.gettop() + idx + 1 else: idx
+
+proc toJson(L: PState, idx: cint, depth = 0): JsonNode =
+  let idx = L.absIndex(idx)
+  case L.kind(idx)
+  of TBOOLEAN: newJBool(L.toBool(idx))
+  of TNUMBER:
+    let n = L.toNumber(idx)
+    if n == floor(n) and abs(n) < 1e15: newJInt(n.int) else: newJFloat(n)
+  of TSTRING: newJString(L.toString(idx))
+  of TTABLE:
+    if depth > 4:
+      return newJNull()
+    var arr: seq[(int, JsonNode)]
+    var obj = newJObject()
+    L.pushnil()
+    while L.next(idx) != 0:
+      let v = L.toJson(-1, depth + 1)
+      if L.kind(-2) == TNUMBER:
+        arr.add((L.toInt(-2).int, v))
+      else:
+        obj[L.toString(-2)] = v
+      L.pop()
+    if obj.len == 0 and arr.len > 0:
+      var j = newJArray()
+      for i in 1 .. arr.len:
+        for (k, v) in arr:
+          if k == i:
+            j.add v
+      j
+    else:
+      obj
+  else: newJNull()
+
+proc pushJson(L: PState, node: JsonNode) =
+  case node.kind
+  of JNull: L.pushnil()
+  of JBool: L.pushbool(node.getBool)
+  of JInt: L.pushinteger(node.getBiggestInt)
+  of JFloat: L.pushnumber(node.getFloat)
+  of JString: L.pushstring(node.getStr)
+  of JArray:
+    L.createtable(cint(node.len), 0)
+    for i, v in node.elems:
+      L.pushJson(v)
+      L.seti(-2, i + 1)
+  of JObject:
+    L.createtable(0, cint(node.len))
+    for k, v in node.fields:
+      L.pushJson(v)
+      L.setfield(-2, k.cstring)
+
+proc memoryPath(name: string): string =
+  luaDir.parentDir / "memory" / (name & ".json")
+
+proc loadMemory(folk: Folk) =
+  folk.memory = newJObject()
+  if luaDir == "":
+    return
+  try:
+    let node = parseFile(memoryPath(folk.name))
+    if node.kind == JObject:
+      folk.memory = node
+  except CatchableError:
+    discard
+
+proc saveMemory(folk: Folk) =
+  if luaDir == "" or not folk.memoryDirty:
+    return
+  try:
+    createDir(memoryPath(folk.name).parentDir)
+    writeFile(memoryPath(folk.name), folk.memory.pretty)
+    folk.memoryDirty = false
+  except CatchableError as e:
+    log(folk.name & ": saving memory failed: " & e.msg)
 
 # --- Lua API ---------------------------------------------------------------
 
@@ -92,7 +223,7 @@ proc luaLookAt(L: PState): cint {.cdecl.} =
   cur.action.pitch = (-radToDeg(arctan2(dy, sqrt(dx * dx + dz * dz)))).float32
 
 proc onArg(L: PState): bool =
-  L.kind(1) == TNIL or L.toBool(1)
+  L.kind(1) <= TNIL or L.toBool(1)
 
 proc luaJump(L: PState): cint {.cdecl.} =
   cur.action.jump = true
@@ -103,15 +234,83 @@ proc luaSprint(L: PState): cint {.cdecl.} =
 proc luaSneak(L: PState): cint {.cdecl.} =
   cur.action.sneak = L.onArg()
 
+proc luaMine(L: PState): cint {.cdecl.} =
+  cur.action.mine = L.onArg()
+
+proc luaUse(L: PState): cint {.cdecl.} =
+  cur.action.use = true
+
+proc luaSelectSlot(L: PState): cint {.cdecl.} =
+  cur.action.selectSlot = int8(clamp(L.toInt(1), 0, 8))
+
+proc luaDeposit(L: PState): cint {.cdecl.} =
+  ## deposit(itemName?) -> false if the item name is unknown.
+  var item = 0'i32
+  if L.kind(1) == TSTRING:
+    item = itemIds.getOrDefault(L.toString(1), -1)
+    if item < 0:
+      L.pushbool(false)
+      return 1
+  cur.action.deposit = true
+  cur.action.depositItem = item
+  L.pushbool(true)
+  1
+
+proc luaWithdraw(L: PState): cint {.cdecl.} =
+  ## withdraw(itemName?) -> false if the item name is unknown.
+  var item = 0'i32
+  if L.kind(1) == TSTRING:
+    item = itemIds.getOrDefault(L.toString(1), -1)
+    if item < 0:
+      L.pushbool(false)
+      return 1
+  cur.action.withdraw = true
+  cur.action.withdrawItem = item
+  L.pushbool(true)
+  1
+
+proc luaCraft(L: PState): cint {.cdecl.} =
+  ## craft(itemName) -> false if the item name is unknown. Crafts one batch
+  ## if a recipe fits the inventory (3x3 recipes need a crafting table in
+  ## reach); check the inventory a tick later.
+  let item = itemIds.getOrDefault(L.toString(1), -1)
+  if item <= 0:
+    L.pushbool(false)
+    return 1
+  cur.action.craft = true
+  cur.action.craftItem = item
+  L.pushbool(true)
+  1
+
+proc luaSwapSlots(L: PState): cint {.cdecl.} =
+  ## swapSlots(from, to): swap inventory slot `from` (0-35) with hotbar slot
+  ## `to` (0-8), like pressing a number key over an item.
+  cur.action.swapFrom = int8(clamp(L.toInt(1), 0, 35))
+  cur.action.swapTo = int8(clamp(L.toInt(2), 0, 8))
+
 proc luaSay(L: PState): cint {.cdecl.} =
   try:
     folks.say(cur.name, L.toString(1))
   except CatchableError:
     discard
 
+proc luaReply(L: PState): cint {.cdecl.} =
+  ## reply(hint?): ask the chat LLM for one line, steered by `hint`.
+  try:
+    folks.reply(cur.name, L.toString(1))
+  except CatchableError:
+    discard
+
 proc luaLog(L: PState): cint {.cdecl.} =
   try:
     log(cur.name & ": " & L.toString(1))
+  except CatchableError:
+    discard
+
+proc luaStatus(L: PState): cint {.cdecl.} =
+  ## status(text): what the folk is doing, shown to its chat brain.
+  try:
+    folks.setStatus(cur.name, L.toString(1))
   except CatchableError:
     discard
 
@@ -138,6 +337,161 @@ proc luaDecide(L: PState): cint {.cdecl.} =
     L.pushbool(false)
   1
 
+proc luaFindBlocks(L: PState): cint {.cdecl.} =
+  ## query.findBlocks(name, radius) -> request id; answered via on_query.
+  ## `name` may use `*` as a wildcard, e.g. "*_log".
+  let id = nextQueryId
+  inc nextQueryId
+  withLock eventLock:
+    queries.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
+      name: L.toString(1), radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
+  L.pushinteger(id)
+  1
+
+proc luaRegion(L: PState): cint {.cdecl.} =
+  ## query.region(x1, y1, z1, x2, y2, z2) -> request id; on_query gets every
+  ## non-air block in the box as {x, y, z, block}. At most 16x16x16.
+  let id = nextQueryId
+  inc nextQueryId
+  var box: seq[string]
+  for i in 1 .. 6:
+    box.add $L.toInt(cint(i))
+  withLock eventLock:
+    queries.add QueryReq(id: id, folk: cur.name, kind: "region", name: box.join(","))
+  L.pushinteger(id)
+  1
+
+proc setInt(L: PState, name: string, v: int64)
+
+proc routeCell(L: PState, index: cint): RouteCell =
+  ## Read a coordinate triple without retaining Lua handles.
+  discard L.geti(index, 1)
+  result.x = clamp(L.toInt(-1), -30_000_000'i64, 30_000_000'i64).int
+  L.pop()
+  discard L.geti(index, 2)
+  result.y = clamp(L.toInt(-1), -30_000_000'i64, 30_000_000'i64).int
+  L.pop()
+  discard L.geti(index, 3)
+  result.z = clamp(L.toInt(-1), -30_000_000'i64, 30_000_000'i64).int
+  L.pop()
+
+proc luaPlanRoute(L: PState): cint {.cdecl.} =
+  ## Plan a bounded surveyed route with optional starting pillar blocks.
+  let top = L.gettop()
+  try:
+    if L.kind(1) != TTABLE or L.kind(2) != TTABLE or L.kind(3) != TTABLE:
+      L.pushnil()
+      return 1
+    var terrain: Terrain
+    if L.geti(1, 1) != TTABLE:
+      L.pop()
+      L.pushnil()
+      return 1
+    terrain.low = L.routeCell(L.gettop())
+    L.pop()
+    if L.geti(1, 2) != TTABLE:
+      L.pop()
+      L.pushnil()
+      return 1
+    terrain.high = L.routeCell(L.gettop())
+    L.pop()
+    let size: RouteCell = (terrain.high.x - terrain.low.x + 1,
+      terrain.high.y - terrain.low.y + 1, terrain.high.z - terrain.low.z + 1)
+    if size.x notin 1 .. 32 or size.y notin 1 .. 16 or size.z notin 1 .. 32:
+      L.pushnil()
+      return 1
+    for i in 1 .. size.x * size.y * size.z:
+      if L.geti(2, i) != TTABLE:
+        L.pop()
+        break
+      let index = L.gettop()
+      discard L.getfield(index, "x")
+      let x = L.toInt(-1).int
+      L.pop()
+      discard L.getfield(index, "y")
+      let y = L.toInt(-1).int
+      L.pop()
+      discard L.getfield(index, "z")
+      let z = L.toInt(-1).int
+      L.pop()
+      discard L.getfield(index, "block")
+      terrain.blocks[(x, y, z)] = L.toString(-1)
+      L.pop(2)
+    let route = navigation.planRoute(terrain, L.routeCell(3), L.toNumber(4),
+      L.toNumber(5), clamp(L.toNumber(6, 1), 0.15, 4), clamp(L.toInt(7).int, 0, 3))
+    if route.steps.len == 0:
+      L.pushnil()
+      return 1
+    L.createtable(0, 2)
+    L.setInt("climb", route.climb)
+    L.createtable(route.steps.len.cint, 0)
+    for i, step in route.steps:
+      L.createtable(0, 4)
+      L.setInt("x", step.cell.x)
+      L.setInt("y", step.cell.y)
+      L.setInt("z", step.cell.z)
+      L.createtable(step.clear.len.cint, 0)
+      for j, cell in step.clear:
+        L.createtable(3, 0)
+        L.pushinteger(cell.x)
+        L.seti(-2, 1)
+        L.pushinteger(cell.y)
+        L.seti(-2, 2)
+        L.pushinteger(cell.z)
+        L.seti(-2, 3)
+        L.seti(-2, j + 1)
+      L.setfield(-2, "clear")
+      L.seti(-2, i + 1)
+    L.setfield(-2, "steps")
+  except CatchableError as error:
+    log("route planning failed: " & error.msg)
+    L.settop(top)
+    L.pushnil()
+  1
+
+proc luaMemoryGet(L: PState): cint {.cdecl.} =
+  let key = L.toString(1)
+  if cur.memory.hasKey(key):
+    L.pushJson(cur.memory[key])
+  else:
+    L.pushnil()
+  1
+
+proc luaMemorySet(L: PState): cint {.cdecl.} =
+  let key = L.toString(1)
+  if L.kind(2) == TNIL:
+    cur.memory.delete(key)
+  else:
+    cur.memory[key] = L.toJson(2)
+  cur.memoryDirty = true
+
+proc luaMemoryKeys(L: PState): cint {.cdecl.} =
+  L.createtable(cint(cur.memory.len), 0)
+  var i = 1
+  for k in cur.memory.keys:
+    L.pushstring(k)
+    L.seti(-2, i)
+    inc i
+  1
+
+proc luaBlockName(L: PState): cint {.cdecl.} =
+  L.pushstring(blockNames.shortName(L.toInt(1).int32))
+  1
+
+proc luaItemName(L: PState): cint {.cdecl.} =
+  L.pushstring(itemNames.shortName(L.toInt(1).int32))
+  1
+
+proc luaBlockId(L: PState): cint {.cdecl.} =
+  let id = blockIds.getOrDefault(L.toString(1), -1)
+  if id < 0: L.pushnil() else: L.pushinteger(id)
+  1
+
+proc luaItemId(L: PState): cint {.cdecl.} =
+  let id = itemIds.getOrDefault(L.toString(1), -1)
+  if id < 0: L.pushnil() else: L.pushinteger(id)
+  1
+
 proc gridIndex(L: PState): int =
   let
     dx = L.toInt(1).int + GridWidth div 2
@@ -147,26 +501,36 @@ proc gridIndex(L: PState): int =
     return -1
   dx + dz * GridWidth + dy * GridWidth * GridDepth
 
+proc gridBlock(i: int): int32 =
+  world.read[:int32](cur.slot + FolkGrid + i * 4)
+
 proc luaBlockAt(L: PState): cint {.cdecl.} =
   let i = L.gridIndex()
-  if i < 0:
-    L.pushnil()
-  else:
-    L.pushinteger(world.read[:int32](cur.slot + FolkGrid + i * 4))
+  if i < 0: L.pushnil() else: L.pushinteger(gridBlock(i))
   1
 
 proc luaBlockSolid(L: PState): cint {.cdecl.} =
   let i = L.gridIndex()
-  if i < 0:
-    L.pushnil()
-  else:
-    L.pushbool(world.read[:int32](cur.slot + FolkGrid + i * 4) != 0)
+  if i < 0: L.pushnil() else: L.pushbool(gridBlock(i) != 0)
+  1
+
+proc luaBlockNameAt(L: PState): cint {.cdecl.} =
+  let i = L.gridIndex()
+  if i < 0: L.pushnil() else: L.pushstring(blockNames.shortName(gridBlock(i)))
   1
 
 proc countHook(L: PState, ar: pointer) {.cdecl, stackTrace: off, lineTrace: off.} =
   # lua_error longjmps out of this frame, so it must hold nothing Nim tracks.
   L.pushcstring("instruction budget exceeded")
   discard L.error()
+
+proc luaResetBudget(L: PState): cint {.cdecl.} =
+  ## resetBudget(co): a fresh instruction budget for a coroutine about to be
+  ## resumed. Coroutines keep the hook they were created with, and its count
+  ## would otherwise run down across every tick of a long task.
+  let co = L.tothread(1)
+  if co != nil:
+    co.sethook(countHook, MASKCOUNT, InstrBudget)
 
 proc registerApi(L: PState) =
   L.register("move", luaMove)
@@ -175,13 +539,38 @@ proc registerApi(L: PState) =
   L.register("jump", luaJump)
   L.register("sprint", luaSprint)
   L.register("sneak", luaSneak)
+  L.register("mine", luaMine)
+  L.register("use", luaUse)
+  L.register("selectSlot", luaSelectSlot)
+  L.register("deposit", luaDeposit)
+  L.register("withdraw", luaWithdraw)
+  L.register("craft", luaCraft)
+  L.register("swapSlots", luaSwapSlots)
   L.register("say", luaSay)
+  L.register("reply", luaReply)
   L.register("log", luaLog)
+  L.register("status", luaStatus)
   L.register("decide", luaDecide)
-  L.createtable(0, 2)
+  L.register("resetBudget", luaResetBudget)
+  L.register("blockName", luaBlockName)
+  L.register("itemName", luaItemName)
+  L.register("blockId", luaBlockId)
+  L.register("itemId", luaItemId)
+  L.register("planRoute", luaPlanRoute)
+  L.createtable(0, 3)
   L.setFn("at", luaBlockAt)
   L.setFn("solid", luaBlockSolid)
+  L.setFn("name", luaBlockNameAt)
   L.setglobal("blocks")
+  L.createtable(0, 2)
+  L.setFn("findBlocks", luaFindBlocks)
+  L.setFn("region", luaRegion)
+  L.setglobal("query")
+  L.createtable(0, 3)
+  L.setFn("get", luaMemoryGet)
+  L.setFn("set", luaMemorySet)
+  L.setFn("keys", luaMemoryKeys)
+  L.setglobal("memory")
 
 # --- States and files ------------------------------------------------------
 
@@ -201,7 +590,9 @@ proc newState(folk: Folk): (PState, string) =
   L.registerApi()
   for (name, fallback) in DefaultFiles:
     var code = fallback
-    if luaDir != "":
+    if name == "policy.lua" and folk.policyOverride != "":
+      code = folk.policyOverride
+    elif luaDir != "":
       try:
         code = readFile(filePath(name))
       except IOError:
@@ -223,33 +614,64 @@ proc rebuild(folk: Folk) =
   folk.lastError = ""
 
 proc start*(dir: string) =
-  ## Writes the default Lua files into `dir` unless they already exist.
+  ## Writes the default Lua files into `dir`. A file is only replaced when it
+  ## still matches the default written last time (recorded in `.defaults`),
+  ## so edited files are never touched.
   luaDir = dir
   if luaDir == "":
     return
   createDir(luaDir)
+  let recordPath = luaDir / ".defaults"
+  var record = newJObject()
+  try:
+    record = parseFile(recordPath)
+  except CatchableError:
+    discard
   for (name, code) in DefaultFiles:
-    if not fileExists(filePath(name)):
-      writeFile(filePath(name), code)
+    let path = filePath(name)
+    var write = not fileExists(path)
+    if not write and record.hasKey(name):
+      try:
+        write = $hash(readFile(path)) == record[name].getStr
+      except IOError:
+        discard
+    if write:
+      writeFile(path, code)
+      record[name] = newJString($hash(code))
+  writeFile(recordPath, record.pretty)
   stamps = fileStamps()
 
 proc shutdown*() =
   for folk in folkByName.values:
+    folk.saveMemory()
     if folk.L != nil:
       folk.L.close()
   folkByName.clear()
+  withLock eventLock:
+    queries.setLen(0)
 
 proc addFolk*(name: string, entityId: int32) =
   let folk = Folk(name: name, entityId: entityId)
+  folk.loadMemory()
   folk.rebuild()
   folkByName[name] = folk
 
 proc removeFolk*(name: string) =
   if name in folkByName:
     let folk = folkByName[name]
+    folk.saveMemory()
     if folk.L != nil:
       folk.L.close()
     folkByName.del(name)
+
+proc setPolicy*(name, code: string): string =
+  ## Replaces a folk's policy.lua with `code` (tests). Returns the error.
+  if name notin folkByName:
+    return "no folk named " & name
+  let folk = folkByName[name]
+  folk.policyOverride = code
+  folk.rebuild()
+  folk.lastError
 
 proc playerJoined*(id: int32, name: string) =
   withLock eventLock:
@@ -275,6 +697,23 @@ proc deliverDecision*(d: Decision) =
     return
   withLock eventLock:
     folk.events.add Event(kind: ekDecision, key: d.key, choice: d.choice)
+
+proc pendingQueries*(): int =
+  withLock eventLock:
+    result = queries.len
+
+proc takeQuery*(): QueryReq =
+  withLock eventLock:
+    if queries.len > 0:
+      result = queries[0]
+      queries.delete(0)
+
+proc queryResult*(id: int, folkName, results: string) =
+  ## Java's answer to a query: "x,y,z;x,y,z".
+  if folkName notin folkByName:
+    return
+  withLock eventLock:
+    folkByName[folkName].events.add Event(kind: ekQuery, queryId: id, results: results)
 
 proc reloadLua*(): string =
   ## Rebuilds every folk's Lua state now. Returns the errors, if any.
@@ -302,91 +741,258 @@ proc setNum(L: PState, name: string, v: float64) =
   L.pushnumber(v)
   L.setfield(-2, name.cstring)
 
-proc pushWorld(L: PState, playerCount: int) =
-  L.createtable(0, 14)
-  L.pushinteger(cur.entityId)
-  L.setfield(-2, "id")
-  L.pushstring(cur.name)
-  L.setfield(-2, "name")
-  L.setNum("x", folkF64(FolkPosX))
-  L.setNum("y", folkF64(FolkPosY))
-  L.setNum("z", folkF64(FolkPosZ))
-  L.setNum("vx", world.read[:float32](cur.slot + FolkVelX))
-  L.setNum("vy", world.read[:float32](cur.slot + FolkVelY))
-  L.setNum("vz", world.read[:float32](cur.slot + FolkVelZ))
-  L.setNum("yaw", world.read[:float32](cur.slot + FolkYaw))
-  L.setNum("pitch", world.read[:float32](cur.slot + FolkPitch))
-  L.setNum("health", world.read[:float32](cur.slot + FolkHealth))
-  L.pushbool(world.read[:uint8](cur.slot + FolkOnGround) != 0)
-  L.setfield(-2, "onGround")
-  L.pushbool(world.read[:uint8](cur.slot + FolkHorizontalCollision) != 0)
-  L.setfield(-2, "blocked")
-  L.setglobal("me")
+proc setInt(L: PState, name: string, v: int64) =
+  L.pushinteger(v)
+  L.setfield(-2, name.cstring)
 
-  L.createtable(cint(playerCount), 0)
+proc setLook(L: PState, base, hitOff, xOff, yOff, zOff, blockOff: int) =
+  ## Sets or clears `look` on the table on top of the stack, reusing the
+  ## existing look table when there is one.
+  if world.read[:uint8](base + hitOff) == 0:
+    L.pushnil()
+    L.setfield(-2, "look")
+    return
+  if L.getfield(-1, "look") != TTABLE:
+    L.pop()
+    L.createtable(0, 4)
+    L.pushvalue(-1)
+    L.setfield(-3, "look")
+  L.setInt("x", world.read[:int32](base + xOff))
+  L.setInt("y", world.read[:int32](base + yOff))
+  L.setInt("z", world.read[:int32](base + zOff))
+  L.pushstring(blockNames.shortName(world.read[:int32](base + blockOff)))
+  L.setfield(-2, "block")
+  L.pop()
+
+proc globalTable(L: PState, name: cstring, nrec: cint) =
+  ## Pushes global `name`, creating it as a table if it isn't one.
+  if L.getglobal(name) != TTABLE:
+    L.pop()
+    L.createtable(0, nrec)
+    L.pushvalue(-1)
+    L.setglobal(name)
+
+proc entry(L: PState, i: int, nrec: cint) =
+  ## Pushes arr[i] of the array on top of the stack, creating it as a table
+  ## if needed, so per-tick lists reuse their tables instead of allocating.
+  if L.geti(-1, i) != TTABLE:
+    L.pop()
+    L.createtable(0, nrec)
+    L.pushvalue(-1)
+    L.seti(-3, i)
+
+proc truncate(L: PState, count: int) =
+  ## Removes entries past `count` from the array on top of the stack.
+  var i = count + 1
+  while L.geti(-1, i) != TNIL:
+    L.pop()
+    L.pushnil()
+    L.seti(-2, i)
+    inc i
+  L.pop()
+
+proc isGlobalTable(L: PState, name: cstring): bool =
+  result = L.getglobal(name) == TTABLE
+  L.pop()
+
+proc regionHash(offset, len: int): Hash =
+  hashData(world[offset].addr, len)
+
+proc updateDrops(L: PState, s, dropCount: int) =
+  L.globalTable("drops", 0)
+  for i in 0 ..< dropCount:
+    let d = s + FolkDrops + i * DropSize
+    L.entry(i + 1, 5)
+    L.setNum("x", world.read[:float64](d + DropPosX))
+    L.setNum("y", world.read[:float64](d + DropPosY))
+    L.setNum("z", world.read[:float64](d + DropPosZ))
+    L.pushstring(itemNames.shortName(world.read[:int32](d + DropItem)))
+    L.setfield(-2, "item")
+    L.setInt("count", world.read[:int32](d + DropCount))
+    L.pop()
+  L.truncate(dropCount)
+  L.pop()
+
+proc updatePlayers(L: PState, playerCount: int) =
+  L.globalTable("players", 0)
   for i in 0 ..< playerCount:
     let p = playerSlot(i)
     let id = world.read[:int32](p + PlayerEntityId)
-    L.createtable(0, 5)
-    L.pushinteger(id)
-    L.setfield(-2, "id")
+    L.entry(i + 1, 6)
+    L.setInt("id", id)
     L.pushstring(playerNames.getOrDefault(id))
     L.setfield(-2, "name")
     L.setNum("x", world.read[:float64](p + PlayerPosX))
     L.setNum("y", world.read[:float64](p + PlayerPosY))
     L.setNum("z", world.read[:float64](p + PlayerPosZ))
-    L.seti(-2, i + 1)
-  L.setglobal("players")
+    L.setLook(p, PlayerLookHit, PlayerLookX, PlayerLookY, PlayerLookZ, PlayerLookBlock)
+    L.pop()
+  L.truncate(playerCount)
+  L.pop()
+
+proc pushWorld(L: PState, playerCount: int) =
+  ## Refreshes the Lua view of the snapshot, reusing tables: `me`, `drops` and
+  ## `players` are updated in place, `inventory` is rebuilt only when it
+  ## changed.
+  let s = cur.slot
+  L.globalTable("me", 20)
+  L.setInt("id", cur.entityId)
+  L.pushstring(cur.name)
+  L.setfield(-2, "name")
+  L.setNum("x", folkF64(FolkPosX))
+  L.setNum("y", folkF64(FolkPosY))
+  L.setNum("z", folkF64(FolkPosZ))
+  L.setNum("vx", world.read[:float32](s + FolkVelX))
+  L.setNum("vy", world.read[:float32](s + FolkVelY))
+  L.setNum("vz", world.read[:float32](s + FolkVelZ))
+  L.setNum("yaw", world.read[:float32](s + FolkYaw))
+  L.setNum("pitch", world.read[:float32](s + FolkPitch))
+  L.setNum("health", world.read[:float32](s + FolkHealth))
+  L.setNum("mining", world.read[:float32](s + FolkMining))
+  L.setInt("slot", world.read[:int32](s + FolkSelectedSlot))
+  L.pushbool(world.read[:uint8](s + FolkOnGround) != 0)
+  L.setfield(-2, "onGround")
+  L.pushbool(world.read[:uint8](s + FolkHorizontalCollision) != 0)
+  L.setfield(-2, "blocked")
+  L.setLook(s, FolkLookHit, FolkLookX, FolkLookY, FolkLookZ, FolkLookBlock)
+  if world.read[:uint8](s + FolkLookHit) != 0:
+    discard L.getfield(-1, "look")
+    L.setInt("face", world.read[:uint8](s + FolkLookFace).int)
+    L.pop()
+  let containerCount = world.read[:int32](s + FolkContainerCount).int
+  if containerCount < 0:
+    L.pushnil()
+  else:
+    L.createtable(cint(containerCount), 0)
+    var n = 1
+    for i in 0 ..< min(containerCount, MaxContainerSlots):
+      let
+        item = world.read[:int32](s + FolkContainer + i * 8)
+        count = world.read[:int32](s + FolkContainer + i * 8 + 4)
+      if count > 0:
+        L.createtable(0, 3)
+        L.setInt("slot", i)
+        L.pushstring(itemNames.shortName(item))
+        L.setfield(-2, "item")
+        L.setInt("count", count)
+        L.seti(-2, n)
+        inc n
+  L.setfield(-2, "container")
+  L.pop()
+
+  let invHash = regionHash(s + FolkInventory, InventorySize * 8)
+  if invHash != cur.invHash or not L.isGlobalTable("inventory"):
+    cur.invHash = invHash
+    L.createtable(InventorySize, 0)
+    var n = 1
+    for i in 0 ..< InventorySize:
+      let
+        item = world.read[:int32](s + FolkInventory + i * 8)
+        count = world.read[:int32](s + FolkInventory + i * 8 + 4)
+      if count > 0:
+        L.createtable(0, 4)
+        L.setInt("slot", i)
+        L.pushstring(itemNames.shortName(item))
+        L.setfield(-2, "item")
+        L.setInt("id", item)
+        L.setInt("count", count)
+        L.seti(-2, n)
+        inc n
+    L.setglobal("inventory")
+
+  let dropCount = min(world.read[:int32](s + FolkDropCount).int, MaxDrops)
+  let dropsHash = regionHash(s + FolkDropCount, 4) !& regionHash(s + FolkDrops, dropCount * DropSize)
+  if dropsHash != cur.dropsHash or not L.isGlobalTable("drops"):
+    cur.dropsHash = dropsHash
+    L.updateDrops(s, dropCount)
+
+  let playersHash = regionHash(PlayersOffset, playerCount * PlayerSlotSize) !& hash(playerNames.len)
+  if playersHash != cur.playersHash or not L.isGlobalTable("players"):
+    cur.playersHash = playersHash
+    L.updatePlayers(playerCount)
 
   L.pushinteger(tickNow)
   L.setglobal("tick")
 
-proc callGuarded(folk: Folk, fn: string, args: openArray[string]): bool =
-  ## Calls a global Lua function if the policy defines it. False on error.
+proc callGlobal(folk: Folk, fn: string, nargs: int): bool =
+  ## Calls a global Lua function with `nargs` values already pushed on top of
+  ## it. Skips quietly if the policy doesn't define it. False on error.
   let L = folk.L
-  if L.getglobal(fn.cstring) != TFUNCTION:
-    L.pop()
-    return true
-  for a in args:
-    L.pushstring(a)
   L.sethook(countHook, MASKCOUNT, InstrBudget)
-  let err = L.call(args.len)
+  let err = L.call(nargs)
   L.sethook(nil, 0, 0)
   if err != "":
     folk.fail(fn & ": " & err)
     return false
   true
 
+proc prepare(L: PState, fn: string): bool =
+  if L.getglobal(fn.cstring) != TFUNCTION:
+    L.pop()
+    return false
+  true
+
+proc pushResults(L: PState, results: string) =
+  L.createtable(0, 0)
+  var n = 1
+  for part in results.split(';'):
+    let c = part.split(',')
+    if c.len notin 3 .. 4:
+      continue
+    try:
+      L.createtable(0, 4)
+      L.setInt("x", parseInt(c[0]))
+      L.setInt("y", parseInt(c[1]))
+      L.setInt("z", parseInt(c[2]))
+      if c.len == 4:
+        L.pushstring(c[3])
+        L.setfield(-2, "block")
+      L.seti(-2, n)
+      inc n
+    except ValueError:
+      L.pop()
+
 proc runFolk(folk: Folk, playerCount: int) =
   let L = folk.L
   folk.action = Action(
     yaw: world.read[:float32](folk.slot + FolkYaw),
-    pitch: world.read[:float32](folk.slot + FolkPitch))
+    pitch: world.read[:float32](folk.slot + FolkPitch),
+    selectSlot: -1, swapFrom: -1)
   if L == nil:
     return
   cur = folk
-  pushWorld(L, playerCount)
+  timed(2):
+    pushWorld(L, playerCount)
   var events: seq[Event]
   withLock eventLock:
     swap(events, folk.events)
+  let t0 = getMonoTime()
   for e in events:
     case e.kind
     of ekChat:
-      if L.getglobal("on_chat") == TFUNCTION:
+      if L.prepare("on_chat"):
         L.pushinteger(e.senderId)
         L.pushstring(e.sender)
         L.pushstring(e.text)
-        L.sethook(countHook, MASKCOUNT, InstrBudget)
-        let err = L.call(3)
-        L.sethook(nil, 0, 0)
-        if err != "":
-          folk.fail("on_chat: " & err)
-      else:
-        L.pop()
+        discard folk.callGlobal("on_chat", 3)
     of ekDecision:
-      discard folk.callGuarded("on_decision", [e.key, e.choice])
-  if not folk.callGuarded("update", []):
-    folk.action = Action(yaw: folk.action.yaw, pitch: folk.action.pitch)
+      if L.prepare("on_decision"):
+        L.pushstring(e.key)
+        L.pushstring(e.choice)
+        discard folk.callGlobal("on_decision", 2)
+    of ekQuery:
+      if L.prepare("on_query"):
+        L.pushinteger(e.queryId)
+        L.pushResults(e.results)
+        discard folk.callGlobal("on_query", 2)
+  profile[3] += (getMonoTime() - t0).inNanoseconds
+  let t1 = getMonoTime()
+  if L.prepare("update") and not folk.callGlobal("update", 0):
+    folk.action = Action(yaw: folk.action.yaw, pitch: folk.action.pitch, selectSlot: -1, swapFrom: -1)
+  profile[4] += (getMonoTime() - t1).inNanoseconds
+  if L.gettop() != 0:
+    folk.fail("Lua stack left unbalanced (" & $L.gettop() & ")")
+    L.settop(0)
   cur = nil
 
 proc evalLua*(folkName, code: string): string =
@@ -396,7 +1002,7 @@ proc evalLua*(folkName, code: string): string =
   let folk = folkByName[folkName]
   if folk.L == nil:
     return "error: " & folk.name & " has no working Lua state: " & folk.lastError
-  if world == nil:
+  if world == nil or folk.slot == 0:
     return "error: no snapshot yet"
   cur = folk
   pushWorld(folk.L, lastPlayerCount)
@@ -414,16 +1020,42 @@ proc writeAction(actions: Buffer, i: int, a: Action) =
   actions.write(s + ActionJump, uint8(a.jump))
   actions.write(s + ActionSprint, uint8(a.sprint))
   actions.write(s + ActionSneak, uint8(a.sneak))
+  actions.write(s + ActionMine, uint8(a.mine))
+  actions.write(s + ActionUse, uint8(a.use))
+  actions.write(s + ActionDeposit, uint8(a.deposit))
+  actions.write(s + ActionSelectSlot, a.selectSlot)
+  actions.write(s + ActionDepositItem, a.depositItem)
+  actions.write(s + ActionWithdraw, uint8(a.withdraw))
+  actions.write(s + ActionWithdrawItem, a.withdrawItem)
+  actions.write(s + ActionCraft, uint8(a.craft))
+  actions.write(s + ActionCraftItem, a.craftItem)
+  actions.write(s + ActionSwapFrom, a.swapFrom)
+  actions.write(s + ActionSwapTo, a.swapTo)
 
 proc tick*(worldBuf, actions: Buffer) =
   world = worldBuf
   tickNow = world.read[:int64](HeaderTick)
-  for d in decide.poll():
-    deliverDecision(d)
+  timed(0):
+    for d in decide.poll():
+      deliverDecision(d)
   inc ticksSinceReload
   if ticksSinceReload >= ReloadEveryTicks:
     ticksSinceReload = 0
-    checkReload()
+    timed(1):
+      checkReload()
+  inc profileTicks
+  if profileTicks >= ProfileEveryTicks:
+    var line = "profile per tick:"
+    for i, name in ProfileNames:
+      line.add " " & name & " " & formatFloat(profile[i].float / profileTicks.float / 1000, ffDecimal, 1) & "us"
+      profile[i] = 0
+    log(line)
+    profileTicks = 0
+  inc ticksSinceSave
+  if ticksSinceSave >= SaveMemoryEveryTicks:
+    ticksSinceSave = 0
+    for folk in folkByName.values:
+      folk.saveMemory()
 
   let
     folkCount = min(world.read[:int32](HeaderFolkCount).int, MaxFolks)
@@ -435,7 +1067,8 @@ proc tick*(worldBuf, actions: Buffer) =
       id = world.read[:int32](slot + FolkEntityId)
     var action = Action(
       yaw: world.read[:float32](slot + FolkYaw),
-      pitch: world.read[:float32](slot + FolkPitch))
+      pitch: world.read[:float32](slot + FolkPitch),
+      selectSlot: -1, swapFrom: -1)
     for folk in folkByName.values:
       if folk.entityId == id:
         folk.slot = slot

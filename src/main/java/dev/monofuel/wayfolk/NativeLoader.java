@@ -15,7 +15,7 @@ public final class NativeLoader {
     public static void load() {
         if (DevMode.nativeReload()) {
             dev.monofuel.wayfolk.nim.Wayfolk.load(extract("libwayfolk_loader.so").toString());
-            DevMode.initialLoad();
+            DevMode.initialLoad(extract("libwayfolk.so"));
             DevLog.info("dev mode: native hot reload from " + DevMode.target());
             return;
         }

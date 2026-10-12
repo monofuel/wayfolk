@@ -20,8 +20,11 @@ public final class DevMode {
 
     private static int generation;
     private static Path loadedCopy;
+    /** The bundled library, when it's what is running (dev build unusable at startup). */
+    private static Path bundledLib;
     private static FileTime loadedTime;
     private static FileTime pendingTime;
+    private static FileTime failedTime;
     private static int ticks;
 
     private DevMode() {}
@@ -42,12 +45,26 @@ public final class DevMode {
         return Path.of(NATIVE);
     }
 
-    /** First load of the real library through the loader, at mod construction. */
-    static void initialLoad() {
+    /**
+     * First load of the real library through the loader, at mod construction.
+     * If the dev build doesn't match this jar's Java code (an old build left
+     * over), the library bundled in the jar is loaded instead; the next dev
+     * build is picked up as usual.
+     */
+    static void initialLoad(Path bundled) {
         try {
             loadCopy();
-        } catch (IOException e) {
-            throw new IllegalStateException("dev mode: can't load " + NATIVE, e);
+        } catch (IOException | RuntimeException e) {
+            DevLog.info("dev library unusable (" + e.getMessage() + "), using the bundled one until the next build");
+            Wayfolk.reload(bundled.toString());
+            bundledLib = bundled;
+            try {
+                loadedTime = Files.getLastModifiedTime(target());
+            } catch (IOException ignored) {
+                loadedTime = null;
+            }
+            failedTime = loadedTime;
+            generation++;
         }
     }
 
@@ -55,13 +72,24 @@ public final class DevMode {
         Path dir = FMLPaths.GAMEDIR.get().resolve("wayfolk").resolve("natives");
         Files.createDirectories(dir);
         FileTime time = Files.getLastModifiedTime(target());
-        Path copy = dir.resolve("dev-" + (generation + 1) + ".so");
+        Path copy = Files.createTempFile(dir, "dev-", ".so");
         Files.copy(target(), copy, StandardCopyOption.REPLACE_EXISTING);
         try {
             Wayfolk.reload(copy.toAbsolutePath().toString());
         } catch (RuntimeException e) {
             Files.deleteIfExists(copy);
             throw e;
+        }
+        if (Wayfolk.layoutHash() != Wayfolk.LAYOUT_HASH) {
+            // Always go back to whatever was running before, or the mismatched
+            // library would stay bound and crash on the next tick.
+            Path previous = loadedCopy != null ? loadedCopy : bundledLib;
+            if (previous != null) {
+                Wayfolk.reload(previous.toAbsolutePath().toString());
+            }
+            Files.deleteIfExists(copy);
+            throw new IllegalStateException(
+                "the new library's buffer layout doesn't match the running Java code; restart the game");
         }
         if (loadedCopy != null) {
             Files.deleteIfExists(loadedCopy);
@@ -83,11 +111,15 @@ public final class DevMode {
         } catch (IOException e) {
             return;
         }
-        if (now.equals(loadedTime)) {
+        if (now.equals(loadedTime) || now.equals(failedTime)) {
             pendingTime = null;
         } else if (now.equals(pendingTime)) {
             pendingTime = null;
-            DevLog.info(reload(server));
+            String result = reload(server);
+            if (result.startsWith("native reload failed")) {
+                failedTime = now;
+            }
+            DevLog.info(result);
         } else {
             pendingTime = now;
         }

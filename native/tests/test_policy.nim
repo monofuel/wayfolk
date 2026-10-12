@@ -55,6 +55,7 @@ proc writePolicy(code: string) =
 
 removeDir(dir)
 policy.start(dir)
+setNames(0, "minecraft:air\nminecraft:stone")
 doAssert fileExists(dir / "skills.lua") and fileExists(dir / "policy.lua")
 addFolk("Wayfarer", 7)
 playerJoined(42, "monofuel")
@@ -82,10 +83,12 @@ doAssert abs(action[float32](ActionYaw)) < 0.01
 
 # Blocked under sprint distance: walk and jump.
 setup(0, 5, blocked = true)
+world.write(gridCell(0, 0, 1), 1'i32)
 step()
 doAssert action[float32](ActionForward) == 1
 doAssert action[uint8](ActionJump) == 1
 doAssert action[uint8](ActionSprint) == 0
+world.write(gridCell(0, 0, 1), 0'i32)
 
 # "stay": face them but don't walk, even when far.
 heard(42, "monofuel", "wait here")
@@ -153,6 +156,87 @@ doAssert "policy.lua" in reloadLua()
 writeFile(dir / "policy.lua", "function update() end")
 doAssert reloadLua() == ""
 
+# A long task keeps a fresh budget every tick instead of running it down.
+doAssert setPolicy("Wayfarer", """
+started = false
+function update()
+  if not started then
+    started = true
+    task("long", function()
+      for i = 1, 40 do
+        for j = 1, 20000 do end
+        coroutine.yield()
+      end
+      finished = true
+    end)
+  end
+  tasks.step()
+end
+""") == ""
+discard drainLogs()
+step(45)
+doAssert evalLua("Wayfarer", "tostring(finished)") == "true", drainLogs()
+
+# Names, look target, inventory and drops reach Lua.
+setNames(0, "minecraft:air\nminecraft:stone\nminecraft:oak_log\nminecraft:chest")
+setNames(1, "minecraft:air\nminecraft:oak_log\nminecraft:stick")
+setup(10, 0)
+let f = folkSlot(0)
+world.write(f + FolkLookHit, 1'u8)
+world.write(f + FolkLookX, 3'i32)
+world.write(f + FolkLookY, 65'i32)
+world.write(f + FolkLookZ, -2'i32)
+world.write(f + FolkLookBlock, 2'i32)
+world.write(f + FolkInventory + 0 * 8, 1'i32)
+world.write(f + FolkInventory + 0 * 8 + 4, 3'i32)
+world.write(f + FolkInventory + 5 * 8, 2'i32)
+world.write(f + FolkInventory + 5 * 8 + 4, 1'i32)
+world.write(f + FolkDropCount, 1'i32)
+world.write(f + FolkDrops + DropItem, 1'i32)
+world.write(f + FolkDrops + DropCount, 2'i32)
+step()
+doAssert evalLua("Wayfarer", "me.look.block .. me.look.x") == "oak_log3"
+doAssert evalLua("Wayfarer", "countItem('_log$')") == "3"
+doAssert evalLua("Wayfarer", "inventory[2].slot .. inventory[2].item") == "5stick"
+doAssert evalLua("Wayfarer", "drops[1].item .. drops[1].count") == "oak_log2"
+doAssert evalLua("Wayfarer", "blockName(3) .. itemId('stick')") == "chest2"
+
+# Hands: mine, select a slot, deposit by item name.
+doAssert setPolicy("Wayfarer", "function update() mine() selectSlot(3) deposit('oak_log') end") == ""
+step()
+doAssert action[uint8](ActionMine) == 1
+doAssert action[int8](ActionSelectSlot) == 3
+doAssert action[uint8](ActionDeposit) == 1
+doAssert action[int32](ActionDepositItem) == 1
+doAssert setPolicy("Wayfarer", "function update() end") == ""
+step()
+doAssert action[uint8](ActionMine) == 0 and action[int8](ActionSelectSlot) == -1
+
+# World queries: queued for Java, answered through on_query.
+doAssert setPolicy("Wayfarer", "function on_query(id, r) memory.set('found', #r) end") == ""
+let qid = evalLua("Wayfarer", "query.findBlocks('*_log', 99)")
+doAssert pendingQueries() == 1
+let q = takeQuery()
+doAssert $q.id == qid and q.name == "*_log" and q.radius == 24 and q.folk == "Wayfarer"
+queryResult(q.id, "Wayfarer", "1,64,2;3,65,4")
+step()
+doAssert evalLua("Wayfarer", "memory.get('found')") == "2"
+
+# Memory persists to disk and survives a restart of the folk.
+discard evalLua("Wayfarer", "memory.set('chest', {x = 1, y = 64, z = -3})")
+policy.shutdown()
+doAssert fileExists(dir.parentDir / "memory" / "Wayfarer.json")
+policy.start(dir)
+addFolk("Wayfarer", 7)
+step()
+doAssert evalLua("Wayfarer", "memory.get('chest').z") == "-3"
+
+# Restarting never overwrites an edited Lua file.
+writeFile(dir / "policy.lua", "-- mine\nfunction update() end")
+policy.start(dir)
+doAssert readFile(dir / "policy.lua").startsWith("-- mine")
+
 policy.shutdown()
 removeDir(dir)
+removeDir(dir.parentDir / "memory")
 echo "ok"

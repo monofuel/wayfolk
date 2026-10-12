@@ -5,6 +5,9 @@
 const
   MaxFolks* = 16
   MaxPlayers* = 16
+  InventorySize* = 36
+  MaxDrops* = 16
+  MaxContainerSlots* = 54
 
   GridWidth* = 9   ## x, centered on the folk
   GridHeight* = 5  ## y, from two below the feet to two above
@@ -26,33 +29,76 @@ const
   FolkPitch* = 48
   FolkOnGround* = 52         ## uint8
   FolkHorizontalCollision* = 53
+  FolkLookHit* = 54          ## uint8, 1 when looking at a block within reach
+  FolkLookFace* = 55         ## uint8, face hit: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east
   FolkHealth* = 56           ## float32
-  FolkGrid* = 60             ## int32 block state ids (0 = any air), index x + z*W + y*W*D
-  FolkSlotSize* = FolkGrid + GridWidth * GridHeight * GridDepth * 4
+  FolkLookX* = 60            ## int32 block position
+  FolkLookY* = 64
+  FolkLookZ* = 68
+  FolkLookBlock* = 72        ## int32 block registry id
+  FolkSelectedSlot* = 76     ## int32 hotbar slot 0..8
+  FolkMining* = 80           ## float32 break progress 0..1
+  FolkDropCount* = 84        ## int32
+  FolkInventory* = 88        ## InventorySize x (item id int32, count int32)
+  FolkDrops* = FolkInventory + InventorySize * 8  ## MaxDrops x DropSize
+  FolkContainerCount* = FolkDrops + MaxDrops * 32  ## int32, slots of the looked-at container, -1 = none
+  FolkContainer* = FolkContainerCount + 8  ## MaxContainerSlots x (item id int32, count int32)
+  FolkGrid* = FolkContainer + MaxContainerSlots * 8  ## int32 block ids (0 = any air), index x + z*W + y*W*D
+  FolkSlotSize* = (FolkGrid + GridWidth * GridHeight * GridDepth * 4 + 7) div 8 * 8
+
+  DropPosX* = 0    ## float64, nearby dropped item
+  DropPosY* = 8
+  DropPosZ* = 16
+  DropItem* = 24   ## int32 item registry id
+  DropCount* = 28  ## int32
+  DropSize* = 32
 
   PlayerEntityId* = 0  ## int32
+  PlayerLookHit* = 4   ## uint8
   PlayerPosX* = 8      ## float64, feet
   PlayerPosY* = 16
   PlayerPosZ* = 24
-  PlayerSlotSize* = 32
+  PlayerLookX* = 32    ## int32 block position
+  PlayerLookY* = 36
+  PlayerLookZ* = 40
+  PlayerLookBlock* = 44  ## int32 block registry id
+  PlayerSlotSize* = 48
 
   FolksOffset* = HeaderSize
   PlayersOffset* = FolksOffset + MaxFolks * FolkSlotSize
   WorldBufferSize* = PlayersOffset + MaxPlayers * PlayerSlotSize
 
-  ActionForward* = 0  ## float32, -1..1
-  ActionStrafe* = 4   ## float32, -1..1
-  ActionYaw* = 8      ## float32, degrees
-  ActionPitch* = 12   ## float32, degrees
-  ActionJump* = 16    ## uint8
-  ActionSprint* = 17  ## uint8
-  ActionSneak* = 18   ## uint8
-  ActionSlotSize* = 24
+  ActionForward* = 0      ## float32, -1..1
+  ActionStrafe* = 4       ## float32, -1..1
+  ActionYaw* = 8          ## float32, degrees
+  ActionPitch* = 12       ## float32, degrees
+  ActionJump* = 16        ## uint8
+  ActionSprint* = 17      ## uint8
+  ActionSneak* = 18       ## uint8
+  ActionMine* = 19        ## uint8, held: keep breaking the looked-at block
+  ActionUse* = 20         ## uint8, one-shot right click on the looked-at block
+  ActionDeposit* = 21     ## uint8, one-shot: move items into the looked-at container
+  ActionSelectSlot* = 22  ## int8, hotbar slot to select, -1 keeps the current one
+  ActionWithdraw* = 23    ## uint8, one-shot: take items from the looked-at container
+  ActionDepositItem* = 24 ## int32 item id to deposit, 0 = everything
+  ActionWithdrawItem* = 28  ## int32 item id to take, 0 = everything
+  ActionCraft* = 32       ## uint8, one-shot: craft one batch of ActionCraftItem
+  ActionCraftItem* = 36   ## int32 item id to craft
+  ActionSwapFrom* = 40    ## int8 inventory slot (0..35) to swap into ActionSwapTo, -1 = none
+  ActionSwapTo* = 41      ## int8 hotbar slot (0..8)
+  ActionSlotSize* = 48
   ActionBufferSize* = MaxFolks * ActionSlotSize
+
+  ## Changes whenever the layout does; dev hot reload refuses a library whose
+  ## layout differs from the running Java code.
+  LayoutHash* = WorldBufferSize * 1_000_003 + FolkSlotSize * 10_007 +
+    PlayerSlotSize * 101 + ActionSlotSize * 7 + FolkGrid + FolkDrops + ActionDepositItem +
+    FolkContainer * 3 + ActionCraftItem * 5 + FolkLookFace * 11 + ActionSwapTo * 13
 
 static:
   doAssert FolkSlotSize mod 8 == 0
   doAssert PlayersOffset mod 8 == 0
+  doAssert FolkGrid mod 4 == 0
 
 type
   Buffer* = ptr UncheckedArray[byte]

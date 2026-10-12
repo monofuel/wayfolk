@@ -42,7 +42,8 @@ public class Wayfolk {
             DevApi.start(event.getServer());
         }
         logTickBridgeCost();
-        if (Folks.spawn(event.getServer(), DEFAULT_FOLK)) {
+        if (!(event.getServer() instanceof net.minecraft.gametest.framework.GameTestServer)
+                && Folks.spawn(event.getServer(), DEFAULT_FOLK)) {
             DevLog.info("spawned " + DEFAULT_FOLK);
         }
     }

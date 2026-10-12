@@ -1,0 +1,104 @@
+import
+  std/os,
+  bridge, policy
+
+var
+  worldBytes = newSeq[byte](WorldBufferSize)
+  actionBytes = newSeq[byte](ActionBufferSize)
+let
+  world = cast[Buffer](worldBytes[0].addr)
+  actions = cast[Buffer](actionBytes[0].addr)
+  dir = getTempDir() / ("wayfolk_navigation_" & $getCurrentProcessId())
+
+proc cell(dx, dy, dz: int): int =
+  ## Locate a block in the test snapshot.
+  folkSlot(0) + FolkGrid + ((dx + 4) + (dz + 4) * 9 + (dy + 2) * 81) * 4
+
+proc setup() =
+  ## Reset the folk on a flat stone floor.
+  zeroMem(worldBytes[0].addr, worldBytes.len)
+  world.write(HeaderFolkCount, 1'i32)
+  world.write(folkSlot(0) + FolkEntityId, 7'i32)
+  world.write(folkSlot(0) + FolkPosY, 64.0)
+  world.write(folkSlot(0) + FolkOnGround, 1'u8)
+  world.write(folkSlot(0) + FolkHorizontalCollision, 1'u8)
+  for dx in -4 .. 4:
+    for dz in -4 .. 4:
+      for dy in -2 .. -1:
+        world.write(cell(dx, dy, dz), 1'i32)
+
+policy.start(dir / "lua")
+setNames(0, "minecraft:air\nminecraft:stone")
+addFolk("Wayfarer", 7)
+
+setup()
+for dy in -2 .. -1:
+  world.write(cell(1, dy, 0), 0'i32)
+doAssert setPolicy("Wayfarer", "function update() walkTo(10, 0) end") == ""
+policy.tick(world, actions)
+doAssert actions.read[:float32](ActionForward) == 0
+doAssert actions.read[:uint8](ActionJump) == 0
+
+setup()
+for dy in 0 .. 2:
+  world.write(cell(1, dy, 0), 1'i32)
+doAssert setPolicy("Wayfarer", "function update() walkTo(0.5, 0, 0.1) end") == ""
+policy.tick(world, actions)
+doAssert actions.read[:float32](ActionForward) > 0
+doAssert actions.read[:uint8](ActionJump) == 0
+
+setup()
+world.write(cell(0, 0, 1), 1'i32)
+doAssert setPolicy("Wayfarer", "function update() walkTo(0, 10) end") == ""
+policy.tick(world, actions)
+doAssert actions.read[:uint8](ActionJump) == 1
+world.write(cell(0, 1, 1), 1'i32)
+policy.tick(world, actions)
+doAssert actions.read[:float32](ActionForward) == 0
+doAssert actions.read[:uint8](ActionJump) == 0
+
+setup()
+for dx in -4 .. 4:
+  for dy in 0 .. 2:
+    world.write(cell(dx, dy, 1), 1'i32)
+doAssert setPolicy("Wayfarer", """
+local started = false
+function update()
+  if not started then
+    started = true
+    task('walk', function() return goTo(0, 10, 1, 600, 64) end)
+  end
+  tasks.step()
+end
+function on_task_done(name, ok) done = ok end
+""") == ""
+for tick in 1 .. 110:
+  world.write(HeaderTick, tick.int64)
+  policy.tick(world, actions)
+  doAssert actions.read[:uint8](ActionJump) == 0
+doAssert evalLua("Wayfarer", "tostring(done)") == "false"
+doAssert evalLua("Wayfarer", "tasks.current() == nil") == "true"
+doAssert evalLua("Wayfarer", """
+local terrain = {{x=0,y=0,z=0,block='grass_block'}}
+for x=1,4 do for y=0,3 do terrain[#terrain+1]={x=x,y=y,z=0,block='stone'} end end
+local route = planRoute({{0,-1,0},{4,7,0}},terrain,{0,1,0},4.5,0.5,0.15,2)
+return route and route.climb == 2 and #route.steps == 4 and route.steps[4].y == 4
+""") == "true"
+doAssert evalLua("Wayfarer", "planRoute({}, {}, {}, 0, 0, 1, 0) == nil") == "true"
+setNames(0, "minecraft:air\nminecraft:stone\nminecraft:spruce_door")
+setup()
+world.write(cell(0, 0, 1), 2'i32)
+world.write(cell(0, 1, 1), 2'i32)
+world.write(folkSlot(0) + FolkLookHit, 1'u8)
+world.write(folkSlot(0) + FolkLookX, 0'i32)
+world.write(folkSlot(0) + FolkLookY, 65'i32)
+world.write(folkSlot(0) + FolkLookZ, 1'i32)
+world.write(folkSlot(0) + FolkLookBlock, 2'i32)
+doAssert setPolicy("Wayfarer", "function update() tasks.step() end") == ""
+doAssert evalLua("Wayfarer", "task('door', openDoorAhead); return true") == "true"
+for tick in 111 .. 112:
+  world.write(HeaderTick, tick.int64)
+  policy.tick(world, actions)
+doAssert actions.read[:uint8](ActionUse) == 1
+policy.shutdown()
+removeDir(dir)

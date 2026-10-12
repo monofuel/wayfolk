@@ -238,3 +238,13 @@ publishing {
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8' // Use the UTF-8 charset for Java compilation
 }
+
+tasks.register('testNativeLifecycle', JavaExec) {
+    dependsOn testClasses, buildNativeLoader
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.monofuel.wayfolk.NativeLifecycleTest'
+    args file('build/native/libwayfolk_loader.so').absolutePath,
+        file('build/native/libwayfolk.so').absolutePath
+}
+
+tasks.named('check') { dependsOn 'testNativeLifecycle' }

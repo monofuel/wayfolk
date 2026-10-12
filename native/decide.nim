@@ -104,8 +104,12 @@ proc shutdown*() =
     return
   jobs.send(DecisionJob(stop: true))
   joinThread(worker)
+  while results.tryRecv().dataAvailable:
+    discard
   jobs.close()
   results.close()
+  jobs = default(Channel[DecisionJob])
+  results = default(Channel[Decision])
   running = false
 
 proc ask*(job: DecisionJob) =
