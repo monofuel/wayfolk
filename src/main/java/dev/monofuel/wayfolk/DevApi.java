@@ -28,8 +28,7 @@ import org.slf4j.Logger;
 
 /**
  * Development API for coding agents: a JSON HTTP server on 127.0.0.1 that can
- * inspect and drive the running game. Only started in dev mode. Every request
- * runs on the server thread.
+ * inspect and drive the running game. Only started in dev mode.
  */
 public final class DevApi {
     private static final Logger LOGGER = LogUtils.getLogger();
@@ -38,6 +37,8 @@ public final class DevApi {
 
     private static HttpServer http;
     private static MinecraftServer server;
+    private static volatile JsonObject cachedStatus = new JsonObject();
+    private static volatile long statusTime;
 
     private DevApi() {}
 
@@ -52,6 +53,7 @@ public final class DevApi {
 
     public static void start(MinecraftServer mc) {
         server = mc;
+        updateStatus();
         int port = Integer.parseInt(System.getenv().getOrDefault("WAYFOLK_DEV_PORT", "25595"));
         try {
             http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
@@ -59,7 +61,8 @@ public final class DevApi {
             LOGGER.error("wayfolk: dev API could not bind 127.0.0.1:{}", port, e);
             return;
         }
-        route("/status", "GET", ex -> onServer(DevApi::status));
+        route("/status", "GET", ex -> cachedStatus());
+        route("/reload/status", "GET", ex -> ReloadCoordinator.status());
         route("/logs", "GET", ex -> logs(ex));
         route("/command", "POST", ex -> {
             String command = field(body(ex), "command");
@@ -75,13 +78,11 @@ public final class DevApi {
             JsonObject req = body(ex);
             String folk = field(req, "folk");
             String code = field(req, "code");
-            return onServer(() -> result(dev.monofuel.wayfolk.nim.Wayfolk.evalLua(folk, code)));
+            return onServer(() -> result(ReloadCoordinator.detached() ? "error: bot runtime paused for reload"
+                : dev.monofuel.wayfolk.nim.Wayfolk.evalLua(folk, code)));
         });
-        route("/reload/native", "POST", ex -> onServer(() -> result(DevMode.reload(server))));
-        route("/reload/lua", "POST", ex -> onServer(() -> {
-            String errors = dev.monofuel.wayfolk.nim.Wayfolk.reloadLua();
-            return result(errors.isEmpty() ? "lua reloaded" : errors);
-        }));
+        route("/reload/native", "POST", ex -> result(ReloadCoordinator.request("native")));
+        route("/reload/lua", "POST", ex -> result(ReloadCoordinator.request("lua")));
         http.start();
         DevLog.info("dev API on http://127.0.0.1:" + port);
     }
@@ -189,7 +190,21 @@ public final class DevApi {
         o.addProperty("bridge", Bridge.stats());
         o.addProperty("nativeReload", DevMode.nativeReload());
         o.addProperty("nativeGeneration", DevMode.generation());
+        o.add("reload", ReloadCoordinator.status());
         return o;
+    }
+
+    public static void updateStatus() {
+        if (server == null) return;
+        cachedStatus = status();
+        statusTime = System.nanoTime();
+    }
+
+    private static JsonObject cachedStatus() {
+        JsonObject value = cachedStatus.deepCopy();
+        value.add("reload", ReloadCoordinator.status());
+        value.addProperty("statusAgeMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - statusTime));
+        return value;
     }
 
     private static JsonObject logs(HttpExchange ex) {
@@ -266,7 +281,7 @@ public final class DevApi {
         server.getPlayerList().broadcastChatMessage(
             PlayerChatMessage.unsigned(player.getUUID(), text), player, ChatType.bind(ChatType.CHAT, player));
         DevLog.info("chat <" + from + "> " + text + " (dev API)");
-        dev.monofuel.wayfolk.nim.Wayfolk.onChat(player.getId(), from, text);
+        ReloadCoordinator.chat(player.getId(), from, text);
         return result("sent");
     }
 }

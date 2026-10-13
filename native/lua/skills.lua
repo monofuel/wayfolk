@@ -272,6 +272,7 @@ function goTo(x, z, dist, timeout, groundY)
   local planning = 0
   local waypoint = nil
   while distanceTo(x, z) > (dist or 1) or (groundY and (not me.onGround or math.abs(me.y - groundY) > 0.2)) do
+    if me.onGround then jobs.checkpoint({phase = "moving", target = {x = x, z = z}}) end
     if tick >= t then return false end
     local d = distanceTo(x, z)
     if d < bestDist - 0.3 then
@@ -325,8 +326,12 @@ end
 function mineAt(x, y, z, timeout, block)
   local t = tick + (timeout or 600)
   local aimed, off = false, 0
+  local original = block or blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
   while tick < t do
-    local name = block or blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
+    local present = blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
+    if present == "air" or (block and present and present ~= block) then return true end
+    if not original then original = present end
+    local name = block or present
     local height = name == "snow" and 0.0625 or 0.5
     lookAt(x + 0.5, y + height, z + 0.5)
     if lookingAt(x, y, z) then
@@ -335,7 +340,10 @@ function mineAt(x, y, z, timeout, block)
     elseif aimed then
       -- It was in sight and now something else is: it's broken.
       off = off + 1
-      if off >= 3 then return true end
+      if off >= 3 then
+        local found = regionBlocks(x, y, z, x, y, z)
+        return found ~= nil and (not found[1] or found[1].block ~= original)
+      end
     elseif me.look and clearable(me.look.block) then
       off = 0
       mine()
@@ -425,16 +433,23 @@ function pillarStep()
     log("pillar: jump didn't get high enough")
     return nil
   end
+  local material = blocks.name(0, -1, 0)
+  for _, stack in ipairs(inventory) do if stack.slot == slot then material = stack.item end end
+  jobs.intent({op = "temporary", x = x0, y = y0, z = z0, block = material})
   use()
   local ok = waitUntil(function()
     look(me.yaw, 90)
     return me.onGround and math.floor(me.y + 0.01) == y0 + 1
   end, 20)
   if not ok then
+    jobs.intent(nil)
     log(string.format("pillar: block not placed (y %.2f from %d, look %s)",
       me.y, y0, tostring(me.look and me.look.block)))
     return nil
   end
+  if blocks.name(0, -1, 0) ~= material then jobs.intent(nil); return nil end
+  jobs.confirmTemporary(x0, y0, z0, material)
+  jobs.checkpoint({phase = "pillar"})
   return x0, y0, z0
 end
 
@@ -458,7 +473,7 @@ function pillarDown(placed)
     if d >= 0.05 then move(math.min(0.3, d), 0) end
     return false
   end, 60) then return false end
-  for _ = 1, 8 do
+  for _ = 1, 64 do
     local x, y, z = math.floor(me.x), math.floor(me.y + 0.01) - 1, math.floor(me.z)
     if not placed[x .. "," .. y .. "," .. z] then return true end
     if not mineAt(x, y, z, 200) then return false end
@@ -466,6 +481,8 @@ function pillarDown(placed)
       return false
     end
     placed[x .. "," .. y .. "," .. z] = nil
+    jobs.forgetTemporary(x .. "," .. y .. "," .. z)
+    jobs.checkpoint({phase = "descending"})
   end
   return true
 end
@@ -495,6 +512,8 @@ function digDirt(n)
         if (name == "grass_block" or name == "dirt") and passable(dx, 0, dz) then
           if mineAt(fx + dx, fy - 1, fz + dz, 100) then
             table.insert(pits, {x = fx + dx, y = fy - 1, z = fz + dz})
+            jobs.confirmExcavation(fx + dx, fy - 1, fz + dz)
+            jobs.checkpoint({phase = "digging"})
           end
         end
       end
@@ -507,8 +526,14 @@ end
 -- Yielding: put dirt back into pits we dug, so the ground is left as found.
 function refillPits(pits)
   for _, p in ipairs(pits) do
+    local found = regionBlocks(p.x, p.y, p.z, p.x, p.y, p.z)
+    if not found then return false end
+    if found[1] and found[1].block ~= "snow" then
+      jobs.forgetExcavation(p.x .. "," .. p.y .. "," .. p.z)
+      goto continuePit
+    end
     local slot = hotbarSlot("^dirt$")
-    if not slot then return end
+    if not slot then return false end
     goTo(p.x + 0.5, p.z + 0.5, 2.5, 200)
     -- Aim at the top face of the block under the pit; using it places dirt
     -- in the pit.
@@ -519,8 +544,15 @@ function refillPits(pits)
     end, 30) then
       use()
       coroutine.yield()
-    end
+      local result = regionBlocks(p.x, p.y, p.z, p.x, p.y, p.z)
+      if result and result[1] and result[1].block == "dirt" then
+        jobs.forgetExcavation(p.x .. "," .. p.y .. "," .. p.z)
+        jobs.checkpoint({phase = "refilling"})
+      else return false end
+    else return false end
+    ::continuePit::
   end
+  return true
 end
 
 local function columnLogs(x, y, z, placed)

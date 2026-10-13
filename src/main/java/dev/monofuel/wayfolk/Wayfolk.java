@@ -38,6 +38,7 @@ public class Wayfolk {
     @SubscribeEvent
     public void onServerStarted(ServerStartedEvent event) {
         Folks.attach(event.getServer());
+        ReloadCoordinator.start();
         if (DevMode.api()) {
             DevApi.start(event.getServer());
         }
@@ -52,8 +53,8 @@ public class Wayfolk {
     public void onServerStopping(ServerStoppingEvent event) {
         DevApi.stop();
         LOGGER.info("wayfolk: bridge {}", Bridge.stats());
+        ReloadCoordinator.stop();
         Folks.despawnAll(event.getServer());
-        dev.monofuel.wayfolk.nim.Wayfolk.shutdown();
     }
 
     @SubscribeEvent
@@ -64,6 +65,7 @@ public class Wayfolk {
         try {
             DevMode.tick(event.getServer());
             Folks.tick(event.getServer());
+            if (event.getServer().getTickCount() % 20 == 0) DevApi.updateStatus();
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: tick failed", e);
         }
@@ -75,7 +77,7 @@ public class Wayfolk {
             return;
         }
         try {
-            dev.monofuel.wayfolk.nim.Wayfolk.playerJoined(
+            ReloadCoordinator.playerJoined(
                 event.getEntity().getId(), event.getEntity().getGameProfile().getName());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: playerJoined failed", e);
@@ -89,7 +91,7 @@ public class Wayfolk {
         }
         try {
             DevLog.info("chat <" + event.getUsername() + "> " + event.getRawText());
-            dev.monofuel.wayfolk.nim.Wayfolk.onChat(event.getPlayer().getId(), event.getUsername(), event.getRawText());
+            ReloadCoordinator.chat(event.getPlayer().getId(), event.getUsername(), event.getRawText());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: chat forwarding failed", e);
         }

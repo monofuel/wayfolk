@@ -2,13 +2,11 @@
 ## buffers. Lua can read the snapshot and set the folk's inputs, nothing else.
 
 import
-  std/[hashes, json, locks, math, monotimes, os, strutils, tables, times],
-  bridge, lua53, decide, navigation
+  std/[base64, hashes, json, locks, math, monotimes, os, sequtils, sets, strutils, tables, times],
+  bridge, lua53, decide, navigation, boundedjson
 from folks import nil
 
 const
-  InstrBudget = 200_000
-  ReloadEveryTicks = 20
   SaveMemoryEveryTicks = 100
   MaxQueryRadius = 24
   EyeHeight = 1.62
@@ -53,11 +51,14 @@ type
     policyOverride: string
     memory: JsonNode
     memoryDirty: bool
+    staging: bool
+    activeChat: Event
+    inChat: bool
+    decisionChats: Table[string, Event]
     invHash, dropsHash, playersHash: Hash
 
 var
   luaDir: string
-  stamps: seq[Time]
   folkByName: OrderedTable[string, Folk]
   playerNames: Table[int32, string]
   blockNames, itemNames: seq[string]
@@ -69,10 +70,19 @@ var
   cur: Folk
   world: Buffer
   tickNow: int64
-  ticksSinceReload, ticksSinceSave: int
+  ticksSinceSave: int
   lastPlayerCount: int
   profile: array[5, int64]
   profileTicks: int
+  activeBundle, candidateBundle: JsonNode
+  staged: OrderedTable[string, PState]
+  generation* = 1
+  checkpointRequested: bool
+  outstanding: Table[int, string]
+  writes: seq[string]
+  importQueue: seq[JsonNode]
+  restoredWorld: seq[byte]
+  logsOpen: bool
 
 const
   ProfileEveryTicks = 1200
@@ -84,15 +94,18 @@ template timed(phase: int, body: untyped) =
   profile[phase] += (getMonoTime() - t0).inNanoseconds
 
 initLock(eventLock)
-logs.open()
 
 proc log*(line: string) =
+  if not logsOpen:
+    logs.open()
+    logsOpen = true
   logs.send(line)
 
 proc pendingLogs*(): int =
-  logs.peek()
+  if logsOpen: logs.peek() else: 0
 
 proc takeLog*(): string =
+  if not logsOpen: return ""
   let (ok, line) = logs.tryRecv()
   if ok: line else: ""
 
@@ -127,37 +140,63 @@ proc shortName(names: seq[string], id: int32): string =
 proc absIndex(L: PState, idx: cint): cint =
   if idx < 0: L.gettop() + idx + 1 else: idx
 
-proc toJson(L: PState, idx: cint, depth = 0): JsonNode =
+proc toJsonValue(L: PState, idx: cint, depth: int, nodes: var int,
+    visiting: var HashSet[pointer]): JsonNode =
   let idx = L.absIndex(idx)
+  inc nodes
+  if nodes > 4096 or depth > 16:
+    raise newException(ValueError, "memory exceeds depth or node limit")
   case L.kind(idx)
   of TBOOLEAN: newJBool(L.toBool(idx))
   of TNUMBER:
     let n = L.toNumber(idx)
+    if classify(n) in {fcNan, fcInf, fcNegInf}:
+      raise newException(ValueError, "memory numbers must be finite")
     if n == floor(n) and abs(n) < 1e15: newJInt(n.int) else: newJFloat(n)
   of TSTRING: newJString(L.toString(idx))
   of TTABLE:
-    if depth > 4:
-      return newJNull()
-    var arr: seq[(int, JsonNode)]
+    let identity = L.toPointer(idx)
+    if identity in visiting:
+      raise newException(ValueError, "memory cannot contain cycles")
+    visiting.incl identity
+    defer: visiting.excl identity
+    var arr: Table[int, JsonNode]
     var obj = newJObject()
     L.pushnil()
     while L.next(idx) != 0:
-      let v = L.toJson(-1, depth + 1)
+      let v = L.toJsonValue(-1, depth + 1, nodes, visiting)
       if L.kind(-2) == TNUMBER:
-        arr.add((L.toInt(-2).int, v))
-      else:
+        let key = L.toInt(-2)
+        if key notin 1'i64 .. 4096'i64:
+          raise newException(ValueError, "memory array keys must be consecutive positive integers")
+        arr[key.int] = v
+      elif L.kind(-2) == TSTRING:
         obj[L.toString(-2)] = v
+      else:
+        raise newException(ValueError, "memory keys must be strings or array indices")
       L.pop()
     if obj.len == 0 and arr.len > 0:
       var j = newJArray()
       for i in 1 .. arr.len:
-        for (k, v) in arr:
-          if k == i:
-            j.add v
+        if i notin arr:
+          raise newException(ValueError, "memory array contains holes")
+        j.add arr[i]
       j
     else:
+      if arr.len > 0:
+        raise newException(ValueError, "memory cannot mix array and object keys")
       obj
-  else: newJNull()
+  of TNIL: newJNull()
+  else: raise newException(ValueError, "memory contains an unsupported value")
+
+proc toJson(L: PState, idx: cint): JsonNode =
+  var nodes: int
+  var visiting: HashSet[pointer]
+  let top = L.gettop()
+  try:
+    result = L.toJsonValue(idx, 2, nodes, visiting)
+  finally:
+    L.settop(top)
 
 proc pushJson(L: PState, node: JsonNode) =
   case node.kind
@@ -178,28 +217,43 @@ proc pushJson(L: PState, node: JsonNode) =
       L.setfield(-2, k.cstring)
 
 proc memoryPath(name: string): string =
+  if name.len notin 1 .. 64 or name.anyIt(it notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-'}):
+    raise newException(ValueError, "invalid folk name for persistent memory")
   luaDir.parentDir / "memory" / (name & ".json")
+
+proc memoryDocument(text: string): JsonNode =
+  result = parseBoundedJson(text, 65_536, 16, 4096)
+  if result.kind != JObject:
+    raise newException(ValueError, "persistent memory must be an object")
 
 proc loadMemory(folk: Folk) =
   folk.memory = newJObject()
   if luaDir == "":
     return
-  try:
-    let node = parseFile(memoryPath(folk.name))
-    if node.kind == JObject:
-      folk.memory = node
-  except CatchableError:
-    discard
+  let path = memoryPath(folk.name)
+  for candidate in [path, path & ".previous"]:
+    if not fileExists(candidate): continue
+    try:
+      if getFileSize(candidate) > 65_536:
+        raise newException(ValueError, "persistent memory exceeds 64 KiB limit")
+      folk.memory = memoryDocument(readFile(candidate))
+      folk.memoryDirty = candidate != path
+      return
+    except CatchableError as e:
+      log(folk.name & ": invalid memory record: " & e.msg)
 
 proc saveMemory(folk: Folk) =
   if luaDir == "" or not folk.memoryDirty:
     return
-  try:
-    createDir(memoryPath(folk.name).parentDir)
-    writeFile(memoryPath(folk.name), folk.memory.pretty)
-    folk.memoryDirty = false
-  except CatchableError as e:
-    log(folk.name & ": saving memory failed: " & e.msg)
+  writes.add $(%*{"path": memoryPath(folk.name), "contents": $folk.memory})
+  folk.memoryDirty = false
+
+proc pendingWrites*(): int = writes.len
+proc takeWrite*(): string =
+  if writes.len > 0:
+    result = writes[0]
+    writes.delete(0)
+    if writes.len == 0: writes = @[]
 
 # --- Lua API ---------------------------------------------------------------
 
@@ -207,18 +261,18 @@ proc folkF64(offset: int): float64 =
   world.read[:float64](cur.slot + offset)
 
 proc luaMove(L: PState): cint {.cdecl.} =
-  cur.action.forward = clamp(L.toNumber(1).float32, -1, 1)
-  cur.action.strafe = clamp(L.toNumber(2).float32, -1, 1)
+  cur.action.forward = clamp(L.toNumber(1), -1, 1).float32
+  cur.action.strafe = clamp(L.toNumber(2), -1, 1).float32
 
 proc luaLook(L: PState): cint {.cdecl.} =
-  cur.action.yaw = L.toNumber(1, cur.action.yaw).float32
-  cur.action.pitch = clamp(L.toNumber(2, cur.action.pitch).float32, -90, 90)
+  cur.action.yaw = (L.toNumber(1, cur.action.yaw) mod 360).float32
+  cur.action.pitch = clamp(L.toNumber(2, cur.action.pitch), -90, 90).float32
 
 proc luaLookAt(L: PState): cint {.cdecl.} =
   let
-    dx = L.toNumber(1) - folkF64(FolkPosX)
-    dy = L.toNumber(2) - (folkF64(FolkPosY) + EyeHeight)
-    dz = L.toNumber(3) - folkF64(FolkPosZ)
+    dx = L.coordinateNumber(1) - folkF64(FolkPosX)
+    dy = L.coordinateNumber(2) - (folkF64(FolkPosY) + EyeHeight)
+    dz = L.coordinateNumber(3) - folkF64(FolkPosZ)
   cur.action.yaw = radToDeg(arctan2(-dx, dz)).float32
   cur.action.pitch = (-radToDeg(arctan2(dy, sqrt(dx * dx + dz * dz)))).float32
 
@@ -289,12 +343,14 @@ proc luaSwapSlots(L: PState): cint {.cdecl.} =
   cur.action.swapTo = int8(clamp(L.toInt(2), 0, 8))
 
 proc luaSay(L: PState): cint {.cdecl.} =
+  if L.toString(1).len > 4096: raise newException(ValueError, "chat message exceeds size limit")
   try:
     folks.say(cur.name, L.toString(1))
   except CatchableError:
     discard
 
 proc luaReply(L: PState): cint {.cdecl.} =
+  if L.toString(1).len > 16_384: raise newException(ValueError, "reply hint exceeds size limit")
   ## reply(hint?): ask the chat LLM for one line, steered by `hint`.
   try:
     folks.reply(cur.name, L.toString(1))
@@ -302,12 +358,14 @@ proc luaReply(L: PState): cint {.cdecl.} =
     discard
 
 proc luaLog(L: PState): cint {.cdecl.} =
+  if L.toString(1).len > 4096: raise newException(ValueError, "log message exceeds size limit")
   try:
     log(cur.name & ": " & L.toString(1))
   except CatchableError:
     discard
 
 proc luaStatus(L: PState): cint {.cdecl.} =
+  if L.toString(1).len > 2048: raise newException(ValueError, "status exceeds size limit")
   ## status(text): what the folk is doing, shown to its chat brain.
   try:
     folks.setStatus(cur.name, L.toString(1))
@@ -317,14 +375,23 @@ proc luaStatus(L: PState): cint {.cdecl.} =
 proc luaDecide(L: PState): cint {.cdecl.} =
   ## decide(key, instructions, options, state) -> true if a request was sent.
   let key = L.toString(1)
+  if key.len notin 1 .. 128 or cur.pending.len >= 16:
+    raise newException(ValueError, "invalid decision key or too many pending decisions")
   if key in cur.pending or L.kind(3) != TTABLE:
     L.pushbool(false)
     return 1
   var job = DecisionJob(folk: cur.name, key: key,
     instructions: L.toString(2), state: L.toString(4))
+  if job.instructions.len > 16_384 or job.state.len > 16_384:
+    raise newException(ValueError, "decision input exceeds size limit")
+  var optionBytes: int
   L.pushnil()
   while L.next(3) != 0:
+    if job.options.len >= 128:
+      raise newException(ValueError, "decision options exceed 128 entries")
     job.options.add((L.toString(-2), L.toString(-1)))
+    optionBytes += job.options[^1][0].len + job.options[^1][1].len
+    if optionBytes > 32_768: raise newException(ValueError, "decision options exceed size limit")
     L.pop()
   if job.options.len == 0:
     L.pushbool(false)
@@ -332,6 +399,7 @@ proc luaDecide(L: PState): cint {.cdecl.} =
   try:
     decide.ask(job)
     cur.pending.add key
+    if cur.inChat: cur.decisionChats[key] = cur.activeChat
     L.pushbool(true)
   except CatchableError:
     L.pushbool(false)
@@ -340,24 +408,33 @@ proc luaDecide(L: PState): cint {.cdecl.} =
 proc luaFindBlocks(L: PState): cint {.cdecl.} =
   ## query.findBlocks(name, radius) -> request id; answered via on_query.
   ## `name` may use `*` as a wildcard, e.g. "*_log".
+  if L.kind(1) != TSTRING or L.toString(1).len > 256 or queries.len >= 64:
+    raise newException(ValueError, "invalid block query or too many queued queries")
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
     queries.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
       name: L.toString(1), radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
+    outstanding[id] = cur.name
   L.pushinteger(id)
   1
 
 proc luaRegion(L: PState): cint {.cdecl.} =
   ## query.region(x1, y1, z1, x2, y2, z2) -> request id; on_query gets every
   ## non-air block in the box as {x, y, z, block}. At most 16x16x16.
+  if queries.len >= 64:
+    raise newException(ValueError, "too many queued region queries")
   let id = nextQueryId
   inc nextQueryId
   var box: seq[string]
   for i in 1 .. 6:
     box.add $L.toInt(cint(i))
+  for i in 1 .. 3:
+    if abs(parseBiggestInt(box[i - 1]) - parseBiggestInt(box[i + 2])) >= 16:
+      raise newException(ValueError, "region sides must be at most 16 blocks")
   withLock eventLock:
     queries.add QueryReq(id: id, folk: cur.name, kind: "region", name: box.join(","))
+    outstanding[id] = cur.name
   L.pushinteger(id)
   1
 
@@ -417,8 +494,8 @@ proc luaPlanRoute(L: PState): cint {.cdecl.} =
       discard L.getfield(index, "block")
       terrain.blocks[(x, y, z)] = L.toString(-1)
       L.pop(2)
-    let route = navigation.planRoute(terrain, L.routeCell(3), L.toNumber(4),
-      L.toNumber(5), clamp(L.toNumber(6, 1), 0.15, 4), clamp(L.toInt(7).int, 0, 3))
+    let route = navigation.planRoute(terrain, L.routeCell(3), L.coordinateNumber(4),
+      L.coordinateNumber(5), clamp(L.toNumber(6, 1), 0.15, 4), clamp(L.toInt(7).int, 0, 3))
     if route.steps.len == 0:
       L.pushnil()
       return 1
@@ -458,11 +535,20 @@ proc luaMemoryGet(L: PState): cint {.cdecl.} =
   1
 
 proc luaMemorySet(L: PState): cint {.cdecl.} =
+  if L.kind(1) != TSTRING:
+    raise newException(ValueError, "memory keys must be strings")
   let key = L.toString(1)
+  if key.len notin 1 .. 128:
+    raise newException(ValueError, "memory keys must contain between 1 and 128 bytes")
+  var candidate = cur.memory.copy()
   if L.kind(2) == TNIL:
-    cur.memory.delete(key)
+    if candidate.hasKey(key):
+      candidate.delete(key)
   else:
-    cur.memory[key] = L.toJson(2)
+    candidate[key] = L.toJson(2)
+  if ($candidate).len > 65_536:
+    raise newException(ValueError, "memory exceeds 64 KiB limit")
+  cur.memory = memoryDocument($candidate)
   cur.memoryDirty = true
 
 proc luaMemoryKeys(L: PState): cint {.cdecl.} =
@@ -493,10 +579,18 @@ proc luaItemId(L: PState): cint {.cdecl.} =
   1
 
 proc gridIndex(L: PState): int =
+  if world == nil or cur.slot <= 0:
+    return -1
   let
-    dx = L.toInt(1).int + GridWidth div 2
-    dy = L.toInt(2).int + 2
-    dz = L.toInt(3).int + GridDepth div 2
+    x = L.toInt(1)
+    y = L.toInt(2)
+    z = L.toInt(3)
+  if x notin -4'i64 .. 4'i64 or y notin -2'i64 .. 2'i64 or z notin -4'i64 .. 4'i64:
+    return -1
+  let
+    dx = x.int + GridWidth div 2
+    dy = y.int + 2
+    dz = z.int + GridDepth div 2
   if dx notin 0 ..< GridWidth or dy notin 0 ..< GridHeight or dz notin 0 ..< GridDepth:
     return -1
   dx + dz * GridWidth + dy * GridWidth * GridDepth
@@ -519,18 +613,23 @@ proc luaBlockNameAt(L: PState): cint {.cdecl.} =
   if i < 0: L.pushnil() else: L.pushstring(blockNames.shortName(gridBlock(i)))
   1
 
-proc countHook(L: PState, ar: pointer) {.cdecl, stackTrace: off, lineTrace: off.} =
-  # lua_error longjmps out of this frame, so it must hold nothing Nim tracks.
-  L.pushcstring("instruction budget exceeded")
-  discard L.error()
-
 proc luaResetBudget(L: PState): cint {.cdecl.} =
   ## resetBudget(co): a fresh instruction budget for a coroutine about to be
   ## resumed. Coroutines keep the hook they were created with, and its count
   ## would otherwise run down across every tick of a long task.
   let co = L.tothread(1)
   if co != nil:
-    co.sethook(countHook, MASKCOUNT, InstrBudget)
+    co.hookThread()
+
+proc guardCallback(fn: CFunction) =
+  if cur == nil:
+    raise newException(ValueError, "Lua callback has no folk context")
+  if cur.staging and fn notin [luaMemoryGet, luaMemoryKeys, luaBlockName,
+      luaItemName, luaBlockId, luaItemId, luaBlockAt, luaBlockSolid,
+      luaBlockNameAt, luaResetBudget]:
+    raise newException(ValueError, "bootstrap may only read the snapshot and memory")
+
+callbackGuard = guardCallback
 
 proc registerApi(L: PState) =
   L.register("move", luaMove)
@@ -577,31 +676,59 @@ proc registerApi(L: PState) =
 proc filePath(name: string): string =
   luaDir / name
 
-proc fileStamps(): seq[Time] =
-  for (name, _) in DefaultFiles:
-    try:
-      result.add getLastModificationTime(filePath(name))
-    except OSError:
-      result.add Time()
+proc pushWorld(L: PState, playerCount: int)
 
-proc newState(folk: Folk): (PState, string) =
+proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
   let L = newstate()
-  L.openSandbox()
-  L.registerApi()
-  for (name, fallback) in DefaultFiles:
-    var code = fallback
-    if name == "policy.lua" and folk.policyOverride != "":
-      code = folk.policyOverride
-    elif luaDir != "":
-      try:
-        code = readFile(filePath(name))
-      except IOError:
-        discard
-    let err = L.load(code, name)
-    if err != "":
-      L.close()
-      return (nil, err)
-  (L, "")
+  if L == nil:
+    return (nil, "could not allocate Lua state")
+  let previous = cur
+  let context = Folk(name: folk.name, entityId: folk.entityId,
+    slot: folk.slot, memory: folk.memory.copy(), staging: true)
+  cur = context
+  defer: cur = previous
+  try:
+    L.budget()
+    L.openSandbox()
+    L.registerApi()
+    if world != nil and folk.slot > 0:
+      pushWorld(L, lastPlayerCount)
+    else:
+      L.createtable(0, 2)
+      L.pushstring(folk.name)
+      L.setfield(-2, "name")
+      L.setglobal("me")
+      for name in ["inventory", "drops", "players"]:
+        L.createtable(0, 0)
+        L.setglobal(name.cstring)
+      L.pushinteger(0)
+      L.setglobal("tick")
+    for (name, fallback) in DefaultFiles:
+      var code = fallback
+      if name == "policy.lua" and folk.policyOverride != "":
+        code = folk.policyOverride
+      elif bundle != nil:
+        code = bundle[name].getStr()
+      elif activeBundle != nil:
+        code = activeBundle[name].getStr()
+      elif luaDir != "":
+        try:
+          code = readFile(filePath(name))
+        except IOError:
+          discard
+      let err = L.load(code, name)
+      if err != "":
+        raise newException(LuaError, name & ": " & err)
+    for name in ["update", "on_chat", "on_decision", "on_query", "on_task_done"]:
+      let kind = L.getglobal(name.cstring)
+      L.pop()
+      if kind != TFUNCTION and (name == "update" or kind != TNIL):
+        raise newException(LuaError, name & " must be a function")
+    L.budget(0)
+    result = (L, "")
+  except CatchableError as e:
+    L.close()
+    result = (nil, e.msg)
 
 proc rebuild(folk: Folk) =
   let (L, err) = newState(folk)
@@ -618,6 +745,9 @@ proc start*(dir: string) =
   ## still matches the default written last time (recorded in `.defaults`),
   ## so edited files are never touched.
   luaDir = dir
+  if not logsOpen:
+    logs.open()
+    logsOpen = true
   if luaDir == "":
     return
   createDir(luaDir)
@@ -639,16 +769,39 @@ proc start*(dir: string) =
       writeFile(path, code)
       record[name] = newJString($hash(code))
   writeFile(recordPath, record.pretty)
-  stamps = fileStamps()
+  activeBundle = newJObject()
+  for (name, fallback) in DefaultFiles:
+    activeBundle[name] = %(if fileExists(filePath(name)): readFile(filePath(name)) else: fallback)
 
 proc shutdown*() =
   for folk in folkByName.values:
     folk.saveMemory()
     if folk.L != nil:
       folk.L.close()
-  folkByName.clear()
+  folkByName = default(OrderedTable[string, Folk])
   withLock eventLock:
-    queries.setLen(0)
+    queries = @[]
+    outstanding = default(Table[int, string])
+  for L in staged.values: L.close()
+  staged = default(OrderedTable[string, PState])
+  candidateBundle = nil
+  activeBundle = nil
+  world = nil
+  cur = nil
+  checkpointRequested = false
+  playerNames = default(Table[int32, string])
+  blockNames = @[]
+  itemNames = @[]
+  blockIds = default(Table[string, int32])
+  itemIds = default(Table[string, int32])
+  importQueue = @[]
+  restoredWorld = @[]
+  luaDir = ""
+  if logsOpen:
+    while logs.tryRecv().dataAvailable: discard
+    logs.close()
+    logs = default(Channel[string])
+    logsOpen = false
 
 proc addFolk*(name: string, entityId: int32) =
   let folk = Folk(name: name, entityId: entityId)
@@ -669,8 +822,10 @@ proc setPolicy*(name, code: string): string =
   if name notin folkByName:
     return "no folk named " & name
   let folk = folkByName[name]
+  let previous = folk.policyOverride
   folk.policyOverride = code
   folk.rebuild()
+  if folk.lastError != "": folk.policyOverride = previous
   folk.lastError
 
 proc playerJoined*(id: int32, name: string) =
@@ -686,6 +841,8 @@ proc heard*(senderId: int32, sender, text: string) =
         sender: sender, text: text)
 
 proc deliverDecision*(d: Decision) =
+  if d.generation != 0 and d.generation != generation:
+    return
   if d.folk notin folkByName:
     return
   let folk = folkByName[d.folk]
@@ -693,6 +850,7 @@ proc deliverDecision*(d: Decision) =
   if i >= 0:
     folk.pending.delete(i)
   if d.error != "":
+    folk.decisionChats.del(d.key)
     log(d.folk & ": decide(" & d.key & ") failed: " & d.error)
     return
   withLock eventLock:
@@ -710,30 +868,165 @@ proc takeQuery*(): QueryReq =
 
 proc queryResult*(id: int, folkName, results: string) =
   ## Java's answer to a query: "x,y,z;x,y,z".
-  if folkName notin folkByName:
+  if folkName notin folkByName or outstanding.getOrDefault(id) != folkName:
     return
+  outstanding.del(id)
   withLock eventLock:
     folkByName[folkName].events.add Event(kind: ekQuery, queryId: id, results: results)
 
+proc cancelLua*() =
+  for L in staged.values: L.close()
+  staged.clear()
+  candidateBundle = nil
+
+proc prepareLua*(bundle: string) =
+  cancelLua()
+  let candidate = parseBoundedJson(bundle, 4_194_304, 4, 16)
+  if candidate.kind != JObject or candidate.len != DefaultFiles.len:
+    raise newException(ValueError, "reload requires the complete four-file Lua bundle")
+  for (name, _) in DefaultFiles:
+    if not candidate.hasKey(name) or candidate[name].kind != JString or candidate[name].getStr().len > 262_144:
+      raise newException(ValueError, "invalid or oversized Lua bundle: " & name)
+  candidateBundle = candidate
+
+proc stageLua*(): bool =
+  if candidateBundle == nil:
+    raise newException(ValueError, "no Lua bundle prepared")
+  for folk in folkByName.values:
+    if folk.name notin staged:
+      let (L, error) = newState(folk, candidateBundle)
+      if error != "":
+        cancelLua()
+        raise newException(ValueError, folk.name & ": " & error)
+      staged[folk.name] = L
+      return false
+  if staged.len != folkByName.len:
+    cancelLua()
+    raise newException(ValueError, "folk roster changed during reload")
+  true
+
+proc requestCheckpoint*() =
+  checkpointRequested = true
+  for folk in folkByName.values:
+    if folk.L != nil:
+      folk.L.pushbool(true)
+      folk.L.setglobal("reloadRequested")
+
+proc checkpointsReady*(): bool =
+  result = true
+  for folk in folkByName.values:
+    if folk.L != nil:
+      cur = folk
+      folk.L.budget()
+      try:
+        if folk.L.eval("reload_ready()") != "true": result = false
+      finally:
+        folk.L.budget(0)
+        cur = nil
+
+proc resumeReload*() =
+  checkpointRequested = false
+  for folk in folkByName.values:
+    if folk.L != nil:
+      cur = folk
+      folk.L.budget()
+      try:
+        discard folk.L.eval("reload_abort()")
+      finally:
+        folk.L.budget(0)
+        cur = nil
+
+proc commitLua*() =
+  if staged.len != folkByName.len or candidateBundle == nil or not checkpointsReady():
+    raise newException(ValueError, "Lua reload has not reached a safe checkpoint")
+  inc generation
+  decide.setGeneration(generation)
+  folks.setGeneration(generation)
+  outstanding.clear()
+  queries.setLen(0)
+  for name, folk in folkByName.mpairs:
+    let previous = folk.L
+    folk.L = staged[name]
+    if previous != nil: previous.close()
+    folk.invHash = 0
+    folk.dropsHash = 0
+    folk.playersHash = 0
+    folk.lastError = ""
+    folk.events.keepItIf(it.kind != ekQuery and it.kind != ekDecision)
+    for event in folk.decisionChats.values:
+      folk.events.insert(event, 0)
+    folk.decisionChats.clear()
+    folk.pending.setLen(0)
+  activeBundle = candidateBundle
+  candidateBundle = nil
+  staged.clear()
+  checkpointRequested = false
+
 proc reloadLua*(): string =
   ## Rebuilds every folk's Lua state now. Returns the errors, if any.
-  stamps = fileStamps()
-  for folk in folkByName.values:
-    folk.rebuild()
-    if folk.lastError != "":
-      result.add folk.name & ": " & folk.lastError & "\n"
+  result = "Lua reload requires the reload coordinator"
 
-proc checkReload() =
-  if luaDir == "":
-    return
-  let now = fileStamps()
-  if now == stamps:
-    return
-  stamps = now
+proc exportState*(): JsonNode =
+  if not checkpointsReady():
+    raise newException(ValueError, "bots have not reached checkpoints")
+  result = %*{"bundle": activeBundle, "folks": [], "players": [],
+    "blocks": blockNames, "items": itemNames, "nextQueryId": nextQueryId,
+    "directory": luaDir, "writes": writes, "world": ""}
+  if world != nil:
+    var bytes = newSeq[byte](WorldBufferSize)
+    copyMem(bytes[0].addr, world, bytes.len)
+    result["world"] = %encode(bytes)
   for folk in folkByName.values:
+    result["folks"].add %*{"name": folk.name, "entityId": folk.entityId,
+      "memory": folk.memory, "override": folk.policyOverride, "events": folk.events,
+      "pending": folk.pending, "decisionChats": folk.decisionChats}
+  for id, name in playerNames:
+    result["players"].add %*{"id": id, "name": name}
+
+proc importState*(node: JsonNode) =
+  if not logsOpen:
+    logs.open()
+    logsOpen = true
+  activeBundle = node["bundle"]
+  if activeBundle == nil or activeBundle.kind == JNull:
+    activeBundle = newJObject()
+    for (name, code) in DefaultFiles: activeBundle[name] = %code
+  luaDir = node["directory"].getStr()
+  setNames(0, node["blocks"].to(seq[string]).join("\n"))
+  setNames(1, node["items"].to(seq[string]).join("\n"))
+  for value in node["players"]:
+    playerNames[value["id"].getInt().int32] = value["name"].getStr()
+  nextQueryId = node["nextQueryId"].getInt()
+  writes = node["writes"].to(seq[string])
+  importQueue = node["folks"].elems
+  if node["world"].getStr() != "":
+    let decoded = decode(node["world"].getStr())
+    if decoded.len != WorldBufferSize:
+      raise newException(ValueError, "invalid world snapshot length")
+    restoredWorld = newSeq[byte](WorldBufferSize)
+    copyMem(restoredWorld[0].addr, decoded[0].unsafeAddr, WorldBufferSize)
+    world = cast[Buffer](restoredWorld[0].addr)
+    lastPlayerCount = clamp(world.read[:int32](HeaderPlayerCount).int, 0, MaxPlayers)
+
+proc restoreStep*(): bool =
+  if importQueue.len > 0:
+    let value = importQueue[0]
+    let name = value["name"].getStr()
+    let folk = Folk(name: name, entityId: value["entityId"].getInt().int32,
+      memory: value["memory"].copy(), memoryDirty: true,
+      policyOverride: value["override"].getStr(), events: value["events"].to(seq[Event]),
+      pending: value["pending"].to(seq[string]), decisionChats: value["decisionChats"].to(Table[string, Event]))
+    if world != nil:
+      for i in 0 ..< clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks):
+        if world.read[:int32](folkSlot(i) + FolkEntityId) == folk.entityId:
+          folk.slot = folkSlot(i)
     folk.rebuild()
-    if folk.lastError == "":
-      log(folk.name & ": reloaded Lua policy")
+    if folk.L == nil:
+      raise newException(ValueError, name & ": " & folk.lastError)
+    folkByName[name] = folk
+    importQueue.delete(0)
+    return false
+  true
 
 # --- Per tick ---------------------------------------------------------------
 
@@ -784,12 +1077,12 @@ proc entry(L: PState, i: int, nrec: cint) =
 proc truncate(L: PState, count: int) =
   ## Removes entries past `count` from the array on top of the stack.
   var i = count + 1
-  while L.geti(-1, i) != TNIL:
+  while i <= MaxContainerSlots and L.geti(-1, i) != TNIL:
     L.pop()
     L.pushnil()
     L.seti(-2, i)
     inc i
-  L.pop()
+  if i <= MaxContainerSlots: L.pop()
 
 proc isGlobalTable(L: PState, name: cstring): bool =
   result = L.getglobal(name) == TTABLE
@@ -900,7 +1193,7 @@ proc pushWorld(L: PState, playerCount: int) =
         inc n
     L.setglobal("inventory")
 
-  let dropCount = min(world.read[:int32](s + FolkDropCount).int, MaxDrops)
+  let dropCount = clamp(world.read[:int32](s + FolkDropCount).int, 0, MaxDrops)
   let dropsHash = regionHash(s + FolkDropCount, 4) !& regionHash(s + FolkDrops, dropCount * DropSize)
   if dropsHash != cur.dropsHash or not L.isGlobalTable("drops"):
     cur.dropsHash = dropsHash
@@ -918,9 +1211,7 @@ proc callGlobal(folk: Folk, fn: string, nargs: int): bool =
   ## Calls a global Lua function with `nargs` values already pushed on top of
   ## it. Skips quietly if the policy doesn't define it. False on error.
   let L = folk.L
-  L.sethook(countHook, MASKCOUNT, InstrBudget)
   let err = L.call(nargs)
-  L.sethook(nil, 0, 0)
   if err != "":
     folk.fail(fn & ": " & err)
     return false
@@ -933,6 +1224,9 @@ proc prepare(L: PState, fn: string): bool =
   true
 
 proc pushResults(L: PState, results: string) =
+  if results.startsWith("error:"):
+    L.pushbool(false)
+    return
   L.createtable(0, 0)
   var n = 1
   for part in results.split(';'):
@@ -961,6 +1255,12 @@ proc runFolk(folk: Folk, playerCount: int) =
   if L == nil:
     return
   cur = folk
+  L.budget()
+  defer:
+    L.budget(0)
+    L.settop(0)
+    cur = nil
+    folk.inChat = false
   timed(2):
     pushWorld(L, playerCount)
   var events: seq[Event]
@@ -971,15 +1271,19 @@ proc runFolk(folk: Folk, playerCount: int) =
     case e.kind
     of ekChat:
       if L.prepare("on_chat"):
+        folk.activeChat = e
+        folk.inChat = true
         L.pushinteger(e.senderId)
         L.pushstring(e.sender)
         L.pushstring(e.text)
         discard folk.callGlobal("on_chat", 3)
+        folk.inChat = false
     of ekDecision:
       if L.prepare("on_decision"):
         L.pushstring(e.key)
         L.pushstring(e.choice)
         discard folk.callGlobal("on_decision", 2)
+      folk.decisionChats.del(e.key)
     of ekQuery:
       if L.prepare("on_query"):
         L.pushinteger(e.queryId)
@@ -1005,11 +1309,16 @@ proc evalLua*(folkName, code: string): string =
   if world == nil or folk.slot == 0:
     return "error: no snapshot yet"
   cur = folk
-  pushWorld(folk.L, lastPlayerCount)
-  folk.L.sethook(countHook, MASKCOUNT, InstrBudget)
-  result = folk.L.eval(code)
-  folk.L.sethook(nil, 0, 0)
-  cur = nil
+  folk.L.budget()
+  try:
+    pushWorld(folk.L, lastPlayerCount)
+    result = folk.L.eval(code)
+  except CatchableError as e:
+    result = "error: " & e.msg
+  finally:
+    folk.L.budget(0)
+    folk.L.settop(0)
+    cur = nil
 
 proc writeAction(actions: Buffer, i: int, a: Action) =
   let s = actionSlot(i)
@@ -1038,11 +1347,6 @@ proc tick*(worldBuf, actions: Buffer) =
   timed(0):
     for d in decide.poll():
       deliverDecision(d)
-  inc ticksSinceReload
-  if ticksSinceReload >= ReloadEveryTicks:
-    ticksSinceReload = 0
-    timed(1):
-      checkReload()
   inc profileTicks
   if profileTicks >= ProfileEveryTicks:
     var line = "profile per tick:"
@@ -1058,8 +1362,8 @@ proc tick*(worldBuf, actions: Buffer) =
       folk.saveMemory()
 
   let
-    folkCount = min(world.read[:int32](HeaderFolkCount).int, MaxFolks)
-    playerCount = min(world.read[:int32](HeaderPlayerCount).int, MaxPlayers)
+    folkCount = clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks)
+    playerCount = clamp(world.read[:int32](HeaderPlayerCount).int, 0, MaxPlayers)
   lastPlayerCount = playerCount
   for i in 0 ..< folkCount:
     let
@@ -1072,7 +1376,11 @@ proc tick*(worldBuf, actions: Buffer) =
     for folk in folkByName.values:
       if folk.entityId == id:
         folk.slot = slot
-        folk.runFolk(playerCount)
+        try:
+          folk.runFolk(playerCount)
+        except CatchableError as e:
+          folk.fail(e.msg)
+          folk.action = action
         action = folk.action
         break
     writeAction(actions, i, action)

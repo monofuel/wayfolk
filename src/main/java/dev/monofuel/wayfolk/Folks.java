@@ -43,6 +43,7 @@ public final class Folks {
 
     /** Returns false if the name is taken. */
     public static boolean spawn(MinecraftServer server, String name) {
+        if (ReloadCoordinator.detached()) throw new IllegalStateException("Wayfolk reload in progress; spawn after it finishes");
         if (FOLKS.containsKey(name) || server.getPlayerList().getPlayerByName(name) != null) {
             return false;
         }
@@ -61,6 +62,7 @@ public final class Folks {
 
     /** Returns false if there is no folk with that name. */
     public static boolean despawn(MinecraftServer server, String name) {
+        if (ReloadCoordinator.detached()) throw new IllegalStateException("Wayfolk reload in progress; despawn after it finishes");
         FolkPlayer player = FOLKS.remove(name);
         if (player == null) {
             return false;
@@ -87,11 +89,18 @@ public final class Folks {
 
     /** Stops the native side (Lua states, worker threads); folks stay in the world. */
     public static void detach(MinecraftServer server) {
-        for (FolkPlayer folk : FOLKS.values()) {
-            folk.slot = -1;
-        }
+        pause();
         dev.monofuel.wayfolk.nim.Wayfolk.shutdown();
     }
+
+    public static void pause() {
+        for (FolkPlayer folk : FOLKS.values()) {
+            folk.slot = -1;
+            folk.neutralize();
+        }
+    }
+
+    public static void resume() { ReloadCoordinator.flushHumanEvents(); }
 
     public static void despawnAll(MinecraftServer server) {
         for (String name : names().toArray(new String[0])) {
@@ -121,6 +130,7 @@ public final class Folks {
 
     /** Runs the Nim brain and delivers finished LLM replies. Called every server tick. */
     public static void tick(MinecraftServer server) {
+        if (ReloadCoordinator.detached()) { pause(); return; }
         respawnDead(server);
         Bridge.tick(server, FOLKS.values());
         Queries.answerPending();

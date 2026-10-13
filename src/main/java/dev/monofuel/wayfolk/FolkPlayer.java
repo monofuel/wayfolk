@@ -62,14 +62,21 @@ public class FolkPlayer extends ServerPlayer {
     private void applyActions() {
         ByteBuffer actions = Bridge.actions();
         if (slot < 0 || actions == null) {
-            stopMining();
+            neutralize();
             return;
         }
         int a = slot * Bridge.ACTION_SLOT_SIZE;
         float yaw = actions.getFloat(a + Bridge.ACTION_YAW);
         float pitch = actions.getFloat(a + Bridge.ACTION_PITCH);
-        zza = actions.getFloat(a + Bridge.ACTION_FORWARD);
-        xxa = actions.getFloat(a + Bridge.ACTION_STRAFE);
+        float forward = actions.getFloat(a + Bridge.ACTION_FORWARD);
+        float strafe = actions.getFloat(a + Bridge.ACTION_STRAFE);
+        if (!Float.isFinite(yaw) || !Float.isFinite(pitch) || !Float.isFinite(forward)
+                || !Float.isFinite(strafe) || Math.abs(pitch) > 90 || Math.abs(forward) > 1 || Math.abs(strafe) > 1) {
+            neutralize();
+            return;
+        }
+        zza = forward;
+        xxa = strafe;
         setYRot(yaw);
         setYHeadRot(yaw);
         setYBodyRot(yaw);
@@ -110,6 +117,19 @@ public class FolkPlayer extends ServerPlayer {
         if (actions.get(a + Bridge.ACTION_CRAFT) != 0) {
             craft(actions.getInt(a + Bridge.ACTION_CRAFT_ITEM));
         }
+    }
+
+    void neutralize() {
+        zza = 0;
+        xxa = 0;
+        setJumping(false);
+        setSprinting(false);
+        setShiftKeyDown(false);
+        stopMining();
+    }
+
+    public boolean inputsNeutral() {
+        return zza == 0 && xxa == 0 && !jumping && !isSprinting() && !isShiftKeyDown();
     }
 
     /** Keeps breaking the looked-at block with survival timing. */

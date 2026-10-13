@@ -2,8 +2,8 @@
 ## output on a worker thread.
 
 import
-  std/[json, os],
-  openai_leap
+  std/[json, locks, os],
+  openai_leap, modelgate, boundedjson
 
 const
   DefaultBaseUrl = "http://10.11.2.22:1234/v1"
@@ -14,18 +14,27 @@ type
   DecisionJob* = object
     stop: bool
     folk*, key*, instructions*, state*: string
-    options*: seq[(string, string)]
+    options*: seq[tuple[key, description: string]]
+    generation*: int
 
   Decision* = object
     folk*, key*, choice*, error*: string
+    generation*: int
 
-  Config = tuple[baseUrl, apiKey, model, reasoning: string]
+  Config = tuple[baseUrl, apiKey, model, reasoning: string, timeout: int]
 
 var
   jobs: Channel[DecisionJob]
   results: Channel[Decision]
   worker: Thread[Config]
   running: bool
+  gate: ModelGate
+  generation* = 1
+
+gate.initialize()
+
+proc `%`(value: tuple[key, description: string]): JsonNode =
+  %*{"key": value.key, "description": value.description}
 
 proc requestBody(cfg: Config, job: DecisionJob): string =
   var keys = newJArray()
@@ -35,6 +44,7 @@ proc requestBody(cfg: Config, job: DecisionJob): string =
     described.add "- " & key & ": " & desc & "\n"
   var body = %*{
     "model": cfg.model,
+    "max_tokens": 256,
     "messages": [
       {"role": "system", "content": "You make decisions for " & job.folk &
         ", a player in a Minecraft world. " & job.instructions},
@@ -60,50 +70,107 @@ proc requestBody(cfg: Config, job: DecisionJob): string =
   $body
 
 proc answer(api: OpenAiApi, cfg: Config, job: DecisionJob): Decision =
-  result = Decision(folk: job.folk, key: job.key)
+  result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
     let
       resp = api.post("/chat/completions", requestBody(cfg, job))
-      content = parseJson(resp.body)["choices"][0]["message"]["content"].getStr
-      choice = parseJson(content)["choice"].getStr
+      content = parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]["content"].getStr
+      choice = parseBoundedJson(content, 16_384, 16, 256)["choice"].getStr
     for (key, _) in job.options:
       if key == choice:
         result.choice = choice
         return
     result.error = "model chose an unknown option: " & choice
-  except CatchableError as e:
+  except Exception as e:
     result.error = e.msg
 
 proc workerLoop(cfg: Config) {.thread.} =
-  let api = newOpenAiApi(cfg.baseUrl, cfg.apiKey)
-  while true:
-    let job = jobs.recv()
-    if job.stop:
-      break
-    results.send(api.answer(cfg, job))
-  api.close()
+  var api: OpenAiApi
+  try:
+    api = newOpenAiApi(cfg.baseUrl, cfg.apiKey, curlTimeout = cfg.timeout)
+    withLock gate.lock:
+      gate.ready = true
+    while true:
+      var job: DecisionJob
+      var received, stopping: bool
+      withLock gate.lock:
+        stopping = gate.stopping
+        if not stopping and not gate.paused:
+          let item = jobs.tryRecv()
+          received = item.dataAvailable
+          if received:
+            job = item.msg
+            received = job.generation == gate.generation
+            gate.active = received
+      if stopping:
+        break
+      if not received:
+        sleep(5)
+        continue
+      try:
+        results.send(api.answer(cfg, job))
+      finally:
+        withLock gate.lock:
+          gate.active = false
+  except Exception as e:
+    gate.markFailed(e.msg)
+  finally:
+    if api != nil:
+      try:
+        api.close()
+      except Exception as e:
+        gate.markFailed(e.msg)
+    withLock gate.lock:
+      gate.active = false
 
 proc start*() =
   ## Configured from WAYFOLK_LLM_BASE_URL, WAYFOLK_LLM_API_KEY,
   ## WAYFOLK_DECIDE_MODEL and WAYFOLK_DECIDE_REASONING.
   if running:
     return
+  let timeout = requestTimeout()
   jobs.open()
   results.open()
+  gate.reset()
   let cfg: Config = (
     baseUrl: getEnv("WAYFOLK_LLM_BASE_URL", DefaultBaseUrl),
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
     model: getEnv("WAYFOLK_DECIDE_MODEL", DefaultModel),
-    reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning)
+    reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning), timeout: timeout
   )
-  createThread(worker, workerLoop, cfg)
+  try:
+    createThread(worker, workerLoop, cfg)
+  except Exception:
+    jobs.close()
+    results.close()
+    jobs = default(Channel[DecisionJob])
+    results = default(Channel[Decision])
+    raise
   running = true
+
+proc requestQuiescence*() = gate.pause()
+proc workerReady*(): bool = not running or gate.ready()
+proc workerFault*(): string = gate.failureMessage()
+proc setGeneration*(value: int) =
+  withLock gate.lock:
+    generation = value
+    gate.generation = value
+proc quiescent*(): bool = not running or gate.quiet()
+proc resume*() = gate.resume()
+proc requestStop*() =
+  if running: gate.stop()
+proc stopped*(): bool = not running or not worker.running()
 
 proc shutdown*() =
   if not running:
     return
-  jobs.send(DecisionJob(stop: true))
+  gate.pause()
+  gate.stop()
+  if worker.running():
+    raise newException(ValueError, "decision worker shutdown is still pending")
   joinThread(worker)
+  while jobs.tryRecv().dataAvailable:
+    discard
   while results.tryRecv().dataAvailable:
     discard
   jobs.close()
@@ -114,7 +181,12 @@ proc shutdown*() =
 
 proc ask*(job: DecisionJob) =
   if running:
-    jobs.send(job)
+    if jobs.peek() >= 64: raise newException(ValueError, "decision queue is full")
+    let fault = workerFault()
+    if fault != "": raise newException(ValueError, fault)
+    var tagged = job
+    tagged.generation = generation
+    jobs.send(tagged)
 
 proc poll*(): seq[Decision] =
   ## Finished decisions, without blocking.
@@ -125,4 +197,30 @@ proc poll*(): seq[Decision] =
     if not ok:
       break
     result.add d
+
+proc exportState*(): JsonNode =
+  if not quiescent():
+    raise newException(ValueError, "decision worker is not quiescent")
+  result = %*{"jobs": [], "results": []}
+  var pending: seq[DecisionJob]
+  while true:
+    let item = jobs.tryRecv()
+    if not item.dataAvailable: break
+    pending.add item.msg
+    result["jobs"].add %item.msg
+  for job in pending: jobs.send(job)
+  let finished = poll()
+  for item in finished:
+    result["results"].add %item
+    results.send(item)
+
+proc importState*(node: JsonNode) =
+  for value in node["jobs"]:
+    var job = value.to(DecisionJob)
+    job.generation = generation
+    jobs.send(job)
+  for value in node["results"]:
+    var item = value.to(Decision)
+    item.generation = generation
+    results.send(item)
 

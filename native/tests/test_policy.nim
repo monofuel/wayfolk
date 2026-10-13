@@ -1,4 +1,4 @@
-import std/[math, os, strutils], bridge, policy
+import std/[json, math, os, strutils], bridge, policy
 from decide import Decision
 
 var
@@ -8,7 +8,8 @@ var
 let
   world = cast[Buffer](worldBuf[0].addr)
   actions = cast[Buffer](actionBuf[0].addr)
-  dir = getTempDir() / "wayfolk_test_policy"
+  root = getTempDir() / "wayfolk_policy_regression"
+  dir = root / "lua"
 
 proc gridCell(dx, dy, dz: int): int =
   folkSlot(0) + FolkGrid +
@@ -48,12 +49,30 @@ proc drainLogs(): string =
     result.add takeLog() & "\n"
 
 proc writePolicy(code: string) =
-  # Make sure the mtime moves even on coarse filesystems.
-  sleep(1100)
   writeFile(dir / "policy.lua", code)
+  var bundle = newJObject()
+  for name in ["lib.lua", "skills.lua", "build.lua", "policy.lua"]:
+    bundle[name] = %readFile(dir / name)
+  try:
+    prepareLua($bundle)
+    while not stageLua(): discard
+    requestCheckpoint()
+    doAssert checkpointsReady()
+    commitLua()
+    log("reloaded")
+  except CatchableError as e:
+    log(e.msg)
+    cancelLua()
+    resumeReload()
   step(20)
 
-removeDir(dir)
+proc flushWrites() =
+  while pendingWrites() > 0:
+    let write = parseJson(takeWrite())
+    createDir(write["path"].getStr().parentDir)
+    writeFile(write["path"].getStr(), write["contents"].getStr())
+
+removeDir(root)
 policy.start(dir)
 setNames(0, "minecraft:air\nminecraft:stone")
 doAssert fileExists(dir / "skills.lua") and fileExists(dir / "policy.lua")
@@ -150,11 +169,12 @@ setup(10, 0)
 step()
 doAssert evalLua("Wayfarer", "me.y") == "64.0", evalLua("Wayfarer", "me.y")
 doAssert evalLua("Wayfarer", "local a = 2; return a * 21") == "42"
+doAssert evalLua("Wayfarer", "mineAt(math.floor(me.x), math.floor(me.y), math.floor(me.z), 20, 'snow')") == "true"
 doAssert evalLua("Wayfarer", "while true do end").startsWith("error:")
 doAssert evalLua("Nobody", "1").startsWith("error: no folk")
-doAssert "policy.lua" in reloadLua()
+doAssert "coordinator" in reloadLua()
 writeFile(dir / "policy.lua", "function update() end")
-doAssert reloadLua() == ""
+writePolicy("function update() end")
 
 # A long task keeps a fresh budget every tick instead of running it down.
 doAssert setPolicy("Wayfarer", """
@@ -213,7 +233,7 @@ step()
 doAssert action[uint8](ActionMine) == 0 and action[int8](ActionSelectSlot) == -1
 
 # World queries: queued for Java, answered through on_query.
-doAssert setPolicy("Wayfarer", "function on_query(id, r) memory.set('found', #r) end") == ""
+doAssert setPolicy("Wayfarer", "function update() end function on_query(id, r) memory.set('found', #r) end") == ""
 let qid = evalLua("Wayfarer", "query.findBlocks('*_log', 99)")
 doAssert pendingQueries() == 1
 let q = takeQuery()
@@ -225,6 +245,7 @@ doAssert evalLua("Wayfarer", "memory.get('found')") == "2"
 # Memory persists to disk and survives a restart of the folk.
 discard evalLua("Wayfarer", "memory.set('chest', {x = 1, y = 64, z = -3})")
 policy.shutdown()
+flushWrites()
 doAssert fileExists(dir.parentDir / "memory" / "Wayfarer.json")
 policy.start(dir)
 addFolk("Wayfarer", 7)
@@ -237,6 +258,5 @@ policy.start(dir)
 doAssert readFile(dir / "policy.lua").startsWith("-- mine")
 
 policy.shutdown()
-removeDir(dir)
-removeDir(dir.parentDir / "memory")
+removeDir(root)
 echo "ok"

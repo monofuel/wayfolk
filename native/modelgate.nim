@@ -1,0 +1,66 @@
+import
+  std/[locks, os, strutils]
+
+type
+  ModelGate* = object
+    lock*: Lock
+    paused*, active*, stopping*: bool
+    generation*: int
+    ready*, failed*: bool
+    failure: array[512, char]
+
+proc initialize*(gate: var ModelGate) =
+  initLock(gate.lock)
+  gate.generation = 1
+
+proc pause*(gate: var ModelGate) =
+  withLock gate.lock:
+    gate.paused = true
+
+proc resume*(gate: var ModelGate) =
+  withLock gate.lock:
+    gate.paused = false
+
+proc quiet*(gate: var ModelGate): bool =
+  withLock gate.lock:
+    result = gate.paused and not gate.active
+
+proc stop*(gate: var ModelGate) =
+  withLock gate.lock:
+    if gate.active:
+      raise newException(ValueError, "model worker still has an active request")
+    gate.stopping = true
+
+proc reset*(gate: var ModelGate) =
+  withLock gate.lock:
+    gate.paused = false
+    gate.active = false
+    gate.stopping = false
+    gate.ready = false
+    gate.failed = false
+    gate.failure = default(array[512, char])
+
+proc markFailed*(gate: var ModelGate, message: string) =
+  withLock gate.lock:
+    gate.failed = true
+    let length = min(message.len, gate.failure.len - 1)
+    for i in 0 ..< length: gate.failure[i] = message[i]
+    gate.failure[length] = '\0'
+
+proc failureMessage*(gate: var ModelGate): string =
+  withLock gate.lock:
+    if gate.failed:
+      for ch in gate.failure:
+        if ch == '\0': break
+        result.add ch
+      if result.len == 0: result = "model worker failed"
+
+proc ready*(gate: var ModelGate): bool =
+  withLock gate.lock:
+    result = gate.ready and not gate.failed
+
+proc requestTimeout*(): int =
+  let value = getEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "30")
+  result = parseInt(value)
+  if result notin 1 .. 300:
+    raise newException(ValueError, "WAYFOLK_LLM_TIMEOUT_SECONDS must be between 1 and 300")

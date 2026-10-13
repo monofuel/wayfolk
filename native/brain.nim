@@ -15,3 +15,7 @@ proc bindBuffers*(worldBuf: pointer, worldBufLen: int, actionBuf: pointer, actio
 proc tick*() =
   if world != nil:
     policy.tick(world, actions)
+
+proc reset*() =
+  world = nil
+  actions = nil

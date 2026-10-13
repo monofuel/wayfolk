@@ -16,5 +16,9 @@ echo "after ", (getMonoTime() - started).inMilliseconds, " ms: <", reply.folk, "
 doAssert not reply.isError, reply.text
 doAssert reply.folk == "Wayfarer"
 doAssert reply.text.len in 1 .. 256
+requestQuiescence()
+while not quiescent(): sleep(1)
+requestStop()
+while not stopped(): sleep(1)
 shutdown()
 echo "ok"

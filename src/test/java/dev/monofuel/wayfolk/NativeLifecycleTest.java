@@ -14,7 +14,7 @@ public final class NativeLifecycleTest {
         Wayfolk.reload(args[1]);
         Thread server = new Thread(() -> {
             try {
-                for (int i = 0; i < 100; i++) {
+                for (int i = 0; i < 1000; i++) {
                     if (i % 2 == 0) {
                         Path copy = dir.resolve("generation-" + i + ".so");
                         Files.copy(Path.of(args[1]), copy);
@@ -32,7 +32,37 @@ public final class NativeLifecycleTest {
                     world.putInt((int) Wayfolk.HEADER_FOLK_COUNT, 1);
                     world.putInt((int) (Wayfolk.FOLKS_OFFSET + Wayfolk.FOLK_ENTITY_ID), 7);
                     Wayfolk.tick();
+                    if (!Wayfolk.evalLua("Wayfarer", "setmetatable({}, {__tostring=function() error('bad result') end})").startsWith("error:")) {
+                        throw new AssertionError("malformed tostring was accepted");
+                    }
+                    if (!Wayfolk.evalLua("Wayfarer", "setmetatable({}, {__tostring=function() while true do end end})").startsWith("error:")) {
+                        throw new AssertionError("tostring execution limit was bypassed");
+                    }
+                    if (i % 5 == 0) {
+                        Wayfolk.requestCheckpoint();
+                        if (!Wayfolk.checkpointsReady()) throw new AssertionError("idle bot failed checkpoint");
+                        Wayfolk.requestQuiescence();
+                        if (!Wayfolk.quiescent()) throw new AssertionError("idle workers not quiescent");
+                        String snapshot = Wayfolk.exportState();
+                        Wayfolk.requestDispose();
+                        while (!Wayfolk.disposed()) Thread.onSpinWait();
+                        Wayfolk.shutdown();
+                        Path copy = dir.resolve("restored-" + i + ".so");
+                        Files.copy(Path.of(args[1]), copy);
+                        Wayfolk.prepareReload(copy.toString());
+                        Wayfolk.activateReload();
+                        Wayfolk.restoreState(snapshot, i + 2);
+                        while (!Wayfolk.restoreStep()) Thread.onSpinWait();
+                        Wayfolk.bindBuffers(world, world.capacity(), actions, actions.capacity());
+                        Wayfolk.resumeReload();
+                        Wayfolk.commitReload();
+                        Wayfolk.tick();
+                    }
                     Wayfolk.removeFolk("Wayfarer");
+                    Wayfolk.requestQuiescence();
+                    if (!Wayfolk.quiescent()) throw new AssertionError("workers unexpectedly busy");
+                    Wayfolk.requestDispose();
+                    while (!Wayfolk.disposed()) Thread.onSpinWait();
                     Wayfolk.shutdown();
                     Wayfolk.shutdown();
                     try {

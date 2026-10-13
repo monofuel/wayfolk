@@ -57,6 +57,164 @@ public class WayfolkTests {
             + "function on_task_done(name, ok) done = ok end\n";
     }
 
+    private static String jobPolicy(String kind, String body) {
+        return "jobs.register('" + kind + "', function(payload, progress)\n" + body + "\nend)\n"
+            + "function update() if not memory.get('done') and not tasks.current() then jobs.start('" + kind + "') end tasks.step() end\n"
+            + "function on_task_done(name, ok) memory.set('done', ok) end\n";
+    }
+
+    private static boolean reloaded(GameTestHelper h, FolkPlayer folk, int before) {
+        var status = dev.monofuel.wayfolk.ReloadCoordinator.status();
+        String phase = status.get("phase").getAsString();
+        if (phase.equals("rejected") || phase.equals("rolled_back")) h.fail("reload: " + status.get("reason").getAsString());
+        if (dev.monofuel.wayfolk.ReloadCoordinator.detached()) h.assertTrue(folk.inputsNeutral(), "paused bot kept movement inputs");
+        return phase.equals("committed") && dev.monofuel.wayfolk.ReloadCoordinator.generation() > before;
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_rejection")
+    public static void luaReloadRejectsEveryBot(GameTestHelper h) {
+        floor(h);
+        String a = spawn(h, new BlockPos(3,1,3), "counter=0; function update() counter=counter+1 end");
+        String b = spawn(h, new BlockPos(5,1,3),
+            "if memory.get('reject_reload') then error('fixture rejects bootstrap') end; function update() end");
+        int generation = dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.startSequence()
+            .thenExecuteAfter(2, () -> {
+                lua(a,"sentinel=9217");
+                lua(b,"memory.set('reject_reload',true)");
+                dev.monofuel.wayfolk.ReloadCoordinator.request("lua");
+            })
+            .thenWaitUntil(() -> h.assertTrue("rejected".equals(dev.monofuel.wayfolk.ReloadCoordinator.status().get("phase").getAsString()),"rejection pending"))
+            .thenExecute(() -> {
+                h.assertTrue(generation==dev.monofuel.wayfolk.ReloadCoordinator.generation(),"failed bundle changed generation");
+                h.assertTrue(Integer.parseInt(lua(a,"counter"))>2,"valid bot was replaced by partial reload");
+                h.assertTrue("9217".equals(lua(a,"sentinel")),"failed bundle discarded an active Lua state");
+                despawn(h,a); despawn(h,b);
+            }).thenSucceed();
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_persistence")
+    public static void luaReloadSurvivesPersistenceFailure(GameTestHelper h) {
+        floor(h);
+        String name = spawn(h,new BlockPos(3,1,3),"counter=0; function update() counter=counter+1 end");
+        java.nio.file.Path path=java.nio.file.Path.of(dev.monofuel.wayfolk.Wayfolk.luaDir()).getParent().resolve("reloads/runtime.json");
+        java.nio.file.Path backup=path.resolveSibling("test-runtime.json");
+        int generation=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.startSequence()
+            .thenExecuteAfter(2, () -> {
+                try {
+                    java.nio.file.Files.createDirectories(path.getParent());
+                    java.nio.file.Files.deleteIfExists(backup);
+                    if(java.nio.file.Files.exists(path)) java.nio.file.Files.move(path,backup);
+                    java.nio.file.Files.createDirectory(path);
+                } catch(java.io.IOException e) { throw new IllegalStateException(e); }
+                dev.monofuel.wayfolk.ReloadCoordinator.request("lua");
+            })
+            .thenWaitUntil(() -> h.assertTrue("rejected".equals(dev.monofuel.wayfolk.ReloadCoordinator.status().get("phase").getAsString()),"persistence failure pending"))
+            .thenExecute(() -> {
+                try {
+                    java.nio.file.Files.delete(path);
+                    if(java.nio.file.Files.exists(backup)) java.nio.file.Files.move(backup,path);
+                } catch(java.io.IOException e) { throw new IllegalStateException(e); }
+                h.assertTrue(generation==dev.monofuel.wayfolk.ReloadCoordinator.generation(),"failed save changed generation");
+                h.assertTrue(Integer.parseInt(lua(name,"counter"))>2,"failed save replaced running Lua state");
+                despawn(h,name);
+            }).thenSucceed();
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_house")
+    public static void nativeReloadDuringHouse(GameTestHelper h) {
+        floor(h);
+        BlockPos a = h.absolutePos(new BlockPos(5, 0, 5));
+        String name = spawn(h, new BlockPos(7, 1, 7), jobPolicy("house",
+            "local plan = housePlan(" + a.getX() + "," + a.getZ() + "," + (a.getX()+4) + "," + (a.getZ()+4)
+            + "," + a.getY() + ",'oak','west'); jobs.plan(plan); return buildHouse(plan,nil)"));
+        FolkPlayer folk = Folks.get(name);
+        folk.getInventory().add(new ItemStack(Items.OAK_PLANKS, 64));
+        folk.getInventory().add(new ItemStack(Items.OAK_PLANKS, 20));
+        folk.getInventory().add(new ItemStack(Items.OAK_DOOR));
+        folk.getInventory().add(new ItemStack(Items.DIRT, 8));
+        boolean[] requested = {false};
+        int before = dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(() -> {
+            if (!requested[0] && h.getBlockState(new BlockPos(6,1,5)).is(Blocks.OAK_PLANKS)) {
+                requested[0] = true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h, folk, before), "native house reload pending");
+            h.assertTrue(Folks.get(name) == folk, "reload replaced the player entity");
+            for (int x=5; x<=9; x++) for (int z=5; z<=9; z++) {
+                h.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(x,4,z));
+                for (int y=1; y<=3; y++) {
+                    boolean edge = x==5 || x==9 || z==5 || z==9;
+                    if (x==5 && z==7 && y<=2) h.assertBlockPresent(Blocks.OAK_DOOR,new BlockPos(x,y,z));
+                    else if (edge) h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(x,y,z));
+                    else h.assertTrue(!h.getBlockState(new BlockPos(x,y,z)).is(Blocks.DIRT), "owned pillar left behind");
+                }
+            }
+            h.assertTrue(count(name,Items.OAK_PLANKS)==13, "reload duplicated or lost house materials");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")), "house job did not finish");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_tree")
+    public static void nativeReloadOnTreePillar(GameTestHelper h) {
+        floor(h);
+        for (int y=1; y<=7; y++) h.setBlock(8,y,8,Blocks.OAK_LOG);
+        BlockPos base = h.absolutePos(new BlockPos(8,1,8));
+        String name = spawn(h,new BlockPos(5,1,8),jobPolicy("wood",
+            "if not memory.get('climbed') then\n"
+            + "  toHotbar('^dirt$'); if not pillarStep() then return false end\n"
+            + "  memory.set('climbed', true)\n"
+            + "  while not reloadRequested do coroutine.yield() end\n"
+            + "  jobs.checkpoint({phase='on_pillar'})\n"
+            + "end\nchopTree("+xyz(base)+"); return true"));
+        FolkPlayer folk = Folks.get(name);
+        folk.getInventory().add(new ItemStack(Items.STONE_AXE));
+        folk.getInventory().add(new ItemStack(Items.DIRT,8));
+        boolean[] requested = {false};
+        int before = dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(() -> {
+            if (!requested[0] && h.getLevel().getBlockState(folk.blockPosition().below()).is(Blocks.DIRT) && folk.onGround()) {
+                requested[0]=true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,folk,before), "native tree reload pending");
+            for (int y=1; y<=7; y++) h.assertTrue(!h.getBlockState(new BlockPos(8,y,8)).is(Blocks.OAK_LOG),"tree logs remain");
+            h.assertTrue(count(name,Items.OAK_LOG)>=7,"tree inventory lost across reload");
+            for (int y=1; y<=6; y++) for (int x=5; x<=9; x++) for (int z=6; z<=10; z++)
+                h.assertTrue(!h.getBlockState(new BlockPos(x,y,z)).is(Blocks.DIRT), "owned tree pillar remains");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"tree job did not finish");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_farm")
+    public static void luaReloadDuringFarm(GameTestHelper h) {
+        floor(h);
+        for(int x=5;x<=7;x++) for(int z=5;z<=7;z++) h.setBlock(x,0,z,Blocks.GRASS_BLOCK);
+        BlockPos base=h.absolutePos(new BlockPos(5,0,5));
+        String name=spawn(h,new BlockPos(5,1,6),jobPolicy("farm", "return beginFarm({x0="+base.getX()+",x1="+(base.getX()+2)
+            +",z0="+base.getZ()+",z1="+(base.getZ()+2)+",floorY="+base.getY()+"})"));
+        FolkPlayer folk=Folks.get(name);
+        folk.getInventory().add(new ItemStack(Items.WOODEN_HOE));
+        folk.getInventory().add(new ItemStack(Items.WHEAT_SEEDS,4));
+        folk.getInventory().add(new ItemStack(Items.TORCH));
+        boolean[] requested={false};
+        int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(() -> {
+            int crops=0;
+            for(int x=5;x<=7;x++) for(int z=5;z<=7;z++) if(h.getBlockState(new BlockPos(x,1,z)).is(Blocks.WHEAT)) crops++;
+            if(!requested[0] && crops>0) { requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("lua"); }
+            h.assertTrue(requested[0] && reloaded(h,folk,before),"Lua farm reload pending");
+            h.assertTrue(crops==4 && count(name,Items.WHEAT_SEEDS)==0,"farm progress or seeds lost across reload");
+            h.assertBlockPresent(Blocks.TORCH,new BlockPos(6,1,6));
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"farm job did not finish");
+            despawn(h,name);
+        });
+    }
+
     private static String spawn(GameTestHelper h, BlockPos rel, String policy) {
         // Unique per run so saved player data and memory from earlier runs
         // can't leak into a test.
@@ -269,14 +427,16 @@ public class WayfolkTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 40)
+    @GameTest(template = "empty16", timeoutTicks = 400, batch = "reload")
     public static void memorySurvivesReload(GameTestHelper h) {
         floor(h);
         String name = spawn(h, new BlockPos(3, 1, 3), "function update() end");
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name, "memory.set('home', {x = 1, y = 2, z = 3})"))
-            .thenExecute(dev.monofuel.wayfolk.nim.Wayfolk::reloadLua)
-            .thenExecuteAfter(1, () -> {
+            .thenExecute(() -> dev.monofuel.wayfolk.ReloadCoordinator.request("lua"))
+            .thenWaitUntil(() -> h.assertTrue("committed".equals(
+                dev.monofuel.wayfolk.ReloadCoordinator.status().get("phase").getAsString()), "Lua reload still pending"))
+            .thenExecute(() -> {
                 h.assertTrue("3".equals(lua(name, "memory.get('home').z")), "memory lost across reload");
                 despawn(h, name);
             })

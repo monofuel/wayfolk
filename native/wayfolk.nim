@@ -1,4 +1,6 @@
-import genny, bridge
+import
+  std/json,
+  genny, bridge, boundedjson
 from folks import nil
 from brain import nil
 from decide import nil
@@ -19,10 +21,12 @@ type
 
 var lastError: ref WayfolkError
 
+const SnapshotSchema = 2
+
 template guard(body: untyped) =
   try:
     body
-  except CatchableError as e:
+  except Exception as e:
     raise newException(WayfolkError, e.msg)
 
 proc checkError(): bool =
@@ -46,9 +50,79 @@ proc start(luaDir: string) {.raises: [WayfolkError].} =
 
 proc shutdown() {.raises: [WayfolkError].} =
   guard:
-    policy.shutdown()
+    if not folks.stopped() or not decide.stopped():
+      raise newException(ValueError, "native disposal is still pending")
     decide.shutdown()
     folks.shutdown()
+    policy.shutdown()
+    brain.reset()
+
+proc requestQuiescence() {.raises: [WayfolkError].} =
+  guard:
+    folks.requestQuiescence()
+    decide.requestQuiescence()
+
+proc quiescent(): bool = folks.quiescent() and decide.quiescent()
+
+proc workersReady(): bool {.raises: [WayfolkError].} =
+  guard:
+    let fault = folks.workerFault() & decide.workerFault()
+    if fault != "": raise newException(ValueError, fault)
+    result = folks.workerReady() and decide.workerReady()
+
+proc requestDispose() {.raises: [WayfolkError].} =
+  guard:
+    if not quiescent():
+      raise newException(ValueError, "native workers are busy")
+    folks.requestStop()
+    decide.requestStop()
+
+proc disposed(): bool = folks.stopped() and decide.stopped()
+
+proc resumeReload() {.raises: [WayfolkError].} =
+  guard:
+    policy.resumeReload()
+    folks.resume()
+    decide.resume()
+
+proc requestCheckpoint() {.raises: [WayfolkError].} =
+  guard: policy.requestCheckpoint()
+
+proc checkpointsReady(): bool {.raises: [WayfolkError].} =
+  guard: result = policy.checkpointsReady()
+
+proc exportState(): string {.raises: [WayfolkError].} =
+  guard:
+    result = $(%*{"schema": SnapshotSchema, "layout": LayoutHash,
+      "policy": policy.exportState(), "chat": folks.exportState(), "decide": decide.exportState()})
+
+proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} =
+  guard:
+    let node = parseBoundedJson(snapshot, 16_777_216, 32, 131_072)
+    if node["schema"].getInt() != SnapshotSchema or node["layout"].getInt() != LayoutHash:
+      raise newException(ValueError, "incompatible runtime snapshot")
+    policy.generation = generation
+    folks.setGeneration(generation)
+    decide.setGeneration(generation)
+    folks.start()
+    decide.start()
+    requestQuiescence()
+    policy.importState(node["policy"])
+    folks.importState(node["chat"])
+    decide.importState(node["decide"])
+
+proc restoreStep(): bool {.raises: [WayfolkError].} =
+  guard: result = policy.restoreStep()
+
+proc prepareLua(bundle: string) {.raises: [WayfolkError].} =
+  guard: policy.prepareLua(bundle)
+proc stageLua(): bool {.raises: [WayfolkError].} =
+  guard: result = policy.stageLua()
+proc commitLua() {.raises: [WayfolkError].} =
+  guard: policy.commitLua()
+proc cancelLua() = policy.cancelLua()
+proc pendingWrites(): int = policy.pendingWrites()
+proc takeWrite(): string = policy.takeWrite()
 
 proc addFolk(name: string, entityId: int32) {.raises: [WayfolkError].} =
   guard:
@@ -118,6 +192,7 @@ proc takeReply(): Reply {.raises: [WayfolkError].} =
     result = Reply(speaker: r.folk, text: r.text, isError: r.isError)
 
 exportConsts:
+  SnapshotSchema
   LayoutHash
   MaxFolks
   MaxPlayers
@@ -235,6 +310,23 @@ exportProcs:
   queryResult
   pendingReplies
   takeReply
+  requestCheckpoint
+  checkpointsReady
+  requestQuiescence
+  quiescent
+  workersReady
+  requestDispose
+  disposed
+  resumeReload
+  exportState
+  restoreState
+  restoreStep
+  prepareLua
+  stageLua
+  commitLua
+  cancelLua
+  pendingWrites
+  takeWrite
 
 writeFiles("build/genny", "Wayfolk")
 

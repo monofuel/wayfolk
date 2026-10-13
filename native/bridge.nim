@@ -2,6 +2,12 @@
 ## slots. These constants are exported to Java, so this file is the only
 ## place the layout is defined.
 
+func layoutFingerprint(source: string): int =
+  var value = 14695981039346656037'u64
+  for ch in source:
+    value = (value xor ch.uint64) * 1099511628211'u64
+  (value and 0x7fffffffffffffff'u64).int
+
 const
   MaxFolks* = 16
   MaxPlayers* = 16
@@ -91,9 +97,7 @@ const
 
   ## Changes whenever the layout does; dev hot reload refuses a library whose
   ## layout differs from the running Java code.
-  LayoutHash* = WorldBufferSize * 1_000_003 + FolkSlotSize * 10_007 +
-    PlayerSlotSize * 101 + ActionSlotSize * 7 + FolkGrid + FolkDrops + ActionDepositItem +
-    FolkContainer * 3 + ActionCraftItem * 5 + FolkLookFace * 11 + ActionSwapTo * 13
+  LayoutHash* = layoutFingerprint(staticRead("bridge.nim"))
 
 static:
   doAssert FolkSlotSize mod 8 == 0

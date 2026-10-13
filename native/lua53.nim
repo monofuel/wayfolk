@@ -1,7 +1,10 @@
 ## Minimal Lua 5.3 binding. The Lua sources in vendor/lua are compiled
 ## straight into this library.
 
-import std/macros
+import
+  std/[macros, math]
+
+{.compile: "lua_adapter.c".}
 
 macro compileLua(): untyped =
   result = newStmtList()
@@ -25,6 +28,30 @@ type
   Hook* = proc (L: PState, ar: pointer) {.cdecl.}
   Number* = float64
   Integer* = int64
+  LuaError* = object of ValueError
+
+var callbackGuard*: proc(fn: CFunction) {.raises: [CatchableError].}
+
+proc adapterOp(L: PState, op, index: cint, number: int64, p: pointer,
+    size: csize_t, output: ptr int): cint {.cdecl, importc: "wf_lua_op".}
+proc adapterError(L: PState): cstring {.cdecl, importc: "wf_lua_error".}
+proc callbackError(L: PState, message: cstring) {.cdecl, importc: "wf_lua_callback_error".}
+proc budget*(L: PState, instructions = 200_000, milliseconds = 50) {.cdecl, importc: "wf_lua_budget".}
+proc hookThread*(L: PState) {.cdecl, importc: "wf_lua_hook_thread".}
+
+proc operation(L: PState, op: cint, index = 0.cint, number = 0'i64,
+    p: pointer = nil, size = 0.csize_t): int =
+  if L.adapterOp(op, index, number, p, size, result.addr) != 0:
+    raise newException(LuaError, $L.adapterError())
+
+proc dispatch(L: PState, fn: CFunction): cint {.cdecl.} =
+  try:
+    if callbackGuard != nil:
+      callbackGuard(fn)
+    result = fn(L)
+  except Exception as e:
+    L.callbackError(e.msg.cstring)
+    result = -1
 
 const
   OK* = 0
@@ -37,9 +64,8 @@ const
   MASKCOUNT* = 1 shl 3
 
 {.push cdecl.}
-proc newstate*(): PState {.importc: "luaL_newstate".}
-proc openlibs*(L: PState) {.importc: "luaL_openlibs".}
-proc close*(L: PState) {.importc: "lua_close".}
+proc newstate*(): PState {.importc: "wf_lua_newstate".}
+proc close*(L: PState) {.importc: "wf_lua_close".}
 proc loadbufferx(L: PState, buff: cstring, size: csize_t, name, mode: cstring): cint {.importc: "luaL_loadbufferx".}
 proc pcallk(L: PState, nargs, nresults, errfunc: cint, ctx: int, k: pointer): cint {.importc: "lua_pcallk".}
 proc error*(L: PState): cint {.importc: "lua_error".}
@@ -47,28 +73,31 @@ proc sethook*(L: PState, fn: Hook, mask, count: cint) {.importc: "lua_sethook".}
 proc gettop*(L: PState): cint {.importc: "lua_gettop".}
 proc settop*(L: PState, idx: cint) {.importc: "lua_settop".}
 proc luaType(L: PState, idx: cint): cint {.importc: "lua_type".}
-proc pushnil*(L: PState) {.importc: "lua_pushnil".}
-proc pushnumber*(L: PState, n: Number) {.importc: "lua_pushnumber".}
-proc pushinteger*(L: PState, n: Integer) {.importc: "lua_pushinteger".}
-proc pushlstring(L: PState, s: cstring, len: csize_t): cstring {.importc: "lua_pushlstring".}
-proc pushboolean*(L: PState, b: cint) {.importc: "lua_pushboolean".}
-proc pushcclosure*(L: PState, fn: CFunction, n: cint) {.importc: "lua_pushcclosure".}
 proc tonumberx(L: PState, idx: cint, isnum: ptr cint): Number {.importc: "lua_tonumberx".}
 proc tointegerx(L: PState, idx: cint, isnum: ptr cint): Integer {.importc: "lua_tointegerx".}
 proc toboolean(L: PState, idx: cint): cint {.importc: "lua_toboolean".}
 proc tolstring(L: PState, idx: cint, len: ptr csize_t): cstring {.importc: "lua_tolstring".}
-proc createtable*(L: PState, narr, nrec: cint) {.importc: "lua_createtable".}
-proc setfield*(L: PState, idx: cint, k: cstring) {.importc: "lua_setfield".}
-proc getfield*(L: PState, idx: cint, k: cstring): cint {.importc: "lua_getfield".}
-proc seti*(L: PState, idx: cint, n: Integer) {.importc: "lua_seti".}
-proc setglobal*(L: PState, name: cstring) {.importc: "lua_setglobal".}
-proc getglobal*(L: PState, name: cstring): cint {.importc: "lua_getglobal".}
-proc next*(L: PState, idx: cint): cint {.importc: "lua_next".}
 proc tothread*(L: PState, idx: cint): PState {.importc: "lua_tothread".}
-proc pushvalue*(L: PState, idx: cint) {.importc: "lua_pushvalue".}
-proc geti*(L: PState, idx: cint, n: Integer): cint {.importc: "lua_geti".}
-proc luaLTolstring(L: PState, idx: cint, len: ptr csize_t): cstring {.importc: "luaL_tolstring".}
+proc toPointer*(L: PState, idx: cint): pointer {.importc: "lua_topointer".}
 {.pop.}
+
+proc openlibs*(L: PState) = discard L.operation(0)
+proc pushnil*(L: PState) = discard L.operation(12)
+proc pushnumber*(L: PState, n: Number) = discard L.operation(13, p = n.unsafeAddr)
+proc pushinteger*(L: PState, n: Integer) = discard L.operation(14, number = n)
+proc pushboolean*(L: PState, b: cint) = discard L.operation(15, number = b)
+proc pushvalue*(L: PState, idx: cint) = discard L.operation(16, idx)
+proc createtable*(L: PState, narr, nrec: cint) = discard L.operation(2, narr, nrec)
+proc setfield*(L: PState, idx: cint, k: cstring) = discard L.operation(3, idx, p = k)
+proc getfield*(L: PState, idx: cint, k: cstring): cint = L.operation(4, idx, p = k).cint
+proc seti*(L: PState, idx: cint, n: Integer) = discard L.operation(5, idx, n)
+proc setglobal*(L: PState, name: cstring) = discard L.operation(6, p = name)
+proc getglobal*(L: PState, name: cstring): cint = L.operation(7, p = name).cint
+proc next*(L: PState, idx: cint): cint = L.operation(8, idx).cint
+proc geti*(L: PState, idx: cint, n: Integer): cint = L.operation(9, idx, n).cint
+
+proc pushCallback(L: PState, fn: CFunction) =
+  discard L.operation(11, number = cast[int64](dispatch), p = cast[pointer](fn))
 
 proc pop*(L: PState, n = 1) {.inline.} =
   L.settop(cint(-n - 1))
@@ -77,32 +106,43 @@ proc kind*(L: PState, idx: cint): cint {.inline.} =
   L.luaType(idx)
 
 proc pushstring*(L: PState, s: string) {.inline.} =
-  discard L.pushlstring(s.cstring, s.len.csize_t)
+  discard L.operation(1, p = s.cstring, size = s.len.csize_t)
 
 proc pushcstring*(L: PState, s: cstring) {.inline.} =
-  discard L.pushlstring(s, s.len.csize_t)
+  discard L.operation(1, p = s, size = s.len.csize_t)
 
 proc pushbool*(L: PState, b: bool) {.inline.} =
   L.pushboolean(cint(b))
 
 proc toNumber*(L: PState, idx: cint, default = 0.0): Number =
+  if L.kind(idx) <= TNIL:
+    return default
   var ok: cint
   result = L.tonumberx(idx, ok.addr)
-  if ok == 0:
-    result = default
+  if ok == 0 or classify(result) in {fcNan, fcInf, fcNegInf}:
+    raise newException(LuaError, "expected a finite number")
+
+proc coordinateNumber*(L: PState, idx: cint): Number =
+  result = L.toNumber(idx)
+  if abs(result) > 30_000_000:
+    raise newException(LuaError, "number exceeds Minecraft coordinate bounds")
 
 proc toInt*(L: PState, idx: cint, default = 0'i64): Integer =
+  if L.kind(idx) <= TNIL:
+    return default
   var ok: cint
   result = L.tointegerx(idx, ok.addr)
-  if ok == 0:
-    result = default
+  if ok == 0 or result notin -30_000_000'i64 .. 30_000_000'i64:
+    raise newException(LuaError, "expected an integer within Minecraft coordinate bounds")
 
 proc toBool*(L: PState, idx: cint): bool {.inline.} =
   L.toboolean(idx) != 0
 
 proc toString*(L: PState, idx: cint): string =
   var len: csize_t
-  let s = L.tolstring(idx, len.addr)
+  let s = cast[cstring](L.operation(17, idx))
+  if s != nil:
+    discard L.tolstring(idx, len.addr)
   if s != nil:
     result = newString(len)
     if len > 0:
@@ -110,6 +150,8 @@ proc toString*(L: PState, idx: cint): string =
 
 proc load*(L: PState, code, name: string): string =
   ## Compiles and runs a chunk. Returns "" or the error message.
+  if code.len > 262_144:
+    return "Lua source exceeds 256 KiB limit"
   if L.loadbufferx(code.cstring, code.len.csize_t, name.cstring, "t") != OK or
       L.pcallk(0, 0, 0, 0, nil) != OK:
     result = L.toString(-1)
@@ -118,6 +160,8 @@ proc load*(L: PState, code, name: string): string =
 proc eval*(L: PState, code: string): string =
   ## Runs a snippet and returns its first result as text (Lua `tostring`),
   ## trying it as an expression first. Errors come back as "error: ...".
+  if code.len > 262_144:
+    return "error: Lua source exceeds 256 KiB limit"
   var status = L.loadbufferx(cstring("return " & code), csize_t(code.len + 7), "eval", "t")
   if status != OK:
     L.pop()
@@ -128,12 +172,13 @@ proc eval*(L: PState, code: string): string =
     result = "error: " & L.toString(-1)
     L.pop()
     return
-  var len: csize_t
-  let s = L.luaLTolstring(-1, len.addr)
-  result = newString(len)
-  if len > 0:
-    copyMem(result[0].addr, s, len)
-  L.pop(2)
+  try:
+    discard L.operation(10, -1)
+    result = L.toString(-1)
+    L.pop(2)
+  except LuaError as e:
+    result = "error: " & e.msg
+    L.pop()
 
 proc call*(L: PState, nargs: int): string =
   ## Calls the function below `nargs` arguments. Returns "" or the error.
@@ -142,18 +187,19 @@ proc call*(L: PState, nargs: int): string =
     L.pop()
 
 proc register*(L: PState, name: string, fn: CFunction) =
-  L.pushcclosure(fn, 0)
+  L.pushCallback(fn)
   L.setglobal(name.cstring)
 
 proc setFn*(L: PState, name: string, fn: CFunction) =
   ## Sets t[name] = fn for the table on top of the stack.
-  L.pushcclosure(fn, 0)
+  L.pushCallback(fn)
   L.setfield(-2, name.cstring)
 
 proc openSandbox*(L: PState) =
   ## Standard libraries minus everything that reaches the host: files,
   ## processes, module loading, debug access and loading new code.
   L.openlibs()
+  discard L.operation(18)
   for name in ["os", "io", "package", "debug", "dofile", "loadfile", "load",
       "loadstring", "require", "collectgarbage", "print"]:
     L.pushnil()

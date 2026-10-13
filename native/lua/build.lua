@@ -195,7 +195,10 @@ function placeAt(site, x, y, z, pattern)
       placedName, placed = result[1].block, true
     end
   end
-  if placed then site:set(x, y, z, placedName) end
+  if placed then
+    site:set(x, y, z, placedName)
+    jobs.checkpoint({phase = "building", placed = {x = x, y = y, z = z, block = placedName}})
+  end
   return placed
 end
 
@@ -653,6 +656,7 @@ local function useOnTop(x, y, z, item, resultY, expected)
 end
 
 function beginFarm(plan)
+  jobs.plan(plan)
   local y = plan.floorY
   local torchX = plan.torchX or math.floor((plan.x0 + plan.x1) / 2)
   local torchZ = plan.torchZ or math.floor((plan.z0 + plan.z1) / 2)
@@ -677,6 +681,7 @@ function beginFarm(plan)
             site:set(x, y, z, "farmland")
             site:set(x, y + 1, z, "wheat")
             planted = planted + 1
+            jobs.checkpoint({phase = "planting", planted = planted})
           end
         end
       end

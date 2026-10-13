@@ -13,12 +13,13 @@ local INTENTS = {
   idle = "no request, just chatting",
 }
 
-local mode = "idle"
-local speaker = nil
-local spokeAt = -math.huge
+local mode = memory.get("mode") or "idle"
+local speaker = memory.get("speaker")
+local spokeAt = memory.get("spoke_at") or -math.huge
 
 local function setMode(m, text)
   mode = m
+  memory.set("mode", m)
   status(text)
 end
 
@@ -114,6 +115,7 @@ local function woodJob(p)
     memory.set("job", nil)
     return false
   end
+  jobs.plan({chest = chest})
   local misses = 0
   while true do
     ensureAxe(chest)
@@ -175,6 +177,7 @@ local function houseJob()
     return false
   end
   local plan = housePlan(h.x0, h.z0, h.x1, h.z1, h.floorY, h.wood, h.door)
+  jobs.plan(plan)
   ensureAxe(memory.get("chest"))
   local ok = buildHouse(plan, memory.get("chest"))
   local tries = (memory.get("house_tries") or 0) + 1
@@ -207,11 +210,20 @@ local function farmJob()
   return ok
 end
 
+jobs.register("house", houseJob)
+jobs.register("wood", function(payload) return woodJob(payload.x and payload or nil) end)
+jobs.register("farm", farmJob)
+jobs.register("cleanup", function() return true end)
+
 function on_chat(senderId, senderName, text)
   speaker = senderId
   spokeAt = tick
-  decide("intent", "Decide what the speaker is asking " .. me.name .. " to do.",
-    INTENTS, "Chat: <" .. senderName .. "> " .. text)
+  memory.set("speaker", speaker)
+  memory.set("spoke_at", spokeAt)
+  if decide("intent", "Decide what the speaker is asking " .. me.name .. " to do.",
+      INTENTS, "Chat: <" .. senderName .. "> " .. text) then
+    memory.set("decision_speaker", speaker)
+  end
 end
 
 function on_decision(key, choice)
@@ -221,21 +233,24 @@ function on_decision(key, choice)
     return
   end
   log("intent: " .. choice)
-  local p = speaker and findPlayer(speaker)
+  local requestedBy = memory.get("decision_speaker") or speaker
+  local p = requestedBy and findPlayer(requestedBy)
+  speaker = requestedBy
+  memory.set("speaker", speaker)
   if choice == "use_chest" then
     task("finding the chest", rememberChest, p)
   elseif choice == "build_house" then
     memory.set("job", "house")
     memory.set("house_tries", nil)
-    task("building the house", houseJob)
+    jobs.start("house")
     reply("You agreed to build a house around the crafting table and chest.")
   elseif choice == "build_farm" then
     memory.set("job", "farm")
-    task("starting the farm", farmJob)
+    jobs.start("farm")
     reply("You agreed to start a wheat farm beside the house.")
   elseif choice == "gather_wood" then
     memory.set("job", "wood")
-    task("gathering wood", woodJob, p)
+    jobs.start("wood", p)
     reply("You agreed to keep chopping trees and storing the wood in the chest.")
   else
     tasks.cancel()
@@ -255,17 +270,20 @@ function on_decision(key, choice)
 end
 
 function on_task_done(name, ok)
+  if name == "cleanup" and not ok then memory.set("cleanup_blocked", true) end
   setMode("idle", "")
 end
 
 function update()
   if not tasks.current() then
     if memory.get("job") == "wood" then
-      task("gathering wood", woodJob)
+      jobs.start("wood")
     elseif memory.get("job") == "house" then
-      task("building the house", houseJob)
+      jobs.start("house")
     elseif memory.get("job") == "farm" then
-      task("starting the farm", farmJob)
+      jobs.start("farm")
+    elseif memory.get("__job") and not memory.get("cleanup_blocked") then
+      jobs.start("cleanup")
     end
   end
   if tasks.current() then

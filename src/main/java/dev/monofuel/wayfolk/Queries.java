@@ -6,7 +6,6 @@ import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Comparator;
 import java.util.List;
-import java.util.regex.Pattern;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
@@ -14,12 +13,13 @@ import net.minecraft.server.level.ServerLevel;
 /** Answers world queries that Lua policies send through Nim. */
 public final class Queries {
     private static final int MAX_RESULTS = 16;
+    private static final int MAX_QUERIES_PER_TICK = 2;
 
     private Queries() {}
 
     /** Answers every pending query. Server thread. */
     public static void answerPending() {
-        while (Wayfolk.pendingQueries() > 0) {
+        for (int i = 0; i < MAX_QUERIES_PER_TICK && Wayfolk.pendingQueries() > 0; i++) {
             try (Query q = Wayfolk.takeQuery()) {
                 FolkPlayer folk = Folks.get(q.getFolk());
                 String result = "";
@@ -36,15 +36,25 @@ public final class Queries {
     /** Block ids whose registry path matches a name with `*` wildcards. */
     private static BitSet matchingBlocks(String name) {
         String glob = name.contains(":") ? name : "minecraft:" + name;
-        Pattern pattern = Pattern.compile(
-            ("\\Q" + glob + "\\E").replace("*", "\\E.*\\Q"));
         BitSet ids = new BitSet();
         for (var entry : BuiltInRegistries.BLOCK.entrySet()) {
-            if (pattern.matcher(entry.getKey().location().toString()).matches()) {
+            if (globMatches(glob, entry.getKey().location().toString())) {
                 ids.set(BuiltInRegistries.BLOCK.getId(entry.getValue()));
             }
         }
         return ids;
+    }
+
+    private static boolean globMatches(String pattern, String value) {
+        int p = 0, v = 0, star = -1, matched = 0;
+        while (v < value.length()) {
+            if (p < pattern.length() && pattern.charAt(p) == value.charAt(v)) { p++; v++; }
+            else if (p < pattern.length() && pattern.charAt(p) == '*') { star = p++; matched = v; }
+            else if (star >= 0) { p = star + 1; v = ++matched; }
+            else return false;
+        }
+        while (p < pattern.length() && pattern.charAt(p) == '*') p++;
+        return p == pattern.length();
     }
 
     private static final int MAX_REGION_SIDE = 16;
@@ -59,23 +69,28 @@ public final class Queries {
             return "";
         }
         int[] v = new int[6];
-        for (int i = 0; i < 6; i++) {
-            v[i] = Integer.parseInt(p[i].trim());
+        try {
+            for (int i = 0; i < 6; i++) {
+                v[i] = Integer.parseInt(p[i].trim());
+            }
+        } catch (NumberFormatException e) {
+            return "";
         }
         int x1 = Math.min(v[0], v[3]), x2 = Math.max(v[0], v[3]);
         int y1 = Math.min(v[1], v[4]), y2 = Math.max(v[1], v[4]);
         int z1 = Math.min(v[2], v[5]), z2 = Math.max(v[2], v[5]);
-        if (x2 - x1 >= MAX_REGION_SIDE || y2 - y1 >= MAX_REGION_SIDE || z2 - z1 >= MAX_REGION_SIDE) {
+        if ((long)x2 - x1 >= MAX_REGION_SIDE || (long)y2 - y1 >= MAX_REGION_SIDE
+                || (long)z2 - z1 >= MAX_REGION_SIDE || x1 < -30000000 || x2 > 30000000
+                || z1 < -30000000 || z2 > 30000000) {
             return "";
         }
         ServerLevel level = folk.serverLevel();
+        if (y1 < level.getMinBuildHeight() || y2 >= level.getMaxBuildHeight()) return "";
         StringBuilder out = new StringBuilder();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
         for (int x = x1; x <= x2; x++) {
             for (int z = z1; z <= z2; z++) {
-                if (!level.hasChunkAt(cursor.set(x, y1, z))) {
-                    continue;
-                }
+                if (!level.hasChunkAt(cursor.set(x, y1, z))) return "error: chunk unavailable";
                 for (int y = y1; y <= y2; y++) {
                     var state = level.getBlockState(cursor.set(x, y, z));
                     if (state.isAir()) {
@@ -94,6 +109,7 @@ public final class Queries {
 
     /** Nearest matching blocks within radius, as "x,y,z;x,y,z". */
     static String findBlocks(FolkPlayer folk, String name, int radius) {
+        if (radius < 1 || radius > 24 || name.length() > 256) return "";
         BitSet ids = matchingBlocks(name);
         if (ids.isEmpty()) {
             return "";

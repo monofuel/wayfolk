@@ -96,6 +96,7 @@ minecraft {
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             property 'forge.enabledGameTestNamespaces', mod_id
+            environment 'WAYFOLK_DEV_NATIVE', project.file('build/reload-v1/current.json').absolutePath
         }
 
         data {
@@ -116,10 +117,31 @@ sourceSets.main.resources { srcDir 'src/generated/resources' }
 def buildNative = tasks.register('buildNative', Exec) {
     inputs.dir 'native'
     inputs.dir '../genny/src'
-    outputs.dir 'build/native'
+    outputs.dir 'build/reload-v1'
     outputs.dir 'build/genny'
     workingDir projectDir
-    commandLine 'nim', 'c', '-d:release', '-o:build/native/libwayfolk.so', 'native/wayfolk.nim'
+    commandLine 'nim', 'c', '-d:release', '-o:build/reload-v1/candidate.tmp.so', 'native/wayfolk.nim'
+    doLast {
+        def bytes = file('build/reload-v1/candidate.tmp.so').bytes
+        def buildId = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+        def dir = file('build/reload-v1').toPath()
+        def immutable = dir.resolve("libwayfolk-${buildId}.so")
+        if (!java.nio.file.Files.exists(immutable)) {
+            java.nio.file.Files.move(dir.resolve('candidate.tmp.so'), immutable,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } else {
+            java.nio.file.Files.deleteIfExists(dir.resolve('candidate.tmp.so'))
+        }
+        java.nio.file.Files.copy(immutable, dir.resolve('bundled.tmp.so'),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        java.nio.file.Files.move(dir.resolve('bundled.tmp.so'), dir.resolve('libwayfolk.so'),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        def manifest = groovy.json.JsonOutput.toJson([schema: 1, buildId: buildId,
+            library: immutable.fileName.toString()])
+        java.nio.file.Files.writeString(dir.resolve('manifest.tmp.json'), manifest)
+        java.nio.file.Files.move(dir.resolve('manifest.tmp.json'), dir.resolve('current.json'),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
 }
 
 // The dev-mode loader: the same generated JNI C, built on its own so it
@@ -127,12 +149,12 @@ def buildNative = tasks.register('buildNative', Exec) {
 def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
     dependsOn buildNative
     inputs.dir 'build/genny'
-    outputs.file 'build/native/libwayfolk_loader.so'
+    outputs.file 'build/reload-v1/libwayfolk_loader.so'
     workingDir projectDir
     def javaHome = System.getenv('JAVA_HOME')
     commandLine 'cc', '-shared', '-fPIC', '-O2', '-DGENNY_JAVA_HOT_RELOAD',
         "-I${javaHome}/include", "-I${javaHome}/include/linux",
-        'build/genny/wayfolk_jni.c', '-ldl', '-o', 'build/native/libwayfolk_loader.so'
+        'build/genny/wayfolk_jni.c', '-ldl', '-o', 'build/reload-v1/libwayfolk_loader.so'
 }
 
 sourceSets.main.java { srcDir 'build/genny/java' }
@@ -192,7 +214,7 @@ tasks.named('processResources', ProcessResources).configure {
     }
 
     dependsOn buildNative, buildNativeLoader
-    from('build/native') {
+    from('build/reload-v1') {
         include 'libwayfolk.so', 'libwayfolk_loader.so'
         into 'natives/linux-x86_64'
     }
@@ -243,8 +265,28 @@ tasks.register('testNativeLifecycle', JavaExec) {
     dependsOn testClasses, buildNativeLoader
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'dev.monofuel.wayfolk.NativeLifecycleTest'
-    args file('build/native/libwayfolk_loader.so').absolutePath,
-        file('build/native/libwayfolk.so').absolutePath
+    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
+        file('build/reload-v1/libwayfolk.so').absolutePath
 }
 
 tasks.named('check') { dependsOn 'testNativeLifecycle' }
+
+tasks.register('testLuaSafety', JavaExec) {
+    dependsOn testClasses, buildNativeLoader
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.monofuel.wayfolk.LuaSafetyTest'
+    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
+        file('build/reload-v1/libwayfolk.so').absolutePath
+    jvmArgs '-XX:-CreateCoredumpOnCrash'
+}
+tasks.named('check') { dependsOn 'testLuaSafety' }
+
+tasks.register('testNativeTransactions', JavaExec) {
+    dependsOn testClasses, buildNativeLoader
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.monofuel.wayfolk.NativeTransactionTest'
+    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
+        file('build/reload-v1/libwayfolk.so').absolutePath
+    jvmArgs '-XX:-CreateCoredumpOnCrash'
+}
+tasks.named('check') { dependsOn 'testNativeTransactions' }

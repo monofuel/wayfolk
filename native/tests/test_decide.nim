@@ -20,5 +20,9 @@ proc ask(text: string): string =
 
 doAssert ask("hey Wayfarer, follow me") == "follow"
 doAssert ask("Wayfarer, wait here while I grab some iron") == "stay"
+requestQuiescence()
+while not quiescent(): sleep(1)
+requestStop()
+while not stopped(): sleep(1)
 shutdown()
 echo "ok"
