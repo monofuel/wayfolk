@@ -17,7 +17,7 @@ Harness design, self-improvement ideas and testing notes: [harness.md](harness.m
 | Mod logic | Nim, compiled to `libwayfolk.so` (Linux x86_64 first). |
 | Java ↔ Nim | In-process JNI. No sockets or second process. |
 | Bindings | genny, new `java` backend on the `java-jni` branch. |
-| AI, V1 | LLMs via openai_leap. Jev-style decision models later. |
+| AI, V1 | Lightning and Kev decisions via openai_leap. |
 | Scripting | Lua embedded in the Nim library, as in decompbound. |
 | Not used | Mineflayer, JNA, FFM (final only in Java 22+; MC runs 17/21). |
 | Test env | `wayfolk` Prism instance, peaceful world, no other mods. |
@@ -31,18 +31,14 @@ changes to the bridge.
 
 ## LLM providers
 
-Configurable, OpenAI-compatible, through openai_leap (`newOpenAiApi(baseUrl,
-...)`). First two providers:
-
-| Provider | Base URL | Notes |
-|---|---|---|
-| OpenRouter | `https://openrouter.ai/api/v1` | Key from `OPENROUTER_API_KEY`. |
-| Azem LM Studio | `http://10.11.2.22:1234/v1` | Local, always on. Free to use heavily. |
-
-Models loaded on Azem as of 2026-10-10:
-
-- `nvidia/nemotron-3-nano-4b@q8_0`
-- `nvidia/nemotron-3.5-lightning-30b-a3b@q8_0`
+All LLM requests go through openai_leap (`newOpenAiApi(baseUrl, ...)`).
+Bot inference uses only Azem LM Studio at `http://10.11.2.22:1234/v1`.
+Do not fall back to localhost/high-steel LM Studio or another provider.
+The active model is `nvidia/nemotron-3.5-lightning-30b-a3b@q8_0` for chat,
+human requests and homestead planning. Kev 4B Q8 (`kev-4b`) handles road surfaces.
+Kev uses `/v1/systemone`, with `state` and keyed typed `questions`; its answers
+contain choices, probabilities and confidence. Wayfolk uses `createSystemOne`
+from `openai_leap` 16.0.0. Do not send Kev to chat completions.
 
 Azem details: racha_notes `AI/azem.md`. Nemotron request settings:
 racha_notes `AI/models/nemotron_agentic_settings.md`.
@@ -146,8 +142,8 @@ act in the world.
   the folk and are logged once.
 - `decide(key, instructions, options, state)` asks the local LLM
   (`native/decide.nim`, Chat Completions structured output, reasoning off,
-  ~0.6 s) and answers through `on_decision`. Kev / `/v1/systemone` can
-  replace the backend later.
+  ~0.6 s) and answers through `on_decision`. Road surfaces use Kev through
+  `openai_leap.createSystemOne`; both run on the same asynchronous worker.
 - Cloud-written `native/lua/skills.lua` + `policy.lua` are copied to
   `<gameDir>/wayfolk/lua/` on first start, never overwritten, and hot
   reload within a second of being saved.
@@ -182,7 +178,7 @@ Open: what counts as a "house" for the first success check.
 
 ### M6: LLM-driven fake player (V1)
 
-- Provider config (OpenRouter, Azem) loaded by the Nim library.
+- Azem provider config loaded by the Nim library.
 - openai_leap calls run off the server thread so a slow LLM never stalls a
   tick.
 - Embedded Lua as the per-tick policy layer, same pattern as decompbound.

@@ -27,6 +27,8 @@ public final class Queries {
                     result = findBlocks(folk, q.getName(), (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("region")) {
                     result = region(folk, q.getName());
+                } else if (folk != null && (q.getKind().equals("inspect") || q.getKind().equals("interact"))) {
+                    result = folk.worldRequest(q.getKind(), q.getName());
                 }
                 Wayfolk.queryResult(q.getId(), q.getFolk(), result);
             }

@@ -53,6 +53,11 @@ function jobs.checkpoint(progress)
     coroutine.yield()
     jobs.paused = false
   end
+  if not record.pending and me.onGround and jobs.shouldInterrupt and jobs.shouldInterrupt(current.name) then
+    current.interrupted = true
+    jobs.paused = true
+    coroutine.yield()
+  end
 end
 
 function jobs.intent(intent)
@@ -70,10 +75,10 @@ function jobs.confirmTemporary(x, y, z, block)
   memory.set("__job", record)
 end
 
-function jobs.confirmExcavation(x, y, z)
+function jobs.confirmExcavation(x, y, z, replacement)
   if not current or not current.job then return end
   local record = jobRecord()
-  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z}
+  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z, replacement = replacement}
   record.pending = nil
   memory.set("__job", record)
 end
@@ -145,9 +150,21 @@ function tasks.current()
   return current and current.name
 end
 
+function tasks.interrupted()
+  return current and current.interrupted or false
+end
+
+function jobs.suspend()
+  assert(tasks.interrupted(), "job is not at an interruption checkpoint")
+  memory.set("background_job", jobRecord())
+  tasks.cancel()
+  jobs.paused = false
+end
+
 function tasks.cancel()
   if current then log("task cancelled: " .. current.name) end
   current = nil
+  jobs.paused = false
   status("")
 end
 
@@ -220,4 +237,25 @@ function regionBlocks(x1, y1, z1, x2, y2, z2)
   local r = queryResults[id]
   queryResults[id] = nil
   return r or nil
+end
+
+local function worldResult(id)
+  if not waitUntil(function() return queryResults[id] ~= nil end, 40) then return nil, "world request timed out" end
+  local result = queryResults[id]
+  queryResults[id] = nil
+  if type(result) ~= "table" or result.ok == nil then return nil, "world interaction needs the updated Java bridge" end
+  if not result.ok then return nil, result.error or "world interaction failed" end
+  return result
+end
+
+function inspectBlock(x, y, z)
+  if not query.inspect then return nil, "block inspection needs the updated native runtime" end
+  return worldResult(query.inspect(x, y, z))
+end
+
+function interactBlock(action, x, y, z, details)
+  if not query.interact then return nil, "block interaction needs the updated native runtime" end
+  local request = details or {}
+  request.action, request.x, request.y, request.z = action, x, y, z
+  return worldResult(query.interact(request))
 end

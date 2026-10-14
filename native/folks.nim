@@ -47,7 +47,9 @@ proc systemPrompt(name, status: string): string =
   result = "You are " & name & ", a friendly player in a peaceful Minecraft world. " &
     "You are talking with other players in the in-game chat. Reply with one " &
     "short, casual chat message under 200 characters. No markdown, no emoji, " &
-    "and do not prefix the message with your name."
+    "and do not prefix the message with your name. " &
+    "Only claim items, crops, buildings and completed actions confirmed by your current status or policy instructions. " &
+    "Do not invent details, and do not repeat unsupported claims from earlier chat."
   if status != "":
     result.add " Right now you are: " & status & ". Don't claim to be doing anything else."
 

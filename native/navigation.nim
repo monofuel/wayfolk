@@ -30,7 +30,7 @@ proc clearable(name: string): bool =
 proc passable(name: string): bool =
   ## Identify air, snow layers and removable vegetation.
   name in ["", "air", "snow", "torch", "wall_torch", "wheat", "carrots", "potatoes", "beetroots"] or
-    "_stem" in name or name.endsWith("_door") or clearable(name)
+    "_stem" in name or name.endsWith("_door") or name.endsWith("_sign") or clearable(name)
 
 proc contains(terrain: Terrain, cell: RouteCell): bool =
   ## Keep route checks inside surveyed terrain, including support and headroom.

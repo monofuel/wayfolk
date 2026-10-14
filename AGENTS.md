@@ -22,7 +22,32 @@ Minecraft mod that spawns AI-controlled fake players into the world.
   Do not launch the game client.
 - `nix develop -c ./gradlew check` includes 1,000 JNI lifecycle cycles,
   isolated JVM Lua safety tests and native transaction failures. The GameTest
-  server runs 20 required tests, including reload during house/tree/farm work.
+  server runs 50 required tests, including reload during house/tree/farm and
+  charcoal work, categorized storage/signs, farm maintenance and request
+  preemption, tool replacement, protected building sites and workshop
+  construction/furnishing across reload from inside and outside the site.
+  Stock inspection is tested with a chest sealed behind walls.
+  Chest labeling also starts at the precise stopping boundary outside a house.
+  Road tests conserve materials across reload, reuse earlier road tiles, preserve
+  mature wheat, verify walking and keep bordering roads compatible with building
+  resumption. A mixed dirt-path/legacy-boardwalk route survives reload, clears
+  target snow, preserves natural stone and is walked to completion.
+  House observation retains the bot's original plan.
+  Food transfers from a raised road enter through the doorway and preserve walls.
+  Surface stone gathering on stacked snow preserves protected sites, restores
+  floors and conserves stone/filler through reload. Missing filler prevents mining.
+  Workshop construction without dirt uses owned plank scaffolds, recovers them
+  through reload and conserves permanent building materials.
+  Road renovation verifies bottom-half slabs replacing ground and removing
+  raised boards. Torch-post tests keep routes clear and conserve materials
+  through reload. Double-chest checks verify joining, labeling, sorting both
+  halves and preserving unknown loot. Supplied raw metals smelt in the furnace
+  and are stored as ingots across reload.
+  Navigation checks cover stacked snow and higher bottom slabs. Torch posts
+  replace ferns and clear tall vegetation only at the placement cell. Smelting
+  reuses fuel already loaded in the furnace without spending spare wood.
+  `check` also verifies pending chat replay
+  and request snapshots.
   Run the Nim regressions with
   `nix develop -c nim r native/tests/test_lifecycle.nim` and
   `nix develop -c nim r native/tests/test_navigation.nim`.
@@ -30,6 +55,17 @@ Minecraft mod that spawns AI-controlled fake players into the world.
   pillars for escaping cliffs. Surveyed navigation stays within a 32x16x32 box;
   it never assumes unknown terrain is walkable or jumps at an unclimbable wall.
 - Most mod logic belongs in Nim under `native/`; Java stays a thin shim.
+- Use `openai_leap` for all LLM calls. Bot inference uses Azem at
+  `http://10.11.2.22:1234/v1`; do not use localhost/high-steel LM Studio or
+  another provider as a fallback. Nemotron 3.5 Lightning handles chat, human
+  requests and homestead planning. Kev 4B Q8 (`kev-4b`) handles road-surface
+  choices through `openai_leap.createSystemOne` and `/v1/systemone`.
+  `WAYFOLK_DECIDE_MODEL` selects the general decision model;
+  `WAYFOLK_ROAD_MODEL` selects the road model. Kev is routed to System One;
+  Lightning uses chat-completion structured output. Kev has not passed the
+  current intent regression, so keep Lightning on human requests.
+  Isolated fake HTTP
+  servers for lifecycle tests are not inference providers.
 - The Nim library must be built with `-d:noSignalHandler`. Library build
   flags live in `native/wayfolk.nims` (not `config.nims`, which would leak
   `--app:lib` into `native/tests/`).
@@ -92,8 +128,42 @@ Enabled only by env vars on the game process; normal play is unaffected.
   memory.
 - Keep yielding Lua tasks within the per-tick instruction budget. Spread
   building-site scoring over ticks instead of raising the budget.
-- Snow layers are replaceable during construction. Skip them during site
-  clearing, and confirm placed blocks from the world rather than visibility.
+- Thin snow is replaced during placement; stacked layers need targeted removal
+  at the placement cell. Skip general snow clearing during snowfall, and confirm
+  placed blocks from the world rather than visibility.
+- Local cobblestone gathering is capped at eight per trip and requires a
+  pickaxe, reserved dirt filler and dry supported ground. Preserve building,
+  road and farm buffers; record owned excavation before restoration and finish
+  the mining receipt before permitting a placement checkpoint. Restore each
+  floor tile before collecting drops or moving on. Use the workshop's planned
+  furnace site for requests once its shell exists.
+- Building placement crouches before aiming and waits for the actual ray hit;
+  the crouched eye height is 1.27 for this Minecraft version. `lookAt` accepts
+  an optional eye height without changing the Java/JNI buffer layout.
+- Building scaffolds use dirt or spare planks, with explicit per-block ownership
+  and actual material tags. Reserve three spare planks when dirt is unavailable;
+  score only heights supported by available or recoverable scaffold blocks.
+- Settlement roads use bounded terrain surveys and compact resumable plans.
+  Asynchronous `decide` requests choose between recessed wooden slab and dirt
+  path construction using terrain, snow and supplies. Store each tile's expected
+  surface; legacy three-coordinate plank plans remain valid. Dirt paths use
+  survival shovel interactions and retain confirmed boards and natural stone.
+  Keep building footprints and farmland blocked during planning, account for
+  the finished walking surface, and verify traversal before marking completion.
+  New building sites preserve roads; existing buildings accept confirmed road
+  tiles outside their footprints. Never remove permanent road tiles as temporary
+  job cleanup.
+  The `boardwalk` decision key now means bottom-half wood slabs replacing the
+  ground, never raised planks. Renovate legacy raised routes from their recorded
+  tiles, retaining explicit excavation replacement materials during recovery.
+  Require dry support and reject adjacent fluid before opening the floor.
+  Verify walking at slab height and keep torch posts beside the walking surface.
+- The storage shed's labeled double Drop Off chest uses one combined-container
+  anchor in the `inbox` category. Sort recognized items in bounded trips;
+  leave unknown loot there and preserve item data through inventory transfers.
+  Supplied iron, copper and gold inputs smelt in batches of at most eight.
+  Persist input, outstanding fuel and output receipts before reload checkpoints;
+  keep another furnace job's materials intact and store the finished ingots.
 
 ### Dev API (for agents)
 
@@ -114,6 +184,9 @@ Use `scripts/wf`:
 
 ## Working rules
 
+- Read `goal.md` for the current bot objective, priorities and progress. When
+  the user asks to work on that goal, implement the next useful increment and
+  update the file with verified progress and the next milestone.
 - Avoid making changes without being directed by the user.
 - Do not assume design decisions. If something is not written here or in
   `README.md`, ask.

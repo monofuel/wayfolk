@@ -290,3 +290,13 @@ tasks.register('testNativeTransactions', JavaExec) {
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 tasks.named('check') { dependsOn 'testNativeTransactions' }
+
+tasks.register('testRequests', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_requests.nim'
+}
+tasks.named('check') { dependsOn 'testRequests' }
+
+tasks.register('testSystemOne', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_systemone.nim'
+}
+tasks.named('check') { dependsOn 'testSystemOne' }

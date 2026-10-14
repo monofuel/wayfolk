@@ -37,10 +37,17 @@ public class WayfolkTests {
             }
         }
         h.getLevel().getServer().setDifficulty(net.minecraft.world.Difficulty.PEACEFUL, true);
+        var bounds = new net.minecraft.world.phys.AABB(h.absolutePos(new BlockPos(0,-4,0)), h.absolutePos(new BlockPos(16,16,16)));
+        for (var drop : h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, bounds)) drop.discard();
         for (int x = 0; x < 16; x++) {
             for (int z = 0; z < 16; z++) {
                 h.setBlock(x, 0, z, Blocks.STONE);
+                for(int y=1;y<=8;y++) h.setBlock(x,y,z,Blocks.AIR);
             }
+        }
+        for(int x=-1;x<=16;x++) for(int z=-1;z<=16;z++) {
+            h.setBlock(x,9,z,Blocks.BEDROCK);
+            if(x==-1 || x==16 || z==-1 || z==16) for(int y=0;y<=8;y++) h.setBlock(x,y,z,Blocks.BEDROCK);
         }
     }
 
@@ -59,7 +66,7 @@ public class WayfolkTests {
 
     private static String jobPolicy(String kind, String body) {
         return "jobs.register('" + kind + "', function(payload, progress)\n" + body + "\nend)\n"
-            + "function update() if not memory.get('done') and not tasks.current() then jobs.start('" + kind + "') end tasks.step() end\n"
+            + "function update() if not memory.get('done') and not memory.get('failure') and not tasks.current() then jobs.start('" + kind + "') end tasks.step() end\n"
             + "function on_task_done(name, ok) memory.set('done', ok) end\n";
     }
 
@@ -231,6 +238,267 @@ public class WayfolkTests {
         return name;
     }
 
+    private static int stored(GameTestHelper h, BlockPos pos, Item item) {
+        Container chest = (Container) h.getBlockEntity(pos);
+        int count = 0;
+        for (int i = 0; i < chest.getContainerSize(); i++) {
+            ItemStack stack = chest.getItem(i);
+            if (stack.is(item)) count += stack.getCount();
+        }
+        return count;
+    }
+
+    private static String chestRegistration(GameTestHelper h, String category, BlockPos pos) {
+        BlockPos at = h.absolutePos(pos);
+        return "storage.register('" + category + "', {x=" + at.getX() + ",y=" + at.getY() + ",z=" + at.getZ() + "})\n";
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1600)
+    public static void harvestAndReplantFarm(GameTestHelper h) {
+        floor(h);
+        h.setBlock(5, 0, 5, Blocks.FARMLAND.defaultBlockState().setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE, 7));
+        h.setBlock(6, 0, 5, Blocks.FARMLAND.defaultBlockState().setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE, 7));
+        h.setBlock(7, 0, 5, Blocks.GRASS_BLOCK);
+        h.setBlock(5, 0, 6, Blocks.WATER);
+        h.setBlock(4, 1, 5, Blocks.TORCH);
+        h.setBlock(10, 1, 5, Blocks.CHEST);
+        BlockPos at = h.absolutePos(new BlockPos(5,0,5));
+        String body = chestRegistration(h, "food", new BlockPos(10,1,5))
+            + "local crop=assert(inspectBlock(" + at.getX() + "," + (at.getY()+1) + "," + at.getZ() + ")); assert(crop.age==7,'fixture crop missing or not mature: '..tostring(crop.block)..' age '..tostring(crop.age))\n"
+            + "assert(maintainFarm({x0=" + at.getX() + ",x1=" + (at.getX()+2) + ",z0=" + at.getZ()
+            + ",z1=" + at.getZ() + ",floorY=" + at.getY() + "}))";
+        String[] name = {null};
+        h.runAfterDelay(5, () -> {
+            h.setBlock(5, 1, 5, Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, 7));
+            h.setBlock(6, 1, 5, Blocks.WHEAT);
+            name[0] = spawn(h, new BlockPos(7,1,7), jobPolicy("harvest", body));
+            Folks.get(name[0]).getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 4));
+            Folks.get(name[0]).getInventory().add(new ItemStack(Items.WOODEN_HOE));
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(name[0] != null && "true".equals(lua(name[0], "memory.get('done')")), "farm maintenance unfinished");
+            h.assertBlockPresent(Blocks.WHEAT, new BlockPos(5,1,5));
+            h.assertBlockPresent(Blocks.WHEAT, new BlockPos(6,1,5));
+            h.assertBlockPresent(Blocks.FARMLAND, new BlockPos(7,0,5));
+            h.assertBlockPresent(Blocks.WHEAT, new BlockPos(7,1,5));
+            h.assertTrue(h.getBlockState(new BlockPos(5,1,5)).getValue(net.minecraft.world.level.block.CropBlock.AGE) < 7, "mature crop was not replanted");
+            h.assertTrue(stored(h, new BlockPos(10,1,5), Items.WHEAT) == 1, "harvest did not reach shared storage");
+            h.assertTrue("1".equals(lua(name[0], "memory.get('farm_harvested')")), "immature crop was harvested");
+            despawn(h, name[0]);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1600)
+    public static void craftAndLabelStorage(GameTestHelper h) {
+        floor(h);
+        h.setBlock(7,1,8, Blocks.CRAFTING_TABLE);
+        String[] categories = {"wood", "stone", "food", "tools", "metals"};
+        StringBuilder body = new StringBuilder();
+        for (int i = 0; i < categories.length; i++) {
+            BlockPos pos = new BlockPos(3 + 2 * i,1,3);
+            h.setBlock(pos, Blocks.CHEST);
+            body.append(chestRegistration(h, categories[i], pos));
+        }
+        body.append("assert(labelStorage({wood='oak'}))");
+        String name = spawn(h, new BlockPos(7,1,6), jobPolicy("labels", body.toString()));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_PLANKS,12));
+        Folks.get(name).getInventory().add(new ItemStack(Items.STICK,2));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name, "memory.get('done')")), "chest labeling unfinished");
+            for (int i = 0; i < categories.length; i++) {
+                var entity = h.getBlockEntity(new BlockPos(3+2*i,2,3));
+                h.assertTrue(entity instanceof net.minecraft.world.level.block.entity.SignBlockEntity, "chest sign missing");
+                var sign = (net.minecraft.world.level.block.entity.SignBlockEntity) entity;
+                String front = sign.getFrontText().getMessage(0,false).getString();
+                String back = sign.getBackText().getMessage(0,false).getString();
+                String expected = new String[] {"Wood", "Stone &", "Food &", "Tools", "Ores &"}[i];
+                h.assertTrue(front.equals(expected) || back.equals(expected), "wrong chest label");
+            }
+            h.assertTrue(count(name,Items.OAK_SIGN) == 1, "sign materials were lost");
+            despawn(h, name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2000)
+    public static void makeTorchesFromCommunityWood(GameTestHelper h) {
+        floor(h);
+        h.setBlock(4,1,5, Blocks.CHEST);
+        h.setBlock(10,1,5, Blocks.CHEST);
+        h.setBlock(7,1,5, Blocks.FURNACE);
+        h.setBlock(7,1,7, Blocks.CRAFTING_TABLE);
+        Container wood = (Container) h.getBlockEntity(new BlockPos(4,1,5));
+        wood.setItem(0, new ItemStack(Items.OAK_LOG,16));
+        wood.setItem(1, new ItemStack(Items.STICK,20));
+        BlockPos furnace = h.absolutePos(new BlockPos(7,1,5));
+        String body = chestRegistration(h,"wood",new BlockPos(4,1,5)) + chestRegistration(h,"stone",new BlockPos(10,1,5))
+            + "memory.set('furnace',{x=" + furnace.getX() + ",y=" + furnace.getY() + ",z=" + furnace.getZ() + "})\n"
+            + "assert(makeTorches(16)); assert(storage.put('stone','^torch$',16))";
+        String name = spawn(h, new BlockPos(6,1,6), jobPolicy("torches",body));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")), "torch production unfinished");
+            h.assertTrue(stored(h,new BlockPos(10,1,5),Items.TORCH) == 16, "crafted torches did not reach shared storage");
+            h.assertTrue(stored(h,new BlockPos(4,1,5),Items.OAK_LOG) == 12, "too many logs taken");
+            h.assertTrue(stored(h,new BlockPos(4,1,5),Items.STICK) == 8, "too many sticks taken");
+            h.assertTrue(count(name,Items.OAK_LOG) == 0 && count(name,Items.CHARCOAL) == 0, "smelting ingredients were not consumed correctly");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1600)
+    public static void reuseAndReplaceWorkingTools(GameTestHelper h) {
+        floor(h);
+        h.setBlock(4,1,5, Blocks.CHEST);
+        h.setBlock(10,1,5, Blocks.CHEST);
+        h.setBlock(7,1,3, Blocks.CHEST);
+        h.setBlock(7,1,7, Blocks.CRAFTING_TABLE);
+        ((Container) h.getBlockEntity(new BlockPos(4,1,5))).setItem(0,new ItemStack(Items.STICK,6));
+        ((Container) h.getBlockEntity(new BlockPos(10,1,5))).setItem(0,new ItemStack(Items.STONE_AXE));
+        ((Container) h.getBlockEntity(new BlockPos(7,1,3))).setItem(0,new ItemStack(Items.IRON_INGOT,2));
+        String body = chestRegistration(h,"wood",new BlockPos(4,1,5))
+            + chestRegistration(h,"tools",new BlockPos(10,1,5)) + chestRegistration(h,"metals",new BlockPos(7,1,3))
+            + "assert(ensureTool('axe')); assert(ensureTool('hoe'))";
+        String name = spawn(h,new BlockPos(6,1,6),jobPolicy("tools",body));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"tool replacement unfinished");
+            h.assertTrue(count(name,Items.STONE_AXE)==1 && count(name,Items.IRON_HOE)==1,"tools were not reused or crafted");
+            h.assertTrue(stored(h,new BlockPos(4,1,5),Items.STICK)==4 && stored(h,new BlockPos(7,1,3),Items.IRON_INGOT)==0,"tool crafting used wrong quantities");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1600, batch = "requests")
+    public static void requestsPreemptAndResumeBackground(GameTestHelper h) {
+        floor(h);
+        h.setBlock(4,1,5, Blocks.CHEST);
+        h.setBlock(10,1,5, Blocks.CHEST);
+        h.setBlock(7,1,3, Blocks.CHEST);
+        h.setBlock(7,1,7, Blocks.CRAFTING_TABLE);
+        ((Container) h.getBlockEntity(new BlockPos(4,1,5))).setItem(0,new ItemStack(Items.STICK,16));
+        ((Container) h.getBlockEntity(new BlockPos(7,1,3))).setItem(0,new ItemStack(Items.COAL,8));
+        String name = spawn(h,new BlockPos(6,1,6),"");
+        h.startSequence()
+            .thenExecuteAfter(2, () -> {
+                lua(name, chestRegistration(h,"wood",new BlockPos(4,1,5))
+                    + chestRegistration(h,"stone",new BlockPos(10,1,5)) + chestRegistration(h,"metals",new BlockPos(7,1,3))
+                    + "jobs.register('homestead',function(payload,progress) local n=progress.n or 0; while true do n=n+1; memory.set('background_steps',n); jobs.checkpoint({phase='working',n=n}); waitTicks(20) end end)\n"
+                    + "decide=function(key) captured=key; return true end; memory.set('mode','idle'); memory.set('job','homestead')");
+            })
+            .thenWaitUntil(() -> h.assertTrue("true".equals(lua(name,"memory.get('background_steps') ~= nil")), "background job has not started"))
+            .thenExecute(() -> {
+                int before = Integer.parseInt(lua(name,"memory.get('background_steps')"));
+                lua(name, "memory.set('before_request'," + before + "); on_chat(42,'monofuel','please make 8 torches'); on_decision(captured,'craft_torches'); on_chat(42,'monofuel','please make another 8 torches'); on_decision(captured,'craft_torches')");
+            })
+            .thenWaitUntil(() -> {
+                h.assertTrue(stored(h,new BlockPos(10,1,5),Items.TORCH) == 16,"queued requests have not delivered exactly sixteen torches");
+                h.assertTrue("true".equals(lua(name,"memory.get('requests')[1].status=='done' and memory.get('requests')[2].status=='done'")),"requests not completed");
+                h.assertTrue("true".equals(lua(name,"memory.get('background_steps') > memory.get('before_request')")),"background checkpoint did not resume");
+            })
+            .thenExecute(() -> {
+                h.assertTrue(count(name,Items.TORCH)==4,"working torches were not reserved");
+                h.assertTrue(stored(h,new BlockPos(7,1,3),Items.COAL)==3,"requests duplicated crafting ingredients");
+                despawn(h,name);
+            }).thenSucceed();
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_torches")
+    public static void nativeReloadDuringTorchSmelting(GameTestHelper h) {
+        floor(h);
+        h.setBlock(4,1,5, Blocks.CHEST);
+        h.setBlock(10,1,5, Blocks.CHEST);
+        h.setBlock(7,1,5, Blocks.FURNACE);
+        h.setBlock(7,1,7, Blocks.CRAFTING_TABLE);
+        Container wood = (Container) h.getBlockEntity(new BlockPos(4,1,5));
+        wood.setItem(0,new ItemStack(Items.OAK_LOG,16));
+        wood.setItem(1,new ItemStack(Items.STICK,20));
+        BlockPos furnace = h.absolutePos(new BlockPos(7,1,5));
+        String body = chestRegistration(h,"wood",new BlockPos(4,1,5)) + chestRegistration(h,"stone",new BlockPos(10,1,5))
+            + "memory.set('furnace',{x=" + furnace.getX() + ",y=" + furnace.getY() + ",z=" + furnace.getZ() + "})\n"
+            + "assert(makeTorches(16)); assert(storage.put('stone','^torch$',16))";
+        String name = spawn(h,new BlockPos(6,1,6),jobPolicy("torches",body));
+        FolkPlayer folk = Folks.get(name);
+        int before = dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        boolean[] requested = {false};
+        h.onEachTick(() -> {
+            if (!requested[0] && "true".equals(lua(name,"memory.get('charcoal_batch') ~= nil"))) {
+                requested[0] = true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(requested[0] && reloaded(h,folk,before),"native smelting reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"torch job did not resume");
+            h.assertTrue(stored(h,new BlockPos(10,1,5),Items.TORCH)==16,"torches were lost or duplicated across reload");
+            h.assertTrue(stored(h,new BlockPos(4,1,5),Items.OAK_LOG)==12 && stored(h,new BlockPos(4,1,5),Items.STICK)==8,
+                "reload duplicated a charcoal batch");
+            h.assertTrue("true".equals(lua(name,"memory.get('charcoal_batch') == nil")),"finished smelting journal remains");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1200)
+    public static void sortSharedStorage(GameTestHelper h) {
+        floor(h);
+        String[] categories = {"wood", "stone", "food", "tools", "metals"};
+        StringBuilder setup = new StringBuilder();
+        for (int i = 0; i < categories.length; i++) {
+            BlockPos pos = new BlockPos(3 + 2 * i, 1, 3);
+            h.setBlock(pos, Blocks.CHEST);
+            setup.append("storage.register('").append(categories[i]).append("', {x=")
+                .append(h.absolutePos(pos).getX()).append(",y=").append(h.absolutePos(pos).getY())
+                .append(",z=").append(h.absolutePos(pos).getZ()).append("})\n");
+        }
+        String name = spawn(h, new BlockPos(4, 1, 6), taskPolicy(setup + "assert(storage.sortInventory())"));
+        var inventory = Folks.get(name).getInventory();
+        inventory.add(new ItemStack(Items.OAK_LOG, 5));
+        inventory.add(new ItemStack(Items.COBBLESTONE, 6));
+        inventory.add(new ItemStack(Items.BREAD, 3));
+        inventory.add(new ItemStack(Items.IRON_INGOT, 2));
+        inventory.add(new ItemStack(Items.WOODEN_AXE));
+        inventory.add(new ItemStack(Items.STONE_AXE));
+        inventory.add(new ItemStack(Items.WHEAT_SEEDS, 4));
+        inventory.add(new ItemStack(Items.DIRT, 8));
+        inventory.add(new ItemStack(Items.TORCH, 3));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name, "done")), "sorting unfinished");
+            h.assertTrue(stored(h, new BlockPos(3,1,3), Items.OAK_LOG) == 5, "wood routed incorrectly");
+            h.assertTrue(stored(h, new BlockPos(5,1,3), Items.COBBLESTONE) == 6, "stone routed incorrectly");
+            h.assertTrue(stored(h, new BlockPos(7,1,3), Items.BREAD) == 3, "food routed incorrectly");
+            h.assertTrue(stored(h, new BlockPos(9,1,3), Items.WOODEN_AXE) == 1, "spare tool routed incorrectly");
+            h.assertTrue(stored(h, new BlockPos(11,1,3), Items.IRON_INGOT) == 2, "metal routed incorrectly");
+            h.assertTrue(count(name, Items.STONE_AXE) == 1 && count(name, Items.WHEAT_SEEDS) == 4
+                && count(name, Items.DIRT) == 8 && count(name, Items.TORCH) == 3, "working kit was deposited");
+            despawn(h, name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1800)
+    public static void craftSharedStorage(GameTestHelper h) {
+        floor(h);
+        h.setBlock(7, 1, 7, Blocks.CHEST);
+        h.setBlock(7, 1, 6, Blocks.CRAFTING_TABLE);
+        h.setBlock(5, 1, 5, Blocks.TORCH);
+        BlockPos origin = h.absolutePos(new BlockPos(4,0,4));
+        BlockPos wood = h.absolutePos(new BlockPos(7,1,7));
+        String body = "memory.set('chest', {x=" + wood.getX() + ",y=" + wood.getY() + ",z=" + wood.getZ() + "})\n"
+            + "assert(setupStorage({x0=" + origin.getX() + ",x1=" + (origin.getX()+6)
+            + ",z0=" + origin.getZ() + ",z1=" + (origin.getZ()+6) + ",floorY=" + origin.getY() + ",wood='oak'}))\n"
+            + "assert(storage.sortInventory())";
+        String name = spawn(h, new BlockPos(6,1,5), jobPolicy("storage", body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_PLANKS, 40));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_LOG, 12));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name, "memory.get('done')")), "storage construction unfinished");
+            for (BlockPos pos : new BlockPos[] {new BlockPos(6,1,5),new BlockPos(8,1,5),new BlockPos(9,1,7),new BlockPos(8,1,9)}) {
+                h.assertBlockPresent(Blocks.CHEST, pos);
+            }
+            h.assertBlockPresent(Blocks.CRAFTING_TABLE, new BlockPos(7,1,6));
+            h.assertBlockPresent(Blocks.TORCH, new BlockPos(5,1,5));
+            h.assertTrue(stored(h, new BlockPos(7,1,7), Items.OAK_PLANKS) == 8
+                && stored(h, new BlockPos(7,1,7), Items.OAK_LOG) == 12, "storage materials were lost");
+            despawn(h, name);
+        });
+    }
+
     private static void despawn(GameTestHelper h, String name) {
         Folks.despawn(h.getLevel().getServer(), name);
     }
@@ -391,6 +659,611 @@ public class WayfolkTests {
         h.succeedWhen(() -> {
             h.assertBlockPresent(Blocks.OAK_PLANKS, target);
             despawn(h, name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_surface_stone")
+    public static void gatherSurfaceStoneRestoresGroundAcrossReload(GameTestHelper h) {
+        floor(h);
+        for(int x=0;x<16;x++) for(int z=0;z<16;z++) h.setBlock(x,-1,z,Blocks.STONE);
+        for(int x=6;x<=8;x++) for(int z=2;z<=4;z++) h.setBlock(x,0,z,Blocks.FARMLAND.defaultBlockState().setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE,7));
+        h.setBlock(7,1,3,Blocks.TORCH);
+        h.setBlock(6,1,8,Blocks.OAK_PLANKS);
+        for(BlockPos snow:new BlockPos[]{new BlockPos(8,1,7),new BlockPos(8,1,8),new BlockPos(9,1,7)})
+            h.setBlock(snow,Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,7));
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+o.getZ()+",z1="+(o.getZ()+2)+",floorY="+o.getY()+",wood='oak',door='east'})\n"
+            +"memory.set('farm',{x0="+(o.getX()+6)+",x1="+(o.getX()+8)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+",floorY="+o.getY()+"})\n"
+            +"local value=settlement.get(); value.roads.example={route='"+(o.getX()+6)+","+(o.getY()+1)+","+(o.getZ()+8)+"',block='oak_planks',progress=1,state='complete',destination='farm'}; memory.set('settlement',value)\n"
+            +"local ok,reason=gatherCobblestone(3); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(7,1,7),jobPolicy("stone",body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.WOODEN_PICKAXE));
+        Folks.get(name).getInventory().add(new ItemStack(Items.DIRT,6));
+        boolean[] requested={false};
+        int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            FolkPlayer folk=Folks.get(name);
+            if(!requested[0] && !lua(name,"memory.get('surface_stone_mined')").equals("nil")) {
+                requested[0]=true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,folk,before),"stone gathering reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"stone gathering unfinished");
+            h.assertTrue(count(name,Items.COBBLESTONE)==3,"gathered stone was lost or duplicated: "+count(name,Items.COBBLESTONE)+"; mined="+lua(name,"memory.get('surface_stone_mined')"));
+            h.assertTrue(count(name,Items.DIRT)==3,"ground restoration used the wrong amount of dirt: "+count(name,Items.DIRT));
+            h.assertTrue("3".equals(lua(name,"memory.get('surface_stone_mined')")),"stone gathering exceeded its target across reload");
+            h.assertTrue("true".equals(lua(name,"memory.get('__job')==nil")),"owned excavation remained after gathering");
+            int restored=0;
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
+                h.assertTrue(!h.getBlockState(new BlockPos(x,0,z)).isAir(),"gathering left a hole");
+                if(h.getBlockState(new BlockPos(x,0,z)).is(Blocks.DIRT)) restored++;
+            }
+            h.assertTrue(restored==3,"mined ground was not restored");
+            for(int x=6;x<=8;x++) for(int z=2;z<=4;z++) h.assertBlockPresent(Blocks.FARMLAND,new BlockPos(x,0,z));
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(6,1,8));
+            h.assertBlockPresent(Blocks.STONE,new BlockPos(1,0,1));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "surface_stone_without_filler")
+    public static void surfaceStoneRefusesToMineWithoutFiller(GameTestHelper h) {
+        floor(h);
+        String name=spawn(h,new BlockPos(7,1,7),taskPolicy("local ok,reason=gatherCobblestone(3); memory.set('refused',not ok and reason=='need dirt to restore the stone gathering site'); return true"));
+        Folks.get(name).getInventory().add(new ItemStack(Items.WOODEN_PICKAXE));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(lua(name,"memory.get('refused')")),"stone gathering did not refuse missing filler");
+            h.assertTrue(count(name,Items.COBBLESTONE)==0,"mined without filler");
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) h.assertBlockPresent(Blocks.STONE,new BlockPos(x,0,z));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_settlement")
+    public static void buildWorkshopAcrossReload(GameTestHelper h) {
+        buildWorkshop(h,new BlockPos(2,1,10),false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_settlement_inside")
+    public static void buildWorkshopFromInsideAcrossReload(GameTestHelper h) {
+        buildWorkshop(h,new BlockPos(10,1,10),false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_plank_scaffold")
+    public static void buildWorkshopWithOwnedPlankScaffoldAcrossReload(GameTestHelper h) {
+        buildWorkshop(h,new BlockPos(10,1,10),true);
+    }
+
+    private static void buildWorkshop(GameTestHelper h,BlockPos start,boolean plankScaffold) {
+        floor(h);
+        BlockPos base = h.absolutePos(new BlockPos(0,0,0));
+        h.setBlock(2,1,2,Blocks.CHEST);
+        h.setBlock(4,1,4,Blocks.BRICKS);
+        var wood = (net.minecraft.world.level.block.entity.ChestBlockEntity) h.getBlockEntity(new BlockPos(2,1,2));
+        wood.setItem(0,new ItemStack(Items.OAK_LOG,64));
+        String name = spawn(h,start,jobPolicy("settlement",
+            "memory.set('house',{x0="+base.getX()+",x1="+(base.getX()+4)+",z0="+base.getZ()+",z1="+(base.getZ()+4)+",floorY="+base.getY()+",wood='oak',door='west'})\n"
+            + "storage.register('wood',{x="+(base.getX()+2)+",y="+(base.getY()+1)+",z="+(base.getZ()+2)+"})\n"
+            + "local entry,reason=settlement.reserve('workshop','communal workshop',housePlan("+(base.getX()+8)+","+(base.getZ()+8)+","+(base.getX()+12)+","+(base.getZ()+12)+","+base.getY()+",'oak','east'))\n"
+            + "if not entry then memory.set('failure',reason); return false end\nlocal ok,reason=settlement.work('workshop'); if not ok then memory.set('failure',tostring(reason)..' at '..me.x..','..me.y..','..me.z); return false end; return true"));
+        FolkPlayer folk = Folks.get(name);
+        folk.getInventory().add(new ItemStack(Items.OAK_PLANKS,64));
+        folk.getInventory().add(new ItemStack(Items.OAK_PLANKS,32));
+        folk.getInventory().add(new ItemStack(Items.OAK_DOOR));
+        folk.getInventory().add(new ItemStack(Items.OAK_SIGN,6));
+        folk.getInventory().add(new ItemStack(Items.COBBLESTONE,8));
+        folk.getInventory().add(new ItemStack(Items.TORCH));
+        if(!plankScaffold) folk.getInventory().add(new ItemStack(Items.DIRT,8));
+        else folk.getInventory().add(new ItemStack(Items.STONE_AXE));
+        int before = dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        boolean[] requested = {false};
+        h.succeedWhen(() -> {
+            String failure=lua(name,"memory.get('failure')");
+            if(!failure.equals("nil")) h.fail(failure);
+            boolean checkpoint=plankScaffold
+                ? "true".equals(lua(name,"local j=memory.get('__job'); if j then for _,b in pairs(j.temporary or {}) do if b.block=='oak_planks' then return true end end end; return false"))
+                : h.getBlockState(new BlockPos(9,1,8)).is(Blocks.OAK_PLANKS);
+            if (!requested[0] && checkpoint) {
+                requested[0]=true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,folk,before),"workshop reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"workshop job unfinished");
+            h.assertTrue("complete".equals(lua(name,"settlement.get().buildings.workshop.state")),"workshop not verified complete");
+            h.assertTrue("existing".equals(lua(name,"settlement.get().buildings.home.state")),"original house registry lost");
+            h.assertTrue(Integer.parseInt(lua(name,"memory.get('house').x0"))==base.getX(),"original house plan replaced");
+            h.assertBlockPresent(Blocks.BRICKS,new BlockPos(4,1,4));
+            h.assertTrue(wood.getItem(0).getCount()==64,"building consumed unrelated stored supplies");
+            h.assertBlockPresent(Blocks.CRAFTING_TABLE,new BlockPos(9,1,9));
+            h.assertBlockPresent(Blocks.FURNACE,new BlockPos(10,1,9));
+            h.assertBlockPresent(Blocks.CHEST,new BlockPos(11,1,9));
+            h.assertBlockPresent(Blocks.CHEST,new BlockPos(11,1,11));
+            h.assertBlockPresent(Blocks.TORCH,new BlockPos(9,1,11));
+            h.assertBlockPresent(Blocks.OAK_DOOR,new BlockPos(12,1,10));
+            for(int x=8;x<=12;x++) for(int z=8;z<=12;z++) h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(x,4,z));
+            h.assertTrue(count(name,Items.OAK_PLANKS)==5,"workshop materials duplicated or lost");
+            h.assertTrue(count(name,Items.COBBLESTONE)==0,"furnace materials not consumed");
+            var sign=(net.minecraft.world.level.block.entity.SignBlockEntity) h.getBlockEntity(new BlockPos(11,2,9));
+            h.assertTrue(sign!=null && sign.getFrontText().getMessage(0,false).getString().equals("Stone &"),"workshop storage not labeled");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "snow_placement")
+    public static void replaceThinSnowWithoutMining(GameTestHelper h) {
+        placeInSnow(h,1);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "snow_placement")
+    public static void clearStackedSnowBeforePlacement(GameTestHelper h) {
+        placeInSnow(h,7);
+    }
+
+    private static void placeInSnow(GameTestHelper h,int layers) {
+        floor(h);
+        h.setBlock(7,1,9,Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,layers));
+        BlockPos p=h.absolutePos(new BlockPos(7,1,9));
+        String name=spawn(h,new BlockPos(7,1,7),taskPolicy(
+            "local previous=mine; mine=function() memory.set('mining_issued',true); previous() end\n"
+            +"local site=Site.new(); assert(site:scan("+(p.getX()-2)+","+(p.getY()-1)+","+(p.getZ()-2)+","+(p.getX()+2)+","+(p.getY()+2)+","+(p.getZ()+2)+"))\n"
+            +"assert(placeAt(site,"+p.getX()+","+p.getY()+","+p.getZ()+",'^oak_planks$')); return true"));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_PLANKS,2));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(lua(name,"done")),"snow placement unfinished");
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(7,1,9));
+            h.assertTrue(h.getBlockState(new BlockPos(7,2,9)).isAir(),"placed an unwanted block above the snow");
+            h.assertTrue(count(name,Items.OAK_PLANKS)==1,"snow placement spent an extra board");
+            h.assertTrue(lua(name,"memory.get('mining_issued')").equals(layers==1?"nil":"true"),"snow mining did not match layer thickness");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "drop_off")
+    public static void doubleDropOffSortsBothHalvesAndKeepsUnknownItems(GameTestHelper h) {
+        floor(h);
+        for(var pos:new BlockPos[]{new BlockPos(3,1,3),new BlockPos(5,1,3),new BlockPos(7,1,3)}) h.setBlock(pos,Blocks.CHEST);
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+o.getZ()+",z1="+(o.getZ()+2)+",floorY="+o.getY()+"}); local value={schema=1,buildings={storage_shed={id='storage_shed',state='complete',plan=housePlan("+(o.getX()+5)+","+(o.getZ()+5)+","+(o.getX()+9)+","+(o.getZ()+9)+","+o.getY()+",'oak','west'),furniture={}}},roads={}}; memory.set('settlement',value)\n"
+            +"storage.register('wood',{x="+(o.getX()+3)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); storage.register('food',{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); storage.register('metals',{x="+(o.getX()+7)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"})\n"
+            +"local ok,reason=settlement.setupDropOff(); if not ok then memory.set('failure',reason); return false end; memory.set('input_ready',true); while not memory.get('loaded') do waitTicks(10); jobs.checkpoint({phase='waiting for loot'}) end\n"
+            +"ok,reason=storage.sortDropOff(); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(7,1,6),jobPolicy("drop_off",body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.CHEST,2));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_SIGN,4));
+        boolean[] loaded={false},requested={false};
+        int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            if(!loaded[0] && "true".equals(lua(name,"memory.get('input_ready')"))) {
+                var first=h.getBlockState(new BlockPos(7,1,8));
+                var second=h.getBlockState(new BlockPos(8,1,8));
+                h.assertTrue(first.is(Blocks.CHEST) && second.is(Blocks.CHEST),"drop-off chests missing");
+                h.assertTrue(first.getValue(net.minecraft.world.level.block.ChestBlock.TYPE)!=net.minecraft.world.level.block.state.properties.ChestType.SINGLE,"drop-off chest did not join");
+                h.assertTrue(second.getValue(net.minecraft.world.level.block.ChestBlock.TYPE)!=net.minecraft.world.level.block.state.properties.ChestType.SINGLE,"second chest did not join");
+                var input=net.minecraft.world.level.block.ChestBlock.getContainer((net.minecraft.world.level.block.ChestBlock)Blocks.CHEST,first,h.getLevel(),h.absolutePos(new BlockPos(7,1,8)),true);
+                h.assertTrue(input!=null && input.getContainerSize()==54,"drop-off chest is not double-wide");
+                input.setItem(0,new ItemStack(Items.OAK_LOG,3));
+                input.setItem(28,new ItemStack(Items.RAW_IRON,2));
+                input.setItem(40,new ItemStack(Items.WHEAT,5));
+                input.setItem(53,new ItemStack(Items.COMPASS));
+                input.setChanged();
+                lua(name,"memory.set('loaded',true)"); loaded[0]=true;
+            }
+            if(loaded[0] && !requested[0] && stored(h,new BlockPos(7,1,3),Items.RAW_IRON)>0) {
+                requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(loaded[0] && requested[0] && reloaded(h,Folks.get(name),before),"drop-off reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"drop-off sorting unfinished");
+            h.assertTrue(stored(h,new BlockPos(3,1,3),Items.OAK_LOG)==3,"logs were lost or duplicated");
+            h.assertTrue(stored(h,new BlockPos(7,1,3),Items.RAW_IRON)==2,"raw iron from second half was lost or duplicated");
+            h.assertTrue(stored(h,new BlockPos(5,1,3),Items.WHEAT)==5,"wheat from second half was lost or duplicated");
+            var input=net.minecraft.world.level.block.ChestBlock.getContainer((net.minecraft.world.level.block.ChestBlock)Blocks.CHEST,h.getBlockState(new BlockPos(7,1,8)),h.getLevel(),h.absolutePos(new BlockPos(7,1,8)),true);
+            h.assertTrue(input.getItem(53).is(Items.COMPASS) && input.getItem(53).getCount()==1,"unknown item was moved or lost");
+            var sign=(net.minecraft.world.level.block.entity.SignBlockEntity)h.getBlockEntity(new BlockPos(7,2,8));
+            h.assertTrue(sign!=null && (sign.getFrontText().getMessage(0,false).getString().equals("Drop Off") || sign.getBackText().getMessage(0,false).getString().equals("Drop Off")),"drop-off sign missing");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "recess_legacy_roads")
+    public static void raisedRoadIsReplacedWithBottomSlabsAcrossReload(GameTestHelper h) {
+        floor(h);
+        for(int x=4;x<=8;x++) { h.setBlock(x,0,3,Blocks.DIRT); h.setBlock(x,1,3,Blocks.OAK_PLANKS); }
+        h.setBlock(8,0,3,Blocks.GRAVEL); h.setBlock(8,-1,3,Blocks.GRAVEL);
+        h.setBlock(8,-2,3,Blocks.GRAVEL); h.setBlock(8,-3,3,Blocks.STONE);
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+",floorY="+o.getY()+",wood='oak',door='east'}); local value=settlement.get(); value.buildings.workshop={id='workshop',purpose='workshop',state='existing',footprint={x0="+(o.getX()+10)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+"},entrance={x="+(o.getX()+9)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}}\n"
+            +"local a,b=value.buildings.home.entrance,value.buildings.workshop.entrance; local id='home:workshop:'..a.x..','..a.y..','..a.z..':'..b.x..','..b.y..','..b.z; local nodes={}; for x="+(o.getX()+4)+","+(o.getX()+8)+" do nodes[#nodes+1]=string.format('%d,%d,%d',x,"+(o.getY()+1)+","+(o.getZ()+3)+") end; value.roads[id]={id=id,source=a,target=b,destination='workshop',block='oak_planks',surface='boardwalk',state='complete',progress=5,route=table.concat(nodes,';')}; memory.set('settlement',value)\n"
+            +"settlement.recessRoads(); local ok,reason=settlement.buildRoad('workshop'); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(3,1,3),jobPolicy("renovate",body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_SLAB,6));
+        Folks.get(name).getInventory().add(new ItemStack(Items.STONE_AXE));
+        Folks.get(name).getInventory().add(new ItemStack(Items.STONE_SHOVEL));
+        boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            if(!requested[0] && h.getBlockState(new BlockPos(4,0,3)).is(Blocks.OAK_SLAB)) {
+                requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,Folks.get(name),before),"road renovation reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"road renovation unfinished");
+            for(int x=4;x<=8;x++) {
+                h.assertBlockPresent(Blocks.OAK_SLAB,new BlockPos(x,0,3));
+                h.assertTrue(h.getBlockState(new BlockPos(x,0,3)).getValue(net.minecraft.world.level.block.SlabBlock.TYPE)==net.minecraft.world.level.block.state.properties.SlabType.BOTTOM,"renovation made a top slab");
+                h.assertTrue(h.getBlockState(new BlockPos(x,1,3)).isAir(),"raised road wall remains");
+            }
+            h.assertTrue(count(name,Items.OAK_SLAB)==1,"renovation lost or duplicated slabs");
+            h.assertBlockPresent(Blocks.GRAVEL,new BlockPos(8,-1,3));
+            h.assertBlockPresent(Blocks.GRAVEL,new BlockPos(8,-2,3));
+            h.assertTrue("true".equals(lua(name,"memory.get('__job')==nil")),"road renovation left an owned excavation");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1000, batch = "slab_snow_navigation")
+    public static void walksFromBottomSlabOntoSupportedStackedSnow(GameTestHelper h) {
+        floor(h);
+        h.setBlock(4,0,5,Blocks.OAK_SLAB.defaultBlockState().setValue(net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.BOTTOM));
+        h.setBlock(5,1,5,Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,7));
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="local original=jump; local jumps=0; jump=function() jumps=jumps+1; original() end; waitTicks(10); local ok=goTo("+(o.getX()+5.5)+","+(o.getZ()+5.5)+",0.2,600,"+(o.getY()+1)+"); memory.set('snow_debug','jumps='..jumps..'; feet='..me.x..','..me.y..','..me.z..'; blocked='..tostring(me.blocked)); return ok";
+        String name=spawn(h,new BlockPos(4,1,5),taskPolicy(body));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(lua(name,"done")),"cannot step from a bottom slab onto stacked snow: "+lua(name,"memory.get('snow_debug')"));
+            Vec3 at=h.relativeVec(Folks.get(name).position());
+            h.assertTrue(Math.abs(at.x-5.5)<0.25 && Math.abs(at.z-5.5)<0.25 && at.y>1.5,"snow transition did not reach supported ground");
+            h.assertBlockPresent(Blocks.SNOW,new BlockPos(5,1,5));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1000, batch = "slab_step_navigation")
+    public static void climbsOneStepBetweenBottomSlabs(GameTestHelper h) {
+        floor(h);
+        var slab=Blocks.OAK_SLAB.defaultBlockState().setValue(net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.BOTTOM);
+        h.setBlock(4,0,5,slab); h.setBlock(5,1,5,slab);
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String name=spawn(h,new BlockPos(4,1,5),taskPolicy("waitTicks(10); return goTo("+(o.getX()+5.5)+","+(o.getZ()+5.5)+",0.2,600,"+(o.getY()+1.5)+")"));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(lua(name,"done")),"cannot climb one step between bottom slabs");
+            Vec3 at=h.relativeVec(Folks.get(name).position());
+            h.assertTrue(Math.abs(at.x-5.5)<0.25 && Math.abs(at.z-5.5)<0.25 && Math.abs(at.y-1.5)<0.1,"slab step did not reach its actual half-block height");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "streetlights")
+    public static void fenceTorchPostsKeepRoadClearAcrossReload(GameTestHelper h) {
+        floor(h);
+        h.setBlock(4,1,6,Blocks.FERN);
+        h.setBlock(9,1,6,Blocks.LARGE_FERN.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER));
+        h.setBlock(9,2,6,Blocks.LARGE_FERN.defaultBlockState().setValue(net.minecraft.world.level.block.DoublePlantBlock.HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        for(int x=4;x<=10;x++) h.setBlock(x,0,5,Blocks.OAK_SLAB.defaultBlockState().setValue(net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.BOTTOM));
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+(o.getZ()+4)+",z1="+(o.getZ()+6)+",floorY="+o.getY()+",wood='oak',door='east'}); local value=settlement.get(); local nodes={}; for x="+(o.getX()+4)+","+(o.getX()+10)+" do nodes[#nodes+1]=string.format('%d,%d,%d,oak_slab',x,"+o.getY()+","+(o.getZ()+5)+") end; value.roads.example={id='example',source=value.buildings.home.entrance,target={x="+(o.getX()+11)+",y="+(o.getY()+1)+",z="+(o.getZ()+5)+"},destination='workshop',route=table.concat(nodes,';'),block='oak_slab',state='complete',progress=7}; memory.set('settlement',value); local ok,reason=settlement.lightRoad('example'); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(3,1,4),jobPolicy("lights",body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_FENCE,3));
+        Folks.get(name).getInventory().add(new ItemStack(Items.TORCH,8));
+        boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            if(!requested[0] && "true".equals(lua(name,"local s=settlement.get(); return s.streetlights and s.streetlights[1] and s.streetlights[1].state=='complete'"))) {
+                requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,Folks.get(name),before),"streetlight reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"road lighting unfinished");
+            h.assertTrue("true".equals(lua(name,"settlement.get().roads.example.lit")),"road lighting was not recorded");
+            int posts=0;
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) if(h.getBlockState(new BlockPos(x,1,z)).is(Blocks.OAK_FENCE)) {
+                posts++; h.assertBlockPresent(Blocks.TORCH,new BlockPos(x,2,z)); h.assertTrue(z!=5,"torch post blocks the road");
+            }
+            h.assertTrue(posts>0 && count(name,Items.OAK_FENCE)==3-posts && count(name,Items.TORCH)==8-posts,"road lights lost or duplicated materials");
+            for(int x=4;x<=10;x++) h.assertTrue(h.getBlockState(new BlockPos(x,1,5)).isAir(),"road headroom was obstructed");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "supplied_metals")
+    public static void suppliedMetalSmeltsAndStoresAcrossReload(GameTestHelper h) {
+        floor(h); h.setBlock(5,1,3,Blocks.CHEST); h.setBlock(6,1,4,Blocks.FURNACE);
+        var chest=(net.minecraft.world.level.block.entity.ChestBlockEntity)h.getBlockEntity(new BlockPos(5,1,3));
+        chest.setItem(0,new ItemStack(Items.RAW_IRON,8)); chest.setItem(1,new ItemStack(Items.COAL));
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="memory.set('house',{wood='oak'}); memory.set('furnace',{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+4)+"}); storage.register('metals',{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); local ok,reason=smeltSuppliedMetals(); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(5,1,4),jobPolicy("metals",body));
+        boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            if(!requested[0] && stored(h,new BlockPos(5,1,3),Items.IRON_INGOT)>0) {
+                requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,Folks.get(name),before),"metal smelting reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"metal smelting unfinished");
+            h.assertTrue(stored(h,new BlockPos(5,1,3),Items.IRON_INGOT)==8,"smelting lost or duplicated ingots");
+            h.assertTrue(stored(h,new BlockPos(5,1,3),Items.RAW_IRON)==0,"raw iron remains in storage");
+            h.assertTrue("true".equals(lua(name,"memory.get('metal_batch')==nil")),"smelting batch did not finish");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "existing_furnace_fuel")
+    public static void suppliedMetalsReuseLoadedFuelWithoutSpendingWood(GameTestHelper h) {
+        floor(h); h.setBlock(5,1,3,Blocks.CHEST); h.setBlock(6,1,4,Blocks.FURNACE);
+        ((Container)h.getBlockEntity(new BlockPos(5,1,3))).setItem(0,new ItemStack(Items.RAW_IRON,8));
+        var furnace=(net.minecraft.world.level.block.entity.FurnaceBlockEntity)h.getBlockEntity(new BlockPos(6,1,4));
+        furnace.setItem(1,new ItemStack(Items.COAL));
+        var data=furnace.saveWithFullMetadata(); data.putShort("BurnTime",(short)2000); furnace.load(data);
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="memory.set('house',{wood='oak'}); memory.set('furnace',{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+4)+"}); storage.register('metals',{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); local ok,reason=smeltSuppliedMetals(); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(5,1,4),jobPolicy("loaded_fuel",body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_PLANKS,6));
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"loaded furnace fuel was not reused");
+            h.assertTrue(stored(h,new BlockPos(5,1,3),Items.IRON_INGOT)==8,"loaded-fuel smelting lost or duplicated ingots");
+            h.assertTrue(count(name,Items.OAK_PLANKS)==6,"smelting fetched or spent unnecessary wood fuel");
+            h.assertTrue("true".equals(lua(name,"memory.get('metal_batch')==nil")),"loaded-fuel batch remained pending");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_roads")
+    public static void boardwalkPreservesFarmAndSurvivesReload(GameTestHelper h) {
+        floor(h);
+        for(int x=6;x<=8;x++) for(int z=2;z<=4;z++) h.setBlock(x,0,z,Blocks.FARMLAND.defaultBlockState().setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE,7));
+        h.setBlock(6,0,5,Blocks.WATER);
+        h.setBlock(8,1,4,Blocks.TORCH);
+        h.setBlock(1,1,3,Blocks.BRICKS);
+        BlockPos origin=h.absolutePos(new BlockPos(0,0,0));
+        String body="decide=function(key,instructions,options,state) assert(options.boardwalk); settlement.roadDecision(key,'boardwalk'); return true end\n"
+            +"memory.set('house',{x0="+origin.getX()+",x1="+(origin.getX()+2)+",z0="+(origin.getZ()+2)+",z1="+(origin.getZ()+4)+",floorY="+origin.getY()+",wood='oak',door='east'})\n"
+            +"memory.set('farm',{x0="+(origin.getX()+6)+",x1="+(origin.getX()+8)+",z0="+(origin.getZ()+2)+",z1="+(origin.getZ()+4)+",floorY="+origin.getY()+"})\n"
+            +"local value=settlement.get(); value.buildings.workshop={id='workshop',purpose='observed workshop',state='existing',footprint={x0="+(origin.getX()+12)+",x1="+(origin.getX()+14)+",z0="+(origin.getZ()+2)+",z1="+(origin.getZ()+4)+"},entrance={x="+(origin.getX()+11)+",y="+(origin.getY()+1)+",z="+(origin.getZ()+3)+"}}; memory.set('settlement',value)\n"
+            +"local ok,reason=settlement.buildRoad('workshop'); if not ok then memory.set('failure',reason); return false end\n"
+            +"value=settlement.get(); value.buildings.human_home={id='human_home',purpose='another house',state='existing',footprint={x0="+(origin.getX()+12)+",x1="+(origin.getX()+14)+",z0="+(origin.getZ()+8)+",z1="+(origin.getZ()+10)+"},entrance={x="+(origin.getX()+11)+",y="+(origin.getY()+1)+",z="+(origin.getZ()+9)+"}}; memory.set('settlement',value)\n"
+            +"ok,reason=settlement.buildRoad('human_home'); if not ok then memory.set('failure',reason); return false end; return true";
+        String[] name={null};
+        h.runAfterDelay(5,()->{
+            h.setBlock(6,1,3,Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE,7));
+            h.setBlock(8,1,3,Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE,7));
+            name[0]=spawn(h,new BlockPos(3,1,3),jobPolicy("roads",body));
+            Folks.get(name[0]).getInventory().add(new ItemStack(Items.OAK_SLAB,32));
+            Folks.get(name[0]).getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+            Folks.get(name[0]).getInventory().add(new ItemStack(Items.STONE_SHOVEL));
+        });
+        boolean[] requested={false};
+        int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            h.assertTrue(name[0]!=null,"road fixture not started");
+            String failure=lua(name[0],"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            FolkPlayer folk=Folks.get(name[0]);
+            if(!requested[0] && h.getBlockState(new BlockPos(4,0,3)).is(Blocks.OAK_SLAB)) {
+                requested[0]=true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,folk,before),"road reload pending");
+            h.assertTrue("true".equals(lua(name[0],"memory.get('done')")),"road construction unfinished");
+            int tiles=Integer.parseInt(lua(name[0],"local n=0; local unique={}; for _,r in pairs(settlement.get().roads) do assert(r.state=='complete'); for node in r.route:gmatch('[^;]+') do unique[node]=true end end; for _ in pairs(unique) do n=n+1 end; return n"));
+            h.assertTrue(tiles>8 && count(name[0],Items.OAK_SLAB)==32-tiles,"road consumed duplicate materials across reload");
+            h.assertTrue("true".equals(lua(name[0],"local expected={}; for _,r in pairs(settlement.get().roads) do for node in r.route:gmatch('[^;]+') do local x,y,z,b=node:match('(-?%d+),(-?%d+),(-?%d+),?(.*)'); assert(tonumber(y)=="+origin.getY()+"); expected[x..','..y..','..z]=true end end; return true")),"road was raised above the ground");
+            for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
+                var state=h.getBlockState(new BlockPos(x,0,z));
+                if(state.is(Blocks.OAK_SLAB)) {
+                    h.assertTrue(state.getValue(net.minecraft.world.level.block.SlabBlock.TYPE)==net.minecraft.world.level.block.state.properties.SlabType.BOTTOM,"road slab was not bottom-half");
+                    h.assertTrue(!Blocks.SNOW.defaultBlockState().canSurvive(h.getLevel(),h.absolutePos(new BlockPos(x,1,z))),"snow can accumulate on the road slab");
+                }
+            }
+            int total=Integer.parseInt(lua(name[0],"local n=0; for _,r in pairs(settlement.get().roads) do n=n+r.progress end; return n"));
+            h.assertTrue(total>tiles,"new road did not reuse existing road tiles");
+            for(int x=6;x<=8;x++) for(int z=2;z<=4;z++) h.assertBlockPresent(Blocks.FARMLAND,new BlockPos(x,0,z));
+            h.assertBlockPresent(Blocks.WHEAT,new BlockPos(6,1,3));
+            h.assertBlockPresent(Blocks.WHEAT,new BlockPos(8,1,3));
+            h.assertBlockPresent(Blocks.BRICKS,new BlockPos(1,1,3));
+            Vec3 at=h.relativeVec(folk.position());
+            h.assertTrue(Math.abs(at.x-11.5)<0.25 && Math.abs(at.z-9.5)<0.25,"road did not reach its destination");
+            despawn(h,name[0]);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 20000, batch = "reload_dirt_roads")
+    public static void dirtPathReusesBoardwalkAndSurvivesReload(GameTestHelper h) {
+        floor(h);
+        for(int x=0;x<16;x++) for(int z=0;z<16;z++) h.setBlock(x,0,z,Blocks.GRASS_BLOCK);
+        for(int x=3;x<=11;x++) for(int z:new int[]{2,4}) for(int y=1;y<=2;y++) h.setBlock(x,y,z,Blocks.BEDROCK);
+        h.setBlock(4,1,3,Blocks.OAK_PLANKS);
+        h.setBlock(5,1,3,Blocks.OAK_PLANKS);
+        h.setBlock(6,1,3,Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,7));
+        h.setBlock(9,0,3,Blocks.STONE);
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String body="decide=function(key,instructions,options,state) assert(options.boardwalk and options.dirt_path); assert(state:find('snowy cells:')); settlement.roadDecision(key,'dirt_path'); return true end\n"
+            +"memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+",floorY="+o.getY()+",wood='oak',door='east'})\n"
+            +"local value=settlement.get(); value.buildings.workshop={id='workshop',purpose='observed workshop',state='existing',footprint={x0="+(o.getX()+12)+",x1="+(o.getX()+14)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+"},entrance={x="+(o.getX()+11)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}}\n"
+            +"value.roads.legacy={route='"+(o.getX()+4)+","+(o.getY()+1)+","+(o.getZ()+3)+";"+(o.getX()+5)+","+(o.getY()+1)+","+(o.getZ()+3)+"',block='oak_planks',progress=2,state='complete',destination='old connection'}; memory.set('settlement',value)\n"
+            +"local ok,reason=settlement.buildRoad('workshop'); if not ok then memory.set('failure',reason); return false end; return true";
+        String name=spawn(h,new BlockPos(3,1,3),jobPolicy("roads",body));
+        Folks.get(name).getInventory().add(new ItemStack(Items.WOODEN_SHOVEL));
+        boolean[] requested={false};
+        int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            FolkPlayer folk=Folks.get(name);
+            if(!requested[0] && h.getBlockState(new BlockPos(6,0,3)).is(Blocks.DIRT_PATH)) {
+                requested[0]=true;
+                dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0] && reloaded(h,folk,before),"dirt path reload pending");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"dirt path construction unfinished");
+            h.assertTrue("dirt_path".equals(lua(name,"memory.get('road_surface_plan').choice")),"surface decision was not retained");
+            h.assertTrue("true".equals(lua(name,"local n=0; for id,r in pairs(settlement.get().roads) do if id~='legacy' then assert(r.surface=='dirt_path' and r.state=='complete'); n=n+1 end end; return n==1")),"dirt path was not verified complete");
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(4,1,3));
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(5,1,3));
+            for(int x:new int[]{6,7,8,10}) h.assertBlockPresent(Blocks.DIRT_PATH,new BlockPos(x,0,3));
+            h.assertBlockPresent(Blocks.STONE,new BlockPos(9,0,3));
+            h.assertTrue(h.getBlockState(new BlockPos(6,1,3)).isAir(),"path snow was not cleared");
+            h.assertBlockPresent(Blocks.GRASS_BLOCK,new BlockPos(7,0,5));
+            h.assertTrue(count(name,Items.OAK_PLANKS)==0,"dirt path consumed or mined a boardwalk");
+            Vec3 at=h.relativeVec(folk.position());
+            h.assertTrue(Math.abs(at.x-11.5)<0.25 && Math.abs(at.z-3.5)<0.25,"dirt path did not reach its destination");
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "road_building")
+    public static void borderingRoadDoesNotBlockBuildingResume(GameTestHelper h) {
+        floor(h);
+        for(int x=5;x<=9;x++) for(int z=5;z<=9;z++) {
+            h.setBlock(x,4,z,Blocks.OAK_PLANKS);
+            if(x==5 || x==9 || z==5 || z==9) for(int y=1;y<=3;y++) h.setBlock(x,y,z,Blocks.OAK_PLANKS);
+        }
+        var door=Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,net.minecraft.core.Direction.EAST);
+        h.setBlock(5,1,7,door);
+        h.setBlock(5,2,7,door.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        h.setBlock(4,1,5,Blocks.OAK_PLANKS);
+        h.setBlock(4,1,6,Blocks.OAK_PLANKS);
+        h.setBlock(4,0,8,Blocks.DIRT_PATH);
+        h.setBlock(6,1,6,Blocks.CRAFTING_TABLE);
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String name=spawn(h,new BlockPos(7,1,7),taskPolicy(
+            "local plan=housePlan("+(o.getX()+5)+","+(o.getZ()+5)+","+(o.getX()+9)+","+(o.getZ()+9)+","+o.getY()+",'oak','west')\n"
+            +"local value=settlement.get(); local entry={id='workshop',purpose='workshop',state='shell',plan=plan,footprint=plan,entrance={x="+(o.getX()+4)+",y="+(o.getY()+1)+",z="+(o.getZ()+7)+"},furniture={{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+6)+",item='crafting_table'}}}; value.buildings.workshop=entry\n"
+            +"value.roads.example={route='"+(o.getX()+4)+","+(o.getY()+1)+","+(o.getZ()+5)+";"+(o.getX()+4)+","+(o.getY()+1)+","+(o.getZ()+6)+";"+(o.getX()+4)+","+o.getY()+","+(o.getZ()+8)+",dirt_path',block='oak_planks',progress=3,state='complete',destination='workshop'}; memory.set('settlement',value)\n"
+            +"local ok,reason=settlement.buildShell(entry); assert(ok,reason); local furnace,error=ensureFurnace({x0="+(o.getX()-30)+",x1="+(o.getX()-24)+",z0="+o.getZ()+",floorY="+o.getY()+"}); assert(furnace,error); return true"));
+        Folks.get(name).getInventory().add(new ItemStack(Items.COBBLESTONE,8));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(lua(name,"done")),"bordering road rejected the building");
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(4,1,6));
+            h.assertBlockPresent(Blocks.DIRT_PATH,new BlockPos(4,0,8));
+            h.assertBlockPresent(Blocks.FURNACE,new BlockPos(7,1,6));
+            h.assertTrue(count(name,Items.COBBLESTONE)==0,"communal furnace did not use the provided stone");
+            h.assertBlockPresent(Blocks.OAK_DOOR,new BlockPos(5,1,7));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "home_observation")
+    public static void observeHumanHomeWithoutReplacingBotPlan(GameTestHelper h) {
+        floor(h);
+        for(int x=5;x<=9;x++) for(int z=5;z<=9;z++) {
+            h.setBlock(x,4,z,Blocks.OAK_PLANKS);
+            if(x==5 || x==9 || z==5 || z==9) for(int y=1;y<=3;y++) h.setBlock(x,y,z,Blocks.OAK_PLANKS);
+        }
+        var door=Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,net.minecraft.core.Direction.EAST);
+        h.setBlock(5,1,7,door);
+        h.setBlock(5,2,7,door.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
+        String name=spawn(h,new BlockPos(4,1,7),taskPolicy(
+            "memory.set('house',{x0="+(o.getX()-20)+",x1="+(o.getX()-14)+",z0="+o.getZ()+",z1="+(o.getZ()+6)+",floorY="+o.getY()+",wood='spruce'})\n"
+            +"local entry,reason=settlement.rememberHome({name='monofuel',x="+(o.getX()+4.5)+",y="+(o.getY()+1)+",z="+(o.getZ()+7.5)+"}); assert(entry,reason)\n"
+            +"assert(entry.entrance.x=="+(o.getX()+4)+" and entry.entrance.z=="+(o.getZ()+7)+")\n"
+            +"assert(entry.footprint.x0=="+(o.getX()+5)+" and entry.footprint.x1=="+(o.getX()+9)+")\n"
+            +"assert(memory.get('house').x0=="+(o.getX()-20)+"); return true"));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(lua(name,"done")),"human home observation unfinished");
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(9,1,7));
+            h.assertBlockPresent(Blocks.OAK_DOOR,new BlockPos(5,1,7));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "storage_inspection")
+    public static void stockInspectionDoesNotRequireChestAccess(GameTestHelper h) {
+        floor(h);
+        h.setBlock(2,1,2,Blocks.CHEST);
+        for(int x=1;x<=3;x++) for(int z=1;z<=3;z++) for(int y=1;y<=3;y++) {
+            if(x!=2 || z!=2 || y==3) h.setBlock(x,y,z,Blocks.BRICKS);
+        }
+        var chest=(net.minecraft.world.level.block.entity.ChestBlockEntity) h.getBlockEntity(new BlockPos(2,1,2));
+        chest.setItem(0,new ItemStack(Items.OAK_LOG,64));
+        BlockPos p=h.absolutePos(new BlockPos(2,1,2));
+        String name=spawn(h,new BlockPos(8,1,8),taskPolicy(
+            "storage.register('wood',{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"})\n"
+            + "local amount,reason=storage.stock('wood','_log$'); assert(amount==64,reason)\n"
+            + "assert(not storage.fetch('wood','^cobblestone$',8))\nreturn true"));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name,"done")),"stock inspection unfinished");
+            Vec3 position=h.relativeVec(Folks.get(name).position());
+            h.assertTrue(Math.abs(position.x-8.5)<0.1 && Math.abs(position.z-8.5)<0.1,"stock inspection moved the bot");
+            h.assertTrue(chest.getItem(0).getCount()==64,"stock inspection moved supplies");
+            h.assertBlockPresent(Blocks.BRICKS,new BlockPos(3,1,2));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2000, batch = "storage_raised_road")
+    public static void raisedRoadReachesInteriorFoodChest(GameTestHelper h) {
+        floor(h);
+        for(int x=5;x<=9;x++) for(int z=5;z<=9;z++) {
+            h.setBlock(x,4,z,Blocks.OAK_PLANKS);
+            if(x==5 || x==9 || z==5 || z==9) for(int y=1;y<=3;y++) h.setBlock(x,y,z,Blocks.OAK_PLANKS);
+        }
+        var door=Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,net.minecraft.core.Direction.EAST);
+        h.setBlock(5,1,7,door);
+        h.setBlock(5,2,7,door.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        h.setBlock(8,1,6,Blocks.CHEST);
+        h.setBlock(8,1,4,Blocks.OAK_PLANKS);
+        String name=spawn(h,new BlockPos(8,2,4),taskPolicy(
+            chestRegistration(h,"food",new BlockPos(8,1,6))
+            +"local ok,reason=storage.put('food','^wheat$',4); if not ok then memory.set('failure',reason); return false end; return true"));
+        Folks.get(name).getInventory().add(new ItemStack(Items.WHEAT,4));
+        h.succeedWhen(()->{
+            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
+            h.assertTrue("true".equals(lua(name,"done")),"raised road storage transfer unfinished");
+            h.assertTrue(count(name,Items.WHEAT)==0,"harvest was not deposited");
+            var chest=(Container)h.getBlockEntity(new BlockPos(8,1,6));
+            h.assertTrue(chest.getItem(0).is(Items.WHEAT) && chest.getItem(0).getCount()==4,"food chest did not receive harvest");
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(8,1,5));
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(8,2,5));
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(8,1,4));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2000, batch = "storage_boundary")
+    public static void labelChestFromOutsideStoppingBoundary(GameTestHelper h) {
+        floor(h);
+        for(int x=5;x<=9;x++) for(int z=5;z<=9;z++) {
+            h.setBlock(x,4,z,Blocks.OAK_PLANKS);
+            if(x==5 || x==9 || z==5 || z==9) for(int y=1;y<=3;y++) h.setBlock(x,y,z,Blocks.OAK_PLANKS);
+        }
+        var door=Blocks.OAK_DOOR.defaultBlockState().setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING,net.minecraft.core.Direction.EAST);
+        h.setBlock(5,1,7,door);
+        h.setBlock(5,2,7,door.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+        h.setBlock(8,1,6,Blocks.CHEST);
+        String name=spawn(h,new BlockPos(10,1,6),taskPolicy(
+            chestRegistration(h,"stone",new BlockPos(8,1,6))+"local ok,reason=labelStorage({wood='oak'}); if not ok then memory.set('failure',tostring(reason)..' at '..me.x..','..me.y..','..me.z); return false end; return true"));
+        FolkPlayer folk=Folks.get(name);
+        Vec3 position=h.absoluteVec(new Vec3(10.499913,1,6.431497));
+        folk.teleportTo(h.getLevel(),position.x,position.y,position.z,0,0);
+        folk.getInventory().add(new ItemStack(Items.OAK_SIGN));
+        h.succeedWhen(() -> {
+            String failure=lua(name,"memory.get('failure')");
+            if(!failure.equals("nil")) h.fail(failure);
+            h.assertTrue("true".equals(lua(name,"done")),"chest labeling route unfinished");
+            h.assertBlockPresent(Blocks.OAK_SIGN,new BlockPos(8,2,6));
+            var sign=(net.minecraft.world.level.block.entity.SignBlockEntity) h.getBlockEntity(new BlockPos(8,2,6));
+            h.assertTrue(sign.getFrontText().getMessage(0,false).getString().equals("Stone &"),"chest label missing");
+            h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(9,1,6));
+            despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600)
+    public static void buildingSurveyPreservesExistingStructures(GameTestHelper h) {
+        floor(h);
+        BlockPos base=h.absolutePos(new BlockPos(0,0,0));
+        h.setBlock(10,1,10,Blocks.BRICKS);
+        String name=spawn(h,new BlockPos(7,1,7),taskPolicy(
+            "memory.set('house',{x0="+base.getX()+",x1="+(base.getX()+4)+",z0="+base.getZ()+",z1="+(base.getZ()+4)+",floorY="+base.getY()+",wood='oak'})\n"
+            + "local home=settlement.get().buildings.home\n"
+            + "local overlap,reason=settlement.reserve('bad','overlapping building',home.plan)\n"
+            + "assert(not overlap and reason:find('protected'))\n"
+            + "local occupied,reason=settlement.reserve('bad','occupied building',housePlan("+(base.getX()+8)+","+(base.getZ()+8)+","+(base.getX()+12)+","+(base.getZ()+12)+","+base.getY()+",'oak','east'))\n"
+            + "assert(not occupied and reason:find('existing block'))\nassert(not settlement.get().buildings.bad)\nreturn true"));
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(lua(name,"done")),"building survey unfinished");
+            h.assertBlockPresent(Blocks.BRICKS,new BlockPos(10,1,10));
+            despawn(h,name);
         });
     }
 

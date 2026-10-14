@@ -22,6 +22,9 @@ public final class LuaSafetyTest {
             world.putDouble((int)(Wayfolk.FOLKS_OFFSET + Wayfolk.FOLK_POS_Y), 64);
             world.put((int)(Wayfolk.FOLKS_OFFSET + Wayfolk.FOLK_ON_GROUND), (byte)1);
             Wayfolk.bindBuffers(world, world.capacity(), actions, actions.capacity()); Wayfolk.tick();
+            if (!Wayfolk.evalLua("Probe", "memory.set('deleted', 1); memory.set('deleted', (function() end)()); return memory.get('deleted') == nil").equals("true")) {
+                throw new AssertionError("omitted Lua value did not delete memory key");
+            }
             rejected("setmetatable({}, {__tostring=function() error('bad tostring') end})");
             rejected("setmetatable({}, {__tostring=function() while true do end end})");
             rejected("setmetatable({}, {__gc=function() while true do end end})");

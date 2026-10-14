@@ -269,9 +269,12 @@ proc luaLook(L: PState): cint {.cdecl.} =
   cur.action.pitch = clamp(L.toNumber(2, cur.action.pitch), -90, 90).float32
 
 proc luaLookAt(L: PState): cint {.cdecl.} =
+  let eyeHeight = if L.kind(4) <= TNIL: EyeHeight else: L.coordinateNumber(4)
+  if eyeHeight < 0.5 or eyeHeight > 2:
+    raise newException(ValueError, "eye height is outside player bounds")
   let
     dx = L.coordinateNumber(1) - folkF64(FolkPosX)
-    dy = L.coordinateNumber(2) - (folkF64(FolkPosY) + EyeHeight)
+    dy = L.coordinateNumber(2) - (folkF64(FolkPosY) + eyeHeight)
     dz = L.coordinateNumber(3) - folkF64(FolkPosZ)
   cur.action.yaw = radToDeg(arctan2(-dx, dz)).float32
   cur.action.pitch = (-radToDeg(arctan2(dy, sqrt(dx * dx + dz * dz)))).float32
@@ -438,6 +441,29 @@ proc luaRegion(L: PState): cint {.cdecl.} =
   L.pushinteger(id)
   1
 
+proc enqueueInteraction(L: PState, kind, payload: string): cint =
+  ## Queue a bounded world request without waiting for Java on the game tick.
+  if queries.len >= 64 or payload.len > 4096:
+    raise newException(ValueError, "world interaction exceeds queue or payload limit")
+  let id = nextQueryId
+  inc nextQueryId
+  withLock eventLock:
+    queries.add QueryReq(id: id, folk: cur.name, kind: kind, name: payload)
+    outstanding[id] = cur.name
+  L.pushinteger(id)
+  1
+
+proc luaInspect(L: PState): cint {.cdecl.} =
+  ## Request block state and container contents at bounded world coordinates.
+  L.enqueueInteraction("inspect", $(%*{"x": L.toInt(1), "y": L.toInt(2), "z": L.toInt(3)}))
+
+proc luaInteract(L: PState): cint {.cdecl.} =
+  ## Request a survival interaction; Java checks reach and the current block.
+  let payload = L.toJson(1)
+  if payload.kind != JObject:
+    raise newException(ValueError, "world interaction must be an object")
+  L.enqueueInteraction("interact", $payload)
+
 proc setInt(L: PState, name: string, v: int64)
 
 proc routeCell(L: PState, index: cint): RouteCell =
@@ -541,7 +567,7 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
   if key.len notin 1 .. 128:
     raise newException(ValueError, "memory keys must contain between 1 and 128 bytes")
   var candidate = cur.memory.copy()
-  if L.kind(2) == TNIL:
+  if L.kind(2) <= TNIL:
     if candidate.hasKey(key):
       candidate.delete(key)
   else:
@@ -661,9 +687,11 @@ proc registerApi(L: PState) =
   L.setFn("solid", luaBlockSolid)
   L.setFn("name", luaBlockNameAt)
   L.setglobal("blocks")
-  L.createtable(0, 2)
+  L.createtable(0, 4)
   L.setFn("findBlocks", luaFindBlocks)
   L.setFn("region", luaRegion)
+  L.setFn("inspect", luaInspect)
+  L.setFn("interact", luaInteract)
   L.setglobal("query")
   L.createtable(0, 3)
   L.setFn("get", luaMemoryGet)
@@ -836,9 +864,11 @@ proc heard*(senderId: int32, sender, text: string) =
   ## A human said something; every folk gets an `on_chat` event.
   withLock eventLock:
     playerNames[senderId] = sender
+    let messageKey = "chat:" & $getMonoTime().ticks & ":" & $nextQueryId
+    inc nextQueryId
     for folk in folkByName.values:
       folk.events.add Event(kind: ekChat, senderId: senderId,
-        sender: sender, text: text)
+        sender: sender, text: text, key: messageKey)
 
 proc deliverDecision*(d: Decision) =
   if d.generation != 0 and d.generation != generation:
@@ -852,9 +882,8 @@ proc deliverDecision*(d: Decision) =
   if d.error != "":
     folk.decisionChats.del(d.key)
     log(d.folk & ": decide(" & d.key & ") failed: " & d.error)
-    return
   withLock eventLock:
-    folk.events.add Event(kind: ekDecision, key: d.key, choice: d.choice)
+    folk.events.add Event(kind: ekDecision, key: d.key, choice: (if d.error == "": d.choice else: ""))
 
 proc pendingQueries*(): int =
   withLock eventLock:
@@ -1224,6 +1253,9 @@ proc prepare(L: PState, fn: string): bool =
   true
 
 proc pushResults(L: PState, results: string) =
+  if results.startsWith("{"):
+    L.pushJson(parseBoundedJson(results, 131_072, 8, 2048))
+    return
   if results.startsWith("error:"):
     L.pushbool(false)
     return
@@ -1276,7 +1308,8 @@ proc runFolk(folk: Folk, playerCount: int) =
         L.pushinteger(e.senderId)
         L.pushstring(e.sender)
         L.pushstring(e.text)
-        discard folk.callGlobal("on_chat", 3)
+        L.pushstring(e.key)
+        discard folk.callGlobal("on_chat", 4)
         folk.inChat = false
     of ekDecision:
       if L.prepare("on_decision"):

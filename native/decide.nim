@@ -1,13 +1,13 @@
-## Typed decisions for Lua policies, answered by an LLM with structured
-## output on a worker thread.
+## Typed decisions for Lua policies, answered off the game thread.
 
 import
-  std/[json, locks, os],
+  std/[json, locks, math, options, os, strutils, tables],
   openai_leap, modelgate, boundedjson
 
 const
   DefaultBaseUrl = "http://10.11.2.22:1234/v1"
   DefaultModel = "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0"
+  DefaultRoadModel = "kev-4b"
   DefaultReasoning = "none"
 
 type
@@ -21,7 +21,7 @@ type
     folk*, key*, choice*, error*: string
     generation*: int
 
-  Config = tuple[baseUrl, apiKey, model, reasoning: string, timeout: int]
+  Config = tuple[baseUrl, apiKey, model, roadModel, reasoning: string, timeout: int]
 
 var
   jobs: Channel[DecisionJob]
@@ -44,7 +44,7 @@ proc requestBody(cfg: Config, job: DecisionJob): string =
     described.add "- " & key & ": " & desc & "\n"
   var body = %*{
     "model": cfg.model,
-    "max_tokens": 256,
+    "max_tokens": 256, "temperature": 0.0,
     "messages": [
       {"role": "system", "content": "You make decisions for " & job.folk &
         ", a player in a Minecraft world. " & job.instructions},
@@ -69,13 +69,49 @@ proc requestBody(cfg: Config, job: DecisionJob): string =
     body["reasoning_effort"] = %cfg.reasoning
   $body
 
-proc answer(api: OpenAiApi, cfg: Config, job: DecisionJob): Decision =
+proc systemOneChoice(api: OpenAiApi, cfg: Config, job: DecisionJob): string =
+  ## Request an offered choice through the decision model API.
+  var
+    criteria = newJObject()
+    questions: OrderedTable[string, SystemOneQuestion]
+  for (key, description) in job.options:
+    criteria[key] = %description
+  questions["decision"] = SystemOneQuestion(`type`: "choice",
+    instructions: %("You make decisions for " & job.folk & ", a player in Minecraft. " & job.instructions),
+    criteria: some(criteria))
+  let response = api.createSystemOne(cfg.model, job.state, questions)
+  if response.isNil or not response.answers.hasKey("decision"):
+    raise newException(ValueError, "decision model omitted its answer")
+  let answer = response.answers["decision"]
+  if answer.isNil or answer.`type` != "choice" or answer.choice.isNone:
+    raise newException(ValueError, "decision model returned an invalid choice answer")
+  if answer.confidence.isSome and answer.confidence.get notin 0.0 .. 1.0:
+    raise newException(ValueError, "decision model returned invalid confidence")
+  if answer.probabilities.isSome:
+    let probabilities = answer.probabilities.get
+    if probabilities.len != job.options.len:
+      raise newException(ValueError, "decision model returned incomplete probabilities")
+    var total = 0.0
+    for key, probability in probabilities:
+      if not criteria.hasKey(key) or probability notin 0.0 .. 1.0:
+        raise newException(ValueError, "decision model returned invalid probabilities")
+      total += probability
+    if abs(total - 1.0) > 0.001:
+      raise newException(ValueError, "decision model probabilities do not sum to one")
+  answer.choice.get
+
+proc answer(api: OpenAiApi, config: Config, job: DecisionJob): Decision =
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
-    let
-      resp = api.post("/chat/completions", requestBody(cfg, job))
-      content = parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]["content"].getStr
-      choice = parseBoundedJson(content, 16_384, 16, 256)["choice"].getStr
+    var cfg = config
+    if job.key.startsWith("road_surface:"):
+      cfg.model = cfg.roadModel
+    let choice = if cfg.model == "kev-4b": api.systemOneChoice(cfg, job)
+      else:
+        let
+          resp = api.post("/chat/completions", requestBody(cfg, job))
+          content = parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]["content"].getStr
+        parseBoundedJson(content, 16_384, 16, 256)["choice"].getStr
     for (key, _) in job.options:
       if key == choice:
         result.choice = choice
@@ -125,7 +161,7 @@ proc workerLoop(cfg: Config) {.thread.} =
 
 proc start*() =
   ## Configured from WAYFOLK_LLM_BASE_URL, WAYFOLK_LLM_API_KEY,
-  ## WAYFOLK_DECIDE_MODEL and WAYFOLK_DECIDE_REASONING.
+  ## WAYFOLK_DECIDE_MODEL, WAYFOLK_ROAD_MODEL and WAYFOLK_DECIDE_REASONING.
   if running:
     return
   let timeout = requestTimeout()
@@ -136,6 +172,7 @@ proc start*() =
     baseUrl: getEnv("WAYFOLK_LLM_BASE_URL", DefaultBaseUrl),
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
     model: getEnv("WAYFOLK_DECIDE_MODEL", DefaultModel),
+    roadModel: getEnv("WAYFOLK_ROAD_MODEL", DefaultRoadModel),
     reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning), timeout: timeout
   )
   try:

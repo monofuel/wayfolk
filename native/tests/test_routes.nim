@@ -35,3 +35,13 @@ doAssert wentAround
 for z in -3 .. 3:
   terrain.blocks[(1, 0, z)] = "water"
 doAssert planRoute(terrain, start, 3.5, 0.5, 0.15, 0).steps.len == 0
+
+terrain = Terrain(low: (0, -1, 0), high: (4, 4, 0))
+for x in 0 .. 4:
+  terrain.blocks[(x, 0, 0)] = "stone"
+terrain.blocks[(0, 2, 0)] = "spruce_sign"
+terrain.blocks[(2, 1, 0)] = "spruce_wall_sign"
+let signedRoute = planRoute(terrain, start, 4.5, 0.5, 0.15, 0)
+doAssert signedRoute.climb == 0
+doAssert signedRoute.steps.len == 4
+doAssert signedRoute.steps[^1].cell == (4, 1, 0)

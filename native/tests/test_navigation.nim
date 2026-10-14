@@ -28,8 +28,24 @@ proc setup() =
         world.write(cell(dx, dy, dz), 1'i32)
 
 policy.start(dir / "lua")
-setNames(0, "minecraft:air\nminecraft:stone")
+setNames(0, "minecraft:air\nminecraft:stone\nminecraft:dirt_path\nminecraft:farmland\nminecraft:oak_slab")
 addFolk("Wayfarer", 7)
+
+for surface in [2'i32,3'i32,4'i32]:
+  setup()
+  world.write(folkSlot(0) + FolkPosY, if surface==4: 63.5 else: 63.9375)
+  for dx in -4 .. 4:
+    for dz in -4 .. 4:
+      world.write(cell(dx, 0, dz), surface)
+  doAssert setPolicy("Wayfarer", "function update() walkTo(0, 10) end") == ""
+  policy.tick(world, actions)
+  doAssert actions.read[:float32](ActionForward) > 0
+  doAssert actions.read[:uint8](ActionJump) == 0
+  world.write(cell(0, 0, 1), 0'i32)
+  world.write(cell(0, -1, 1), 0'i32)
+  policy.tick(world, actions)
+  doAssert actions.read[:float32](ActionForward) == 0
+  doAssert actions.read[:uint8](ActionJump) == 0
 
 setup()
 for dy in -2 .. -1:

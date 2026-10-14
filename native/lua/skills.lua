@@ -5,6 +5,26 @@
 EYE_HEIGHT = 1.62
 REACH = 4.5
 
+local navigationFarm = nil
+
+local function navigationFeetY()
+  local ground=blocks.name(0,0,0)
+  if me.onGround and (ground == "dirt_path" or ground == "farmland" or
+      (ground and ground:match("_slab$") and math.abs(me.y-math.floor(me.y)-0.5)<0.05)) then
+    return math.floor(me.y) + 1
+  end
+  return math.floor(me.y + 0.01)
+end
+
+local function navigationBlock(dx, dy, dz)
+  return blocks.name(dx, dy + navigationFeetY() - math.floor(me.y), dz)
+end
+
+local function walkingAllowed(x, z)
+  return not navigationFarm or x < navigationFarm.x0 or x > navigationFarm.x1 or
+    z < navigationFarm.z0 or z > navigationFarm.z1
+end
+
 function distanceTo(x, z)
   local dx, dz = x - me.x, z - me.z
   return math.sqrt(dx * dx + dz * dz)
@@ -41,7 +61,8 @@ function dropAhead(x, z)
   local yaw = x and math.atan(-(x - me.x), z - me.z) or math.rad(me.yaw)
   local dx = math.floor(-math.sin(yaw) + 0.5)
   local dz = math.floor(math.cos(yaw) + 0.5)
-  return not blocks.solid(dx, -1, dz) and not blocks.solid(dx, -2, dz)
+  local offset = navigationFeetY() - math.floor(me.y)
+  return not blocks.solid(dx, offset - 1, dz) and not blocks.solid(dx, offset - 2, dz)
 end
 
 -- One tick of walking toward (x, z). Returns true once within stopDist.
@@ -57,13 +78,16 @@ function walkTo(x, z, stopDist)
   local yaw = math.atan(-(x - me.x), z - me.z)
   local dx = math.floor(-math.sin(yaw) + 0.5)
   local dz = math.floor(math.cos(yaw) + 0.5)
-  local canStepUp = standable(dx, 1, dz) and passable(0, 2, 0)
+  if not walkingAllowed(math.floor(me.x) + dx, math.floor(me.z) + dz) then return false end
+  local canStepUp = standable(dx, 1, dz) and passableName(navigationBlock(0, 2, 0))
   if not standable(dx, 0, dz) and not standable(dx, -1, dz) and not canStepUp then
     return false
   end
   move(1, 0)
   sprint(dist > 8)
-  if me.blocked and me.onGround and canStepUp then jump() end
+  local supportedSnow = navigationBlock(dx,0,dz) == "snow" and standable(dx,0,dz) and
+    passableName(navigationBlock(dx,2,dz)) and passableName(navigationBlock(0,2,0))
+  if me.blocked and me.onGround and (canStepUp or supportedSnow) then jump() end
   return false
 end
 
@@ -93,8 +117,9 @@ function clearableAhead()
   local dx = math.floor(-math.sin(yaw) + 0.5)
   local dz = math.floor(math.cos(yaw) + 0.5)
   for dy = 0, 1 do
-    if clearable(blocks.name(dx, dy, dz)) then
-      return math.floor(me.x) + dx, math.floor(me.y) + dy, math.floor(me.z) + dz
+    local block=navigationBlock(dx,dy,dz)
+    if block~="snow" and clearable(block) then
+      return math.floor(me.x) + dx, navigationFeetY() + dy, math.floor(me.z) + dz
     end
   end
   return nil
@@ -108,10 +133,10 @@ function openDoorAhead()
   local yaw = math.rad(me.yaw)
   local dx = math.floor(-math.sin(yaw) + 0.5)
   local dz = math.floor(math.cos(yaw) + 0.5)
-  local n = blocks.name(dx, 0, dz)
+  local n = navigationBlock(dx, 0, dz)
   if not (n and n:find("_door", 1, true)) then return false end
   doorAt = tick
-  local x, y, z = math.floor(me.x) + dx, math.floor(me.y + 0.01), math.floor(me.z) + dz
+  local x, y, z = math.floor(me.x) + dx, navigationFeetY(), math.floor(me.z) + dz
   lookAt(x + 0.5, y + 0.5, z + 0.5)
   coroutine.yield()
   local l = me.look
@@ -130,7 +155,8 @@ local PLANTS = {"grass", "fern", "flower", "tulip", "orchid", "allium",
 -- Can a body move through a block with this name? Air, thin snow, small plants.
 function passableName(n)
   if n == nil then return false end
-  if n == "air" or n == "snow" or n == "torch" or n == "wall_torch" or n:find("_door", 1, true) then return true end
+  if n == "air" or n == "snow" or n == "torch" or n == "wall_torch" or
+      n:match("_sign$") or n:find("_door", 1, true) then return true end
   if n:find("leaves", 1, true) or n == "grass_block" then return false end
   for _, p in ipairs(PLANTS) do
     if n:find(p, 1, true) then return true end
@@ -144,9 +170,10 @@ end
 
 -- Can a folk stand with its feet in this cell?
 function standable(dx, dy, dz)
-  local support = blocks.name(dx, dy - 1, dz)
+  if not walkingAllowed(math.floor(me.x) + dx, math.floor(me.z) + dz) then return false end
+  local support = navigationBlock(dx, dy - 1, dz)
   return dy >= -1 and dy <= 1 and support ~= nil and support ~= "water" and support ~= "lava" and
-    not passable(dx, dy - 1, dz) and passable(dx, dy, dz) and passable(dx, dy + 1, dz)
+    not passableName(support) and passableName(navigationBlock(dx, dy, dz)) and passableName(navigationBlock(dx, dy + 1, dz))
 end
 
 local DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
@@ -177,7 +204,7 @@ function planStep(tx, tz)
           local n = {nx, ny, nz}
           local k = key(n)
           if prev[k] == nil and standable(nx, ny, nz) and
-              (dy <= 0 or passable(c[1], c[2] + 2, c[3])) then
+              (dy <= 0 or passableName(navigationBlock(c[1], c[2] + 2, c[3]))) then
             prev[k] = c
             queue[#queue + 1] = n
             local gd = goalDist(n)
@@ -203,11 +230,11 @@ function stepAlong(tx, tz, waypoint)
     local step = planStep(tx, tz)
     if not step then return false end
     waypoint = {x = math.floor(me.x) + step[1] + 0.5,
-      y = math.floor(me.y) + step[2], z = math.floor(me.z) + step[3] + 0.5}
+      y = navigationFeetY() + step[2], z = math.floor(me.z) + step[3] + 0.5}
   end
   lookAt(waypoint.x, me.y + EYE_HEIGHT, waypoint.z)
   move(1, 0)
-  if waypoint.y > math.floor(me.y + 0.01) and me.onGround then jump() end
+  if waypoint.y > navigationFeetY() and me.onGround then jump() end
   return true, waypoint
 end
 
@@ -231,9 +258,20 @@ function surveyRouteTo(x, z, dist, deadline)
       coroutine.yield()
     end
   end
+  if navigationFarm then
+    local masked = {}
+    for _, block in ipairs(terrain) do masked[block.x .. "," .. block.y .. "," .. block.z] = block end
+    for bx = math.max(x0, navigationFarm.x0), math.min(x0 + 31, navigationFarm.x1) do
+      for bz = math.max(z0, navigationFarm.z0), math.min(z0 + 31, navigationFarm.z1) do
+        for by = y0, y0 + 15 do masked[bx .. "," .. by .. "," .. bz] = {x = bx, y = by, z = bz, block = "bedrock"} end
+      end
+    end
+    terrain = {}
+    for _, block in pairs(masked) do terrain[#terrain + 1] = block end
+  end
   local route = planRoute({{x0, y0, z0}, {x0 + 31, y0 + 15, z0 + 31}}, terrain,
-    {math.floor(me.x), math.floor(me.y + 0.1), math.floor(me.z)}, x, z,
-    dist or 1, countItem("^dirt$"))
+    {math.floor(me.x), navigationFeetY(), math.floor(me.z)}, x, z,
+    math.max(0.15, (dist or 1) - math.sqrt(0.5)), countItem("^dirt$"))
   if not route then
     log("navigation: no supported route in the surveyed terrain")
     return false
@@ -263,6 +301,8 @@ function surveyRouteTo(x, z, dist, deadline)
 end
 
 function goTo(x, z, dist, timeout, groundY)
+  local record = memory.get("__job")
+  navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry) and memory.get("farm") or nil
   local t = tick + (timeout or 600)
   local function recover()
     if not groundY and tick < t then return surveyRouteTo(x, z, dist, t) end
@@ -271,7 +311,19 @@ function goTo(x, z, dist, timeout, groundY)
   local bestDist, lastProgress = distanceTo(x, z), tick
   local planning = 0
   local waypoint = nil
-  while distanceTo(x, z) > (dist or 1) or (groundY and (not me.onGround or math.abs(me.y - groundY) > 0.2)) do
+  local function grounded()
+    if not groundY then return true end
+    if not me.onGround then return false end
+    if math.abs(me.y-groundY) <= 0.2 then return true end
+    local ground = blocks.name(0,0,0)
+    if ground and ground:match("_slab$") and groundY == navigationFeetY() and
+        math.abs(me.y-math.floor(me.y)-0.5)<0.05 then return true end
+    local offset = math.floor(groundY)-math.floor(me.y)
+    local support = blocks.name(0,offset-1,0)
+    return me.y >= groundY and me.y < groundY+1 and blocks.name(0,offset,0) == "snow" and
+      support and support ~= "water" and support ~= "lava" and not passableName(support)
+  end
+  while distanceTo(x, z) > (dist or 1) or not grounded() do
     if me.onGround then jobs.checkpoint({phase = "moving", target = {x = x, z = z}}) end
     if tick >= t then return false end
     local d = distanceTo(x, z)
@@ -285,7 +337,25 @@ function goTo(x, z, dist, timeout, groundY)
     end
     if tick - lastProgress > 20 then planning = 60 end
     if tick - lastProgress > 100 then return recover() end
-    if groundY and me.y > groundY + 0.2 and me.y <= groundY + 3 then
+    local floorBlock=blocks.name(0,0,0)
+    if groundY and me.onGround and (floorBlock == "dirt_path" or floorBlock == "farmland" or
+        (floorBlock and floorBlock:match("_slab$"))) and groundY > me.y + 0.2 and
+        groundY - me.y <= 1.2 and d <= 1.5 then
+      local wasBlocked=me.blocked
+      local tx, tz = math.floor(x), math.floor(z)
+      local cellY=math.ceil(groundY)
+      local support, body, head = inspectBlock(tx, cellY - 1, tz), inspectBlock(tx, cellY, tz), inspectBlock(tx, cellY + 1, tz)
+      if not support or not body or not head or support.block == "water" or support.block == "lava" or
+          passableName(support.block) or not passableName(body.block) or not passableName(head.block) then return false end
+      lookAt(x, me.y + EYE_HEIGHT, z)
+      move(1, 0)
+      if groundY-me.y>0.6 or (body.block=="snow" and (wasBlocked or me.blocked)) then
+        local currentTop=inspectBlock(math.floor(me.x),math.ceil(me.y)+2,math.floor(me.z))
+        local targetTop=body.block=="snow" and inspectBlock(tx,cellY+2,tz) or head
+        if not currentTop or not targetTop or not passableName(currentTop.block) or not passableName(targetTop.block) then return false end
+        jump()
+      end
+    elseif groundY and me.y > groundY + 0.2 and me.y <= groundY + 3 then
       lookAt(x, me.y + EYE_HEIGHT, z)
       move(math.min(1, d * 2), 0)
     elseif planning > 0 and not (math.floor(x) == math.floor(me.x) and math.floor(z) == math.floor(me.z)) then
@@ -394,8 +464,9 @@ end
 -- Yielding: climb one block by jumping and placing a block (matching
 -- pattern, from the hotbar) underneath. Returns the placed block's position
 -- (x, y, z) if we ended up one higher, nil otherwise.
-function pillarStep()
-  local slot = pillarSlot()
+function pillarStep(pattern)
+  local slot
+  if pattern then slot=hotbarSlot(pattern) else slot=pillarSlot() end
   if not slot then log("pillar: nothing to place in the hotbar") return nil end
   if clearable(blocks.name(0, 2, 0)) then
     mineAt(math.floor(me.x), math.floor(me.y) + 2, math.floor(me.z), 100)
@@ -450,7 +521,7 @@ function pillarStep()
   if blocks.name(0, -1, 0) ~= material then jobs.intent(nil); return nil end
   jobs.confirmTemporary(x0, y0, z0, material)
   jobs.checkpoint({phase = "pillar"})
-  return x0, y0, z0
+  return x0, y0, z0, material
 end
 
 -- Yielding: come back down a pillar by mining the blocks we placed under our
@@ -530,6 +601,17 @@ function refillPits(pits)
     if not found then return false end
     if found[1] and found[1].block ~= "snow" then
       jobs.forgetExcavation(p.x .. "," .. p.y .. "," .. p.z)
+      goto continuePit
+    end
+    if p.replacement then
+      local site=Site.new()
+      if not site:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+3,p.z+2) then return false end
+      jobs.intent({kind="restore road surface",x=p.x,y=p.y,z=p.z})
+      local placed=placeFurniture(site,p.x,p.y,p.z,"^"..p.replacement.."$",p.y+1)
+      jobs.intent(nil)
+      if not placed then return false end
+      jobs.forgetExcavation(p.x..","..p.y..","..p.z)
+      jobs.checkpoint({phase="restoring road surface"})
       goto continuePit
     end
     local slot = hotbarSlot("^dirt$")
@@ -646,9 +728,10 @@ function approachContainer(x, y, z)
   end
   if aim() then return true end
   for _, d in ipairs(DIRS) do
-    local dx, dy, dz = x + d[1] - math.floor(me.x), y - math.floor(me.y), z + d[2] - math.floor(me.z)
+    local dx, dy, dz = x + d[1] - math.floor(me.x), y - navigationFeetY(), z + d[2] - math.floor(me.z)
     if standable(dx, dy, dz) and
-        goTo(x + d[1] + 0.5, z + d[2] + 0.5, 0.15, 200, y) and aim() then
+        goTo(x + d[1] + 0.5, z + d[2] + 0.5, 0.15, 400) and
+        goTo(x + d[1] + 0.5, z + d[2] + 0.5, 0.15, 100, y) and aim() then
       return true
     end
   end
@@ -694,8 +777,12 @@ function craftItem(name, count)
     local have = countItem("^" .. name .. "$")
     if have >= (count or 1) then return true end
     craft(name)
-    waitTicks(2)
-    if countItem("^" .. name .. "$") <= have then return false end
+    if not waitUntil(function() return countItem("^" .. name .. "$") > have end, 6) then
+      log("crafting " .. name .. " was not confirmed; held planks=" .. countItem("_planks$") ..
+        "; table=" .. tostring(t and (t.x .. "," .. t.y .. "," .. t.z)) ..
+        "; feet=" .. me.x .. "," .. me.y .. "," .. me.z)
+      return false
+    end
   end
   return countItem("^" .. name .. "$") >= (count or 1)
 end
@@ -738,4 +825,272 @@ function depositInto(x, y, z, pattern)
   end
   waitTicks(2)
   return countItem(pattern or ".") == 0
+end
+
+storage = {}
+storage.categories = {"wood", "stone", "food", "tools", "metals", "inbox"}
+storage.labels = {wood = "Wood", stone = "Stone & Building", food = "Food & Seeds",
+  tools = "Tools", metals = "Ores & Metals", inbox="Drop Off"}
+storage.metalRecipes={raw_iron="iron_ingot",raw_copper="copper_ingot",raw_gold="gold_ingot",
+  iron_ore="iron_ingot",copper_ore="copper_ingot",gold_ore="gold_ingot",
+  deepslate_iron_ore="iron_ingot",deepslate_copper_ore="copper_ingot",deepslate_gold_ore="gold_ingot"}
+local woodKinds={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,
+  mangrove=true,cherry=true,bamboo=true,crimson=true,warped=true}
+
+function storage.category(item)
+  if item:match("_axe$") or item:match("_pickaxe$") or item:match("_hoe$") or
+      item:match("_shovel$") or item:match("_sword$") or item == "shears" or
+      item == "bow" or item == "fishing_rod" then return "tools" end
+  if item:match("_ingot$") or item:match("_nugget$") or item:match("_ore$") or
+      item:match("^raw_") or item == "coal" or item == "charcoal" or
+      item == "diamond" or item == "emerald" or item == "redstone" or item == "lapis_lazuli" then return "metals" end
+  if item == "wheat" or item:find("seed", 1, true) or item == "bread" or
+      item:find("carrot", 1, true) or item:find("potato", 1, true) or
+      item:find("beetroot", 1, true) or item:find("apple", 1, true) or
+      item:find("berries", 1, true) then return "food" end
+  local woodPart=item:match("^(.-)_slab$") or item:match("^(.-)_fence$") or item:match("^(.-)_stairs$")
+  if woodPart and woodKinds[woodPart] then return "wood" end
+  if item:match("_log$") or item:match("_wood$") or item:match("_planks$") or
+      item:match("_sapling$") or item:match("_door$") or item:match("_sign$") or
+      item == "stick" then return "wood" end
+  if item:find("stone", 1, true) or item:find("deepslate", 1, true) or
+      item:find("brick", 1, true) or item:find("sand", 1, true) or
+      item:find("glass", 1, true) or item == "dirt" or item == "gravel" or
+      item == "torch" then return "stone" end
+end
+
+function storage.categoryFromText(text)
+  text = text:lower()
+  if text:find("unsorted",1,true) or text:find("drop off",1,true) or text:find("drop-off",1,true) then return "inbox" end
+  if text:find("food", 1, true) or text:find("seed", 1, true) or text:find("farm", 1, true) then return "food" end
+  if text:find("tool", 1, true) then return "tools" end
+  if text:find("metal", 1, true) or text:match("%f[%a]ores?%f[%A]") or text:find("iron", 1, true) then return "metals" end
+  if text:find("stone", 1, true) or text:find("building", 1, true) then return "stone" end
+  if text:find("wood", 1, true) or text:find("log", 1, true) then return "wood" end
+  return nil
+end
+
+function storage.register(category, chest)
+  assert(storage.labels[category], "unknown storage category")
+  local registry = memory.get("storage") or {}
+  local key = chest.x .. "," .. chest.y .. "," .. chest.z
+  for _, list in pairs(registry) do
+    for i = #list, 1, -1 do
+      local c = list[i]
+      if c.x .. "," .. c.y .. "," .. c.z == key then table.remove(list, i) end
+    end
+  end
+  registry[category] = registry[category] or {}
+  assert(#registry[category] < 16, "too many chests in storage category")
+  registry[category][#registry[category] + 1] = {x = chest.x, y = chest.y, z = chest.z}
+  memory.set("storage", registry)
+  memory.set("storage_labeled", nil)
+end
+
+function storage.chests(category)
+  local list = (memory.get("storage") or {})[category] or {}
+  if category == "wood" and #list == 0 then
+    local chest = memory.get("chest")
+    if chest then list = {chest} end
+  end
+  table.sort(list, function(a, b) return distanceTo(a.x, a.z) < distanceTo(b.x, b.z) end)
+  return list
+end
+
+function storage.stock(category, pattern)
+  local total = 0
+  for _, chest in ipairs(storage.chests(category)) do
+    if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 and
+        not approachContainer(chest.x, chest.y, chest.z) then return nil, "cannot reach " .. storage.labels[category] .. " storage" end
+    local seen, reason = inspectBlock(chest.x, chest.y, chest.z)
+    if not seen or not seen.items then return nil, reason or storage.labels[category] .. " storage is missing" end
+    for _, stack in ipairs(seen.items) do
+      if stack.item:match(pattern) then total = total + stack.count end
+    end
+    jobs.checkpoint({phase = "checking storage", category = category})
+  end
+  return total
+end
+
+function storage.transfer(chest, item, direction, count, slot)
+  if count <= 0 then return 0 end
+  if not approachContainer(chest.x, chest.y, chest.z) then return 0, "cannot reach storage" end
+  local moved = 0
+  while moved < count do
+    local result, error = interactBlock("transfer", chest.x, chest.y, chest.z,
+      {item = item, direction = direction, count = math.min(64, count - moved), slot = slot})
+    if not result then return moved, error end
+    moved = moved + result.moved
+    if result.moved == 0 then break end
+    jobs.checkpoint({phase = "transferring supplies", item = item, moved = moved})
+  end
+  return moved
+end
+
+function storage.fetch(category, pattern, count)
+  if count ~= nil and count <= 0 then return true end
+  for _, chest in ipairs(storage.chests(category)) do
+    if count == nil then
+      if withdrawFrom(chest.x, chest.y, chest.z, pattern) then return true end
+    else
+      if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 then approachContainer(chest.x, chest.y, chest.z) end
+      local seen = inspectBlock(chest.x, chest.y, chest.z)
+      local names = {}
+      for _, stack in ipairs(seen and seen.items or {}) do
+        if stack.item:match(pattern) then names[stack.item] = true end
+      end
+      for item in pairs(names) do
+        local moved = storage.transfer(chest, item, "withdraw", count)
+        count = count - moved
+        if count <= 0 then return true end
+      end
+    end
+  end
+  return false
+end
+
+function storage.put(category, pattern, count)
+  if count ~= nil and count <= 0 then return true end
+  if countItem(pattern) == 0 then return true end
+  count = count or countItem(pattern)
+  local names = {}
+  for _, stack in ipairs(inventory) do if stack.item:match(pattern) then names[stack.item] = true end end
+  for _, chest in ipairs(storage.chests(category)) do
+    for item in pairs(names) do
+      local moved = storage.transfer(chest, item, "deposit", count)
+      count = count - moved
+      if count <= 0 then return true end
+    end
+  end
+  return false
+end
+
+function storage.keep(item)
+  if item=="cobblestone" and memory.get("surface_stone_batch") then return true end
+  if item == "dirt" or item == "torch" or item == "wheat_seeds" then return true end
+  for _, kind in ipairs({"axe", "pickaxe", "hoe", "shovel", "sword"}) do
+    local best = bestTool(kind)
+    if best and best.item == item then return true end
+  end
+  return false
+end
+
+function storage.sortInventory()
+  local names = {}
+  for _, stack in ipairs(inventory) do
+    local category = storage.category(stack.item)
+    if category then names[stack.item] = category end
+  end
+  for item, category in pairs(names) do
+    local reserve = storage.keep(item) and 1 or 0
+    if item=="cobblestone" and memory.get("surface_stone_batch") then reserve=countItem("^cobblestone$") end
+    if item == "dirt" or item == "wheat_seeds" then reserve = 8
+    elseif item == "torch" then reserve = 4 end
+    local surplus = countItem("^" .. item .. "$") - reserve
+    if surplus > 0 and not storage.put(category, "^" .. item .. "$", surplus) then
+      return false, storage.labels[category] .. " storage is missing, full or unreachable"
+    end
+  end
+  return true
+end
+
+function storage.inboxState()
+  local known,unknown=0,0
+  for _,chest in ipairs(storage.chests("inbox")) do
+    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or not seen.items then return nil,reason or "drop-off chest is unavailable" end
+    for _,stack in ipairs(seen.items) do
+      if storage.category(stack.item) then known=known+stack.count else unknown=unknown+stack.count end
+    end
+  end
+  return {known=known,unknown=unknown}
+end
+
+function storage.smeltableStock()
+  local total=0
+  for _,stack in ipairs(inventory) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
+  for _,chest in ipairs(storage.chests("metals")) do
+    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or not seen.items then return nil,reason or "metal storage is unavailable" end
+    for _,stack in ipairs(seen.items) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
+  end
+  local furnace=memory.get("furnace")
+  if furnace then
+    local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if not seen then return nil,reason end
+    for _,stack in ipairs(seen.items or {}) do
+      if stack.slot==0 and storage.metalRecipes[stack.item] then total=total+stack.count end
+    end
+  end
+  return total
+end
+
+function storage.sortDropOff()
+  local ok,reason=storage.sortInventory()
+  if not ok then return false,reason end
+  local movedStacks=0
+  for _,chest in ipairs(storage.chests("inbox")) do
+    local seen
+    seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or not seen.items then return false,reason or "drop-off chest is unavailable" end
+    local names={}
+    for _,stack in ipairs(seen.items) do if storage.category(stack.item) then names[stack.item]=true end end
+    local ordered={}
+    for item in pairs(names) do ordered[#ordered+1]=item end
+    table.sort(ordered)
+    for _,item in ipairs(ordered) do
+      local category=storage.category(item)
+      if #storage.chests(category)==0 then return false,"need "..storage.labels[category].." storage for drop-off items" end
+      local moved
+      moved,reason=storage.transfer(chest,item,"withdraw",64)
+      if moved==0 then return false,reason or "cannot take items from the drop-off chest" end
+      ok,reason=storage.sortInventory()
+      if not ok then return false,reason end
+      movedStacks=movedStacks+1
+      jobs.checkpoint({phase="sorting drop-off",item=item})
+      if movedStacks>=8 then return true end
+    end
+  end
+  return true
+end
+
+function ensureSticks(count)
+  if countItem("^stick$") >= count then return true end
+  storage.fetch("wood", "^stick$", count - countItem("^stick$"))
+  if countItem("^stick$") >= count then return true end
+  if countItem("_planks$") < 2 then storage.fetch("wood", "_planks$", 2) end
+  if countItem("_planks$") < 2 then
+    if countItem("_log$") == 0 then storage.fetch("wood", "_log$", 1) end
+    for _, stack in ipairs(inventory) do
+      if stack.item:match("_log$") then craftItem(stack.item:gsub("_log$", "_planks"), 4); break end
+    end
+  end
+  return craftItem("stick", count)
+end
+
+function ensureTool(kind)
+  if bestTool(kind) then return true end
+  for _, tier in ipairs(TIERS) do
+    if storage.fetch("tools", "^" .. tier .. "_" .. kind .. "$", 1) then return true end
+  end
+  local costs = {axe = 3, pickaxe = 3, hoe = 2, shovel = 1, sword = 2}
+  local cost = assert(costs[kind], "unsupported tool kind")
+  if not ensureSticks(kind == "sword" and 1 or 2) then return false, "need wood or sticks for tools" end
+  for _, material in ipairs({{tier = "iron", item = "iron_ingot", category = "metals"},
+      {tier = "stone", item = "cobblestone", category = "stone"}}) do
+    local have = countItem("^" .. material.item .. "$")
+    if have < cost then storage.fetch(material.category, "^" .. material.item .. "$", cost - have) end
+    if countItem("^" .. material.item .. "$") >= cost and craftItem(material.tier .. "_" .. kind, 1) then return true end
+  end
+  if countItem("_planks$") < cost then
+    storage.fetch("wood", "_planks$", cost)
+    if countItem("_planks$") < cost then
+      storage.fetch("wood", "_log$", 1)
+      for _, stack in ipairs(inventory) do
+        if stack.item:match("_log$") then craftItem(stack.item:gsub("_log$", "_planks"), 4); break end
+      end
+    end
+  end
+  if craftItem("wooden_" .. kind, 1) then return true end
+  return false, "cannot craft a replacement " .. kind
 end

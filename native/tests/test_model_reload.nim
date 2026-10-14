@@ -64,6 +64,7 @@ createThread(fixture, fakeModel)
 let port = ports.recv()
 putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $port & "/v1")
 putEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "10")
+putEnv("WAYFOLK_DECIDE_MODEL", "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0")
 start()
 let job = DecisionJob(folk: "Probe", key: "intent", instructions: "fixture",
   state: "fixture", options: @[("stay", "stay here")])
