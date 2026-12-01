@@ -34,6 +34,9 @@ proc answerName(expected,response:string) =
   for _ in 0..<100:
     while pendingQueries()>0:
       let query=takeQuery()
+      if query.kind=="survival":
+        queryResult(query.id,query.folk,$(%*{"ok":true,"health":20,"maxHealth":20,"food":20,"equipment":{},"hostiles":[]}))
+        continue
       doAssert query.folk=="Probe" and query.kind=="chooseName" and query.name==expected
       queryResult(query.id,query.folk,response)
       step()
@@ -82,6 +85,10 @@ proc main() =
   let refused=folks.takeReply()
   doAssert "another player" in refused.text and refused.recipient==Alice
   intent("bad name")
+  while pendingQueries()>0:
+    let query=takeQuery()
+    doAssert query.kind=="survival","invalid name reached an action boundary: " & query.kind
+    queryResult(query.id,query.folk,$(%*{"ok":true,"health":20,"maxHealth":20,"food":20,"equipment":{},"hostiles":[]}))
   doAssert pendingQueries()==0
   doAssert "1-16" in folks.takeReply().text
   doAssert evalLua("Probe","memory.get('naming_marker')")=="kept"

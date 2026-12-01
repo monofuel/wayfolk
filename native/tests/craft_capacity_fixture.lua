@@ -55,7 +55,17 @@ storage.transfer=function(chest,item,direction,count)
   return moved
 end
 approachContainer=function() return true end
-inspectBlock=function() return {ok=true,block="chest"} end
+inspectBlock=function(x,y,z)
+  local c=chestAt(x,y,z);if not c then return nil,'fixture source unavailable' end
+  local names,items={},{}
+  for item,count in pairs(c.items) do if count>0 then names[#names+1]=item end end
+  table.sort(names)
+  for _,item in ipairs(names) do
+    local left=c.items[item]
+    while left>0 do local n=math.min(64,left);items[#items+1]={slot=#items,item=item,count=n,custom=false};left=left-n end
+  end
+  return {ok=true,block='chest',items=items}
+end
 interactBlock=function(action,x,y,z,request)
   local c=chestAt(x,y,z)
   local moved=0
@@ -70,6 +80,9 @@ interactBlock=function(action,x,y,z,request)
     c.capacity=c.capacity and c.capacity-1
     moved=moved+1
   end
+  local history=memory.get('fixtureTransferLedger') or {}
+  history[#history+1]='moved='..moved..',stored='..(c.items[request.item] or 0)..',carried='..countItem('^'..request.item..'$')..',wasDelivered='..memory.get('requests')[1].outputs[1].delivered..',drop='..tostring(dropReply)
+  memory.set('fixtureTransferLedger',history)
   if dropReply then dropReply=false; return nil,"world request timed out" end
   return {ok=true,moved=moved}
 end
@@ -83,6 +96,16 @@ swapSlots=function(from,to)
   sorted()
 end
 lookupRecipe=function() return compass end
+-- Snapshot metadata describes these simulated stacks just as the live bridge
+-- does. Owned copies remain distinct; missing metadata is not assumed plain.
+inspectInventory=function()
+  -- The real world query yields before its atomic snapshot. Do not run an
+  -- entire inventory-load crafting batch inside one fake server tick.
+  waitTicks(1)
+  local items={}
+  for _,s in ipairs(inventory) do items[#items+1]={slot=s.slot,item=s.item,count=s.count,custom=s.own==true,damage=0,maxDamage=0} end
+  return {ok=true,items=items}
+end
 crafts=0
 craftRecipe=function(recipe,output,use)
   assert(recipe=='minecraft:compass' and use.iron_ingot>=4 and use.redstone>=1,'craft exceeded the planned allowance')

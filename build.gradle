@@ -143,6 +143,12 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_onboarding/structures'
     }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_survival/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_completion/structures'
+    }
 }
 
 // The Nim library: genny writes the Java bindings to build/genny/java and the
@@ -455,6 +461,188 @@ tasks.register('testMemoryChat', Exec) {
 }
 tasks.named('check') { dependsOn 'testMemoryChat' }
 
+tasks.register('testMemoryRoute', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_memory_route_r33.nim'
+}
+tasks.named('check') { dependsOn 'testMemoryRoute' }
+
+tasks.register('testMiningReceipts', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mining_receipts_r33.nim'
+}
+tasks.named('check') { dependsOn 'testMiningReceipts' }
+
+tasks.register('testMiningProtection', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mining_protection_r43.nim'
+}
+tasks.named('check') { dependsOn 'testMiningProtection' }
+
+tasks.register('testMiningFrontiers', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_frontiers_r45.nim'
+}
+tasks.named('check') { dependsOn 'testMiningFrontiers' }
+tasks.register('testMineProspect', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_prospect_r70.nim'
+}
+tasks.named('check') { dependsOn 'testMineProspect' }
+
+tasks.register('testMineWorkProgress', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_work_progress_r77.nim'
+}
+tasks.named('check') { dependsOn 'testMineWorkProgress' }
+
+tasks.register('testMiningCheckpoint', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mining_checkpoint_r71.nim'
+}
+tasks.named('check') { dependsOn 'testMiningCheckpoint' }
+
+tasks.register('testMineAccessSwing', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_access_swing_r73.nim'
+}
+tasks.named('check') { dependsOn 'testMineAccessSwing' }
+
+tasks.register('testMineReturn', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_return_r46.nim'
+}
+tasks.named('check') { dependsOn 'testMineReturn' }
+
+tasks.register('testMineContext', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_context_r46.nim'
+}
+tasks.named('check') { dependsOn 'testMineContext' }
+
+tasks.register('testRequestCooldown', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_request_cooldown_r47.nim'
+}
+tasks.named('check') { dependsOn 'testRequestCooldown' }
+
+tasks.register('testMineContinuation', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_continuation_r48.nim'
+}
+tasks.named('check') { dependsOn 'testMineContinuation' }
+
+tasks.register('testMineBranches', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mine_branches_r50.nim'
+}
+tasks.named('check') { dependsOn 'testMineBranches' }
+
+tasks.register('testMiningAim', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_mining_aim_r51.nim'
+}
+tasks.named('check') { dependsOn 'testMiningAim' }
+
+tasks.register('testTreePickupScope', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tree_pickup_r52.nim'
+}
+tasks.named('check') { dependsOn 'testTreePickupScope' }
+
+tasks.register('testJobCompletion', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_job_completion_r53.nim'
+}
+tasks.named('check') { dependsOn 'testJobCompletion' }
+
+tasks.register('testStorageFallback', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_storage_fallback_r57.nim'
+}
+tasks.named('check') { dependsOn 'testStorageFallback' }
+
+tasks.register('testFarmCapacity', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_farm_capacity_r79.nim'
+}
+tasks.named('check') { dependsOn 'testFarmCapacity' }
+
+tasks.register('testStorageOverflow', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_storage_overflow_r80.nim'
+}
+tasks.named('check') { dependsOn 'testStorageOverflow' }
+
+tasks.register('testCaneConfirmation', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_cane_confirmation_r81.nim'
+}
+tasks.named('check') { dependsOn 'testCaneConfirmation' }
+
+tasks.register('testCaneCustody', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_cane_custody_r82.nim'
+}
+tasks.named('check') { dependsOn 'testCaneCustody' }
+
+tasks.register('testStockSurvey', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_stock_survey_r84.nim'
+}
+tasks.register('testStockSurveyScope', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_stock_survey_scope_r84.nim'
+}
+tasks.named('check') { dependsOn 'testStockSurvey', 'testStockSurveyScope' }
+
+tasks.register('testSupplyObservation', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_supply_observation_r85.nim'
+}
+tasks.named('check') { dependsOn 'testSupplyObservation' }
+
+tasks.register('testOwnedFurnace', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_owned_furnace_r86.nim'
+}
+tasks.named('check') { dependsOn 'testOwnedFurnace' }
+
+tasks.register('testRoadRequests', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_road_requests_r87.nim'
+}
+tasks.named('check') { dependsOn 'testRoadRequests' }
+
+tasks.register('testSmeltPreflight', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_smelt_preflight_r58.nim', 'all'
+}
+tasks.register('testSharedSmeltSupply', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_shared_smelt_r59.nim', 'all'
+}
+tasks.named('check') { dependsOn 'testSharedSmeltSupply' }
+tasks.register('testSmeltAvailability', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_smelt_availability_r63.nim', 'all'
+}
+tasks.named('check') { dependsOn 'testSmeltAvailability' }
+tasks.register('testSmeltFuel', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_smelt_fuel_r64.nim', 'all'
+}
+tasks.named('check') { dependsOn 'testSmeltFuel' }
+tasks.register('testSmeltWoodFuel', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_smelt_wood_fuel_r65.nim', 'all'
+}
+tasks.named('check') { dependsOn 'testSmeltWoodFuel' }
+tasks.register('testExistingSmeltFuel', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_existing_smelt_fuel_r67.nim', 'all'
+}
+tasks.named('check') { dependsOn 'testExistingSmeltFuel' }
+tasks.named('check') { dependsOn 'testSmeltPreflight' }
+
+tasks.register('testEndpointReplan', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_endpoint_replan_r49.nim'
+}
+tasks.named('check') { dependsOn 'testEndpointReplan' }
+
+tasks.register('testStorageDeadline', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_storage_deadline_r55.nim'
+}
+tasks.named('check') { dependsOn 'testStorageDeadline' }
+
+tasks.register('testSiteGrounding', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_site_grounding_r34.nim'
+}
+tasks.named('check') { dependsOn 'testSiteGrounding' }
+
+tasks.register('testNewOwnerWood', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_new_owner_wood_r36.nim'
+}
+tasks.named('check') { dependsOn 'testNewOwnerWood' }
+
+tasks.register('testRequestReliability', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_request_reliability_r37.nim'
+}
+tasks.named('check') { dependsOn 'testRequestReliability' }
+
+tasks.register('testArgumentRecovery', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_argument_recovery_r38.nim'
+}
+tasks.named('check') { dependsOn 'testArgumentRecovery' }
+
 tasks.register('testCraftSkills', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_craft_skills.nim'
 }
@@ -474,6 +662,67 @@ tasks.register('testUpkeep', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_upkeep.nim'
 }
 tasks.named('check') { dependsOn 'testUpkeep' }
+
+tasks.register('testSurvival', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
+}
+tasks.named('check') { dependsOn 'testSurvival' }
+
+tasks.register('testSurvivalCheckpoint', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_survival_checkpoint_r88.nim'
+}
+tasks.named('check') { dependsOn 'testSurvivalCheckpoint' }
+
+tasks.register('testLivestockQuery', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_livestock_query_r90.nim'
+}
+tasks.named('check') { dependsOn 'testLivestockQuery' }
+
+tasks.register('testPasture', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_r90.nim'
+}
+tasks.named('check') { dependsOn 'testPasture' }
+
+tasks.register('testPastureLocations', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_location_r91.nim'
+}
+tasks.named('check') { dependsOn 'testPastureLocations' }
+
+tasks.register('testPastureSearch', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_search_r92.nim'
+}
+tasks.named('check') { dependsOn 'testPastureSearch' }
+
+tasks.register('testPastureFootprint', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_footprint_r94.nim'
+}
+tasks.named('check') { dependsOn 'testPastureFootprint' }
+
+tasks.register('testPastureSpecies', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_species_r95.nim', 'sheep'
+}
+tasks.register('testPastureSpeciesControls', Exec) {
+    commandLine 'bash', '-c', 'for mode in chicken empty protected unavailable population; do nim r native/tests/test_pasture_species_r95.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPastureSpecies', 'testPastureSpeciesControls' }
+
+tasks.register('testPastureRoad', Exec) {
+    commandLine 'bash', '-c', 'for mode in guard publish changed missing foreign complete default-building duplicate unknown; do nim r native/tests/test_pasture_road_r96.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPastureRoad' }
+
+tasks.register('testPastureSharedSearch', Exec) {
+    commandLine 'bash', '-c', 'for mode in empty later failed displaced unavailable mid_reload; do nim r native/tests/test_pasture_search_r97.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPastureSharedSearch' }
+
+tasks.register('testPastureProtection', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_protection_r90.nim', 'idless'
+}
+tasks.register('testPastureAnimals', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_pasture_protection_r90.nim', 'named-near'
+}
+tasks.named('check') { dependsOn 'testPastureProtection', 'testPastureAnimals' }
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     doFirst {
@@ -550,3 +799,18 @@ tasks.register('testVoiceLifecycle', JavaExec) {
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 tasks.named('check') { dependsOn 'testVoiceLifecycle' }
+
+tasks.register('testPortalRequests', Exec) {
+    commandLine 'bash', '-c', 'for mode in missing protected occupied unknown dimension remote remote_unreachable remote_fallback cover cover_survey cover_crop; do nim r native/tests/test_portal_request_r100.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPortalRequests' }
+
+tasks.register('testPortalReceipts', Exec) {
+    commandLine 'bash', '-c', 'for mode in confirmed replay cold unchanged ambiguous unknown foreign parked; do nim r native/tests/test_portal_receipts_r100.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPortalReceipts' }
+
+tasks.register('testPortalOpening', Exec) {
+    commandLine 'bash', '-c', 'for mode in snow grass wheat unknown; do nim r native/tests/test_portal_opening_r101.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPortalOpening' }

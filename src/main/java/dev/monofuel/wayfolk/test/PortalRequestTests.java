@@ -1,0 +1,127 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+/** Controlled interpretation of an ordinary private request; actual survival
+ * construction/ignition/approach and custody, no provider or main-world claim. */
+@GameTestHolder("wayfolk_portal_request")
+@PrefixGameTestTemplate(false)
+public class PortalRequestTests {
+    @GameTest(template="empty16",timeoutTicks=12000)
+    public static void ordinaryPrivateRequestBuildsLightsAndRetainsPortalAcrossReload(GameTestHelper h) {
+        run(h,false);
+    }
+    static void snowCover(GameTestHelper h) {
+        for(int x=0;x<16;x++) for(int z=0;z<16;z++) h.setBlock(x,1,z,Blocks.SNOW);
+    }
+    static void adjacentCrops(GameTestHelper h) {
+        h.setBlock(14,0,14,Blocks.FARMLAND.defaultBlockState().setValue(net.minecraft.world.level.block.FarmBlock.MOISTURE,7));
+        h.setBlock(14,1,14,Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE,7));
+        h.setBlock(14,0,13,Blocks.DIRT);h.setBlock(15,0,13,Blocks.WATER);h.setBlock(15,1,13,Blocks.AIR);
+        h.setBlock(14,1,13,Blocks.SUGAR_CANE);
+    }
+    static void run(GameTestHelper h,boolean remote) {run(h,remote,false);}
+    static void run(GameTestHelper h,boolean remote,boolean covered) {
+        if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
+            throw new IllegalStateException("isolated world required");
+        WayfolkTests.floor(h);
+        if(remote) for(int x=16;x<=36;x++) for(int z=0;z<16;z++) {h.setBlock(x,0,z,Blocks.STONE);for(int y=1;y<=8;y++) h.setBlock(x,y,z,Blocks.AIR);}
+        if(covered) {snowCover(h);h.setBlock(13,1,14,Blocks.TORCH);}
+        BlockPos source=new BlockPos(remote?30:1,1,1),target=new BlockPos(7,1,7);
+        h.setBlock(source,Blocks.CHEST);
+        var stock=(Container)h.getBlockEntity(source);
+        stock.setItem(0,new ItemStack(Items.OBSIDIAN,16));
+        stock.setItem(1,new ItemStack(Items.FLINT_AND_STEEL));
+        var named=new ItemStack(Items.OBSIDIAN,3);
+        named.setHoverName(net.minecraft.network.chat.Component.literal("Keep original portal stock"));
+        stock.setItem(2,named.copy());stock.setItem(3,new ItemStack(Items.DIRT,11));
+        var customTool=new ItemStack(Items.FLINT_AND_STEEL);
+        customTool.setHoverName(net.minecraft.network.chat.Component.literal("Keep custom ignition tool"));
+        customTool.setDamageValue(60);
+        var worn=new ItemStack(Items.FLINT_AND_STEEL);worn.setDamageValue(63);
+        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'build_portal',{items={},name=''}) end return true end\n";
+        String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);
+        var folk=Folks.get(name);
+        folk.getInventory().setItem(0,named.copy());
+        var customDirt=new ItemStack(Items.DIRT,2);customDirt.setHoverName(net.minecraft.network.chat.Component.literal("Keep custom scaffold"));
+        folk.getInventory().setItem(1,customDirt.copy());
+        folk.getInventory().setItem(2,new ItemStack(Items.OBSIDIAN,2));
+        folk.getInventory().setItem(5,new ItemStack(Items.RAW_IRON,2));
+        folk.getInventory().setItem(3,customTool.copy());
+        folk.getInventory().setItem(4,worn.copy());
+        int initialGeneration=ReloadCoordinator.generation();
+        boolean[] sent={false},mid={false},last={false};int[] generation={0};
+        String owner="11111111-1111-1111-1111-111111111111";
+        Runnable dispatch=()->{
+            BlockPos s=h.absolutePos(source),t=h.absolutePos(target);
+            WayfolkTests.lua(name,"memory.set('storage',{stone={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}},tools={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count=1,delivered=0,ingredientReserve={obsidian=2}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
+            ReloadCoordinator.privateChat(name,42,"Alice","Please build and light a Nether portal at "+t.getX()+", "+t.getY()+", "+t.getZ(),owner);
+            sent[0]=true;
+        };
+        if(covered) h.onEachTick(()->{
+            if(sent[0]||h.getTick()<3) return;
+            BlockPos crop=h.absolutePos(new BlockPos(14,1,14));
+            if(h.getLevel().getRawBrightness(crop,0)<8) return;
+            adjacentCrops(h);
+            h.assertTrue(h.getLevel().getBlockState(crop).is(Blocks.WHEAT)&&h.getLevel().getBlockState(crop).canSurvive(h.getLevel(),crop),"fixture crop is not initially viable before any bot task");
+            dispatch.run();
+        });
+        else h.runAfterDelay(3,dispatch);
+        h.onEachTick(()->{
+            if(!sent[0]) return;
+            String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
+            if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported"))
+                h.fail("normal portal request blocked: "+WayfolkTests.lua(name,"return memory.get('requests')[2].error or ''"));
+            h.assertTrue(folk.serverLevel().dimension().equals(Level.OVERWORLD),"construction accidentally entered another dimension");
+            if(!mid[0] && "true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.materials and r.materials.obsidian and r.materials.obsidian.used>=4 or false"))) {
+                ReloadCoordinator.request("lua");mid[0]=true;
+            }
+            if(!status.equals("done")) return;
+            if(!last[0]) {
+                h.assertTrue(ReloadCoordinator.generation()>initialGeneration,"mid-frame Lua reload not committed");
+                h.getLevel().getServer().saveEverything(true,false,true);
+                generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("native");last[0]=true;return;
+            }
+            if(ReloadCoordinator.generation()<=generation[0] || !ReloadCoordinator.status().get("phase").getAsString().equals("committed")) return;
+            BlockPos t=h.absolutePos(target);int frame=0,opening=0;
+            for(int x=0;x<4;x++) for(int y=0;y<5;y++) {
+                var b=h.getLevel().getBlockState(t.offset(x,y,0));
+                if(x==0||x==3||y==0||y==4) {h.assertTrue(b.is(Blocks.OBSIDIAN),"actual frame cell missing");frame++;}
+                else {h.assertTrue(b.is(Blocks.NETHER_PORTAL),"actual opening is not lit");opening++;}
+            }
+            h.assertTrue(frame==14&&opening==6,"independent frame/opening count changed");
+            h.assertTrue(mid[0]&&ReloadCoordinator.generation()>generation[0],"mid-build and terminal reload not committed");
+            h.assertTrue(stock.getItem(0).is(Items.OBSIDIAN)&&stock.getItem(0).getCount()==2&&stock.getItem(1).isEmpty(),"exact ordinary shared supply debit changed");
+            h.assertTrue(ItemStack.matches(stock.getItem(2),named)&&ItemStack.matches(folk.getInventory().getItem(0),named),"custom source/carried obsidian changed");
+            h.assertTrue(ItemStack.matches(folk.getInventory().getItem(1),customDirt)&&ItemStack.matches(folk.getInventory().getItem(3),customTool)&&ItemStack.matches(folk.getInventory().getItem(4),worn),"custom or last-use ignition spare changed");
+            int ordinaryObsidian=0,usableTool=0;
+            for(var s:folk.getInventory().items) {
+                if(s.is(Items.OBSIDIAN)&&!s.hasTag()) ordinaryObsidian+=s.getCount();
+                if(s.is(Items.FLINT_AND_STEEL)&&!s.hasCustomHoverName()&&s.getDamageValue()==1) usableTool+=s.getCount();
+            }
+            h.assertTrue(ordinaryObsidian==2&&usableTool==1&&WayfolkTests.count(name,Items.RAW_IRON)==2&&WayfolkTests.count(name,Items.DIRT)==5&&stock.getItem(3).is(Items.DIRT)&&stock.getItem(3).getCount()==8,"plain reserve/tool-wear/raw custody changed");
+            for(int x=5;x<=12;x++) for(int z=4;z<=10;z++) for(int y=1;y<=5;y++)
+                if(z!=7) h.assertTrue(h.getBlockState(new BlockPos(x,y,z)).isAir()||(covered&&y==1&&h.getBlockState(new BlockPos(x,y,z)).is(Blocks.SNOW)),"owned portal scaffold was not recovered");
+            h.assertTrue(folk.isAlive()&&folk.getHealth()==20&&folk.onGround()&&folk.getZ()<t.getZ()-.5&&Math.abs(folk.getY()-t.getY())<.3,"safe grounded approach/health not physically reached");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local other=memory.get('requests')[1];return r.id==35 and r.kind=='portal' and r.status=='done' and r.actor=='"+owner+"' and r.recipient==r.actor and r.portal.lit and r.materials.obsidian.used==14 and r.materials.obsidian.fetched==14 and memory.get('__transfer')==nil and other.id==34 and other.recipient=='22222222-2222-2222-2222-222222222222' and other.retryClock==memory.get('portal_other_clock') and other.outputs[1].ingredientReserve.obsidian==2")),"request/private/other-receipt/custody changed");
+            if(covered) {
+                h.assertTrue(h.getBlockState(new BlockPos(14,1,14)).is(Blocks.WHEAT)&&h.getBlockState(new BlockPos(14,1,14)).getValue(net.minecraft.world.level.block.CropBlock.AGE)==7,"adjacent mature crop changed");
+                h.assertTrue(h.getBlockState(new BlockPos(14,1,13)).is(Blocks.SUGAR_CANE)&&h.getBlockState(new BlockPos(15,0,13)).is(Blocks.WATER),"adjacent cane root/water changed");
+                h.assertTrue(h.getBlockState(new BlockPos(2,1,13)).is(Blocks.SNOW),"unrelated snow was cleared");
+            }
+            org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info("ordinary private request: actual14-frame/6lit; exact14 shared obsidian; reserve2/custom source+carried3/raw2/custom+worn tools retained; ignition wear1/scaffold3 reclaimed/shared dirt reserve8 retained; grounded approach; mid-Lua and terminal save/native reload. STAGED shared supplies, no real-model/main acquisition/travel claim");
+            WayfolkTests.despawn(h,name);h.succeed();
+        });
+    }
+}

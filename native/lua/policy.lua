@@ -16,11 +16,15 @@ local INTENTS = {
   gather_wood = "go chop trees right now and bring the wood back to the chest",
   build_house = "build a NEW house at the speaker's requested location and connect it to the base with a usable road",
   build_storage = "build a NEW storage shed with labeled chests and lighting at the speaker's captured location and connect its road; this constructs a storage building rather than rebuilding the old house",
-  build_road = "build a road/path connecting the shared base to an existing building that needs a connection; this does not plant crops or build another building",
+  build_road = "build, finish, widen or repair the road/path connecting the shared base to a named existing building or farm, including a connection already recorded complete; inspect its actual surface and verify the walking lanes as part of that requested road work, not another building or farm chore",
   build_farm = "build and plant a NEW small wheat farm at the speaker's requested location and connect its road",
+  build_portal = "build and light a NEW shared Nether portal from real ordinary obsidian and ignition supplies at the requested safe site; this constructs a frame and verifies its safe approach, not travel through it",
+  build_pasture = "build a secure fenced communal pasture with a two-gate entrance, a feed chest and room for a modest group of cows, sheep and chickens; lead observed free-roaming animals through ordinary movement and food, preserving named, tethered and protected animals; completion needs all three species actually enclosed, not empty pens or breeding",
   maintain_base = "tend existing farms: harvest mature wheat and upper sugar-cane blocks, preserve cane roots and water, replant wheat and collect/store the yield; organize storage and keep the base supplied",
+  prepare_survival = "retrieve and EQUIP existing shared iron armor, hold a healthy shared weapon and carry food for hostile-mob survival; this equips the bot rather than crafting or delivering a new set",
   craft_torches = "make, craft or supply more torches; only when the speaker asks for torches",
   smelt_iron = "smelt raw iron or iron ore ALREADY in shared supplies into iron ingots and store them in the Metals & Fuel chest; it processes existing inputs and never mines, digs or gathers ore",
+  mine_ore = "go to a remembered mine, stated coordinates or the speaker's HERE and mine ore the bot can see and safely reach (iron, coal, copper, gold, diamonds and similar) with a correct tool, collect and store the actual drops; when none is exposed, follow existing open passages or open at most one directly visible, dry, stable natural-stone face per bounded work segment inside the original mine bounds; never choose digs from buried ore, plan tunnels or search for new deep caves, and never substitute smelting or crafting",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "supply requested quantities of items, tools or blocks by crafting their real recipes from shared materials and delivering to shared storage; the default way to fulfill requests for items",
   place_chests = "physically place existing plain chests at the captured requested location, joining adjacent pairs into double chests; use shared existing supplies, not a crafting-only delivery or a storage building",
@@ -30,7 +34,7 @@ local INTENTS = {
   designate_storage = "assign a named storage purpose to an EXISTING container identified by the speaker; this neither creates nor supplies items",
   status = "a question asking only for information, such as completed work, supplies, crops, locations, remembered facts or Minecraft knowledge like recipes; it is answered by reading and never starts a job. A polite request for the bot to find, gather, get, make or do something is an action, not status; requires a question, not a statement about the human's own activity",
   activity = "a question about current work, accepted queued requests or completed work",
-  unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding sugar cane or mining ore underground; do not substitute a different chore or item",
+  unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding wild sugar cane or tunneling and exploring underground for ore; do not substitute a different chore or item",
   grant_commands = "the speaker allows another named player to give you tasks or commands; name is that player's Minecraft name",
   revoke_commands = "the speaker stops allowing a named player to give you tasks or commands; name is that player's Minecraft name",
   idle = "ordinary conversation, greetings, jokes, songs or playful remarks; no action request or question about actual work",
@@ -218,9 +222,13 @@ end
 
 -- Yielding: the wood job. Runs until cancelled: chop a load, store it, and
 -- wander off to find more trees when the area is cleared.
-local function woodJob(p)
-  local chest = memory.get("chest")
-  if not chest and p then
+local function woodJob(p,requested)
+  local chest = memory.get("chest") or storage.chests("wood")[1]
+  if not chest or #storage.chests("tools")==0 then
+    storage.discoverLabels()
+    chest=chest or storage.chests("wood")[1]
+  end
+  if not chest and p and not requested then
     local c = findChest(p)
     if c then
       chest = {x = c.x, y = c.y, z = c.z}
@@ -228,24 +236,27 @@ local function woodJob(p)
     end
   end
   if not chest then
-    reply("You don't know which chest to use; ask them to point one out.")
-    memory.set("job", nil)
-    return false
+    if not requested then memory.set("job", nil) end
+    return false,"I couldn't find usable shared Wood storage nearby"
   end
+  memory.set("chest",chest)
   jobs.plan({chest = chest})
   local misses = 0
   while true do
-    ensureAxe(chest)
+    if not ensureAxe(chest) then return false,"I need a usable axe from shared supplies before felling trees" end
     local pass = beginWoodPass()
     forestry.finishCut()
     if not forestry.pendingCut() then forestry.prepare() end
-    local found = chopRound(countItem("_log$") + WOOD_PER_TRIP, pass, chest)
-    storeLogs(chest)
+    local found,supply = chopRound(countItem("_log$") + WOOD_PER_TRIP, pass, chest)
+    local held=countItem("_log$")
+    local stored=storeLogs(chest)
+    if requested and held>0 and stored==0 then return false,"I couldn't store the collected logs in Wood storage" end
     forestry.stow()
     memory.set("wood_pass", nil)
     if found then
       misses = 0
     else
+      if requested then return false,supply or "I couldn't find another safe reachable tree to harvest" end
       misses = misses + 1
       if misses > 3 then
         log("no reachable trees left nearby, resting")
@@ -341,6 +352,18 @@ local function blockedChores()
   return blocked
 end
 
+-- Already collected background output needs its actual destination, not an
+-- unrelated whole-base stock census. Request-owned batches keep their route.
+local function metalDelivery()
+  if memory.get("storage_balance") then return end
+  local b=memory.get("metal_batch")
+  if type(b)=="table" and not b.requestId and b.remaining==0 and (b.inputRemaining or 0)==0 and
+      type(b.collected)=="number" and b.collected>0 and type(b.output)=="string" and type(b.furnace)=="table" and
+      type(b.furnace.x)=="number" and type(b.furnace.y)=="number" and type(b.furnace.z)=="number" then
+    return table.concat({b.furnace.x,b.furnace.y,b.furnace.z,b.output,b.collected},",")
+  end
+end
+
 -- How much charcoal the workshop fuel floor still needs (0 when met,
 -- unobserved, without a furnace or while a metal batch owns the furnace).
 local function fuelWanted(coal, charcoal, logs)
@@ -394,17 +417,24 @@ local function chooseHomestead(logs)
   if not memory.get("storage_labeled") or memory.get("storage_label_style")~="wall" or next(storage.labelQueue())~=nil then
     options.labels = "attach readable signs directly to the sides of categorized storage chests"
   end
-  if mature > 0 or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0) then options.farm = "harvest mature wheat, replant and store the surplus" end
+  local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
+  if (mature > 0 and not foodBlocked) or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0) then
+    options.farm = foodBlocked and "replant empty farm cells; leave mature wheat growing until food storage is usable" or
+      "harvest mature wheat, replant and store the surplus"
+  end
   if options.farm and (seeds or 0) < (targets.seeds or 8) then
     options.farm = options.farm .. "; replenish the shared seed reserve toward " .. (targets.seeds or 8)
   end
   local expansion = memory.get("farm_expansion")
   local expanding = farm ~= nil and expansion ~= nil and expansion.state == "reserved"
-  if expanding or (farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3) then
+  if expanding or (not foodBlocked and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3) then
     options.expand_farm = "enlarge the fully planted wheat farm by up to two rows on open sides using shared seeds; " ..
       "preserve roads, buildings, water, torches and other plants"
   end
   local toolNeeds, toolSummary = tools.upkeepNeeds()
+  if survival.needsSupplies() then
+    options.survival_supplies="replenish carried food and replace worn survival equipment from healthy shared supplies, preserving custom gear"
+  end
   if not bestTool("axe") or not bestTool("hoe") or next(toolNeeds) then
     options.tools = "replace missing or worn working tools and keep one fresh spare axe, pickaxe, hoe and shovel in Tools storage"
   end
@@ -437,9 +467,11 @@ local function chooseHomestead(logs)
   end
   if memory.get("charcoal_batch") then options.finish_charcoal="finish the owned charcoal batch already in the furnace; collect and store the fuel" end
   local inbox=storage.inboxState()
-  local smeltable=storage.smeltableStock()
-  if memory.get("metal_batch") or (smeltable and smeltable>0 and memory.get("furnace")) then
-    options.smelt_metals="smelt supplied raw iron, copper or gold in bounded furnace batches, then store the ingots"
+  local smeltable,_,unseenMetal=storage.smeltableStock(1)
+  local smeltProbe=not memory.get("metal_batch") and smeltable==nil and memory.get("furnace") and unseenMetal or nil
+  if memory.get("metal_batch") or ((smeltable and smeltable>0 or smeltProbe) and memory.get("furnace")) then
+    options.smelt_metals=smeltProbe and "check currently unobserved registered shared metal storage; smelt only actual ordinary unreserved inputs found, in bounded batches, and store the ingots" or
+      "smelt supplied raw iron, copper or gold in bounded furnace batches, then store the ingots"
   end
   if inbox and inbox.known>0 then options.sort_drop_off="sort exploration loot from the Drop Off chest into labeled shared storage; keep unrecognized items in the input chest" end
   if buildings.storage_shed and buildings.storage_shed.state=="complete" and
@@ -491,7 +523,7 @@ local function chooseHomestead(logs)
     "; axe: " .. tostring(bestTool("axe") ~= nil) .. "; hoe: " .. tostring(bestTool("hoe") ~= nil) ..
     "; tools: " .. toolSummary .. "; managed storage containers: " .. table.concat(storageCounts,",") ..
     "; carried supplies: " .. table.concat(carried, ",") .. "; drop-off sortable items: "..tostring(inbox and inbox.known)..
-    "; drop-off unrecognized items: "..tostring(inbox and inbox.unknown).."; supplied metal smelting inputs: "..tostring(smeltable)..
+    "; drop-off unrecognized items: "..tostring(inbox and inbox.unknown).."; observed usable metal input lower bound: "..tostring(smeltable)..
     "; pending metal batch: "..tostring(memory.get("metal_batch")~=nil)..
     "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
     "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
@@ -499,8 +531,13 @@ local function chooseHomestead(logs)
   local resources = state
   local blockers = blockedChores()
   local cooling = false
+  local delivery=metalDelivery()
   for choice, blocked in pairs(blockers) do
-    if options[choice] and blocked.state == resources then
+    -- An empty/failed exploratory input scan is retried on its own observed
+    -- source set, not because an unrelated crop or plank count changed.
+    local same=blocked.delivery and blocked.delivery==delivery or not blocked.delivery and
+      (blocked.smeltProbe and blocked.smeltProbe==smeltProbe or not blocked.smeltProbe and blocked.state==resources)
+    if options[choice] and same then
       if blocked.tick > tick then blocked.tick = tick; memory.set("homestead_blocked", blockers) end
       if tick - blocked.tick < 6000 then options[choice] = nil; cooling = true end
     end
@@ -514,7 +551,7 @@ local function chooseHomestead(logs)
   local sequence = (memory.get("plan_sequence") or 0) + 1
   memory.set("plan_sequence", sequence)
   local key = "homestead_plan:" .. sequence
-  local plan = {key = key, state = state, resources = resources, cooling = cooling}
+  local plan = {key = key, state = state, resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
   if (memory.get("wood_pass") or forestry.pendingCut()) and options.wood then
     plan.choice = "wood"
     memory.set("homestead_plan", plan)
@@ -607,9 +644,14 @@ local function runChore(choice, logs)
     if not ok and receipt then receipt.retryAt=tick+1200; memory.set("sugar_cane_harvest",receipt) end
   elseif choice == "expand_farm" then ok, reason = expandFarm((targets.seeds or 8)+8)
   elseif choice == "tools" then ok, reason = tools.upkeep()
+  elseif choice == "survival_supplies" then ok, reason = survival.prepare()
   elseif choice=="drop_off" then ok,reason=settlement.setupDropOff()
   elseif choice=="sort_drop_off" then ok,reason=storage.sortDropOff()
-  elseif choice=="smelt_metals" then ok,reason=smeltSuppliedMetals()
+  elseif choice=="smelt_metals" then
+    local completed,code
+    ok,reason,completed,code=smeltSuppliedMetals()
+    if ok and completed==0 then ok,reason=false,"no ordinary supplied metal was found in the shared storage I inspected" end
+    return ok,reason,code
   elseif choice=="storage_capacity" then ok,reason=storage.expand(storage.pendingCategory())
   elseif choice=="finish_charcoal" then
     ok,reason=finishCharcoal(memory.get("house"))
@@ -686,21 +728,46 @@ local function runChore(choice, logs)
   return ok, reason
 end
 
+-- Leaving a mine before base work; defined with the mining requests below.
+local mineReturn = {}
+
+local function observeBaseWork()
+  local delivery=metalDelivery()
+  if delivery then
+    local blockers=blockedChores()
+    local b=blockers.smelt_metals
+    if b and b.delivery==delivery and b.tick>tick then b.tick=tick;memory.set("homestead_blocked",blockers) end
+    if not b or b.delivery~=delivery or tick-b.tick>=6000 then
+      memory.set("homestead_plan",{choice="smelt_metals",resources="owned metal delivery "..delivery,delivery=delivery})
+      return 0,"smelt_metals"
+    end
+  end
+  storage.beginStockSurvey()
+  local logs,reason=storage.stock("wood","_log$",(memory.get("stock_targets") or {}).logs or 64)
+  local choice
+  if logs~=nil then choice,reason=chooseHomestead(logs) end
+  storage.endStockSurvey()
+  return logs,choice,reason
+end
+
 local function homesteadJob()
   while memory.get("job") == "homestead" do
-    local ok, reason = setupStorage(memory.get("house"))
+    -- Surface storage is reached from the mine exit, not straight up from a
+    -- passage. A blocked return keeps its own reason instead of a storage one.
+    local ok, reason = mineReturn.run()
+    if ok then ok, reason = setupStorage(memory.get("house")) end
     if ok then
-      local logs, error = storage.stock("wood", "_log$",(memory.get("stock_targets") or {}).logs or 64)
+      local logs, choice, error = observeBaseWork()
       if logs == nil then ok, reason = false, error
       else
-        local choice
-        choice, reason = chooseHomestead(logs)
+        reason=error
+        local outcome
         if choice == nil then ok = false
         else
           memory.set("active_chore",choice)
           if choice~="wait" then log("upkeep: "..choice) end
           jobs.checkpoint({phase="starting base chore",chore=choice})
-          ok, reason = runChore(choice, logs)
+          ok, reason,outcome = runChore(choice, logs)
           local metrics=memory.get("upkeep_metrics") or {completed=0,blocked=0,waits=0}
           if choice=="wait" then metrics.waits=metrics.waits+1
           elseif ok then metrics.completed=metrics.completed+1
@@ -717,7 +784,10 @@ local function homesteadJob()
         end
         if not ok and choice then
           local blockers = blockedChores()
-          blockers[choice] = {choice = choice, state = (memory.get("homestead_plan") or {}).resources, tick = tick, reason = reason}
+          local plan=memory.get("homestead_plan") or {}
+          blockers[choice] = {choice = choice, state = plan.resources, tick = tick, reason = reason,
+            smeltProbe=outcome=="input_unavailable" and plan.smeltProbe or nil,
+            delivery=choice=="smelt_metals" and plan.delivery or nil}
           memory.set("homestead_blocked", blockers)
         end
       end
@@ -789,7 +859,9 @@ local function requestLabel(request)
   return ({road="the connecting road",house_building="the requested house and its road",
     storage_building="the requested storage building and its road",farm_building="the requested farm and its road",
     smelt_iron="the requested iron",iron_pickaxe="the requested iron pickaxe",torches="the requested torches",
-    name="the requested name change"})[request.kind] or "the requested work"
+    name="the requested name change",survival="equipping armor and preparing a weapon and food",
+    portal="building and lighting the requested Nether portal",wood="gathering wood and replanting trees",pasture="building and stocking the cow, sheep and chicken pasture",
+    mine_ore="mining "..crafting.label(request.item or "ore").." at "..(request.placeName or "the requested place")})[request.kind] or "the requested work"
 end
 
 local MAX_ACTIVE_REQUESTS=8
@@ -804,7 +876,7 @@ end
 local function stoppedWithProgress(request)
   if request.status~="parked" then return false end
   if request.parkedFrom=="working" or (request.delivered or 0)>0 or (request.chestConsumed or 0)>0 or
-      (request.chestFetched or 0)>0 or request.buildingId or request.craftTarget then return true end
+      (request.chestFetched or 0)>0 or request.buildingId or request.craftTarget or (request.minedBlocks or 0)>0 or request.active then return true end
   for _,output in ipairs(request.outputs or {}) do
     if (output.delivered or 0)>0 or output.craftTarget or (output.carriedAtStop or 0)>0 then return true end
   end
@@ -897,7 +969,15 @@ local function saveRequest(request)
       memory.set("request_completion_sequence",request.completionOrder)
     end
   end
-  for i, value in ipairs(requests) do if value.id == request.id then requests[i] = request; break end end
+  for i, value in ipairs(requests) do if value.id == request.id then
+    if request.status=="blocked" and type(request.retryAt)=="number" and type(wallClock)=="function" then
+      if value.status=="blocked" and value.retryAt==request.retryAt and value.retryClockTick==value.retryAt and type(value.retryClock)=="number" then
+        request.retryClock=value.retryClock
+      else request.retryClock=wallClock()+math.max(0,request.retryAt-tick)/20 end
+      request.retryClockTick=request.retryAt
+    else request.retryClock,request.retryClockTick=nil,nil end
+    requests[i] = request; break
+  end end
   memory.set("requests", requests)
   local gaps=memory.get("capability_requests") or {}
   local changed=false
@@ -933,10 +1013,51 @@ end)
 local function loadRequest(id)
   for _,value in ipairs(memory.get("requests") or {}) do if value.id==id then return value end end
 end
+pasture.save=saveRequest
+portal.save=saveRequest
+
+jobs.registerTransfer("wood_delivery",function(receipt,moved)
+  assert(receipt.direction=="deposit" and receipt.item:match("_log$"))
+  local request=assert(loadRequest(receipt.payload.id),"missing wood request")
+  assert(request.kind=="wood" and request.wood,"wood transfer does not match the request")
+  request.wood.stored[receipt.item]=receipt.payload.stored+moved
+  if moved>0 then request.destination=receipt.target end
+  saveRequest(request)
+end)
+
+-- Mined-ore deliveries record the absolute stored count from the receipt's
+-- saved baseline, so a replayed confirmation never counts a transfer twice.
+jobs.registerTransfer("mining_delivery",function(receipt,moved)
+  assert(receipt.direction=="deposit")
+  local request=loadRequest(receipt.payload.id)
+  assert(request and request.kind=="mine_ore" and receipt.item==receipt.payload.item,"the pending mining delivery has no remembered request")
+  request.stored=request.stored or {}
+  request.stored[receipt.item]=receipt.payload.stored+moved
+  if moved>0 then
+    request.destinations=request.destinations or {}
+    request.destinations[receipt.item]={x=receipt.target.x,y=receipt.target.y,z=receipt.target.z}
+  end
+  saveRequest(request)
+end)
+
+-- Keep the active recipe's remaining inputs with its existing output receipt.
+-- Defense must not eat/equip them across a checkpoint, interruption or reload.
+local function reserveCraftInputs(request,output,remaining,future)
+  output.ingredientReserve={}
+  for item,count in pairs(remaining) do
+    if count>0 then output.ingredientReserve[item]=count end
+  end
+  for item,count in pairs(future or {}) do
+    if count>0 then output.ingredientReserve[item]=(output.ingredientReserve[item] or 0)+count end
+  end
+  saveRequest(request)
+end
 
 local BRIDGE_NOTICE="I need the updated Wayfolk mod installed before I can craft requested items"
 local FULL_INVENTORY={["need free inventory space"]=true,["no inventory space for the crafted items"]=true}
 local CRAFT_NOTICES={
+  ["carried ingredient metadata is unavailable"]="I couldn't inspect my carried ingredients",
+  ["the plain ingredients do not cover the retained supplies"]="I need more plain ingredients so I can keep the other supplies reserved",
   ["no inventory space for the crafted items"]="I need more free inventory space first",
   ["need a crafting table"]="I need a crafting table nearby",
   ["cannot reach a crafting table"]="I can't reach the crafting table",
@@ -1005,12 +1126,27 @@ end
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
 local function planCraft(request,output,needed,supplies)
+  if not tools.observe() then
+    output.blocked="carried ingredient metadata is unavailable"
+    output.notice="I couldn't check my carried ingredients"
+    return nil
+  end
   local names,available,candidates={},{},{}
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for item in pairs(supplies) do names[item]=true end
   names[output.item]=nil
   for item in pairs(names) do
-    available[item]=math.max(0,countItem("^"..item.."$")-storage.reserved(item))+(supplies[item] and supplies[item].count or 0)
+    local carried=crafting.plainCount(item)
+    if carried==nil then
+      output.blocked="carried ingredient metadata is unavailable"
+      output.notice="I couldn't check my carried ingredients"
+      return nil
+    end
+    local stored=supplies[item] and supplies[item].count or 0
+    if request.kind=='pasture' then
+      local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
+      available[item]=math.max(0,carried+stored-reserve)
+    else available[item]=math.max(0,carried-storage.reserved(item))+stored end
   end
   candidates=crafting.candidates(available)
   if not names.cobblestone and bestTool("pickaxe") and memory.get("house") then candidates[#candidates+1]="cobblestone" end
@@ -1039,15 +1175,41 @@ local function planCraft(request,output,needed,supplies)
     if not crafting.ensureStation(supplies,plan) then output.blocked="need a crafting table"; output.notice=CRAFT_NOTICES[output.blocked]; return nil end
     return planCraft(request,output,needed,supplies)
   elseif #plan.missing>0 then
-    local chain=crafting.chain(plan,available,candidates,output.item)
+    -- An unavailable first recipe (for example bamboo sticks) must not hide
+    -- a satisfiable alternative's ordinary prerequisites. All alternatives
+    -- share the existing bounded search allowance.
+    local search={remaining=crafting.maxPlanBranches}
+    local chain=crafting.chain(plan,available,candidates,output.item,nil,nil,search)
+    if not chain then
+      for _,recipe in ipairs(observation.recipes or {}) do
+        if recipe.id~=plan.recipe then
+          local alternative=crafting.plan(recipe,needed,available,true,output.item)
+          local steps=alternative and crafting.chain(alternative,available,candidates,output.item,nil,nil,search)
+          if steps then plan,chain=alternative,steps;break end
+        end
+      end
+    end
+    if not chain and search.remaining<=0 then
+      output.blocked="prerequisite planning limit reached"
+      output.notice="I couldn't finish checking the available recipes"
+      return nil
+    end
     if chain and #chain>1 then
       for index=1,#chain-1 do
         local step=chain[index]
+        -- Intermediates can yield to eating/defense before the final recipe.
+        -- Keep its other planned ingredients held throughout the whole chain.
+        local future={}
+        for later=index+1,#chain do
+          for item,count in pairs(chain[later].use or {}) do future[item]=(future[item] or 0)+count end
+        end
         local ok,why
-        if step.gather then ok,why=gatherCobblestone(step.gather)
+        if step.gather then
+          reserveCraftInputs(request,output,{},future)
+          ok,why=gatherCobblestone(step.gather)
         else
           local target=countItem("^"..step.item.."$")+step.batches*step.output_count
-          ok,why=crafting.make(step.item,target,step,supplies)
+          ok,why=crafting.make(step.item,target,step,supplies,function(remaining) reserveCraftInputs(request,output,remaining,future) end,request.id)
         end
         if not ok then output.blocked=why; output.notice=CRAFT_NOTICES[why]; return nil end
       end
@@ -1063,6 +1225,130 @@ end
 -- Yielding: craft and deliver each requested output from the live recipe
 -- manager and observed shared supplies. Absolute carried targets and delivery
 -- receipts keep retries, reloads and restarts from making extra items.
+-- Use the ordinary recipe planner for pasture fixture deficits, with exact
+-- ordinary-slot withdrawals and its own durable material/delivery receipts.
+function pasture.prepare(request)
+  if not tools.observe() then return false,"cannot inspect the carried pasture materials" end
+  for item,needed in pairs(pasture.remaining(request)) do
+    if not request.materials[item] then
+      local plain=crafting.plainCount(item)
+      if plain==nil then return false,"ordinary pasture material metadata is unavailable" end
+      request.materials[item]={needed=needed,used=0,baseline=math.min(plain,math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))),fetched=0}
+      saveRequest(request)
+    end
+  end
+  local supplies
+  for _,item in ipairs({request.pasture.wood.."_fence",request.pasture.wood.."_fence_gate","chest","wheat","wheat_seeds"}) do
+    local m=request.materials[item]
+    if not tools.observe() then return false,"cannot recheck the pasture materials" end
+    local target=m.baseline+m.needed-m.used
+    local have=crafting.plainCount(item)
+    if have==nil then return false,"ordinary pasture material metadata is unavailable" end
+    local keep=math.max(0,math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))-have)
+    for _,chest in ipairs(storage.sources(storage.category(item) or 'inbox')) do
+      if have>=target then break end
+      local view=inspectBlock(chest.x,chest.y,chest.z)
+      if view and view.items then for _,stack in ipairs(view.items) do
+        if stack.item==item and stack.custom==false then
+          local retained=math.min(keep,stack.count);keep=keep-retained
+          local take=math.min(target-have,stack.count-retained)
+          if take>0 then
+            local moved,why=jobs.transfer('pasture_material',chest,item,'withdraw',take,stack.slot,{id=request.id,fetched=m.fetched or 0},nil,true)
+            if why or memory.get('__transfer') then return false,why or 'pasture material withdrawal is still pending' end
+            request=loadRequest(request.id);m=request.materials[item]
+            if not tools.observe() then return false,'cannot verify the pasture material withdrawal' end
+            have=crafting.plainCount(item)
+          end
+        elseif stack.item==item and type(stack.custom)~='boolean' then return false,'stored pasture material metadata is unavailable' end
+      end end
+    end
+    if have<target then
+      if item=='wheat' or item=='wheat_seeds' then return false,'need more ordinary shared '..crafting.label(item)..' for the pasture feed chest' end
+      if not supplies then
+        local unavailable;supplies,unavailable=storage.census(true)
+        request.unavailable=#unavailable>0 and crafting.join(unavailable) or nil
+      end
+      request.materialCraft={item=item,count=target-have,delivered=0}
+      saveRequest(request)
+      local output=request.materialCraft
+      local plan=planCraft(request,output,target-have,supplies)
+      if not plan then return false,output.blocked or output.unsupported or 'cannot prepare the pasture fixture recipe' end
+      local ok,why=crafting.make(item,countItem('^'..item..'$')+target-have,plan,supplies,
+        function(remaining) reserveCraftInputs(request,output,remaining) end,request.id)
+      if not ok then return false,why end
+      if not tools.observe() or (crafting.plainCount(item) or 0)<target then return false,'the ordinary pasture fixture output is not confirmed' end
+      request.materialCraft=nil;saveRequest(request);supplies=nil
+    end
+    jobs.checkpoint({phase='preparing the pasture materials',item=item})
+  end
+  return true
+end
+
+local function portalHave(item)
+  if item~='flint_and_steel' then return crafting.plainCount(item) end
+  local v=inspectInventory();if not v or not v.items then return nil end
+  local n=0
+  for _,s in ipairs(v.items) do
+    if s.item==item and s.custom==false and type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2 then n=n+s.count end
+  end
+  return n
+end
+function portal.prepare(r)
+  if not tools.observe() then return false,'cannot inspect the portal supplies' end
+  if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
+  for _,item in ipairs({'obsidian','dirt','flint_and_steel'}) do
+    local need=item=='obsidian' and 14 or item=='dirt' and 3 or 1
+    local have=portalHave(item)
+    if have==nil then return false,'ordinary portal supply metadata is unavailable' end
+    local m=r.materials[item]
+    if not m then
+      m={needed=need,used=0,fetched=0,baseline=math.min(have,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id)))}
+      r.materials[item]=m;saveRequest(r)
+    end
+    if item=='flint_and_steel' and portal.verify(r) then r.portal.lit=true;saveRequest(r);return true end
+    local target=m.baseline+m.needed-m.used
+    local keep=math.max(0,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id))-have)
+    local observed=true
+    for _,chest in ipairs(storage.sources(item=='flint_and_steel' and 'tools' or 'stone')) do
+      if have>=target then break end
+      local reached=eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z)
+      local v=reached and inspectBlock(chest.x,chest.y,chest.z)
+      if not v or type(v.items)~='table' then observed=false end
+      for _,s in ipairs(v and v.items or {}) do
+        if s.item==item and s.custom==false and (item~='flint_and_steel' or type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2) then
+          local retained=math.min(keep,s.count);keep=keep-retained
+          local take=math.min(target-have,s.count-retained)
+          if take>0 then
+            local moved,why=jobs.transfer('portal_material',chest,item,'withdraw',take,s.slot,{id=r.id,fetched=m.fetched},nil,true)
+            if why or memory.get('__transfer') then return false,why or 'the portal supply transfer is still pending' end
+            r=loadRequest(r.id);m=r.materials[item]
+            if not tools.observe() then return false,'cannot verify the portal supply withdrawal' end
+            have=portalHave(item)
+            if have==nil then return false,'ordinary portal supply metadata is unavailable' end
+          end
+        elseif s.item==item and type(s.custom)~='boolean' then observed=false end
+      end
+    end
+    if have<target then
+      if not observed then return false,'some known shared portal supplies are not reachable or readable right now' end
+      if item=='obsidian' or item=='dirt' then return false,'need '..(target-have)..' more ordinary unreserved '..item..' from reachable shared supplies' end
+      local supplies,unavailable=storage.census(true)
+      r.unavailable=#unavailable>0 and crafting.join(unavailable) or nil
+      r.materialCraft={item=item,count=target-have,delivered=0};saveRequest(r)
+      local output=r.materialCraft
+      local plan=planCraft(r,output,target-have,supplies)
+      if not plan then return false,output.blocked or output.unsupported or 'need an ordinary usable flint and steel' end
+      local ok,why=crafting.make(item,countItem('^'..item..'$')+target-have,plan,supplies,
+        function(remaining) reserveCraftInputs(r,output,remaining) end,r.id)
+      if not ok then return false,why end
+      if not tools.observe() or (portalHave(item) or 0)<target then return false,'the usable ignition tool is not confirmed' end
+      r.materialCraft=nil;saveRequest(r)
+    end
+    jobs.checkpoint({phase='preparing real portal supplies',item=item})
+  end
+  return true
+end
+
 local function craftRequestJob(request)
   local resolved,reason=jobs.resolveTransfer()
   request=loadRequest(request.id)
@@ -1090,7 +1376,7 @@ local function craftRequestJob(request)
         if needed>0 then
           if not supplies then
             local unavailable
-            supplies,unavailable=storage.census()
+            supplies,unavailable=storage.census(request.id~=nil)
             local labels,seen={},{}
             for _,label in ipairs(unavailable) do if not seen[label] then seen[label]=true; labels[#labels+1]="the "..label.." chest" end end
             request.unavailable=#labels>0 and crafting.join(labels) or nil
@@ -1113,7 +1399,7 @@ local function craftRequestJob(request)
             end
             output.recipe=plan.recipe
             saveRequest(request)
-            local ok,why=crafting.make(output.item,before+round,plan,supplies)
+            local ok,why=crafting.make(output.item,before+round,plan,supplies,function(remaining) reserveCraftInputs(request,output,remaining) end,request.id)
             if not ok then
               output.blocked=why
               output.notice=CRAFT_NOTICES[why]
@@ -1171,13 +1457,1260 @@ local function craftRequestJob(request)
   return true
 end
 
+-- Mined-ore requests. Progress counts confirmed broken ore blocks or the
+-- actual carried gain of their observed drops; storage counts come only from
+-- transfer receipts. Nothing is inferred from an expected loot yield.
+local function sortedKeys(map)
+  local keys={}
+  for key in pairs(map or {}) do keys[#keys+1]=key end
+  table.sort(keys)
+  return keys
+end
+
+local function mineProgress(request)
+  if request.unit=="blocks" then return request.minedBlocks or 0 end
+  return (request.yield or {})[request.item] or 0
+end
+
+local function mineOwed(request,item)
+  return ((request.yield or {})[item] or 0)-((request.stored or {})[item] or 0)
+end
+
+local function minedItems(item,count)
+  if item:match("_ore$") or item=="ancient_debris" or item=="diamond" or item=="emerald" or item=="gold_nugget" then
+    return crafting.quantity(item,count)
+  end
+  return count.." "..crafting.label(item)
+end
+
+local function mineGoal(request)
+  if request.unit=="blocks" then return request.count.." "..crafting.label(request.item).." block"..(request.count==1 and "" or "s") end
+  return minedItems(request.item,request.count)
+end
+
+local function minedSummary(map)
+  local parts={}
+  for _,item in ipairs(sortedKeys(map)) do if (map[item] or 0)>0 then parts[#parts+1]=minedItems(item,map[item]) end end
+  return crafting.join(parts)
+end
+
+local function minePlace(request)
+  local t=request.target
+  return (request.placeName or "the requested place").." ("..math.floor(t.x)..", "..math.floor(t.y)..", "..math.floor(t.z)..")"
+end
+
+local function oreLabel(request)
+  if request.family=="netherite_scrap" then return "ancient debris" end
+  return (request.family or crafting.label(request.item)).." ore"
+end
+
+local function otherRequestsActive(id)
+  for _,request in ipairs(memory.get("requests") or {}) do
+    if request.id~=id and requestActive(request) then return true end
+  end
+  return false
+end
+
+-- Mined items the bot no longer carries (for example after a death) are no
+-- longer counted as collected; progress follows the actual items.
+local function reconcileMinedCarry(request)
+  if not tools.observe() then return false,"carried mining metadata is unavailable" end
+  local changed=false
+  for _,item in ipairs(sortedKeys(request.yield)) do
+    local have=mining.plainCount(item)
+    if have==nil then return false,"carried mining metadata is unavailable" end
+    local old=((request.original or {})[item] or 0)+((request.preexisting or {})[item] or 0)
+    if have<old then return false,"starting or pre-existing ore is no longer carried" end
+    local missing=mineOwed(request,item)-(have-old)
+    if missing>0 then
+      request.lost=request.lost or {}
+      request.lost[item]=(request.lost[item] or 0)+missing
+      request.yield[item]=request.yield[item]-missing
+      log("mining request "..request.id..": "..missing.." mined "..item.." are no longer carried")
+      changed=true
+    end
+  end
+  if changed then saveRequest(request) end
+  return true
+end
+
+-- Yielding: settle the one ore block whose mining was recorded but whose
+-- drops are not yet counted. An unbroken block leaves no progress; a broken
+-- one counts once, from the carried gain over the receipt's baseline.
+local function settleMinedBlock(request)
+  local active=request.active
+  if not active then return request,true end
+  local seen,reason=inspectBlock(active.x,active.y,active.z)
+  if not seen and goTo(active.x+0.5,active.z+0.5,3,1200,nil,active.y) then seen,reason=inspectBlock(active.x,active.y,active.z) end
+  if not seen then return request,false,"cannot observe the ore being mined: "..tostring(reason) end
+  request=loadRequest(request.id)
+  active=request.active
+  local preexisting=active.phase=="preexisting"
+  if not preexisting and seen.block==active.block and not active.broken then
+    request.active=nil
+    saveRequest(request)
+    return request,true
+  end
+  if not preexisting and not active.broken then
+    active.broken=true
+    saveRequest(request)
+  end
+  local wanted={}
+  for _,item in ipairs(active.items) do wanted[item]=true end
+  if distanceTo(active.x+0.5,active.z+0.5)>3 then goTo(active.x+0.5,active.z+0.5,2.5,600,nil,active.y) end
+  status(preexisting and "collecting old ore before mining" or "collecting the mined ore")
+  mining.collect(active,wanted)
+  waitTicks(4)
+  if not tools.observe() then return request,false,"carried mining metadata is unavailable" end
+  request=loadRequest(request.id)
+  active=request.active
+  local gained,total={},0
+  for _,item in ipairs(active.items) do
+    local have=mining.plainCount(item)
+    if have==nil then return request,false,"carried mining metadata is unavailable" end
+    local count=math.max(0,have-(active.baseline[item] or 0))
+    if count>0 then
+      gained[item]=count
+      total=total+count
+    end
+  end
+  -- Retain the broken block's baseline across a blocked pickup/reload. A
+  -- timeout cannot turn uncollected loot into completed work or lost receipts.
+  for _,drop in ipairs(drops) do
+    if wanted[drop.item] and (drop.x-active.x-0.5)^2+(drop.z-active.z-0.5)^2<=16 then
+      return request,false,preexisting and "pre-existing drops remain on the ground" or "mined drops remain on the ground"
+    end
+  end
+  if dropsComplete~=true then return request,false,"the nearby dropped-item observation is incomplete" end
+  if preexisting then
+    for item,expected in pairs(active.expected or {}) do
+      if countItem("^"..item.."$")-(active.totalBaseline[item] or 0)<expected then
+        return request,false,"the pre-existing ground stock has not all been confirmed in inventory"
+      end
+    end
+    request.preexisting=request.preexisting or {}
+    for item,count in pairs(gained) do request.preexisting[item]=(request.preexisting[item] or 0)+count end
+    request.active=nil
+    saveRequest(request)
+    return request,true
+  end
+  if total==0 then return request,false,"the ore was broken but its drops have not been recovered" end
+  for item,count in pairs(gained) do request.yield[item]=(request.yield[item] or 0)+count end
+  request.minedBlocks=(request.minedBlocks or 0)+1
+  request.cells=request.cells or {}
+  if #request.cells>=64 then table.remove(request.cells,1) end
+  request.cells[#request.cells+1]={x=active.x,y=active.y,z=active.z,block=active.block,tool=active.tool,gained=gained}
+  request.active=nil
+  saveRequest(request)
+  log("mining request "..request.id..": mined "..active.block.." at "..active.x..","..active.y..","..active.z..
+    " with "..tostring(active.tool).."; collected "..(minedSummary(gained)~="" and minedSummary(gained) or "nothing"))
+  return request,true
+end
+
+-- Yielding: store every collected, undelivered mined item through receipts.
+local function deliverMined(request)
+  -- The active block compares carried totals with its saved baseline. Moving
+  -- earlier yield before settling that receipt would invalidate the baseline
+  -- and make a later real pickup look like zero gain after interruption.
+  if request.active then return request,false,"the current block's collection is still unconfirmed" end
+  local owed=false
+  for item in pairs(request.yield or {}) do if mineOwed(request,item)>0 then owed=true;break end end
+  if owed and memory.get("mine_exit") then
+    local returned,why=mineReturn.run()
+    request=loadRequest(request.id)
+    if not returned then return request,false,why end
+  end
+  local reason
+  for _,item in ipairs(sortedKeys(request.yield)) do
+    local category=storage.category(item) or "inbox"
+    local chests={}
+    for _,chest in ipairs(storage.chests(category)) do chests[#chests+1]=chest end
+    if category~="inbox" then for _,chest in ipairs(storage.chests("inbox")) do chests[#chests+1]=chest end end
+    for _,chest in ipairs(chests) do
+      for _=1,16 do
+        request=loadRequest(request.id)
+        if not tools.observe() then return request,false,"carried mining metadata is unavailable" end
+        local stack
+        for _,candidate in ipairs(inventory) do
+          local meta=tools.carried(candidate)
+          if candidate.item==item and meta and meta.custom==false then stack=candidate; break end
+        end
+        local amount=math.min(mineOwed(request,item),stack and stack.count or 0)
+        if amount<=0 then break end
+        status("storing mined "..crafting.label(item))
+        local moved,error=jobs.transfer("mining_delivery",chest,item,"deposit",amount,nil,
+          {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot)
+        if error then reason=error end
+        if memory.get("__transfer") then return loadRequest(request.id),false,reason or "a storage transfer is still unconfirmed" end
+        if moved==0 then break end
+      end
+    end
+    request=loadRequest(request.id)
+    if mineOwed(request,item)>0 and not reason then reason=storage.labels[category].." storage is missing, full or out of reach" end
+  end
+  request=loadRequest(request.id)
+  for _,item in ipairs(sortedKeys(request.yield)) do
+    if mineOwed(request,item)>0 then return request,false,reason or "storage is missing, full or out of reach" end
+  end
+  return request,true
+end
+
+-- Yielding: from a verified standing cell, mine one observed exposed ore
+-- with a confirmed tool. The receipt is saved before the first swing.
+local ORE_DROPS_INCOMPLETE="ore drop observations are incomplete"
+local function mineCandidate(request,candidate,site)
+  if not mining.inDomain(request.target,candidate.x+0.5,candidate.y,candidate.z+0.5) then
+    return false,nil,nil,"the ore lies beyond this mine's surveyed limit"
+  end
+  if request.prospect and #request.prospect.opened>0 and not mining.pickupApproach(site,candidate,request.target) then
+    return false,nil,nil,"I can't safely reach its drops"
+  end
+  local approachError
+  for i=1,math.min(3,#candidate.spots) do
+    local spot=candidate.spots[i]
+    local ownFloor=spot.x==candidate.x and spot.z==candidate.z and spot.y>candidate.y
+    if not ownFloor then status("walking to exposed "..oreLabel(request)) end
+    if not ownFloor and goTo(spot.x+0.5,spot.z+0.5,0.25,600,nil,spot.y) and math.floor(me.x)==spot.x and math.floor(me.z)==spot.z and
+        math.abs(me.y-spot.y)<0.3 and me.onGround then
+      local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
+      if not seen then return false,nil,nil,nil,true end
+      if seen.ore==true and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
+      if not mining.matches(request,seen) or mining.hazard(seen) then return false end
+      if candidate.x==math.floor(me.x) and candidate.z==math.floor(me.z) and candidate.y<me.y then return false end
+      local tool=mining.carriedTool(seen.harvestTools)
+      if not tool then return false,seen.harvestTools end
+      if not mining.hold(tool) then return false,nil,nil,"cannot hold the mining tool" end
+      local items,listed,baseline={},{},{}
+      for _,item in ipairs(seen.oreDrops or {}) do if not listed[item] then listed[item]=true; items[#items+1]=item end end
+      if type(seen.oreItem)=="string" and not listed[seen.oreItem] then items[#items+1]=seen.oreItem end
+      for _,item in ipairs(items) do
+        baseline[item]=mining.plainCount(item)
+        if baseline[item]==nil then return false,nil,nil,"carried mining metadata is unavailable" end
+      end
+      request=loadRequest(request.id)
+      request.original=request.original or {}
+      for _,item in ipairs(items) do
+        if request.original[item]==nil then
+          request.original[item]=math.max(0,baseline[item]-mineOwed(request,item)-((request.preexisting or {})[item] or 0))
+        end
+      end
+      saveRequest(request)
+      if dropsComplete~=true then return false,nil,nil,"the nearby dropped-item observation is incomplete" end
+      local wanted,oldGround,totalBaseline={},{},{}
+      for _,item in ipairs(items) do wanted[item]=true; totalBaseline[item]=countItem("^"..item.."$") end
+      for _,drop in ipairs(drops) do
+        if wanted[drop.item] and (drop.x-candidate.x-0.5)^2+(drop.z-candidate.z-0.5)^2<=16 then
+          oldGround[drop.item]=(oldGround[drop.item] or 0)+drop.count
+        end
+      end
+      if next(oldGround) then
+        request.active={phase="preexisting",x=candidate.x,y=candidate.y,z=candidate.z,block=seen.block,
+          items=items,baseline=baseline,totalBaseline=totalBaseline,expected=oldGround}
+        saveRequest(request)
+        local settled,why
+        request,settled,why=settleMinedBlock(request)
+        if not settled then return false,nil,nil,"pre-existing ore collection is unconfirmed: "..tostring(why) end
+        if not goTo(spot.x+0.5,spot.z+0.5,0.25,600,nil,spot.y) then
+          return false,nil,nil,"I couldn't return to the safe mining position after collecting old stock"
+        end
+        seen=inspectBlock(candidate.x,candidate.y,candidate.z)
+        if not seen then return false,nil,nil,nil,true end
+        if seen.ore==true and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
+        if not mining.matches(request,seen) or mining.hazard(seen) then return false end
+        if not tools.observe() then return false,nil,nil,"carried mining metadata is unavailable" end
+      end
+      request=loadRequest(request.id)
+      request.preexisting=request.preexisting or {}
+      if dropsComplete~=true then return false,nil,nil,"the nearby dropped-item observation is incomplete" end
+      for _,drop in ipairs(drops) do
+        if wanted[drop.item] and (drop.x-candidate.x-0.5)^2+(drop.z-candidate.z-0.5)^2<=16 then
+          return false,nil,nil,"old matching ore is still on the ground before mining"
+        end
+      end
+      for _,item in ipairs(items) do
+        baseline[item]=mining.plainCount(item)
+        if baseline[item]==nil then return false,nil,nil,"carried mining metadata is unavailable" end
+        local accounted=(request.original[item] or 0)+(request.preexisting[item] or 0)+mineOwed(request,item)
+        if baseline[item]<accounted then return false,nil,nil,"the mining stock changed during the approach" end
+        -- Incidental pickups before the first swing are also old stock.
+        request.preexisting[item]=(request.preexisting[item] or 0)+baseline[item]-accounted
+      end
+      request.active={x=candidate.x,y=candidate.y,z=candidate.z,block=seen.block,items=items,baseline=baseline,tool=tool.item}
+      saveRequest(request)
+      status("mining "..crafting.label(seen.block))
+      local broken,breakError=mining.breakBlock(candidate.x,candidate.y,candidate.z,seen.block,300,seen.harvestTools,spot.aimY)
+      local after=inspectBlock(candidate.x,candidate.y,candidate.z)
+      request=loadRequest(request.id)
+      if after and after.block~=seen.block then
+        request.active.broken=true
+        saveRequest(request)
+        local ok,why
+        request,ok,why=settleMinedBlock(request)
+        return ok,nil,why
+      end
+      if after then
+        request.active=nil
+        saveRequest(request)
+      end
+      if after and breakError=="the target now supports my feet" then
+        -- The unchanged ore and cleared swing receipt permit another already
+        -- observed standing position, within the original three-position loop.
+        approachError="I couldn't regain a safe mining position"
+      else
+        return false,nil,nil,breakError or (not broken and "the ore could not be broken" or "the changed ore could not be confirmed")
+      end
+    end
+  end
+  return false,nil,nil,approachError
+end
+
+local function finishMineRequest(request,outcome,detail,started)
+  request=loadRequest(request.id)
+  local opened=math.max(0,#(request.prospect and request.prospect.opened or {})-started.opened)
+  local progressed=(request.minedBlocks or 0)>started.blocks or opened>0
+  local stored=minedSummary(request.stored or {})
+  if outcome=="done" then
+    request.status,request.error,request.noProgress="done",nil,0
+    request.retryAt,request.blockedAt,request.notice,request.explore=nil,nil,nil,nil
+    request.prospect=nil
+    local destination=request.destinations and (request.destinations[request.item] or request.destinations[sortedKeys(request.destinations)[1]])
+    local where=destination and (" in shared storage at "..destination.x..", "..destination.y..", "..destination.z) or ""
+    local notice="I mined "..(request.minedBlocks or 0).." "..oreLabel(request).." block"..((request.minedBlocks or 0)==1 and "" or "s")..
+      " at "..minePlace(request).." and stored "..(stored~="" and stored or "no collected drops")..where.."."
+    say(request.sender..", "..notice)
+    saveRequest(request)
+    return true
+  end
+  request.noProgress=progressed and 0 or (request.noProgress or 0)+1
+  request.status,request.error,request.blockedAt="blocked",detail.reason,tick
+  request.retryAt=tick+(progressed and 600 or 6000*math.min(8,2^(request.noProgress-1)))
+  local sofar=(request.minedBlocks or 0)>0 and ("So far I've mined "..request.minedBlocks.." "..oreLabel(request)..
+    " block"..(request.minedBlocks==1 and "" or "s")..(stored~="" and (" and stored "..stored) or "")..". ") or ""
+  if opened>0 then sofar="I verified "..opened.." newly opened mine access face"..(opened==1 and "" or "s")..". "..sofar end
+  local notice=sofar..detail.friendly.." I'm keeping your request for "..mineGoal(request).."."
+  log("mining request "..request.id.." blocked: "..tostring(detail.reason))
+  if notice~=request.notice then
+    request.notice=notice
+    say(request.sender..", "..notice)
+  end
+  saveRequest(request)
+  return true
+end
+
+-- Passage exploration state lives on the request as `explore`: the current
+-- survey centre (a standing cell the bot actually reached), bounded visited
+-- and blocked cells, the hop count and one pending frontier approach. The
+-- request's target, name and quantities are never changed by exploring.
+local function mineCenter(request)
+  local explore=request.explore
+  if explore and explore.center then return explore.center,true end
+  return request.target,false
+end
+
+-- Coverage is not a walking route once a branch has been left. New records
+-- retain a stack of reached history indices. Only a complete old linear
+-- history at its last reached center can migrate without inventing legs.
+local function surveyRoute(request,explore)
+  local visited=explore.visited or {}
+  local route=explore.route
+  local first=visited[1]
+  local t=request.target
+  if not first or not t or first.x~=math.floor(t.x) or first.y~=math.floor(t.y+0.5) or first.z~=math.floor(t.z) then return nil end
+  if route and explore.pathSchema~=1 then return nil end
+  if not route then
+    if explore.pathSchema or #visited==0 or (explore.hops or 0)~=#visited-1 then return nil end
+    local last=visited[#visited]
+    local c=explore.center
+    if c and (c.x~=last.x or c.y~=last.y or c.z~=last.z) or not c and #visited>1 then return nil end
+    route={}
+    for i,p in ipairs(visited) do
+      if i>1 and math.abs(p.y-visited[i-1].y)>12 then return nil end
+      route[i]=i
+    end
+  end
+  if type(route)~="table" or #route<1 or #route>mining.explore.memory or route[1]~=1 then return nil end
+  local seen={}
+  for _,index in ipairs(route) do
+    if not math.tointeger(index) or not visited[index] or seen[index] then return nil end
+    seen[index]=true
+  end
+  local last=visited[route[#route]]
+  local c=explore.center
+  if c and (c.x~=last.x or c.y~=last.y or c.z~=last.z) or not c and #visited>1 then return nil end
+  return route
+end
+
+local function surveyPoint(request,explore,route,index)
+  if index==1 then return request.target end
+  local p=explore.visited[route[index]]
+  return {x=p.x+0.5,y=p.y,z=p.z+0.5}
+end
+
+-- These are walking observations belonging to this bot, not another mining
+-- order. Keep them after a blocked survey so ordinary base work can get out.
+function mineReturn.capture(request,explore,reached)
+  local route=surveyRoute(request,explore)
+  if not route then return false end
+  local points={}
+  for i=1,#route do points[i]=surveyPoint(request,explore,route,i) end
+  memory.set("mine_exit",{schema=1,request=request.id,at=tick,dimension=request.dimension,
+    entrance=points[1],points=points,next=reached or #points})
+  request.returnedFromMine=nil
+  return true
+end
+
+local function exitRequest(id)
+  for _,r in ipairs(memory.get("requests") or {}) do if r.id==id then return r end end
+end
+
+local function exitCurrent(route)
+  local current=memory.get("mine_exit")
+  return current and current.request==route.request and current.at==route.at
+end
+
+local function exitClear(route)
+  if not exitCurrent(route) then return end
+  local requests=memory.get("requests") or {}
+  for _,r in ipairs(requests) do if r.id==route.request then r.returnedFromMine=true end end
+  memory.set("requests",requests)
+  memory.set("mine_exit",nil)
+end
+
+local function exitDistance(p,target)
+  return math.sqrt((p.x-target.x)^2+(p.y-target.y)^2+(p.z-target.z)^2)
+end
+
+-- A legacy blocked job has only its real accepted entrance, not breadcrumbs.
+-- Observe connected ascending cells locally: a single native query cannot
+-- target a floor more than twelve blocks above the bot. No buried ore chooses
+-- an exit waypoint and no movement is inferred from the observation.
+local function exitAscending(target,route)
+  local x,y,z=math.floor(me.x),math.floor(me.y+0.5),math.floor(me.z)
+  local site=Site.new()
+  if not site:scan(x-mining.radius,y-mining.below,z-mining.radius,
+      x+mining.radius,y+mining.above,z+mining.radius) then return nil,"I can't observe the passage back out of the mine" end
+  local reach=mining.reachable(site)
+  local distance=exitDistance(me,target)
+  local choices={}
+  for key,p in pairs(reach) do
+    local point={x=p.x+0.5,y=p.y,z=p.z+0.5}
+    local d=exitDistance(point,target)
+    if p.y>me.y+0.5 and d<distance-0.5 then
+      local blocked=false
+      for _,old in ipairs(route.blocked or {}) do if exitDistance(point,old)<1 then blocked=true end end
+      if not blocked then choices[#choices+1]={x=point.x,y=point.y,z=point.z,distance=d,steps=p.steps,key=key} end
+    end
+  end
+  table.sort(choices,function(a,b)
+    if a.distance~=b.distance then return a.distance<b.distance end
+    if a.steps~=b.steps then return a.steps<b.steps end
+    return a.key<b.key
+  end)
+  return choices[1],#choices==0 and "I can't find a connected ascending passage back to the mine entrance" or nil
+end
+
+function mineReturn.run()
+  local route=memory.get("mine_exit")
+  if not route then
+    -- Compatibility with an already blocked/completed old mining job. Never
+    -- unpark or replay it, and never substitute a nearby remembered building.
+    local previous
+    for _,r in ipairs(memory.get("requests") or {}) do
+      local t=r.target
+      if r.kind=="mine_ore" and (r.status=="blocked" or r.status=="done") and not r.returnedFromMine and t and
+          r.dimension=="minecraft:overworld" and me.y<t.y-mining.below and
+          (me.x-t.x)^2+(me.z-t.z)^2<=mining.explore.range^2 and (not previous or r.id>previous.id) then previous=r end
+    end
+    if not previous then return true end
+    local view=survival.refresh()
+    if not view then return false,"I can't confirm the mine's return dimension yet" end
+    if view.dimension~=previous.dimension then return true end
+    route={schema=1,request=previous.id,at=tick,dimension=previous.dimension,
+      entrance={x=previous.target.x,y=previous.target.y,z=previous.target.z},legacy=true,steps=0,blocked={}}
+    memory.set("mine_exit",route)
+  end
+  local view=survival.refresh()
+  if not view then return false,"I can't confirm the mine's return dimension yet" end
+  if view.dimension~=route.dimension then return true end
+  local request=exitRequest(route.request)
+  if memory.get("__transfer") or (request and request.active and request.status~="parked") then
+    return false,"I need to finish collecting or transferring the ore before leaving the mine"
+  end
+  if me.onGround and distanceTo(route.entrance.x,route.entrance.z)<=0.8 and math.abs(me.y-route.entrance.y)<=0.6 then
+    exitClear(route)
+    return true
+  end
+  -- Height alone says nothing about being out of a shaft. A nearby known
+  -- shared container is already home only after real supported access; a
+  -- different ledge or a sealed chest must retain the useful exit route.
+  if me.onGround then
+    for _,category in ipairs(storage.categories) do
+      for _,chest in ipairs(storage.chests(category)) do
+        if math.abs(me.y-chest.y)<=1.2 and eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)<=REACH then
+          local reached=approachContainer(chest.x,chest.y,chest.z)
+          if not exitCurrent(route) then return false,"the mine's return route changed" end
+          if reached then exitClear(route);return true end
+        end
+      end
+    end
+  end
+  local function walk(point)
+    if not exitCurrent(route) then return false end
+    jobs.checkpoint({phase="returning through the mine entrance",mine=route.request,target=point})
+    if not exitCurrent(route) then return false end
+    local reached=goTo(point.x,point.z,0.2,1200,nil,point.y)
+    if reached and not me.onGround then waitUntil(function() return me.onGround end,20) end
+    return reached and me.onGround and distanceTo(point.x,point.z)<=0.8 and math.abs(me.y-point.y)<=0.6
+  end
+  if not route.legacy then
+    while route.next>0 do
+      if not walk(route.points[route.next]) then return false,"the recorded passage back to the mine entrance is blocked" end
+      route.next=route.next-1
+      if not exitCurrent(route) then return false,"the mine's return route changed" end
+      memory.set("mine_exit",route)
+    end
+  else
+    while (route.steps or 0)<mining.explore.hops do
+      if not route.pending and math.abs(route.entrance.y-me.y)<=12 then
+        local reached=walk(route.entrance)
+        if not exitCurrent(route) then return false,"the mine's return route changed" end
+        if reached then exitClear(route); return true end
+      end
+      local point,reason=route.pending
+      if not point then point,reason=exitAscending(route.entrance,route) end
+      if not point then return false,reason end
+      route.pending=point
+      memory.set("mine_exit",route)
+      local reached=walk(point)
+      if not exitCurrent(route) then return false,"the mine's return route changed" end
+      if not reached then
+        route.blocked[#route.blocked+1]=point
+        route.pending=nil
+        memory.set("mine_exit",route)
+        return false,"the observed ascending passage back out of the mine is blocked"
+      end
+      route.pending=nil
+      route.steps=(route.steps or 0)+1
+      memory.set("mine_exit",route)
+    end
+    if math.abs(route.entrance.y-me.y)>12 or not walk(route.entrance) then
+      return false,"I couldn't find a walking route back to the mine entrance"
+    end
+  end
+  exitClear(route)
+  return true
+end
+
+local function exploreRemember(list,cell)
+  if #list>=mining.explore.memory then table.remove(list,1) end
+  list[#list+1]={x=cell.x,y=cell.y,z=cell.z}
+end
+
+-- Re-enter only through this request's actually reached passage cells. A
+-- surface-to-deep shortcut can exceed the native vertical path-query bound.
+-- The cursor survives interruption; a return to base starts from the entrance.
+local function approachSurvey(request)
+  local explore=request.explore
+  if not explore or not explore.center then return request,true end
+  local indices=surveyRoute(request,explore)
+  if not indices then return request,false,"the recorded approach to the mine survey is unavailable" end
+  local limit=#indices
+  if explore.backtrack then
+    if limit<2 or explore.backtrack.from~=indices[limit] or explore.backtrack.parent~=indices[limit-1] then
+      return request,false,"the recorded mine junction changed"
+    end
+    -- An outbound cursor says nothing about a new leaf reached this segment.
+    -- Grounded feet at that owned leaf can take its recorded parent leg;
+    -- base/displaced re-entry still follows the reached-prefix cursor below.
+    local leaf=surveyPoint(request,explore,indices,limit)
+    if me.onGround and distanceTo(leaf.x,leaf.z)<=0.8 and math.abs(me.y-leaf.y)<=0.6 then return request,true end
+    limit=limit-1
+  end
+  local center=surveyPoint(request,explore,indices,limit)
+  if distanceTo(center.x,center.z)<=mining.radius-2 and math.abs(me.y-center.y)<=mining.below then return request,true end
+  local route=memory.get("mine_exit")
+  if route and route.request~=request.id then return request,false,"the earlier mine's return passage is still needed" end
+  local cursor=request.returnedFromMine and 1 or (explore.approachNext or 1)
+  cursor=math.min(cursor,limit)
+  while cursor<=limit do
+    local priority=readyRequest()
+    if priority and priority.id~=request.id then return request,nil end
+    local p=surveyPoint(request,explore,indices,cursor)
+    local x,y,z=p.x,p.y,p.z
+    explore.approachNext=cursor
+    request.explore=explore
+    saveRequest(request)
+    status("following the recorded mine passage")
+    jobs.checkpoint({phase="following the recorded mine passage",request=request.id,leg=cursor,target={x=x,y=y,z=z}})
+    local reached=goTo(x,z,0.2,1200,nil,y)
+    if reached and not me.onGround then waitUntil(function() return me.onGround end,20) end
+    request=loadRequest(request.id)
+    explore=request.explore
+    if not explore then return request,false,"the mine's recorded approach changed" end
+    local current=surveyRoute(request,explore)
+    if not current or #current~=#indices or current[cursor]~=indices[cursor] then
+      return request,false,"the mine's recorded approach changed"
+    end
+    local actual=memory.get("mine_exit")
+    if actual and actual.request~=request.id then return request,false,"the mine's return route changed" end
+    if not reached or not me.onGround or distanceTo(x,z)>0.8 or math.abs(me.y-y)>0.6 then
+      explore.approachBlocked={leg=cursor,x=x,y=y,z=z}
+      saveRequest(request)
+      log("mining request "..request.id..": recorded approach leg "..cursor.." is blocked at "..x..","..y..","..z)
+      return request,false,"the recorded approach to the mine survey is blocked"
+    end
+    cursor=cursor+1
+    explore.approachNext=cursor
+    explore.approachBlocked=nil
+    mineReturn.capture(request,explore,cursor-1)
+    saveRequest(request)
+  end
+  return request,true
+end
+
+-- Retained coverage may be full while its current reached route still has
+-- useful parents. Those walks consume this pass's existing work allowance;
+-- they neither append history nor invent a new traversal leg.
+local function beginSurveyBacktrack(request,countWork)
+  local explore=request.explore
+  local route=explore and surveyRoute(request,explore)
+  if not route or #route<2 then return request,false end
+  if countWork and (explore.workHops or explore.hops or 0)+(request.prospect and request.prospect.work or 0)>=mining.explore.hops then
+    return request,false
+  end
+  explore.route,explore.pathSchema=route,1
+  explore.backtrack={from=route[#route],parent=route[#route-1],countWork=countWork}
+  saveRequest(request)
+  return request,true
+end
+
+-- Commit the route pop only after actual grounded arrival at the parent.
+-- Re-entry above may follow a reached prefix; global coverage stays intact.
+local function finishSurveyBacktrack(request)
+  local explore=request.explore
+  local route=surveyRoute(request,explore)
+  local pending=explore.backtrack
+  if not route or #route<2 or not pending or pending.from~=route[#route] or pending.parent~=route[#route-1] then
+    return request,false,"the recorded mine junction changed"
+  end
+  local priority=readyRequest()
+  if priority and priority.id~=request.id then return request,nil end
+  local p=surveyPoint(request,explore,route,#route-1)
+  local arrived=me.onGround and distanceTo(p.x,p.z)<=0.8 and math.abs(me.y-p.y)<=0.6
+  if not arrived then
+    status("returning to a recorded mine junction")
+    jobs.checkpoint({phase="returning to a recorded mine junction",request=request.id,target=p})
+    arrived=goTo(p.x,p.z,0.2,1200,nil,p.y)
+    if arrived and not me.onGround then waitUntil(function() return me.onGround end,20) end
+  end
+  request=loadRequest(request.id)
+  explore=request.explore
+  route=surveyRoute(request,explore)
+  if not route or #route<2 or route[#route]~=pending.from or route[#route-1]~=pending.parent or
+      not explore.backtrack or explore.backtrack.from~=pending.from or explore.backtrack.parent~=pending.parent then
+    return request,false,"the recorded mine junction changed"
+  end
+  if not arrived or not me.onGround or distanceTo(p.x,p.z)>0.8 or math.abs(me.y-p.y)>0.6 then
+    explore.approachBlocked={leg=#route-1,x=p.x,y=p.y,z=p.z}
+    saveRequest(request)
+    return request,false,"the recorded passage to an earlier mine junction is blocked"
+  end
+  table.remove(route)
+  local parent=explore.visited[route[#route]]
+  explore.route,explore.pathSchema=route,1
+  explore.center={x=parent.x,y=parent.y,z=parent.z}
+  if pending.countWork then explore.workHops=(explore.workHops or 0)+1 end
+  explore.backtrack,explore.approachBlocked=nil,nil
+  explore.approachNext=#route+1
+  mineReturn.capture(request,explore)
+  saveRequest(request)
+  log("mining request "..request.id..": returned to a recorded junction at "..parent.x..","..parent.y..","..parent.z)
+  return request,true
+end
+
+-- Yielding: walk Minecraft's own path to one observed frontier cell and make
+-- it the next survey centre. Failed or repeatedly interrupted approaches are
+-- remembered as blocked so exploration never returns to them.
+local function advanceFrontier(request,frontier)
+  request=loadRequest(request.id)
+  local explore=request.explore
+  if #explore.visited>=mining.explore.memory then return request,false end
+  if not surveyRoute(request,explore) then return request,false end
+  local pending=explore.pending
+  local same=pending and pending.x==frontier.x and pending.y==frontier.y and pending.z==frontier.z
+  local tries=(same and pending.tries or 0)+1
+  if tries>mining.explore.tries then
+    exploreRemember(explore.blocked,frontier)
+    explore.pending=nil
+    saveRequest(request)
+    log("mining request "..request.id..": passage cell "..frontier.x..","..frontier.y..","..frontier.z.." was not reached after "..(tries-1).." approaches")
+    return request,false
+  end
+  explore.pending={x=frontier.x,y=frontier.y,z=frontier.z,tries=tries}
+  saveRequest(request)
+  status("following the mine passage")
+  log("mining request "..request.id..": following the passage to "..frontier.x..","..frontier.y..","..frontier.z..
+    " (hop "..(explore.hops+1)..")")
+  jobs.checkpoint({phase="exploring the mine",request=request.id,frontier={x=frontier.x,y=frontier.y,z=frontier.z}})
+  local reached=goTo(frontier.x+0.5,frontier.z+0.5,0.8,1200,nil,frontier.y) and
+    distanceTo(frontier.x+0.5,frontier.z+0.5)<=1.3 and math.abs(me.y-frontier.y)<=1.2
+  request=loadRequest(request.id)
+  explore=request.explore
+  explore.pending=nil
+  if reached then
+    local route=surveyRoute(request,explore)
+    if not route then return request,false end
+    explore.center={x=frontier.x,y=frontier.y,z=frontier.z}
+    explore.hops=explore.hops+1
+    explore.workHops=(explore.workHops or 0)+1
+    exploreRemember(explore.visited,frontier)
+    route[#route+1]=#explore.visited
+    explore.route,explore.pathSchema=route,1
+    mineReturn.capture(request,explore)
+  else
+    exploreRemember(explore.blocked,frontier)
+    log("mining request "..request.id..": no walking route to passage cell "..frontier.x..","..frontier.y..","..frontier.z)
+  end
+  saveRequest(request)
+  return request,reached
+end
+
+-- Yielding: from the current survey, choose observed frontiers and advance
+-- to one. Work and retained-history limits stay separate from durable progress.
+local function exploreMine(request,site,reach)
+  request=loadRequest(request.id)
+  local explore=request.explore or {visited={},blocked={},hops=0,workHops=0}
+  if #explore.visited==0 then
+    local t=request.target
+    exploreRemember(explore.visited,{x=math.floor(t.x),y=math.floor(t.y+0.5),z=math.floor(t.z)})
+  end
+  request.explore=explore
+  saveRequest(request)
+  if (explore.workHops or explore.hops)+(request.prospect and request.prospect.work or 0)>=mining.explore.hops then return request,false,"segment" end
+  if #explore.visited>=mining.explore.memory then return request,false,"history" end
+  local frontiers=mining.frontiers(site,reach,explore,request.target,settlement.get())
+  for i=1,math.min(mining.explore.frontiers,#frontiers) do
+    local advanced
+    request,advanced=advanceFrontier(request,frontiers[i])
+    if advanced then return request,true end
+  end
+  return beginSurveyBacktrack(request)
+end
+
+-- One visible natural face per bounded work segment. This intent is separate
+-- from ore custody: opening stone never credits requested ore or a walking leg.
+local function prospectMine(request,site,mayCraft)
+  request=loadRequest(request.id)
+  local p=request.prospect or {attempted={},opened={},work=0}
+  local point=p.active
+  if not point then
+    if (p.work or 0)>=1 or (p.work or 0)+(request.explore and (request.explore.workHops or request.explore.hops) or 0)>=mining.explore.hops or
+        #p.attempted>=mining.explore.memory then return request,false end
+    point=mining.prospectSpot(site,request.target,p.attempted)
+    if not point then return request,false end
+    if not mining.prospectReady(point,request.target,site) then return request,false end
+  end
+  local seen,why=inspectBlock(point.x,point.y,point.z)
+  if not seen then return request,false,why or "cannot observe the visible mine face" end
+  if not ({air=true,cave_air=true,void_air=true})[seen.block] then
+    if seen.block~=point.block then return request,false,"the visible mine face changed" end
+    if not mining.carriedTool(mining.prospectTools) then
+      local ready,reason=mining.prepareTool(mining.prospectTools,mayCraft)
+      return loadRequest(request.id),ready,reason
+    end
+    request=loadRequest(request.id)
+    p=request.prospect or p
+    if not p.active then
+      p.active=point
+      p.attempted[#p.attempted+1]=point.key
+    end
+    p.work=1
+    request.prospect=p
+    saveRequest(request)
+    jobs.checkpoint({phase="opening a visible mine face",request=request.id,target=point})
+    local opened
+    opened,why=mining.openProspect(point,request.target,site)
+    seen=inspectBlock(point.x,point.y,point.z)
+    request=loadRequest(request.id)
+    p=request.prospect
+    if not seen or not ({air=true,cave_air=true,void_air=true})[seen.block] then
+      return request,false,why or "the visible mine face did not open"
+    end
+  end
+  request=loadRequest(request.id)
+  p=request.prospect or p
+  p.active=nil
+  p.work=1
+  local recorded=false
+  for _,key in ipairs(p.opened) do if key==point.key then recorded=true end end
+  if not recorded then p.opened[#p.opened+1]=point.key end
+  request.prospect=p
+  saveRequest(request)
+  return request,true
+end
+
+-- Yielding: travel to the request's known place, mine exposed matching ore
+-- in bounded rounds and store the actual yield. When nothing matching is
+-- safely exposed, follow existing connected passages in bounded hops.
+local function mineRequestJob(request)
+  -- The same owned checkpoint retains its starting counts across reload;
+  -- a genuinely new job takes a fresh baseline, never crediting old openings.
+  local job=memory.get("__job")
+  local startProgress=job and job.kind=="request" and job.payload and job.payload.id==request.id and
+    type(job.plan)=="table" and job.plan.mining==request.id and job.plan.mineStart
+  if type(startProgress)~="table" or type(startProgress.blocks)~="number" or not math.tointeger(startProgress.blocks) or
+      startProgress.blocks<0 or type(startProgress.opened)~="number" or not math.tointeger(startProgress.opened) or startProgress.opened<0 then
+    startProgress={blocks=request.minedBlocks or 0,opened=#(request.prospect and request.prospect.opened or {})}
+  end
+  jobs.plan({quarry=true,mining=request.id,mineStart=startProgress})
+  local resolved,reason=jobs.resolveTransfer()
+  request=loadRequest(request.id)
+  if not resolved then
+    return finishMineRequest(request,"blocked",{reason=reason or "unconfirmed transfer",
+      friendly="I'm still confirming an earlier storage transfer."},startProgress)
+  end
+  request.yield,request.stored=request.yield or {},request.stored or {}
+  saveRequest(request)
+  local current=survival.refresh()
+  if not current or current.dimension~="minecraft:overworld" then
+    return finishMineRequest(request,"blocked",{reason="exposed mining currently needs an observed Overworld site",
+      friendly="I can't verify this mine in the Overworld from my current dimension. I won't reuse its coordinates in another dimension."},startProgress)
+  end
+  request.dimension=current.dimension
+  saveRequest(request)
+  if not query.inspect then
+    return finishMineRequest(request,"blocked",{reason="block inspection needs the updated native runtime",
+      friendly="I need the updated Wayfolk mod installed before I can mine."},startProgress)
+  end
+  local ok
+  request,ok,reason=settleMinedBlock(request)
+  if not ok then
+    return finishMineRequest(request,"blocked",{reason=reason,friendly="I couldn't get back to the ore I was mining to collect it."},startProgress)
+  end
+  local reconciled,why=reconcileMinedCarry(request)
+  if not reconciled then return finishMineRequest(request,"blocked",{reason=why,friendly="I can't verify the carried ore yet."},startProgress) end
+  if request.unit=="blocks" and next(request.lost or {}) then
+    return finishMineRequest(request,"blocked",{reason="collected ore is no longer carried",
+      friendly="Some collected ore is missing. I won't call this complete or mine extra blocks to hide the loss."},startProgress)
+  end
+  local mayCraft=not otherRequestsActive(request.id)
+  local outcome,detail
+  local toolTrips,readRetries=0,0
+  for round=1,48 do
+    request=loadRequest(request.id)
+    if mineProgress(request)>=request.count then outcome="done"; break end
+    if round>1 then
+      local nextRequest=readyRequest()
+      if nextRequest and nextRequest.id~=request.id then
+        -- Another request takes its turn; collected ore stays reserved and
+        -- this request resumes with its receipts.
+        deliverMined(request)
+        return true
+      end
+    end
+    if crafting.freeSlots()<1 then
+      request=deliverMined(request)
+      if crafting.freeSlots()<1 then
+        outcome,detail="blocked",{reason="need free inventory space",friendly="My inventory is full, so I can't pick up more ore."}
+        break
+      end
+    end
+    local harvest=request.harvestTools or (memory.get("mining_tools") or {})[request.family]
+    if harvest and not mining.carriedTool(harvest) then
+      status("preparing a mining tool")
+      local prepared,why=mining.prepareTool(harvest,mayCraft)
+      if not prepared then
+        outcome,detail="blocked",{reason=why,friendly="I need a healthy "..mining.toolLabel(harvest).." to mine the "..oreLabel(request)..
+          ", and I couldn't find a usable one"..(mayCraft and " or make one" or "").." from our shared supplies."}
+        break
+      end
+    elseif not harvest and not bestTool("pickaxe") then
+      tools.fetchHealthy("pickaxe")
+    end
+    -- Return to the saved survey through actual legs before resuming even an
+    -- interrupted frontier; neither the native vertical bound nor the domain
+    -- anchor moves with the saved center.
+    request,ok,reason=approachSurvey(request)
+    if ok==nil then return true end -- a higher-priority accepted request runs
+    if not ok then
+      outcome,detail="blocked",{reason=reason,friendly="I couldn't follow the recorded passage back to the mine survey. I've kept that route and its progress."}
+      break
+    end
+    if request.explore and request.explore.backtrack then
+      request,ok,reason=finishSurveyBacktrack(request)
+      if ok==nil then return true end
+      if not ok then
+        outcome,detail="blocked",{reason=reason,friendly="I couldn't follow the recorded passage to an earlier mine junction. I've kept its route and survey progress."}
+        break
+      end
+    end
+    -- An interrupted frontier approach resumes from its recorded survey.
+    if request.explore and request.explore.pending then
+      request=advanceFrontier(request,request.explore.pending)
+    end
+    local t,exploring=mineCenter(request)
+    local tx,tz=t.x,t.z
+    if exploring then tx,tz=t.x+0.5,t.z+0.5 end
+    if distanceTo(tx,tz)>mining.radius-2 or math.abs(me.y-t.y)>mining.below then
+      status(exploring and "returning along the mine passage" or "walking to "..minePlace(request))
+      jobs.checkpoint({phase="walking to the requested mine",request=request.id})
+      goTo(tx,tz,exploring and 1.5 or 2.5,2400,nil,t.y)
+      if distanceTo(tx,tz)>mining.radius or math.abs(me.y-t.y)>mining.below+2 then
+        if exploring then
+          -- The saved passage cell is no longer walkable; resume from the
+          -- entrance and never choose that cell again in this attempt.
+          request=loadRequest(request.id)
+          exploreRemember(request.explore.blocked,t)
+          request.explore.center=nil
+          saveRequest(request)
+          log("mining request "..request.id..": no walking route back to passage cell "..t.x..","..t.y..","..t.z)
+          goto nextRound
+        end
+        outcome,detail="blocked",{reason="no walking path to the mine",friendly="I couldn't find a walking path to "..minePlace(request).."."}
+        break
+      end
+    end
+    local candidates,counts,site=mining.survey(t)
+    if not candidates then
+      outcome,detail="blocked",{reason=counts,friendly="I couldn't observe the area around "..minePlace(request).."."}
+      break
+    end
+    -- Away from the entrance, ore is only approached from standing cells
+    -- connected to the bot through the observed passage.
+    local reach
+    if exploring then
+      reach=mining.reachable(site,request.target)
+      local kept={}
+      for _,candidate in ipairs(candidates) do
+        local spots={}
+        for _,spot in ipairs(candidate.spots) do
+          if reach[spot.x..","..spot.y..","..spot.z] then spots[#spots+1]=spot end
+        end
+        if #spots>0 then
+          candidate.spots=spots
+          kept[#kept+1]=candidate
+        else counts.unreachable=counts.unreachable+1 end
+      end
+      candidates=kept
+    end
+    local mined,needed,unsafe,observed,untagged=false,nil,0,0,0
+    local matching,other,unread,approachUnread,toolUnknown,dropMissing=0,0,0,0,0,0
+    local actionError
+    for _,candidate in ipairs(candidates) do
+      if mined or needed then break end
+      -- Inspect the whole bounded survey before declaring the resource absent.
+      -- The slice is a yielding checkpoint, not a nearest-ore cutoff: nearby
+      -- coal must not hide iron later in the same observation.
+      if observed>0 and observed%mining.maxInspections==0 then
+        jobs.checkpoint({phase="checking exposed ore",request=request.id,observed=observed,total=#candidates})
+      end
+      observed=observed+1
+      local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
+      if not seen then unread=unread+1
+      elseif seen.ore==nil then untagged=untagged+1
+      elseif seen.ore==true and type(seen.oreDrops)~="table" then dropMissing=dropMissing+1
+      elseif seen and mining.matches(request,seen) then
+        matching=matching+1
+        if mining.hazard(seen) then unsafe=unsafe+1
+        elseif type(seen.harvestTools)=="table" and #seen.harvestTools>0 then
+          request=loadRequest(request.id)
+          request.harvestTools=seen.harvestTools
+          saveRequest(request)
+          local known=memory.get("mining_tools") or {}
+          known[request.family]=seen.harvestTools
+          memory.set("mining_tools",known)
+          local done,missing,pickupError,miningError,readUnavailable=mineCandidate(request,candidate,site)
+          mined=done
+          if readUnavailable then approachUnread=approachUnread+1 else actionError=actionError or miningError end
+          if miningError==ORE_DROPS_INCOMPLETE then dropMissing=dropMissing+1 end
+          if type(missing)=="table" then needed=missing end
+          if pickupError then
+            outcome,detail="blocked",{reason=pickupError,friendly="The ore was broken, but I haven't recovered all its drops: "..pickupError.."."}
+            break
+          end
+        else toolUnknown=toolUnknown+1 end
+      elseif seen.ore then other=other+1 end
+      coroutine.yield()
+    end
+    request=loadRequest(request.id)
+    request.lastOreObservation={at=tick,clock=wallClock(),center={x=t.x,y=t.y,z=t.z},
+      all_ore=counts.ores,all_exposed=counts.exposed,candidates=#candidates,attempted=observed,
+      matching_blocks_observed=matching,other_blocks_observed=other,unavailable_reads=unread,
+      approach_reads_unavailable=approachUnread,metadata_missing=untagged+dropMissing,tool_unconfirmed=toolUnknown,rechecks=readRetries}
+    saveRequest(request)
+    if outcome then break end
+    if not mined then
+      if needed and toolTrips<1 then
+        toolTrips=toolTrips+1
+      elseif needed then
+        outcome,detail="blocked",{reason="need a correct mining tool",friendly="I need a healthy "..mining.toolLabel(needed).." to mine the "..
+          oreLabel(request)..", and I couldn't find a usable one from our shared supplies."}
+        break
+      elseif unread+approachUnread>0 and readRetries<1 and not request.active then
+        -- Retry only observations made before a swing. An uncertain broken
+        -- block/transfer keeps its existing active receipt and is never replayed.
+        readRetries=readRetries+1
+        status("rechecking unavailable ore observations")
+        jobs.checkpoint({phase="rechecking ore observations",request=request.id})
+        waitTicks(1)
+        goto nextRound
+      elseif unread+approachUnread>0 then
+        outcome,detail="blocked",{reason="ore observations are unavailable",
+          friendly="I couldn't reliably check the exposed ore yet, so I haven't treated it as missing or mined it."}
+        break
+      elseif dropMissing>0 then
+        outcome,detail="blocked",{reason=ORE_DROPS_INCOMPLETE,
+          friendly="I couldn't verify what the exposed ore drops, so I haven't mined it or counted it as unrelated ore."}
+        break
+      elseif actionError then
+        outcome,detail="blocked",{reason=actionError,friendly="I found exposed "..oreLabel(request)..", but "..actionError.."."}
+        break
+      elseif untagged>0 and untagged==observed then
+        outcome,detail="blocked",{reason="ore observations need the updated Java bridge",
+          friendly="I need the updated Wayfolk mod installed before I can check which tool and drops this ore needs."}
+        break
+      elseif untagged>0 then
+        outcome,detail="blocked",{reason="some ore observations are incomplete",
+          friendly="I couldn't identify all the exposed ore reliably yet."}
+        break
+      elseif toolUnknown>0 then
+        outcome,detail="blocked",{reason="no suitable mining tool was confirmed",
+          friendly="I couldn't confirm a suitable tool for the exposed "..oreLabel(request).."."}
+        break
+      else
+        local advanced,limit
+        request,advanced,limit=exploreMine(request,site,reach or mining.reachable(site,request.target))
+        if not advanced then
+          local accessed,accessError
+          request,accessed,accessError=prospectMine(request,site,mayCraft)
+          if accessed then goto nextRound end
+          if accessError then
+            outcome,detail="blocked",{reason=accessError,friendly="I couldn't safely open the visible mine face: "..accessError.."."}
+            break
+          end
+          if limit=="history" then
+            request,advanced=beginSurveyBacktrack(request,true)
+            if advanced then goto nextRound end
+          end
+          local explore=request.explore or {}
+          local hops,blocked=explore.hops or 0,#(explore.blocked or {})
+          local left=unsafe>0 and "; I left ore beside fluid, falling blocks or attached blocks alone" or ""
+          outcome,detail="blocked",{reason="no safely accessible exposed ore ("..counts.ores.." ore, "..counts.exposed.." exposed, "..
+            counts.protected.." protected, "..counts.unreachable.." without a standing cell, "..unsafe.." unsafe; "..
+            hops.." passage hops, "..blocked.." blocked)",
+            friendly=hops>0 and ("I followed the open passages from "..minePlace(request).." to "..hops.." further spot"..
+              (hops==1 and "" or "s")..", but I don't see any more exposed "..oreLabel(request)..
+              " I can safely reach"..left..". I left unknown, protected or unsafe stone untouched.") or
+              ("I don't see any more exposed "..oreLabel(request).." I can safely reach within "..mining.radius.." blocks of "..
+              minePlace(request)..", and no open passage leads further"..left..". I left unknown, protected or unsafe stone untouched.")}
+          if limit=="segment" then detail.friendly="I've finished this bounded passage survey without finding safely reachable "..oreLabel(request)..
+            ". I've kept the surveyed route so a later attempt can continue from it." end
+          if limit=="history" then detail.friendly="I've reached the passage history I can safely retain for this mine. I've kept its route and need a shorter approach or another exposed ore site before going farther." end
+          break
+        end
+      end
+    end
+    jobs.checkpoint({phase="mining requested ore",request=request.id,mined=loadRequest(request.id).minedBlocks})
+    ::nextRound::
+  end
+  local stored,why
+  request,stored,why=deliverMined(request)
+  if outcome=="done" and stored then return finishMineRequest(request,"done",nil,startProgress) end
+  if outcome=="done" or (not outcome and not stored) then
+    return finishMineRequest(request,"blocked",{reason=why,friendly="I couldn't store the mined items yet: "..tostring(why).."."},startProgress)
+  end
+  if outcome then return finishMineRequest(request,outcome,detail,startProgress) end
+  -- The bounded round allowance ended with progress; the request stays
+  -- working and the dispatcher resumes it.
+  return true
+end
+
+-- One bounded useful harvest. The original carried plain logs and custom
+-- stacks remain separate; transfers commit absolute stored counts so a reload
+-- or interrupted delivery cannot cut another batch or claim the same logs twice.
+local function prepareWoodSaplings()
+  local count=0
+  for _,chest in ipairs(storage.chests("wood")) do
+    local seen=inspectBlock(chest.x,chest.y,chest.z)
+    for _,stack in ipairs(seen and seen.items or {}) do
+      if stack.custom==false and type(stack.slot)=="number" and
+          (stack.item:match("_sapling$") or stack.item=="mangrove_propagule") then
+        local have=countItem("^"..stack.item.."$")
+        local want=math.min(4-have,12-count,stack.count)
+        if want>0 then storage.transfer(chest,stack.item,"withdraw",want,stack.slot) end
+        count=countItem("_sapling$")+countItem("^mangrove_propagule$")
+        if count>=12 then break end
+      end
+    end
+    if count>=12 then break end
+  end
+  return countItem("_sapling$")+countItem("^mangrove_propagule$")
+end
+
+local function woodRequestJob(request)
+  local function blocked(reason)
+    request=loadRequest(request.id)
+    request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+600,tick
+    local notice="Wood gathering is blocked: "..tostring(reason).."."
+    if notice~=request.notice then request.notice=notice;say(notice) end
+    saveRequest(request)
+    return true
+  end
+  request.wood=request.wood or {phase="preparing",original={},yield={},stored={}}
+  saveRequest(request)
+  local work=request.wood
+  if work.phase=="preparing" then
+    jobs.checkpoint({phase="checking an axe, saplings and wood storage"})
+    if #storage.chests("wood")==0 or #storage.chests("tools")==0 then storage.discoverLabels() end
+    storage.discoverFarms()
+    if #storage.chests("wood")==0 then return blocked("I couldn't find usable shared Wood storage nearby") end
+    if not ensureAxe(storage.chests("wood")[1]) then return blocked("I need a usable axe from shared supplies") end
+    if not tools.observe() then return blocked("I couldn't inspect my carried supplies") end
+    for _,s in ipairs(inventory) do
+      if s.item:match("_sapling$") or s.item=="mangrove_propagule" then
+        local meta=tools.carried(s)
+        if not meta or meta.custom~=false then return blocked("I need to keep the protected or unreadable carried saplings untouched") end
+      end
+    end
+    local prepared=prepareWoodSaplings()
+    local why
+    if prepared==0 and not forestry.pendingCut() then return blocked(why or "I need plain saplings from shared supplies to replant the trees") end
+    local destination
+    for _,chest in ipairs(storage.chests("wood")) do
+      local seen=inspectBlock(chest.x,chest.y,chest.z)
+      local space=seen and seen.items and type(seen.containerSlots)=="number" and #seen.items<seen.containerSlots
+      for _,s in ipairs(seen and seen.items or {}) do
+        if s.item:match("_log$") and s.custom==false and s.count<(s.maxCount or s.count) then space=true end
+      end
+      if space and approachContainer(chest.x,chest.y,chest.z,600) then destination=chest;break end
+    end
+    if not destination then return blocked("the known Wood chests are full, unreadable or unreachable") end
+    if not tools.observe() then return blocked("I couldn't inspect carried logs before harvesting") end
+    for _,s in ipairs(inventory) do
+      if s.item:match("_log$") then
+        local plain=mining.plainCount(s.item)
+        if plain==nil then return blocked("carried log metadata is unavailable") end
+        work.original[s.item]=plain
+      end
+    end
+    work.goal=countItem("_log$")+WOOD_PER_TRIP
+    work.felledBefore=(((memory.get("forestry_ledger") or {}).total or {}).felled or 0)
+    work.anchor=destination;work.phase="harvesting";work.pass=beginWoodPass()
+    saveRequest(request)
+  end
+  if work.phase=="harvesting" then
+    jobs.checkpoint({phase="harvesting and replanting trees"})
+    local found,why=chopRound(work.goal,work.pass,work.anchor)
+    if not tools.observe() then return blocked("carried harvest metadata is unavailable") end
+    for _,s in ipairs(inventory) do
+      if s.item:match("_log$") then
+        local plain=mining.plainCount(s.item)
+        if plain==nil then return blocked("carried harvest metadata is unavailable") end
+        work.yield[s.item]=math.max(0,plain-(work.original[s.item] or 0))
+      end
+    end
+    work.phase="delivering";saveRequest(request)
+    if not found and next(work.yield)==nil then return blocked(why or "I couldn't find a safe reachable tree to harvest") end
+  end
+  jobs.checkpoint({phase="storing harvested logs"})
+  for _,item in ipairs(sortedKeys(work.yield)) do
+    local need=work.yield[item]-(work.stored[item] or 0)
+    for _,chest in ipairs(storage.chests("wood")) do
+      if need<=0 then break end
+      local seen=inspectBlock(chest.x,chest.y,chest.z)
+      local space=seen and seen.items and type(seen.containerSlots)=="number" and #seen.items<seen.containerSlots
+      for _,s in ipairs(seen and seen.items or {}) do
+        if s.item==item and s.custom==false and s.count<(s.maxCount or s.count) then space=true end
+      end
+      if space and approachContainer(chest.x,chest.y,chest.z,600) then
+        if not tools.observe() then return blocked("I couldn't inspect the log stack for delivery") end
+        local have=mining.plainCount(item)
+        if have==nil or have-(work.original[item] or 0)<need then return blocked("the carried logs do not match the retained harvest") end
+        for _,stack in ipairs(inventory) do
+          local meta=tools.carried(stack)
+          if need>0 and stack.item==item and meta and meta.custom==false then
+            local moved,why=jobs.transfer("wood_delivery",chest,item,"deposit",math.min(need,stack.count),nil,
+              {id=request.id,stored=work.stored[item] or 0},stack.slot)
+            request=loadRequest(request.id);work=request.wood
+            need=work.yield[item]-(work.stored[item] or 0)
+            if memory.get("__transfer") then return blocked(why or "the log delivery is awaiting confirmation") end
+          end
+        end
+      end
+    end
+    if need>0 then return blocked("I couldn't store all harvested logs in the known Wood chests") end
+  end
+  forestry.settle(work.pass,4)
+  local due,waiting,why=forestry.debt()
+  if due+waiting>0 or forestry.pendingCut() then return blocked(why or "the harvested trees still need replanting") end
+  local delivered=0
+  for _,count in pairs(work.stored) do delivered=delivered+count end
+  if delivered==0 then work.phase="harvesting";saveRequest(request);return blocked("no harvested logs were confirmed in shared storage") end
+  if (((memory.get("forestry_ledger") or {}).total or {}).felled or 0)<=work.felledBefore then
+    work.phase="harvesting";saveRequest(request);return blocked("I haven't verified felling a new tree yet")
+  end
+  request.status,request.delivered,request.error,request.retryAt,request.blockedAt="done",delivered,nil,nil,nil
+  local notice="I stored "..delivered.." logs in shared Wood storage and finished replanting."
+  work.phase="complete";saveRequest(request);say(notice)
+  return true
+end
+
 local function requestJob(payload)
   local request
   for _, value in ipairs(memory.get("requests") or {}) do if value.id == payload.id then request = value; break end end
   if not request or request.status == "done" or request.status=="parked" then return true end
+  if request.kind=="mine_ore" and request.status~="working" and request.explore then
+    -- This is a new bounded work segment, not a new survey or new domain.
+    request.explore.workHops=0
+  end
+  if request.kind=="mine_ore" and request.status~="working" and request.prospect then request.prospect.work=0 end
   request.status = "working"
   request.error,request.retryAt,request.blockedAt=nil,nil,nil
   saveRequest(request)
+  if ({craft=true,iron_pickaxe=true,torches=true,smelt_iron=true,survival=true,wood=true,pasture=true,portal=true})[request.kind] then
+    local returned,why=mineReturn.run()
+    if not returned then
+      request=loadRequest(request.id)
+      request.status,request.error,request.blockedAt,request.retryAt="blocked",why,tick,tick+600
+      local notice="I can't get back through the mine to our supplies: "..tostring(why).."."
+      if notice~=request.notice then
+        request.notice=notice
+        if notifyRequester then notifyRequester(request.id,request.sender..", "..notice) end
+      end
+      saveRequest(request)
+      return true
+    end
+  end
+  if request.kind=="wood" then
+    return woodRequestJob(request)
+  end
+  if request.kind=="mine_ore" then return mineRequestJob(request) end
+  if request.kind=='portal' then
+    local ok,reason=portal.run(request)
+    request=loadRequest(request.id)
+    request.status,request.error=ok and 'done' or 'blocked',reason
+    if not ok then request.retryAt,request.blockedAt=tick+6000,tick end
+    local p=request.portal
+    local notice=ok and ('The Nether portal is built and lit at '..p.x..', '..p.y..', '..p.z..', with its approach checked.') or
+      ('The portal is unfinished: '..tostring(reason)..'.')
+    if request.notice~=notice then request.notice=notice;say(request.sender..', '..notice) end
+    if ok then
+      local registry=settlement.get();registry.buildings[request.buildingId].state='complete';memory.set('settlement',registry)
+    end
+    saveRequest(request);return true
+  end
+  if request.kind=="pasture" then
+    local ok,reason=pasture.run(request)
+    request=loadRequest(request.id)
+    request.status,request.error=ok and 'done' or 'blocked',reason
+    if not ok then request.retryAt,request.blockedAt=tick+6000,tick end
+    local p=request.pasture
+    local notice=ok and ('The fenced pasture has cows, sheep and chickens, closed gates and feed at '..p.x..', '..p.y..', '..p.z..'.') or
+      ((p and p.enclosed) and 'The enclosure is built, but the pasture is unfinished: ' or 'The pasture is unfinished: ')..tostring(reason)..'.'
+    if request.notice~=notice then request.notice=notice;say(request.sender..', '..notice) end
+    saveRequest(request)
+    return true
+  end
   if request.kind=="place_chests" then
     local ok,reason=storage.placeRequestedChests(request)
     if ok then
@@ -1210,6 +2743,16 @@ local function requestJob(payload)
     return true
   end
   if request.kind=="craft" then return craftRequestJob(request) end
+  if request.kind=="survival" then
+    local ok,reason=survival.prepare()
+    request.status=ok and "done" or "blocked"
+    request.error=reason
+    if not ok then request.retryAt,request.blockedAt=tick+600,tick end
+    local notice=ok and "I'm wearing the armor and carrying a healthy weapon and food." or ("I haven't finished preparing: "..tostring(reason)..".")
+    if request.notice~=notice then say(request.sender..", "..notice); request.notice=notice end
+    saveRequest(request)
+    return true
+  end
   if request.kind=="road" then
     local ok,reason=settlement.buildRoad(request.destination,request.repairNetwork)
     if ok then
@@ -1381,6 +2924,8 @@ local function requestJob(payload)
       log("iron request blocked: "..tostring(reason))
       if reason and reason:find("fuel",1,true) then
         say(request.sender..", I need more coal or wood to finish smelting the iron.")
+      elseif #storage.sources("metals")==0 then
+        say(request.sender..", I need usable shared storage to check or store the iron.")
       else
         say(request.sender..", I haven't finished the iron yet. I'll try again shortly.")
       end
@@ -1429,7 +2974,42 @@ local function requestJob(payload)
   return true
 end
 
+-- Ordered requests that may pause a running wood request at a safe checkpoint.
+local PREEMPTING={craft=true,iron_pickaxe=true,sugar_cane=true}
+
+-- The ready request that may pause the running wood request now, or nil. Only
+-- the wood phases whose carried harvest is fully described by the request's
+-- receipts qualify: before harvesting starts, or after the collected yield is
+-- saved and before delivery. A pending cut, transfer or unconfirmed action
+-- keeps the wood work running until it settles.
+local function preemptingRequest()
+  local job=memory.get("__job")
+  local running=job and job.kind=="request" and job.payload and loadRequest(job.payload.id)
+  if not running or running.kind~="wood" or not running.wood or job.pending then return nil end
+  if running.wood.phase~="preparing" and running.wood.phase~="delivering" then return nil end
+  -- Preparing has not yet recorded the carried-log baseline. A craft must
+  -- not spend those original logs before wood's reservation exists. Empty
+  -- log carry can yield now; otherwise finish accounting this load first.
+  if running.wood.phase=="preparing" and countItem("_log$")>0 then return nil end
+  if memory.get("__transfer") or forestry.pendingCut() then return nil end
+  local nextRequest=readyRequest()
+  if not nextRequest or nextRequest.id==running.id or not PREEMPTING[nextRequest.kind] then return nil end
+  local nextRank,runningRank=requestRank(nextRequest),requestRank(running)
+  if nextRank==nil or (runningRank~=nil and nextRank>runningRank) then return nil end
+  return nextRequest
+end
+
+-- A reload removes the coroutine, not its in-flight checkpoint. Resume that
+-- exact request before letting the checkpoint's safe-phase gate hand work to
+-- a different id. Queue priority alone cannot settle an unfinished harvest.
+local function checkpointRequest()
+  local job=memory.get("__job")
+  local request=job and job.kind=="request" and job.payload and loadRequest(job.payload.id)
+  if request and (request.status=="working" or request.status=="queued") and requestRank(request)~=nil then return request end
+end
+
 jobs.shouldInterrupt = function(kind)
+  if kind=="request" then return preemptingRequest()~=nil end
   if kind~="homestead" or not readyRequest() then return false end
   local batch=memory.get("surface_stone_batch")
   if batch and countItem("^cobblestone$")>=batch.goal then memory.set("surface_stone_batch",nil) end
@@ -1442,6 +3022,7 @@ jobs.register("farm", farmJob)
 jobs.register("cleanup", function() return true end)
 jobs.register("homestead", homesteadJob)
 jobs.register("request", requestJob)
+jobs.register("survival_watch",function() survival.guard(); return true end)
 
 -- Player movement uses the same yielding, surveyed navigation as work jobs.
 -- Retain the player identity in the checkpoint so a reload cannot strand it.
@@ -1528,24 +3109,98 @@ local MINERAL_ITEMS={pickaxe=true,pick=true,axe=true,shovel=true,sword=true,hoe=
 -- collecting or finding ore always extracts it; another mineral name counts
 -- unless the request is about processing it or taking it from existing supplies.
 local function miningRequested(chat,choice)
-  local text=" "..requestText(chat,choice):lower():gsub("[^%a]"," ").." "
-  for _,verb in ipairs({"mining","dig","digging","excavate","excavating","quarry","quarrying"}) do
-    if hasWord(text,verb) then return true end
-  end
-  for before in text:gmatch("(%a*)%s+mine%f[%A]") do
-    if not ({the=true,our=true,a=true,this=true,that=true,my=true,your=true,his=true,her=true,their=true,
-        its=true,is=true,was=true,are=true,s=true,old=true,new=true})[before] then return true end
-  end
   local words={}
-  for word in text:gmatch("%a+") do words[#words+1]=word end
-  local acquiring,ore,resource,existing=false,false,false,false
+  -- Keep compound nouns intact. A mine-return label is not the verb "mine";
+  -- neither are mining supplies the primary action in a crafting request.
+  local text=requestText(chat,choice):lower()
+  local starts,ends={},{}
+  for start,word,finish in text:gmatch("()(%a[%a%-]*)()") do
+    words[#words+1]=word;starts[#words]=start;ends[#words]=finish
+  end
+  local preparing={craft=true,make=true,build=true,assemble=true,construct=true,
+    smelt=true,cook=true,melt=true,refine=true,process=true}
+  local extracting={mining=true,dig=true,digging=true,excavate=true,excavating=true,quarry=true,quarrying=true}
+  local nominal={supplies=true,kit=true,kits=true,tools=true,equipment=true,gear=true}
+  local primary,acquiring=false,false
+  for i,word in ipairs(words) do
+    local before=words[i-1] or ""
+    local gap=i>1 and text:sub(ends[i-1],starts[i]-1) or ""
+    -- A subsequent clause can ask for extraction even after an earlier craft.
+    -- Purpose modifiers stay nouns in either word order (mining supplies).
+    if word=="and" or word=="then" or gap:find("[,;:%.!?]") then primary=false end
+    if preparing[word] then primary=true end
+    local purpose=before=="for" or nominal[words[i+1] or ""]
+    local action=not primary and not purpose
+    if action and extracting[word] then return true end
+    if action and word=="mine" and not ({the=true,our=true,a=true,this=true,that=true,my=true,your=true,his=true,her=true,their=true,
+        its=true,is=true,was=true,are=true,s=true,old=true,new=true})[before] then return true end
+    if action and (word=="find" or word=="gather" or word=="gathering" or word=="collect" or word=="collecting" or word=="obtain") then acquiring=true end
+  end
+  local ore,resource,existing=false,false,false
   for i,word in ipairs(words) do
     if PROCESSING[word] or SUPPLIES[word] then existing=true end
-    if word=="find" or word=="gather" or word=="gathering" or word=="collect" or word=="collecting" or word=="obtain" then acquiring=true end
     if word=="ore" or word=="ores" then ore=true end
     if MINERALS[word] and not MINERAL_ITEMS[words[i+1] or ""] then resource=true end
   end
   return acquiring and (ore or (resource and not existing))
+end
+
+-- A question about how, where or with what to mine is answered by reading;
+-- it never starts mining.
+local function miningQuestion(chat)
+  local text=(chat and chat.text or ""):lower()
+  for _,pattern in ipairs({"%f[%a]how%s+do%f[%A]","%f[%a]how%s+does%f[%A]","%f[%a]how%s+to%f[%A]","%f[%a]how%s+can%f[%A]",
+      "%f[%a]how%s+should%f[%A]","%f[%a]what%s+y?%s*levels?%f[%A]","%f[%a]what%s+tools?%f[%A]","%f[%a]which%s+tools?%f[%A]",
+      "%f[%a]what%s+pickaxes?%f[%A]","%f[%a]which%s+pickaxes?%f[%A]","%f[%a]where%s+[%a']+%s+[%a]+%s+find%f[%A]",
+      "%f[%a]where%s+is%f[%A]","%f[%a]where%s+are%f[%A]"}) do
+    if text:match(pattern) then return true end
+  end
+  return false
+end
+
+-- Tunneling, digging down or exploring underground is deeper mining than the
+-- exposed-ore skill; it stays an explicit capability gap.
+local function deepMiningRequested(chat)
+  local text=" "..requestText(chat,"mine_ore"):lower():gsub("[^%a]"," ").." "
+  for _,word in ipairs({"tunnel","tunnels","tunneling","tunnelling","explore","exploring","exploration"}) do
+    if hasWord(text,word) then return true end
+  end
+  return text:match("%f[%a]strip%s+min")~=nil or text:match("%f[%a]branch%s+min")~=nil or text:match("%f[%a]dig%s+down%f[%A]")~=nil
+end
+
+-- Validates mine_ore arguments: one or more ore resources named by real item
+-- IDs that ore yields or that are ore blocks. Ingots are processed items.
+local function miningArguments(chat,details)
+  if miningQuestion(chat) then return "the human asked a question about mining; answer it by reading with status and start no job" end
+  if deepMiningRequested(chat) then
+    return "tunneling, deep or underground exploration is not offered; mine_ore only takes exposed ore at a known place, so use unsupported_request"
+  end
+  local entries=type(details)=="table" and type(details.items)=="table" and details.items or {}
+  if (type(details)=="table" and (details.malformed or 0)>0) or #entries==0 then
+    return "mine_ore needs the mined resource in items with the quantity from the original request",true
+  end
+  local resources,index={},{}
+  for _,entry in ipairs(entries) do
+    local raw=type(entry)=="table" and type(entry.item)=="string" and entry.item or ""
+    local item=crafting.canonical(raw) or raw:gsub("^minecraft:","")
+    local count=type(entry)=="table" and math.tointeger(entry.count) or nil
+    if not count or count<1 then return "each mined resource needs a positive count" end
+    if item:match("_ingot$") then
+      return "mining yields raw drops such as raw_iron, never smelted ingots; return the mined drop item"
+    end
+    if not mining.kinds[item] or not itemId(item) then
+      return "mine_ore only mines ore resources such as raw_iron, coal or diamond; "..crafting.label(item)..
+        " is not an ore drop, so use craft_items for cobblestone or unsupported_request otherwise"
+    end
+    if index[item] then index[item].count=index[item].count+count
+    else
+      index[item]={item=item,family=mining.kinds[item],count=count}
+      resources[#resources+1]=index[item]
+    end
+  end
+  if #resources>crafting.maxOutputs then return "too many ore resources in one request" end
+  details.mining=resources
+  return nil
 end
 
 -- Smelting supplied inputs, crafting items or answering a question does not mine anything. Only
@@ -1554,8 +3209,9 @@ local function miningSubstituted(chat,choice,details)
   if not miningRequested(chat,choice) then return false end
   if choice=="smelt_iron" then return true end
   -- A routed factual question keeps its reading answer; only a request the
-  -- route sent to the action stage cannot become one.
-  if choice=="status" then return chat.stage=="action" end
+  -- route sent to the action stage cannot become one, unless it actually
+  -- asks how, where or with what to mine.
+  if choice=="status" then return chat.stage=="action" and not miningQuestion(chat) end
   if choice~="craft_items" then return false end
   for _,entry in ipairs(type(details)=="table" and type(details.items)=="table" and details.items or {}) do
     if type(entry)~="table" or type(entry.item)~="string" or entry.item:gsub("^minecraft:","")~="cobblestone" then return true end
@@ -1651,8 +3307,9 @@ end
 -- Location for a physical request: explicit coordinates, the speaker's
 -- captured HERE, or a named place resolved only from player-taught memories.
 -- An unknown or ambiguous name returns a question instead of a nearby guess.
-local function requestedPlace(chat,details)
+local function requestedPlace(chat,details,baseSurvey)
   if not chat then return nil end
+  if chat.targetError then return nil,nil,chat.targetError end
   if chat.target then return chat.target,"explicit coordinates" end
   local name=type(details)=="table" and type(details.name)=="string" and details.name:match("^%s*(.-)%s*$") or ""
   if name~="" and not deictic(requestText(chat)) then
@@ -1660,6 +3317,22 @@ local function requestedPlace(chat,details)
     local place,reason
     if type(recallLocation)=="function" then place,reason=recallLocation(name,chat.actor or "",(chat.recipient or "")~="") end
     if type(place)=="table" then return {x=place.x,y=place.y,z=place.z},"remembered place "..tostring(place.key) end
+    -- A requested communal survey may use its actual recorded base. This is
+    -- an anchor for protected terrain selection, never an exact placement or
+    -- a substitute for an ambiguous/unreadable taught place or personal home.
+    if baseSurvey and reason=='unknown' then
+      local nouns={base=true,home=true,village=true,settlement=true}
+      local modifiers={the=true,our=true,shared=true,communal=true,near=true,around=true,beside=true,by=true,at=true}
+      local count,known=0,true
+      for word in name:lower():gmatch('%w+') do
+        if nouns[word] then count=count+1 elseif not modifiers[word] then known=false end
+      end
+      local home=memory.get('house')
+      if known and count==1 and home and type(home.x0)=='number' and type(home.x1)=='number' and
+          type(home.z0)=='number' and type(home.z1)=='number' and type(home.floorY)=='number' then
+        return {x=(home.x0+home.x1)/2,y=home.floorY+1,z=(home.z0+home.z1)/2},'shared base survey'
+      end
+    end
     return nil,nil,reason=="ambiguous" and ("I know more than one place matching "..name..". Which one should I use, or what are its coordinates?") or
       (reason=="pending" or reason=="unavailable") and ("I can't read my remembered places right now, so I don't know where "..name..
         " is. Please stand there and say here, or give its coordinates.") or
@@ -1678,6 +3351,47 @@ local function memoryActionAllowed(chat,choice)
     {"remember","save","note","correct","update","replace","instead","now"}
   for _,word in ipairs(words) do if text:match("%f[%a]"..word.."%f[%A]") then return true end end
   return false
+end
+
+-- A named site is a reference made by the human, not a coordinate or a
+-- nearby building invented from the background settlement context. Explicit
+-- coordinates and HERE already have their own captured, server-side target.
+local function namedSiteError(chat,choice,details)
+  if choice~="mine_ore" and choice~="place_chests" and choice~="build_house" and
+      choice~="build_storage" and choice~="build_farm" and choice~="build_pasture" and choice~="build_portal" then return nil end
+  if chat.target or chat.targetError or deictic(requestText(chat,choice)) then return nil end
+  local name=type(details)=="table" and type(details.name)=="string" and details.name or ""
+  if name=="" then return nil end
+  local words={}
+  for word in requestText(chat,choice):lower():gmatch("%w+") do words[word]=true end
+  local generic={the=true,a=true,an=true,place=true,location=true}
+  local meaningful=false
+  for word in name:lower():gmatch("%w+") do
+    if not generic[word] then
+      if not words[word] then
+        return "the named site is not grounded in the human's request; name must reference the place they actually named, never coordinates or a nearby building from background context"
+      end
+      if word:find("%a") then meaningful=true end
+    end
+  end
+  if not meaningful then return "name needs the human's named place; explicit coordinates belong only to the target parsed from their actual message" end
+  return nil
+end
+
+-- A clear declarative fact-save instruction cannot be acknowledged as casual
+-- chat without reaching the existing action/tool path. This only corrects the
+-- route; it neither selects a memory mutation nor writes anything itself.
+local function explicitFactSave(chat)
+  local text=(chat and chat.text or ""):lower()
+  local first=text:find("%f[%a]remember%s+that%s+") or text:find("%f[%a]note%s+that%s+") or
+    text:find("%f[%a]save%s+the%s+fact%s+that%s+")
+  if not first then return false end
+  local prefix=text:sub(1,first-1)
+  if prefix:find('["`\']') then return false end
+  local notImperative={i=true,we=true,he=true,she=true,they=true,["do"]=true,did=true,does=true,can=true,could=true,
+    would=true,should=true,["not"]=true,never=true,dont=true,cannot=true,cant=true,said=true,says=true,asked=true}
+  for word in prefix:gmatch("%a+") do if notImperative[word] then return false end end
+  return true
 end
 
 local function movementActionAllowed(chat,choice)
@@ -1751,6 +3465,7 @@ local function constructionRequested(chat,choice)
     local _,finish=text:find("%f[%a]"..verb.."%f[%A]")
     if finish then
       local object=text:sub(finish+1)
+      if choice=='build_portal' then return object:match('%f[%a]portal%f[%A]')~=nil end
       -- Delivery destinations do not change an item request into construction.
       -- Keep arbitrary adjectives/recipients ('build me a cozy house') intact.
       for _,preposition in ipairs({"for","in","into","to"}) do
@@ -1826,8 +3541,14 @@ local function classifyChat(chat)
   if chestPlacementRequested(chat,"craft_items") then actions.craft_items=nil end
   if not plantingActionAllowed(chat) then actions.plant_sugar_cane=nil end
   if not woodGatheringAllowed(chat) then actions.gather_wood=nil end
-  if miningRequested(chat,"smelt_iron") then actions.smelt_iron,actions.status=nil,nil end
-  for _,build in ipairs({"build_house","build_storage","build_farm"}) do
+  if miningRequested(chat,"smelt_iron") then
+    actions.smelt_iron=nil
+    if not miningQuestion(chat) then actions.status=nil end
+  end
+  -- Let the normal intent model handle unfamiliar gathering paraphrases.
+  -- Typed resources/known locations and real execution constrain this action;
+  -- a verb whitelist must not hide it from otherwise supported requests.
+  for _,build in ipairs({"build_house","build_storage","build_farm","build_portal"}) do
     if not constructionRequested(chat,build) then actions[build]=nil end
   end
   local looked=chat.observed and chat.observed.look
@@ -1846,6 +3567,23 @@ local function classifyChat(chat)
     for key in pairs(actions) do
       if key~="grant_commands" and key~="revoke_commands" and key~="unsupported_request" then actions[key]=nil end
     end
+  end
+  if explicitFactSave(chat) then
+    -- The saved object may name a mine, farm or building; it is still a
+    -- factual-memory instruction, not physical work on that object.
+    for key in pairs(actions) do
+      if key~="remember_fact" and key~="unsupported_request" then actions[key]=nil end
+    end
+  end
+  -- Reuse the existing bounded invalid-answer retry to repair arguments for a
+  -- semantically validated action. It is still the same original chat/key;
+  -- another action must not replace it while its item list is repaired.
+  local requiredItems=chat.argumentChoice and actions[chat.argumentChoice]~=nil
+  if requiredItems then
+    local description=actions[chat.argumentChoice]
+    actions={[chat.argumentChoice]=description}
+    feedback=feedback.."\nThe selected action is "..chat.argumentChoice..
+      ". Repair its missing item IDs and quantities from the original request; items must not be empty."
   end
   local routines={}
   for _,skill in ipairs(crafting.visibleSkills(chat.actor,chat.recipient and chat.recipient~="")) do routines[#routines+1]=skill.name end
@@ -1868,7 +3606,7 @@ local function classifyChat(chat)
     "Greetings do not change an action request. unsupported_request means no offered action can do the requested task; never substitute a related chore. A question asking only for information uses status. "..
     "Movement: come approaches the speaker once; follow keeps accompanying them; stay pauses work, rests and remains in place. "..
     "maintain_base tends or harvests an existing farm; build_farm creates a new farm. Planting supplied cane cannot find wild cane. "..
-    "For build_road, name is the destination ID from Known destinations; use Recent construction for references to the building just made. Leave name empty if ambiguous. "..
+    "Requested construction, repairs or improvements of a particular road use build_road even if its remembered connection is complete; checking and repairing that road is not general maintain_base work. Information-only road questions still use status and do not authorize changes. For build_road, name is the destination ID from Known destinations; use Recent construction for references to the building just made. Leave name empty if ambiguous. "..
     "For set_name, name is explicitly assigned by the human. For choose_name, invent a DIFFERENT name from the current name '"..(me.displayName or me.name).."'. A leading address is not an assigned name. Personal names use 1-16 ASCII letters/digits/underscore. "..
     routineInstructions..
     "A request for quantities of obtainable items means supply those items through crafting and shared storage by default; it need not explicitly say craft. An item request does not request a storage designation or a new building. "..
@@ -1879,8 +3617,9 @@ local function classifyChat(chat)
     "craft_items: items contains all output IDs/counts. "..
     "place_chests: items MUST contain {item='chest',count=number of regular chest blocks to place}. For one double chest return items=[{item='chest',count=2}]. An empty items array is INVALID for place_chests. "..
     "build_house/build_storage: items contains the explicitly requested structural block ID,count=1, or [] when material was unspecified. This is a shell material, not loose delivered items. "..
-    "Other actions: items=[]. Never put quantities in name; name carries only the selected action's named argument, such as the other player's name for grant_commands/revoke_commands. "..
-    "For place_chests, build_house, build_storage and build_farm, put a remembered named place the human refers to, such as the mine entrance, in name; leave name empty for here, this spot or coordinates. "..
+    "mine_ore: items MUST contain every requested mined resource as {item=exact raw-drop or ore-block ID,count=positive requested quantity}. An empty items array is INVALID for mine_ore, just as for craft_items and place_chests. Resources include raw_iron, coal and diamond. Use a small batch of 8 ONLY when no quantity was given. Never use an ingot as a mined drop. Mining means actual extraction, not obtaining resources already stored. "..
+    "Use items=[] only when the selected action has no item arguments under the rules above. The mine_ore, craft_items and place_chests actions require their requested items; building actions retain explicitly requested materials. Never put resources or quantities in name; name carries only the selected action's named argument, such as a place or the other player's name for grant_commands/revoke_commands. "..
+    "For mine_ore, place_chests, build_house, build_storage and build_farm, name is the place NAME actually stated by the human (for example mine entrance), not its coordinates, a nearby building, or a destination copied from background context. Preserve that textual reference for the memory lookup. Leave name empty for here, this spot or explicit coordinates. "..
     "Mining, digging or gathering ore gathers it from the world; smelting only processes raw iron already supplied, so smelt_iron or crafting never fulfills a mining request. ",
     actions, "Learned routines available to this speaker: "..table.concat(routines,", ")..
       "\n"..crops.."\nKnown destinations: "..destinations.."\nRecent construction: "..
@@ -1888,15 +3627,25 @@ local function classifyChat(chat)
       (origin and ("\nEarlier unfinished request from <"..chat.sender..">: "..origin.text.."\nYou asked: "..origin.question..
         "\nLatest reply: <"..chat.sender.."> "..chat.text.."\nInterpret the earlier request as completed or corrected by the latest reply. "..
         "If the latest reply instead asks for a different task, interpret that task.") or ("\nChat: <" .. chat.sender .. "> " .. chat.text)),
-    {items=crafting.maxOutputs,name=true})
+    {items=crafting.maxOutputs,name=true,requiredItems=requiredItems or false})
 end
 
-local function explicitBuildTarget(text)
+local function explicitBuildTarget(text,single)
   local number="([+%-]?%d+%.?%d*)"
   local normalized=text:lower():gsub("coordinates?%s*:?%s*","")
-  local function axis(name) return normalized:match("%f[%a]"..name.."%f[%A]%s*[:=]?%s*"..number) end
+  local function numberEnd(last)
+    local suffix=normalized:sub(last+1)
+    return not suffix:match("^[%w_]") and not suffix:match("^%.%d")
+  end
+  local badAxis=false
+  local function axis(name)
+    local first,last,value=normalized:find("%f[%a]"..name.."%f[%A]%s*[:=]?%s*"..number)
+    if first and not numberEnd(last) then badAxis=true end
+    return value
+  end
   local x,y,z=axis("x"),axis("y"),axis("z")
   local a,b
+  if badAxis then return nil,"I couldn't read those three coordinates." end
   if x or y or z then
     if not x or not y or not z then return nil,"I need all three labeled coordinates: X Y Z." end
     a,b=1,#normalized
@@ -1907,10 +3656,26 @@ local function explicitBuildTarget(text)
     end
     return nil
   end
-  if normalized:sub(b+1,b+1):match("[%w_%.]") then return nil,"I couldn't read those three coordinates." end
+  if (a>1 and normalized:sub(a-1,a-1):match("[%w_%.]")) or not numberEnd(b) then
+    return nil,"I couldn't read those three coordinates."
+  end
   x,y,z=tonumber(x),tonumber(y),tonumber(z)
   if math.abs(x)>30000000 or math.abs(z)>30000000 or y< -63 or y>319 then
     return nil,"Those coordinates are outside the buildable world bounds."
+  end
+  if single then
+    local question="Which single remembered entrance should the road reach? Those coordinates identify more than one point."
+    for _,name in ipairs({"x","y","z"}) do
+      local first
+      for value in normalized:gmatch("%f[%a]"..name.."%f[%A]%s*[:=]?%s*"..number) do
+        value=tonumber(value)
+        if first and first~=value then return nil,question end
+        first=value
+      end
+    end
+    for px,py,pz in normalized:gmatch(number.."[%s,]+"..number.."[%s,]+"..number) do
+      if tonumber(px)~=x or tonumber(py)~=y or tonumber(pz)~=z then return nil,question end
+    end
   end
   return {x=x,y=y,z=z}
 end
@@ -1970,6 +3735,22 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   end
 end
 
+-- Message keys carry the persisted chat sequence, so ordering survives restarts.
+local function messageSequence(chat)
+  return chat and tonumber(tostring(chat.key or ""):match("^intent:(%d+)$")) or nil
+end
+
+-- A delayed interpretation of a message sent before the human's latest stop
+-- must not override that stop. Its request is queued and waits instead.
+local function heldByStop(chat)
+  local route=memory.get("movement_request")
+  -- A delegate's stop cannot outrank the owner's own instruction, even when
+  -- the owner's interpretation finishes later. Reuse server-side authority.
+  if chat and authority(chat.actor)=="owner" and route and authority(route.actor)~="owner" then return false end
+  return mode=="stay" and route~=nil and route.stopSequence~=nil and
+    (messageSequence(chat) or math.huge)<route.stopSequence
+end
+
 -- Queues a human request and links any remembered capability gap for the
 -- same message. False when the queue is full.
 local function enqueueRequest(chat,request)
@@ -2002,7 +3783,9 @@ local function enqueueRequest(chat,request)
   request.actor=chat and chat.actor or nil
   requests[#requests + 1] = request
   memory.set("requests", requests)
-  if mode~="idle" and not ownerHoldsMovement() then tasks.cancel(); setMode("idle","preparing the newly requested work") end
+  if heldByStop(chat) then
+    say("I'm staying here as you asked; I'll start that earlier request when you ask me to resume work.")
+  elseif mode~="idle" and not ownerHoldsMovement() then tasks.cancel(); setMode("idle","preparing the newly requested work") end
   if chat then
     local gaps=memory.get("capability_requests") or {}
     local changed=false
@@ -2031,7 +3814,8 @@ local function rejectInterpretation(chat,reason,validation)
     chat.suspended=true
     chat.retryAt=nil
     if not chat.failureNotice then
-      local question=validation and chat.missingOutputs and (chat.sender..", I couldn't identify the crafting outputs. Which items and quantities should I use?")
+      local question=validation and chat.missingOutputs and (chat.sender..", I couldn't identify the "..
+        (chat.argumentChoice and "requested items" or "crafting outputs")..". Which items and quantities should I use?")
       if question then askClarification(chat,question,true,true) end
       say(not validation and (chat.sender..", I couldn't get an answer for that request. I haven't started it.") or
         question or "I couldn't turn that request into a valid task. I haven't started it.",chat.key)
@@ -2055,7 +3839,7 @@ local function activityReply(chat)
   local current,blocked,queued=nil,nil,0
   for _,request in ipairs(memory.get("requests") or {}) do
     if visible(request) then
-      if request.id==currentId and request.status=="done" then currentId=nil
+      if request.id==currentId and (request.status=="done" or request.status=="blocked") then currentId=nil
       elseif request.id==currentId then current=request
       elseif request.status=="queued" or request.status=="working" then queued=queued+1 end
       if request.status=="blocked" then blocked=request end
@@ -2068,14 +3852,20 @@ local function activityReply(chat)
   local chores={farm="tending the wheat farm",harvest_cane="harvesting and storing mature sugar cane",plant_cane="planting sugar cane",
     expand_farm="expanding the wheat farm",wood="gathering wood and replanting trees",replant="replanting trees",
     tools="preparing fresh tools",planks="preparing shared planks",torches="preparing shared torches",fuel="making charcoal",
-    finish_charcoal="finishing a charcoal batch",smelt_metals="smelting shared metals",sort_drop_off="sorting the drop-off chest",
+    finish_charcoal="finishing a charcoal batch",smelt_metals=memory.get("metal_batch") and "processing shared metals" or "checking shared metal supplies",sort_drop_off="sorting the drop-off chest",
     maintain_buildings="checking and repairing our buildings",storage_capacity="adding labeled storage capacity",
     labels="labeling our storage",bulk_store="building the bulk materials store",workshop="working on the workshop",
     storage_shed="working on the storage shed",drop_off="preparing the drop-off chest",stone="gathering stone",
-    roads="working on our roads",road_lights="lighting our roads"}
+    roads="working on our roads",road_lights="lighting our roads",survival_supplies="replenishing my survival supplies"}
   local parts={}
-  if mode=="stay" then parts[1]="I'm waiting here."
+  if survival.active and survival.phase then parts[1]="I'm "..survival.phase.."."
+  elseif mode=="stay" then parts[1]="I'm waiting here."
   elseif mode=="come" or mode=="follow" then parts[1]=mode=="come" and "I'm meeting the player who asked me." or "I'm following the player who asked me."
+  elseif current and current.kind=="wood" then
+    local phases={starting="preparing your wood request",["checking an axe, saplings and wood storage"]="checking an axe, saplings and space for logs",
+      ["finding labeled shared storage"]="finding our labeled shared storage",["storing harvested logs"]="putting the collected logs in Wood storage",
+      ["harvesting and replanting trees"]="looking for safe trees to harvest and replant",moving="walking between the wood work and our supplies"}
+    parts[1]="I'm "..(phases[job and job.phase] or "working on the trees and their replanting").."."
   elseif current then parts[1]="I'm working on "..requestLabel(current).."."
   elseif currentId then parts[1]="I'm working on a private request."
   elseif job and job.kind=="homestead" then
@@ -2086,7 +3876,7 @@ local function activityReply(chat)
   else parts[1]=mode=="stay" and "I'm waiting here." or "I'm not working on anything right now." end
   if queued>0 then parts[#parts+1]="I have "..queued..(queued==1 and " request queued." or " requests queued.") end
   if pending>0 then parts[#parts+1]="I'm still interpreting "..pending..(pending==1 and " message; it isn't accepted yet." or " messages; they aren't accepted yet.") end
-  if blocked and blocked~=current then parts[#parts+1]="I haven't finished "..requestLabel(blocked).." yet." end
+  if blocked and blocked~=current then parts[#parts+1]=blocked.notice or ("I haven't finished "..requestLabel(blocked).." yet.") end
   for _,entry in ipairs(memory.get("clarifications") or {}) do
     if sameScope(entry,chat) and clarificationOpen(entry) then parts[#parts+1]="I'm waiting for your answer before starting your earlier request."; break end
   end
@@ -2105,6 +3895,10 @@ function on_decision(key, choice, details)
     for _,chat in ipairs(chats) do
       if chat.key==key:gsub("^chat_route:","intent:") then
         if chat.stage=="action" then return end
+        if choice=="chat" and explicitFactSave(chat) then
+          log("casual route contradicted an explicit fact-save instruction; using the normal action path")
+          choice="task"
+        end
         if choice=="task" then
           chat.stage,chat.at="action",tick
           chat.validationError,chat.retryAt=nil,nil
@@ -2138,7 +3932,7 @@ function on_decision(key, choice, details)
     for i, value in ipairs(chats) do
       if value.key == key then
         chat = value
-        chat.missingOutputs=nil
+        chat.missingOutputs=chat.argumentChoice and true or nil
         local text=(chat.text or ""):lower()
         local looked=chat.observed and chat.observed.look
         if choice=="use_chest" and (not chat.category or not (looked and looked.block and looked.block:find("chest",1,true)) or
@@ -2177,6 +3971,17 @@ function on_decision(key, choice, details)
           rejected="the human asked to mine or dig resources from the world; smelt_iron only processes raw iron already supplied and crafting does not mine ore. If no offered action mines it, use unsupported_request"
           choice=""
         end
+        if choice=="mine_ore" then
+          local error,missing
+          if explicitFactSave(chat) then error="the human asked to save a fact, not mine a resource; use the memory action"
+          else error,missing=miningArguments(chat,details) end
+          if missing and miningRequested(chat,choice) then
+            chat.argumentChoice,chat.choice,chat.missingOutputs=choice,choice,true
+          end
+          if error then rejected=error; choice="" end
+        end
+        local siteError=namedSiteError(chat,choice,details)
+        if siteError then rejected=siteError; choice="" end
         -- An answer to an open question continues that request; only an
         -- actual question can be read instead while the request waits.
         if choice=="status" and chat.stage=="action" and chat.followUp and not (chat.text or ""):find("?",1,true) then
@@ -2287,6 +4092,40 @@ function on_decision(key, choice, details)
     if enqueueRequest(chat,order) then say("I'll use our existing chests and place "..(order.count==2 and "a double chest" or crafting.quantity("chest",order.count)).." in the requested spot.") end
     return
   end
+  if choice=='build_portal' then
+    local target,locationSource,question=requestedPlace(chat,details,true)
+    if question then askClarification(chat,question);return end
+    if not target then
+      local home=memory.get('house')
+      if home then target={x=(home.x0+home.x1)/2,y=home.floorY+1,z=(home.z0+home.z1)/2};locationSource='shared base survey' end
+    end
+    if not target then say('I need an observed base or a stated location before choosing a safe portal site.');return end
+    for _,r in ipairs(memory.get('requests') or {}) do
+      if r.kind=='portal' and requestActive(r) then say("I'm keeping the existing portal request and its progress.");return end
+    end
+    if enqueueRequest(chat,{kind='portal',target={x=target.x,y=target.y,z=target.z},exact=locationSource=='explicit coordinates',
+        locationSource=locationSource,source=requestSource(chat)}) then
+      say("I'll check the site and actual shared supplies before building and lighting the portal.")
+    end
+    return
+  end
+  if choice=="build_pasture" then
+    local target,locationSource,question=requestedPlace(chat,details,true)
+    if question then askClarification(chat,question);return end
+    if not target then
+      local home=memory.get('house')
+      if home then target={x=(home.x0+home.x1)/2,y=home.floorY+1,z=(home.z0+home.z1)/2};locationSource='shared base survey' end
+    end
+    if not target then say('I need an observed base or a stated location before choosing a safe pasture site.');return end
+    for _,r in ipairs(memory.get('requests') or {}) do
+      if r.kind=='pasture' and requestActive(r) then say("I'm keeping the existing pasture request and its progress.");return end
+    end
+    if enqueueRequest(chat,{kind='pasture',target={x=target.x,y=target.y,z=target.z},exact=locationSource=='explicit coordinates',
+        locationSource=locationSource,source=requestSource(chat)}) then
+      say("I'll check a safe site and the shared materials, build the enclosure, and lead suitable cows, sheep and chickens into it.")
+    end
+    return
+  end
   if choice=="status" then
     reply("Answer using focused read tools: inspect_storage for stored supplies, inspect_farm for growing crops, "..
       "and inspect_self for current work and completed request/delivery history. Keep stored wheat separate from mature plants. "..
@@ -2330,20 +4169,75 @@ function on_decision(key, choice, details)
       memory.set("capability_requests",gaps)
       log("capability gap requested by "..chat.sender..": "..text)
     end
-    say(mining and (chat.sender..", I can't mine ore underground yet; I can only quarry exposed surface stone. "..
-      "I've noted the mining request. If raw iron is put in our shared storage, I can smelt it.") or
+    say(mining and (chat.sender..", I can gather safely exposed ore at a known mine, but I can't tunnel or explore for new deep ore yet. "..
+      "I've kept the part I can't do as a mining request, rather than treating it as smelting.") or
       (chat.sender..", I don't know how to do that yet."))
+    return
+  end
+  if choice=="prepare_survival" then
+    if enqueueRequest(chat,{kind="survival",source={key=chat.key,messageKey=chat.messageKey,text=chat.text,at=chat.at}}) then
+      say("I'll equip our shared armor and prepare a weapon and food.")
+    end
+    return
+  end
+  if choice=="mine_ore" then
+    if not chat or type(details)~="table" or type(details.mining)~="table" then log("mining action has no validated request context"); return end
+    if chat.targetError then askClarification(chat,chat.targetError); return end
+    local target,locationSource,question
+    local named=type(details.name)=="string" and details.name~=""
+    if chat.target or named or deictic(requestText(chat)) then
+      target,locationSource,question=requestedPlace(chat,details)
+    else
+      local remembered,why=recallLocation("mine entrance",chat.actor or "",(chat.recipient or "")~="")
+      if remembered then target={x=remembered.x,y=remembered.y,z=remembered.z}; locationSource="remembered place "..remembered.key
+      else question=why=="ambiguous" and "Which remembered mine should I use?" or "Where should I look for exposed ore? Tell me a remembered place, coordinates, or here while you are at it." end
+    end
+    if question or not target then askClarification(chat,question or "I couldn't observe the requested mine location."); return end
+    local resources=details.mining or {}
+    local active=0
+    for _,request in ipairs(memory.get("requests") or {}) do if requestActive(request) then active=active+1 end end
+    if active+#resources>MAX_ACTIVE_REQUESTS then say("My request queue is full; please let me finish the accepted work first."); return end
+    local summary={}
+    for _,resource in ipairs(resources) do
+      local request={kind="mine_ore",item=resource.item,family=resource.family,count=resource.count,unit=mining.unit(resource.item),
+        target={x=target.x,y=target.y,z=target.z},placeName=named and details.name or
+          (locationSource and locationSource:match("^remembered") and "the remembered mine entrance" or "the requested site"),locationSource=locationSource,
+        minedBlocks=0,yield={},stored={},source=requestSource(chat)}
+      if not enqueueRequest(chat,request) then return end
+      summary[#summary+1]=mineGoal(request)
+    end
+    say("I'll look for exposed ore at the requested mine, gather "..crafting.join(summary).." with a suitable tool, and store what I collect.")
     return
   end
   if choice=="build_road" then
     local registry=settlement.get()
     local destination=type(details)=="table" and details.name
+    local endpoints=settlement.endpoints()
+    -- An exact known entrance can fill a missing/unrecognized destination.
+    -- Preserve valid typed IDs and reject ambiguous multi-point fallbacks;
+    -- never choose a nearby building from an arbitrary distance threshold.
+    if chat and chat.targetError then askClarification(chat,chat.targetError); return end
+    if chat and chat.target and not endpoints[destination or ""] then
+      local point,pointError=explicitBuildTarget(chat.text or "",true)
+      if not point and not pointError and chat.continues then point,pointError=explicitBuildTarget(chat.continues.text or "",true) end
+      if pointError then askClarification(chat,pointError); return end
+      destination=nil
+      if point and point.x==chat.target.x and point.y==chat.target.y and point.z==chat.target.z then
+        for id,p in pairs(endpoints) do
+          if p.x==point.x and p.y==point.y and p.z==point.z then
+            if destination then askClarification(chat,"More than one remembered destination has that entrance. Which building or farm do you mean?"); return end
+            destination=id
+          end
+        end
+      end
+    end
     for _,request in ipairs(memory.get("requests") or {}) do
-      if request.buildingId==destination and request.status~="done" then
+      local includesRoad=request.kind=="storage_building" or request.kind=="house_building" or request.kind=="farm_building"
+      if includesRoad and request.buildingId==destination and request.status~="done" then
         say("That building job already includes its road. I'm continuing it."); return
       end
     end
-    if not destination or not settlement.endpoints()[destination] then askClarification(chat,"Which remembered building or farm should the road reach?"); return end
+    if not destination or not endpoints[destination] then askClarification(chat,"Which remembered building or farm should the road reach?"); return end
     for _,request in ipairs(memory.get("requests") or {}) do
       if request.kind=="road" and request.destination==destination and request.status~="done" then
         say("I'm already working on that road; I'll continue the same connection."); return
@@ -2495,22 +4389,37 @@ function on_decision(key, choice, details)
     say("I'll use that chest for "..storage.labels[chat.category]..".")
   elseif choice == "maintain_base" then
     memory.set("job", "homestead")
+    if heldByStop(chat) then say("I've kept base upkeep paused while I wait here.");return end
     setMode("idle", "maintaining shared storage and supplies")
     jobs.start("homestead")
     say("I'll tend the existing farms and keep our shared base supplied.")
   elseif choice == "build_house" then
     memory.set("job", "house")
     memory.set("house_tries", nil)
+    if heldByStop(chat) then say("I've kept the house work paused while I wait here.");return end
     jobs.start("house")
     say("I'll work on the house and report any actual material or site problem.")
   elseif choice == "build_farm" then
     memory.set("job", "farm")
+    if heldByStop(chat) then say("I've kept the farm work paused while I wait here.");return end
     jobs.start("farm")
     say("I'll prepare and plant the farm beside the house.")
   elseif choice == "gather_wood" then
-    memory.set("job", "wood")
-    jobs.start("wood", p)
-    say("I'll gather wood, replant the trees and store the logs.")
+    for _,request in ipairs(memory.get("requests") or {}) do
+      if request.kind=="wood" and requestActive(request) and sameScope(request,chat) then
+        request.retryAt=tick;saveRequest(request)
+        if heldByStop(chat) then
+          say("I'm staying here as you asked; I'll continue that wood request when you ask me to resume work.")
+          return
+        end
+        if mode=="stay" or mode=="come" or mode=="follow" then tasks.cancel();setMode("idle","continuing the existing wood request") end
+        say("I'll continue the same wood request, keeping its harvested logs and replanting progress.")
+        return
+      end
+    end
+    if enqueueRequest(chat,{kind="wood",target=chat and chat.observed or p,source=requestSource(chat)}) then
+      say("I'll check shared storage for an axe and replanting supplies before cutting trees.")
+    end
   else
     tasks.cancel()
     memory.set("job", nil)
@@ -2520,7 +4429,8 @@ function on_decision(key, choice, details)
     memory.set("movement_attempts",nil)
     memory.set("movement_retry",nil)
     memory.set("movement_speaker",speaker)
-    memory.set("movement_request",{recipient=chat and chat.recipient,actor=chat and chat.actor,sender=chat and chat.sender})
+    memory.set("movement_request",{recipient=chat and chat.recipient,actor=chat and chat.actor,sender=chat and chat.sender,
+      stopSequence=choice=="stay" and messageSequence(chat) or nil})
     local who = p and p.name or "them"
     if choice == "follow" then
       setMode("follow", "following " .. who)
@@ -2535,7 +4445,46 @@ function on_decision(key, choice, details)
   end
 end
 
-function on_task_done(name, ok)
+-- Settles a request whose executor raised or failed instead of recording an
+-- outcome. Its receipts, route and source stay unchanged; it becomes blocked
+-- with a bounded cooldown and one plain update on its original route. The
+-- detailed error stays in the developer log.
+local FAILED_REQUEST_RETRY=1200
+local MAX_FAILED_REQUEST_RETRY=6000
+
+local function requestFailed(payload,reason)
+  local request=payload and payload.id and loadRequest(payload.id)
+  log("request "..tostring(payload and payload.id).." failed during work: "..tostring(reason))
+  -- A handled blocked result, owner cancellation or already-persisted failure
+  -- must not be overwritten or counted twice if completion is retried.
+  if not request or (request.status~="working" and request.status~="queued") then return end
+  request.failures=(request.failures or 0)+1
+  request.status,request.error,request.blockedAt="blocked","the work stopped unexpectedly",tick
+  local receipt=memory.get("__transfer")
+  if receipt and receipt.retryAt and receipt.retryAt>tick then
+    -- A held transfer receipt already gates all work until it is retried.
+    request.retryAt=tick
+  else
+    request.retryAt=tick+math.min(MAX_FAILED_REQUEST_RETRY,FAILED_REQUEST_RETRY<<math.min(3,request.failures-1))
+  end
+  local notice="I couldn't continue "..requestLabel(request)..
+    ", so I've paused it with its progress kept and will try again shortly."
+  local changed=notice~=request.notice
+  request.notice=notice
+  saveRequest(request)
+  if changed and notifyRequester then
+    pcall(notifyRequester,request.id,(type(request.sender)=="string" and request.sender..", " or "")..notice)
+  end
+end
+
+-- Whether a job checkpoint still owns world blocks or an unconfirmed action.
+local function ownsWork(record)
+  return record.pending~=nil or next(record.temporary or {})~=nil or next(record.excavations or {})~=nil
+end
+
+function on_task_done(name, ok, result, payload)
+  if name=='request' then pasture.stopHolding() end
+  if name=="survival_watch" then return end
   if name == "approach_player" then
     if ok then
       memory.set("movement_blocker",nil)
@@ -2555,24 +4504,60 @@ function on_task_done(name, ok)
     return
   end
   if name == "cleanup" and not ok then memory.set("cleanup_blocked", true) end
-  if name == "cleanup" then return end
+  if name == "cleanup" then
+    -- A failed request's owned blocks are settled; resume the saved base work.
+    local background=memory.get("background_job")
+    if ok and background and not memory.get("__job") then
+      memory.set("background_job",nil); memory.set("__job",background); memory.set("job",background.kind)
+    end
+    return
+  end
   if name == "request" then
-    local background = memory.get("background_job")
-    memory.set("background_job", nil)
-    if background then memory.set("__job", background); memory.set("job", background.kind) end
+    if not ok then requestFailed(payload,result) end
+    local failed=not ok and memory.get("__job")
+    if failed and failed.kind=="request" and ownsWork(failed) then
+      -- Keep the failed checkpoint so cleanup settles its owned blocks before
+      -- other work; the saved background resumes after that.
+      log("keeping the failed request checkpoint for cleanup")
+    else
+      local background = memory.get("background_job")
+      memory.set("background_job", nil)
+      if background then memory.set("__job", background); memory.set("job", background.kind)
+      elseif not ok then memory.set("__job", nil) end
+    end
   end
   setMode("idle", "")
 end
 
 function update()
+  survival.poll()
   if firstUpdate then
     firstUpdate = false
+    pasture.stopHolding()
     if memory.get("job") == "homestead" and mode ~= "idle" then setMode("idle", "maintaining the shared base") end
     local requests = memory.get("requests") or {}
     for _, request in ipairs(requests) do
       if request.status=="done" then request.error,request.notice,request.retryAt,request.blockedAt=nil,nil,nil,nil end
       if request.kind=="smelt_iron" then request.count=nil end
-      if request.status == "blocked" and (request.blockedAt or 0) > tick then request.retryAt, request.blockedAt = tick + 600, tick end
+      if request.status=="blocked" and type(request.retryAt)=="number" then
+        local originalDelay=math.max(0,request.retryAt-(request.blockedAt or request.retryAt))
+        if type(wallClock)=="function" then
+          local now=wallClock()
+          if request.retryClockTick==request.retryAt and type(request.retryClock)=="number" then
+            -- Persisted Unix time survives cold restarts; uptime ticks do not.
+            -- Never extend beyond the recorded backoff if the clock moves back.
+            local remaining=math.min(originalDelay,math.max(0,(request.retryClock-now)*20))
+            request.retryAt=tick+math.ceil(remaining)
+          elseif (request.blockedAt or 0)>tick then
+            -- Old unclocked data has unknown age. Retain its known interval,
+            -- rather than silently replacing a long wait with thirty seconds.
+            request.retryAt=tick+originalDelay
+          end
+          request.retryClock=now+math.max(0,request.retryAt-tick)/20
+          request.retryClockTick=request.retryAt
+        elseif (request.blockedAt or 0)>tick then request.retryAt=tick+originalDelay end
+        if (request.blockedAt or 0)>tick then request.blockedAt=tick end
+      else request.retryClock,request.retryClockTick=nil,nil end
     end
     if #requests > 0 then memory.set("requests", requests) end
     local receipt=memory.get("__transfer")
@@ -2603,18 +4588,34 @@ function update()
   local transfer=memory.get("__transfer")
   local canWork=not transfer or not transfer.retryAt or transfer.retryAt<=tick
   parkUnauthorizedRequests()
+  local nextRequest=not tasks.current() and mode=="idle" and (checkpointRequest() or readyRequest())
   if canWork and tasks.interrupted() then
-    jobs.suspend()
+    if tasks.current()=="request" then
+      -- A request pausing for another keeps its own receipts in the request
+      -- record and the saved background work in background_job. Its checkpoint
+      -- stays current so the next job settles its owned blocks first.
+      local job=memory.get("__job")
+      local paused=job and job.payload and loadRequest(job.payload.id)
+      if paused and paused.status=="working" then paused.status="queued"; saveRequest(paused) end
+      log("pausing request "..tostring(paused and paused.id).." at a safe checkpoint for a higher-priority request")
+      tasks.cancel()
+    else
+      jobs.suspend()
+    end
     local request = readyRequest()
     if request then memory.set("active_chore",nil); jobs.start("request", {id = request.id}) end
-  elseif canWork and not tasks.current() and mode == "idle" and readyRequest() then
+  elseif canWork and nextRequest then
     local background = memory.get("__job")
     if background and (background.kind=="homestead" or background.kind=="wood" or background.kind=="house" or background.kind=="farm") then memory.set("background_job", background) end
     memory.set("active_chore",nil)
-    jobs.start("request", {id = readyRequest().id})
+    jobs.start("request", {id = nextRequest.id})
   end
   if canWork and not tasks.current() then
-    if memory.get("__job") and not memory.get("job") and not memory.get("cleanup_blocked") then
+    local movingPlayer=(mode=="come" or mode=="follow") and findPlayer(memory.get("movement_speaker") or speaker)
+    local approaching=movingPlayer and (distanceTo(movingPlayer.x,movingPlayer.z)>3 or math.abs(me.y-movingPlayer.y)>1.2)
+    if not approaching and not memory.get("__job") and (survival.threat(survival.view) or survival.needsCare()) then
+      jobs.start("survival_watch")
+    elseif memory.get("__job") and (not memory.get("job") or memory.get("__job").kind=="request") and not memory.get("cleanup_blocked") then
       jobs.start("cleanup")
     elseif mode == "idle" then
       if memory.get("job") == "wood" then

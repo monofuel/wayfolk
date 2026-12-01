@@ -1,0 +1,132 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_storage_overflow")
+@PrefixGameTestTemplate(false)
+public class StorageOverflowTests {
+    private static String lua(String name,String code) { return dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name,code); }
+    private static String pos(BlockPos p) { return "{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"}"; }
+    private static void house(GameTestHelper h,int x0,int x1) {
+        for(int x=x0;x<=x1;x++) for(int z=1;z<=5;z++) if(x==x0||x==x1||z==1||z==5)
+            for(int y=1;y<=3;y++) h.setBlock(x,y,z,Blocks.OAK_PLANKS);
+        var door=Blocks.OAK_DOOR.defaultBlockState().setValue(DoorBlock.FACING,Direction.WEST);
+        h.setBlock(x0,1,3,door);h.setBlock(x0,2,3,door.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
+    }
+    private static ListTag items(Container c) {
+        ListTag out=new ListTag();
+        for(int i=0;i<c.getContainerSize();i++) { CompoundTag t=new CompoundTag();t.putInt("slot",i);c.getItem(i).save(t);out.add(t); }
+        return out;
+    }
+    private static int count(String name,Item item,boolean named) {
+        return Folks.get(name).getInventory().items.stream().filter(s->s.is(item)&&s.hasCustomHoverName()==named).mapToInt(ItemStack::getCount).sum();
+    }
+    @GameTest(template="empty16",timeoutTicks=8000)
+    public static void fullHomeUsesExistingSharedStoreWithOwnedPlacementAndReload(GameTestHelper h) {
+        WayfolkTests.floor(h);house(h,1,5);house(h,9,13);
+        BlockPos food=new BlockPos(2,1,2);
+        BlockPos[] kept={food,new BlockPos(4,1,2),new BlockPos(2,1,4),new BlockPos(4,1,4),new BlockPos(10,1,2),new BlockPos(12,1,2)};
+        ListTag[] original=new ListTag[kept.length];
+        for(int k=0;k<kept.length;k++) {
+            h.setBlock(kept[k],Blocks.CHEST);Container c=(Container)h.getBlockEntity(kept[k]);
+            if(k==0) for(int i=0;i<27;i++) c.setItem(i,new ItemStack(Items.WHEAT,64));
+            else { ItemStack s=new ItemStack(Items.BOOK);s.setHoverName(Component.literal("kept fixture "+k));c.setItem(0,s); }
+            original[k]=items(c);
+        }
+        h.setBlock(3,1,3,Blocks.CRAFTING_TABLE);
+        BlockPos o=h.absolutePos(BlockPos.ZERO),a=h.absolutePos(food);
+        String name="O80"+Long.toString(System.nanoTime(),36);
+        h.assertTrue(Folks.spawn(h.getLevel().getServer(),name),"spawn failed");
+        var folk=Folks.get(name);Vec3 at=Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(6,1,7)));
+        folk.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
+        folk.getInventory().setItem(0,new ItemStack(Items.STONE_PICKAXE));
+        folk.getInventory().setItem(1,new ItemStack(Items.WHEAT,8));
+        ItemStack named=new ItemStack(Items.CHEST);named.setHoverName(Component.literal("keep this chest"));folk.getInventory().setItem(2,named);
+        folk.getInventory().setItem(3,new ItemStack(Items.CHEST));
+        folk.getInventory().setItem(4,new ItemStack(Items.OAK_SIGN,2));
+        folk.getInventory().setItem(5,new ItemStack(Items.RAW_IRON,4));
+        ItemStack ingots=new ItemStack(Items.IRON_INGOT,2);ingots.setHoverName(Component.literal("other stock"));folk.getInventory().setItem(6,ingots);
+        StringBuilder setup=new StringBuilder();
+        setup.append("memory.set('house',{x0=").append(o.getX()+1).append(",x1=").append(o.getX()+5).append(",z0=").append(o.getZ()+1).append(",z1=").append(o.getZ()+5).append(",floorY=").append(o.getY()).append(",wood='oak',door='west'})\n");
+        setup.append("local v=settlement.get();local p=housePlan(").append(o.getX()+9).append(',').append(o.getZ()+1).append(',').append(o.getX()+13).append(',').append(o.getZ()+5).append(',').append(o.getY()).append(",'oak','west')\n");
+        setup.append("v.buildings.requested_store_5={id='requested_store_5',purpose='shared storage shed',requestedKind='storage',requestedStorage=true,state='complete',plan=p,footprint={x0=p.x0,x1=p.x1,z0=p.z0,z1=p.z1},entrance=").append(pos(h.absolutePos(new BlockPos(8,1,3)))).append("};memory.set('settlement',v)\n");
+        setup.append("storage.register('food',").append(pos(a)).append(")\n");
+        for(int k=1;k<kept.length;k++) setup.append("storage.register('").append(k%2==0?"stone":"wood").append("',").append(pos(h.absolutePos(kept[k]))).append(")\n");
+        setup.append("memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});memory.set('r80_init',true)\n");
+        String policy="""
+            jobs.register('r80_storage',function()
+              if not memory.get('r80_init') then %s end
+              if not memory.get('r80_supplied') then
+                assert(waitUntil(function() return countItem('^wheat$')>=8 and countItem('^chest$')>=2 end,200),'fixture supplies missing')
+                memory.set('r80_supplied',true)
+              end
+              local pending=memory.get('storage_expansion')
+              if pending and pending.phase=='placed' then
+                local ok,why=storage.expand('food');if not ok then memory.set('r80_failure',tostring(why));return false end
+              end
+              local ok,why=storage.put('food','^wheat$',8)
+              if not ok then memory.set('r80_failure',tostring(why));return false end
+              memory.set('r80_done',true);return true
+            end)
+            local checkpoint=jobs.checkpoint
+            jobs.checkpoint=function(p)
+              checkpoint(p)
+              if p and p.phase=='expanding storage' and not memory.get('r80_hold') then
+                memory.set('r80_hold',true)
+                while not memory.get('r80_release') do checkpoint({phase='retaining confirmed overflow'});coroutine.yield() end
+              end
+            end
+            update=function()
+              if not memory.get('r80_done') and not memory.get('r80_failure') and not tasks.current() then jobs.start('r80_storage') end
+              tasks.step()
+            end
+            """.formatted(setup);
+        String err=dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name,policy);h.assertTrue(err.isEmpty(),"policy: "+err);
+        boolean[] reload={false},released={false};int before=ReloadCoordinator.generation();
+        h.onEachTick(() -> {
+            String failure=lua(name,"memory.get('r80_failure')");
+            if(failure.equals("error: no snapshot yet")) return;
+            h.assertTrue(failure.equals("nil"),"overflow task blocked: "+failure);
+            if(!reload[0]&&lua(name,"memory.get('r80_hold')==true").equals("true")) {reload[0]=true;ReloadCoordinator.request("lua");}
+            if(reload[0]&&!released[0]&&WayfolkTests.reloaded(h,folk,before)) {released[0]=true;lua(name,"memory.set('r80_release',true)");}
+            if(lua(name,"memory.get('r80_done')==true and not tasks.current()").equals("true")) {
+                h.assertTrue(released[0],"confirmed overflow never crossed reload");
+                h.assertTrue(count(name,Items.CHEST,true)==1&&count(name,Items.CHEST,false)==0,"capacity spent a named/reserved chest instead of its plain stack");
+                h.assertTrue(count(name,Items.RAW_IRON,false)==4&&count(name,Items.IRON_INGOT,true)==2,"other-request/custom stock changed");
+                for(int k=0;k<kept.length;k++) h.assertTrue(original[k].equals(items((Container)h.getBlockEntity(kept[k]))),"existing container contents/NBT changed: "+k);
+                String cell=lua(name,"local c=memory.get('storage').food[2];return c.x..','..c.y..','..c.z");
+                String[] xyz=cell.split(",");BlockPos added=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
+                h.assertTrue(added.getX()>o.getX()+9&&added.getX()<o.getX()+13,"capacity did not use the shared annex");
+                Container destination=(Container)h.getLevel().getBlockEntity(added);int wheat=0;
+                for(int i=0;i<destination.getContainerSize();i++) if(destination.getItem(i).is(Items.WHEAT)) wheat+=destination.getItem(i).getCount();
+                h.assertTrue(wheat==8&&count(name,Items.WHEAT,false)==0,"actual overflow delivery not conserved");
+                boolean label=false;
+                for(Direction d:Direction.Plane.HORIZONTAL) if(h.getLevel().getBlockEntity(added.relative(d)) instanceof SignBlockEntity s)
+                    label|=s.getFrontText().getMessage(0,false).getString().equals("Food & Seeds")||s.getFrontText().getMessage(0,false).getString().equals("Food &");
+                h.assertTrue(label,"new capacity lacks its actual food label");
+                h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and memory.get('storage_overflow').food.home=='requested_store_5' and not (memory.get('storage_capacity_needed') or {}).food and memory.get('__transfer')==nil").equals("true"),"assignment/pressure/receipt custody did not survive");
+                System.out.println("PASS storage-overflow actual shared annex/newChest1/labeled/deposited8/reload/old containers fullNBT/raw4+named2+namedChest1 preserved");
+                Folks.despawn(h.getLevel().getServer(),name);h.succeed();
+            }
+        });
+    }
+}

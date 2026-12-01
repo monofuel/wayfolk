@@ -5,7 +5,8 @@ import
 const
   Items = "minecraft:air\nminecraft:compass\nminecraft:clock\nminecraft:iron_ingot\nminecraft:gold_ingot\n" &
     "minecraft:redstone\nminecraft:torch\nminecraft:chest\nminecraft:spruce_planks\nminecraft:glass\n" &
-    "minecraft:cake\nminecraft:milk_bucket\nminecraft:bucket\nminecraft:raw_gold\nminecraft:iron_hoe\nminecraft:furnace"
+    "minecraft:cake\nminecraft:milk_bucket\nminecraft:bucket\nminecraft:raw_gold\nminecraft:iron_hoe\nminecraft:furnace\n" &
+    "minecraft:golden_carrot\nminecraft:bookshelf\nminecraft:oak_leaves\nminecraft:shears"
   Recipes = staticRead("craft_recipes.lua")
   Fixture = staticRead("craft_fixture.lua")
   CapacityFixture = staticRead("craft_capacity_fixture.lua")
@@ -28,6 +29,9 @@ proc step() =
 proc check(code, expected: string) =
   ## Inspect observable state through the protected Lua interface.
   let actual = evalLua("Probe", code)
+  if actual != expected:
+    while policy.pendingLogs() > 0:
+      echo policy.takeLog()
   doAssert actual == expected, code & " => " & actual
 
 proc lua(code: string) =
@@ -172,6 +176,11 @@ check("local d={items={{item='bookshelf',count=1}}}; crafting.correctQuantities(
 check("local d={items={{item='chest',count=1},{item='chest',count=1}}}; crafting.correctQuantities(d,'two chests'); return #d.items..':'..d.items[1].count","1:2")
 check("local d={items={{item='chest',count=64}}}; crafting.correctQuantities(d,'100 chests'); return d.quantityRefusals[1]","chest")
 check("local d={items={{item='chest',count=1}}}; crafting.correctQuantities(d,'zero chests'); return d.quantityRefusals[1]","chest")
+check("local d={items={{item='golden_carrots',count=8},{item='iron_hoes',count=1},{item='torches',count=1}}}; crafting.correctQuantities(d,'one golden carrot, two iron hoes and four torches'); local out,unknown=crafting.requested(d); return #unknown..':'..out[1].item..':'..out[1].count..':'..out[2].count..':'..out[3].count","0:golden_carrot:1:2:4")
+check("local out,unknown=crafting.requested({items={{item='bookshelves',count=2},{item='double_chests',count=1}}}); return #unknown..':'..out[1].item..':'..out[1].count..':'..out[2].item..':'..out[2].count","0:bookshelf:2:chest:2")
+check("return crafting.canonical('minecraft:glass')..':'..crafting.canonical('oak_leaves')..':'..crafting.canonical('shears')","glass:oak_leaves:shears")
+check("local d={items={{item='chests',count=1},{item='chest',count=1}}}; crafting.correctQuantities(d,'two chests'); return #d.items..':'..d.items[1].item..':'..d.items[1].count","1:chest:2")
+check("local out,unknown=crafting.requested({items={{item='invented_gearboxes',count=2},{item='axes',count=1}}}); return #out..':'..#unknown","0:2")
 lua("decide=function(key,instructions,options) offered=options; return true end")
 let tend=intentKey("can you please tend the farm?")
 check("offered.maintain_base~=nil and offered.remember_fact==nil and offered.come==nil","true")
@@ -311,50 +320,54 @@ policy.shutdown()
 
 # Orders larger than one inventory load are crafted and delivered in bounded
 # rounds, keeping the bot's own copy and exact receipts across restart.
-policy.start("")
-addFolk("Probe", 7)
-step()
-lua(Recipes)
-lua("""
-productionUpdate=update; update=function() end
-unstackable={compass=true}
-inventory={{slot=0,item='compass',count=1,own=true},{slot=1,item='torch',count=4}}
-for slot=2,21 do inventory[#inventory+1]={slot=slot,item='dirt',count=64} end
-chests={metals={x=1,y=64,z=1,items={iron_ingot=256,redstone=64}},tools={x=3,y=64,z=1,items={},capacity=20}}
-memory.set('requests',{{id=1,kind='craft',status='queued',sender='monofuel',delivered=0,
-  outputs={{item='compass',count=64,delivered=0}},source={text='make me 64 compasses'}}})
-""")
-lua(CapacityFixture)
-lua("update=productionUpdate")
-runUntil("(chests.tools.items.compass or 0)>=20 and memory.get('requests')[1].status=='blocked'", 20000)
-check("memory.get('requests')[1].outputs[1].delivered", "20")
-check("tostring(ownDelivered)", "nil")
-lua("memory.set('fixtureState',{inventory=inventory,chests=chests,crafts=crafts})")
-requestCheckpoint()
-step()
-let large = policy.exportState()
-policy.shutdown()
-policy.importState(large)
-while not restoreStep(): discard
-lua(Recipes)
-lua("""
-productionUpdate=update; update=function() end
-unstackable={compass=true}
-local state=memory.get('fixtureState')
-inventory,chests=state.inventory,state.chests
-memory.set('fixtureState',nil)
-""")
-lua(CapacityFixture)
-lua("""
-chests.tools.capacity=nil; dropReply=true
-local r=memory.get('requests'); r[1].retryAt=0; memory.set('requests',r)
-update=productionUpdate
-""")
-runUntil("memory.get('requests')[1].status=='done'", 40000)
-check("chests.tools.items.compass..':'..memory.get('requests')[1].outputs[1].delivered", "64:64")
-check("tostring(ownDelivered)", "nil")
-check("local own; for _,s in ipairs(inventory) do if s.item=='compass' then own=s end end; return countItem('^compass$')..':'..tostring(own.own)..':'..own.slot", "1:true:35")
-check("chests.metals.items.iron_ingot+countItem('^iron_ingot$')..':'..chests.metals.items.redstone+countItem('^redstone$')", "0:0")
-check("countItem('^torch$')..':'..countItem('^dirt$')", "4:1280")
-check("memory.get('__transfer')==nil", "true")
-policy.shutdown()
+for capacityRun in 0 ..< 8:
+  policy.start("")
+  addFolk("Probe", 7)
+  step()
+  lua(Recipes)
+  lua("""
+  productionUpdate=update; update=function() end
+  unstackable={compass=true}
+  inventory={{slot=0,item='compass',count=1,own=true},{slot=1,item='torch',count=4}}
+  for slot=2,21 do inventory[#inventory+1]={slot=slot,item='dirt',count=64} end
+  chests={metals={x=1,y=64,z=1,items={iron_ingot=256,redstone=64}},tools={x=3,y=64,z=1,items={},capacity=20}}
+  memory.set('requests',{{id=1,kind='craft',status='queued',sender='monofuel',delivered=0,
+    outputs={{item='compass',count=64,delivered=0}},source={text='make me 64 compasses'}}})
+  """)
+  lua(CapacityFixture)
+  lua("update=productionUpdate")
+  runUntil("(chests.tools.items.compass or 0)>=20 and memory.get('requests')[1].status=='blocked'", 20000)
+  check("memory.get('requests')[1].outputs[1].delivered", "20")
+  check("tostring(ownDelivered)", "nil")
+  lua("memory.set('fixtureState',{inventory=inventory,chests=chests,crafts=crafts})")
+  requestCheckpoint()
+  step()
+  let large = policy.exportState()
+  policy.shutdown()
+  policy.importState(large)
+  while not restoreStep(): discard
+  lua(Recipes)
+  lua("""
+  productionUpdate=update; update=function() end
+  unstackable={compass=true}
+  local state=memory.get('fixtureState')
+  inventory,chests=state.inventory,state.chests
+  memory.set('fixtureState',nil)
+  """)
+  lua(CapacityFixture)
+  lua("""
+  chests.tools.capacity=nil; dropReply=true
+  local r=memory.get('requests'); r[1].retryAt=0; memory.set('requests',r)
+  update=productionUpdate
+  """)
+  runUntil("memory.get('requests')[1].status=='done'", 40000)
+  if evalLua("Probe", "chests.tools.items.compass..':'..memory.get('requests')[1].outputs[1].delivered") != "64:64":
+    echo "capacity reload ledger: ", evalLua("Probe", "local r=memory.get('requests')[1]; return tostring(crafts)..' crafts / '..tostring(countItem('^compass$'))..' carried / '..tostring(r.outputs[1].craftTarget)..' target / '..tostring(r.outputs[1].planDelivered)..' planDelivered / '..tostring(memory.get('__transfer'))..' transfer / '..tostring(ownDelivered)..' ownDelivered'")
+    echo evalLua("Probe", "table.concat(memory.get('fixtureTransferLedger') or {},' | ')")
+  check("chests.tools.items.compass..':'..memory.get('requests')[1].outputs[1].delivered", "64:64")
+  check("tostring(ownDelivered)", "nil")
+  check("local own; for _,s in ipairs(inventory) do if s.item=='compass' then own=s end end; return countItem('^compass$')..':'..tostring(own.own)..':'..own.slot", "1:true:35")
+  check("chests.metals.items.iron_ingot+countItem('^iron_ingot$')..':'..chests.metals.items.redstone+countItem('^redstone$')", "0:0")
+  check("countItem('^torch$')..':'..countItem('^dirt$')", "4:1280")
+  check("memory.get('__transfer')==nil", "true")
+  policy.shutdown()

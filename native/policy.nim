@@ -464,6 +464,7 @@ proc luaDecide(L: PState): cint {.cdecl.} =
   ## decide(key, instructions, options, state, extract?) -> true if a request was sent.
   ## `extract.items` asks for at most that many typed item IDs and counts.
   ## `extract.name` requests a bounded name, validated by the consuming skill.
+  ## `extract.requiredItems` keeps a validated action's argument retry nonempty.
   let key = L.toString(1)
   if key.len notin 1 .. 128 or cur.pending.len >= 16:
     raise newException(ValueError, "invalid decision key or too many pending decisions")
@@ -497,6 +498,11 @@ proc luaDecide(L: PState): cint {.cdecl.} =
       raise newException(ValueError, "decision item extraction must request between one and " &
         $decide.MaxRequestedItems & " items")
     job.itemSlots = slots.int
+    discard L.getfield(5,"requiredItems")
+    job.requiredItems=L.toBool(-1)
+    L.pop()
+    if job.requiredItems and job.itemSlots==0:
+      raise newException(ValueError,"required item extraction needs item slots")
   try:
     decide.ask(job)
     cur.pending.add key
@@ -578,6 +584,28 @@ proc luaInspect(L: PState): cint {.cdecl.} =
 proc luaInspectInventory(L: PState): cint {.cdecl.} =
   ## Request current carried stack metadata without changing the snapshot ABI.
   L.enqueueInteraction("inventory", "")
+
+proc luaSurvival(L:PState):cint {.cdecl.} =
+  ## Observe actual equipment, food, health and nearby hostile mobs.
+  L.enqueueInteraction("survival", "")
+
+proc luaLivestock(L:PState):cint {.cdecl.} =
+  ## Observe bounded loaded cows, sheep and chickens without claiming ownership.
+  L.enqueueInteraction("livestock", "")
+
+proc luaUseHeld(L:PState):cint {.cdecl.} =
+  ## Use a selected held armor or food item through normal Minecraft mechanics.
+  let payload=L.toJson(1)
+  if payload.kind!=JObject: raise newException(ValueError,"held item use must be an object")
+  L.enqueueInteraction("useHeld",$payload)
+
+proc luaAttackEntity(L:PState):cint {.cdecl.} =
+  ## Request a normal charged melee swing against a visible nearby hostile.
+  let number=L.toNumber(1)
+  if number<1 or number>float64(int32.high): raise newException(ValueError,"invalid hostile entity id")
+  let id=int64(number)
+  if float64(id)!=number: raise newException(ValueError,"hostile entity id must be an integer")
+  L.enqueueInteraction("attackEntity",$(%*{"id":id}))
 
 proc luaMinecraftPath(L: PState): cint {.cdecl.} =
   ## Ask Minecraft's server-thread pathfinder for collision-aware walking nodes.
@@ -899,6 +927,10 @@ proc registerApi(L: PState) =
   L.setFn("craft", luaCraftRecipe)
   L.setFn("chooseName",luaChooseName)
   L.setFn("inventory",luaInspectInventory)
+  L.setFn("survival",luaSurvival)
+  L.setFn("livestock",luaLivestock)
+  L.setFn("useHeld",luaUseHeld)
+  L.setFn("attackEntity",luaAttackEntity)
   L.setFn("path",luaMinecraftPath)
   L.setglobal("query")
   L.createtable(0, 3)
@@ -1804,6 +1836,10 @@ proc pushWorld(L: PState, playerCount: int) =
     L.setglobal("inventory")
 
   let dropCount = clamp(world.read[:int32](s + FolkDropCount).int, 0, MaxDrops)
+  # This flag must exist even when an initially empty drop table hits the
+  # unchanged-data cache. Saturation is unknown, never proof of absence.
+  L.pushbool(dropCount < MaxDrops)
+  L.setglobal("dropsComplete")
   let dropsHash = regionHash(s + FolkDropCount, 4) !& regionHash(s + FolkDrops, dropCount * DropSize)
   if dropsHash != cur.dropsHash or not L.isGlobalTable("drops"):
     cur.dropsHash = dropsHash

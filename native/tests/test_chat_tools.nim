@@ -111,6 +111,9 @@ proc step() =
   policy.tick(world,actions)
   while policy.pendingQueries()>0:
     let query=policy.takeQuery()
+    if query.kind=="survival":
+      policy.queryResult(query.id,query.folk,$(%*{"ok":true,"health":20,"maxHealth":20,"food":20,"equipment":{},"hostiles":[]}))
+      continue
     if query.kind=="recipe":
       let item=parseJson(query.name)["item"].getStr
       if item=="wheat":

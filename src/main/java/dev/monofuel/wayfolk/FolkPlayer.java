@@ -390,6 +390,47 @@ public class FolkPlayer extends ServerPlayer {
                             swing(InteractionHand.MAIN_HAND, true);
                         }
                     }
+                    case "setGate" -> {
+                        if (!(state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock))
+                            throw new IllegalArgumentException("the remembered gate is missing");
+                        if (!request.has("open") || !request.get("open").isJsonPrimitive() || !request.getAsJsonPrimitive("open").isBoolean())
+                            throw new IllegalArgumentException("gate state must be true or false");
+                        if (!request.has("block") || !request.get("block").isJsonPrimitive() || !request.getAsJsonPrimitive("block").isString())
+                            throw new IllegalArgumentException("the observed gate type is required");
+                        String expected=request.get("block").getAsString();
+                        var actual=BuiltInRegistries.BLOCK.getKey(state.getBlock());
+                        if (!expected.equals(actual.getPath()) && !expected.equals(actual.toString()))
+                            throw new IllegalArgumentException("the remembered gate changed");
+                        boolean wanted=request.get("open").getAsBoolean();
+                        if (wanted && request.has("closedPeers")) {
+                            var peers=request.getAsJsonArray("closedPeers");
+                            if (peers.isEmpty() || peers.size()>3) throw new IllegalArgumentException("invalid airlock peer set");
+                            for(var element:peers) {
+                                var peer=element.getAsJsonObject();
+                                var at=new BlockPos(peer.get("x").getAsInt(),peer.get("y").getAsInt(),peer.get("z").getAsInt());
+                                if(at.equals(pos) || at.distManhattan(pos)>8 || !level.hasChunkAt(at))
+                                    throw new IllegalArgumentException("airlock peer is outside the observed gate pair");
+                                var ps=level.getBlockState(at);
+                                var type=BuiltInRegistries.BLOCK.getKey(ps.getBlock());
+                                String expectedPeer=peer.get("block").getAsString();
+                                if(!(ps.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock)
+                                    || (!expectedPeer.equals(type.getPath()) && !expectedPeer.equals(type.toString()))
+                                    || ps.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN))
+                                    throw new IllegalArgumentException("the other airlock barrier is not closed");
+                            }
+                        }
+                        if (!wanted && state.getValue(net.minecraft.world.level.block.FenceGateBlock.POWERED))
+                            throw new IllegalArgumentException("the gate is held open by redstone");
+                        if (state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)!=wanted) {
+                            if (!wanted && !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class,
+                                new net.minecraft.world.phys.AABB(pos).expandTowards(0,0.5,0),entity->entity.isAlive()).isEmpty())
+                                throw new IllegalArgumentException("the gate opening is occupied");
+                            gameMode.useItemOn(this,level,getMainHandItem(),InteractionHand.MAIN_HAND,target);
+                            swing(InteractionHand.MAIN_HAND,true);
+                            if (level.getBlockState(pos).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)!=wanted)
+                                throw new IllegalStateException("the gate did not reach the requested state");
+                        }
+                    }
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
                     case "harvest" -> {
                         if (!(state.getBlock() instanceof CropBlock crop) || !crop.isMaxAge(state)) {
@@ -429,9 +470,16 @@ public class FolkPlayer extends ServerPlayer {
             }
             result.addProperty("ok", true);
             result.addProperty("block", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+            if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)) {
+                result.addProperty("facing", state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING).getSerializedName());
+            }
             result.addProperty("light", level.getMaxLocalRawBrightness(pos));
             if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
                 result.addProperty("open", state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
+            }
+            if (state.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock) {
+                result.addProperty("open",state.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN));
+                result.addProperty("powered",state.getValue(net.minecraft.world.level.block.FenceGateBlock.POWERED));
             }
             if (state.getBlock() instanceof net.minecraft.world.level.block.SlabBlock) {
                 result.addProperty("slabType", state.getValue(net.minecraft.world.level.block.SlabBlock.TYPE).getSerializedName());
@@ -441,6 +489,7 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("age", crop.getAge(state));
                 result.addProperty("maxAge", crop.getMaxAge());
             }
+            if (state.is(net.minecraftforge.common.Tags.Blocks.ORES)) addOreFacts(result, level, pos, state);
             if (level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace) {
                 var data=furnace.saveWithFullMetadata();
                 result.addProperty("burnTicks",Math.max(0,data.getShort("BurnTime")));
@@ -463,7 +512,7 @@ public class FolkPlayer extends ServerPlayer {
                     entry.addProperty("maxCount", stack.getMaxStackSize());
                     entry.addProperty("damage", stack.getDamageValue());
                     entry.addProperty("maxDamage", stack.getMaxDamage());
-                    entry.addProperty("custom", stack.hasTag() && !(stack.isDamageableItem() && stack.getTag().size() == 1 && stack.getTag().contains("Damage")));
+                    entry.addProperty("custom", Survival.custom(stack));
                     items.add(entry);
                 }
                 result.add("items", items);
@@ -482,6 +531,76 @@ public class FolkPlayer extends ServerPlayer {
             result.addProperty("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
         return result.toString();
+    }
+
+    /** Vanilla digging tools, lowest tier first, checked against an observed block. */
+    private static final Item[] HARVEST_TOOLS = {
+        Items.WOODEN_PICKAXE, Items.STONE_PICKAXE, Items.IRON_PICKAXE, Items.GOLDEN_PICKAXE, Items.DIAMOND_PICKAXE, Items.NETHERITE_PICKAXE,
+        Items.WOODEN_SHOVEL, Items.STONE_SHOVEL, Items.IRON_SHOVEL, Items.GOLDEN_SHOVEL, Items.DIAMOND_SHOVEL, Items.NETHERITE_SHOVEL,
+        Items.WOODEN_AXE, Items.STONE_AXE, Items.IRON_AXE, Items.GOLDEN_AXE, Items.DIAMOND_AXE, Items.NETHERITE_AXE,
+        Items.WOODEN_HOE, Items.STONE_HOE, Items.IRON_HOE, Items.GOLDEN_HOE, Items.DIAMOND_HOE, Items.NETHERITE_HOE,
+    };
+
+    /**
+     * Mining facts for one observed ore (block tag forge:ores): its forge ore
+     * kinds, which plain vanilla tools the game accepts for its drops, the item
+     * identities its loot table yields with such a tool, and whether removing
+     * it could release fluid, drop a falling block or detach a neighbour.
+     * These are server observations; Lua never guesses tool or drop rules.
+     */
+    private void addOreFacts(JsonObject result, ServerLevel level, BlockPos pos, BlockState state) {
+        result.addProperty("ore", true);
+        JsonArray kinds = new JsonArray();
+        state.getTags().forEach(tag -> {
+            ResourceLocation id = tag.location();
+            if (id.getNamespace().equals("forge") && id.getPath().startsWith("ores/")) kinds.add(id.getPath().substring(5));
+        });
+        result.add("oreKinds", kinds);
+        boolean requires = state.requiresCorrectToolForDrops();
+        result.addProperty("requiresTool", requires);
+        JsonArray harvest = new JsonArray();
+        ItemStack sample = ItemStack.EMPTY;
+        for (Item tool : HARVEST_TOOLS) {
+            ItemStack stack = new ItemStack(tool);
+            if (stack.isCorrectToolForDrops(state)) {
+                harvest.add(BuiltInRegistries.ITEM.getKey(tool).getPath());
+                if (sample.isEmpty()) sample = stack;
+            }
+        }
+        result.add("harvestTools", harvest);
+        if (!requires || !sample.isEmpty()) {
+            JsonArray drops = new JsonArray();
+            var loot = new net.minecraft.world.level.storage.loot.LootParams.Builder(level)
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_STATE, state)
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.ORIGIN, net.minecraft.world.phys.Vec3.atCenterOf(pos))
+                .withParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.TOOL, requires ? sample : ItemStack.EMPTY)
+                .withOptionalParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.BLOCK_ENTITY, level.getBlockEntity(pos))
+                .withOptionalParameter(net.minecraft.world.level.storage.loot.parameters.LootContextParams.THIS_ENTITY, this)
+                .create(net.minecraft.world.level.storage.loot.parameters.LootContextParamSets.BLOCK);
+            // A read must not advance the world's loot RNG. This private,
+            // fixed seed samples identities only; actual mining supplies yield.
+            var table = level.getServer().getLootData().getLootTable(state.getBlock().getLootTable());
+            for (ItemStack drop : table.getRandomItems(loot, 1L)) {
+                var id = new com.google.gson.JsonPrimitive(BuiltInRegistries.ITEM.getKey(drop.getItem()).getPath());
+                if (!drop.isEmpty() && !drops.contains(id)) drops.add(id);
+            }
+            result.add("oreDrops", drops);
+        }
+        result.addProperty("oreItem", BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).getPath());
+        boolean fluid = !state.getFluidState().isEmpty(), stable = true;
+        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values()) {
+            BlockPos at = pos.relative(direction);
+            if (!level.hasChunkAt(at)) { stable = false; continue; }
+            BlockState neighbor = level.getBlockState(at);
+            if (!neighbor.getFluidState().isEmpty()) fluid = true;
+            if (!neighbor.isAir() && (!neighbor.isCollisionShapeFullBlock(level, at)
+                    || neighbor.getBlock() instanceof net.minecraft.world.level.block.FallingBlock || level.getBlockEntity(at) != null)) {
+                stable = false;
+            }
+        }
+        result.addProperty("fluidAdjacent", fluid);
+        result.addProperty("fallingAbove", level.getBlockState(pos.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock);
+        result.addProperty("neighborsStable", stable);
     }
 
     private int transfer(BlockPos pos, JsonObject request) {
@@ -505,11 +624,25 @@ public class FolkPlayer extends ServerPlayer {
         if (fromSlot < -1 || fromSlot >= getInventory().items.size() || (withdraw && fromSlot != -1)) {
             throw new IllegalArgumentException("invalid carried source slot");
         }
+        boolean requirePlain = false;
+        if (request.has("requirePlain")) {
+            var flag = request.get("requirePlain");
+            if (!flag.isJsonPrimitive() || !flag.getAsJsonPrimitive().isBoolean()) {
+                throw new IllegalArgumentException("ordinary-stack filter must be a boolean");
+            }
+            requirePlain = flag.getAsBoolean();
+        }
+        if (requirePlain && (withdraw ? slot : fromSlot) < 0) {
+            throw new IllegalArgumentException("ordinary transfer needs an exact source slot");
+        }
         for (int i = 0; i < (withdraw ? container.getContainerSize() : getInventory().items.size()) && remaining > 0; i++) {
             if (withdraw && slot >= 0 && i != slot) continue;
             if (!withdraw && fromSlot >= 0 && i != fromSlot) continue;
             ItemStack source = withdraw ? container.getItem(i) : getInventory().items.get(i);
-            if (!source.is(item)) continue;
+            if (!source.is(item) || (requirePlain && Survival.custom(source))) {
+                if (requirePlain) throw new IllegalArgumentException("the selected ordinary source changed; stock was left in place");
+                continue;
+            }
             ItemStack moving = source.copy();
             int offered = Math.min(remaining, source.getCount());
             moving.setCount(offered);

@@ -32,9 +32,18 @@ function carry(item,n)
   end
   if n>0 then inventory[#inventory+1]={slot=#inventory,item=item,count=n} end
 end
+-- These controlled stacks are ordinary supplies. Report their current slots
+-- through the same observation API the executor uses to protect custom stock.
+inspectInventory=function()
+  local items={}
+  for _,s in ipairs(inventory) do
+    items[#items+1]={slot=s.slot,item=s.item,count=s.count,custom=false}
+  end
+  return {items=items}
+end
 local function view(items)
   local stacks={}
-  for item,n in pairs(items) do if n>0 then stacks[#stacks+1]={item=item,count=n} end end
+  for item,n in pairs(items) do if n>0 then stacks[#stacks+1]={slot=#stacks,item=item,count=n,custom=false} end end
   return {block='chest',items=stacks}
 end
 approachContainer=function(x,y,z) visits[#visits+1]=x; me.x,me.z=x,z; return true end
@@ -49,7 +58,7 @@ inspectBlock=function(x,y,z)
     end
   end
   local items={}
-  for slot,s in pairs(furnace) do if s.count>0 then items[#items+1]={slot=slot,item=s.item,count=s.count} end end
+  for slot,s in pairs(furnace) do if s.count>0 then items[#items+1]={slot=slot,item=s.item,count=s.count,custom=false} end end
   return {block='furnace',items=items}
 end
 interactBlock=function(action,x,y,z,r)
@@ -108,6 +117,17 @@ jobs.start('upkeep_fixture',{})
   doAssert evalLua("Probe","memory.get('metal_batch')==nil and memory.get('__transfer')==nil")=="true"
   doAssert evalLua("Probe","countItem('^torch$')")=="4"
   doAssert evalLua("Probe","metalStores")=="1","completed ingots were not stored as one batch"
+  let startupReserve=evalLua("Probe","""
+inventory={{slot=0,item='copper_ingot',count=4}}
+memory.set('metal_batch',{startup=true,output='copper_ingot',remaining=0,collected=1})
+memory.set('requests',{{id=99,kind='craft',status='blocked',outputs={{item='clock',count=1,ingredientReserve={copper_ingot=3}}}}})
+assert(storage.reserved('copper_ingot')==4,'startup output and other ingredients overlap')
+assert(storage.sortInventory())
+assert(countItem('^copper_ingot$')==4 and chests['2,64,0'].copper_ingot==8,'sorting moved allocated startup or request supplies')
+memory.set('metal_batch',nil);memory.set('requests',nil)
+return true
+""")
+  doAssert startupReserve=="true",startupReserve
   let search=evalLua("Probe","""
 inventory={}; me.x,me.z=0,0
 local moves=0

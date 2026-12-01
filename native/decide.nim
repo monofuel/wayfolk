@@ -18,6 +18,7 @@ type
     folk*, key*, instructions*, state*: string
     options*: seq[tuple[key, description: string]]
     itemSlots*: int
+    requiredItems*: bool
     nameField*: bool
     generation*: int
 
@@ -44,6 +45,8 @@ proc `%`(value: tuple[key, description: string]): JsonNode =
 
 proc requestBody*(model, reasoning: string, job: DecisionJob): string =
   ## Build a structured chat-completion decision, with requested items when the job asks for them.
+  if job.requiredItems and job.itemSlots<=0:
+    raise newException(ValueError,"required item extraction needs item slots")
   # Keep offered-key validation in parseDecision: local enum-constrained decoding
   # selected the first option for unrelated requests in the permutation check.
   var described = ""
@@ -92,6 +95,8 @@ proc requestBody*(model, reasoning: string, job: DecisionJob): string =
         }
       }
     }
+    if job.requiredItems:
+      schema["properties"]["items"]["minItems"] = %1
   if job.nameField:
     let schema=body["response_format"]["json_schema"]["schema"]
     schema["required"].add %"name"
@@ -134,6 +139,8 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
     raise newException(ValueError, "decision model omitted requested items")
   if items.len > job.itemSlots:
     raise newException(ValueError, "decision model returned too many requested items")
+  if job.requiredItems and items.len == 0:
+    raise newException(ValueError, "the selected action requires at least one requested item and quantity")
   var
     valid = newJArray()
     malformed = 0
@@ -148,6 +155,8 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
       inc malformed
       continue
     valid.add %*{"item": name, "count": count.getInt}
+  if job.requiredItems and valid.len == 0:
+    raise newException(ValueError, "the selected action requires at least one valid item ID and positive quantity")
   details["items"]=valid
   details["malformed"]= %malformed
   result.details = $details
@@ -408,6 +417,7 @@ proc importState*(node: JsonNode) =
   for value in node["jobs"]:
     let stored = value.copy()
     if not stored.hasKey("itemSlots"): stored["itemSlots"] = %0
+    if not stored.hasKey("requiredItems"): stored["requiredItems"] = %false
     if not stored.hasKey("nameField"): stored["nameField"] = %false
     var job = stored.to(DecisionJob)
     job.generation = generation

@@ -139,6 +139,16 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     result.context["identity"]= %request.folk
     result.context["position"]=position
     result.context["inventory"]=inventory
+    let survival=memory.field("survival_state")
+    if survival.kind==JObject:
+      result.context["survival"]=survival.copy()
+      let observed=survival.field("at").getBiggestInt
+      result.context["survival"]["fresh"]= %(observed<=tick and tick-observed<=60)
+    result.context["survival_blocker"]=memory.field("survival_blocker").copy()
+    let blocker=result.context["survival_blocker"]
+    if blocker.kind==JObject:
+      let observed=blocker.field("at").getBiggestInt
+      blocker["fresh"]= %(observed<=tick and tick-observed<=600)
     result.context["mode"]=if playerMovement: %mode
       elif job.kind==JObject:
         (if job.field("phase").getStr=="resting": %"waiting" else: %"working")

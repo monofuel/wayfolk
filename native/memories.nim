@@ -295,7 +295,7 @@ proc tools*(access: string): JsonNode =
     "parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"}},"required":["query"]}}]
   if access=="remember":
     result.add %*{"type":"function","name":"remember_fact",
-      "description":"Save or correct an explicitly requested memory. Use a short stable key and the fact's content. Use private scope only in private chat. Remember locations only from supplied coordinates or observed speaker context; inspect_self is the bot's own position. Success confirms a durable write.",
+      "description":"Save or correct an explicitly requested memory. Use a short stable key and the fact's content. Private scope requires private chat, and facts taught in private chat are always saved privately; the result reports the saved scope. Remember locations only from supplied coordinates or observed speaker context; inspect_self is the bot's own position. Success confirms a durable write.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"},"scope":{"type":"string","enum":["shared","private"]},
         "here":{"type":"boolean","description":"True when the fact names the speaker's current position (here, this place, this is our X). The server attaches the captured speaker coordinates; never type coordinates that were not supplied."}},"required":["key","value","scope"]}}
   if access=="forget":
@@ -339,11 +339,12 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     if (tool!="remember_fact" or access!="remember") and (tool!="forget_fact" or access!="forget"):
       raise newException(ValueError,"this message did not authorize changing memories")
     let key=checkedText(arguments,"key",128)
-    let scope=checkedText(arguments,"scope",16)
-    if scope notin ["shared","private"]: raise newException(ValueError,"invalid memory scope")
-    if scope=="private" and not privateChannel: raise newException(ValueError,"ask privately to change private memories")
-    if tool=="remember_fact" and privateChannel and scope!="private":
-      raise newException(ValueError,"memories taught privately must remain private")
+    let requested=checkedText(arguments,"scope",16)
+    if requested notin ["shared","private"]: raise newException(ValueError,"invalid memory scope")
+    if requested=="private" and not privateChannel: raise newException(ValueError,"ask privately to change private memories")
+    # The authenticated channel, not the model's proposal, decides persistence:
+    # a fact taught in private chat is always stored privately for its sender.
+    let scope=if tool=="remember_fact" and privateChannel: "private" else: requested
     var existing= -1
     for index,fact in facts.elems:
       if fact["owner"].getStr==actor and fact["scope"].getStr==scope and fact["key"].getStr.toLowerAscii==key.toLowerAscii:
@@ -389,6 +390,7 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     persist(path,store)
     publish(path,store)
     result= %*{"ok":true,"saved":true,"durable":true,"key":key,"value":value,"scope":scope}
+    if scope!=requested: result["note"]= %"taught in private chat, so saved privately for this player only"
     if location!=nil: result["location"]=location
 
 proc locate*(directory, folk, actor: string, privateChannel: bool, name: string): JsonNode =

@@ -57,12 +57,21 @@ public final class Queries {
                         entry.addProperty("count", stack.getCount());
                         entry.addProperty("damage", stack.getDamageValue());
                         entry.addProperty("maxDamage", stack.getMaxDamage());
+                        if(stack.isEdible()) entry.addProperty("nutrition",stack.getItem().getFoodProperties().getNutrition());
                         entry.addProperty("custom", stack.hasTag() && !(stack.isDamageableItem() && stack.getTag().size() == 1 && stack.getTag().contains("Damage")));
                         items.add(entry);
                     }
                     reply.addProperty("ok", true);
                     reply.add("items", items);
                     result = reply.toString();
+                } else if (folk != null && q.getKind().equals("survival")) {
+                    result=Survival.inspect(folk);
+                } else if (folk != null && q.getKind().equals("livestock")) {
+                    result=Livestock.inspect(folk);
+                } else if (folk != null && q.getKind().equals("useHeld")) {
+                    result=Survival.useHeld(folk,q.getName());
+                } else if (folk != null && q.getKind().equals("attackEntity")) {
+                    result=Survival.attack(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("craft")) {
                     result = folk.craftRequest(q.getName());
                 } else if (folk != null && q.getKind().equals("chooseName")) {
@@ -175,6 +184,10 @@ public final class Queries {
                 double feetY=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(node.x,node.y,node.z));
                 n.addProperty("y",feetY);
                 n.addProperty("water",level.getFluidState(BlockPos.containing(node.x,feetY,node.z)).is(net.minecraft.tags.FluidTags.WATER));
+                BlockPos feet=BlockPos.containing(node.x,feetY,node.z);
+                var gate=level.getBlockState(feet);
+                if(gate.getBlock() instanceof net.minecraft.world.level.block.FenceGateBlock
+                    && gate.getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)) n.addProperty("gateY",feet.getY());
                 nodes.add(n);
             }
             context.discard();

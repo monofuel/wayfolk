@@ -675,8 +675,21 @@ public class WayfolkTests {
         folk.getInventory().add(new ItemStack(Items.STONE_AXE));
         folk.getInventory().setItem(20,new ItemStack(Items.DIRT,8));
         boolean[] requested = {false};
+        String[] ledger = {""};
         int before = dev.monofuel.wayfolk.ReloadCoordinator.generation();
         h.succeedWhen(() -> {
+            StringBuilder drops = new StringBuilder();
+            for (var item : h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
+                    new net.minecraft.world.phys.AABB(base).inflate(12), net.minecraft.world.entity.Entity::isAlive)) {
+                if (item.getItem().is(Items.OAK_LOG)) drops.append(item.getId()).append(':').append(item.getItem().getCount())
+                    .append('@').append(item.position()).append(';');
+            }
+            String state=count(name,Items.OAK_LOG)+"|"+folk.position()+"|"+drops;
+            if (!state.equals(ledger[0])) {
+                ledger[0]=state;
+                org.slf4j.LoggerFactory.getLogger("WayfolkTreeLedger").info("tree reload ledger tick={} inventory={} position={} drops={}",
+                    h.getTick(),count(name,Items.OAK_LOG),folk.position(),drops);
+            }
             if (!requested[0] && h.getLevel().getBlockState(folk.blockPosition().below()).is(Blocks.DIRT) && folk.onGround()) {
                 requested[0]=true;
                 dev.monofuel.wayfolk.ReloadCoordinator.request("native");
@@ -1642,7 +1655,8 @@ public class WayfolkTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "streetlights")
+    // The unchanged long approach reaches x=31: own that whole test area.
+    @GameTest(template = "empty32x16", timeoutTicks = 6000, batch = "streetlights")
     public static void fenceTorchPostsKeepRoadClearAcrossReload(GameTestHelper h) {
         floor(h);
         var forced=new java.util.HashSet<net.minecraft.world.level.ChunkPos>();

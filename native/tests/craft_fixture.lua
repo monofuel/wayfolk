@@ -21,6 +21,19 @@ function carry(item,delta)
   end
 end
 local function chestAt(x,y,z) for _,c in pairs(chests) do if c.x==x and c.y==y and c.z==z then return c end end end
+-- These fixture source maps contain explicitly plain items. Model the actual
+-- bridge's slot/custom fields; absent production metadata remains unknown.
+inspectBlock=function(x,y,z)
+  local c=chestAt(x,y,z);if not c then return nil,'fixture source unavailable' end
+  local names,items={},{}
+  for item,count in pairs(c.items) do if count>0 then names[#names+1]=item end end
+  table.sort(names)
+  for _,item in ipairs(names) do
+    local left=c.items[item]
+    while left>0 do local n=math.min(64,left);items[#items+1]={slot=#items,item=item,count=n,custom=false};left=left-n end
+  end
+  return {ok=true,block='chest',items=items}
+end
 storage.transfer=function(chest,item,direction,count)
   local c=chestAt(chest.x,chest.y,chest.z)
   local moved=math.min(count,c.items[item] or 0)
@@ -46,6 +59,14 @@ lookupRecipe=function(item,candidates)
   if item=='compass' then return compass end
   if item=='clock' then return clock end
   return {complete=true,remainders_reported=true,recipes={}}
+end
+-- The simulated inventory supplies the same explicit plain/custom metadata
+-- as the live bridge; missing production metadata is never assumed plain.
+inspectInventory=function()
+  waitTicks(1)
+  local items={}
+  for _,s in ipairs(inventory) do items[#items+1]={slot=s.slot,item=s.item,count=s.count,custom=s.custom==true,damage=0,maxDamage=0} end
+  return {ok=true,items=items}
 end
 crafts={}
 craftRecipe=function(recipe,output,use)

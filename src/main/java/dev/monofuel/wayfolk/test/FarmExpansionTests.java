@@ -156,6 +156,12 @@ public final class FarmExpansionTests {
      */
     @GameTest(template = "empty16", timeoutTicks = 8000, batch = "farm_expansion")
     public static void enlargeIrrigatedFarmAcrossReload(GameTestHelper h) {
+        runExpansion(h, false);
+    }
+
+    /** Same real farm/conservation checks, with reload forced after the domain
+     * callback returns but before its post-work cleanup can retire the job. */
+    public static void runExpansion(GameTestHelper h, boolean lateCleanup) {
         arena(h, true);
         h.setBlock(12, 0, 7, Blocks.WATER);
         for (int x = 7; x <= 11; x++) for (int z = 0; z <= 2; z++) if (x == 7 || x == 11 || z == 0 || z == 2)
@@ -171,7 +177,25 @@ public final class FarmExpansionTests {
         h.runAfterDelay(5, () -> {
             plantOldWheat(h);
             ((Container) h.getBlockEntity(new BlockPos(2, 1, 3))).setItem(0, new ItemStack(Items.WHEAT_SEEDS, 8));
-            name[0] = spawn(h, new BlockPos(4, 1, 5), jobPolicy("farm_expansion", fixture(h)));
+            String body = fixture(h);
+            String policy = jobPolicy("farm_expansion", body);
+            if (lateCleanup) {
+                body = "memory.set('domain_runs',(memory.get('domain_runs') or 0)+1)\n"
+                    + body.replace("return true", "memory.set('domain_finished',true); return true");
+                policy = jobPolicy("farm_expansion", body)
+                    + "local reconcile=jobs.reconcile\n"
+                    + "jobs.reconcile=function(record,depth)\n"
+                    + " if memory.get('domain_finished') and not memory.get('cleanup_released') then\n"
+                    + "  if not memory.get('late_cleanup') then\n"
+                    + "   local function size(t) local n=0; for _ in pairs(t or {}) do n=n+1 end; return n end\n"
+                    + "   local j=memory.get('__job'); memory.set('late_cleanup',true)\n"
+                    + "   log('farm forced late cleanup: plan='..memory.get('farm_expansion').state..'; kind='..j.kind..'; phase='..j.phase..'; temporary='..size(j.temporary)..'; excavations='..size(j.excavations)..'; pending='..tostring(j.pending~=nil)..'; transfer='..tostring(memory.get('__transfer')~=nil)..'; completion='..tostring(j.completion~=nil))\n"
+                    + "  end\n"
+                    + "  while not memory.get('cleanup_released') do jobs.checkpoint({phase='completed farm cleanup boundary'}); waitTicks(1) end\n"
+                    + " end\n"
+                    + " return reconcile(record,depth)\nend\n";
+            }
+            name[0] = spawn(h, new BlockPos(4, 1, 5), policy);
             Folks.get(name[0]).getInventory().add(new ItemStack(Items.WOODEN_HOE));
             Folks.get(name[0]).getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 2));
         });
@@ -182,12 +206,19 @@ public final class FarmExpansionTests {
             boolean added = false;
             for (int x = 10; x <= 11; x++) for (int z = 6; z <= 8; z++) added |= h.getBlockState(new BlockPos(x, 1, z)).is(Blocks.WHEAT);
             if (!requested[0] && added) {
-                reservedFirst[0] = expected.equals(farmBounds(name[0]))
+                reservedFirst[0] |= expected.equals(farmBounds(name[0]))
                     && "true".equals(lua(name[0], "memory.get('farm_expansion').state=='reserved'"));
+            }
+            if (!requested[0] && (lateCleanup
+                    ? "true".equals(lua(name[0], "memory.get('late_cleanup')")) : added)) {
                 requested[0] = true;
                 dev.monofuel.wayfolk.ReloadCoordinator.request("native");
             }
             h.assertTrue(requested[0] && reloaded(h, Folks.get(name[0]), before), "farm expansion reload pending");
+            if (lateCleanup) {
+                lua(name[0], "memory.set('cleanup_released',true)");
+                h.assertTrue("1".equals(lua(name[0], "memory.get('domain_runs')")), "completed farm domain callback repeated after late cleanup reload");
+            }
             h.assertTrue(reservedFirst[0], "farm bounds were not reserved before planting");
             h.assertTrue("true".equals(lua(name[0], "memory.get('done')")), "farm expansion unfinished");
             h.assertTrue(expected.equals(farmBounds(name[0])), "unexpected enlarged farm bounds " + farmBounds(name[0]));
@@ -218,6 +249,10 @@ public final class FarmExpansionTests {
             h.assertTrue("false".equals(lua(name[0], "memory.get('protected_before')")), "fixture probe was already protected");
             h.assertTrue("true".equals(lua(name[0], "settlement.protected({x0=" + (o.getX() + 13) + ",x1=" + (o.getX() + 13)
                 + ",z0=" + (o.getZ() + 7) + ",z1=" + (o.getZ() + 7) + "})")), "building planner does not avoid the enlarged farm");
+            if (lateCleanup) {
+                h.assertTrue("true".equals(lua(name[0], "memory.get('__job')==nil and memory.get('__transfer')==nil and memory.get('domain_runs')==1")), "late farm job/transfer was not retired exactly once");
+                com.mojang.logging.LogUtils.getLogger().info("PASS late farm cleanup: one domain callback, six actual new crops, four seeds retained, hoe damage {}, native reload and job retirement", damage);
+            }
             Folks.despawn(h.getLevel().getServer(), name[0]);
         });
     }

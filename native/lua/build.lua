@@ -821,14 +821,6 @@ function setupStorage(house)
   return true
 end
 
-function farmPlots()
-  local plots={}
-  local main=memory.get("farm")
-  if main then plots[#plots+1]=main end
-  for _,plot in ipairs(memory.get("farm_plots") or {}) do plots[#plots+1]=plot end
-  return plots
-end
-
 function maintainFarm(plan,deferStorage)
   if not plan then return false, "need a remembered farm" end
   jobs.plan(plan)
@@ -838,7 +830,9 @@ function maintainFarm(plan,deferStorage)
       local y = plan.floorY + 1
       local crop, error = inspectBlock(x, y, z)
       if not crop then return false, error end
-      if crop.block == "wheat" and crop.age == crop.maxAge then
+      -- Keep replanting empty cells, but do not add to a harvest that the
+      -- existing transfer path has already proved unable to put away.
+      if crop.block == "wheat" and crop.age == crop.maxAge and not (memory.get("storage_capacity_needed") or {}).food then
         if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
         if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
           return false, "cannot aim at mature wheat"
@@ -1200,6 +1194,8 @@ end
 -- interruption adds nothing.
 local function adoptStorage(pending,view)
   storage.register(pending.category,pending)
+  storage.finishCapacityFixture(pending)
+  storage.recordCapacityOverflow(pending)
   storage.observeCapacity(pending.category,pending,view)
   local registry=settlement.get()
   local entry=registry.buildings[pending.building]
@@ -1268,25 +1264,12 @@ local function planStorageSite(category,chests)
   if not memory.get("settlement") and not (home and home.x0 and home.x1 and home.z0 and home.z1 and home.floorY) then
     return nil,"need a surveyed managed building for storage expansion"
   end
-  local buildings={}
-  local source=(memory.get("storage_capacity_sources") or {})[category]
-  local group=source and storage.capacityGroup(source)
-  for id,entry in pairs(settlement.get().buildings) do
-    if (id=="home" or id=="workshop" or id=="storage_shed" or id=="bulk_store") and (not group or group=="unhoused" or group==id) and
-        (entry.state=="complete" or entry.state=="existing") then buildings[#buildings+1]=entry end
-  end
-  table.sort(buildings,function(a,b)
-    local function score(e)
-      local p=e.plan
-      return (p.x0-chests[1].x)^2+(p.z0-chests[1].z)^2
-    end
-    return score(a)<score(b)
-  end)
+  local buildings,group=storage.expansionBuildings(category,chests)
   local reserved=storageReservedCells()
   for _,entry in ipairs(buildings) do
     local p=entry.plan
     local ix,iz=p.doorX*2-entry.entrance.x,p.doorZ*2-entry.entrance.z
-    if goTo(ix+0.5,iz+0.5,0.3,600,entry.entrance.y) then
+    if goTo(ix+0.5,iz+0.5,0.3,600,nil,entry.entrance.y) then
       local site=Site.new()
       if site:scan(p.x0,p.floorY,p.z0,p.x1,p.floorY+3,p.z1) then
         local cells={}
@@ -1301,6 +1284,7 @@ local function planStorageSite(category,chests)
           if stand then
             local pending={schema=1,category=category,building=entry.id,x=x,y=y,z=z,stand=stand,
               floor=site:get(x,y-1,z),phase="planned",labelsComplete=memory.get("storage_labeled")}
+            if group and group~="unhoused" and storage.capacityPoolGroup(category,entry.id)~=group then pending.overflowFrom=group end
             memory.set("storage_expansion",pending)
             surveyBlocked(category,nil)
             return pending
@@ -1341,9 +1325,9 @@ function storage.expand(category,replanned)
   if not pending then
     if storage.surveyCooling(category) then return false,memory.get("storage_expansion_blocked")[category].reason end
     local source=(memory.get("storage_capacity_sources") or {})[category]
-    local group=source and storage.capacityGroup(source)
+    local group=source and storage.capacityPool(category,source)
     for _,chest in ipairs(chests) do
-      if not group or group==storage.capacityGroup(chest) then
+      if not group or group==storage.capacityPool(category,chest) then
       if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot inspect storage capacity safely" end
       local view=inspectBlock(chest.x,chest.y,chest.z)
       if not view or view.block~="chest" or not view.items or not view.containerSlots then
@@ -1378,6 +1362,7 @@ function storage.expand(category,replanned)
   end
   local plan=entry.plan
   local function recheck(prefer)
+    if pending.overflowFrom and not storage.sharedCapacityBuilding(pending.building,settlement.get().buildings[pending.building]) then return nil,"the shared overflow building is no longer available",true end
     local site=Site.new()
     if not site:scan(pending.x-2,pending.y-1,pending.z-2,pending.x+2,pending.y+2,pending.z+2) then
       return nil,"cannot recheck storage site"
@@ -1393,8 +1378,11 @@ function storage.expand(category,replanned)
     return storage.expand(category,true)
   end
   if not site then return false,stand end
-  if countItem("^chest$")==0 then storage.fetch("stone","^chest$",1) end
-  if countItem("^chest$")==0 then
+  local wanted,materialError=storage.capacityFixtures(pending)
+  if not wanted then return false,materialError end
+  pending.chestTarget=wanted
+  memory.set("storage_expansion",pending)
+  if countItem("^chest$")<wanted then
     local species=(memory.get("house") or {}).wood or "oak"
     local planks=species.."_planks"
     local wanted=8+storage.reserved(planks)
@@ -1406,7 +1394,7 @@ function storage.expand(category,replanned)
         return false,"need wood to expand storage"
       end
     end
-    if not craftItem("chest",1) then
+    if not craftItem("chest",pending.chestTarget) then
       surveyBlocked(category,"cannot craft storage capacity")
       return false,"cannot craft storage capacity"
     end
@@ -1423,10 +1411,12 @@ function storage.expand(category,replanned)
   end
   if not site then return false,here end
   if here.x~=stand.x or here.z~=stand.z then return storageSiteAttempt(pending,"storage standing space changed") end
+  local slot,slotError=storage.capacityFixtureSlot(pending)
+  if not slot then return false,slotError end
   pending.schema,pending.stand,pending.phase,pending.beforeChests=1,stand,"placing",countItem("^chest$")
   memory.set("storage_expansion",pending)
   jobs.intent({kind="storage expansion placement",x=pending.x,y=pending.y,z=pending.z})
-  placeAt(site,pending.x,pending.y,pending.z,"^chest$",{crouch=true,belowOnly=true})
+  placeAt(site,pending.x,pending.y,pending.z,"^chest$",{crouch=true,belowOnly=true,slot=slot})
   resolved,reason=storage.resolvePlacement()
   if resolved then jobs.intent(nil) end
   if not resolved then return false,reason end
@@ -1719,20 +1709,9 @@ jobs.registerTransfer("metal",function(receipt,moved)
   memory.set("metal_batch",batch)
 end)
 
-local function metalTransfer(operation,target,item,direction,count,slot)
-  local ok,reason=jobs.resolveTransfer()
-  if not ok then return 0,reason end
-  local batch=assert(memory.get("metal_batch"))
-  local delivered=0
-  if batch.requestId then
-    for _,request in ipairs(memory.get("requests") or {}) do
-      if request.id==batch.requestId then delivered=request.delivered or 0 end
-    end
-  end
-  return jobs.transfer("metal",target,item,direction,count,slot,
-    {operation=operation,remaining=batch.remaining,collected=batch.collected or 0,
-      inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered})
-end
+local metalTransfer=storage.metalTransfer
+local carriedMetal=storage.smeltAvailable
+local metalDeposit=storage.depositMetal
 
 function smeltSuppliedMetals(wantedOutput, requestId)
   local resolved,transferError=jobs.resolveTransfer()
@@ -1752,105 +1731,114 @@ function smeltSuppliedMetals(wantedOutput, requestId)
       if stack.slot==0 then input=stack elseif stack.slot==1 then existingFuel=stack elseif stack.slot==2 then output=stack end
     end
     if output then
-      if not output.item:match("_ingot$") then return false,"the furnace has another job's output" end
-      storage.transfer(furnace,output.item,"withdraw",output.count,2)
-      if not storage.put("metals","_ingot$") then return false,"cannot store existing furnace output" end
+      batch,reason=storage.startMetalOutput(furnace,output)
+      if not batch then return false,reason end
     end
-    local item,amount
-    if input then
-      if not storage.metalRecipes[input.item] then return false,"the furnace is already processing another material" end
-      if wantedOutput and storage.metalRecipes[input.item]~=wantedOutput then
-        return false,"the furnace is processing a different metal"
+    if not batch then
+      if existingFuel and existingFuel.custom~=false then return false,"the furnace has custom or unverified fuel; I left it in place" end
+      local item,amount
+      if input then
+        if not storage.metalRecipes[input.item] then return false,"the furnace is already processing another material" end
+        if wantedOutput and storage.metalRecipes[input.item]~=wantedOutput then
+          return false,"the furnace is processing a different metal"
+        end
+        item,amount=input.item,math.min(8,input.count)
+      else
+        local names={}
+        for name,outputName in pairs(storage.metalRecipes) do
+          if not wantedOutput or outputName==wantedOutput then names[#names+1]=name end
+        end
+        table.sort(names)
+        local carriedItem,carriedAmount,why=storage.carriedSmeltInput(names)
+        if why then return false,why end
+        item,amount=carriedItem,carriedAmount
+        if not item then
+          local why,code
+          item,amount,why,code=storage.fetchSmeltInput(names)
+          if why then return false,why,nil,code end
+          if not item then return true,nil,0,code end
+          local available,why=carriedMetal(item)
+          if available==nil then return false,why end
+          amount=math.min(amount,available)
+          if amount==0 then return false,"need unreserved plain supplied smelting materials" end
+        end
       end
-      item,amount=input.item,math.min(8,input.count)
-    else
-      local names={}
-      for name,outputName in pairs(storage.metalRecipes) do
-        if not wantedOutput or outputName==wantedOutput then names[#names+1]=name end
+      local fuel,fuelCount
+      if storage.metalHeatSufficient(seen,amount) then
+        fuel,fuelCount=existingFuel and existingFuel.item or "coal",0
+      elseif existingFuel then
+        local units=furnaceFuelUnits(existingFuel.item)
+        if units and units*existingFuel.count>=amount then fuel,fuelCount=existingFuel.item,0 end
       end
-      table.sort(names)
-      for _,name in ipairs(names) do
-        local stored=storage.stock("metals","^"..name.."$")
-        if stored==nil then return false,"cannot inspect shared smelting materials" end
-        if countItem("^"..name.."$")+stored>0 then item=name; break end
+      if not fuel then
+        for _,name in ipairs({"coal","charcoal"}) do
+          local wanted=math.ceil(amount/8)
+          local available,why=carriedMetal(name)
+          if available==nil then return false,why end
+          storage.fetchSmeltInput({name},math.max(0,wanted-available))
+          available,why=carriedMetal(name)
+          if available==nil then return false,why end
+          if available>=wanted then fuel,fuelCount=name,wanted;break end
+        end
       end
-      if not item then return true,nil,0 end
-      storage.fetch("metals","^"..item.."$",math.max(0,8-countItem("^"..item.."$")))
-      amount=math.min(8,countItem("^"..item.."$"))
-      if amount==0 then return false,"cannot fetch supplied smelting materials" end
+      if not fuel then
+        fuel=(memory.get("house").wood or "oak").."_planks"
+        fuelCount=math.ceil(amount/1.5)
+        local ready,why=storage.prepareWoodFuel(fuel,fuelCount)
+        if not ready then return false,why end
+      end
+      batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=input and amount or 0,
+        inputRemaining=input and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
+      memory.set("metal_batch",batch)
     end
-    local fuel,fuelCount
-    if existingFuel then
-      local units=furnaceFuelUnits(existingFuel.item)
-      if units and units*existingFuel.count>=amount then fuel,fuelCount=existingFuel.item,0 end
-    end
-    if not fuel then
-      for _,name in ipairs({"coal","charcoal"}) do
-        local wanted=math.ceil(amount/8)
-        storage.fetch("metals","^"..name.."$",math.max(0,wanted-countItem("^"..name.."$")))
-        if countItem("^"..name.."$")>=wanted then fuel,fuelCount=name,wanted; break end
-      end
-    end
-    if not fuel then
-      fuel=(memory.get("house").wood or "oak").."_planks"
-      fuelCount=math.ceil(amount/1.5)
-      storage.fetch("wood","^"..fuel.."$",math.max(0,fuelCount-countItem("^"..fuel.."$")))
-      if countItem("^"..fuel.."$")<fuelCount then
-        storage.fetch("wood","^"..fuel:gsub("_planks$","_log").."$",math.ceil((fuelCount-countItem("^"..fuel.."$"))/4))
-        if not craftUpTo(fuel,fuelCount) then return false,"need coal, charcoal or wood to smelt supplied metals" end
-      end
-    end
-    batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=input and amount or 0,
-      inputRemaining=input and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
-    memory.set("metal_batch",batch)
   end
   if batch.furnace.x~=furnace.x or batch.furnace.y~=furnace.y or batch.furnace.z~=furnace.z then
     return false,"the pending metal batch belongs to another furnace"
   end
-  if requestId and batch.output==wantedOutput and not batch.requestId then
+  if requestId and not batch.startup and batch.output==wantedOutput and not batch.requestId then
     batch.requestId=requestId
     memory.set("metal_batch",batch)
   end
   if (batch.inputRemaining or 0)>0 then
-    storage.fetch("metals","^"..batch.input.."$",math.max(0,batch.inputRemaining-countItem("^"..batch.input.."$")))
-    if countItem("^"..batch.input.."$")==0 then return false,"need the pending batch's supplied metal in shared storage" end
-    local moved,error=metalTransfer("load",furnace,batch.input,"deposit",math.min(batch.inputRemaining,8),0)
+    local checked,why=storage.checkMetalFuel(furnace)
+    if not checked then return false,why end
+    local available,why=carriedMetal(batch.input)
+    if available==nil then return false,why end
+    if available==0 then
+      storage.fetch("metals","^"..batch.input.."$",math.min(8,batch.inputRemaining))
+    end
+    local moved,error=metalDeposit("load",furnace,batch.input,math.min(8,batch.inputRemaining),0)
     batch=memory.get("metal_batch")
-    if error or moved==0 or batch.inputRemaining>0 then return false,error or "cannot load supplied metals into the furnace" end
+    if error or moved==0 or batch.inputRemaining>0 then return false,error or "need unreserved plain metal to finish loading the pending batch" end
   end
   local function storeCollected()
     if not batch.collected then
       batch.collected=batch.remaining==0 and countItem("^"..batch.output.."$") or 0
       memory.set("metal_batch",batch)
     end
-    for _,chest in ipairs(storage.chests("metals")) do
+    local function storeAt(chest)
       if batch.collected>0 then
-        local _,error=metalTransfer("store",chest,batch.output,"deposit",batch.collected)
+        local _,error=metalDeposit("store",chest,batch.output,batch.collected)
         batch=memory.get("metal_batch")
         if error and memory.get("__transfer") then return false end
       end
+      return true
+    end
+    for _,chest in ipairs(storage.chests("metals")) do
+      if not storeAt(chest) then return false end
     end
     if batch.collected>0 and storage.expand("metals") then
       for _,chest in ipairs(storage.chests("metals")) do
-        if batch.collected>0 then
-          local _,error=metalTransfer("store",chest,batch.output,"deposit",batch.collected)
-          batch=memory.get("metal_batch")
-          if error and memory.get("__transfer") then return false end
-        end
+        if not storeAt(chest) then return false end
       end
     end
     return batch.collected==0
   end
   if not storeCollected() then return false,"cannot store smelted metal ingots" end
   if (batch.fuelRemaining or 0)>0 then
-    storage.fetch(storage.category(batch.fuel),"^"..batch.fuel.."$",math.max(0,batch.fuelRemaining-countItem("^"..batch.fuel.."$")))
-    if batch.fuel:match("_planks$") and countItem("^"..batch.fuel.."$")<batch.fuelRemaining then
-      storage.fetch("wood","^"..batch.fuel:gsub("_planks$","_log").."$",math.ceil((batch.fuelRemaining-countItem("^"..batch.fuel.."$"))/4))
-      if not craftUpTo(batch.fuel,batch.fuelRemaining) then return false,"need wood to finish the pending metal batch" end
-    end
-    metalTransfer("fuel",furnace,batch.fuel,"deposit",math.min(batch.fuelRemaining,countItem("^"..batch.fuel.."$")),1)
+    local fueled,why=storage.fuelMetalBatch(furnace)
     batch=memory.get("metal_batch")
-    if batch.fuelRemaining>0 then return false,"cannot fuel the metal batch; input remains in the furnace" end
+    if not fueled then return false,why end
   end
   local deadline=tick+300*batch.remaining+200
   while tick<deadline do
@@ -1858,7 +1846,7 @@ function smeltSuppliedMetals(wantedOutput, requestId)
     seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
     if not seen then return false,reason end
     for _,stack in ipairs(seen.items or {}) do
-      if stack.slot==0 and stack.item~=batch.input then return false,"the furnace input changed during metal smelting" end
+      if stack.slot==0 and not batch.startup and stack.item~=batch.input then return false,"the furnace input changed during metal smelting" end
       if stack.slot==2 then
         if stack.item~=batch.output then return false,"the furnace output changed during metal smelting" end
         local moved,error=metalTransfer("collect",furnace,batch.output,"withdraw",math.min(stack.count,batch.remaining),2)
@@ -2129,6 +2117,7 @@ function gatherCobblestone(count)
   end
   return false,"no reachable exposed stone with safe restorable ground was found ("..#candidates.." candidates, "..reachable.." reachable, "..mined.." mined)"
 end
+
 
 function settlement.survey(plan, entry)
   if settlement.protected(plan, entry and entry.id) then return nil, "building footprint overlaps a protected home or farm" end
@@ -3948,7 +3937,7 @@ end
 function maintainSugarCane()
   local batch=memory.get("sugar_cane_harvest")
   local patch=memory.get("sugar_cane_patch")
-  local first=batch and batch.cells[batch.cursor] or patch and patch.cells and patch.cells[1]
+  local first=batch and batch.cells[batch.cursor] or not batch and patch and patch.cells and patch.cells[1]
   if first and distanceTo(first.x+0.5,first.z+0.5)>20 then
     jobs.plan({sugarCane=true})
     if not goTo(first.x+0.5,first.z+0.5,3,1200) then return false,"cannot reach the planted cane to inspect it" end
@@ -4042,7 +4031,7 @@ function maintainSugarCane()
       if wanted>0 then
         if countItem("^sugar_cane$")<batch.beforeHave+wanted then return false,"the carried cane disagrees with its harvest receipt" end
         if approachContainer(chest.x,chest.y,chest.z) then
-          local moved,error=jobs.transfer("cane_yield",chest,"sugar_cane","deposit",wanted,nil,{stored=batch.stored})
+          local moved,error=storage.depositCane(chest,wanted)
           if error then return false,error end
           batch=memory.get("sugar_cane_harvest")
         end
@@ -4055,6 +4044,8 @@ function maintainSugarCane()
     end
   end
   if batch.stored~=batch.expected-(batch.unrecovered or 0) then return false,"cannot confirm the stored cane yield" end
+  local first=batch.cells[1]
+  if first and eyeDistance(first.x+0.5,first.y+0.5,first.z+0.5)>20 and not goTo(first.x+0.5,first.z+0.5,3,1200,nil,first.y) then return false,"cannot return to confirm the planted cane roots" end
   local roots,why=inspectSugarCane({cells=batch.cells})
   if not roots or roots.roots~=#batch.cells then return false,why or "a harvested root is missing" end
   batch.finished=tick
@@ -4378,6 +4369,7 @@ end
 function expandFarm(seedReserve)
   local pending=memory.get("farm_expansion")
   if not pending or pending.state~="reserved" then
+    if (memory.get("storage_capacity_needed") or {}).food then return false,"need usable food storage before expanding the farm" end
     local ok,reason=ensureTool("hoe")
     if not ok then return false,reason end
   end

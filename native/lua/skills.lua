@@ -346,9 +346,9 @@ function surveyRouteTo(x, z, dist, deadline)
   return goTo(x, z, dist, math.max(1, deadline - tick), route.steps[#route.steps].y)
 end
 
-function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
+function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
   local record = memory.get("__job")
-  navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry or record.plan.sugarCane) and memory.get("farm") or nil
+  navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry or record.plan.sugarCane or record.plan.pasture) and memory.get("farm") or nil
   if not groundY and query.path then
     local deadline=tick+(timeout or 600)
     while math.abs(x-me.x)>40 or math.abs(z-me.z)>40 do
@@ -385,7 +385,9 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
     local deadline=tick+(timeout or 600)
     for attempt=1,3 do
       if distanceTo(x,z)<=(dist or 1) and (not targetY or math.abs(me.y-targetY)<=1.2) then memory.set("navigation_blocker",nil); return true end
+      if tick>=deadline then return false end
       jobs.checkpoint({phase="Minecraft pathfinding",target={x=x,z=z}})
+      if tick>=deadline then return false end
       local path,reason=minecraftPath(x,z,math.max(0.2,math.min(5,dist or 1)),navigationFarm,targetY)
       if not path then
         status(reason or "Minecraft path unavailable")
@@ -400,16 +402,17 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
       end
       local progressed=false
       local nodes=path.nodes or {}
-      local started,legs,index=tick,0,1
+      local started,legs,index,replan=tick,0,1,false
       while index<=#nodes do
         local last=index
-        if index<#nodes and math.abs(me.y-nodes[index].y)<=0.2 then
+        if index<#nodes and not nodes[index].gateY and not (nodes[index-1] or {}).gateY and math.abs(me.y-nodes[index].y)<=0.2 then
           local a,b=nodes[index],nodes[index+1]
           local dx,dz=b.x-a.x,b.z-a.z
-          if a.y==b.y and a.water==b.water and math.abs(dx)+math.abs(dz)==1 then
+          local aligned=dx==0 and math.abs(me.x-a.x)<=0.2 or dz==0 and math.abs(me.z-a.z)<=0.2
+          if aligned and not b.gateY and a.y==b.y and a.water==b.water and math.abs(dx)+math.abs(dz)==1 then
             while last<#nodes do
               local p,q=nodes[last],nodes[last+1]
-              if q.y~=a.y or q.water~=a.water or q.x-p.x~=dx or q.z-p.z~=dz then break end
+              if q.gateY or q.y~=a.y or q.water~=a.water or q.x-p.x~=dx or q.z-p.z~=dz then break end
               last=last+1
             end
           end
@@ -418,7 +421,14 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
         if tick>=deadline then return false end
         if distanceTo(node.x,node.z)>0.18 or math.abs(me.y-node.y)>0.2 then
           status("walking a Minecraft path")
-          if not goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water) then
+          local gate=node.gateY and node or ((nodes[index-1] or {}).gateY and nodes[index-1])
+          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,gate)
+          if not reached then
+            if why=="replan after checkpoint movement" then
+              replan=true
+              log("navigation: replan after checkpoint movement")
+              break
+            end
             log("navigation: blocked Minecraft node "..node.x..","..node.y..","..node.z.." feet="..me.x..","..me.y..","..me.z.." target="..x..","..z)
             break
           end
@@ -433,13 +443,15 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
       memory.set("minecraft_navigation_metrics",metrics)
       log("navigation: Minecraft path "..#nodes.." nodes, "..legs.." legs, "..(tick-started).." ticks")
       local last=path.nodes and path.nodes[#path.nodes]
-      if last and distanceTo(x,z)<=(dist or 1)+1 then
-        local arrived=goTo(x,z,dist,math.max(1,deadline-tick),last.y,nil,last.water)
-        if arrived then memory.set("navigation_blocker",nil) end
-        return arrived
+      if not replan and last and distanceTo(x,z)<=(dist or 1)+1 then
+        local arrived,why=goTo(x,z,dist,math.max(1,deadline-tick),last.y,nil,last.water)
+        if arrived then memory.set("navigation_blocker",nil); return true end
+        if why~="replan after checkpoint movement" then return false,why end
+        replan=true
+        log("navigation: replan endpoint after checkpoint movement")
       end
       log("navigation: Minecraft endpoint "..tostring(last and last.x)..","..tostring(last and last.y)..","..tostring(last and last.z).." feet="..me.x..","..me.y..","..me.z.." target="..x..","..z)
-      if not progressed then return false end
+      if not progressed and not replan then return false end
     end
     return distanceTo(x,z)<=(dist or 1) and (not targetY or math.abs(me.y-targetY)<=1.2)
   end
@@ -465,7 +477,15 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
       support and support ~= "water" and support ~= "lava" and not passableName(support)
   end
   while distanceTo(x, z) > (dist or 1) or not grounded() do
-    if me.onGround then jobs.checkpoint({phase = "moving", target = {x = x, z = z}}) end
+    if me.onGround then
+      local beforeX,beforeY,beforeZ=me.x,me.y,me.z
+      jobs.checkpoint({phase = "moving", target = {x = x, z = z}})
+      if groundY and ((me.x-beforeX)^2+(me.z-beforeZ)^2>1 or math.abs(me.y-beforeY)>0.5) then
+        -- A recovery/defense checkpoint may have walked away from this node's
+        -- corridor. Let the enclosing Minecraft path restart at the real feet.
+        return false,"replan after checkpoint movement"
+      end
+    end
     if tick >= t then return false end
     local d = distanceTo(x, z)
     if d < bestDist - 0.3 then
@@ -480,7 +500,24 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep)
     if tick - lastProgress > 10 then planning = 40 end
     if tick - lastProgress > 60 then return recover() end
     local floorBlock=blocks.name(0,0,0)
-    if groundY and (waterStep or floorBlock=="water") then
+    if groundY and gateCell and me.onGround and math.abs(me.y-groundY)<=0.2 then
+      -- Only cross the open gate observed on this exact vanilla path leg.
+      -- Keep its entry/exit nodes separate and recheck state after checkpoints.
+      local gx,gz=math.floor(gateCell.x),math.floor(gateCell.z)
+      if math.abs(me.x-gateCell.x)>1.3 or math.abs(me.z-gateCell.z)>1.3 or
+          math.abs(x-gateCell.x)>1.01 or math.abs(z-gateCell.z)>1.01 then return false end
+      local gate=inspectBlock(gx,gateCell.gateY,gz)
+      local tx,tz,ty=math.floor(x),math.floor(z),math.floor(groundY)
+      local support,body,head=inspectBlock(tx,ty-1,tz),inspectBlock(tx,ty,tz),inspectBlock(tx,ty+1,tz)
+      if tick>=t then return false end
+      if not gate or not gate.block:match("_fence_gate$") or gate.open~=true or
+          not support or passableName(support.block) or support.block=="water" or support.block=="lava" or
+          support.block:match("_fence$") or support.block:match("_wall$") or support.block:match("_fence_gate$") or
+          not body or (not passableName(body.block) and not (tx==gx and tz==gz and ty==gateCell.gateY)) or
+          not head or not passableName(head.block) then return false end
+      lookAt(x,me.y+EYE_HEIGHT,z)
+      move(math.min(1,d*2),0)
+    elseif groundY and (waterStep or floorBlock=="water") then
       -- Only a vanilla-verified shallow-water node can enter water. Leave it
       -- through normal movement/jump inputs; never change the irrigation.
       lookAt(x,me.y+EYE_HEIGHT,z)
@@ -650,9 +687,9 @@ end
 -- Yielding: climb one block by jumping and placing a block (matching
 -- pattern, from the hotbar) underneath. Returns the placed block's position
 -- (x, y, z) if we ended up one higher, nil otherwise.
-function pillarStep(pattern)
-  local slot
-  if pattern then slot=hotbarSlot(pattern) else slot=pillarSlot() end
+function pillarStep(pattern, selected)
+  local slot=selected
+  if not slot then if pattern then slot=hotbarSlot(pattern) else slot=pillarSlot() end end
   if not slot then log("pillar: nothing to place in the hotbar") return nil end
   if clearable(blocks.name(0, 2, 0)) then
     mineAt(math.floor(me.x), math.floor(me.y) + 2, math.floor(me.z), 100)
@@ -873,10 +910,12 @@ function chopTree(x, y, z)
     end
   end
   if climbed > 0 then pillarDown(placed) end
-  collectDrops(4)
+  -- Walking to one part of the drop cloud must not exclude the opposite part.
+  local pickupOrigin={x=x+0.5,z=z+0.5}
+  collectDrops(4,nil,nil,pickupOrigin)
   if #pits > 0 then refillPits(pits) end
   log("chopTree: climbed " .. climbed .. ", gained " .. (countItem("_log$") - before))
-  collectDrops(6)
+  collectDrops(6,nil,nil,pickupOrigin)
   return countItem("_log$") - before
 end
 
@@ -923,7 +962,7 @@ function tools.observe()
   for _, s in ipairs(seen.items) do
     if type(s.slot) == "number" and type(s.item) == "string" then
       carriedMeta[s.slot] = {item = s.item:gsub("^minecraft:", ""), count = s.count,
-        damage = s.damage, maxDamage = s.maxDamage, custom = s.custom}
+        damage = s.damage, maxDamage = s.maxDamage, custom = s.custom,nutrition=s.nutrition}
     end
   end
   return true
@@ -970,15 +1009,24 @@ function equip(kind)
   return false
 end
 
--- Yielding: open the container at (x, y, z) and take every stack whose item
--- matches pattern. True if we now carry some.
-function approachBuilding(x, z)
+-- A storage approach shares one absolute deadline across doorway and chest
+-- legs. Ongoing checkpoint recovery is allowed to finish, but cannot start
+-- another walk after the caller's allowance has expired.
+local function approachLeg(x,z,dist,timeout,groundY,deadline)
+  if deadline then
+    if tick>=deadline then return false end
+    timeout=math.min(timeout or 600,deadline-tick)
+  end
+  return goTo(x,z,dist,timeout,groundY)
+end
+
+function approachBuilding(x, z, deadline)
   local registry=memory.get("settlement")
   if registry then
     local target,current
     for _,building in pairs(registry.buildings or {}) do
       local p=building.footprint
-      if p and building.entrance then
+      if p and building.entrance and not building.pastureRequest then
         if x>=p.x0 and x<=p.x1 and z>=p.z0 and z<=p.z1 then target=building end
         if me.x>=p.x0 and me.x<p.x1+1 and me.z>=p.z0 and me.z<p.z1+1 then current=building end
       end
@@ -987,42 +1035,54 @@ function approachBuilding(x, z)
       local e,p=building.entrance,building.footprint
       local x=e.x<p.x0 and p.x0+1 or e.x>p.x1 and p.x1-1 or e.x
       local z=e.z<p.z0 and p.z0+1 or e.z>p.z1 and p.z1-1 or e.z
-      local ok=goTo(x+0.5,z+0.5,0.2,400)
+      local ok=approachLeg(x+0.5,z+0.5,0.2,400,nil,deadline)
       if not ok then log(string.format("storage doorway: cannot reach %d %d from %.2f %.2f %.2f",x,z,me.x,me.y,me.z)) end
       return ok
     end
     if current and current~=target then
       local e=current.entrance
       if not insideDoor(current) then return false end
-      if not goTo(e.x+0.5,e.z+0.5,0.2,600) then log("storage doorway: cannot leave the building"); return false end
+      if not approachLeg(e.x+0.5,e.z+0.5,0.2,600,nil,deadline) then log("storage doorway: cannot leave the building"); return false end
     end
     if target and target~=current then
       local e=target.entrance
-      if not goTo(e.x+0.5,e.z+0.5,0.2,600) then log("storage doorway: cannot reach the outside entrance"); return false end
+      if not approachLeg(e.x+0.5,e.z+0.5,0.2,600,nil,deadline) then log("storage doorway: cannot reach the outside entrance"); return false end
       if not insideDoor(target) then return false end
     end
   end
   return true
 end
 
-function approachContainer(x, y, z)
-  if not approachBuilding(x, z) then return false end
-  if not goTo(x + 0.5, z + 0.5, 2.5) then
+function approachContainer(x, y, z, budget)
+  if not budget then
+    local job=memory.get("__job")
+    if job and job.kind=="request" then
+      for _,r in ipairs(memory.get("requests") or {}) do
+        if r.id==job.payload.id and r.kind=="wood" then budget=600;break end
+      end
+    end
+  end
+  local deadline=budget and tick+budget
+  if not approachBuilding(x, z, deadline) then return false end
+  if not approachLeg(x + 0.5, z + 0.5, 2.5,nil,nil,deadline) then
     log(string.format("storage: cannot approach chest %d %d %d from %.2f %.2f %.2f",x,y,z,me.x,me.y,me.z))
     return false
   end
   local function aim()
+    if deadline and tick>=deadline then return false end
     return waitUntil(function()
+      if deadline and tick>=deadline then return false end
       lookAt(x + 0.5, y + 0.5, z + 0.5)
       return lookingAt(x, y, z) and me.container ~= nil
-    end, 8)
+    end, deadline and math.min(8,deadline-tick) or 8)
   end
   if aim() then return true end
   for _, d in ipairs(DIRS) do
+    if deadline and tick>=deadline then return false end
     local dx, dy, dz = x + d[1] - math.floor(me.x), y - navigationFeetY(), z + d[2] - math.floor(me.z)
     if standable(dx, dy, dz) and
-        goTo(x + d[1] + 0.5, z + d[2] + 0.5, 0.15, 400) and
-        goTo(x + d[1] + 0.5, z + d[2] + 0.5, 0.15, 100, y) and aim() then
+        approachLeg(x + d[1] + 0.5, z + d[2] + 0.5, 0.15,400,nil,deadline) and
+        approachLeg(x + d[1] + 0.5, z + d[2] + 0.5, 0.15,100,y,deadline) and aim() then
       return true
     end
   end
@@ -1061,6 +1121,26 @@ function findCraftingTable()
   return nil
 end
 
+-- A nearby table can be sealed behind a wall. Try other actually observed
+-- tables when the preferred one cannot be approached, keeping the successful
+-- station for the rest of the batch rather than repeating the failed trip.
+function approachCraftingTable(preferred)
+  local function reach(t)
+    if t and approachBuilding(t.x,t.z) and goTo(t.x+0.5,t.z+0.5,2.5,nil,nil,t.y) then
+      memory.set("crafting_table",t)
+      return t
+    end
+  end
+  local reached=reach(preferred)
+  if reached then return reached end
+  for _,t in ipairs(findBlocks("crafting_table",24) or {}) do
+    if not preferred or t.x~=preferred.x or t.y~=preferred.y or t.z~=preferred.z then
+      reached=reach({x=t.x,y=t.y,z=t.z})
+      if reached then return reached end
+    end
+  end
+end
+
 -- Yielding: craft `name` until we carry at least `count`. Try inventory crafting
 -- before approaching a table, so 2x2 prerequisites need no workstation. False if
 -- crafting stops making progress (missing ingredients or no table).
@@ -1074,10 +1154,11 @@ function craftItem(name, count)
     if not waitUntil(function() return countItem("^" .. name .. "$") > have end, 6) then
       if not approached then
         t = findCraftingTable()
-        local visit=t and distanceTo(t.x+0.5,t.z+0.5)>2.5
-        if t and approachBuilding(t.x, t.z) and goTo(t.x + 0.5, t.z + 0.5, 2.5) then
+        local startX,startZ=me.x,me.z
+        t=t and approachCraftingTable(t)
+        if t then
           approached = true
-          if visit then
+          if math.sqrt((t.x+0.5-startX)^2+(t.z+0.5-startZ)^2)>2.5 then
             local metrics=memory.get("crafting_metrics") or {workstationVisits=0}
             metrics.workstationVisits=metrics.workstationVisits+1
             memory.set("crafting_metrics",metrics)
@@ -1103,6 +1184,10 @@ function ensureAxe(chest)
   local condition = carried and tools.carriedCondition(carried)
   if condition == "healthy" or condition == "unknown" then return true end
   if not withdraw or not craft then return carried ~= nil end
+  if tools.fetchHealthy and tools.fetchHealthy("axe") then
+    tools.retire("axe")
+    return true
+  end
   if chest and tools.withdrawHealthy(chest, "axe") then
     log("took an axe from the chest")
     tools.retire("axe")
@@ -1164,7 +1249,7 @@ function storage.category(item)
       item:find("carrot", 1, true) or item:find("potato", 1, true) or
       item:find("beetroot", 1, true) or item:find("apple", 1, true) or
       item:find("berries", 1, true) then return "food" end
-  local woodPart=item:match("^(.-)_slab$") or item:match("^(.-)_fence$") or item:match("^(.-)_stairs$")
+  local woodPart=item:match("^(.-)_slab$") or item:match("^(.-)_fence$") or item:match("^(.-)_fence_gate$") or item:match("^(.-)_stairs$")
   if woodPart and woodKinds[woodPart] then return "wood" end
   if item:match("_log$") or item:match("_wood$") or item:match("_planks$") or
       item:match("_sapling$") or item:match("_door$") or item:match("_sign$") or
@@ -1214,6 +1299,116 @@ function storage.chests(category)
   return list
 end
 
+-- Yielding: discover ordinary category signs attached to an observed chest.
+-- Never infer sharing from proximity/contents or copy another bot's memory.
+-- Ambiguous attachments, personal/custom labels and unreadable cells are left
+-- alone. Existing registrations remain authoritative.
+function storage.discoverLabels()
+  local signs=findBlocks("*_wall_sign",24)
+  if not signs then return false,"I couldn't inspect nearby storage labels" end
+  local found=0
+  for i,sign in ipairs(signs) do
+    if i>32 then break end
+    local view=inspectBlock(sign.x,sign.y,sign.z)
+    local category,conflict=nil,false
+    for _,side in ipairs({view and view.front or {},view and view.back or {}}) do
+      local lines={}
+      for _,line in ipairs(side) do if line~="" then lines[#lines+1]=line end end
+      local text=table.concat(lines," "):lower():gsub("%s+"," "):match("^%s*(.-)%s*$")
+      local matched=false
+      for key,label in pairs(storage.labels) do
+        if text==label:lower() then
+          matched=true
+          if category and category~=key then conflict=true end
+          category=key
+        end
+      end
+      if text~="" and not matched then conflict=true end
+    end
+    if category and not conflict and view.block and view.block:match("_wall_sign$") then
+      -- Wall-sign facing points AWAY from its support. Neighbouring walls,
+      -- doors and other chests cannot change which face it is attached to.
+      -- An older/unreadable observation without facing is unknown, not shared.
+      local d=({north={0,1},south={0,-1},east={-1,0},west={1,0}})[view.facing]
+      local chest=d and {x=sign.x+d[1],y=sign.y,z=sign.z+d[2]}
+      local seen=chest and inspectBlock(chest.x,chest.y,chest.z)
+      if seen and seen.block=="chest" and type(seen.items)=="table" then
+        local known=false
+        for _,kind in ipairs(storage.categories) do
+          for _,registered in ipairs(storage.chests(kind)) do
+            if registered.x==chest.x and registered.y==chest.y and registered.z==chest.z then known=true end
+          end
+        end
+        if not known then storage.register(category,chest);found=found+1 end
+      end
+    end
+    jobs.checkpoint({phase="finding labeled shared storage",inspected=i})
+  end
+  return found>0
+end
+
+function farmPlots()
+  local plots={}
+  local main=memory.get("farm")
+  if main then plots[#plots+1]=main end
+  for _,key in ipairs({"farm_plots","observed_farms"}) do
+    for _,plot in ipairs(memory.get(key) or {}) do plots[#plots+1]=plot end
+  end
+  return plots
+end
+
+-- Read existing crops before forestry/base work. Observed wheat rows contain
+-- no unknown gaps, roads or irrigation. No crop is changed by this survey.
+function storage.discoverFarms()
+  if memory.get("village_farm_observed") then return end
+  local wheat=findBlocks("wheat",24)
+  if not wheat then return false,"nearby crops could not be observed" end
+  local rows={}
+  local known=farmPlots()
+  for i,crop in ipairs(wheat) do
+    if i>64 then break end
+    local soil=inspectBlock(crop.x,crop.y-1,crop.z)
+    local registered=false
+    for _,plot in ipairs(known) do
+      if crop.y==plot.floorY+1 and crop.x>=plot.x0 and crop.x<=plot.x1 and crop.z>=plot.z0 and crop.z<=plot.z1 then registered=true end
+    end
+    if soil and soil.block=="farmland" and not registered then
+      local key=crop.y..","..crop.z
+      rows[key]=rows[key] or {y=crop.y,z=crop.z,x={}}
+      rows[key].x[#rows[key].x+1]=crop.x
+    end
+  end
+  local plots={}
+  for _,row in pairs(rows) do
+    table.sort(row.x)
+    local current
+    for _,x in ipairs(row.x) do
+      if current and x==current.x1+1 then current.x1=x
+      elseif #plots<16 then
+        current={x0=x,x1=x,z0=row.z,z1=row.z,floorY=row.y-1,state="observed",observed=true}
+        plots[#plots+1]=current
+      end
+    end
+  end
+  memory.set("observed_farms",plots)
+  if not memory.get("sugar_cane_patch") then
+    local cane=findBlocks("sugar_cane",24)
+    if cane then
+      local roots={}
+      for i,cell in ipairs(cane) do
+        if i>64 then break end
+        local below=inspectBlock(cell.x,cell.y-1,cell.z)
+        if below and below.block~="sugar_cane" and below.block~="air" then
+          roots[#roots+1]={x=cell.x,y=cell.y,z=cell.z}
+        end
+      end
+      if #roots>0 then memory.set("sugar_cane_patch",{cells=roots,observed=true}) end
+    end
+  end
+  memory.set("village_farm_observed",tick)
+  return true
+end
+
 function storage.registerShared(chest, label)
   local list=memory.get("shared_storage") or {}
   for _,c in ipairs(list) do
@@ -1236,14 +1431,40 @@ function storage.sources(category)
   return list
 end
 
+-- Reuse actual container reads only inside one coroutine's read-only base
+-- planning pass. Execution and other coroutines always inspect afresh; this
+-- transient view is neither a remembered inventory nor a source of capacity
+-- confirmations. A failed/cancelled coroutine cannot lend its views to work.
+local stockSurvey
+function storage.beginStockSurvey()
+  stockSurvey={owner=coroutine.running(),views={}}
+end
+function storage.endStockSurvey()
+  if stockSurvey and stockSurvey.owner==coroutine.running() then stockSurvey=nil end
+end
+function storage.invalidateStockSurvey()
+  -- A double chest can have more than one block anchor. Any transfer drops
+  -- every old view, rather than guessing which aliases share its contents.
+  if stockSurvey then stockSurvey.views={} end
+end
+local function stockView(category,chest)
+  local survey=stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
+  local key=chest.x..","..chest.y..","..chest.z
+  if survey and survey.views[key] then return survey.views[key] end
+  if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)>23 and
+      not approachContainer(chest.x,chest.y,chest.z) then return nil,"cannot reach "..storage.labels[category].." storage" end
+  local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+  if not seen or not seen.items then return nil,reason or storage.labels[category].." storage is missing" end
+  storage.observeCapacity(category,chest,seen)
+  if survey then survey.views[key]=seen end
+  return seen
+end
+
 function storage.stock(category, pattern, enough)
   local total = 0
   for _, chest in ipairs(storage.sources(category)) do
-    if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 and
-        not approachContainer(chest.x, chest.y, chest.z) then return nil, "cannot reach " .. storage.labels[category] .. " storage" end
-    local seen, reason = inspectBlock(chest.x, chest.y, chest.z)
-    if not seen or not seen.items then return nil, reason or storage.labels[category] .. " storage is missing" end
-    storage.observeCapacity(category,chest,seen)
+    local seen, reason = stockView(category,chest)
+    if not seen then return nil,reason or storage.labels[category].." storage is missing" end
     for _, stack in ipairs(seen.items) do
       if stack.item:match(pattern) then total = total + stack.count end
     end
@@ -1253,19 +1474,20 @@ function storage.stock(category, pattern, enough)
   return total
 end
 
-function storage.transfer(chest, item, direction, count, slot, fromSlot)
+function storage.transfer(chest, item, direction, count, slot, fromSlot,requirePlain)
   if count <= 0 then return 0 end
   if not approachContainer(chest.x, chest.y, chest.z) then return 0, "cannot reach storage" end
   local moved = 0
   while moved < count do
     local result, error = interactBlock("transfer", chest.x, chest.y, chest.z,
-      {item = item, direction = direction, count = math.min(64, count - moved), slot = slot, fromSlot=fromSlot})
+      {item = item, direction = direction, count = math.min(64, count - moved), slot = slot, fromSlot=fromSlot,requirePlain=requirePlain})
     if not result then return moved, error end
     moved = moved + result.moved
     if direction=="deposit" and result.moved==0 then storage.requestCapacity(chest) end
     if result.moved == 0 then break end
     jobs.checkpoint({phase = "transferring supplies", item = item, moved = moved})
   end
+  if direction=="deposit" and moved>0 then storage.afterDeposit(chest,moved) end
   return moved
 end
 
@@ -1341,6 +1563,23 @@ function storage.requestCapacity(target)
   memory.set("storage_capacity_sources",sources)
 end
 
+-- A successful fallback can settle pressure at the SAME work location.
+-- Re-observe only when that group has a pending capacity request; moving
+-- supplies to another building does not establish spare room at the source.
+function storage.afterDeposit(target,moved)
+  if moved==0 then storage.requestCapacity(target);return end
+  local needed=memory.get("storage_capacity_needed") or {}
+  local sources=memory.get("storage_capacity_sources") or {}
+  for _,category in ipairs(storage.categories) do
+    local source=sources[category]
+    local group=source and storage.capacityPool(category,source)
+    if needed[category] and group and group~="unhoused" and group==storage.capacityPool(category,target) then
+      local seen=inspectBlock(target.x,target.y,target.z)
+      if seen and (seen.block=="chest" or seen.block=="trapped_chest") then storage.observeCapacity(category,target,seen) end
+    end
+  end
+end
+
 -- Capacity belongs to a work location. Free space in a distant house must
 -- not hide a full workshop chest or repeatedly send supplies across the base.
 function storage.capacityGroup(chest)
@@ -1349,6 +1588,72 @@ function storage.capacityGroup(chest)
     if p and chest.x>=p.x0 and chest.x<=p.x1 and chest.z>=p.z0 and chest.z<=p.z1 then return id end
   end
   return "unhoused"
+end
+
+-- Overflow is assigned only to an existing shared storage building. A
+-- player's house, or a merely planned/unknown structure, is never a fallback.
+function storage.sharedCapacityBuilding(id,entry)
+  return entry and entry.plan and (entry.state=="complete" or entry.state=="existing") and
+    (id=="storage_shed" or entry.requestedKind=="storage" or entry.purpose=="shared storage shed")
+end
+
+-- Physical locations stay distinct. Only a confirmed capacity placement can
+-- link their storage for ONE category; an ordinary remote deposit cannot.
+function storage.capacityPoolGroup(category,original)
+  local edges=(memory.get("storage_overflow") or {})[category] or {}
+  local buildings=(memory.get("settlement") or {}).buildings or {}
+  local group,seen=original,{}
+  for _=1,#storage.chests(category)+1 do
+    if seen[group] then return original end
+    seen[group]=true
+    local target=edges[group]
+    if not target then return group end
+    if group=="unhoused" or not buildings[group] or not storage.sharedCapacityBuilding(target,buildings[target]) then return original end
+    group=target
+  end
+  return original
+end
+
+function storage.capacityPool(category,chest)
+  return storage.capacityPoolGroup(category,storage.capacityGroup(chest))
+end
+
+-- Called only after resolvePlacement verifies an empty chest and exactly one
+-- consumed carried chest. Legacy/local placements have no overflow assignment.
+function storage.recordCapacityOverflow(pending)
+  local from=pending.overflowFrom
+  local registry=memory.get("settlement") or {}
+  if not from or from=="unhoused" or from==pending.building or
+      not (registry.buildings or {})[from] or not storage.sharedCapacityBuilding(pending.building,(registry.buildings or {})[pending.building]) then return end
+  local overflow=memory.get("storage_overflow") or {}
+  overflow[pending.category]=overflow[pending.category] or {}
+  overflow[pending.category][from]=pending.building
+  memory.set("storage_overflow",overflow)
+end
+
+-- Exhaust safe local space before trying the nearest completed shared store.
+-- Navigation/site/placement checks remain with the existing capacity executor.
+function storage.expansionBuildings(category,chests)
+  local source=(memory.get("storage_capacity_sources") or {})[category]
+  local group=source and storage.capacityPool(category,source)
+  local candidates,priority={},{}
+  for id,entry in pairs(settlement.get().buildings) do
+    local shared=storage.sharedCapacityBuilding(id,entry)
+    local managed=shared or ({home=true,workshop=true,storage_shed=true,bulk_store=true})[id]
+    local localSite=not group or group=="unhoused" or storage.capacityPoolGroup(category,id)==group
+    if entry.plan and (entry.state=="complete" or entry.state=="existing") and managed and (localSite or shared) then
+      candidates[#candidates+1]=entry
+      priority[entry]=localSite and 0 or 1
+    end
+  end
+  table.sort(candidates,function(a,b)
+    if priority[a]~=priority[b] then return priority[a]<priority[b] end
+    local function distance(e) return (e.plan.x0-chests[1].x)^2+(e.plan.z0-chests[1].z)^2 end
+    local da,db=distance(a),distance(b)
+    if da~=db then return da<db end
+    return a.id<b.id
+  end)
+  return candidates,group
 end
 
 function storage.observeCapacity(category,chest,seen)
@@ -1367,7 +1672,7 @@ function storage.observeCapacity(category,chest,seen)
   usage[chest.x..","..chest.y..","..chest.z]={tick=tick,full=full}
   local groups={}
   for _,c in ipairs(chests) do
-    local key=storage.capacityGroup(c)
+    local key=storage.capacityPool(category,c)
     groups[key]=groups[key] or {full=true,observed=true,source=c}
     local observed=usage[c.x..","..c.y..","..c.z]
     if not observed or observed.tick>tick or tick-observed.tick>600 then groups[key].observed=false
@@ -1381,7 +1686,12 @@ function storage.observeCapacity(category,chest,seen)
     if group.observed and group.full then full=group.source end
   end
   if full then pending[category]=true; sources[category]=full
-  elseif allObserved then pending[category]=nil; sources[category]=nil end
+  elseif allObserved or (sources[category] and storage.capacityPool(category,sources[category])~="unhoused" and
+      groups[storage.capacityPool(category,sources[category])] and not groups[storage.capacityPool(category,sources[category])].full) then
+    -- One freshly observed spare chest disproves full capacity for its own
+    -- group, even when an unrelated building remains unobserved.
+    pending[category]=nil; sources[category]=nil
+  end
   memory.set("storage_capacity_needed",pending)
   memory.set("storage_capacity_sources",sources)
 end
@@ -1411,14 +1721,17 @@ function storage.workshopReserved(item)
   if item==batch.input then reserve=math.max(reserve,batch.inputRemaining or 0) end
   if item==batch.fuel then reserve=math.max(reserve,batch.fuelRemaining or 0) end
   if item==batch.output then reserve=math.max(reserve,batch.collected or 0) end
+  if batch.startup and item==batch.output then
+    reserve=reserve+storage.requestedOutstanding(item,true)
+  end
   return reserve
 end
 
-function storage.keep(item)
+function storage.keep(item,exceptRequest)
   if storage.workshopReserved(item)>0 then return true end
   if item=="cobblestone" and memory.get("surface_stone_batch") then return true end
   if item == "dirt" or item == "torch" or item == "wheat_seeds" then return true end
-  if storage.requestedOutstanding(item)>0 then return true end
+  if storage.requestedOutstanding(item,false,exceptRequest)>0 then return true end
   for _, kind in ipairs({"axe", "pickaxe", "hoe", "shovel", "sword"}) do
     local best = bestTool(kind)
     if best and best.item == item then return true end
@@ -1426,23 +1739,50 @@ function storage.keep(item)
   return false
 end
 
-function storage.requestedOutstanding(item)
+function storage.requestedOutstanding(item,includeIngredients,exceptRequest)
   local outstanding=0
   for _,request in ipairs(memory.get("requests") or {}) do
+    if exceptRequest==nil or request.id~=exceptRequest then
+    if (request.kind=="pasture" or request.kind=="portal") and (request.status=="queued" or request.status=="working" or request.status=="blocked" or request.status=="parked") then
+      local held=(request.materials or {})[item]
+      if held then outstanding=outstanding+(held.baseline or 0)+math.min(math.max(0,held.needed-(held.used or 0)),math.max(0,countItem("^"..item.."$")-(held.baseline or 0))) end
+      if includeIngredients then outstanding=outstanding+(((request.materialCraft or {}).ingredientReserve or {})[item] or 0) end
+    end
+    if request.kind=="wood" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
+      local work=request.wood or {}
+      outstanding=outstanding+((work.original or {})[item] or 0)+
+        math.max(0,((work.yield or {})[item] or 0)-((work.stored or {})[item] or 0))
+    end
+    if request.kind=="mine_ore" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
+      local held=math.max(0,((request.yield or {})[item] or 0)-((request.stored or {})[item] or 0))+
+        ((request.original or {})[item] or 0)+((request.preexisting or {})[item] or 0)
+      if request.active and (request.active.baseline or {})[item]~=nil then held=math.max(held,countItem("^"..item.."$")) end
+      outstanding=outstanding+held
+    end
     if request.kind=="place_chests" and item=="chest" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
       outstanding=outstanding+math.max(0,request.count-(request.chestConsumed or 0))
     end
     if request.kind=="craft" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
       for _,output in ipairs(request.outputs or {}) do
-        if output.item==item and not output.unsupported then outstanding=outstanding+output.count-(output.delivered or 0) end
+        if not output.unsupported then
+          if output.item==item then outstanding=outstanding+output.count-(output.delivered or 0) end
+          if includeIngredients and (output.delivered or 0)<output.count then
+            outstanding=outstanding+((output.ingredientReserve or {})[item] or 0)
+          end
+        end
       end
+    end
     end
   end
   return outstanding
 end
 
-function storage.reserved(item)
-  local reserve = storage.keep(item) and 1 or 0
+function storage.reserved(item,exceptRequest)
+  local reserve = storage.keep(item,exceptRequest) and 1 or 0
+  if item==memory.get("survival_weapon") then reserve=math.max(reserve,1) end
+  local meals=memory.get("survival_food")
+  if type(meals)=="table" then reserve=math.max(reserve,meals[item] or 0)
+  elseif item==meals then reserve=math.max(reserve,8) end
   local cane=memory.get("sugar_cane_harvest")
   if item=="sugar_cane" and cane then reserve=math.max(reserve,cane.beforeHave+cane.expected-cane.stored) end
   for _,post in ipairs((memory.get("settlement") or {}).streetlights or {}) do
@@ -1459,10 +1799,247 @@ function storage.reserved(item)
   if item=="cobblestone" and memory.get("surface_stone_batch") then reserve=countItem("^cobblestone$") end
   if item == "dirt" or item == "wheat_seeds" then reserve = 8
   elseif item == "torch" then reserve = math.max(reserve,4) end
-  return math.max(reserve,storage.requestedOutstanding(item),storage.workshopReserved(item))
+  return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest),storage.workshopReserved(item))
 end
 
-function storage.census()
+-- Furnace receipts stay registered with the furnace policy. Shared storage
+-- operations live here within the existing four-file source limits.
+function storage.metalTransfer(operation,target,item,direction,count,slot,fromSlot)
+  local ok,reason=jobs.resolveTransfer()
+  if not ok then return 0,reason end
+  local batch=assert(memory.get("metal_batch"))
+  local delivered=0
+  if batch.requestId then
+    for _,request in ipairs(memory.get("requests") or {}) do
+      if request.id==batch.requestId then delivered=request.delivered or 0 end
+    end
+  end
+  return jobs.transfer("metal",target,item,direction,count,slot,
+    {operation=operation,remaining=batch.remaining,collected=batch.collected or 0,
+      inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true)
+end
+
+function storage.smeltAvailable(item)
+  local observed,reason=tools.observe()
+  if not observed then return nil,reason end
+  local plain=mining.plainCount(item)
+  if plain==nil then return nil,"carried metal metadata is unavailable" end
+  return math.max(0,plain-storage.requestedOutstanding(item,true))
+end
+
+function storage.plainSmeltStack(item)
+  for _,stack in ipairs(inventory) do
+    local meta=tools.carried(stack)
+    if stack.item==item and stack.count>0 and meta and meta.custom==false then return stack end
+  end
+end
+
+-- Deliver only ordinary cane, through the existing harvest receipt. A
+-- reload re-enters with the confirmed stored count, never the earlier amount.
+function storage.depositCane(target,wanted)
+  local total=0
+  for _=1,#inventory do
+    if total>=wanted then break end
+    local observed,why=tools.observe()
+    if not observed then return total,why end
+    local stack=storage.plainSmeltStack("sugar_cane")
+    if not stack then return total,"cannot identify ordinary harvested cane for delivery; preserving custom items" end
+    local batch=memory.get("sugar_cane_harvest")
+    if not batch then return total,"the cane harvest receipt is unavailable" end
+    local moved,error=jobs.transfer("cane_yield",target,"sugar_cane","deposit",math.min(wanted-total,stack.count),nil,{stored=batch.stored},stack.slot)
+    total=total+moved
+    if error then return total,error end
+    if moved==0 then break end
+  end
+  return total
+end
+
+function storage.depositMetal(operation,target,item,count,slot)
+  local total=0
+  for _=1,#inventory do
+    if total>=count then break end
+    local available,reason=storage.smeltAvailable(item)
+    if available==nil then return total,reason end
+    local chosen=storage.plainSmeltStack(item)
+    if not chosen or available<=0 then break end
+    local moved,why=storage.metalTransfer(operation,target,item,"deposit",math.min(count-total,available,chosen.count),slot,chosen.slot)
+    total=total+moved
+    if why or moved==0 then return total,why end
+  end
+  return total
+end
+
+-- Existing furnace output is not this request's newly smelted delivery.
+-- Persist its exact storage obligation BEFORE the existing owned transfer.
+function storage.startMetalOutput(furnace,output)
+  if not output.item:match("_ingot$") or output.custom~=false or
+      type(output.count)~="number" or output.count<=0 then
+    return nil,"the furnace has custom or unverified output; I left it in place"
+  end
+  local batch={furnace=furnace,output=output.item,remaining=output.count,
+    collected=0,inputRemaining=0,fuelRemaining=0,startup=true}
+  memory.set("metal_batch",batch)
+  return batch
+end
+
+function storage.checkMetalFuel(furnace)
+  local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
+  if not seen then return nil,reason or "cannot inspect furnace fuel" end
+  local fuel
+  for _,stack in ipairs(seen.items or {}) do if stack.slot==1 then fuel=stack end end
+  if fuel and fuel.custom~=false then return nil,"the furnace has custom or unverified fuel; I left it in place" end
+  return seen,nil,fuel
+end
+
+-- An ordinary incompatible fuel stack must burn naturally before a refill can
+-- enter its slot. Keep the owned input/transfer receipt while yielding.
+function storage.metalHeatSufficient(seen,count)
+  local cook=(seen.cookTotalTicks or 0)>0 and seen.cookTotalTicks or 200
+  local progress=0
+  for _,stack in ipairs(seen.items or {}) do
+    if stack.slot==0 then progress=seen.cookTicks or 0 end
+  end
+  return (seen.burnTicks or 0)+(seen.storedFuelTicks or 0)>=count*cook-progress
+end
+
+function storage.fuelMetalBatch(furnace)
+  local batch=assert(memory.get("metal_batch"))
+  local deadline=tick+300*batch.remaining+200
+  while tick<deadline do
+    local seen,reason,fuel=storage.checkMetalFuel(furnace)
+    if not seen then return false,reason end
+    if storage.metalHeatSufficient(seen,batch.remaining) then
+      batch.fuelRemaining=0
+      memory.set("metal_batch",batch)
+      return true
+    end
+    if fuel and fuel.item~=batch.fuel then
+      for _,stack in ipairs(seen.items or {}) do
+        if stack.slot==2 and stack.item==batch.output and stack.custom==false and stack.count>=batch.remaining then
+          batch.fuelRemaining=0
+          memory.set("metal_batch",batch)
+          return true
+        end
+      end
+    end
+    if not fuel or fuel.item==batch.fuel then
+      local available,why=storage.smeltAvailable(batch.fuel)
+      if available==nil then return false,why end
+      storage.fetchSmeltInput({batch.fuel},math.max(0,batch.fuelRemaining-available),storage.category(batch.fuel))
+      if batch.fuel:match("_planks$") then
+        local ready,error=storage.prepareWoodFuel(batch.fuel,batch.fuelRemaining)
+        if not ready then return false,error end
+      end
+      local _,error=storage.depositMetal("fuel",furnace,batch.fuel,batch.fuelRemaining,1)
+      batch=memory.get("metal_batch")
+      if error or batch.fuelRemaining>0 then return false,error or "cannot fuel the metal batch; input remains in the furnace" end
+      return true
+    end
+    if (seen.burnTicks or 0)<=0 and (seen.storedFuelTicks or 0)<=0 then
+      return false,"the furnace fuel slot contains unusable fuel; input remains in the furnace"
+    end
+    waitTicks(20)
+    jobs.checkpoint({phase="waiting for the metal fuel slot",furnace=furnace})
+  end
+  return false,"the metal fuel slot remains occupied; the pending batch is preserved"
+end
+
+-- A known carried batch needs no global absence proof from remote storage.
+function storage.carriedSmeltInput(names)
+  for _,name in ipairs(names) do
+    if countItem("^"..name.."$")>0 then
+      local available,why=storage.smeltAvailable(name)
+      if available==nil then return nil,nil,why end
+      if available>0 then return name,math.min(8,available) end
+    end
+  end
+end
+
+-- Choose from actual authorized source observations, not a complete village
+-- census. An unreadable source cannot veto usable stock in a different chest.
+function storage.fetchSmeltInput(names,limit,category)
+  limit=math.min(8,limit or 8)
+  if limit<=0 then return end
+  local allowed,unknown,protected={},false,false
+  for _,name in ipairs(names) do allowed[name]=true end
+  local sources=storage.sources(category or "metals")
+  if #sources==0 then return nil,nil,category and ("no shared "..category.." storage is known") or "no shared smelting storage is known","input_unavailable" end
+  for _,chest in ipairs(sources) do
+    local reachable=eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)<=23 or
+      approachContainer(chest.x,chest.y,chest.z)
+    local seen=reachable and inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or type(seen.items)~="table" then unknown=true else
+      for _,stack in ipairs(seen.items) do
+        if allowed[stack.item] and type(stack.count)=="number" and stack.count>0 then
+          if type(stack.custom)~="boolean" or type(stack.slot)~="number" then unknown=true
+          elseif stack.custom then protected=true
+          else
+            local moved=storage.transfer(chest,stack.item,"withdraw",math.min(limit,stack.count),stack.slot,nil,true)
+            if moved>0 then return stack.item,moved end
+            unknown=true -- Observed supplies did not move; never report absence.
+          end
+        end
+      end
+    end
+    jobs.checkpoint({phase="checking supplied smelting inputs"})
+  end
+  if unknown then return nil,nil,category and ("cannot inspect or retrieve all shared "..category.." supplies") or "cannot inspect or retrieve all shared smelting materials","input_unavailable" end
+  if protected then return nil,nil,category and ("only protected "..category.." supplies were observed; I left them in place") or "only protected supplied metal was observed; I left it in place","input_unavailable" end
+  return nil,nil,nil,"input_unavailable"
+end
+
+-- Prepare only ordinary wood fuel, preserving named stock and other accepted
+-- work. Conversion uses the live recipe and existing filtered recipe executor,
+-- never the generic craft action that may consume a named log.
+function storage.prepareWoodFuel(fuel,count)
+  local function fetch(item,wanted)
+    local have,why=storage.smeltAvailable(item)
+    if have==nil then return nil,why end
+    if wanted>8 then return have,"wood fuel needs a larger material batch" end
+    for _=1,8 do
+      if have>=wanted then return have end
+      local _,moved,reason=storage.fetchSmeltInput({item},wanted-have,"wood")
+      if not moved or moved<=0 then return have,reason end
+      local after,error=storage.smeltAvailable(item)
+      if after==nil then return nil,error end
+      if after<=have then return have,"the fetched wood is not available as ordinary unreserved fuel" end
+      have=after
+      jobs.checkpoint({phase="preparing ordinary wood fuel",item=item})
+    end
+    return have
+  end
+  local have,why=fetch(fuel,count)
+  if have==nil then return false,why end
+  if have>=count then return true end
+  local logItem=fuel:gsub("_planks$","_log")
+  local logs,error=storage.smeltAvailable(logItem)
+  if logs==nil then return false,error end
+  local observation,reason=lookupRecipe(fuel,{logItem})
+  if not observation or observation.complete==false or observation.remainders_reported~=true then
+    return false,reason or "cannot inspect the wood fuel recipe"
+  end
+  local plan,reason=crafting.choose(observation,count-have,{[logItem]=logs},fuel,true)
+  if not plan or plan.incomplete then return false,reason or "cannot plan ordinary wood fuel" end
+  local wanted=logs
+  for _,missing in ipairs(plan.missing) do
+    if not missing.accepted[logItem] then return false,"need different ordinary ingredients for wood fuel" end
+    wanted=wanted+missing.count
+  end
+  logs,error=fetch(logItem,wanted)
+  if logs==nil then return false,error end
+  plan,reason=crafting.choose(observation,count-have,{[logItem]=logs},fuel,true)
+  if not plan or plan.incomplete or #plan.missing>0 then
+    return false,error or reason or "need ordinary unreserved wood or coal for smelting"
+  end
+  if (plan.use[logItem] or 0)>8 then return false,"wood fuel needs a larger material batch" end
+  local ok,why=crafting.make(fuel,countItem("^"..fuel.."$")+plan.batches*plan.output_count,plan,{})
+  if not ok then return false,why end
+  local available,why=storage.smeltAvailable(fuel)
+  if available==nil then return false,why end
+  return available>=count,available<count and "need ordinary unreserved wood fuel" or nil
+end
+
+function storage.census(ordinaryOnly)
   local supplies,unavailable,seen={},{},{}
   for _,category in ipairs(storage.categories) do
     for _,chest in ipairs(storage.sources(category)) do
@@ -1475,6 +2052,8 @@ function storage.census()
         end
         if view and view.items then
           for _,stack in ipairs(view.items) do
+            if ordinaryOnly and type(stack.custom)~='boolean' then unavailable[#unavailable+1]=chest.label or storage.labels[category] end
+            if not ordinaryOnly or stack.custom==false then
             local entry=supplies[stack.item] or {count=0,chests={}}
             supplies[stack.item]=entry
             entry.count=entry.count+stack.count
@@ -1482,6 +2061,7 @@ function storage.census()
             for _,c in ipairs(entry.chests) do if c.key==key then listed=c end end
             if listed then listed.count=listed.count+stack.count
             else entry.chests[#entry.chests+1]={key=key,x=chest.x,y=chest.y,z=chest.z,count=stack.count} end
+            end
           end
         else
           unavailable[#unavailable+1]=chest.label or storage.labels[category]
@@ -1543,7 +2123,54 @@ function storage.inboxState()
   return {known=known,unknown=unknown}
 end
 
-function storage.smeltableStock()
+-- A positive lower bound can offer useful work even when a remote chest is
+-- unknown. Count only observed ordinary inputs after other-request custody;
+-- this observation does not walk, withdraw or replace the full census.
+local function availableSmeltStock(enough)
+  local totals,unknown,unseen,inventoryKnown={},false,{},true
+  local function add(stack,meta,carried)
+    if storage.metalRecipes[stack.item] and type(stack.count)=="number" and stack.count>0 then
+      if not meta or type(meta.custom)~="boolean" or type(stack.slot)~="number" then
+        unknown=true;if carried then inventoryKnown=false end
+      elseif not meta.custom then totals[stack.item]=(totals[stack.item] or 0)+stack.count end
+    end
+  end
+  local function available()
+    local n=0
+    for item,count in pairs(totals) do n=n+math.max(0,count-storage.requestedOutstanding(item,true)) end
+    return n
+  end
+  if tools.observe() then
+    for _,stack in ipairs(inventory) do add(stack,tools.carried(stack),true) end
+  else unknown=true;inventoryKnown=false end
+  if available()>=enough then return available() end
+  local sources=storage.sources("metals")
+  if #sources==0 then unknown=true end
+  for _,chest in ipairs(sources) do
+    local seen=inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or type(seen.items)~="table" then
+      unknown=true;unseen[#unseen+1]=chest.x..","..chest.y..","..chest.z
+    else for _,stack in ipairs(seen.items) do add(stack,stack) end end
+    if available()>=enough then return available() end
+  end
+  local furnace=memory.get("furnace")
+  if furnace then
+    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if not seen or type(seen.items)~="table" then unknown=true else
+      for _,stack in ipairs(seen.items) do if stack.slot==0 then add(stack,stack) end end
+    end
+  end
+  local n=available()
+  if n>=enough or not unknown then return n end
+  table.sort(unseen)
+  -- This is a current incomplete-observation identity, never an inventory
+  -- total or a claim that a remote chest exists/is reachable. Reuse the
+  -- ordinary smelting executor to inspect it only when inventory is known.
+  return nil,"some smelting supplies are unobserved",inventoryKnown and #unseen>0 and table.concat(unseen,";") or nil
+end
+
+function storage.smeltableStock(enough)
+  if enough then return availableSmeltStock(enough) end
   local total=0
   for _,stack in ipairs(inventory) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
   for _,chest in ipairs(storage.sources("metals")) do
@@ -1704,13 +2331,14 @@ end
 
 -- Yielding: take one observed healthy plain tool of a kind from a chest by
 -- its container slot. Worn, custom and valuable tools stay in the chest.
-function tools.withdrawHealthy(chest, kind)
+function tools.withdrawHealthy(chest, kind, allowItem)
   local seen, reason = toolChestView(chest)
   if not seen then return false, reason end
   local pick, pickRank
   for _, stack in ipairs(seen.items) do
     local tier, k = tools.parse(stack.item)
-    if k == kind and tools.upkeepTiers[tier] and type(stack.slot) == "number" and tools.condition(stack) == "healthy" then
+    if k == kind and tools.upkeepTiers[tier] and type(stack.slot) == "number" and tools.condition(stack) == "healthy" and
+        (not allowItem or allowItem(stack.item)) then
       local rank = UPKEEP_RANK[tier] * 100000 + stack.damage
       if not pick or rank < pickRank then pick, pickRank = stack, rank end
     end
@@ -1726,11 +2354,11 @@ function tools.withdrawHealthy(chest, kind)
   return true
 end
 
-function tools.fetchHealthy(kind)
+function tools.fetchHealthy(kind, allowItem)
   local reason
   for _, chest in ipairs(storage.chests("tools")) do
     local ok
-    ok, reason = tools.withdrawHealthy(chest, kind)
+    ok, reason = tools.withdrawHealthy(chest, kind, allowItem)
     if ok then return true end
   end
   return false, reason
@@ -2004,6 +2632,24 @@ local function shortId(id)
   return (tostring(id):gsub("^minecraft:",""))
 end
 
+-- Structured outputs occasionally contain a plural registry spelling. Accept
+-- it only when ordinary plural stems identify exactly one real item. Preserve
+-- exact IDs first (glass, shears, oak_leaves); unknown/ambiguous names clarify.
+function crafting.canonical(item)
+  local id=shortId(item)
+  local function valid(value) return type(value)=="string" and (value=="double_chest" or itemId(value)~=nil) end
+  if valid(id) then return id end
+  local found
+  for _,candidate in ipairs({(id:gsub("s$","")),(id:gsub("es$","")),
+      (id:gsub("ies$","y")),(id:gsub("ves$","f"))}) do
+    if valid(candidate) then
+      if found and found~=candidate then return nil end
+      found=candidate
+    end
+  end
+  return found
+end
+
 function crafting.label(item)
   return (shortId(item):gsub("_"," "))
 end
@@ -2027,7 +2673,7 @@ function crafting.correctQuantities(details,text)
     twenty=20,thirty=30,forty=40,fifty=50,sixty=60}
   local merged,index={},{}
   for _,entry in ipairs(details.items) do
-    local item=type(entry)=="table" and type(entry.item)=="string" and shortId(entry.item)
+    local item=type(entry)=="table" and type(entry.item)=="string" and (crafting.canonical(entry.item) or shortId(entry.item))
     if item and type(entry.count)=="number" and math.tointeger(entry.count) then
       if index[item] then index[item].count=index[item].count+entry.count
       else local value={item=item,count=entry.count}; merged[#merged+1]=value; index[item]=value end
@@ -2079,7 +2725,7 @@ function crafting.requested(details)
   if type(items)~="table" then return outputs,unknown,excessive end
   if type(details.malformed)=="number" and details.malformed>0 then unknown[#unknown+1]="an unreadable item" end
   for _,entry in ipairs(items) do
-    local item=type(entry)=="table" and type(entry.item)=="string" and shortId(entry.item) or nil
+    local item=type(entry)=="table" and type(entry.item)=="string" and (crafting.canonical(entry.item) or shortId(entry.item)) or nil
     local count=type(entry)=="table" and math.tointeger(entry.count) or nil
     -- A joined container is an assembly of ordinary chest items, not a
     -- fictitious registry item or a new crafting recipe.
@@ -2437,30 +3083,70 @@ end
 -- Yielding: collects one plan's ingredients from observed supplies, then
 -- crafts the exact planned recipe until carrying `target`. The server may
 -- consume only the planned allowance, so reserved items stay carried.
-function crafting.make(item,target,plan,supplies)
+function crafting.plainCount(item)
+  -- Reuse the inspected plain-stack counter. Custom copies cannot satisfy a
+  -- reservation for plain working stock or reduce a required withdrawal.
+  return mining.plainCount(item)
+end
+
+function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources)
   local pattern="^"..item.."$"
+  local function retained(ingredient)
+    local n=storage.reserved(ingredient)
+    if ordinarySources then n=math.max(n,storage.requestedOutstanding(ingredient,true,ordinarySources)) end
+    return n
+  end
+  if reserveInputs then reserveInputs(plan.use) end
   if freeSlots()<crafting.slotsNeeded(item,plan) then return false,"need free inventory space" end
   local station=plan.table and findCraftingTable() or nil
   if plan.table and not station and crafting.ensureStation then station=crafting.ensureStation(supplies) end
   if plan.table and not station then return false,"need a crafting table" end
   for ingredient,n in pairs(plan.use) do
-    local short=storage.reserved(ingredient)+n-countItem("^"..ingredient.."$")
+    if not tools.observe() then return false,"carried ingredient metadata is unavailable" end
+    local plain=crafting.plainCount(ingredient)
+    if plain==nil then return false,"carried ingredient metadata is unavailable" end
+    local short=retained(ingredient)+n-plain
     local entry=supplies[ingredient]
     for _,chest in ipairs(entry and entry.chests or {}) do
       if short<=0 then break end
       if chest.count>0 then
+        if ordinarySources then
+          if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)>23 and not approachContainer(chest.x,chest.y,chest.z) then
+            return false,'cannot reach ordinary shared recipe ingredients'
+          end
+          local view,why=inspectBlock(chest.x,chest.y,chest.z)
+          if not view or not view.items then return false,why or 'cannot inspect ordinary shared recipe ingredients' end
+          for _,stack in ipairs(view.items) do
+            if short<=0 then break end
+            if stack.item==ingredient then
+              if type(stack.custom)~='boolean' then return false,'ordinary recipe ingredient metadata is unavailable' end
+              if stack.custom==false then
+                local moved,why=storage.transfer(chest,ingredient,'withdraw',math.min(short,stack.count),stack.slot,nil,true)
+                chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
+                if why then return false,why end
+              end
+            end
+          end
+        else
         local moved=storage.transfer(chest,ingredient,"withdraw",math.min(short,chest.count))
         chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
+        end
       end
     end
     if short>0 then return false,"cannot collect "..crafting.label(ingredient).." from shared storage" end
   end
-  if plan.table and station and not goTo(station.x+0.5,station.z+0.5,2.5) then return false,"cannot reach a crafting table" end
+  if plan.table and station and not approachCraftingTable(station) then return false,"cannot reach a crafting table" end
   local allowance={}
   for ingredient,n in pairs(plan.use) do allowance[ingredient]=n end
   for _=1,plan.batches do
     local have=countItem(pattern)
     if have>=target then return true end
+    if not tools.observe() then return false,"carried ingredient metadata is unavailable" end
+    for ingredient,n in pairs(allowance) do
+      local plain=crafting.plainCount(ingredient)
+      if plain==nil then return false,"carried ingredient metadata is unavailable" end
+      if plain<retained(ingredient)+n then return false,"the plain ingredients do not cover the retained supplies" end
+    end
     local before={}
     for ingredient in pairs(allowance) do before[ingredient]=countItem("^"..ingredient.."$") end
     local result,reason=craftRecipe(plan.recipe,item,allowance)
@@ -2471,6 +3157,7 @@ function crafting.make(item,target,plan,supplies)
     for ingredient,count in pairs(before) do
       allowance[ingredient]=math.max(0,allowance[ingredient]-(count-countItem("^"..ingredient.."$")))
     end
+    if reserveInputs then reserveInputs(allowance) end
     jobs.checkpoint({phase="crafting requested items",item=item})
   end
   if countItem(pattern)>=target then return true end
@@ -2558,7 +3245,7 @@ end
 -- A storage chest that cannot be reached or read only removes its stock from
 -- consideration: reservations it might hold stay on carried copies and the
 -- shortfall is crafted. Missing item metadata and transfer failures still stop.
-function storage.fixtures(remaining,key,item)
+function storage.fixtures(remaining,key,item,ownedExpansion)
   item=item or "chest"
   key=key or item
   local want=remaining[item] or 0
@@ -2597,6 +3284,14 @@ function storage.fixtures(remaining,key,item)
   end
   local held=math.min(plain,owned)
   local reserved=storage.reserved(item)
+  local expansion=memory.get("storage_expansion")
+  if ownedExpansion and item=="chest" and expansion and key==storage.capacityFixtureKey(expansion) then
+    -- The expansion's own one-chest floor is available to this batch. Other
+    -- requests/ingredients and workshop output keep their existing floors.
+    reserved=math.max(0,reserved-1,storage.requestedOutstanding(item,true),storage.workshopReserved(item))
+    local balance=memory.get("storage_balance")
+    if balance and balance.item==item then reserved=math.max(reserved,balance.collected-balance.stored) end
+  end
   local hold=math.max(0,reserved-held)
   local usable,moved,skipped=math.max(0,math.min(all-floor,plain-math.max(plainFloor,held))),0,0
   local category=storage.category(item)
@@ -2642,11 +3337,11 @@ end
 -- Yielding: a hotbar slot holding a plain carried `item` stack, swapping the
 -- lowest plain stack up into a free or plain non-tool hotbar slot. Custom
 -- stacks are never selected or displaced.
-local function plainSlot(seen,item)
+local function plainSlot(seen,item,usable)
   local source,used=nil,{}
   for _,stack in ipairs(seen.items) do
     used[stack.slot]=stack
-    if stack.item:gsub("^minecraft:","")==item and stack.custom==false and (not source or stack.slot<source.slot) then source=stack end
+    if stack.item:gsub("^minecraft:","")==item and stack.custom==false and (not usable or usable(stack)) and (not source or stack.slot<source.slot) then source=stack end
   end
   if not source then return nil,"need an ordinary "..item.."; preserving named or custom items" end
   if source.slot<9 then return source.slot end
@@ -2662,6 +3357,37 @@ local function plainSlot(seen,item)
   swapSlots(source.slot,target)
   waitTicks(2)
   return target
+end
+
+function storage.capacityFixtureKey(pending)
+  return "capacity "..pending.category.."@"..pending.x..","..pending.y..","..pending.z
+end
+
+-- Use the existing ordinary fixture allocation and receipt floors before
+-- traveling to the new chest cell. Fetching never selects a custom stack.
+function storage.capacityFixtures(pending)
+  local key=storage.capacityFixtureKey(pending)
+  local held=memory.get("furnish_stock")
+  if held and held.key~=key and (held.left or 0)>0 then return nil,"earlier building work still owns its chest supplies" end
+  local need={chest=1}
+  local ok,why=storage.fixtures(need,key,"chest",true)
+  if not ok then return nil,why end
+  return need.chest
+end
+
+function storage.capacityFixtureSlot(pending)
+  local seen,why,plain,total=plainChestInventory()
+  if not seen then return nil,why end
+  local held=memory.get("furnish_stock")
+  if not held or held.key~=storage.capacityFixtureKey(pending) or total<(pending.chestTarget or math.huge) then
+    return nil,"need an ordinary unreserved chest for the additional storage"
+  end
+  return plainSlot(seen,"chest")
+end
+
+function storage.finishCapacityFixture(pending)
+  local held=memory.get("furnish_stock")
+  if held and held.key==storage.capacityFixtureKey(pending) then memory.set("furnish_stock",nil) end
 end
 
 -- Yielding: places one building furniture cell. Chests come only from an
@@ -2903,8 +3629,8 @@ settlement=settlement or {}
 -- windows reachable by Minecraft's PathFinder come first. settlement.reserve
 -- still performs the authoritative survey.
 local LevelSiteRadius,LevelSiteDrop,LevelSiteRise,LevelSiteHeadroom,LevelSitePaths=14,4,4,5,8
-function settlement.levelSites(cx,cz,y,open,ground,limit)
-  local r=LevelSiteRadius+3
+function settlement.levelSites(cx,cz,y,open,ground,limit,shape)
+  local r=LevelSiteRadius+(shape and math.max(math.abs(shape.x0),math.abs(shape.x1),math.abs(shape.z0),math.abs(shape.z1)) or 3)
   local x0,z0,w=cx-r,cz-r,2*r+1
   local top,name,floor={},{},{}
   for bx=x0,x0+w-1,16 do
@@ -2921,10 +3647,11 @@ function settlement.levelSites(cx,cz,y,open,ground,limit)
     if h<=y+LevelSiteRise and ground(name[k]) then floor[k]=h end
   end
   local function level(x,z)
+    if shape and shape.origin and (x+.5-shape.origin.x)^2+(z+.5-shape.origin.z)^2>shape.range^2 then return nil end
     local h=floor[(x-x0)*w+z-z0]
     if not h then return nil end
-    for dx=-3,3 do
-      for dz=-3,3 do
+    for dx=shape and shape.x0 or -3,shape and shape.x1 or 3 do
+      for dz=shape and shape.z0 or -3,shape and shape.z1 or 3 do
         if floor[(x+dx-x0)*w+z+dz-z0]~=h then return nil end
       end
     end
@@ -2948,7 +3675,7 @@ function settlement.levelSites(cx,cz,y,open,ground,limit)
   for d=0,2*LevelSiteRadius*LevelSiteRadius do
     for _,s in ipairs(buckets[d] or {}) do
       if #out>=(limit or 4) or paths>=LevelSitePaths then break end
-      if not settlement.protected({x0=s.x-2,x1=s.x+2,z0=s.z-2,z1=s.z+2}) then
+      if not settlement.protected({x0=s.x+(shape and shape.x0 or -2),x1=s.x+(shape and shape.x1 or 2),z0=s.z+(shape and shape.z0 or -2),z1=s.z+(shape and shape.z1 or 2)}) then
         paths=paths+1
         local path=minecraftPath(s.x+0.5,s.z+0.5,1.5,nil,s.y+1)
         if path and path.reached then out[#out+1]=s end
@@ -3163,4 +3890,1796 @@ function settlement.buildSpec(chat,details)
     end
   end
   return {material=material,strict=strict}
+end
+
+-- Survival uses observed equipment and ordinary held-item/player interactions.
+-- It runs at the same safe checkpoints as crafting and construction.
+survival = {nextPoll=0,nextCare=0,pending=nil,active=false,expired={}}
+local SURVIVAL_FOOD={"cooked_beef","cooked_porkchop","cooked_mutton","cooked_chicken","bread","baked_potato","carrot"}
+local ARMOR_SLOTS={head="helmet",chest="chestplate",legs="leggings",feet="boots"}
+
+function survival.observe(view)
+  if not view or not view.ok or not view.equipment then return end
+  view.at=tick
+  survival.view=view
+  local equipment={}
+  for slot,item in pairs(view.equipment) do
+    equipment[slot]={item=item.item,count=item.count,damage=item.damage,maxDamage=item.maxDamage,custom=item.custom}
+  end
+  memory.set("survival_state",{at=tick,health=view.health,food=view.food,equipment=equipment,
+    hostileCount=#(view.hostiles or {}),dimension=view.dimension,phase=survival.phase})
+end
+
+function survival.onQuery(id,result)
+  for i,expired in ipairs(survival.expired) do
+    if id==expired then table.remove(survival.expired,i); return true end
+  end
+  if id~=survival.pending then return false end
+  survival.pending=nil
+  survival.observe(result)
+  return true
+end
+
+function survival.poll()
+  if not query.survival then return end
+  if survival.pending and tick-(survival.pendingAt or tick)>=100 then
+    survival.expired[#survival.expired+1]=survival.pending
+    if #survival.expired>16 then table.remove(survival.expired,1) end
+    survival.pending=nil
+  end
+  local record=memory.get("__job")
+  local moving=survival.active or tasks.current() and not jobs.paused and record and
+    (record.phase=="moving" or record.phase=="Minecraft pathfinding")
+  -- Travel can enter a creeper's fuse range inside the ordinary one-second
+  -- observation interval. Shorten only successful travel/emergency polling;
+  -- leave idle cadence, the one-pending limit and failed-queue backoff intact.
+  if moving and survival.pendingAt and survival.nextPoll==survival.pendingAt+20 then
+    survival.nextPoll=survival.pendingAt+5
+  end
+  if survival.pending or tick<survival.nextPoll then return end
+  -- An unavailable shared queue must not abort chat handling or task stepping.
+  survival.nextPoll=tick+(moving and 5 or 20)
+  local ok,id=pcall(query.survival)
+  if ok then survival.pending,survival.pendingAt=id,tick
+  else survival.nextPoll=tick+100; log("survival observation delayed: "..tostring(id)) end
+end
+
+function survival.refresh()
+  local view,reason=inspectSurvival()
+  survival.observe(view)
+  return view,reason
+end
+
+local function survivalHotbar(stack)
+  if stack.slot>=9 then
+    -- Swapping preserves the displaced working item and all its NBT.
+    swapSlots(stack.slot,8)
+    waitTicks(2)
+    return 8
+  end
+  return stack.slot
+end
+
+function survival.weapon()
+  tools.observe()
+  local best,score
+  for _,stack in ipairs(inventory) do
+    local tier,kind=tools.parse(stack.item)
+    if (kind=="sword" or kind=="axe") and tools.carriedCondition(stack)=="healthy" and storage.requestedOutstanding(stack.item,true)==0 then
+      local rank=({netherite=6,diamond=5,iron=4,stone=3,golden=2,wooden=1})[tier] or 0
+      rank=rank+(kind=="sword" and 10 or 0)
+      if not score or rank>score then best,score=stack,rank end
+    end
+  end
+  if not best then return nil,"need a healthy sword or axe" end
+  local slot=survivalHotbar(best)
+  selectSlot(slot)
+  waitTicks(1)
+  memory.set("survival_weapon",best.item)
+  return best.item
+end
+
+local function carriedFood(deficit,healing)
+  local chosen,score,total,counts=nil,nil,0,{}
+  for _,item in ipairs(SURVIVAL_FOOD) do
+    for _,stack in ipairs(inventory) do
+      local meta=tools.carried(stack)
+      if stack.item==item and meta and not meta.custom and storage.requestedOutstanding(item,true)==0 and (meta.nutrition or 0)>0 then
+        counts[item]=(counts[item] or 0)+stack.count
+        total=total+stack.count
+        if not deficit or meta.nutrition<=deficit or healing then
+          local rank=deficit and math.abs(deficit-meta.nutrition) or -stack.count
+          if not score or rank<score then chosen,score=stack,rank end
+        end
+      end
+    end
+  end
+  return chosen,total,counts
+end
+
+function survival.eat()
+  local view,reason=survival.refresh()
+  if not view then return false,reason end
+  if view.food>=20 then return true end
+  tools.observe()
+  local food,total=carriedFood(20-view.food,view.health<view.maxHealth and view.food<18)
+  if not food and total>0 then return true end
+  if not food then return false,"need usable food to recover" end
+  local slot=survivalHotbar(food)
+  selectSlot(slot); waitTicks(1)
+  local used; used,reason=useHeldItem(slot,food.item)
+  if not used then return false,reason end
+  local before=view.food
+  for _=1,45 do
+    selectSlot(slot)
+    coroutine.yield()
+    if tick%5==0 then
+      view,reason=survival.refresh()
+      if not view then return false,reason end
+      if not view.usingItem then
+        if view.food>before then memory.set("survival_blocker",nil); return true end
+        return false,"food use did not restore hunger"
+      end
+    end
+  end
+  releaseHeldItem()
+  return false,"eating did not finish"
+end
+
+local function safeArmor(item)
+  return item and (item.count or 0)>0 and type(item.damage)=="number" and type(item.maxDamage)=="number" and
+    item.maxDamage-item.damage>math.max(tools.wornUses,item.maxDamage*tools.wornFraction)
+end
+
+local function carriedArmor(wanted)
+  for _,stack in ipairs(inventory) do
+    if stack.item==wanted and tools.carriedCondition(stack)=="healthy" then return stack end
+  end
+end
+
+local function takeArmorBatch(chest,view,contents,wanted)
+  -- We are already at this container. Stage the useful missing kit before
+  -- leaving, while retaining output reservations and actual inventory capacity.
+  tools.observe()
+  -- Acquire this iteration's piece first. Filling the last slots with later
+  -- pieces could prevent reaching the one we are currently trying to equip.
+  if storage.requestedOutstanding(wanted,true)>0 then return end
+  for _,stack in ipairs(contents and contents.items or {}) do
+    if stack.item==wanted and tools.condition(stack)=="healthy" and not stack.custom then
+      storage.transfer(chest,wanted,"withdraw",1,stack.slot)
+      tools.observe()
+      break
+    end
+  end
+  if not carriedArmor(wanted) then return end
+  for slot,part in pairs(ARMOR_SLOTS) do
+    local worn,wanted=view.equipment[slot],"iron_"..part
+    if not safeArmor(worn) and not (worn and (worn.count or 0)>0 and worn.custom) and
+        storage.requestedOutstanding(wanted,true)==0 and not carriedArmor(wanted) then
+      for _,stack in ipairs(contents and contents.items or {}) do
+        if stack.item==wanted and tools.condition(stack)=="healthy" and not stack.custom then
+          storage.transfer(chest,wanted,"withdraw",1,stack.slot)
+          tools.observe()
+          break
+        end
+      end
+    end
+  end
+end
+
+function survival.prepare()
+  local view,reason=survival.refresh()
+  if not view then return false,reason end
+  local armorSource
+  tools.observe()
+  local carried,remaining={},{}
+  for slot,part in pairs(ARMOR_SLOTS) do
+    local list=carriedArmor("iron_"..part) and carried or remaining
+    list[#list+1]={slot=slot,part=part}
+  end
+  -- Carried equipment frees its occupied inventory slot when worn. Do this
+  -- first on recovery too; Lua table iteration order may differ after reload.
+  for _,part in ipairs(remaining) do carried[#carried+1]=part end
+  for _,entry in ipairs(carried) do
+    local slot,part=entry.slot,entry.part
+    local worn=view.equipment[slot]
+    if not safeArmor(worn) then
+      -- Never replace a custom piece or guess that unknown durability is safe.
+      if worn and (worn.count or 0)>0 and worn.custom then return false,"my "..part.." needs replacement; I have kept the custom piece" end
+      local wanted="iron_"..part
+      if storage.requestedOutstanding(wanted,true)>0 then
+        return false,"the "..part.." is reserved for an unfinished crafting delivery"
+      end
+      tools.observe()
+      local chosen=carriedArmor(wanted)
+      if not chosen then
+        local sources,seen={},{}
+        local function add(chest)
+          local key=chest.x..","..chest.y..","..chest.z
+          if not seen[key] then sources[#sources+1]=chest; seen[key]=true end
+        end
+        if armorSource then add(armorSource) end
+        for _,category in ipairs({"tools","inbox"}) do
+          for _,chest in ipairs(storage.sources(category)) do add(chest) end
+        end
+        for _,chest in ipairs(sources) do
+          if approachContainer(chest.x,chest.y,chest.z) then
+            takeArmorBatch(chest,view,inspectBlock(chest.x,chest.y,chest.z),wanted)
+          end
+          tools.observe()
+          chosen=carriedArmor(wanted)
+          if chosen then armorSource=chest; break end
+        end
+      end
+      if not chosen then return false,"need a healthy shared "..wanted:gsub("_"," ") end
+      local hotbar=survivalHotbar(chosen)
+      selectSlot(hotbar); waitTicks(1)
+      local used; used,reason=useHeldItem(hotbar,wanted)
+      if not used then return false,reason end
+      view,reason=survival.refresh()
+      if not view or view.equipment[slot].item~=wanted or not safeArmor(view.equipment[slot]) then
+        return false,reason or ("the "..part.." did not equip")
+      end
+    end
+    jobs.checkpoint({phase="equipping survival armor",slot=slot})
+  end
+  local weapon=survival.weapon()
+  if not weapon or not weapon:match("_sword$") then
+    local ok; ok,reason=tools.fetchHealthy("sword",function(item) return storage.requestedOutstanding(item,true)==0 end)
+    if not ok and not weapon then return false,reason or "need a healthy shared sword" end
+    weapon,reason=survival.weapon()
+    if not weapon then return false,reason end
+  end
+  tools.observe()
+  local food,total,meals=carriedFood()
+  if total<8 then
+    for _,item in ipairs(SURVIVAL_FOOD) do
+      if storage.requestedOutstanding(item,true)==0 then
+        storage.fetch("food","^"..item.."$",8-total)
+        tools.observe()
+        food,total,meals=carriedFood()
+        if total>=8 then break end
+      end
+    end
+  end
+  if total<8 then return false,"need eight meals in shared Food storage" end
+  local reserved,remaining={},8
+  for _,item in ipairs(SURVIVAL_FOOD) do
+    local count=math.min(meals[item] or 0,remaining)
+    if count>0 then reserved[item]=count; remaining=remaining-count end
+  end
+  memory.set("survival_food",reserved)
+  weapon,reason=survival.weapon()
+  if not weapon then return false,reason end
+  local equipped=survival.refresh()
+  if not equipped then return false,"cannot verify my equipped armor" end
+  for slot in pairs(ARMOR_SLOTS) do
+    if not safeArmor(equipped.equipment[slot]) then return false,"my equipped armor is incomplete or worn" end
+  end
+  memory.set("survival_prepared",{at=tick,weapon=weapon,food=food.item})
+  memory.set("survival_blocker",nil)
+  return true
+end
+
+local hostileRetry={}
+local function deferHostile(enemy,health)
+  hostileRetry[enemy.id]={untilAt=tick+100,health=health,hidden=not enemy.visible,
+    x=enemy.x,y=enemy.y,z=enemy.z}
+end
+
+function survival.threat(view)
+  if not view or tick-(view.at or 0)>60 then return nil end
+  local observed={}
+  for _,enemy in ipairs(view.hostiles or {}) do observed[enemy.id]=true end
+  for id,blocked in pairs(hostileRetry) do
+    if not observed[id] or (tick>=blocked.untilAt and not blocked.hidden) then hostileRetry[id]=nil end
+  end
+  for _,enemy in ipairs(view.hostiles or {}) do
+    local blocked=hostileRetry[enemy.id]
+    local passive=enemy.neutral or enemy.type=="enderman" or enemy.type=="zombified_piglin" or enemy.type=="piglin"
+    -- A sealed, stationary target is not a fresh emergency every five seconds.
+    -- Reconsider when it moves, becomes visible or actually damages us. Keep
+    -- the short retry for visible threats and forget entities no longer observed.
+    local unchangedHidden=blocked and blocked.hidden and not enemy.visible and
+      (enemy.x-blocked.x)^2+(enemy.y-blocked.y)^2+(enemy.z-blocked.z)^2<=4
+    local cooling=blocked and (tick<blocked.untilAt or unchangedHidden) and
+      view.health>=blocked.health and not (enemy.visible and (enemy.distance<=3 or blocked.hidden))
+    if not cooling and (enemy.target==me.id or (enemy.visible and enemy.distance<=6 and not passive)) then return enemy end
+  end
+end
+
+function survival.needsSupplies()
+  if not memory.get("survival_prepared") then return false end
+  local food=memory.get("survival_food")
+  local total=0
+  if type(food)=="table" then
+    for _,stack in ipairs(inventory) do
+      local meta=tools.carried(stack)
+      if food[stack.item] and meta and not meta.custom and (meta.nutrition or 0)>0 and
+          storage.requestedOutstanding(stack.item,true)==0 then total=total+stack.count end
+    end
+  elseif type(food)=="string" then total=countItem("^"..food.."$") end
+  if total<4 then return true end
+  local weapon=memory.get("survival_weapon")
+  local healthy=false
+  for _,stack in ipairs(inventory) do
+    if stack.item==weapon and tools.carriedCondition(stack)=="healthy" then healthy=true end
+  end
+  if not healthy then return true end
+  local view=survival.view
+  if view and tick-view.at<=60 then
+    for slot in pairs(ARMOR_SLOTS) do if not safeArmor(view.equipment[slot]) then return true end end
+  end
+  return false
+end
+
+local function retreatFrom(enemy)
+  local dx,dz=me.x-enemy.x,me.z-enemy.z
+  local length=math.max(0.1,math.sqrt(dx*dx+dz*dz))
+  if length<0.5 then dx,dz,length=1,0,1 end
+  for _,side in ipairs({0,4,-4}) do
+    local x,z=me.x+dx/length*8-dz/length*side,me.z+dz/length*8+dx/length*side
+    if goTo(x,z,1,120) then return true end
+  end
+  return false
+end
+
+-- Retreat still uses ordinary walking. A pursuing melee mob can catch the
+-- player during a leg, so take an available charged defensive swing at safe
+-- movement checkpoints instead of fleeing with a healthy sword unused.
+function survival.counterstrike()
+  local view=survival.view
+  if not view or tick-(view.at or 0)>20 or (view.attackCharge or 0)<0.9 then return end
+  local enemy=survival.threat(view)
+  if not enemy or not enemy.visible or enemy.distance>2.5 or enemy.attackable==false or enemy.type=="creeper" then return end
+  if not survival.weapon() then return end
+  lookAt(enemy.x,enemy.y+1,enemy.z)
+  local hit=attackHostile(enemy.id)
+  if hit and hit.performed then
+    memory.set("survival_attacks",(memory.get("survival_attacks") or 0)+1)
+    -- Polling refreshes the real vanilla cooldown; do not reuse a stale charge.
+    view.attackCharge=0
+  end
+end
+
+function survival.needsCare()
+  local view=survival.view
+  return view and tick-(view.at or 0)<=60 and tick>=survival.nextCare and view.food<18 and
+    (view.food<=16 or view.health<view.maxHealth)
+end
+
+function survival.guard()
+  if not query.survival then return end
+  if survival.active then survival.counterstrike(); return end
+  -- Coming, following or waiting does not disable immediate self-preservation.
+  -- The guard retains the requested mode and yields back to its existing job.
+  local view=survival.view
+  local enemy=survival.threat(view)
+  local record=memory.get("__job")
+  -- Finish owned scaffolds and excavations before defensive travel can leave them.
+  if record and (next(record.temporary or {}) or next(record.excavations or {})) then return end
+  if not enemy and not survival.needsCare() then return end
+  if not enemy then memory.set("survival_care_attempts",(memory.get("survival_care_attempts") or 0)+1) end
+  survival.active=true
+  local deadline=tick+600
+  while tick<deadline do
+    view=survival.refresh()
+    if not view then break end
+    enemy=survival.threat(view)
+    jobs.checkpoint({phase=enemy and "responding to a hostile mob" or "recovering food and health"})
+    if enemy then
+      local nearby=0
+      for _,mob in ipairs(view.hostiles or {}) do
+        if mob.distance<=8 and (mob.target==me.id or (mob.visible and not mob.neutral)) then nearby=nearby+1 end
+      end
+      local dangerous=view.health<=8 or view.food<=6 or enemy.attackable==false or enemy.type=="creeper" or enemy.type=="skeleton" or enemy.type=="witch" or nearby>2
+      local weapon=not dangerous and survival.weapon()
+      if dangerous or not weapon then
+        survival.phase="retreating from "..enemy.type
+        status(survival.phase)
+        memory.set("survival_retreats",(memory.get("survival_retreats") or 0)+1)
+        if not retreatFrom(enemy) then
+          memory.set("survival_blocker",{reason="a hostile mob is nearby and I cannot find a safe retreat",at=tick})
+          deferHostile(enemy,view.health)
+          status("blocked: no safe walking retreat from the hostile mob")
+          break
+        end
+        local after=survival.refresh()
+        local stillNearby,observedEnemy=false,nil
+        for _,mob in ipairs(after and after.hostiles or {}) do
+          if mob.id==enemy.id then
+            observedEnemy=mob
+            stillNearby=mob.visible and mob.distance<=6
+            break
+          end
+        end
+        if not stillNearby then
+          deferHostile(observedEnemy or enemy,after and after.health or view.health)
+          break
+        end
+      elseif enemy.distance>2.5 or not enemy.visible then
+        survival.phase="moving into reach of "..enemy.type:gsub("_"," ")
+        local reached=goTo(enemy.x,enemy.z,2.3,100,nil,enemy.y)
+        local after=reached and survival.refresh()
+        local stillHidden=false
+        for _,mob in ipairs(after and after.hostiles or {}) do
+          if mob.id==enemy.id and not mob.visible then stillHidden=true; break end
+        end
+        if not reached or stillHidden then
+          memory.set("survival_blocker",{reason="no reachable melee approach to the hostile mob",at=tick})
+          retreatFrom(enemy)
+          deferHostile(enemy,view.health)
+          break
+        end
+      else
+        survival.phase="defending against "..enemy.type
+        lookAt(enemy.x,enemy.y+1,enemy.z)
+        local hit,reason=attackHostile(enemy.id)
+        if hit and hit.performed then memory.set("survival_attacks",(memory.get("survival_attacks") or 0)+1) end
+        if not hit then
+          memory.set("survival_blocker",{reason=reason,at=tick})
+          retreatFrom(enemy)
+          deferHostile(enemy,view.health)
+          break
+        end
+        waitTicks(3)
+      end
+    else
+      -- Natural regeneration continues while the real job proceeds. A checkpoint
+      -- never waits hundreds of ticks for healing or repeatedly asks for absent food.
+      survival.nextCare=tick+100
+      if view.food<=16 or (view.health<view.maxHealth and view.food<18) then
+        survival.phase="eating to recover"
+        local ok,reason=survival.eat()
+        if not ok then memory.set("survival_blocker",{reason=reason,at=tick}) end
+      else memory.set("survival_blocker",nil) end
+      break
+    end
+  end
+  survival.phase=nil
+  survival.active=false
+end
+
+-- This transient protection helper stays with the mining skills: build.lua is
+-- already close to its existing source-size limit. The normal build chunk
+-- subsequently fills the same settlement table; no extra module is loaded.
+settlement=settlement or {}
+local PROTECTION_ROWS_PER_YIELD=96
+local function protectionOverlap(a,b,margin)
+  return a.x0<=b.x1+margin and a.x1>=b.x0-margin and a.z0<=b.z1+margin and a.z1>=b.z0-margin
+end
+local function eachProtectionRow(route,fallback,visit)
+  for row in (route or ""):gmatch("[^;]+") do
+    local x,y,z,block=row:match("^(-?%d+),(-?%d+),(-?%d+),?([%w_]*)$")
+    assert(x and y and z,"invalid road tile")
+    visit(tonumber(x),tonumber(y),tonumber(z),block~="" and block or assert(fallback))
+  end
+end
+
+-- A transient per-survey lookup. Decode each road once, preserving the
+-- inherited building/road/cane/farm margins and except semantics. Plain data
+-- only; never persist it. Refresh when beginning another survey or operation.
+function settlement.protection(registry,except,bounds)
+  registry=registry or settlement.get()
+  local lookup={kind="protection",registry=registry,except=except,margin=except and 0 or 1,
+    bounds=bounds,buildings={},roads={},cane={},farms={}}
+  for id,entry in pairs(registry.buildings) do
+    if id~=except then lookup.buildings[#lookup.buildings+1]=assert(entry.footprint,"building has no footprint") end
+  end
+  local m,rows=lookup.margin,0
+  local function keep(x,_,z)
+    if not bounds or (x>=bounds.x0-m and x<=bounds.x1+m and z>=bounds.z0-m and z<=bounds.z1+m) then
+      local column=lookup.roads[x]
+      if not column then column={};lookup.roads[x]=column end
+      column[z]=true
+    end
+    rows=rows+1
+    if rows%PROTECTION_ROWS_PER_YIELD==0 and coroutine.isyieldable() then coroutine.yield() end
+  end
+  for _,road in pairs(registry.roads) do
+    eachProtectionRow(road.route,road.block,keep)
+    eachProtectionRow(road.shoulder,road.block,keep)
+    eachProtectionRow(road.retained,road.block,keep)
+  end
+  local cane=memory.get("sugar_cane_patch")
+  for _,cell in ipairs(cane and cane.cells or {}) do lookup.cane[#lookup.cane+1]={x=cell.x,z=cell.z} end
+  for _,farm in ipairs(farmPlots()) do lookup.farms[#lookup.farms+1]=farm end
+  return lookup
+end
+
+function settlement.protectedBy(lookup,plan)
+  local b=lookup.bounds
+  if (b and (plan.x0<b.x0 or plan.x1>b.x1 or plan.z0<b.z0 or plan.z1>b.z1)) or
+      math.floor(plan.x0)~=plan.x0 or math.floor(plan.x1)~=plan.x1 or
+      math.floor(plan.z0)~=plan.z0 or math.floor(plan.z1)~=plan.z1 then
+    return settlement.protected(plan,lookup.except,lookup.registry)
+  end
+  for _,footprint in ipairs(lookup.buildings) do if protectionOverlap(plan,footprint,2) then return true end end
+  local m,roads=lookup.margin,lookup.roads
+  for x=plan.x0-m,plan.x1+m do
+    local column=roads[x]
+    if column then for z=plan.z0-m,plan.z1+m do if column[z] then return true end end end
+  end
+  for _,cell in ipairs(lookup.cane) do
+    if cell.x>=plan.x0-1 and cell.x<=plan.x1+1 and cell.z>=plan.z0-1 and cell.z<=plan.z1+1 then return true end
+  end
+  for _,farm in ipairs(lookup.farms) do if protectionOverlap(plan,farm,2) then return true end end
+  return false
+end
+
+local MINING_NEIGHBORS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}
+
+-- Exposed-ore mining at a known place. The bot removes only ore blocks it
+-- can see from a supported standing cell, with a tool the server accepts for
+-- their drops. It never tunnels, excavates other blocks, places scaffolds or
+-- mines beneath itself. Tool, drop, ore-tag and neighbour facts come from the
+-- server's block observation; the names below only map request words to the
+-- forge ore kinds that observation reports.
+mining = mining or {}
+mining.radius, mining.below, mining.above = 8, 4, 5
+mining.defaultBatch = 8
+mining.maxInspections = 12
+mining.kinds = {raw_iron="iron",iron_ore="iron",deepslate_iron_ore="iron",
+  raw_copper="copper",copper_ore="copper",deepslate_copper_ore="copper",
+  raw_gold="gold",gold_ore="gold",deepslate_gold_ore="gold",nether_gold_ore="gold",gold_nugget="gold",
+  coal="coal",coal_ore="coal",deepslate_coal_ore="coal",
+  diamond="diamond",diamond_ore="diamond",deepslate_diamond_ore="diamond",
+  emerald="emerald",emerald_ore="emerald",deepslate_emerald_ore="emerald",
+  lapis_lazuli="lapis",lapis_ore="lapis",deepslate_lapis_ore="lapis",
+  redstone="redstone",redstone_ore="redstone",deepslate_redstone_ore="redstone",
+  quartz="quartz",nether_quartz_ore="quartz",ancient_debris="netherite_scrap",netherite_scrap="netherite_scrap"}
+
+-- An ore block item counts mined blocks; a drop item counts collected items.
+function mining.unit(item)
+  return (item:match("_ore$") or item=="ancient_debris") and "blocks" or "items"
+end
+
+local FLUID_NAMES={water=true,lava=true,flowing_water=true,flowing_lava=true,bubble_column=true}
+
+local function openCell(name) return name==nil or name=="air" or name=="cave_air" end
+
+local function oreName(name) return name~=nil and (name:match("_ore$")~=nil or name=="ancient_debris") end
+
+local function inside(site,x,y,z)
+  local b=site.bounds
+  return b and x>=b[1] and x<=b[4] and y>=b[2] and y<=b[5] and z>=b[3] and z<=b[6]
+end
+
+-- Whether a server observation of an ore block matches the request.
+function mining.matches(request,seen)
+  if type(seen)~="table" or seen.ore~=true then return false end
+  if request.unit=="blocks" then
+    if seen.block==request.item then return true end
+    for _,kind in ipairs(seen.oreKinds or {}) do if kind==request.family then return true end end
+    return false
+  end
+  for _,drop in ipairs(seen.oreDrops or {}) do if drop==request.item then return true end end
+  return false
+end
+
+-- Why removing an observed ore is unsafe, or nil. Fluids, a falling block
+-- above, attached/partial neighbours and containers all stay untouched.
+function mining.hazard(seen)
+  if seen.fluidAdjacent~=false then return "fluid beside it" end
+  if seen.fallingAbove~=false then return "a falling block above it" end
+  if seen.neighborsStable~=true then return "attached or non-solid blocks beside it" end
+  return nil
+end
+
+local function clearSight(site,ex,ey,ez,x,y,z,height)
+  for step=1,32 do
+    local t=step/32
+    local rx=math.floor(ex+(x+0.5-ex)*t)
+    local ry=math.floor(ey+(y+height-ey)*t)
+    local rz=math.floor(ez+(z+0.5-ez)*t)
+    if rx==x and ry==y and rz==z then return true end
+    if not inside(site,rx,ry,rz) or not openCell(site:get(rx,ry,rz)) then return false end
+  end
+  return false
+end
+
+-- Standing cells whose sight line was traced between yields inside a task.
+local SPOT_CHECKS_PER_YIELD=8
+local ORE_AIM_HEIGHTS={0.5,0.1,0.9}
+
+-- The protection lookup for a scanned site: an existing lookup is reused,
+-- otherwise one is built from the registry (or current settlement) for the
+-- site's columns, decoding each recorded road once.
+function mining.protection(site,registry)
+  if type(registry)=="table" and registry.kind=="protection" then return registry end
+  local b=site.bounds
+  return settlement.protection(registry,nil,b and {x0=b[1],z0=b[3],x1=b[4],z1=b[6]})
+end
+
+-- Supported standing cells in reach and clear sight of an ore, nearest
+-- first. The support is never the ore itself, and no body cell touches fluid.
+-- `registry` is a settlement registry or a lookup from mining.protection.
+-- Inside a task it yields after bounded batches of sight checks.
+function mining.spots(site,x,y,z,registry,pickup)
+  local spots={}
+  local protection=mining.protection(site,registry)
+  local checks=0
+  for dx=-2,2 do for dz=-2,2 do for dy=-2,1 do
+    local sx,sy,sz=x+dx,y+dy,z+dz
+    local support=site:get(sx,sy-1,sz)
+    if inside(site,sx,sy-1,sz) and inside(site,sx,sy+2,sz) and openCell(site:get(sx,sy,sz)) and openCell(site:get(sx,sy+1,sz)) and
+        not openCell(support) and not FLUID_NAMES[support] and not passableName(support) and not support:match("_fence$") and
+        not support:match("_wall$") and not support:match("_fence_gate$") and not (sx==x and sy-1==y and sz==z) then
+      local wet=false
+      for _,d in ipairs(MINING_NEIGHBORS) do
+        if FLUID_NAMES[site:get(sx+d[1],sy+d[2],sz+d[3]) or ""] or FLUID_NAMES[site:get(sx+d[1],sy+1+d[2],sz+d[3]) or ""] then wet=true end
+      end
+      local ex,ey,ez=sx+0.5,sy+EYE_HEIGHT,sz+0.5
+      if not wet then
+        checks=checks+1
+        local height,reach
+        for _,h in ipairs(ORE_AIM_HEIGHTS) do
+          local distance=math.sqrt((ex-x-0.5)^2+(ey-y-h)^2+(ez-z-0.5)^2)
+          if distance<=REACH-0.3 and (pickup or clearSight(site,ex,ey,ez,x,y,z,h)) then
+            height,reach=h,distance;break
+          end
+          if pickup then break end -- pickup keeps its original centre reach
+        end
+        if height and not settlement.protectedBy(protection,{x0=sx,x1=sx,z0=sz,z1=sz}) then
+          spots[#spots+1]={x=sx,y=sy,z=sz,aimY=y+height,score=reach+0.25*math.abs(dy)}
+        end
+        if checks%SPOT_CHECKS_PER_YIELD==0 and coroutine.isyieldable() then coroutine.yield() end
+      end
+    end
+  end end end
+  table.sort(spots,function(a,b) return a.score<b.score end)
+  return spots
+end
+
+-- Yielding: exposed ore cells around a known place that have a protected-
+-- state-free standing cell, nearest to the bot first, with survey counts.
+-- Protection is read once per survey from the current settlement.
+function mining.survey(target)
+  local cx,cy,cz=math.floor(target.x),math.floor(target.y),math.floor(target.z)
+  local r=mining.radius
+  local site=Site.new()
+  status("surveying exposed ore at the mine")
+  if not site:scan(cx-r,cy-mining.below,cz-r,cx+r,cy+mining.above,cz+r) then return nil,"the mine area is unloaded or unavailable" end
+  local protection=mining.protection(site,settlement.get())
+  local found,counts={},{ores=0,exposed=0,protected=0,unreachable=0}
+  local seen,scanned=0,0
+  for key,name in pairs(site.cells) do
+    scanned=scanned+1
+    if scanned%512==0 then coroutine.yield() end
+    if oreName(name) then
+      counts.ores=counts.ores+1
+      local x,y,z=key:match("^(-?%d+),(-?%d+),(-?%d+)$")
+      x,y,z=tonumber(x),tonumber(y),tonumber(z)
+      local exposed=false
+      for _,d in ipairs(MINING_NEIGHBORS) do
+        if inside(site,x+d[1],y+d[2],z+d[3]) and openCell(site:get(x+d[1],y+d[2],z+d[3])) then exposed=true end
+      end
+      if exposed then
+        counts.exposed=counts.exposed+1
+        if settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) then counts.protected=counts.protected+1
+        else
+          local spots=mining.spots(site,x,y,z,protection)
+          if #spots==0 then counts.unreachable=counts.unreachable+1
+          else found[#found+1]={x=x,y=y,z=z,block=name,spots=spots,distance=(x+0.5-me.x)^2+(y+0.5-me.y)^2+(z+0.5-me.z)^2} end
+        end
+        seen=seen+1
+        if seen%4==0 then coroutine.yield() end
+      end
+    end
+  end
+  table.sort(found,function(a,b) return a.distance<b.distance end)
+  return found,counts,site
+end
+
+-- Following existing passages. Selection uses observed, supported standing
+-- cells connected by single-block steps; buried ore never chooses a destination.
+-- Walking uses normal navigation, including its existing vegetation handling.
+mining.explore={hops=6,range=40,depth=24,spacing=5,tries=2,memory=24,frontiers=2}
+
+function mining.inDomain(target,x,y,z)
+  return (x-target.x)^2+(z-target.z)^2<=mining.explore.range^2 and
+    math.abs(y-math.floor(target.y+0.5))<=mining.explore.depth
+end
+
+local EXPLORE_DIRS={{1,0},{-1,0},{0,1},{0,-1}}
+local UNSAFE_SUPPORT={farmland=true,magma_block=true,campfire=true,soul_campfire=true,cactus=true,
+  pointed_dripstone=true,powder_snow=true,scaffolding=true}
+
+local function harmfulName(name)
+  return name~=nil and (FLUID_NAMES[name] or name:find("lava",1,true)~=nil or name:find("fire",1,true)~=nil or
+    name=="magma_block" or name=="powder_snow" or name=="cactus" or name=="sweet_berry_bush" or
+    name=="wither_rose" or name=="pointed_dripstone")
+end
+
+local function bodyClear(site,x,y,z)
+  if not inside(site,x,y,z) then return false end
+  local name=site:get(x,y,z)
+  if openCell(name) then return true end
+  return passableName(name) and not harmfulName(name) and not name:find("door",1,true)
+end
+
+-- Whether an observed cell is a dry supported standing cell. Unscanned cells,
+-- fluids, fire, farmland, containers and fence-like supports never qualify.
+function mining.standable(site,x,y,z)
+  if not inside(site,x,y-1,z) or not bodyClear(site,x,y,z) or not bodyClear(site,x,y+1,z) then return false end
+  local support=site:get(x,y-1,z)
+  if openCell(support) or passableName(support) or harmfulName(support) or UNSAFE_SUPPORT[support] or
+      support:match("_fence$") or support:match("_wall$") or support:match("_fence_gate$") or support:match("_bed$") or
+      support:find("chest",1,true) or support:find("barrel",1,true) or support:find("shulker",1,true) then return false end
+  for _,d in ipairs(MINING_NEIGHBORS) do
+    if harmfulName(site:get(x+d[1],y+d[2],z+d[3])) or harmfulName(site:get(x+d[1],y+1+d[2],z+d[3])) then return false end
+  end
+  return true
+end
+
+-- Yielding: standing cells connected to the bot's own observed cell through
+-- level walks and single-block steps up or down, keyed "x,y,z" with the walk
+-- length. Openings across fluid, gaps or solid walls are never connected.
+function mining.reachable(site,domain)
+  local reach,queue,head={},{},1
+  local function add(x,y,z,steps)
+    if domain and not mining.inDomain(domain,x+0.5,y,z+0.5) then return end
+    local key=x..","..y..","..z
+    if reach[key] then return end
+    reach[key]={x=x,y=y,z=z,steps=steps}
+    queue[#queue+1]=reach[key]
+  end
+  local fx,fy,fz=math.floor(me.x),math.floor(me.y+0.5),math.floor(me.z)
+  if mining.standable(site,fx,fy,fz) then add(fx,fy,fz,0)
+  else
+    for _,dy in ipairs({0,-1,1}) do for dx=-1,1 do for dz=-1,1 do
+      if mining.standable(site,fx+dx,fy+dy,fz+dz) then add(fx+dx,fy+dy,fz+dz,1) end
+    end end end
+  end
+  while head<=#queue do
+    local c=queue[head]
+    head=head+1
+    for _,d in ipairs(EXPLORE_DIRS) do
+      local nx,nz=c.x+d[1],c.z+d[2]
+      if mining.standable(site,nx,c.y,nz) then add(nx,c.y,nz,c.steps+1)
+      elseif mining.standable(site,nx,c.y+1,nz) and bodyClear(site,c.x,c.y+2,c.z) then add(nx,c.y+1,nz,c.steps+1)
+      elseif mining.standable(site,nx,c.y-1,nz) and bodyClear(site,nx,c.y+1,nz) then add(nx,c.y-1,nz,c.steps+1) end
+    end
+    -- Each expansion checks up to twelve neighbourhoods; stay well inside
+    -- the per-tick instruction budget in large open caves.
+    if head%12==0 then coroutine.yield() end
+  end
+  return reach
+end
+
+local function exploreDistance(a,b)
+  return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)
+end
+
+-- Connected standing cells at the edge of the observed box, where the passage
+-- continues into unobserved space. A tight descending stair can reveal a new
+-- lower survey layer without being five blocks from the last survey centre.
+-- Prefer that new lower coverage; otherwise retain ordinary spacing/ranking.
+function mining.frontiers(site,reach,explore,target,registry)
+  local b=site.bounds
+  local list={}
+  local protection=mining.protection(site,registry)
+  local tx,ty,tz=math.floor(target.x),math.floor(target.y+0.5),math.floor(target.z)
+  local lowest=ty
+  for _,v in ipairs(explore.visited or {}) do lowest=math.min(lowest,v.y) end
+  local checked=0
+  for key,c in pairs(reach) do
+    checked=checked+1
+    if checked%48==0 then coroutine.yield() end
+    local edge=c.x<=b[1]+1 or c.x>=b[4]-1 or c.z<=b[3]+1 or c.z>=b[6]-1 or c.y-1<=b[2]+1 or c.y+1>=b[5]-1
+    local far=math.sqrt((c.x-tx)^2+(c.z-tz)^2)
+    if edge and far<=mining.explore.range and math.abs(c.y-ty)<=mining.explore.depth then
+      local nearest=math.huge
+      for _,v in ipairs(explore.visited or {}) do nearest=math.min(nearest,exploreDistance(c,v)) end
+      local lower=math.max(0,lowest-c.y)
+      local rejected=nearest<mining.explore.spacing and lower==0
+      for _,v in ipairs(explore.blocked or {}) do if exploreDistance(c,v)<=2 then rejected=true end end
+      if not rejected and not settlement.protectedBy(protection,{x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then
+        list[#list+1]={x=c.x,y=c.y,z=c.z,steps=c.steps,key=key,lower=lower,score=math.min(nearest,32)+0.5*math.max(0,ty-c.y)}
+      end
+    end
+  end
+  table.sort(list,function(p,q)
+    if p.lower~=q.lower then return p.lower>q.lower end
+    if p.score~=q.score then return p.score>q.score end
+    if p.steps~=q.steps then return p.steps<q.steps end
+    return p.key<q.key
+  end)
+  return list
+end
+
+local TOOL_RANK={wooden=1,stone=2,iron=3,diamond=4,netherite=5,golden=6}
+
+-- This access selector sees only nearby visible natural stone. Buried ore
+-- never ranks a face or supplies a destination; the original mine domain stays.
+local PROSPECT_STONE={stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
+mining.prospectTools={"wooden_pickaxe","stone_pickaxe","iron_pickaxe","diamond_pickaxe","netherite_pickaxe","golden_pickaxe"}
+local function stableMineName(name)
+  return name and (PROSPECT_STONE[name] or name=="bedrock" or oreName(name))
+end
+local function prospectAir(name) return name=="air" or name=="cave_air" or name=="void_air" end
+
+local function prospectSafe(get,point,target)
+  local fy=math.floor(me.y+0.5)
+  if not me.onGround or math.abs(me.y-fy)>0.2 or point.y<fy or point.y>fy+1 or not PROSPECT_STONE[point.block] then return false end
+  if not mining.inDomain(target,point.x+0.5,point.y,point.z+0.5) or not mining.inDomain(target,me.x,me.y,me.z) then return false end
+  if eyeDistance(point.x+0.5,point.aimY or point.y+0.5,point.z+0.5)>REACH-0.3 then return false end
+  local fx,fz=math.floor(me.x),math.floor(me.z)
+  if not prospectAir(get(fx,fy,fz)) or not prospectAir(get(fx,fy+1,fz)) or not stableMineName(get(fx,fy-1,fz)) then return false end
+  local present=get(point.x,point.y,point.z)
+  if present~=point.block and not prospectAir(present) then return false end
+  for _,d in ipairs(MINING_NEIGHBORS) do
+    local beside=get(point.x+d[1],point.y+d[2],point.z+d[3])
+    if not prospectAir(beside) and not stableMineName(beside) then return false end
+    for dy=0,1 do
+      local body=get(fx+d[1],fy+dy+d[2],fz+d[3])
+      if body==nil or harmfulName(body) then return false end
+    end
+  end
+  return true
+end
+
+function mining.prospectSpot(site,target,attempted)
+  if type(site)~="table" or type(site.get)~="function" or type(site.bounds)~="table" then return end
+  local rejected={}
+  for _,key in ipairs(attempted or {}) do rejected[key]=true end
+  local protection=mining.protection(site,settlement.get())
+  local fx,fy,fz=math.floor(me.x),math.floor(me.y+0.5),math.floor(me.z)
+  if settlement.protectedBy(protection,{x0=fx,x1=fx,z0=fz,z1=fz}) then return end
+  local list,checked={},0
+  local function get(x,y,z)
+    if not inside(site,x,y,z) then return nil end
+    return site:get(x,y,z) or "air" -- completed region scans omit known air
+  end
+  for x=fx-3,fx+3 do for y=fy,fy+1 do for z=fz-3,fz+3 do
+    local block=site:get(x,y,z)
+    local key=x..","..y..","..z
+    if PROSPECT_STONE[block] and not rejected[key] and not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) then
+      for _,height in ipairs(ORE_AIM_HEIGHTS) do
+        local point={x=x,y=y,z=z,block=block,key=key,aimY=y+height}
+        if prospectSafe(get,point,target) and clearSight(site,me.x,me.y+EYE_HEIGHT,me.z,x,y,z,height) then
+          point.score=eyeDistance(x+0.5,point.aimY,z+0.5)
+          list[#list+1]=point;break
+        end
+      end
+      checked=checked+1
+      if checked%8==0 and coroutine.isyieldable() then coroutine.yield() end
+    end
+  end end end
+  table.sort(list,function(a,b) if a.score~=b.score then return a.score<b.score end;return a.key<b.key end)
+  return list[1]
+end
+
+local function prospectLive(point,target,protection)
+  if settlement.protectedBy(protection,{x0=point.x,x1=point.x,z0=point.z,z1=point.z}) then return false,"the mine face is protected" end
+  local function get(x,y,z) return blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z)) end
+  if not prospectSafe(get,point,target) then return false,"the visible mine face is no longer safe" end
+  return true
+end
+
+function mining.prospectReady(point,target,site)
+  if type(site)~="table" or type(site.bounds)~="table" then return false,"the mine-face observation is unavailable" end
+  if not inside(site,point.x,point.y,point.z) then return false,"the mine face is outside the observed site" end
+  return prospectLive(point,target,mining.protection(site,settlement.get()))
+end
+
+-- Compare only protection inputs, without repeatedly decoding/yielding through
+-- every recorded road during an uninterrupted swing. This snapshot is local
+-- to one block; a changed input still rebuilds and revalidates before mining.
+local function prospectProtectionInputs(registry)
+  local out={}
+  local function add(value) if value==nil then value=false end;out[#out+1]=value end
+  local function keys(map)
+    local ids={};for id in pairs(map) do ids[#ids+1]=id end;table.sort(ids);add(#ids);return ids
+  end
+  local function rect(p) add(p.x0);add(p.x1);add(p.z0);add(p.z1) end
+  for _,id in ipairs(keys(registry.buildings)) do add(id);rect(registry.buildings[id].footprint) end
+  for _,id in ipairs(keys(registry.roads)) do
+    local road=registry.roads[id]
+    add(id);add(road.route);add(road.shoulder);add(road.retained);add(road.block)
+  end
+  local cane=memory.get("sugar_cane_patch")
+  local cells=cane and cane.cells or {};add(#cells)
+  for _,cell in ipairs(cells) do add(cell.x);add(cell.z) end
+  local farms=farmPlots();add(#farms)
+  for _,farm in ipairs(farms) do rect(farm) end
+  return out
+end
+
+local function sameProspectProtection(a,b)
+  if #a~=#b then return false end
+  for i,value in ipairs(a) do if value~=b[i] then return false end end
+  return true
+end
+
+function mining.openProspect(point,target,site)
+  local ready,reason=mining.prospectReady(point,target,site)
+  if not ready then return false,reason end
+  local protection,inputs
+  local function refresh(registry)
+    local before=prospectProtectionInputs(registry)
+    local lookup=mining.protection(site,registry)
+    if not sameProspectProtection(before,prospectProtectionInputs(settlement.get())) then
+      return false,"the mine's protected areas changed during inspection"
+    end
+    protection,inputs=lookup,before
+    return true
+  end
+  ready,reason=refresh(settlement.get())
+  if not ready then return false,reason end
+  local function validate(checkpoint)
+    if checkpoint then
+      local registry=settlement.get()
+      if not sameProspectProtection(inputs,prospectProtectionInputs(registry)) then
+        local fresh,why=refresh(registry);if not fresh then return false,why end
+      end
+    end
+    return prospectLive(point,target,protection)
+  end
+  local safe,why=validate(true)
+  if not safe then return false,why end
+  return mining.breakBlock(point.x,point.y,point.z,point.block,300,mining.prospectTools,point.aimY,"opening a visible mine face",validate)
+end
+
+-- A sight line alone does not provide pickup access through a short window.
+-- Predict only this ore cell becoming air, then require a connected standing
+-- cell covering the drop cell's ordinary horizontal/vertical pickup envelope.
+-- This is conservative voxel connectivity; real collection still walks normally.
+function mining.pickupApproach(site,ore,domain)
+  if type(site)~="table" or not inside(site,ore.x,ore.y,ore.z) then return false end
+  if domain and not mining.inDomain(domain,ore.x+0.5,ore.y,ore.z+0.5) then return false end
+  local floor=ore.y-1
+  while inside(site,ore.x,floor,ore.z) and openCell(site:get(ore.x,floor,ore.z)) do floor=floor-1 end
+  if not inside(site,ore.x,floor,ore.z) or not stableMineName(site:get(ore.x,floor,ore.z)) then return false end
+  local after={bounds=site.bounds}
+  function after:get(x,y,z)
+    if x==ore.x and y==ore.y and z==ore.z then return nil end
+    return site:get(x,y,z)
+  end
+  local reach=mining.reachable(after,domain)
+  local spots=mining.spots(after,ore.x,ore.y,ore.z,settlement.get(),true)
+  for _,spot in ipairs(spots) do
+    if reach[spot.x..","..spot.y..","..spot.z] and
+        (not domain or mining.inDomain(domain,spot.x+0.5,spot.y,spot.z+0.5)) and
+        math.abs(spot.x-ore.x)<=1 and math.abs(spot.z-ore.z)<=1 and
+        floor+1>=spot.y and floor+1<=spot.y+1 then return true end
+  end
+  return false
+end
+
+-- A carried healthy plain tool the server accepts for the ore, lowest
+-- adequate tier first. Worn, custom and unobserved stacks are never used.
+function mining.carriedTool(harvest)
+  tools.observe()
+  local allowed={}
+  for _,item in ipairs(harvest or {}) do allowed[item]=true end
+  local best,rank
+  for _,stack in ipairs(inventory) do
+    if allowed[stack.item] and tools.carriedCondition(stack)=="healthy" and storage.requestedOutstanding(stack.item,true)==0 then
+      local tier=tools.parse(stack.item)
+      local value=TOOL_RANK[tier] or 9
+      if not best or value<rank then best,rank=stack,value end
+    end
+  end
+  return best
+end
+
+function mining.toolLabel(harvest)
+  local names={}
+  for _,item in ipairs(harvest or {}) do names[#names+1]=crafting.label(item) end
+  if #names==0 then return "suitable tool" end
+  if #names==1 then return names[1] end
+  return table.concat(names,", ",1,#names-1).." or "..names[#names]
+end
+
+-- Yielding: carry an accepted tool, taking an observed healthy plain one
+-- from Tools storage, else (only when allowed) crafting a stone or wooden
+-- one from shared supplies. Custom, worn and valuable stored tools stay put.
+function mining.prepareTool(harvest,mayCraft)
+  if mining.carriedTool(harvest) then return true end
+  local allowed,kinds,order={},{},{}
+  for _,item in ipairs(harvest or {}) do
+    allowed[item]=true
+    local tier,kind=tools.parse(item)
+    if kind then
+      if not kinds[kind] then kinds[kind]={}; order[#order+1]=kind end
+      kinds[kind][tier]=true
+    end
+  end
+  table.sort(order)
+  local reason
+  for _,kind in ipairs(order) do
+    local ok,why=tools.fetchHealthy(kind,function(item) return allowed[item] and storage.requestedOutstanding(item,true)==0 end)
+    if ok and mining.carriedTool(harvest) then return true end
+    reason=reason or why
+  end
+  if mayCraft then
+    for _,kind in ipairs(order) do
+      local tiers={}
+      for _,tier in ipairs({"stone","wooden","iron"}) do if kinds[kind][tier] then tiers[#tiers+1]=tier end end
+      if #tiers>0 and tools.craftFresh(kind,tiers) and mining.carriedTool(harvest) then return true end
+    end
+  end
+  return false,"need a healthy "..mining.toolLabel(harvest).." to mine this ore"
+end
+
+-- Yielding: hold an exact carried tool stack on the hotbar and confirm it.
+function mining.hold(stack)
+  local slot=stack.slot
+  if slot>=9 then
+    local used={}
+    for _,s in ipairs(inventory) do used[s.slot]=true end
+    local target=8
+    for i=0,8 do if not used[i] then target=i; break end end
+    swapSlots(slot,target)
+    waitTicks(2)
+    slot=target
+  end
+  selectSlot(slot)
+  waitTicks(2)
+  tools.observe()
+  for _,s in ipairs(inventory) do
+    if s.slot==slot then return me.slot==slot and s.item==stack.item and tools.carriedCondition(s)=="healthy" and storage.requestedOutstanding(s.item,true)==0,slot end
+  end
+  return false
+end
+
+-- Yielding: break one in-sight block with survival timing. Nothing else in
+-- the line of sight is cleared; an obstructed target is left alone.
+function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate)
+  aimY=aimY or y+0.5
+  if type(aimY)~="number" or aimY<=y or aimY>=y+1 then return false,"the ore aiming point is invalid" end
+  local deadline=tick+(timeout or 300)
+  local off=0
+  local nextCheck=tick
+  local tool=mining.carriedTool(harvest)
+  if not tool then return false,"the correct unreserved tool is no longer available" end
+  local held,selected=mining.hold(tool)
+  if not held then return false,"the mining tool is no longer on the hotbar" end
+  local allowed={}
+  for _,item in ipairs(harvest or {}) do allowed[item]=true end
+  while tick<deadline do
+    if tick>=nextCheck then
+      jobs.checkpoint({phase=phase or "mining exposed ore",target={x=x,y=y,z=z}})
+      if validate then local safe,why=validate(true);if not safe then return false,why end end
+      if eyeDistance(x+0.5,aimY,z+0.5)>REACH then return false,"I moved out of mining reach" end
+      local current
+      for _,stack in ipairs(inventory) do if stack.slot==selected then current=stack; break end end
+      -- Reuse the observed tool while this block is being broken. Re-querying
+      -- and waiting to select it every ten ticks releases the mining input,
+      -- which vanilla correctly treats as cancelling all breaking progress.
+      -- A defensive action/reload/changed stack still forces fresh inspection.
+      if me.slot~=selected or not current or not allowed[current.item] or
+          tools.carriedCondition(current)~="healthy" or storage.requestedOutstanding(current.item,true)>0 then
+        tool=mining.carriedTool(harvest)
+        if not tool then return false,"the correct unreserved tool is no longer available" end
+        held,selected=mining.hold(tool)
+        if not held then return false,"the mining tool is no longer on the hotbar" end
+      end
+      nextCheck=tick+10
+    end
+    -- A checkpoint or the previous tick can move us onto this block. Retain
+    -- the approach's floor refusal immediately before every resumed swing.
+    if x==math.floor(me.x) and z==math.floor(me.z) and y<me.y then
+      return false,"the target now supports my feet"
+    end
+    selectSlot(selected)
+    if validate then local safe,why=validate(false);if not safe then return false,why end end
+    local present=blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z))
+    if present~=nil and present~=block then return true end
+    lookAt(x+0.5,aimY,z+0.5)
+    if lookingAt(x,y,z) then
+      off=0
+      mine()
+    else
+      off=off+1
+      if off>=20 then return false,"the ore is not in clear sight" end
+    end
+    coroutine.yield()
+  end
+  return false,"the ore did not break in time"
+end
+
+-- Count plain carried loot using inspected metadata. Unknown metadata remains
+-- unknown instead of being attributed to the new mining receipt.
+function mining.plainCount(item)
+  local total=0
+  for _,stack in ipairs(inventory) do
+    if stack.item==item then
+      local meta=tools.carried(stack)
+      if not meta or type(meta.custom)~="boolean" then return nil end
+      if not meta.custom then total=total+stack.count end
+    end
+  end
+  return total
+end
+
+-- Yielding: a broken bottom ore can leave its drop beneath a one-block
+-- overhang. The item cell is then too short for a player; reach an observed
+-- neighbouring standing cell within vanilla pickup reach instead of repeatedly
+-- asking the pathfinder to enter the collision. Never remove the overhang.
+function mining.collect(active,wanted)
+  if collectDrops(4,30,wanted,{x=active.x+0.5,z=active.z+0.5}) then return true end
+  local site=Site.new()
+  if not site:scan(active.x-4,active.y-3,active.z-4,active.x+4,active.y+4,active.z+4) then return false end
+  local deadline=tick+240
+  -- Item pickup has no ray/line-of-sight requirement. All standing-cell,
+  -- collision, fluid and protected-site checks remain the same as mining.
+  local spots=mining.spots(site,active.x,active.y,active.z,settlement.get(),true)
+  for _,spot in ipairs(spots) do
+    if tick>=deadline then break end
+    local close=false
+    for _,drop in ipairs(drops) do
+      if wanted[drop.item] and (drop.x-active.x-0.5)^2+(drop.z-active.z-0.5)^2<=16 and
+          -- Vanilla pickup intersects expanded bounding boxes, not a sphere.
+          -- Stay inside its horizontal reach (player .3 + inflate1 + item .125).
+          math.abs(drop.x-spot.x-0.5)<=1.4 and math.abs(drop.z-spot.z-0.5)<=1.4 and
+          drop.y>=spot.y-0.5 and drop.y<=spot.y+2.3 then close=true; break end
+    end
+    if close and goTo(spot.x+0.5,spot.z+0.5,0.15,math.max(1,deadline-tick),nil,spot.y) then
+      waitTicks(6)
+      local remaining=false
+      for _,drop in ipairs(drops) do
+        if wanted[drop.item] and (drop.x-active.x-0.5)^2+(drop.z-active.z-0.5)^2<=16 then remaining=true end
+      end
+      if not remaining then return true end
+    end
+  end
+  return false
+end
+
+-- A requested pasture owns one observed site, ordinary materials and an airlock.
+-- Animal observation is not an ownership grant: named/tethered animals and known
+-- human structures are excluded, and every movement is vanilla walking/tempting.
+pasture={}
+local function pastureOrder(id)
+  for _,r in ipairs(memory.get('requests') or {}) do if r.id==id and r.kind=='pasture' then return r end end
+end
+pasture.order=pastureOrder
+local function pastureSave(r) pasture.save(r) end
+local function pastureAir(n)
+  return n==nil or n=='air' or n=='snow' or n=='grass' or n=='fern' or n=='tall_grass' or n=='large_fern'
+end
+local function pastureGround(n) return n=='grass_block' or n=='dirt' or n=='podzol' end
+local function pastureInside(p,a,airlock)
+  if math.abs(a.y-p.y)>1.2 then return false end
+  if a.x>p.x-2.7 and a.x<p.x+3.7 and a.z>p.z-2.7 and a.z<p.z+3.7 then return true end
+  return airlock and a.x>p.x-1.7 and a.x<p.x+2.7 and a.z>p.z-7.7 and a.z<p.z-2.7
+end
+pasture.inside=pastureInside
+function pasture.stopHolding()
+  local held=memory.get('pasture_luring')
+  if held then selectSlot(held.park);memory.set('pasture_luring',nil) end
+end
+local function pastureHold(r,food)
+  local seen,why=inspectInventory()
+  if not seen then return false,why end
+  local slot;slot,why=plainSlot(seen,food)
+  if not slot then return false,why end
+  local park
+  for i=0,8 do
+    local feed=false
+    for _,s in ipairs(inventory) do if s.slot==i and (s.item=='wheat' or s.item=='wheat_seeds') then feed=true end end
+    if not feed then park=i;break end
+  end
+  if park==nil then return false,'need a non-feed hotbar slot before safely leading animals' end
+  memory.set('pasture_luring',{id=r.id,park=park,food=food})
+  selectSlot(slot);waitTicks(1)
+  return true
+end
+function pasture.plan(r)
+  if r.pasture then return true end
+  local anchor=r.target
+  -- Retain the requested base as the anchor. A crowded base does not prove
+  -- nearby surface land is unavailable. Observe finite neighboring surface
+  -- areas with the same terrain/path checks; only full pen-sized windows
+  -- inside the original base's native-distance bound spend path queries.
+  local centers={{x=math.floor(anchor.x),z=math.floor(anchor.z)}}
+  if not r.exact then
+    for _,d in ipairs({{-16,0},{0,-16},{16,0},{0,16},{-32,0},{0,-32},{32,0},{0,32},{-32,-32},{32,-32},{32,32},{-32,32}}) do
+      centers[#centers+1]={x=math.floor(anchor.x)+d[1],z=math.floor(anchor.z)+d[2]}
+    end
+  end
+  r.siteSurvey={}
+  for _,center in ipairs(centers) do
+  local sites
+  if r.exact then sites={{x=math.floor(anchor.x),z=math.floor(anchor.z),y=math.floor(anchor.y)-1}}
+  else sites=settlement.levelSites(center.x,center.z,math.floor(anchor.y)-1,pastureAir,pastureGround,8,{x0=-4,x1=6,z0=-9,z1=4,origin=anchor,range=48}) end
+  r.siteSurvey[#r.siteSurvey+1]={x=center.x,y=math.floor(anchor.y)-1,z=center.z,candidateWindows=#sites}
+  pastureSave(r)
+  for _,s in ipairs(sites) do
+    local footprint={x0=s.x-4,x1=s.x+6,z0=s.z-9,z1=s.z+4,y0=s.y,y1=s.y+3}
+    if not settlement.protected(footprint) then
+      local site=Site.new()
+      if site:scan(footprint.x0,s.y,footprint.z0,footprint.x1,s.y+3,footprint.z1) then
+        local safe=true
+        for x=footprint.x0,footprint.x1 do for z=footprint.z0,footprint.z1 do
+          if not pastureGround(site:get(x,s.y,z)) then safe=false end
+          for y=s.y+1,s.y+3 do if not pastureAir(site:get(x,y,z)) then safe=false end end
+        end end
+        if safe then
+          local p={x=s.x,z=s.z,y=s.y+1,footprint=footprint,cells={},animals={},feed={wheat=0,wheat_seeds=0},innerGroup={},outerGroup={}}
+          local supplies=storage.census(true)
+          local species,score
+          for item,stock in pairs(supplies or {}) do
+            local wood=item:match('^(.-)_planks$') or item:match('^(.-)_log$')
+            if wood and ({oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,mangrove=true,cherry=true})[wood] then
+              local n=stock.count*(item:match('_log$') and 4 or 1)
+              if not score or n>score then species,score=wood,n end
+            end
+          end
+          if not species then return false,'need ordinary shared wood for the pasture fences and gates' end
+          p.wood=species
+          local function cell(x,z,item) p.cells[#p.cells+1]={x=x,y=p.y,z=z,item=item} end
+          for x=p.x-3,p.x+3 do for z=p.z-3,p.z+3 do
+            if (x==p.x-3 or x==p.x+3 or z==p.z-3 or z==p.z+3) and not (math.abs(x-p.x)<=1 and z==p.z-3) then cell(x,z,species..'_fence') end
+          end end
+          for z=p.z-8,p.z-4 do cell(p.x-2,z,species..'_fence');cell(p.x+2,z,species..'_fence') end
+          cell(p.x+5,p.z-4,'chest');p.chest=#p.cells
+          for _,barrier in ipairs({'inner','outer'}) do
+            local list=p[barrier..'Group']
+            for dx=-1,1 do
+              cell(p.x+dx,p.z-(barrier=='inner' and 3 or 8),species..'_fence_gate')
+              p.cells[#p.cells].barrier=barrier;list[#list+1]=#p.cells
+              if dx==0 then p[barrier]=#p.cells end
+            end
+          end
+          r.pasture=p;r.materials={}
+          local occupied={x0=p.x-3,x1=p.x+5,z0=p.z-8,z1=p.z+3,y0=s.y,y1=s.y+3}
+          local entry={id='pasture_'..r.id,purpose='shared cow, sheep and chicken pasture',state='planned',footprint=footprint,
+            entrance={x=p.x,y=p.y,z=p.z-9},pastureRequest=r.id}
+          entry.footprint=occupied
+          local registry=settlement.get();registry.buildings[entry.id]=entry;memory.set('settlement',registry)
+          r.buildingId=entry.id;pastureSave(r)
+          return true
+        end
+      end
+    end
+    coroutine.yield()
+  end
+  end
+  return false,'need a reachable level grassy site with room for the pen, safe airlock and feed chest, clear of existing builds and crops'
+end
+function pasture.remaining(r)
+  local wants={wheat=10,wheat_seeds=10}
+  for _,c in ipairs(r.pasture.cells) do wants[c.item]=(wants[c.item] or 0)+1 end
+  return wants
+end
+function pasture.resolvePlacement(pending)
+  local r=pastureOrder(pending.id)
+  local c=r and r.pasture and r.pasture.cells[pending.index]
+  if not c then return false,'the pasture placement has no matching accepted request' end
+  if c.placed then jobs.intent(nil);return true end
+  local view,why=inspectBlock(c.x,c.y,c.z)
+  local now=tools.observe() and crafting.plainCount(c.item)
+  if not view or now==nil then return false,why or 'pasture placement observation unavailable' end
+  if view.block==c.item and now==pending.before-1 then
+    c.placed=true;r.materials[c.item].used=(r.materials[c.item].used or 0)+1
+    pastureSave(r);jobs.intent(nil);return true
+  end
+  if pastureAir(view.block) and now==pending.before then jobs.intent(nil);return true end
+  return false,'the pasture placement changed before confirmation; keeping its material receipt without placing another'
+end
+local function pastureGate(r,index,open,attempt)
+  local p=r.pasture
+  local target=p[index==p.inner and 'innerGroup' or 'outerGroup'] or {index}
+  local peers=p[index==p.inner and 'outerGroup' or 'innerGroup'] or {index==p.inner and p.outer or p.inner}
+  local closedPeers={}
+  if open then
+    for _,otherIndex in ipairs(peers) do
+      local other=p.cells[otherIndex];local peer=inspectBlock(other.x,other.y,other.z)
+      if not peer or peer.block~=other.item or peer.open~=false then return false,'the other airlock barrier must be confirmed closed first' end
+      closedPeers[#closedPeers+1]={x=other.x,y=other.y,z=other.z,block=other.item}
+    end
+  end
+  for _,gateIndex in ipairs(target) do
+  local c=p.cells[gateIndex];local g,why=inspectBlock(c.x,c.y,c.z)
+  if not g or g.block~=c.item then return false,why or 'the owned pasture gate changed' end
+  if g.open~=open then
+  local changed=false
+  for _,d in ipairs({{.5,.5},{.1,.5},{.9,.5},{.5,.1},{.5,.9}}) do
+    lookAt(c.x+d[1],c.y+.7,c.z+d[2]);coroutine.yield()
+    if lookingAt(c.x,c.y,c.z) then
+      local result;result,why=interactBlock('setGate',c.x,c.y,c.z,{block=c.item,open=open,closedPeers=open and closedPeers or nil})
+      if result and result.open==open then changed=true;break end
+      if not open and why=='the gate opening is occupied' and (attempt or 0)<6 then
+        waitTicks(10);return pastureGate(r,index,open,(attempt or 0)+1)
+      end
+      return false,why or 'the pasture gate did not reach its requested state'
+    end
+  end
+  if not changed then return false,'cannot see the owned pasture gate from a safe standing position' end
+  end
+  end
+  return true
+end
+pasture.gate=pastureGate
+function pasture.exit(r,attempt)
+  pasture.stopHolding()
+  local p=r.pasture
+  if pastureInside(p,{x=me.x,y=me.y,z=me.z},false) then
+    local ok,why=pastureGate(r,p.outer,false);if not ok then return false,why end
+    ok,why=pastureGate(r,p.inner,true);if not ok then return false,why end
+    if not goTo(p.x+.5,p.z-3.5,.2,600,nil,p.y) then return false,'cannot walk into the secure pasture airlock' end
+  end
+  if pastureInside(p,{x=me.x,y=me.y,z=me.z},true) then
+    if not goTo(p.x+.5,p.z-3.5,.2,300,nil,p.y) then return false,'cannot reach a safe inner-gate standing position' end
+    local cleared,why=pasture.clearAirlock(r,attempt or 0)
+    if not cleared then return false,why end
+    if cleared=='returned to pen' then return pasture.exit(pastureOrder(r.id),(attempt or 0)+1) end
+    local ok;ok,why=pastureGate(r,p.inner,false);if not ok then return false,why end
+    if not goTo(p.x+.5,p.z-5.5,.2,300,nil,p.y) then return false,'cannot reach the outer airlock gate safely' end
+    ok,why=pastureGate(r,p.outer,true);if not ok then return false,why end
+    if not goTo(p.x+.5,p.z-9.5,.25,600,nil,p.y) then return false,'cannot walk out through the pasture entrance' end
+  end
+  if not goTo(p.x+.5,p.z-9.5,.25,600,nil,p.y) then return false,'cannot reach the pasture entrance safely' end
+  local inner=inspectBlock(p.cells[p.inner].x,p.y,p.cells[p.inner].z)
+  if not inner or inner.open~=false then return false,'the inner pasture gate is open beyond the closed outer gate' end
+  return pastureGate(r,p.outer,false)
+end
+function pasture.build(r)
+  local p=r.pasture
+  for i,c in ipairs(p.cells) do
+    local view,why=inspectBlock(c.x,c.y,c.z)
+    if not view then return false,why end
+    if c.placed then
+      if view.block~=c.item then return false,'a confirmed pasture block changed; preserving the site instead of rebuilding a human edit' end
+    else
+      if not pastureAir(view.block) then return false,'the pasture site became occupied before placement' end
+      local m=r.materials[c.item]
+      if not tools.observe() or (crafting.plainCount(c.item) or 0)<m.baseline+1 then return false,'the ordinary pasture materials are no longer carried' end
+      local spots={{c.x,c.z-1},{c.x,c.z+1}}
+      if c.barrier=='outer' then spots={{c.x,c.z+1}} end
+      if not c.item:match('_fence_gate$') then spots[#spots+1]={c.x-1,c.z};spots[#spots+1]={c.x+1,c.z} end
+      table.sort(spots,function(a,b) return distanceTo(a[1]+.5,a[2]+.5)<distanceTo(b[1]+.5,b[2]+.5) end)
+      local placed=false
+      for _,s in ipairs(spots) do
+        if goTo(s[1]+.5,s[2]+.5,.2,600,nil,p.y) then
+          local site=Site.new()
+          if site:scan(c.x-2,c.y-1,c.z-2,c.x+2,c.y+2,c.z+2) then
+            local seen=inspectInventory();local slot=seen and plainSlot(seen,c.item)
+            if not slot then return false,'need an ordinary unreserved pasture fixture' end
+            if not tools.observe() then return false,'cannot verify the ordinary pasture fixture before placement' end
+            local before=crafting.plainCount(c.item)
+            local pending={kind='pasture placement',id=r.id,index=i,before=before}
+            jobs.intent(pending)
+            placeAt(site,c.x,c.y,c.z,'^'..c.item..'$',{slot=slot,belowOnly=true,crouch=false})
+            local ok;ok,why=pasture.resolvePlacement(pending)
+            if not ok then return false,why end
+            r=pastureOrder(r.id);p=r.pasture;c=p.cells[i]
+            if c.placed then placed=true;break end
+          end
+        end
+      end
+      if not placed then return false,'cannot reach a safe placement face for the pasture fence or gate' end
+    end
+    if c.item:match('_fence_gate$') then
+      local g=inspectBlock(c.x,c.y,c.z)
+      if g.facing~='north' and g.facing~='south' then return false,'the placed gate does not face the pasture access path' end
+      -- No animals are led until both gates exist. Open the inner gate while
+      -- finishing construction so the builder cannot become trapped inside.
+      local lastOuter=(p.outerGroup or {p.outer})[#(p.outerGroup or {p.outer})]
+      if c.barrier=='inner' and not p.cells[lastOuter].placed and g.open==false then
+        lookAt(c.x+.5,c.y+.7,c.z+.5);waitTicks(1)
+        local opened,reason=interactBlock('setGate',c.x,c.y,c.z,{block=c.item,open=true})
+        if not opened then return false,reason end
+      end
+    end
+    jobs.checkpoint({phase='building the pasture enclosure',cell=i})
+  end
+  local ok,why=pasture.exit(r);if not ok then return false,why end
+  p.enclosed=true;pastureSave(r)
+  local registry=settlement.get();registry.buildings[r.buildingId].state='shell';memory.set('settlement',registry)
+  return true
+end
+function pasture.verify(r)
+  local p=r.pasture
+  for _,c in ipairs(p.cells) do
+    local v=inspectBlock(c.x,c.y,c.z)
+    if not c.placed or not v or v.block~=c.item then return false,'the pasture boundary or feed chest is no longer complete' end
+    if c.item:match('_fence_gate$') and v.open~=false then return false,'a pasture gate is still open' end
+  end
+  return true
+end
+jobs.registerTransfer('pasture_material',function(receipt,moved)
+  local r=assert(pastureOrder(receipt.payload.id),'missing pasture material request')
+  local m=assert(r.materials[receipt.item],'unexpected pasture material')
+  if receipt.direction=='deposit' then
+    r.pasture.feed[receipt.item]=receipt.payload.stored+moved
+    m.used=receipt.payload.used+moved
+  else m.fetched=receipt.payload.fetched+moved end
+  pastureSave(r)
+end)
+function pasture.storeFeed(r,all)
+  for _,item in ipairs({'wheat','wheat_seeds'}) do
+    local m=r.materials[item]
+    local goal=all and 10 or 8
+    local need=math.max(0,goal-(r.pasture.feed[item] or 0))
+    while need>0 do
+      local seen,why=inspectInventory();if not seen then return false,why end
+      local source
+      for _,s in ipairs(seen.items) do if s.item==item and s.custom==false then source=s;break end end
+      if not tools.observe() or not source or (crafting.plainCount(item) or 0)<m.baseline+need then return false,'need the retained plain pasture feed before filling its chest' end
+      local moved;moved,why=jobs.transfer('pasture_material',r.pasture.cells[r.pasture.chest],item,'deposit',math.min(need,source.count),nil,
+        {id=r.id,stored=r.pasture.feed[item] or 0,used=m.used or 0},source.slot,true)
+      r=pastureOrder(r.id);m=r.materials[item];need=math.max(0,goal-(r.pasture.feed[item] or 0))
+      if moved==0 or why or memory.get('__transfer') then return false,why or 'the pasture feed chest is full or unreachable' end
+    end
+  end
+  return true
+end
+local function pastureProtected(r,a)
+  return a.named or a.leashed or a.passenger or a.baby or a.inLove or
+    settlement.protected({x0=math.floor(a.x),x1=math.floor(a.x),z0=math.floor(a.z),z1=math.floor(a.z)},r.buildingId)
+end
+function pasture.observe(r)
+  local v,why=inspectLivestock()
+  if not v then return nil,why end
+  if v.truncated then return nil,'too many nearby animals to safely distinguish the following group' end
+  return v
+end
+local function pastureFind(v,uuid)
+  for _,a in ipairs(v.animals) do if a.uuid==uuid then return a end end
+end
+local function pastureCandidate(r,kind,surveyed)
+  local p=r.pasture
+  p.search=p.search or {};p.search[kind]=p.search[kind] or {next=1,observed={}}
+  local search=p.search[kind]
+  local points={{-8,0},{0,-8},{8,0},{0,8},{-16,0},{0,-16},{16,0},{0,16}}
+  local arrived
+  while true do
+    local v,why=pasture.observe(r);if not v then return nil,nil,why end
+    -- One complete livestock observation covers all three species. Reuse only
+    -- actual empty arrivals from this gather invocation, never failed paths,
+    -- unknown observations or a checkpoint that displaced the actor.
+    if arrived and me.onGround and (me.x-arrived.x)^2+(me.z-arrived.z)^2<=.5^2 and math.abs(me.y-arrived.y)<=.2 then
+      local eligible={}
+      for _,a in ipairs(v.animals) do
+        if a.visible and not pastureProtected(r,a) and not pastureInside(p,a,true) then eligible[a.type]=true end
+      end
+      for _,other in ipairs({'cow','sheep','chicken'}) do
+        if not eligible[other] then surveyed[other][arrived.index]={x=me.x,y=me.y,z=me.z} end
+      end
+    end
+    arrived=nil
+    for _,a in ipairs(v.animals) do
+      if a.type==kind and a.visible and not pastureProtected(r,a) and not pastureInside(p,a,true) then return a,v end
+    end
+    local point=points[search.next]
+    if not point then return nil,v,'no safely reachable free-roaming '..kind..' was seen during the retained local surface search',true end
+    local x,z=p.x+point[1]+.5,p.z+point[2]+.5
+    local seen=surveyed[kind][search.next]
+    if seen then
+      search.observed[#search.observed+1]={x=seen.x,y=seen.y,z=seen.z}
+    else
+      local path=minecraftPath(x,z,1,nil,p.y)
+      if path and path.reached and goTo(x,z,.5,600,nil,p.y) then
+        search.observed[#search.observed+1]={x=me.x,y=me.y,z=me.z}
+        arrived={index=search.next,x=x,y=me.y,z=z}
+      end
+    end
+    search.next=search.next+1;pastureSave(r)
+    jobs.checkpoint({phase='looking for a free-roaming '..kind,checked=search.next-1})
+  end
+end
+local function pastureHoldSafe(r,food)
+  local v,why=pasture.observe(r);if not v then return false,why end
+  if #v.animals>6 then return false,'too many nearby animals to lead a modest group safely' end
+  for _,a in ipairs(v.animals) do
+    if a.distance<12 and pastureProtected(r,a) then
+      return false,'a protected animal is too close to lead this group without disturbing it'
+    end
+  end
+  return pastureHold(r,food)
+end
+local function pastureWalkWith(r,x,z,uuid,inside)
+  local limit=tick+1200
+  local path,reason=minecraftPath(x,z,.3,memory.get('farm'),r.pasture.y)
+  if not path or not path.reached then return false,reason or 'the animal approach has no complete walking passage' end
+  for _,node in ipairs(path.nodes or {}) do if node.water then return false,'the animal approach needs a dry walking passage' end end
+  local cursor=1
+  while tick<limit do
+    local v,why=pasture.observe(r);if not v then return false,why end
+    local a=pastureFind(v,uuid)
+    if not a or pastureProtected(r,a) then return false,'the selected animal is no longer visible in the safe following group' end
+    for _,other in ipairs(v.animals) do
+      if other.distance<12 and pastureProtected(r,other) then return false,'a protected animal entered the following group' end
+    end
+    if inside=='airlock' and pastureInside(r.pasture,a,true) and a.z>r.pasture.z-6.4 and a.z<r.pasture.z-3.1 then return true end
+    if inside=='pen' and pastureInside(r.pasture,a,false) and a.z>r.pasture.z-.5 then return true end
+    local d=math.sqrt((me.x-a.x)^2+(me.z-a.z)^2)
+    if not inside and distanceTo(x,z)<=.3 and d<=8 then return true end
+    if d>8 then waitTicks(10)
+    elseif distanceTo(x,z)>.3 then
+      local nodes=path.nodes or {}
+      while nodes[cursor] and distanceTo(nodes[cursor].x,nodes[cursor].z)<=.25 and math.abs(me.y-nodes[cursor].y)<=.2 do cursor=cursor+1 end
+      local node=nodes[cursor] or {x=x,z=z,y=r.pasture.y}
+      if tick>=limit then break end
+      if not goTo(node.x,node.z,.2,math.min(120,limit-tick),nil,node.y) then return false,'the observed animal passage became blocked while walking' end
+      cursor=cursor+1
+    else waitTicks(10) end
+    jobs.checkpoint({phase='leading a pasture animal',animal=uuid})
+  end
+  return false,'the animal stopped following before reaching the secure enclosure'
+end
+function pasture.clearAirlock(r,attempt)
+  local p=r.pasture
+  local v,why=pasture.observe(r);if not v then return false,why end
+  local stranded={}
+  for _,a in ipairs(v.animals) do
+    if pastureInside(p,a,true) and a.z<p.z-.5 then stranded[#stranded+1]=a end
+  end
+  if #stranded==0 then return true end
+  if attempt>=2 then return false,'animals are still by the inner gates; keeping the outer barrier closed' end
+  local ok;ok,why=pastureGate(r,p.outer,false);if not ok then return false,why end
+  for _,a in ipairs(stranded) do if pastureProtected(r,a) then return false,'a protected animal is in the airlock; keeping its outer gates closed' end end
+  ok,why=pastureGate(r,p.inner,true);if not ok then return false,why end
+  for _,a in ipairs(stranded) do
+    ok,why=pastureHoldSafe(r,a.type=='chicken' and 'wheat_seeds' or 'wheat')
+    if ok then ok,why=pastureWalkWith(r,p.x+.5,p.z+2.5,a.uuid,'pen') end
+    pasture.stopHolding();if not ok then return false,why end
+  end
+  waitTicks(2)
+  return 'returned to pen'
+end
+function pasture.gather(r)
+  local p=r.pasture
+  local exhausted={}
+  local surveyed={cow={},sheep={},chicken={}}
+  local observed,why=pasture.observe(r);if not observed then return false,why end
+  local present,count={},0
+  for _,a in ipairs(observed.animals) do if pastureInside(p,a,true) then
+    count=count+1
+    if not pastureProtected(r,a) then present[a.type]=true;p.animals[a.uuid]={type=a.type} end
+  end end
+  if count>6 then return false,'the pasture already has its modest population; not gathering more animals' end
+  for _,kind in ipairs({'cow','sheep','chicken'}) do
+    for _,a in ipairs(observed.animals) do
+      if pastureInside(p,a,true) and not pastureProtected(r,a) then present[a.type]=true;p.animals[a.uuid]={type=a.type} end
+    end
+    if not present[kind] then
+      local candidate,finished
+      candidate,observed,why,finished=pastureCandidate(r,kind,surveyed)
+      if not candidate then
+        if not finished then return false,why end
+        exhausted[kind]=why
+      else
+      p.target=candidate.uuid;pastureSave(r)
+      if not goTo(candidate.x,candidate.z,3,600,nil,candidate.y) then return false,'the observed '..kind..' has no safe walking approach' end
+      local food=kind=='chicken' and 'wheat_seeds' or 'wheat'
+      local ok;ok,why=pastureHoldSafe(r,food);if not ok then return false,why end
+      ok,why=pastureWalkWith(r,p.x+.5,p.z-9.5,candidate.uuid)
+      if not ok then pasture.stopHolding();return false,why end
+      ok,why=pastureGate(r,p.outer,true)
+      if ok then ok,why=pastureWalkWith(r,p.x+.5,p.z-3.5,candidate.uuid,'airlock') end
+      if not ok then pasture.stopHolding();return false,why end
+      ok,why=pastureGate(r,p.outer,false);if not ok then return false,why end
+      ok,why=pastureGate(r,p.inner,true);if not ok then return false,why end
+      ok,why=pastureHoldSafe(r,food);if not ok then return false,why end
+      ok,why=pastureWalkWith(r,p.x+.5,p.z+2.5,candidate.uuid,'pen')
+      pasture.stopHolding();if not ok then return false,why end
+      ok,why=pasture.exit(r);if not ok then return false,why end
+      observed,why=pasture.observe(r);if not observed then return false,why end
+      local acquired=pastureFind(observed,candidate.uuid)
+      if not acquired or not pastureInside(p,acquired,true) then return false,'the led animal has not remained inside the closed pasture' end
+      p.animals[candidate.uuid]={type=kind};p.target=nil;pastureSave(r)
+      surveyed={cow={},sheep={},chicken={}} -- following changed the observed group
+      present[kind]=true;count=count+1
+      if count>=6 and not (present.cow and present.sheep and present.chicken) then return false,'the secure pasture is at its modest population limit' end
+      end
+    end
+  end
+  observed,why=pasture.observe(r);if not observed then return false,why end
+  present={};count=0
+  for _,a in ipairs(observed.animals) do if pastureInside(p,a,true) then
+    if not pastureProtected(r,a) then present[a.type]=true end
+    count=count+1
+  end end
+  if not (present.cow and present.sheep and present.chicken) or count>6 then
+    if count<=6 then for _,kind in ipairs({'cow','sheep','chicken'}) do if not present[kind] and exhausted[kind] then return false,exhausted[kind] end end end
+    return false,'all three species are not yet retained in the secure pasture'
+  end
+  return pasture.verify(r)
+end
+function pasture.run(r)
+  pasture.stopHolding()
+  jobs.plan({pasture=true})
+  if not query.livestock then return false,'the updated livestock and gate bridge is not installed' end
+  local ok,why=jobs.resolveTransfer();if not ok then return false,why end
+  ok,why=pasture.plan(r);if not ok then return false,why end
+  r=pastureOrder(r.id)
+  ok,why=pasture.prepare(r);if not ok then return false,why end
+  r=pastureOrder(r.id)
+  if not r.pasture.enclosed then ok,why=pasture.build(r);if not ok then return false,why end end
+  r=pastureOrder(r.id)
+  ok,why=pasture.exit(r);if not ok then return false,why end
+  ok,why=pasture.verify(r);if not ok then return false,why end
+  local built=settlement.get();local entry=built.buildings[r.buildingId]
+  if r.pasture.enclosed and entry and entry.pastureRequest==r.id and entry.state=='planned' then
+    entry.state='shell';memory.set('settlement',built)
+  end
+  ok,why=pasture.storeFeed(r,false);if not ok then return false,why end
+  r=pastureOrder(r.id)
+  ok,why=pasture.gather(r);pasture.stopHolding();if not ok then return false,why end
+  r=pastureOrder(r.id)
+  ok,why=pasture.storeFeed(r,true);if not ok then return false,why end
+  r=pastureOrder(r.id)
+  local c=r.pasture.cells[r.pasture.chest];local seen=inspectBlock(c.x,c.y,c.z)
+  local feed={}
+  for _,s in ipairs(seen and seen.items or {}) do if s.custom==false then feed[s.item]=(feed[s.item] or 0)+s.count end end
+  if (feed.wheat or 0)<8 or (feed.wheat_seeds or 0)<8 then return false,'the pasture feed supply is not confirmed in its chest' end
+  r.pasture.complete=true;pastureSave(r)
+  local registry=settlement.get();registry.buildings[r.buildingId].state='complete';memory.set('settlement',registry)
+  return true
+end
+
+-- A requested new frame uses only observed empty land and ordinary supplies.
+-- Existing portals/structures are never adopted, mined or relit by this job.
+portal={}
+local function portalOrder(id)
+  for _,r in ipairs(memory.get('requests') or {}) do if r.id==id and r.kind=='portal' then return r end end
+end
+local function portalAir(n) return n==nil or n=='air' or n=='cave_air' or n=='void_air' end
+local function portalCover(n) return portalAir(n) or n=='snow' or n=='grass' or n=='fern' or n=='tall_grass' or n=='large_fern' or n=='dead_bush' end
+local function portalGround(n)
+  return n=='grass_block' or n=='dirt' or n=='stone' or n=='cobblestone' or n=='deepslate' or n=='podzol'
+end
+function portal.plan(r)
+  if r.portal then return true end
+  local a=r.target
+  local sites=r.exact and {{x=math.floor(a.x),y=math.floor(a.y)-1,z=math.floor(a.z)}} or
+    settlement.levelSites(math.floor(a.x),math.floor(a.z),math.floor(a.y)-1,portalCover,portalGround,8,
+      {x0=-2,x1=5,z0=-3,z1=3,origin=a,range=48})
+  for _,s in ipairs(sites) do
+    local area={x0=s.x-2,x1=s.x+5,z0=s.z-3,z1=s.z+3,y0=s.y,y1=s.y+6}
+    if not settlement.protected(area) then
+      local map=Site.new();local safe=map:scan(area.x0,s.y,area.z0,area.x1,s.y+6,area.z1)
+      if safe then
+        for x=area.x0,area.x1 do for z=area.z0,area.z1 do
+          if not portalGround(map:get(x,s.y,z)) then safe=false end
+          for y=s.y+1,s.y+6 do if not portalCover(map:get(x,y,z)) then safe=false end end
+        end end
+      end
+      if safe then
+        local p={x=s.x,y=s.y+1,z=s.z,footprint=area,cells={}}
+        local function cell(x,y) p.cells[#p.cells+1]={x=p.x+x,y=p.y+y,z=p.z,item='obsidian'} end
+        for x=0,3 do cell(x,0) end
+        for y=1,3 do cell(0,y);cell(3,y) end
+        for x=0,3 do cell(x,4) end
+        r.portal=p;r.materials={};r.buildingId='portal_'..r.id
+        local registry=settlement.get()
+        registry.buildings[r.buildingId]={id=r.buildingId,purpose='shared Nether portal',state='planned',
+          footprint=area,entrance={x=p.x+1,y=p.y,z=p.z-2},portalRequest=r.id}
+        memory.set('settlement',registry);portal.save(r);return true
+      end
+    end
+    coroutine.yield()
+  end
+  return false,'need an observed clear, supported portal site with room on both sides, away from crops, roads and existing builds'
+end
+function portal.resolvePlacement(pending)
+  local r=portalOrder(pending.id)
+  local c=r and r.portal and r.portal.cells[pending.index]
+  if not c then return false,'the portal placement has no matching accepted request' end
+  if c.placed then jobs.intent(nil);return true end
+  local v,why=inspectBlock(c.x,c.y,c.z)
+  local now=tools.observe() and crafting.plainCount('obsidian')
+  if not v or now==nil then return false,why or 'portal placement observation unavailable' end
+  if v.block=='obsidian' and now==pending.before-1 then
+    c.placed=true;r.materials.obsidian.used=r.materials.obsidian.used+1
+    portal.save(r);jobs.intent(nil);return true
+  end
+  if type(v.block)=='string' and portalCover(v.block) and now==pending.before then jobs.intent(nil);return true end
+  return false,'the portal placement changed before confirmation; retaining its receipt without placing another block'
+end
+jobs.registerTransfer('portal_material',function(receipt,moved)
+  local r=assert(portalOrder(receipt.payload.id),'missing portal material request')
+  assert(receipt.direction=='withdraw','unexpected portal material direction')
+  local m=assert(r.materials[receipt.item],'unexpected portal material')
+  m.fetched=receipt.payload.fetched+moved;portal.save(r)
+end)
+function portal.verify(r)
+  local p=r.portal
+  for _,c in ipairs(p.cells) do
+    local v=inspectBlock(c.x,c.y,c.z)
+    if not c.placed or not v or v.block~='obsidian' then return false,'the confirmed portal frame changed; preserving the site instead of rebuilding an edit' end
+  end
+  for x=1,2 do for y=1,3 do
+    local v=inspectBlock(p.x+x,p.y+y,p.z)
+    if not v or v.block~='nether_portal' then return false,'the portal is not confirmed lit' end
+  end end
+  return true
+end
+function portal.build(r)
+  local p=r.portal
+  if settlement.protected(p.footprint,r.buildingId) then return false,'the portal site now overlaps protected work' end
+  for i,c in ipairs(p.cells) do
+    local v,why=inspectBlock(c.x,c.y,c.z)
+    if not v then return false,why or 'cannot inspect the portal frame cell' end
+    if c.placed then
+      if v.block~='obsidian' then return false,'a confirmed portal block changed; preserving the edit' end
+    else
+      if type(v.block)~='string' or not portalCover(v.block) then return false,'the portal site became occupied before placement' end
+      local m=r.materials.obsidian
+      if not tools.observe() or (crafting.plainCount('obsidian') or 0)<m.baseline+1 then return false,'need more ordinary unreserved obsidian' end
+      local placed=false
+      for _,dz in ipairs({-1.5,2.5}) do
+        if goTo(c.x+.5,p.z+dz,.15,600,nil,p.y) then
+          local pillar,can={},true
+          local height=math.max(0,c.y-p.y-1)
+          if height>0 then
+            for y=p.y,p.y+height+2 do
+              local v=inspectBlock(math.floor(me.x),y,math.floor(me.z))
+              if not v or type(v.block)~='string' or not portalCover(v.block) then can=false;break end
+            end
+          end
+          if can then for h=1,height do
+            local seen=inspectInventory();local slot=seen and plainSlot(seen,'dirt')
+            if not slot then can=false;break end
+            local x,y,z=pillarStep('^dirt$',slot)
+            if not x then can=false;break end
+            pillar[x..','..y..','..z]=true
+          end end
+          local map=Site.new()
+          if can and map:scan(c.x-2,c.y-1,c.z-2,c.x+2,c.y+2,c.z+2) then
+            local seen=inspectInventory();local slot=seen and plainSlot(seen,'obsidian')
+            if not slot or not tools.observe() then return false,'cannot select ordinary portal material safely' end
+            local pending={kind='portal placement',id=r.id,index=i,before=crafting.plainCount('obsidian')}
+            jobs.intent(pending)
+            placeAt(map,c.x,c.y,c.z,'^obsidian$',{slot=slot,crouch=false})
+            local ok;ok,why=portal.resolvePlacement(pending)
+            sneak(false)
+            if not ok then return false,why end
+            r=portalOrder(r.id);p=r.portal;c=p.cells[i]
+            if c.placed then placed=true end
+          end
+          if not pillarDown(pillar) then return false,'the owned portal scaffold still needs recovery' end
+          if height>0 then collectDrops(3) end
+          if placed then break end
+        end
+      end
+      if not placed then return false,'cannot reach a safe visible face for the portal frame' end
+    end
+    jobs.checkpoint({phase='building the requested portal frame',cell=i})
+  end
+  p.framed=true;portal.save(r);return true
+end
+function portal.light(r)
+  if portal.verify(r) then r.portal.lit=true;portal.save(r);return true end
+  local p=r.portal
+  for x=1,2 do for y=1,3 do
+    local v=inspectBlock(p.x+x,p.y+y,p.z)
+    if not v or type(v.block)~='string' or not portalAir(v.block) then return false,'the portal opening changed; leaving it untouched' end
+  end end
+  if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
+  if not goTo(p.x+1.5,p.z-1.5,.15,600,nil,p.y) then return false,'cannot reach the safe portal approach' end
+  local seen=inspectInventory();local slot=seen and plainSlot(seen,'flint_and_steel',function(s) return type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2 end)
+  if not slot then return false,'need an ordinary usable flint and steel' end
+  seen=inspectInventory();local tool
+  for _,s in ipairs(seen and seen.items or {}) do if s.slot==slot then tool=s end end
+  if not tool or tool.item~='flint_and_steel' or tool.custom~=false or not tool.maxDamage or not tool.damage or tool.maxDamage-tool.damage<2 then return false,'need a usable ordinary ignition tool; preserving custom or exhausted tools' end
+  jobs.checkpoint({phase='lighting the requested portal'})
+  if not waitUntil(function()
+    selectSlot(slot);lookAt(p.x+1.5,p.y+.99,p.z+.5)
+    return lookingAt(p.x+1,p.y,p.z) and me.look.face==1
+  end,40) then return false,'cannot see the portal bottom frame safely' end
+  use();waitTicks(3)
+  local ok,why=portal.verify(r)
+  if not ok then return false,why end
+  p.lit=true;portal.save(r);return true
+end
+function portal.run(r)
+  jobs.plan({portal=true})
+  local scene,why=inspectSurvival()
+  if not scene or scene.dimension~='minecraft:overworld' then return false,why or 'portal construction needs the known Overworld worksite' end
+  local ok;ok,why=jobs.resolveTransfer();if not ok then return false,why end
+  ok,why=portal.plan(r);if not ok then return false,why end
+  r=portalOrder(r.id)
+  ok,why=portal.prepare(r);if not ok then return false,why end
+  r=portalOrder(r.id)
+  ok,why=portal.build(r);if not ok then return false,why end
+  r=portalOrder(r.id)
+  ok,why=portal.light(r);if not ok then return false,why end
+  if not goTo(r.portal.x+1.5,r.portal.z-1.5,.15,600,nil,r.portal.y) then return false,'the lit portal still needs a verified safe approach' end
+  return portal.verify(portalOrder(r.id))
 end

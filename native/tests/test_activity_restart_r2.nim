@@ -99,7 +99,13 @@ proc finishReceipt(id:int, item:string,missingDestination=false) =
 ticks=600_000
 discard lua("memory.set('requests',nil); memory.set('request_completion_sequence',nil)")
 finishReceipt(30,"chest",true)
-doAssert lua("memory.get('requests')[1].status")=="working","missing fixture destination unexpectedly committed"
+doAssert lua("memory.get('requests')[1].status")=="blocked","failed receipt must remain recoverable, not falsely working or done"
+doAssert lua("memory.get('requests')[1].id")=="30"
+doAssert lua("memory.get('requests')[1].failures")=="1","failed receipt was counted more than once"
+doAssert lua("memory.get('requests')[1].retryAt>tick")=="true","failed receipt lost its retry cooldown"
+doAssert lua("memory.get('requests')[1].outputs[1].delivered")=="1","failure discarded the existing delivered receipt"
+doAssert lua("local r=memory.get('requests')[1]; return r.status=='blocked' and r.failures==1 and r.retryAt-r.blockedAt==1200 and r.outputs[1].delivered==1 and r.outputs[1].destination==nil")=="true", "failed fixture lost its retained output, blocker or bounded retry"
+doAssert lua("local r=memory.get('requests')[1]; return r.finishedAt==nil and r.completionOrder==nil and r.notice:find('paused it with its progress kept',1,true)~=nil")=="true", "failed fixture claimed completion instead of a truthful paused notice"
 doAssert lua("memory.get('request_completion_sequence')")=="nil","failed fixture recorded a completion"
 discard lua("memory.set('requests',nil)")
 finishReceipt(32,"chest")

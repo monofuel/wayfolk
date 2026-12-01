@@ -68,15 +68,21 @@ public final class NativeTransactionTest {
                 Wayfolk.bindBuffers(world, world.capacity(), actions, actions.capacity()); Wayfolk.tick();
                 Wayfolk.evalLua("Probe", "memory.set('progress', 17)");
                 Query previous = Wayfolk.takeQuery();
+                long previousId=previous.getId();
+                String previousKind=previous.getKind(),previousFolk=previous.getFolk();
+                if(previousId==0 || !previousKind.equals("survival") || !previousFolk.equals("Probe"))
+                    throw new AssertionError("fixture did not retain its real queued survival observation");
                 for (Path invalid : new Path[] {wrongAbi, missing, corrupt}) {
                     rejected(() -> Wayfolk.prepareReload(invalid.toString()));
-                    if (previous.getId() != 0 || Wayfolk.layoutHash() != Wayfolk.LAYOUT_HASH) throw new AssertionError("rejection changed active generation");
+                    if (previous.getId() != previousId || !previous.getKind().equals(previousKind)
+                        || !previous.getFolk().equals(previousFolk) || Wayfolk.layoutHash() != Wayfolk.LAYOUT_HASH)
+                        throw new AssertionError("rejection changed active generation");
                 }
                 Path candidate = dir.resolve("candidate.so"); Files.copy(Path.of(args[1]), candidate);
                 Wayfolk.prepareReload(candidate.toString());
-                if (previous.getId() != 0) throw new AssertionError("prepare invalidated handles");
+                if (previous.getId() != previousId) throw new AssertionError("prepare invalidated handles");
                 Wayfolk.cancelReload();
-                if (previous.getId() != 0) throw new AssertionError("cancel invalidated handles");
+                if (previous.getId() != previousId) throw new AssertionError("cancel invalidated handles");
                 Wayfolk.requestCheckpoint(); Wayfolk.requestQuiescence();
                 String saved = Wayfolk.exportState();
                 dispose();

@@ -29,6 +29,9 @@ let audioEpoch = -1;
 let audioCtx = null;
 let playAt = 0;
 let playing = [];
+// Local playback lifetime also guards async decode across Unpair/expiry and
+// a later pairing whose server speech epoch starts again at the same value.
+let playbackGeneration = 0;
 let decodeChain = Promise.resolve();
 let mic = null;
 // Recent microphone RMS per capture callback, oldest at `head`.
@@ -73,6 +76,7 @@ function context() {
 }
 
 function stopPlayback() {
+  playbackGeneration += 1;
   for (const source of playing) { try { source.stop(); } catch (e) { /* already ended */ } }
   playing = [];
   playAt = 0;
@@ -85,11 +89,12 @@ function interrupt() {
 }
 
 function playWav(data, forEpoch) {
-  if (!audioCtx) return;
+  if (!audioCtx || !token || state !== "paired") return;
+  const generation = playbackGeneration;
   decodeChain = decodeChain.then(async () => {
     let buffer;
     try { buffer = await audioCtx.decodeAudioData(data); } catch (e) { return; }
-    if (forEpoch !== epoch) return;
+    if (forEpoch !== epoch || generation !== playbackGeneration) return;
     const source = audioCtx.createBufferSource();
     source.buffer = buffer;
     source.connect(audioCtx.destination);
@@ -102,7 +107,8 @@ function playWav(data, forEpoch) {
 }
 
 function send(message) {
-  if (socket && socket.readyState === WebSocket.OPEN) socket.send(message);
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
+  try { socket.send(message); return true; } catch (e) { return false; }
 }
 
 function applyState(message) {
@@ -156,15 +162,24 @@ function connect() {
   if (!token) { show("expired"); return; }
   const url = new URL("ws", location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  socket = new WebSocket(url);
-  socket.binaryType = "arraybuffer";
-  socket.onopen = () => { retryMs = 1000; send(JSON.stringify({ type: "auth", token })); };
-  socket.onmessage = onMessage;
-  socket.onclose = () => {
+  const connection = new WebSocket(url);
+  socket = connection;
+  connection.binaryType = "arraybuffer";
+  connection.onopen = () => {
+    if (socket !== connection) return;
+    retryMs = 1000;
+    send(JSON.stringify({ type: "auth", token }));
+  };
+  connection.onmessage = (event) => { if (socket === connection) onMessage(event); };
+  connection.onclose = () => {
+    // A previous session may finish closing after a new pairing connects.
+    // Only the current connection can change its state or schedule a retry.
+    if (socket !== connection) return;
     socket = null;
     if (!token) return;
     status("Reconnecting…");
-    setTimeout(connect, retryMs);
+    const retryToken = token;
+    setTimeout(() => { if (!socket && token === retryToken) connect(); }, retryMs);
     retryMs = Math.min(retryMs * 2, 30000);
   };
 }
@@ -353,9 +368,18 @@ $("typed").onsubmit = (event) => {
     status("That message is too long to send; please shorten it.");
     return;
   }
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    status("You're disconnected. Your message is still here; send it after reconnecting.");
+    return;
+  }
   context();
+  if (!send(JSON.stringify({ type: "text", text }))) {
+    status("That message wasn't sent. Your text is still here; try again after reconnecting.");
+    return;
+  }
+  // WebSocket delivery is asynchronous: update the local speech epoch before
+  // any reply event can run, but only after this input was queued for sending.
   interrupt();
-  send(JSON.stringify({ type: "text", text }));
   $("text").value = "";
 };
 

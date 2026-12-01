@@ -14,24 +14,40 @@ function jobs.register(kind, resume)
   jobs.resumers[kind] = resume
 end
 
+-- A checkpoint resumes only the same work: the same kind and, for payloads
+-- naming a remembered item such as a request, the same id. Different work
+-- first settles the previous checkpoint's owned blocks and receipts.
 function jobs.start(kind, payload)
   local resume = assert(jobs.resumers[kind], "unregistered job: " .. kind)
   local record = jobRecord()
   local previous = record
-  if not record or record.kind ~= kind then
+  local same = record and record.kind == kind and
+    (payload and payload.id) == (record.payload and record.payload.id)
+  if not same then
     record = {schema = 1, id = me.name .. ":" .. tick, kind = kind, payload = payload or {}, plan = payload or {},
       phase = "starting", progress = {}, temporary = {}, excavations = {}}
     if not previous then memory.set("__job", record) end
   end
   task(kind, function()
-    if previous and previous.kind ~= kind then jobs.reconcile(previous) end
+    local owner = current
+    if previous and not same then jobs.reconcile(previous) end
     memory.set("__job", record)
     jobs.reconcile(record)
+    -- Domain work can finish before yielding recovery of its owned blocks or
+    -- receipts. Restore that completion, not another invocation of the work.
+    if record.completion then return record.completion.result end
     local result = resume(record.payload, record.progress)
-    if result ~= false then jobs.reconcile(jobRecord()) end
+    if result ~= false then
+      local finished = jobRecord()
+      if current ~= owner or not finished or finished.id ~= record.id then return result end
+      finished.completion = {result = result}
+      memory.set("__job", finished)
+      jobs.reconcile(finished)
+    end
     return result
   end)
   current.job = true
+  current.payload = record.payload
 end
 
 function jobs.plan(plan)
@@ -45,10 +61,13 @@ function jobs.checkpoint(progress)
   if not current or not current.job then return end
   local record = jobRecord()
   if not record then return end
-  if progress then record.progress = progress; record.phase = progress.phase or record.phase end
+  if progress and not (survival and survival.active) then record.progress = progress; record.phase = progress.phase or record.phase end
   record.position = {x = me.x, y = me.y, z = me.z}
   memory.set("__job", record)
-  if reloadRequested and not record.pending and me.onGround then
+  -- Finish immediate self-preservation before parking the enclosing job.
+  -- The coordinator retains its normal bounded wait/rejection; a reload must
+  -- not discard an active retreat and resume ordinary work into that threat.
+  if reloadRequested and not record.pending and me.onGround and not (survival and survival.active) then
     jobs.paused = true
     coroutine.yield()
     jobs.paused = false
@@ -58,6 +77,7 @@ function jobs.checkpoint(progress)
     jobs.paused = true
     coroutine.yield()
   end
+  if not record.pending and me.onGround and survival then survival.guard() end
 end
 
 function jobs.intent(intent)
@@ -114,7 +134,7 @@ function jobs.resolveTransfer()
   return true,moved
 end
 
-function jobs.transfer(handler,target,item,direction,count,slot,payload)
+function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot,requirePlain)
   if count<=0 then return 0 end
   assert(direction=="deposit" or direction=="withdraw","invalid container transfer direction")
   assert(jobs.transfers[handler],"unregistered container transfer handler")
@@ -122,11 +142,11 @@ function jobs.transfer(handler,target,item,direction,count,slot,payload)
   if not resolved then return 0,reason end
   if not approachContainer(target.x,target.y,target.z) then return 0,"cannot reach storage" end
   local receipt={schema=1,handler=handler,target=target,item=item,direction=direction,
-    count=math.min(64,count),slot=slot,payload=payload or {},beforeHave=countItem("^"..item.."$")}
+    count=math.min(64,count),slot=slot,fromSlot=fromSlot,requirePlain=requirePlain,payload=payload or {},beforeHave=countItem("^"..item.."$")}
   memory.set("__transfer",receipt)
   jobs.intent({kind="container transfer"})
   local result,error=interactBlock("transfer",target.x,target.y,target.z,
-    {item=item,direction=direction,count=receipt.count,slot=slot})
+    {item=item,direction=direction,count=receipt.count,slot=slot,fromSlot=fromSlot,requirePlain=requirePlain})
   if not result then
     local ok,moved=jobs.resolveTransfer()
     if not ok then return 0,moved end
@@ -138,7 +158,7 @@ function jobs.transfer(handler,target,item,direction,count,slot,payload)
     blockedTransfer(receipt,error)
     return 0,error
   end
-  if direction=="deposit" and result.moved==0 and storage and storage.requestCapacity then storage.requestCapacity(target) end
+  if direction=="deposit" and storage and storage.afterDeposit then storage.afterDeposit(target,result.moved) end
   return result.moved
 end
 
@@ -245,6 +265,15 @@ function jobs.reconcile(record, depth)
     if not ok then log("requested chest placement held: "..tostring(reason)) end
     record=jobRecord() or record
   end
+  if record.pending and record.pending.kind=="pasture placement" then
+    local ok,reason=pasture.resolvePlacement(record.pending)
+    assert(ok,reason)
+    record=jobRecord() or record
+  end
+  if record.pending and record.pending.kind=='portal placement' then
+    local ok,reason=portal.resolvePlacement(record.pending)
+    assert(ok,reason);record=jobRecord() or record
+  end
   assert(not record.pending, "job has an unconfirmed action; refusing to invent ownership")
   local temporary = {}
   for key, b in pairs(record.temporary) do
@@ -282,6 +311,12 @@ end
 
 function reload_validate()
   local pending=(memory.get("__job") or {}).pending
+  if pending and pending.kind=='portal placement' then
+    assert(portal and type(portal.resolvePlacement)=='function','the pending portal placement has no compatible handler')
+  end
+  if pending and pending.kind=="pasture placement" then
+    assert(pasture and type(pasture.resolvePlacement)=="function","the pending pasture placement has no compatible handler")
+  end
   if pending and pending.kind=="requested chest placement" then
     assert(storage and type(storage.resolveRequestedChestPlacement)=="function",
       "the pending requested chest placement has no compatible handler")
@@ -333,19 +368,39 @@ end
 
 function tasks.cancel()
   if current then log("task cancelled: " .. current.name) end
+  if pasture then pasture.stopHolding() end
+  if survival then survival.active=false; survival.phase=nil end
   current = nil
   jobs.paused = false
   status("")
 end
 
--- Advances the running task by one tick. Calls on_task_done(name, ok, result)
--- when it finishes or fails.
+-- Advances the running task by one tick. Calls on_task_done(name, ok, result,
+-- payload) when it finishes or fails; payload is the job's saved payload.
 function tasks.step()
   if not current or jobs.paused then return end
   local c = current
+  -- A hook failure shares the caller's depleted budget. Keep the failed
+  -- coroutine and its payload until the NEXT normal tick instead of clearing
+  -- current and losing the outcome before on_task_done can persist it.
+  -- If the hook also interrupted assignment below, a dead coroutine is the
+  -- conservative recovery marker. No budget is renewed here.
+  if c.failure or coroutine.status(c.co)=="dead" then
+    if survival then survival.active=false;survival.phase=nil end
+    local reason=c.failure or "task completion was interrupted"
+    log("task failed: "..c.name..": "..tostring(reason))
+    if on_task_done then on_task_done(c.name,false,reason,c.payload) end
+    if current==c then current=nil;status("") end
+    return
+  end
   resetBudget(c.co)
   local ok, result = coroutine.resume(c.co)
+  if not ok and current==c then
+    c.failure=result
+    return
+  end
   if not ok or coroutine.status(c.co) == "dead" then
+    if survival then survival.active=false; survival.phase=nil end
     if current == c then
       current = nil
       status("")
@@ -354,7 +409,7 @@ function tasks.step()
     if c.job and success then memory.set("__job", nil) end
     log("task " .. (success and "done" or "failed") .. ": " .. c.name ..
       ((not ok) and (": " .. tostring(result)) or ""))
-    if on_task_done then on_task_done(c.name, success, result) end
+    if on_task_done then on_task_done(c.name, success, result, c.payload) end
   end
 end
 
@@ -378,6 +433,7 @@ end
 local queryResults = {}
 
 function on_query(id, results)
+  if survival and survival.onQuery(id,results) then return end
   queryResults[id] = results
 end
 
@@ -432,6 +488,31 @@ function inspectInventory()
   return worldResult(query.inventory())
 end
 
+function inspectSurvival()
+  if not query.survival then return nil,"survival observations need the updated native bridge" end
+  return worldResult(query.survival())
+end
+
+function inspectLivestock()
+  if not query.livestock then return nil,"livestock observations need the updated server" end
+  return worldResult(query.livestock())
+end
+
+function useHeldItem(slot,item)
+  if not query.useHeld then return nil,"held item use needs the updated native bridge" end
+  return worldResult(query.useHeld({slot=slot,item=item}))
+end
+
+function releaseHeldItem()
+  if not query.useHeld then return nil,"held item use needs the updated native bridge" end
+  return worldResult(query.useHeld({release=true}))
+end
+
+function attackHostile(id)
+  if not query.attackEntity then return nil,"hostile melee needs the updated native bridge" end
+  return worldResult(query.attackEntity(id))
+end
+
 function chooseOwnName(name)
   if not query.chooseName then return nil,"name changes need the updated native runtime" end
   return worldResult(query.chooseName(name))
@@ -439,6 +520,7 @@ end
 
 function interactBlock(action, x, y, z, details)
   if not query.interact then return nil, "block interaction needs the updated native runtime" end
+  if action=="transfer" and storage and storage.invalidateStockSurvey then storage.invalidateStockSurvey() end
   local request = details or {}
   request.action, request.x, request.y, request.z = action, x, y, z
   return worldResult(query.interact(request))
