@@ -24,7 +24,7 @@ local INTENTS = {
   prepare_survival = "retrieve and EQUIP existing shared iron armor, hold a healthy shared weapon and carry food for hostile-mob survival; this equips the bot rather than crafting or delivering a new set",
   craft_torches = "make, craft or supply more torches; only when the speaker asks for torches",
   smelt_iron = "smelt raw iron or iron ore ALREADY in shared supplies into iron ingots and store them in the Metals & Fuel chest; it processes existing inputs and never mines, digs or gathers ore",
-  mine_ore = "go to a remembered mine, stated coordinates or the speaker's HERE and mine ore the bot can see and safely reach (iron, coal, copper, gold, diamonds and similar) with a correct tool, collect and store the actual drops; when none is exposed, follow existing open passages or open at most one directly visible, dry, stable natural-stone face per bounded work segment inside the original mine bounds; never choose digs from buried ore, plan tunnels or search for new deep caves, and never substitute smelting or crafting",
+  mine_ore = "go to a remembered mine, stated coordinates or the speaker's HERE and mine ore or obsidian the bot can see and safely reach (iron, coal, copper, gold, diamonds and similar) with a correct tool, collect and store the actual drops; when none is exposed, follow existing open passages or open at most one directly visible, dry, stable natural-stone face per bounded work segment inside the original mine bounds; never choose digs from buried ore, plan tunnels or search for new deep caves, and never substitute smelting or crafting",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "supply requested quantities of items, tools or blocks by crafting their real recipes from shared materials and delivering to shared storage; the default way to fulfill requests for items",
   place_chests = "physically place existing plain chests at the captured requested location, joining adjacent pairs into double chests; use shared existing supplies, not a crafting-only delivery or a storage building",
@@ -1501,6 +1501,7 @@ end
 
 local function oreLabel(request)
   if request.family=="netherite_scrap" then return "ancient debris" end
+  if request.item=="obsidian" then return "obsidian" end
   return (request.family or crafting.label(request.item)).." ore"
 end
 
@@ -1674,7 +1675,7 @@ local function mineCandidate(request,candidate,site)
         math.abs(me.y-spot.y)<0.3 and me.onGround then
       local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
       if not seen then return false,nil,nil,nil,true end
-      if seen.ore==true and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
+      if mining.resource(seen) and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
       if not mining.matches(request,seen) or mining.hazard(seen) then return false end
       if candidate.x==math.floor(me.x) and candidate.z==math.floor(me.z) and candidate.y<me.y then return false end
       local tool=mining.carriedTool(seen.harvestTools)
@@ -1715,7 +1716,7 @@ local function mineCandidate(request,candidate,site)
         end
         seen=inspectBlock(candidate.x,candidate.y,candidate.z)
         if not seen then return false,nil,nil,nil,true end
-        if seen.ore==true and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
+        if mining.resource(seen) and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
         if not mining.matches(request,seen) or mining.hazard(seen) then return false end
         if not tools.observe() then return false,nil,nil,"carried mining metadata is unavailable" end
       end
@@ -2408,7 +2409,7 @@ local function mineRequestJob(request)
       local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
       if not seen then unread=unread+1
       elseif seen.ore==nil then untagged=untagged+1
-      elseif seen.ore==true and type(seen.oreDrops)~="table" then dropMissing=dropMissing+1
+      elseif mining.resource(seen) and type(seen.oreDrops)~="table" then dropMissing=dropMissing+1
       elseif seen and mining.matches(request,seen) then
         matching=matching+1
         if mining.hazard(seen) then unsafe=unsafe+1
@@ -3096,7 +3097,7 @@ end
 -- materials already obtained or to use existing supplies, and nouns that make
 -- a mineral name an item (an iron pickaxe is not iron to gather).
 local MINERALS={ore=true,ores=true,iron=true,gold=true,copper=true,coal=true,diamond=true,diamonds=true,
-  redstone=true,lapis=true,emerald=true,emeralds=true,quartz=true,debris=true,netherite=true}
+  redstone=true,lapis=true,emerald=true,emeralds=true,quartz=true,debris=true,netherite=true,obsidian=true}
 local EXTRACTION_REQUIRED="the human asked to mine or dig resources from the world; smelt_iron only processes raw iron already supplied and crafting does not mine ore. If no offered action mines it, use unsupported_request"
 local PROCESSING={smelt=true,smelts=true,smelted=true,smelting=true,cook=true,cooking=true,furnace=true,
   ingot=true,ingots=true,melt=true,refine=true,process=true,processing=true}
@@ -3172,8 +3173,8 @@ local function deepMiningRequested(chat)
   return text:match("%f[%a]strip%s+min")~=nil or text:match("%f[%a]branch%s+min")~=nil or text:match("%f[%a]dig%s+down%f[%A]")~=nil
 end
 
--- Validates mine_ore arguments: one or more ore resources named by real item
--- IDs that ore yields or that are ore blocks. Ingots are processed items.
+-- Validates mined ore resources or obsidian by real item IDs. Ingots are
+-- processed items; unsupported non-ore blocks are not a quarry request.
 local function miningArguments(chat,details)
   if miningQuestion(chat) then return "the human asked a question about mining; answer it by reading with status and start no job" end
   if deepMiningRequested(chat) then
@@ -3193,7 +3194,7 @@ local function miningArguments(chat,details)
       return "mining yields raw drops such as raw_iron, never smelted ingots; return the mined drop item"
     end
     if not mining.kinds[item] or not itemId(item) then
-      return "mine_ore only mines ore resources such as raw_iron, coal or diamond; "..crafting.label(item)..
+      return "mine_ore only mines ore resources or obsidian, such as raw_iron, coal or diamond; "..crafting.label(item)..
         " is not an ore drop, so use craft_items for cobblestone or unsupported_request otherwise"
     end
     if index[item] then index[item].count=index[item].count+count
@@ -3621,7 +3622,7 @@ local function classifyChat(chat)
     "craft_items: items contains all output IDs/counts. "..
     "place_chests: items MUST contain {item='chest',count=number of regular chest blocks to place}. For one double chest return items=[{item='chest',count=2}]. An empty items array is INVALID for place_chests. "..
     "build_house/build_storage: items contains the explicitly requested structural block ID,count=1, or [] when material was unspecified. This is a shell material, not loose delivered items. "..
-    "mine_ore: items MUST contain every requested mined resource as {item=exact raw-drop or ore-block ID,count=positive requested quantity}. An empty items array is INVALID for mine_ore, just as for craft_items and place_chests. Resources include raw_iron, coal and diamond. Use a small batch of 8 ONLY when no quantity was given. Never use an ingot as a mined drop. Mining means actual extraction, not obtaining resources already stored. "..
+    "mine_ore: items MUST contain every requested mined resource as {item=exact raw-drop or resource-block ID,count=positive requested quantity}. An empty items array is INVALID for mine_ore, just as for craft_items and place_chests. Resources include raw_iron, coal, diamond and obsidian. Use a small batch of 8 ONLY when no quantity was given. Never use an ingot as a mined drop. Mining means actual extraction, not obtaining resources already stored. "..
     "Use items=[] only when the selected action has no item arguments under the rules above. The mine_ore, craft_items and place_chests actions require their requested items; building actions retain explicitly requested materials. Never put resources or quantities in name; name carries only the selected action's named argument, such as a place or the other player's name for grant_commands/revoke_commands. "..
     "For mine_ore, place_chests, build_house, build_storage and build_farm, name is the place NAME actually stated by the human (for example mine entrance), not its coordinates, a nearby building, or a destination copied from background context. Preserve that textual reference for the memory lookup. Leave name empty for here, this spot or explicit coordinates. "..
     "Mining, digging or gathering ore gathers it from the world; smelting only processes raw iron already supplied, so smelt_iron or crafting never fulfills a mining request. ",
@@ -4213,7 +4214,7 @@ function on_decision(key, choice, details)
       if not enqueueRequest(chat,request) then return end
       summary[#summary+1]=mineGoal(request)
     end
-    say("I'll look for exposed ore at the requested mine, gather "..crafting.join(summary).." with a suitable tool, and store what I collect.")
+    say("I'll look for exposed mining resources at the requested place, gather "..crafting.join(summary).." with a suitable tool, and store what I collect.")
     return
   end
   if choice=="build_road" then

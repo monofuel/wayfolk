@@ -30,36 +30,6 @@ local function walkingAllowed(x, z)
     z < navigationFarm.z0 or z > navigationFarm.z1
 end
 
-function distanceTo(x, z)
-  local dx, dz = x - me.x, z - me.z
-  return math.sqrt(dx * dx + dz * dz)
-end
-
-function eyeDistance(x, y, z)
-  local dx, dy, dz = x - me.x, y - (me.y + EYE_HEIGHT), z - me.z
-  return math.sqrt(dx * dx + dy * dy + dz * dz)
-end
-
-function findPlayer(id)
-  for _, p in ipairs(players) do
-    if p.id == id then return p end
-  end
-  return nil
-end
-
-function nearestPlayer()
-  local best, bestDist = nil, math.huge
-  for _, p in ipairs(players) do
-    local d = distanceTo(p.x, p.z)
-    if d < bestDist then best, bestDist = p, d end
-  end
-  return best, bestDist
-end
-
-function faceTowards(p)
-  lookAt(p.x, p.y + EYE_HEIGHT, p.z)
-end
-
 -- True when the next block in the facing direction has no ground within two
 -- blocks below, so walking on would mean a drop we can't see the bottom of.
 function dropAhead(x, z)
@@ -1247,7 +1217,7 @@ local woodKinds={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oa
 
 function storage.category(item)
   if ({granite=true,diorite=true,andesite=true,tuff=true,calcite=true,moss_block=true,moss_carpet=true,
-      clay_ball=true,flint=true,snowball=true,chest=true,furnace=true})[item] then return "stone" end
+      clay_ball=true,flint=true,snowball=true,chest=true,furnace=true,obsidian=true})[item] then return "stone" end
   if item:match("_axe$") or item:match("_pickaxe$") or item:match("_hoe$") or
       item:match("_shovel$") or item:match("_sword$") or item == "shears" or
       item == "bow" or item == "fishing_rod" or item == "compass" or item == "clock" then return "tools" end
@@ -2339,16 +2309,17 @@ function tools.storedSpareCounts()
 end
 
 -- Yielding: take one observed healthy plain tool of a kind from a chest by
--- its container slot. Worn, custom and valuable tools stay in the chest.
-function tools.withdrawHealthy(chest, kind, allowItem)
+-- its container slot. Default upkeep leaves valuable tiers stored; a task
+-- may supply the observed required tiers. Worn/custom tools always stay.
+function tools.withdrawHealthy(chest, kind, allowItem, tiers)
   local seen, reason = toolChestView(chest)
   if not seen then return false, reason end
   local pick, pickRank
   for _, stack in ipairs(seen.items) do
     local tier, k = tools.parse(stack.item)
-    if k == kind and tools.upkeepTiers[tier] and type(stack.slot) == "number" and tools.condition(stack) == "healthy" and
+    if k == kind and (tiers or tools.upkeepTiers)[tier] and type(stack.slot) == "number" and tools.condition(stack) == "healthy" and
         (not allowItem or allowItem(stack.item)) then
-      local rank = UPKEEP_RANK[tier] * 100000 + stack.damage
+      local rank = (UPKEEP_RANK[tier] or (tier=="diamond" and 4 or 5)) * 100000 + stack.damage
       if not pick or rank < pickRank then pick, pickRank = stack, rank end
     end
   end
@@ -2363,11 +2334,11 @@ function tools.withdrawHealthy(chest, kind, allowItem)
   return true
 end
 
-function tools.fetchHealthy(kind, allowItem)
+function tools.fetchHealthy(kind, allowItem, tiers)
   local reason
   for _, chest in ipairs(storage.chests("tools")) do
     local ok
-    ok, reason = tools.withdrawHealthy(chest, kind, allowItem)
+    ok, reason = tools.withdrawHealthy(chest, kind, allowItem, tiers)
     if ok then return true end
   end
   return false, reason
@@ -4418,7 +4389,7 @@ end
 
 local MINING_NEIGHBORS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}
 
--- Exposed-ore mining at a known place. The bot removes only ore blocks it
+-- Exposed-resource mining at a known place. The bot removes ore or obsidian it
 -- can see from a supported standing cell, with a tool the server accepts for
 -- their drops. It never tunnels, excavates other blocks, places scaffolds or
 -- mines beneath itself. Tool, drop, ore-tag and neighbour facts come from the
@@ -4436,7 +4407,7 @@ mining.kinds = {raw_iron="iron",iron_ore="iron",deepslate_iron_ore="iron",
   emerald="emerald",emerald_ore="emerald",deepslate_emerald_ore="emerald",
   lapis_lazuli="lapis",lapis_ore="lapis",deepslate_lapis_ore="lapis",
   redstone="redstone",redstone_ore="redstone",deepslate_redstone_ore="redstone",
-  quartz="quartz",nether_quartz_ore="quartz",ancient_debris="netherite_scrap",netherite_scrap="netherite_scrap"}
+  quartz="quartz",nether_quartz_ore="quartz",ancient_debris="netherite_scrap",netherite_scrap="netherite_scrap",obsidian="obsidian"}
 
 -- An ore block item counts mined blocks; a drop item counts collected items.
 function mining.unit(item)
@@ -4447,7 +4418,11 @@ local FLUID_NAMES={water=true,lava=true,flowing_water=true,flowing_lava=true,bub
 
 local function openCell(name) return name==nil or name=="air" or name=="cave_air" end
 
-local function oreName(name) return name~=nil and (name:match("_ore$")~=nil or name=="ancient_debris") end
+local function oreName(name) return name~=nil and (name:match("_ore$")~=nil or name=="ancient_debris" or name=="obsidian") end
+
+function mining.resource(seen)
+  return type(seen)=="table" and (seen.ore==true or seen.block=="obsidian")
+end
 
 local function inside(site,x,y,z)
   local b=site.bounds
@@ -4456,7 +4431,7 @@ end
 
 -- Whether a server observation of an ore block matches the request.
 function mining.matches(request,seen)
-  if type(seen)~="table" or seen.ore~=true then return false end
+  if not mining.resource(seen) then return false end
   if request.unit=="blocks" then
     if seen.block==request.item then return true end
     for _,kind in ipairs(seen.oreKinds or {}) do if kind==request.family then return true end end
@@ -4883,7 +4858,8 @@ end
 
 -- Yielding: carry an accepted tool, taking an observed healthy plain one
 -- from Tools storage, else (only when allowed) crafting a stone or wooden
--- one from shared supplies. Custom, worn and valuable stored tools stay put.
+-- one from shared supplies. Valuable shared tiers are fetched only when no
+-- upkeep tier can harvest the observed resource. Custom/worn tools stay put.
 function mining.prepareTool(harvest,mayCraft)
   if mining.carriedTool(harvest) then return true end
   local allowed,kinds,order={},{},{}
@@ -4898,7 +4874,9 @@ function mining.prepareTool(harvest,mayCraft)
   table.sort(order)
   local reason
   for _,kind in ipairs(order) do
-    local ok,why=tools.fetchHealthy(kind,function(item) return allowed[item] and storage.requestedOutstanding(item,true)==0 end)
+    local tiers=kinds[kind]
+    for tier in pairs(tiers) do if tools.upkeepTiers[tier] then tiers=tools.upkeepTiers;break end end
+    local ok,why=tools.fetchHealthy(kind,function(item) return allowed[item] and storage.requestedOutstanding(item,true)==0 end,tiers)
     if ok and mining.carriedTool(harvest) then return true end
     reason=reason or why
   end
