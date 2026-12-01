@@ -163,9 +163,10 @@ doAssert chat(mining,"tostring(c.invalidAnswers==2 and not c.suspended)")=="true
 steps(21)
 doAssert asked(mining,"tostring(a.n==3 and a.options=='mine_ore')")=="true"
 # A provider failure is not an invalid answer; it retries later, still pinned.
+let beforeOutageSpeech=lua("return #(memory.get('test_speech') or {})")
 deliverDecision(Decision(folk:"Probe",key:mining,error:"provider timed out"));step()
 doAssert chat(mining,"tostring(c.invalidAnswers==2 and c.providerFailures==1 and not c.suspended)")=="true"
-doAssert spoke("try again shortly")
+doAssert lua("return #(memory.get('test_speech') or {})")==beforeOutageSpeech,"a recoverable provider error interrupted the player"
 ticks+=600;step()
 doAssert asked(mining,"tostring(a.n==4 and a.options=='mine_ore' and a.required==true)")=="true"
 doAssert requestCount()=="2"
@@ -248,7 +249,7 @@ steps(21)
 doAssert asked(diamonds,"tostring(a.n==3 and a.options=='mine_ore' and a.required==true)")=="true"
 modelReply(diamonds,"""{"choice":"craft_items","items":[{"item":"diamond","count":3}],"name":""}""")
 doAssert chat(diamonds,"tostring(c.suspended==true and c.invalidAnswers==3)")=="true"
-doAssert lua("local t=memory.get('test_speech');return t[#t]")=="Alice, I couldn't identify the requested items. Which items and quantities should I use?"
+doAssert lua("local t=memory.get('test_speech');return t[#t]")=="Alice, I couldn't reliably plan that task. I haven't started it; please rephrase it."
 doAssert lua("local l=memory.get('clarifications');local e=l[#l];return e.key=='"&diamonds&"' and e.choice=='mine_ore' and e.actor=='"&Actor&"'")=="true"
 doAssert requestCount()==accepted
 ticks+=700;step()

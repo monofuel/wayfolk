@@ -3811,18 +3811,16 @@ local function rejectInterpretation(chat,reason,validation)
   chat[counter]=(chat[counter] or 0)+1
   chat.retryAt=tick+(validation and 20 or 600)
   local feedback,question
-  if not validation and not chat.retryNotice then
-    feedback=chat.sender..", I couldn't read that request just now. I'll try again shortly."
-    chat.retryNotice=true
-  end
   if chat[counter]>=3 then
     chat.suspended=true
     chat.retryAt=nil
     if not chat.failureNotice then
-      question=validation and chat.missingOutputs and (chat.sender..", I couldn't identify the "..
-        (chat.argumentChoice and "requested items" or "crafting outputs")..". Which items and quantities should I use?")
-      feedback=not validation and (chat.sender..", I couldn't get an answer for that request. I haven't started it.") or
-        question or "I couldn't turn that request into a valid task. I haven't started it."
+      -- Invalid model output does not establish that the player omitted an
+      -- item or quantity. Keep the original context for a rephrased follow-up.
+      question=validation and (chat.sender..(chat.stage=="action" and
+        ", I couldn't reliably plan that task. I haven't started it; please rephrase it." or
+        ", I couldn't understand that message reliably. Please rephrase it."))
+      feedback=question or (chat.sender..", I couldn't get a usable answer from my reasoning service. Your message is saved; please try again later.")
       chat.failureNotice=true
     end
   end
@@ -3851,9 +3849,11 @@ local function activityReply(chat)
       if request.status=="blocked" then blocked=request end
     end
   end
-  local pending=0
+  local pending,unresolved=0,0
   for _,message in ipairs(memory.get("pending_chats") or {}) do
-    if message.key~=chat.key and not message.suspended and visible(message) then pending=pending+1 end
+    if message.key~=chat.key and visible(message) then
+      if message.suspended then unresolved=unresolved+1 else pending=pending+1 end
+    end
   end
   local chores={farm="tending the wheat farm",harvest_cane="harvesting and storing mature sugar cane",plant_cane="planting sugar cane",
     expand_farm="expanding the wheat farm",wood="gathering wood and replanting trees",replant="replanting trees",
@@ -3882,6 +3882,7 @@ local function activityReply(chat)
   else parts[1]=mode=="stay" and "I'm waiting here." or "I'm not working on anything right now." end
   if queued>0 then parts[#parts+1]="I have "..queued..(queued==1 and " request queued." or " requests queued.") end
   if pending>0 then parts[#parts+1]="I'm still interpreting "..pending..(pending==1 and " message; it isn't accepted yet." or " messages; they aren't accepted yet.") end
+  if unresolved>0 then parts[#parts+1]="I couldn't finish interpreting "..unresolved..(unresolved==1 and " earlier message; it hasn't started." or " earlier messages; they haven't started.") end
   if blocked and blocked~=current then parts[#parts+1]=blocked.notice or ("I haven't finished "..requestLabel(blocked).." yet.") end
   for _,entry in ipairs(memory.get("clarifications") or {}) do
     if sameScope(entry,chat) and clarificationOpen(entry) then parts[#parts+1]="I'm waiting for your answer before starting your earlier request."; break end

@@ -57,6 +57,11 @@ discard lua("memory.set('active_chore',nil); memory.set('requests',nil); memory.
 let interpreting=ask()
 doAssert "checking our base supplies" in interpreting and "still interpreting 1 message" in interpreting,interpreting
 doAssert "isn't accepted yet" in interpreting,interpreting
+discard lua("memory.set('__job',nil); memory.set('pending_chats',{{key='intent:failed',sender='Alice',text='craft a private kit',recipient='"&Alice&"',suspended=true,stage='action',invalidAnswers=3}})")
+let privateFailed=ask(true)
+doAssert "couldn't finish interpreting 1 earlier message" in privateFailed and "hasn't started" in privateFailed,privateFailed
+let publicFailed=ask()
+doAssert "earlier message" notin publicFailed and "private kit" notin publicFailed,publicFailed
 discard lua("memory.set('pending_chats',nil); memory.set('__job',{kind='request',payload={id=20}}); memory.set('requests',{{id=20,kind='craft',status='working',recipient='"&Alice&"',outputs={{item='diamond',count=3,delivered=0}}}})")
 let public=ask()
 doAssert "private request" in public and "diamond" notin public,public

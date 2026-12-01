@@ -216,7 +216,7 @@ let empty = intentKey("craft something")
 for _ in 0..<3:
   deliverDecision(Decision(folk:"Probe",key:empty,choice:"craft_items",details:"""{"items":[]}"""))
   step()
-check("said[#said]", "monofuel, I couldn't identify the crafting outputs. Which items and quantities should I use?")
+check("said[#said]", "monofuel, I couldn't reliably plan that task. I haven't started it; please rephrase it.")
 check("memory.get('pending_chats')[1].suspended", "true")
 lua("memory.set('pending_chats',nil)")
 let many = intentKey("make 40 compasses and 40 more compasses")

@@ -239,6 +239,7 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace: var string): string
   var memoryFailed=false
   # A refused location changed nothing; a later valid call may still succeed.
   var placeUnknown=false
+  var emptyRetried=false
   var selfObservation: JsonNode
   var selfOutputIndex= -1
   for round in 0..<MaxToolRounds:
@@ -323,7 +324,17 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace: var string): string
           writeChatDump(path,transcript & "\n## Chat text\n\n" & result & "\n")
           return
       if text.strip.len==0:
-        result="I lost my train of thought for a moment."
+        # A successful transport can still contain reasoning without an
+        # answer. Repair once within this exchange's original deadline and
+        # round budget, without sending filler or losing the player's input.
+        if not emptyRetried and round<MaxToolRounds-1:
+          emptyRetried=true
+          input.add %*{"type":"message","role":"user","content":[{"type":"input_text",
+            "text":"The previous response contained no answer. Answer the player's original message now, using the observations already returned. Do not invent activities or promise new work."}]}
+          transcript.add "\n## Empty answer recovery\n\nRetry once within the original exchange deadline.\n"
+          writeChatDump(path,transcript)
+          continue
+        result="I couldn't produce an answer to that message. Please ask again."
         writeChatDump(path,transcript & "\n## Empty model answer\n\nThe provider returned no chat text.\n\n## Chat text\n\n" & result & "\n")
         stderr.writeLine("Wayfolk chat: provider returned no chat text for " & job.folk)
         return
