@@ -40,7 +40,3 @@ tracks approved tasks, priorities and their actual acceptance. Keep speculative
 proposals in [ideas.md](ideas.md), implementation history in Git, and physical
 results/deployment receipts in project evidence. Do not turn this goal into a
 running task list or activity log.
-
-The broader development campaign is currently paused at Monofuel's request;
-normal Minecraft, bot and voice services continue. Documentation/publication
-work does not resume that campaign. Follow the latest explicit human direction.

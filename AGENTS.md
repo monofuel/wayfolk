@@ -77,8 +77,9 @@ deployment, impersonated player command or replay of an accepted request.
 ## Git delivery
 
 Use the canonical `wayfolk/` checkout on `master`. Preserve unrelated edits,
-commit coherent finished work, push to Gitea and verify the remote ref before
-calling it delivered. Keep genuinely unfinished work explicitly separate.
+commit coherent finished work, push `master` to both `gitea` and `github`, and
+verify both remote refs before calling it delivered. Keep genuinely unfinished
+work explicitly separate; do not mirror private recovery or WIP refs to GitHub.
 Create a worktree only for a concrete isolation need and retire it safely after
 integration; do not accumulate one per increment. See [source delivery and recovery](docs/development-workflow.md).
 

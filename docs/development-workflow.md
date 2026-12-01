@@ -1,11 +1,24 @@
 # Source delivery
 
 The canonical checkout is `wayfolk/`, branch `master`, with the configured
-`gitea` remote. Finished changes belong there, with the relevant build and
+`gitea` remote and public `github` remote at `monofuel/wayfolk`. Finished changes
+belong on `master` at both remotes, with the relevant build and
 headless tests verified before publication. Preserve unrelated local edits
 with a coherent checkpoint. Use short-lived branches when needed and integrate
 finished work before reporting delivery; deploying from a worktree alone is
 not source delivery.
+
+Publish the canonical branch explicitly, then verify both refs:
+
+```sh
+git push gitea master
+git push github master
+git ls-remote gitea refs/heads/master
+git ls-remote github refs/heads/master
+```
+
+Do not use `--mirror` or push preserved WIP/recovery branches to the public
+remote. Repository publication does not include ignored private runtime data.
 
 Source integration does not deploy a running server. Native/Java/Lua activation
 still follows the existing server workflow and then-current gameplay, human,
