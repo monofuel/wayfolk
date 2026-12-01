@@ -17,6 +17,7 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -31,6 +32,10 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class SurvivalRecoveryTests {
     @GameTest(template="empty16",timeoutTicks=3000)
     public static void creeperRetreatRetainsPrivateCraftThroughReload(GameTestHelper h) throws java.io.IOException {
+        exercise(h,false);
+    }
+
+    static void exercise(GameTestHelper h,boolean ranged) throws java.io.IOException {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("survival recovery requires the owned isolated server");
         var server=h.getLevel().getServer();
@@ -39,6 +44,11 @@ public class SurvivalRecoveryTests {
         for(int x=-14;x<=29;x++) for(int z=-14;z<=29;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
             for(int y=1;y<=5;y++) h.setBlock(x,y,z,Blocks.AIR);
+        }
+        if(ranged) {
+            // An actual reachable refuge, never a supplied fake safety result.
+            for(int x=-14;x<=29;x++) for(int z=-14;z<=29;z++) h.setBlock(x,8,z,Blocks.BEDROCK);
+            for(int z=3;z<=9;z++) for(int y=1;y<=3;y++) h.setBlock(-1,y,z,Blocks.STONE);
         }
         BlockPos wood=new BlockPos(12,1,6),store=new BlockPos(12,1,10),table=new BlockPos(14,1,8);
         h.setBlock(wood,Blocks.CHEST);h.setBlock(store,Blocks.CHEST);h.setBlock(table,Blocks.CRAFTING_TABLE);
@@ -65,9 +75,10 @@ public class SurvivalRecoveryTests {
         server.getPlayerList().placeNewPlayer(new FolkConnection(),player);
         Vec3 visitor=h.absoluteVec(new Vec3(26.5,1,26.5));
         player.teleportTo(h.getLevel(),visitor.x,visitor.y,visitor.z,0,0);
-        Creeper[] enemy={null};Vec3[] contact={null};
+        Monster[] enemy={null};Vec3[] contact={null};
         boolean[] sent={false},reloaded={false},escaped={false},finished={false};
         int[] generation={0};double[] separation={0};
+        int[] coverTicks={0};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->WayfolkTests.lua(name,
             WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",store)+
@@ -84,22 +95,28 @@ public class SurvivalRecoveryTests {
             String state=WayfolkTests.lua(name,"local r=memory.get('requests');return r and r[1] and r[1].status or 'pending'");
             if(enemy[0]==null && state.equals("working")) {
                 contact[0]=folk.position();
-                enemy[0]=EntityType.CREEPER.create(h.getLevel());
+                enemy[0]=ranged?EntityType.SKELETON.create(h.getLevel()):EntityType.CREEPER.create(h.getLevel());
+                if(ranged) enemy[0].setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.BOW));
                 enemy[0].setPersistenceRequired();
                 enemy[0].moveTo(folk.getX()+2.5,folk.getY(),folk.getZ());
                 enemy[0].setTarget(folk);h.getLevel().addFreshEntity(enemy[0]);
-                org.slf4j.LoggerFactory.getLogger("WayfolkSurvivalRecovery").info("actual private craft working; creeper={} bot={} health={}",enemy[0].position(),folk.position(),folk.getHealth());
+                org.slf4j.LoggerFactory.getLogger("WayfolkSurvivalRecovery").info("actual private craft working; hostile={} at={} bot={} health={}",ranged?"skeleton":"creeper",enemy[0].position(),folk.position(),folk.getHealth());
             }
             if(enemy[0]!=null && !reloaded[0] && "true".equals(WayfolkTests.lua(name,"(memory.get('survival_retreats') or 0)>0"))) {
                 reloaded[0]=true;generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");
             }
-            if(enemy[0]!=null && !escaped[0] && enemy[0].isAlive() && folk.distanceTo(enemy[0])>=7 && folk.position().distanceTo(contact[0])>=3) {
+            if(ranged && enemy[0]!=null && !escaped[0]) {
+                var ray=h.getLevel().clip(new net.minecraft.world.level.ClipContext(enemy[0].getEyePosition(),folk.getEyePosition(),
+                    net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,enemy[0]));
+                if(ray.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK) coverTicks[0]++;else coverTicks[0]=0;
+            }
+            if(enemy[0]!=null && !escaped[0] && enemy[0].isAlive() && folk.distanceTo(enemy[0])>=7 && folk.position().distanceTo(contact[0])>=3 && (!ranged || coverTicks[0]>=10)) {
                 escaped[0]=true;separation[0]=folk.distanceTo(enemy[0]);
                 // The finite encounter ends only after real safe separation.
                 // This is an escape check, never a claim the creeper was killed.
                 enemy[0].discard();
             }
-            if(enemy[0]!=null && !escaped[0] && !enemy[0].isAlive()) {finished[0]=true;h.fail("creeper disappeared or exploded before safe separation");return;}
+            if(enemy[0]!=null && !escaped[0] && !enemy[0].isAlive()) {finished[0]=true;h.fail("hostile disappeared or exploded before safe separation");return;}
             if(state.equals("blocked")) {finished[0]=true;h.fail("normal craft blocked: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));return;}
             if(!state.equals("done")) return;
             h.assertTrue(escaped[0] && reloaded[0] && ReloadCoordinator.generation()>generation[0] && ReloadCoordinator.status().get("phase").getAsString().equals("committed"),"craft finished without actual escape+committed interruption reload");
@@ -110,7 +127,7 @@ public class SurvivalRecoveryTests {
             h.assertTrue(plain==2 && custom==2,"retreat or reload spent old/plain personal stock");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests');return #r==1 and r[1].id==1 and r[1].kind=='craft' and r[1].recipient=='"+player.getUUID()+"' and r[1].actor=='"+player.getUUID()+"' and r[1].outputs[1].item=='chest' and r[1].outputs[1].count==1 and r[1].outputs[1].delivered==1 and memory.get('__transfer')==nil")),"accepted private receipt/quantity/transfer ownership changed");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"survival.active==false")),"finished encounter left defensive state stuck");
-            org.slf4j.LoggerFactory.getLogger("WayfolkSurvivalRecovery").info("actual escape={}m, private chest1 delivered, planks8 retained, plain2+named2, committed reload={}, health={}, elapsedMs={}; controlled interpretation, not main-world hostile acceptance",separation[0],ReloadCoordinator.generation(),folk.getHealth(),(System.nanoTime()-started)/1000000);
+            org.slf4j.LoggerFactory.getLogger("WayfolkSurvivalRecovery").info("hostile={} actual escape={}m, coverTicks={}, private chest1 delivered, planks8 retained, plain2+named2, committed reload={}, health={}, elapsedMs={}; controlled interpretation, not main-world hostile acceptance",ranged?"skeleton":"creeper",separation[0],coverTicks[0],ReloadCoordinator.generation(),folk.getHealth(),(System.nanoTime()-started)/1000000);
             finished[0]=true;server.getPlayerList().remove(player);WayfolkTests.despawn(h,name);server.setDifficulty(Difficulty.PEACEFUL,true);h.succeed();
         });
     }
