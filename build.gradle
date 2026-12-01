@@ -814,3 +814,8 @@ tasks.register('testPortalOpening', Exec) {
     commandLine 'bash', '-c', 'for mode in snow grass wheat unknown; do nim r native/tests/test_portal_opening_r101.nim "$mode" || exit $?; done'
 }
 tasks.named('check') { dependsOn 'testPortalOpening' }
+
+tasks.register('testColdMovement', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_cold_movement_r83.nim'
+}
+tasks.named('check') { dependsOn 'testColdMovement' }
