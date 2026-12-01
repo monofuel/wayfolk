@@ -28,14 +28,61 @@ worktree inventory is recorded in `source-consolidation.tsv`.
 
 R102 obsidian extraction remains unfinished and is not included in active
 master: its isolated native/physical checks passed, but the full required run
-was stopped by the human. The R35 dirty draft is also retained separately.
-Neither is silently promoted by this consolidation. Earlier snapshots are
+was stopped by the human. It is preserved on Gitea branch `wip/obsidian-r102`.
+The original R35 dirty file versions and patch are preserved as inactive data
+on Gitea branch `wip/r35-preserved`. Neither is promoted by this consolidation.
+Earlier snapshots are
 superseded by the cumulative qualified source; their unique historical
 source-only diagnostics are retained under `archive/legacy-diagnostics`,
-clearly separated from current runnable acceptance tests. Original worktrees,
-worlds and failure evidence are not deleted.
+clearly separated from current runnable acceptance tests. Obsolete checkouts
+are retired after their complete original contents, history, worlds and
+failure evidence are archived and compared against the originals.
 
 The captured R4 regression fixture retains receipt geometry and quantities
 with player identifiers and original request text anonymized. Its private
 original remains local. Build outputs, live worlds and credentials are not
 published.
+
+## Checkout cleanup and recovery
+
+The cleanup reconciled all 152 Wayfolk-prefixed workspace directories: the
+canonical checkout, the live server, 144 old Git checkouts and six source copies
+without Git metadata. Of these, 149 directories were removed and one old
+checkout was reduced to its required runtime artifact. The workspace now has
+three Wayfolk directories:
+
+- `wayfolk/`: the only source checkout, on published `master`.
+- `wayfolk-server/`: the existing running service, unchanged.
+- `wayfolk-pasture-r90-work-20261125/`: a 6.4 MiB runtime-only directory. The
+  server startup still references its immutable `qualified-source18-artifacts`
+  manifest and library. It has no source checkout or Git registration; retain
+  it until a separately authorized runtime change removes that dependency.
+
+`checkout-retirement.tsv` accounts for every original directory. No foreign
+active checkout was found. Unfinished work requires no extra checkout: the two
+WIP branches above are available in the canonical repository and on Gitea.
+
+The private recovery location is:
+
+```
+/mnt/steel-chest/Monolab/Home/racha/archives/wayfolk/2026-12-01-master-repair/
+```
+
+`retired-checkouts.tar.zst` contains all 150 original source directories outside
+the canonical checkout, including Git metadata, dirty/untracked/ignored files,
+original test worlds and failure logs. A full archive comparison against the
+originals completed successfully before retirement. Its SHA-256 is
+`2e3f3741ece588407041dab04d6380386697d1746e9d85979baa71a89d8323f6`.
+`history/shared-worktrees.bundle` independently preserves the shared repository
+history and every anchored worktree tip; Git bundle verification passed. Restore
+only a needed archived path into an explicit recovery location, rather than
+recreating the old directory collection.
+
+The integrated source at `46ef477` passed `build`, `check`, all 133 required
+GameTests, and the dedicated diamond mining, natural portal roundtrip,
+ranged-recovery and portal-cover GameTests. Exact source manifests, full logs,
+worlds, terminal receipts and publication/cleanup readbacks are retained under
+`build/review/master-integration-20261201/`. Later handoff edits are documentation
+only. These isolated checks establish the integrated source result, not new
+main-world resource acquisition. The live R101 runtime, both bots, voice,
+ownership and pairing files were preserved; no deployment or restart occurred.
