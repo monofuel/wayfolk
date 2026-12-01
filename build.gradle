@@ -825,3 +825,8 @@ tasks.register('testGroundingCapture', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_grounding_capture.nim'
 }
 tasks.named('check') { dependsOn 'testGroundingCapture' }
+
+tasks.register('testModelRoutes', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_model_routes.nim'
+}
+tasks.named('check') { dependsOn 'testModelRoutes' }

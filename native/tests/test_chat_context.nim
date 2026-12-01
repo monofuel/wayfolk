@@ -29,7 +29,7 @@ proc fakeModel() {.thread.} =
       message=input[^1]["content"][0]["text"].getStr
     doAssert input[0]["role"].getStr=="system"
     doAssert input[^1]["role"].getStr=="user"
-    doAssert request["model"].getStr=="local"
+    doAssert request["model"].getStr=="local-max"
     doAssert request["max_output_tokens"].getInt>=4096
     doAssert request["reasoning"]["effort"].getStr=="none"
     doAssert "cannot aim at mature wheat" notin $input
@@ -77,7 +77,7 @@ var server: Thread[void]
 createThread(server,fakeModel)
 let port=ports.recv()
 putEnv("WAYFOLK_LLM_BASE_URL","http://127.0.0.1:" & $port & "/v1")
-putEnv("WAYFOLK_LLM_MODEL","local")
+putEnv("WAYFOLK_LLM_MODEL","local-max")
 let dumpDir=getTempDir()/("wayfolk-chat-context-" & $getCurrentProcessId())
 createDir(dumpDir)
 start(dumpDir)

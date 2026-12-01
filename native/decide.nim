@@ -5,7 +5,6 @@ import
   openai_leap, modelgate, modelconfig, boundedjson
 
 const
-  DefaultRoadModel = "kev-4b"
   DefaultReasoning = "none"
   DefaultIntentReasoning = "none"
   MaxRequestedItems* = 8
@@ -280,7 +279,7 @@ proc workerLoop(cfg: Config) {.thread.} =
       workerGate[].active = false
 
 proc start*() =
-  ## Start the decision worker with independent chat and System One endpoints.
+  ## Start workers using the selected decision model, with optional legacy overrides.
   if running:
     return
   let baseUrl=llmBaseUrl()
@@ -298,8 +297,8 @@ proc start*() =
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
     systemOneApiKey:getEnv("WAYFOLK_SYSTEMONE_API_KEY","none"),
     model: model,
-    roadModel: getEnv("WAYFOLK_ROAD_MODEL", DefaultRoadModel),
-    chatRouteModel:getEnv("WAYFOLK_CHAT_ROUTE_MODEL",DefaultRoadModel),
+    roadModel: getEnv("WAYFOLK_ROAD_MODEL", model),
+    chatRouteModel:getEnv("WAYFOLK_CHAT_ROUTE_MODEL",model),
     reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning),
     intentReasoning: intentReasoning(),
     timeout: timeout,chatWorker:false
