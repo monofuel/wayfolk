@@ -67,6 +67,19 @@ public class FolkPlayer extends ServerPlayer {
         super(server, level, profile);
     }
 
+    @Override
+    public net.minecraft.world.entity.Entity changeDimension(ServerLevel destination, net.minecraftforge.common.util.ITeleporter teleporter) {
+        ServerLevel origin = serverLevel();
+        var changed = super.changeDimension(destination, teleporter);
+        // Connected players finish this handoff on their teleport acknowledgement.
+        // Our connection has no client; complete only a successful vanilla/Forge
+        // placement of this same player so its normal portal cooldown can tick.
+        if (changed == this && origin != destination && serverLevel() == destination && isChangingDimension()) {
+            hasChangedDimension();
+        }
+        return changed;
+    }
+
     /** Native state, UUID-derived saves and permissions retain the original identity. */
     public String identityName() {
         return super.getGameProfile().getName();
