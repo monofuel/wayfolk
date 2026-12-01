@@ -1,8 +1,8 @@
 ## Ordinary upkeep with one genuinely unobserved registered supply source.
 ## Controlled scene: no actual main-world stock or human acceptance claim.
-import std/[os,osproc,strutils], bridge, policy, decide
+import std/[json,os,osproc,strutils], bridge, policy, decide
 if paramCount()==0:
-  for name in ["probe","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity"]:
+  for name in ["probe","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity","legacy-plan"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -27,6 +27,39 @@ w.write(HeaderPlayerCount,1'i32)
 w.write(playerSlot(0)+PlayerEntityId,42'i32)
 w.write(playerSlot(0)+PlayerPosY,64.0)
 policy.start("");addFolk("Probe",7);step()
+if scenario=="legacy-plan":
+  discard lua("""
+  update=function() end
+  memory.set('mode','stay')
+  memory.set('homestead_plan',{key='homestead_plan:legacy',choice='wait',state=string.rep('R',2400),
+    resources=string.rep('R',2400),cooling=true})
+  memory.set('requests',{{id=77,kind='craft',status='parked',actor='private-owner',recipient='private-owner',
+    outputs={{item='chest',count=2,delivered=1}}}})
+  """)
+  requestCheckpoint();step()
+  doAssert checkpointsReady()
+  let before=policy.exportState()
+  let padding=65_500-($before["folks"][0]["memory"]).len-22
+  doAssert padding>0
+  discard lua("memory.set('fixture_padding',string.rep('P'," & $padding & "))")
+  let saved=policy.exportState()
+  doAssert ($saved["folks"][0]["memory"]).len>65_450
+  policy.shutdown();policy.start("");policy.importState(saved)
+  while not restoreStep():discard
+  discard lua("survival.poll=function() end")
+  step()
+  discard lua("""
+  jobs.register('pressure_checkpoint',function()
+    jobs.checkpoint({phase='retaining owned storage custody'});coroutine.yield()
+  end)
+  jobs.start('pressure_checkpoint',{id=77});tasks.step()
+  """)
+  doAssert lua("local p=memory.get('homestead_plan');return p.state==nil and #p.resources==2400 and p.key=='homestead_plan:legacy' and p.choice=='wait' and p.cooling")=="true"
+  doAssert lua("return #memory.get('fixture_padding')") == $padding
+  doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.recipient=='private-owner' and r.outputs[1].count==2 and r.outputs[1].delivered==1 and memory.get('__job').payload.id==77")=="true"
+  policy.shutdown()
+  echo "PASS near-limit legacy plan restore, ordinary owned checkpoint and exact private/padding preservation; no cap increase."
+  quit(0)
 discard lua("scenario='"&scenario&"';"&"""
 tasks.cancel();visits={};reads={};travel=0
 decide=function() return true end;say=function(text) lastSpeech=text end
@@ -89,6 +122,7 @@ deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",details:"{\
 for unused in 0..<40:
   if lua("local p=memory.get('homestead_plan');return p and p.resources~=nil")=="true":break
   step()
+doAssert lua("memory.get('homestead_plan').state==nil")=="true","planner persisted its unused duplicate prompt"
 if scenario in ["complete","inventory-unknown"]:
   doAssert lua("smeltCalls==0 and memory.get('homestead_plan').choice=='wait' and memory.get('homestead_plan').smeltProbe==nil")=="true","unregistered sources or unavailable inventory caused speculative work"
 else:

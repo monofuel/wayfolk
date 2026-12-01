@@ -551,7 +551,7 @@ local function chooseHomestead(logs)
   local sequence = (memory.get("plan_sequence") or 0) + 1
   memory.set("plan_sequence", sequence)
   local key = "homestead_plan:" .. sequence
-  local plan = {key = key, state = state, resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
+  local plan = {key = key, resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
   if (memory.get("wood_pass") or forestry.pendingCut()) and options.wood then
     plan.choice = "wood"
     memory.set("homestead_plan", plan)
@@ -4537,6 +4537,11 @@ function on_task_done(name, ok, result, payload)
 end
 
 function update()
+  if firstUpdate then
+    -- Free the unused legacy prompt copy before startup/checkpoint writes.
+    local plan=memory.get("homestead_plan")
+    if plan and plan.state~=nil then plan.state=nil;memory.set("homestead_plan",plan) end
+  end
   survival.poll()
   if firstUpdate then
     firstUpdate = false
