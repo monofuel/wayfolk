@@ -1,7 +1,7 @@
 version     = "0.1.0"
 author      = "monofuel"
 description = "Nim library for the wayfolk Minecraft mod"
-license     = "All Rights Reserved"
+license     = "MIT"
 
 srcDir = "native"
 

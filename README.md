@@ -463,3 +463,7 @@ reload/checkpoint cycles. Both lifecycle tests can be run with
 ## Source delivery
 
 See [development workflow](docs/development-workflow.md) for the canonical master/Gitea workflow and the historical source consolidation.
+
+## License
+
+Wayfolk is licensed under the [MIT License](LICENSE).
