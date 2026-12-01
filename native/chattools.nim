@@ -36,7 +36,7 @@ proc definitions*(): JsonNode =
     {"type":"function","name":"inspect_settlement","description":"Look up remembered buildings with their shell material, entrances, road progress, labeled shared storage locations, human-requested buildings (requested material and status; unfinished ones are not built) and chests placed for human requests. A record missing from these lists is unknown, not proof it does not exist.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
     {"type":"function","name":"lookup_recipe","description":"Read fixed recipes from this game's active recipe manager. Ingredient counts are spent per ONE crafting operation; output_count is the quantity received from that operation. Information only; does not check supplies or grant skills. Special/dynamic recipes may be absent.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{"item":{"type":"string","description":"Exact vanilla Minecraft output item ID, such as iron_pickaxe or iron_ingot."},"include_layout":{"type":"boolean","description":"True only when the player asks for the recipe arrangement/rows. False for ingredient counts or output quantities."}},"required":["item","include_layout"]}},
+      "parameters":{"type":"object","additionalProperties":false,"properties":{"item":{"type":"string","description":"Exact vanilla Minecraft output item ID, such as iron_pickaxe or iron_ingot."},"include_layout":{"type":"boolean","description":"True for how-to crafting instructions, placement, recipe shape or rows. False for ingredient-only counts or output quantities."}},"required":["item","include_layout"]}},
     {"type":"function","name":"lookup_minecraft_fact","description":"Read sourced Minecraft Java 1.20.1 notes, including Nether portal frame construction/lighting, ore heights and polar bears, for general game knowledge and assembling structures; structures are not inventory recipe outputs. Without a sourced note, answer general game knowledge directly from what you know.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"}},"required":["query"]}}
   ]
@@ -101,6 +101,15 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
     if item.dataAvailable and item.msg.id==request.id and item.msg.generation==generation:
       result=parseBoundedJson(item.msg.text,MaxToolResultBytes,16,4096)
       if quantitiesOnly and result.kind==JObject:
+        var limits=newJObject()
+        let containers=result{"containers"}
+        if not containers.isNil and containers.kind==JArray:
+          for container in containers:
+            let observed=container{"observed"}
+            if not observed.isNil and observed.kind==JBool and not observed.getBool:
+              let reason=container{"reason"}.getStr("the game did not return this container's contents")
+              limits[reason]= %(limits{reason}.getInt+1)
+        if limits.len>0: result["observation_limits"]=limits
         # The complete developer observation stays unchanged on the game side.
         # A quantity answer does not need container roles, labels or geometry.
         for field in ["containers","unobserved_by_storage_category","storage_category_note"]:

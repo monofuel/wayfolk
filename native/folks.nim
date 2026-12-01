@@ -39,6 +39,7 @@ type
     isError*: bool
     generation*: int
     recipient*: string
+    historyRecorded*: bool
 
 var
   jobs: Channel[Job]
@@ -55,11 +56,62 @@ var
 initLock(stateLock)
 gate.initialize()
 
+proc remember(history: var seq[string], line: string) =
+  ## Bound conversational history to its existing window.
+  history.add line
+  if history.len > HistoryLines: history.delete(0)
+
+proc rememberReply(reply: var FolkReply) {.gcsafe.} =
+  ## Record completed replies before a queued follow-up starts, once per result.
+  if reply.isError or reply.historyRecorded: return
+  # Shared history is accessed only under this lock; worker builds useMalloc.
+  {.cast(gcsafe).}:
+    withLock stateLock:
+      if reply.generation != generation or reply.folk notin folks: return
+      let line = "<" & reply.folk & "> " & reply.text
+      if reply.recipient == "": folks[reply.folk].remember(line)
+      else: privateHistory.mgetOrPut(reply.folk & ":" & reply.recipient, @[]).remember(line)
+      reply.historyRecorded = true
+
+proc publishReply(reply: FolkReply) =
+  ## Keep the result queue and conversation context in the same causal order.
+  var value = reply
+  value.rememberReply()
+  results.send(value)
+
+proc replyInput(job: Job): JsonNode {.gcsafe.} =
+  ## Add completed replies to queued context without pulling in future human messages.
+  let original = parseBoundedJson(job.transcript, 131_072, 16, 2048)
+  result = newJArray()
+  let prior = original.len - (if job.message != "" and original.len > 0: 1 else: 0)
+  for index in 0..<prior: result.add original[index]
+  {.cast(gcsafe).}:
+    withLock stateLock:
+      let history = if job.recipient == "": folks.getOrDefault(job.folk)
+        else: privateHistory.getOrDefault(job.folk & ":" & job.recipient)
+      for line in history:
+        let prefix = "<" & job.folk & "> "
+        if not line.startsWith(prefix) or line.startsWith(prefix & "I can't finish this chore:") or
+            line.startsWith(prefix & "I couldn't interpret that message yet;"): continue
+        let text = line[prefix.len..^1]
+        var present = false
+        for entry in original:
+          if entry{"role"}.getStr == "assistant" and entry["content"][0]{"text"}.getStr == text:
+            present = true
+        if not present:
+          result.add %*{"type":"message", "role":"assistant", "content":[{"type":"output_text", "text":text}]}
+  for index in prior..<original.len: result.add original[index]
+  if result.len > HistoryLines + 1:
+    let full = result
+    result = newJArray()
+    for index in full.len-HistoryLines-1..<full.len: result.add full[index]
+
 proc systemPrompt(name, status: string, requireObservation: bool): string =
   ## Describe the folk's conversational role and optional activity context.
   result = "You are " & name & ", a friendly player in peaceful Minecraft, talking with other players. " &
     "Reply casually in first person, under 200 characters, with no markdown, emoji or name prefix. " &
     "React to jokes and the human's adventures; express preferences naturally. " &
+    "Answer the current message, not an earlier question. Keep reactions consistent with answers you just gave; a compliment needs no new stock report. " &
     "Usually make a statement. Ask questions sparingly. Don't invent your own activities or offer new chores. " &
     "Never say you are starting, placing, building, crafting or delivering something not listed as an accepted request; the game confirms accepted work separately. " &
     "Never say you now accept or stop accepting tasks from a player; the game confirms permission changes separately. " &
@@ -82,9 +134,9 @@ proc systemPrompt(name, status: string, requireObservation: bool): string =
     "When work_paused is true, the retained job/chore is a resumable checkpoint, not current work; report the requested stay/come/follow mode. " &
     "For completed requests, completionOrder is persistent completion order. finishedAt is server uptime and cannot order different server lifetimes. Without completionOrder, describe historical delivery only; request IDs order acceptance, not completion. " &
     "For factual questions, answer only the requested facts and keep their observation units; plants and farm plots are different counts. " &
-    "A storage_category or purpose is an organizational role, not sign text or block material. An unobserved container was outside read range, which says nothing about reachability. Call a chest by its storage role, such as 'the stone-storage chest', never 'stone chest', which names a material. Match a named container to its observed purpose/position rather than a different shared chest. A null label is unknown; fullness must follow observed free_slots, not a missing item count. " &
+    "A storage_category or purpose is an organizational role, not sign text or block material. Explain the reported observation_limits or container reason in plain language instead of saying unreadable. A read limit is not a pathfinding or reachability result. Call a chest by its storage role, such as 'the stone-storage chest', never 'stone chest', which names a material. Match a named container to its observed purpose/position rather than a different shared chest. A null label is unknown; fullness must follow observed free_slots, not a missing item count. " &
     "An incomplete all-storage result has an unknown total; an individually observed container can still have a known quantity or a verified zero. Keep those scopes separate. " &
-    "For recipes, give only the fields asked for. Set include_layout false for counts/ingredients; no arrangement was observed when layout_requested is false, so do not add one. If layout is requested, copy layout_symbols rows exactly, using each ingredient's symbol legend; translate symbols only if the player requests different letters, preserving every occupied cell. A dot is empty. layout_rows also contains the exact constraints and null empty cells. The flat pattern indexes ingredients from 0, which is occupied. Never replace the observed arrangement with a remembered recipe. " &
+    "For how-to crafting questions, set include_layout true and explain ingredient placement from the observed layout. For ingredient-only questions set it false; no arrangement was observed when layout_requested is false. If the player asks for a grid, copy layout_symbols rows exactly, using each ingredient's symbol legend; translate symbols only if the player requests different letters, preserving every occupied cell. A dot is empty. layout_rows also contains the exact constraints and null empty cells. The flat pattern indexes ingredients from 0, which is occupied. Never replace the observed arrangement with a remembered recipe. " &
     "A pending interpretation is a message still being understood, not an accepted job and not an empty queue. " &
     "A working homestead job is base upkeep even between named chores; do not call it idle. " &
     "A requested building material is not a built building's material; an unfinished building request is not a finished building."
@@ -160,7 +212,7 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace: var string): string
     "input": []
   }
   let input=if job.transcript.startsWith("["):
-      parseBoundedJson(job.transcript,131_072,16,2048)
+      job.replyInput()
     else:
       %*[{"type":"message","role":"user","content":[{"type":"input_text","text":job.transcript}]}]
   input.elems.insert(%*{"type":"message","role":"system",
@@ -361,15 +413,15 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
       try:
         let reply = cleanReply(api.ask(cfg, job, trace))
         if reply.len > 0:
-          results.send(FolkReply(folk: job.folk, text: reply, trace:trace, generation: job.generation, recipient:job.recipient))
+          publishReply(FolkReply(folk: job.folk, text: reply, trace:trace, generation: job.generation, recipient:job.recipient))
       except CatchableError as e:
-        results.send(FolkReply(folk: job.folk, text: e.msg, trace:trace, isError: true, generation: job.generation, recipient:job.recipient))
+        publishReply(FolkReply(folk: job.folk, text: e.msg, trace:trace, isError: true, generation: job.generation, recipient:job.recipient))
         let fallback="I couldn't answer just now. Try me again in a moment."
         if trace!="":
           let path=cfg.dumpDir / trace
           try: writeChatDump(path,readFile(path) & "\n## Chat text\n\n" & fallback & "\n")
           except CatchableError: discard
-        results.send(FolkReply(folk:job.folk,text:fallback,trace:trace,generation:job.generation,recipient:job.recipient))
+        publishReply(FolkReply(folk:job.folk,text:fallback,trace:trace,generation:job.generation,recipient:job.recipient))
       finally:
         withLock gate.lock:
           gate.active = false
@@ -470,11 +522,6 @@ proc setStatus*(name, status: string) =
   withLock stateLock:
     statuses[name] = status
 
-proc remember(history: var seq[string], line: string) =
-  history.add line
-  if history.len > HistoryLines:
-    history.delete(0)
-
 proc onChat*(sender, text: string) =
   ## A human said something. Every folk hears it; the policy decides whether
   ## and how to answer (see `reply`).
@@ -567,18 +614,13 @@ proc takeReply*(): FolkReply =
   if result.generation != generation:
     result.isError = true
     result.text = "discarded reply from retired generation"
-  if not result.isError:
-    withLock stateLock:
-      if result.folk in folks:
-        let line="<" & result.folk & "> " & result.text
-        if result.recipient=="": folks[result.folk].remember(line)
-        else: privateHistory.mgetOrPut(result.folk & ":" & result.recipient,@[]).remember(line)
+  result.rememberReply()
 
 proc say*(folk, text: string, recipient = "") =
   ## Posts a chat line as the folk, through the same queue as LLM replies.
   let line = cleanReply(text)
   if running and line.len > 0:
-    results.send(FolkReply(folk: folk, text: line, generation: generation, recipient:recipient))
+    publishReply(FolkReply(folk: folk, text: line, generation: generation, recipient:recipient))
 
 proc exportState*(): JsonNode =
   if not quiescent():
@@ -622,6 +664,7 @@ proc importState*(node: JsonNode) =
   for value in node["results"]:
     let stored=value.copy()
     if not stored.hasKey("recipient"): stored["recipient"]= %""
+    if not stored.hasKey("historyRecorded"): stored["historyRecorded"]= %false
     var reply = stored.to(FolkReply)
     reply.generation = generation
-    results.send(reply)
+    publishReply(reply)

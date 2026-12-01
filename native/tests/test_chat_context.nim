@@ -3,6 +3,8 @@ import
   folks
 
 var ports: Channel[int]
+var queued: Channel[bool]
+const StockAnswer = "At least 1,088 sugar cane in the nearby shared chests."
 
 proc fakeModel() {.thread.} =
   ## Inspect the actual chat requests without running an inference model.
@@ -10,7 +12,7 @@ proc fakeModel() {.thread.} =
   listener.bindAddr(Port(0),"127.0.0.1")
   listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
-  for i in 0..4:
+  for i in 0..8:
     var client: Socket
     listener.accept(client)
     doAssert client.recvLine().startsWith("POST /v1/responses ")
@@ -48,12 +50,32 @@ proc fakeModel() {.thread.} =
       doAssert "Replace that question" in message
       doAssert input[^2]["content"][0]["text"].getStr=="What are you doing?"
       doAssert "Peaceful mode is relaxing." in $input
-    else:
+    elif i==4:
       doAssert message=="hello"
+    elif i==5:
+      doAssert message=="How much sugar cane is stored?"
+      discard queued.recv()
+    elif i==6:
+      doAssert message=="Nice armor!"
+      doAssert StockAnswer in $input, "queued follow-up lost the preceding stock answer"
+      doAssert "FUTURE_HUMAN_MESSAGE" notin $input
+    elif i==7:
+      doAssert "PRIVATE_STOCK_A" in $input and "PRIVATE_STOCK_B" notin $input
+    else:
+      doAssert "PRIVATE_STOCK_A" notin $input and "PRIVATE_STOCK_B" notin $input
+      var count=0
+      for entry in input:
+        for content in entry{"content"}:
+          if content{"text"}.getStr==StockAnswer: inc count
+      doAssert count==1, "completed replies were recorded more than once"
     let text=if i==0: "Fixture reply. How are you?" elif i==1: "Fixture reply"
       elif i==2: "What are you doing?"
       elif i==3: "Peaceful days are lovely."
-      else: ""
+      elif i==4: ""
+      elif i==5: StockAnswer
+      elif i==6: "Thanks!"
+      elif i==7: "Private reply."
+      else: "Public reply."
     let response = $(%*{"output":[{"type":"message","role":"assistant",
       "content":[{"type":"output_text","text":text}]}]})
     client.send("HTTP/1.1 200 OK\r\nx-mle-request-id: fixture-request-" & $i &
@@ -73,6 +95,7 @@ proc receiveReply(expected: string) =
   doAssert response.text==expected,response.text
 
 ports.open()
+queued.open()
 var server: Thread[void]
 createThread(server,fakeModel)
 let port=ports.recv()
@@ -96,13 +119,41 @@ reply("Wayfarer","React naturally.","Peaceful mode is relaxing.",false)
 receiveReply("Peaceful days are lovely.")
 reply("Wayfarer","Reply naturally.","hello",false)
 receiveReply("I lost my train of thought for a moment.")
+onChat("monofuel","How much sugar cane is stored?")
+reply("Wayfarer","","How much sugar cane is stored?",false)
+onChat("monofuel","Nice armor!")
+reply("Wayfarer","","Nice armor!",false)
+onChat("monofuel","FUTURE_HUMAN_MESSAGE")
+queued.send(true)
+receiveReply(StockAnswer)
+receiveReply("Thanks!")
+say("Wayfarer","PRIVATE_STOCK_A","owner-a")
+say("Wayfarer","PRIVATE_STOCK_B","owner-b")
+receiveReply("PRIVATE_STOCK_A")
+receiveReply("PRIVATE_STOCK_B")
+onPrivateChat("Wayfarer","owner-a","Alice","Thanks.")
+reply("Wayfarer","","Thanks.",false,recipient="owner-a")
+receiveReply("Private reply.")
+onChat("monofuel","Hello again.")
+reply("Wayfarer","","Hello again.",false)
+receiveReply("Public reply.")
 requestQuiescence()
 while not quiescent(): sleep(1)
+let legacy=exportState()
+legacy["results"].add %*{"folk":"Wayfarer","text":"Legacy pending reply.","trace":"","isError":false,"generation":generation,"recipient":""}
+importState(legacy)
+receiveReply("Legacy pending reply.")
+let restored=exportState()
+var legacyCount=0
+for line in restored["history"]["Wayfarer"]:
+  if line.getStr=="<Wayfarer> Legacy pending reply.": inc legacyCount
+doAssert legacyCount==1
 requestStop()
 while not stopped(): sleep(1)
 shutdown()
 joinThread(server)
 ports.close()
+queued.close()
 var dumps=0
 for path in walkFiles(dumpDir/"*.md"):
   let content=readFile(path)
@@ -110,8 +161,9 @@ for path in walkFiles(dumpDir/"*.md"):
   doAssert "Exact response JSON" in content
   doAssert "x-mle-request-id: fixture-request-" in content
   doAssert "x-model-router-selected-model: fixture-backend" in content
-  doAssert "Fixture reply" in content or "Peaceful days are lovely." in content
+  doAssert "Fixture reply" in content or "Peaceful days are lovely." in content or
+    StockAnswer in content or "Private reply." in content or "Public reply." in content
   inc dumps
   removeFile(path)
-doAssert dumps==4,$dumps
+doAssert dumps==8,$dumps
 removeDir(dumpDir)

@@ -4,6 +4,8 @@ Wayfolk uses **`local-max` through Switchyard** for conversation, factual
 questions, request interpretation, homestead planning, road choices and chat
 routing. This is a route alias: Switchyard selects its current backend.
 `auto-kev` is deprecated and is not a default anywhere in Wayfolk.
+Slow reasoning is acceptable during testing; preserve its debug traces rather
+than changing models or reasoning settings solely to shorten the wait.
 
 Models and endpoints are configured on the Minecraft/server process. The
 repository defaults use the author's infrastructure; another installation

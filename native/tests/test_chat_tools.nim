@@ -50,10 +50,16 @@ proc fakeModel() {.thread.} =
         if round==23:
           doAssert not storage["ok"].getBool and "include_containers" in storage["error"].getStr
         else:
-          doAssert storage["counts"]["wheat"].getInt==23 and storage["complete"].getBool
           if round==17:
+            doAssert not storage["complete"].getBool and storage["counts"].kind==JNull
+            doAssert storage["known_counts"]["wheat"].getInt==23
             doAssert not storage.hasKey("containers") and not storage.hasKey("unobserved_by_storage_category")
+            doAssert storage["observation_limits"].len==1
+            for reason,count in storage["observation_limits"]:
+              doAssert "24 blocks" in reason and "not a pathfinding or reachability result" in reason
+              doAssert count.getInt==1
           else:
+            doAssert storage["counts"]["wheat"].getInt==23 and storage["complete"].getBool
             doAssert storage["containers"][0]["position"]["x"].getInt==7
             doAssert storage["containers"][0]["free_slots"].getInt==26
         output.add %*{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Verified stock details " & $round}]}
@@ -129,6 +135,7 @@ proc step() =
     let response=if position["x"].getInt==7:
         if available: %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat","count":wheat}]}
         else: %*{"ok":false,"error":"unavailable chest"}
+      elif position["x"].getInt==99: %*{"ok":false,"error":"block unavailable or outside observation range"}
       elif position["x"].getInt==14 and position["z"].getInt==0: %*{"ok":true,"block":"water"}
       else: %*{"ok":true,"block":"wheat","age":3,"maxAge":7}
     policy.queryResult(query.id,query.folk,$response)
@@ -214,8 +221,10 @@ changed.send(true)
 receive("I'm checking base supplies, with two chests queued.")
 available=true
 wheat=23
+discard policy.evalLua("Wayfarer","memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=99,y=71,z=0}}})")
 folks.reply("Wayfarer","Read actual quantities.","How much wheat is stored?",false,true)
 receive("Verified stock details 17")
+discard policy.evalLua("Wayfarer","memory.set('storage',{food={{x=7,y=71,z=-2}}})")
 folks.reply("Wayfarer","Read actual container locations.","Where is that wheat?",false,true)
 receive("Verified stock details 19")
 folks.reply("Wayfarer","Read actual capacity.","Is that chest full?",false,true)
