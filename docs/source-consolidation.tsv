@@ -1,0 +1,145 @@
+checkout	source_commit	initial_relation	tracked_dirty_at_inventory	resolution
+wayfolk-mining-r33-work-20261119	c665c671922ba58b137f2c2a4c2907c7acb754b5	ancestor	0	included in cumulative R101
+wayfolk-argument-reliability-r38-work-20261119	87d51b6972ce6b39682733c2fce9747b323d599f	ancestor	0	included in cumulative R101
+wayfolk-cane-confirmation-r81-work-20261125	fcfd89f2a586e46463c5e6c7f598f82b41c02c7e	ancestor	0	included in cumulative R101
+wayfolk-cane-custody-r82-work-20261125	0a0747246708aaa531d2969f07dcd749e3ffa0ac	ancestor	0	included in cumulative R101
+wayfolk-cold-complete-r83-work-20261125	aa03bc8bcb22cd9b23a8b3d7fd32be2d3f862f73	ancestor	0	included in cumulative R101
+wayfolk-cold-cumulative-r83-work-20261125	ea22108d1054fe70389266b56a3777a04325315f	ancestor	0	included in cumulative R101
+wayfolk-cold-stop-r83-work-20261125	1afa683c3273abfa50fa70424dd557c16abfb874	divergent	0	cold movement regression integrated and registered
+wayfolk-craft-ingredients-r93-work-20261125	6d59a269c7c01180e21c7292b92cac86773525cd	ancestor	0	included in cumulative R101
+wayfolk-cumulative-r54-work-20261120	aa21d00f31495367052c0372458cd8bafad48934	ancestor	0	included in cumulative R101
+wayfolk-cumulative-r66-work-20261121	36e19a55591acaaecfbc64d551ff584635c929c4	ancestor	0	included in cumulative R101
+wayfolk-diamond-mining-r98-work-20261125	a36c75ae755955f8bc1999a36a85c2bede0f4970	divergent	0	integrated through finished R99 source
+wayfolk-farm-capacity-r79-work-20261125	84a6a8cbfa25c916ca425ea636ef394d15b97d6a	ancestor	0	included in cumulative R101
+wayfolk-iron-r42-work-20261120	16b1cb145b0a577ea26c0952f27f2431fdbf1da8	ancestor	0	included in cumulative R101
+wayfolk-job-completion-r53-work-20261120	863479afeb84fce8c926d387be7855bb5b9250e0	ancestor	0	included in cumulative R101
+wayfolk-memory-scope-r44-work-20261120	c91640918cfacfc2d47c20c7a4c196db6279865e	ancestor	0	included in cumulative R101
+wayfolk-mine-access-continuity-r73-work-20261121	ca579689d9551cd0462b950189f2566546bc2a07	ancestor	0	included in cumulative R101
+wayfolk-mine-checkpoint-r71-work-20261121	230694507b2f30b7d63a842ebe8002d48191400a	ancestor	0	included in cumulative R101
+wayfolk-mine-descent-r45-work-20261120	294919dbb173d8e935b1a560ad3548172c2640ec	ancestor	0	included in cumulative R101
+wayfolk-mine-history-return-r78-work-20261121	cd6588e4aa68b15762c2c26a5e6b223431086f7a	ancestor	0	included in cumulative R101
+wayfolk-mine-metadata-r76-work-20261121	74cefaf45b4119cc764a126dd1b2c54629674c0b	ancestor	0	included in cumulative R101
+wayfolk-mine-observation-r75-work-20261121	42f5459dd255506c52af22b4859054cc875eaba3	ancestor	0	included in cumulative R101
+wayfolk-mine-progress-r46-work-20261120	cd911f22f09c2a3275c295e09c1cdec37c5c7743	ancestor	0	included in cumulative R101
+wayfolk-mine-prospect-domain-r70-work-20261121	42ab25902c02734ffe27ba830e272c8bc6fc64d1	ancestor	0	included in cumulative R101
+wayfolk-mine-prospect-r70-work-20261121	d7e4a97742016a6b91023bb064b43616fdcda9f0	ancestor	0	included in cumulative R101
+wayfolk-mine-reposition-r72-work-20261121	ea67f50c17a1394ae23a97235e4b1a6caeb6e957	divergent	0	covered by newer checkpointRecover and recoveryPathBlocked cases
+wayfolk-mine-reposition-r74-work-20261121	43bcf4143c2a18824c53bc6dbd364f724eaa7d30	ancestor	0	included in cumulative R101
+wayfolk-mine-return-r46-clauses-work-20261120	8817cf544a7335fe911221a3c77f24357408f38a	ancestor	0	included in cumulative R101
+wayfolk-mine-return-r46-guard-work-20261120	6a5408a940570cefdd031609f3640df2e1178950	ancestor	0	included in cumulative R101
+wayfolk-mine-work-progress-r77-work-20261121	96d88f566d6e12846d581fd7f343a34f1d9e6861	ancestor	0	included in cumulative R101
+wayfolk-mining-aim-r51-work-20261120	b78caff3447ac9a56bb57d2e12650db939304b0d	ancestor	0	included in cumulative R101
+wayfolk-mining-branches-r50-work-20261120	ac5c7f093a93ea0bebaa86e91c49cadbb060c8fe	ancestor	0	included in cumulative R101
+wayfolk-mining-continuation-r48-work-20261120	fe0fecdfd77b26893e7b32aa020dac6783c3c71e	ancestor	0	included in cumulative R101
+wayfolk-mining-leaf-r50-work-20261120	785d6e03d5dfe730ff899cbe0fb3396a16803bb3	ancestor	0	included in cumulative R101
+wayfolk-mining-r35-work-20261119	c665c671922ba58b137f2c2a4c2907c7acb754b5	ancestor	4	qualified base included; dirty draft excluded and preserved locally
+wayfolk-navigation-deadline-r49-work-20261120	1831e65c3e85cb9db5a63e33462c0ec18972a1ab	ancestor	0	included in cumulative R101
+wayfolk-navigation-endpoint-r49-work-20261120	1651619d52b9ff079584cce64e2b417e978b10f3	ancestor	0	included in cumulative R101
+wayfolk-nether-portal-r99-work-20261125	b2e8c478d799edbb2f9638bf219f54e0a929c51d	divergent	0	qualified Java repair and roundtrip tests integrated
+wayfolk-new-bot-wood-r36-work-20261119	66fe183571a60bbed6d029b5cb055b6959e6fe22	ancestor	0	included in cumulative R101
+wayfolk-obsidian-mining-r102-work-20261125	a3931fd2f4d3dc012cea668c2a4d0187bc70a1fe	divergent	0	unfinished; excluded and preserved locally
+wayfolk-owned-furnace-r86-work-20261125	cb0bf3da4679b55378a79a5512a245bf5aa81de9	ancestor	0	included in cumulative R101
+wayfolk-pasture-footprint-r94-work-20261125	8eb974b721f421cad567c6f7fb27f7b59fce0f84	ancestor	0	included in cumulative R101
+wayfolk-pasture-location-r91-work-20261125	cbf60aed7b261068a5b6a6891d284084d9228568	ancestor	0	included in cumulative R101
+wayfolk-pasture-r90-work-20261125	8973ee726d90baee162d4deb71aab59985dfef01	ancestor	0	included in cumulative R101
+wayfolk-pasture-road-r96-work-20261125	1e3a98ad4896d417273d7e86a05db6f0be16b15c	ancestor	0	included in cumulative R101
+wayfolk-pasture-search-r92-work-20261125	b10338803303d08459def8392eed0654677adf61	ancestor	0	included in cumulative R101
+wayfolk-pasture-search-r97-work-20261125	69b2456b256692e3835f206b4eaef334bda60f2f	ancestor	0	included in cumulative R101
+wayfolk-pasture-species-r95-work-20261125	61c972509860c8a2629f4ab7fa7dcdae7ee1e834	ancestor	0	included in cumulative R101
+wayfolk-plain-transfer-r62-work-20261120	f3971dd7128f312fe26233c1fb3581eb9d2ec822	ancestor	0	included in cumulative R101
+wayfolk-portal-cover-r101-work-20261125	9f83a6e20e5374a51698ddb0f347ce9312941c72	ancestor	0	included in cumulative R101
+wayfolk-portal-request-r100-work-20261125	bf21dd2a26ff0361f877adc3064a0b45ed6edb5a	ancestor	0	included in cumulative R101
+wayfolk-protection-r43-work-20261120	cb84a20c7de6a75a47115088db8c89115b30be71	ancestor	0	included in cumulative R101
+wayfolk-ranged-baseline-r89-work-20261125	2fbac3fc14e70f7d09a6750ad310388f0f2b2e8d	divergent	0	ranged recovery regression integrated
+wayfolk-request-cooldown-r47-work-20261120	88fa95950bfd9c385e06a8d72b55d6195bb4ac09	ancestor	0	included in cumulative R101
+wayfolk-request-reliability-r37-work-20261119	6fc6d04b4070e87c072c506ff175318243609fb9	ancestor	0	included in cumulative R101
+wayfolk-road-request-r87-work-20261125	115f7733ec4e1223d8f6548157b7945243a6044b	ancestor	0	included in cumulative R101
+wayfolk-shared-smelt-supply-r59-work-20261120	0e1d6698766920109f4054aa1d40a64eb616d4be	ancestor	0	included in cumulative R101
+wayfolk-smelt-availability-r63-work-20261120	50cb4428d6b62ada24ffb1b582939fa71411b854	ancestor	0	included in cumulative R101
+wayfolk-smelt-cooked-resume-r69-work-20261121	4dd1b5d5ad6d6c6e4ac50a2df8516374dc580d33	ancestor	0	included in cumulative R101
+wayfolk-smelt-existing-fuel-r67-work-20261121	ed4ea73dc889d1b89deef34fb76cc4705f99de6c	ancestor	0	included in cumulative R101
+wayfolk-smelt-existing-heat-r68-work-20261121	8dc8148273776bcef4d594217d2627dbe128bd76	ancestor	0	included in cumulative R101
+wayfolk-smelt-fuel-r64-work-20261120	efc7301ef6099da5adf561a901bf986f6af3b091	ancestor	0	included in cumulative R101
+wayfolk-smelt-preflight-r58-work-20261120	a21cb67f08db89a757b006d0b2b2aba79fadfd15	ancestor	0	included in cumulative R101
+wayfolk-smelt-startup-custody-r60-work-20261120	dff1a8a2054c97e74df07f29e36f855089637bf0	divergent	0	covered by qualified 89f2282 and identical physical test
+wayfolk-smelt-unknown-sources-r61-work-20261120	033e1680c7ba0068a2088c65fb15eb11e82dde53	ancestor	0	included in cumulative R101
+wayfolk-smelt-wood-fuel-r65-work-20261120	07b6f82ac77f83e4c1505eee62740fbd6cc1353f	ancestor	0	included in cumulative R101
+wayfolk-stock-survey-r84-work-20261125	38f4f22d01582e2c29762551ffa3e5e3b04edcc1	ancestor	0	included in cumulative R101
+wayfolk-storage-deadline-r55-work-20261120	21bbcb689d9440644530c7e43d4b527102ed161c	ancestor	0	included in cumulative R101
+wayfolk-storage-fallback-r57-work-20261120	e8c59fd4377321bdd81f149f25a90fd8b3bc9a5e	ancestor	0	included in cumulative R101
+wayfolk-storage-overflow-r80-work-20261125	c919e2c90a6a6acc473c756e47caab0ceb139eea	ancestor	0	included in cumulative R101
+wayfolk-supply-observation-r85-work-20261125	ae3b080001f17cfabef7075ce9379dd3899aad40	ancestor	0	included in cumulative R101
+wayfolk-survival-recovery-r88-source8-work-20261125	d40aeb4da960593be2e740542b6b8ca063c6d021	ancestor	0	included in cumulative R101
+wayfolk-survival-recovery-r88-work-20261125	79c6dc778b951f1f3a4929fbda88e8c6c4cbba4e	ancestor	0	included in cumulative R101
+wayfolk-tree-drops-r52-work-20261120	f549b607b64e98c27c651d2194fdcfb7af5391ee	ancestor	0	included in cumulative R101
+wayfolk-voice-draft-r41-work-20261119	04a0945ca290e4814ebe768186699d14c0ee2746	ancestor	0	included in cumulative R101
+wayfolk-voice-playback-r39-work-20261119	acac45823eb787c44a27b1469ac43f8feab0f128	ancestor	0	included in cumulative R101
+wayfolk-voice-reconnect-r40-work-20261119	e073f40f77a760d496ad53483e60d1ba45818352	ancestor	0	included in cumulative R101
+wayfolk-building-material-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-building-material-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-building-material-r3-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-building-material-r4-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-building-material-r5-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-building-material-r6-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-building-site-r10-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-cane-preservation-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-chest-language-r8-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-core-delivery-r9-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-door-clearance-r3-work-20261119	031101fc8e56a5ed4eefe16768a011c6aee98d09	earlier-snapshot	2	superseded snapshot; unique diagnostics archived
+wayfolk-factual-r6-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-factual-r7-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-factual-r8-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-farm-diag-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-farm-diag-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-furnishing-reuse-r10-work-20261118	5e9dc749521ccbbea762d39dca09594296b7211e	earlier-snapshot	3	superseded snapshot; unique diagnostics archived
+wayfolk-lua-budget-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-nav-fluid-baseline-r23-work-20261119	da26c97df78dcf543838488ef5415999971098e5	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-onboarding-r16-work-20261119	f4392c5ad810489820ccae70105279c62e06977a	earlier-snapshot	6	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r2a-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r3-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r4-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r4a-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r5-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-place-chests-r5a-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-policy-baseline-r23-work-20261119	a0ae529e979ea2322f1cb83fb89b4e7b7139931b	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-portal-knowledge-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-post-recovery-r7-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-post-recovery-r8-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-public-alias-baseline-r22-work-20261119	2c25c8fcc94beb2a49f3889ccc986bc15b03e9a8	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-public-alias-r22-work-20261119	da26c97df78dcf543838488ef5415999971098e5	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-public-routing-r23-work-20261119	da26c97df78dcf543838488ef5415999971098e5	earlier-snapshot	1	superseded snapshot; unique diagnostics archived
+wayfolk-public-targets-baseline-r21-work-20261119	c0873f0750ddf40590434363c4507d385748a2c9	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-public-targets-r21-work-20261119	55a917013d2a1ab97aae77fae268429ea6742725	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-request-continuity-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-request-continuity-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-request-continuity-r3-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-request-grounding-r4-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-road-network-r11-work-20261118	0358e840ad696c3987df3a2545dbd8dc70dae739	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-road-profile-r13-work-20261118	bb6f3d0361fcf0461c5ecbd85f9efcdb753eb4ef	earlier-snapshot	4	superseded snapshot; unique diagnostics archived
+wayfolk-speech-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-speech-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-speech-r3-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-stock-names-r20-work-20261119	110d5ac094e71fe81e5432355dcfbf50c1f5bc4f	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-stock-replies-r19-work-20261119	c0873f0750ddf40590434363c4507d385748a2c9	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-armor-batch-r31-work-20261119	ad14a29a7b4ba4cc0c17a8cdfad6afb96463f79f	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-armor-batch-r32-work-20261119	45ae404dcd1e15caa51168c23539be5a2c84ab57	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-inputs-baseline-r28-work-20261119	da51aea5c7be9d57026636d98faea3d2c90ecfd5	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r24-work-20261119	0dfae33b30a54ec3c2a9dbf3e55e5afc49cc429c	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r25-work-20261119	b3b03186734b8358c25e0e10d4699f49806f4a71	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r26-work-20261119	c224f85d0c8ae64b115aa3ce136b66c7512c5c08	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r27-work-20261119	3abd70f07835fda05a63a40e48acecaf7a946ed4	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r28-work-20261119	c3260d3965eb029b8d51996b795fae7709b5caf3	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r29-work-20261119	2cb0d9304500dda84ac582adce5b4c96db84f69b	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-survival-integrated-r30-work-20261119	e2700d91123bfb6f3304e111e05cb5e35bca3348	earlier-snapshot	1	superseded snapshot; unique diagnostics archived
+wayfolk-upkeep-integrated-r14-work-20261119	f91bab1449ecc6330889b8b01eb4d86ae507c496	earlier-snapshot	3	superseded snapshot; unique diagnostics archived
+wayfolk-voice-facts-r17-work-20261119	f4392c5ad810489820ccae70105279c62e06977a	earlier-snapshot	9	superseded snapshot; unique diagnostics archived
+wayfolk-voice-integrated-r6-work-20261118	f170a053c97dbdeaafb58c28c3a5239d122388db	earlier-snapshot	6	superseded snapshot; unique diagnostics archived
+wayfolk-voice-meter-r15-work-20261119	5633f719228c6e18f90a5545cc693c770a1ed92b	earlier-snapshot	2	superseded snapshot; unique diagnostics archived
+wayfolk-voice-onboarding-integrated-r18-work-20261119	d34fce7cbb115f943a66fcfb18df6a4d1d9fbf9a	earlier-snapshot	20	superseded snapshot; unique diagnostics archived
+wayfolk-voice-ownership-r1-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-voice-ownership-r2-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-voice-ownership-r3-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-voice-ownership-r4-work-20261118	uncommitted-snapshot	earlier-snapshot	0	superseded snapshot; unique diagnostics archived
+wayfolk-voice-ownership-r5-work-20261118	cbc128b4481fc9cdda34255db8ac29168b88a904	earlier-snapshot	0	superseded snapshot; unique diagnostics archived

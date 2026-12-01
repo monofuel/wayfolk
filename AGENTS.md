@@ -486,3 +486,14 @@ Use `scripts/wf`:
 - Do not assume design decisions. If something is not written here or in
   `README.md`, ask.
 - Keep this file and `README.md` current as decisions are made.
+
+## Git delivery
+
+- `wayfolk/` on `master` is the authoritative source checkout. Completed work
+  must be committed, integrated into master and pushed to the configured Gitea
+  remote as part of delivery. A server deployment does not replace Git delivery.
+- Preserve existing edits with a coherent checkpoint before integration; do not
+  leave completed development indefinitely in isolated snapshot repositories.
+  Keep unfinished candidates separate and label their actual qualification state.
+- Source integration and publication do not authorize changing the live server,
+  replaying world orders or resuming a human-paused development campaign.

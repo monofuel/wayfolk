@@ -459,3 +459,7 @@ and both road surfaces through Kev against Azem.
 queued work, errors and timeouts. `test_lua_reload.nim` runs 1,000 multi-bot
 reload/checkpoint cycles. Both lifecycle tests can be run with
 `--passC:-fsanitize=address --passL:-fsanitize=address` for allocation checks.
+
+## Source delivery
+
+See [development workflow](docs/development-workflow.md) for the canonical master/Gitea workflow and the historical source consolidation.
