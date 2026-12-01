@@ -116,3 +116,5 @@ explains the canonical master/Gitea workflow and recovery of historical work.
 ## License
 
 Wayfolk is licensed under the [MIT License](LICENSE).
+
+Third-party components retain their own [licenses and notices](THIRD_PARTY_NOTICES.md).
