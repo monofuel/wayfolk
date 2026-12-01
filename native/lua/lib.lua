@@ -2,6 +2,37 @@
 -- tick), waiting helpers, and world-query plumbing. Policies drive a task by
 -- calling tasks.step() from update().
 
+-- Shared geometry/player lookups read the current snapshot at call time.
+function distanceTo(x, z)
+  local dx, dz = x - me.x, z - me.z
+  return math.sqrt(dx * dx + dz * dz)
+end
+
+function eyeDistance(x, y, z)
+  local dx, dy, dz = x - me.x, y - (me.y + EYE_HEIGHT), z - me.z
+  return math.sqrt(dx * dx + dy * dy + dz * dz)
+end
+
+function findPlayer(id)
+  for _, p in ipairs(players) do
+    if p.id == id then return p end
+  end
+  return nil
+end
+
+function nearestPlayer()
+  local best, bestDist = nil, math.huge
+  for _, p in ipairs(players) do
+    local d = distanceTo(p.x, p.z)
+    if d < bestDist then best, bestDist = p, d end
+  end
+  return best, bestDist
+end
+
+function faceTowards(p)
+  lookAt(p.x, p.y + EYE_HEIGHT, p.z)
+end
+
 tasks = {}
 local current = nil
 jobs = {resumers = {}, transfers = {}, paused = false}

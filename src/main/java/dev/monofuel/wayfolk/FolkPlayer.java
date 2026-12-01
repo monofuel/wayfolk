@@ -502,7 +502,7 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("age", crop.getAge(state));
                 result.addProperty("maxAge", crop.getMaxAge());
             }
-            if (state.is(net.minecraftforge.common.Tags.Blocks.ORES)) addOreFacts(result, level, pos, state);
+            if (state.is(net.minecraftforge.common.Tags.Blocks.ORES) || state.is(Blocks.OBSIDIAN)) addMiningFacts(result, level, pos, state);
             if (level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace) {
                 var data=furnace.saveWithFullMetadata();
                 result.addProperty("burnTicks",Math.max(0,data.getShort("BurnTime")));
@@ -555,14 +555,16 @@ public class FolkPlayer extends ServerPlayer {
     };
 
     /**
-     * Mining facts for one observed ore (block tag forge:ores): its forge ore
+     * Mining facts for an observed ore or obsidian: its actual forge ore
      * kinds, which plain vanilla tools the game accepts for its drops, the item
      * identities its loot table yields with such a tool, and whether removing
      * it could release fluid, drop a falling block or detach a neighbour.
      * These are server observations; Lua never guesses tool or drop rules.
      */
-    private void addOreFacts(JsonObject result, ServerLevel level, BlockPos pos, BlockState state) {
-        result.addProperty("ore", true);
+    private void addMiningFacts(JsonObject result, ServerLevel level, BlockPos pos, BlockState state) {
+        // Obsidian is an explicit mining resource, not a forge ore. Keep the
+        // existing tool/drop fact keys; neither identity nor tool rules are guessed.
+        result.addProperty("ore", state.is(net.minecraftforge.common.Tags.Blocks.ORES));
         JsonArray kinds = new JsonArray();
         state.getTags().forEach(tag -> {
             ResourceLocation id = tag.location();
