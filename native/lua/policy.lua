@@ -3097,6 +3097,7 @@ end
 -- a mineral name an item (an iron pickaxe is not iron to gather).
 local MINERALS={ore=true,ores=true,iron=true,gold=true,copper=true,coal=true,diamond=true,diamonds=true,
   redstone=true,lapis=true,emerald=true,emeralds=true,quartz=true,debris=true,netherite=true}
+local EXTRACTION_REQUIRED="the human asked to mine or dig resources from the world; smelt_iron only processes raw iron already supplied and crafting does not mine ore. If no offered action mines it, use unsupported_request"
 local PROCESSING={smelt=true,smelts=true,smelted=true,smelting=true,cook=true,cooking=true,furnace=true,
   ingot=true,ingots=true,melt=true,refine=true,process=true,processing=true}
 local SUPPLIES={chest=true,chests=true,storage=true,stored=true,supplies=true,supplied=true,inventory=true}
@@ -3132,7 +3133,10 @@ local function miningRequested(chat,choice)
     local purpose=before=="for" or nominal[words[i+1] or ""]
     local action=not primary and not purpose
     if action and extracting[word] then return true end
-    if action and word=="mine" and not ({the=true,our=true,a=true,this=true,that=true,my=true,your=true,his=true,her=true,their=true,
+    local after=words[i+1] or ""
+    local possessive=({is=true,was=true,has=true,had=true,needs=true,looks=true,seems=true})[after] or
+      (after=="s" and text:sub(ends[i],(starts[i+1] or ends[i])-1):find("'",1,true))
+    if action and word=="mine" and not possessive and not ({the=true,our=true,a=true,this=true,that=true,my=true,your=true,his=true,her=true,their=true,
         its=true,is=true,was=true,are=true,s=true,old=true,new=true})[before] then return true end
     if action and (word=="find" or word=="gather" or word=="gathering" or word=="collect" or word=="collecting" or word=="obtain") then acquiring=true end
   end
@@ -3806,25 +3810,27 @@ local function rejectInterpretation(chat,reason,validation)
   local counter=validation and "invalidAnswers" or "providerFailures"
   chat[counter]=(chat[counter] or 0)+1
   chat.retryAt=tick+(validation and 20 or 600)
+  local feedback,question
   if not validation and not chat.retryNotice then
-    say(chat.sender..", I couldn't read that request just now. I'll try again shortly.",chat.key)
+    feedback=chat.sender..", I couldn't read that request just now. I'll try again shortly."
     chat.retryNotice=true
   end
   if chat[counter]>=3 then
     chat.suspended=true
     chat.retryAt=nil
     if not chat.failureNotice then
-      local question=validation and chat.missingOutputs and (chat.sender..", I couldn't identify the "..
+      question=validation and chat.missingOutputs and (chat.sender..", I couldn't identify the "..
         (chat.argumentChoice and "requested items" or "crafting outputs")..". Which items and quantities should I use?")
-      if question then askClarification(chat,question,true,true) end
-      say(not validation and (chat.sender..", I couldn't get an answer for that request. I haven't started it.") or
-        question or "I couldn't turn that request into a valid task. I haven't started it.",chat.key)
+      feedback=not validation and (chat.sender..", I couldn't get an answer for that request. I haven't started it.") or
+        question or "I couldn't turn that request into a valid task. I haven't started it."
       chat.failureNotice=true
     end
   end
   local chats=memory.get("pending_chats") or {}
   for i,value in ipairs(chats) do if value.key==chat.key then chats[i]=chat; break end end
   memory.set("pending_chats",chats)
+  if question then askClarification(chat,question,true,true) end
+  if feedback then say(feedback,chat.key) end
   if chat[counter]==1 or chat[counter]==3 then
     log("request interpretation rejected: "..reason..(chat.suspended and "; retained without further automatic retries" or "; retry scheduled"))
   end
@@ -3968,7 +3974,7 @@ function on_decision(key, choice, details)
           choice=""
         end
         if miningSubstituted(chat,choice,details) then
-          rejected="the human asked to mine or dig resources from the world; smelt_iron only processes raw iron already supplied and crafting does not mine ore. If no offered action mines it, use unsupported_request"
+          rejected=EXTRACTION_REQUIRED
           choice=""
         end
         if choice=="mine_ore" then
@@ -4533,6 +4539,18 @@ function update()
   survival.poll()
   if firstUpdate then
     firstUpdate = false
+    -- Reconsider only unaccepted inputs rejected by a validator that no longer
+    -- applies. Other suspended inputs and every accepted deadline stay intact.
+    local chats=memory.get("pending_chats") or {}
+    local repaired=false
+    for _,chat in ipairs(chats) do
+      if chat.suspended and chat.validationError==EXTRACTION_REQUIRED and not miningRequested(chat,"craft_items") then
+        chat.suspended,chat.invalidAnswers,chat.validationError,chat.failureNotice=nil,nil,nil,nil
+        chat.retryAt=tick
+        repaired=true
+      end
+    end
+    if repaired then memory.set("pending_chats",chats) end
     pasture.stopHolding()
     if memory.get("job") == "homestead" and mode ~= "idle" then setMode("idle", "maintaining the shared base") end
     local requests = memory.get("requests") or {}
@@ -4568,23 +4586,28 @@ function update()
   end
   local chats = memory.get("pending_chats") or {}
   local changed = false
+  local waitingNotices,retryChats={},{}
   for _, chat in ipairs(chats) do
     local received=chat.receivedAt or chat.at
     if received>tick then received=tick; chat.receivedAt=tick; changed=true end
     -- Only a message already routed as a task is a request. An unrouted one
     -- may be a question, whose answer arrives through the factual reply path.
     if not chat.suspended and not chat.waitingNotice and chat.stage=="action" and tick-received>=200 then
-      say(chat.sender..", I'm still working out your request; I haven't started it yet.",chat.key)
+      waitingNotices[#waitingNotices+1]=chat
       chat.waitingNotice=true
       changed=true
     end
     if not chat.suspended and ((chat.retryAt and chat.retryAt<=tick) or (not chat.retryAt and (chat.at>tick or tick-chat.at>=600))) then
-      classifyChat(chat)
+      retryChats[#retryChats+1]=chat
       chat.at, changed = tick, true
       chat.retryAt=nil
     end
   end
   if changed then memory.set("pending_chats", chats) end
+  for _,chat in ipairs(waitingNotices) do
+    say(chat.sender..", I'm still working out your request; I haven't started it yet.",chat.key)
+  end
+  for _,chat in ipairs(retryChats) do classifyChat(chat) end
   local transfer=memory.get("__transfer")
   local canWork=not transfer or not transfer.retryAt or transfer.retryAt<=tick
   parkUnauthorizedRequests()

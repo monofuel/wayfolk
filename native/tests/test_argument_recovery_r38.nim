@@ -253,6 +253,14 @@ doAssert lua("local l=memory.get('clarifications');local e=l[#l];return e.key=='
 doAssert requestCount()==accepted
 ticks+=700;step()
 doAssert asked(diamonds,"tostring(a.n==3)")=="true","a suspended message kept retrying"
+let fullState=hear("Please mine two coal here.")
+let beforePressure=requestCount()
+discard lua("local chats=memory.get('pending_chats');for _,c in ipairs(chats) do if c.key=='"&fullState&"' then c.invalidAnswers=2;c.receivedAt=tick-300 end end;memory.set('pending_chats',chats); pressureSpeech=#(memory.get('test_speech') or {}); originalSet=memory.set;memory.set=function(k,v) if k=='pending_chats' then error('fixture state is full') end return originalSet(k,v) end")
+for _ in 0..<3:
+  modelReply(fullState,"""{"choice":"mine_ore","items":[],"name":""}""")
+doAssert lua("return #(memory.get('test_speech') or {})==pressureSpeech")=="true", "failed state persistence repeated feedback before saving its notice flag"
+doAssert requestCount()==beforePressure,"failed feedback persistence changed accepted work"
+discard lua("memory.set=originalSet")
 policy.shutdown()
 
 # A delayed ordinary upkeep decision is also physical work, rather than an

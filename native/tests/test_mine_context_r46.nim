@@ -36,7 +36,7 @@ w.write(folkSlot(0)+FolkOnGround, 1'u8)
 w.write(HeaderPlayerCount, 1'i32)
 w.write(playerSlot(0)+PlayerEntityId, 42'i32)
 w.write(playerSlot(0)+PlayerPosY, 64.0)
-setNames(1,"minecraft:air\nminecraft:chest\nminecraft:torch\nminecraft:stone_pickaxe\nminecraft:raw_iron\nminecraft:iron_ingot")
+setNames(1,"minecraft:air\nminecraft:chest\nminecraft:torch\nminecraft:stone_pickaxe\nminecraft:raw_iron\nminecraft:iron_ingot\nminecraft:iron_pickaxe")
 policy.start(if paramCount()>0: paramStr(1) else: "")
 let group=if paramCount()>1: paramStr(2) else: "all"
 doAssert group in ["all","purpose","clause"]
@@ -61,6 +61,10 @@ if group in ["all","purpose"]:
  for text in ["Smelt our stored raw iron for mining supplies.","Please smelt the ore from the old iron mine."]:
   discard request(text,"smelt_iron","""{"items":[],"name":""}""")
   doAssert lua("local r=memory.get('requests') or {};return #r==1 and r[1].kind=='smelt_iron'") == "true", text
+ for text in ["would you kindly craft me an iron pickaxe? mine is almost used up",
+    "Make one iron pickaxe; mine needs replacing.","Craft an iron pickaxe, mine's worn out."]:
+  let key=request(text,"craft_items","""{"items":[{"item":"iron_pickaxe","count":1}],"name":""}""")
+  doAssert lua("local r=memory.get('requests') or {};return #r==1 and r[1].kind=='craft' and r[1].outputs[1].item=='iron_pickaxe' and r[1].outputs[1].count==1 and r[1].source.key=='" & key & "' and r[1].recipient=='" & Actor & "'")=="true", "possessive mine rejected crafting: " & text
 if group in ["all","clause"]:
  for text in ["Please mine iron and store it.","Dig iron ore so I can craft tools.",
     "Start mining iron then craft a chest.","Make a chest and mine iron.","At the furnace, mine iron.",
@@ -82,4 +86,10 @@ if group=="all":
  step()
  doAssert lua("local a=memory.get('requests');local r=a[2];return #a==2 and a[1].id==9000 and a[1].recipient=='private-other' and a[1].outputs[1].delivered==4 and r and r.kind=='mine_ore' and r.item=='raw_iron' and r.count==4 and r.target.x==2.5 and r.target.y==64 and r.target.z==8.5 and r.recipient=='" & Actor & "' and r.source.key=='" & key & "' and #(memory.get('pending_chats') or {})==0")=="true","typed repair lost the original quantity, private input, location or other receipt"
 echo "Normal private decision dispatch preserves crafting purposes/compound labels and rejects mine-to-smelt substitution."
+const OldRejection="the human asked to mine or dig resources from the world; smelt_iron only processes raw iron already supplied and crafting does not mine ore. If no offered action mines it, use unsupported_request"
+discard lua("memory.set('mode','stay');memory.set('job',nil);memory.set('requests',{{id=777,kind='craft',status='done',outputs={{item='chest',count=1,delivered=1}}}})")
+discard lua("memory.set('pending_chats',{{key='intent:262',messageKey='original-message',text='would you kindly craft me an iron pickaxe? mine is almost used up',sender='Alice',actor='"&Actor&"',recipient='"&Actor&"',stage='action',suspended=true,invalidAnswers=3,failureNotice=true,waitingNotice=true,at=1,receivedAt=1,validationError="&OldRejection.escape&"},{key='intent:240',text='old unresolved request',sender='Alice',actor='"&Actor&"',recipient='"&Actor&"',stage='action',suspended=true,invalidAnswers=3,failureNotice=true,at=1,validationError='missing typed items'}})")
+doAssert setPolicy("Probe",readFile("native/lua/policy.lua") & "\ndecide=function(k) resumed_key=k;return true end\nsay=function() end\n")==""
+step()
+doAssert lua("local c=memory.get('pending_chats');return c[1].key=='intent:262' and c[1].messageKey=='original-message' and c[1].actor=='"&Actor&"' and not c[1].suspended and c[2].key=='intent:240' and c[2].suspended and c[2].invalidAnswers==3 and resumed_key=='intent:262' and memory.get('requests')[1].id==777 and memory.get('requests')[1].outputs[1].delivered==1")=="true", "validator repair changed unrelated inputs or replayed accepted work"
 policy.shutdown()
