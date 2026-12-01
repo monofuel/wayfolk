@@ -916,9 +916,7 @@ local function manualLabel(seen,category)
   return text~="" and storage.categoryFromText(text)==category
 end
 
--- Persistent label work for registered chests, keyed by chest position.
--- Entries whose chest left the registry are dropped, so the queue never
--- outgrows the storage registry.
+-- Keep pending labels only for currently registered chest/category pairs.
 function storage.labelQueue()
   local queue=memory.get("storage_label_retry") or {}
   local registered={}
@@ -963,7 +961,7 @@ local function labelChest(category,chest,species,plans)
   local blocked
   for _=1,2 do
     local site=Site.new()
-    if not site:scan(x-2,y-1,z-2,x+2,y+2,z+2) then return false,"cannot survey chest label" end
+    if not site:scan(x-2,y-2,z-2,x+2,y+2,z+2) then return false,"cannot survey chest label" end
     if site:get(x,y,z)~="chest" then return false,"labeled chest is missing",true end
     local p=plans[key]
     if not p then
@@ -977,8 +975,10 @@ local function labelChest(category,chest,species,plans)
           local seen=inspectBlock(sx,y,sz)
           usable=seen and (signMatches(seen,lines) or manualLabel(seen,category))
         end
-        if usable and site:solid(sx,y-1,sz) and passableName(site:get(sx,y+1,sz) or "air") then
-          p={x=sx,y=y,z=sz,dx=d[1],dz=d[2],face=d[3]}
+        local standY=site:solid(sx,y-1,sz) and y or y-1
+        if usable and site:solid(sx,standY-1,sz) and passableName(site:get(sx,standY,sz) or "air") and
+            passableName(site:get(sx,standY+1,sz) or "air") then
+          p={x=sx,y=y,z=sz,dx=d[1],dz=d[2],face=d[3],standY=standY}
           plans[key]=p
           memory.set("storage_signs",plans)
           break
@@ -986,7 +986,7 @@ local function labelChest(category,chest,species,plans)
       end
     end
     if not p then return false,"no accessible chest side for a label",true end
-    if not goTo(p.x+0.5,p.z+0.5,0.2,600) then return false,"cannot reach chest label",true end
+    if not goTo(p.x+0.5,p.z+0.5,0.2,600,nil,p.standY) then return false,"cannot reach chest label",true end
     local seen,reason=inspectBlock(p.x,p.y,p.z)
     if not seen then return false,reason end
     if seen.block=="snow" then
@@ -1012,7 +1012,7 @@ local function labelChest(category,chest,species,plans)
             if not ensureSticks(1) or not craftItem(signItem,1) then return false,"cannot craft chest signs" end
           end
         end
-        if not goTo(p.x+0.5,p.z+0.5,0.2,600) then return false,"cannot return to chest label",true end
+        if not goTo(p.x+0.5,p.z+0.5,0.2,600,nil,p.standY) then return false,"cannot return to chest label",true end
         local slot=toHotbar("^"..signItem.."$")
         if not slot then return false,"chest sign is unavailable" end
         jobs.intent({kind="chest side sign",x=p.x,y=p.y,z=p.z})
@@ -1058,9 +1058,7 @@ local function labelChest(category,chest,species,plans)
   return false,blocked,true
 end
 
--- Yielding: label every registered chest, or only the given chest. A chest
--- that cannot be labeled stays in the retry queue while the others are
--- still labeled; missing sign materials stop the pass.
+-- Label registered chests; retry local failures, stop on missing materials.
 function labelStorage(house,only)
   local queue=storage.labelQueue()
   if not only and next(queue)==nil and memory.get("storage_labeled") and memory.get("storage_label_style")=="wall" then return true end
@@ -1132,16 +1130,15 @@ local function openStorageCell(site,p,reserved,x,y,z)
 end
 
 -- Checks a chest cell inside building plan p against the scanned site.
--- Returns a clear standing cell (the preferred one when still usable), or
--- nil and why the cell cannot take a chest. Adjacent furniture must keep
--- another open side, and the chest never touches a chest or chest site.
-local function storageSiteCheck(site,p,reserved,x,y,z,floor,prefer)
+-- Preserve standing/furniture access and refuse horizontally joining chests.
+local function storageSiteCheck(site,p,reserved,x,y,z,floor,prefer,groundY)
   local here=site:get(x,y,z)
   if here and here~="snow" then return nil,"new storage site is occupied" end
   if reserved[x..","..y..","..z] then return nil,"new storage site belongs to managed furniture" end
   if site:get(x,y+1,z) then return nil,"new chest needs clear space above" end
   if not site:solid(x,y-1,z) or (floor and site:get(x,y-1,z)~=floor) then return nil,"new storage floor changed" end
   local stand
+  groundY=groundY or y
   for _,d in ipairs(STORAGE_SIDES) do
     local nx,nz=x+d[1],z+d[2]
     local block,managed=site:get(nx,y,nz),reserved[nx..","..y..","..nz]
@@ -1153,8 +1150,8 @@ local function storageSiteCheck(site,p,reserved,x,y,z,floor,prefer)
         if not (ax==x and az==z) and openStorageCell(site,p,reserved,ax,y,az) then access=true end
       end
       if not access then return nil,"new chest would block access to managed furniture" end
-    elseif openStorageCell(site,p,reserved,nx,y,nz) then
-      if not stand or (prefer and nx==prefer.x and nz==prefer.z) then stand={x=nx,z=nz} end
+    elseif openStorageCell(site,p,reserved,nx,groundY,nz) then
+      if not stand or (prefer and nx==prefer.x and nz==prefer.z) then stand={x=nx,y=groundY,z=nz} end
     end
   end
   if not stand then return nil,"new storage site has no clear standing space" end
@@ -1169,8 +1166,7 @@ local function releaseStorageSite(pending,reason)
   log("storage: released planned "..pending.category.." capacity at "..pending.x..","..pending.y..","..pending.z..": "..reason)
 end
 
--- A transient failure counts against the planned site; after a bounded
--- number the site is released and the category's survey cools down.
+-- Release and cool down sites after bounded transient failures.
 local function storageSiteAttempt(pending,reason)
   pending.attempts=(pending.attempts or 0)+1
   if pending.attempts>=STORAGE_SITE_ATTEMPTS then
@@ -1189,9 +1185,7 @@ local function holdUnresolvedStorage(pending,reason)
   log("storage: "..reason)
 end
 
--- Registers a chest this bot is known to have placed at the receipt's cell.
--- Registration and furniture records are idempotent, so a repeat after an
--- interruption adds nothing.
+-- Adopt confirmed owned placement; registry/furniture updates are idempotent.
 local function adoptStorage(pending,view)
   storage.register(pending.category,pending)
   storage.finishCapacityFixture(pending)
@@ -1216,11 +1210,8 @@ local function adoptStorage(pending,view)
   memory.set("storage_expansion",pending)
 end
 
--- Yielding: settle a storage placement receipt from the world and carried
--- chests. Only an empty single chest at the intended cell, matched by a
--- one-chest drop in carried chests, is adopted; an untouched cell and count
--- return the plan to "planned". Anything else is held as unresolved for that
--- category without registering it. False only when the cell cannot be seen.
+-- Confirm empty single-chest placement plus exactly one consumed chest.
+-- Untouched plans retry; ambiguous outcomes remain unregistered and retained.
 function storage.resolvePlacement()
   local pending=memory.get("storage_expansion")
   if not pending or pending.phase~="placing" then return true end
@@ -1245,8 +1236,7 @@ function storage.resolvePlacement()
   return true
 end
 
--- Yielding: label a placed expansion and close it. Capacity counts as added
--- even when the label must wait in the retry queue.
+-- Close placed capacity; failed labels remain queued independently.
 local function finishPlacedStorage(pending)
   local ok,reason=labelStorage(memory.get("house") or {wood="oak"},pending)
   if ok and pending.labelsComplete and next(storage.labelQueue())==nil then memory.set("storage_labeled",true) end
@@ -1275,15 +1265,26 @@ local function planStorageSite(category,chests)
         local cells={}
         for x=p.x0+1,p.x1-1 do for z=p.z0+1,p.z1-1 do
           if (x==p.x0+1 or x==p.x1-1 or z==p.z0+1 or z==p.z1-1) and
-              x~=p.doorX and z~=p.doorZ then cells[#cells+1]={x=x,z=z} end
+              x~=p.doorX and z~=p.doorZ then cells[#cells+1]={x=x,z=z,y=p.floorY+1} end
         end end
-        table.sort(cells,function(a,b) return distanceTo(a.x,a.z)<distanceTo(b.x,b.z) end)
+        -- One upper tier over registered single chests preserves floor space.
+        for _,chest in ipairs(chests) do
+          if chest.y==p.floorY+1 and inside(p,chest.x,chest.z) and chest.x~=p.doorX and chest.z~=p.doorZ then
+            cells[#cells+1]={x=chest.x,y=chest.y+1,z=chest.z,raised=true}
+          end
+        end
+        table.sort(cells,function(a,b)
+          if (a.raised or false)~=(b.raised or false) then return not a.raised end
+          return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
+        end)
         for _,cell in ipairs(cells) do
-          local x,y,z=cell.x,p.floorY+1,cell.z
-          local stand=storageSiteCheck(site,p,reserved,x,y,z)
+          local x,y,z=cell.x,cell.y,cell.z
+          local lower=cell.raised and inspectBlock(x,y-1,z)
+          local eligible=not cell.raised or lower and lower.block=="chest" and lower.containerSlots==27 and lower.items
+          local stand=eligible and storageSiteCheck(site,p,reserved,x,y,z,cell.raised and "chest",nil,cell.raised and y-1)
           if stand then
             local pending={schema=1,category=category,building=entry.id,x=x,y=y,z=z,stand=stand,
-              floor=site:get(x,y-1,z),phase="planned",labelsComplete=memory.get("storage_labeled")}
+              floor=site:get(x,y-1,z),raised=cell.raised,phase="planned",labelsComplete=memory.get("storage_labeled")}
             if group and group~="unhoused" and storage.capacityPoolGroup(category,entry.id)~=group then pending.overflowFrom=group end
             memory.set("storage_expansion",pending)
             surveyBlocked(category,nil)
@@ -1296,11 +1297,8 @@ local function planStorageSite(category,chests)
   return nil,"no safe storage space inside managed buildings"
 end
 
--- Yielding: add one labeled chest of capacity to a full managed category.
--- Deposits never wait on this: a placed chest is registered before its
--- label, and label failures go to the retry queue. An unplaced plan for
--- another category is released (its capacity request is kept), and a site
--- that became obstructed is released and replanned once.
+-- Add capacity to full managed storage, retaining placement/label custody.
+-- Release obsolete plans and replan an obstructed site at most once.
 function storage.expand(category,replanned)
   local balancing=memory.get("storage_balance")
   if category=="stone" and balancing then return storage.balanceBuildingMaterials(balancing.source) end
@@ -1364,10 +1362,18 @@ function storage.expand(category,replanned)
   local function recheck(prefer)
     if pending.overflowFrom and not storage.sharedCapacityBuilding(pending.building,settlement.get().buildings[pending.building]) then return nil,"the shared overflow building is no longer available",true end
     local site=Site.new()
-    if not site:scan(pending.x-2,pending.y-1,pending.z-2,pending.x+2,pending.y+2,pending.z+2) then
+    if pending.raised then
+      local registered=false
+      for _,c in ipairs(storage.chests(category)) do
+        if c.x==pending.x and c.y==pending.y-1 and c.z==pending.z then registered=true end
+      end
+      local lower=registered and inspectBlock(pending.x,pending.y-1,pending.z)
+      if not lower or lower.block~="chest" or lower.containerSlots~=27 or not lower.items then return nil,"storage support changed",true end
+    end
+    if not site:scan(pending.x-2,pending.raised and pending.y-2 or pending.y-1,pending.z-2,pending.x+2,pending.y+2,pending.z+2) then
       return nil,"cannot recheck storage site"
     end
-    local stand,why=storageSiteCheck(site,plan,storageReservedCells(),pending.x,pending.y,pending.z,pending.floor,prefer)
+    local stand,why=storageSiteCheck(site,plan,storageReservedCells(),pending.x,pending.y,pending.z,pending.floor,prefer,pending.raised and pending.y-1)
     if not stand then return nil,why,true end
     return site,stand
   end
@@ -1399,7 +1405,7 @@ function storage.expand(category,replanned)
       return false,"cannot craft storage capacity"
     end
   end
-  if not goTo(stand.x+0.5,stand.z+0.5,0.2,600) or not goTo(stand.x+0.5,stand.z+0.5,0.2,100,pending.y) then
+  if not goTo(stand.x+0.5,stand.z+0.5,0.2,600) or not goTo(stand.x+0.5,stand.z+0.5,0.2,100,stand.y or pending.y) then
     return storageSiteAttempt(pending,"cannot reach new storage site")
   end
   local here

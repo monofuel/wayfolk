@@ -42,8 +42,17 @@ public class StorageOverflowTests {
     }
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullHomeUsesExistingSharedStoreWithOwnedPlacementAndReload(GameTestHelper h) {
+        capacity(h,false);
+    }
+    @GameTest(template="empty16",timeoutTicks=8000)
+    public static void fullFloorUsesUpperChestWithoutBlockingLowerStorage(GameTestHelper h) {
+        capacity(h,true);
+    }
+    private static void capacity(GameTestHelper h,boolean stacked) {
         WayfolkTests.floor(h);house(h,1,5);house(h,9,13);
         BlockPos food=new BlockPos(2,1,2);
+        // The annex control has no usable upper tier either; keep the lower lid clear.
+        if(!stacked) h.setBlock(food.above(2),Blocks.OAK_PLANKS);
         BlockPos[] kept={food,new BlockPos(4,1,2),new BlockPos(2,1,4),new BlockPos(4,1,4),new BlockPos(10,1,2),new BlockPos(12,1,2)};
         ListTag[] original=new ListTag[kept.length];
         for(int k=0;k<kept.length;k++) {
@@ -69,6 +78,7 @@ public class StorageOverflowTests {
         setup.append("memory.set('house',{x0=").append(o.getX()+1).append(",x1=").append(o.getX()+5).append(",z0=").append(o.getZ()+1).append(",z1=").append(o.getZ()+5).append(",floorY=").append(o.getY()).append(",wood='oak',door='west'})\n");
         setup.append("local v=settlement.get();local p=housePlan(").append(o.getX()+9).append(',').append(o.getZ()+1).append(',').append(o.getX()+13).append(',').append(o.getZ()+5).append(',').append(o.getY()).append(",'oak','west')\n");
         setup.append("v.buildings.requested_store_5={id='requested_store_5',purpose='shared storage shed',requestedKind='storage',requestedStorage=true,state='complete',plan=p,footprint={x0=p.x0,x1=p.x1,z0=p.z0,z1=p.z1},entrance=").append(pos(h.absolutePos(new BlockPos(8,1,3)))).append("};memory.set('settlement',v)\n");
+        if(stacked) setup.append("v.buildings.requested_store_5=nil;memory.set('settlement',v)\n");
         setup.append("storage.register('food',").append(pos(a)).append(")\n");
         for(int k=1;k<kept.length;k++) setup.append("storage.register('").append(k%2==0?"stone":"wood").append("',").append(pos(h.absolutePos(kept[k]))).append(")\n");
         setup.append("memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});memory.set('r80_init',true)\n");
@@ -115,7 +125,11 @@ public class StorageOverflowTests {
                 for(int k=0;k<kept.length;k++) h.assertTrue(original[k].equals(items((Container)h.getBlockEntity(kept[k]))),"existing container contents/NBT changed: "+k);
                 String cell=lua(name,"local c=memory.get('storage').food[2];return c.x..','..c.y..','..c.z");
                 String[] xyz=cell.split(",");BlockPos added=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
-                h.assertTrue(added.getX()>o.getX()+9&&added.getX()<o.getX()+13,"capacity did not use the shared annex");
+                if(stacked) {
+                    h.assertTrue(added.equals(a.above()),"capacity did not use the registered lower chest's upper tier");
+                    h.assertTrue(h.getLevel().getBlockState(a).getMenuProvider(h.getLevel(),a)!=null,"upper capacity blocked the lower lid");
+                    h.assertTrue(h.getLevel().getBlockState(added).getMenuProvider(h.getLevel(),added)!=null,"upper chest cannot open");
+                } else h.assertTrue(added.getX()>o.getX()+9&&added.getX()<o.getX()+13,"capacity did not use the shared annex");
                 Container destination=(Container)h.getLevel().getBlockEntity(added);int wheat=0;
                 for(int i=0;i<destination.getContainerSize();i++) if(destination.getItem(i).is(Items.WHEAT)) wheat+=destination.getItem(i).getCount();
                 h.assertTrue(wheat==8&&count(name,Items.WHEAT,false)==0,"actual overflow delivery not conserved");
@@ -123,8 +137,9 @@ public class StorageOverflowTests {
                 for(Direction d:Direction.Plane.HORIZONTAL) if(h.getLevel().getBlockEntity(added.relative(d)) instanceof SignBlockEntity s)
                     label|=s.getFrontText().getMessage(0,false).getString().equals("Food & Seeds")||s.getFrontText().getMessage(0,false).getString().equals("Food &");
                 h.assertTrue(label,"new capacity lacks its actual food label");
-                h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and memory.get('storage_overflow').food.home=='requested_store_5' and not (memory.get('storage_capacity_needed') or {}).food and memory.get('__transfer')==nil").equals("true"),"assignment/pressure/receipt custody did not survive");
-                System.out.println("PASS storage-overflow actual shared annex/newChest1/labeled/deposited8/reload/old containers fullNBT/raw4+named2+namedChest1 preserved");
+                String pool=stacked?"not ((memory.get('storage_overflow') or {}).food or {}).home":"memory.get('storage_overflow').food.home=='requested_store_5'";
+                h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and "+pool+" and not (memory.get('storage_capacity_needed') or {}).food and memory.get('__transfer')==nil").equals("true"),"assignment/pressure/receipt custody did not survive");
+                System.out.println("PASS storage-overflow actual "+(stacked?"upper tier/both lids usable":"shared annex")+"/newChest1/labeled/deposited8/reload/old containers fullNBT/raw4+named2+namedChest1 preserved");
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }
         });

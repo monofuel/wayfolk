@@ -1070,9 +1070,15 @@ function approachContainer(x, y, z, budget)
   end
   local function aim()
     if deadline and tick>=deadline then return false end
+    local height=0.5
     return waitUntil(function()
       if deadline and tick>=deadline then return false end
-      lookAt(x + 0.5, y + 0.5, z + 0.5)
+      -- A side label or upper chest can hide the centre. Aim below it inside
+      -- the SAME requested block, retaining the original eight-tick budget.
+      local hit=me.look
+      if hit and hit.x and hit.z and ((hit.x==x and hit.z==z and hit.y==y+1) or
+          (hit.y==y and math.abs(hit.x-x)+math.abs(hit.z-z)==1 and (hit.block or ""):match("_wall_sign$"))) then height=0.15 end
+      lookAt(x + 0.5, y + height, z + 0.5)
       return lookingAt(x, y, z) and me.container ~= nil
     end, deadline and math.min(8,deadline-tick) or 8)
   end
@@ -1080,9 +1086,12 @@ function approachContainer(x, y, z, budget)
   for _, d in ipairs(DIRS) do
     if deadline and tick>=deadline then return false end
     local dx, dy, dz = x + d[1] - math.floor(me.x), y - navigationFeetY(), z + d[2] - math.floor(me.z)
+    -- Upper chests can be used from a grounded cell one level below.
+    if not standable(dx,dy,dz) and standable(dx,dy-1,dz) then dy=dy-1 end
+    local groundY=navigationFeetY()+dy
     if standable(dx, dy, dz) and
         approachLeg(x + d[1] + 0.5, z + d[2] + 0.5, 0.15,400,nil,deadline) and
-        approachLeg(x + d[1] + 0.5, z + d[2] + 0.5, 0.15,100,y,deadline) and aim() then
+        approachLeg(x + d[1] + 0.5, z + d[2] + 0.5, 0.15,100,groundY,deadline) and aim() then
       return true
     end
   end

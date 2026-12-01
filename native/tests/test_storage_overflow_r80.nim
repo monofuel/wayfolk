@@ -6,7 +6,8 @@ import
 if paramCount()==0:
   for name in ["fallback", "doorway-mode", "local", "private", "unreachable", "unknown", "unsafe",
       "pool-linked", "pool-unlinked", "pool-other-category", "pool-private", "pool-cycle", "pool-missing", "pool-cold",
-      "chest-plain", "chest-reserved", "chest-custom-only", "chest-unknown", "chest-hotbar"]:
+      "chest-plain", "chest-reserved", "chest-custom-only", "chest-unknown", "chest-hotbar",
+      "stacked", "stack-ceiling", "stack-unknown", "stack-changed"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -77,8 +78,31 @@ interactBlock=function() error('no placement/transfer should occur without chest
 jobs.register('r80_capacity',function()
  local ok,why=storage.expand('food');memory.set('result',{ok=ok,reason=why});return true
 end)
-if not scenario:match('^pool%-') and not scenario:match('^chest%-') then jobs.start('r80_capacity') end
+if not scenario:match('^pool%-') and not scenario:match('^chest%-') and not scenario:match('^stack') then jobs.start('r80_capacity') end
 """.replace("SCENARIO",scenario))
+if scenario.startsWith("stack"):
+  discard lua("""
+  local v=memory.get('settlement');v.buildings.requested_store_5=nil
+  v.buildings.home.furniture={{item='chest',x=1,y=64,z=1},{item='chest',x=1,y=64,z=3},
+    {item='chest',x=3,y=64,z=1},{item='torch',x=3,y=64,z=3}}
+  memory.set('settlement',v)
+  local scanCount=0
+  Site.scan=function(self,x0,y0,z0,x1,y1,z1)
+    scanCount=scanCount+1
+    for x=x0,x1 do for y=y0,y1 do for z=z0,z1 do
+      local block
+      if y==63 or y==67 or x==0 or x==4 or z==0 or z==4 then block='oak_planks' end
+      if y==64 and ((x==1 and (z==1 or z==3)) or (x==3 and z==1)) then block='chest' end
+      if x==3 and z==3 and y==64 then block='torch' end
+      if x==1 and z==1 and y==66 and scenario=='stack-ceiling' then block='stone' end
+      if x==1 and z==1 and y==64 and scenario=='stack-changed' and scanCount>1 then block='stone' end
+      self:set(x,y,z,block)
+    end end end
+    return true
+  end
+  if scenario=='stack-unknown' then inspectBlock=function() return {block='chest'} end end
+  jobs.start('r80_capacity')
+  """)
 if scenario.startsWith("chest-"):
   discard lua("""
   inv[#inv+1]={slot=3,item='chest',count=1,custom=true,customName='kept chest',maxDamage=0}
@@ -128,6 +152,10 @@ for _ in 0..<250:
   if lua("memory.get('result')~=nil")=="true":break
 echo scenario,": ",lua("local p=memory.get('storage_expansion');local r=memory.get('result') or {};return 'planned='..tostring(p and p.building)..'; reason='..tostring(r.reason)..'; visits='..#visits..'; need='..tostring(r.need)..'; slot='..tostring(r.slot)")
 case scenario
+of "stacked":
+  doAssert lua("local p=memory.get('storage_expansion');return p and p.x==1 and p.y==65 and p.z==1 and p.stand.y==64")=="true","full floor ignored safe capacity above its registered chest"
+of "stack-ceiling", "stack-unknown", "stack-changed":
+  doAssert lua("memory.get('storage_expansion')==nil")=="true","unknown/obstructed/changed upper storage became a placement plan"
 of "fallback", "doorway-mode":
   doAssert lua("local p=memory.get('storage_expansion');return p and p.building=='requested_store_5' and p.phase=='planned'")=="true","full home ignored its existing shared storage building"
   if scenario=="doorway-mode":doAssert lua("modeObserved=='nil/64'")=="true","capacity approach bypassed actual native pathfinding"
