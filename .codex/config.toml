@@ -1,0 +1,4 @@
+[mcp_servers.wayfolk]
+url = "http://127.0.0.1:25596/mcp"
+tool_timeout_sec = 60
+required = false

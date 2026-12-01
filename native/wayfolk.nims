@@ -6,6 +6,9 @@
 --define:gennyJava
 --define:"gennyJavaPackage=dev.monofuel.wayfolk.nim"
 --define:noSignalHandler
+# Curly and the chat/decision workers free buffers allocated by threads that
+# have already exited; the Nim allocator cannot accept those frees.
+--define:useMalloc
 
 # Link libcurl directly: inside the JVM on NixOS a bare dlopen("libcurl.so")
 # finds nothing, so the library path is baked in with an rpath instead.

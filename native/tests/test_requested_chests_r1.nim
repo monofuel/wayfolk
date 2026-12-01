@@ -1,0 +1,59 @@
+import std/[json, strutils], bridge, policy, decide
+var wb=newSeq[byte](WorldBufferSize)
+var ab=newSeq[byte](ActionBufferSize)
+let w=cast[Buffer](wb[0].addr)
+let a=cast[Buffer](ab[0].addr)
+var tick:int64
+proc step() =
+  inc tick
+  w.write(HeaderTick,tick)
+  policy.tick(w,a)
+proc lua(code:string):string =
+  result=policy.evalLua("Probe",code)
+  doAssert not result.startsWith("error:"),result
+w.write(HeaderFolkCount,1'i32)
+w.write(folkSlot(0)+FolkEntityId,7'i32)
+w.write(folkSlot(0)+FolkPosY,71.0)
+w.write(folkSlot(0)+FolkOnGround,1'u8)
+w.write(HeaderPlayerCount,1'i32)
+w.write(playerSlot(0)+PlayerEntityId,42'i32)
+w.write(playerSlot(0)+PlayerPosX,11.5)
+w.write(playerSlot(0)+PlayerPosY,69.0)
+w.write(playerSlot(0)+PlayerPosZ,13.5)
+setNames(1,"minecraft:air\nminecraft:chest\nminecraft:oak_planks")
+policy.start("")
+policy.addFolk("Probe",7)
+step()
+discard lua("update=function() end; decide=function() return true end; say=function(t) said=t end")
+doAssert lua("local o,u=crafting.requested({items={{item='double_chest',count=2}}}); return #u==0 and o[1].item=='chest' and o[1].count==4")=="true"
+policy.heard(42,"Alice","Please place a double chest here by the crafting table.","11111111-1111-1111-1111-111111111111")
+step()
+let key=lua("memory.get('pending_chats')[1].key")
+deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+step()
+w.write(playerSlot(0)+PlayerPosX,99.0)
+deliverDecision(Decision(folk:"Probe",key:key,choice:"place_chests",details:"""{"items":[{"item":"chest","count":2}],"name":""}"""))
+step()
+doAssert lua("local r=memory.get('requests'); return #r==1 and r[1].kind=='place_chests' and r[1].count==2 and r[1].target.x==11.5 and r[1].target.y==69 and r[1].nearTable")=="true"
+doAssert lua("storage.requestedOutstanding('chest')")=="2"
+# Resolve a real placement-shaped receipt, including fresh decoded memory,
+# then resolve again to prove confirmation cannot double count.
+discard lua("local r=memory.get('requests'); r[1].chestPlan={cells={{x=4,y=69,z=5,beforeHave=3}}}; r[1].chestConsumed=0; memory.set('requests',r); inventory={{item='chest',count=2,slot=0}}; inspectBlock=function() return {block='chest',containerSlots=27,items={}} end")
+doAssert lua("return storage.resolveRequestedChestPlacement({id=1,index=1})")=="true"
+doAssert lua("memory.get('requests')[1].chestConsumed")=="1"
+doAssert lua("return storage.resolveRequestedChestPlacement({id=1,index=1})")=="true"
+doAssert lua("memory.get('requests')[1].chestConsumed")=="1"
+# Unknown/new ownership never silently becomes a confirmed placement.
+discard lua("local r=memory.get('requests'); r[1].chestPlan.cells[1]={x=4,y=69,z=5,beforeHave=3}; memory.set('requests',r); inspectBlock=function() return {block='chest',containerSlots=54,items={}} end")
+doAssert lua("local ok=storage.resolveRequestedChestPlacement({id=1,index=1}); return ok")=="false"
+doAssert lua("memory.get('requests')[1].chestConsumed")=="1"
+# A final lone chest is a single container; quantity is never truncated to a pair.
+doAssert lua("local o,u=crafting.requested({items={{item='chest',count=5}}}); return #u==0 and o[1].count==5")=="true"
+# An ambiguous chest stays held in its request; it must not freeze unrelated
+# physical jobs at the common reconciliation entry point.
+discard lua("memory.set('__job',{schema=1,kind='request',payload={id=1},plan={},progress={},temporary={},excavations={},pending={kind='requested chest placement',id=1,index=1}}); jobs.register('unrelated',function() memory.set('independent_progress',true); return true end); jobs.start('unrelated')")
+for _ in 0..5:
+  discard lua("tasks.step()")
+  step()
+doAssert lua("local j=memory.get('__job'); return memory.get('independent_progress')==true and (not j or j.pending==nil) and memory.get('requests')[1].chestPlan.cells[1].beforeHave==3")=="true"
+policy.shutdown()

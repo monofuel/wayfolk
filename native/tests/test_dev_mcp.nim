@@ -1,0 +1,96 @@
+import
+  std/[json, monotimes, net, os, strutils, times],
+  curly,
+  ../devmcp/service
+
+let
+  curl = newCurly()
+  directory = getTempDir() / ("wayfolk-mcp-test-" & $getCurrentProcessId())
+  socket = newSocket()
+socket.bindAddr(Port(0), "127.0.0.1")
+let port = socket.getLocalAddr()[1].int
+socket.close()
+let url = "http://127.0.0.1:" & $port & "/mcp"
+var sequence = 0
+
+proc rpcBody(name: string, args: JsonNode): string =
+  inc sequence
+  $(%*{"jsonrpc":"2.0","id":"test-" & $sequence,"method":name,"params":args})
+
+proc rpc(name: string, args: JsonNode): JsonNode =
+  let response = curl.post(url, headers = @[("Content-Type","application/json")], body = rpcBody(name,args), timeout = 15)
+  doAssert response.code == 200, response.body
+  parseJson(response.body)
+
+proc call(name: string, args: JsonNode): JsonNode =
+  let response = rpc("tools/call", %*{"name":name,"arguments":args})
+  doAssert not response.hasKey("error"), $response
+  let resultNode = response["result"]
+  parseJson(resultNode["content"][0]["text"].getStr)
+
+startService(directory, port)
+updateCache("{\"worldId\":\"world-one\",\"generation\":1,\"devPaused\":false}")
+let initialized = rpc("initialize", %*{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}})
+doAssert initialized["id"].getStr.startsWith("test-")
+doAssert initialized["result"]["capabilities"].len == 1
+doAssert initialized["result"]["instructions"].getStr.contains("goal.md")
+doAssert rpc("tools/list", %*{})["result"]["tools"].len == 11
+doAssert curl.get(url, timeout = 1).code == 405
+doAssert curl.post(url, headers = @[("Origin","http://evil.example")], body = "{}", timeout = 1).code == 403
+curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
+  body = rpcBody("tools/call", %*{"name":"wait_for_events","arguments":{"cursor":0,"timeout_seconds":5}}), timeout = 10)
+doAssert call("status", %*{})["worldId"].getStr == "world-one"
+publishEvent("{\"kind\":\"human_chat\",\"worldId\":\"world-one\",\"data\":{\"text\":\"please plant cane\"}}")
+let wake = parseJson(curl.waitForResponse().response.body)
+let wakeResult = parseJson(wake["result"]["content"][0]["text"].getStr)
+doAssert wakeResult["events"].len == 1
+doAssert wakeResult["cursor"].getInt == 1
+doAssert call("wait_for_events", %*{"cursor":10,"timeout_seconds":0})["error"].getStr == "cursor_gap"
+doAssert call("wait_for_events", %*{"cursor":1,"timeout_seconds":0})["events"].len == 0
+doAssert call("eval_lua", %*{"worldId":"world-one","generation":0,"folk":"Wayfarer","owner":"test","code":"return 1"})["error"].getStr == "stale_runtime"
+doAssert call("eval_lua", %*{"worldId":"world-one","generation":1,"folk":"Wayfarer","owner":"test","code":"return 1"})["error"].getStr == "writer_required"
+doAssert call("claim_work", %*{"owner":"test","issue":"cane"})["ok"].getBool
+doAssert call("claim_work", %*{"owner":"other","issue":"cane"})["error"].getStr == "writer_busy"
+updateCache("{\"worldId\":\"world-one\",\"generation\":1,\"devPaused\":true}")
+doAssert call("claim_work", %*{"owner":"test","issue":"cane"})["error"].getStr == "paused"
+doAssert call("eval_lua", %*{"worldId":"world-one","generation":1,"folk":"Wayfarer","owner":"test","code":"42"})["error"].getStr == "paused"
+updateCache("{\"worldId\":\"world-one\",\"generation\":1,\"devPaused\":false}")
+curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
+  body = rpcBody("tools/call", %*{"name":"eval_lua","arguments":{"worldId":"world-one","generation":1,"owner":"test","folk":"Wayfarer","code":"return 42"}}), timeout = 15)
+var submitted: JsonNode
+let deadline = getMonoTime() + initDuration(seconds=2)
+while getMonoTime() < deadline:
+  let text = takeRequest()
+  if text != "": submitted = parseJson(text); break
+  sleep(2)
+doAssert submitted != nil
+answerRequest(submitted["id"].getStr, "{\"ok\":true,\"result\":\"42\"}")
+doAssert parseJson(parseJson(curl.waitForResponse().response.body)["result"]["content"][0]["text"].getStr)["result"].getStr == "42"
+curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
+  body = rpcBody("tools/call", %*{"name":"eval_lua","arguments":{"worldId":"world-one","generation":1,"owner":"test","folk":"Wayfarer","code":"42"}}), timeout = 15)
+let timedOut = parseJson(parseJson(curl.waitForResponse().response.body)["result"]["content"][0]["text"].getStr)
+doAssert timedOut["error"].getStr == "timeout"
+doAssert timedOut["outcome"].getStr == "not dispatched"
+doAssert takeRequest() == "", "expired mutation must never execute when game resumes"
+doAssert call("finish_work", %*{"owner":"test","cursor":1,"verified":false,"evidence":"reload"})["error"].getStr == "verification_required"
+doAssert call("finish_work", %*{"owner":"test","cursor":1,"verified":true,"evidence":"three planted roots verified"})["ok"].getBool
+stopService()
+var damaged = open(directory / "events.jsonl", fmAppend)
+damaged.write("{\"partial\":")
+damaged.close()
+startService(directory, port)
+doAssert call("status", %*{})["progress"]["cursor"].getInt == 1
+doAssert call("status", %*{})["journal_error"].getStr.contains("recovered")
+doAssert eventById(1).contains("human_chat")
+stopService()
+let occupied = newSocket()
+occupied.setSockOpt(OptReuseAddr, true)
+occupied.bindAddr(Port(port), "127.0.0.1")
+occupied.listen()
+try:
+  startService(directory, port)
+  doAssert false, "bind failure must disable service"
+except ValueError: discard
+occupied.close()
+curl.close()
+removeDir(directory)

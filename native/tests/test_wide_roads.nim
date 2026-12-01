@@ -1,0 +1,64 @@
+import
+  bridge, policy
+
+var
+  worldBytes=newSeq[byte](WorldBufferSize)
+  actionBytes=newSeq[byte](ActionBufferSize)
+let
+  world=cast[Buffer](worldBytes[0].addr)
+  actions=cast[Buffer](actionBytes[0].addr)
+world.write(HeaderFolkCount,1'i32)
+world.write(folkSlot(0)+FolkEntityId,7'i32)
+world.write(folkSlot(0)+FolkPosX,2.5)
+world.write(folkSlot(0)+FolkPosY,65.0)
+world.write(folkSlot(0)+FolkPosZ,4.5)
+world.write(folkSlot(0)+FolkOnGround,1'u8)
+policy.start("")
+addFolk("Probe",7)
+policy.tick(world,actions)
+discard evalLua("Probe","""
+memory.set("house",{x0=3,x1=7,z0=2,z1=6,floorY=64,wood="oak",door="west"})
+memory.set("farm",{x0=9,x1=11,z0=3,z1=5,floorY=64})
+local v=settlement.get()
+v.roads.farm={id="farm",source={x=2,y=65,z=4},target={x=8,y=65,z=4},destination="farm",block="oak_slab",surface="boardwalk",state="complete",progress=11,
+  route="2,64,5,oak_slab;2,64,6,oak_slab;2,64,7,oak_slab;3,64,7,oak_slab;4,64,7,oak_slab;5,64,7,oak_slab;6,64,7,oak_slab;7,64,7,oak_slab;8,64,7,oak_slab;8,64,6,oak_slab;8,64,5,oak_slab"}
+memory.set("settlement",v)
+goTo=function() return true end
+inspectBlock=function() return {block="oak_slab",slabType="bottom",waterlogged=false} end
+Site.scan=function(self,x0,y0,z0,x1,y1,z1)
+  for x=x0,x1 do for z=z0,z1 do
+    for y=y0,64 do self:set(x,y,z,"stone") end
+    if x==-1 or x==16 or z==-1 or z==16 then for y=64,y1 do self:set(x,y,z,"bedrock") end end
+    if x==7 and z>=2 and z<=6 then self:set(x,65,z,"oak_planks"); self:set(x,66,z,"oak_planks") end
+    if x>=9 and x<=11 and z>=3 and z<=5 then self:set(x,64,z,"farmland"); self:set(x,65,z,"wheat") end
+  end end
+  self:set(10,64,2,"water")
+  for row in v.roads.farm.route:gmatch("[^;]+") do
+    local x,y,z=row:match("(-?%d+),(-?%d+),(-?%d+)")
+    self:set(tonumber(x),tonumber(y),tonumber(z),"oak_slab")
+  end
+  return true
+end
+local original=planRoute
+planRoute=function(...)
+  local r=original(...)
+  routes=(routes or 0)+1
+  if r then routesFound=(routesFound or 0)+1 end
+  return r
+end
+jobs.register("wide_fixture",function()
+  local ok,reason=settlement.planWideRoad(v.roads.farm)
+  memory.set("done",ok); memory.set("failure",reason)
+  return ok
+end)
+jobs.start("wide_fixture")
+update=function() tasks.step() end
+""")
+for tick in 1'i64..3000:
+  world.write(HeaderTick,tick)
+  policy.tick(world,actions)
+  if evalLua("Probe","memory.get('done')")!="nil": break
+doAssert evalLua("Probe","memory.get('done')")=="true",
+  evalLua("Probe","tostring(memory.get('failure'))..'; routes='..tostring(routes)..'; found='..tostring(routesFound)")
+doAssert evalLua("Probe","settlement.get().roads.farm.target.z")=="6"
+policy.shutdown()

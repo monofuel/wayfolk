@@ -1,16 +1,20 @@
 import
-  std/json,
+  std/[json, os, strutils],
   genny, bridge, boundedjson
 from folks import nil
 from brain import nil
 from decide import nil
 from policy import nil
+from minecraftfacts import nil
+from ownership import nil
 
 type
   Reply* = ref object
     speaker*: string
     text*: string
+    trace*: string
     isError*: bool
+    recipient*: string
 
   Query* = ref object
     id*: int
@@ -42,9 +46,24 @@ proc layoutHash(): int =
 proc helloWorld(): string =
   "Hello world from Nim!"
 
+proc devInspect(folk, name, arguments: string): int {.raises: [WayfolkError].} =
+  guard: result = policy.devInspect(folk, name, arguments)
+
+proc devInspectResult(id: int): string {.raises: [WayfolkError].} =
+  guard: result = policy.devInspectResult(id)
+
+proc devInspectCancel(id: int) {.raises: [WayfolkError].} =
+  guard: policy.devInspectCancel(id)
+
+proc devSignals(): string {.raises: [WayfolkError].} =
+  guard: result = policy.devSignals()
+
+proc devFact(query: string): string {.raises: [WayfolkError].} =
+  guard: result = $minecraftfacts.lookupMinecraftFact(query)
+
 proc start(luaDir: string) {.raises: [WayfolkError].} =
   guard:
-    folks.start()
+    folks.start(luaDir.parentDir / "chat-dumps",luaDir.parentDir / "facts")
     decide.start()
     policy.start(luaDir)
 
@@ -62,7 +81,7 @@ proc requestQuiescence() {.raises: [WayfolkError].} =
     folks.requestQuiescence()
     decide.requestQuiescence()
 
-proc quiescent(): bool = folks.quiescent() and decide.quiescent()
+proc quiescent(): bool = folks.quiescent() and decide.quiescent() and ownership.quiescent()
 
 proc workersReady(): bool {.raises: [WayfolkError].} =
   guard:
@@ -104,7 +123,8 @@ proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} 
     policy.generation = generation
     folks.setGeneration(generation)
     decide.setGeneration(generation)
-    folks.start()
+    let stateDir=node["policy"]["directory"].getStr().parentDir
+    folks.start(stateDir / "chat-dumps",stateDir / "facts")
     decide.start()
     requestQuiescence()
     policy.importState(node["policy"])
@@ -121,13 +141,22 @@ proc stageLua(): bool {.raises: [WayfolkError].} =
 proc commitLua() {.raises: [WayfolkError].} =
   guard: policy.commitLua()
 proc cancelLua() = policy.cancelLua()
-proc pendingWrites(): int = policy.pendingWrites()
-proc takeWrite(): string = policy.takeWrite()
+proc pendingWrites(): int = policy.pendingWrites() + ownership.pendingWrites()
+proc takeWrite(): string =
+  ## Next durable write for the host IO thread. Ownership writes carry an
+  ## `ack` that must be reported through `writeCompleted`.
+  if ownership.pendingWrites() > 0: ownership.takeWrite() else: policy.takeWrite()
 
 proc addFolk(name: string, entityId: int32) {.raises: [WayfolkError].} =
   guard:
     folks.addFolk(name)
     policy.addFolk(name, entityId)
+
+proc addFolkNamed(name: string, entityId: int32, displayName: string) {.raises: [WayfolkError].} =
+  ## Restore the presented name while retaining the original native state key.
+  guard:
+    folks.addFolk(name)
+    policy.addFolk(name,entityId,displayName)
 
 proc removeFolk(name: string) {.raises: [WayfolkError].} =
   guard:
@@ -137,10 +166,93 @@ proc removeFolk(name: string) {.raises: [WayfolkError].} =
 proc playerJoined(entityId: int32, name: string) {.raises: [WayfolkError].} =
   guard policy.playerJoined(entityId, name)
 
+proc playerIdentity(entityId: int32, name, uuid: string) {.raises: [WayfolkError].} =
+  ## Record a joined player's server-authenticated UUID for delegation lookups.
+  guard:
+    policy.playerJoined(entityId, name)
+    policy.playerIdentity(uuid, name)
+
+var ownershipResults: seq[string]
+
+proc changeJson(change: ownership.ChangeResult): string =
+  ## Describe an ownership command result; pending results finish later.
+  $(%*{"ok": change.ok, "pending": change.pending, "ticket": change.ticket, "message": change.message})
+
+proc assignOwner(bot, botUuid, owner, ownerName: string): string {.raises: [WayfolkError].} =
+  ## Administratively assign an unowned bot to a player; returns a JSON result.
+  ## A pending result is confirmed later by `takeOwnershipResult`.
+  guard:
+    result = changeJson(ownership.assign(bot, botUuid, owner, ownerName,
+      ownership.ReplyRoute(origin: ownership.coCommand)))
+
+proc clearOwner(bot: string): string {.raises: [WayfolkError].} =
+  ## Administratively remove a bot's owner and delegates; returns a JSON result.
+  guard: result = changeJson(ownership.clear(bot, ownership.ReplyRoute(origin: ownership.coCommand)))
+
+proc writeCompleted(ack: string, ok: bool, error: string) {.raises: [WayfolkError].} =
+  ## Report the outcome of a durable write taken from `takeWrite` with an ack.
+  guard:
+    for completion in policy.ownershipWritten(ack, ok, error):
+      ownershipResults.add $(%*{"ticket": completion.ticket, "ok": completion.ok, "message": completion.message})
+
+proc takeOwnershipResult(): string =
+  ## Next finished ownership command as `{"ticket","ok","message"}`, or empty.
+  if ownershipResults.len > 0:
+    result = ownershipResults[0]
+    ownershipResults.delete(0)
+
+proc authority(bot, player: string): string {.raises: [WayfolkError].} =
+  ## "owner", "delegate", "unowned" or "none" for an authenticated player UUID.
+  guard: result = $ownership.authority(bot, player)
+
+proc voiceTarget(player, bot: string): string {.raises: [WayfolkError].} =
+  ## Choose the bot a player may pair voice with; returns `{"ok","bot","message"}`.
+  guard:
+    let target = ownership.voiceTarget(player, bot)
+    result = $(%*{"ok": target.bot != "", "bot": target.bot, "message": target.message})
+
+proc ownedBot(owner: string): string {.raises: [WayfolkError].} =
+  ## The stable identity of the bot owned by a player UUID, or empty.
+  guard: result = ownership.ownedBot(owner)
+
+proc onboardOwner(owner, ownerName, bot, botUuid: string): string {.raises: [WayfolkError].} =
+  ## Give an authenticated player their own bot once; returns
+  ## `{"bot","saved","taken","ticket","message"}`. An empty `bot` only
+  ## reports the player's existing or still-saving bot.
+  guard:
+    let given = ownership.provision(owner, ownerName, bot, botUuid)
+    result = $(%*{"bot": given.bot, "saved": given.saved, "taken": given.taken,
+      "ticket": given.ticket, "message": given.message})
+
+proc botNameCandidates(player: string): string {.raises: [WayfolkError].} =
+  ## Newline-separated default bot names for a player, most preferred first.
+  guard: result = ownership.botNameCandidates(player).join("\n")
+
+proc ownedBots(): string {.raises: [WayfolkError].} =
+  ## Newline-separated stable identities of every owned bot.
+  guard: result = ownership.ownedBots().join("\n")
+
 proc onChat(senderId: int32, sender, text: string) {.raises: [WayfolkError].} =
   guard:
     policy.heard(senderId, sender, text)
     folks.onChat(sender, text)
+
+proc onPrivateChat(folk: string, senderId: int32, sender, text, recipient: string) {.raises: [WayfolkError].} =
+  ## Forward a vanilla whisper without adding it to public conversation history.
+  guard:
+    policy.heardPrivate(folk,senderId,sender,text,recipient)
+    folks.onPrivateChat(folk,recipient,sender,text)
+
+proc onPublicChat(senderId: int32, sender, text, actor: string) {.raises: [WayfolkError].} =
+  ## Preserve the authoritative player UUID for explicitly taught public facts.
+  guard:
+    policy.heard(senderId,sender,text,actor)
+    folks.onChat(sender,text)
+
+proc onBuildingEdit(folk, actor: string, x, y, z: int32, action: string) {.raises: [WayfolkError].} =
+  ## Forward one human block break or place (or "overflow" after lost events)
+  ## for a live bot whose level contains the edited cell.
+  guard policy.recordBuildingEdit(folk, actor, x, y, z, action)
 
 proc bindBuffers(world: pointer, worldLen: int, actions: pointer, actionsLen: int) {.raises: [WayfolkError].} =
   guard brain.bindBuffers(world, worldLen, actions, actionsLen)
@@ -189,7 +301,7 @@ proc pendingReplies(): int =
 proc takeReply(): Reply {.raises: [WayfolkError].} =
   guard:
     let r = folks.takeReply()
-    result = Reply(speaker: r.folk, text: r.text, isError: r.isError)
+    result = Reply(speaker: r.folk, text: r.text, trace: r.trace, isError: r.isError,recipient:r.recipient)
 
 exportConsts:
   SnapshotSchema
@@ -284,19 +396,40 @@ exportRefObject Reply:
   fields:
     speaker
     text
+    trace
     isError
+    recipient
 
 exportProcs:
   checkError
   takeError
   layoutHash
   helloWorld
+  devInspect
+  devInspectResult
+  devInspectCancel
+  devSignals
+  devFact
   start
   shutdown
   addFolk
+  addFolkNamed
   removeFolk
   playerJoined
+  playerIdentity
+  assignOwner
+  clearOwner
+  writeCompleted
+  takeOwnershipResult
+  authority
+  voiceTarget
+  ownedBot
+  ownedBots
+  onboardOwner
+  botNameCandidates
   onChat
+  onPublicChat
+  onPrivateChat
   bindBuffers
   tick
   pendingLogs
@@ -327,6 +460,7 @@ exportProcs:
   cancelLua
   pendingWrites
   takeWrite
+  onBuildingEdit
 
 writeFiles("build/genny", "Wayfolk")
 

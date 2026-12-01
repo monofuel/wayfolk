@@ -25,7 +25,7 @@ public final class NativeLoader {
         dev.monofuel.wayfolk.nim.Wayfolk.load(extract("libwayfolk.so").toString());
     }
 
-    private static Path extract(String name) {
+    static Path extract(String name) {
         String resource = RESOURCE_DIR + name;
         Path dir = FMLPaths.GAMEDIR.get().resolve("wayfolk").resolve("natives");
         Path lib;

@@ -1,5 +1,10 @@
 package dev.monofuel.wayfolk;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonNull;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
+import com.mojang.logging.LogUtils;
 import dev.monofuel.wayfolk.nim.Query;
 import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.util.ArrayList;
@@ -8,12 +13,21 @@ import java.util.Comparator;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.crafting.AbstractCookingRecipe;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.ShapedRecipe;
 
 /** Answers world queries that Lua policies send through Nim. */
 public final class Queries {
     private static final int MAX_RESULTS = 16;
     private static final int MAX_QUERIES_PER_TICK = 2;
+    private static final int MAX_RECIPES = 16;
+    private static final int MAX_RECIPE_SCAN = 4096;
+    private static final int MAX_RECIPE_BYTES = 24000;
+    private static final int MAX_RECIPE_CANDIDATES = 96;
 
     private Queries() {}
 
@@ -27,12 +41,269 @@ public final class Queries {
                     result = findBlocks(folk, q.getName(), (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("region")) {
                     result = region(folk, q.getName());
+                } else if (folk != null && q.getKind().equals("recipe")) {
+                    result = recipe(folk, q.getName());
+                } else if (folk != null && q.getKind().equals("path")) {
+                    result = walkingPath(folk, q.getName());
+                } else if (folk != null && q.getKind().equals("inventory")) {
+                    JsonObject reply = new JsonObject();
+                    JsonArray items = new JsonArray();
+                    for (int slot = 0; slot < folk.getInventory().items.size(); slot++) {
+                        ItemStack stack = folk.getInventory().items.get(slot);
+                        if (stack.isEmpty()) continue;
+                        JsonObject entry = new JsonObject();
+                        entry.addProperty("slot", slot);
+                        entry.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
+                        entry.addProperty("count", stack.getCount());
+                        entry.addProperty("damage", stack.getDamageValue());
+                        entry.addProperty("maxDamage", stack.getMaxDamage());
+                        entry.addProperty("custom", stack.hasTag() && !(stack.isDamageableItem() && stack.getTag().size() == 1 && stack.getTag().contains("Damage")));
+                        items.add(entry);
+                    }
+                    reply.addProperty("ok", true);
+                    reply.add("items", items);
+                    result = reply.toString();
+                } else if (folk != null && q.getKind().equals("craft")) {
+                    result = folk.craftRequest(q.getName());
+                } else if (folk != null && q.getKind().equals("chooseName")) {
+                    JsonObject reply = new JsonObject();
+                    try {
+                        folk.chooseName(q.getName());
+                        reply.addProperty("ok", true);
+                        reply.addProperty("name", folk.getGameProfile().getName());
+                    } catch (IllegalArgumentException error) {
+                        reply.addProperty("ok", false);
+                        reply.addProperty("error", error.getMessage());
+                    }
+                    result = reply.toString();
                 } else if (folk != null && (q.getKind().equals("inspect") || q.getKind().equals("interact"))) {
                     result = folk.worldRequest(q.getKind(), q.getName());
                 }
                 Wayfolk.queryResult(q.getId(), q.getFolk(), result);
             }
         }
+    }
+
+    /** Vanilla collision/door/elevation search only; the fake player still walks normally. */
+    public static String walkingPath(FolkPlayer folk, String arguments) {
+        JsonObject reply=new JsonObject();
+        reply.addProperty("ok",false);
+        reply.addProperty("source","Minecraft PathFinder/WalkNodeEvaluator");
+        try {
+            JsonObject args=JsonParser.parseString(arguments).getAsJsonObject();
+            double x=args.get("x").getAsDouble(), z=args.get("z").getAsDouble();
+            double radius=args.get("radius").getAsDouble();
+            double targetY=args.has("targetY")?args.get("targetY").getAsDouble():folk.getY();
+            if(!Double.isFinite(x) || !Double.isFinite(z) || !Double.isFinite(radius) || radius<0.1 || radius>5
+                || Math.abs(x-folk.getX())>48 || Math.abs(z-folk.getZ())>48
+                || !Double.isFinite(targetY) || Math.abs(targetY-folk.getY())>12)
+                throw new IllegalArgumentException("walking target is outside the bounded search");
+            var level=folk.serverLevel();
+            // A non-spawned vanilla navigation context supplies player-sized geometry.
+            // It never ticks, has an inventory, or becomes a second game actor.
+            var context=new net.minecraft.world.entity.npc.Villager(net.minecraft.world.entity.EntityType.VILLAGER,level) {
+                @Override public net.minecraft.world.entity.EntityDimensions getDimensions(net.minecraft.world.entity.Pose pose) {
+                    return net.minecraft.world.entity.EntityDimensions.fixed(0.6F,1.8F);
+                }
+            };
+            context.moveTo(folk.getX(),folk.getY(),folk.getZ());
+            context.setOnGround(folk.onGround());
+            context.setMaxUpStep(folk.maxUpStep());
+            context.setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.WATER,8);
+            context.setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.LAVA,-1);
+            JsonObject avoid=args.has("avoid")?args.getAsJsonObject("avoid"):null;
+            var evaluator=new net.minecraft.world.level.pathfinder.WalkNodeEvaluator() {
+                @Override public int getNeighbors(net.minecraft.world.level.pathfinder.Node[] neighbors,
+                    net.minecraft.world.level.pathfinder.Node from) {
+                    int count=super.getNeighbors(neighbors,from), kept=0;
+                    double start=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(from.x,from.y,from.z));
+                    for(int i=0;i<count;i++) {
+                        var node=neighbors[i];
+                        double height=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(node.x,node.y,node.z));
+                        // Stay within the existing player's tested one-block jumps
+                        // and two-block descents, including fractional chest tops.
+                        if(height-start<=1.001 && start-height<=2.001) neighbors[kept++]=node;
+                    }
+                    return kept;
+                }
+                @Override public net.minecraft.world.level.pathfinder.BlockPathTypes getBlockPathType(
+                    net.minecraft.world.level.BlockGetter world,int bx,int by,int bz,net.minecraft.world.entity.Mob mob) {
+                    if(avoid!=null && bx>=avoid.get("x0").getAsInt() && bx<=avoid.get("x1").getAsInt()
+                        && bz>=avoid.get("z0").getAsInt() && bz<=avoid.get("z1").getAsInt())
+                        return net.minecraft.world.level.pathfinder.BlockPathTypes.BLOCKED;
+                    var type=super.getBlockPathType(world,bx,by,bz,mob);
+                    if(type==net.minecraft.world.level.pathfinder.BlockPathTypes.WATER) {
+                        BlockPos at=new BlockPos(bx,by,bz);
+                        if(!world.getFluidState(at.above()).isEmpty() || world.getBlockState(at.below()).getCollisionShape(world,at.below()).isEmpty())
+                            return net.minecraft.world.level.pathfinder.BlockPathTypes.BLOCKED;
+                    }
+                    return type;
+                }
+            };
+            evaluator.setCanOpenDoors(true);
+            evaluator.setCanPassDoors(true);
+            evaluator.setCanFloat(false);
+            var targets=new java.util.HashSet<BlockPos>();
+            int y=(int)Math.floor(folk.getY());
+            double cellRadius=Math.max(radius,Math.sqrt(0.5));
+            for(int tx=(int)Math.floor(x-cellRadius);tx<=(int)Math.floor(x+cellRadius);tx++)
+                for(int tz=(int)Math.floor(z-cellRadius);tz<=(int)Math.floor(z+cellRadius);tz++) {
+                    if(Math.hypot(tx+0.5-x,tz+0.5-z)>cellRadius) continue;
+                    int low=args.has("targetY")?(int)Math.floor(targetY)-1:y-6;
+                    int high=args.has("targetY")?(int)Math.ceil(targetY)+1:y+6;
+                    for(int ty=low;ty<=high;ty++) {
+                        BlockPos at=new BlockPos(tx,ty,tz);
+                        if(level.getBlockState(at.below()).getCollisionShape(level,at.below()).isEmpty()
+                            || level.getBlockState(at.below()).hasBlockEntity()
+                            || (!level.getFluidState(at).isEmpty() && !level.getFluidState(at).is(net.minecraft.tags.FluidTags.WATER))
+                            || !level.getFluidState(at.below()).isEmpty() || !level.getFluidState(at.above()).isEmpty()) continue;
+                        var body=level.getBlockState(at); var head=level.getBlockState(at.above());
+                        if(args.has("targetY") && Math.abs(net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,at)-targetY)>1.2) continue;
+                        if((body.getCollisionShape(level,at).isEmpty() || body.is(net.minecraft.tags.BlockTags.WOODEN_DOORS))
+                            && (head.getCollisionShape(level,at.above()).isEmpty() || head.is(net.minecraft.tags.BlockTags.WOODEN_DOORS))) targets.add(at);
+                    }
+                }
+            var origin=folk.blockPosition();
+            var region=new net.minecraft.world.level.PathNavigationRegion(level,origin.offset(-64,-16,-64),origin.offset(64,16,64));
+            var path=targets.isEmpty()?null:new net.minecraft.world.level.pathfinder.PathFinder(evaluator,4096)
+                .findPath(region,context,targets,64,0,1);
+            JsonArray nodes=new JsonArray();
+            if(path!=null) for(int i=0;i<Math.min(128,path.getNodeCount());i++) {
+                var node=path.getNode(i);
+                JsonObject n=new JsonObject();
+                n.addProperty("x",node.x+0.5); n.addProperty("z",node.z+0.5);
+                double feetY=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(node.x,node.y,node.z));
+                n.addProperty("y",feetY);
+                n.addProperty("water",level.getFluidState(BlockPos.containing(node.x,feetY,node.z)).is(net.minecraft.tags.FluidTags.WATER));
+                nodes.add(n);
+            }
+            context.discard();
+            reply.addProperty("ok",true);
+            reply.addProperty("reached",path!=null && path.canReach());
+            reply.add("nodes",nodes);
+            if(path==null || !path.canReach()) reply.addProperty("error","no complete Minecraft walking path within the bounded search");
+        } catch(RuntimeException error) {
+            reply.addProperty("error",error.getMessage());
+        }
+        return reply.toString();
+    }
+
+    public static String recipe(FolkPlayer folk, String arguments) {
+        JsonObject reply = new JsonObject();
+        reply.addProperty("ok", false);
+        reply.addProperty("complete", false);
+        try {
+            if (arguments.length() > 4096) throw new IllegalArgumentException("recipe arguments exceed size limit");
+            JsonObject args = JsonParser.parseString(arguments).getAsJsonObject();
+            String name = args.get("item").getAsString();
+            if (name.startsWith("minecraft:")) name = name.substring(10);
+            JsonArray candidateArgs = args.has("candidates") ? args.getAsJsonArray("candidates") : null;
+            if (args.size() != (candidateArgs == null ? 1 : 2) || name.length() > 128 || !name.matches("[a-z0-9_]+")) {
+                throw new IllegalArgumentException("recipe lookup requires an exact vanilla item identifier");
+            }
+            List<ItemStack> candidates = new ArrayList<>();
+            if (candidateArgs != null) {
+                if (candidateArgs.size() > MAX_RECIPE_CANDIDATES) throw new IllegalArgumentException("too many recipe candidates");
+                for (var value : candidateArgs) {
+                    ResourceLocation key = ResourceLocation.tryParse(value.getAsString());
+                    if (key != null && BuiltInRegistries.ITEM.containsKey(key)) candidates.add(new ItemStack(BuiltInRegistries.ITEM.get(key)));
+                }
+            }
+            ResourceLocation id = new ResourceLocation("minecraft", name);
+            reply.addProperty("item", id.toString());
+            reply.addProperty("minecraft_version", "1.20.1");
+            reply.addProperty("source", "Minecraft RecipeManager with this server's active datapacks");
+            reply.addProperty("scope", "Fixed recipe outputs and exposed ingredients only. Special/dynamic recipes are not evaluated. Missing recipes do not prove an item is unobtainable.");
+            reply.addProperty("remainders_reported", true);
+            JsonArray recipes = new JsonArray();
+            reply.add("recipes", recipes);
+            boolean registered = BuiltInRegistries.ITEM.containsKey(id);
+            reply.addProperty("registered_item", registered);
+            if (!registered) {
+                reply.addProperty("ok", true);
+                reply.addProperty("complete", true);
+                return reply.toString();
+            }
+            var target = BuiltInRegistries.ITEM.get(id);
+            boolean complete = true;
+            int scanned = 0;
+            var level = folk.serverLevel();
+            for (var recipe : level.getServer().getRecipeManager().getRecipes()) {
+                if (++scanned > MAX_RECIPE_SCAN) { complete = false; break; }
+                if (recipe.isSpecial()) continue;
+                var output = recipe.getResultItem(level.registryAccess());
+                if (output.isEmpty() || !output.is(target)) continue;
+                if (recipes.size() >= MAX_RECIPES) { complete = false; continue; }
+                JsonObject entry = new JsonObject();
+                entry.addProperty("id", recipe.getId().toString());
+                entry.addProperty("type", BuiltInRegistries.RECIPE_TYPE.getKey(recipe.getType()).toString());
+                entry.addProperty("output_count", output.getCount());
+                if (output.hasTag()) entry.addProperty("output_nbt", output.getTag().toString());
+                if (recipe instanceof CraftingRecipe) entry.addProperty("requires_crafting_table", !recipe.canCraftInDimensions(2, 2));
+                if (recipe instanceof ShapedRecipe shaped) {
+                    entry.addProperty("width", shaped.getWidth());
+                    entry.addProperty("height", shaped.getHeight());
+                }
+                if (recipe instanceof AbstractCookingRecipe cooking) entry.addProperty("cooking_ticks", cooking.getCookingTime());
+                JsonArray slots = new JsonArray();
+                var ingredients = recipe.getIngredients();
+                boolean detailsComplete = !ingredients.isEmpty() && ingredients.size() <= 9 && !recipe.isIncomplete();
+                for (int i = 0; i < Math.min(ingredients.size(), 9); i++) {
+                    var ingredient = ingredients.get(i);
+                    if (ingredient.isEmpty()) { slots.add(JsonNull.INSTANCE); continue; }
+                    var constraint = ingredient.toJson();
+                    if (constraint.toString().length() > 2048) { detailsComplete = false; break; }
+                    JsonObject slot = new JsonObject();
+                    slot.add("constraint", constraint);
+                    JsonArray examples = new JsonArray();
+                    JsonObject remainders = new JsonObject();
+                    var matches = ingredient.getItems();
+                    for (int j = 0; j < Math.min(matches.length, 4); j++) {
+                        examples.add(BuiltInRegistries.ITEM.getKey(matches[j].getItem()).toString());
+                        addRemainder(remainders, matches[j]);
+                    }
+                    slot.add("example_items", examples);
+                    slot.addProperty("examples_only", true);
+                    slot.addProperty("examples_truncated", matches.length > 4);
+                    if (candidateArgs != null) {
+                        JsonArray accepted = new JsonArray();
+                        for (ItemStack candidate : candidates) {
+                            if (!ingredient.test(candidate)) continue;
+                            accepted.add(BuiltInRegistries.ITEM.getKey(candidate.getItem()).toString());
+                            addRemainder(remainders, candidate);
+                        }
+                        slot.add("candidates", accepted);
+                    }
+                    slot.add("remainders", remainders);
+                    slots.add(slot);
+                }
+                entry.add("slots", slots);
+                entry.addProperty("ingredients_complete", detailsComplete);
+                if (reply.toString().length() + entry.toString().length() + 2 > MAX_RECIPE_BYTES) {
+                    complete = false;
+                    continue;
+                }
+                recipes.add(entry);
+            }
+            reply.addProperty("ok", true);
+            reply.addProperty("complete", complete);
+            return reply.toString();
+        } catch (RuntimeException error) {
+            LogUtils.getLogger().warn("wayfolk: recipe observation failed", error);
+            reply.addProperty("error", "recipe data is unavailable");
+            return reply.toString();
+        }
+    }
+
+    /** Records what a crafting grid would hand back after consuming one of the item. */
+    private static void addRemainder(JsonObject remainders, ItemStack sample) {
+        ItemStack one = sample.copy();
+        one.setCount(1);
+        if (!one.hasCraftingRemainingItem()) return;
+        ItemStack rest = one.getCraftingRemainingItem();
+        if (rest.isEmpty()) return;
+        remainders.addProperty(BuiltInRegistries.ITEM.getKey(one.getItem()).toString(),
+            BuiltInRegistries.ITEM.getKey(rest.getItem()).toString());
     }
 
     /** Block ids whose registry path matches a name with `*` wildcards. */

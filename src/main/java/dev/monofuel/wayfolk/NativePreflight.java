@@ -88,6 +88,10 @@ public final class NativePreflight {
             }
             Wayfolk.requestQuiescence();
             while (!Wayfolk.workersReady()) Thread.onSpinWait();
+            // The chat worker may still be finishing a local facts preload; wait up to
+            // the reload quiescence deadline.
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (!Wayfolk.quiescent() && System.nanoTime() < deadline) Thread.onSpinWait();
             if (!Wayfolk.quiescent()) throw new IllegalStateException("preflight worker unexpectedly busy");
             Wayfolk.requestDispose();
             while (!Wayfolk.disposed()) Thread.onSpinWait();

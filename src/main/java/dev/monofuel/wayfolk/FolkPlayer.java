@@ -5,15 +5,28 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.protocol.game.ClientboundBundlePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoRemovePacket;
+import net.minecraft.network.protocol.game.ClientboundPlayerInfoUpdatePacket;
+import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
+import net.minecraft.network.protocol.game.ClientboundRotateHeadPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.ChatType;
+import net.minecraft.network.chat.OutgoingChatMessage;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.level.ServerEntity;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
@@ -39,6 +52,8 @@ import net.minecraft.world.phys.BlockHitResult;
  */
 public class FolkPlayer extends ServerPlayer {
     private static final int SWING_EVERY_TICKS = 4;
+    private static final String CHOSEN_NAME_TAG = "WayfolkChosenName";
+    private GameProfile chosenProfile;
 
     /** Action slot written by Nim for this folk, or -1 before the first snapshot. */
     int slot = -1;
@@ -50,6 +65,96 @@ public class FolkPlayer extends ServerPlayer {
 
     public FolkPlayer(MinecraftServer server, ServerLevel level, GameProfile profile) {
         super(server, level, profile);
+    }
+
+    /** Native state, UUID-derived saves and permissions retain the original identity. */
+    public String identityName() {
+        return super.getGameProfile().getName();
+    }
+
+    @Override
+    public GameProfile getGameProfile() {
+        return chosenProfile == null ? super.getGameProfile() : chosenProfile;
+    }
+
+    @Override
+    public Component getName() {
+        return Component.literal(getGameProfile().getName());
+    }
+
+    /** Change the presented name without replacing the server entity or its UUID. */
+    public void chooseName(String name) {
+        validateName(name);
+        if (name.equals(getGameProfile().getName())) return;
+        applyName(name);
+        Folks.rememberName(this);
+        server.getPlayerList().broadcastAll(new ClientboundPlayerInfoRemovePacket(List.of(getUUID())));
+        server.getPlayerList().broadcastAll(ClientboundPlayerInfoUpdatePacket.createPlayerInitializing(List.of(this)));
+        List<Packet<ClientGamePacketListener>> refresh = new ArrayList<>();
+        refresh.add(new ClientboundRemoveEntitiesPacket(getId()));
+        new ServerEntity(serverLevel(), this, 20, false, packet -> {}).sendPairingData(this, refresh::add);
+        refresh.add(new ClientboundRotateHeadPacket(this, (byte)(getYHeadRot() * 256.0F / 360.0F)));
+        serverLevel().getChunkSource().broadcast(this, new ClientboundBundlePacket(refresh));
+    }
+
+    private void validateName(String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_]{1,16}")) {
+            throw new IllegalArgumentException("use 1-16 letters, numbers or underscores");
+        }
+        for (String reserved : server.getPlayerList().getWhiteListNames()) {
+            if (reserved.equalsIgnoreCase(name)) throw new IllegalArgumentException("that name belongs to a whitelisted human player");
+        }
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.getUUID().equals(getUUID())) continue;
+            if (player.getGameProfile().getName().equalsIgnoreCase(name)
+                    || player instanceof FolkPlayer folk && folk.identityName().equalsIgnoreCase(name)) {
+                throw new IllegalArgumentException("that player name is already in use");
+            }
+        }
+    }
+
+    private void applyName(String name) {
+        chosenProfile = new GameProfile(super.getGameProfile().getId(), name);
+        chosenProfile.getProperties().putAll(super.getGameProfile().getProperties());
+        refreshDisplayName();
+    }
+
+    @Override
+    public void addAdditionalSaveData(CompoundTag tag) {
+        super.addAdditionalSaveData(tag);
+        if (chosenProfile != null) tag.putString(CHOSEN_NAME_TAG, chosenProfile.getName());
+    }
+
+    @Override
+    public void readAdditionalSaveData(CompoundTag tag) {
+        chosenProfile = null;
+        super.readAdditionalSaveData(tag);
+        if (tag.contains(CHOSEN_NAME_TAG, 8)) {
+            String name = tag.getString(CHOSEN_NAME_TAG);
+            try {
+                validateName(name);
+                applyName(name);
+            } catch (IllegalArgumentException error) {
+                DevLog.info("stored name for " + identityName() + " refused: " + error.getMessage());
+            }
+        }
+        refreshDisplayName();
+    }
+
+    @Override
+    public void sendChatMessage(OutgoingChatMessage message, boolean filtered, ChatType.Bound type) {
+        if (type.chatType().equals(ChatType.bind(ChatType.MSG_COMMAND_INCOMING, this).chatType())) {
+            var sender = message instanceof OutgoingChatMessage.Player incoming
+                ? server.getPlayerList().getPlayer(incoming.message().sender())
+                : server.getPlayerList().getPlayers().stream()
+                    .filter(p -> p.getDisplayName().equals(type.name())).findFirst().orElse(null);
+            if (sender != null && !(sender instanceof FolkPlayer)) {
+                String text = message.content().getString();
+                ReloadCoordinator.privateChat(identityName(), sender.getId(),
+                    sender.getGameProfile().getName(), text, sender.getUUID().toString());
+            }
+        }
+        super.sendChatMessage(message, filtered, type);
     }
 
     @Override
@@ -276,6 +381,15 @@ public class FolkPlayer extends ServerPlayer {
                 BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
                 if (target == null || !target.getBlockPos().equals(pos)) throw new IllegalArgumentException("interaction target is not in sight and reach");
                 switch (request.get("action").getAsString()) {
+                    case "openDoor" -> {
+                        if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
+                            throw new IllegalArgumentException("door is missing");
+                        }
+                        if (!state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN)) {
+                            gameMode.useItemOn(this, level, getMainHandItem(), InteractionHand.MAIN_HAND, target);
+                            swing(InteractionHand.MAIN_HAND, true);
+                        }
+                    }
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
                     case "harvest" -> {
                         if (!(state.getBlock() instanceof CropBlock crop) || !crop.isMaxAge(state)) {
@@ -316,12 +430,28 @@ public class FolkPlayer extends ServerPlayer {
             result.addProperty("ok", true);
             result.addProperty("block", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
             result.addProperty("light", level.getMaxLocalRawBrightness(pos));
+            if (state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock) {
+                result.addProperty("open", state.getValue(net.minecraft.world.level.block.DoorBlock.OPEN));
+            }
+            if (state.getBlock() instanceof net.minecraft.world.level.block.SlabBlock) {
+                result.addProperty("slabType", state.getValue(net.minecraft.world.level.block.SlabBlock.TYPE).getSerializedName());
+                result.addProperty("waterlogged", state.getValue(net.minecraft.world.level.block.SlabBlock.WATERLOGGED));
+            }
             if (state.getBlock() instanceof CropBlock crop) {
                 result.addProperty("age", crop.getAge(state));
                 result.addProperty("maxAge", crop.getMaxAge());
             }
+            if (level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace) {
+                var data=furnace.saveWithFullMetadata();
+                result.addProperty("burnTicks",Math.max(0,data.getShort("BurnTime")));
+                result.addProperty("cookTicks",Math.max(0,data.getShort("CookTime")));
+                result.addProperty("cookTotalTicks",Math.max(0,data.getShort("CookTimeTotal")));
+                var fuel=furnace.getItem(1);
+                result.addProperty("storedFuelTicks",Math.max(0,net.minecraftforge.common.ForgeHooks.getBurnTime(fuel,net.minecraft.world.item.crafting.RecipeType.SMELTING))*fuel.getCount());
+            }
             Container container = containerAt(level, pos);
             if (container != null) {
+                result.addProperty("containerSlots", container.getContainerSize());
                 JsonArray items = new JsonArray();
                 for (int i = 0; i < Math.min(container.getContainerSize(), Bridge.MAX_CONTAINER_SLOTS); i++) {
                     ItemStack stack = container.getItem(i);
@@ -330,6 +460,10 @@ public class FolkPlayer extends ServerPlayer {
                     entry.addProperty("slot", i);
                     entry.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
                     entry.addProperty("count", stack.getCount());
+                    entry.addProperty("maxCount", stack.getMaxStackSize());
+                    entry.addProperty("damage", stack.getDamageValue());
+                    entry.addProperty("maxDamage", stack.getMaxDamage());
+                    entry.addProperty("custom", stack.hasTag() && !(stack.isDamageableItem() && stack.getTag().size() == 1 && stack.getTag().contains("Damage")));
                     items.add(entry);
                 }
                 result.add("items", items);
@@ -367,8 +501,13 @@ public class FolkPlayer extends ServerPlayer {
             case "deposit" -> false;
             default -> throw new IllegalArgumentException("invalid transfer direction");
         };
+        int fromSlot = request.has("fromSlot") ? requestInt(request, "fromSlot") : -1;
+        if (fromSlot < -1 || fromSlot >= getInventory().items.size() || (withdraw && fromSlot != -1)) {
+            throw new IllegalArgumentException("invalid carried source slot");
+        }
         for (int i = 0; i < (withdraw ? container.getContainerSize() : getInventory().items.size()) && remaining > 0; i++) {
             if (withdraw && slot >= 0 && i != slot) continue;
+            if (!withdraw && fromSlot >= 0 && i != fromSlot) continue;
             ItemStack source = withdraw ? container.getItem(i) : getInventory().items.get(i);
             if (!source.is(item)) continue;
             ItemStack moving = source.copy();
@@ -446,8 +585,14 @@ public class FolkPlayer extends ServerPlayer {
             if (!fits) {
                 continue;
             }
+            List<ItemStack> remainders = new ArrayList<>();
             for (int i = 0; i < use.length; i++) {
                 if (use[i] > 0) {
+                    ItemStack one = inventory.items.get(i).copy();
+                    one.setCount(1);
+                    if (one.hasCraftingRemainingItem()) {
+                        for (int n = 0; n < use[i]; n++) remainders.add(one.getCraftingRemainingItem());
+                    }
                     inventory.items.get(i).shrink(use[i]);
                 }
             }
@@ -455,8 +600,107 @@ public class FolkPlayer extends ServerPlayer {
             if (!inventory.add(made)) {
                 drop(made, false);
             }
+            for (ItemStack rest : remainders) {
+                if (!rest.isEmpty() && !inventory.add(rest)) drop(rest, false);
+            }
             swing(InteractionHand.MAIN_HAND, true);
             return;
         }
+    }
+
+    /**
+     * Crafts one batch of an exact fixed crafting recipe for a requested item.
+     * Only the listed carried items, up to their counts, may be consumed;
+     * damaged or custom-tagged stacks are never used. Nothing is consumed
+     * unless the result and every crafting remainder fit in the inventory.
+     */
+    String craftRequest(String payload) {
+        JsonObject result = new JsonObject();
+        try {
+            if (payload.length() > 4096) throw new IllegalArgumentException("craft request too large");
+            JsonObject request = JsonParser.parseString(payload).getAsJsonObject();
+            ResourceLocation id = ResourceLocation.tryParse(request.get("recipe").getAsString());
+            ResourceLocation outputId = ResourceLocation.tryParse(request.get("output").getAsString());
+            if (id == null || outputId == null) throw new IllegalArgumentException("invalid recipe or output");
+            var found = server.getRecipeManager().byKey(id);
+            if (found.isEmpty() || !(found.get() instanceof CraftingRecipe recipe) || recipe.isSpecial()) {
+                throw new IllegalArgumentException("fixed crafting recipe is unavailable");
+            }
+            ItemStack output = recipe.getResultItem(serverLevel().registryAccess());
+            if (output.isEmpty() || !BuiltInRegistries.ITEM.getKey(output.getItem()).equals(outputId)) {
+                throw new IllegalArgumentException("recipe output changed");
+            }
+            if (!recipe.canCraftInDimensions(2, 2) && !craftingTableInReach()) {
+                throw new IllegalArgumentException("crafting table is not in reach");
+            }
+            java.util.Map<Item, Integer> allowed = new java.util.HashMap<>();
+            for (var entry : request.getAsJsonObject("use").entrySet()) {
+                ResourceLocation key = ResourceLocation.tryParse(entry.getKey());
+                if (key == null || !BuiltInRegistries.ITEM.containsKey(key)) throw new IllegalArgumentException("unknown ingredient item");
+                int limit = entry.getValue().getAsBigDecimal().intValueExact();
+                if (limit < 0 || limit > 4096) throw new IllegalArgumentException("invalid ingredient allowance");
+                allowed.put(BuiltInRegistries.ITEM.get(key), limit);
+            }
+            Inventory inventory = getInventory();
+            int[] use = new int[inventory.items.size()];
+            java.util.Map<Item, Integer> spent = new java.util.HashMap<>();
+            for (Ingredient ingredient : recipe.getIngredients()) {
+                if (ingredient.isEmpty()) continue;
+                int slot = -1;
+                for (int i = 0; i < inventory.items.size() && slot < 0; i++) {
+                    ItemStack stack = inventory.items.get(i);
+                    if (stack.isEmpty() || stack.getCount() <= use[i] || stack.isDamaged() || stack.hasTag()) continue;
+                    if (spent.getOrDefault(stack.getItem(), 0) >= allowed.getOrDefault(stack.getItem(), 0)) continue;
+                    if (ingredient.test(stack)) slot = i;
+                }
+                if (slot < 0) throw new IllegalArgumentException("planned ingredients are not carried");
+                use[slot]++;
+                spent.merge(inventory.items.get(slot).getItem(), 1, Integer::sum);
+            }
+            List<ItemStack> made = new ArrayList<>();
+            List<ItemStack> after = new ArrayList<>();
+            for (int i = 0; i < inventory.items.size(); i++) {
+                ItemStack stack = inventory.items.get(i).copy();
+                if (use[i] > 0) {
+                    ItemStack one = stack.copy();
+                    one.setCount(1);
+                    if (one.hasCraftingRemainingItem()) {
+                        for (int n = 0; n < use[i]; n++) made.add(one.getCraftingRemainingItem());
+                    }
+                    stack.shrink(use[i]);
+                }
+                after.add(stack);
+            }
+            made.add(0, output.copy());
+            for (ItemStack piece : made) {
+                int remaining = piece.getCount();
+                for (int i = 0; i < after.size() && remaining > 0; i++) {
+                    ItemStack stack = after.get(i);
+                    if (stack.isEmpty()) {
+                        int placed = Math.min(remaining, piece.getMaxStackSize());
+                        ItemStack copy = piece.copy();
+                        copy.setCount(placed);
+                        after.set(i, copy);
+                        remaining -= placed;
+                    } else if (ItemStack.isSameItemSameTags(stack, piece) && stack.getCount() < stack.getMaxStackSize()) {
+                        int placed = Math.min(remaining, stack.getMaxStackSize() - stack.getCount());
+                        stack.grow(placed);
+                        remaining -= placed;
+                    }
+                }
+                if (remaining > 0) throw new IllegalArgumentException("no inventory space for the crafted items");
+            }
+            for (int i = 0; i < after.size(); i++) inventory.items.set(i, after.get(i));
+            inventory.setChanged();
+            swing(InteractionHand.MAIN_HAND, true);
+            result.addProperty("ok", true);
+            result.addProperty("item", outputId.toString());
+            result.addProperty("crafted", output.getCount());
+        } catch (RuntimeException error) {
+            result = new JsonObject();
+            result.addProperty("ok", false);
+            result.addProperty("error", error.getMessage() == null ? "crafting failed" : error.getMessage());
+        }
+        return result.toString();
     }
 }

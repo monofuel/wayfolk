@@ -1,0 +1,122 @@
+import
+  bridge, policy
+
+var
+  worldBytes = newSeq[byte](WorldBufferSize)
+  actionBytes = newSeq[byte](ActionBufferSize)
+
+proc main() =
+  ## Verify bounded recipe chains conserve materials and reject incomplete plans.
+  let
+    world = cast[Buffer](worldBytes[0].addr)
+    actions = cast[Buffer](actionBytes[0].addr)
+  world.write(HeaderFolkCount, 1'i32)
+  world.write(folkSlot(0) + FolkEntityId, 7'i32)
+  world.write(folkSlot(0) + FolkPosY, 64.0)
+  policy.start("")
+  defer: policy.shutdown()
+  addFolk("Probe", 7)
+  policy.tick(world, actions)
+  let result = evalLua("Probe", """
+local function ingredient(item,n)
+  local result={}
+  for _=1,n do result[#result+1]={constraint={item='minecraft:'..item},candidates={'minecraft:'..item},remainders={}} end
+  return result
+end
+local function recipe(item,count,slots)
+  return {id='minecraft:'..item,type='minecraft:crafting',output_count=count,ingredients_complete=true,slots=slots}
+end
+local recipes={
+  spruce_planks=recipe('spruce_planks',4,ingredient('spruce_log',1)),
+  stick=recipe('stick',4,ingredient('spruce_planks',2)),
+  chest=recipe('chest',1,ingredient('spruce_planks',8)),
+  stone_hoe=recipe('stone_hoe',1,ingredient('cobblestone',2)),
+  furnace=recipe('furnace',1,ingredient('cobblestone',8))
+}
+recipes.paper=recipe('paper',3,ingredient('sugar_cane',3))
+recipes.book=recipe('book',1,ingredient('paper',3))
+for _,slot in ipairs(ingredient('leather',1)) do table.insert(recipes.book.slots,slot) end
+recipes.bookshelf=recipe('bookshelf',1,ingredient('spruce_planks',6))
+for _,slot in ipairs(ingredient('book',3)) do table.insert(recipes.bookshelf.slots,slot) end
+-- Empty confirmed candidates are not unknown metadata or owned intermediates.
+for _,slot in ipairs(recipes.book.slots) do if slot.constraint.item=='minecraft:paper' then slot.candidates={} end end
+for _,slot in ipairs(recipes.bookshelf.slots) do if slot.constraint.item=='minecraft:book' then slot.candidates={} end end
+for _,slot in ipairs(ingredient('stick',2)) do table.insert(recipes.stone_hoe.slots,slot) end
+lookupRecipe=function(item,candidates)
+  assert(#candidates>0)
+  return {complete=true,remainders_reported=true,recipes=recipes[item] and {recipes[item]} or {}}
+end
+craftRecipe=function() error('planning attempted to craft') end
+local supply={spruce_log=2}
+local candidates=crafting.candidates(supply)
+local plan=crafting.plan(recipes.chest,1,supply,true,'chest')
+local steps,left=crafting.chain(plan,supply,candidates,'chest')
+assert(#steps==2 and steps[1].item=='spruce_planks' and steps[1].batches==2)
+assert(steps[2].item=='chest' and left.spruce_log==0 and left.spruce_planks==0 and left.chest==1)
+assert(supply.spruce_log==2 and supply.spruce_planks==nil)
+local library={spruce_planks=16,sugar_cane=21,leather=8}
+local shelfPlan=crafting.plan(recipes.bookshelf,2,library,true,'bookshelf')
+local librarySteps,libraryLeft=crafting.chain(shelfPlan,library,crafting.candidates(library),'bookshelf')
+assert(#librarySteps==3 and librarySteps[1].item=='paper' and librarySteps[2].item=='book' and librarySteps[3].item=='bookshelf')
+assert(libraryLeft.bookshelf==2 and libraryLeft.sugar_cane==3 and libraryLeft.leather==2 and libraryLeft.spruce_planks==4)
+assert(libraryLeft.paper==0 and libraryLeft.book==0 and library.sugar_cane==21 and library.book==nil)
+local shortLibrary={spruce_planks=16,sugar_cane=17,leather=8}
+assert(crafting.chain(shelfPlan,shortLibrary,crafting.candidates(shortLibrary),'bookshelf')==nil)
+assert(shortLibrary.sugar_cane==17 and shortLibrary.leather==8)
+local oldComplete=recipes.paper.ingredients_complete
+recipes.paper.ingredients_complete=false
+assert(crafting.chain(shelfPlan,library,crafting.candidates(library),'bookshelf')==nil)
+recipes.paper.ingredients_complete=oldComplete
+local tools={spruce_log=2,cobblestone=2}
+steps,left=crafting.chain(crafting.plan(recipes.stone_hoe,1,tools,true,'stone_hoe'),tools,crafting.candidates(tools),'stone_hoe')
+assert(#steps==3 and steps[1].item=='spruce_planks' and steps[2].item=='stick' and steps[3].item=='stone_hoe')
+assert(left.spruce_log==1 and left.spruce_planks==2 and left.stick==2 and left.cobblestone==0 and left.stone_hoe==1)
+local missing={spruce_log=2,cobblestone=7}
+assert(crafting.chain(crafting.plan(recipes.furnace,1,missing,true,'furnace'),missing,crafting.candidates(missing),'furnace')==nil)
+assert(missing.cobblestone==7 and missing.spruce_log==2)
+recipes.spruce_planks=recipe('spruce_planks',4,ingredient('stick',2))
+assert(crafting.chain(plan,supply,candidates,'chest')==nil)
+recipes.spruce_planks.ingredients_complete=false
+assert(crafting.chain(plan,supply,candidates,'chest')==nil)
+memory.set('crafting_table',{x=1,y=64,z=1})
+inspectBlock=function() return {block='air'} end
+findBlocks=function() return {{x=3,y=64,z=3,block='crafting_table'}} end
+local station=findCraftingTable()
+assert(station.x==3 and memory.get('crafting_table').x==3)
+recipes.spruce_planks=recipe('spruce_planks',4,ingredient('spruce_log',1))
+recipes.crafting_table=recipe('crafting_table',1,ingredient('spruce_planks',4))
+memory.set('settlement',{buildings={workshop={furniture={{item='crafting_table',x=5,y=64,z=5}}}}})
+inventory={}
+local following=crafting.plan(recipes.chest,1,{spruce_planks=8},true,'chest')
+following.item='chest'
+assert(crafting.ensureStation({spruce_planks={count=8}},following)==nil)
+local whole={spruce_log=3}
+local stationSteps,afterStation=crafting.chain(crafting.plan(recipes.crafting_table,1,whole,true,'crafting_table'),whole,crafting.candidates(whole),'crafting_table')
+afterStation.crafting_table=afterStation.crafting_table-1
+local chestSteps,afterChest=crafting.chain(crafting.plan(recipes.chest,1,afterStation,true,'chest'),afterStation,crafting.candidates(whole),'chest')
+assert(#stationSteps==2 and #chestSteps==2 and afterChest.spruce_log==0 and afterChest.chest==1)
+memory.set('house',{floorY=64})
+bestTool=function() return {item='stone_pickaxe'} end
+gatherCobblestone=function() error('read-only planning attempted to gather') end
+local probe=crafting.candidates({spruce_log=2})
+local hasStone=false
+for _,item in ipairs(probe) do if item=='cobblestone' then hasStone=true end end
+assert(hasStone,'recipe probes omitted gatherable cobblestone for a tagged stone ingredient')
+recipes.stone_hoe.slots[1]={constraint={tag='minecraft:stone_tool_materials'},candidates={'minecraft:cobblestone'},remainders={}}
+recipes.stone_hoe.slots[2]=recipes.stone_hoe.slots[1]
+steps,left=crafting.chain(crafting.plan(recipes.stone_hoe,1,{spruce_log=2},true,'stone_hoe'),{spruce_log=2},probe,'stone_hoe')
+assert(#steps==4 and steps[1].gather==2 and steps[2].item=='spruce_planks' and steps[3].item=='stick' and steps[4].item=='stone_hoe')
+local originalLookup=lookupRecipe
+lookupRecipe=function(item,candidates)
+  local result=originalLookup(item,candidates)
+  if item=='stick' then table.insert(result.recipes,1,recipe('stick_from_bamboo_item',1,ingredient('bamboo',2))) end
+  return result
+end
+steps,left=crafting.chain(crafting.plan(recipes.stone_hoe,1,{spruce_log=2},true,'stone_hoe'),{spruce_log=2},probe,'stone_hoe')
+assert(#steps==4 and steps[3].recipe=='minecraft:stick' and left.stone_hoe==1,'an unavailable bamboo recipe hid the usable logs-to-planks-to-sticks route')
+assert(crafting.chain(plan,supply,candidates,'chest',0,{}, {remaining=0})==nil)
+return 'ok'
+""")
+  doAssert result == "ok", result
+
+when isMainModule: main()

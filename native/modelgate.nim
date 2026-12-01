@@ -59,8 +59,8 @@ proc ready*(gate: var ModelGate): bool =
   withLock gate.lock:
     result = gate.ready and not gate.failed
 
-proc requestTimeout*(): int =
-  let value = getEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "30")
+proc requestTimeout*(defaultSeconds=30): int =
+  let value = getEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", $defaultSeconds)
   result = parseInt(value)
   if result notin 1 .. 300:
     raise newException(ValueError, "WAYFOLK_LLM_TIMEOUT_SECONDS must be between 1 and 300")

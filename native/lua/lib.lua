@@ -4,7 +4,7 @@
 
 tasks = {}
 local current = nil
-jobs = {resumers = {}, paused = false}
+jobs = {resumers = {}, transfers = {}, paused = false}
 
 local function jobRecord()
   return memory.get("__job")
@@ -67,6 +67,81 @@ function jobs.intent(intent)
   memory.set("__job", record)
 end
 
+function jobs.registerTransfer(kind, confirm)
+  jobs.transfers[kind]=confirm
+end
+
+local function confirmTransfer(receipt,moved)
+  assert(moved>=0 and moved<=receipt.count,"invalid confirmed container transfer")
+  local confirm=assert(jobs.transfers[receipt.handler],"unknown container transfer handler")
+  receipt.confirmed=moved
+  memory.set("__transfer",receipt)
+  local ok,error=pcall(confirm,receipt,moved)
+  if not ok then return false,error end
+  memory.set("__transfer",nil)
+  local record=jobRecord()
+  if record and record.pending and record.pending.kind=="container transfer" then
+    record.pending=nil
+    memory.set("__job",record)
+  end
+  return true
+end
+
+local function blockedTransfer(receipt,reason)
+  receipt.error,receipt.retryAt=reason,tick+600
+  memory.set("__transfer",receipt)
+  return false,reason
+end
+
+function jobs.resolveTransfer()
+  local receipt=memory.get("__transfer")
+  if not receipt then return true end
+  if receipt.retryAt and receipt.retryAt>tick then return false,receipt.error end
+  if receipt.schema~=1 or not jobs.transfers[receipt.handler] then return blockedTransfer(receipt,"unsupported container transfer receipt") end
+  local current=countItem("^"..receipt.item.."$")
+  local moved=receipt.confirmed
+  if moved==nil then moved=receipt.direction=="deposit" and receipt.beforeHave-current or current-receipt.beforeHave end
+  if moved<0 or moved>receipt.count then return blockedTransfer(receipt,"carried items disagree with the pending transfer") end
+  if moved>0 and receipt.confirmed==nil then
+    local seen,reason=inspectBlock(receipt.target.x,receipt.target.y,receipt.target.z)
+    if not seen then return blockedTransfer(receipt,reason) end
+    if seen.block~="chest" and seen.block~="trapped_chest" and seen.block~="furnace" then
+      return blockedTransfer(receipt,"the pending transfer's container has changed")
+    end
+  end
+  local confirmed,error=confirmTransfer(receipt,moved)
+  if not confirmed then return blockedTransfer(receipt,error) end
+  return true,moved
+end
+
+function jobs.transfer(handler,target,item,direction,count,slot,payload)
+  if count<=0 then return 0 end
+  assert(direction=="deposit" or direction=="withdraw","invalid container transfer direction")
+  assert(jobs.transfers[handler],"unregistered container transfer handler")
+  local resolved,reason=jobs.resolveTransfer()
+  if not resolved then return 0,reason end
+  if not approachContainer(target.x,target.y,target.z) then return 0,"cannot reach storage" end
+  local receipt={schema=1,handler=handler,target=target,item=item,direction=direction,
+    count=math.min(64,count),slot=slot,payload=payload or {},beforeHave=countItem("^"..item.."$")}
+  memory.set("__transfer",receipt)
+  jobs.intent({kind="container transfer"})
+  local result,error=interactBlock("transfer",target.x,target.y,target.z,
+    {item=item,direction=direction,count=receipt.count,slot=slot})
+  if not result then
+    local ok,moved=jobs.resolveTransfer()
+    if not ok then return 0,moved end
+    if moved>0 then return moved end
+    return 0,error
+  end
+  local confirmed,error=confirmTransfer(receipt,result.moved)
+  if not confirmed then
+    blockedTransfer(receipt,error)
+    return 0,error
+  end
+  if direction=="deposit" and result.moved==0 and storage and storage.requestCapacity then storage.requestCapacity(target) end
+  return result.moved
+end
+
 function jobs.confirmTemporary(x, y, z, block)
   if not current or not current.job then return end
   local record = jobRecord()
@@ -99,14 +174,83 @@ function jobs.forgetExcavation(key)
   memory.set("__job", record)
 end
 
-function jobs.reconcile(record)
+-- Yielding: remove an owned block from a supported position in actual
+-- eye reach. Horizontal proximity alone is insufficient on a steep bank.
+local function temporaryMatches(b, block)
+  return block==b.block or (b.block=="dirt" and block=="grass_block")
+end
+
+local function removeOwnedTemporary(b)
+  local function remove()
+    local found=regionBlocks(b.x,b.y,b.z,b.x,b.y,b.z)
+    if not found then return false end
+    if not found[1] or not temporaryMatches(b,found[1].block) then return true end
+    return eyeDistance(b.x+0.5,b.y+0.5,b.z+0.5)<=REACH and mineAt(b.x,b.y,b.z,200)
+  end
+  if remove() then return true end
+  local found=regionBlocks(b.x-2,b.y-1,b.z-2,b.x+2,b.y+4,b.z+2)
+  if not found then return false end
+  local cells={}
+  for _,c in ipairs(found) do cells[c.x..","..c.y..","..c.z]=c.block end
+  local function at(x,y,z) return cells[x..","..y..","..z] or "air" end
+  local function clearRay(x,y,z)
+    for step=1,24 do
+      local t=step/24
+      local rx=math.floor(x+0.5+(b.x-x)*t)
+      local ry=math.floor(y+EYE_HEIGHT+(b.y+0.5-y-EYE_HEIGHT)*t)
+      local rz=math.floor(z+0.5+(b.z-z)*t)
+      if rx==b.x and ry==b.y and rz==b.z then return true end
+      if not passableName(at(rx,ry,rz)) then return false end
+    end
+    return true
+  end
+  local spots={}
+  for dx=-2,2 do for dz=-2,2 do for dy=0,3 do
+    local x,y,z=b.x+dx,b.y+dy,b.z+dz
+    local support=at(x,y-1,z)
+    local eye=dy+EYE_HEIGHT-0.5
+    if dx*dx+dz*dz+eye*eye<=(REACH-0.15)^2 and
+        support~="water" and support~="lava" and not support:match("_fence$") and
+        not support:match("_wall$") and not support:match("_fence_gate$") and
+        not passableName(support) and passableName(at(x,y,z)) and passableName(at(x,y+1,z)) and clearRay(x,y,z) then
+      spots[#spots+1]={x=x,y=y,z=z,score=(x+0.5-me.x)^2+(z+0.5-me.z)^2+4*(y-me.y)^2}
+    end
+  end end; coroutine.yield() end
+  table.sort(spots,function(a,b) return a.score<b.score end)
+  for i=1,math.min(3,#spots) do
+    local s=spots[i]
+    if goTo(s.x+0.5,s.z+0.5,0.2,400) and
+        waitUntil(function() return me.onGround and math.abs(me.y-s.y)<0.2 end,40) and remove() then return true end
+  end
+  return false
+end
+
+function jobs.reconcile(record, depth)
   assert(record.schema == 1, "unsupported job checkpoint schema")
+  if memory.get("__transfer") then
+    local ok,reason=jobs.resolveTransfer()
+    assert(ok,reason)
+    record=jobRecord() or record
+  end
+  if record.pending and record.pending.kind=="storage expansion placement" and storage and storage.resolvePlacement then
+    -- The storage receipt records the intended cell and carried chests, so
+    -- it can settle this action without assuming ownership of the cell.
+    local ok,reason=storage.resolvePlacement()
+    assert(ok,reason)
+    jobs.intent(nil)
+    record=jobRecord() or record
+  end
+  if record.pending and record.pending.kind=="requested chest placement" and storage and storage.resolveRequestedChestPlacement then
+    local ok,reason=storage.resolveRequestedChestPlacement(record.pending)
+    if not ok then log("requested chest placement held: "..tostring(reason)) end
+    record=jobRecord() or record
+  end
   assert(not record.pending, "job has an unconfirmed action; refusing to invent ownership")
   local temporary = {}
   for key, b in pairs(record.temporary) do
     local found = regionBlocks(b.x, b.y, b.z, b.x, b.y, b.z)
     if found == nil then error("could not reconcile temporary blocks") end
-    if found[1] and found[1].block == b.block then temporary[key] = true
+    if found[1] and temporaryMatches(b,found[1].block) then temporary[key] = true
     else jobs.forgetTemporary(key) end
   end
   if next(temporary) and not pillarDown(temporary) then error("could not descend owned pillar") end
@@ -115,7 +259,7 @@ function jobs.reconcile(record)
     if not goTo(b.x + 0.5, b.z + 0.5, 2.5, 200) then error("could not reach owned temporary block") end
     local found = regionBlocks(b.x, b.y, b.z, b.x, b.y, b.z)
     if found == nil then error("could not inspect owned temporary block") end
-    if found[1] and found[1].block == b.block and not mineAt(b.x, b.y, b.z, 200) then
+    if found[1] and temporaryMatches(b,found[1].block) and not removeOwnedTemporary(b) then
       error("could not remove owned temporary block")
     end
     jobs.forgetTemporary(key)
@@ -123,10 +267,36 @@ function jobs.reconcile(record)
   local pits = {}
   for _, b in pairs(record.excavations) do pits[#pits + 1] = b end
   if not refillPits(pits) then error("could not refill owned excavations") end
+  -- Walking during recovery can itself need an owned climbing block. Finish
+  -- those records too before a different job replaces the old checkpoint.
+  local fresh=jobRecord()
+  if fresh and fresh.id==record.id and next(fresh.temporary) then
+    assert((depth or 0)<3,"temporary cleanup still needs a supported route")
+    jobs.reconcile(fresh,(depth or 0)+1)
+  end
 end
 
 function reload_ready()
   return not current or jobs.paused
+end
+
+function reload_validate()
+  local pending=(memory.get("__job") or {}).pending
+  if pending and pending.kind=="requested chest placement" then
+    assert(storage and type(storage.resolveRequestedChestPlacement)=="function",
+      "the pending requested chest placement has no compatible handler")
+  end
+  local receipt=memory.get("__transfer")
+  if receipt then
+    assert(receipt.schema==1 and type(jobs.transfers[receipt.handler])=="function",
+      "the pending container transfer has no compatible handler")
+  end
+  local placement=memory.get("storage_expansion")
+  if placement and placement.phase=="placing" then
+    assert(placement.schema==1 and storage and type(storage.resolvePlacement)=="function",
+      "the pending storage placement has no compatible handler")
+  end
+  return true
 end
 
 function reload_abort()
@@ -253,9 +423,41 @@ function inspectBlock(x, y, z)
   return worldResult(query.inspect(x, y, z))
 end
 
+function minecraftPath(x,z,radius,avoid,targetY)
+  if not query.path then return nil,"Minecraft pathfinding needs the updated bridge" end
+  return worldResult(query.path({x=x,z=z,radius=radius,avoid=avoid,targetY=targetY}))
+end
+
+function inspectInventory()
+  return worldResult(query.inventory())
+end
+
+function chooseOwnName(name)
+  if not query.chooseName then return nil,"name changes need the updated native runtime" end
+  return worldResult(query.chooseName(name))
+end
+
 function interactBlock(action, x, y, z, details)
   if not query.interact then return nil, "block interaction needs the updated native runtime" end
   local request = details or {}
   request.action, request.x, request.y, request.z = action, x, y, z
   return worldResult(query.interact(request))
+end
+
+-- Inside a task: fixed recipes for an exact item from the server's recipe
+-- manager. Candidates ask which observed items each ingredient accepts and
+-- what crafting would leave behind.
+function lookupRecipe(item, candidates)
+  if not query.recipe then return nil, "recipe lookup needs the updated native runtime" end
+  if candidates and #candidates > 0 then
+    return worldResult(query.recipe({item = item, candidates = candidates}))
+  end
+  return worldResult(query.recipe({item = item}))
+end
+
+-- Inside a task: one batch of an exact crafting recipe, consuming only the
+-- allowed carried items.
+function craftRecipe(recipe, output, use)
+  if not query.craft then return nil, "recipe crafting needs the updated native runtime" end
+  return worldResult(query.craft({recipe = recipe, output = output, use = use}))
 end

@@ -1,27 +1,42 @@
 package dev.monofuel.wayfolk;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
 import com.mojang.logging.LogUtils;
 import dev.monofuel.wayfolk.nim.Reply;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.level.storage.LevelResource;
 import org.slf4j.Logger;
 
 /** The fake players in the world. Called on the server thread. */
 public final class Folks {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final Map<String, FolkPlayer> FOLKS = new LinkedHashMap<>();
+    private static final Map<String, String> KNOWN_IDENTITIES = new LinkedHashMap<>();
+    private static final Map<String, net.minecraft.server.level.ServerLevel> KNOWN_LEVELS = new LinkedHashMap<>();
+    private static MinecraftServer attachedServer;
     private static final int RESPAWN_AFTER_TICKS = 20;
+    /** Authenticated humans still being given their own bot, with the tick of the next naming attempt. */
+    private static final Map<UUID, Integer> ONBOARDING = new LinkedHashMap<>();
+    /** Humans whose own bot is saved and in the world (or could not be spawned) until they rejoin. */
+    private static final Set<UUID> ONBOARDED = new java.util.HashSet<>();
+    private static final int ONBOARD_SCAN_TICKS = 20;
+    private static final int ONBOARD_RETRY_TICKS = 600;
 
     private Folks() {}
 
@@ -30,24 +45,43 @@ public final class Folks {
     }
 
     public static boolean isFolk(ServerPlayer player) {
-        return FOLKS.get(player.getGameProfile().getName()) == player;
+        return player instanceof FolkPlayer folk && FOLKS.get(folk.identityName()) == player;
     }
 
     public static FolkPlayer get(String name) {
-        return FOLKS.get(name);
+        FolkPlayer stable = FOLKS.get(name);
+        if (stable != null) return stable;
+        return FOLKS.values().stream().filter(p -> p.getGameProfile().getName().equalsIgnoreCase(name)).findFirst().orElse(null);
     }
 
     public static Set<String> names() {
         return FOLKS.keySet();
     }
 
+    /** Keep administrative respawns by a presented name on the original save. */
+    static void rememberName(FolkPlayer player) {
+        KNOWN_LEVELS.put(player.identityName(), player.serverLevel());
+        KNOWN_IDENTITIES.put(player.identityName().toLowerCase(Locale.ROOT), player.identityName());
+        KNOWN_IDENTITIES.put(player.getGameProfile().getName().toLowerCase(Locale.ROOT), player.identityName());
+    }
+
+    /** Include administratively despawned bots when preserving human edits. */
+    static Set<String> buildingEditRecipients(net.minecraft.server.level.ServerLevel level) {
+        for (FolkPlayer folk : FOLKS.values()) rememberName(folk);
+        Set<String> result = new java.util.LinkedHashSet<>();
+        KNOWN_LEVELS.forEach((identity, knownLevel) -> { if (knownLevel == level) result.add(identity); });
+        return result;
+    }
+
     /** Returns false if the name is taken. */
     public static boolean spawn(MinecraftServer server, String name) {
         if (ReloadCoordinator.detached()) throw new IllegalStateException("Wayfolk reload in progress; spawn after it finishes");
-        if (FOLKS.containsKey(name) || server.getPlayerList().getPlayerByName(name) != null) {
+        String identity = KNOWN_IDENTITIES.getOrDefault(name.toLowerCase(Locale.ROOT), name);
+        if (get(identity) != null || get(name) != null || server.getPlayerList().getPlayerByName(name) != null
+                || server.getPlayerList().getPlayerByName(identity) != null) {
             return false;
         }
-        GameProfile profile = new GameProfile(uuidFor(name), name);
+        GameProfile profile = new GameProfile(uuidFor(identity), identity);
         FolkPlayer player = new FolkPlayer(server, server.overworld(), profile);
         server.getPlayerList().placeNewPlayer(new FolkConnection(), player);
         if (player.isDeadOrDying()) {
@@ -55,19 +89,47 @@ public final class Folks {
             player.setHealth(player.getMaxHealth());
             player.deathTime = 0;
         }
-        FOLKS.put(name, player);
-        dev.monofuel.wayfolk.nim.Wayfolk.addFolk(name, player.getId());
+        FOLKS.put(identity, player);
+        rememberName(player);
+        dev.monofuel.wayfolk.nim.Wayfolk.addFolkNamed(identity, player.getId(), player.getGameProfile().getName());
         return true;
+    }
+
+    /**
+     * Starts the default folk and every bot with a durable owner, each once,
+     * through the normal spawn path. Saved player data keeps each bot's UUID,
+     * chosen name and equipment; native state is keyed by the same identity.
+     */
+    public static void restore(MinecraftServer server, String defaultName) {
+        Set<String> wanted = new java.util.LinkedHashSet<>();
+        wanted.add(defaultName);
+        for (String identity : dev.monofuel.wayfolk.nim.Wayfolk.ownedBots().split("\n")) {
+            if (!identity.isEmpty()) wanted.add(identity);
+        }
+        for (String identity : wanted) {
+            if (FOLKS.size() >= Bridge.MAX_FOLKS) {
+                LOGGER.warn("wayfolk: not restoring {}; {} folks is the bridge limit", identity, Bridge.MAX_FOLKS);
+                continue;
+            }
+            try {
+                if (spawn(server, identity)) DevLog.info("spawned " + identity);
+            } catch (RuntimeException e) {
+                LOGGER.error("wayfolk: could not restore {}", identity, e);
+            }
+        }
     }
 
     /** Returns false if there is no folk with that name. */
     public static boolean despawn(MinecraftServer server, String name) {
         if (ReloadCoordinator.detached()) throw new IllegalStateException("Wayfolk reload in progress; despawn after it finishes");
-        FolkPlayer player = FOLKS.remove(name);
+        FolkPlayer player = get(name);
         if (player == null) {
             return false;
         }
-        dev.monofuel.wayfolk.nim.Wayfolk.removeFolk(name);
+        String identity = player.identityName();
+        rememberName(player);
+        FOLKS.remove(identity);
+        dev.monofuel.wayfolk.nim.Wayfolk.removeFolk(identity);
         player.connection.onDisconnect(Component.literal("Despawned"));
         DevLog.info("despawned " + name);
         return true;
@@ -75,14 +137,24 @@ public final class Folks {
 
     /** Starts the native side and hands it every live folk and player. */
     public static void attach(MinecraftServer server) {
+        if (attachedServer != server) {
+            KNOWN_IDENTITIES.clear();
+            KNOWN_LEVELS.clear();
+            ONBOARDING.clear();
+            attachedServer = server;
+        }
+        // Native ownership may have been restored from another state; the
+        // periodic scan checks every online human again.
+        ONBOARDED.clear();
         dev.monofuel.wayfolk.nim.Wayfolk.start(Wayfolk.luaDir());
         Bridge.bind();
         for (Map.Entry<String, FolkPlayer> e : FOLKS.entrySet()) {
-            dev.monofuel.wayfolk.nim.Wayfolk.addFolk(e.getKey(), e.getValue().getId());
+            rememberName(e.getValue());
+            dev.monofuel.wayfolk.nim.Wayfolk.addFolkNamed(e.getKey(), e.getValue().getId(), e.getValue().getGameProfile().getName());
         }
         for (ServerPlayer player : server.getPlayerList().getPlayers()) {
             if (!(player instanceof FolkPlayer)) {
-                dev.monofuel.wayfolk.nim.Wayfolk.playerJoined(player.getId(), player.getGameProfile().getName());
+                dev.monofuel.wayfolk.nim.Wayfolk.playerIdentity(player.getId(), player.getGameProfile().getName(), player.getUUID().toString());
             }
         }
     }
@@ -101,6 +173,20 @@ public final class Folks {
     }
 
     public static void resume() { ReloadCoordinator.flushHumanEvents(); }
+
+    /** Server-generated speech has no authenticated player chat session. */
+    public static void broadcastChat(MinecraftServer server, ServerPlayer speaker, String text) {
+        server.getPlayerList().broadcastSystemMessage(
+            ChatType.bind(ChatType.CHAT, speaker).decorate(Component.literal(text)), false);
+    }
+
+    /** Private bot speech never falls back to a public broadcast when the recipient leaves. */
+    public static boolean privateReply(MinecraftServer server, ServerPlayer speaker, String recipient, String text) {
+        ServerPlayer player = server.getPlayerList().getPlayer(UUID.fromString(recipient));
+        if (player == null || player instanceof FolkPlayer) return false;
+        player.sendSystemMessage(ChatType.bind(ChatType.MSG_COMMAND_INCOMING, speaker).decorate(Component.literal(text)));
+        return true;
+    }
 
     public static void despawnAll(MinecraftServer server) {
         for (String name : names().toArray(new String[0])) {
@@ -128,10 +214,137 @@ public final class Folks {
         }
     }
 
+    /**
+     * True only for a real client on a server that authenticates players with
+     * Mojang's session service, so the UUID is the server-verified account and
+     * not a client-chosen name or UUID. Bots, Forge fake players, in-memory
+     * fixture connections and the GameTest server never qualify.
+     */
+    public static boolean authenticatedHuman(MinecraftServer server, ServerPlayer player) {
+        return !(player instanceof FolkPlayer) && !(player instanceof net.minecraftforge.common.util.FakePlayer)
+            && player.connection != null && !(player.connection.connection instanceof FolkConnection)
+            && player.getUUID().version() == 4 && server.usesAuthentication()
+            && !(server instanceof net.minecraft.gametest.framework.GameTestServer);
+    }
+
+    /**
+     * Gives an authenticated human their own persistent bot, or brings back the
+     * one they already own. The caller establishes authentication. A new bot's
+     * ownership is saved first; it joins only after the durable write succeeds.
+     */
+    public static void onboard(MinecraftServer server, ServerPlayer player) {
+        ONBOARDED.remove(player.getUUID());
+        ONBOARDING.put(player.getUUID(), 0);
+        // The bot itself joins on the next tick rather than inside this player's login.
+        if (!ReloadCoordinator.detached()) onboardStep(server, player.getUUID(), false);
+    }
+
+    private static void onboardPlayers(MinecraftServer server) {
+        if (server.getTickCount() % ONBOARD_SCAN_TICKS == 0) {
+            // Covers humans already online at startup or a native reload, and
+            // joins that arrived while the native side was detached.
+            for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+                if (!ONBOARDED.contains(player.getUUID()) && authenticatedHuman(server, player)) {
+                    ONBOARDING.putIfAbsent(player.getUUID(), 0);
+                }
+            }
+        }
+        for (UUID uuid : ONBOARDING.keySet().toArray(new UUID[0])) {
+            try {
+                onboardStep(server, uuid, true);
+            } catch (RuntimeException e) {
+                // Keep the rest of the tick running; the player's next join retries.
+                ONBOARDING.remove(uuid);
+                ONBOARDED.add(uuid);
+                LOGGER.error("wayfolk: onboarding {} failed", uuid, e);
+            }
+        }
+    }
+
+    private static JsonObject provision(UUID owner, String ownerName, String bot) {
+        return JsonParser.parseString(dev.monofuel.wayfolk.nim.Wayfolk.onboardOwner(owner.toString(), ownerName, bot,
+            bot.isEmpty() ? "" : uuidFor(bot).toString())).getAsJsonObject();
+    }
+
+    private static void onboardStep(MinecraftServer server, UUID uuid, boolean spawnNow) {
+        ServerPlayer owner = server.getPlayerList().getPlayer(uuid);
+        if (owner == null || owner instanceof FolkPlayer) {
+            // Offline: the next join continues from whatever was saved.
+            ONBOARDING.remove(uuid);
+            return;
+        }
+        String ownerName = owner.getGameProfile().getName();
+        JsonObject state = provision(uuid, ownerName, "");
+        if (state.get("bot").getAsString().isEmpty()) {
+            int now = server.getTickCount();
+            if (now < ONBOARDING.get(uuid)) return;
+            ONBOARDING.put(uuid, now + ONBOARD_RETRY_TICKS);
+            if (FOLKS.size() >= Bridge.MAX_FOLKS) {
+                DevLog.info("onboarding: no bot for " + ownerName + "; " + Bridge.MAX_FOLKS + " folks is the bridge limit");
+                return;
+            }
+            state = assignNewBot(server, uuid, ownerName);
+            if (state == null) return;
+        }
+        if (!state.get("saved").getAsBoolean()) return;
+        String bot = state.get("bot").getAsString();
+        if (!spawnNow && !FOLKS.containsKey(bot)) return;
+        ONBOARDING.remove(uuid);
+        ONBOARDED.add(uuid);
+        if (FOLKS.containsKey(bot)) return;
+        try {
+            if (spawn(server, bot)) DevLog.info("onboarding: " + bot + " joined for " + ownerName);
+            else DevLog.info("onboarding: " + bot + " for " + ownerName + " could not join; its name is in use");
+        } catch (RuntimeException e) {
+            LOGGER.error("wayfolk: could not spawn {} for {}", bot, ownerName, e);
+        }
+    }
+
+    /** Assigns the first free default name; the bot joins once the assignment is saved. */
+    private static JsonObject assignNewBot(MinecraftServer server, UUID owner, String ownerName) {
+        for (String candidate : dev.monofuel.wayfolk.nim.Wayfolk.botNameCandidates(ownerName).split("\n")) {
+            if (!botNameFree(server, candidate)) continue;
+            JsonObject state = provision(owner, ownerName, candidate);
+            if (state.get("taken").getAsBoolean()) continue;
+            if (state.get("bot").getAsString().isEmpty()) {
+                DevLog.info("onboarding: no bot for " + ownerName + ": " + state.get("message").getAsString());
+                return null;
+            }
+            DevLog.info("onboarding: assigning " + candidate + " to " + ownerName + " (" + owner + ")");
+            return state;
+        }
+        DevLog.info("onboarding: no free bot name for " + ownerName);
+        return null;
+    }
+
+    /**
+     * True when no player, bot, saved player data or bot memory uses the name,
+     * so a new bot never inherits another bot's inventory, memory or jobs.
+     */
+    private static boolean botNameFree(MinecraftServer server, String name) {
+        if (KNOWN_IDENTITIES.containsKey(name.toLowerCase(Locale.ROOT)) || get(name) != null) return false;
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (player.getGameProfile().getName().equalsIgnoreCase(name)
+                    || player instanceof FolkPlayer folk && folk.identityName().equalsIgnoreCase(name)) return false;
+        }
+        for (String[] reserved : new String[][]{server.getPlayerList().getWhiteListNames(), server.getPlayerList().getOpNames()}) {
+            for (String taken : reserved) if (taken.equalsIgnoreCase(name)) return false;
+        }
+        if (Files.exists(server.getWorldPath(LevelResource.PLAYER_DATA_DIR).resolve(uuidFor(name) + ".dat"))) return false;
+        Path memory = Path.of(Wayfolk.luaDir()).getParent().resolve("memory");
+        if (!Files.isDirectory(memory)) return true;
+        try (var files = Files.list(memory)) {
+            return files.noneMatch(file -> file.getFileName().toString().equalsIgnoreCase(name + ".json"));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** Runs the Nim brain and delivers finished LLM replies. Called every server tick. */
     public static void tick(MinecraftServer server) {
         if (ReloadCoordinator.detached()) { pause(); return; }
         respawnDead(server);
+        onboardPlayers(server);
         Bridge.tick(server, FOLKS.values());
         Queries.answerPending();
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingLogs() > 0) {
@@ -140,6 +353,7 @@ public final class Folks {
         while (dev.monofuel.wayfolk.nim.Wayfolk.pendingReplies() > 0) {
             try (Reply reply = dev.monofuel.wayfolk.nim.Wayfolk.takeReply()) {
                 if (reply.getIsError()) {
+                    DevMcp.failure("chat for " + reply.getSpeaker(), reply.getText());
                     DevLog.info("LLM request for " + reply.getSpeaker() + " failed: " + reply.getText());
                     continue;
                 }
@@ -147,11 +361,16 @@ public final class Folks {
                 if (player == null) {
                     continue;
                 }
-                DevLog.info("chat <" + reply.getSpeaker() + "> " + reply.getText());
-                server.getPlayerList().broadcastChatMessage(
-                    PlayerChatMessage.unsigned(player.getUUID(), reply.getText()),
-                    player,
-                    ChatType.bind(ChatType.CHAT, player));
+                if (reply.getRecipient().isEmpty()) {
+                    DevLog.info("chat <" + reply.getSpeaker() + "> " + reply.getText());
+                    broadcastChat(server, player, reply.getText());
+                } else {
+                    boolean delivered = privateReply(server, player, reply.getRecipient(), reply.getText());
+                    Voice.reply(reply.getSpeaker(), reply.getRecipient(), reply.getText());
+                    DevLog.info("private reply from " + reply.getSpeaker() + " to " + reply.getRecipient()
+                        + (delivered ? " delivered" : " not delivered: recipient offline"));
+                }
+                DevMcp.reply(reply.getSpeaker(), reply.getText(), reply.getTrace());
             }
         }
     }

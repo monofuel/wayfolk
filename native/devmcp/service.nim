@@ -1,0 +1,426 @@
+import
+  std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
+  mummy, curly, mcport/mcp_core,
+  ../boundedjson
+
+when not defined(useMalloc):
+  {.error: "Dev MCP retains buffers after worker threads exit; build with useMalloc.".}
+
+type
+  Pending = object
+    request: string
+    deadline: int64
+    dispatched: bool
+  JournalItem = object
+    kind, payload: string
+
+const
+  MaxPending = 64
+  MaxEvents = 4096
+  MaxJournalBytes = 67_108_864
+  MaxBody = 2_097_152
+  DeadlineNs = 10_000_000_000'i64
+  Instructions = "Wayfolk dev server. Follow goal.md and AGENTS.md. Chat is for conversation, never logs. Handle player corrections, capability gaps and serious failures as scoped development work. Inspect evidence and chat traces before editing. Claim one writer, use full deploy_lua bundles, verify reload_status and the original requested result before completing work. Never overwrite the running jar. wait_for_events waits at most 45 seconds; repeat only while your existing work session is active. pause stops development, not gameplay. World writes require the current worldId and generation from status. Never retry an uncertain mutation silently."
+
+var
+  stateLock, lifecycleLock: Lock
+  pending: OrderedTable[string, Pending]
+  responses: Table[string, string]
+  events: seq[string]
+  cache = "{}"
+  progress = "{}"
+  directory, journalError, listenerError: string
+  sequence, eventSequence: int64
+  waiters, listenerPort: int
+  stopping = true
+  listener: Server
+  listenerThread: Thread[int]
+  journalThread: Thread[void]
+  journal: Channel[JournalItem]
+  running: bool
+  listenerReady: bool
+  replayed: HashSet[int64]
+  droppedEvents: int
+
+initLock(stateLock)
+initLock(lifecycleLock)
+
+proc error(code, detail: string): JsonNode =
+  %*{"ok":false,"error":code,"detail":detail}
+
+proc nowNs(): int64 = getMonoTime().ticks
+
+proc copyString(value: string): string =
+  result = newString(value.len)
+  if value.len > 0: copyMem(addr result[0], unsafeAddr value[0], value.len)
+
+proc atomicFile(path, contents: string) =
+  let temporary = path & ".tmp"
+  var file = open(temporary, fmWrite)
+  try:
+    file.write(contents)
+    file.flushFile()
+    if fsync(file.getFileHandle()) != 0: raiseOSError(osLastError())
+  finally: file.close()
+  moveFile(temporary, path)
+
+proc writeJournal() =
+  while true:
+    var lost: int
+    withLock stateLock:
+      lost = droppedEvents
+      droppedEvents = 0
+    let item = if lost > 0:
+      JournalItem(kind:"event", payload: $(%*{"kind":"event_gap","data":{"dropped":lost,"refresh_required":true}}))
+    else: journal.recv()
+    if item.kind == "stop": break
+    try:
+      var payload = item.payload
+      if item.kind == "progress":
+        atomicFile(directory / "progress.json", item.payload)
+        let work = parseJson(item.payload)
+        payload = $(%*{"kind":(if work["state"].getStr == "working":"work_started" else:"work_completed"),"data":work})
+      block:
+        var id: int64
+        withLock stateLock:
+          id = eventSequence + 1
+        let event = parseBoundedJson(payload, 65_536, 16, 4096)
+        event["id"] = %id
+        event["time"] = %getTime().toUnix
+        let line = $event
+        let path = directory / "events.jsonl"
+        if fileExists(path) and getFileSize(path) >= MaxJournalBytes:
+          moveFile(path, directory / "events.previous.jsonl")
+        var file = open(path, fmAppend)
+        try:
+          file.writeLine(line)
+          file.flushFile()
+          if fsync(file.getFileHandle()) != 0: raiseOSError(osLastError())
+        finally: file.close()
+        withLock stateLock:
+          eventSequence = id
+          if event.getOrDefault("kind").getStr == "message_replayed":
+            replayed.incl(event["data"]["sourceEventId"].getBiggestInt)
+          events.add line
+          if events.len > MaxEvents: events.delete(0)
+    except CatchableError as e:
+      withLock stateLock: journalError = e.msg
+
+proc waitEvents(arguments: JsonNode): JsonNode =
+  let cursor = arguments.getOrDefault("cursor").getBiggestInt
+  let seconds = arguments.getOrDefault("timeout_seconds").getInt(25)
+  if cursor < 0 or seconds notin 0..45: return error("invalid_arguments", "cursor >= 0; timeout_seconds 0..45")
+  withLock stateLock:
+    if waiters >= 2: return error("busy", "two event waits already active")
+    inc waiters
+  defer:
+    withLock stateLock: dec waiters
+  let deadline = nowNs() + seconds.int64 * 1_000_000_000
+  while true:
+    withLock stateLock:
+      let first = if events.len > 0: parseJson(events[0])["id"].getBiggestInt else: eventSequence + 1
+      if cursor > eventSequence or cursor < first - 1:
+        return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":eventSequence,"first_available":first}
+      if stopping or eventSequence > cursor or nowNs() >= deadline:
+        var found = newJArray()
+        var next = cursor
+        for line in events:
+          let event = parseJson(line)
+          if event["id"].getBiggestInt > cursor:
+            if event.getOrDefault("kind").getStr == "event_gap":
+              return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":event["id"],"detail":"events were lost; inspect fresh state"}
+            found.add event
+            next = event["id"].getBiggestInt
+            if found.len >= 64: break
+        return %*{"ok":true,"cursor":next,"events":found,"stopping":stopping,"progress":parseJson(progress),"journal_error":copyString(journalError)}
+    sleep(10)
+
+proc gameRequest(name: string, arguments: JsonNode): JsonNode =
+  var id: string
+  withLock stateLock:
+    if stopping: return error("unavailable", "MCP service stopping")
+    if pending.len >= MaxPending: return error("queue_full", "64 game requests pending")
+    inc sequence
+    id = $sequence
+    pending[id] = Pending(request: $(%*{"id":id,"tool":name,"arguments":arguments}), deadline: nowNs() + DeadlineNs)
+  defer:
+    withLock stateLock:
+      pending.del(id)
+      responses.del(id)
+  while true:
+    withLock stateLock:
+      if responses.hasKey(id): return parseBoundedJson(responses[id], MaxBody, 32, 65_536)
+      if stopping: return error("unavailable", "MCP service stopping")
+      if nowNs() >= pending[id].deadline:
+        return %*{"ok":false,"error":"timeout","requestId":id,"outcome":(if pending[id].dispatched:"unknown; inspect before retrying" else:"not dispatched")}
+    sleep(2)
+
+proc toolCall(name: string, arguments: JsonNode): JsonNode =
+  if arguments.kind != JObject: return error("invalid_arguments", "expected an object")
+  case name
+  of "status", "reload_status":
+    withLock stateLock:
+      result = parseJson(cache)
+      result["listener_error"] = %copyString(listenerError)
+      result["journal_error"] = %copyString(journalError)
+      result["cursor"] = %eventSequence
+      result["pending"] = %pending.len
+      result["progress"] = parseJson(progress)
+      result["cacheAgeMs"] = %max(0'i64, (getTime().toUnixFloat * 1000).int64-result.getOrDefault("sampledAt").getBiggestInt)
+  of "wait_for_events": result = waitEvents(arguments)
+  of "claim_work", "finish_work":
+    withLock stateLock:
+      if stopping: return error("unavailable", "MCP service stopping")
+      let owner = arguments.getOrDefault("owner").getStr
+      if owner.len notin 1..128: return error("invalid_arguments", "owner required")
+      if name == "claim_work" and arguments["issue"].getStr.len notin 1..4096:
+        return error("invalid_arguments", "issue must contain 1..4096 characters")
+      let previous = parseJson(progress)
+      if name == "claim_work" and parseJson(cache).getOrDefault("devPaused").getBool:
+        return error("paused", "player paused development")
+      let held = previous.getOrDefault("owner").getStr
+      let expires = previous.getOrDefault("expires").getBiggestInt
+      if held != "" and held != owner and expires > getTime().toUnix: return error("writer_busy", held)
+      if name == "finish_work" and (held != owner or arguments.getOrDefault("verified").getBool != true):
+        return error("verification_required", "claim and verify the original requested result before finishing")
+      if name == "finish_work" and (arguments["evidence"].getStr.len notin 1..4096 or arguments["cursor"].getBiggestInt notin 0..eventSequence):
+        return error("invalid_arguments", "completion requires bounded evidence and a valid consumer cursor")
+      let value = arguments.copy()
+      if name == "finish_work" and previous.hasKey("issue"): value["issue"] = previous["issue"].copy()
+      let current = parseJson(cache)
+      value["worldId"] = %current.getOrDefault("worldId").getStr
+      value["generation"] = %current.getOrDefault("generation").getInt
+      value["owner"] = %(if name == "claim_work":owner else:"")
+      value["expires"] = %(getTime().toUnix + 300)
+      value["state"] = %(if name == "claim_work":"working" else:"complete")
+      let saved = $value
+      if not journal.trySend(JournalItem(kind:"progress", payload:saved)):
+        return error("journal_busy", "work record queue full")
+      progress = saved
+      result = %*{"ok":true,"progress":value}
+  else:
+    withLock stateLock:
+      let current = parseJson(cache)
+      if current.getOrDefault("worldId").getStr == "": return error("unavailable", "no active world")
+      if current.getOrDefault("worldId") != arguments.getOrDefault("worldId") or
+          current.getOrDefault("generation") != arguments.getOrDefault("generation"):
+        return error("stale_runtime", "refresh status")
+      if name in ["eval_lua", "replay_message", "deploy_lua", "request_reload"]:
+        let lease = parseJson(progress)
+        if current.getOrDefault("devPaused").getBool: return error("paused", "player paused development")
+        if lease.getOrDefault("owner").getStr == "" or lease.getOrDefault("owner") != arguments.getOrDefault("owner") or
+            lease.getOrDefault("expires").getBiggestInt <= getTime().toUnix:
+          return error("writer_required", "claim or renew work before changing the world/runtime")
+    if name == "read_chat_trace":
+      let trace = arguments.getOrDefault("trace").getStr
+      if not trace.startsWith("chat-") or not trace.endsWith(".md") or trace.anyIt(it notin {'a'..'z','A'..'Z','0'..'9','_','-','.'}):
+        return error("invalid_trace", "use a trace filename from bot_reply")
+      let path = getEnv("WAYFOLK_CHAT_DUMP_DIR", directory.parentDir / "chat-dumps") / trace
+      var file = open(path, fmRead)
+      defer: file.close()
+      var text = newString(1_048_577)
+      let size = file.readBuffer(addr text[0], text.len)
+      if size > 1_048_576: return error("trace_too_large", "read local dump directly")
+      text.setLen(size)
+      return %*{"ok":true,"markdown":text}
+    if name == "eval_lua" and arguments["code"].getStr.len > 16_384:
+      return error("invalid_arguments", "Lua eval exceeds 16 KiB")
+    result = gameRequest(name, arguments)
+
+proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
+  result = proc(arguments: JsonNode): ToolResult {.gcsafe.} =
+    {.cast(gcsafe).}:
+      var value: JsonNode
+      try:
+        if arguments.kind != JObject: raise newException(ValueError, "expected object")
+        for key in inputSchema["required"]:
+          if not arguments.hasKey(key.getStr): raise newException(ValueError, "missing " & key.getStr)
+        for key, node in arguments:
+          if not inputSchema["properties"].hasKey(key): raise newException(ValueError, "unknown argument " & key)
+          let expected = inputSchema["properties"][key]["type"].getStr
+          if not ((expected == "string" and node.kind == JString) or (expected == "integer" and node.kind == JInt) or
+            (expected == "object" and node.kind == JObject) or (expected == "boolean" and node.kind == JBool)):
+            raise newException(ValueError, "wrong type for " & key)
+          let definition = inputSchema["properties"][key]
+          if definition.hasKey("enum") and node notin definition["enum"]:
+            raise newException(ValueError, "unsupported " & key)
+        value = toolCall(name, arguments)
+      except CatchableError as e: value = error("invalid_arguments", e.msg)
+      result = ToolResult(content: @[ToolContent(kind:tctText, textContent:TextContent(`type`:"text", text: $value))],
+        structuredContent:some(value), isError:value.hasKey("ok") and value["ok"].kind == JBool and not value["ok"].getBool)
+
+proc schema(properties: JsonNode, required: seq[string] = @[]): JsonNode =
+  %*{"type":"object","properties":properties,"required":required,"additionalProperties":false}
+
+proc mcpServer(): McpServer =
+  result = newMcpServer("Wayfolk dev", "1.0.0")
+  result.toolsOnly = true
+  let world = %*{"worldId":{"type":"string"},"generation":{"type":"integer"},"folk":{"type":"string"}}
+  for (name, description, extra, required) in [
+    ("status", "Read cached world/runtime/dev status, cursor and work lease.", %*{}, newSeq[string]()),
+    ("reload_status", "Read cached reload outcome without touching native handles.", %*{}, newSeq[string]()),
+    ("wait_for_events", "Wait for durable events; save cursor. Refresh status after cursor_gap. Existing worker only.", %*{"cursor":{"type":"integer"},"timeout_seconds":{"type":"integer","minimum":0,"maximum":45}}, @["cursor"]),
+    ("claim_work", "Acquire or renew the single development writer for five minutes.", %*{"owner":{"type":"string"},"eventId":{"type":"integer"},"issue":{"type":"string"}}, @["owner","issue"]),
+    ("finish_work", "Persist verified completion and consumer cursor; never finish on reload success alone.", %*{"owner":{"type":"string"},"cursor":{"type":"integer"},"verified":{"type":"boolean"},"evidence":{"type":"string"}}, @["owner","cursor","verified","evidence"]),
+    ("inspect", "Focused observation: inspect_storage/farm/self/settlement, lookup_recipe or lookup_minecraft_fact.", %*{"read_tool":{"type":"string"},"read_arguments":{"type":"object"}}, @["worldId","generation","folk","read_tool","read_arguments"]),
+    ("eval_lua", "Run existing protected Lua eval sandbox. Requires the current world, generation and writer lease.", %*{"owner":{"type":"string"},"code":{"type":"string"}}, @["worldId","generation","folk","owner","code"]),
+    ("read_chat_trace", "Read an exact recorded Markdown exchange by trace filename; no arbitrary paths.", %*{"trace":{"type":"string"}}, @["worldId","generation","trace"]),
+    ("replay_message", "Replay the original human_chat event after fixing its capability/interpretation.", %*{"owner":{"type":"string"},"eventId":{"type":"integer"}}, @["worldId","generation","owner","eventId"]),
+    ("deploy_lua", "Stage one complete four-file bundle transactionally through reload coordination. Requires writer lease.", %*{"owner":{"type":"string"},"bundle":{"type":"object"}}, @["worldId","generation","owner","bundle"]),
+    ("request_reload", "Request coordinated native or Lua reload; poll reload_status. Requires writer lease.", %*{"owner":{"type":"string"},"kind":{"type":"string","enum":["native","lua"]}}, @["worldId","generation","owner","kind"])
+  ]:
+    let properties = extra.copy()
+    if name in ["inspect","eval_lua","read_chat_trace","replay_message","deploy_lua","request_reload"]:
+      for key, value in world: properties[key] = value
+    let inputSchema = schema(properties, required)
+    result.registerRichTool(McpTool(name:name, description:description, inputSchema:inputSchema), makeHandler(name, inputSchema))
+
+proc httpHandler(request: Request) {.gcsafe.} =
+  {.cast(gcsafe).}:
+    withLock stateLock: listenerReady = true
+    var headers: HttpHeaders
+    headers["Content-Type"] = "application/json"
+    if request.uri != "/mcp": request.respond(404); return
+    if request.httpMethod != "POST": request.respond(405); return
+    for (key, value) in request.headers:
+      if key.toLowerAscii == "origin" or (key.toLowerAscii == "host" and value notin ["127.0.0.1:" & $listenerPort, "localhost:" & $listenerPort]):
+        request.respond(403); return
+    try:
+      let parsed = parseBoundedJson(request.body, MaxBody, 32, 65_536)
+      let server = mcpServer()
+      let response = server.handleRequest(request.body)
+      if response.isError: request.respond(200, headers, $(%response.error))
+      elif not parsed.hasKey("id"): request.respond(204)
+      else:
+        var node = %response.response
+        if parsed.getOrDefault("method").getStr == "initialize": node["result"]["instructions"] = %Instructions
+        request.respond(200, headers, $node)
+    except CatchableError:
+      request.respond(400, headers, "{\"error\":\"invalid request\"}")
+
+proc serveListener(port: int) =
+  try: listener.serve(Port(port), "127.0.0.1")
+  except CatchableError as e:
+    withLock stateLock: listenerError = e.msg
+
+proc listen(port: int) {.thread.} =
+  {.cast(gcsafe).}: serveListener(port)
+
+proc journalWorker() {.thread.} =
+  {.cast(gcsafe).}: writeJournal()
+
+proc stopService*()
+
+proc initializeService(path: string, port: int) =
+  withLock lifecycleLock:
+    if running: return
+    if port notin 1..65535: raise newException(ValueError, "invalid MCP port")
+    directory = path
+    listenerPort = port
+    listenerReady = false
+    listenerError = ""
+    journalError = ""
+    eventSequence = 0
+    events.setLen(0)
+    replayed.clear()
+    droppedEvents = 0
+    progress = "{}"
+    cache = "{}"
+    pending.clear()
+    responses.clear()
+    createDir(directory)
+    if fileExists(directory / "progress.json"): progress = readFile(directory / "progress.json")
+    for name in ["events.previous.jsonl", "events.jsonl"]:
+      let path = directory / name
+      if fileExists(path):
+        if getFileSize(path) > MaxJournalBytes + 65_536:
+          raise newException(ValueError, "event journal exceeds size limit")
+        var file = open(path, fmReadWriteExisting)
+        try:
+          while not file.endOfFile:
+            let offset = file.getFilePos()
+            let line = file.readLine()
+            try:
+              let node = parseBoundedJson(line, 65_536, 16, 4096)
+              eventSequence = max(eventSequence, node["id"].getBiggestInt)
+              if node.getOrDefault("kind").getStr == "message_replayed": replayed.incl(node["data"]["sourceEventId"].getBiggestInt)
+              events.add line
+              if events.len > MaxEvents: events.delete(0)
+            except CatchableError:
+              journalError = "damaged journal entry recovered; refresh status"
+              inc droppedEvents
+              if file.endOfFile:
+                if ftruncate(file.getFileHandle(), offset.Off) != 0: raiseOSError(osLastError())
+        finally: file.close()
+    stopping = false
+    listener = newServer(httpHandler, workerThreads = 8, maxBodyLen = MaxBody)
+    journal.open(256)
+    createThread(journalThread, journalWorker)
+    createThread(listenerThread, listen, port)
+    running = true
+    let curl = newCurly()
+    defer: curl.close()
+    let deadline = nowNs() + 3_000_000_000
+    while nowNs() < deadline:
+      withLock stateLock:
+        if listenerError != "": raise newException(ValueError, listenerError)
+        if listenerReady: return
+      try: discard curl.post("http://127.0.0.1:" & $port & "/mcp", body = "{}", timeout = 1)
+      except CatchableError: sleep(10)
+    raise newException(ValueError, "MCP listener startup deadline exceeded")
+
+proc startService*(path: string, port: int) =
+  try: initializeService(path, port)
+  except CatchableError:
+    stopService()
+    raise
+
+proc stopService*() =
+  withLock lifecycleLock:
+    if not running: return
+    withLock stateLock: stopping = true
+    withLock stateLock:
+      if listenerError == "": listener.close()
+    joinThread(listenerThread)
+    journal.send(JournalItem(kind:"stop"))
+    joinThread(journalThread)
+    journal.close()
+    journal = default(Channel[JournalItem])
+    running = false
+
+proc updateCache*(text: string) =
+  discard parseBoundedJson(text, 262_144, 24, 16_384)
+  withLock stateLock: cache = text
+
+proc publishEvent*(text: string) =
+  discard parseBoundedJson(text, 65_536, 16, 4096)
+  withLock stateLock:
+    if stopping: return
+    if not journal.trySend(JournalItem(kind:"event", payload:text)):
+      inc droppedEvents
+      journalError = "event journal queue full; refresh status"
+
+proc takeRequest*(): string =
+  withLock stateLock:
+    for id, value in pending.mpairs:
+      if not value.dispatched and nowNs() < value.deadline:
+        value.dispatched = true
+        return copyString(value.request)
+  ""
+
+proc answerRequest*(id, text: string) =
+  discard parseBoundedJson(text, MaxBody, 32, 65_536)
+  withLock stateLock:
+    if pending.hasKey(id) and nowNs() < pending[id].deadline: responses[id] = text
+
+proc eventById*(id: int): string =
+  withLock stateLock:
+    for line in events:
+      let node = parseJson(line)
+      if node["id"].getBiggestInt == id:
+        node["replayed"] = %(id.int64 in replayed)
+        return $node
+  ""
+
+proc workRecord*(): string =
+  withLock stateLock: result = copyString(progress)

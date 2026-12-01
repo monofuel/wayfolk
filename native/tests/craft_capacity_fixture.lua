@@ -1,0 +1,102 @@
+-- A 36-slot inventory with real stack limits; compasses do not stack and own
+-- copies are distinguishable, like a renamed item.
+stackLimit=function(item) return unstackable[item] and 1 or 64 end
+local function sorted() table.sort(inventory,function(a,b) return a.slot<b.slot end) end
+local function free()
+  local used={}
+  for _,s in ipairs(inventory) do used[s.slot]=true end
+  for slot=0,35 do if not used[slot] then return slot end end
+end
+function carry(item,delta,own)
+  sorted()
+  local added=0
+  while delta>0 do
+    local target
+    for _,s in ipairs(inventory) do
+      if s.item==item and not s.own and not own and s.count<stackLimit(item) then target=s; break end
+    end
+    if not target then
+      local slot=free()
+      if not slot then sorted(); return added end
+      target={slot=slot,item=item,count=0,own=own}
+      inventory[#inventory+1]=target
+    end
+    local n=math.min(delta,stackLimit(item)-target.count)
+    target.count,delta,added=target.count+n,delta-n,added+n
+  end
+  while delta<0 do
+    for i,s in ipairs(inventory) do
+      if s.item==item then
+        local n=math.min(-delta,s.count)
+        s.count,delta=s.count-n,delta+n
+        if s.count==0 then table.remove(inventory,i) end
+        break
+      end
+    end
+  end
+  sorted()
+  return added
+end
+local function chestAt(x,y,z) for _,c in pairs(chests) do if c.x==x and c.y==y and c.z==z then return c end end end
+storage.chests=function(category) local c=chests[category]; return c and {c} or {} end
+storage.census=function()
+  local supplies={}
+  for _,c in pairs(chests) do
+    for item,count in pairs(c.items) do
+      if count>0 then supplies[item]={count=count,chests={{x=c.x,y=c.y,z=c.z,count=count}}} end
+    end
+  end
+  return supplies,{}
+end
+storage.transfer=function(chest,item,direction,count)
+  local c=chestAt(chest.x,chest.y,chest.z)
+  local moved=carry(item,math.min(count,c.items[item] or 0))
+  c.items[item]=(c.items[item] or 0)-moved
+  return moved
+end
+approachContainer=function() return true end
+inspectBlock=function() return {ok=true,block="chest"} end
+interactBlock=function(action,x,y,z,request)
+  local c=chestAt(x,y,z)
+  local moved=0
+  sorted()
+  while moved<request.count and (c.capacity or 1e9)>0 do
+    local source
+    for _,s in ipairs(inventory) do if s.item==request.item then source=s; break end end
+    if not source then break end
+    if source.own then ownDelivered=true end
+    carry(request.item,-1)
+    c.items[request.item]=(c.items[request.item] or 0)+1
+    c.capacity=c.capacity and c.capacity-1
+    moved=moved+1
+  end
+  if dropReply then dropReply=false; return nil,"world request timed out" end
+  return {ok=true,moved=moved}
+end
+findCraftingTable=function() return {x=2,y=64,z=2} end
+goTo=function() return true end
+swapSlots=function(from,to)
+  local a,b
+  for _,s in ipairs(inventory) do if s.slot==from then a=s elseif s.slot==to then b=s end end
+  if a then a.slot=to end
+  if b then b.slot=from end
+  sorted()
+end
+lookupRecipe=function() return compass end
+crafts=0
+craftRecipe=function(recipe,output,use)
+  assert(recipe=='minecraft:compass' and use.iron_ingot>=4 and use.redstone>=1,'craft exceeded the planned allowance')
+  assert(countItem('^iron_ingot$')>=4 and countItem('^redstone$')>=1,'craft used missing ingredients')
+  local simulated=false
+  for _,s in ipairs(inventory) do
+    if (s.item=='redstone' and s.count==1) or (s.item=='iron_ingot' and s.count==4) then simulated=true end
+  end
+  local slot=free()
+  if not slot and not simulated then return nil,'no inventory space for the crafted items' end
+  carry('iron_ingot',-4); carry('redstone',-1)
+  if carry(output,1)~=1 then error('fixture lost a crafted item') end
+  crafts=crafts+1
+  return {ok=true,crafted=1}
+end
+said={}
+say=function(m) said[#said+1]=m end

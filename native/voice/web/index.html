@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wayfolk voice</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem; background: #1b1d1f; color: #e8e6e3; }
+  h1 { font-size: 1.3rem; }
+  button { font: inherit; padding: .4rem .9rem; margin-right: .4rem; border-radius: .3rem; border: 1px solid #555; background: #2d3134; color: inherit; cursor: pointer; }
+  button[aria-pressed="true"] { background: #6b2b2b; }
+  code { background: #2d3134; padding: .2rem .4rem; border-radius: .2rem; user-select: all; }
+  #status { color: #9aa5ad; min-height: 1.4em; }
+  #log { margin-top: 1rem; display: flex; flex-direction: column; gap: .35rem; max-height: min(24rem, 55vh); overflow-y: auto; overflow-anchor: none; overflow-wrap: anywhere; }
+  #log:empty { display: none; }
+  .you { color: #9cc7ff; }
+  .bot { color: #b7e4a5; }
+  .note { color: #e0b46c; }
+  form { display: flex; gap: .4rem; margin-top: 1rem; }
+  input { flex: 1; font: inherit; padding: .4rem; background: #2d3134; color: inherit; border: 1px solid #555; border-radius: .3rem; }
+  .meter { display: flex; align-items: center; gap: .6rem; margin-top: .9rem; }
+  .bars { flex: 1; min-width: 0; height: 2rem; display: flex; align-items: center; gap: 2px; padding: 0 .4rem; background: #232629; border: 1px solid #33383c; border-radius: .3rem; }
+  .bars span { flex: 1; height: 6%; border-radius: 1px; background: linear-gradient(to top, #e07a6c, #e0b46c 12%, #b7e4a5 30%, #5fb89a 50%, #b7e4a5 70%, #e0b46c 88%, #e07a6c) center / 100% 2rem; }
+  .bars.gauge span { height: 45%; background: #3a3f43; }
+  .bars.gauge span.on { background: #8fd3a8; }
+  .meter.off .bars span { background: #3a3f43; }
+  .meter-state { color: #9aa5ad; font-size: .85rem; min-width: 6.5rem; text-align: right; white-space: nowrap; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<h1>Wayfolk voice</h1>
+<section id="waiting" hidden>
+  <p>In Minecraft, run this command to pair this browser with your bot:</p>
+  <p><code id="command"></code> <button id="copy" type="button">Copy</button></p>
+  <p id="expires"></p>
+</section>
+<section id="expired" hidden>
+  <p>This browser isn't paired.</p>
+  <button id="newCode" type="button">Get a pairing code</button>
+</section>
+<section id="paired" hidden>
+  <p>Talking to <strong id="bot"></strong> as <strong id="player"></strong>.</p>
+  <button id="mic" type="button" aria-pressed="false">Start microphone</button>
+  <button id="disconnect" type="button">Unpair</button>
+  <div id="meter" class="meter off" role="meter" aria-label="Microphone input level in this browser" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Mic off">
+    <div id="bars" class="bars" aria-hidden="true"></div>
+    <span id="meterState" class="meter-state" aria-hidden="true">Mic off</span>
+  </div>
+  <form id="typed"><input id="text" maxlength="500" placeholder="Or type a message" autocomplete="off"><button type="submit">Send</button></form>
+</section>
+<p id="status"></p>
+<div id="log" role="log" aria-label="Conversation" tabindex="0"></div>
+<script src="app.js"></script>
+</body>
+</html>

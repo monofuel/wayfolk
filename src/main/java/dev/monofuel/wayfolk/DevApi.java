@@ -9,7 +9,6 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -19,9 +18,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import net.minecraft.commands.CommandSource;
 import net.minecraft.commands.CommandSourceStack;
-import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.PlayerChatMessage;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import org.slf4j.Logger;
@@ -56,7 +53,7 @@ public final class DevApi {
         updateStatus();
         int port = Integer.parseInt(System.getenv().getOrDefault("WAYFOLK_DEV_PORT", "25595"));
         try {
-            http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), 0);
+            http = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0);
         } catch (IOException e) {
             LOGGER.error("wayfolk: dev API could not bind 127.0.0.1:{}", port, e);
             return;
@@ -72,7 +69,8 @@ public final class DevApi {
             JsonObject req = body(ex);
             String from = field(req, "from");
             String text = field(req, "text");
-            return onServer(() -> chat(from, text));
+            String to = req.has("to") ? req.get("to").getAsString() : "";
+            return onServer(() -> chat(from, text, to));
         });
         route("/lua", "POST", ex -> {
             JsonObject req = body(ex);
@@ -178,6 +176,7 @@ public final class DevApi {
         for (ServerPlayer p : server.getPlayerList().getPlayers()) {
             JsonObject e = new JsonObject();
             e.addProperty("name", p.getGameProfile().getName());
+            if (p instanceof FolkPlayer folk) e.addProperty("identity", folk.identityName());
             e.addProperty("id", p.getId());
             e.addProperty("x", p.getX());
             e.addProperty("y", p.getY());
@@ -200,7 +199,7 @@ public final class DevApi {
         statusTime = System.nanoTime();
     }
 
-    private static JsonObject cachedStatus() {
+    static JsonObject cachedStatus() {
         JsonObject value = cachedStatus.deepCopy();
         value.add("reload", ReloadCoordinator.status());
         value.addProperty("statusAgeMs", TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - statusTime));
@@ -273,15 +272,29 @@ public final class DevApi {
         return o;
     }
 
-    private static JsonObject chat(String from, String text) {
+    private static JsonObject chat(String from, String text, String to) {
         ServerPlayer player = server.getPlayerList().getPlayerByName(from);
-        if (player == null || player instanceof FolkPlayer) {
-            throw new HttpError(400, from + " is not an online human player");
+        if (player instanceof FolkPlayer) {
+            throw new HttpError(400, from + " is a bot");
         }
-        server.getPlayerList().broadcastChatMessage(
-            PlayerChatMessage.unsigned(player.getUUID(), text), player, ChatType.bind(ChatType.CHAT, player));
-        DevLog.info("chat <" + from + "> " + text + " (dev API)");
-        ReloadCoordinator.chat(player.getId(), from, text);
+        int senderId = player == null ? -1 : player.getId();
+        if (player == null) {
+            boolean allowed = java.util.Arrays.stream(server.getPlayerList().getWhiteListNames()).anyMatch(from::equals);
+            if (!allowed) throw new HttpError(400, from + " is neither online nor whitelisted");
+        } else if (to.isEmpty()) {
+            Folks.broadcastChat(server, player, text);
+        }
+        var profile = player == null ? server.getProfileCache().get(from).orElseThrow()
+            : player.getGameProfile();
+        if (!to.isEmpty()) {
+            FolkPlayer target = Folks.get(to);
+            if (target == null) throw new HttpError(400, to + " is not a live bot");
+            ReloadCoordinator.privateChat(target.identityName(), senderId, from, text, profile.getId().toString());
+            return result("private message submitted");
+        }
+        DevLog.info("chat <" + from + "> " + text + " (dev API" + (player == null ? ", offline" : "") + ")");
+        DevMcp.humanChat(senderId, from, text);
+        ReloadCoordinator.chat(senderId, from, text, profile.getId().toString());
         return result("sent");
     }
 }

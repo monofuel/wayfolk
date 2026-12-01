@@ -148,12 +148,19 @@ proc toString*(L: PState, idx: cint): string =
     if len > 0:
       copyMem(result[0].addr, s, len)
 
-proc load*(L: PState, code, name: string): string =
-  ## Compiles and runs a chunk. Returns "" or the error message.
+proc compile*(L: PState, code, name: string): string =
+  ## Compiles a text chunk and leaves its function on the stack without
+  ## running it. Returns "" or the error message, with nothing pushed.
   if code.len > 262_144:
     return "Lua source exceeds 256 KiB limit"
-  if L.loadbufferx(code.cstring, code.len.csize_t, name.cstring, "t") != OK or
-      L.pcallk(0, 0, 0, 0, nil) != OK:
+  if L.loadbufferx(code.cstring, code.len.csize_t, name.cstring, "t") != OK:
+    result = L.toString(-1)
+    L.pop()
+
+proc load*(L: PState, code, name: string): string =
+  ## Compiles and runs a chunk. Returns "" or the error message.
+  result = L.compile(code, name)
+  if result == "" and L.pcallk(0, 0, 0, 0, nil) != OK:
     result = L.toString(-1)
     L.pop()
 

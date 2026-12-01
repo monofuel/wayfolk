@@ -2,9 +2,6 @@ import
   std/[json, monotimes, net, os, strutils, times],
   decide
 
-const
-  Lightning = "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0"
-
 var
   ports: Channel[int]
   requests: Channel[int]
@@ -14,10 +11,15 @@ proc fakeModel() {.thread.} =
   let listener = newSocket()
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
+  let chatListener = newSocket()
+  chatListener.bindAddr(Port(0), "127.0.0.1")
+  chatListener.listen()
   ports.send(listener.getLocalAddr()[1].int)
+  ports.send(chatListener.getLocalAddr()[1].int)
   for i in 0 .. 7:
     var client: Socket
-    listener.accept(client)
+    if i == 6: chatListener.accept(client)
+    else: listener.accept(client)
     let path = client.recvLine()
     var size = 0
     while true:
@@ -30,7 +32,9 @@ proc fakeModel() {.thread.} =
     let request = parseJson(body)
     if i == 6:
       doAssert path.startsWith("POST /v1/chat/completions ")
-      doAssert request["model"].getStr == Lightning
+      doAssert request["model"].getStr == "local"
+      doAssert request["max_tokens"].getInt >= 4096
+      doAssert request["reasoning_effort"].getStr == "none"
     else:
       doAssert path.startsWith("POST /v1/systemone ")
       doAssert request["model"].getStr == "kev-4b"
@@ -59,6 +63,7 @@ proc fakeModel() {.thread.} =
       discard
     client.close()
   listener.close()
+  chatListener.close()
 
 proc stopWorker() =
   ## Stop only after the worker has finished its active request.
@@ -83,9 +88,11 @@ ports.open()
 requests.open()
 var fixture: Thread[void]
 createThread(fixture, fakeModel)
-let port = ports.recv()
-putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $port & "/v1")
-putEnv("WAYFOLK_DECIDE_MODEL", Lightning)
+let systemOnePort = ports.recv()
+let chatPort = ports.recv()
+putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $chatPort & "/v1")
+putEnv("WAYFOLK_SYSTEMONE_BASE_URL", "http://127.0.0.1:" & $systemOnePort & "/v1")
+putEnv("WAYFOLK_DECIDE_MODEL", "local")
 putEnv("WAYFOLK_ROAD_MODEL", "kev-4b")
 putEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "10")
 start()

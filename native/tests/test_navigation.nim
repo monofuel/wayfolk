@@ -1,5 +1,5 @@
 import
-  std/os,
+  std/[os, strutils],
   bridge, policy
 
 var
@@ -28,12 +28,12 @@ proc setup() =
         world.write(cell(dx, dy, dz), 1'i32)
 
 policy.start(dir / "lua")
-setNames(0, "minecraft:air\nminecraft:stone\nminecraft:dirt_path\nminecraft:farmland\nminecraft:oak_slab")
+setNames(0, "minecraft:air\nminecraft:stone\nminecraft:dirt_path\nminecraft:farmland\nminecraft:oak_slab\nminecraft:chest")
 addFolk("Wayfarer", 7)
 
-for surface in [2'i32,3'i32,4'i32]:
+for surface in [2'i32,3'i32,4'i32,5'i32]:
   setup()
-  world.write(folkSlot(0) + FolkPosY, if surface==4: 63.5 else: 63.9375)
+  world.write(folkSlot(0) + FolkPosY, if surface==4: 63.5 elif surface==5: 63.875 else: 63.9375)
   for dx in -4 .. 4:
     for dz in -4 .. 4:
       world.write(cell(dx, 0, dz), surface)
@@ -111,10 +111,27 @@ world.write(folkSlot(0) + FolkLookY, 65'i32)
 world.write(folkSlot(0) + FolkLookZ, 1'i32)
 world.write(folkSlot(0) + FolkLookBlock, 2'i32)
 doAssert setPolicy("Wayfarer", "function update() tasks.step() end") == ""
-doAssert evalLua("Wayfarer", "task('door', openDoorAhead); return true") == "true"
-for tick in 111 .. 112:
-  world.write(HeaderTick, tick.int64)
-  policy.tick(world, actions)
-doAssert actions.read[:uint8](ActionUse) == 1
+var doorTick=111'i64
+for observed in ["true", "false", "null"]:
+  doAssert evalLua("Wayfarer", "task('door', function() doorResult=openDoorAhead() end); return true") == "true"
+  var inspections, interactions=0
+  for frame in 0 .. 10:
+    world.write(HeaderTick, doorTick)
+    inc doorTick
+    policy.tick(world, actions)
+    doAssert actions.read[:uint8](ActionUse) == 0
+    while pendingQueries()>0:
+      let q=takeQuery()
+      if q.kind=="inspect":
+        inc inspections
+        queryResult(q.id,q.folk,"{\"ok\":true,\"block\":\"spruce_door\",\"open\":" & observed & "}")
+      else:
+        doAssert q.kind=="interact" and "openDoor" in q.name
+        inc interactions
+        queryResult(q.id,q.folk,"{\"ok\":true,\"block\":\"spruce_door\",\"open\":true}")
+  doAssert inspections==1
+  doAssert interactions==(if observed=="false": 1 else: 0)
+  doAssert evalLua("Wayfarer", "tostring(doorResult)")==(if observed=="false": "true" else: "false")
+  doorTick+=20
 policy.shutdown()
 removeDir(dir)

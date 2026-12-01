@@ -14,6 +14,7 @@ typedef struct {
   int remaining;
   int budget;
   int64_t deadline;
+  int64_t started;
   char error[512];
 } WfLua;
 
@@ -58,19 +59,28 @@ void wf_lua_close(lua_State *L) {
   free(s);
 }
 
+static void deadline_check(lua_State *L, WfLua *s) {
+  int64_t now = now_ns();
+  if (s->budget && now >= s->deadline)
+    luaL_error(L, "Lua instruction budget or deadline exceeded (deadline, %d ms)",
+               (int)((now - s->started) / 1000000));
+}
+
 static void budget_hook(lua_State *L, lua_Debug *ar) {
   WfLua *s = context(L);
   if (!s->budget) return;
   s->remaining -= 1000;
-  if (s->remaining <= 0 || now_ns() >= s->deadline)
-    luaL_error(L, "Lua instruction budget or deadline exceeded");
+  if (s->remaining <= 0)
+    luaL_error(L, "Lua instruction budget or deadline exceeded (instructions)");
+  deadline_check(L, s);
 }
 
 void wf_lua_budget(lua_State *L, int instructions, int milliseconds) {
   WfLua *s = context(L);
   s->budget = instructions > 0;
   s->remaining = instructions;
-  s->deadline = now_ns() + (int64_t)milliseconds * 1000000;
+  s->started = now_ns();
+  s->deadline = s->started + (int64_t)milliseconds * 1000000;
   lua_sethook(L, budget_hook, LUA_MASKCOUNT, 1000);
 }
 
@@ -119,7 +129,7 @@ typedef struct {
 static void operate(lua_State *L, void *ud) {
   Operation *a = ud;
   WfLua *s = context(L);
-  if (s->budget && now_ns() >= s->deadline) luaL_error(L, "Lua instruction budget or deadline exceeded");
+  deadline_check(L, s);
   switch (a->op) {
   case 0: luaL_openlibs(L); break;
   case 1: a->result = (intptr_t)lua_pushlstring(L, a->pointer, a->size); break;

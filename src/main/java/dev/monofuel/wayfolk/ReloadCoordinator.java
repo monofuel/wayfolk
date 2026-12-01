@@ -27,6 +27,11 @@ public final class ReloadCoordinator {
         return thread;
     });
     private static volatile Path luaDirectory, runtimeDirectory;
+    private static final Object LUA_FILES_LOCK = new Object();
+    private static volatile boolean publishingLua;
+    private static volatile long luaPublicationEpoch;
+    private static boolean deployedLua, publicationStarted;
+    private static Path luaBackup;
     private static volatile Candidate offered;
     private static volatile boolean watching;
     private static volatile String acceptedLua = "", acceptedNative = "", rejected = "";
@@ -42,8 +47,8 @@ public final class ReloadCoordinator {
     private static String queuedKind, queuedRequest;
     private static final java.util.ArrayDeque<Path> ACCEPTED_NATIVE_FILES = new java.util.ArrayDeque<>();
     private static volatile String watcherError = "";
-    private record HumanEvent(int id, String name, String text) {}
-    private static final java.util.ArrayDeque<HumanEvent> HUMAN_EVENTS = new java.util.ArrayDeque<>();
+    private record HumanEvent(int id, String name, String text, String folk, String recipient, String actor) {}
+    private static final java.util.concurrent.ConcurrentLinkedQueue<HumanEvent> HUMAN_EVENTS = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     private ReloadCoordinator() {}
 
@@ -54,18 +59,21 @@ public final class ReloadCoordinator {
 
     public static synchronized void start() {
         luaDirectory = Path.of(dev.monofuel.wayfolk.Wayfolk.luaDir());
+        if (DevMcp.enabled()) prepareLuaDirectory();
         runtimeDirectory = luaDirectory.getParent().resolve("reloads");
         watching = true;
+        generation++;
     }
 
     static {
         IO.scheduleWithFixedDelay(() -> {
-            if (!watching) return;
+            if (!watching || publishingLua) return;
             try {
+                long epoch = luaPublicationEpoch;
                 Candidate lua = readLua();
                 long now = System.nanoTime();
                 if (!lua.id.equals(sampledLua)) { sampledLua = lua.id; luaSampleTime = now; }
-                else if (now - luaSampleTime >= TimeUnit.MILLISECONDS.toNanos(500)) offer(lua);
+                else if (!publishingLua && epoch == luaPublicationEpoch && now - luaSampleTime >= TimeUnit.MILLISECONDS.toNanos(500)) offer(lua);
                 if (DevMode.nativeReload()) {
                     Candidate nativeBuild = readNative();
                     if (!nativeBuild.id.equals(sampledNative)) { sampledNative = nativeBuild.id; nativeSampleTime = now; }
@@ -98,11 +106,79 @@ public final class ReloadCoordinator {
     }
 
     private static Candidate readLua() throws Exception {
-        JsonObject bundle = new JsonObject();
-        for (String name : LUA_FILES) bundle.addProperty(name,
-            new String(readBounded(luaDirectory.resolve(name), 262144), java.nio.charset.StandardCharsets.UTF_8));
-        String text = bundle.toString();
-        return new Candidate("lua", hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), null, text);
+        synchronized (LUA_FILES_LOCK) {
+            JsonObject bundle = new JsonObject();
+            for (String name : LUA_FILES) bundle.addProperty(name,
+                new String(readBounded(luaDirectory.resolve(name), 262144), java.nio.charset.StandardCharsets.UTF_8));
+            String text = bundle.toString();
+            return new Candidate("lua", hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)), null, text);
+        }
+    }
+
+    public static synchronized String deployLua(JsonObject bundle) {
+        if (!watching) throw new IllegalStateException("no active world");
+        if (busy()) throw new IllegalStateException("reload already in progress");
+        if (bundle.size() != LUA_FILES.length) throw new IllegalArgumentException("complete four-file Lua bundle required");
+        for (String name : LUA_FILES) {
+            if (!bundle.has(name) || !bundle.get(name).isJsonPrimitive() || !bundle.get(name).getAsJsonPrimitive().isString() ||
+                bundle.get(name).getAsString().getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 262144)
+                throw new IllegalArgumentException("missing or oversized Lua file: " + name);
+        }
+        try {
+            JsonObject canonical = new JsonObject();
+            for (String name : LUA_FILES) canonical.add(name, bundle.get(name));
+            String text = canonical.toString();
+            String id = hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            publishingLua = true;
+            luaPublicationEpoch++;
+            offered = null;
+            begin("lua", new Candidate("lua", id, null, text), "reload-" + ++sequence);
+            deployedLua = true;
+            luaBackup = null;
+            return request;
+        } catch (Exception e) { publishingLua = false; throw new IllegalStateException(e); }
+    }
+
+    private static void publishLuaBundle(Candidate value) throws Exception {
+        Path staged = Files.createTempDirectory(luaDirectory.getParent(), "lua-stage-");
+        JsonObject bundle = JsonParser.parseString(value.bundle).getAsJsonObject();
+        Path defaults = luaDirectory.resolve(".defaults");
+        if (Files.exists(defaults)) Files.copy(defaults, staged.resolve(".defaults"));
+        for (String name : LUA_FILES) atomicWrite(staged.resolve(name), bundle.get(name).getAsString());
+        synchronized (LUA_FILES_LOCK) {
+            luaBackup = luaDirectory.getParent().resolve(Files.readSymbolicLink(luaDirectory));
+            publishLuaLink(staged);
+        }
+    }
+
+    static void prepareLuaDirectory() {
+        synchronized (LUA_FILES_LOCK) {
+            Path lua = Path.of(dev.monofuel.wayfolk.Wayfolk.luaDir());
+            Path marker = lua.resolveSibling("lua-migration.json");
+            try {
+                if (Files.isSymbolicLink(lua)) return;
+                if (!Files.exists(lua) && Files.exists(marker)) {
+                    Path saved = lua.getParent().resolve(JsonParser.parseString(Files.readString(marker)).getAsJsonObject().get("directory").getAsString());
+                    if (Files.isDirectory(saved)) { luaDirectory = lua; publishLuaLink(saved); Files.delete(marker); return; }
+                }
+                if (!Files.isDirectory(lua)) return;
+                Path initial = lua.resolveSibling("lua-initial-" + java.util.UUID.randomUUID());
+                JsonObject record = new JsonObject(); record.addProperty("directory", initial.getFileName().toString());
+                atomicWrite(marker, record.toString());
+                Files.move(lua, initial, StandardCopyOption.ATOMIC_MOVE);
+                luaDirectory = lua; publishLuaLink(initial);
+                Files.deleteIfExists(marker);
+            } catch (IOException e) { throw new IllegalStateException("could not prepare atomic Lua publication", e); }
+        }
+    }
+
+    private static void publishLuaLink(Path directory) throws IOException {
+        Path link = luaDirectory.resolveSibling("lua-link-" + java.util.UUID.randomUUID());
+        try {
+            Files.createSymbolicLink(link, directory.getFileName());
+            Files.move(link, luaDirectory, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            try (FileChannel parent = FileChannel.open(luaDirectory.getParent(), StandardOpenOption.READ)) { parent.force(true); }
+        } finally { Files.deleteIfExists(link); }
     }
 
     private static Candidate readNative() throws Exception {
@@ -120,10 +196,14 @@ public final class ReloadCoordinator {
     }
 
     public static synchronized String request(String type) {
+        if (!type.equals("native") && !type.equals("lua")) throw new IllegalArgumentException("unknown reload kind");
         if (!watching) return "no active Minecraft world";
         if (type.equals("native") && !DevMode.nativeReload()) return "dev mode off (WAYFOLK_DEV_NATIVE not set)";
         String id = "reload-" + ++sequence;
-        if (busy()) { queuedKind = type; queuedRequest = id; return "reload queued (" + id + ")"; }
+        if (busy()) {
+            if (queuedKind != null) throw new IllegalStateException("reload queue full; inspect the existing request");
+            queuedKind = type; queuedRequest = id; return "reload queued (" + id + ")";
+        }
         begin(type, null, id);
         return "reload requested (" + request + ")";
     }
@@ -139,6 +219,7 @@ public final class ReloadCoordinator {
         started = System.nanoTime(); kind = type; reason = "";
         refreshed = detached = preparedNative = preparedLua = oldDisposed = activated = candidateOwned = false;
         candidate = value;
+        deployedLua = publicationStarted = false;
         phase("preparing");
         future = CompletableFuture.supplyAsync(() -> {
             Path ownedCopy = null;
@@ -260,7 +341,9 @@ public final class ReloadCoordinator {
                                 atomicWrite(memory.resolve(folk.get("name").getAsString() + ".json"), folk.get("memory").toString());
                             }
                             if (kind.equals("native")) preflight(candidate.library, path);
-                            else atomicWrite(runtimeDirectory.resolve("lua-" + candidate.id + ".json"), candidate.bundle);
+                            else {
+                                atomicWrite(runtimeDirectory.resolve("lua-" + candidate.id + ".json"), candidate.bundle);
+                            }
                         } catch (Exception e) { throw new IllegalStateException(e); }
                     }, IO);
                     phase("activating");
@@ -270,9 +353,14 @@ public final class ReloadCoordinator {
                     if (!future.isDone()) return;
                     future.join();
                     if (kind.equals("lua")) {
-                        Wayfolk.commitLua(); acceptedLua = candidate.id; generation++; luaGeneration++;
-                        Wayfolk.resumeReload(); Folks.resume(); detached = false;
-                        phase("committed"); reason = "lua reloaded"; DevLog.info(reason + " (" + request + ")");
+                        if (deployedLua) {
+                            publicationStarted = true;
+                            future = CompletableFuture.runAsync(() -> {
+                                try { publishLuaBundle(candidate); }
+                                catch (Exception e) { throw new IllegalStateException(e); }
+                            }, IO);
+                            phase("publishing");
+                        } else commitLua();
                     } else {
                         if (!oldDisposed) {
                             Wayfolk.requestDispose(); oldDisposed = true; return;
@@ -284,6 +372,19 @@ public final class ReloadCoordinator {
                         Wayfolk.restoreState(snapshot, ++generation);
                         phase("restoring");
                     }
+                }
+                case "publishing" -> {
+                    if (!future.isDone()) return;
+                    future.join();
+                    commitLua();
+                }
+                case "restoring_lua_files" -> {
+                    if (!future.isDone()) return;
+                    future.join();
+                    luaBackup = null;
+                    publishingLua = false;
+                    Wayfolk.resumeReload(); Folks.resume(); detached = false;
+                    phase("rejected");
                 }
                 case "restoring" -> {
                     if (elapsedPhase() > 5_000) throw new IllegalStateException("native restoration deadline exceeded");
@@ -322,6 +423,12 @@ public final class ReloadCoordinator {
                 return;
             }
             Wayfolk.cancelLua();
+            if (deployedLua && luaBackup != null) {
+                future = CompletableFuture.runAsync(ReloadCoordinator::restoreLuaFiles, IO);
+                phase("restoring_lua_files");
+                return;
+            }
+            publishingLua = false;
             Wayfolk.resumeReload();
             Folks.resume(); detached = false;
             phase("rejected");
@@ -329,6 +436,22 @@ public final class ReloadCoordinator {
             reason += "; recovery pending: " + failure.getMessage();
         }
         DevLog.info("reload rejected (" + request + "): " + reason);
+    }
+
+    private static void commitLua() {
+        Wayfolk.commitLua(); acceptedLua = candidate.id; generation++; luaGeneration++;
+        Wayfolk.resumeReload(); Folks.resume(); detached = false;
+        phase("committed"); reason = "lua reloaded"; DevLog.info(reason + " (" + request + ")");
+        publishingLua = false;
+        sampledLua = acceptedLua;
+    }
+
+    private static void restoreLuaFiles() {
+        synchronized (LUA_FILES_LOCK) {
+            try {
+                publishLuaLink(luaBackup);
+            } catch (IOException e) { throw new IllegalStateException("Lua publication rollback failed", e); }
+        }
     }
 
     public static synchronized void rollbackTick() {
@@ -367,15 +490,33 @@ public final class ReloadCoordinator {
         return value;
     }
 
+    private record WriteAck(String ack, boolean ok, String error) {}
+    private static final java.util.concurrent.ConcurrentLinkedQueue<WriteAck> WRITE_ACKS = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /**
+     * Hands native writes to the IO thread. Writes carrying an ack (ownership)
+     * report their durable outcome back to native code on the server thread.
+     */
     private static void drainWrites() {
         if (activated) return;
         while (Wayfolk.pendingWrites() > 0) {
             JsonObject write = JsonParser.parseString(Wayfolk.takeWrite()).getAsJsonObject();
+            String ack = write.has("ack") ? write.get("ack").getAsString() : null;
             IO.execute(() -> {
-                try { atomicWrite(Path.of(write.get("path").getAsString()), write.get("contents").getAsString()); }
-                catch (IOException e) { DevLog.info("memory persistence failed: " + e.getMessage()); }
+                try {
+                    atomicWrite(Path.of(write.get("path").getAsString()), write.get("contents").getAsString());
+                    if (ack != null) WRITE_ACKS.add(new WriteAck(ack, true, ""));
+                } catch (IOException | RuntimeException e) {
+                    DevLog.info("persistence failed: " + e.getMessage());
+                    if (ack != null) WRITE_ACKS.add(new WriteAck(ack, false, String.valueOf(e.getMessage())));
+                }
             });
         }
+        for (WriteAck done = WRITE_ACKS.poll(); done != null; done = WRITE_ACKS.poll()) {
+            try { Wayfolk.writeCompleted(done.ack, done.ok, done.error); }
+            catch (RuntimeException e) { DevLog.info("write acknowledgement rejected: " + e.getMessage()); }
+        }
+        dev.monofuel.wayfolk.Wayfolk.ownershipResults();
     }
 
     private static void deleteLater(Path path) {
@@ -386,30 +527,53 @@ public final class ReloadCoordinator {
     }
 
     public static void chat(int id, String name, String text) {
-        if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, text));
-        else Wayfolk.onChat(id, name, text);
+        chat(id, name, text, "");
+    }
+
+    public static void chat(int id, String name, String text, String actor) {
+        if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, text, null, null, actor));
+        else Wayfolk.onPublicChat(id, name, text, actor);
+    }
+
+    public static void privateChat(String folk, int id, String name, String text, String recipient) {
+        if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, text, folk, recipient, recipient));
+        else Wayfolk.onPrivateChat(folk, id, name, text, recipient);
     }
 
     public static void playerJoined(int id, String name) {
-        if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, null));
-        else Wayfolk.playerJoined(id, name);
+        playerJoined(id, name, "");
+    }
+
+    /** Records a joined player with the server-authenticated UUID used for ownership. */
+    public static void playerJoined(int id, String name, String uuid) {
+        if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, null, null, null, uuid));
+        else if (uuid.isEmpty()) Wayfolk.playerJoined(id, name);
+        else Wayfolk.playerIdentity(id, name, uuid);
     }
 
     static void flushHumanEvents() {
         while (!HUMAN_EVENTS.isEmpty()) {
             HumanEvent event = HUMAN_EVENTS.remove();
-            if (event.text == null) Wayfolk.playerJoined(event.id, event.name);
-            else Wayfolk.onChat(event.id, event.name, event.text);
+            if (event.text == null) playerJoined(event.id, event.name, event.actor);
+            else if (event.folk != null) Wayfolk.onPrivateChat(event.folk, event.id, event.name, event.text, event.recipient);
+            else Wayfolk.onPublicChat(event.id, event.name, event.text, event.actor);
         }
     }
 
     public static synchronized void stop() {
         Folks.pause();
         watching = false;
+        if (publicationStarted && publishingLua) {
+            try { future.join(); }
+            catch (RuntimeException e) { DevLog.info("Lua publication interrupted: " + e.getMessage()); }
+            if (luaBackup != null && !phase.equals("committed")) restoreLuaFiles();
+        }
+        publishingLua = false;
         Wayfolk.requestQuiescence();
         int timeout = Integer.parseInt(System.getenv().getOrDefault("WAYFOLK_LLM_TIMEOUT_SECONDS", "30"));
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeout + 5);
         while (!Wayfolk.quiescent() && System.nanoTime() < deadline) {
+            drainWrites();
             try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
         }
         Wayfolk.requestDispose();

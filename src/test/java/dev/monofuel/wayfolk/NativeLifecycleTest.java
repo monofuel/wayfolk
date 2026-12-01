@@ -8,6 +8,12 @@ import java.nio.file.Path;
 import java.util.Comparator;
 
 public final class NativeLifecycleTest {
+    /** Waits up to the reload quiescence deadline; the chat worker may still be preloading facts. */
+    private static void awaitQuiescence() {
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (!Wayfolk.quiescent() && System.nanoTime() < deadline) Thread.onSpinWait();
+    }
+
     public static void main(String[] args) throws Exception {
         Path dir = Files.createTempDirectory("wayfolk-lifecycle-");
         Wayfolk.load(args[0]);
@@ -42,6 +48,7 @@ public final class NativeLifecycleTest {
                         Wayfolk.requestCheckpoint();
                         if (!Wayfolk.checkpointsReady()) throw new AssertionError("idle bot failed checkpoint");
                         Wayfolk.requestQuiescence();
+                        awaitQuiescence();
                         if (!Wayfolk.quiescent()) throw new AssertionError("idle workers not quiescent");
                         String snapshot = Wayfolk.exportState();
                         Wayfolk.requestDispose();
@@ -60,6 +67,7 @@ public final class NativeLifecycleTest {
                     }
                     Wayfolk.removeFolk("Wayfarer");
                     Wayfolk.requestQuiescence();
+                    awaitQuiescence();
                     if (!Wayfolk.quiescent()) throw new AssertionError("workers unexpectedly busy");
                     Wayfolk.requestDispose();
                     while (!Wayfolk.disposed()) Thread.onSpinWait();

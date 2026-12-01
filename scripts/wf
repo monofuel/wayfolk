@@ -13,6 +13,14 @@ case "${1:-}" in
   chat) post /chat "$(jq -nc --arg f "$2" --arg t "$3" '{from: $f, text: $t}')" ;;
   lua) post /lua "$(jq -nc --arg f "$2" --arg c "$3" '{folk: $f, code: $c}')" ;;
   reload) post "/reload/$2" '{}' ;;
+  mcp)
+    arguments="${3:-}"
+    if [[ -z "$arguments" ]]; then arguments='{}'; fi
+    jq -nc --arg tool "$2" --argjson args "$arguments" \
+      '{jsonrpc:"2.0",id:"wf",method:"tools/call",params:{name:$tool,arguments:$args}}' |
+      curl -sS --max-time 60 "http://127.0.0.1:${WAYFOLK_DEV_MCP_PORT:-25596}/mcp" \
+        -H 'Content-Type: application/json' --data-binary @-
+    ;;
   *) sed -n '2,5p' "$0" | sed 's/^# //'; exit 1 ;;
 esac
 echo

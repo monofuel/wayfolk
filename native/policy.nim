@@ -3,12 +3,18 @@
 
 import
   std/[base64, hashes, json, locks, math, monotimes, os, sequtils, sets, strutils, tables, times],
-  bridge, lua53, decide, navigation, boundedjson
+  bridge, lua53, decide, navigation, boundedjson, chattools, observations, ownership, memories
 from folks import nil
 
 const
   SaveMemoryEveryTicks = 100
   MaxQueryRadius = 24
+  ManagedBuildingIds = ["home", "storage_shed", "workshop", "bulk_store"]
+  BuildingEditsKey = "building_edits"
+  BuildingEditActions = ["break", "place"]
+  MaxBuildingEdits = 128
+  MaxBuildingEditActors = 8
+  PlayerUuidLength = 36
   EyeHeight = 1.62
   DefaultFiles = [
     ("lib.lua", staticRead("lua/lib.lua")),
@@ -24,7 +30,7 @@ type
   Event = object
     kind: EventKind
     senderId: int32
-    sender, text, key, choice: string
+    sender, text, key, choice, recipient, actor: string
     queryId: int
     results: string
 
@@ -60,7 +66,9 @@ type
 var
   luaDir: string
   folkByName: OrderedTable[string, Folk]
+  despawnedMemory: Table[string, JsonNode]
   playerNames: Table[int32, string]
+  publicRecipients: Table[string, seq[string]]
   blockNames, itemNames: seq[string]
   blockIds, itemIds: Table[string, int32]
   queries: seq[QueryReq]
@@ -83,6 +91,10 @@ var
   importQueue: seq[JsonNode]
   restoredWorld: seq[byte]
   logsOpen: bool
+  chatObservations: seq[Observation]
+  chatQueryIds: Table[int, tuple[observation: Observation, index: int]]
+  devResults: Table[int, string]
+  devSequence: int
 
 const
   ProfileEveryTicks = 1200
@@ -227,8 +239,14 @@ proc memoryDocument(text: string): JsonNode =
     raise newException(ValueError, "persistent memory must be an object")
 
 proc loadMemory(folk: Folk) =
+  ## Prefer the latest in-session state while its durable write may be in flight.
   folk.memory = newJObject()
   if luaDir == "":
+    return
+  if despawnedMemory.hasKey(folk.name):
+    folk.memory=despawnedMemory[folk.name].copy()
+    despawnedMemory.del(folk.name)
+    folk.memoryDirty=true
     return
   let path = memoryPath(folk.name)
   for candidate in [path, path & ".previous"]:
@@ -345,20 +363,87 @@ proc luaSwapSlots(L: PState): cint {.cdecl.} =
   cur.action.swapFrom = int8(clamp(L.toInt(1), 0, 35))
   cur.action.swapTo = int8(clamp(L.toInt(2), 0, 8))
 
+proc deliveryContext(folk: Folk): tuple[recipient,actor,sender:string] =
+  ## Keep event replies and resumable request updates in their original channel.
+  if folk.inChat: return (folk.activeChat.recipient,folk.activeChat.actor,folk.activeChat.sender)
+  let job=folk.memory{"__job"}
+  if job!=nil and job{"kind"}.getStr=="approach_player":
+    return (job{"payload","recipient"}.getStr,job{"payload","actor"}.getStr,job{"payload","sender"}.getStr)
+  if job!=nil and job{"kind"}.getStr=="request":
+    let id=job{"payload","id"}.getInt
+    let requests=folk.memory{"requests"}
+    if requests!=nil and requests.kind==JArray:
+      for request in requests:
+        if request{"id"}.getInt==id:
+          return (request{"recipient"}.getStr,request{"actor"}.getStr,request{"sender"}.getStr)
+
 proc luaSay(L: PState): cint {.cdecl.} =
   if L.toString(1).len > 4096: raise newException(ValueError, "chat message exceeds size limit")
+  var recipient=cur.deliveryContext().recipient
+  if L.kind(2)==TSTRING:
+    let key=L.toString(2)
+    var matched=false
+    let chats=cur.memory{"pending_chats"}
+    if chats!=nil and chats.kind==JArray:
+      for chat in chats:
+        if chat{"key"}.getStr==key:
+          recipient=chat{"recipient"}.getStr
+          matched=true
+          break
+    if not matched: raise newException(ValueError,"the pending chat reply context is unavailable")
   try:
-    folks.say(cur.name, L.toString(1))
+    folks.say(cur.name, L.toString(1), recipient)
   except CatchableError:
     discard
 
+proc luaNotifyRequester(L: PState): cint {.cdecl.} =
+  ## notifyRequester(id, text): send `text` on the original public or private
+  ## route recorded with remembered request `id`.
+  if L.toString(2).len > 4096: raise newException(ValueError, "chat message exceeds size limit")
+  let id = L.toInt(1)
+  let requests = cur.memory{"requests"}
+  if requests != nil and requests.kind == JArray:
+    for request in requests:
+      if request{"id"}.getInt == id:
+        try: folks.say(cur.name, L.toString(2), request{"recipient"}.getStr)
+        except CatchableError: discard
+        return 0
+  raise newException(ValueError, "the request reply route is unavailable")
+
 proc luaReply(L: PState): cint {.cdecl.} =
+  ## Request a conversational reply with optional message and activity context.
   if L.toString(1).len > 16_384: raise newException(ValueError, "reply hint exceeds size limit")
-  ## reply(hint?): ask the chat LLM for one line, steered by `hint`.
+  if L.toString(2).len > 4096: raise newException(ValueError, "reply message exceeds size limit")
   try:
-    folks.reply(cur.name, L.toString(1))
+    let context=cur.deliveryContext()
+    let access=L.toString(5)
+    if access notin ["","remember","forget"]: raise newException(ValueError,"invalid memory access")
+    let speakerAt=if L.kind(6)==TTABLE: $L.toJson(6) else: ""
+    if speakerAt.len>4096: raise newException(ValueError,"speaker observation exceeds size limit")
+    folks.reply(cur.name, L.toString(1), L.toString(2), L.kind(3) <= TNIL or L.toBool(3),
+      L.toBool(4),context.recipient,context.actor,access,context.sender,cur.memory{"display_name"}.getStr,speakerAt)
   except CatchableError:
     discard
+
+proc luaRecallLocation(L: PState): cint {.cdecl.} =
+  ## recallLocation(name, actor, private) -> {x,y,z,key,scope} or nil, reason.
+  ## Resolves a named place only from player-taught facts visible to that
+  ## speaker and channel, using the cached store without file IO; reasons are
+  ## "unknown", "no coordinates", "ambiguous", "pending" or "unavailable".
+  if L.toString(1).len > 128 or L.toString(2).len > 64:
+    raise newException(ValueError, "location lookup exceeds size limit")
+  var found: JsonNode
+  try:
+    found = memories.locate(memories.factsDirectory, cur.name, L.toString(2), L.toBool(3), L.toString(1))
+  except CatchableError as error:
+    log(cur.name & ": remembered location lookup failed: " & error.msg)
+    found = %*{"ok": false, "reason": "unavailable"}
+  if found{"ok"}.getBool:
+    L.pushJson(found)
+    return 1
+  L.pushnil()
+  L.pushstring(found{"reason"}.getStr)
+  2
 
 proc luaLog(L: PState): cint {.cdecl.} =
   if L.toString(1).len > 4096: raise newException(ValueError, "log message exceeds size limit")
@@ -376,7 +461,9 @@ proc luaStatus(L: PState): cint {.cdecl.} =
     discard
 
 proc luaDecide(L: PState): cint {.cdecl.} =
-  ## decide(key, instructions, options, state) -> true if a request was sent.
+  ## decide(key, instructions, options, state, extract?) -> true if a request was sent.
+  ## `extract.items` asks for at most that many typed item IDs and counts.
+  ## `extract.name` requests a bounded name, validated by the consuming skill.
   let key = L.toString(1)
   if key.len notin 1 .. 128 or cur.pending.len >= 16:
     raise newException(ValueError, "invalid decision key or too many pending decisions")
@@ -399,13 +486,44 @@ proc luaDecide(L: PState): cint {.cdecl.} =
   if job.options.len == 0:
     L.pushbool(false)
     return 1
+  if L.kind(5) == TTABLE:
+    discard L.getfield(5, "items")
+    let slots = L.toInt(-1)
+    L.pop()
+    discard L.getfield(5,"name")
+    job.nameField=L.toBool(-1)
+    L.pop()
+    if (slots==0 and not job.nameField) or slots<0 or slots>decide.MaxRequestedItems.int64:
+      raise newException(ValueError, "decision item extraction must request between one and " &
+        $decide.MaxRequestedItems & " items")
+    job.itemSlots = slots.int
   try:
     decide.ask(job)
     cur.pending.add key
     if cur.inChat: cur.decisionChats[key] = cur.activeChat
+    else:
+      let chats=cur.memory{"pending_chats"}
+      if chats!=nil and chats.kind==JArray:
+        for chat in chats:
+          let intent=chat{"key"}.getStr
+          if key==intent or key==intent.replace("intent:","chat_route:") or key==intent.replace("intent:","chat_verify:") or key==intent.replace("intent:","intent_args:"):
+            cur.decisionChats[key]=Event(kind:ekChat,senderId:chat{"senderId"}.getInt.int32,
+              sender:chat{"sender"}.getStr,text:chat{"text"}.getStr,key:chat{"messageKey"}.getStr,
+              recipient:chat{"recipient"}.getStr,actor:chat{"actor"}.getStr)
+            break
     L.pushbool(true)
   except CatchableError:
     L.pushbool(false)
+  1
+
+proc luaDecisionTimeout(L:PState):cint {.cdecl.} =
+  L.pushinteger((decide.timeoutSeconds()+10)*20)
+  1
+
+proc luaWallClock(L: PState): cint {.cdecl.} =
+  ## wallClock() -> Unix seconds. Unlike `tick`, it does not restart with
+  ## the server, so persisted ages stay meaningful across restarts.
+  L.pushinteger(getTime().toUnix)
   1
 
 proc luaFindBlocks(L: PState): cint {.cdecl.} =
@@ -457,12 +575,44 @@ proc luaInspect(L: PState): cint {.cdecl.} =
   ## Request block state and container contents at bounded world coordinates.
   L.enqueueInteraction("inspect", $(%*{"x": L.toInt(1), "y": L.toInt(2), "z": L.toInt(3)}))
 
+proc luaInspectInventory(L: PState): cint {.cdecl.} =
+  ## Request current carried stack metadata without changing the snapshot ABI.
+  L.enqueueInteraction("inventory", "")
+
+proc luaMinecraftPath(L: PState): cint {.cdecl.} =
+  ## Ask Minecraft's server-thread pathfinder for collision-aware walking nodes.
+  let payload=L.toJson(1)
+  if payload.kind!=JObject: raise newException(ValueError,"path query requires an object")
+  L.enqueueInteraction("path",$payload)
+
+proc luaRecipe(L: PState): cint {.cdecl.} =
+  ## Request fixed recipes for an exact item from the server's active recipe manager.
+  let payload = L.toJson(1)
+  if payload.kind != JObject or payload{"item"}.isNil or payload["item"].kind != JString:
+    raise newException(ValueError, "recipe query needs an exact item")
+  L.enqueueInteraction("recipe", $payload)
+
+proc luaCraftRecipe(L: PState): cint {.cdecl.} =
+  ## Request one batch of an exact crafting recipe using only listed carried items.
+  let payload = L.toJson(1)
+  if payload.kind != JObject or payload{"recipe"}.isNil or payload{"output"}.isNil or
+      payload{"use"}.isNil or payload["use"].kind != JObject:
+    raise newException(ValueError, "craft request needs a recipe, output and ingredient allowance")
+  L.enqueueInteraction("craft", $payload)
+
 proc luaInteract(L: PState): cint {.cdecl.} =
   ## Request a survival interaction; Java checks reach and the current block.
   let payload = L.toJson(1)
   if payload.kind != JObject:
     raise newException(ValueError, "world interaction must be an object")
   L.enqueueInteraction("interact", $payload)
+
+proc luaChooseName(L: PState): cint {.cdecl.} =
+  ## Ask the server to apply a name, retaining the bot's stable UUID and identity.
+  let name=L.toString(1)
+  if name.len notin 1..16 or not name.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
+    raise newException(ValueError,"name must be 1-16 letters, numbers or underscores")
+  L.enqueueInteraction("chooseName",name)
 
 proc setInt(L: PState, name: string, v: int64)
 
@@ -519,6 +669,9 @@ proc luaPlanRoute(L: PState): cint {.cdecl.} =
       L.pop()
       discard L.getfield(index, "block")
       terrain.blocks[(x, y, z)] = L.toString(-1)
+      L.pop()
+      discard L.getfield(index, "preferred")
+      if L.toBool(-1): terrain.preferred[(x,y,z)] = true
       L.pop(2)
     let route = navigation.planRoute(terrain, L.routeCell(3), L.coordinateNumber(4),
       L.coordinateNumber(5), clamp(L.toNumber(6, 1), 0.15, 4), clamp(L.toInt(7).int, 0, 3))
@@ -639,6 +792,52 @@ proc luaBlockNameAt(L: PState): cint {.cdecl.} =
   if i < 0: L.pushnil() else: L.pushstring(blockNames.shortName(gridBlock(i)))
   1
 
+proc luaOwnershipAuthority(L: PState): cint {.cdecl.} =
+  ## ownership.authority([actor]) -> "unowned", "owner", "delegate" or "none".
+  ## Without an argument it classifies the authenticated sender of the chat
+  ## event being handled; outside such an event the sender is unknown.
+  let actor=if L.kind(1)==TSTRING: L.toString(1) elif cur.inChat: cur.activeChat.actor else: ""
+  L.pushstring($ownership.authority(cur.name,actor))
+  1
+
+proc luaOwnershipSettled(L: PState): cint {.cdecl.} =
+  ## ownership.settled() -> true when no ownership change is waiting to be saved.
+  L.pushbool(ownership.quiescent())
+  1
+
+proc luaOwnershipOwner(L: PState): cint {.cdecl.} =
+  ## ownership.owner() -> the owner's player name, or nil for an unowned bot.
+  let record=ownership.record(cur.name)
+  if record.ownerUuid=="": L.pushnil() else: L.pushstring(record.ownerName)
+  1
+
+proc luaOwnershipChange(L: PState): cint {.cdecl.} =
+  ## ownership.change("grant"|"revoke", playerName) -> ok, message, targetUuid, pending.
+  ## The actor is the authenticated sender of the chat event being handled,
+  ## never a name or UUID supplied by Lua or the model. When `pending` is true
+  ## the message is empty: the bot replies on the same route after the change
+  ## is durably saved, or explains that it could not be saved.
+  let action=L.toString(1)
+  if action notin ["grant","revoke"]: raise newException(ValueError,"invalid ownership change")
+  var change: ChangeResult
+  if not cur.inChat or not ownership.validUuid(cur.activeChat.actor):
+    change=ChangeResult(message:"I couldn't confirm who asked for that; please ask me again.")
+  else:
+    try:
+      let route=ReplyRoute(origin:coChat,folk:cur.name,recipient:cur.activeChat.recipient)
+      change=if action=="grant": ownership.grant(cur.name,cur.activeChat.actor,L.toString(2),route)
+        else: ownership.revoke(cur.name,cur.activeChat.actor,L.toString(2),route)
+      if change.ok: log(cur.name & ": ownership " & action & " by " & cur.activeChat.actor & " target=" & change.target &
+        (if change.pending: " saving ticket=" & $change.ticket else: ""))
+    except CatchableError as error:
+      log(cur.name & ": ownership change failed: " & error.msg)
+      change=ChangeResult(message:"I couldn't save that change just now.")
+  L.pushbool(change.ok)
+  L.pushstring(change.message)
+  L.pushstring(change.target)
+  L.pushbool(change.pending)
+  4
+
 proc luaResetBudget(L: PState): cint {.cdecl.} =
   ## resetBudget(co): a fresh instruction budget for a coroutine about to be
   ## resumed. Coroutines keep the hook they were created with, and its count
@@ -652,7 +851,7 @@ proc guardCallback(fn: CFunction) =
     raise newException(ValueError, "Lua callback has no folk context")
   if cur.staging and fn notin [luaMemoryGet, luaMemoryKeys, luaBlockName,
       luaItemName, luaBlockId, luaItemId, luaBlockAt, luaBlockSolid,
-      luaBlockNameAt, luaResetBudget]:
+      luaBlockNameAt, luaResetBudget, luaOwnershipAuthority, luaOwnershipOwner]:
     raise newException(ValueError, "bootstrap may only read the snapshot and memory")
 
 callbackGuard = guardCallback
@@ -672,10 +871,14 @@ proc registerApi(L: PState) =
   L.register("craft", luaCraft)
   L.register("swapSlots", luaSwapSlots)
   L.register("say", luaSay)
+  L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
+  L.register("recallLocation", luaRecallLocation)
   L.register("log", luaLog)
   L.register("status", luaStatus)
   L.register("decide", luaDecide)
+  L.register("decisionTimeoutTicks", luaDecisionTimeout)
+  L.register("wallClock", luaWallClock)
   L.register("resetBudget", luaResetBudget)
   L.register("blockName", luaBlockName)
   L.register("itemName", luaItemName)
@@ -692,12 +895,23 @@ proc registerApi(L: PState) =
   L.setFn("region", luaRegion)
   L.setFn("inspect", luaInspect)
   L.setFn("interact", luaInteract)
+  L.setFn("recipe", luaRecipe)
+  L.setFn("craft", luaCraftRecipe)
+  L.setFn("chooseName",luaChooseName)
+  L.setFn("inventory",luaInspectInventory)
+  L.setFn("path",luaMinecraftPath)
   L.setglobal("query")
   L.createtable(0, 3)
   L.setFn("get", luaMemoryGet)
   L.setFn("set", luaMemorySet)
   L.setFn("keys", luaMemoryKeys)
   L.setglobal("memory")
+  L.createtable(0, 4)
+  L.setFn("authority", luaOwnershipAuthority)
+  L.setFn("owner", luaOwnershipOwner)
+  L.setFn("change", luaOwnershipChange)
+  L.setFn("settled", luaOwnershipSettled)
+  L.setglobal("ownership")
 
 # --- States and files ------------------------------------------------------
 
@@ -707,6 +921,8 @@ proc filePath(name: string): string =
 proc pushWorld(L: PState, playerCount: int)
 
 proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
+  ## Prepare and compile source in the empty VM before starting the unchanged
+  ## Lua execution budget.
   let L = newstate()
   if L == nil:
     return (nil, "could not allocate Lua state")
@@ -716,7 +932,21 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
   cur = context
   defer: cur = previous
   try:
-    L.budget()
+    var sources: seq[(string,string)]
+    for (name, fallback) in DefaultFiles:
+      var code = fallback
+      if name == "policy.lua" and folk.policyOverride != "":
+        code = folk.policyOverride
+      elif bundle != nil:
+        code = bundle[name].getStr()
+      elif activeBundle != nil:
+        code = activeBundle[name].getStr()
+      elif luaDir != "":
+        try:
+          code = readFile(filePath(name))
+        except IOError:
+          discard
+      sources.add (name,code)
     L.openSandbox()
     L.registerApi()
     if world != nil and folk.slot > 0:
@@ -731,20 +961,14 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
         L.setglobal(name.cstring)
       L.pushinteger(0)
       L.setglobal("tick")
-    for (name, fallback) in DefaultFiles:
-      var code = fallback
-      if name == "policy.lua" and folk.policyOverride != "":
-        code = folk.policyOverride
-      elif bundle != nil:
-        code = bundle[name].getStr()
-      elif activeBundle != nil:
-        code = activeBundle[name].getStr()
-      elif luaDir != "":
-        try:
-          code = readFile(filePath(name))
-        except IOError:
-          discard
-      let err = L.load(code, name)
+    # Compile in reverse so the first file's chunk ends up on top and runs first.
+    for i in countdown(sources.high, 0):
+      let err = L.compile(sources[i][1], sources[i][0])
+      if err != "":
+        raise newException(LuaError, sources[i][0] & ": " & err)
+    L.budget()
+    for (name,_) in sources:
+      let err = L.call(0)
       if err != "":
         raise newException(LuaError, name & ": " & err)
     for name in ["update", "on_chat", "on_decision", "on_query", "on_task_done"]:
@@ -752,6 +976,9 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
       L.pop()
       if kind != TFUNCTION and (name == "update" or kind != TNIL):
         raise newException(LuaError, name & " must be a function")
+    if bundle!=nil and folk.memory.hasKey("__transfer"):
+      if L.eval("reload_validate()")!="true":
+        raise newException(LuaError,"pending container transfer validation failed")
     L.budget(0)
     result = (L, "")
   except CatchableError as e:
@@ -776,6 +1003,7 @@ proc start*(dir: string) =
   if not logsOpen:
     logs.open()
     logsOpen = true
+  ownership.load(if dir == "": "" else: dir.parentDir)
   if luaDir == "":
     return
   createDir(luaDir)
@@ -802,11 +1030,16 @@ proc start*(dir: string) =
     activeBundle[name] = %(if fileExists(filePath(name)): readFile(filePath(name)) else: fallback)
 
 proc shutdown*() =
+  chatObservations.setLen(0)
+  devResults.clear()
+  devSequence = 0
+  chatQueryIds.clear()
   for folk in folkByName.values:
     folk.saveMemory()
     if folk.L != nil:
       folk.L.close()
   folkByName = default(OrderedTable[string, Folk])
+  despawnedMemory.clear()
   withLock eventLock:
     queries = @[]
     outstanding = default(Table[int, string])
@@ -818,6 +1051,7 @@ proc shutdown*() =
   cur = nil
   checkpointRequested = false
   playerNames = default(Table[int32, string])
+  publicRecipients.clear()
   blockNames = @[]
   itemNames = @[]
   blockIds = default(Table[string, int32])
@@ -825,22 +1059,29 @@ proc shutdown*() =
   importQueue = @[]
   restoredWorld = @[]
   luaDir = ""
+  ownership.reset()
   if logsOpen:
     while logs.tryRecv().dataAvailable: discard
     logs.close()
     logs = default(Channel[string])
     logsOpen = false
 
-proc addFolk*(name: string, entityId: int32) =
+proc addFolk*(name: string, entityId: int32, displayName="") =
+  ## Load state under a stable key and accept the server's authoritative name view.
   let folk = Folk(name: name, entityId: entityId)
   folk.loadMemory()
+  if displayName!="":
+    folk.memory["display_name"]= %displayName
+    folk.memoryDirty=true
   folk.rebuild()
   folkByName[name] = folk
 
 proc removeFolk*(name: string) =
+  ## Retire a controller without racing an immediate respawn against file IO.
   if name in folkByName:
     let folk = folkByName[name]
     folk.saveMemory()
+    if luaDir!="": despawnedMemory[name]=folk.memory.copy()
     if folk.L != nil:
       folk.L.close()
     folkByName.del(name)
@@ -860,15 +1101,207 @@ proc playerJoined*(id: int32, name: string) =
   withLock eventLock:
     playerNames[id] = name
 
-proc heard*(senderId: int32, sender, text: string) =
-  ## A human said something; every folk gets an `on_chat` event.
+proc playerIdentity*(uuid, name: string) =
+  ## Record a server-authenticated player name for ownership delegation.
+  ownership.notePlayer(uuid, name)
+
+proc ownershipWritten*(ack: string, ok: bool, error = ""): seq[Completion] =
+  ## Apply a durable ownership write result on the server thread. Chat
+  ## changes are answered on their original route now; command completions
+  ## are returned for the host to deliver to the command source.
+  if not ok: log("ownership write failed: " & error)
+  for completion in ownership.complete(ack, ok, error):
+    log("ownership change " & $completion.ticket & (if completion.ok: " saved" else: " not saved"))
+    if completion.route.origin == coChat:
+      folks.say(completion.route.folk, completion.message, completion.route.recipient)
+    else: result.add completion
+
+proc addressWord(word:string):string =
+  word.strip(chars={'\x00'..'\xff'}-{'a'..'z','A'..'Z','0'..'9','_','@'}).toLowerAscii
+
+proc addressNotice(actor,message:string,candidates:seq[string]) =
+  var bot=ownership.ownedBot(actor)
+  if bot notin folkByName:
+    if candidates.len>0: bot=candidates[0]
+    else:
+      for name in folkByName.keys: bot=name; break
+  if bot in folkByName: folks.say(bot,message)
+
+proc namedBots(word: string): seq[string] =
+  ## Stable names are ordinary game addresses. Free-form display nicknames
+  ## require @: a nickname such as an English auxiliary is otherwise just
+  ## speech, never evidence to reroute/cache another player's bot.
+  let name=word.strip(chars={'\x00'..'\xff'}-{'a'..'z','A'..'Z','0'..'9','_'}).toLowerAscii
+  for identity in folkByName.keys:
+    if identity.toLowerAscii==name: return @[identity]
+  if not word.startsWith("@"): return
+  for identity,folk in folkByName:
+    if name!="" and folk.memory{"display_name"}.getStr.toLowerAscii==name: result.add identity
+
+proc publicAudience(actor, text: string): seq[string] =
+  ## Resolve addresses before creating a bot's chat job. The audience is sticky
+  ## until a different explicit bot/group address or removal; private messages
+  ## do not switch it. With no saved audience (including cold startup), use the
+  ## speaker's own bot. Hot reload retains it. Selection never grants authority.
+  let words=text.strip.replace(","," ").replace(":"," ").replace("&"," and ").splitWhitespace
+  var i=0
+  while i<words.len and namedBots(words[i]).len==0 and
+      addressWord(words[i]) in ["hey","hi","hello","please","can","could","would","will"]: inc i
+  if i<words.len:
+    let word=addressWord(words[i])
+    let next=if i+1<words.len:addressWord(words[i+1]) else:""
+    let third=if i+2<words.len:addressWord(words[i+2]) else:""
+    let collective=word in ["everyone","everybody","bots"] or
+      (word in ["all","both"] and (next in ["bots","you"] or (next=="of" and third=="you"))) or
+      (word=="you" and next in ["two","all","both"])
+    if collective:
+      for name in folkByName.keys: result.add name
+    else:
+      while i<words.len:
+        let matches=namedBots(words[i])
+        if matches.len>1:
+          addressNotice(actor,"Several bots use that name. Please use /tell with a unique bot name: " & matches.join(", ") & ".",matches)
+          return @[]
+        if matches.len==0:
+          if words[i].startsWith("@"):
+            addressNotice(actor,"I couldn't find that bot. Try its Minecraft name or @nickname.",@[])
+            return @[]
+          break
+        if matches[0] notin result: result.add matches[0]
+        inc i
+        if i<words.len and addressWord(words[i])=="and": inc i
+  if result.len==0 and ownership.validUuid(actor):
+    for name in publicRecipients.getOrDefault(actor):
+      if name in folkByName: result.add name
+    if result.len==0:
+      let own=ownership.ownedBot(actor)
+      if own in folkByName: result.add own
+  if result.len>0 and ownership.validUuid(actor): publicRecipients[actor]=result
+  # Standalone/unowned worlds and legacy callers keep public interaction.
+  # Per-bot owner/delegate checks remain authoritative after routing.
+  if result.len==0:
+    for name in folkByName.keys: result.add name
+
+proc heard*(senderId: int32, sender, text: string, actor="") =
+  ## Route public chat without sending one player's task to unrelated bots.
+  ownership.notePlayer(actor, sender)
   withLock eventLock:
     playerNames[senderId] = sender
     let messageKey = "chat:" & $getMonoTime().ticks & ":" & $nextQueryId
     inc nextQueryId
-    for folk in folkByName.values:
+    for name in publicAudience(actor,text):
+      let folk=folkByName[name]
       folk.events.add Event(kind: ekChat, senderId: senderId,
-        sender: sender, text: text, key: messageKey)
+        sender: sender, text: text, key: messageKey,actor:actor)
+
+proc heardPrivate*(folkName: string, senderId: int32, sender, text, recipient: string) =
+  ## Enqueue a private message only for the named bot, retaining its reply route.
+  if recipient.len!=36: raise newException(ValueError,"private chat needs a player UUID")
+  if folkName notin folkByName: raise newException(ValueError,"private message target is not a live bot")
+  ownership.notePlayer(recipient, sender)
+  withLock eventLock:
+    playerNames[senderId]=sender
+    let key="whisper:" & $getMonoTime().ticks & ":" & $nextQueryId
+    inc nextQueryId
+    folkByName[folkName].events.add Event(kind:ekChat,senderId:senderId,sender:sender,text:text,key:key,recipient:recipient,actor:recipient)
+
+proc jsonCoordinate(node: JsonNode, field: string): (bool, int) =
+  ## Read an integral coordinate field from a memory object.
+  let value = node{field}
+  if value != nil and value.kind == JInt: return (true, value.getInt())
+  if value != nil and value.kind == JFloat and value.getFloat() == floor(value.getFloat()):
+    return (true, value.getFloat().int)
+  (false, 0)
+
+proc managedBuildingAt(memory: JsonNode, x, y, z: int): string =
+  ## Name the managed bot building whose maintained cells include a position,
+  ## or return an empty string. Maintained cells are the floor and roof
+  ## layers, the wall ring and the furnished layer inside the recorded
+  ## footprint; the human's own house is never managed.
+  let buildings = memory{"settlement", "buildings"}
+  if buildings == nil or buildings.kind != JObject: return ""
+  for id in ManagedBuildingIds:
+    let box = buildings{id, "footprint"}
+    if box == nil or box.kind != JObject: continue
+    var bounds: array[6, int]
+    var complete = true
+    for i, field in ["x0", "x1", "z0", "z1", "y0", "y1"]:
+      let (ok, value) = box.jsonCoordinate(field)
+      if ok: bounds[i] = value else: complete = false
+    if not complete: continue
+    let (x0, x1, z0, z1, y0, y1) = (bounds[0], bounds[1], bounds[2], bounds[3], bounds[4], bounds[5])
+    if x notin x0 .. x1 or z notin z0 .. z1 or y notin y0 .. y1: continue
+    let ring = x == x0 or x == x1 or z == z0 or z == z1
+    if ring or y == y0 or y == y0 + 1 or y == y1: return id
+
+proc markBuildingOverflow(edits: JsonNode, id: string) =
+  ## Count an edit that could not be recorded; the building then needs review.
+  if not edits.hasKey("overflow") or edits["overflow"].kind != JObject:
+    edits["overflow"] = newJObject()
+  edits["overflow"][id] = %(edits["overflow"]{id}.getInt(0) + 1)
+
+proc recordBuildingEdit*(folkName, actor: string, x, y, z: int32, action: string) =
+  ## Record an authoritative human block edit for a bot's managed buildings.
+  ## Java forwards break/place events from non-bot players in the bot's level;
+  ## edits outside managed building cells are ignored. Records persist in
+  ## the bot's memory under `building_edits` and are never evicted: past the
+  ## bound, or when memory is full, the building is marked as overflowed.
+  ## The `overflow` action marks every managed building after lost events.
+  if action notin BuildingEditActions and action != "overflow":
+    raise newException(ValueError, "unknown building edit action: " & action)
+  if action != "overflow" and actor.len != PlayerUuidLength:
+    raise newException(ValueError, "building edits need the player's UUID")
+  let live = folkName in folkByName
+  if not live and not despawnedMemory.hasKey(folkName): return
+  let memory = if live: folkByName[folkName].memory else: despawnedMemory[folkName]
+  var ids: seq[string]
+  if action == "overflow":
+    for id in ManagedBuildingIds:
+      if memory{"settlement", "buildings", id, "footprint"} != nil: ids.add id
+  else:
+    let id = memory.managedBuildingAt(x.int, y.int, z.int)
+    if id != "": ids.add id
+  if ids.len == 0: return
+  var candidate = memory.copy()
+  if not candidate.hasKey(BuildingEditsKey) or candidate[BuildingEditsKey].kind != JObject:
+    candidate[BuildingEditsKey] = newJObject()
+  let edits = candidate[BuildingEditsKey]
+  # Lua writes an empty table back as an object, so normalize each field.
+  if not edits.hasKey("actors") or edits["actors"].kind != JArray: edits["actors"] = newJArray()
+  for field in ["cells", "overflow"]:
+    if not edits.hasKey(field) or edits[field].kind != JObject: edits[field] = newJObject()
+  if action == "overflow":
+    for id in ids: edits.markBuildingOverflow(id)
+  else:
+    let key = $x & "," & $y & "," & $z
+    var actorIndex = -1
+    for i, known in edits["actors"].elems:
+      if known.getStr() == actor: actorIndex = i
+    if actorIndex < 0 and edits["actors"].len < MaxBuildingEditActors:
+      edits["actors"].add %actor
+      actorIndex = edits["actors"].len - 1
+    if actorIndex < 0 or (not edits["cells"].hasKey(key) and edits["cells"].len >= MaxBuildingEdits):
+      edits.markBuildingOverflow(ids[0])
+    else:
+      edits["cells"][key] = %(ids[0] & "|" & action & "|" & $actorIndex)
+  var accepted: JsonNode
+  try:
+    accepted = memoryDocument($candidate)
+  except ValueError:
+    # Memory is full: keep only an overflow count so the building is reviewed.
+    candidate = memory.copy()
+    if not candidate.hasKey(BuildingEditsKey) or candidate[BuildingEditsKey].kind != JObject:
+      candidate[BuildingEditsKey] = newJObject()
+    for id in ids: candidate[BuildingEditsKey].markBuildingOverflow(id)
+    accepted = memoryDocument($candidate)
+  if live:
+    folkByName[folkName].memory = accepted
+    folkByName[folkName].memoryDirty = true
+  else:
+    despawnedMemory[folkName] = accepted
+    if luaDir != "":
+      writes.add $(%*{"path": memoryPath(folkName), "contents": $accepted})
+  log(folkName & ": recorded human " & action & " in " & ids.join(", ") & " at " & $x & "," & $y & "," & $z)
 
 proc deliverDecision*(d: Decision) =
   if d.generation != 0 and d.generation != generation:
@@ -880,10 +1313,11 @@ proc deliverDecision*(d: Decision) =
   if i >= 0:
     folk.pending.delete(i)
   if d.error != "":
-    folk.decisionChats.del(d.key)
     log(d.folk & ": decide(" & d.key & ") failed: " & d.error)
   withLock eventLock:
-    folk.events.add Event(kind: ekDecision, key: d.key, choice: (if d.error == "": d.choice else: ""))
+    folk.events.add Event(kind: ekDecision, key: d.key, choice: (if d.error == "": d.choice else: ""),
+      results: (if d.error == "" or d.details.startsWith("{"): d.details
+        else: $(%*{"provider_error":d.error[0..<min(d.error.len,1024)]})))
 
 proc pendingQueries*(): int =
   withLock eventLock:
@@ -895,11 +1329,142 @@ proc takeQuery*(): QueryReq =
       result = queries[0]
       queries.delete(0)
 
+proc discardChatObservations() =
+  ## Drop only read queries whose chat worker has finished or been disposed.
+  for id in chatQueryIds.keys: outstanding.del(id)
+  withLock eventLock:
+    queries.keepItIf(it.id notin chatQueryIds)
+  chatQueryIds.clear()
+  chatObservations.setLen(0)
+  devResults.clear()
+
+proc devInspect*(folkName, name, arguments: string): int =
+  if chatObservations.len >= 64: raise newException(ValueError, "observation queue full")
+  if folkName notin folkByName or world == nil: raise newException(ValueError, "no current folk snapshot")
+  let folk = folkByName[folkName]
+  if folk.slot == 0: raise newException(ValueError, "no current folk snapshot")
+  var inventory = newJArray()
+  for i in 0..<InventorySize:
+    let count = world.read[:int32](folk.slot+FolkInventory+i*8+4)
+    if count > 0:
+      inventory.add %*{"slot":i,"item":itemNames.shortName(world.read[:int32](folk.slot+FolkInventory+i*8)),"count":count}
+  let position = %*{"x":world.read[:float64](folk.slot+FolkPosX),"y":world.read[:float64](folk.slot+FolkPosY),"z":world.read[:float64](folk.slot+FolkPosZ)}
+  dec devSequence
+  let request = ToolRequest(id:devSequence, folk:folkName, name:name, arguments:arguments,
+    generation:generation, deadline:getMonoTime().ticks+10_000_000_000)
+  let observation = beginObservation(request, folk.memory, inventory, position, tickNow)
+  if observation.queries.len == 0: devResults[request.id] = $finishObservation(observation, tickNow)
+  else: chatObservations.add observation
+  request.id
+
+proc devInspectResult*(id: int): string =
+  if devResults.hasKey(id):
+    result = devResults[id]
+    devResults.del(id)
+
+proc devInspectCancel*(id: int) =
+  devResults.del(id)
+  var ids: seq[int]
+  for queryId, item in chatQueryIds:
+    if item.observation.request.id == id: ids.add queryId
+  for queryId in ids:
+    chatQueryIds.del(queryId)
+    outstanding.del(queryId)
+  withLock eventLock: queries.keepItIf(it.id notin ids)
+  chatObservations.keepItIf(it.request.id != id)
+
+proc devSignals*(): string =
+  var value = newJObject()
+  for name, folk in folkByName:
+    var node = newJObject()
+    for key in ["requests", "capability_requests", "request_report", "cleanup_blocked"]:
+      if folk.memory.hasKey(key): node[key] = folk.memory[key].copy()
+    if folk.memory.hasKey("homestead_blocked") and folk.memory["homestead_blocked"].kind == JObject:
+      var blockers = newJObject()
+      for choice, blocked in folk.memory["homestead_blocked"]:
+        if blocked.kind == JObject:
+          var detail = newJObject()
+          if blocked.hasKey("reason"): detail["reason"] = blocked["reason"].copy()
+          blockers[choice] = detail
+      node["homestead_blocked"] = blockers
+    if folk.lastError != "": node["runtime_failure"] = %folk.lastError
+    value[name] = node
+  $value
+
+proc observationReply(request: ToolRequest, value: JsonNode) =
+  if request.id < 0: devResults[request.id] = $value
+  else: chattools.respond(request, value)
+
+proc processChatTools() =
+  ## Dispatch bounded read requests without touching Lua jobs or player actions.
+  for request in chattools.poll():
+    if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
+    try:
+      if request.folk notin folkByName: raise newException(ValueError,"the bot is no longer in this world")
+      let folk=folkByName[request.folk]
+      if world==nil or folk.slot==0: raise newException(ValueError,"a current world snapshot is unavailable")
+      var inventory=newJArray()
+      for i in 0..<InventorySize:
+        let count=world.read[:int32](folk.slot+FolkInventory+i*8+4)
+        if count>0:
+          inventory.add %*{"slot":i,"item":itemNames.shortName(world.read[:int32](folk.slot+FolkInventory+i*8)),"count":count}
+      let position= %*{"x":world.read[:float64](folk.slot+FolkPosX),"y":world.read[:float64](folk.slot+FolkPosY),"z":world.read[:float64](folk.slot+FolkPosZ)}
+      let observation=beginObservation(request,folk.memory,inventory,position,tickNow)
+      if observation.queries.len==0: chattools.respond(request,finishObservation(observation,tickNow))
+      else: chatObservations.add observation
+    except CatchableError as error:
+      log("chat read tool failed: " & error.msg & "\n" & error.getStackTrace())
+      chattools.respond(request,%*{"ok":false,"complete":false,"error":error.msg})
+  var dispatched=0
+  var remaining: seq[Observation]
+  for observation in chatObservations:
+    if observation.request.generation!=generation or getMonoTime().ticks>=observation.request.deadline:
+      if observation.request.id < 0:
+        devResults[observation.request.id] = $(%*{"ok":false,"error":"observation expired or generation changed","complete":false})
+      var discardIds: seq[int]
+      for id,item in chatQueryIds:
+        if item.observation==observation: discardIds.add id
+      for id in discardIds:
+        chatQueryIds.del(id)
+        outstanding.del(id)
+      withLock eventLock:
+        queries.keepItIf(it.id notin discardIds)
+      continue
+    if observation.cursor==observation.queries.len and observation.waiting==0:
+      try: observationReply(observation.request,finishObservation(observation,tickNow))
+      except CatchableError as error:
+        log("chat observation failed: " & error.msg & "\n" & error.getStackTrace())
+        observationReply(observation.request,%*{"ok":false,"complete":false,"error":error.msg})
+      continue
+    while observation.cursor<observation.queries.len and dispatched<4 and queries.len<64:
+      let id=nextQueryId
+      inc nextQueryId
+      let index=observation.cursor
+      withLock eventLock:
+        let kind=if observation.itemValidation and index==observation.queries.high: "recipe" else: observation.queryKind
+        queries.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: $observation.queries[index])
+        outstanding[id]=observation.request.folk
+      chatQueryIds[id]=(observation,index)
+      inc observation.cursor
+      inc observation.waiting
+      inc dispatched
+    remaining.add observation
+  chatObservations=remaining
+
 proc queryResult*(id: int, folkName, results: string) =
   ## Java's answer to a query: "x,y,z;x,y,z".
   if folkName notin folkByName or outstanding.getOrDefault(id) != folkName:
     return
   outstanding.del(id)
+  if id in chatQueryIds:
+    let item=chatQueryIds[id]
+    chatQueryIds.del(id)
+    try: item.observation.answers[item.index]=parseBoundedJson(results,65_536,16,8192)
+    except CatchableError as error:
+      log("invalid chat observation: " & error.msg)
+      item.observation.answers[item.index]= %*{"ok":false,"error":"invalid world observation"}
+    dec item.observation.waiting
+    return
   withLock eventLock:
     folkByName[folkName].events.add Event(kind: ekQuery, queryId: id, results: results)
 
@@ -971,6 +1536,7 @@ proc commitLua*() =
   inc generation
   decide.setGeneration(generation)
   folks.setGeneration(generation)
+  discardChatObservations()
   outstanding.clear()
   queries.setLen(0)
   for name, folk in folkByName.mpairs:
@@ -998,9 +1564,11 @@ proc reloadLua*(): string =
 proc exportState*(): JsonNode =
   if not checkpointsReady():
     raise newException(ValueError, "bots have not reached checkpoints")
+  discardChatObservations()
   result = %*{"bundle": activeBundle, "folks": [], "players": [],
     "blocks": blockNames, "items": itemNames, "nextQueryId": nextQueryId,
-    "directory": luaDir, "writes": writes, "world": ""}
+    "directory": luaDir, "writes": writes, "despawnedMemory":despawnedMemory,"world": "",
+    "publicRecipients":publicRecipients}
   if world != nil:
     var bytes = newSeq[byte](WorldBufferSize)
     copyMem(bytes[0].addr, world, bytes.len)
@@ -1011,6 +1579,7 @@ proc exportState*(): JsonNode =
       "pending": folk.pending, "decisionChats": folk.decisionChats}
   for id, name in playerNames:
     result["players"].add %*{"id": id, "name": name}
+  result["ownership"] = ownership.exportState()
 
 proc importState*(node: JsonNode) =
   if not logsOpen:
@@ -1021,12 +1590,22 @@ proc importState*(node: JsonNode) =
     activeBundle = newJObject()
     for (name, code) in DefaultFiles: activeBundle[name] = %code
   luaDir = node["directory"].getStr()
+  despawnedMemory=if node.hasKey("despawnedMemory"):node["despawnedMemory"].to(Table[string,JsonNode]) else:default(Table[string,JsonNode])
   setNames(0, node["blocks"].to(seq[string]).join("\n"))
   setNames(1, node["items"].to(seq[string]).join("\n"))
   for value in node["players"]:
     playerNames[value["id"].getInt().int32] = value["name"].getStr()
   nextQueryId = node["nextQueryId"].getInt()
   writes = node["writes"].to(seq[string])
+  publicRecipients.clear()
+  let recipients=node{"publicRecipients"}
+  if recipients!=nil and recipients.kind==JObject:
+    for actor,name in recipients:
+      if ownership.validUuid(actor) and name.kind==JArray:
+        for identity in name:
+          if identity.kind==JString: publicRecipients.mgetOrPut(actor,@[]).add identity.getStr
+  if node.hasKey("ownership"): ownership.importState(node["ownership"])
+  else: ownership.load(if luaDir == "": "" else: luaDir.parentDir)
   importQueue = node["folks"].elems
   if node["world"].getStr() != "":
     let decoded = decode(node["world"].getStr())
@@ -1161,6 +1740,8 @@ proc pushWorld(L: PState, playerCount: int) =
   L.setInt("id", cur.entityId)
   L.pushstring(cur.name)
   L.setfield(-2, "name")
+  L.pushstring(cur.memory{"display_name"}.getStr(cur.name))
+  L.setfield(-2,"displayName")
   L.setNum("x", folkF64(FolkPosX))
   L.setNum("y", folkF64(FolkPosY))
   L.setNum("z", folkF64(FolkPosZ))
@@ -1309,13 +1890,21 @@ proc runFolk(folk: Folk, playerCount: int) =
         L.pushstring(e.sender)
         L.pushstring(e.text)
         L.pushstring(e.key)
-        discard folk.callGlobal("on_chat", 4)
+        L.pushstring(e.recipient)
+        L.pushstring(e.actor)
+        discard folk.callGlobal("on_chat", 6)
         folk.inChat = false
     of ekDecision:
+      if folk.decisionChats.hasKey(e.key):
+        folk.activeChat=folk.decisionChats[e.key]
+        folk.inChat=true
       if L.prepare("on_decision"):
         L.pushstring(e.key)
         L.pushstring(e.choice)
-        discard folk.callGlobal("on_decision", 2)
+        if e.results.startsWith("{"): L.pushJson(parseBoundedJson(e.results, 16_384, 8, 512))
+        else: L.pushnil()
+        discard folk.callGlobal("on_decision", 3)
+      folk.inChat=false
       folk.decisionChats.del(e.key)
     of ekQuery:
       if L.prepare("on_query"):
@@ -1380,6 +1969,7 @@ proc tick*(worldBuf, actions: Buffer) =
   timed(0):
     for d in decide.poll():
       deliverDecision(d)
+  memories.poll()
   inc profileTicks
   if profileTicks >= ProfileEveryTicks:
     var line = "profile per tick:"
@@ -1417,3 +2007,4 @@ proc tick*(worldBuf, actions: Buffer) =
         action = folk.action
         break
     writeAction(actions, i, action)
+  processChatTools()

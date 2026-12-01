@@ -2,54 +2,64 @@
 
 import
   std/[json, locks, math, options, os, strutils, tables],
-  openai_leap, modelgate, boundedjson
+  openai_leap, modelgate, modelconfig, boundedjson
 
 const
-  DefaultBaseUrl = "http://10.11.2.22:1234/v1"
-  DefaultModel = "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0"
   DefaultRoadModel = "kev-4b"
   DefaultReasoning = "none"
+  DefaultIntentReasoning = "none"
+  MaxRequestedItems* = 8
+  MaxRequestedCount* = 64
+  ChoiceOutputTokens = 256
 
 type
   DecisionJob* = object
     stop: bool
     folk*, key*, instructions*, state*: string
     options*: seq[tuple[key, description: string]]
+    itemSlots*: int
+    nameField*: bool
     generation*: int
 
   Decision* = object
-    folk*, key*, choice*, error*: string
+    folk*, key*, choice*, error*, details*: string
     generation*: int
 
-  Config = tuple[baseUrl, apiKey, model, roadModel, reasoning: string, timeout: int]
+  Config = tuple[baseUrl, systemOneBaseUrl, apiKey, systemOneApiKey, model, roadModel, chatRouteModel, reasoning, intentReasoning: string, timeout: int, chatWorker: bool]
 
 var
-  jobs: Channel[DecisionJob]
+  jobs, chatJobs: Channel[DecisionJob]
   results: Channel[Decision]
-  worker: Thread[Config]
+  worker, chatWorker: Thread[Config]
   running: bool
-  gate: ModelGate
+  gate, chatGate: ModelGate
+  configuredTimeout = 30
   generation* = 1
 
 gate.initialize()
+chatGate.initialize()
 
 proc `%`(value: tuple[key, description: string]): JsonNode =
   %*{"key": value.key, "description": value.description}
 
-proc requestBody(cfg: Config, job: DecisionJob): string =
-  var keys = newJArray()
+proc requestBody*(model, reasoning: string, job: DecisionJob): string =
+  ## Build a structured chat-completion decision, with requested items when the job asks for them.
+  # Keep offered-key validation in parseDecision: local enum-constrained decoding
+  # selected the first option for unrelated requests in the permutation check.
   var described = ""
+  var keys = newJArray()
   for (key, desc) in job.options:
     keys.add %key
     described.add "- " & key & ": " & desc & "\n"
   var body = %*{
-    "model": cfg.model,
-    "max_tokens": 256, "temperature": 0.0,
+    "model": model,
+    "max_tokens": model.outputTokens(if reasoning == "none": ChoiceOutputTokens else: RoutedOutputTokens),
+    "temperature": 0.0,
     "messages": [
       {"role": "system", "content": "You make decisions for " & job.folk &
-        ", a player in a Minecraft world. " & job.instructions},
-      {"role": "user", "content": job.state & "\n\nOptions:\n" & described &
-        "\nPick one option."}
+        ", a player in a Minecraft world. " & job.instructions &
+        "\nChoose the exact key of the option matching this decision.\nOptions:\n" & described},
+      {"role": "user", "content": job.state}
     ],
     "response_format": {
       "type": "json_schema",
@@ -60,17 +70,92 @@ proc requestBody(cfg: Config, job: DecisionJob): string =
           "type": "object",
           "additionalProperties": false,
           "required": ["choice"],
-          "properties": {"choice": {"type": "string", "enum": keys}}
+          "properties": {"choice": {"type": "string", "maxLength": 64}}
         }
       }
     }
   }
-  if cfg.reasoning != "":
-    body["reasoning_effort"] = %cfg.reasoning
+  if not (job.key.startsWith("intent:") or job.key.startsWith("intent_args:") or job.key.startsWith("chat_verify:")):
+    body["response_format"]["json_schema"]["schema"]["properties"]["choice"]["enum"] = keys
+  if job.itemSlots > 0:
+    let schema = body["response_format"]["json_schema"]["schema"]
+    schema["required"].add %"items"
+    schema["properties"]["items"] = %*{
+      "type": "array", "maxItems": job.itemSlots,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "count"],
+        "properties": {
+          "item": {"type": "string"},
+          "count": {"type": "integer", "minimum": 1, "maximum": MaxRequestedCount}
+        }
+      }
+    }
+  if job.nameField:
+    let schema=body["response_format"]["json_schema"]["schema"]
+    schema["required"].add %"name"
+    schema["properties"]["name"]= %*{"type":"string","maxLength":64}
+  if reasoning != "":
+    body["reasoning_effort"] = %reasoning
   $body
+
+proc intentReasoning*(): string =
+  ## Reasoning for human action requests; explicit overrides win over the default.
+  getEnv("WAYFOLK_INTENT_REASONING", getEnv("WAYFOLK_DECIDE_REASONING", DefaultIntentReasoning))
+
+proc decisionReasoning(cfg: Config, job: DecisionJob): string =
+  ## Human action requests need more deliberation than background choices.
+  if job.key.startsWith("intent:") or job.key.startsWith("intent_args:") or job.key.startsWith("chat_verify:"):
+    cfg.intentReasoning
+  else: cfg.reasoning
+
+proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: string] =
+  ## Validate a structured decision and its requested items without trusting their registry identity.
+  let parsed = parseBoundedJson(content, 16_384, 16, 256)
+  if parsed.kind != JObject or parsed{"choice"}.isNil or parsed["choice"].kind != JString:
+    raise newException(ValueError, "decision model returned no choice")
+  result.choice = parsed["choice"].getStr
+  var offered=false
+  for option in job.options:
+    if option[0]==result.choice: offered=true
+  if not offered: raise newException(ValueError,"decision model selected an action that was not offered: " & result.choice)
+  var details=newJObject()
+  if job.nameField:
+    let name=parsed{"name"}
+    if name.isNil or name.kind!=JString or name.getStr.len>64:
+      raise newException(ValueError,"decision model omitted a bounded name")
+    details["name"]= %name.getStr.strip
+    result.details= $details
+
+  if job.itemSlots <= 0: return
+  let items = parsed{"items"}
+  if items.isNil or items.kind != JArray:
+    raise newException(ValueError, "decision model omitted requested items")
+  if items.len > job.itemSlots:
+    raise newException(ValueError, "decision model returned too many requested items")
+  var
+    valid = newJArray()
+    malformed = 0
+  for entry in items:
+    let
+      item = if entry.kind == JObject: entry{"item"} else: nil
+      count = if entry.kind == JObject: entry{"count"} else: nil
+    var name = if not item.isNil and item.kind == JString: item.getStr.strip else: ""
+    if name.startsWith("minecraft:"): name = name[10 .. ^1]
+    if name.len notin 1 .. 64 or not name.allCharsInSet({'a' .. 'z', '0' .. '9', '_'}) or
+        count.isNil or count.kind != JInt or count.getInt notin 1 .. MaxRequestedCount:
+      inc malformed
+      continue
+    valid.add %*{"item": name, "count": count.getInt}
+  details["items"]=valid
+  details["malformed"]= %malformed
+  result.details = $details
 
 proc systemOneChoice(api: OpenAiApi, cfg: Config, job: DecisionJob): string =
   ## Request an offered choice through the decision model API.
+  if job.itemSlots > 0 or job.nameField:
+    raise newException(ValueError, "requested items need a structured chat-completion decision model")
   var
     criteria = newJObject()
     questions: OrderedTable[string, SystemOneQuestion]
@@ -100,130 +185,194 @@ proc systemOneChoice(api: OpenAiApi, cfg: Config, job: DecisionJob): string =
       raise newException(ValueError, "decision model probabilities do not sum to one")
   answer.choice.get
 
-proc answer(api: OpenAiApi, config: Config, job: DecisionJob): Decision =
+proc answer(api, systemOneApi: OpenAiApi, config: Config, job: DecisionJob): Decision =
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
     var cfg = config
     if job.key.startsWith("road_surface:"):
       cfg.model = cfg.roadModel
-    let choice = if cfg.model == "kev-4b": api.systemOneChoice(cfg, job)
+    elif job.key.startsWith("chat_route:"):
+      cfg.model = cfg.chatRouteModel
+    let choice = if cfg.model == "kev-4b": systemOneApi.systemOneChoice(cfg, job)
       else:
         let
-          resp = api.post("/chat/completions", requestBody(cfg, job))
-          content = parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]["content"].getStr
-        parseBoundedJson(content, 16_384, 16, 256)["choice"].getStr
+          resp = api.post("/chat/completions", requestBody(cfg.model, cfg.decisionReasoning(job), job))
+        if getEnv("WAYFOLK_DECIDE_TRACE")=="1":
+          var headers=newJObject()
+          for (key,value) in resp.headers:
+            if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]: headers[key]= %value
+          stderr.writeLine($(%*{"event":"decision_wire","key":job.key,"endpoint":cfg.baseUrl,"model":cfg.model,"headers":headers,"response":resp.body}))
+        let message = parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]
+        var parsed: tuple[choice,details:string]
+        try:
+          parsed=job.parseDecision(message["content"].getStr)
+        except CatchableError as error:
+          result.error=error.msg
+          result.details= $(%*{"validation_error":error.msg[0..<min(error.msg.len,1024)]})
+          return
+        result.details = parsed.details
+        parsed.choice
     for (key, _) in job.options:
       if key == choice:
         result.choice = choice
         return
+    result.details = ""
     result.error = "model chose an unknown option: " & choice
+    result.details= $(%*{"validation_error":result.error[0..<min(result.error.len,1024)]})
   except Exception as e:
     result.error = e.msg
 
 proc workerLoop(cfg: Config) {.thread.} =
-  var api: OpenAiApi
+  let
+    input=if cfg.chatWorker:addr chatJobs else:addr jobs
+    workerGate=if cfg.chatWorker:addr chatGate else:addr gate
+  var api, systemOneApi: OpenAiApi
   try:
     api = newOpenAiApi(cfg.baseUrl, cfg.apiKey, curlTimeout = cfg.timeout)
-    withLock gate.lock:
-      gate.ready = true
+    systemOneApi = newOpenAiApi(cfg.systemOneBaseUrl, cfg.systemOneApiKey, curlTimeout = cfg.timeout)
+    withLock workerGate[].lock:
+      workerGate[].ready = true
     while true:
       var job: DecisionJob
       var received, stopping: bool
-      withLock gate.lock:
-        stopping = gate.stopping
-        if not stopping and not gate.paused:
-          let item = jobs.tryRecv()
+      withLock workerGate[].lock:
+        stopping = workerGate[].stopping
+        if not stopping and not workerGate[].paused:
+          let item = input[].tryRecv()
           received = item.dataAvailable
           if received:
             job = item.msg
-            received = job.generation == gate.generation
-            gate.active = received
+            received = job.generation == workerGate[].generation
+            workerGate[].active = received
       if stopping:
         break
       if not received:
         sleep(5)
         continue
       try:
-        results.send(api.answer(cfg, job))
+        results.send(api.answer(systemOneApi, cfg, job))
       finally:
-        withLock gate.lock:
-          gate.active = false
+        withLock workerGate[].lock:
+          workerGate[].active = false
   except Exception as e:
-    gate.markFailed(e.msg)
+    workerGate[].markFailed(e.msg)
   finally:
+    if systemOneApi != nil:
+      try:
+        systemOneApi.close()
+      except Exception as e:
+        workerGate[].markFailed(e.msg)
     if api != nil:
       try:
         api.close()
       except Exception as e:
-        gate.markFailed(e.msg)
-    withLock gate.lock:
-      gate.active = false
+        workerGate[].markFailed(e.msg)
+    withLock workerGate[].lock:
+      workerGate[].active = false
 
 proc start*() =
-  ## Configured from WAYFOLK_LLM_BASE_URL, WAYFOLK_LLM_API_KEY,
-  ## WAYFOLK_DECIDE_MODEL, WAYFOLK_ROAD_MODEL and WAYFOLK_DECIDE_REASONING.
+  ## Start the decision worker with independent chat and System One endpoints.
   if running:
     return
-  let timeout = requestTimeout()
+  let baseUrl=llmBaseUrl()
+  let model=getEnv("WAYFOLK_DECIDE_MODEL", defaultLlmModel(baseUrl))
+  let timeout = requestTimeout(if model.routedModel:RoutedTimeoutSeconds else:30)
+  configuredTimeout=timeout
   jobs.open()
+  chatJobs.open()
   results.open()
   gate.reset()
+  chatGate.reset()
   let cfg: Config = (
-    baseUrl: getEnv("WAYFOLK_LLM_BASE_URL", DefaultBaseUrl),
+    baseUrl: baseUrl,
+    systemOneBaseUrl:getEnv("WAYFOLK_SYSTEMONE_BASE_URL",AzemBaseUrl).strip(leading=false,chars={'/'}),
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
-    model: getEnv("WAYFOLK_DECIDE_MODEL", DefaultModel),
+    systemOneApiKey:getEnv("WAYFOLK_SYSTEMONE_API_KEY","none"),
+    model: model,
     roadModel: getEnv("WAYFOLK_ROAD_MODEL", DefaultRoadModel),
-    reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning), timeout: timeout
+    chatRouteModel:getEnv("WAYFOLK_CHAT_ROUTE_MODEL",DefaultRoadModel),
+    reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning),
+    intentReasoning: intentReasoning(),
+    timeout: timeout,chatWorker:false
   )
+  var workerStarted=false
   try:
     createThread(worker, workerLoop, cfg)
+    workerStarted=true
+    var chatCfg=cfg
+    chatCfg.chatWorker=true
+    createThread(chatWorker,workerLoop,chatCfg)
   except Exception:
+    if workerStarted:
+      gate.pause()
+      gate.stop()
+      joinThread(worker)
     jobs.close()
+    chatJobs.close()
     results.close()
     jobs = default(Channel[DecisionJob])
+    chatJobs = default(Channel[DecisionJob])
     results = default(Channel[Decision])
     raise
   running = true
 
-proc requestQuiescence*() = gate.pause()
-proc workerReady*(): bool = not running or gate.ready()
-proc workerFault*(): string = gate.failureMessage()
+proc timeoutSeconds*(): int = configuredTimeout
+proc requestQuiescence*() =
+  gate.pause()
+  chatGate.pause()
+proc workerReady*(): bool = not running or (gate.ready() and chatGate.ready())
+proc workerFault*(): string = gate.failureMessage() & chatGate.failureMessage()
 proc setGeneration*(value: int) =
   withLock gate.lock:
     generation = value
     gate.generation = value
-proc quiescent*(): bool = not running or gate.quiet()
-proc resume*() = gate.resume()
+  withLock chatGate.lock: chatGate.generation=value
+proc quiescent*(): bool = not running or (gate.quiet() and chatGate.quiet())
+proc resume*() =
+  gate.resume()
+  chatGate.resume()
 proc requestStop*() =
-  if running: gate.stop()
-proc stopped*(): bool = not running or not worker.running()
+  if running:
+    gate.stop()
+    chatGate.stop()
+proc stopped*(): bool = not running or (not worker.running() and not chatWorker.running())
 
 proc shutdown*() =
   if not running:
     return
-  gate.pause()
-  gate.stop()
-  if worker.running():
+  requestQuiescence()
+  requestStop()
+  if not stopped():
     raise newException(ValueError, "decision worker shutdown is still pending")
   joinThread(worker)
+  joinThread(chatWorker)
   while jobs.tryRecv().dataAvailable:
     discard
   while results.tryRecv().dataAvailable:
     discard
+  while chatJobs.tryRecv().dataAvailable:
+    discard
   jobs.close()
+  chatJobs.close()
   results.close()
   jobs = default(Channel[DecisionJob])
+  chatJobs = default(Channel[DecisionJob])
   results = default(Channel[Decision])
   running = false
 
+proc foreground(key:string):bool =
+  ## Human interpretation and actions must not queue behind homestead planning.
+  key.startsWith("chat_route:") or key.startsWith("chat_verify:") or key.startsWith("intent:") or key.startsWith("intent_args:")
+
 proc ask*(job: DecisionJob) =
   if running:
-    if jobs.peek() >= 64: raise newException(ValueError, "decision queue is full")
+    if jobs.peek() + chatJobs.peek() >= 64: raise newException(ValueError, "decision queue is full")
     let fault = workerFault()
     if fault != "": raise newException(ValueError, fault)
     var tagged = job
     tagged.generation = generation
-    jobs.send(tagged)
+    if tagged.key.foreground: chatJobs.send(tagged)
+    else: jobs.send(tagged)
 
 proc poll*(): seq[Decision] =
   ## Finished decisions, without blocking.
@@ -240,24 +389,34 @@ proc exportState*(): JsonNode =
     raise newException(ValueError, "decision worker is not quiescent")
   result = %*{"jobs": [], "results": []}
   var pending: seq[DecisionJob]
-  while true:
-    let item = jobs.tryRecv()
-    if not item.dataAvailable: break
-    pending.add item.msg
-    result["jobs"].add %item.msg
-  for job in pending: jobs.send(job)
+  for queue in [addr jobs,addr chatJobs]:
+    while true:
+      let item = queue[].tryRecv()
+      if not item.dataAvailable: break
+      pending.add item.msg
+      result["jobs"].add %item.msg
+  for job in pending:
+    if job.key.foreground:chatJobs.send(job)
+    else:jobs.send(job)
   let finished = poll()
   for item in finished:
     result["results"].add %item
     results.send(item)
 
 proc importState*(node: JsonNode) =
+  ## Restore queued work, including snapshots written before typed item requests existed.
   for value in node["jobs"]:
-    var job = value.to(DecisionJob)
+    let stored = value.copy()
+    if not stored.hasKey("itemSlots"): stored["itemSlots"] = %0
+    if not stored.hasKey("nameField"): stored["nameField"] = %false
+    var job = stored.to(DecisionJob)
     job.generation = generation
-    jobs.send(job)
+    if job.key.foreground:chatJobs.send(job)
+    else:jobs.send(job)
   for value in node["results"]:
-    var item = value.to(Decision)
+    let stored = value.copy()
+    if not stored.hasKey("details"): stored["details"] = %""
+    var item = stored.to(Decision)
     item.generation = generation
     results.send(item)
 

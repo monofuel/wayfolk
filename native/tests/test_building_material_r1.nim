@@ -1,0 +1,43 @@
+import std/strutils, bridge, policy, decide
+var wb=newSeq[byte](WorldBufferSize)
+var ab=newSeq[byte](ActionBufferSize)
+let w=cast[Buffer](wb[0].addr)
+let a=cast[Buffer](ab[0].addr)
+var tick:int64
+proc step() =
+  inc tick
+  w.write(HeaderTick,tick)
+  policy.tick(w,a)
+proc lua(code:string):string =
+  result=policy.evalLua("Probe",code)
+  doAssert not result.startsWith("error:"),result
+w.write(HeaderFolkCount,1'i32)
+w.write(folkSlot(0)+FolkEntityId,7'i32)
+w.write(folkSlot(0)+FolkPosY,71.0)
+w.write(folkSlot(0)+FolkOnGround,1'u8)
+w.write(HeaderPlayerCount,1'i32)
+w.write(playerSlot(0)+PlayerEntityId,42'i32)
+w.write(playerSlot(0)+PlayerPosX,11.5)
+w.write(playerSlot(0)+PlayerPosY,71.0)
+w.write(playerSlot(0)+PlayerPosZ,13.5)
+setNames(1,"minecraft:air\nminecraft:cobblestone\nminecraft:oak_planks")
+policy.start("")
+policy.addFolk("Probe",7)
+step()
+discard lua("update=function() end; decide=function() return true end; say=function(t) said=t end")
+doAssert lua("local s=settlement.buildSpec({text='make a storage building out of cobblestone?'}); return s.material=='cobblestone' and s.strict==false")=="true"
+doAssert lua("local s=settlement.buildSpec({text='Build a stone house here'},{items={{item='stone',count=1}}}); return s.material=='stone' and s.strict")=="true"
+doAssert lua("local s,e=settlement.buildSpec({text='build a storage building out of wool'}); return s==nil and e~=nil")=="true"
+doAssert lua("local s,e=settlement.buildSpec({text='build a storage building out of cobblestone'},{items={{item='oak_planks',count=1}}}); return s==nil and e~=nil")=="true"
+doAssert lua("local s=settlement.buildSpec({text='build a storage shed, we are out of space'},{items={{item='chest',count=4}}}); return s.material==nil and not s.strict")=="true"
+doAssert lua("local r={locationSource='captured speaker position',target={x=1,y=2,z=3}}; local s=settlement.buildSpec({text='make a storage building out of cobblestone',target=r.locationSource=='explicit coordinates' and r.target or nil}); return not s.strict and s.material=='cobblestone'")=="true"
+policy.heard(42,"Alice","Please build a storage building out of cobblestone here.","11111111-1111-1111-1111-111111111111")
+step()
+let key=lua("memory.get('pending_chats')[1].key")
+deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"build_storage",details:"""{"items":[{"item":"cobblestone","count":1}],"name":""}"""))
+step()
+doAssert lua("local r=memory.get('requests'); return #r==1 and r[1].kind=='storage_building' and r[1].material=='cobblestone' and r[1].siteStrict and r[1].target.x==11.5")=="true"
+doAssert lua("local p=housePlan(1,1,5,5,70,'oak','east'); p.material='cobblestone'; for _,c in ipairs(houseCells(p)) do if c.item~='^cobblestone$' then return false end end; return p.planks=='oak_planks' and p.door=='oak_door'")=="true"
+policy.shutdown()
