@@ -38,6 +38,40 @@ public final class Folks {
     private static final int ONBOARD_SCAN_TICKS = 20;
     private static final int ONBOARD_RETRY_TICKS = 600;
 
+    private static Set<String> ownerOnlineOnly() {
+        String configured = System.getProperty("wayfolk.ownerOnlineOnly",
+            System.getenv().getOrDefault("WAYFOLK_OWNER_ONLINE_ONLY", ""));
+        Set<String> identities = new java.util.HashSet<>();
+        for (String identity : configured.split(",")) {
+            if (!identity.isBlank()) identities.add(identity.trim());
+        }
+        return identities;
+    }
+
+    private static boolean ownerIsOnline(MinecraftServer server, String identity) {
+        for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+            if (!(player instanceof FolkPlayer) && !(player instanceof net.minecraftforge.common.util.FakePlayer)
+                    && "owner".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(identity, player.getUUID().toString()))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Retire only configured owned bots whose actual owner account is absent. */
+    public static void reconcileOwnerPresence(MinecraftServer server) {
+        if (ReloadCoordinator.detached()) return;
+        Set<String> selected = ownerOnlineOnly();
+        if (selected.isEmpty()) return;
+        Set<String> owned = new java.util.HashSet<>(java.util.Arrays.asList(
+            dev.monofuel.wayfolk.nim.Wayfolk.ownedBots().split("\n")));
+        for (String identity : names().toArray(new String[0])) {
+            if (selected.contains(identity) && owned.contains(identity) && !ownerIsOnline(server, identity)) {
+                despawn(server, identity);
+            }
+        }
+    }
+
     private Folks() {}
 
     public static UUID uuidFor(String name) {
@@ -102,11 +136,14 @@ public final class Folks {
      */
     public static void restore(MinecraftServer server, String defaultName) {
         Set<String> wanted = new java.util.LinkedHashSet<>();
+        Set<String> owned = new java.util.HashSet<>();
         wanted.add(defaultName);
         for (String identity : dev.monofuel.wayfolk.nim.Wayfolk.ownedBots().split("\n")) {
-            if (!identity.isEmpty()) wanted.add(identity);
+            if (!identity.isEmpty()) { wanted.add(identity); owned.add(identity); }
         }
+        Set<String> selected = ownerOnlineOnly();
         for (String identity : wanted) {
+            if (selected.contains(identity) && owned.contains(identity) && !ownerIsOnline(server, identity)) continue;
             if (FOLKS.size() >= Bridge.MAX_FOLKS) {
                 LOGGER.warn("wayfolk: not restoring {}; {} folks is the bridge limit", identity, Bridge.MAX_FOLKS);
                 continue;
@@ -343,6 +380,7 @@ public final class Folks {
     /** Runs the Nim brain and delivers finished LLM replies. Called every server tick. */
     public static void tick(MinecraftServer server) {
         if (ReloadCoordinator.detached()) { pause(); return; }
+        if (server.getTickCount() % ONBOARD_SCAN_TICKS == 0) reconcileOwnerPresence(server);
         respawnDead(server);
         onboardPlayers(server);
         Bridge.tick(server, FOLKS.values());

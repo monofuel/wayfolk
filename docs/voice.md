@@ -61,6 +61,12 @@ ID. These records do not establish browser playback or successful delivery.
 
 ### Saving changes
 
+Servers can set `WAYFOLK_OWNER_ONLINE_ONLY` to a comma-separated list of stable
+bot identities, such as `Treefarer`. Those bots leave when their owner account
+is absent and return through normal onboarding when the owner rejoins. Other
+bots keep their existing behavior. Ownership, inventory, saved work and browser
+pairings remain intact. This server setting requires the updated Java JAR.
+
 Ownership changes never write files on the server thread. A change is queued,
 its whole-store document goes to the existing Wayfolk IO thread (the same one
 that saves bot memory), and the result comes back on a later tick. Until then:
