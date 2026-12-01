@@ -4586,17 +4586,10 @@ function update()
   end
   local chats = memory.get("pending_chats") or {}
   local changed = false
-  local waitingNotices,retryChats={},{}
+  local retryChats={}
   for _, chat in ipairs(chats) do
     local received=chat.receivedAt or chat.at
     if received>tick then received=tick; chat.receivedAt=tick; changed=true end
-    -- Only a message already routed as a task is a request. An unrouted one
-    -- may be a question, whose answer arrives through the factual reply path.
-    if not chat.suspended and not chat.waitingNotice and chat.stage=="action" and tick-received>=200 then
-      waitingNotices[#waitingNotices+1]=chat
-      chat.waitingNotice=true
-      changed=true
-    end
     if not chat.suspended and ((chat.retryAt and chat.retryAt<=tick) or (not chat.retryAt and (chat.at>tick or tick-chat.at>=600))) then
       retryChats[#retryChats+1]=chat
       chat.at, changed = tick, true
@@ -4604,9 +4597,6 @@ function update()
     end
   end
   if changed then memory.set("pending_chats", chats) end
-  for _,chat in ipairs(waitingNotices) do
-    say(chat.sender..", I'm still working out your request; I haven't started it yet.",chat.key)
-  end
   for _,chat in ipairs(retryChats) do classifyChat(chat) end
   local transfer=memory.get("__transfer")
   local canWork=not transfer or not transfer.retryAt or transfer.retryAt<=tick

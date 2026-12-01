@@ -82,7 +82,9 @@ proc main() =
     let notice=folks.takeReply()
     doAssert notice.recipient==Alice,"a delayed private request notice leaked into public chat"
     if "still working out" in notice.text: inc waitingNotices
-  doAssert waitingNotices==1,"a delayed request must announce its unaccepted state once"
+  doAssert waitingNotices==0,"reasoning time must not produce vague timer chatter"
+  doAssert evalLua("Probe","memory.get('pending_chats')[1].stage")=="action"
+  doAssert evalLua("Probe","memory.get('pending_chats')[1].text")=="please craft a compass"
   policy.deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",
     details:"""{"items":[{"item":"compass","count":1}]}"""))
   step()
