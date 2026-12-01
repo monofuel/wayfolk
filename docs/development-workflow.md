@@ -39,9 +39,12 @@ R60 startup-custody behavior were already incorporated into later qualified
 versions; older branches do not replace those newer implementations. The
 worktree inventory is recorded in `source-consolidation.tsv`.
 
-R102 obsidian extraction remains unfinished and is not included in active
-master: its isolated native/physical checks passed, but the full required run
-was stopped by the human. It is preserved on Gitea branch `wip/obsidian-r102`.
+The obsidian extraction work formerly paused as R102 is now integrated and
+qualified on `master`, including its physical mining and full headless checks.
+Its Java observation bridge still requires a guarded cold installation on the
+continuing server; isolated qualification does not establish village resource
+acquisition or Nether travel. Gitea branch `wip/obsidian-r102` retains the original
+unfinished snapshot as historical evidence.
 The original R35 dirty file versions and patch are preserved as inactive data
 on Gitea branch `wip/r35-preserved`. Neither is promoted by this consolidation.
 Earlier snapshots are
@@ -73,7 +76,7 @@ three Wayfolk directories:
 
 `checkout-retirement.tsv` accounts for every original directory. No foreign
 active checkout was found. Unfinished work requires no extra checkout: the two
-WIP branches above are available in the canonical repository and on Gitea.
+preserved branches above are available in the canonical repository and on Gitea.
 
 The private recovery location is:
 
