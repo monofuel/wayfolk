@@ -819,3 +819,8 @@ tasks.register('testColdMovement', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_cold_movement_r83.nim'
 }
 tasks.named('check') { dependsOn 'testColdMovement' }
+
+tasks.register('testGroundingCapture', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_grounding_capture.nim'
+}
+tasks.named('check') { dependsOn 'testGroundingCapture' }
