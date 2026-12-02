@@ -670,6 +670,67 @@ function tradeVillager(plan)
   return worldResult(query.villagerTrade(plan))
 end
 
+trading = {}
+
+-- Pure preparation, never a shopping goal: the caller supplies the useful
+-- output and maximum price and retains the resulting operation on its job.
+-- Fresh menu execution checks every observed price and exact source again.
+function trading.prepare(trader,offer,seen,wanted,maxCosts,operation)
+  if not trader or type(trader.id)~='number' or type(trader.uuid)~='string' or
+      not offer or offer.out_of_stock~=false or not offer.cost or not offer.cost_b or
+      type(offer.cost.count)~='number' or offer.cost.count<1 or
+      not seen or type(seen.items)~='table' or
+      not wanted or not maxCosts or type(operation)~='string' or #operation<1 or #operation>128 then
+    return nil,'need current trader, stock, useful output and a bounded price plan'
+  end
+  local output=offer.result
+  if not output or output.custom~=false or output.item~=wanted.item or
+      type(output.count)~='number' or output.count<1 or output.count%1~=0 or
+      type(wanted.count)~='number' or wanted.count<output.count then
+    return nil,'this offer does not provide the retained useful output'
+  end
+  local costs={offer.cost,offer.cost_b}
+  local required,plain,used,sources,occupied={},{},{},{},{}
+  for _,cost in ipairs(costs) do
+    if not cost or type(cost.count)~='number' or cost.count<0 or cost.count>64 or cost.count%1~=0 then
+      return nil,'the observed payment is incomplete'
+    end
+    if cost.count>0 then
+      local item=cost.item and cost.item:match('^minecraft:(.+)$')
+      if not item or cost.custom~=false then return nil,'only observed ordinary payment stock is supported' end
+      required[item]=(required[item] or 0)+cost.count
+    end
+  end
+  for _,stack in ipairs(seen.items) do
+    occupied[stack.slot]=true
+    if required[stack.item] then
+      if type(stack.custom)~='boolean' then return nil,'payment item metadata is unknown' end
+      if not stack.custom then plain[stack.item]=(plain[stack.item] or 0)+stack.count end
+    end
+  end
+  for item,count in pairs(required) do
+    if type(maxCosts[item])~='number' or count>maxCosts[item] then return nil,'the offer exceeds the retained price limit' end
+    local reserve=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+    if (plain[item] or 0)-count<reserve then return nil,'the payment would spend supplies reserved for other work' end
+  end
+  for _,cost in ipairs(costs) do
+    if cost.count>0 then
+      local item=cost.item:sub(11)
+      local source
+      for _,stack in ipairs(seen.items) do
+        if stack.item==item and stack.custom==false and not used[stack.slot] and stack.count>=cost.count then source=stack;break end
+      end
+      if not source then return nil,'the payment needs a supported plain source slot' end
+      used[source.slot]=true;sources[#sources+1]={slot=source.slot,count_before=source.count}
+    end
+  end
+  local free
+  for slot=0,35 do if not occupied[slot] then free=slot;break end end
+  if not free then return nil,'need one empty carried slot for the purchased output' end
+  return {operation=operation,id=trader.id,uuid=trader.uuid,offer=offer.index,
+    cost=offer.cost,cost_b=offer.cost_b,result=output,sources=sources,output_slot=free}
+end
+
 function useHeldItem(slot,item)
   if not query.useHeld then return nil,"held item use needs the updated native bridge" end
   return worldResult(query.useHeld({slot=slot,item=item}))

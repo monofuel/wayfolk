@@ -44,6 +44,30 @@ let shop=takeQuery()
 doAssert shop.kind=="villagerOffers" and parseJson(shop.name) == %*{"id":99,"uuid":"00000000-0000-0000-0000-000000000099"}
 queryResult(shop.id,shop.folk,"""{"ok":true,"offers_known":true,"offers":[{"cost":{"count":20}}]}""")
 step();doAssert lua("memory.get('offers_done') and memory.get('other_receipt').retryClock==999999 and memory.get('__transfer')==nil")=="true"
+discard lua("""
+local trader={id=99,uuid='00000000-0000-0000-0000-000000000099'}
+local offer={index=0,out_of_stock=false,cost={item='minecraft:wheat',count=20,custom=false},cost_b={item='minecraft:air',count=0,custom=false},result={item='minecraft:emerald',count=1,custom=false}}
+local seen={items={{slot=9,item='wheat',count=8,custom=true},{slot=10,item='wheat',count=40,custom=false},{slot=11,item='wheat',count=12,custom=false}}}
+local wanted={item='minecraft:emerald',count=1}
+memory.set('requests',{{id=81,kind='craft',status='blocked',outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}})
+local plan=assert(trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+assert(plan.sources[1].slot==10 and plan.sources[1].count_before==40 and plan.output_slot==0)
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=19},'owned-job:1'))
+assert(not trading.prepare(trader,offer,seen,{item='minecraft:iron_ingot',count=1},{wheat=20},'owned-job:1'))
+memory.set('requests',{{id=81,kind='craft',status='blocked',outputs={{item='chest',count=1,ingredientReserve={wheat=40}}}}})
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+memory.set('requests',{})
+seen.items[2].custom=nil
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+seen.items[2].custom=false;offer.out_of_stock=true
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+offer.out_of_stock=false
+local cost=offer.cost;offer.cost=nil
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+offer.cost=cost
+for slot=0,35 do seen.items[#seen.items+1]={slot=slot,item='stone',count=64,custom=false} end
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+""")
 for invalid in ["query.villagerOffers(1.5,'00000000-0000-0000-0000-000000000099')","query.villagerOffers(1,'unknown')"]:
  doAssert evalLua("Probe",invalid).startsWith("error:")
 discard lua("for i=1,64 do query.inventory() end")

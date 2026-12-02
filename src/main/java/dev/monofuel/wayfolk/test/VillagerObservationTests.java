@@ -52,9 +52,9 @@ public class VillagerObservationTests {
         BlockPos p=h.absolutePos(new BlockPos(5,1,3));trader.setPos(p.getX()+.5,p.getY(),p.getZ()+.5);trader.setNoAi(true);
         trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.FARMER));h.getLevel().addFreshEntity(trader);
         String policy="local started=false;function update() if not started then started=true;"
-            +"if not memory.get('trade_setup') then memory.set('other_receipt',{id=34,recipient='other-owner',retryClock=999999,ingredientReserve={wheat=12}});memory.set('trade_setup',true) end;task('purchase',function() "
+            +"if not memory.get('trade_setup') then memory.set('other_receipt',{id=34,recipient='other-owner',retryClock=999999,ingredientReserve={wheat=12}});memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}});memory.set('trade_setup',true) end;task('purchase',function() "
             +"local p=memory.get('trade_plan');if not p then local seen=assert(inspectVillagerOffers("+trader.getId()+",'"+trader.getUUID()+"'));local o=seen.offers[1];"
-            +"p={operation='fixture:'..me.name,id="+trader.getId()+",uuid='"+trader.getUUID()+"',offer=o.index,cost=o.cost,cost_b=o.cost_b,result=o.result,output_slot=12,sources={{slot=10,count_before=40}}};"
+            +"local inventory=assert(inspectInventory());p=assert(trading.prepare({id="+trader.getId()+",uuid='"+trader.getUUID()+"'},o,inventory,{item='minecraft:emerald',count=1},{wheat=20},'fixture:'..me.name));assert(p.sources[1].slot==10);"
             +"p.cost.count=19;local wrong=tradeVillager(p);assert(not wrong,'changed price was accepted');p.cost.count=20;"
             +"p.sources[1]={slot=9,count_before=8};local named=tradeVillager(p);assert(not named,'named payment was accepted');p.sources[1]={slot=10,count_before=40};"
             +"memory.set('trade_plan',p);end;local paid,why=tradeVillager(p);assert(paid,why);assert(paid.uses_before==2 and paid.uses_after==3 and paid.received.count==1);"
@@ -76,7 +76,7 @@ public class VillagerObservationTests {
             h.assertTrue(WayfolkTests.count(name,Items.WHEAT)==40&&Folks.get(name).getInventory().getItem(10).getCount()==20&&Folks.get(name).getInventory().getItem(11).getCount()==12,"payment used another reserved slot or wrong quantity");
             h.assertTrue(Folks.get(name).getInventory().getItem(9).getCount()==8&&ItemStack.isSameItemSameTags(named,Folks.get(name).getInventory().getItem(9)),"custom food was spent or mutated");
             h.assertTrue(Folks.get(name).containerMenu==Folks.get(name).inventoryMenu&&trader.getTradingPlayer()==null,"merchant custody not released");
-            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('other_receipt');return r.id==34 and r.recipient=='other-owner' and r.retryClock==999999 and r.ingredientReserve.wheat==12 and memory.get('__transfer')==nil")),"other private receipt/deadline changed");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('other_receipt');local accepted=memory.get('requests')[1];return r.id==34 and r.recipient=='other-owner' and r.retryClock==999999 and r.ingredientReserve.wheat==12 and accepted.id==34 and accepted.status=='blocked' and accepted.retryClock==999999 and accepted.outputs[1].ingredientReserve.wheat==12 and memory.get('__transfer')==nil")),"other private receipt/deadline changed");
             trader.discard();WayfolkTests.despawn(h,name);
         });
     }
