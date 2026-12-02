@@ -38,6 +38,7 @@ public class DiamondCraftAcquisitionTests {
                 h.setBlock(x,4,z,Blocks.OAK_PLANKS);
             }
             h.setBlock(2,1,4,door);h.setBlock(2,2,4,door.setValue(net.minecraft.world.level.block.DoorBlock.HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
+            h.setBlock(3,0,4,Blocks.STONE_SLAB);
         }
         var wet=new BlockPos(23,1,8);h.setBlock(wet,Blocks.DIAMOND_ORE);h.setBlock(24,1,8,Blocks.WATER);
         h.setBlock(25,1,8,Blocks.STONE);h.setBlock(24,1,7,Blocks.STONE);h.setBlock(24,1,9,Blocks.STONE);h.setBlock(24,2,8,Blocks.STONE);
@@ -89,7 +90,12 @@ public class DiamondCraftAcquisitionTests {
                     h.assertBlockPresent(Blocks.OAK_PLANKS,new BlockPos(x,4,z));
                 }
                 h.assertTrue(h.getBlockState(new BlockPos(2,1,4)).is(Blocks.OAK_DOOR)&&h.getBlockState(new BlockPos(2,2,4)).is(Blocks.OAK_DOOR),"normal house doorway was destroyed");
-                System.out.println("PASS resource goal from a closed protected room: real normal doorway exit, outside discovery/mining, known return/reload/craft/delivery; original house walls/floor/roof/door and material custody retained");
+                h.assertBlockPresent(Blocks.STONE_SLAB,new BlockPos(3,0,4));
+                var slab=h.absolutePos(new BlockPos(3,0,4));
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"local a=memory.get('requests')[2].outputs[1].metalAcquisition;for _,p in pairs(a.travel.nodes) do if "+
+                    "math.abs(p.x-("+(slab.getX()+.5)+"))<.25 and math.abs(p.z-("+(slab.getZ()+.5)+"))<.25 and "+
+                    "math.abs(p.y-("+(slab.getY()+.5)+"))<.2 and p.grounded then return true end end;return false")),"real half-slab doorway feet were not recorded");
+                System.out.println("PASS resource goal from a closed protected room: real half-slab/doorway feet retained, outside discovery/mining, known return/reload/craft/delivery; original house walls/floor/roof/door and material custody retained");
             }
             for(int z=3;z<=5;z++)h.assertBlockPresent(Blocks.AIR,new BlockPos(28,1,z));
             h.assertBlockPresent(Blocks.DIAMOND_ORE,wet);h.assertBlockPresent(Blocks.WATER,new BlockPos(24,1,8));

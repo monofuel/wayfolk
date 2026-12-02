@@ -2,7 +2,7 @@
 ## actual doors, source discovery and tool/material custody are qualified separately.
 import std/[os,osproc,strutils],bridge,policy
 if paramCount()==0:
-  for mode in ["inside","blocked","outside","retained_failed_access"]:
+  for mode in ["inside","blocked","outside","retained_failed_access","half_step"]:
     let p=startProcess(getAppFilename(),args=[mode],options={poParentStreams})
     let code=p.waitForExit();p.close();doAssert code==0,mode
   quit(0)
@@ -36,7 +36,7 @@ local surveyed=false
 goTo=function(x,z,_,_,_,y)
  calls[#calls+1]={x=x,z=z,y=y}
  if caseMode=='blocked' then return false,'known house exit is blocked' end
- me.x=x;me.z=z;me.y=y;me.onGround=true;return true
+ me.x=x;me.z=z;me.y=caseMode=='half_step' and x==3.5 and 63.5 or y or 64;me.onGround=true;return true
 end
 goalSkills.extract=function(_,step)
  if me.x>=2 and me.x<9 or caseMode=='retained_failed_access' and not surveyed then return false,'no source inside the protected room','source_missing' end
@@ -66,7 +66,12 @@ local r=memory.get('departure_result');if not r then return false end
 if caseMode=='blocked' then return not r.ok and #r.calls==1 and r.extracted==0 and r.work.step.harvested==nil and not r.work.returned end
 if not (r.ok and r.extracted==1 and r.work.returned and r.work.origin.x==(caseMode=='outside' and 12.5 or 5.5)) then return false end
 if caseMode=='retained_failed_access' then return r.work.search.workHops==1 and r.work.search.dig.attempted.oldProtectedCell and r.calls[1].x==3.5 and r.calls[2].x==1.5 end
-return caseMode=='outside' and #r.calls==1 or caseMode=='inside' and r.calls[1].x==3.5 and r.calls[2].x==1.5
+if caseMode=='half_step' then
+ local recorded=false
+ for _,p in pairs(r.work.travel.nodes) do if p.x==3.5 then assert(p.y==63.5 and p.grounded,'walk receipt invented the nominal room height');recorded=true end end
+ assert(recorded,'actual half-step endpoint was not retained')
+end
+return caseMode=='outside' and #r.calls==1 or (caseMode=='inside' or caseMode=='half_step') and r.calls[1].x==3.5 and r.calls[2].x==1.5
 """)
 if valid!="true":
   while policy.pendingLogs()>0:echo policy.takeLog()

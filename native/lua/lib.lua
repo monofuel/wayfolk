@@ -809,9 +809,11 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
           me.x>=p.x0 and me.x<p.x1+1 and me.z>=p.z0 and me.z<p.z1+1 and math.abs(me.y-e.y)<=3 then
         local inner=goalSkills.insideDoor(building)
         if not goalSkills.searchInside(a.origin,e) then return false,'the recorded building exit is outside the resource search domain' end
-        local ok,why=move(inner.x+.5,inner.z+.5,.2,400,nil,inner.y)
+        -- Match approachBuilding: normal pathfinding observes the actual
+        -- floor (including slabs); the walking receipt records reached feet.
+        local ok,why=move(inner.x+.5,inner.z+.5,.2,400)
         if not ok then return false,why or 'the known inner doorway is unreachable' end
-        ok,why=move(e.x+.5,e.z+.5,.2,600,nil,e.y)
+        ok,why=move(e.x+.5,e.z+.5,.2,600)
         if not ok then return false,why or 'the known building exit is unreachable' end
         break
       end
