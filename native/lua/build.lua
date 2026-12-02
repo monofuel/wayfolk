@@ -2308,35 +2308,9 @@ function settlement.furnish(entry)
   local plan = entry.plan
   local y = plan.floorY + 1
   if not entry.furniture then
-    if entry.id == "workshop" then
-      entry.furniture = {
-        {x = plan.x0 + 1, y = y, z = plan.z0 + 1, item = "crafting_table"},
-        {x = plan.x1 - 1, y = y, z = plan.z0 + 1, item = "chest", category = "stone"},
-        {x = plan.x1 - 1, y = y, z = plan.z1 - 1, item = "chest", category = "metals"},
-        {x = plan.x0 + 1, y = y, z = plan.z1 - 1, item = "torch"},
-        {x = math.floor((plan.x0 + plan.x1) / 2), y = y, z = plan.z0 + 1, item = "furnace"},
-      }
-    elseif entry.id=="bulk_store" then
-      entry.furniture={
-        {x=plan.x0+1,y=y,z=plan.z0+1,item="chest",category="stone"},
-        {x=plan.x1-1,y=y,z=plan.z0+1,item="chest",category="stone"},
-        {x=plan.x0+1,y=y,z=plan.z1-1,item="chest",category="stone"},
-        {x=plan.x1-1,y=y,z=plan.z1-1,item="chest",category="wood"},
-        {x=math.floor((plan.x0+plan.x1)/2),y=y,z=math.floor((plan.z0+plan.z1)/2),item="torch"},
-      }
-    elseif entry.requestedKind=="house" then
-      entry.furniture={
-        {x=plan.x0+1,y=y,z=plan.z0+1,item="crafting_table"},
-        {x=plan.x1-1,y=y,z=plan.z0+1,item="chest",category="wood"},
-        {x=plan.x0+1,y=y,z=plan.z1-1,item="torch"},
-      }
-    else
-      entry.furniture = {
-        {x = plan.x0 + 1, y = y, z = plan.z0 + 1, item = "chest", category = "wood"},
-        {x = plan.x1 - 1, y = y, z = plan.z0 + 1, item = "chest", category = "stone"},
-        {x = plan.x0 + 1, y = y, z = plan.z1 - 1, item = "torch"},
-      }
-    end
+    local furniture,why=goalSkills.newFurniture(entry)
+    if not furniture then return false,why end
+    entry.furniture=furniture
     saveBuilding(entry)
   end
   local remaining={}

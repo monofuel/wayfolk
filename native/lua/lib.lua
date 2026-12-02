@@ -1761,10 +1761,34 @@ function goalSkills.ensureFurnace(house,approach)
     if seen and seen.block=='furnace' then return furnace end
     return nil,not seen and not reached and 'cannot reach the remembered furnace' or 'remembered furnace is missing or unavailable'
   end
-  local workshop=settlement.get().buildings.workshop
+  local registry=settlement.get()
+  local workshop=registry.buildings.workshop
   local plan=workshop and (workshop.state=='shell' or workshop.state=='complete') and workshop.plan or house
   if not plan then return nil,'need a base site for a furnace' end
-  furnace={x=math.floor((plan.x0+plan.x1)/2),y=plan.floorY+1,z=plan.z0+1}
+  local cell={x=math.floor((plan.x0+plan.x1)/2),y=plan.floorY+1,z=plan.z0+1,item='furnace'}
+  local building=workshop and plan==workshop.plan and workshop or registry.buildings.home
+  if building and building~=workshop then
+    local p=building.plan
+    if not p or p.x0~=plan.x0 or p.x1~=plan.x1 or p.z0~=plan.z0 or p.z1~=plan.z1 or p.floorY~=plan.floorY then building=nil end
+  end
+  if building==workshop and building then
+    if not building.furniture then
+      local cells,why=goalSkills.newFurniture(building)
+      if not cells then return nil,why end
+      building.furniture=cells;registry.buildings.workshop=building;memory.set('settlement',registry)
+    end
+    local planned
+    for _,saved in ipairs(building.furniture) do if saved.item=='furnace' then planned=saved;break end end
+    if not planned then return nil,'the workshop has no recorded furnace cell' end
+    local checked=goalSkills.fixturePoint(building,planned,building.furniture)
+    if not checked or checked.x~=planned.x or checked.z~=planned.z then return nil,'the recorded workshop layout obstructs its entrance; I left it unchanged' end
+    cell=planned
+  else
+    local chosen,why=goalSkills.fixturePoint(building,cell,building and building.furniture)
+    if not chosen then return nil,why end
+    cell=chosen
+  end
+  furnace={x=cell.x,y=cell.y,z=cell.z}
   local seen,why=inspectBlock(furnace.x,furnace.y,furnace.z)
   if not seen then return nil,why end
   if seen.block~='air' then return nil,'furnace site is occupied' end
@@ -1837,4 +1861,73 @@ function goalSkills.ensureFurnace(house,approach)
   memory.set('furnace',furnace)
   jobs.checkpoint({phase='setting up furnace'})
   return furnace
+end
+
+-- The same exact inward waypoint is reserved by fresh furniture layouts and
+-- used by navigation. This computes coordinates only; no world query/edit.
+function goalSkills.insideDoor(building)
+  local e,p=building.entrance,building.footprint
+  return {x=e.x<p.x0 and p.x0+1 or e.x>p.x1 and p.x1-1 or e.x,
+    y=e.y,z=e.z<p.z0 and p.z0+1 or e.z>p.z1 and p.z1-1 or e.z}
+end
+function goalSkills.fixturePoint(entry,cell,cells)
+  if not entry or not entry.entrance or not entry.footprint then return cell end
+  local plan,door=entry.plan,goalSkills.insideDoor(entry)
+  local function free(x,z)
+    if x<=plan.x0 or x>=plan.x1 or z<=plan.z0 or z>=plan.z1 or x==door.x and z==door.z then return false end
+    for _,other in ipairs(cells or {}) do
+      if other~=cell and other.x==x and other.z==z then return false end
+    end
+    return true
+  end
+  if free(cell.x,cell.z) then return cell end
+  local mx,mz=math.floor((plan.x0+plan.x1)/2),math.floor((plan.z0+plan.z1)/2)
+  local points={{plan.x0+1,plan.z0+1},{plan.x1-1,plan.z0+1},{plan.x0+1,plan.z1-1},{plan.x1-1,plan.z1-1},
+    {mx,plan.z1-1},{plan.x1-1,mz},{plan.x0+1,mz},{mx,plan.z0+1},{mx,mz}}
+  for _,p in ipairs(points) do
+    if free(p[1],p[2]) then
+      local chosen={};for k,v in pairs(cell) do chosen[k]=v end
+      chosen.x,chosen.z=p[1],p[2];return chosen
+    end
+  end
+  return nil,'the managed room has no furniture space outside its entrance'
+end
+function goalSkills.newFurniture(entry)
+  local plan=entry.plan
+  local y,furniture=plan.floorY+1
+    if entry.id == "workshop" then
+      furniture = {
+        {x = plan.x0 + 1, y = y, z = plan.z0 + 1, item = "crafting_table"},
+        {x = plan.x1 - 1, y = y, z = plan.z0 + 1, item = "chest", category = "stone"},
+        {x = plan.x1 - 1, y = y, z = plan.z1 - 1, item = "chest", category = "metals"},
+        {x = plan.x0 + 1, y = y, z = plan.z1 - 1, item = "torch"},
+        {x = math.floor((plan.x0 + plan.x1) / 2), y = y, z = plan.z0 + 1, item = "furnace"},
+      }
+    elseif entry.id=="bulk_store" then
+      furniture={
+        {x=plan.x0+1,y=y,z=plan.z0+1,item="chest",category="stone"},
+        {x=plan.x1-1,y=y,z=plan.z0+1,item="chest",category="stone"},
+        {x=plan.x0+1,y=y,z=plan.z1-1,item="chest",category="stone"},
+        {x=plan.x1-1,y=y,z=plan.z1-1,item="chest",category="wood"},
+        {x=math.floor((plan.x0+plan.x1)/2),y=y,z=math.floor((plan.z0+plan.z1)/2),item="torch"},
+      }
+    elseif entry.requestedKind=="house" then
+      furniture={
+        {x=plan.x0+1,y=y,z=plan.z0+1,item="crafting_table"},
+        {x=plan.x1-1,y=y,z=plan.z0+1,item="chest",category="wood"},
+        {x=plan.x0+1,y=y,z=plan.z1-1,item="torch"},
+      }
+    else
+      furniture = {
+        {x = plan.x0 + 1, y = y, z = plan.z0 + 1, item = "chest", category = "wood"},
+        {x = plan.x1 - 1, y = y, z = plan.z0 + 1, item = "chest", category = "stone"},
+        {x = plan.x0 + 1, y = y, z = plan.z1 - 1, item = "torch"},
+      }
+    end
+  for i,cell in ipairs(furniture) do
+    local chosen,why=goalSkills.fixturePoint(entry,cell,furniture)
+    if not chosen then return nil,why end
+    furniture[i]=chosen
+  end
+  return furniture
 end

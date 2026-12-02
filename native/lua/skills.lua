@@ -956,11 +956,9 @@ function approachBuilding(x, z, deadline)
       end
     end
     local function insideDoor(building)
-      local e,p=building.entrance,building.footprint
-      local x=e.x<p.x0 and p.x0+1 or e.x>p.x1 and p.x1-1 or e.x
-      local z=e.z<p.z0 and p.z0+1 or e.z>p.z1 and p.z1-1 or e.z
-      local ok=approachLeg(x+0.5,z+0.5,0.2,400,nil,deadline)
-      if not ok then log(string.format("storage doorway: cannot reach %d %d from %.2f %.2f %.2f",x,z,me.x,me.y,me.z)) end
+      local p=goalSkills.insideDoor(building)
+      local ok=approachLeg(p.x+0.5,p.z+0.5,0.2,400,nil,deadline)
+      if not ok then log(string.format("storage doorway: cannot reach %d %d from %.2f %.2f %.2f",p.x,p.z,me.x,me.y,me.z)) end
       return ok
     end
     if current and current~=target then

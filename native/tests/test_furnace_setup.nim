@@ -24,6 +24,18 @@ fixtureMeta={{slot=0,item='furnace',count=1,custom=false,damage=0,maxDamage=0},
 if setupMode=='unknown' then fixtureMeta[1].custom=nil end
 if setupMode=='shared' or setupMode=='shared_reserved' then fixtureMeta[1].count=0 end
 reads,placements,recipes=0,0,0;fixtureBlock='air'
+setupHouse={wood='oak',x0=4,x1=8,z0=7,z1=12,floorY=63}
+if setupMode=='entry' then
+ setupHouse={wood='oak',x0=5,x1=7,z0=7,z1=10,floorY=63}
+ memory.set('house',setupHouse)
+end
+if setupMode=='foreign' then memory.set('house',{wood='oak',x0=0,x1=4,z0=0,z1=4,floorY=63}) end
+if setupMode=='workshop' or setupMode=='legacy_workshop' then
+ local p=housePlan(4,7,8,12,63,'oak','north')
+ local e={id='workshop',state='shell',plan=p,footprint={x0=4,x1=8,z0=7,z1=12},entrance={x=6,y=64,z=6}}
+ if setupMode=='legacy_workshop' then e.furniture={{x=6,y=64,z=8,item='furnace'}} end
+ memory.set('settlement',{schema=1,buildings={workshop=e},roads={}})
+end
 sourceLeft=1
 if setupMode=='occupied' then fixtureBlock='chest' end
 if setupMode=='remembered' then memory.set('furnace',{x=6,y=64,z=8});fixtureBlock='furnace' end
@@ -55,7 +67,8 @@ end
 craft=function() error('legacy craft would spend named materials') end
 craftRecipe=function() error('reserved/insufficient materials must not be crafted') end
 placeFurniture=function(_,x,y,z,_,_,_,options)
- assert(x==6 and y==64 and z==8 and options.slot==0)
+ memory.set('fixture_setup_point',x..','..y..','..z)
+ assert(x==6 and y==64 and (setupMode=='entry' or z==(setupMode=='workshop' and 11 or 8)) and options.slot==0)
  if setupMode=='changed' then fixtureMeta[1].custom=true end
  if not options.verify(options.slot) then return false end
  assert(fixtureMeta[1].custom==false,'named item selected')
@@ -66,7 +79,7 @@ if setupMode=='reserved' or setupMode=='shared_reserved' then
  actor='other-owner',recipient='other-owner',outputs={{item='furnace',count=1,delivered=0}}}})
 end
 jobs.register('furnace_setup_fixture',function()
- local f,why=ensureFurnace({wood='oak',x0=4,x1=8,z0=7,z1=12,floorY=63})
+ local f,why=ensureFurnace(setupHouse)
  memory.set('fixture_result',{ok=f~=nil,why=why});return true
 end)
 update=function() refresh();tasks.step() end
@@ -76,17 +89,28 @@ for _ in 0..<80:
  step()
  if lua("memory.get('fixture_result')~=nil")=="true":break
 echo lua("local r=memory.get('fixture_result');return tostring(r and r.ok)..':'..tostring(r and r.why)..':placed='..placements")
+if mode=="entry":echo lua("memory.get('fixture_setup_point')")
 doAssert lua("""
 local r=memory.get('fixture_result');assert(r)
 assert(fixtureMeta[2].count==1 and fixtureMeta[2].custom and fixtureMeta[3].count==7 and fixtureMeta[4].count==8 and fixtureMeta[4].custom)
-if setupMode=='ordinary' or setupMode=='shared' then
+if setupMode=='ordinary' or setupMode=='shared' or setupMode=='entry' or setupMode=='foreign' or setupMode=='workshop' then
  assert(r.ok and placements==1 and fixtureMeta[1].count==0 and memory.get('furnace').x==6)
+ if setupMode=='entry' then assert(memory.get('furnace').z==9,'furnace occupies the existing inside-door step6,8 instead of the available interior6,9') end
+ if setupMode=='foreign' then assert(memory.get('furnace').z==8,'a different saved house replaced the supplied furnace domain') end
+ if setupMode=='workshop' then
+  local e=memory.get('settlement').buildings.workshop;local n=0
+  for _,c in ipairs(e.furniture) do if c.item=='furnace' then assert(c.x==6 and c.z==11);n=n+1 end end
+  assert(n==1 and #e.furniture==5 and memory.get('furnace').z==11,'setup disagrees with its durable future furniture layout')
+ end
  if setupMode=='shared' then assert(sourceLeft==0) end
 elseif setupMode=='remembered' then assert(r.ok and placements==0 and reads==0)
 else
  assert(not r.ok and placements==0 and fixtureMeta[1].count==(setupMode=='shared_reserved' and 0 or 1))
  if setupMode=='occupied' then assert(recipes==0 and reads==0 and fixtureBlock=='chest') end
  if setupMode=='unknown' then assert(recipes==0) end
+ if setupMode=='legacy_workshop' then
+  assert(reads==0 and recipes==0 and memory.get('settlement').buildings.workshop.furniture[1].z==8,'an existing layout was silently changed or charged')
+ end
  if setupMode=='reserved' or setupMode=='shared_reserved' then
   assert(memory.get('requests')[1].outputs[1].count==1 and memory.get('requests')[1].outputs[1].delivered==0)
   assert(r.why=='need ordinary unreserved materials for a furnace' and recipes==1)

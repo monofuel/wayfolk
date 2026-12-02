@@ -57,6 +57,9 @@ public class CraftAcquisitionTests {
         pickaxe(h,mine,false);
     }
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace) {
+        pickaxe(h,mine,missingFurnace,false);
+    }
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         if(mine) {
@@ -68,7 +71,7 @@ public class CraftAcquisitionTests {
             for(int z=3;z<=5;z++)h.setBlock(28,1,z,Blocks.IRON_ORE);
         }
         var source=new BlockPos(3,1,5);var tools=new BlockPos(10,1,5);var metals=new BlockPos(10,1,9);
-        var table=new BlockPos(7,1,8);var furnacePos=new BlockPos(6,1,8);
+        var table=new BlockPos(7,1,8);var furnacePos=new BlockPos(6,1,narrow?9:8);
         for(var p:new BlockPos[]{source,tools,metals})h.setBlock(p,Blocks.CHEST);
         h.setBlock(table,Blocks.CRAFTING_TABLE);if(!missingFurnace)h.setBlock(furnacePos,Blocks.FURNACE);
         var stock=(Container)h.getBlockEntity(source);var destination=(Container)h.getBlockEntity(tools);
@@ -105,7 +108,7 @@ public class CraftAcquisitionTests {
                 "memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});memory.set('furnace',{x="+oven.getX()+",y="+oven.getY()+",z="+oven.getZ()+"});"+
                 "memory.set('house',{wood='oak'});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             if(missingFurnace) {
-                var a=h.absolutePos(new BlockPos(4,0,7));var b=h.absolutePos(new BlockPos(8,0,12));
+                var a=h.absolutePos(new BlockPos(narrow?5:4,0,7));var b=h.absolutePos(new BlockPos(narrow?7:8,0,narrow?10:12));
                 WayfolkTests.lua(name,"memory.set('furnace',nil);memory.set('house',{wood='oak',x0="+a.getX()+",x1="+b.getX()+",z0="+a.getZ()+",z1="+b.getZ()+",floorY="+a.getY()+"});local r=memory.get('requests');r[1].outputs[1].ingredientReserve={cobblestone=8};memory.set('requests',r)");
             }
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Please make one iron pickaxe from our raw metal supplies and put it in shared storage.",actor);
@@ -132,6 +135,7 @@ public class CraftAcquisitionTests {
             if(missingFurnace) {
                 h.assertBlockPresent(Blocks.FURNACE,furnacePos);
                 h.assertTrue(folk.getInventory().getItem(6).is(Items.COBBLESTONE)&&folk.getInventory().getItem(6).getCount()==8,"other request stone reserve changed during furnace preparation");
+                if(narrow)h.assertBlockPresent(Blocks.AIR,new BlockPos(6,1,8));
             }
             h.assertTrue(reloaded[0]&&WayfolkTests.reloaded(h,folk,generation[0]),"smelting reload not committed");
             h.assertTrue(plain(destination,Items.IRON_PICKAXE)==1,"requested plain pickaxe not delivered");
@@ -152,6 +156,7 @@ public class CraftAcquisitionTests {
                 System.out.println("PASS same private pickaxe goal: discovered iron beyond initial scan, actual3 ore breaks/pickups -> smelt3 -> tool1 stored; actual return, original custom/private/reserve/reload custody retained");
             }
             System.out.println("PASS private iron pickaxe: existing plain ingot1 + fresh smelt2 -> correct tool1 stored; raw6/coal1/stick2/plank8/custom source2+carried2+2+1/other receipt/committed mid-smelt reload retained");
+            if(narrow)System.out.println("PASS managed narrow-room access: original inside-door6,8 stays clear; actual ordinary furnace6,9; same private pickaxe finishes actual source walks/smelting/crafting/delivery through reload, named and reserved stock retained");
             Folks.despawn(h.getLevel().getServer(),name);
         });
     }
