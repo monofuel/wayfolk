@@ -611,6 +611,14 @@ proc luaVillagers(L:PState):cint {.cdecl.} =
   ## Observe visible loaded villagers without opening or generating trades.
   L.enqueueInteraction("villagers", "")
 
+proc luaVillagerOffers(L:PState):cint {.cdecl.} =
+  ## Explicit ordinary menu interaction, not a passive or remote observation.
+  let id=L.toNumber(1)
+  let uuid=L.toString(2)
+  if id<1 or id>float64(int32.high) or float64(int64(id))!=id or uuid.len!=36:
+    raise newException(ValueError,"a reached trader's observed integer id and UUID are required")
+  L.enqueueInteraction("villagerOffers",$(%*{"id":int64(id),"uuid":uuid}))
+
 proc luaUseHeld(L:PState):cint {.cdecl.} =
   ## Use a selected held armor or food item through normal Minecraft mechanics.
   let payload=L.toJson(1)
@@ -948,6 +956,7 @@ proc registerApi(L: PState) =
   L.setFn("survival",luaSurvival)
   L.setFn("livestock",luaLivestock)
   L.setFn("villagers",luaVillagers)
+  L.setFn("villagerOffers",luaVillagerOffers)
   L.setFn("useHeld",luaUseHeld)
   L.setFn("attackEntity",luaAttackEntity)
   L.setFn("path",luaMinecraftPath)

@@ -11,6 +11,7 @@ import net.minecraft.world.entity.npc.VillagerProfession;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.trading.MerchantOffers;
+import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -30,6 +31,51 @@ public class VillagerObservationTests {
         boolean hasOffers() {return offers!=null;}
     }
 
+    private static final class ShopVillager extends Villager {
+        int generated;
+        ShopVillager(Level level) {super(EntityType.VILLAGER,level);}
+        @Override public MerchantOffers getOffers() {
+            if(offers==null) {
+                generated++;offers=new MerchantOffers();
+                MerchantOffer offer=new MerchantOffer(new ItemStack(Items.WHEAT,20),new ItemStack(Items.EMERALD),12,1,.05F);
+                offer.increaseUses();offer.increaseUses();offers.add(offer);
+            }
+            return offers;
+        }
+    }
+
+    @GameTest(template="empty16",timeoutTicks=300)
+    public static void reachedOffersUseOrdinaryMenuAndNeverPay(GameTestHelper h) {
+        if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
+            throw new IllegalStateException("isolated world required");
+        WayfolkTests.floor(h);
+        ShopVillager trader=new ShopVillager(h.getLevel());
+        BlockPos p=h.absolutePos(new BlockPos(5,1,3));
+        trader.setPos(p.getX()+.5,p.getY(),p.getZ()+.5);trader.setNoAi(true);
+        trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.FARMER));
+        h.getLevel().addFreshEntity(trader);
+        String policy="local started=false;function update() if not started then started=true;"
+            +"memory.set('other_receipt',{id=34,count=4,recipient='other-owner',retryClock=999999});"
+            +"task('offers',function() local v,why=inspectVillagerOffers("+trader.getId()+",'"+trader.getUUID()+"');"
+            +"if v then memory.set('seen',v) else memory.set('failure',why) end;memory.set('checked',true) end) end;tasks.step() end";
+        String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);
+        ItemStack named=new ItemStack(Items.WHEAT,8);named.setHoverName(Component.literal("Protected food"));
+        // Main hand remains empty; carried plain/custom stock must not pay.
+        Folks.get(name).getInventory().setItem(9,named);
+        Folks.get(name).getInventory().setItem(10,new ItemStack(Items.WHEAT,40));
+        h.succeedWhen(()->{
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"memory.get('checked')")),"offers interaction not complete");
+            h.assertTrue("nil".equals(WayfolkTests.lua(name,"memory.get('failure')")),"ordinary menu failed: "+WayfolkTests.lua(name,"memory.get('failure')"));
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local v=memory.get('seen');local o=v and v.offers[1];return v and v.offers_known and #v.offers==1 and o.index==0 and o.cost.item=='minecraft:wheat' and o.cost.count==20 and o.cost_b.count==0 and o.result.item=='minecraft:emerald' and o.result.count==1 and o.uses==2 and o.max_uses==12 and not o.out_of_stock")),"actual offer/cost/uses not returned");
+            h.assertTrue(trader.generated==1&&trader.getTradingPlayer()==null,"ordinary menu not released");
+            h.assertTrue(Folks.get(name).containerMenu==Folks.get(name).inventoryMenu,"owned menu not closed");
+            h.assertTrue(trader.getOffers().get(0).getUses()==2,"inspection bought an offer");
+            h.assertTrue(WayfolkTests.count(name,Items.WHEAT)==48&&WayfolkTests.count(name,Items.EMERALD)==0&&ItemStack.isSameItemSameTags(named,Folks.get(name).getInventory().getItem(9))&&Folks.get(name).getInventory().getItem(9).getCount()==8,"inspection spent or mutated stock");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('other_receipt');return r.id==34 and r.count==4 and r.recipient=='other-owner' and r.retryClock==999999 and memory.get('__transfer')==nil")),"other receipt/custody changed");
+            trader.discard();WayfolkTests.despawn(h,name);
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=300)
     public static void visibleTraderFactsDoNotGenerateOrOpenOffers(GameTestHelper h) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
@@ -47,11 +93,14 @@ public class VillagerObservationTests {
         trader.setTradingPlayer(Folks.get(other));
         String policy="local started=false;function update() if not started then started=true;"
             +"memory.set('other_receipt',{id=34,recipient='other-owner',retryClock=999999,count=4});"
-            +"task('observe villagers',function() local v,why=inspectVillagers();if not v then memory.set('failure',why) else memory.set('seen',v) end end) end;tasks.step() end";
+            +"task('observe villagers',function() local v,why=inspectVillagers();if not v then memory.set('failure',why) else memory.set('seen',v) end;"
+            +"local offers,blocked=inspectVillagerOffers("+trader.getId()+",'"+trader.getUUID()+"');assert(not offers and blocked=='that trader is already serving someone');"
+            +"local stale,changed=inspectVillagerOffers("+trader.getId()+",'00000000-0000-0000-0000-000000000000');assert(not stale and changed=='the observed trader changed; look again');memory.set('refusals_checked',true) end) end;tasks.step() end";
         String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);
         ItemStack stock=new ItemStack(Items.WHEAT,8);stock.setHoverName(Component.literal("Protected food"));
         Folks.get(name).getInventory().add(stock);
         h.succeedWhen(()->{
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"memory.get('refusals_checked')")),"busy/stale interactions not checked");
             h.assertTrue("nil".equals(WayfolkTests.lua(name,"memory.get('failure')")),"villager read failed");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local v=memory.get('seen');return v and v.ok and v.radius==24 and #v.villagers==1 and v.villagers[1].uuid=='"+trader.getUUID()+"' and v.villagers[1].profession=='farmer' and v.villagers[1].busy and v.villagers[1].named and not v.offers_known and v.offers==nil")),"visible scope, busy state or unknown offers were fabricated");
             h.assertTrue(trader.generated==0&&hidden.generated==0&&!trader.hasOffers()&&!hidden.hasOffers(),"inspection generated offers");

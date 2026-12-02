@@ -3,14 +3,75 @@ package dev.monofuel.wayfolk;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import java.util.Comparator;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.npc.Villager;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.inventory.MerchantMenu;
+import net.minecraft.world.item.ItemStack;
 
 /** Ordinary visible trader/menu facts. Inspection never opens a menu or creates offers. */
 final class Trading {
     private Trading() {}
+
+    private static JsonObject stack(ItemStack item) {
+        JsonObject out=new JsonObject();
+        out.addProperty("item",BuiltInRegistries.ITEM.getKey(item.getItem()).toString());
+        out.addProperty("count",item.getCount());out.addProperty("custom",item.hasTag());
+        return out;
+    }
+
+    /** Open only this reached trader's ordinary menu, observe, then close it.
+     * Unlike inspect(), this is an interaction and can generate vanilla offers.
+     * It never fills payment slots, takes output or changes professions.
+     */
+    static String offers(FolkPlayer folk,String payload) {
+        AbstractVillager trader=null;MerchantMenu opened=null;
+        try {
+            JsonObject request=JsonParser.parseString(payload).getAsJsonObject();
+            int id=request.get("id").getAsInt();String uuid=request.get("uuid").getAsString();
+            var entity=folk.serverLevel().getEntity(id);
+            if(!(entity instanceof AbstractVillager found)||!found.getUUID().toString().equals(uuid))
+                throw new IllegalArgumentException("the observed trader changed; look again");
+            trader=found;
+            if(!trader.isAlive()||trader.isBaby()||!folk.hasLineOfSight(trader)||folk.distanceToSqr(trader)>9)
+                throw new IllegalArgumentException("walk within three blocks of the visible adult trader first");
+            if(trader.getTradingPlayer()!=null)
+                throw new IllegalArgumentException("that trader is already serving someone");
+            if(folk.containerMenu!=folk.inventoryMenu||!folk.containerMenu.getCarried().isEmpty())
+                throw new IllegalArgumentException("finish the current inventory interaction first");
+            if(!folk.getMainHandItem().isEmpty())
+                throw new IllegalArgumentException("an empty hand is needed to open the trader's offers");
+            folk.interactOn(trader,InteractionHand.MAIN_HAND);
+            if(!(folk.containerMenu instanceof MerchantMenu menu)||trader.getTradingPlayer()!=folk)
+                throw new IllegalArgumentException("this trader did not open a shop");
+            opened=menu;
+            var actual=menu.getOffers();
+            if(actual.size()>32)throw new IllegalArgumentException("this shop has more offers than can be checked safely");
+            JsonArray rows=new JsonArray();
+            for(int i=0;i<actual.size();i++) {
+                var offer=actual.get(i);JsonObject row=new JsonObject();
+                row.addProperty("index",i);row.add("cost",stack(offer.getCostA()));
+                row.add("cost_b",stack(offer.getCostB()));row.add("result",stack(offer.getResult()));
+                row.addProperty("uses",offer.getUses());row.addProperty("max_uses",offer.getMaxUses());
+                row.addProperty("out_of_stock",offer.isOutOfStock());rows.add(row);
+            }
+            JsonObject out=new JsonObject();out.addProperty("ok",true);out.addProperty("id",id);out.addProperty("uuid",uuid);
+            out.addProperty("offers_known",true);out.add("offers",rows);
+            out.addProperty("scope","actual reached vanilla merchant menu snapshot; no purchase or restock promised");
+            return out.toString();
+        } catch(RuntimeException error) {
+            JsonObject out=new JsonObject();out.addProperty("ok",false);out.addProperty("offers_known",false);
+            out.add("offers",JsonNull.INSTANCE);
+            out.addProperty("error",error instanceof IllegalArgumentException?error.getMessage():"the trader's offers could not be checked");
+            return out.toString();
+        } finally {
+            // Never close a pre-existing menu or release another player's trader.
+            if(opened!=null&&folk.containerMenu==opened&&trader.getTradingPlayer()==folk)folk.closeContainer();
+        }
+    }
 
     static String inspect(FolkPlayer folk) {
         try {

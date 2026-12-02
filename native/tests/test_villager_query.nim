@@ -32,9 +32,23 @@ queryResult(q.id,q.folk,$(%*{"ok":true,"radius":24,"truncated":false,"offers_kno
   "villagers":[{"id":99,"uuid":"visible-trader","profession":"farmer","named":true,"busy":true}]}))
 step()
 doAssert lua("memory.get('read_done') and memory.get('other_receipt').retryClock==999999 and memory.get('__transfer')==nil")=="true"
+discard lua("""
+task('reached-offers',function()
+ local seen=assert(inspectVillagerOffers(99,'00000000-0000-0000-0000-000000000099'))
+ assert(seen.offers_known and seen.offers[1].cost.count==20)
+ memory.set('offers_done',true)
+end)
+""")
+step();doAssert pendingQueries()==1
+let shop=takeQuery()
+doAssert shop.kind=="villagerOffers" and parseJson(shop.name) == %*{"id":99,"uuid":"00000000-0000-0000-0000-000000000099"}
+queryResult(shop.id,shop.folk,"""{"ok":true,"offers_known":true,"offers":[{"cost":{"count":20}}]}""")
+step();doAssert lua("memory.get('offers_done') and memory.get('other_receipt').retryClock==999999 and memory.get('__transfer')==nil")=="true"
+for invalid in ["query.villagerOffers(1.5,'00000000-0000-0000-0000-000000000099')","query.villagerOffers(1,'unknown')"]:
+ doAssert evalLua("Probe",invalid).startsWith("error:")
 discard lua("for i=1,64 do query.inventory() end")
 doAssert pendingQueries()==64
 doAssert evalLua("Probe","query.villagers()").startsWith("error:")
 doAssert pendingQueries()==64
 policy.shutdown()
-echo "PASS villager read queue/result, unknown offers, retained private receipt and unchanged queue cap; no physical/trade claim"
+echo "PASS villager and explicit reached-offer queue/results, unknown passive offers, typed identity, retained private receipt and unchanged queue cap; no physical/trade claim"

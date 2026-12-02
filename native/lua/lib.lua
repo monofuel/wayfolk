@@ -658,6 +658,13 @@ function inspectVillagers()
   return worldResult(query.villagers())
 end
 
+-- An explicit reached-NPC interaction: opens/closes a vanilla shop, but never
+-- pays or buys. Re-observe prices/availability before any later transaction.
+function inspectVillagerOffers(id,uuid)
+  if not query.villagerOffers then return nil,"trader interactions need the updated server" end
+  return worldResult(query.villagerOffers(id,uuid))
+end
+
 function useHeldItem(slot,item)
   if not query.useHeld then return nil,"held item use needs the updated native bridge" end
   return worldResult(query.useHeld({slot=slot,item=item}))
