@@ -844,6 +844,10 @@ tasks.register('testUncutResourceAccess', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_uncut_resource_access.nim'
 }
 tasks.named('check') { dependsOn 'testUncutResourceAccess' }
+tasks.register('testRequestMemoryPressure', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_request_memory_pressure.nim'
+}
+tasks.named('check') { dependsOn 'testRequestMemoryPressure' }
 
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'

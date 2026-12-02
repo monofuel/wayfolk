@@ -345,6 +345,32 @@ local function farmJob()
   return ok
 end
 
+-- Comparison cache only: the model still receives the full observed state.
+-- Keep repeated stock/building prose out of scarce durable request memory.
+local function resourceKey(text)
+  if type(text)~='string' or text:match('^snapshot:%d+:%x+$') then return text end
+  local hash=0xcbf29ce484222325
+  for i=1,#text do hash=(hash~text:byte(i))*0x100000001b3 end
+  return ('snapshot:%d:%016x'):format(#text,hash)
+end
+
+local function compactResource(value,field)
+  if type(value)=='table' and type(value[field])=='string' and #value[field]>128 then
+    value[field]=resourceKey(value[field]);return true
+  end
+end
+
+local function compactPlanningState()
+  local plan=memory.get('homestead_plan')
+  if compactResource(plan,'resources') then memory.set('homestead_plan',plan) end
+  local blocked=memory.get('homestead_blocked') or {}
+  local changed=compactResource(blocked,'state')
+  for _,value in pairs(blocked) do
+    if compactResource(value,'state') then changed=true end
+  end
+  if changed then memory.set('homestead_blocked',blocked) end
+end
+
 local function blockedChores()
   local blocked = memory.get("homestead_blocked") or {}
   if blocked.choice then
@@ -542,7 +568,7 @@ local function chooseHomestead(logs)
     "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
     "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
     (blockedReason and (" ("..blockedReason..")") or "").."; building upkeep due: "..tostring(upkeepDue).."; buildings: " .. settlement.summary()
-  local resources = state
+  local resources = resourceKey(state)
   local blockers = blockedChores()
   local cooling = false
   local delivery=metalDelivery()
@@ -550,7 +576,7 @@ local function chooseHomestead(logs)
     -- An empty/failed exploratory input scan is retried on its own observed
     -- source set, not because an unrelated crop or plank count changed.
     local same=blocked.delivery and blocked.delivery==delivery or not blocked.delivery and
-      (blocked.smeltProbe and blocked.smeltProbe==smeltProbe or not blocked.smeltProbe and blocked.state==resources)
+      (blocked.smeltProbe and blocked.smeltProbe==smeltProbe or not blocked.smeltProbe and resourceKey(blocked.state)==resources)
     if options[choice] and same then
       if blocked.tick > tick then blocked.tick = tick; memory.set("homestead_blocked", blockers) end
       if tick - blocked.tick < 6000 then options[choice] = nil; cooling = true end
@@ -561,7 +587,7 @@ local function chooseHomestead(logs)
   end
   state = state .. "; blocked chore cooling down: " .. tostring(cooling) .. "; last blocker: " .. tostring(memory.get("homestead_reported"))
   local previous = memory.get("homestead_plan")
-  if options.wait and previous and previous.resources == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
+  if options.wait and previous and resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
   local sequence = (memory.get("plan_sequence") or 0) + 1
   memory.set("plan_sequence", sequence)
   local key = "homestead_plan:" .. sequence
@@ -4534,6 +4560,7 @@ local FAILED_REQUEST_RETRY=1200
 local MAX_FAILED_REQUEST_RETRY=6000
 
 local function requestFailed(payload,reason)
+  if tostring(reason):find('memory exceeds 64 KiB limit',1,true) then compactPlanningState() end
   local request=payload and payload.id and loadRequest(payload.id)
   log("request "..tostring(payload and payload.id).." failed during work: "..tostring(reason))
   -- A handled blocked result, owner cancellation or already-persisted failure
@@ -4612,6 +4639,7 @@ end
 
 function update()
   if firstUpdate then
+    compactPlanningState()
     -- Free the unused legacy prompt copy before startup/checkpoint writes.
     local plan=memory.get("homestead_plan")
     if plan and plan.state~=nil then plan.state=nil;memory.set("homestead_plan",plan) end

@@ -992,7 +992,9 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
     graph.nodes[a],graph.nodes[b]=before,after
     graph.edges[a],graph.edges[b]=graph.edges[a] or {},graph.edges[b] or {}
     if a~=b then graph.edges[a][b],graph.edges[b][a]=true,true end
-    memory.set('autopilot_routes',graph)
+    -- Client goals reuse this cross-goal route cache. Companions already
+    -- persist the graph with their owning request; do not duplicate it.
+    if type(autopilotControl)=='function' then memory.set('autopilot_routes',graph) end
     persist(request)
   end
   local function leg(p,r,exact)
