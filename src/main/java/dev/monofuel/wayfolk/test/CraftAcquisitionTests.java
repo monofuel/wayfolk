@@ -104,7 +104,7 @@ public class CraftAcquisitionTests {
         }
         var quarryStone=named(Items.COBBLESTONE,3,"Keep personal recipe stone");
         if(quarryTool) {
-            folk.getInventory().setItem(4,quarryStone.copy());folk.getInventory().setItem(5,new ItemStack(Items.DIRT,11));if(sharedBasic)destination.setItem(0,new ItemStack(Items.WOODEN_PICKAXE));else if(!woodBootstrap)folk.getInventory().setItem(6,new ItemStack(Items.WOODEN_PICKAXE));
+            folk.getInventory().setItem(4,quarryStone.copy());folk.getInventory().setItem(5,new ItemStack(Items.DIRT,11));if(sharedBasic)stock.setItem(5,new ItemStack(Items.WOODEN_PICKAXE));else if(!woodBootstrap)folk.getInventory().setItem(6,new ItemStack(Items.WOODEN_PICKAXE));
             for(int x=0;x<=34;x++)for(int z=0;z<=10;z++)h.setBlock(x,-1,z,Blocks.STONE);
         }
         var namedLog=named(Items.OAK_LOG,1,"Keep personal bootstrap log");
@@ -200,7 +200,7 @@ public class CraftAcquisitionTests {
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"memory.get('house')==nil")),"fixture acquired an unrequested house record");
                 System.out.println("PASS fresh-owner private iron pick without house/coal: ordinary1log ->4planks ->2fuel/2newleftover; actual2rawsmelt+startup1ingot ->1toolstored through reload; other8planks/named wood+fuel/private custody retained");
             }
-            if(sharedBasic)h.assertTrue(plain(destination,Items.WOODEN_PICKAXE)==0,"stored prerequisite was not fetched or was duplicated");
+            if(sharedBasic)h.assertTrue(plain(destination,Items.WOODEN_PICKAXE)==0&&plain(stock,Items.WOODEN_PICKAXE)==0,"explicit shared prerequisite was not fetched or was duplicated");
             if(quarryTool) {
                 h.assertTrue(quarryReload[0],"surface stone pickup checkpoint was not reloaded");
                 h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,quarryStone)).mapToInt(ItemStack::getCount).sum()==3,"named stone was spent instead of fresh quarry supply");

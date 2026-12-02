@@ -2323,7 +2323,7 @@ end
 
 function tools.fetchHealthy(kind, allowItem, tiers)
   local reason
-  for _, chest in ipairs(storage.chests("tools")) do
+  for _, chest in ipairs(storage.sources("tools")) do
     local ok
     ok, reason = tools.withdrawHealthy(chest, kind, allowItem, tiers)
     if ok then return true end

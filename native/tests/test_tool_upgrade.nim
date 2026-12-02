@@ -2,7 +2,7 @@
 ## Actual same-goal quarry/mining/smelting is qualified separately in Minecraft.
 import std/[os,osproc,strutils],bridge,policy
 if paramCount()==0:
- for mode in ["plain","custom","worn","unknown","reserved","adequate","supplied","pending"]:
+ for mode in ["plain","generic","generic_custom","generic_reserved","unregistered","custom","worn","unknown","reserved","adequate","supplied","pending"]:
   let p=startProcess(getAppFilename(),args=[mode],options={poParentStreams})
   let code=p.waitForExit();p.close();doAssert code==0,"tool upgrade " & mode
  quit(0)
@@ -24,12 +24,13 @@ discard lua("""
 say=function() end;survival.guard=function() end;survival.poll=function() end
 carried={};moves,crafts=0,0
 stored={{slot=3,item='wooden_pickaxe',count=1,custom=false,damage=0,maxDamage=59}}
-if caseMode=='custom' then stored[1].custom=true end
+if caseMode=='custom' or caseMode=='generic_custom' then stored[1].custom=true end
 if caseMode=='worn' then stored[1].damage=58 end
 if caseMode=='unknown' then stored[1].maxDamage=nil end
 if caseMode=='adequate' then stored[1]={slot=3,item='stone_pickaxe',count=1,custom=false,damage=0,maxDamage=131} end
 memory.set('storage',{tools={{x=2,y=64,z=0}}})
-if caseMode=='reserved' then memory.set('requests',{{id=99,kind='craft',status='blocked',retryClock=123456,outputs={{item='wooden_pickaxe',count=1,delivered=0}}}}) end
+if caseMode=='generic' or caseMode=='generic_custom' or caseMode=='generic_reserved' or caseMode=='unregistered' then memory.set('storage',{});if caseMode~='unregistered' then memory.set('shared_storage',{{x=2,y=64,z=0}}) end end
+if caseMode=='reserved' or caseMode=='generic_reserved' then memory.set('requests',{{id=99,kind='craft',status='blocked',retryClock=123456,outputs={{item='wooden_pickaxe',count=1,delivered=0}}}}) end
 local function refresh() inventory={};for _,s in ipairs(carried) do inventory[#inventory+1]={slot=s.slot,item=s.item,count=s.count} end end
 inspectInventory=function() return {items=carried} end
 inspectBlock=function() return {block='chest',items=stored} end
@@ -66,13 +67,13 @@ jobs.start('upgrade_fixture')
 """)
 for _ in 0..<40:step()
 echo lua("local r=memory.get('upgrade_result') or {};return caseMode..':ok='..tostring(r.ok)..':moves='..moves..':crafts='..crafts..':why='..tostring(r.why)")
-let expected=if mode in ["plain","adequate","supplied"]:"true" else:"false"
-let transfers=if mode in ["plain","adequate"]:"1" else:"0"
-let attempts=if mode=="plain":"2" elif mode=="adequate":"0" else:"1"
+let expected=if mode in ["plain","generic","adequate","supplied"]:"true" else:"false"
+let transfers=if mode in ["plain","generic","adequate"]:"1" else:"0"
+let attempts=if mode in ["plain","generic"]:"2" elif mode=="adequate":"0" else:"1"
 doAssert lua("local r=memory.get('upgrade_result');return r and r.ok==" & expected & " and moves==" & transfers & " and crafts==" & attempts & " and memory.get('__transfer')==nil")=="true","stored prerequisite admission/retry policy changed"
 if mode=="pending":
  doAssert lua("local j=memory.get('__job');return j and j.plan.toolPreparation.reserve.iron_ingot==3 and stored[1].count==1")=="true","unfinished recipe was replaced by a different tool"
-if mode=="reserved":
+if mode in ["reserved","generic_reserved"]:
  doAssert lua("memory.get('requests')[1].retryClock==123456 and stored[1].count==1")=="true","other owner tool/clock changed"
 echo "PASS required upgrade ",mode,": observed source slots/healthy ordinary prerequisite, bounded craft retry, no unrelated input/goal mutation"
 policy.shutdown()
