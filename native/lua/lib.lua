@@ -665,6 +665,11 @@ function inspectVillagerOffers(id,uuid)
   return worldResult(query.villagerOffers(id,uuid))
 end
 
+function tradeVillager(plan)
+  if not query.villagerTrade then return nil,"trading needs the updated server" end
+  return worldResult(query.villagerTrade(plan))
+end
+
 function useHeldItem(slot,item)
   if not query.useHeld then return nil,"held item use needs the updated native bridge" end
   return worldResult(query.useHeld({slot=slot,item=item}))

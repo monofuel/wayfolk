@@ -44,6 +44,43 @@ public class VillagerObservationTests {
         }
     }
 
+    @GameTest(template="empty16",timeoutTicks=500)
+    public static void singlePurchaseRetainsExactPaymentAndLostResultReceipt(GameTestHelper h) {
+        if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
+            throw new IllegalStateException("isolated world required");
+        WayfolkTests.floor(h);ShopVillager trader=new ShopVillager(h.getLevel());
+        BlockPos p=h.absolutePos(new BlockPos(5,1,3));trader.setPos(p.getX()+.5,p.getY(),p.getZ()+.5);trader.setNoAi(true);
+        trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.FARMER));h.getLevel().addFreshEntity(trader);
+        String policy="local started=false;function update() if not started then started=true;"
+            +"if not memory.get('trade_setup') then memory.set('other_receipt',{id=34,recipient='other-owner',retryClock=999999,ingredientReserve={wheat=12}});memory.set('trade_setup',true) end;task('purchase',function() "
+            +"local p=memory.get('trade_plan');if not p then local seen=assert(inspectVillagerOffers("+trader.getId()+",'"+trader.getUUID()+"'));local o=seen.offers[1];"
+            +"p={operation='fixture:'..me.name,id="+trader.getId()+",uuid='"+trader.getUUID()+"',offer=o.index,cost=o.cost,cost_b=o.cost_b,result=o.result,output_slot=12,sources={{slot=10,count_before=40}}};"
+            +"p.cost.count=19;local wrong=tradeVillager(p);assert(not wrong,'changed price was accepted');p.cost.count=20;"
+            +"p.sources[1]={slot=9,count_before=8};local named=tradeVillager(p);assert(not named,'named payment was accepted');p.sources[1]={slot=10,count_before=40};"
+            +"memory.set('trade_plan',p);end;local paid,why=tradeVillager(p);assert(paid,why);assert(paid.uses_before==2 and paid.uses_after==3 and paid.received.count==1);"
+            +"memory.set('purchase_reply',paid);memory.set('purchase_checked',true);end) end;tasks.step() end";
+        String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);
+        ItemStack named=new ItemStack(Items.WHEAT,8);named.setHoverName(Component.literal("Protected food"));
+        Folks.get(name).getInventory().setItem(9,named);Folks.get(name).getInventory().setItem(10,new ItemStack(Items.WHEAT,40));
+        Folks.get(name).getInventory().setItem(11,new ItemStack(Items.WHEAT,12));
+        boolean[] requested={false};int generation=dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        h.succeedWhen(()->{
+            if(!requested[0]&&"true".equals(WayfolkTests.lua(name,"memory.get('purchase_checked')"))) {
+                h.assertTrue(trader.getOffers().get(0).getUses()==3,"first purchase did not consume exactly one use");
+                WayfolkTests.lua(name,"memory.set('purchase_checked',nil);memory.set('purchase_reply',nil)");
+                requested[0]=true;dev.monofuel.wayfolk.ReloadCoordinator.request("native");
+            }
+            h.assertTrue(requested[0]&&WayfolkTests.reloaded(h,Folks.get(name),generation),"purchase reload pending");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"memory.get('purchase_checked')")),"retained operation did not recover result");
+            h.assertTrue(trader.getOffers().get(0).getUses()==3&&WayfolkTests.count(name,Items.EMERALD)==1,"lost result repeated the purchase");
+            h.assertTrue(WayfolkTests.count(name,Items.WHEAT)==40&&Folks.get(name).getInventory().getItem(10).getCount()==20&&Folks.get(name).getInventory().getItem(11).getCount()==12,"payment used another reserved slot or wrong quantity");
+            h.assertTrue(Folks.get(name).getInventory().getItem(9).getCount()==8&&ItemStack.isSameItemSameTags(named,Folks.get(name).getInventory().getItem(9)),"custom food was spent or mutated");
+            h.assertTrue(Folks.get(name).containerMenu==Folks.get(name).inventoryMenu&&trader.getTradingPlayer()==null,"merchant custody not released");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('other_receipt');return r.id==34 and r.recipient=='other-owner' and r.retryClock==999999 and r.ingredientReserve.wheat==12 and memory.get('__transfer')==nil")),"other private receipt/deadline changed");
+            trader.discard();WayfolkTests.despawn(h,name);
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=300)
     public static void reachedOffersUseOrdinaryMenuAndNeverPay(GameTestHelper h) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
