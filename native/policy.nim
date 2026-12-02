@@ -1968,6 +1968,15 @@ proc runFolk(folk: Folk, playerCount: int) =
     L.settop(0)
   cur = nil
 
+proc memorySnapshot*(folkName: string): JsonNode =
+  ## Copy an actor's remembered state for its host-side monitor.
+  if folkName in folkByName: folkByName[folkName].memory.copy()
+  else: newJObject()
+
+proc flushMemory*(folkName: string) =
+  ## Queue the actor's dirty checkpoint for its host's existing IO worker.
+  if folkName in folkByName: folkByName[folkName].saveMemory()
+
 proc evalLua*(folkName, code: string): string =
   ## Runs a snippet in a folk's Lua state against the latest snapshot.
   if folkName notin folkByName:

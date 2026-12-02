@@ -184,6 +184,11 @@ proc main() =
     joinThread(fakeThread)
   let port = freePort()
   let config = SpeechConfig(baseUrl: "http://127.0.0.1:" & $fakePort & "/v1", model: "lfm3-audio-2b", voice: "female")
+  # An explicit client capture reuses ASR without starting a paired listener.
+  block:
+    let standalone=newCurly(maxInFlight=1)
+    defer: standalone.close()
+    doAssert transcribe(config,repeat('\0',8000),standalone)==Heard
   startService(dir, "127.0.0.1", port, config)
 
   # The page is served with a restrictive content security policy.

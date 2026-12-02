@@ -202,6 +202,11 @@ public final class Queries {
     }
 
     public static String recipe(FolkPlayer folk, String arguments) {
+        return recipe(folk.serverLevel(), arguments);
+    }
+
+    /** Fixed recipes from this world's synced manager, shared by both hosts. */
+    public static String recipe(net.minecraft.world.level.Level level, String arguments) {
         JsonObject reply = new JsonObject();
         reply.addProperty("ok", false);
         reply.addProperty("complete", false);
@@ -225,7 +230,7 @@ public final class Queries {
             ResourceLocation id = new ResourceLocation("minecraft", name);
             reply.addProperty("item", id.toString());
             reply.addProperty("minecraft_version", "1.20.1");
-            reply.addProperty("source", "Minecraft RecipeManager with this server's active datapacks");
+            reply.addProperty("source", "Minecraft RecipeManager with this world's active datapacks");
             reply.addProperty("scope", "Fixed recipe outputs and exposed ingredients only. Special/dynamic recipes are not evaluated. Missing recipes do not prove an item is unobtainable.");
             reply.addProperty("remainders_reported", true);
             JsonArray recipes = new JsonArray();
@@ -240,8 +245,7 @@ public final class Queries {
             var target = BuiltInRegistries.ITEM.get(id);
             boolean complete = true;
             int scanned = 0;
-            var level = folk.serverLevel();
-            for (var recipe : level.getServer().getRecipeManager().getRecipes()) {
+            for (var recipe : level.getRecipeManager().getRecipes()) {
                 if (++scanned > MAX_RECIPE_SCAN) { complete = false; break; }
                 if (recipe.isSpecial()) continue;
                 var output = recipe.getResultItem(level.registryAccess());

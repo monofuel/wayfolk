@@ -1,0 +1,148 @@
+package dev.monofuel.wayfolk.client;
+
+import com.google.gson.*;
+import dev.monofuel.wayfolk.Queries;
+import dev.monofuel.wayfolk.client.nim.Wayfolk;
+import java.nio.*;
+import java.util.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.*;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.*;
+import net.minecraft.world.phys.shapes.CollisionContext;
+import static dev.monofuel.wayfolk.client.nim.Wayfolk.*;
+
+/** Converts only locally received world data into the shared skill ABI. */
+final class PilotWorld {
+    final ByteBuffer world = ByteBuffer.allocateDirect((int) WORLD_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    final ByteBuffer actions = ByteBuffer.allocateDirect((int) ACTION_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+    private final Minecraft mc;
+    PilotWorld(Minecraft mc) { this.mc=mc; }
+    static int at(long offset) { return (int) (FOLKS_OFFSET+offset); }
+    static String name(BlockState state) { return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath(); }
+    static String name(ItemStack stack) { return BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath(); }
+    static boolean custom(ItemStack s) {
+        return s.hasTag() && !(s.isDamageableItem() && s.getTag().size()==1 && s.getTag().contains("Damage"));
+    }
+    static <T> String names(net.minecraft.core.Registry<T> registry) {
+        var out=new StringBuilder();
+        for(int i=0;i<registry.size();i++) { if(i>0) out.append('\n'); out.append(registry.getKey(registry.byId(i))); }
+        return out.toString();
+    }
+    void bind() {
+        Wayfolk.bindBuffers(world,world.capacity(),actions,actions.capacity());
+        Wayfolk.setNames(0,names(BuiltInRegistries.BLOCK));
+        Wayfolk.setNames(1,names(BuiltInRegistries.ITEM));
+    }
+    BlockState known(BlockPos p) { return mc.level.hasChunkAt(p) ? mc.level.getBlockState(p) : Blocks.BARRIER.defaultBlockState(); }
+    private int id(BlockPos p) { var s=known(p); return s.isAir()?0:BuiltInRegistries.BLOCK.getId(s.getBlock()); }
+    void snapshot(long tick) {
+        var p=mc.player;
+        world.putLong((int)HEADER_TICK,tick);
+        world.putInt((int)HEADER_FOLK_COUNT,1); world.putInt((int)HEADER_PLAYER_COUNT,0);
+        world.putInt(at(FOLK_ENTITY_ID),p.getId());
+        world.putDouble(at(FOLK_POS_X),p.getX()); world.putDouble(at(FOLK_POS_Y),p.getY()); world.putDouble(at(FOLK_POS_Z),p.getZ());
+        world.putFloat(at(FOLK_VEL_X),(float)p.getDeltaMovement().x); world.putFloat(at(FOLK_VEL_Y),(float)p.getDeltaMovement().y); world.putFloat(at(FOLK_VEL_Z),(float)p.getDeltaMovement().z);
+        world.putFloat(at(FOLK_YAW),p.getYRot()); world.putFloat(at(FOLK_PITCH),p.getXRot());
+        world.put(at(FOLK_ON_GROUND),(byte)(p.onGround()?1:0)); world.put(at(FOLK_HORIZONTAL_COLLISION),(byte)(p.horizontalCollision?1:0));
+        world.putFloat(at(FOLK_HEALTH),p.getHealth()); world.putInt(at(FOLK_SELECTED_SLOT),p.getInventory().selected);
+        HitResult hit=p.pick(Math.min(4.5,mc.gameMode.getPickRange()),1,false);
+        world.put(at(FOLK_LOOK_HIT),(byte)(hit instanceof BlockHitResult && hit.getType()==HitResult.Type.BLOCK?1:0));
+        if(hit instanceof BlockHitResult h) {
+            var pos=h.getBlockPos(); world.putInt(at(FOLK_LOOK_X),pos.getX()); world.putInt(at(FOLK_LOOK_Y),pos.getY()); world.putInt(at(FOLK_LOOK_Z),pos.getZ());
+            world.putInt(at(FOLK_LOOK_BLOCK),id(pos)); world.put(at(FOLK_LOOK_FACE),(byte)h.getDirection().get3DDataValue());
+        }
+        for(int i=0;i<36;i++) { var s=p.getInventory().getItem(i); world.putInt(at(FOLK_INVENTORY+i*8),BuiltInRegistries.ITEM.getId(s.getItem())); world.putInt(at(FOLK_INVENTORY+i*8+4),s.getCount()); }
+        var drops=mc.level.getEntitiesOfClass(ItemEntity.class,p.getBoundingBox().inflate(12),e->e.isAlive());
+        drops.sort(Comparator.comparingDouble(p::distanceToSqr));
+        int count=Math.min((int)MAX_DROPS,drops.size()); world.putInt(at(FOLK_DROP_COUNT),count);
+        for(int i=0;i<count;i++) {
+            var e=drops.get(i); long base=FOLK_DROPS+i*DROP_SIZE;
+            world.putDouble(at(base+DROP_POS_X),e.getX()); world.putDouble(at(base+DROP_POS_Y),e.getY()); world.putDouble(at(base+DROP_POS_Z),e.getZ());
+            world.putInt(at(base+DROP_ITEM),BuiltInRegistries.ITEM.getId(e.getItem().getItem())); world.putInt(at(base+DROP_COUNT),e.getItem().getCount());
+        }
+        world.putInt(at(FOLK_CONTAINER_COUNT),-1);
+        var feet=p.blockPosition();
+        for(int y=0;y<GRID_HEIGHT;y++) for(int z=0;z<GRID_DEPTH;z++) for(int x=0;x<GRID_WIDTH;x++)
+            world.putInt(at(FOLK_GRID+(x+z*GRID_WIDTH+y*GRID_WIDTH*GRID_DEPTH)*4),id(feet.offset(x-4,y-2,z-4)));
+    }
+    static JsonObject error(String why) { var o=new JsonObject(); o.addProperty("ok",false); o.addProperty("error",why); return o; }
+    JsonObject inventory() {
+        var out=new JsonObject(); out.addProperty("ok",true); var items=new JsonArray();
+        for(int i=0;i<36;i++) {
+            var s=mc.player.getInventory().getItem(i); if(s.isEmpty()) continue;
+            var e=new JsonObject(); e.addProperty("slot",i); e.addProperty("item",name(s)); e.addProperty("count",s.getCount());
+            e.addProperty("custom",custom(s)); e.addProperty("damage",s.getDamageValue()); e.addProperty("maxDamage",s.getMaxDamage()); items.add(e);
+        }
+        out.add("items",items); return out;
+    }
+    JsonObject inspect(JsonObject args) {
+        var p=new BlockPos(args.get("x").getAsInt(),args.get("y").getAsInt(),args.get("z").getAsInt());
+        if(!mc.level.hasChunkAt(p) || p.distSqr(mc.player.blockPosition())>24*24) return error("That block is outside the loaded nearby world.");
+        var out=new JsonObject(); out.addProperty("ok",true); out.addProperty("block",name(known(p))); return out;
+    }
+    private boolean visible(BlockPos pos) {
+        var eyes=mc.player.getEyePosition();
+        var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eyes,Vec3.atCenterOf(pos),net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,mc.player));
+        return hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(pos);
+    }
+    String find(String pattern,int radius) {
+        if(!pattern.matches("[a-z0-9_*]+")) return "";
+        var regex=java.util.regex.Pattern.compile(pattern.replace("*",".*")); int r=Math.min(12,Math.max(1,radius)); var origin=mc.player.blockPosition();
+        var result=new ArrayList<BlockPos>();
+        for(var pos:BlockPos.betweenClosed(origin.offset(-r,-Math.min(r,8),-r),origin.offset(r,Math.min(r,8),r)))
+            if(mc.level.hasChunkAt(pos) && regex.matcher(name(known(pos))).matches() && visible(pos)) result.add(pos.immutable());
+        result.sort(Comparator.comparingDouble(p->p.distSqr(origin)));
+        var text=new StringBuilder();
+        for(var p:result.subList(0,Math.min(16,result.size()))) { if(!text.isEmpty()) text.append(';'); text.append(p.getX()).append(',').append(p.getY()).append(',').append(p.getZ()); }
+        return text.toString();
+    }
+    String region(String box) {
+        var raw=box.split(","); if(raw.length!=6) return "";
+        int[] v=Arrays.stream(raw).mapToInt(Integer::parseInt).toArray();
+        for(int i=0;i<3;i++) if(v[i+3]<v[i] || v[i+3]-v[i]>15) return "";
+        var out=new StringBuilder();
+        for(var pos:BlockPos.betweenClosed(v[0],v[1],v[2],v[3],v[4],v[5])) {
+            if(pos.distSqr(mc.player.blockPosition())>24*24) continue;
+            var state=known(pos); if(state.isAir()) continue;
+            if(!out.isEmpty()) out.append(';'); out.append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ()).append(',').append(name(state));
+        }
+        return out.toString();
+    }
+    String path(JsonObject request) {
+        var origin=mc.player.blockPosition();
+        double x=request.get("x").getAsDouble(),z=request.get("z").getAsDouble();
+        if(!Double.isFinite(x) || !Double.isFinite(z) || Math.abs(x-mc.player.getX())>12 || Math.abs(z-mc.player.getZ())>12)
+            return error("V1 walks within twelve blocks of the current loaded position.").toString();
+        var data=request.deepCopy(); var low=origin.offset(-12,-4,-12); var high=origin.offset(12,4,12);
+        data.add("low",xyz(low)); data.add("high",xyz(high)); data.add("start",xyz(origin));
+        var cells=new JsonArray();
+        for(int y=low.getY();y<=high.getY();y++) for(int cz=low.getZ();cz<=high.getZ();cz++) for(int cx=low.getX();cx<=high.getX();cx++) {
+            var pos=new BlockPos(cx,y,cz); var state=known(pos);
+            // Crops, fluids, unloaded cells, doors and partial support remain
+            // impassable. No hidden server pathfinder or collision shortcut.
+            String n="water";
+            if(state.isAir()) n="air";
+            else if(mc.level.hasChunkAt(pos) && state.getFluidState().isEmpty() && state.isCollisionShapeFullBlock(mc.level,pos) && !state.is(net.minecraft.tags.BlockTags.LEAVES)) n=name(state);
+            cells.add(n);
+        }
+        data.add("cells",cells); return Wayfolk.pilotPath(data.toString());
+    }
+    private static JsonArray xyz(BlockPos p) { var a=new JsonArray(); a.add(p.getX()); a.add(p.getY()); a.add(p.getZ()); return a; }
+    String query(String kind,String args,int radius) {
+        return switch(kind) {
+            case "inventory" -> inventory().toString();
+            case "findBlocks" -> find(args,radius);
+            case "region" -> region(args);
+            case "inspect" -> inspect(JsonParser.parseString(args).getAsJsonObject()).toString();
+            case "path" -> path(JsonParser.parseString(args).getAsJsonObject());
+            case "recipe" -> Queries.recipe(mc.level,args);
+            default -> error("This interaction is not supported by client Autopilot V1.").toString();
+        };
+    }
+}

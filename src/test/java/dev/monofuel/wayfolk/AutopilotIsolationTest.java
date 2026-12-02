@@ -1,0 +1,72 @@
+package dev.monofuel.wayfolk;
+
+import com.google.gson.*;
+import dev.monofuel.wayfolk.nim.Wayfolk;
+import dev.monofuel.wayfolk.client.PilotControl;
+import java.nio.*;
+import java.nio.file.*;
+
+/** Loads both real JNI libraries into one JVM, including equal actor names. */
+public final class AutopilotIsolationTest {
+    private static void check(boolean ok,String why) { if(!ok) throw new AssertionError(why); }
+    private static ByteBuffer snapshot(int id,double x) {
+        var w=ByteBuffer.allocateDirect((int)Wayfolk.WORLD_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        w.putInt((int)Wayfolk.HEADER_FOLK_COUNT,1);
+        w.putInt((int)(Wayfolk.FOLKS_OFFSET+Wayfolk.FOLK_ENTITY_ID),id);
+        w.putDouble((int)(Wayfolk.FOLKS_OFFSET+Wayfolk.FOLK_POS_X),x);
+        w.putDouble((int)(Wayfolk.FOLKS_OFFSET+Wayfolk.FOLK_POS_Y),64);
+        w.put((int)(Wayfolk.FOLKS_OFFSET+Wayfolk.FOLK_ON_GROUND),(byte)1);
+        return w;
+    }
+    public static void main(String[] args) throws Exception {
+        var data=Files.createTempDirectory("wayfolk-autopilot-isolation-");
+        Wayfolk.load(args[0]); Wayfolk.reload(args[1]); Wayfolk.start(data.resolve("server/lua").toString());
+        var server=snapshot(7,10); var serverActions=ByteBuffer.allocateDirect((int)Wayfolk.ACTION_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        Wayfolk.bindBuffers(server,server.capacity(),serverActions,serverActions.capacity());
+        Wayfolk.addFolk("Wayfarer",7); check(Wayfolk.setPolicy("Wayfarer","function update() memory.set('server_ticks',(memory.get('server_ticks') or 0)+1) end").isEmpty(),"server policy");
+        Wayfolk.tick(); Wayfolk.requestQuiescence();
+        long until=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while(!Wayfolk.quiescent() && System.nanoTime()<until) Thread.onSpinWait();
+        check(Wayfolk.quiescent(),"unused server workers drain");
+        String before=Wayfolk.exportState();
+
+        dev.monofuel.wayfolk.client.nim.Wayfolk.load(args[2]);
+        dev.monofuel.wayfolk.client.nim.Wayfolk.start(data.resolve("client/lua").toString());
+        var client=snapshot(7,30); var clientActions=ByteBuffer.allocateDirect((int)Wayfolk.ACTION_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
+        dev.monofuel.wayfolk.client.nim.Wayfolk.bindBuffers(client,client.capacity(),clientActions,clientActions.capacity());
+        dev.monofuel.wayfolk.client.nim.Wayfolk.addFolk("Wayfarer",7);
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.setPolicy("Wayfarer",Files.readString(Path.of("native/autopilot.lua"))).isEmpty(),"autopilot loads shared skills");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.tick();
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer","decide=function(key) captured=key;return true end; return me.x").equals("30.0"),"client owns its snapshot");
+        check(Wayfolk.evalLua("Wayfarer","me.x").equals("10.0"),"server snapshot untouched");
+        String payload="quote\"; memory.set('injected',true); --\n\\ multilingual café";
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotControl("Wayfarer","remember",payload).equals("ok"),"bounded control accepted");
+        var view=JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotView("Wayfarer")).getAsJsonObject();
+        check(view.getAsJsonArray("memories").get(0).getAsString().equals(payload),"text is data, UTF8 retained");
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer","memory.get('injected')==nil").equals("true"),"control does not evaluate payload");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.pilotControl("Wayfarer","goal","Make one crafting table");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.pilotControl("Wayfarer","pause","Manual takeover");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer","on_decision(captured,'craft_items',{items={{item='crafting_table',count=1}},malformed=0});return true");
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotView("Wayfarer").contains("paused"),"late plan stays paused");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.pilotControl("Wayfarer","cancel","");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer","on_decision(captured,'craft_items',{items={{item='crafting_table',count=1}},malformed=0});return true");
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotView("Wayfarer").contains("cancelled"),"late result cannot undo cancellation");
+        check(before.equals(Wayfolk.exportState()),"client controls changed server state");
+        Wayfolk.tick(); check(Wayfolk.evalLua("Wayfarer","memory.get('server_ticks')").equals("2"),"Wayfarer keeps ticking");
+        check(Wayfolk.evalLua("Wayfarer","memory.get('autopilot_notes')==nil").equals("true"),"private notes isolated");
+        var terrain=new JsonObject();terrain.add("low",JsonParser.parseString("[0,63,0]"));terrain.add("high",JsonParser.parseString("[3,66,2]"));
+        terrain.add("start",JsonParser.parseString("[0,64,0]"));terrain.addProperty("x",2.12);terrain.addProperty("z",1.04);terrain.addProperty("radius",0.35);
+        var cells=new JsonArray();
+        for(int y=63;y<=66;y++) for(int z=0;z<=2;z++) for(int x=0;x<=3;x++) cells.add(y==63?"stone":"air");
+        terrain.add("cells",cells);
+        var route=JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject();
+        check(route.get("reached").getAsBoolean() && !route.getAsJsonArray("nodes").isEmpty(),"fractional drop target retains existing cell-centre tolerance");
+        for(int i=0;i<12;i++) cells.set(i,new JsonPrimitive("water"));
+        check(!JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject().get("reached").getAsBoolean(),"unknown/fluid support is not a route");
+        var controls=new PilotControl(); controls.handOver(); long epoch=controls.epoch(); controls.takeOver();
+        check(!controls.accepts(epoch),"manual takeover revokes pending control"); controls.handOver(); check(!controls.accepts(epoch),"resume does not revive stale input");
+        System.out.println("PASS two real JNI cores / same-name actor, buffers, memory, takeover, cancellation, delayed plan and continued Wayfarer");
+        // Worker teardown is owned by this finite JVM; no Minecraft service or model call was started.
+        System.exit(0);
+    }
+}

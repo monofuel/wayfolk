@@ -569,7 +569,7 @@ proc wav(pcm: string): string =
   "RIFF" & le32(36 + pcm.len) & "WAVEfmt " & le32(16) & le16(1) & le16(1) & le32(SampleRate) &
     le32(SampleRate * 2) & le16(2) & le16(16) & "data" & le32(pcm.len) & pcm
 
-proc transcribe*(config: SpeechConfig, pcm: string): string =
+proc transcribe*(config: SpeechConfig, pcm: string, transport: Curly = nil): string =
   ## Recognize English speech from 16 kHz mono PCM16 using the chat-completions
   ## audio input of the configured speech service.
   let body = %*{"model": config.model, "messages": [
@@ -578,7 +578,8 @@ proc transcribe*(config: SpeechConfig, pcm: string): string =
       "input_audio": {"data": encode(wav(pcm)), "format": "wav"}}]}]}
   var headers: HttpHeaders
   headers["Content-Type"] = "application/json"
-  let response = curl.post(config.baseUrl & "/chat/completions", headers, $body, SpeechTimeout)
+  let client = if transport == nil: curl else: transport
+  let response = client.post(config.baseUrl & "/chat/completions", headers, $body, SpeechTimeout)
   if response.code != 200: raise newException(IOError, "speech recognition returned HTTP " & $response.code)
   let node = parseBoundedJson(response.body, 1_048_576, 16, 4096)
   result = node["choices"][0]["message"]["content"].getStr.strip

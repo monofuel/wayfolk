@@ -7,6 +7,11 @@ and able to keep the settlement productive without constant supervision.
 The companion should leave useful results in the world. A promise, movement
 animation or passing isolated test does not replace the requested delivery.
 
+Optional client Autopilot brings the same skills to an explicitly handed-over
+human player, including on servers without the mod. It shares improvements
+with companions while keeping their identities, memories and control separate.
+The player can interrupt immediately and choose when to resume.
+
 ## What success means
 
 - Players have persistent companions with their own identity, inventory,

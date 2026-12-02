@@ -8,7 +8,35 @@ for your next visit.
 
 Wayfolk is an experimental **Minecraft 1.20.1 / Forge** mod. Each companion is a
 persistent simulated player with its own inventory, equipment, memories and
-work. The mod controls those companions; your character stays yours to play.
+work. Companions play independently. Optional **Autopilot** lets you explicitly
+hand your own character to the AI and take control back at any time.
+
+## Autopilot
+
+Install Wayfolk on your **Forge client** and use `/autopilot` or **G** to open
+the monitor. Enter a goal and choose **Let AI play**. **F8**, movement, camera
+input, attack or use takes control back; **Resume task** continues after
+checking the current world and inventory. These keys are configurable in
+Minecraft's Controls menu. Opening the monitor alone never starts the AI.
+
+V1 can gather logs from a nearby natural tree you point at, craft unlocked
+recipes from ordinary carried materials, and walk to a nearby pointed block.
+For a first demo, leave an empty hotbar slot, point at an oak trunk with leaves,
+and ask: **“Gather three oak logs and make one crafting table.”** Start in a
+peaceful survival test world. Task and Thinking show the actual plan and
+confirmed progress; Memories stores editable personal notes for that world.
+Hold **V** to dictate a goal, then review the transcript before handing over.
+
+Autopilot uses normal client movement, survival mining and crafting-menu
+packets. **The server does not need Wayfolk installed.** The companion feature
+still requires the mod on its server and continues to work independently.
+Both modes share the Nim/Lua decision engine, navigation, mining and recipe
+skills, with separate runtime state. Model services must be configured on the
+client process too; defaults remain `local-max`.
+
+This is a bounded first version, not a full survival player. It does not yet
+handle arbitrary building, combat, chest transfers or expeditions. See
+[Autopilot controls, demo and limits](docs/autopilot.md).
 
 ## Life with a companion
 

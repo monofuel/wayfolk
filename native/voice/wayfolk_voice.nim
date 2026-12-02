@@ -2,8 +2,8 @@
 ## it stays running across native and Lua hot reloads of the main library.
 
 import
-  std/[json, os, strutils],
-  genny,
+  std/[base64, json, os, strutils],
+  genny, curly,
   ./service
 
 type WayfolkVoiceError = object of ValueError
@@ -74,6 +74,19 @@ proc endBot(bot, text: string): int {.raises: [WayfolkVoiceError].} =
   ## End every browser session paired with a bot after showing `text`.
   guard: result = service.endBotSessions(bot, text)
 
+proc transcribeAudio(pcmBase64: string): string {.raises: [WayfolkVoiceError].} =
+  ## Recognize an explicitly recorded client turn on its caller's IO thread.
+  ## This transport never starts or changes the paired browser voice service.
+  guard:
+    if pcmBase64.len > 1_280_000: raise newException(ValueError,"voice turn exceeds 30 seconds")
+    let pcm=decode(pcmBase64)
+    if pcm.len<8000 or pcm.len>960000 or pcm.len mod 2!=0:
+      raise newException(ValueError,"voice needs 0.25–30 seconds of mono PCM16 at 16 kHz")
+    let transport=newCurly(maxInFlight=1)
+    defer: transport.close()
+    result=transcribe(SpeechConfig(baseUrl:getEnv("WAYFOLK_VOICE_BASE_URL",DefaultBaseUrl),
+      model:getEnv("WAYFOLK_VOICE_MODEL",DefaultModel)),pcm,transport)
+
 exportProcs:
   checkError
   takeError
@@ -87,6 +100,7 @@ exportProcs:
   closeSession
   nextNotice
   endBot
+  transcribeAudio
 
 writeFiles("build/genny-voice", "WayfolkVoice")
 include "../../build/genny-voice/internal.nim"

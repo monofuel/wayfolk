@@ -16,6 +16,9 @@ base {
 java.toolchain.languageVersion = JavaLanguageVersion.of(17)
 
 println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
+sourceSets { autopilotTest }
+sourceSets.autopilotTest.compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+sourceSets.autopilotTest.runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
 minecraft {
     // The mappings can be changed at any time and must be in the following format.
     // Channel:   Version:
@@ -84,6 +87,16 @@ minecraft {
         client {
             // Comma-separated list of namespaces to load gametests from. Empty = all namespaces.
             property 'forge.enabledGameTestNamespaces', mod_id
+            // Opt-in isolated client rehearsal; never uses the normal run directory.
+            if (providers.gradleProperty('autopilotRehearsal').isPresent()) {
+                workingDirectory project.file('build/autopilot-client')
+                property 'wayfolk.autopilot.rehearsal', 'true'
+                property 'wayfolk.autopilot.testPort', providers.gradleProperty('autopilotTestPort').getOrElse('25571')
+                property 'wayfolk.autopilot.testModel', providers.gradleProperty('autopilotTestModel').getOrElse('false')
+                property 'wayfolk.autopilot.uiOnly', providers.gradleProperty('autopilotUiOnly').getOrElse('false')
+                args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
+                mods { "${mod_id}" { source sourceSets.autopilotTest } }
+            }
         }
 
         server {
@@ -95,7 +108,7 @@ minecraft {
         // By default, the server will crash when no gametests are provided.
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
-            workingDirectory project.file('build/gametest-run')
+            workingDirectory project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
             property 'forge.enabledGameTestNamespaces', providers.gradleProperty('wayfolkTestNamespace').getOrElse(mod_id + ',wayfolk_onboarding')
             environment 'WAYFOLK_DEV_NATIVE', project.file('build/reload-v1/current.json').absolutePath
         }
@@ -198,6 +211,18 @@ def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
 
 sourceSets.main.java { srcDir 'build/genny/java' }
 tasks.named('compileJava') { dependsOn buildNative }
+
+// The same policy engine, with separate JNI bindings/state for the local player.
+def buildAutopilotNative = tasks.register('buildAutopilotNative', Exec) {
+    inputs.dir 'native'
+    inputs.dir '../genny/src'
+    outputs.file 'build/native/libwayfolk_autopilot.so'
+    outputs.dir 'build/genny-autopilot'
+    commandLine 'nim', 'c', '-d:release', '-d:wayfolkAutopilot',
+        '-o:build/native/libwayfolk_autopilot.so', 'native/wayfolk.nim'
+}
+sourceSets.main.java { srcDir 'build/genny-autopilot/java' }
+tasks.named('compileJava') { dependsOn buildAutopilotNative }
 
 // Independent source workspaces must not overwrite Nim's shared default cache.
 tasks.withType(Exec).configureEach {
@@ -328,13 +353,14 @@ tasks.named('processResources', ProcessResources).configure {
         expand replaceProperties + [project: project]
     }
 
-    dependsOn buildNative, buildNativeLoader, buildVoice
+    dependsOn buildNative, buildNativeLoader, buildVoice, buildAutopilotNative
+    from('native/autopilot.lua') { into 'assets/wayfolk' }
     from('build/reload-v1') {
         include 'libwayfolk.so', 'libwayfolk_loader.so'
         into 'natives/linux-x86_64'
     }
     from('build/native') {
-        include 'libwayfolk_voice.so'
+        include 'libwayfolk_voice.so', 'libwayfolk_autopilot.so'
         into 'natives/linux-x86_64'
     }
 }
@@ -409,6 +435,33 @@ tasks.register('testNativeTransactions', JavaExec) {
     jvmArgs '-XX:-CreateCoredumpOnCrash'
 }
 tasks.named('check') { dependsOn 'testNativeTransactions' }
+
+tasks.register('testAutopilotIsolation', JavaExec) {
+    dependsOn testClasses, buildNativeLoader, buildAutopilotNative
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'dev.monofuel.wayfolk.AutopilotIsolationTest'
+    jvmArgs '-XX:-CreateCoredumpOnCrash'
+    args file('build/reload-v1/libwayfolk_loader.so').absolutePath,
+        file('build/reload-v1/libwayfolk.so').absolutePath,
+        file('build/native/libwayfolk_autopilot.so').absolutePath
+}
+tasks.register('testAutopilot', Exec) {
+    commandLine 'nim','r','native/tests/test_autopilot.nim'
+}
+tasks.named('check') { dependsOn 'testAutopilot', 'testAutopilotIsolation' }
+
+if (providers.gradleProperty('autopilotRehearsal').isPresent()) {
+    tasks.matching { it.name == 'runClient' }.configureEach {
+        def resultName=providers.gradleProperty('autopilotUiOnly').getOrElse('false')=='true'?'ui-rehearsal-result.txt':'rehearsal-result.txt'
+        doFirst { delete file('build/autopilot-client/' + resultName) }
+        doLast {
+            def receipt=file('build/autopilot-client/' + resultName)
+            if (!receipt.exists() || !receipt.text.startsWith('PASS ')) {
+                throw new GradleException('Autopilot client rehearsal did not pass; inspect build/autopilot-client/rehearsal-result.txt')
+            }
+        }
+    }
+}
 
 tasks.register('testRequests', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_requests.nim'
@@ -730,7 +783,7 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
         copy {
             from providers.gradleProperty('wayfolkLuaDir').getOrElse('native/lua')
             include 'lib.lua', 'skills.lua', 'build.lua', 'policy.lua'
-            into 'build/gametest-run/wayfolk/lua'
+            into project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run') + '/wayfolk/lua')
         }
     }
 }

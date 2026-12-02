@@ -4,7 +4,11 @@
 --app:lib
 --hints:off
 --define:gennyJava
---define:"gennyJavaPackage=dev.monofuel.wayfolk.nim"
+if defined(wayfolkAutopilot):
+  switch("define", "gennyJavaPackage=dev.monofuel.wayfolk.client.nim")
+  switch("passL", "-Wl,-Bsymbolic")
+else:
+  switch("define", "gennyJavaPackage=dev.monofuel.wayfolk.nim")
 --define:noSignalHandler
 # Curly and the chat/decision workers free buffers allocated by threads that
 # have already exited; the Nim allocator cannot accept those frees.

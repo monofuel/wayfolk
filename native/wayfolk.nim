@@ -462,6 +462,75 @@ exportProcs:
   takeWrite
   onBuildingEdit
 
-writeFiles("build/genny", "Wayfolk")
+when defined(wayfolkAutopilot):
+  import std/[math, tables], navigation
 
-include ../build/genny/internal
+  proc pilotPath(observation: string): string {.raises: [WayfolkError].} =
+    ## Reuse supported-walking navigation over a bounded client-observed volume.
+    guard:
+      let data = parseBoundedJson(observation, 524288, 8, 65536)
+      let low = data["low"].to(array[3,int])
+      let high = data["high"].to(array[3,int])
+      let origin = data["start"].to(array[3,int])
+      var terrain = Terrain(low:(low[0],low[1],low[2]),high:(high[0],high[1],high[2]))
+      if high[0]-low[0] notin 0..24 or high[1]-low[1] notin 0..8 or high[2]-low[2] notin 0..24:
+        raise newException(ValueError,"client walking survey exceeds bounds")
+      let cells=data["cells"]
+      if cells.len != (high[0]-low[0]+1)*(high[1]-low[1]+1)*(high[2]-low[2]+1):
+        raise newException(ValueError,"incomplete client walking survey")
+      var index=0
+      for y in low[1]..high[1]:
+        for z in low[2]..high[2]:
+          for x in low[0]..high[0]:
+            terrain.blocks[(x,y,z)]=cells[index].getStr
+            inc index
+      let x=data["x"].getFloat
+      let z=data["z"].getFloat
+      let radius=clamp(data["radius"].getFloat,0.2,3.0)
+      # Match Queries.walkingPath's cell-centre tolerance. The shared goTo
+      # still checks the original fractional destination on its final leg.
+      let cellRadius=max(radius,sqrt(0.5))
+      let route=planRoute(terrain,(origin[0],origin[1],origin[2]),x,z,cellRadius,0)
+      var nodes=newJArray()
+      for step in route.steps:
+        nodes.add %*{"x":step.cell.x.float+0.5,"y":step.cell.y,"z":step.cell.z.float+0.5}
+      let close=hypot(origin[0].float+0.5-x,origin[2].float+0.5-z)<=cellRadius
+      var reached=nodes.len>0 or close
+      if data.hasKey("targetY"):
+        let y=if nodes.len>0:nodes[^1]["y"].getFloat else:origin[1].float
+        reached=reached and abs(y-data["targetY"].getFloat)<=1.2
+      result= $(%*{"ok":true,"reached":reached,"nodes":nodes,
+        "error":if reached:"" else:"no supported walking route in the loaded nearby terrain"})
+
+  proc pilotControl(folk, command, payload: string): string {.raises: [WayfolkError].} =
+    ## Send a bounded local control event without interpreting text as Lua code.
+    guard:
+      if command notin ["goal", "pause", "resume", "cancel", "remember", "edit", "forget"] or payload.len>4096:
+        raise newException(ValueError,"invalid autopilot control event")
+      result=policy.evalLua(folk,"autopilotControl(" & command.escape() & "," & payload.escape() & ")")
+      policy.flushMemory(folk)
+
+  proc pilotCheckpoint(folk: string) {.raises: [WayfolkError].} =
+    ## Queue changed task state; Java writes it off the client tick.
+    guard:policy.flushMemory(folk)
+
+  proc pilotView(folk: string): string {.raises: [WayfolkError].} =
+    ## Describe this isolated client's goal, observed progress and notes.
+    guard:
+      let state=policy.memorySnapshot(folk)
+      var view=newJObject()
+      for (field,key) in [("task","autopilot"),("memories","autopilot_notes"),
+          ("checkpoint","__job"),("workstation","crafting_table")]:
+        view[field]=if state.hasKey(key):state[key] else:newJNull()
+      result= $view
+
+  exportProcs:
+    pilotControl
+    pilotView
+    pilotPath
+    pilotCheckpoint
+  writeFiles("build/genny-autopilot", "Wayfolk")
+  include "../build/genny-autopilot/internal"
+else:
+  writeFiles("build/genny", "Wayfolk")
+  include ../build/genny/internal

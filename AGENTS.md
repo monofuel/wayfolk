@@ -6,9 +6,10 @@ paused development or authorize new gameplay orders.
 
 ## Scope and layout
 
-- Target Minecraft 1.20.1 with Forge. Control simulated players only, never
-  the human player's character. Keep the mod standalone; no Mineflayer or
-  dependencies on other Minecraft mods.
+- Target Minecraft 1.20.1 with Forge. Companions control simulated players;
+  optional client Autopilot controls the local player only after explicit
+  handover, with immediate manual takeover. Keep the mod standalone; no
+  Mineflayer or dependencies on other Minecraft mods.
 - Put native logic in Nim under `native/`, keep Java a thin Minecraft/JNI
   bridge, and use `native/lua/` for skills and behavior.
 - Improve the harness, skills, prompts and memory; model training and provider

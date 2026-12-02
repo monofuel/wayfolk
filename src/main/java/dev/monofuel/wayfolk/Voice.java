@@ -21,6 +21,14 @@ public final class Voice {
 
     private Voice() {}
 
+    /** Load the shared speech binding without opening a browser listener. */
+    public static synchronized void ensureLoaded() {
+        if (!loaded) {
+            WayfolkVoice.load(NativeLoader.extract("libwayfolk_voice.so").toString());
+            loaded = true;
+        }
+    }
+
     /** Starts the listener when WAYFOLK_VOICE_PORT is set; normal play is unaffected otherwise. */
     public static void start() {
         String port = System.getenv("WAYFOLK_VOICE_PORT");
@@ -33,10 +41,7 @@ public final class Voice {
     public static void start(String directory, String address, String port) {
         if (running) return;
         try {
-            if (!loaded) {
-                WayfolkVoice.load(NativeLoader.extract("libwayfolk_voice.so").toString());
-                loaded = true;
-            }
+            ensureLoaded();
             WayfolkVoice.start(directory, address, Integer.parseInt(port));
             running = true;
             String host = address.equals("0.0.0.0") ? "127.0.0.1" : address.contains(":") ? "[" + address + "]" : address;
