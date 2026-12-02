@@ -132,7 +132,7 @@ function jobs.toolPreparation(value,write)
     for _,r in ipairs(requests) do
       if r.id==record.payload.id then
         if write then r.toolPreparation=value;memory.set('requests',requests) end
-        return 'request:'..r.id,r.toolPreparation
+        return 'request:'..r.id,r.toolPreparation,r
       end
     end
     return nil
@@ -785,16 +785,27 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   end
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
-  local function prepare(harvest) return mining.prepareTool(harvest,true) end
+  -- A tool's own ingredient search can use/fetch a suitable tool, but cannot
+  -- replace its enclosing recipe with a recursive second tool recipe.
+  local toolInputs=key=='toolAcquisition'
+  local function prepare(harvest) return mining.prepareTool(harvest,not toolInputs) end
   -- A tool prerequisite may have walked away from the observed ore before
   -- yielding. Settle its owned recipe/return before re-entering that approach.
   local _,pending=jobs.toolPreparation()
-  if pending then
+  if pending and not toolInputs then
     local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade)
     if not ok then return false,why end
   end
   local function matches(seen)
     return goalSkills.resourceMatches(a.step.item,seen,true)
+  end
+  -- Enclosing work may approach its own site again after a reload. Resume
+  -- the reached source through recorded walking legs before surveying anew.
+  local centre=a.step.mineOrigin
+  if not a.returning and centre and (a.step.harvested or 0)<a.step.count and
+      (math.abs(me.y-centre.y)>.2 or (me.x-centre.x)^2+(me.z-centre.z)^2>1) then
+    local ok,why=move(centre.x,centre.z,.3,1800,nil,centre.y)
+    if not ok then return false,why or 'the known resource re-entry route is blocked' end
   end
   while not a.returning do
     local ok,why,kind=goalSkills.extract(a,a.step,save,matches,prepare,move)
@@ -1209,7 +1220,8 @@ end
 
 function goalSkills.settleToolPreparation()
   local _,work=jobs.toolPreparation()
-  if work and tools.observe() and (crafting.plainCount(work.item) or -1)>=work.plainTarget and
+  if work and not (work.toolAcquisition and not work.toolAcquisition.returned) and
+      tools.observe() and (crafting.plainCount(work.item) or -1)>=work.plainTarget and
       countItem('^'..work.item..'$')>=work.target then jobs.toolPreparation(nil,true) end
 end
 
@@ -1357,9 +1369,18 @@ end
 
 -- Use the same typed, plain-slot recipe executor as requested crafting.
 -- Reservations stay with the enclosing work while intermediate recipes yield.
+local function acquireToolInput(request,work,item,count)
+  request=request or work
+  request.materialOrigin=work.materialOrigin or request.materialOrigin
+  local function persist(r)
+    work.materialOrigin=r.materialOrigin
+    jobs.toolPreparation(work,true)
+  end
+  return goalSkills.acquireResource(request,work,item,count,persist,'toolAcquisition')
+end
 function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   goalSkills.settleToolPreparation()
-  local owner,work=jobs.toolPreparation()
+  local owner,work,request=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
   if work and work.item~=item then return false,'another tool recipe is still unfinished' end
   local function retained(name)
@@ -1388,7 +1409,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     if not ok then return false,why end
     return goalSkills.craftOrdinaryTool(item,true)
   end
-  local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),false)
+  local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),true)
   if #candidates>crafting.maxCandidates then return false,'too many tool ingredient alternatives to verify' end
   local observed,why=lookupRecipe(item,candidates)
   if not observed or observed.complete==false or observed.remainders_reported~=true then
@@ -1407,6 +1428,12 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
         if chain then break end
       end
     end
+  end
+  if work.toolAcquisition and not work.toolAcquisition.returned then
+    if chain then work.toolAcquisition.returning=true;jobs.toolPreparation(work,true) end
+    local ok,why=acquireToolInput(request,work)
+    if not ok then return false,why end
+    return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
   if not chain and not preparedMetal then
     -- One bounded existing furnace batch, then re-observe the actual ingots.
@@ -1429,6 +1456,20 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     end
   end
   if not chain then
+    for _,part in ipairs(recipe.missing or {}) do
+      local names={}
+      for name in pairs(part.accepted) do if mining.kinds[name] then names[#names+1]=name end end
+      table.sort(names)
+      if names[1] then
+        work.reserve={}
+        for name,n in pairs(recipe.use) do work.reserve[name]=n end
+        work.reserve[names[1]]=(work.reserve[names[1]] or 0)+part.count
+        jobs.toolPreparation(work,true)
+        local ok,why=acquireToolInput(request,work,names[1],part.count)
+        if not ok then return false,why end
+        return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
+      end
+    end
     local ok,reason=prepareToolTimber(item,work,available,owner)
     if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade) end
     return false,reason or (#unavailable>0 and 'some shared tool ingredients are unobserved' or 'need ordinary unreserved ingredients for '..crafting.label(item))

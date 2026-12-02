@@ -40,6 +40,10 @@ public class PortalRequestTests {
     }
     static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip) { run(h,remote,covered,mineSupplies,trip,false); }
     static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond) {
+        run(h,remote,covered,mineSupplies,trip,craftDiamond,false);
+    }
+    static void mineToolMaterials(GameTestHelper h) {run(h,false,false,true,false,true,true);}
+    private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
@@ -47,6 +51,13 @@ public class PortalRequestTests {
         if(covered) {snowCover(h);h.setBlock(13,1,14,Blocks.TORCH);}
         if(mineSupplies)for(int x=1;x<=14;x++) {
             h.setBlock(x,2,13,Blocks.OBSIDIAN);h.setBlock(x,3,13,Blocks.STONE);h.setBlock(x,2,14,Blocks.STONE);
+        }
+        if(mineTool) {
+            for(int x=16;x<=30;x++)for(int z=0;z<16;z++) {
+                h.setBlock(x,0,z,Blocks.STONE);
+                for(int y=1;y<=8;y++)h.setBlock(x,y,z,Blocks.AIR);
+            }
+            for(int z=3;z<=5;z++)h.setBlock(24,1,z,Blocks.DIAMOND_ORE);
         }
         BlockPos source=new BlockPos(remote?30:1,1,1),target=new BlockPos(7,1,7);
         h.setBlock(source,Blocks.CHEST);
@@ -76,7 +87,7 @@ public class PortalRequestTests {
         folk.getInventory().setItem(3,customTool.copy());
         folk.getInventory().setItem(4,worn.copy());
         if(mineSupplies) {
-            var workingPick=new ItemStack(Items.IRON_PICKAXE);workingPick.setDamageValue(workingPick.getMaxDamage()-1);
+            var workingPick=new ItemStack(Items.IRON_PICKAXE);if(!mineTool)workingPick.setDamageValue(workingPick.getMaxDamage()-1);
             folk.getInventory().setItem(6,workingPick);
         }
         var personalGems=new ItemStack(Items.DIAMOND,3);personalGems.setHoverName(net.minecraft.network.chat.Component.literal("Keep personal gems"));
@@ -84,10 +95,10 @@ public class PortalRequestTests {
         var table=new BlockPos(4,1,2);
         if(craftDiamond) {
             h.setBlock(table,Blocks.CRAFTING_TABLE);
-            folk.getInventory().setItem(7,new ItemStack(Items.DIAMOND,5));folk.getInventory().setItem(8,personalGems.copy());
+            folk.getInventory().setItem(7,new ItemStack(Items.DIAMOND,mineTool?2:5));folk.getInventory().setItem(8,personalGems.copy());
             folk.getInventory().setItem(9,new ItemStack(Items.STICK,4));folk.getInventory().setItem(10,personalSticks.copy());
         }
-        boolean[] toolMid={false};
+        boolean[] toolMid={false},inputMid={false};
         int initialGeneration=ReloadCoordinator.generation();
         boolean[] sent={false},mid={false},last={false},miningMid={false},entered={false},tripMid={false};int[] generation={0};
         String owner="11111111-1111-1111-1111-111111111111";
@@ -112,6 +123,7 @@ public class PortalRequestTests {
         else h.runAfterDelay(3,dispatch);
         h.onEachTick(()->{
             if(!sent[0]) return;
+            if(mineTool&&!inputMid[0]&&"true".equals(WayfolkTests.lua(name,"local w=memory.get('requests')[2].toolPreparation;local a=w and w.toolAcquisition;return a and (a.step.harvested or 0)>=1 and not a.returned or false"))) {ReloadCoordinator.request("lua");inputMid[0]=true;}
             if(craftDiamond&&!toolMid[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {ReloadCoordinator.request("lua");toolMid[0]=true;}
             String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
             if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported"))
@@ -175,7 +187,12 @@ public class PortalRequestTests {
                 for(int x=1;x<=14;x++) {h.assertBlockPresent(Blocks.AIR,new BlockPos(x,2,13));h.assertBlockPresent(Blocks.STONE,new BlockPos(x,3,13));}
                 h.assertTrue(stock.getItem(4).isEmpty()&&ItemStack.matches(stock.getItem(5),protectedPick)&&ItemStack.matches(stock.getItem(6),wornPick),"mining tool source custody changed");
                 h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==14),"fourteen real tool uses missing");
-                h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&s.getDamageValue()==s.getMaxDamage()-1),"worn wrong-tier working pick was spent");
+                h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&s.getDamageValue()==(mineTool?3:s.getMaxDamage()-1)),"ordinary diamond mining cost or protected worn pick changed");
+                if(mineTool) {
+                    h.assertTrue(inputMid[0],"owned tool-ingredient pickup was not interrupted");
+                    for(int z=3;z<=5;z++)h.assertBlockPresent(Blocks.AIR,new BlockPos(24,1,z));
+                    System.out.println("PASS SAME private portal goal: actual3diamond/ironwear3 -> required tool -> actual14obsidian/diamondwear14 ->14frame/6lit; owned tool-input/mining/build/terminal reloads, named/plain reserves/private receipt retained; no free supplied diamonds or main-world claim");
+                }
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r.portalMining;if not(a.returned and a.step.harvested==14 and a.step.breaks==14 and r.materials.obsidian.mined==14 and a.origin.x==r.target.x and a.origin.y==r.target.y and a.origin.z==r.target.z) then return false end;for _,c in ipairs(r.portal.cells) do if not a.reservedBlocks[c.x..','..c.y..','..c.z] then return false end end;return true")),"portal material acquisition goal/quantity/domain/build protection changed");
                 org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info("same private portal goal: actual14obsidianMine/14toolWear ->14frame+6lit; no supplied ordinary obsidian, mined14/fetched0/used14; mining+frame+terminal reloads and original/reserved/custom/ignition/scaffold/private custody retained");
             }

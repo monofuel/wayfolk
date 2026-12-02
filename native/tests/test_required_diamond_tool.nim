@@ -54,6 +54,7 @@ goalSkills.craftOrdinaryTool=function(item,...)
  return original(item,...)
 end
 goalSkills.acquireResource=function(r,holder,item,count,_,key)
+ if key=='toolAcquisition' then return false,'no observed reachable new tool inputs in this control' end
  assert(r==holder and r.id==41 and r.kind=='portal' and item=='obsidian' and count==1 and key=='portalMining')
  assert(r.actor=='owner' and r.recipient=='owner');acquisitions=acquisitions+1;return true
 end

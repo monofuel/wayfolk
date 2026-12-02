@@ -813,6 +813,16 @@ tasks.register('testRequiredDiamondTool', Exec) {
 }
 tasks.named('check') { dependsOn 'testRequiredDiamondTool' }
 
+tasks.register('testToolMinedInputs', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tool_mined_inputs.nim'
+}
+tasks.named('check') { dependsOn 'testToolMinedInputs' }
+
+tasks.register('testAcquisitionReentry', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_acquisition_reentry.nim'
+}
+tasks.named('check') { dependsOn 'testAcquisitionReentry' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }
