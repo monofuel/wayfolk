@@ -472,6 +472,11 @@ local function chooseHomestead(logs)
       "preserve roads, buildings, water, torches and other plants"
   end
   local toolNeeds, toolSummary = tools.upkeepNeeds()
+  local tradeGoal=trading.upkeepGoal(toolNeeds)
+  if tradeGoal then
+    memory.set('trade_goal',tradeGoal)
+    options.trade_supplies='buy and store one observed needed healthy shared spare within its retained emerald budget'
+  end
   if survival.needsSupplies() then
     options.survival_supplies="replenish carried food and replace worn survival equipment from healthy shared supplies, preserving custom gear"
   end
@@ -689,6 +694,7 @@ local function runChore(choice, logs)
     if not (pending and pending.state=="reserved") and foodReserveMet("wheat") then return true,nil,"not_needed" end
     ok, reason = expandFarm((targets.seeds or 8)+8)
   elseif choice == "tools" then ok, reason = tools.upkeep()
+  elseif choice == 'trade_supplies' then ok,reason=trading.run(memory.get('trade_goal'))
   elseif choice == "survival_supplies" then ok, reason = survival.prepare()
   elseif choice=="drop_off" then ok,reason=settlement.setupDropOff()
   elseif choice=="sort_drop_off" then ok,reason=storage.sortDropOff()
@@ -4708,7 +4714,7 @@ function update()
   if changed then memory.set("pending_chats", chats) end
   for _,chat in ipairs(retryChats) do classifyChat(chat) end
   local transfer=memory.get("__transfer")
-  local canWork=not transfer or not transfer.retryAt or transfer.retryAt<=tick
+  local canWork=(not transfer or not transfer.retryAt or transfer.retryAt<=tick) and not trading.recoveryWaiting()
   parkUnauthorizedRequests()
   local nextRequest=not tasks.current() and mode=="idle" and (checkpointRequest() or readyRequest())
   if canWork and tasks.interrupted() then

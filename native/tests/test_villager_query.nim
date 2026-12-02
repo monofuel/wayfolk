@@ -1,5 +1,5 @@
 ## A bounded read through the real Lua/native queue; it cannot spend or move items.
-import std/[json,strutils],bridge,policy
+import std/[json,strutils,os],bridge,policy
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -12,8 +12,8 @@ proc lua(code:string):string=
   doAssert not result.startsWith("error:"),result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
-policy.start("");addFolk("Probe",7);step()
-discard lua("tasks.cancel();survival.poll=function() end;update=function() tasks.step() end")
+policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
+discard lua("normalUpdate=update;normalTaskDone=on_task_done;tasks.cancel();survival.poll=function() end;update=function() tasks.step() end")
 while pendingQueries()>0:
   let q=takeQuery();queryResult(q.id,q.folk,"""{"ok":true,"items":[],"equipment":{},"hostiles":[]}""")
 discard lua("""
@@ -72,6 +72,7 @@ for invalid in ["query.villagerOffers(1.5,'00000000-0000-0000-0000-000000000099'
  doAssert evalLua("Probe",invalid).startsWith("error:")
 const PendingTrade="""
 tasks.cancel();on_task_done=function() end
+memory.set('background_job',nil)
 local plan={operation='owned:trade:1',previous_operation='',id=99,uuid='00000000-0000-0000-0000-000000000099',offer=0,
 cost={item='minecraft:wheat',count=20,custom=false},cost_b={item='minecraft:air',count=0,custom=false},
 result={item='minecraft:emerald',count=1,custom=false},sources={{slot=10,count_before=40}},output_slot=0}
@@ -91,7 +92,7 @@ var restored=false
 for _ in 0..<1000:
  if restoreStep():restored=true;break
 doAssert restored
-discard lua("tasks.cancel();survival.poll=function() end;update=function() tasks.step() end;on_task_done=function() end;jobs.start('trade',{id=81,item='emerald',count=1,maxCosts={wheat=20}})")
+discard lua("normalUpdate=update;normalTaskDone=on_task_done;tasks.cancel();survival.poll=function() end;update=function() tasks.step() end;on_task_done=function() end;jobs.start('trade',{id=81,item='emerald',count=1,maxCosts={wheat=20}})")
 step();let recovery=takeQuery()
 doAssert recovery.kind=="villagerTradeResolve" and parseJson(recovery.name)["plan"]["operation"].getStr=="owned:trade:1"
 queryResult(recovery.id,recovery.folk,"""{"ok":true,"operation":"owned:trade:1","received":{"item":"minecraft:emerald","count":1},"paid":{"item":"minecraft:wheat","count":20},"paid_b":{"item":"minecraft:air","count":0},"uses_before":2,"uses_after":3}""")
@@ -104,7 +105,15 @@ step();let cancel=takeQuery()
 doAssert cancel.kind=="villagerTradeResolve" and parseJson(cancel.name)["cancel"].getBool
 queryResult(cancel.id,cancel.folk,"""{"ok":true,"operation":"owned:trade:1","cancelled":true}""")
 step()
-doAssert lua("local s=memory.get('trade_status');return s.cancelled and s.acquired==0 and s.stored==0 and memory.get('replacement_started') and memory.get('__job').kind=='parked_test'")=="true"
+doAssert lua("local s=memory.get('trade_status');local b=memory.get('background_job');return not s.cancelled and s.acquired==0 and s.stored==0 and b.id=='owned' and b.plan.trade.goal.id==81 and b.plan.trade.goal.count==1 and not b.plan.trade.cancelled and memory.get('replacement_started') and memory.get('__job').kind=='parked_test'")=="true"
+doAssert pendingQueries()==0
+discard lua(PendingTrade)
+discard lua("trading.cancel();jobs.start('parked_test',{id=84})")
+step();let explicitCancel=takeQuery()
+doAssert explicitCancel.kind=="villagerTradeResolve" and parseJson(explicitCancel.name)["cancel"].getBool
+queryResult(explicitCancel.id,explicitCancel.folk,"""{"ok":true,"operation":"owned:trade:1","cancelled":true}""")
+step()
+doAssert lua("memory.get('trade_status').cancelled and memory.get('trade_status').acquired==0 and memory.get('background_job')==nil")=="true"
 doAssert pendingQueries()==0
 discard lua(PendingTrade)
 discard lua("memory.set('replacement_started',nil);jobs.start('parked_test',{id=83})")
@@ -114,6 +123,55 @@ queryResult(unknown.id,unknown.folk,"""{"ok":false,"error":"the previous trade n
 step();step()
 doAssert lua("local r=memory.get('__job');return r.id=='owned' and r.pending.kind=='villager trade' and r.plan.trade.pending.operation=='owned:trade:1' and jobs.toolReserved('wheat')==20 and not memory.get('replacement_started')")=="true"
 doAssert pendingQueries()==0
+discard lua("""
+local record=memory.get('__job');record.pending=nil
+record.plan.trade={goal={id=81,item='stone_hoe',count=1,maxCosts={emerald=1}},acquired=0,stored=0,paid={},reserve={emerald=1},funds={emerald=3}}
+memory.set('__job',record)
+memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='clock',count=1,ingredientReserve={emerald=2}}}}})
+assert(jobs.toolReserved('emerald')==3)
+local trader={id=99,uuid='00000000-0000-0000-0000-000000000099'}
+local offer={index=0,out_of_stock=false,cost={item='minecraft:emerald',count=1,custom=false},cost_b={item='minecraft:air',count=0,custom=false},result={item='minecraft:stone_hoe',count=1,custom=false}}
+local inventory={items={{slot=10,item='emerald',count=3,custom=false}}}
+assert(not trading.prepare(trader,offer,inventory,{item=offer.result.item,count=1},{emerald=1},'owned:1'))
+assert(trading.prepare(trader,offer,inventory,{item=offer.result.item,count=1},{emerald=1},'owned:1','job:owned'))
+assert(memory.get('requests')[1].outputs[1].ingredientReserve.emerald==2)
+memory.set('fixture_clock',1000);wallClock=function() return memory.get('fixture_clock') end
+record.plan.trade={goal={id=81,item='emerald',count=2,maxCosts={wheat=20}},acquired=1,stored=1,paid={wheat=20},reserve={},holding={item='emerald',count=0},retryClock=1300,blocker='waiting for observed stock'}
+memory.set('__job',record)
+task('cooldown',function() local ok,why=trading.run();assert(not ok and why=='waiting for observed stock');memory.set('cooldown_checked',true) end)
+""")
+step()
+doAssert pendingQueries()==0 and lua("memory.get('cooldown_checked') and memory.get('__job').plan.trade.acquired==1 and memory.get('__job').plan.trade.stored==1")=="true"
+discard lua("memory.set('fixture_clock',1290);task('late cooldown',function() assert(not trading.run()) end)")
+step()
+let late=lua("memory.get('__job').plan.trade.retryClock")
+echo "late stock cooldown deadline=" & late
+doAssert late=="1300","late stock cooldown moved from 1300 to " & late
+doAssert pendingQueries()==0
+discard lua("memory.set('fixture_clock',1301);task('due stock',function() assert(not trading.run());memory.set('due_checked',true) end)")
+step();let due=takeQuery()
+doAssert due.kind=="villagers"
+queryResult(due.id,due.folk,"""{"ok":true,"villagers":[],"offers_known":false,"offers":null}""")
+step()
+doAssert pendingQueries()==0 and lua("memory.get('due_checked') and memory.get('__job').plan.trade.retryClock==1601 and memory.get('__job').plan.trade.acquired==1 and memory.get('__job').plan.trade.stored==1 and memory.get('requests')[1].retryClock==999999")=="true"
+discard lua(PendingTrade)
+discard lua("""
+local record=memory.get('__job');record.kind='homestead';record.payload={};record.plan.trade.retryClock=1060;record.plan.trade.blocker='unsettled trade'
+memory.set('__job',record);memory.set('fixture_clock',1000);memory.set('requests',{});memory.set('pending_chats',{});memory.set('job','homestead');memory.set('mode','idle');mode='idle'
+local start=jobs.start;jobs.start=function(...) memory.set('scheduler_starts',(memory.get('scheduler_starts') or 0)+1);return start(...) end
+on_task_done=normalTaskDone;update=normalUpdate
+""")
+for _ in 0..<20:step()
+let starts=lua("memory.get('scheduler_starts') or 0")
+echo "trade recovery cooldown scheduler starts=" & starts
+doAssert starts=="0","physical jobs restarted during trade recovery cooldown: " & starts
+doAssert pendingQueries()==0
+discard lua("memory.set('fixture_clock',1061)")
+step();let retry=takeQuery()
+doAssert retry.kind=="villagerTradeResolve"
+queryResult(retry.id,retry.folk,"""{"ok":false,"error":"the previous trade needs reconciliation"}""")
+for _ in 0..<20:step()
+doAssert pendingQueries()==0 and lua("memory.get('scheduler_starts')==1 and memory.get('__job').plan.trade.retryClock==1121 and memory.get('__job').plan.trade.pending.operation=='owned:trade:1' and jobs.toolReserved('wheat')==20 and memory.get('other_receipt').retryClock==999999")=="true"
 discard lua("for i=1,64 do query.inventory() end")
 doAssert pendingQueries()==64
 doAssert evalLua("Probe","query.villagers()").startsWith("error:")

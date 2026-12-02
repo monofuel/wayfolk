@@ -157,7 +157,7 @@ function jobs.toolReserved(item,exceptOwner,observed)
       if exceptOwner~='job:'..record.id then
         count=count+((((record.plan or {}).toolPreparation or {}).reserve or {})[item] or 0)
         local trade=(record.plan or {}).trade
-        if trade then count=count+((trade.reserve or {})[item] or 0)+
+        if trade then count=count+math.max((trade.reserve or {})[item] or 0,(trade.funds or {})[item] or 0)+
           ((trade.holding and trade.holding.item==item) and trade.holding.count or 0) end
       end
     end
@@ -694,7 +694,7 @@ trading = {}
 -- Pure preparation, never a shopping goal: the caller supplies the useful
 -- output and maximum price and retains the resulting operation on its job.
 -- Fresh menu execution checks every observed price and exact source again.
-function trading.prepare(trader,offer,seen,wanted,maxCosts,operation)
+function trading.prepare(trader,offer,seen,wanted,maxCosts,operation,owner)
   if not trader or type(trader.id)~='number' or type(trader.uuid)~='string' or
       not offer or offer.out_of_stock~=false or not offer.cost or not offer.cost_b or
       type(offer.cost.count)~='number' or offer.cost.count<1 or
@@ -729,7 +729,7 @@ function trading.prepare(trader,offer,seen,wanted,maxCosts,operation)
   end
   for item,count in pairs(required) do
     if type(maxCosts[item])~='number' or count>maxCosts[item] then return nil,'the offer exceeds the retained price limit' end
-    local reserve=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+    local reserve=math.max(storage.reserved(item,nil,owner),storage.requestedOutstanding(item,true,nil,owner))
     if (plain[item] or 0)-count<reserve then return nil,'the payment would spend supplies reserved for other work' end
   end
   for _,cost in ipairs(costs) do
@@ -787,8 +787,19 @@ local function applyTrade(record,s,result)
     s.holding={item=p.result.item:sub(11),count=result.received.count,slot=p.output_slot}
     s.operation={plan=p,result=result,storedBefore=s.stored}
     s.paid=s.paid or {}
-    for _,cost in ipairs({result.paid,result.paid_b}) do
-      if cost.count>0 then local item=cost.item:sub(11);s.paid[item]=(s.paid[item] or 0)+cost.count end
+    for i,cost in ipairs({result.paid,result.paid_b}) do
+      if cost.count>0 then
+        local item=cost.item:sub(11);s.paid[item]=(s.paid[item] or 0)+cost.count
+        local used=math.min((s.funds or {})[item] or 0,cost.count)
+        if used>0 then
+          s.funds[item]=s.funds[item]-used
+          local slots=s.fundSlots[item];local source=tostring(p.sources[i].slot)
+          local n=math.min(slots[source] or 0,used)
+          slots[source]=math.max(0,(slots[source] or 0)-n);used=used-n
+          for slot,owned in pairs(slots) do local spent=math.min(owned,used);slots[slot]=owned-spent;used=used-spent end
+          assert(used==0,'the owned currency shares changed')
+        end
+      end
     end
   end
   s.lastOperation=p.operation;s.lastReceipt=result;s.pending=nil;s.reserve={}
@@ -800,10 +811,17 @@ end
 function trading.reconcile(record,retiring)
   local s=(record.plan or {}).trade
   if not s then return true end
-  if retiring then s.cancelled=true;saveTrade(record,s) end
+  if retiring and not s.cancelled and not s.complete then
+    local background=memory.get('background_job')
+    if background and background.id~=record.id then return false,'the paused trade still owns its background checkpoint' end
+    if not background then memory.set('background_job',record) end
+  end
+  if s.funding and s.funding.moved~=nil then
+    local ok,why=trading.finishFunding(record,s);if not ok then return false,why end
+  elseif retiring then s.funding=nil;saveTrade(record,s) end
   if s.pending then
-    if not retiring and s.retryClock and s.retryClock>wallClock() then return false,s.blocker end
-    local result,why=resolveTrade(s.pending,s.cancelled)
+    if s.retryClock and s.retryClock>wallClock() then return false,s.blocker end
+    local result,why=resolveTrade(s.pending,retiring or s.cancelled)
     if not result then s.blocker=why;s.retryClock=wallClock()+60;saveTrade(record,s);return false,why end
     if result.not_recorded then
       result,why=tradeVillager(s.pending)
@@ -817,7 +835,15 @@ function trading.reconcile(record,retiring)
     end
     applyTrade(record,s,result)
   end
-  if retiring and s.holding and s.holding.count>0 then return trading.deliver(record,s) end
+  if retiring then
+    local ok,why=trading.deliver(record,s);if not ok then return false,why end
+    ok,why=trading.returnFunds(record,assert((jobRecord().plan or {}).trade))
+    if ok then
+      s=assert(jobRecord().plan.trade)
+      if s.cancelled or s.stored>=s.goal.count then s.complete=true;saveTrade(record,s) end
+    end
+    return ok,why
+  end
   return true
 end
 
@@ -826,6 +852,89 @@ end
 function trading.cancel()
   local record=jobRecord();local s=record and (record.plan or {}).trade
   if s then s.cancelled=true;saveTrade(record,s) end
+end
+
+jobs.registerTransfer('trade_funds',function(receipt,moved)
+  local record=assert(jobRecord());local s=assert(record.plan.trade);local p=receipt.payload
+  assert(record.id==p.job and receipt.item=='emerald','the owned currency receipt changed')
+  s.funds=s.funds or {};s.fundSlots=s.fundSlots or {emerald={}}
+  if receipt.direction=='withdraw' then
+    assert(s.funding and s.funding.id==p.operation,'the currency acquisition changed')
+    s.funds.emerald=p.before+moved;s.funding.moved=moved
+  else
+    assert(p.before>=moved and (s.funds.emerald==p.before or s.funds.emerald==p.before-moved),'the returned currency changed')
+    s.funds.emerald=p.before-moved;s.fundSlots.emerald[tostring(receipt.fromSlot)]=p.slotBefore-moved
+  end
+  saveTrade(record,s)
+end)
+
+function trading.finishFunding(record,s)
+  local funding=s.funding;if not funding or funding.moved==nil then return true end
+  local seen,why=inspectInventory();if not seen then return false,why end
+  local gained,total={},0
+  for _,stack in ipairs(seen.items or {}) do
+    if stack.item=='emerald' and stack.custom==false then
+      local delta=stack.count-(funding.slots[tostring(stack.slot)] or 0)
+      if delta>0 then gained[tostring(stack.slot)]=delta;total=total+delta end
+    end
+  end
+  if total~=funding.moved then return false,'the withdrawn currency needs inventory reconciliation' end
+  s.fundSlots=s.fundSlots or {};s.fundSlots.emerald=s.fundSlots.emerald or {}
+  for slot,n in pairs(gained) do s.fundSlots.emerald[slot]=(s.fundSlots.emerald[slot] or 0)+n end
+  s.funding=nil;saveTrade(record,s);return true
+end
+
+function trading.fetchCurrency(record,s,needed)
+  for i,chest in ipairs(storage.chests('metals')) do
+    if i>4 then break end
+    if not s.funding then
+      local seen,why=inspectInventory();if not seen then return false,why end
+      local slots={};for _,stack in ipairs(seen.items or {}) do if stack.item=='emerald' and stack.custom==false then slots[tostring(stack.slot)]=stack.count end end
+      if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)>23 and not approachContainer(chest.x,chest.y,chest.z) then return false,'cannot reach shared Metals currency storage' end
+      local stock;stock,why=inspectBlock(chest.x,chest.y,chest.z)
+      if not stock then return false,why end
+      local source;for _,stack in ipairs(stock.items or {}) do if stack.item=='emerald' and stack.custom==false then source=stack;break end end
+      if source then
+        s.fundSequence=(s.fundSequence or 0)+1
+        s.funding={id=record.id..':fund:'..s.fundSequence,target=chest,slot=source.slot,count=math.min(needed,source.count),slots=slots}
+        saveTrade(record,s)
+      end
+    end
+    if s.funding then
+      local f=s.funding
+      if f.moved==nil then
+        local _,why=jobs.transfer('trade_funds',f.target,'emerald','withdraw',f.count,f.slot,
+          {job=record.id,operation=f.id,before=(s.funds or {}).emerald or 0},nil,true)
+        s=assert(jobRecord().plan.trade)
+        if s.funding.moved==nil then return false,why or 'shared currency withdrawal is unsettled' end
+      end
+      local moved=s.funding.moved
+      local ok,why=trading.finishFunding(record,s);if not ok then return false,why end
+      needed=needed-moved;if needed<=0 then return true end
+    end
+  end
+  return false,'need more ordinary unreserved emeralds in reachable shared Metals storage'
+end
+
+function trading.returnFunds(record,s)
+  if ((s.funds or {}).emerald or 0)==0 then return true end
+  for i,chest in ipairs(storage.chests('metals')) do
+    if i>4 then break end
+    for slot,owned in pairs(s.fundSlots.emerald) do
+      if owned>0 and s.funds.emerald>0 then
+        local seen,why=inspectInventory();if not seen then return false,why end
+        local source;for _,stack in ipairs(seen.items or {}) do if stack.slot==tonumber(slot) then source=stack end end
+        if not source or source.item~='emerald' or source.custom~=false or source.count<owned then return false,'the unspent shared currency needs reconciliation' end
+        local _,why=jobs.transfer('trade_funds',chest,'emerald','deposit',math.min(owned,s.funds.emerald),nil,
+          {job=record.id,before=s.funds.emerald,slotBefore=owned},tonumber(slot),true)
+        s=assert(jobRecord().plan.trade)
+        if why then return false,why end
+      end
+    end
+    if s.funds.emerald==0 then return true end
+    storage.requestCapacity(chest)
+  end
+  return false,'need reachable Metals storage for the unspent shared currency'
 end
 
 jobs.registerTransfer('villager_trade',function(receipt,moved)
@@ -879,20 +988,31 @@ local function tradeWork(goal)
   if not s or s.complete then
     assert(goal and type(goal.count)=='number' and goal.count>=1 and goal.count<=64 and goal.count%1==0 and
       type(goal.maxCosts)=='table' and (goal.item or goal.tools),'trade goal needs a useful bounded output and price limits')
-    s={goal=goal,acquired=0,stored=0,sequence=0,paid={},reserve={}};saveTrade(record,s)
+    s={goal=goal,acquired=0,stored=0,sequence=s and s.sequence or 0,
+      fundSequence=s and s.fundSequence or 0,paid={},reserve={}};saveTrade(record,s)
   end
   local ok,why=trading.reconcile(record,false);if not ok then return false,why end
   s=assert((jobRecord().plan or {}).trade)
+  if s.funding then
+    ok,why=trading.fetchCurrency(record,s,s.funding.count);if not ok then return false,why end
+    s=assert(jobRecord().plan.trade)
+  end
   ok,why=trading.deliver(record,s);if not ok then return false,why end
   s=assert((jobRecord().plan or {}).trade)
-  if s.cancelled then s.complete=true;saveTrade(record,s);return false,'trade cancelled; any purchased output is stored' end
+  if s.cancelled then
+    ok,why=trading.returnFunds(record,s);if not ok then return false,why end
+    s=assert(jobRecord().plan.trade);s.complete=true;saveTrade(record,s);return false,'trade cancelled; purchased output and unspent currency are stored'
+  end
   if s.retryClock and s.retryClock>wallClock() then
     if s.retryClock>wallClock()+300 then s.retryClock=wallClock()+300;saveTrade(record,s) end
     return false,s.blocker
   end
   s.retryClock=nil
   for _=1,8 do
-    if s.stored>=s.goal.count then s.complete=true;s.retryClock=nil;saveTrade(record,s);return true end
+    if s.stored>=s.goal.count then
+      ok,why=trading.returnFunds(record,s);if not ok then return false,why end
+      s=assert(jobRecord().plan.trade);s.complete=true;s.retryClock=nil;saveTrade(record,s);return true
+    end
     jobs.checkpoint({phase='finding a useful reachable trade'})
     local view;view,why=inspectVillagers();if not view then return false,why end
     local selected,shop
@@ -912,7 +1032,27 @@ local function tradeWork(goal)
                 for item,cap in pairs(s.goal.maxCosts) do limits[item]=math.min(cap,((s.goal.budget or {})[item] or cap*s.goal.count)-(s.paid[item] or 0)) end
                 local plan
                 if seen then plan,why=trading.prepare(v,offer,seen,{item=offer.result.item,count=s.goal.count-s.acquired},limits,
-                  record.id..':trade:'..(s.sequence+1)) end
+                  record.id..':trade:'..(s.sequence+1),'job:'..record.id) end
+                if not plan and seen and offer.cost.item=='minecraft:emerald' and offer.cost.custom==false and offer.cost_b.count==0 and
+                    offer.cost.count<=(limits.emerald or 0) and offer.result.custom==false then
+                  local plain=0;for _,stack in ipairs(seen.items or {}) do if stack.item=='emerald' and stack.custom==false then plain=plain+stack.count end end
+                  local reserve=math.max(storage.reserved('emerald',nil,'job:'..record.id),storage.requestedOutstanding('emerald',true,nil,'job:'..record.id))
+                  local missing=offer.cost.count+reserve-plain
+                  if missing>0 then
+                    s.goal.item=s.goal.item or item;s.goal.tools=nil;saveTrade(record,s)
+                    local funded;funded,why=trading.fetchCurrency(record,s,missing);s=assert(jobRecord().plan.trade)
+                    if funded and not s.cancelled and goTo(v.x,v.z,2.5,240,nil,v.y) and emptyTradeHand() then
+                      local current;current,why=inspectVillagerOffers(v.id,v.uuid)
+                      for _,fresh in ipairs(current and current.offers or {}) do
+                        if fresh.index==offer.index and fresh.result.item=='minecraft:'..s.goal.item then
+                          local inventory;inventory,why=inspectInventory()
+                          if inventory then plan,why=trading.prepare(v,fresh,inventory,{item=fresh.result.item,count=s.goal.count-s.acquired},limits,
+                            record.id..':trade:'..(s.sequence+1),'job:'..record.id) end
+                        end
+                      end
+                    end
+                  end
+                end
                 if plan then selected,shop=plan,v;break end
               end
             end
@@ -947,7 +1087,10 @@ local function tradeWork(goal)
     s=assert((jobRecord().plan or {}).trade)
     jobs.checkpoint({phase='trade output stored',stored=s.stored})
   end
-  if s.stored>=s.goal.count then s.complete=true;saveTrade(record,s);return true end
+  if s.stored>=s.goal.count then
+    ok,why=trading.returnFunds(record,s);if not ok then return false,why end
+    s=assert(jobRecord().plan.trade);s.complete=true;saveTrade(record,s);return true
+  end
   s.blocker='the bounded trade batch is stored; the remaining goal is retained';s.retryClock=wallClock()+300;saveTrade(record,s)
   return false,s.blocker
 end
@@ -957,8 +1100,50 @@ jobs.register('trade',function(payload) return trading.run(payload) end)
 function trading.run(goal)
   local ok,why=tradeWork(goal)
   local record=jobRecord();local s=record and (record.plan or {}).trade
-  if s and not ok then s.blocker=why;s.retryClock=math.max(s.retryClock or 0,wallClock()+60);saveTrade(record,s) end
+  if s and not ok then
+    s.blocker=why
+    if not s.complete and (not s.retryClock or s.retryClock<=wallClock()) then s.retryClock=wallClock()+60 end
+    saveTrade(record,s)
+  end
   return ok,why
+end
+
+-- Offer upkeep a real, bounded alternative for a missing healthy shared spare.
+-- Missing currency is not guessed; the normal job can withdraw only observed
+-- plain shared emeralds and returns any unspent change.
+function trading.upkeepGoal(needs)
+  local record=jobRecord();local s=record and (record.plan or {}).trade
+  if not record then return nil end
+  if s and not s.complete then
+    if not s.retryClock or s.retryClock<=wallClock() then return s.goal end
+    return nil
+  end
+  if not query.villagerTradeResolve or #storage.chests('tools')==0 then return nil end
+  local wanted={}
+  for kind,reason in pairs(needs or {}) do
+    if reason=='spare' or reason=='replace missing' or reason=='replace worn' then wanted[kind]=reason end
+  end
+  if not next(wanted) then return nil end
+  local seen=inspectInventory();if not seen then return nil end
+  local cash=0;for _,stack in ipairs(seen.items or {}) do if stack.item=='emerald' and stack.custom==false then cash=cash+stack.count end end
+  cash=cash+(storage.stock('metals','^emerald$',3,true) or 0)
+  if cash<=math.max(storage.reserved('emerald'),storage.requestedOutstanding('emerald',true)) then return nil end
+  local view=inspectVillagers();if not view then return nil end
+  for _,v in ipairs(view.villagers or {}) do
+    if not v.named and not v.baby and not v.busy then
+      return {id=record.id..':spare',tools=wanted,count=1,maxCosts={emerald=3},budget={emerald=3},category='tools'}
+    end
+  end
+end
+
+-- Only unresolved trade custody delays admission of another physical job.
+-- Settled stock waits leave the rest of upkeep and conversation available.
+function trading.recoveryWaiting()
+  local record=jobRecord();local s=record and (record.plan or {}).trade
+  if not s or not s.retryClock then return false end
+  local now=wallClock();local interval=s.pending and 60 or 300
+  if s.retryClock>now+interval then s.retryClock=now+interval;saveTrade(record,s) end
+  return s.pending~=nil and s.retryClock>now
 end
 
 function useHeldItem(slot,item)
