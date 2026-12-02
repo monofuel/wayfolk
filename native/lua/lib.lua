@@ -146,10 +146,10 @@ function jobs.toolPreparation(value,write)
   return 'task',current.toolPreparation
 end
 
-function jobs.toolReserved(item,exceptOwner)
+function jobs.toolReserved(item,exceptOwner,observed)
   local count,seen=0,{}
   for _,key in ipairs({'__job','background_job'}) do
-    local record=memory.get(key)
+    local record=goalSkills.reserveState(key,observed)
     if record and record.kind~='request' and not seen[record.id] then
       seen[record.id]=true
       if exceptOwner~='job:'..record.id then
@@ -735,6 +735,61 @@ function goalSkills.metalCandidates(available,candidates,acquire)
 end
 
 local RESOURCE_BLOCKS={obsidian=true,ancient_debris=true}
+-- One synchronous planning pass, never retained through recipe/world IO.
+-- Index only possible matches; the existing reservation predicates still
+-- decide every count, status and owner exception.
+function goalSkills.reserveState(key,observed)
+  if observed then return observed[key] end
+  return memory.get(key)
+end
+function goalSkills.reserveRequests(item,observed)
+  if observed then return observed.byItem[item] or {} end
+  return memory.get('requests') or {}
+end
+function goalSkills.reservePosts(item,observed)
+  if observed then return observed.posts[item] or {} end
+  return (memory.get('settlement') or {}).streetlights or {}
+end
+function goalSkills.reservationSnapshot()
+  local observed={byItem={},posts={}}
+  for _,key in ipairs({'requests','__job','background_job','metal_batch','survival_weapon','survival_food',
+      'sugar_cane_harvest','settlement','storage_balance','storage_expansion','surface_stone_batch'}) do
+    observed[key]=memory.get(key)
+  end
+  for _,request in ipairs(observed.requests or {}) do
+    local items={}
+    local function fields(value)
+      for item in pairs(type(value)=='table' and value or {}) do if type(item)=='string' then items[item]=true end end
+    end
+    if type(request.item)=='string' then items[request.item]=true end
+    if request.kind=='place_chests' then items.chest=true end
+    fields((request.toolPreparation or {}).reserve)
+    fields(request.materials);fields((request.materialCraft or {}).ingredientReserve)
+    local wood=request.wood or {}
+    fields(wood.original);fields(wood.yield);fields(wood.stored)
+    fields(request.original);fields(request.preexisting);fields(request.yield);fields(request.stored)
+    fields((request.active or {}).baseline)
+    for _,output in ipairs(request.outputs or {}) do
+      if type(output.item)=='string' then items[output.item]=true end
+      fields(output.ingredientReserve)
+    end
+    for item in pairs(items) do
+      observed.byItem[item]=observed.byItem[item] or {}
+      observed.byItem[item][#observed.byItem[item]+1]=request
+    end
+  end
+  for _,post in ipairs((observed.settlement or {}).streetlights or {}) do
+    if post.relocation and post.relocation.recovery then
+      observed.posts.torch=observed.posts.torch or {};observed.posts.torch[#observed.posts.torch+1]=post
+      if type(post.fence)=='string' and post.fence~='torch' then
+        observed.posts[post.fence]=observed.posts[post.fence] or {}
+        observed.posts[post.fence][#observed.posts[post.fence]+1]=post
+      end
+    end
+  end
+  return observed
+end
+
 function goalSkills.resourcePatterns(item)
   if item=='cobblestone' then return {'stone'} end
   if RESOURCE_BLOCKS[item] then return {item} end
@@ -1496,8 +1551,8 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   local owner,work,request=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
   if work and work.item~=item then return false,'another tool recipe is still unfinished' end
-  local function retained(name)
-    return math.max(storage.reserved(name,nil,owner),storage.requestedOutstanding(name,true,nil,owner))
+  local function retained(name,observed)
+    return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
   end
   local supplies,unavailable=storage.census(true)
   if not tools.observe() then return false,'ordinary tool ingredient metadata is unavailable' end
@@ -1507,10 +1562,13 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   local names,available={},{}
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for name in pairs(supplies) do names[name]=true end
-  for name in pairs(names) do
-    local n=crafting.plainCount(name)
-    if n==nil then return false,'ordinary tool ingredient metadata is unavailable' end
-    available[name]=math.max(0,n+(supplies[name] and supplies[name].count or 0)-retained(name))
+  do
+    local observed=goalSkills.reservationSnapshot()
+    for name in pairs(names) do
+      local n=crafting.plainCount(name)
+      if n==nil then return false,'ordinary tool ingredient metadata is unavailable' end
+      available[name]=math.max(0,n+(supplies[name] and supplies[name].count or 0)-retained(name,observed))
+    end
   end
   if work.timber and not work.timber.returned then
     local ok,why=finishToolTimber(work)

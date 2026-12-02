@@ -852,6 +852,10 @@ tasks.register('testRangedRetreatVisibility', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_ranged_retreat_visibility.nim'
 }
 tasks.named('check') { dependsOn 'testRangedRetreatVisibility' }
+tasks.register('testToolReservationReads', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tool_reservation_reads.nim'
+}
+tasks.named('check') { dependsOn 'testToolReservationReads' }
 
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'

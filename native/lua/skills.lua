@@ -1676,24 +1676,24 @@ function storage.pendingCategory()
   return active and active.category
 end
 
-function storage.workshopReserved(item)
-  local batch=memory.get("metal_batch")
+function storage.workshopReserved(item,observed)
+  local batch=goalSkills.reserveState("metal_batch",observed)
   if not batch then return 0 end
   local reserve=0
   if item==batch.input then reserve=math.max(reserve,batch.inputRemaining or 0) end
   if item==batch.fuel then reserve=math.max(reserve,batch.fuelRemaining or 0) end
   if item==batch.output then reserve=math.max(reserve,batch.collected or 0) end
   if batch.startup and item==batch.output then
-    reserve=reserve+storage.requestedOutstanding(item,true)
+    reserve=reserve+storage.requestedOutstanding(item,true,nil,nil,observed)
   end
   return reserve
 end
 
-function storage.keep(item,exceptRequest,exceptTool)
-  if storage.workshopReserved(item)>0 then return true end
-  if item=="cobblestone" and memory.get("surface_stone_batch") then return true end
+function storage.keep(item,exceptRequest,exceptTool,observed)
+  if storage.workshopReserved(item,observed)>0 then return true end
+  if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then return true end
   if item == "dirt" or item == "torch" or item == "wheat_seeds" then return true end
-  if storage.requestedOutstanding(item,false,exceptRequest,exceptTool)>0 then return true end
+  if storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed)>0 then return true end
   for _, kind in ipairs({"axe", "pickaxe", "hoe", "shovel", "sword"}) do
     local best = bestTool(kind)
     if best and best.item == item then return true end
@@ -1701,9 +1701,9 @@ function storage.keep(item,exceptRequest,exceptTool)
   return false
 end
 
-function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool)
-  local outstanding=jobs.toolReserved(item,exceptTool)
-  for _,request in ipairs(memory.get("requests") or {}) do
+function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool,observed)
+  local outstanding=jobs.toolReserved(item,exceptTool,observed)
+  for _,request in ipairs(goalSkills.reserveRequests(item,observed)) do
     if exceptRequest==nil or request.id~=exceptRequest then
     if exceptTool~='request:'..tostring(request.id) and (request.status=='queued' or request.status=='working' or request.status=='blocked' or request.status=='parked') then
       outstanding=outstanding+(((request.toolPreparation or {}).reserve or {})[item] or 0)
@@ -1742,29 +1742,29 @@ function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exce
   return outstanding
 end
 
-function storage.reserved(item,exceptRequest,exceptTool)
-  local reserve = storage.keep(item,exceptRequest,exceptTool) and 1 or 0
-  if item==memory.get("survival_weapon") then reserve=math.max(reserve,1) end
-  local meals=memory.get("survival_food")
+function storage.reserved(item,exceptRequest,exceptTool,observed)
+  local reserve = storage.keep(item,exceptRequest,exceptTool,observed) and 1 or 0
+  if item==goalSkills.reserveState("survival_weapon",observed) then reserve=math.max(reserve,1) end
+  local meals=goalSkills.reserveState("survival_food",observed)
   if type(meals)=="table" then reserve=math.max(reserve,meals[item] or 0)
   elseif item==meals then reserve=math.max(reserve,8) end
-  local cane=memory.get("sugar_cane_harvest")
+  local cane=goalSkills.reserveState("sugar_cane_harvest",observed)
   if item=="sugar_cane" and cane then reserve=math.max(reserve,cane.beforeHave+cane.expected-cane.stored) end
-  for _,post in ipairs((memory.get("settlement") or {}).streetlights or {}) do
+  for _,post in ipairs(goalSkills.reservePosts(item,observed)) do
     local recovery=post.relocation and post.relocation.recovery
     if recovery then
       if item=="torch" then reserve=math.max(reserve,recovery.torch)
       elseif item==post.fence then reserve=math.max(reserve,recovery.fence) end
     end
   end
-  local shifting=memory.get("storage_balance")
+  local shifting=goalSkills.reserveState("storage_balance",observed)
   if shifting and shifting.item==item then reserve=math.max(reserve,shifting.collected-shifting.stored) end
-  local expansion=memory.get("storage_expansion")
+  local expansion=goalSkills.reserveState("storage_expansion",observed)
   if expansion and expansion.phase~="placed" and item=="chest" then reserve=math.max(reserve,1) end
-  if item=="cobblestone" and memory.get("surface_stone_batch") then reserve=countItem("^cobblestone$") end
+  if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then reserve=countItem("^cobblestone$") end
   if item == "dirt" or item == "wheat_seeds" then reserve = 8
   elseif item == "torch" then reserve = math.max(reserve,4) end
-  return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool),storage.workshopReserved(item))
+  return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed),storage.workshopReserved(item,observed))
 end
 
 -- Furnace receipts stay registered with the furnace policy. Shared storage
