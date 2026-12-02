@@ -21,6 +21,13 @@ w.write(folkSlot(0)+FolkPosZ, 0.5)
 addFolk("Pilot", 7)
 var clock: int64
 proc step() =
+  let ray = policy.evalLua("Pilot", "fixture_ray")
+  w.write(folkSlot(0)+FolkLookHit, uint8(ray == "true"))
+  if ray == "true":
+    w.write(folkSlot(0)+FolkLookX, 1'i32)
+    w.write(folkSlot(0)+FolkLookY, 65'i32)
+    w.write(folkSlot(0)+FolkLookZ, 1'i32)
+    w.write(folkSlot(0)+FolkLookBlock, 2'i32)
   inc clock
   w.write(HeaderTick, clock)
   policy.tick(w,a)
@@ -29,13 +36,14 @@ proc lua(code: string): string =
   doAssert not result.startsWith("error:"), result
 
 let selected = getEnv("WAYFOLK_TREE_CASE")
-for kind in ["raised", "finish", "too_tall"]:
+for kind in ["raised", "finish", "too_tall", "occluded"]:
   if selected != "" and selected != kind: continue
   doAssert setPolicy("Pilot", source) == ""
   step()
   discard lua("fixture_kind=" & $(%kind))
   discard lua("""
 cutCount=nil;approachCount=nil
+fixture_ray=fixture_kind=='occluded'
 decide=function(key) captured=key;return true end
 local base=fixture_kind=='raised' and 65 or 64
 local height=fixture_kind=='finish' and 6 or fixture_kind=='too_tall' and 12 or 4
@@ -64,6 +72,8 @@ end
 selectSlot=function() end
 mineAt=function(x,y,z)
  assert(not cut[y] and x==1 and z==1,'wrong or duplicate trunk cut')
+ if fixture_kind=='occluded' and not cut[65] and y~=65 then return false end
+ if y==65 then fixture_ray=false end
  cut[y]=true;cutCount=(cutCount or 0)+1;return true
 end
 collectDrops=function() have=10+(cutCount or 0);return true end
@@ -80,3 +90,36 @@ on_decision(captured,'gather_wood',{items={{item='oak_log',count=fixture_kind=='
     doAssert lua("return memory.get('autopilot').plan[1].target==" & (if kind=="finish":"12" else:"14")) == "true"
     doAssert lua("return memory.get('autopilot').plan[1].confirmed==" & (if kind=="finish":"16" else:"14")) == "true"
   echo "PASS ", kind
+
+if selected == "":
+  doAssert setPolicy("Pilot", source) == ""
+  step()
+  doAssert lua("""
+local cells=treeHarvest.dropFootprint(7.95,1.91)
+return #cells==4 and cells[1].x==7 and cells[1].z==1 and cells[4].x==8 and cells[4].z==2
+""") == "true", "log collision box must include bordering support columns"
+  discard lua("""
+decide=function(key) captured=key;return true end
+inspectBlock=function() return {block='stone'} end
+inspectInventory=function() return {items={{slot=0,item='dirt',count=12,custom=false}}} end
+function mineAt() error('must not mine a foreign cell') end
+function pillarDown() error('must not remove an unconfirmed pillar') end
+function goTo() error('must not move until ownership is settled') end
+autopilotControl('goal','Collect one log')
+on_decision(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
+memory.set('autopilot_pillar',{origin={x=0.5,y=64,z=0.5},owned={},pending={x=0,y=64,z=0,block='dirt',before=13}})
+autopilotControl('cancel','')
+""")
+  for _ in 0..5: step()
+  doAssert lua("return memory.get('autopilot').phase=='cancelled' and memory.get('autopilot_pillar').pending.before==13") == "true"
+  discard lua("""
+autopilotControl('goal','Collect two logs')
+on_decision(captured,'gather_wood',{items={{item='oak_log',count=2}},malformed=0})
+""")
+  for _ in 0..10: step()
+  doAssert lua("""
+local r,p=memory.get('autopilot'),memory.get('autopilot_pillar')
+return r.phase=='blocked' and r.detail:find('verify the last dirt placement',1,true)~=nil
+  and p.pending.before==13 and next(p.owned)==nil and r.plan[1].count==2
+""") == "true"
+  echo "PASS cancel preserves ambiguous placement without mining or claiming the cell"

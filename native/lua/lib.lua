@@ -311,12 +311,14 @@ local function temporaryMatches(b, block)
   return block==b.block or (b.block=="dirt" and block=="grass_block")
 end
 
-local function removeOwnedTemporary(b)
+function jobs.removeOwnedTemporary(b,strict)
   local function remove()
     local found=regionBlocks(b.x,b.y,b.z,b.x,b.y,b.z)
     if not found then return false end
+    if strict and found[1] and found[1].block~=b.block then return true end
     if not found[1] or not temporaryMatches(b,found[1].block) then return true end
-    return eyeDistance(b.x+0.5,b.y+0.5,b.z+0.5)<=REACH and mineAt(b.x,b.y,b.z,200)
+    local aim=strict and {x=b.x+.5,y=b.y+.5,z=b.z+.5} or nil
+    return eyeDistance(b.x+0.5,b.y+0.5,b.z+0.5)<=REACH and mineAt(b.x,b.y,b.z,200,strict and found[1].block or nil,nil,aim)
   end
   if remove() then return true end
   local found=regionBlocks(b.x-2,b.y-1,b.z-2,b.x+2,b.y+4,b.z+2)
@@ -403,7 +405,7 @@ function jobs.reconcile(record, depth)
     if not goTo(b.x + 0.5, b.z + 0.5, 2.5, 200) then error("could not reach owned temporary block") end
     local found = regionBlocks(b.x, b.y, b.z, b.x, b.y, b.z)
     if found == nil then error("could not inspect owned temporary block") end
-    if found[1] and temporaryMatches(b,found[1].block) and not removeOwnedTemporary(b) then
+    if found[1] and temporaryMatches(b,found[1].block) and not jobs.removeOwnedTemporary(b) then
       error("could not remove owned temporary block")
     end
     jobs.forgetTemporary(key)
@@ -619,6 +621,95 @@ end
 function lookingAt(x, y, z)
   local l = me.look
   return l ~= nil and l.x == x and l.y == y and l.z == z
+end
+
+-- Resolve the next forestry action against the actual game ray. Another
+-- authorized log in this tree can be a better first cut than the preferred
+-- block. Keep the aim point that produced the hit, including when it was
+-- aimed through that log toward another. Never accept a foreign log by name.
+treeHarvest = {}
+function treeHarvest.aim(target, accepts)
+  for _, height in ipairs({.5,.15,.85}) do
+    local point = {x=target.x+.5,y=target.y+height,z=target.z+.5}
+    lookAt(point.x,point.y,point.z)
+    coroutine.yield()
+    local hit=me.look
+    if hit and accepts(hit) then return hit,point end
+  end
+end
+
+function treeHarvest.crownLeaf(tree,item,hit)
+  local top=tree.top or tree.y+(tree.height or tree.logs or 1)-1
+  return hit.block==item:gsub('_log$','_leaves') and math.abs(hit.x-tree.x)<=3 and
+    math.abs(hit.z-tree.z)<=3 and hit.y>=tree.y+2 and hit.y<=top+2
+end
+
+function treeHarvest.trunkLog(tree,item,hit)
+  local top=tree.top or tree.y+(tree.height or tree.logs or 1)-1
+  if hit.block~=item or hit.y<tree.y or hit.y>top then return false end
+  if not tree.cells then return hit.x==tree.x and hit.z==tree.z end
+  for _,root in ipairs(tree.cells) do
+    if hit.x==root.x and hit.z==root.z then return true end
+  end
+  return false
+end
+
+-- Prepare an exact cut while leaving the action receipt to the calling host.
+-- A leaf only becomes a cut target when it actually blocks this trunk's ray.
+function treeHarvest.cutRay(tree,item,target)
+  for _=1,7 do
+    local hit,aim=treeHarvest.aim(target,function(candidate)
+      return treeHarvest.trunkLog(tree,item,candidate) or treeHarvest.crownLeaf(tree,item,candidate)
+    end)
+    if not hit or hit.block==item then return hit,aim end
+    if not mineAt(hit.x,hit.y,hit.z,100,hit.block,nil,aim) then break end
+  end
+  return nil,nil,'The leaves in front of this trunk could not be cleared.'
+end
+
+function treeHarvest.companionCut(tree,target)
+  local item=tree.species.."_log"
+  local hit,aim=treeHarvest.cutRay(tree,item,target)
+  return hit and mineAt(hit.x,hit.y,hit.z,240,item,nil,aim) or false
+end
+
+-- Consider the reached feet first, then nearby dry standing cells. The caller
+-- still walks to a candidate and verifies the live ray before editing a block.
+function treeHarvest.stands(tree, from)
+  local x,z=tree.x,tree.z
+  local y=math.floor(from.y+.05)
+  local site=Site.new()
+  if not site:scan(x-3,y-5,z-3,x+3,y+5,z+3) then return {} end
+  local spots={}
+  for dx=-2,2 do for dz=-2,2 do for dy=-3,3 do
+    local sx,sy,sz=x+dx,y+dy,z+dz
+    if (dx~=0 or dz~=0) and mining.standable(site,sx,sy,sz) then
+      spots[#spots+1]={x=sx+.5,y=sy,z=sz+.5,
+        score=(sx+.5-from.x)^2+(sy-from.y)^2+(sz+.5-from.z)^2}
+    end
+  end end end
+  table.sort(spots,function(a,b) return a.score<b.score end)
+  return spots
+end
+
+function treeHarvest.lift(tree,feet,top,maxLift)
+  for height=0,maxLift do
+    local dx,dz=tree.x+.5-feet.x,tree.z+.5-feet.z
+    local dy=top+.5-feet.y-EYE_HEIGHT-height
+    if dx*dx+dy*dy+dz*dz<=(REACH-.2)^2 then return height end
+  end
+end
+
+-- Vanilla ItemEntity collision width is 0.25 blocks. A log resting with
+-- its center above air can still overlap a leaf in the next column.
+function treeHarvest.dropFootprint(x,z)
+  local cells={}
+  for bx=math.floor(x-.125),math.floor(x+.125) do
+    for bz=math.floor(z-.125),math.floor(z+.125) do
+      cells[#cells+1]={x=bx,z=bz}
+    end
+  end
+  return cells
 end
 
 -- Hotbar slot (0-8) holding an item matching pattern, or nil.

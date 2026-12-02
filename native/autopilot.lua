@@ -70,7 +70,7 @@ function autopilotControl(command,payload)
   elseif command=='resume' then
     if not r or r.phase=='done' or r.phase=='cancelled' then return 'Enter a new goal.' end
     active=true
-    if r.phase=='blocked' and not r.workBlock then r.avoidedTrees={};r.treeTries=0;save(r) end
+    if (r.phase=='blocked' or r.previous=='blocked') and not r.workBlock then r.avoidedTrees={};r.treeTries=0;save(r) end
     if not r.plan then
       -- Pending interpretations remain bound to their original request. A
       -- restart discards that pending key and asks again only on explicit resume.
@@ -149,11 +149,142 @@ local function plainInventory()
 end
 
 local SOIL={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true}
+local MAX_TREE_LIFT=4
+local safeHarvestSlot
+local function treeClimbRoom(tree,lift)
+  local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
+  if not me.onGround or math.abs(me.y-y)>.02 or x==tree.x and z==tree.z then return false end
+  local soil=inspectBlock(x,y-1,z)
+  if not soil or not SOIL[soil.block] or soil.fluidAdjacent or soil.fallingAbove then return false end
+  for dy=0,lift+2 do
+    local cell=inspectBlock(x,y+dy,z)
+    if not cell or cell.fluidAdjacent or cell.fallingAbove then return false end
+    if cell.block~='air' and not (dy>=2 and treeHarvest.crownLeaf(tree,tree.block,{x=x,y=y+dy,z=z,block=cell.block})) then return false end
+  end
+  return true
+end
+
+local function approachTree(tree)
+  local x,z=tree.x+.5,tree.z+.5
+  if distanceTo(x,z)>1.3 or not me.onGround then
+    goTo(x,z,1.3,180)
+  end
+  local lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
+  if lift==0 and me.onGround then return 0 end
+  local tried=0
+  for _,spot in ipairs(treeHarvest.stands(tree,me)) do
+    if treeHarvest.lift(tree,spot,tree.top,0)==0 and (spot.x-me.x)^2+(spot.y-me.y)^2+(spot.z-me.z)^2>.0625 then
+      tried=tried+1
+      if goTo(spot.x,spot.z,.24,120,nil,spot.y) and me.onGround and treeHarvest.lift(tree,me,tree.top,0)==0 then return 0 end
+      if tried==4 then break end
+    end
+  end
+  lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
+  if lift and lift>0 and treeClimbRoom(tree,lift) then
+    local stock=plainInventory()
+    if stock and (stock.dirt or 0)>=lift then return lift end
+    return nil,'I need '..lift..' ordinary dirt blocks to reach this tree’s top.'
+  end
+  return nil,'I could not find a safe position to reach the whole tree.'
+end
+
+-- Pillar custody lives beside the task. Replacing or cancelling a goal must
+-- not erase the placed blocks we owe the world. Cleanup only runs when the
+-- user has handed back control, never during manual play or disconnect.
+local function savePillar(record)
+  memory.set('autopilot_pillar',record)
+end
+
+local function settlePillar(record)
+  local pending=record.pending
+  if not pending then return true end
+  local seen=inspectBlock(pending.x,pending.y,pending.z)
+  local stock=plainInventory()
+  if not seen or not stock then return false end
+  local count=stock.dirt or 0
+  if seen.block=='dirt' then
+    if count~=pending.before-1 then return false end
+    record.owned[pending.x..','..pending.y..','..pending.z]=pending
+    record.placed=true
+  elseif count~=pending.before then return false end
+  record.pending=nil;savePillar(record)
+  return true
+end
+
+local function cleanPillar(r)
+  local record=memory.get('autopilot_pillar')
+  if not record then return true end
+  phase(r,'working','Removing the dirt pillar I placed.')
+  if not settlePillar(record) then return false,'I could not verify the last dirt placement. Its record is saved.' end
+  local owned=record.owned
+  for key,cell in pairs(owned) do
+    local seen=inspectBlock(cell.x,cell.y,cell.z)
+    if not seen then return false,'I could not see my dirt pillar to remove it.' end
+    if seen.block~=cell.block then owned[key]=nil;savePillar(record) end
+  end
+  if next(owned) then
+    local tool=safeHarvestSlot('shovel')
+    if not tool then return false,'There is no ordinary hotbar slot I can use to remove the dirt.' end
+    selectSlot(tool);waitTicks(1)
+  end
+  if not pillarDown(owned,function() savePillar(record) end) then return false,'I could not climb down my dirt pillar safely.' end
+  local top={}
+  for key,cell in pairs(owned) do top[#top+1]={key=key,cell=cell} end
+  table.sort(top,function(a,b) return a.cell.y>b.cell.y end)
+  for _,entry in ipairs(top) do
+    if not jobs.removeOwnedTemporary(entry.cell,true) then return false,'I could not reach the remaining dirt I placed.' end
+    owned[entry.key]=nil;savePillar(record)
+  end
+  if record.placed then collectDrops(4,100,{dirt=true},record.origin) end
+  savePillar(nil)
+  return true
+end
+
+local function climbTree(r, tree, lift)
+  if not treeClimbRoom(tree,lift) then return false,'There is no clear spot for a dirt pillar beside this tree.' end
+  local record=memory.get('autopilot_pillar') or {owned={},origin={x=me.x,y=me.y,z=me.z}}
+  if me.y-(record.origin.y or me.y)+lift>MAX_TREE_LIFT then return false,'The tree needs a taller pillar than I can safely use.' end
+  savePillar(record)
+  for _=1,lift do
+    local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
+    for dy=2,3 do
+      local cell=inspectBlock(x,y+dy,z)
+      if not cell then return false,'I could not see above the dirt pillar.' end
+      if cell.block~='air' then
+        local overhead={x=x,y=y+dy,z=z,block=cell.block}
+        local hit,aim=treeHarvest.aim(overhead,function(ray)
+          return ray.x==x and ray.y==overhead.y and ray.z==z and treeHarvest.crownLeaf(tree,tree.block,ray)
+        end)
+        if not hit or not mineAt(x,overhead.y,z,100,hit.block,nil,aim) then
+          return false,'I could not safely clear the leaves above the dirt pillar.'
+        end
+      end
+    end
+    local slot,why=goalSkills.plainSlot('dirt')
+    local stock=slot and plainInventory()
+    if not stock then return false,why or 'I could not verify my ordinary dirt.' end
+    phase(r,'working','Pillaring up with dirt to reach the top of this tree.')
+    local placed=pillarStep('^dirt$',slot,function(intent)
+      local hit=me.look
+      if intent.x~=x or intent.y~=y or intent.z~=z or intent.block~='dirt' or not hit or
+          hit.x~=x or hit.y~=y-1 or hit.z~=z or hit.face~=1 then return false end
+      intent.before=stock.dirt or 0
+      record.pending=intent;savePillar(record)
+      return true
+    end)
+    if placed then waitTicks(3) end
+    if not settlePillar(record) then return false,'The server did not confirm my dirt placement.' end
+    if not placed or not record.owned[x..','..y..','..z] then return false,'I could not place a dirt block beneath my feet.' end
+  end
+  return true
+end
+
 local function findTree(r,item,discover)
   if r.workBlock and r.pointed and r.treeVerified and not r.tree then r.tree=r.pointed end
   if r.tree and (item=='logs' or r.tree.block==item) then return r.tree end
   phase(r,'working','Looking for a natural tree and a safe walking route.')
   local checked,leaves={},{}
+  local rejection
   for _,p in ipairs(findBlocks(item=='logs' and '*_log' or item,12) or {}) do
     local column=p.x..','..p.z
     local origin=r.origin or me
@@ -183,12 +314,11 @@ local function findTree(r,item,discover)
               count=count+1
             end
             phase(r,'working','Walking to a natural '..species:gsub('_log$','')..' tree.')
-            -- Approach actual ground, not the trunk block's Y. A raised trunk
-            -- is not a standing cell. Do not start a column we cannot finish
-            -- from this reached ground without scaffolding.
-            if knownTop and count<16 and goTo(p.x+0.5,p.z+0.5,1.3,240) and
-                eyeDistance(p.x+.5,base+count-.5,p.z+.5)<=REACH-.2 then
-              r.tree={x=p.x,y=base,z=p.z,block=species,logs=count,top=base+count-1};save(r);return r.tree
+            if knownTop and count>0 and count<16 then
+              local tree={x=p.x,y=base,z=p.z,block=species,logs=count,top=base+count-1}
+              local lift,why=approachTree(tree)
+              if lift then tree.lift=lift;r.tree=tree;save(r);return tree end
+              rejection=why or rejection
             end
             r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[column]=true;save(r)
           end
@@ -197,6 +327,7 @@ local function findTree(r,item,discover)
     end
   end
   if discover==false then return nil end
+  if rejection then return nil,rejection end
   r.searches=r.searches or {}
   local key='wood:'..item
   r.searches[key]=r.searches[key] or {visited={},blocked={}}
@@ -206,7 +337,7 @@ local function findTree(r,item,discover)
   return nil,why
 end
 
-local function safeHarvestSlot(kind)
+safeHarvestSlot=function(kind)
   local view=inspectInventory()
   if not view then return nil end
   local occupied,fallback={},nil
@@ -219,6 +350,77 @@ local function safeHarvestSlot(kind)
   end
   for slot=0,8 do if not occupied[slot] then return slot end end
   return fallback
+end
+
+-- Loot can land on the leaves after the last trunk log is gone. Confirm a
+-- nearby dropped log and its exact support before clearing that support.
+local function canopySupport(tree,item)
+  if not dropsComplete then return nil end
+  for _,drop in ipairs(drops) do
+    local y=math.floor(drop.y-.05)
+    if drop.item==item and drop.y>me.y+2.5 and y>=tree.y+2 and y<=tree.top+2 then
+      for _,cell in ipairs(treeHarvest.dropFootprint(drop.x,drop.z)) do
+        if math.abs(cell.x-tree.x)<=3 and math.abs(cell.z-tree.z)<=3 then
+          local seen=inspectBlock(cell.x,y,cell.z)
+          local candidate=seen and {x=cell.x,y=y,z=cell.z,block=seen.block}
+          if candidate and treeHarvest.crownLeaf(tree,item,candidate) then return candidate end
+        end
+      end
+    end
+  end
+end
+
+local function collectTreeBatch(r,tree,item)
+  local ok,why=cleanPillar(r)
+  if not ok then return nil,why end
+  phase(r,'working','Collecting the logs from the finished trunk.')
+  waitTicks(12)
+  for _=1,8 do
+    local support=canopySupport(tree,item)
+    if not support then break end
+    -- Stand directly below the drop. A diagonal ray through a thick crown
+    -- can keep clipping other leaf columns without ever opening this one.
+    if not goTo(support.x+.5,support.z+.5,.22,140) then break end
+    local fresh=canopySupport(tree,item)
+    if not fresh then break end
+    if fresh.x~=support.x or fresh.y~=support.y or fresh.z~=support.z then goto nextDrop end
+    local lift=treeHarvest.lift(support,me,support.y,MAX_TREE_LIFT)
+    if not lift then break end
+    if lift>0 then
+      ok,why=climbTree(r,tree,lift)
+      if not ok then
+        local cleaned,cleanup=cleanPillar(r)
+        return nil,cleaned and why or cleanup
+      end
+    end
+    local slot=safeHarvestSlot()
+    if slot then selectSlot(slot);waitTicks(1) end
+    local cleared=false
+    if slot then
+      for _=1,5 do
+        local hit,aim=treeHarvest.aim(support,function(ray)
+          return ray.x==support.x and ray.z==support.z and ray.y<=support.y and treeHarvest.crownLeaf(tree,item,ray)
+        end)
+        if not hit then break end
+        local hitY=hit.y
+        if not mineAt(hit.x,hitY,hit.z,100,hit.block,nil,aim) then break end
+        if hitY==support.y then cleared=true;break end
+      end
+    end
+    ok,why=cleanPillar(r)
+    if not ok then return nil,why end
+    if not cleared then break end
+    waitTicks(10)
+    ::nextDrop::
+  end
+  collectDrops(6,140,{[item]=true},{x=tree.x+.5,z=tree.z+.5})
+  local received,err=plainInventory()
+  if not received then return nil,err end
+  if (received[item] or 0)<tree.batch.before+tree.batch.cuts then
+    return nil,'Some of this tree’s logs are still out of pickup reach. The harvest count is saved.'
+  end
+  tree.batch=nil;save(r)
+  return received
 end
 
 local function gather(r,step)
@@ -235,7 +437,8 @@ local function gather(r,step)
       -- Recheck the received blocks of this already recorded natural column;
       -- an empty visible list is not evidence that the trunk is gone.
       local top=target.top or target.y+(target.logs or 6)-1
-      for y=target.y,top do
+      local elevated=(target.lift or 0)>0
+      for y=(elevated and top or target.y),(elevated and target.y or top),(elevated and -1 or 1) do
         local seen=inspectBlock(target.x,y,target.z)
         if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
         if seen.block==step.item and seen.axis=='y' then chosen={x=target.x,y=y,z=target.z};break end
@@ -246,6 +449,10 @@ local function gather(r,step)
       end
     end
     if not chosen then
+      if target.batch then
+        carried,why=collectTreeBatch(r,target,step.item)
+        if not carried then return block(r,why) end
+      end
       -- Finish this one selected trunk even when its last few logs exceed the
       -- requested minimum. Never call a partial floating trunk a completed job.
       if target.started and (carried[step.item] or 0)>=step.target then
@@ -258,7 +465,7 @@ local function gather(r,step)
     end
     if chosen.stage~='pickup' then
     phase(r,'working','Approaching the selected tree; '..(carried[step.item] or 0)..' / '..step.target..' '..step.item..' carried.')
-    if not goTo(chosen.x+0.5,chosen.z+0.5,1.3,600) then
+    if (not me.onGround or distanceTo(chosen.x+.5,chosen.z+.5)>2) and not goTo(chosen.x+0.5,chosen.z+0.5,1.3,600) then
       if not target.started and not chosen.attempted then
         r.workBlock=nil;r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[target.x..','..target.z]=true
         r.tree=nil;r.treeTries=(r.treeTries or 0)+1;save(r)
@@ -266,10 +473,6 @@ local function gather(r,step)
       end
       return block(r,'I could not reach the remaining trunk safely. Your wood and unfinished tree are saved.')
     end
-    local slot=safeHarvestSlot()
-    if not slot then return block(r,'The hotbar only has custom equipment. I left it untouched rather than spend its durability.') end
-    selectSlot(slot)
-    waitTicks(1)
     if not target.started then
       -- Old checkpoints may predate the full-column observation. Keep their
       -- accepted goal, but verify the current upper trunk before another cut.
@@ -277,27 +480,80 @@ local function gather(r,step)
       for _,p in ipairs(findBlocks(step.item,12) or {}) do
         if p.x==target.x and p.z==target.z and p.y>=target.y then top=math.max(top,p.y) end
       end
-      if eyeDistance(target.x+.5,top+.5,target.z+.5)>REACH-.2 then
-        return block(r,'This tree is too tall to finish safely from the reached ground. Its remaining trunk is saved; no new block was cut.')
-      end
       target.top=top
     end
-    phase(r,'working','Breaking the selected trunk with normal survival controls.')
-    chosen.attempted=true;target.started=true;save(r)
-    -- Clear only foliage obstructing this recorded natural trunk's ray. This
-    -- uses the same ordinary survival mineAt as companion tree work; unrelated
-    -- solid blocks and leaves outside this crown are never cleared here.
-    for _=1,6 do
-      lookAt(chosen.x+.5,chosen.y+.5,chosen.z+.5);waitTicks(2)
-      local hit=me.look
-      if not hit or hit.block~=step.item:gsub('_log$','_leaves') or
-          math.abs(hit.x-target.x)>3 or math.abs(hit.z-target.z)>3 or
-          hit.y<target.y+2 or hit.y>(target.top or chosen.y)+2 then break end
-      if not mineAt(hit.x,hit.y,hit.z,100,hit.block) then return block(r,'The leaves blocking this trunk could not be cleared safely; the tree receipt is saved.') end
+    local seen=inspectBlock(chosen.x,chosen.y,chosen.z)
+    if not seen then return block(r,'I could not observe the saved cut. The tree and wood are saved.') end
+    if chosen.attempted and seen.block=='air' then
+      -- A server update can arrive during takeover. Settle the earlier
+      -- pickup before choosing a new log or changing its inventory baseline.
+      chosen.stage='pickup';save(r)
+    else
+      if seen.block~=step.item or seen.axis~='y' then return block(r,'The saved trunk changed before I could finish cutting it.') end
+      local lift=treeHarvest.lift(target,me,chosen.y,MAX_TREE_LIFT)
+      if not lift and memory.get('autopilot_pillar') then
+        local cleaned,cleanup=cleanPillar(r)
+        if not cleaned then return block(r,cleanup) end
+        lift=treeHarvest.lift(target,me,chosen.y,MAX_TREE_LIFT)
+      end
+      if not lift then return block(r,'I could not reach this log from safe ground. The tree and wood are saved.') end
+      if lift>0 then
+        local ok,why=climbTree(r,target,lift)
+        if not ok then
+          local cleaned,cleanup=cleanPillar(r)
+          return block(r,cleaned and why or cleanup)
+        end
+      end
+      local function stopCut(why)
+        local cleaned,cleanup=cleanPillar(r)
+        return block(r,cleaned and why or cleanup)
+      end
+      local slot=safeHarvestSlot()
+      if not slot then return stopCut('There is no ordinary hotbar slot I can use to cut the tree.') end
+      selectSlot(slot);waitTicks(1)
+      local hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen)
+      if not hit and lift==0 and me.look then
+        local tried=0
+        for _,spot in ipairs(treeHarvest.stands(target,me)) do
+          if treeHarvest.lift(target,spot,chosen.y,0)==0 and
+              (spot.x-me.x)^2+(spot.y-me.y)^2+(spot.z-me.z)^2>.0625 then
+            tried=tried+1
+            if goTo(spot.x,spot.z,.24,120,nil,spot.y) then hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen) end
+            if hit or tried==3 then break end
+          end
+        end
+      end
+      if not hit and reason then return stopCut(reason..' The tree and wood are saved.') end
+      if hit then
+        if not lookingAt(hit.x,hit.y,hit.z) then return stopCut('My view of the trunk changed. The tree and wood are saved.') end
+        chosen.x,chosen.y,chosen.z=hit.x,hit.y,hit.z
+      end
+      phase(r,'working','Cutting the selected tree.')
+      if (target.lift or 0)>0 then
+        target.batch=target.batch or {before=carried[step.item] or 0,cuts=0}
+        chosen.batch=true
+      end
+      chosen.attempted=true;target.started=true;save(r)
+      -- Keep the exact successful ray, or let the ordinary ray confirmation
+      -- settle a new target while refusing to strike outside this tree.
+      aim=aim or {x=chosen.x+.5,y=chosen.y+.5,z=chosen.z+.5}
+      if not mineAt(chosen.x,chosen.y,chosen.z,240,step.item,nil,aim) then
+        return stopCut('I could not finish this cut from where I was standing. The tree and wood are saved.')
+      end
+      waitTicks(3)
+      local after=inspectBlock(chosen.x,chosen.y,chosen.z)
+      if not after or after.block==step.item then return stopCut('I could not confirm that the log broke. The cut is saved.') end
+      chosen.stage='pickup';save(r)
     end
-    if not mineAt(chosen.x,chosen.y,chosen.z,240,step.item) then return block(r,'That trunk block is out of reach or obstructed. Collected items are retained.') end
-    chosen.stage='pickup';r.workBlock=chosen;r.breaks=(r.breaks or 0)+1;save(r)
     end
+    if chosen.batch and target.batch then
+      target.batch.cuts=target.batch.cuts+1
+      r.breaks=(r.breaks or 0)+1
+      r.workBlock=nil;save(r)
+      goto nextCut
+    end
+    local cleaned,cleanup=cleanPillar(r)
+    if not cleaned then return block(r,cleanup) end
     phase(r,'working','Collecting the last trunk drop before breaking another block.')
     collectDrops(4,100,{[step.item]=true},{x=chosen.x+0.5,z=chosen.z+0.5})
     local received,why=plainInventory()
@@ -305,7 +561,8 @@ local function gather(r,step)
     if (received[step.item] or 0)<=chosen.before then
       return block(r,'The last trunk drop has not reached your inventory. Resume retries that pickup, without cutting another block.')
     end
-    r.workBlock=nil;save(r)
+    r.breaks=(r.breaks or 0)+1;r.workBlock=nil;save(r)
+    ::nextCut::
   end
   return block(r,'The bounded tree attempt ended before the requested inventory amount was confirmed.')
 end
@@ -711,6 +968,8 @@ end
 local function run()
   local r=current()
   executing=r
+  local cleaned,cleanup=cleanPillar(r)
+  if not cleaned then return block(r,cleanup) end
   for _,search in pairs(r.searches or {}) do
     if (search.workHops or 0)>=mining.explore.hops then search.workHops=0 end
   end

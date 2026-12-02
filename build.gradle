@@ -101,6 +101,7 @@ minecraft {
                 property 'wayfolk.autopilot.acquisition', providers.gradleProperty('autopilotAcquisition').getOrElse('false')
                 property 'wayfolk.autopilot.basics', providers.gradleProperty('autopilotBasics').getOrElse('false')
                 property 'wayfolk.autopilot.trees', providers.gradleProperty('autopilotTrees').getOrElse('false')
+                property 'wayfolk.autopilot.treePillar', providers.gradleProperty('autopilotTreePillar').getOrElse('false')
                 args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
                 mods { "${mod_id}" { source sourceSets.autopilotTest } }
             }

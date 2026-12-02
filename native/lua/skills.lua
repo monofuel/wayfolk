@@ -523,18 +523,18 @@ end
 -- Yielding: break the block at (x, y, z). Leaves in the line of sight are
 -- broken first. True once the block is gone; false if it can't be targeted
 -- (out of reach or hidden behind something else) or takes too long.
-function mineAt(x, y, z, timeout, block, aimY)
+function mineAt(x, y, z, timeout, block, aimY, ray)
   if aimY and (type(aimY)~='number' or aimY<=y or aimY>=y+1) then return false end
   local t = tick + (timeout or 600)
   local aimed, off = false, 0
   local original = block or blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
   while tick < t do
     local present = blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
-    if present == "air" or (block and present and present ~= block) then return true end
+    if present == "air" or (block and present and present ~= block) then return not ray or aimed end
     if not original then original = present end
     local name = block or present
     local height = aimY and aimY-y or name == "snow" and 0.0625 or 0.5
-    lookAt(x + 0.5, y + height, z + 0.5)
+    if ray then lookAt(ray.x, ray.y, ray.z) else lookAt(x + 0.5, y + height, z + 0.5) end
     if lookingAt(x, y, z) then
       aimed, off = true, 0
       mine()
@@ -545,7 +545,7 @@ function mineAt(x, y, z, timeout, block, aimY)
         local found = regionBlocks(x, y, z, x, y, z)
         return found ~= nil and (not found[1] or found[1].block ~= original)
       end
-    elseif me.look and clearable(me.look.block) then
+    elseif not ray and me.look and clearable(me.look.block) then
       off = 0
       mine()
     else
@@ -612,7 +612,7 @@ end
 -- Yielding: climb one block by jumping and placing a block (matching
 -- pattern, from the hotbar) underneath. Returns the placed block's position
 -- (x, y, z) if we ended up one higher, nil otherwise.
-function pillarStep(pattern, selected)
+function pillarStep(pattern, selected, custody)
   local slot=selected
   if not slot then if pattern then slot=hotbarSlot(pattern) else slot=pillarSlot() end end
   if not slot then log("pillar: nothing to place in the hotbar") return nil end
@@ -654,7 +654,10 @@ function pillarStep(pattern, selected)
   end
   local material = blocks.name(0, -1, 0)
   for _, stack in ipairs(inventory) do if stack.slot == slot then material = stack.item end end
-  jobs.intent({op = "temporary", x = x0, y = y0, z = z0, block = material})
+  local intent={op="temporary",x=x0,y=y0,z=z0,block=material}
+  if custody then
+    if not custody(intent) then return nil end
+  else jobs.intent(intent) end
   use()
   local ok = waitUntil(function()
     look(me.yaw, 90)
@@ -676,7 +679,7 @@ end
 -- feet. Only ever mines a block listed in `placed` ("x,y,z" keys); anything
 -- else under us (natural ground, or we slipped off the pillar) stops it, so
 -- this can't dig a hole.
-function pillarDown(placed)
+function pillarDown(placed, removed)
   local top = nil
   for key in pairs(placed) do
     local x, y, z = key:match("(-?%d+),(-?%d+),(-?%d+)")
@@ -699,8 +702,11 @@ function pillarDown(placed)
   end
   for _ = 1, 64 do
     local x, y, z = math.floor(me.x), math.floor(me.y + 0.01) - 1, math.floor(me.z)
-    if not placed[x .. "," .. y .. "," .. z] then return true end
-    if not mineAt(x, y, z, 200) then
+    local key=x..","..y..","..z
+    local owned=placed[key]
+    if not owned then return true end
+    local block=type(owned)=="table" and owned.block or nil
+    if not mineAt(x,y,z,200,block,nil,block and {x=x+.5,y=y+.5,z=z+.5}) then
       log("pillar descent: cannot mine owned block "..x..","..y..","..z)
       return false
     end
@@ -708,8 +714,8 @@ function pillarDown(placed)
       log("pillar descent: did not settle after "..x..","..y..","..z.."; feet="..me.y)
       return false
     end
-    placed[x .. "," .. y .. "," .. z] = nil
-    jobs.forgetTemporary(x .. "," .. y .. "," .. z)
+    placed[key] = nil
+    if removed then removed(key) else jobs.forgetTemporary(key) end
     jobs.checkpoint({phase = "descending"})
   end
   return true
@@ -804,7 +810,7 @@ end
 -- Yielding: chop the tree whose lowest log is at (x, y, z): every log of the
 -- trunk (handles 2x2 trunks), bottom up. Pillars up next to the trunk to
 -- reach the top and comes back down. Returns how many logs were gained.
-function chopTree(x, y, z)
+function chopTree(x, y, z, tree)
   local before = countItem("_log$")
   if not goTo(x + 0.5, z + 0.5, 1.8) then return 0 end
   local climbed = 0
@@ -817,7 +823,7 @@ function chopTree(x, y, z)
     for _, b in ipairs(logs) do
       if eyeDistance(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= REACH then
         equip("axe")
-        if mineAt(b.x, b.y, b.z) then broke = broke + 1 end
+        if (tree and treeHarvest.companionCut(tree,b)) or (not tree and mineAt(b.x,b.y,b.z)) then broke = broke + 1 end
       elseif b.y > me.y then
         above = above + 1
       end

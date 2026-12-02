@@ -127,7 +127,9 @@ autopilotControl('goal','Gather one log')
 on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
 """)
 simulatedMotion=true
-for _ in 0..6:step()
+for _ in 0..20:
+  step()
+  if lua("memory.get('autopilot').phase")=="done":break
 check("memory.get('autopilot').phase=='done' and memory.get('autopilot').pointed==nil and approached and harvested and memory.get('autopilot').goal=='Gather one log' and memory.get('autopilot').tree.x==5 and memory.get('autopilot').plan[1].confirmed==1")
 simulatedMotion=false
 w.write(folkSlot(0)+FolkPosX,0.0);w.write(folkSlot(0)+FolkPosZ,0.0)
@@ -213,7 +215,7 @@ simulatedMotion=true
 discard lua("""
 decide=function(key) captured=key;return true end
 sim_x,sim_y,sim_z=0,64,0
-local have=0
+local have,cut=0,false
 inspectInventory=function() return {items={{slot=0,item='oak_log',count=have,custom=false,damage=0,maxDamage=0}}} end
 findBlocks=function(pattern)
  if math.abs(me.x-20)>12 or math.abs(me.z)>12 then return {} end
@@ -221,7 +223,7 @@ findBlocks=function(pattern)
  return {{x=20,y=64,z=0}}
 end
 inspectBlock=function(x,y,z)
- if x==20 and z==0 and y==64 and have==0 then return {block='oak_log',axis='y'} end
+ if x==20 and z==0 and y==64 and not cut then return {block='oak_log',axis='y'} end
  return {block=y==63 and 'dirt' or 'air'}
 end
 regionBlocks=function(x0,y0,z0,x1,y1,z1)
@@ -234,7 +236,7 @@ goTo=function(x,z,_,_,_,y)
  sim_x,sim_y,sim_z=x,y or 64,z;me.x,me.y,me.z=sim_x,sim_y,sim_z
  walkedSearch=(walkedSearch or 0)+1;return true
 end
-mineAt=function(x,y,z) assert(x==20 and y==64 and z==0);return true end
+mineAt=function(x,y,z) assert(x==20 and y==64 and z==0);cut=true;return true end
 collectDrops=function() have=1;return true end
 autopilotControl('goal','Gather one log without me finding the tree')
 on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
