@@ -139,7 +139,7 @@ goalSkills.extract=function(_,step,_,matches)
 end
 goalSkills.walk=function() return true end
 local r,o={id=99},{}
-assert(goalSkills.acquireMetal(r,o,'raw_gold',4,function() end))
+assert(goalSkills.acquireResource(r,o,'raw_gold',4,function() end))
 assert(o.metalAcquisition.returned and o.metalAcquisition.step.harvested==4)
 goalSkills.extract,goalSkills.walk=oldExtract,oldWalk
 return true

@@ -687,13 +687,14 @@ end
 -- Missing raw metal is a substep of its original craft. The same bounded
 -- discovery/extraction skills serve clients and companions; only tool and
 -- movement adapters differ. No destination comes from buried ore metadata.
-function goalSkills.acquireMetal(request,output,raw,count,persist)
-  local a=output.metalAcquisition
+function goalSkills.acquireResource(request,output,raw,count,persist,key)
+  key=key or 'metalAcquisition'
+  local a=output[key]
   if not a then
     request.materialOrigin=request.materialOrigin or {x=me.x,y=me.y,z=me.z}
     a={origin=request.materialOrigin,search={visited={},blocked={},followLevel=true},returnTo={x=me.x,y=me.y,z=me.z},
       step={item=raw,count=math.min(8,count),patterns={'*'..mining.kinds[raw]..'_ore'}}}
-    output.metalAcquisition=a;persist(request)
+    output[key]=a;persist(request)
   elseif a.returned then
     if a.step.item~=raw then return false,'the retained metal preparation belongs to another material' end
     a.step.count=a.step.count+math.min(8,count)
@@ -737,7 +738,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
   local pending=memory.get('metal_batch')
   if pending and pending.requestId and pending.requestId~=request.id then return false end
   if output.metalAcquisition and not output.metalAcquisition.returned then
-    local ok,why=goalSkills.acquireMetal(request,output,nil,nil,persist)
+    local ok,why=goalSkills.acquireResource(request,output,nil,nil,persist)
     if not ok then output.preparationBlocker=why;persist(request) end
     return ok,why
   end
@@ -766,7 +767,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
     end
     table.sort(missing)
     if missing[1] then
-      local ok,why=goalSkills.acquireMetal(request,output,missing[1],part.count,persist)
+      local ok,why=goalSkills.acquireResource(request,output,missing[1],part.count,persist)
       if not ok then output.preparationBlocker=why;persist(request) end
       return ok,why
     end
@@ -1274,7 +1275,8 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       local rejected
       for _,pattern in ipairs(step.patterns or {'*'..step.item..'_ore'}) do
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
-          if (not step.mineOrigin or mining.inDomain(step.mineOrigin,p.x+.5,p.y,p.z+.5)) and
+          if (not request.origin or goalSkills.searchInside(request.origin,p)) and
+              (not step.mineOrigin or mining.inDomain(step.mineOrigin,p.x+.5,p.y,p.z+.5)) and
               not goalSkills.routeSupport(request,p.x,p.y,p.z) then
             local seen=inspectBlock(p.x,p.y,p.z)
             if seen and match(seen) then

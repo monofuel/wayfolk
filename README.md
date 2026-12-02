@@ -78,6 +78,12 @@ is bounded, and isolated diamond or portal tests do not establish dependable
 end-to-end progression in every world. Start with a dedicated peaceful test
 world while learning what the companion can do.
 
+A mining goal without a stated place starts a bounded search from the bot's
+observed location; it does not require you to point at ore or find a mine first.
+Explicitly named sites, coordinates and “here” retain their own site bounds.
+The bot needs safe routes, suitable tools and usable shared storage, and keeps
+the original goal if those prerequisites or the finite search are blocked.
+
 ## Try it
 
 Wayfolk runs on Forge without requiring other Minecraft mods. Conversation

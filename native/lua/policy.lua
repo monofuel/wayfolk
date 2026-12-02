@@ -25,7 +25,7 @@ local INTENTS = {
   prepare_survival = "retrieve and EQUIP existing shared iron armor, hold a healthy shared weapon and carry food for hostile-mob survival; this equips the bot rather than crafting or delivering a new set",
   craft_torches = "make, craft or supply more torches; only when the speaker asks for torches",
   smelt_iron = "smelt raw iron or iron ore ALREADY in shared supplies into iron ingots and store them in the Metals & Fuel chest; it processes existing inputs and never mines, digs or gathers ore",
-  mine_ore = "go to a remembered mine, stated coordinates or the speaker's HERE and mine ore or obsidian the bot can see and safely reach (iron, coal, copper, gold, diamonds and similar) with a correct tool, collect and store the actual drops; when none is exposed, follow existing open passages or open at most one directly visible, dry, stable natural-stone face per bounded work segment inside the original mine bounds; never choose digs from buried ore, plan tunnels or search for new deep caves, and never substitute smelting or crafting",
+  mine_ore = "mine the requested fresh ore drops with real tools and store them; preserve a stated mine, coordinates or HERE and its existing bounded site; without a stated place, discover safe resources through bounded observed passages/access from the bot's current area, without asking the human to find them; never choose destinations from buried ore, substitute smelting/crafting or change the requested resource/count",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "supply requested quantities of items, tools or blocks by crafting their real recipes from shared materials and delivering to shared storage; the default way to fulfill requests for items",
   place_chests = "physically place existing plain chests at the captured requested location, joining adjacent pairs into double chests; use shared existing supplies, not a crafting-only delivery or a storage building",
@@ -1521,9 +1521,10 @@ local function minedSummary(map)
 end
 
 local function minePlace(request)
-  local t=request.target
+  local t=request.autoDiscover and request.discovery and request.discovery.step.mineOrigin or request.target
   return (request.placeName or "the requested place").." ("..math.floor(t.x)..", "..math.floor(t.y)..", "..math.floor(t.z)..")"
 end
+
 
 local function oreLabel(request)
   if request.family=="netherite_scrap" then return "ancient debris" end
@@ -1823,6 +1824,50 @@ local function finishMineRequest(request,outcome,detail,started)
   saveRequest(request)
   return true
 end
+
+-- Implicit-location item goals share the acquisition engine with crafting
+-- and Autopilot. Explicit/legacy mine requests keep their original executor.
+local function discoverMine(request,started)
+  local item=request.item
+  if next(request.lost or {}) then
+    return finishMineRequest(request,'blocked',{reason='collected ore is no longer carried',friendly="Some collected ore is missing; I won't credit it or mine extra to hide the loss."},started)
+  end
+  request.original=request.original or {}
+  if request.original[item]==nil then
+    request.original[item]=mining.plainCount(item)
+    if request.original[item]==nil then
+      return finishMineRequest(request,'blocked',{reason='carried mining metadata is unavailable',friendly="I couldn't verify the starting mining supplies."},started)
+    end
+  end
+  request.materialOrigin=request.materialOrigin or request.target
+  local function persist()
+    local a=request.discovery
+    if a then request.minedBlocks=a.step.breaks or 0;request.yield[item]=a.step.harvested or 0 end
+    saveRequest(request)
+  end
+  for _=1,8 do
+    local a=request.discovery
+    local ok,why=true,nil
+    if mineProgress(request)<request.count or a and not a.returned then
+      ok,why=goalSkills.acquireResource(request,request,item,math.max(0,request.count-mineProgress(request)),persist,'discovery')
+      persist();a=request.discovery
+    end
+    if not ok then
+      if a and not a.step.cut then
+        local p=a.returnTo
+        local back,reason=goalSkills.walk(a,persist,goTo,p.x,p.z,.3,1800,nil,p.y)
+        if not back then why=tostring(why)..'; return: '..tostring(reason) end
+      end
+      return finishMineRequest(request,'blocked',{reason=why or 'bounded resource search stopped',friendly="I couldn't finish the safe resource search: "..tostring(why)..'.'},started)
+    end
+    local stored
+    request,stored,why=deliverMined(request)
+    if not stored then return finishMineRequest(request,'blocked',{reason=why,friendly="The mined items are retained, but I couldn't finish storing them: "..tostring(why)..'.'},started) end
+    if mineProgress(request)>=request.count then return finishMineRequest(request,'done',{},started) end
+  end
+  return finishMineRequest(request,'blocked',{reason='bounded resource work segment ended',friendly='This bounded work segment ended; the confirmed progress is retained.'},started)
+end
+
 
 -- Passage exploration state lives on the request as `explore`: the current
 -- survey centre (a standing cell the bot actually reached), bounded visited
@@ -2316,6 +2361,7 @@ local function mineRequestJob(request)
   end
   local reconciled,why=reconcileMinedCarry(request)
   if not reconciled then return finishMineRequest(request,"blocked",{reason=why,friendly="I can't verify the carried ore yet."},startProgress) end
+  if request.autoDiscover then return discoverMine(request,startProgress) end
   if request.unit=="blocks" and next(request.lost or {}) then
     return finishMineRequest(request,"blocked",{reason="collected ore is no longer carried",
       friendly="Some collected ore is missing. I won't call this complete or mine extra blocks to hide the loss."},startProgress)
@@ -4249,14 +4295,12 @@ function on_decision(key, choice, details)
   if choice=="mine_ore" then
     if not chat or type(details)~="table" or type(details.mining)~="table" then log("mining action has no validated request context"); return end
     if chat.targetError then askClarification(chat,chat.targetError); return end
-    local target,locationSource,question
+    local target,locationSource,question,discover
     local named=type(details.name)=="string" and details.name~=""
     if chat.target or named or deictic(requestText(chat)) then
       target,locationSource,question=requestedPlace(chat,details)
     else
-      local remembered,why=recallLocation("mine entrance",chat.actor or "",(chat.recipient or "")~="")
-      if remembered then target={x=remembered.x,y=remembered.y,z=remembered.z}; locationSource="remembered place "..remembered.key
-      else question=why=="ambiguous" and "Which remembered mine should I use?" or "Where should I look for exposed ore? Tell me a remembered place, coordinates, or here while you are at it." end
+      target={x=me.x,y=me.y,z=me.z};locationSource="autonomous resource search";discover=true
     end
     if question or not target then askClarification(chat,question or "I couldn't observe the requested mine location."); return end
     local resources=details.mining or {}
@@ -4266,13 +4310,14 @@ function on_decision(key, choice, details)
     local summary={}
     for _,resource in ipairs(resources) do
       local request={kind="mine_ore",item=resource.item,family=resource.family,count=resource.count,unit=mining.unit(resource.item),
+        autoDiscover=discover and mining.unit(resource.item)=='items' or nil,
         target={x=target.x,y=target.y,z=target.z},placeName=named and details.name or
-          (locationSource and locationSource:match("^remembered") and "the remembered mine entrance" or "the requested site"),locationSource=locationSource,
+          (discover and 'a safely reached source' or locationSource and locationSource:match("^remembered") and "the remembered mine entrance" or "the requested site"),locationSource=locationSource,
         minedBlocks=0,yield={},stored={},source=requestSource(chat)}
       if not enqueueRequest(chat,request) then return end
       summary[#summary+1]=mineGoal(request)
     end
-    say("I'll look for exposed mining resources at the requested place, gather "..crafting.join(summary).." with a suitable tool, and store what I collect.")
+    say("I'll "..(discover and 'look for a safe resource site' or 'go to the requested place')..", gather "..crafting.join(summary).." with a suitable tool, and store what I collect.")
     return
   end
   if choice=="build_road" then
