@@ -4230,7 +4230,8 @@ function survival.guard()
       for _,mob in ipairs(view.hostiles or {}) do
         if mob.distance<=8 and (mob.target==me.id or (mob.visible and not mob.neutral)) then nearby=nearby+1 end
       end
-      local dangerous=view.health<=8 or view.food<=6 or enemy.attackable==false or enemy.type=="creeper" or enemy.type=="skeleton" or enemy.type=="witch" or nearby>2
+      local ranged=enemy.type=="skeleton" or enemy.type=="witch"
+      local dangerous=view.health<=8 or view.food<=6 or enemy.attackable==false or enemy.type=="creeper" or ranged or nearby>2
       local weapon=not dangerous and survival.weapon()
       if dangerous or not weapon then
         survival.phase="retreating from "..enemy.type
@@ -4248,7 +4249,7 @@ function survival.guard()
         for _,mob in ipairs(after and after.hostiles or {}) do
           if mob.id==enemy.id then
             observedEnemy=mob
-            stillNearby=mob.visible and mob.distance<=6
+            stillNearby=mob.visible and (mob.distance<=6 or ranged and mob.target==me.id)
             break
           end
         end

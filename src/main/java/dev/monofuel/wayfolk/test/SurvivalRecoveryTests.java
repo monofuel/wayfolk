@@ -36,6 +36,10 @@ public class SurvivalRecoveryTests {
     }
 
     static void exercise(GameTestHelper h,boolean ranged) throws java.io.IOException {
+        exercise(h,ranged,-1);
+    }
+
+    static void exercise(GameTestHelper h,boolean ranged,int coverX) throws java.io.IOException {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("survival recovery requires the owned isolated server");
         var server=h.getLevel().getServer();
@@ -48,7 +52,7 @@ public class SurvivalRecoveryTests {
         if(ranged) {
             // An actual reachable refuge, never a supplied fake safety result.
             for(int x=-14;x<=29;x++) for(int z=-14;z<=29;z++) h.setBlock(x,8,z,Blocks.BEDROCK);
-            for(int z=3;z<=9;z++) for(int y=1;y<=3;y++) h.setBlock(-1,y,z,Blocks.STONE);
+            for(int z=3;z<=9;z++) for(int y=1;y<=3;y++) h.setBlock(coverX,y,z,Blocks.STONE);
         }
         BlockPos wood=new BlockPos(12,1,6),store=new BlockPos(12,1,10),table=new BlockPos(14,1,8);
         h.setBlock(wood,Blocks.CHEST);h.setBlock(store,Blocks.CHEST);h.setBlock(table,Blocks.CRAFTING_TABLE);
@@ -79,6 +83,7 @@ public class SurvivalRecoveryTests {
         boolean[] sent={false},reloaded={false},escaped={false},finished={false};
         int[] generation={0};double[] separation={0};
         int[] coverTicks={0};
+        boolean[] actualArrow={false};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->WayfolkTests.lua(name,
             WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",store)+
@@ -106,6 +111,11 @@ public class SurvivalRecoveryTests {
                 reloaded[0]=true;generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");
             }
             if(ranged && enemy[0]!=null && !escaped[0]) {
+                if(coverX< -1) {
+                    var bounds=folk.getBoundingBox().inflate(30);
+                    for(var arrow:h.getLevel().getEntitiesOfClass(net.minecraft.world.entity.projectile.AbstractArrow.class,bounds))
+                        if(arrow.getOwner()==enemy[0]) actualArrow[0]=true;
+                }
                 var ray=h.getLevel().clip(new net.minecraft.world.level.ClipContext(enemy[0].getEyePosition(),folk.getEyePosition(),
                     net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,enemy[0]));
                 if(ray.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK) coverTicks[0]++;else coverTicks[0]=0;
@@ -120,6 +130,7 @@ public class SurvivalRecoveryTests {
             if(state.equals("blocked")) {finished[0]=true;h.fail("normal craft blocked: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));return;}
             if(!state.equals("done")) return;
             h.assertTrue(escaped[0] && reloaded[0] && ReloadCoordinator.generation()>generation[0] && ReloadCoordinator.status().get("phase").getAsString().equals("committed"),"craft finished without actual escape+committed interruption reload");
+            if(coverX< -1) h.assertTrue(actualArrow[0]&&"true".equals(WayfolkTests.lua(name,"(memory.get('survival_retreats') or 0)>=2")),"distant-cover escape lacked an actual vanilla arrow or second retreat");
             h.assertTrue(WayfolkTests.stored(h,store,Items.CHEST)==1 && WayfolkTests.count(name,Items.CHEST)==0,"one actual chest was not delivered exactly");
             h.assertTrue(WayfolkTests.stored(h,wood,Items.OAK_PLANKS)+WayfolkTests.count(name,Items.OAK_PLANKS)==8,"plank recipe conservation failed");
             int plain=0,custom=0;
