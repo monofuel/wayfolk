@@ -43,6 +43,46 @@ if paramCount()>0 and paramStr(1)=="query":
     doAssert evalLua("Probe","query.findBlocks('*_wall_sign',24," & invalid & ")").startsWith("error:")
     doAssert pendingQueries()==0,"invalid cursor queued a query"
   policy.shutdown();echo "PASS legacy/paged bounded block query binding and malformed-cursor refusals";quit(0)
+if paramCount()>0 and paramStr(1).startsWith("farm"):
+  discard lua("failCane=" & (if paramStr(1)=="farm-unknown":"true" else:"false"))
+  discard lua("farmRows=" & (if paramStr(1)=="farm-cap":"9" elif paramStr(1)=="farm-empty":"0" else:"4"))
+  discard lua("""
+  tasks.cancel();update=function() end
+  memory.set('farm',nil);memory.set('observed_farms',nil);memory.set('village_farm_observed',nil);memory.set('sugar_cane_patch',nil)
+  if failCane then memory.set('observed_farms',{{x0=-9,x1=-9,z0=9,z1=9,floorY=70,state='observed',original=true}}) end
+  local crops={wheat={},sugar_cane={}}
+  for z=1,farmRows do for x=1,9 do crops.wheat[#crops.wheat+1]={x=x,y=71,z=z*2+1} end end
+  for x=11,21,2 do for z=3,9,3 do for y=71,73 do crops.sugar_cane[#crops.sugar_cane+1]={x=x,y=y,z=z} end end end
+  cropQueries={}
+  findBlocks=function(name,radius,after)
+   assert(radius==24)
+   cropQueries[name]=(cropQueries[name] or 0)+1
+   if failCane and name=='sugar_cane' and cropQueries[name]==2 then return nil end
+   local list=crops[name] or {};local start=1
+   for i,p in ipairs(list) do if p.x..','..p.y..','..p.z==after then start=i%#list+1;break end end
+   local page={}
+   for i=1,math.min(16,#list) do page[i]=list[(start+i-2)%#list+1] end
+   return page
+  end
+  inspectBlock=function(x,y) return {block=x<=9 and 'farmland' or y==70 and 'dirt' or 'sugar_cane'} end
+  local function scan()
+   local c=coroutine.create(function() return storage.discoverFarms() end)
+   local ok,why=coroutine.resume(c);assert(ok,why);return why
+  end
+  local original=failCane
+  if failCane then
+   assert(scan()==false and memory.get('village_farm_observed')==nil and memory.get('sugar_cane_patch')==nil,'unknown page was published as completed farm discovery')
+   local old=memory.get('observed_farms');assert(#old==1 and old[1].original and old[1].x0==-9,'failed discovery replaced retained observations')
+   failCane=false;cropQueries={}
+  end
+  assert(scan())
+  local cells=0
+  for _,p in ipairs(memory.get('observed_farms') or {}) do cells=cells+(p.x1-p.x0+1)*(p.z1-p.z0+1) end
+  assert(cells==math.min(64,farmRows*9)+(original and 1 or 0),'farm survey omitted observed crop rows or exceeded64 cells: '..cells)
+  assert(#memory.get('sugar_cane_patch').cells==18,'farm survey omitted observed cane roots')
+  assert(cropQueries.wheat<=4 and cropQueries.sugar_cane<=4,'survey exceeded its existing64-crop observation budget')
+  """)
+  policy.shutdown();echo "PASS bounded crop discovery: ",paramStr(1),";16 results per query and64 observations per crop retained";quit(0)
 discard lua("""
 local found={{x=1,y=71,z=1},{x=5,y=71,z=1},{x=9,y=71,z=1},{x=13,y=71,z=1}}
 findBlocks=function() return found end

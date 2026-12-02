@@ -513,6 +513,25 @@ function findBlocks(name, radius, after)
   return r or nil
 end
 
+-- A bounded survey over existing16-result pages. Duplicate/wrapped results
+-- finish the observation; a failed page stays unknown rather than empty.
+function findBlockBatch(name,radius,limit)
+  limit=math.floor(math.max(0,math.min(64,limit or 16)))
+  local found,seen,after={},{},nil
+  for _=1,math.ceil(limit/16) do
+    local page=findBlocks(name,radius,after)
+    if not page then return nil end
+    for _,p in ipairs(page) do
+      local key=p.x..","..p.y..","..p.z
+      if seen[key] then return found end
+      seen[key]=true;found[#found+1]=p;after=key
+      if #found>=limit then return found end
+    end
+    if #page<16 then return found end
+  end
+  return found
+end
+
 function countItem(pattern)
   local n = 0
   for _, s in ipairs(inventory) do

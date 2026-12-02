@@ -1296,7 +1296,7 @@ end
 -- no unknown gaps, roads or irrigation. No crop is changed by this survey.
 function storage.discoverFarms()
   if memory.get("village_farm_observed") then return end
-  local wheat=findBlocks("wheat",24)
+  local wheat=findBlockBatch("wheat",24,64)
   if not wheat then return false,"nearby crops could not be observed" end
   local rows={}
   local known=farmPlots()
@@ -1313,7 +1313,7 @@ function storage.discoverFarms()
       rows[key].x[#rows[key].x+1]=crop.x
     end
   end
-  local plots={}
+  local plots=memory.get("observed_farms") or {}
   for _,row in pairs(rows) do
     table.sort(row.x)
     local current
@@ -1325,9 +1325,10 @@ function storage.discoverFarms()
       end
     end
   end
-  memory.set("observed_farms",plots)
+  local patch
   if not memory.get("sugar_cane_patch") then
-    local cane=findBlocks("sugar_cane",24)
+    local cane=findBlockBatch("sugar_cane",24,64)
+    if not cane then return false,"nearby cane could not be observed" end
     if cane then
       local roots={}
       for i,cell in ipairs(cane) do
@@ -1337,9 +1338,11 @@ function storage.discoverFarms()
           roots[#roots+1]={x=cell.x,y=cell.y,z=cell.z}
         end
       end
-      if #roots>0 then memory.set("sugar_cane_patch",{cells=roots,observed=true}) end
+      if #roots>0 then patch={cells=roots,observed=true} end
     end
   end
+  memory.set("observed_farms",plots)
+  if patch then memory.set("sugar_cane_patch",patch) end
   memory.set("village_farm_observed",tick)
   return true
 end
