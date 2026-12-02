@@ -1,6 +1,6 @@
 # Model configuration
 
-Wayfolk uses **`local-max` through Switchyard** for conversation, factual
+Wayfolk uses **`local` through Switchyard** for conversation, factual
 questions, request interpretation, homestead planning, road choices and chat
 routing. This is a route alias: Switchyard selects its current backend.
 `auto-kev` is deprecated and is not a default anywhere in Wayfolk.
@@ -17,8 +17,8 @@ Wayfolk does not load models or change shared serving profiles.
 | Setting | Default |
 | --- | --- |
 | `WAYFOLK_LLM_BASE_URL` | `https://switchyard.mle.monofuel.dev/v1` |
-| `WAYFOLK_LLM_MODEL` | `local-max` on Switchyard |
-| `WAYFOLK_DECIDE_MODEL` | `local-max` on Switchyard |
+| `WAYFOLK_LLM_MODEL` | `local` on Switchyard |
+| `WAYFOLK_DECIDE_MODEL` | `local` on Switchyard |
 | `WAYFOLK_ROAD_MODEL` | Inherits the decision model |
 | `WAYFOLK_CHAT_ROUTE_MODEL` | Inherits the decision model |
 | `WAYFOLK_LLM_API_KEY` | Placeholder; set your service's key if required |
@@ -27,12 +27,12 @@ For the standard profile:
 
 ```sh
 export WAYFOLK_LLM_BASE_URL=https://switchyard.mle.monofuel.dev/v1
-export WAYFOLK_LLM_MODEL=local-max
-export WAYFOLK_DECIDE_MODEL=local-max
+export WAYFOLK_LLM_MODEL=local
+export WAYFOLK_DECIDE_MODEL=local
 ```
 
 Remove old `WAYFOLK_ROAD_MODEL` / `WAYFOLK_CHAT_ROUTE_MODEL` overrides to let
-those paths inherit the decision model, or explicitly set both to `local-max`.
+those paths inherit the decision model, or explicitly set both to `local`.
 Setting only the conversation model does not override separately configured
 decision/road/routing models. Existing explicit choices remain authoritative.
 
@@ -43,7 +43,7 @@ structured decisions use Chat Completions. Both go through `openai_leap`.
 
 ## Budgets and reasoning
 
-Switchyard aliases, including `local-max`, retain the existing 32,768-token
+Switchyard aliases, including `local`, retain the existing 32,768-token
 output allowance and 120-second request timeout. These allowances are separate
 from the backend's input context and loaded profile. Direct requests retain
 the existing 30-second default.

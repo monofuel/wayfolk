@@ -39,7 +39,7 @@ An existing active Codex session can use this loop:
    the consumer cursor. Reload success alone is not completion.
 
 The server does not start an agent or wake a paused session. Poll only as part
-of existing authorized work. Bot inference uses Switchyard's `local-max`
+of existing authorized work. Bot inference uses Switchyard's `local`
 route through openai_leap; explicit overrides follow the
 [model configuration](model-routing-and-traces.md).
 `/wayfolk dev status`, `pause` and `resume` control development work and

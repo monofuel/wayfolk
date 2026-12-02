@@ -33,7 +33,7 @@ packets. **The server does not need Wayfolk installed.** The companion feature
 still requires the mod on its server and continues to work independently.
 Both modes share the Nim/Lua decision engine, navigation, mining and recipe
 skills, with separate runtime state. Model services must be configured on the
-client process too; defaults remain `local-max`.
+client process too; defaults use `local`.
 
 Goals can also include crafting an iron pickaxe, building a small geometric
 structure such as a cobblestone pyramid, or finding and mining diamonds. The AI

@@ -5,7 +5,7 @@ const
   SwitchyardBaseUrl* = "https://switchyard.mle.monofuel.dev/v1"
   AzemBaseUrl* = "http://10.11.2.22:1234/v1"
   LightningModel* = "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0"
-  DefaultRoutedModel* = "local-max"
+  DefaultRoutedModel* = "local"
   RoutedOutputTokens* = 32768
   RoutedTimeoutSeconds* = 120
 
