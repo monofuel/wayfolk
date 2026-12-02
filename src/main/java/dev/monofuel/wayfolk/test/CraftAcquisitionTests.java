@@ -62,7 +62,8 @@ public class CraftAcquisitionTests {
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow) { pickaxe(h,mine,missingFurnace,narrow,false); }
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool) { pickaxe(h,mine,missingFurnace,narrow,quarryTool,false); }
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic) { pickaxe(h,mine,missingFurnace,narrow,quarryTool,sharedBasic,false); }
-    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap) {
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap) { pickaxe(h,mine,missingFurnace,narrow,quarryTool,sharedBasic,woodBootstrap,false); }
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic,boolean woodBootstrap,boolean timber) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         if(mine) {
@@ -84,7 +85,7 @@ public class CraftAcquisitionTests {
         var namedIngots=named(Items.IRON_INGOT,2,"Keep carried ingots");
         var namedPick=named(Items.IRON_PICKAXE,1,"Keep personal pickaxe");
         stock.setItem(0,namedSource.copy());if(!mine)stock.setItem(1,new ItemStack(Items.RAW_IRON,8));
-        stock.setItem(2,new ItemStack(Items.COAL,2));stock.setItem(3,new ItemStack(Items.STICK,woodBootstrap?6:4));
+        stock.setItem(2,new ItemStack(Items.COAL,2));stock.setItem(3,new ItemStack(Items.STICK,timber?0:woodBootstrap?6:4));
         stock.setItem(4,new ItemStack(Items.OAK_PLANKS,8));
         if(!mine&&!missingFurnace)furnace.setItem(2,new ItemStack(Items.IRON_INGOT,1));
         if(mine&&!quarryTool)destination.setItem(0,new ItemStack(Items.STONE_PICKAXE));
@@ -106,7 +107,14 @@ public class CraftAcquisitionTests {
             for(int x=0;x<=34;x++)for(int z=0;z<=10;z++)h.setBlock(x,-1,z,Blocks.STONE);
         }
         var namedLog=named(Items.OAK_LOG,1,"Keep personal bootstrap log");
-        if(woodBootstrap) {stock.setItem(5,new ItemStack(Items.OAK_LOG));folk.getInventory().setItem(7,namedLog.copy());}
+        if(woodBootstrap) {if(!timber)stock.setItem(5,new ItemStack(Items.OAK_LOG));folk.getInventory().setItem(7,namedLog.copy());}
+        if(timber) {
+            folk.getInventory().setItem(6,new ItemStack(Items.STONE_AXE));folk.getInventory().setItem(8,new ItemStack(Items.OAK_SAPLING,2));
+            h.setBlock(18,0,6,Blocks.GRASS_BLOCK);
+            for(int y=1;y<=4;y++)h.setBlock(18,y,6,Blocks.OAK_LOG);
+            for(int x=17;x<=19;x++)for(int z=5;z<=7;z++)if(x!=18||z!=6)h.setBlock(x,4,z,Blocks.OAK_LEAVES);
+        }
+        boolean[] timberReload={false};
         boolean[] basicReload={false};
         boolean[] quarryReload={false};
         boolean[] sent={false},reloaded={false},walkReloaded={false};int[] generation={0};
@@ -132,6 +140,7 @@ public class CraftAcquisitionTests {
         });
         h.onEachTick(()->{
             if(!sent[0])return;
+            if(timber&&!timberReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];local w=r and r.toolPreparation;return w and w.timber and forestry.pendingCut()~=nil and countItem('^oak_log$')>1 or false"))) {ReloadCoordinator.request("lua");timberReload[0]=true;}
             if(woodBootstrap&&!basicReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];local w=r and r.toolPreparation;return w and w.upgrade and countItem('^oak_planks$')>0 and countItem('^wooden_pickaxe$')==0 or false"))) {ReloadCoordinator.request("lua");basicReload[0]=true;}
             if(quarryTool&&!quarryReload[0]&&"true".equals(WayfolkTests.lua(name,"return (memory.get('surface_stone_mined') or 0)>0 and memory.get('surface_stone_batch')~=nil"))) {ReloadCoordinator.request("lua");quarryReload[0]=true;}
             if(missingFurnace) {
@@ -167,6 +176,15 @@ public class CraftAcquisitionTests {
                 h.assertTrue(basicReload[0],"basic tool recipe was not actually interrupted before completion");
                 h.assertTrue(plain(stock,Items.OAK_LOG)==0,"ordinary bootstrap log was not consumed exactly once");
                 h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedLog)).mapToInt(ItemStack::getCount).sum()==1,"named bootstrap log was consumed");
+            }
+            if(timber) {
+                h.assertTrue(timberReload[0],"owned timber cut was not actually interrupted");
+                h.assertBlockPresent(Blocks.OAK_SAPLING,new BlockPos(18,1,6));
+                for(int y=2;y<=4;y++)h.assertBlockPresent(Blocks.AIR,new BlockPos(18,y,6));
+                h.assertTrue(plain(stock,Items.OAK_LOG)+plain(folk.getInventory(),Items.OAK_LOG)==2,"four tree logs minus two actual recipe inputs not conserved");
+                h.assertTrue(folk.getInventory().items.stream().anyMatch(v->v.is(Items.STONE_AXE)&&!v.hasCustomHoverName()&&v.getDamageValue()==4),"four actual trunk axe uses not retained");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"local l=memory.get('forestry_ledger');return l and l.felled==1 and l.planted==1 and forestry.pendingCut()==nil and memory.get('requests')[2].toolPreparation==nil")),"timber/replant/tool ownership was not settled");
+                System.out.println("PASS same private iron goal from natural timber: four actual trunk breaks/replant -> two ordinary log recipes -> wood/stone/iron tool progression; no supplied ordinary logs/sticks, original named/reserved/private receipts retained through owned-cut reload");
             }
             if(sharedBasic)h.assertTrue(plain(destination,Items.WOODEN_PICKAXE)==0,"stored prerequisite was not fetched or was duplicated");
             if(quarryTool) {

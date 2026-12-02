@@ -99,8 +99,10 @@ for _ in 0..<20:
 doAssert lua("jobs.paused and memory.get('tool_crafts')==1 and not memory.get('tool_done')")=="true","did not pause after actual intermediate executor"
 discard lua("""
 local owner,work=jobs.toolPreparation()
-assert(work.item=='stone_pickaxe' and work.reserve.cobblestone==3 and work.reserve.stick==2)
-assert(storage.requestedOutstanding('cobblestone',true)==6 and storage.requestedOutstanding('stick',true)==4)
+-- The pending stick recipe produces its own sticks; retain its planks and
+-- the stone recipe's cobblestone, plus the other request's existing sticks.
+assert(work.item=='stone_pickaxe' and work.reserve.cobblestone==3 and work.reserve.oak_planks==2 and (work.reserve.stick or 0)==0)
+assert(storage.requestedOutstanding('cobblestone',true)==6 and storage.requestedOutstanding('stick',true)==2 and storage.requestedOutstanding('oak_planks',true)==2)
 assert(storage.requestedOutstanding('cobblestone',true,nil,owner)==3,'tool exemption released the same request\'s other recipe')
 local before=memory.get('__job')
 tools.observe();tools.upkeepNeeds()

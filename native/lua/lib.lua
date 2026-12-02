@@ -778,6 +778,13 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
   local function prepare(harvest) return mining.prepareTool(harvest,true) end
+  -- A tool prerequisite may have walked away from the observed ore before
+  -- yielding. Settle its owned recipe/return before re-entering that approach.
+  local _,pending=jobs.toolPreparation()
+  if pending then
+    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade)
+    if not ok then return false,why end
+  end
   local function matches(seen)
     return goalSkills.resourceMatches(a.step.item,seen,true)
   end
@@ -1153,6 +1160,19 @@ function goalSkills.cooking(observed,available)
   return selected,input
 end
 
+-- Minimum inputs held before the future sequence begins. A later confirmed
+-- recipe supplies its own output; it must not also be reserved as old stock.
+function goalSkills.futureInputs(chain,index)
+  local future={}
+  for later=#chain,index+1,-1 do
+    local step=chain[later]
+    local produced=step.gather or step.batches*step.output_count
+    future[step.item]=math.max(0,(future[step.item] or 0)-produced)
+    for name,n in pairs(step.use or {}) do future[name]=(future[name] or 0)+n end
+  end
+  return future
+end
+
 function goalSkills.recipePlan(item,needed,available)
   local candidates=crafting.candidates(available)
   -- The host can acquire ordinary cobblestone even before it owns a pickaxe.
@@ -1190,6 +1210,90 @@ local function finishToolSmelting(owner,work,available)
   return true
 end
 
+-- A recipe prerequisite uses the existing natural-tree/replant receipt. Never
+-- treat a recipe probe as stock or discard a cut when the enclosing task yields.
+local function returnToolTimber(work)
+  local t=work.timber;local p=t.origin
+  if not p then return false,'the tool timber has no retained return origin' end
+  if not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.3^2 then
+    local ok,why=goTo(p.x,p.z,.3,900,p.y)
+    if not ok then return false,why or 'the tool timber return path is blocked' end
+  end
+  if not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.35^2 then
+    return false,'the tool timber return was not actually reached'
+  end
+  t.returned=true;jobs.toolPreparation(work,true);return true
+end
+
+local function finishToolTimber(work)
+  local t=work.timber
+  if t.done then return returnToolTimber(work) end
+  local cut=forestry.pendingCut()
+  if cut and cut.pass~=t.pass then return false,'another forestry cut is unfinished' end
+  if not cut then
+    for _,r in ipairs(forestry.records()) do
+      if r.pass==t.pass and r.felled then t.done=true;jobs.toolPreparation(work,true);return returnToolTimber(work) end
+    end
+  end
+  if not cut or cut.phase=='cutting' then
+    tools.arrange('axe')
+    local axe=bestTool('axe')
+    if not axe or tools.carriedCondition(axe)~='healthy' or storage.requestedOutstanding(axe.item,true)>0 then
+      return false,'need a healthy unreserved ordinary axe to finish the tool timber'
+    end
+  end
+  local got,why,pending,felled
+  if cut then got,why,pending,felled=forestry.finishCut()
+  else
+    local tree;tree,why=forestry.inspect(t.x,t.y,t.z,t.pass)
+    if not tree then return false,why end
+    local short;got,why,short,pending,felled=forestry.fell(tree,t.pass)
+  end
+  if pending or not felled then return false,why or 'the tool-material tree is not yet confirmed felled' end
+  t.done=true;jobs.toolPreparation(work,true)
+  return returnToolTimber(work)
+end
+
+local function prepareToolTimber(item,work,available,owner)
+  -- The first quarry tool is the circular prerequisite: no pick, no stone,
+  -- and no stored timber. Other tool recipes keep their ordinary planning.
+  if item~='wooden_pickaxe' or work.timber then return false end
+  if forestry.pendingCut() then return false,'another forestry cut is unfinished' end
+  local axe=bestTool('axe')
+  if not axe or tools.carriedCondition(axe)~='healthy' or storage.requestedOutstanding(axe.item,true)>0 then return false,'need a healthy unreserved ordinary axe to gather the tool timber' end
+  local seen,checked={},0
+  for _,b in ipairs(findBlocks('*_log',24) or {}) do
+    local key=b.x..','..b.z
+    if not seen[key] and checked<6 then
+      seen[key]=true;checked=checked+1
+      local pass=owner..':tool-timber:'..tick
+      local tree=forestry.inspect(b.x,b.y,b.z,pass)
+      if tree then
+        local logItem=tree.species..'_log'
+        local probe={};for name,n in pairs(available) do probe[name]=n end
+        probe[logItem]=(probe[logItem] or 0)+8
+        local chain=goalSkills.recipePlan(item,math.max(1,work.target-countItem('^'..item..'$')),probe)
+        local logs=0
+        for _,step in ipairs(chain or {}) do logs=logs+((step.use or {})[logItem] or 0) end
+        if chain and logs>(available[logItem] or 0) and logs<=8 then
+          local need,sapling=forestry.need(tree)
+          local plain=crafting.plainCount(sapling)
+          local other=math.max(storage.reserved(sapling,nil,owner),storage.requestedOutstanding(sapling,true,nil,owner))
+          -- Existing placement chooses by item. Mixed/custom or reserved
+          -- saplings therefore cannot fund this new prerequisite.
+          if plain and plain==countItem('^'..sapling..'$') and plain>=other+need then
+            work.reserve={[logItem]=logs,[sapling]=need}
+            work.timber={pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()}
+            jobs.toolPreparation(work,true)
+            return finishToolTimber(work)
+          end
+        end
+      end
+    end
+  end
+  return false,'need reachable natural timber and ordinary unreserved replant saplings for the basic tool'
+end
+
 -- Use the same typed, plain-slot recipe executor as requested crafting.
 -- Reservations stay with the enclosing work while intermediate recipes yield.
 function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
@@ -1212,6 +1316,11 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     local n=crafting.plainCount(name)
     if n==nil then return false,'ordinary tool ingredient metadata is unavailable' end
     available[name]=math.max(0,n+(supplies[name] and supplies[name].count or 0)-retained(name))
+  end
+  if work.timber and not work.timber.returned then
+    local ok,why=finishToolTimber(work)
+    if not ok then return false,why end
+    return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
   if work.metal then
     local ok,why=finishToolSmelting(owner,work,available)
@@ -1258,17 +1367,18 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
       end
     end
   end
-  if not chain then return false,#unavailable>0 and 'some shared tool ingredients are unobserved' or 'need ordinary unreserved ingredients for '..crafting.label(item) end
+  if not chain then
+    local ok,reason=prepareToolTimber(item,work,available,owner)
+    if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade) end
+    return false,reason or (#unavailable>0 and 'some shared tool ingredients are unobserved' or 'need ordinary unreserved ingredients for '..crafting.label(item))
+  end
   for _,step in ipairs(chain) do
     if step.gather and not mining.carriedTool({'wooden_pickaxe','stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'}) then
       return false,'need a healthy ordinary pickaxe before gathering tool materials'
     end
   end
   for index,step in ipairs(chain) do
-    local future={}
-    for later=index+1,#chain do
-      for name,n in pairs(chain[later].use or {}) do future[name]=(future[name] or 0)+n end
-    end
+    local future=goalSkills.futureInputs(chain,index)
     local function reserve(remaining)
       work.reserve={}
       for name,n in pairs(future) do work.reserve[name]=n end

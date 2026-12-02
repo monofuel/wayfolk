@@ -983,3 +983,8 @@ tasks.register('testObsidianTools', Exec) {
     commandLine 'bash', '-c', 'set -e; nim c -o:build/obsidian-tools native/tests/test_obsidian_tools_r102.nim; for mode in required upkeep ordinary custom worn unknown reserved; do build/obsidian-tools "$mode"; done'
 }
 tasks.named('check') { dependsOn 'testObsidianTools' }
+
+tasks.register('testToolTimber', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tool_timber.nim'
+}
+tasks.named('check') { dependsOn 'testToolTimber' }

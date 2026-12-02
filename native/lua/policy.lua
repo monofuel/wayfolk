@@ -1228,10 +1228,7 @@ local function planCraft(request,output,needed,supplies)
         local step=chain[index]
         -- Intermediates can yield to eating/defense before the final recipe.
         -- Keep its other planned ingredients held throughout the whole chain.
-        local future={}
-        for later=index+1,#chain do
-          for item,count in pairs(chain[later].use or {}) do future[item]=(future[item] or 0)+count end
-        end
+        local future=goalSkills.futureInputs(chain,index)
         local ok,why
         if step.gather then
           reserveCraftInputs(request,output,{},future)
