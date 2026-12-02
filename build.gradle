@@ -100,6 +100,7 @@ minecraft {
                 property 'wayfolk.autopilot.woodFuel', providers.gradleProperty('autopilotWoodFuel').getOrElse('false')
                 property 'wayfolk.autopilot.acquisition', providers.gradleProperty('autopilotAcquisition').getOrElse('false')
                 property 'wayfolk.autopilot.basics', providers.gradleProperty('autopilotBasics').getOrElse('false')
+                property 'wayfolk.autopilot.trees', providers.gradleProperty('autopilotTrees').getOrElse('false')
                 args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
                 mods { "${mod_id}" { source sourceSets.autopilotTest } }
             }
@@ -453,6 +454,7 @@ tasks.register('testAutopilotIsolation', JavaExec) {
 }
 tasks.register('testAutopilot', Exec) {
     commandLine 'nim','r','native/tests/test_autopilot.nim'
+    doLast { exec { commandLine 'nim','r','native/tests/test_autopilot_trees.nim' } }
 }
 tasks.named('check') { dependsOn 'testAutopilot', 'testAutopilotIsolation' }
 

@@ -57,7 +57,12 @@ movement/mining/menu interactions. It does not query a hidden server world,
 impersonate a companion or alter inventory directly.
 
 - Gathering searches reached terrain for visible trunks/leaves, then uses
-  normal reach. It does not scaffold upward, fell an entire forest or replant.
+  normal reach. Before starting a new trunk it checks that the whole observed
+  column is reachable from the ground it actually reached. It finishes that
+  column, including upper logs hidden by its leaves, before declaring success;
+  finishing a tree can yield extra logs beyond the requested minimum. A paused
+  harvest retains the unfinished trunk. It does not scaffold upward, fell an
+  entire forest or replant. Trees that require climbing remain untouched.
 - “Harvest dirt” digs exposed dirt or grass using ordinary hands or a shovel,
   then confirms fresh pickups. It preserves existing plain/custom stock,
   crops, protected areas and the ground supporting its walked routes. A

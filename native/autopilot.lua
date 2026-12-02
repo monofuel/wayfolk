@@ -175,15 +175,20 @@ local function findTree(r,item,discover)
             if math.abs(leaf.x-p.x)<=3 and math.abs(leaf.z-p.z)<=3 and leaf.y>=base+2 and leaf.y<=base+8 then natural=true;break end
           end
           if natural then
-            local count=0
-            for y=base,base+5 do
+            local count,knownTop=0,false
+            for y=base,base+15 do
               local log=inspectBlock(p.x,y,p.z)
-              if not log or log.block~=species or log.axis~='y' then break end
+              if not log then break end
+              if log.block~=species or log.axis~='y' then knownTop=true;break end
               count=count+1
             end
             phase(r,'working','Walking to a natural '..species:gsub('_log$','')..' tree.')
-            if goTo(p.x+0.5,p.z+0.5,2.5,240) then
-              r.tree={x=p.x,y=base,z=p.z,block=species,logs=count};save(r);return r.tree
+            -- Approach actual ground, not the trunk block's Y. A raised trunk
+            -- is not a standing cell. Do not start a column we cannot finish
+            -- from this reached ground without scaffolding.
+            if knownTop and count<16 and goTo(p.x+0.5,p.z+0.5,1.3,240) and
+                eyeDistance(p.x+.5,base+count-.5,p.z+.5)<=REACH-.2 then
+              r.tree={x=p.x,y=base,z=p.z,block=species,logs=count,top=base+count-1};save(r);return r.tree
             end
             r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[column]=true;save(r)
           end
@@ -222,12 +227,18 @@ local function gather(r,step)
   for _=1,16 do
     local carried,why=plainInventory()
     if not carried then return block(r,why) end
-    if (carried[step.item] or 0)>=step.target then r.workBlock=nil;save(r);return true end
+    if (carried[step.item] or 0)>=step.target and not target.started and not r.workBlock then return true end
     local chosen=r.workBlock
     if chosen and chosen.item~=step.item then return block(r,'The unfinished tree receipt belongs to another item. Your inventory is retained.') end
     if not chosen then
-      for _,p in ipairs(findBlocks(step.item,8) or {}) do
-        if p.x==target.x and p.z==target.z and math.abs(p.y-target.y)<=6 then chosen=p; break end
+      -- A visible-only discovery query can omit the last log behind leaves.
+      -- Recheck the received blocks of this already recorded natural column;
+      -- an empty visible list is not evidence that the trunk is gone.
+      local top=target.top or target.y+(target.logs or 6)-1
+      for y=target.y,top do
+        local seen=inspectBlock(target.x,y,target.z)
+        if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
+        if seen.block==step.item and seen.axis=='y' then chosen={x=target.x,y=y,z=target.z};break end
       end
       if chosen then
         chosen={x=chosen.x,y=chosen.y,z=chosen.z,item=step.item,before=carried[step.item] or 0,stage='mining'}
@@ -235,6 +246,11 @@ local function gather(r,step)
       end
     end
     if not chosen then
+      -- Finish this one selected trunk even when its last few logs exceed the
+      -- requested minimum. Never call a partial floating trunk a completed job.
+      if target.started and (carried[step.item] or 0)>=step.target then
+        target.finished=true;save(r);return true
+      end
       r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[target.x..','..target.z]=true
       r.tree=nil;r.treeTries=(r.treeTries or 0)+1;save(r)
       if r.treeTries<4 then return gather(r,step) end
@@ -242,12 +258,43 @@ local function gather(r,step)
     end
     if chosen.stage~='pickup' then
     phase(r,'working','Approaching the selected tree; '..(carried[step.item] or 0)..' / '..step.target..' '..step.item..' carried.')
-    if not goTo(chosen.x+0.5,chosen.z+0.5,2.5,600,nil,target.y) then return block(r,'The selected tree has no supported walking route from the recorded passages.') end
+    if not goTo(chosen.x+0.5,chosen.z+0.5,1.3,600) then
+      if not target.started and not chosen.attempted then
+        r.workBlock=nil;r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[target.x..','..target.z]=true
+        r.tree=nil;r.treeTries=(r.treeTries or 0)+1;save(r)
+        if r.treeTries<4 then return gather(r,step) end
+      end
+      return block(r,'I could not reach the remaining trunk safely. Your wood and unfinished tree are saved.')
+    end
     local slot=safeHarvestSlot()
     if not slot then return block(r,'The hotbar only has custom equipment. I left it untouched rather than spend its durability.') end
     selectSlot(slot)
     waitTicks(1)
+    if not target.started then
+      -- Old checkpoints may predate the full-column observation. Keep their
+      -- accepted goal, but verify the current upper trunk before another cut.
+      local top=target.top or chosen.y
+      for _,p in ipairs(findBlocks(step.item,12) or {}) do
+        if p.x==target.x and p.z==target.z and p.y>=target.y then top=math.max(top,p.y) end
+      end
+      if eyeDistance(target.x+.5,top+.5,target.z+.5)>REACH-.2 then
+        return block(r,'This tree is too tall to finish safely from the reached ground. Its remaining trunk is saved; no new block was cut.')
+      end
+      target.top=top
+    end
     phase(r,'working','Breaking the selected trunk with normal survival controls.')
+    chosen.attempted=true;target.started=true;save(r)
+    -- Clear only foliage obstructing this recorded natural trunk's ray. This
+    -- uses the same ordinary survival mineAt as companion tree work; unrelated
+    -- solid blocks and leaves outside this crown are never cleared here.
+    for _=1,6 do
+      lookAt(chosen.x+.5,chosen.y+.5,chosen.z+.5);waitTicks(2)
+      local hit=me.look
+      if not hit or hit.block~=step.item:gsub('_log$','_leaves') or
+          math.abs(hit.x-target.x)>3 or math.abs(hit.z-target.z)>3 or
+          hit.y<target.y+2 or hit.y>(target.top or chosen.y)+2 then break end
+      if not mineAt(hit.x,hit.y,hit.z,100,hit.block) then return block(r,'The leaves blocking this trunk could not be cleared safely; the tree receipt is saved.') end
+    end
     if not mineAt(chosen.x,chosen.y,chosen.z,240,step.item) then return block(r,'That trunk block is out of reach or obstructed. Collected items are retained.') end
     chosen.stage='pickup';r.workBlock=chosen;r.breaks=(r.breaks or 0)+1;save(r)
     end
@@ -590,7 +637,7 @@ obtain=function(r,step,depth)
   local available,why=plainInventory()
   if not available then return false,why end
   if not step.target then step.target=(available[step.item] or 0)+step.count;save(r) end
-  if (available[step.item] or 0)>=step.target and not step.cut and not (step.smelt and step.smelt.pending) and
+  if (available[step.item] or 0)>=step.target and not (r.tree and r.tree.started and not r.tree.finished) and not r.workBlock and not step.cut and not (step.smelt and step.smelt.pending) and
       (not step.extractOnly or (step.harvested or 0)>=step.count) then return true end
   if step.item=='logs' then
     local tree,why=findTree(r,'logs')
@@ -704,7 +751,7 @@ local function run()
       -- Persist the target before issuing actions. Pause/resume cannot turn
       -- an already confirmed batch into a second request for the same quantity.
       if not step.target then step.target=(available[step.item] or 0)+step.count; save(r) end
-      if (available[step.item] or 0)<step.target or step.cut or step.smelt and step.smelt.pending or
+      if (available[step.item] or 0)<step.target or r.workBlock or (r.tree and r.tree.started and not r.tree.finished) or step.cut or step.smelt and step.smelt.pending or
           r.action=='mine_resource' and (step.harvested or 0)<step.count then
         local ok,why=obtain(r,step,0)
         if not ok then if why=='segment' then return nil end;return block(r,why or current().detail) end

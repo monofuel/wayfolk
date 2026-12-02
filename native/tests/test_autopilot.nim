@@ -108,21 +108,29 @@ inspectInventory=function()
 end
 findBlocks=function(pattern)
  if pattern:find('leaves',1,true) then return {{x=5,y=67,z=1}} end
+ if harvested then return {{x=1,y=64,z=1}} end
  return {{x=1,y=64,z=1},{x=5,y=64,z=1}}
 end
 inspectBlock=function(x,y,z)
+ if harvested and x==5 and y==64 and z==1 then return {block='air'} end
  if y==64 and (x==1 or x==5) then return {block='oak_log',axis='y'} end
  if y==63 then return {block=x==5 and 'dirt' or 'stone'} end
  return {block='air'}
 end
-goTo=function(x,z) assert(x==5.5 and z==1.5,'selected a constructed log column');approached=true;return true end
+goTo=function(x,z)
+ assert(x==5.5 and z==1.5,'selected a constructed log column')
+ approached=true;sim_x=4.5;sim_y=64;sim_z=1.5;me.x=sim_x;me.y=sim_y;me.z=sim_z;return true
+end
 mineAt=function(x,y,z) assert(x==5 and y==64 and z==1);harvested=true;return true end
 collectDrops=function() have=1;return true end
 autopilotControl('goal','Gather one log')
 on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
 """)
+simulatedMotion=true
 for _ in 0..6:step()
 check("memory.get('autopilot').phase=='done' and memory.get('autopilot').pointed==nil and approached and harvested and memory.get('autopilot').goal=='Gather one log' and memory.get('autopilot').tree.x==5 and memory.get('autopilot').plan[1].confirmed==1")
+simulatedMotion=false
+w.write(folkSlot(0)+FolkPosX,0.0);w.write(folkSlot(0)+FolkPosZ,0.0)
 let structureJob=DecisionJob(key:"intent:structure",itemSlots:1,structureField:true,
   options: @[("build_structure","build"),("craft_items","craft")])
 doAssert parseJson(requestBody("local-max","none",structureJob))["response_format"]["json_schema"]["schema"]["properties"].hasKey("structure")
@@ -213,7 +221,7 @@ findBlocks=function(pattern)
  return {{x=20,y=64,z=0}}
 end
 inspectBlock=function(x,y,z)
- if x==20 and z==0 and y==64 then return {block='oak_log',axis='y'} end
+ if x==20 and z==0 and y==64 and have==0 then return {block='oak_log',axis='y'} end
  return {block=y==63 and 'dirt' or 'air'}
 end
 regionBlocks=function(x0,y0,z0,x1,y1,z1)

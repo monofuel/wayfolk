@@ -30,6 +30,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
     private static final boolean ACQUISITION=Boolean.getBoolean("wayfolk.autopilot.acquisition");
     private static final boolean BASICS=Boolean.getBoolean("wayfolk.autopilot.basics");
+    private static final boolean TREES=Boolean.getBoolean("wayfolk.autopilot.trees");
     private static String acceptedKey;
     private static boolean shot;
     private static final Minecraft MC=Minecraft.getInstance();
@@ -71,6 +72,11 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(TREES) {
+                    check(count(Items.SPRUCE_LOG)==0&&count(Items.DIRT)==13,"initial tree stock changed");
+                    goal("Collect two logs","gather_wood","{items={{item='logs',count=2}},malformed=0}");
+                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=92;return;
+                }
                 if(BASICS) {
                     if(RESUME_GOALS) {
                         check(pilot.goal().equals("Harvest three dirt")&&!pilot.control.controlling(),"same failed dirt goal/control not retained");
@@ -184,6 +190,24 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling(),"completion did not return control");
                 photo("autopilot-harvest-complete.png");
                 tool();
+            } else if(stage==92) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("raised whole tree: "+pilot.detail()+" "+pilot.view());
+                var receipt=pilot.view().getAsJsonObject("task");
+                check(receipt.get("key").getAsString().equals(acceptedKey),"tree goal switched");
+                if(!shot && count(Items.SPRUCE_LOG)>=2 && !pilot.phase().equals("done")) {
+                    pilot.pause("Controlled takeover during unfinished trunk.");
+                    check(!pilot.control.controlling(),"takeover failed");
+                    check(pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==2,"pause changed original target");
+                    pilot.resume();shot=true;return;
+                }
+                if(!pilot.phase().equals("done")) return;
+                check(shot&&count(Items.SPRUCE_LOG)==4,"whole trunk/pause/pickups incomplete");
+                for(int y=65;y<=68;y++) check(MC.level.getBlockState(new BlockPos(8,y,0)).isAir(),"floating trunk remains at "+y);
+                check(count(Items.DIRT)==13,"borrowed or consumed unrelated soil");
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"named dirt changed");
+                check(!pilot.control.controlling(),"completion did not return control");
+                Files.writeString(OUTPUT,"PASS actual raised natural tree/camera away/route across vegetation; same requested2 target2; entire4 trunk removed/fresh4 pickups; mid-trunk takeover/resume; original13plain+2named dirt preserved\n"+pilot.view());
+                MC.stop();stage=99;
             } else if(stage==90) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("natural wood goal: "+pilot.detail()+" "+pilot.view());
                 check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"wood goal switched");
