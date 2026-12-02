@@ -130,6 +130,10 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
           result.addLocation(location)
     if result.queries.len==0:
       result.context= %*{"ok":false,"complete":false,"error":"no farm or cane patch is remembered"}
+  of "inspect_villagers":
+    result.queryKind="villagers"
+    result.queries.add newJObject()
+    result.answers.add newJNull()
   of "inspect_self":
     let job=memory.field("__job")
     let name=memory.field("display_name")
@@ -301,6 +305,17 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
   result=observation.context.copy()
   result["observed_at_tick"]= %tick
   if not result.field("ok").getBool or observation.queries.len==0: return
+  if observation.request.name=="inspect_villagers":
+    let seen=observation.answers[0]
+    if seen.field("ok").getBool and seen.field("villagers").kind==JArray and
+        seen.field("truncated").kind==JBool and seen.field("offers_known").kind==JBool:
+      result=seen.copy()
+      result["observed_at_tick"]= %tick
+      result["complete"]= %(not seen["truncated"].getBool)
+    else:
+      result= %*{"ok":false,"complete":false,"villagers":nil,"offers_known":false,
+        "offers":nil,"error":"villager observations are unavailable"}
+    return
   if observation.request.name=="lookup_recipe":
     result=observation.answers[0].copy()
     if result.kind!=JObject or not result.field("ok").getBool:

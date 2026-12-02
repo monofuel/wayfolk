@@ -607,6 +607,10 @@ proc luaLivestock(L:PState):cint {.cdecl.} =
   ## Observe bounded loaded cows, sheep and chickens without claiming ownership.
   L.enqueueInteraction("livestock", "")
 
+proc luaVillagers(L:PState):cint {.cdecl.} =
+  ## Observe visible loaded villagers without opening or generating trades.
+  L.enqueueInteraction("villagers", "")
+
 proc luaUseHeld(L:PState):cint {.cdecl.} =
   ## Use a selected held armor or food item through normal Minecraft mechanics.
   let payload=L.toJson(1)
@@ -943,6 +947,7 @@ proc registerApi(L: PState) =
   L.setFn("inventory",luaInspectInventory)
   L.setFn("survival",luaSurvival)
   L.setFn("livestock",luaLivestock)
+  L.setFn("villagers",luaVillagers)
   L.setFn("useHeld",luaUseHeld)
   L.setFn("attackEntity",luaAttackEntity)
   L.setFn("path",luaMinecraftPath)

@@ -68,6 +68,8 @@ public final class Queries {
                     result=Survival.inspect(folk);
                 } else if (folk != null && q.getKind().equals("livestock")) {
                     result=Livestock.inspect(folk);
+                } else if (folk != null && q.getKind().equals("villagers")) {
+                    result=Trading.inspect(folk);
                 } else if (folk != null && q.getKind().equals("useHeld")) {
                     result=Survival.useHeld(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("attackEntity")) {

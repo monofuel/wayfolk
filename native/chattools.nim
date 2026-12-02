@@ -33,6 +33,8 @@ proc definitions*(): JsonNode =
       "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
     {"type":"function","name":"inspect_self","description":"Read your current task, mode, position, carried inventory and queued human requests.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
+    {"type":"function","name":"inspect_villagers","description":"Read visible loaded villagers within 24 blocks, their positions, professions and busy state. This limited observation neither opens trading nor generates offers. Unknown offers and unobserved villagers are not zero stock or proof of world absence.",
+      "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
     {"type":"function","name":"inspect_settlement","description":"Look up remembered buildings with their shell material, entrances, road progress, labeled shared storage locations, human-requested buildings (requested material and status; unfinished ones are not built) and chests placed for human requests. A record missing from these lists is unknown, not proof it does not exist.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
     {"type":"function","name":"lookup_recipe","description":"Read fixed recipes from this game's active recipe manager. Ingredient counts are spent per ONE crafting operation; output_count is the quantity received from that operation. Information only; does not check supplies or grant skills. Special/dynamic recipes may be absent.",

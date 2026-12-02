@@ -269,3 +269,20 @@ doAssert matched("carrots")== %*{"carrot":4,"golden_carrot":1,"carrot_on_a_stick
 doAssert matched("seeds",complete=false)== %*{"wheat_seeds":12,"beetroot_seeds":3}
 for name in ["shovels","diamonds","axess","zzz","ax"]:
   doAssert matched(name).len==0,name
+
+let traders=observation("inspect_villagers","{}")
+doAssert traders.queryKind=="villagers" and traders.queries.len==1
+traders.answers[0]= %*{"ok":true,"radius":24,"villagers":[],"truncated":false,"offers_known":false,"offers":nil}
+let emptyTraders=finishObservation(traders,300)
+doAssert emptyTraders["complete"].getBool and emptyTraders["villagers"].len==0
+doAssert not emptyTraders["offers_known"].getBool and emptyTraders["offers"].kind==JNull
+traders.answers[0]["truncated"]= %true
+doAssert not finishObservation(traders,301)["complete"].getBool
+traders.answers[0]= %*{"ok":false,"error":"unavailable"}
+let unknownTraders=finishObservation(traders,302)
+doAssert not unknownTraders["ok"].getBool and unknownTraders["villagers"].kind==JNull
+doAssert not unknownTraders["offers_known"].getBool and unknownTraders["offers"].kind==JNull
+var rejectedTraderArgs=false
+try: discard observation("inspect_villagers","{\"radius\":10000}")
+except ValueError: rejectedTraderArgs=true
+doAssert rejectedTraderArgs

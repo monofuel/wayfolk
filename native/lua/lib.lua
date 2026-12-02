@@ -653,6 +653,11 @@ function inspectLivestock()
   return worldResult(query.livestock())
 end
 
+function inspectVillagers()
+  if not query.villagers then return nil,"villager observations need the updated server" end
+  return worldResult(query.villagers())
+end
+
 function useHeldItem(slot,item)
   if not query.useHeld then return nil,"held item use needs the updated native bridge" end
   return worldResult(query.useHeld({slot=slot,item=item}))

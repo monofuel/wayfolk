@@ -955,6 +955,10 @@ tasks.register('testChatTools', Exec) {
 tasks.register('testObservations', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_observations.nim'
 }
+tasks.register('testVillagerQuery', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_villager_query.nim'
+}
+tasks.named('check') { dependsOn 'testVillagerQuery' }
 tasks.register('testChatToolLimits', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_chat_tool_limits.nim'
 }
