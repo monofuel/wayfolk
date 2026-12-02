@@ -1225,6 +1225,42 @@ local function returnToolTimber(work)
   t.returned=true;jobs.toolPreparation(work,true);return true
 end
 
+-- Only the current recipe's ordinary replant stock may fund its new cut.
+-- Recheck exact observed source slots; mixed carried stock cannot be placed
+-- safely by the inherited item-based sapling placer.
+local function toolSaplings(work,tree)
+  local need,item=forestry.need(tree)
+  local owner=jobs.toolPreparation()
+  local function missing()
+    if not tools.observe() then return nil,'replant inventory cannot be inspected' end
+    local plain=crafting.plainCount(item)
+    if not plain or plain~=countItem('^'..item..'$') then return nil,'protected or unknown carried saplings cannot fund this cut' end
+    local held=math.max(storage.reserved(item,nil,owner),storage.requestedOutstanding(item,true,nil,owner))
+    return math.max(0,held+need-plain)
+  end
+  local short,why=missing()
+  if not short then return false,why end
+  if short==0 then return true end
+  for _,chest in ipairs(storage.sources('wood')) do
+    if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)>23 and not approachContainer(chest.x,chest.y,chest.z) then return false,'the shared replant saplings are unreachable' end
+    local view,reason=inspectBlock(chest.x,chest.y,chest.z)
+    if not view or not view.items then return false,reason or 'shared replant saplings cannot be inspected' end
+    for _,stack in ipairs(view.items) do
+      if stack.item==item then
+        if type(stack.custom)~='boolean' or type(stack.slot)~='number' then return false,'shared replant sapling metadata is unknown' end
+        if not stack.custom and stack.count>0 then
+          local _,error=storage.transfer(chest,item,'withdraw',math.min(short,stack.count),stack.slot,nil,true)
+          if error then return false,error end
+          short,why=missing()
+          if not short then return false,why end
+          if short==0 then return true end
+        end
+      end
+    end
+  end
+  return false,'need ordinary unreserved replant saplings in usable shared Wood storage'
+end
+
 local function finishToolTimber(work)
   local t=work.timber
   if t.done then return returnToolTimber(work) end
@@ -1252,6 +1288,8 @@ local function finishToolTimber(work)
   else
     local tree;tree,why=forestry.inspect(t.x,t.y,t.z,t.pass)
     if not tree then return false,why end
+    local ready;ready,why=toolSaplings(work,tree)
+    if not ready then return false,why end
     local short;got,why,short,pending,felled=forestry.fell(tree,t.pass)
   end
   if pending or not felled then return false,why or 'the tool-material tree is not yet confirmed felled' end
@@ -1283,10 +1321,9 @@ local function prepareToolTimber(item,work,available,owner)
         if chain and logs>(available[logItem] or 0) and logs<=8 then
           local need,sapling=forestry.need(tree)
           local plain=crafting.plainCount(sapling)
-          local other=math.max(storage.reserved(sapling,nil,owner),storage.requestedOutstanding(sapling,true,nil,owner))
           -- Existing placement chooses by item. Mixed/custom or reserved
           -- saplings therefore cannot fund this new prerequisite.
-          if plain and plain==countItem('^'..sapling..'$') and plain>=other+need then
+          if plain and plain==countItem('^'..sapling..'$') and (available[sapling] or 0)>=need then
             work.reserve={[logItem]=logs,[sapling]=need}
             work.timber={pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()}
             jobs.toolPreparation(work,true)

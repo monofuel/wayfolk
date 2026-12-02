@@ -1,7 +1,7 @@
 ## Typed recipe/task controls; actual tree felling/replanting is a separate GameTest.
 import std/[os,osproc,strutils],bridge,policy
 if paramCount()==0:
- for mode in ["complete","interrupted","stocked","stored_axe","cold_axe","protected","saplings","mixed","reserved","reserved_axe","axe","absent","unrelated"]:
+ for mode in ["complete","interrupted","stocked","stored_axe","cold_axe","stored_saplings","cold_saplings","changed_saplings","protected","saplings","mixed","reserved","reserved_axe","axe","absent","unrelated"]:
   let p=startProcess(getAppFilename(),args=[mode],options={poParentStreams})
   let code=p.waitForExit();p.close();doAssert code==0,"tool timber " & mode
  quit(0)
@@ -27,7 +27,23 @@ local function refresh()
  for _,s in ipairs(memory.get('timber_stock') or {}) do if s.count>0 then inventory[#inventory+1]={slot=s.slot,item=s.item,count=s.count} end end
 end
 inspectInventory=function() return {items=memory.get('timber_stock')} end
-storage.census=function() return {},{} end
+local sourceMode=caseMode=='stored_saplings' or caseMode=='cold_saplings' or caseMode=='changed_saplings'
+storage.census=function() return sourceMode and {oak_sapling={count=2,chests={{x=2,y=64,z=0,count=2}}}} or {},{} end
+local sources=storage.sources
+storage.sources=function(category) if sourceMode and category=='wood' then return {{x=2,y=64,z=0}} end;return sources(category) end
+inspectBlock=function(x,y,z)
+ assert(sourceMode and x==2 and y==64 and z==0)
+ local ordinary={slot=1,item='oak_sapling',count=memory.get('timber_shared_saplings'),custom=false}
+ if caseMode=='changed_saplings' then ordinary.custom=nil end
+ return {block='chest',items={{slot=0,item='oak_sapling',count=2,custom=true},ordinary}}
+end
+storage.transfer=function(chest,item,direction,n,slot,from,ordinary)
+ assert(sourceMode and chest.x==2 and item=='oak_sapling' and direction=='withdraw' and n==1 and slot==1 and ordinary==true)
+ assert(memory.get('timber_shared_saplings')==2,'repeated source sapling withdrawal')
+ memory.set('timber_shared_saplings',1);local meta=memory.get('timber_stock');meta[2].count=1;memory.set('timber_stock',meta);refresh()
+ if caseMode=='cold_saplings' and not memory.get('timber_released') then reloadRequested=true;jobs.checkpoint({phase='controlled observed shared sapling withdrawn'}) end
+ return 1
+end
 tools.fetchHealthy=function(kind,allow)
  memory.set('timber_tool_fetches',(memory.get('timber_tool_fetches') or 0)+1)
  if caseMode~='stored_axe' and caseMode~='cold_axe' then return false,'no shared axe' end
@@ -86,7 +102,7 @@ update=function() refresh();if not memory.get('timber_result') and not tasks.cur
 doAssert setPolicy("Probe",Fixture)==""
 discard lua("""
 memory.set('timber_stock',{{slot=0,item='oak_log',count=1,custom=true,damage=0,maxDamage=0},
- {slot=1,item='oak_sapling',count=2,custom=caseMode=='saplings',damage=0,maxDamage=0},
+ {slot=1,item='oak_sapling',count=(caseMode=='stored_saplings' or caseMode=='cold_saplings' or caseMode=='changed_saplings') and 0 or 2,custom=caseMode=='saplings',damage=0,maxDamage=0},
  {slot=2,item='stone_axe',count=(caseMode=='stored_axe' or caseMode=='cold_axe') and 0 or 1,custom=false,damage=caseMode=='axe' and 130 or 0,maxDamage=131},
  {slot=3,item='oak_planks',count=8,custom=false,damage=0,maxDamage=0}})
 if caseMode=='stocked' then local m=memory.get('timber_stock');m[#m+1]={slot=#m,item='oak_log',count=4,custom=false,damage=0,maxDamage=0};memory.set('timber_stock',m) end
@@ -95,22 +111,25 @@ memory.set('requests',{{id=41,kind='craft',status='working',actor='owner',recipi
  {id=99,kind='craft',status='blocked',retryClock=123456,outputs={{item='oak_planks',count=8,delivered=0}}}})
 if caseMode=='reserved_axe' then local r=memory.get('requests');r[2].outputs[1].ingredientReserve={stone_axe=1};memory.set('requests',r) end
 if caseMode=='reserved' then local r=memory.get('requests');r[2].outputs[1].ingredientReserve={oak_sapling=2};memory.set('requests',r) end
+memory.set('timber_shared_saplings',2)
 jobs.start('request',{id=41})
 """)
 for _ in 0..<100:
  step()
  if lua("jobs.paused or memory.get('timber_result')~=nil")=="true":break
-if mode in ["interrupted","cold_axe"]:
- doAssert lua("jobs.paused and (caseMode=='cold_axe' and memory.get('timber_felled')==nil or caseMode=='interrupted' and memory.get('timber_felled')==1) and select(2,jobs.toolPreparation()).timber~=nil")=="true","no retained actual checkpoint"
+if mode in ["interrupted","cold_axe","cold_saplings"]:
+ doAssert lua("jobs.paused and ((caseMode=='cold_axe' or caseMode=='cold_saplings') and memory.get('timber_felled')==nil or caseMode=='interrupted' and memory.get('timber_felled')==1) and select(2,jobs.toolPreparation()).timber~=nil")=="true","no retained actual checkpoint"
  let saved=policy.exportState();policy.shutdown();policy.importState(saved)
  while not restoreStep():discard
  discard lua("memory.set('timber_released',true);reloadRequested=false")
  for _ in 0..<100:step()
 echo lua("local r=memory.get('timber_result') or {};return caseMode..':ok='..tostring(r.ok)..':fell='..tostring(memory.get('timber_felled'))..':why='..tostring(r.why)")
-let expected=if mode in ["complete","interrupted","stocked","stored_axe","cold_axe"]:"true" else:"false"
+let expected=if mode in ["complete","interrupted","stocked","stored_axe","cold_axe","stored_saplings","cold_saplings"]:"true" else:"false"
 doAssert lua("local r=memory.get('timber_result');return r and r.ok==" & expected & " and memory.get('timber_stock')[1].count==1 and memory.get('requests')[1].outputs[1].item=='iron_pickaxe' and memory.get('requests')[1].outputs[1].delivered==0 and memory.get('requests')[2].retryClock==123456 and memory.get('__transfer')==nil")=="true","timber prerequisite/original goal/custody failed"
+if mode in ["stored_saplings","cold_saplings"]:doAssert lua("memory.get('timber_shared_saplings')==1")=="true","shared sapling fetched twice"
+if mode=="changed_saplings":doAssert lua("memory.get('timber_shared_saplings')==2")=="true","changed source saplings moved"
 if mode in ["stored_axe","cold_axe"]:doAssert lua("memory.get('timber_tool_moved')==1 and memory.get('timber_tool_fetches')==1")=="true","shared axe was repeated or skipped"
-if mode in ["complete","interrupted","stocked","stored_axe","cold_axe"]:
+if mode in ["complete","interrupted","stocked","stored_axe","cold_axe","stored_saplings","cold_saplings"]:
  doAssert lua("tools.observe();return (caseMode=='stocked' or memory.get('timber_felled')==1 and memory.get('timber_planted')) and crafting.plainCount('wooden_pickaxe')==1 and crafting.plainCount('oak_planks')==11 and memory.get('requests')[1].toolPreparation==nil")=="true","timber repeated or not confirmed"
 else:
  doAssert lua("memory.get('timber_felled')==nil and not memory.get('timber_planted')")=="true","negative harvested a tree"
