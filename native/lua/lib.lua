@@ -2097,3 +2097,44 @@ function goalSkills.newFurniture(entry)
   end
   return furniture
 end
+
+-- Shared required-tool preparation; skills keeps the public adapter entry.
+function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
+  goalSkills.settleToolPreparation()
+  if mining.carriedTool(harvest) then return true end
+  local allowed,kinds,order={},{},{}
+  for _,item in ipairs(harvest or {}) do
+    allowed[item]=true
+    local tier,kind=tools.parse(item)
+    if kind then
+      if not kinds[kind] then kinds[kind]={}; order[#order+1]=kind end
+      kinds[kind][tier]=true
+    end
+  end
+  table.sort(order)
+  local reason
+  for _,kind in ipairs(order) do
+    local tiers=kinds[kind]
+    for tier in pairs(tiers) do if tools.upkeepTiers[tier] then tiers=tools.upkeepTiers;break end end
+    local ok,why=tools.fetchHealthy(kind,function(item) return allowed[item] and storage.requestedOutstanding(item,true)==0 end,tiers)
+    if ok and mining.carriedTool(harvest) then return true end
+    reason=reason or why
+  end
+  if mayCraft then
+    for _,kind in ipairs(order) do
+      local tiers={}
+      for _,tier in ipairs({"stone","wooden","iron"}) do if kinds[kind][tier] then tiers[#tiers+1]=tier end end
+      if #tiers>0 and tools.craftFresh(kind,tiers,true) and mining.carriedTool(harvest) then return true end
+    end
+  end
+  -- Only after adequate stock/recipes fail, fetch a basic tool for the
+  -- stone recipe's quarry. Do not replace an already owned pending recipe.
+  if not upgrading and mayCraft and kinds.pickaxe and not mining.carriedTool(mining.prospectTools) and
+      not select(2,jobs.toolPreparation()) then
+    local ready=tools.fetchHealthy('pickaxe',function(item)
+      return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
+    end,{wooden=true})
+    if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true) end
+  end
+  return false,"need a healthy "..mining.toolLabel(harvest).." to mine this ore"
+end

@@ -4837,34 +4837,7 @@ end
 -- tier from unreserved plain supplies. Valuable shared tiers are fetched only when no
 -- upkeep tier can harvest the observed resource. Custom/worn tools stay put.
 function mining.prepareTool(harvest,mayCraft)
-  goalSkills.settleToolPreparation()
-  if mining.carriedTool(harvest) then return true end
-  local allowed,kinds,order={},{},{}
-  for _,item in ipairs(harvest or {}) do
-    allowed[item]=true
-    local tier,kind=tools.parse(item)
-    if kind then
-      if not kinds[kind] then kinds[kind]={}; order[#order+1]=kind end
-      kinds[kind][tier]=true
-    end
-  end
-  table.sort(order)
-  local reason
-  for _,kind in ipairs(order) do
-    local tiers=kinds[kind]
-    for tier in pairs(tiers) do if tools.upkeepTiers[tier] then tiers=tools.upkeepTiers;break end end
-    local ok,why=tools.fetchHealthy(kind,function(item) return allowed[item] and storage.requestedOutstanding(item,true)==0 end,tiers)
-    if ok and mining.carriedTool(harvest) then return true end
-    reason=reason or why
-  end
-  if mayCraft then
-    for _,kind in ipairs(order) do
-      local tiers={}
-      for _,tier in ipairs({"stone","wooden","iron"}) do if kinds[kind][tier] then tiers[#tiers+1]=tier end end
-      if #tiers>0 and tools.craftFresh(kind,tiers,true) and mining.carriedTool(harvest) then return true end
-    end
-  end
-  return false,"need a healthy "..mining.toolLabel(harvest).." to mine this ore"
+  return goalSkills.prepareMiningTool(harvest,mayCraft)
 end
 
 -- Yielding: hold an exact carried tool stack on the hotbar and confirm it.

@@ -793,6 +793,11 @@ tasks.register('testHealthyToolCustody', Exec) {
 }
 tasks.named('check') { dependsOn 'testRecipeQuarry', 'testHealthyToolCustody' }
 
+tasks.register('testToolUpgrade', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tool_upgrade.nim'
+}
+tasks.named('check') { dependsOn 'testToolUpgrade' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }

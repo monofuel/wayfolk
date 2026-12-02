@@ -60,7 +60,8 @@ public class CraftAcquisitionTests {
         pickaxe(h,mine,missingFurnace,false);
     }
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow) { pickaxe(h,mine,missingFurnace,narrow,false); }
-    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool) {
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool) { pickaxe(h,mine,missingFurnace,narrow,quarryTool,false); }
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool,boolean sharedBasic) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         if(mine) {
@@ -100,7 +101,7 @@ public class CraftAcquisitionTests {
         }
         var quarryStone=named(Items.COBBLESTONE,3,"Keep personal recipe stone");
         if(quarryTool) {
-            folk.getInventory().setItem(4,quarryStone.copy());folk.getInventory().setItem(5,new ItemStack(Items.DIRT,11));folk.getInventory().setItem(6,new ItemStack(Items.WOODEN_PICKAXE));
+            folk.getInventory().setItem(4,quarryStone.copy());folk.getInventory().setItem(5,new ItemStack(Items.DIRT,11));if(sharedBasic)destination.setItem(0,new ItemStack(Items.WOODEN_PICKAXE));else folk.getInventory().setItem(6,new ItemStack(Items.WOODEN_PICKAXE));
             for(int x=0;x<=34;x++)for(int z=0;z<=10;z++)h.setBlock(x,-1,z,Blocks.STONE);
         }
         boolean[] quarryReload={false};
@@ -157,6 +158,7 @@ public class CraftAcquisitionTests {
                 int n=folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,original)).mapToInt(ItemStack::getCount).sum();
                 h.assertTrue(n==original.getCount(),"custom carried stock changed: "+original.getHoverName().getString());
             }
+            if(sharedBasic)h.assertTrue(plain(destination,Items.WOODEN_PICKAXE)==0,"stored prerequisite was not fetched or was duplicated");
             if(quarryTool) {
                 h.assertTrue(quarryReload[0],"surface stone pickup checkpoint was not reloaded");
                 h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,quarryStone)).mapToInt(ItemStack::getCount).sum()==3,"named stone was spent instead of fresh quarry supply");
