@@ -770,6 +770,16 @@ tasks.register('testUpkeep', Exec) {
 }
 tasks.named('check') { dependsOn 'testUpkeep' }
 
+tasks.register('testToolMaterials', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tool_materials.nim'
+}
+tasks.named('check') { dependsOn 'testToolMaterials' }
+
+tasks.register('testToolFailure', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_tool_failure.nim'
+}
+tasks.named('check') { dependsOn 'testToolFailure' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }

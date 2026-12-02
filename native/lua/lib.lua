@@ -117,8 +117,50 @@ end
 function jobs.plan(plan)
   if not current or not current.job then return end
   local record = jobRecord()
+  plan.toolPreparation = plan.toolPreparation or (record.plan or {}).toolPreparation
   record.plan = plan
   memory.set("__job", record)
+end
+
+-- Tool prerequisites belong to the accepted request, or to the enclosing
+-- autonomous job. An interrupted recipe must not release its future inputs.
+function jobs.toolPreparation(value,write)
+  if not current then return nil end
+  local record=current.job and jobRecord()
+  if record and record.kind=='request' then
+    local requests=memory.get('requests') or {}
+    for _,r in ipairs(requests) do
+      if r.id==record.payload.id then
+        if write then r.toolPreparation=value;memory.set('requests',requests) end
+        return 'request:'..r.id,r.toolPreparation
+      end
+    end
+    return nil
+  end
+  if record then
+    record.plan=record.plan or {}
+    if write then record.plan.toolPreparation=value;memory.set('__job',record) end
+    return 'job:'..record.id,record.plan.toolPreparation
+  end
+  if write then current.toolPreparation=value end
+  return 'task',current.toolPreparation
+end
+
+function jobs.toolReserved(item,exceptOwner)
+  local count,seen=0,{}
+  for _,key in ipairs({'__job','background_job'}) do
+    local record=memory.get(key)
+    if record and record.kind~='request' and not seen[record.id] then
+      seen[record.id]=true
+      if exceptOwner~='job:'..record.id then
+        count=count+((((record.plan or {}).toolPreparation or {}).reserve or {})[item] or 0)
+      end
+    end
+  end
+  if current and not current.job and exceptOwner~='task' then
+    count=count+(((current.toolPreparation or {}).reserve or {})[item] or 0)
+  end
+  return count
 end
 
 function jobs.checkpoint(progress)
@@ -1124,6 +1166,89 @@ function goalSkills.recipePlan(item,needed,available)
   if not plan then return nil,nil,why,permanent end
   local steps,after=crafting.chain(plan,available,candidates,item)
   return steps,after,not steps and 'missing ingredients for '..crafting.label(item) or nil,false,plan
+end
+
+function goalSkills.settleToolPreparation()
+  local _,work=jobs.toolPreparation()
+  if work and tools.observe() and (crafting.plainCount(work.item) or -1)>=work.plainTarget and
+      countItem('^'..work.item..'$')>=work.target then jobs.toolPreparation(nil,true) end
+end
+
+-- Use the same typed, plain-slot recipe executor as requested crafting.
+-- Reservations stay with the enclosing work while intermediate recipes yield.
+function goalSkills.craftOrdinaryTool(item)
+  goalSkills.settleToolPreparation()
+  local owner,work=jobs.toolPreparation()
+  if not owner then return false,'tool preparation needs an executing task' end
+  if work and work.item~=item then return false,'another tool recipe is still unfinished' end
+  local function retained(name)
+    return math.max(storage.reserved(name,nil,owner),storage.requestedOutstanding(name,true,nil,owner))
+  end
+  local supplies,unavailable=storage.census(true)
+  if not tools.observe() then return false,'ordinary tool ingredient metadata is unavailable' end
+  local plain=crafting.plainCount(item)
+  if plain==nil then return false,'ordinary tool metadata is unavailable' end
+  work=work or {item=item,target=countItem('^'..item..'$')+1,plainTarget=plain+1,reserve={}}
+  local names,available={},{}
+  for _,stack in ipairs(inventory) do names[stack.item]=true end
+  for name in pairs(supplies) do names[name]=true end
+  for name in pairs(names) do
+    local n=crafting.plainCount(name)
+    if n==nil then return false,'ordinary tool ingredient metadata is unavailable' end
+    available[name]=math.max(0,n+(supplies[name] and supplies[name].count or 0)-retained(name))
+  end
+  local candidates=crafting.candidates(available)
+  if #candidates>crafting.maxCandidates then return false,'too many tool ingredient alternatives to verify' end
+  local observed,why=lookupRecipe(item,candidates)
+  if not observed or observed.complete==false or observed.remainders_reported~=true then
+    return false,why or 'the tool recipe observation is incomplete'
+  end
+  local needed=math.max(1,work.target-countItem('^'..item..'$'),work.plainTarget-plain)
+  local recipe;recipe,why=crafting.choose(observed,needed,available,item,true)
+  if not recipe then return false,why end
+  local search={remaining=crafting.maxPlanBranches}
+  local chain=crafting.chain(recipe,available,candidates,item,nil,nil,search)
+  if not chain then
+    for _,alternative in ipairs(observed.recipes or {}) do
+      if alternative.id~=recipe.recipe then
+        local plan=crafting.plan(alternative,needed,available,true,item)
+        if plan then chain=crafting.chain(plan,available,candidates,item,nil,nil,search) end
+        if chain then break end
+      end
+    end
+  end
+  if not chain then return false,#unavailable>0 and 'some shared tool ingredients are unobserved' or 'need ordinary unreserved ingredients for '..crafting.label(item) end
+  for _,step in ipairs(chain) do
+    if step.gather and not mining.carriedTool({'wooden_pickaxe','stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'}) then
+      return false,'need a healthy ordinary pickaxe before gathering tool materials'
+    end
+  end
+  for index,step in ipairs(chain) do
+    local future={}
+    for later=index+1,#chain do
+      for name,n in pairs(chain[later].use or {}) do future[name]=(future[name] or 0)+n end
+    end
+    local function reserve(remaining)
+      work.reserve={}
+      for name,n in pairs(future) do work.reserve[name]=n end
+      for name,n in pairs(remaining) do work.reserve[name]=(work.reserve[name] or 0)+n end
+      jobs.toolPreparation(work,true)
+    end
+    reserve(step.use or {})
+    local ok
+    if step.gather then ok,why=gatherCobblestone(step.gather)
+    else
+      local target=countItem('^'..step.item..'$')+step.batches*step.output_count
+      ok,why=crafting.make(step.item,target,step,supplies,reserve,true,
+        function(name) return retained(name)+(future[name] or 0) end)
+    end
+    if not ok then return false,why end
+  end
+  if not tools.observe() or (crafting.plainCount(item) or -1)<work.plainTarget or countItem('^'..item..'$')<work.target then
+    return false,'the new ordinary tool was not confirmed'
+  end
+  jobs.toolPreparation(nil,true)
+  return true
 end
 
 -- A bounded geometric outcome, shared by companion and client hosts. Geometry

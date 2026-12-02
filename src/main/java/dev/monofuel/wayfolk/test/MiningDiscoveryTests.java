@@ -19,6 +19,9 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class MiningDiscoveryTests {
     @GameTest(template="empty16",timeoutTicks=6000)
     public static void diamondGoalDiscoversWithoutOwnerChoosingASite(GameTestHelper h) {
+        run(h,false);
+    }
+    static void run(GameTestHelper h,boolean craftTool) {
         WayfolkTests.floor(h);
         for(int x=0;x<=34;x++)for(int z=0;z<=10;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
@@ -31,6 +34,7 @@ public class MiningDiscoveryTests {
         h.setBlock(24,1,9,Blocks.STONE);h.setBlock(24,2,8,Blocks.STONE);
         var unstable=new BlockPos(25,1,2);h.setBlock(unstable,Blocks.DIAMOND_ORE);h.setBlock(25,2,2,Blocks.SAND);
         var chestPos=new BlockPos(3,1,5);h.setBlock(chestPos,Blocks.CHEST);
+        var tablePos=new BlockPos(7,1,7);if(craftTool)h.setBlock(tablePos,Blocks.CRAFTING_TABLE);
         var chest=(Container)h.getBlockEntity(chestPos);chest.setItem(0,new ItemStack(Items.OAK_PLANKS,8));
         var owner=NewOwnerWoodTests.player(h,"Dm"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,9));
         String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'mine_ore',{items={{item='diamond',count=1}}}) end return true end\n";
@@ -38,34 +42,52 @@ public class MiningDiscoveryTests {
         var personal=new ItemStack(Items.DIAMOND,2);personal.setHoverName(Component.literal("Keep personal diamonds"));
         folk.getInventory().setItem(0,new ItemStack(Items.DIAMOND,2));folk.getInventory().setItem(1,personal.copy());
         folk.getInventory().setItem(2,new ItemStack(Items.IRON_PICKAXE));folk.getInventory().setItem(3,new ItemStack(Items.TORCH,4));
-        boolean[] sent={false},walkReload={false},pickupReload={false};int[] generation={0};
+        var namedIron=new ItemStack(Items.IRON_INGOT,3);namedIron.setHoverName(Component.literal("Keep personal iron"));
+        var namedStick=new ItemStack(Items.STICK,2);namedStick.setHoverName(Component.literal("Keep personal sticks"));
+        if(craftTool) {
+            folk.getInventory().setItem(2,namedIron.copy());folk.getInventory().setItem(3,new ItemStack(Items.IRON_INGOT,6));
+            folk.getInventory().setItem(4,namedStick.copy());folk.getInventory().setItem(5,new ItemStack(Items.STICK,4));
+            folk.getInventory().setItem(6,new ItemStack(Items.TORCH,4));
+        }
+        boolean[] sent={false},walkReload={false},pickupReload={false},toolReload={false};int[] generation={0};
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();var p=h.absolutePos(chestPos);
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
             WayfolkTests.lua(name,"storage.register('metals',{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"});memory.set('request_sequence',34);"+
                 "memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_clock',memory.get('requests')[1].retryClock)");
+            if(craftTool) {
+                var t=h.absolutePos(tablePos);
+                WayfolkTests.lua(name,"memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});local r=memory.get('requests');r[1].outputs[1].ingredientReserve={iron_ingot=3,stick=2};memory.set('requests',r)");
+            }
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Mine one diamond",actor);sent[0]=true;
         });
         h.onEachTick(()->{
             if(!sent[0])return;
             String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
             if(state.equals("blocked"))h.fail("ordinary diamond goal blocked: "+WayfolkTests.lua(name,"memory.get('requests')[2].error"));
+            if(craftTool&&!toolReload[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {
+                ReloadCoordinator.request("lua");toolReload[0]=true;
+            }
             if(!walkReload[0]&&"true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r and r.discovery;return a and a.search.backtrack~=nil or false"))) {
                 ReloadCoordinator.request("lua");walkReload[0]=true;
             }
-            if(walkReload[0]&&!pickupReload[0]&&ReloadCoordinator.status().get("phase").getAsString().equals("committed")&&
+            if((walkReload[0]||craftTool&&toolReload[0])&&!pickupReload[0]&&ReloadCoordinator.status().get("phase").getAsString().equals("committed")&&
                 "true".equals(WayfolkTests.lua(name,"local a=memory.get('requests')[2].discovery;return a and a.step.cut and a.step.cut.stage=='pickup' or false"))) {
                 generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");pickupReload[0]=true;
             }
         });
         h.succeedWhen(()->{
             h.assertTrue("done".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'")),"diamond goal unfinished");
-            h.assertTrue(walkReload[0]&&pickupReload[0]&&WayfolkTests.reloaded(h,folk,generation[0]),"branch/pickup reloads not committed");
+            h.assertTrue((craftTool?toolReload[0]:walkReload[0])&&pickupReload[0]&&WayfolkTests.reloaded(h,folk,generation[0]),"tool-or-branch/pickup reloads not committed");
             h.assertTrue(chest.countItem(Items.DIAMOND)==1&&chest.countItem(Items.OAK_PLANKS)==8,"fresh diamond storage or other reserve changed");
             h.assertTrue(WayfolkTests.count(name,Items.DIAMOND)==4,"starting diamonds moved or duplicated");
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,personal)).mapToInt(ItemStack::getCount).sum()==2,"personal diamonds changed");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&s.getDamageValue()==1&&!s.hasCustomHoverName()),"real one-break tool receipt missing");
             h.assertTrue(WayfolkTests.count(name,Items.TORCH)==4,"unrelated torches changed");
+            if(craftTool) {
+                h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedIron)).mapToInt(ItemStack::getCount).sum()==3&&folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedStick)).mapToInt(ItemStack::getCount).sum()==2,"named tool materials were spent");
+                h.assertTrue(folk.getInventory().items.stream().filter(s->s.is(Items.IRON_INGOT)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==3&&folk.getInventory().items.stream().filter(s->s.is(Items.STICK)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==2,"other request tool-material reserves were spent");
+            }
             h.assertBlockPresent(Blocks.AIR,ore);h.assertBlockPresent(Blocks.DIAMOND_ORE,wet);h.assertBlockPresent(Blocks.WATER,new BlockPos(24,1,8));
             h.assertBlockPresent(Blocks.DIAMOND_ORE,unstable);h.assertBlockPresent(Blocks.SAND,new BlockPos(25,2,2));
             String actor=owner.getUUID().toString();

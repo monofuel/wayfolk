@@ -989,6 +989,9 @@ local function saveRequest(request)
     end
   end
   for i, value in ipairs(requests) do if value.id == request.id then
+    -- The tool executor owns this field across yielding prerequisite work;
+    -- a caller's older request snapshot must not erase its retained inputs.
+    request.toolPreparation=value.toolPreparation
     if request.status=="blocked" and type(request.retryAt)=="number" and type(wallClock)=="function" then
       if value.status=="blocked" and value.retryAt==request.retryAt and value.retryClockTick==value.retryAt and type(value.retryClock)=="number" then
         request.retryClock=value.retryClock

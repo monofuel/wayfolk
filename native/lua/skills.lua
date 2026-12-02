@@ -1689,11 +1689,11 @@ function storage.workshopReserved(item)
   return reserve
 end
 
-function storage.keep(item,exceptRequest)
+function storage.keep(item,exceptRequest,exceptTool)
   if storage.workshopReserved(item)>0 then return true end
   if item=="cobblestone" and memory.get("surface_stone_batch") then return true end
   if item == "dirt" or item == "torch" or item == "wheat_seeds" then return true end
-  if storage.requestedOutstanding(item,false,exceptRequest)>0 then return true end
+  if storage.requestedOutstanding(item,false,exceptRequest,exceptTool)>0 then return true end
   for _, kind in ipairs({"axe", "pickaxe", "hoe", "shovel", "sword"}) do
     local best = bestTool(kind)
     if best and best.item == item then return true end
@@ -1701,10 +1701,13 @@ function storage.keep(item,exceptRequest)
   return false
 end
 
-function storage.requestedOutstanding(item,includeIngredients,exceptRequest)
-  local outstanding=0
+function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool)
+  local outstanding=jobs.toolReserved(item,exceptTool)
   for _,request in ipairs(memory.get("requests") or {}) do
     if exceptRequest==nil or request.id~=exceptRequest then
+    if exceptTool~='request:'..tostring(request.id) and (request.status=='queued' or request.status=='working' or request.status=='blocked' or request.status=='parked') then
+      outstanding=outstanding+(((request.toolPreparation or {}).reserve or {})[item] or 0)
+    end
     if (request.kind=="pasture" or request.kind=="portal" or request.kind=="structure") and (request.status=="queued" or request.status=="working" or request.status=="blocked" or request.status=="parked") then
       local held=(request.materials or {})[item]
       if held then outstanding=outstanding+(held.baseline or 0)+math.min(math.max(0,held.needed-(held.used or 0)),math.max(0,countItem("^"..item.."$")-(held.baseline or 0))) end
@@ -1739,8 +1742,8 @@ function storage.requestedOutstanding(item,includeIngredients,exceptRequest)
   return outstanding
 end
 
-function storage.reserved(item,exceptRequest)
-  local reserve = storage.keep(item,exceptRequest) and 1 or 0
+function storage.reserved(item,exceptRequest,exceptTool)
+  local reserve = storage.keep(item,exceptRequest,exceptTool) and 1 or 0
   if item==memory.get("survival_weapon") then reserve=math.max(reserve,1) end
   local meals=memory.get("survival_food")
   if type(meals)=="table" then reserve=math.max(reserve,meals[item] or 0)
@@ -1761,7 +1764,7 @@ function storage.reserved(item,exceptRequest)
   if item=="cobblestone" and memory.get("surface_stone_batch") then reserve=countItem("^cobblestone$") end
   if item == "dirt" or item == "wheat_seeds" then reserve = 8
   elseif item == "torch" then reserve = math.max(reserve,4) end
-  return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest),storage.workshopReserved(item))
+  return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool),storage.workshopReserved(item))
 end
 
 -- Furnace receipts stay registered with the furnace policy. Shared storage
@@ -2219,8 +2222,6 @@ end
 -- matching slot first. Worn and custom tools are stored, never consumed.
 
 local TOOL_COSTS = {axe = 3, pickaxe = 3, hoe = 2, shovel = 1, sword = 2}
-local TOOL_MATERIALS = {iron = {item = "iron_ingot", category = "metals"},
-  stone = {item = "cobblestone", category = "stone"}}
 local UPKEEP_RANK = {iron = 1, stone = 2, wooden = 3}
 
 local function toolKind(item)
@@ -2411,32 +2412,18 @@ end
 
 -- Yielding: craft one new tool of a kind, trying tiers in `order`. Returns
 -- the crafted item name, or nil and the missing supplies.
-function tools.craftFresh(kind, order)
-  local cost = assert(TOOL_COSTS[kind], "unsupported tool kind")
-  if not ensureSticks(kind == "sword" and 1 or 2) then return nil, "need wood or sticks for tools" end
-  for _, tier in ipairs(order) do
-    local name = tier .. "_" .. kind
-    local material = TOOL_MATERIALS[tier]
-    if material then
-      if tier ~= "iron" or tools.ironAllowed() then
-        local have = countItem("^" .. material.item .. "$")
-        if have < cost then storage.fetch(material.category, "^" .. material.item .. "$", cost - have) end
-        if countItem("^" .. material.item .. "$") >= cost and craftItem(name, countItem("^" .. name .. "$") + 1) then return name end
-      end
-    else
-      if countItem("_planks$") < cost then
-        storage.fetch("wood", "_planks$", cost)
-        if countItem("_planks$") < cost then
-          storage.fetch("wood", "_log$", 1)
-          for _, stack in ipairs(inventory) do
-            if stack.item:match("_log$") then craftItem(stack.item:gsub("_log$", "_planks"), 4); break end
-          end
-        end
-      end
-      if craftItem(name, countItem("^" .. name .. "$") + 1) then return name end
+function tools.craftFresh(kind, order, required)
+  assert(TOOL_COSTS[kind], "unsupported tool kind")
+  for _,tier in ipairs(order) do
+    if tier~='iron' or required or tools.ironAllowed() then
+      local name=tier..'_'..kind
+      local ok,why=goalSkills.craftOrdinaryTool(name)
+      if ok then return name end
+      local _,pending=jobs.toolPreparation()
+      if pending then return nil,why end
     end
   end
-  return nil, "cannot craft a replacement " .. kind
+  return nil, "cannot craft a replacement "..kind
 end
 
 -- Yielding: make sure a usable working tool of a kind is carried. A missing,
@@ -2445,10 +2432,12 @@ end
 -- when nothing can replace it. Without durability metadata a carried tool
 -- is accepted as before.
 function ensureTool(kind)
+  goalSkills.settleToolPreparation()
   tools.observe()
   local carried = bestTool(kind)
   local condition = carried and tools.carriedCondition(carried)
-  if condition == "healthy" or condition == "unknown" then return true end
+  if condition == "healthy" then tools.retire(kind); return true end
+  if condition == "unknown" then return true end
   local ok, reason = tools.fetchHealthy(kind)
   if not ok then
     local made
@@ -2470,6 +2459,7 @@ end
 -- Yielding: store one undamaged plain spare of a kind, using a carried extra
 -- before crafting a new one. Stops once `stored` reaches the target.
 function tools.stockSpare(kind, stored)
+  goalSkills.settleToolPreparation()
   if stored >= tools.spares then return true end
   tools.observe()
   local work = bestTool(kind)
@@ -3052,9 +3042,10 @@ function crafting.plainCount(item)
   return mining.plainCount(item)
 end
 
-function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources)
+function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor)
   local pattern="^"..item.."$"
   local function retained(ingredient)
+    if reserveFloor then return reserveFloor(ingredient) end
     local n=storage.reserved(ingredient)
     if ordinarySources then n=math.max(n,storage.requestedOutstanding(ingredient,true,ordinarySources)) end
     return n
@@ -4842,10 +4833,11 @@ function mining.toolLabel(harvest)
 end
 
 -- Yielding: carry an accepted tool, taking an observed healthy plain one
--- from Tools storage, else (only when allowed) crafting a stone or wooden
--- one from shared supplies. Valuable shared tiers are fetched only when no
+-- from Tools storage, else (only when allowed) crafting a required adequate
+-- tier from unreserved plain supplies. Valuable shared tiers are fetched only when no
 -- upkeep tier can harvest the observed resource. Custom/worn tools stay put.
 function mining.prepareTool(harvest,mayCraft)
+  goalSkills.settleToolPreparation()
   if mining.carriedTool(harvest) then return true end
   local allowed,kinds,order={},{},{}
   for _,item in ipairs(harvest or {}) do
@@ -4869,7 +4861,7 @@ function mining.prepareTool(harvest,mayCraft)
     for _,kind in ipairs(order) do
       local tiers={}
       for _,tier in ipairs({"stone","wooden","iron"}) do if kinds[kind][tier] then tiers[#tiers+1]=tier end end
-      if #tiers>0 and tools.craftFresh(kind,tiers) and mining.carriedTool(harvest) then return true end
+      if #tiers>0 and tools.craftFresh(kind,tiers,true) and mining.carriedTool(harvest) then return true end
     end
   end
   return false,"need a healthy "..mining.toolLabel(harvest).." to mine this ore"
