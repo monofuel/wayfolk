@@ -523,7 +523,8 @@ end
 -- Yielding: break the block at (x, y, z). Leaves in the line of sight are
 -- broken first. True once the block is gone; false if it can't be targeted
 -- (out of reach or hidden behind something else) or takes too long.
-function mineAt(x, y, z, timeout, block)
+function mineAt(x, y, z, timeout, block, aimY)
+  if aimY and (type(aimY)~='number' or aimY<=y or aimY>=y+1) then return false end
   local t = tick + (timeout or 600)
   local aimed, off = false, 0
   local original = block or blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
@@ -532,7 +533,7 @@ function mineAt(x, y, z, timeout, block)
     if present == "air" or (block and present and present ~= block) then return true end
     if not original then original = present end
     local name = block or present
-    local height = name == "snow" and 0.0625 or 0.5
+    local height = aimY and aimY-y or name == "snow" and 0.0625 or 0.5
     lookAt(x + 0.5, y + height, z + 0.5)
     if lookingAt(x, y, z) then
       aimed, off = true, 0

@@ -153,11 +153,21 @@ final class PilotWorld {
             // Crops, fluids, unloaded cells, doors and partial support remain
             // impassable. No hidden server pathfinder or collision shortcut.
             String n="water";
-            if(state.isAir()) n="air";
+            if(walkThrough(state,pos)) n="air";
             else if(mc.level.hasChunkAt(pos) && state.getFluidState().isEmpty() && state.isCollisionShapeFullBlock(mc.level,pos) && !state.is(net.minecraft.tags.BlockTags.LEAVES)) n=name(state);
             cells.add(n);
         }
         data.add("cells",cells); return Wayfolk.pilotPath(data.toString());
+    }
+    // Preserve harmless empty-collision vegetation instead of reporting water
+    // to the shared planner. Crops, berry bushes, powder snow, doors and
+    // fractional supports remain conservative obstacles.
+    boolean walkThrough(BlockState state,BlockPos pos) {
+        if(state.isAir()) return true;
+        if(state.is(Blocks.WITHER_ROSE) || !state.getFluidState().isEmpty() || !state.getCollisionShape(mc.level,pos).isEmpty()) return false;
+        return state.is(Blocks.GRASS) || state.is(Blocks.TALL_GRASS) || state.is(Blocks.FERN) ||
+            state.is(Blocks.LARGE_FERN) || state.is(Blocks.DEAD_BUSH) || state.is(net.minecraft.tags.BlockTags.FLOWERS) ||
+            state.is(Blocks.TORCH) || state.is(Blocks.WALL_TORCH) || state.is(Blocks.SNOW);
     }
     private static JsonArray xyz(BlockPos p) { var a=new JsonArray(); a.add(p.getX()); a.add(p.getY()); a.add(p.getZ()); return a; }
     String query(String kind,String args,int radius) {

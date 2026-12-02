@@ -29,7 +29,7 @@ proc check(code:string) =
 
 policy.start("")
 setNames(0,"minecraft:air\nminecraft:stone\nminecraft:oak_log\nminecraft:oak_leaves")
-setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe\nminecraft:obsidian")
+setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe\nminecraft:obsidian\nminecraft:dirt")
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
@@ -353,5 +353,40 @@ on_decision(captured,'mine_resource',{items={{item='obsidian',count=1}},malforme
 """)
 for _ in 0..<8:step()
 check("local r=memory.get('autopilot');return r.phase=='done' and r.goal=='Mine one obsidian' and r.plan[1].item=='obsidian' and r.plan[1].count==1 and r.plan[1].target==1 and fixtureResourceCalls==1")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua("""
+decide=function(key) captured=key;return true end
+dirtHave,dirtBreaks,dirtRecipes,dirtMoves,dug=13,0,0,0,{}
+inspectInventory=function() return {items={{slot=0,item='dirt',count=dirtHave,damage=0,maxDamage=0,custom=false},{slot=1,item='dirt',count=2,custom=true,damage=0,maxDamage=0}}} end
+findBlocks=function(pattern) local found={};if pattern=='grass_block' then for x=4,9 do if not dug[x] then found[#found+1]={x=x,y=63,z=0} end end end;return found end
+inspectBlock=function(x) return {block=dug[x] and 'air' or 'grass_block',visible=true,requiresTool=false,fluidAdjacent=false,fallingAbove=false,neighborsStable=true} end
+local scanned=Site.new
+Site.new=function() return {scan=function() return true end} end
+mining.spots=function() return {{x=0,y=64,z=0,aimY=63.9}} end
+local support=goalSkills.routeSupport
+goalSkills.routeSupport=function(r,x,y,z) return x==4 and dirtMoves>0 or support(r,x,y,z) end
+goTo=function() dirtMoves=dirtMoves+1;return true end
+mineAt=function(x,y,z,timeout,block,aimY) assert(x~=4 and not dug[x] and aimY==63.9,'walked support, repeated cut or lost observed aim');dug[x]=true;dirtBreaks=dirtBreaks+1;return true end
+collectDrops=function(_,_,wanted) assert(wanted.dirt);dirtHave=13+dirtBreaks;return true end
+lookupRecipe=function() dirtRecipes=dirtRecipes+1;return {recipes={}} end
+selectSlot=function() end
+autopilotControl('goal','Harvest three dirt')
+on_decision(captured,'mine_resource',{items={{item='dirt',count=3}},malformed=0})
+""")
+for _ in 0..<100:
+  step()
+  if lua("memory.get('autopilot').phase") in ["done","blocked"]:break
+check("local r=memory.get('autopilot');return r.phase=='done' and r.goal=='Harvest three dirt' and r.plan[1].count==3 and r.plan[1].target==16 and dirtHave==16 and dirtBreaks==3 and dirtRecipes==0")
+discard lua("""
+dirtHave,dirtBreaks,dirtMoves,dug=13,0,0,{}
+goTo=function() dirtMoves=dirtMoves+1;dirtHave=14;return true end
+collectDrops=function() return false end
+autopilotControl('goal','Harvest one fresh dirt')
+on_decision(captured,'mine_resource',{items={{item='dirt',count=1}},malformed=0})
+""")
+for _ in 0..<100:
+  step()
+  if lua("memory.get('autopilot').phase") in ["done","blocked"]:break
+check("local r=memory.get('autopilot');return r.goal=='Harvest one fresh dirt' and r.phase=='blocked' and r.plan[1].harvested==0 and r.plan[1].cut.stage=='pickup' and dirtHave==14 and dirtBreaks==1")
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"

@@ -58,11 +58,17 @@ impersonate a companion or alter inventory directly.
 
 - Gathering searches reached terrain for visible trunks/leaves, then uses
   normal reach. It does not scaffold upward, fell an entire forest or replant.
+- “Harvest dirt” digs exposed dirt or grass using ordinary hands or a shovel,
+  then confirms fresh pickups. It preserves existing plain/custom stock,
+  crops, protected areas and the ground supporting its walked routes. A
+  changed approach chooses another safe patch before committing a cut.
 - Walking uses the shared supported-route planner over a loaded volume within
   twelve horizontal blocks and four blocks above/below the player. Grounded
   endpoints leave room for support/headroom, so longer vertical trips use
   actual walked legs of at most three blocks. Unknown
-  chunks, fluids, crops, doors and partial collision surfaces are conservative
+  Harmless non-colliding grass, ferns, flowers and thin snow retain their
+  passability in the client adapter. Unknown chunks, fluids, crops, harmful
+  plants, doors and partial collision surfaces are conservative
   obstacles. No teleportation or server-only pathfinder is used.
 - Crafting uses synced fixed recipes and ordinary, slot-specific menu clicks.
   It can make intermediate ingredients, gather wood and discover mining

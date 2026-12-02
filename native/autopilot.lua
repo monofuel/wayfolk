@@ -58,7 +58,7 @@ function autopilotControl(command,payload)
       'gather_and_craft only when the human explicitly requests BOTH harvesting and crafting. List requested logs before crafted outputs in that combined case. '..
       'Preserve exact quantities; unquantified logs use 4. Use item="logs" for generic wood/logs with unspecified species; the executor finds a suitable real tree. Use an exact species ID only when requested. '..
       'Crafting prerequisites need not be listed; the recipe planner makes intermediates and obtains missing wood itself. '..
-      'Use mine_resource for requested extraction of ore drops, diamonds or cobblestone. Keep the requested resource and count; use a batch of 8 only when mining quantity is unspecified. '..
+      'Use mine_resource for gathering natural terrain such as dirt, or extracting ore drops, diamonds or cobblestone. Keep the requested resource and count; use a batch of 8 only when mining quantity is unspecified. '..
       'Use build_structure for geometric construction. Its items contains exactly the structural material with count=1, not loose delivered items. '..
       'For build_structure, structure contains shape pyramid/platform/wall and exact width,height,depth. An unspecified stepped pyramid defaults to width=5,depth=5,height=3; an unspecified platform to 3,1,3; a wall to 5,3,1. Preserve explicitly requested dimensions. For all other actions structure=null. '..
       'Use unsupported for combat, storage transfer or questions. '..
@@ -201,14 +201,14 @@ local function findTree(r,item,discover)
   return nil,why
 end
 
-local function safeHarvestSlot()
+local function safeHarvestSlot(kind)
   local view=inspectInventory()
   if not view then return nil end
   local occupied,fallback={},nil
   for _,s in ipairs(view.items or {}) do
     occupied[s.slot]=true
     if s.slot<9 and s.custom==false then
-      if s.item:match('_axe$') and s.maxDamage>s.damage then return s.slot end
+      if s.item:match('_'..(kind or 'axe')..'$') and s.maxDamage>s.damage then return s.slot end
       if s.maxDamage==0 then fallback=s.slot end
     end
   end
@@ -261,6 +261,80 @@ local function gather(r,step)
     r.workBlock=nil;save(r)
   end
   return block(r,'The bounded tree attempt ended before the requested inventory amount was confirmed.')
+end
+
+-- Soil uses the same observed poses, survival breaking and pickup as wood;
+-- it does not need a recipe or a pickaxe/tool-wear receipt to yield dirt.
+local function gatherDirt(r,step)
+  step.harvested=step.harvested or 0
+  while step.harvested<step.count do
+    local carried,why=plainInventory()
+    if not carried then return false,why end
+    local cut=step.cut
+    if cut and cut.stage=='breaking' and not cut.attempted and
+        (goalSkills.routeSupport(r,cut.x,cut.y,cut.z) or cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y) then
+      step.cut=nil;cut=nil;save(r)
+    end
+    if not cut then
+      if not dropsComplete then return false,'Nearby loose-item observations are incomplete; no dirt was dug.' end
+      for _,drop in ipairs(drops) do if drop.item=='dirt' then return false,'Loose dirt is already nearby; I have not counted it as newly harvested.' end end
+      for _,pattern in ipairs({'dirt','grass_block'}) do
+        for _,p in ipairs(findBlocks(pattern,12) or {}) do
+          if goalSkills.searchInside(r.origin,p) and not goalSkills.routeSupport(r,p.x,p.y,p.z) then
+            local seen=inspectBlock(p.x,p.y,p.z)
+            if seen and (seen.block=='dirt' or seen.block=='grass_block') and seen.requiresTool==false and not mining.hazard(seen) then
+              local site=Site.new()
+              if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
+                local spots=mining.spots(site,p.x,p.y,p.z,settlement.get())
+                table.sort(spots,function(a,b)
+                  return (a.x+.5-me.x)^2+(a.y-me.y)^2+(a.z+.5-me.z)^2 < (b.x+.5-me.x)^2+(b.y-me.y)^2+(b.z+.5-me.z)^2
+                end)
+                for i,spot in ipairs(spots) do
+                  if i>6 then break end
+                  if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) and not goalSkills.routeSupport(r,p.x,p.y,p.z) and
+                      not (p.x==math.floor(me.x) and p.z==math.floor(me.z) and p.y<me.y) then
+                    local arrived,why=plainInventory()
+                    if not arrived then return false,why end
+                    cut={x=p.x,y=p.y,z=p.z,item='dirt',block=seen.block,aimY=spot.aimY,before=arrived.dirt or 0,stage='breaking'}
+                    break
+                  end
+                end
+              end
+            end
+          end
+          if cut then break end
+        end
+        if cut then break end
+      end
+      if not cut then return false,'I could not reach a safe patch of exposed dirt or grass nearby; crops, paths and supporting ground were left alone.' end
+      step.cut=cut;save(r)
+    end
+    if cut.stage=='breaking' then
+      local seen=inspectBlock(cut.x,cut.y,cut.z)
+      if seen and seen.block=='air' and cut.attempted then cut.stage='pickup';save(r)
+      else
+      if not seen or seen.block~=cut.block or seen.requiresTool~=false or mining.hazard(seen) or
+          goalSkills.routeSupport(r,cut.x,cut.y,cut.z) or
+          settlement.protected({x0=cut.x,x1=cut.x,z0=cut.z,z1=cut.z}) or
+          cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y then
+        return false,'The selected dirt is no longer safe to dig; your goal and supplies are retained.'
+      end
+      local slot=safeHarvestSlot('shovel')
+      if not slot then return false,'There is no ordinary shovel or safe hotbar slot; custom equipment was left alone.' end
+      selectSlot(slot);waitTicks(1)
+      phase(r,'working','Digging dirt for your goal: '..step.harvested..' / '..step.count..' collected.')
+      cut.attempted=true;save(r)
+      if not mineAt(cut.x,cut.y,cut.z,120,cut.block,cut.aimY) then return false,'The selected dirt could not be broken from the safe standing place.' end
+      cut.stage='pickup';save(r)
+      end
+    end
+    collectDrops(4,100,{dirt=true},{x=cut.x+.5,z=cut.z+.5})
+    local after,why=plainInventory()
+    if not after then return false,why end
+    if (after.dirt or 0)<=cut.before then return false,'The last dirt drop has not reached your inventory; its pickup is retained for Resume.' end
+    step.harvested=step.harvested+1;step.cut=nil;save(r)
+  end
+  return true
 end
 
 local obtain,station
@@ -524,6 +598,7 @@ obtain=function(r,step,depth)
     step.item=tree.block;save(r)
   end
   if step.item:match('_log$') then return gather(r,step) end
+  if step.item=='dirt' then return gatherDirt(r,step) end
   if mining.kinds[step.item] or step.item=='cobblestone' then
     step.count=step.count or math.max(1,step.target-(available[step.item] or 0))
     step.patterns=goalSkills.resourcePatterns(step.item)

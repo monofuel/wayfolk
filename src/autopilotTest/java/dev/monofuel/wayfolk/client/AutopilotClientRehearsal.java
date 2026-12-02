@@ -29,6 +29,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
     private static final boolean ACQUISITION=Boolean.getBoolean("wayfolk.autopilot.acquisition");
+    private static final boolean BASICS=Boolean.getBoolean("wayfolk.autopilot.basics");
     private static String acceptedKey;
     private static boolean shot;
     private static final Minecraft MC=Minecraft.getInstance();
@@ -70,6 +71,27 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(BASICS) {
+                    if(RESUME_GOALS) {
+                        check(pilot.goal().equals("Harvest three dirt")&&!pilot.control.controlling(),"same failed dirt goal/control not retained");
+                        check(count(Items.SPRUCE_LOG)==4&&count(Items.DIRT)==13,"original physical wood/dirt stock changed before resume");
+                        acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();
+                        pilot.resume();stage=91;return;
+                    }
+                    var bridge=new PilotWorld(MC);
+                    var grass=new BlockPos(1,64,0);var snow=new BlockPos(2,64,0);
+                    check(MC.level.getBlockState(grass).is(net.minecraft.world.level.block.Blocks.GRASS),"ordinary grass fixture not received");
+                    check(MC.level.getBlockState(snow).is(net.minecraft.world.level.block.Blocks.SNOW),"thin snow fixture not received");
+                    check(bridge.walkThrough(MC.level.getBlockState(grass),grass)&&bridge.walkThrough(MC.level.getBlockState(snow),snow),"client adapter erased passable grass/snow");
+                    check(!bridge.walkThrough(net.minecraft.world.level.block.Blocks.WHEAT.defaultBlockState(),grass)&&!bridge.walkThrough(net.minecraft.world.level.block.Blocks.POWDER_SNOW.defaultBlockState(),snow)&&!bridge.walkThrough(net.minecraft.world.level.block.Blocks.WITHER_ROSE.defaultBlockState(),grass),"crop, powder snow or harmful flower became walkable");
+                    var query=new JsonObject();query.addProperty("x",8.5);query.addProperty("z",0.5);query.addProperty("radius",2.5);
+                    var path=JsonParser.parseString(bridge.path(query)).getAsJsonObject();
+                    check(path.get("reached").getAsBoolean(),"actual client snapshot did not produce a shared native route through vegetation/snow");
+                    Files.writeString(Path.of("basics-route.json"),path.toString());
+                    check(count(Items.SPRUCE_LOG)==0&&count(Items.DIRT)==13,"initial ordinary stock changed");
+                    goal("Harvest four logs","gather_wood","{items={{item='logs',count=4}},malformed=0}");
+                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=90;return;
+                }
                 if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {
                     var feet=MC.player.blockPosition();
                     Files.writeString(Path.of("observed-feet.txt"),MC.player.position()+"\n"+new PilotWorld(MC).region((feet.getX()-2)+","+(feet.getY()-1)+","+(feet.getZ()-2)+","+(feet.getX()+2)+","+(feet.getY()+3)+","+(feet.getZ()+2)));
@@ -162,6 +184,22 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling(),"completion did not return control");
                 photo("autopilot-harvest-complete.png");
                 tool();
+            } else if(stage==90) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("natural wood goal: "+pilot.detail()+" "+pilot.view());
+                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"wood goal switched");
+                if(!pilot.phase().equals("done")) return;
+                check(count(Items.SPRUCE_LOG)==4,"four fresh wood pickups not confirmed");
+                Files.writeString(Path.of("basics-wood-result.json"),pilot.view().toString());
+                goal("Harvest three dirt","mine_resource","{items={{item='dirt',count=3}},malformed=0}");
+                acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=91;
+            } else if(stage==91) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("natural dirt goal: "+pilot.detail()+" "+pilot.view());
+                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"dirt goal switched");
+                if(!pilot.phase().equals("done")) return;
+                check(count(Items.DIRT)==16&&count(Items.SPRUCE_LOG)==4,"fresh dirt or original wood quantity changed");
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"named dirt was consumed or counted");
+                Files.writeString(OUTPUT,"PASS actual client snapshot -> shared native vegetation/snow route; natural four-log and three-dirt goals; camera away; original13plain+2named dirt preserved; no supplied logs\n"+pilot.view());
+                MC.stop();stage=99;
             } else if(stage==80) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary acquisition: "+pilot.detail()+" "+pilot.view());
                 check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"acquisition switched accepted goal");

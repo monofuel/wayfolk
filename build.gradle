@@ -99,6 +99,7 @@ minecraft {
                 property 'wayfolk.autopilot.resumeGoals', providers.gradleProperty('autopilotResumeGoals').getOrElse('false')
                 property 'wayfolk.autopilot.woodFuel', providers.gradleProperty('autopilotWoodFuel').getOrElse('false')
                 property 'wayfolk.autopilot.acquisition', providers.gradleProperty('autopilotAcquisition').getOrElse('false')
+                property 'wayfolk.autopilot.basics', providers.gradleProperty('autopilotBasics').getOrElse('false')
                 args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
                 mods { "${mod_id}" { source sourceSets.autopilotTest } }
             }
