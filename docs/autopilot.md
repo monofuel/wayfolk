@@ -12,14 +12,15 @@ their own inventories, ownership, jobs and independent runtime.
 | `/autopilot` or G | Open the non-pausing monitor; you retain control. |
 | Let AI play | Submit the typed goal and explicitly hand over control. |
 | F8 / Take control | Pause immediately and keep the goal. |
-| Movement, camera, attack, use or hotbar input | Take control. |
+| Free cursor | Use the live controls and monitor while the AI drives. |
 | Resume task | Recheck the current inventory/world and resume retained work. |
 | Cancel task | End the goal; delayed model results cannot revive it. |
 | Hold V / Record voice | Record an explicit microphone turn, at most 30 seconds. |
 
 Key mappings are configurable under **Controls → Wayfolk**. The HUD shows who
-has control, the current phase and a brief actual status. Opening other screens,
-losing window focus, disconnecting, dying or reaching low health pauses control.
+has control, the current phase and a brief actual status. The monitor does not
+pause work, and cursor movement does not cancel it. Opening unrelated screens,
+disconnecting, dying or reaching low health pauses control.
 Reconnects and later model results never hand control back automatically.
 
 Voice recognition produces a **draft**. Review it and choose Let AI play; it
@@ -31,19 +32,19 @@ microphone availability/driver conversion varies; typed goals remain available.
 ## A short demo
 
 1. Join a peaceful Survival world with the client mod. The server may be vanilla.
-2. Leave one hotbar slot empty and choose a disposable natural oak tree with
-   nearby leaves. Point at its trunk before opening the monitor.
-3. Enter “Gather three oak logs and make one crafting table,” then Let AI play.
+2. Stand in an area with a reachable natural tree nearby. You need not aim at it.
+3. Enter “Make one crafting bench,” then Let AI play. The AI finds a tree,
+   walks to it and obtains the wood needed by the actual crafting recipe.
 4. Use F8 during the harvest to take over, then Resume task. Observe the logs
    and finished table in your real inventory.
 5. Open Thinking to see the accepted steps and inventory confirmations.
    Add, replace or forget a personal note in Memories.
 
 The local player needs an ordinary reachable route, inventory space and the
-necessary recipe unlocks. Gathering uses bare hands through the empty hotbar
-slot, so it does not silently wield a named or enchanted personal tool.
-Pointing at a trunk and finding nearby leaves is a conservative tree check,
-not proof of ownership: choose trees you are allowed to harvest.
+necessary recipe unlocks. Gathering uses an ordinary axe when available or a
+safe ordinary/empty hotbar slot for bare-hand harvesting. Custom equipment is
+not spent. Soil, vertical trunk and nearby foliage checks conservatively
+distinguish trees from buildings; harvest only where you have permission.
 
 ## Shared engine and current limits
 
@@ -54,15 +55,15 @@ The client Java bridge supplies only locally received observations and normal
 movement/mining/menu interactions. It does not query a hidden server world,
 impersonate a companion or alter inventory directly.
 
-- Gathering is limited to the selected trunk, nearby visible logs/leaves and
+- Gathering discovers nearby visible trunks/leaves from received world data and
   normal reach. It does not scaffold upward, fell an entire forest or replant.
 - Walking uses the shared supported-route planner over a loaded volume within
   twelve horizontal blocks and four blocks above/below the player. Unknown
   chunks, fluids, crops, doors and partial collision surfaces are conservative
   obstacles. No teleportation or server-only pathfinder is used.
 - Crafting uses synced fixed recipes and Minecraft's recipe book. It can make
-  intermediate ingredients from carried stock; 3×3 recipes need a reachable
-  crafting table. Missing unlocks or supplies produce a specific blocker.
+  intermediate ingredients, gather missing wood and place a needed crafting
+  table. Missing unlocks or other supplies produce a specific blocker.
 - Custom ingredients, an occupied crafting grid or an ambiguous menu are
   blocked conservatively. A human takeover leaves grid contents in Minecraft;
   clear/check that grid before resuming an interrupted craft.

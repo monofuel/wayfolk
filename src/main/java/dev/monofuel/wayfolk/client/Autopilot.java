@@ -110,7 +110,7 @@ public final class Autopilot {
         control.handOver();
         String result=Wayfolk.pilotControl(actor,"goal",goal.strip());
         if(!result.equals("ok")) { pause(result); notice=result; return; }
-        draft=goal; refresh(); mc.setScreen(null);
+        draft=goal; refresh(); mc.setScreen(new AutopilotOverlayScreen());
     }
     public void resume() {
         if(!ready()) return;
@@ -119,7 +119,13 @@ public final class Autopilot {
         control.handOver();
         String result=Wayfolk.pilotControl(actor,"resume","");
         if(!result.equals("ok")) { pause(result); notice=result; return; }
-        refresh(); mc.setScreen(null);
+        refresh(); mc.setScreen(new AutopilotOverlayScreen());
+    }
+    public void takeControl() {
+        pause("You took control. Your task is saved.");
+        // Finish the UI click before grabbing the mouse, so that click cannot
+        // become an attack/use in the world on the handover frame.
+        mc.tell(()->{if(mc.screen instanceof AutopilotScreen || mc.screen instanceof AutopilotOverlayScreen) mc.setScreen(null);});
     }
     public void pause(String why) {
         boolean was=control.controlling();
@@ -171,11 +177,7 @@ public final class Autopilot {
             });
         }
     }
-    public void beforeTick() {
-        if(!control.controlling() || mc.player==null) return;
-        if(aimed && (Math.abs(net.minecraft.util.Mth.wrapDegrees(mc.player.getYRot()-appliedYaw))>0.2 || Math.abs(mc.player.getXRot()-appliedPitch)>0.2))
-            pause("You moved the camera. You have control.");
-    }
+    public void beforeTick() { /* Mouse movement belongs to the free UI cursor. */ }
     public void tick() {
         if(loading==null) return;
         if(!nativeReady) {
@@ -198,9 +200,11 @@ public final class Autopilot {
             bridge.snapshot(++tick); Wayfolk.tick(); pause("You have control. Choose a goal or Resume.");
         }
         boolean ownedMenu=craft!=null && craft.ownsScreen && mc.screen instanceof CraftingScreen;
-        if(control.controlling() && (!mc.player.isAlive() || !mc.isWindowActive() || mc.isPaused() || mc.player.getHealth()<6 || mc.gameMode.getPlayerMode()!=GameType.SURVIVAL))
+        if(control.controlling() && (!mc.player.isAlive() || mc.isPaused() || mc.player.getHealth()<6 || mc.gameMode.getPlayerMode()!=GameType.SURVIVAL))
             pause("Autopilot paused for safety. You have control.");
-        if(control.controlling() && mc.screen!=null && !ownedMenu) pause("A screen is open. You have control.");
+        boolean pilotUi=mc.screen instanceof AutopilotScreen || mc.screen instanceof AutopilotOverlayScreen;
+        if(control.controlling() && mc.screen!=null && !ownedMenu && !pilotUi) pause("A screen is open. You have control.");
+        if(control.controlling() && mc.screen==null) mc.setScreen(new AutopilotOverlayScreen());
         bridge.snapshot(++tick);
         if(craft!=null && control.controlling()) {
             JsonObject result=craft.tick(tick);
@@ -240,12 +244,22 @@ public final class Autopilot {
         p.setYRot(appliedYaw); p.setXRot(appliedPitch); aimed=true;
         p.setSprinting(false);
         int slot=a.get((int)ACTION_SELECT_SLOT); if(slot>=0 && slot<9) p.getInventory().selected=slot;
+        int from=a.get((int)ACTION_SWAP_FROM),to=a.get((int)ACTION_SWAP_TO);
+        if(craft==null && from>=0 && from<36 && to>=0 && to<9 && p.containerMenu==p.inventoryMenu) {
+            var source=p.getInventory().getItem(from);var destination=p.getInventory().getItem(to);
+            if(!PilotWorld.custom(source) && !PilotWorld.custom(destination))
+                mc.gameMode.handleInventoryMouseClick(0,from<9?36+from:from,to,net.minecraft.world.inventory.ClickType.SWAP,p);
+        }
         var hit=p.pick(Math.min(4.5,mc.gameMode.getPickRange()),1,false);
         if(craft==null && a.get((int)ACTION_MINE)!=0 && hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
             mc.gameMode.continueDestroyBlock(block.getBlockPos(),block.getDirection()); p.swing(InteractionHand.MAIN_HAND);
         } else mc.gameMode.stopDestroyBlock();
-        // V1 intentionally has no generic deposit/place/withdraw shortcut.
-        // Crafting uses a separately confirmed normal menu transaction.
+        if(craft==null && a.get((int)ACTION_USE)!=0 && hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
+            var held=p.getMainHandItem();
+            if(!PilotWorld.custom(held) && held.getItem() instanceof net.minecraft.world.item.BlockItem) {
+                mc.gameMode.useItemOn(p,InteractionHand.MAIN_HAND,block);p.swing(InteractionHand.MAIN_HAND);
+            }
+        }
     }
     public void movement(net.minecraft.client.player.Input input) {
         if(!control.controlling()) return;

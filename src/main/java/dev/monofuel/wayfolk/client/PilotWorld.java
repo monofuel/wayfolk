@@ -84,7 +84,9 @@ final class PilotWorld {
     JsonObject inspect(JsonObject args) {
         var p=new BlockPos(args.get("x").getAsInt(),args.get("y").getAsInt(),args.get("z").getAsInt());
         if(!mc.level.hasChunkAt(p) || p.distSqr(mc.player.blockPosition())>24*24) return error("That block is outside the loaded nearby world.");
-        var out=new JsonObject(); out.addProperty("ok",true); out.addProperty("block",name(known(p))); return out;
+        var out=new JsonObject(); out.addProperty("ok",true); var state=known(p);out.addProperty("block",name(state));
+        if(state.hasProperty(net.minecraft.world.level.block.RotatedPillarBlock.AXIS)) out.addProperty("axis",state.getValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS).getName());
+        return out;
     }
     private boolean visible(BlockPos pos) {
         var eyes=mc.player.getEyePosition();

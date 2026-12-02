@@ -23,6 +23,8 @@ public final class AutopilotClientRehearsal {
     private static int stage,ticks,started,pausedAt;
     private static long wallStart=System.nanoTime();
     private static String actor;
+    private static net.minecraft.world.phys.Vec3 startPosition;
+    private static final boolean CORRECTIONS=Boolean.getBoolean("wayfolk.autopilot.corrections");
     private static boolean shot;
     private static final Minecraft MC=Minecraft.getInstance();
     private static final Path OUTPUT=Path.of("rehearsal-result.txt");
@@ -44,6 +46,7 @@ public final class AutopilotClientRehearsal {
         try {
             var pilot=Autopilot.INSTANCE;
             if(stage==0 && MC.screen instanceof TitleScreen) {
+                if(CORRECTIONS) GLFW.glfwSetWindowSize(MC.getWindow().getWindow(),1320,880);
                 int port=Integer.getInteger("wayfolk.autopilot.testPort",25571);
                 String address="127.0.0.1:"+port;
                 ConnectScreen.startConnecting(MC.screen,MC,ServerAddress.parseString(address),new ServerData("Isolated vanilla rehearsal",address,false),false);
@@ -51,12 +54,13 @@ public final class AutopilotClientRehearsal {
             } else if(stage==1 && MC.player!=null && MC.level!=null) {
                 // The separate console fixture must signal readiness by giving
                 // exactly two old logs. No privileged world writes in this client.
-                MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(2); MC.resizeDisplay();
+                MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(CORRECTIONS?3:2); MC.resizeDisplay();
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
-                if(count(Items.OAK_LOG)!=2 || MC.player.getY()<63.9 || MC.player.getY()>64.1 ||
+                if(count(Items.OAK_LOG)!=(CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1 ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
-                MC.player.setYRot(0); MC.player.setXRot(0);
+                MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
+                startPosition=MC.player.position();
                 pilot.open(); stage=2;started=ticks;
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
@@ -65,15 +69,29 @@ public final class AutopilotClientRehearsal {
                 if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");
                 pilot.remember("Private demo note: leave the stone marker and custom cobblestone untouched.");
                 photo("autopilot-task.png");
-                pilot.submit("Gather 3 oak logs and make one crafting table");
+                pilot.submit(CORRECTIONS?"Make one crafting bench":"Gather 3 oak logs and make one crafting table");
                 check(pilot.control.controlling(),"explicit handover failed: "+pilot.notice());
-                if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"local r=memory.get('autopilot');on_decision(r.key,'gather_and_craft',{items={{item='oak_log',count=3},{item='crafting_table',count=1}},malformed=0});return true");
+                if(CORRECTIONS) {
+                    check(MC.screen instanceof AutopilotOverlayScreen && !MC.mouseHandler.isMouseGrabbed(),"AI did not release the cursor");
+                    GLFW.glfwSetCursorPos(MC.getWindow().getWindow(),620,210);
+                    net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new net.minecraftforge.client.event.InputEvent.MouseButton.Pre(0,GLFW.GLFW_PRESS,0));
+                    check(pilot.control.controlling(),"mouse interaction revoked autopilot");
+                    pilot.open();
+                    MC.screen.children().stream().filter(c->c instanceof net.minecraft.client.gui.components.EditBox).map(c->(net.minecraft.client.gui.components.EditBox)c).findFirst().orElseThrow().setValue("A draft only, not a new goal");
+                    check(pilot.goal().equals("Make one crafting bench") && pilot.control.controlling(),"editing the monitor switched the goal or control");
+                    MC.screen.onClose();
+                }
+                if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,CORRECTIONS?
+                    "local r=memory.get('autopilot');on_decision(r.key,'craft_items',{items={{item='crafting_table',count=1}},malformed=0});return true":
+                    "local r=memory.get('autopilot');on_decision(r.key,'gather_and_craft',{items={{item='oak_log',count=3},{item='crafting_table',count=1}},malformed=0});return true");
                 stage=3;started=ticks;
             } else if(stage==3) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("gather/craft: "+pilot.detail());
                 var r=pilot.view().getAsJsonObject("task");
-                if(r.has("breaks") && r.get("breaks").getAsInt()>=1 && count(Items.OAK_LOG)>=3) {
-                    pilot.pause("Controlled manual takeover during a real harvest.");pausedAt=ticks;
+                if(r.has("breaks") && r.get("breaks").getAsInt()>=1 && count(Items.OAK_LOG)>=(CORRECTIONS?1:3)) {
+                    if(CORRECTIONS) AutopilotEvents.key(new net.minecraftforge.client.event.InputEvent.Key(GLFW.GLFW_KEY_F8,0,GLFW.GLFW_PRESS,0));
+                    else pilot.pause("Controlled manual takeover during a real harvest.");
+                    pausedAt=ticks;
                     stage=4;
                 }
             } else if(stage==4 && ticks-pausedAt>=12) {
@@ -88,13 +106,24 @@ public final class AutopilotClientRehearsal {
             } else if(stage==41 && pilot.ready() && MC.player!=null && ticks-started>30) {
                 check(!pilot.control.controlling(),"reconnect silently resumed");
                 var task=pilot.view().getAsJsonObject("task");
-                check(task.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==5,"reconnect changed original target");
+                check(task.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==(CORRECTIONS?1:5),"reconnect changed original target");
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow());MC.setScreen(null);
                 pilot.resume();stage=5;
             } else if(stage==5) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("resumed harvest: "+pilot.detail());
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.CRAFTING_TABLE)==1,"actual crafting table missing");
+                if(CORRECTIONS) {
+                    check(count(Items.OAK_LOG)==0 && count(Items.OAK_PLANKS)==0,"unnecessary resources harvested or lost");
+                    check(MC.player.position().distanceTo(startPosition)>3,"no actual resource approach");
+                    check(pilot.goal().equals("Make one crafting bench"),"original goal was replaced by a substep");
+                    check(!pilot.view().getAsJsonObject("task").has("workBlock"),"completed goal retained an unfinished harvest receipt");
+                    check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
+                    check(!pilot.control.controlling(),"completion retained character inputs");
+                    pilot.open();
+                    Files.writeString(OUTPUT,"PASS real vanilla goal: crafting bench from empty ordinary inventory; camera away; autonomous tree discovery/actual route/harvest1/recipe output1; free cursor and monitor drafting do not change goal; F8 takeover and reconnect preserve exact original target; custom2 retained\n"+pilot.view());
+                    stage=7;started=ticks;return;
+                }
                 check(count(Items.OAK_LOG)==4,"old2+new3-1 recipe log conservation");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
                 check(MC.level.getBlockState(new BlockPos(3,64,5)).is(net.minecraft.world.level.block.Blocks.STONE),"unrelated marker changed");
@@ -125,7 +154,7 @@ public final class AutopilotClientRehearsal {
         if(event.phase!=TickEvent.Phase.END) return;
         if(stage==7 && ticks-started>15) {
             photo("autopilot-complete-monitor.png");
-            MC.options.guiScale().set(3);MC.resizeDisplay();stage=8;started=ticks;
+            MC.options.guiScale().set(CORRECTIONS?2:3);MC.resizeDisplay();stage=8;started=ticks;
         } else if(stage==8 && ticks-started>15) {
             photo("autopilot-compact-monitor.png");
             press("Thinking");stage=9;started=ticks;

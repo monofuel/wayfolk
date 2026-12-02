@@ -637,3 +637,17 @@ function craftRecipe(recipe, output, use)
   if not query.craft then return nil, "recipe crafting needs the updated native runtime" end
   return worldResult(query.craft({recipe = recipe, output = output, use = use}))
 end
+
+-- Shared goal preparation: a read-only recipe chain over a real or explicitly
+-- hypothetical supply ledger. Callers must acquire/verify shortages before
+-- executing it; the ledger is never an inventory grant.
+goalSkills = goalSkills or {}
+function goalSkills.recipePlan(item,needed,available)
+  local candidates=crafting.candidates(available)
+  local observed,why=lookupRecipe(item,candidates)
+  if not observed then return nil,nil,why end
+  local plan,why,permanent=crafting.choose(observed,needed,available,item,#candidates>0)
+  if not plan then return nil,nil,why,permanent end
+  local steps,after=crafting.chain(plan,available,candidates,item)
+  return steps,after,not steps and 'missing ingredients for '..crafting.label(item) or nil
+end

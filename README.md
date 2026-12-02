@@ -14,15 +14,16 @@ hand your own character to the AI and take control back at any time.
 ## Autopilot
 
 Install Wayfolk on your **Forge client** and use `/autopilot` or **G** to open
-the monitor. Enter a goal and choose **Let AI play**. **F8**, movement, camera
-input, attack or use takes control back; **Resume task** continues after
+the monitor. Enter a goal and choose **Let AI play**. The cursor stays free for
+the live controls and monitor. **F8** or **Take control** returns control;
+**Resume task** continues after
 checking the current world and inventory. These keys are configurable in
 Minecraft's Controls menu. Opening the monitor alone never starts the AI.
 
-V1 can gather logs from a nearby natural tree you point at, craft unlocked
-recipes from ordinary carried materials, and walk to a nearby pointed block.
-For a first demo, leave an empty hotbar slot, point at an oak trunk with leaves,
-and ask: **“Gather three oak logs and make one crafting table.”** Start in a
+Autopilot finds reachable nearby natural trees itself and obtains missing wood
+for crafting. Try **“Make one crafting bench”** without aiming at a tree.
+It uses real recipes and ordinary supplies, retaining the goal across takeover
+and reconnect. Start in a
 peaceful survival test world. Task and Thinking show the actual plan and
 confirmed progress; Memories stores editable personal notes for that world.
 Hold **V** to dictate a goal, then review the transcript before handing over.

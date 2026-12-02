@@ -19,14 +19,14 @@ public final class AutopilotEvents {
     static final KeyMapping TALK=new KeyMapping("key.wayfolk.talk",InputConstants.Type.KEYSYM,GLFW.GLFW_KEY_V,"key.categories.wayfolk");
     private AutopilotEvents() {}
     @SubscribeEvent public static void command(RegisterClientCommandsEvent e) {
-        e.getDispatcher().register(literal("autopilot").executes(c->{Autopilot.INSTANCE.pause("Monitor opened. You have control.");Autopilot.INSTANCE.open();return 1;}));
+        e.getDispatcher().register(literal("autopilot").executes(c->{Autopilot.INSTANCE.open();return 1;}));
     }
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent e) {
         var p=Autopilot.INSTANCE;
         if(e.phase==TickEvent.Phase.START) { p.beforeTick(); return; }
-        while(TAKEOVER.consumeClick()) p.pause("You took control.");
+        while(TAKEOVER.consumeClick()) p.takeControl();
         if(Minecraft.getInstance().player!=null) {
-            while(MONITOR.consumeClick()) { p.pause("Monitor opened. You have control."); p.open(); }
+            while(MONITOR.consumeClick()) p.open();
         }
         try { p.tick(); }
         catch(RuntimeException|LinkageError error) { p.failSafely(error); }
@@ -41,20 +41,19 @@ public final class AutopilotEvents {
     @SubscribeEvent public static void key(InputEvent.Key e) {
         var mc=Minecraft.getInstance(); if(mc.player==null) return;
         var key=InputConstants.getKey(e.getKey(),e.getScanCode());
-        if(TAKEOVER.isActiveAndMatches(key) && e.getAction()==GLFW.GLFW_PRESS) Autopilot.INSTANCE.pause("You took control.");
+        if(TAKEOVER.isActiveAndMatches(key) && e.getAction()==GLFW.GLFW_PRESS) {Autopilot.INSTANCE.takeControl();return;}
         if(mc.screen!=null) return;
         if(TALK.isActiveAndMatches(key)) {
             if(e.getAction()==GLFW.GLFW_PRESS) PilotSpeech.INSTANCE.start();
             if(e.getAction()==GLFW.GLFW_RELEASE) PilotSpeech.INSTANCE.stop();
             return;
         }
-        if(e.getAction()!=GLFW.GLFW_RELEASE && !MONITOR.isActiveAndMatches(key)) Autopilot.INSTANCE.pause("Keyboard input. You have control.");
     }
     @SubscribeEvent public static void mouse(InputEvent.MouseButton.Pre e) {
-        if(Minecraft.getInstance().screen==null && e.getAction()==GLFW.GLFW_PRESS) Autopilot.INSTANCE.pause("Mouse input. You have control.");
+        // Autopilot owns character inputs; mouse buttons operate its free cursor.
     }
     @SubscribeEvent public static void scroll(InputEvent.MouseScrollingEvent e) {
-        if(Minecraft.getInstance().screen==null) Autopilot.INSTANCE.pause("Hotbar input. You have control.");
+        // Scrolling the monitor must not revoke control.
     }
     @SubscribeEvent public static void hud(RenderGuiEvent.Post e) {
         var mc=Minecraft.getInstance(); var p=Autopilot.INSTANCE;

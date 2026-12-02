@@ -94,6 +94,7 @@ minecraft {
                 property 'wayfolk.autopilot.testPort', providers.gradleProperty('autopilotTestPort').getOrElse('25571')
                 property 'wayfolk.autopilot.testModel', providers.gradleProperty('autopilotTestModel').getOrElse('false')
                 property 'wayfolk.autopilot.uiOnly', providers.gradleProperty('autopilotUiOnly').getOrElse('false')
+                property 'wayfolk.autopilot.corrections', providers.gradleProperty('autopilotCorrections').getOrElse('false')
                 args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
                 mods { "${mod_id}" { source sourceSets.autopilotTest } }
             }
