@@ -89,7 +89,10 @@ impersonate a companion or alter inventory directly.
 - Resource discovery stays within 96 horizontal/vertical blocks of the fixed
   goal origin, with six reached areas per work segment and 24 retained areas
   per resource search. Actual walks connect its return graph; visiting two
-  branches does not imply a walking shortcut between them. Once a resource
+  branches does not imply a walking shortcut between them. A spent work
+  segment returns along those routes to its starting point and retains the
+  same goal and search history for later work. Restoring the same execution
+  does not renew its allowance. Once a resource
   site is reached, extraction keeps the existing 40-horizontal/24-vertical
   site domain. Exhausting a search retains the original goal with a concrete
   blocker; it does not establish that the whole world lacks the resource.

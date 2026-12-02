@@ -785,6 +785,23 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   end
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
+  local job=current and current.job and (jobRecord() or {}).id
+  local function endTrip()
+    if not a.trip then a.trip={point={x=me.x,y=me.y,z=me.z,grounded=me.onGround},job=job};save() end
+    local p=a.returnTo
+    local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
+    if not ok then return false,why or 'the known resource trip return is blocked' end
+    a.trip.returned=true;save()
+    return false,'the bounded resource trip ended; the same goal and reached progress are retained at base'
+  end
+  if a.trip and a.trip.returned and a.returning then a.trip=nil;save() end
+  if a.trip then
+    if not a.trip.returned or a.trip.job and a.trip.job==job then return endTrip() end
+    local p=a.trip.point
+    local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
+    if not ok then return false,why or 'the known resource trip re-entry is blocked' end
+    a.search.workHops=0;a.trip=nil;save()
+  end
   -- A tool's own ingredient search can use/fetch a suitable tool, but cannot
   -- replace its enclosing recipe with a recursive second tool recipe.
   local toolInputs=key=='toolAcquisition'
@@ -834,12 +851,21 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     a.search.mineDomain=a.step.mineOrigin;save()
     local advanced,reason,state
     local dig=a.search.dig
-    if not dig or not dig.cells and not dig.pending and (dig.steps or 0)==0 then
+    local committed=dig and (dig.cells or dig.pending or (dig.steps or 0)>0)
+    local triedAccess=committed or (a.search.flatHops or 0)>=2
+    if triedAccess and (a.search.workHops or 0)<mining.explore.hops then
+      advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
+      dig=a.search.dig
+      if not advanced and dig and (dig.cells or dig.pending or (dig.steps or 0)>0) then return false,reason end
+    end
+    if not advanced then
       advanced,reason,state=goalSkills.searchHop(a,a.search,'ore',save,move)
     end
     if not advanced then
-      if state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
-      advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
+      if reason=='segment' then return endTrip() end
+      if state=='unknown' or state=='exhausted' then return false,reason end
+      if not triedAccess then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
+      if reason=='segment' then return endTrip() end
       if not advanced then return false,reason or why end
     end
     jobs.checkpoint({phase='finding resources for accepted request',item=a.step.item,confirmed=a.step.harvested})
