@@ -36,6 +36,9 @@ public class PortalRequestTests {
         run(h,remote,covered,false);
     }
     static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies) {
+        run(h,remote,covered,mineSupplies,false);
+    }
+    static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
@@ -61,7 +64,7 @@ public class PortalRequestTests {
         customTool.setHoverName(net.minecraft.network.chat.Component.literal("Keep custom ignition tool"));
         customTool.setDamageValue(60);
         var worn=new ItemStack(Items.FLINT_AND_STEEL);worn.setDamageValue(63);
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'build_portal',{items={},name=''}) end return true end\n";
+        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'"+(trip?"visit_nether":"build_portal")+"',{items={},name=''}) end return true end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);
         var folk=Folks.get(name);
         folk.getInventory().setItem(0,named.copy());
@@ -76,12 +79,12 @@ public class PortalRequestTests {
             folk.getInventory().setItem(6,workingPick);
         }
         int initialGeneration=ReloadCoordinator.generation();
-        boolean[] sent={false},mid={false},last={false},miningMid={false};int[] generation={0};
+        boolean[] sent={false},mid={false},last={false},miningMid={false},entered={false},tripMid={false};int[] generation={0};
         String owner="11111111-1111-1111-1111-111111111111";
         Runnable dispatch=()->{
             BlockPos s=h.absolutePos(source),t=h.absolutePos(target);
             WayfolkTests.lua(name,"memory.set('storage',{stone={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}},tools={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count=1,delivered=0,ingredientReserve={obsidian=2}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
-            ReloadCoordinator.privateChat(name,42,"Alice","Please build and light a Nether portal at "+t.getX()+", "+t.getY()+", "+t.getZ(),owner);
+            ReloadCoordinator.privateChat(name,42,"Alice",(trip?"Please visit the Nether and return to my departure, using our base at ":"Please build and light a Nether portal at ")+t.getX()+", "+t.getY()+", "+t.getZ(),owner);
             sent[0]=true;
         };
         if(covered) h.onEachTick(()->{
@@ -98,7 +101,12 @@ public class PortalRequestTests {
             String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
             if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported"))
                 h.fail("normal portal request blocked: "+WayfolkTests.lua(name,"return memory.get('requests')[2].error or ''"));
-            h.assertTrue(folk.serverLevel().dimension().equals(Level.OVERWORLD),"construction accidentally entered another dimension");
+            if(!trip)h.assertTrue(folk.serverLevel().dimension().equals(Level.OVERWORLD),"construction accidentally entered another dimension");
+            if(trip&&folk.serverLevel().dimension().equals(Level.NETHER))entered[0]=true;
+            if(trip&&!tripMid[0]&&"true".equals(WayfolkTests.lua(name,"local t=(memory.get('requests')[2] or {}).trip;return t and t.stage=='cooldown' and t.remaining<250 or false"))) {
+                h.assertTrue(entered[0]&&!folk.isChangingDimension(),"cooldown began without completed actual dimension handoff");
+                ReloadCoordinator.request("lua");tripMid[0]=true;
+            }
             if(mineSupplies&&!miningMid[0]&&"true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r.materials and r.materials.obsidian and (r.materials.obsidian.mined or 0)>=4"))) {
                 ReloadCoordinator.request("lua");miningMid[0]=true;
             }
@@ -106,6 +114,12 @@ public class PortalRequestTests {
                 ReloadCoordinator.request("lua");mid[0]=true;
             }
             if(!status.equals("done")) return;
+            if(trip) {
+                h.assertTrue(entered[0]&&tripMid[0]&&folk.serverLevel().dimension().equals(Level.OVERWORLD)&&!folk.isChangingDimension(),"actual Nether visit/return/reload was not observed");
+                var start=h.absolutePos(new BlockPos(3,1,3));
+                h.assertTrue(folk.position().distanceToSqr(new net.minecraft.world.phys.Vec3(start.getX()+.5,start.getY(),start.getZ()+.5))<.15,"trip did not return to actual recorded departure");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r.tripRequested and r.trip.entered and r.trip.returned and r.trip.stage=='complete' and r.trip.remaining==0")),"done receipt lost original round-trip outcome");
+            }
             if(!last[0]) {
                 h.assertTrue(ReloadCoordinator.generation()>initialGeneration,"mid-frame Lua reload not committed");
                 h.getLevel().getServer().saveEverything(true,false,true);
@@ -147,7 +161,7 @@ public class PortalRequestTests {
                 h.assertTrue(h.getBlockState(new BlockPos(14,1,13)).is(Blocks.SUGAR_CANE)&&h.getBlockState(new BlockPos(15,0,13)).is(Blocks.WATER),"adjacent cane root/water changed");
                 h.assertTrue(h.getBlockState(new BlockPos(2,1,13)).is(Blocks.SNOW),"unrelated snow was cleared");
             }
-            org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info("ordinary private request: actual14-frame/6lit; exact14 shared obsidian; reserve2/custom source+carried3/raw2/custom+worn tools retained; ignition wear1/scaffold3 reclaimed/shared dirt reserve8 retained; grounded approach; mid-Lua and terminal save/native reload. STAGED shared supplies, no real-model/main acquisition/travel claim");
+            org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info(trip?"ordinary SAME private visit goal: actual14frame/6lit -> natural Nether entry/supported exit/outside cooldown -> same portal Overworld return/original departure; mid-frame+Nether cooldown+terminal native reload, exact14 supply/ignition1wear/plain2/named3/other private reserve2/clock/scaffold custody retained. STAGED resources/controlled interpretation; no main or hostile expedition claim":"ordinary private request: actual14-frame/6lit; exact14 shared obsidian; reserve2/custom source+carried3/raw2/custom+worn tools retained; ignition wear1/scaffold3 reclaimed/shared dirt reserve8 retained; grounded approach; mid-Lua and terminal save/native reload. STAGED shared supplies, no real-model/main acquisition/travel claim");
             WayfolkTests.despawn(h,name);h.succeed();
         });
     }

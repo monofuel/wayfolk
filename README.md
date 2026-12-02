@@ -84,6 +84,13 @@ Explicitly named sites, coordinates and “here” retain their own site bounds.
 The bot needs safe routes, suitable tools and usable shared storage, and keeps
 the original goal if those prerequisites or the finite search are blocked.
 
+For Nether travel, **“Build and light a portal”** constructs only;
+**“Visit the Nether and return”** requests a short round trip. The companion
+checks a recorded shared portal or prepares one from real supplies, verifies
+supported exit ground and returns to its departure. Missing safe access keeps
+the return obligation open. This is experimental portal travel, not a general
+Nether expedition or a guarantee of survival in hostile terrain.
+
 ## Try it
 
 Wayfolk runs on Forge without requiring other Minecraft mods. Conversation

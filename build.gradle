@@ -538,6 +538,11 @@ tasks.register('testPortalAcquisition') {
 }
 tasks.named('check') { dependsOn 'testPortalAcquisition' }
 
+tasks.register('testPortalTravel', Exec) {
+    commandLine 'bash', '-c', 'for mode in complete cold stop reuse lower_exit unknown wrong_return blocked_exit; do nim r native/tests/test_portal_travel.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testPortalTravel' }
+
 tasks.register('testPrivateChat', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_private_chat.nim'
 }

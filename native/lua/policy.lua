@@ -20,6 +20,7 @@ local INTENTS = {
   build_road = "build, finish, widen or repair the road/path connecting the shared base to a named existing building or farm, including a connection already recorded complete; inspect its actual surface and verify the walking lanes as part of that requested road work, not another building or farm chore",
   build_farm = "build and plant a NEW small wheat farm at the speaker's requested location and connect its road",
   build_portal = "build and light a NEW shared Nether portal from real ordinary obsidian and ignition supplies at the requested safe site; this constructs a frame and verifies its safe approach, not travel through it",
+  visit_nether = "explicitly visit the Nether and return to the departure; reuse a verified shared portal or prepare one, enter naturally, find supported exit ground and return through the arrival portal",
   build_pasture = "build a secure fenced communal pasture with a two-gate entrance, a feed chest and room for a modest group of cows, sheep and chickens; lead observed free-roaming animals through ordinary movement and food, preserving named, tethered and protected animals; completion needs all three species actually enclosed, not empty pens or breeding",
   maintain_base = "tend existing farms: harvest mature wheat and upper sugar-cane blocks, preserve cane roots and water, replant wheat and collect/store the yield; organize storage and keep the base supplied",
   prepare_survival = "retrieve and EQUIP existing shared iron armor, hold a healthy shared weapon and carry food for hostile-mob survival; this equips the bot rather than crafting or delivering a new set",
@@ -877,7 +878,7 @@ local function requestLabel(request)
     storage_building="the requested storage building and its road",farm_building="the requested farm and its road",
     smelt_iron="the requested iron",iron_pickaxe="the requested iron pickaxe",torches="the requested torches",
     name="the requested name change",survival="equipping armor and preparing a weapon and food",
-    portal="building and lighting the requested Nether portal",wood="gathering wood and replanting trees",pasture="building and stocking the cow, sheep and chicken pasture",
+    portal=request.tripRequested and "visiting the Nether and returning" or "building and lighting the requested Nether portal",wood="gathering wood and replanting trees",pasture="building and stocking the cow, sheep and chicken pasture",
     structure="building the requested geometric structure",
     mine_ore="mining "..crafting.label(request.item or "ore").." at "..(request.placeName or "the requested place")})[request.kind] or "the requested work"
 end
@@ -2811,15 +2812,15 @@ local function requestJob(payload)
   end
   if request.kind=="mine_ore" then return mineRequestJob(request) end
   if request.kind=='portal' then
-    local ok,reason=portal.run(request)
+    local ok,reason=(request.tripRequested and goalSkills.visitPortal or portal.run)(request)
     request=loadRequest(request.id)
     request.status,request.error=ok and 'done' or 'blocked',reason
     if not ok then request.retryAt,request.blockedAt=tick+6000,tick end
     local p=request.portal
-    local notice=ok and ('The Nether portal is built and lit at '..p.x..', '..p.y..', '..p.z..', with its approach checked.') or
-      ('The portal is unfinished: '..tostring(reason)..'.')
+    local notice=ok and (request.tripRequested and 'I entered the Nether and returned through the observed portal to my departure.' or ('The Nether portal is built and lit at '..p.x..', '..p.y..', '..p.z..', with its approach checked.')) or
+      ((request.tripRequested and 'The Nether visit and return is unfinished: ' or 'The portal is unfinished: ')..tostring(reason)..'.')
     if request.notice~=notice then request.notice=notice;say(request.sender..', '..notice) end
-    if ok then
+    if ok and not request.tripRequested then
       local registry=settlement.get();registry.buildings[request.buildingId].state='complete';memory.set('settlement',registry)
     end
     saveRequest(request);return true
@@ -3487,7 +3488,7 @@ end
 -- coordinates and HERE already have their own captured, server-side target.
 local function namedSiteError(chat,choice,details)
   if choice~="mine_ore" and choice~="place_chests" and choice~="build_house" and
-      choice~="build_storage" and choice~="build_farm" and choice~="build_pasture" and choice~="build_portal" and choice~="build_structure" then return nil end
+      choice~="build_storage" and choice~="build_farm" and choice~="build_pasture" and choice~="build_portal" and choice~="visit_nether" and choice~="build_structure" then return nil end
   if chat.target or chat.targetError or deictic(requestText(chat,choice)) then return nil end
   local name=type(details)=="table" and type(details.name)=="string" and details.name or ""
   if name=="" then return nil end
@@ -4225,20 +4226,27 @@ function on_decision(key, choice, details)
     if enqueueRequest(chat,order) then say("I'll use our existing chests and place "..(order.count==2 and "a double chest" or crafting.quantity("chest",order.count)).." in the requested spot.") end
     return
   end
-  if choice=='build_portal' then
+  if choice=='build_portal' or choice=='visit_nether' then
     local target,locationSource,question=requestedPlace(chat,details,true)
     if question then askClarification(chat,question);return end
     if not target then
       local home=memory.get('house')
       if home then target={x=(home.x0+home.x1)/2,y=home.floorY+1,z=(home.z0+home.z1)/2};locationSource='shared base survey' end
     end
+    if not target and choice=='visit_nether' then target={x=me.x,y=me.y,z=me.z};locationSource='current observed area' end
     if not target then say('I need an observed base or a stated location before choosing a safe portal site.');return end
     for _,r in ipairs(memory.get('requests') or {}) do
-      if r.kind=='portal' and requestActive(r) then say("I'm keeping the existing portal request and its progress.");return end
+      if r.kind=='portal' and not not r.tripRequested==(choice=='visit_nether') and sameScope(chat,r) and requestActive(r) then
+        if not heldByStop(chat) then
+          r.retryAt=tick;saveRequest(r)
+          if mode~='idle' then tasks.cancel();setMode('idle','continuing the same portal request') end
+        end
+        say("I'm keeping the existing portal request and its progress.");return
+      end
     end
-    if enqueueRequest(chat,{kind='portal',target={x=target.x,y=target.y,z=target.z},exact=locationSource=='explicit coordinates',
+    if enqueueRequest(chat,{kind='portal',tripRequested=choice=='visit_nether' or nil,target={x=target.x,y=target.y,z=target.z},exact=locationSource=='explicit coordinates',
         locationSource=locationSource,source=requestSource(chat)}) then
-      say("I'll check the site and actual shared supplies before building and lighting the portal.")
+      say(choice=='visit_nether' and "I'll verify a usable portal, visit the Nether and return." or "I'll check the site and actual shared supplies before building and lighting the portal.")
     end
     return
   end
@@ -4775,7 +4783,7 @@ function update()
       jobs.start("survival_watch")
     elseif memory.get("__job") and (not memory.get("job") or memory.get("__job").kind=="request") and not memory.get("cleanup_blocked") then
       jobs.start("cleanup")
-    elseif mode == "idle" then
+    elseif mode == "idle" and not goalSkills.portalTripPending() then
       if memory.get("job") == "wood" then
         jobs.start("wood")
       elseif memory.get("job") == "house" then

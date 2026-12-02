@@ -1449,3 +1449,218 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
   end
   return deficit<=0,deficit>0 and ('need '..deficit..' more ordinary '..crafting.label(item)..' in usable shared storage') or nil
 end
+-- Explicit portal contact follows a real Minecraft path. Ordinary navigation
+-- keeps treating portal membranes as unsuitable destinations; only this short
+-- observed frame crossing uses normal move/jump inputs through those cells.
+
+function goalSkills.enterPortal(f,dimension,deadline)
+  if type(f)~='table' or (f.axis~='x' and f.axis~='z') or
+      math.type(f.x)~='integer' or math.type(f.y)~='integer' or math.type(f.z)~='integer' or
+      type(dimension)~='string' or type(deadline)~='number' or tick>=deadline then
+    return false,'need an observed portal frame and remaining approach time'
+  end
+  local function at(u,v) return f.x+(f.axis=='x' and u or 0),f.y+v,f.z+(f.axis=='z' and u or 0) end
+  local function within(x,y,z)
+    local u=f.axis=='x' and x-f.x or z-f.z
+    return (f.axis=='x' and z==f.z or f.axis=='z' and x==f.x) and u>=0 and u<=1 and y>=f.y and y<=f.y+2
+  end
+  local view,why=inspectSurvival()
+  if not view or view.dimension~=dimension then return false,why or 'the portal approach dimension changed' end
+  if tick>=deadline then return false,'the portal approach time expired' end
+  if distanceTo(f.x+.5,f.z+.5)>6 or math.abs(me.y-f.y)>3 then return false,'need a nearby supported portal approach first' end
+  local site=Site.new()
+  if not site:scan(f.x-3,f.y-2,f.z-3,f.x+(f.axis=='x' and 4 or 3),f.y+4,f.z+(f.axis=='z' and 4 or 3)) then
+    return false,'the portal frame observation is unavailable'
+  end
+  for u=0,1 do
+    for v=0,2 do local x,y,z=at(u,v);if site:get(x,y,z)~='nether_portal' then return false,'the observed portal is no longer lit' end end
+    for _,v in ipairs({-1,3}) do local x,y,z=at(u,v);if site:get(x,y,z)~='obsidian' then return false,'the observed portal frame changed' end end
+  end
+  for _,u in ipairs({-1,2}) do for v=0,2 do
+    local x,y,z=at(u,v);if site:get(x,y,z)~='obsidian' then return false,'the observed portal side changed' end
+  end end
+  if tick>=deadline then return false,'the portal approach time expired' end
+  jobs.checkpoint({phase='approaching the observed Nether portal'})
+  if tick>=deadline then return false,'the portal approach time expired' end
+  local path;path,why=minecraftPath(f.x+.5,f.z+.5,.2,nil,f.y)
+  if not path or not path.reached then return false,why or 'no complete Minecraft path into the portal' end
+  local contact=false
+  for _,n in ipairs(path.nodes or {}) do
+    if tick>=deadline then return false,'the portal approach time expired' end
+    local nx,ny,nz=math.floor(n.x),math.floor(n.y+.01),math.floor(n.z)
+    if not site:get(nx,ny-1,nz) then return false,'the portal path leaves the observed approach' end
+    if site:get(nx,ny,nz)=='nether_portal' or site:get(nx,ny+1,nz)=='nether_portal' then
+      if not within(nx,ny,nz) or not within(nx,ny+1,nz) then return false,'the path touches another portal or its upper edge' end
+      local untilTick=math.min(deadline,tick+180)
+      local lastRead=tick-5
+      while distanceTo(n.x,n.z)>.2 or not me.onGround or math.abs(me.y-n.y)>.2 do
+        if tick>=untilTick then return false,'the observed portal step did not finish in time' end
+        local bx,by,bz=me.x,me.y,me.z
+        jobs.checkpoint({phase='walking through the observed Nether portal'})
+        if tick>=untilTick then return false,'the portal approach time expired' end
+        if (me.x-bx)^2+(me.z-bz)^2>.2^2 or math.abs(me.y-by)>.2 then return false,'the portal path changed after a checkpoint' end
+        if blocks.name(0,0,0)=='nether_portal' and within(math.floor(me.x),math.floor(me.y),math.floor(me.z)) then contact=true end
+        if tick-lastRead>=5 then
+          view,why=inspectSurvival();lastRead=tick
+          if not view then return false,why end
+          if view.dimension~=dimension then return contact,'dimension changed during portal contact' end
+        end
+        if tick>=untilTick then return false,'the portal approach time expired' end
+        local dx,dy,dz=nx-math.floor(me.x),ny-math.floor(me.y),nz-math.floor(me.z)
+        if blocks.name(dx,dy-1,dz)~='obsidian' or blocks.name(dx,dy,dz)~='nether_portal' or blocks.name(dx,dy+1,dz)~='nether_portal' then
+          return false,'the portal step no longer has its observed frame and support'
+        end
+        lookAt(n.x,me.y+EYE_HEIGHT,n.z);move(math.min(1,distanceTo(n.x,n.z)*2),0)
+        if n.y>me.y+.2 and me.onGround then jump() end
+        coroutine.yield()
+      end
+      contact=true
+    else
+      local ok;ok,why=goTo(n.x,n.z,.2,math.min(180,deadline-tick),n.y)
+      if not ok then return false,why or 'the ordinary portal approach is blocked' end
+    end
+  end
+  return contact,contact and 'actual portal contact' or 'the path did not reach the observed portal'
+end
+
+-- An explicitly requested short Nether visit returns through the observed
+-- arrival frame. Build-only requests never enter it. Coordinates are scoped
+-- to their actual dimension; received portal cells are not hidden targets.
+local function tripDimension()
+  local view,why=inspectSurvival()
+  return view and view.dimension,why
+end
+local function tripFrame()
+  local cells,why=findBlocks('nether_portal',6)
+  if not cells then return nil,why or 'the arrival portal observation is unavailable' end
+  local lo,hi
+  for _,p in ipairs(cells) do
+    if not lo then lo={x=p.x,y=p.y,z=p.z};hi={x=p.x,y=p.y,z=p.z}
+    else for _,k in ipairs({'x','y','z'}) do lo[k]=math.min(lo[k],p[k]);hi[k]=math.max(hi[k],p[k]) end end
+  end
+  if not lo or #cells~=6 or hi.y-lo.y~=2 then return nil,'need one fully observed six-cell arrival portal' end
+  local axis=hi.x-lo.x==1 and hi.z==lo.z and 'x' or hi.z-lo.z==1 and hi.x==lo.x and 'z'
+  if not axis then return nil,'the arrival portal orientation is ambiguous' end
+  lo.axis=axis;return lo
+end
+local function tripExit(f)
+  local site=Site.new()
+  if not site:scan(f.x-2,f.y-2,f.z-2,f.x+3,f.y+2,f.z+3) then return false,'the portal exit terrain is unavailable' end
+  local deadline=tick+600
+  local exits=f.axis=='x' and {{f.x,f.z-1},{f.x,f.z+1},{f.x+1,f.z-1},{f.x+1,f.z+1}} or
+    {{f.x-1,f.z},{f.x+1,f.z},{f.x-1,f.z+1},{f.x+1,f.z+1}}
+  for _,p in ipairs(exits) do
+    -- A constructed frame stands one block above its surrounding floor;
+    -- a generated arrival platform may be level with the opening's feet.
+    for y=f.y,f.y-1,-1 do
+    if tick>=deadline then return false,'the supported portal exit time expired' end
+    if mining.standable(site,p[1],y,p[2]) then
+      local reached=goTo(p[1]+.5,p[2]+.5,.15,deadline-tick,nil,y)
+      if reached and me.onGround and math.abs(me.y-y)<=.2 and distanceTo(p[1]+.5,p[2]+.5)<=.2 and
+          blocks.name(0,0,0)~='nether_portal' then return true end
+    end
+    end
+  end
+  return false,'no observed supported exit from the portal was actually reached'
+end
+local function tripCross(f,from,to)
+  local dim,why=tripDimension()
+  if dim==to then return true end
+  if dim~=from then return false,why or 'the trip dimension is not the expected portal side' end
+  local ok;ok,why=goalSkills.enterPortal(f,from,tick+600)
+  if not ok then return false,why end
+  for _=1,120 do
+    dim,why=tripDimension()
+    if dim==to then return true end
+    if dim~=from then return false,why or 'the portal led to an unexpected dimension' end
+    jobs.checkpoint({phase='waiting for the actual portal dimension transition'})
+    coroutine.yield()
+  end
+  return false,'no natural portal dimension transition was observed'
+end
+function goalSkills.portalTripPending()
+  for _,r in ipairs(memory.get('requests') or {}) do
+    if r.trip and not r.trip.returned and (r.trip.entered or r.trip.stage~='prepare') then return true end
+  end
+  return false
+end
+function goalSkills.visitPortal(r)
+  local dim,why=tripDimension()
+  if not dim then return false,why or 'the current dimension is unknown' end
+  if not r.trip then
+    if dim~='minecraft:overworld' then return false,'start this round trip from the observed Overworld base' end
+    r.trip={stage='prepare',home=goalPoint()};portal.save(r)
+  end
+  local t=r.trip
+  if t.stage=='prepare' then
+    if dim~='minecraft:overworld' then return false,'the portal preparation dimension changed' end
+    -- Reuse a completed shared portal from this bot's actual records without
+    -- taking its material receipt or editing/rebuilding somebody's frame.
+    for _,old in ipairs(memory.get('requests') or {}) do
+      if old.id~=r.id and old.kind=='portal' and old.status=='done' and old.portal and old.portal.lit and
+          distanceTo(old.portal.x,old.portal.z)<=48 and math.abs(me.y-old.portal.y)<=12 then
+        local p=old.portal
+        if goTo(p.x+1.5,p.z-1.5,.15,600,nil,p.y) and portal.verify(old) then
+          t.entry={x=p.x+1,y=p.y+1,z=p.z,axis='x'};break
+        end
+      end
+    end
+    if not t.entry then
+      local ok;ok,why=portal.run(r)
+      if not ok then return false,why end
+      for _,latest in ipairs(memory.get('requests') or {}) do if latest.id==r.id then r=latest;break end end
+      t=r.trip
+      local p=r.portal
+      t.entry={x=p.x+1,y=p.y+1,z=p.z,axis='x'}
+      local registry=settlement.get();registry.buildings[r.buildingId].state='complete';memory.set('settlement',registry)
+    end
+    t.stage='outbound';portal.save(r)
+  end
+  if t.stage=='outbound' then
+    if dim=='minecraft:overworld' then
+      local f=t.entry
+      if not goTo(f.x+.5,f.z-1.5,.15,600,nil,f.y-1) then return false,'the recorded portal approach is not reachable' end
+    end
+    local ok;ok,why=tripCross(t.entry,'minecraft:overworld','minecraft:the_nether')
+    if not ok then return false,why end
+    t.entered=true;t.stage='arrival';portal.save(r)
+  end
+  if t.stage=='arrival' or t.stage=='cooldown' then
+    dim,why=tripDimension()
+    if dim~='minecraft:the_nether' then return false,why or 'the observed Nether arrival dimension changed' end
+    if not t.arrival then
+      t.arrival,why=tripFrame()
+      if not t.arrival then return false,why end
+      portal.save(r)
+    end
+    local ok;ok,why=tripExit(t.arrival)
+    if not ok then return false,why end
+    if t.stage=='arrival' then t.remaining=320;t.stage='cooldown';portal.save(r) end
+    -- Remaining actual outside ticks are durable; wall-clock jumps/reloads
+    -- cannot prematurely declare vanilla cooldown complete. A partial five
+    -- tick interval can only be repeated conservatively after interruption.
+    while t.remaining>0 do
+      jobs.checkpoint({phase='outside the portal before the requested return',remaining=t.remaining})
+      dim,why=tripDimension()
+      if dim~='minecraft:the_nether' or blocks.name(0,0,0)=='nether_portal' then return false,why or 'the safe outside cooldown position changed' end
+      local elapsed=math.min(5,t.remaining);waitTicks(elapsed)
+      t.remaining=t.remaining-elapsed;portal.save(r)
+    end
+    t.stage='return';portal.save(r)
+  end
+  if t.stage=='return' then
+    local ok;ok,why=tripCross(t.arrival,'minecraft:the_nether','minecraft:overworld')
+    if not ok then return false,why end
+    t.stage='home';portal.save(r)
+  end
+  if t.stage=='home' then
+    dim,why=tripDimension()
+    if dim~='minecraft:overworld' then return false,why or 'the return dimension is not the Overworld' end
+    local ok;ok,why=tripExit(t.entry)
+    if not ok then return false,why end
+    if not goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) or not me.onGround or
+        math.abs(me.y-t.home.y)>.3 or distanceTo(t.home.x,t.home.z)>.35 then return false,'the final supported route back to the recorded departure is blocked' end
+    t.returned=true;t.stage='complete';portal.save(r)
+  end
+  return t.entered==true and t.returned==true
+end
