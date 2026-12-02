@@ -108,8 +108,9 @@ public class CraftAcquisitionTests {
         }
         var namedLog=named(Items.OAK_LOG,1,"Keep personal bootstrap log");
         if(woodBootstrap) {if(!timber)stock.setItem(5,new ItemStack(Items.OAK_LOG));folk.getInventory().setItem(7,namedLog.copy());}
+        var namedAxe=named(Items.STONE_AXE,1,"Keep personal forestry axe");
         if(timber) {
-            folk.getInventory().setItem(6,new ItemStack(Items.STONE_AXE));folk.getInventory().setItem(8,new ItemStack(Items.OAK_SAPLING,2));
+            destination.setItem(0,namedAxe.copy());destination.setItem(1,new ItemStack(Items.STONE_AXE));folk.getInventory().setItem(8,new ItemStack(Items.OAK_SAPLING,2));
             h.setBlock(18,0,6,Blocks.GRASS_BLOCK);
             for(int y=1;y<=4;y++)h.setBlock(18,y,6,Blocks.OAK_LOG);
             for(int x=17;x<=19;x++)for(int z=5;z<=7;z++)if(x!=18||z!=6)h.setBlock(x,4,z,Blocks.OAK_LEAVES);
@@ -179,12 +180,13 @@ public class CraftAcquisitionTests {
             }
             if(timber) {
                 h.assertTrue(timberReload[0],"owned timber cut was not actually interrupted");
+                h.assertTrue(ItemStack.matches(destination.getItem(0),namedAxe)&&plain(destination,Items.STONE_AXE)==0,"shared ordinary axe was not fetched exactly once or named axe moved");
                 h.assertBlockPresent(Blocks.OAK_SAPLING,new BlockPos(18,1,6));
                 for(int y=2;y<=4;y++)h.assertBlockPresent(Blocks.AIR,new BlockPos(18,y,6));
                 h.assertTrue(plain(stock,Items.OAK_LOG)+plain(folk.getInventory(),Items.OAK_LOG)==2,"four tree logs minus two actual recipe inputs not conserved");
                 h.assertTrue(folk.getInventory().items.stream().anyMatch(v->v.is(Items.STONE_AXE)&&!v.hasCustomHoverName()&&v.getDamageValue()==4),"four actual trunk axe uses not retained");
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local l=memory.get('forestry_ledger');return l and l.felled==1 and l.planted==1 and forestry.pendingCut()==nil and memory.get('requests')[2].toolPreparation==nil")),"timber/replant/tool ownership was not settled");
-                System.out.println("PASS same private iron goal from natural timber: four actual trunk breaks/replant -> two ordinary log recipes -> wood/stone/iron tool progression; no supplied ordinary logs/sticks, original named/reserved/private receipts retained through owned-cut reload");
+                System.out.println("PASS same private iron goal from natural timber: four actual trunk breaks/replant -> two ordinary log recipes -> wood/stone/iron tool progression; shared plain axe fetched with named source axe retained, no supplied ordinary logs/sticks, original named/reserved/private receipts retained through owned-cut reload");
             }
             if(sharedBasic)h.assertTrue(plain(destination,Items.WOODEN_PICKAXE)==0,"stored prerequisite was not fetched or was duplicated");
             if(quarryTool) {

@@ -1236,11 +1236,16 @@ local function finishToolTimber(work)
     end
   end
   if not cut or cut.phase=='cutting' then
-    tools.arrange('axe')
-    local axe=bestTool('axe')
-    if not axe or tools.carriedCondition(axe)~='healthy' or storage.requestedOutstanding(axe.item,true)>0 then
-      return false,'need a healthy unreserved ordinary axe to finish the tool timber'
+    local function usable()
+      tools.observe();local axe=bestTool('axe')
+      return axe and tools.carriedCondition(axe)=='healthy' and storage.requestedOutstanding(axe.item,true)==0
     end
+    if not usable() then
+      local ok,why=tools.fetchHealthy('axe',function(name) return storage.requestedOutstanding(name,true)==0 end)
+      if not ok then return false,why or 'need a healthy unreserved ordinary axe to finish the tool timber' end
+    end
+    tools.arrange('axe')
+    if not usable() then return false,'the required ordinary axe is no longer available' end
   end
   local got,why,pending,felled
   if cut then got,why,pending,felled=forestry.finishCut()
@@ -1260,7 +1265,7 @@ local function prepareToolTimber(item,work,available,owner)
   if item~='wooden_pickaxe' or work.timber then return false end
   if forestry.pendingCut() then return false,'another forestry cut is unfinished' end
   local axe=bestTool('axe')
-  if not axe or tools.carriedCondition(axe)~='healthy' or storage.requestedOutstanding(axe.item,true)>0 then return false,'need a healthy unreserved ordinary axe to gather the tool timber' end
+  if (not axe or tools.carriedCondition(axe)~='healthy' or storage.requestedOutstanding(axe.item,true)>0) and #storage.chests('tools')==0 then return false,'need a healthy unreserved ordinary axe or known shared Tools storage to gather the tool timber' end
   local seen,checked={},0
   for _,b in ipairs(findBlocks('*_log',24) or {}) do
     local key=b.x..','..b.z

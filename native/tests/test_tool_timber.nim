@@ -1,7 +1,7 @@
 ## Typed recipe/task controls; actual tree felling/replanting is a separate GameTest.
 import std/[os,osproc,strutils],bridge,policy
 if paramCount()==0:
- for mode in ["complete","interrupted","stocked","protected","saplings","mixed","reserved","reserved_axe","axe","absent","unrelated"]:
+ for mode in ["complete","interrupted","stocked","stored_axe","cold_axe","protected","saplings","mixed","reserved","reserved_axe","axe","absent","unrelated"]:
   let p=startProcess(getAppFilename(),args=[mode],options={poParentStreams})
   let code=p.waitForExit();p.close();doAssert code==0,"tool timber " & mode
  quit(0)
@@ -28,6 +28,17 @@ local function refresh()
 end
 inspectInventory=function() return {items=memory.get('timber_stock')} end
 storage.census=function() return {},{} end
+tools.fetchHealthy=function(kind,allow)
+ memory.set('timber_tool_fetches',(memory.get('timber_tool_fetches') or 0)+1)
+ if caseMode~='stored_axe' and caseMode~='cold_axe' then return false,'no shared axe' end
+ assert(kind=='axe' and allow('stone_axe'))
+ local meta=memory.get('timber_stock');assert(meta[3].count==0,'fetched an unneeded axe')
+ meta[3].count=1;memory.set('timber_stock',meta);memory.set('timber_tool_moved',1);refresh()
+ if caseMode=='cold_axe' and not memory.get('timber_released') then reloadRequested=true;jobs.checkpoint({phase='controlled observed shared axe withdrawn'}) end
+ return true
+end
+local chests=storage.chests
+storage.chests=function(category) if category=='tools' and (caseMode=='stored_axe' or caseMode=='cold_axe') then return {{x=1,y=64,z=0}} end;return chests(category) end
 findCraftingTable=function() return {x=1,y=64,z=0} end;approachCraftingTable=function() return true end
 local function recipe(item,n,input)
  local slots={};for name,count in pairs(input) do for _=1,count do slots[#slots+1]={constraint={item='minecraft:'..name},candidates={name},remainders={}} end end
@@ -76,7 +87,7 @@ doAssert setPolicy("Probe",Fixture)==""
 discard lua("""
 memory.set('timber_stock',{{slot=0,item='oak_log',count=1,custom=true,damage=0,maxDamage=0},
  {slot=1,item='oak_sapling',count=2,custom=caseMode=='saplings',damage=0,maxDamage=0},
- {slot=2,item='stone_axe',count=1,custom=false,damage=caseMode=='axe' and 130 or 0,maxDamage=131},
+ {slot=2,item='stone_axe',count=(caseMode=='stored_axe' or caseMode=='cold_axe') and 0 or 1,custom=false,damage=caseMode=='axe' and 130 or 0,maxDamage=131},
  {slot=3,item='oak_planks',count=8,custom=false,damage=0,maxDamage=0}})
 if caseMode=='stocked' then local m=memory.get('timber_stock');m[#m+1]={slot=#m,item='oak_log',count=4,custom=false,damage=0,maxDamage=0};memory.set('timber_stock',m) end
 if caseMode=='mixed' then local m=memory.get('timber_stock');m[#m+1]={slot=#m,item='oak_sapling',count=1,custom=true,damage=0,maxDamage=0};memory.set('timber_stock',m) end
@@ -89,16 +100,17 @@ jobs.start('request',{id=41})
 for _ in 0..<100:
  step()
  if lua("jobs.paused or memory.get('timber_result')~=nil")=="true":break
-if mode=="interrupted":
- doAssert lua("jobs.paused and memory.get('timber_felled')==1 and select(2,jobs.toolPreparation()).timber~=nil")=="true","no retained actual checkpoint"
+if mode in ["interrupted","cold_axe"]:
+ doAssert lua("jobs.paused and (caseMode=='cold_axe' and memory.get('timber_felled')==nil or caseMode=='interrupted' and memory.get('timber_felled')==1) and select(2,jobs.toolPreparation()).timber~=nil")=="true","no retained actual checkpoint"
  let saved=policy.exportState();policy.shutdown();policy.importState(saved)
  while not restoreStep():discard
  discard lua("memory.set('timber_released',true);reloadRequested=false")
  for _ in 0..<100:step()
 echo lua("local r=memory.get('timber_result') or {};return caseMode..':ok='..tostring(r.ok)..':fell='..tostring(memory.get('timber_felled'))..':why='..tostring(r.why)")
-let expected=if mode in ["complete","interrupted","stocked"]:"true" else:"false"
+let expected=if mode in ["complete","interrupted","stocked","stored_axe","cold_axe"]:"true" else:"false"
 doAssert lua("local r=memory.get('timber_result');return r and r.ok==" & expected & " and memory.get('timber_stock')[1].count==1 and memory.get('requests')[1].outputs[1].item=='iron_pickaxe' and memory.get('requests')[1].outputs[1].delivered==0 and memory.get('requests')[2].retryClock==123456 and memory.get('__transfer')==nil")=="true","timber prerequisite/original goal/custody failed"
-if mode in ["complete","interrupted","stocked"]:
+if mode in ["stored_axe","cold_axe"]:doAssert lua("memory.get('timber_tool_moved')==1 and memory.get('timber_tool_fetches')==1")=="true","shared axe was repeated or skipped"
+if mode in ["complete","interrupted","stocked","stored_axe","cold_axe"]:
  doAssert lua("tools.observe();return (caseMode=='stocked' or memory.get('timber_felled')==1 and memory.get('timber_planted')) and crafting.plainCount('wooden_pickaxe')==1 and crafting.plainCount('oak_planks')==11 and memory.get('requests')[1].toolPreparation==nil")=="true","timber repeated or not confirmed"
 else:
  doAssert lua("memory.get('timber_felled')==nil and not memory.get('timber_planted')")=="true","negative harvested a tree"
