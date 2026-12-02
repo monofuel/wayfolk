@@ -840,6 +840,10 @@ tasks.register('testResourceTripReload', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_resource_trip_reload.nim'
 }
 tasks.named('check') { dependsOn 'testResourceWorkSegments', 'testResourceTripReload' }
+tasks.register('testUncutResourceAccess', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_uncut_resource_access.nim'
+}
+tasks.named('check') { dependsOn 'testUncutResourceAccess' }
 
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'

@@ -856,7 +856,19 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     if triedAccess and (a.search.workHops or 0)<mining.explore.hops then
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
       dig=a.search.dig
-      if not advanced and dig and (dig.cells or dig.pending or (dig.steps or 0)>0) then return false,reason end
+      if not advanced and dig then
+        -- Planned cells alone are not an issued cut. Retain every ambiguous
+        -- action/opened face/reached step, but let an untouched refused plan
+        -- yield to a genuinely observed open passage.
+        if dig.pending or (dig.steps or 0)>0 or next(dig.opened or {}) then return false,reason end
+        if dig.cells then
+          local p=dig.destination
+          if not p then return false,'the retained access plan has no observed destination' end
+          dig.attempted=dig.attempted or {}
+          dig.attempted[math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z)]=true
+          dig.cells,dig.index,dig.destination,dig.stand=nil,nil,nil,nil;save()
+        end
+      end
     end
     if not advanced then
       advanced,reason,state=goalSkills.searchHop(a,a.search,'ore',save,move)

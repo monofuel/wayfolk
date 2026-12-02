@@ -19,10 +19,14 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class ResourceWorkSegmentTests {
     @GameTest(template="empty16",timeoutTicks=12000)
     public static void sameResourceGoalReturnsWorksAtBaseReloadsAndContinuesItsReachedPassage(GameTestHelper h) {
+        exercise(h,false);
+    }
+
+    static void exercise(GameTestHelper h,boolean refuseUncutAccess) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         for(int x=0;x<=76;x++)for(int z=0;z<=8;z++) {
-            h.setBlock(x,-1,z,Blocks.BEDROCK);h.setBlock(x,0,z,Blocks.STONE);
+            h.setBlock(x,-1,z,refuseUncutAccess?Blocks.STONE:Blocks.BEDROCK);h.setBlock(x,0,z,Blocks.STONE);
             for(int y=1;y<=8;y++)h.setBlock(x,y,z,(x>0&&x<76&&(z==4||x<=10&&z>=2&&z<=6))?Blocks.AIR:Blocks.BEDROCK);
             h.setBlock(x,9,z,Blocks.BEDROCK);
         }
@@ -33,9 +37,11 @@ public class ResourceWorkSegmentTests {
         var building=(Container)h.getBlockEntity(buildingPos);
         wood.setItem(0,new ItemStack(Items.OAK_PLANKS,16));
         var owner=NewOwnerWoodTests.player(h,"Rs"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,3));
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;wallClock=function() return 1796000000+tick/20 end;"+
+        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;wallClock=function() return 1796000000+math.floor(tick/20) end;"+
             "decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then local chest=false;for _,c in ipairs(memory.get('pending_chats') or {}) do if c.key==key then chest=c.text:find('chest',1,true)~=nil end end;"+
             "if chest then on_decision(key,'craft_items',{items={{item='chest',count=1}}}) else on_decision(key,'mine_ore',{items={{item='diamond',count=1}}}) end end return true end\n";
+        if(refuseUncutAccess) policy+="local observedBlock=inspectBlock;inspectBlock=function(x,y,z) local v,why=observedBlock(x,y,z);"+
+            "if v and v.block=='stone' and y=="+h.absolutePos(new BlockPos(0,0,0)).getY()+" then v.visible=false;memory.set('fixture_refused_access',(memory.get('fixture_refused_access') or 0)+1) end;return v,why end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         var namedDiamond=new ItemStack(Items.DIAMOND,2);namedDiamond.setHoverName(Component.literal("Keep personal diamonds"));
         var namedTool=new ItemStack(Items.IRON_PICKAXE);namedTool.setHoverName(Component.literal("Keep personal pickaxe"));
@@ -78,9 +84,16 @@ public class ResourceWorkSegmentTests {
             h.assertTrue(wood.countItem(Items.OAK_PLANKS)+WayfolkTests.count(name,Items.OAK_PLANKS)==8&&building.countItem(Items.CHEST)==1,"independent actual base craft or other material reserve changed: wood="+wood.countItem(Items.OAK_PLANKS)+", chest="+building.countItem(Items.CHEST)+", carriedPlanks="+WayfolkTests.count(name,Items.OAK_PLANKS));
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedDiamond)).mapToInt(ItemStack::getCount).sum()==2&&folk.getInventory().items.stream().anyMatch(s->ItemStack.matches(s,namedTool)),"custom stock changed");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==1)&&WayfolkTests.count(name,Items.TORCH)==4,"actual tool/unrelated supply conservation failed");
+            if(refuseUncutAccess) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"(memory.get('fixture_refused_access') or 0)>0")),"the controlled access refusal was never exercised");
+                for(int x=0;x<=76;x++)for(int z=0;z<=8;z++) {
+                    h.assertBlockPresent(Blocks.STONE,new BlockPos(x,0,z));h.assertBlockPresent(Blocks.STONE,new BlockPos(x,-1,z));
+                }
+            }
             String actor=owner.getUUID().toString();
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local other,r,c=table.unpack(memory.get('requests'));local a=r.discovery;local first=memory.get('fixture_first_trip');return r.id==35 and r.kind=='mine_ore' and r.item=='diamond' and r.count==1 and r.actor=='"+actor+"' and r.recipient=='"+actor+"' and r.source.text=='Mine one diamond' and a.origin.x==first.origin.x and a.origin.y==first.origin.y and a.origin.z==first.origin.z and first.harvested==0 and #a.search.visited>first.visited and #a.search.visited<=24 and a.search.workHops<=6 and a.trip==nil and a.returned and a.step.breaks==1 and a.step.harvested==1 and r.yield.diamond==1 and r.stored.diamond==1 and c.id==36 and c.status=='done' and c.outputs[1].item=='chest' and c.outputs[1].delivered==1 and other.retryClock==memory.get('fixture_other_clock') and other.outputs[1].delivered==0 and memory.get('__transfer')==nil")),"same receipt/domain/history/private route/other work changed");
             System.out.println("PASS actual bounded resource trips: first six-hop search -> grounded original base return -> ordinary separate chest craft/reload -> SAME accepted mining receipt through known reentry/new frontier -> one fresh ore/toolwear/pickup reload/store; original plain2/named2/other8planks/private clocks retained. Controlled interpretation/tick clock, not live-main acceptance");
+            if(refuseUncutAccess) System.out.println("PASS controlled access-visibility refusal -> actual open-passage continuation/return/base craft/resume/ore store; all stone floor/support cells untouched and ironwear1. Visibility refusal is controlled, not a reproduced vanilla-ray geometry or live attribution.");
             Folks.despawn(h.getLevel().getServer(),name);
         });
     }
