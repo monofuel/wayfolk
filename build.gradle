@@ -95,6 +95,9 @@ minecraft {
                 property 'wayfolk.autopilot.testModel', providers.gradleProperty('autopilotTestModel').getOrElse('false')
                 property 'wayfolk.autopilot.uiOnly', providers.gradleProperty('autopilotUiOnly').getOrElse('false')
                 property 'wayfolk.autopilot.corrections', providers.gradleProperty('autopilotCorrections').getOrElse('false')
+                property 'wayfolk.autopilot.goals', providers.gradleProperty('autopilotGoals').getOrElse('false')
+                property 'wayfolk.autopilot.resumeGoals', providers.gradleProperty('autopilotResumeGoals').getOrElse('false')
+                property 'wayfolk.autopilot.woodFuel', providers.gradleProperty('autopilotWoodFuel').getOrElse('false')
                 args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
                 mods { "${mod_id}" { source sourceSets.autopilotTest } }
             }

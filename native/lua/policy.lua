@@ -15,6 +15,7 @@ local INTENTS = {
   stay = "pause or stop working, rest, and remain where you are until asked to resume",
   gather_wood = "go chop trees right now and bring the wood back to the chest",
   build_house = "build a NEW house at the speaker's requested location and connect it to the base with a usable road",
+  build_structure = "build the requested small geometric pyramid, platform or wall from its exact material and dimensions; preserve that structure goal rather than substituting a house, loose blocks or a different chore",
   build_storage = "build a NEW storage shed with labeled chests and lighting at the speaker's captured location and connect its road; this constructs a storage building rather than rebuilding the old house",
   build_road = "build, finish, widen or repair the road/path connecting the shared base to a named existing building or farm, including a connection already recorded complete; inspect its actual surface and verify the walking lanes as part of that requested road work, not another building or farm chore",
   build_farm = "build and plant a NEW small wheat farm at the speaker's requested location and connect its road",
@@ -877,6 +878,7 @@ local function requestLabel(request)
     smelt_iron="the requested iron",iron_pickaxe="the requested iron pickaxe",torches="the requested torches",
     name="the requested name change",survival="equipping armor and preparing a weapon and food",
     portal="building and lighting the requested Nether portal",wood="gathering wood and replanting trees",pasture="building and stocking the cow, sheep and chicken pasture",
+    structure="building the requested geometric structure",
     mine_ore="mining "..crafting.label(request.item or "ore").." at "..(request.placeName or "the requested place")})[request.kind] or "the requested work"
 end
 
@@ -892,7 +894,7 @@ end
 local function stoppedWithProgress(request)
   if request.status~="parked" then return false end
   if request.parkedFrom=="working" or (request.delivered or 0)>0 or (request.chestConsumed or 0)>0 or
-      (request.chestFetched or 0)>0 or request.buildingId or request.craftTarget or (request.minedBlocks or 0)>0 or request.active then return true end
+      (request.chestFetched or 0)>0 or request.buildingId or request.structurePlan or request.craftTarget or (request.minedBlocks or 0)>0 or request.active then return true end
   for _,output in ipairs(request.outputs or {}) do
     if (output.delivered or 0)>0 or output.craftTarget or (output.carriedAtStop or 0)>0 then return true end
   end
@@ -2672,6 +2674,12 @@ local function woodRequestJob(request)
   return true
 end
 
+jobs.registerTransfer('goal_structure_supply',function(receipt,moved)
+  local r=assert(loadRequest(receipt.payload.id),'structure supply has no accepted request')
+  assert(r.kind=='structure' and receipt.direction=='withdraw' and r.materials[receipt.item])
+  r.materials[receipt.item].fetched=receipt.payload.before+moved;saveRequest(r)
+end)
+
 local function requestJob(payload)
   local request
   for _, value in ipairs(memory.get("requests") or {}) do if value.id == payload.id then request = value; break end end
@@ -2684,6 +2692,31 @@ local function requestJob(payload)
   request.status = "working"
   request.error,request.retryAt,request.blockedAt=nil,nil,nil
   saveRequest(request)
+  if request.kind=='structure' then
+    local ok,why=mineReturn.run()
+    if ok then
+      if not request.materials then
+        if not tools.observe() then return false end
+        local baseline=mining.plainCount(request.material)
+        if baseline==nil then return false end
+        request.materials={[request.material]={baseline=baseline,needed=0,used=0,fetched=0}};saveRequest(request)
+      end
+      local function persist(r)
+        local plan=r.structurePlan
+        if plan then r.materials[r.material].needed=#plan.cells;r.materials[r.material].used=plan.placed end
+        saveRequest(r)
+      end
+      ok,why=goalSkills.structure(request,persist,function(item,n)
+        return goalSkills.structureSupplies(request,item,n,persist,loadRequest)
+      end)
+    end
+    request.status,request.error=ok and 'done' or 'blocked',why
+    if not ok then request.retryAt,request.blockedAt=tick+600,tick end
+    saveRequest(request)
+    local notice=ok and ('The requested '..request.structure.shape..' is built and its actual blocks checked.') or ('The '..request.structure.shape..' is unfinished: '..tostring(why)..'.')
+    if request.notice~=notice then request.notice=notice;saveRequest(request);notifyRequester(request.id,notice) end
+    return true
+  end
   if ({craft=true,iron_pickaxe=true,torches=true,smelt_iron=true,survival=true,wood=true,pasture=true,portal=true})[request.kind] then
     local returned,why=mineReturn.run()
     if not returned then
@@ -3379,7 +3412,7 @@ end
 -- coordinates and HERE already have their own captured, server-side target.
 local function namedSiteError(chat,choice,details)
   if choice~="mine_ore" and choice~="place_chests" and choice~="build_house" and
-      choice~="build_storage" and choice~="build_farm" and choice~="build_pasture" and choice~="build_portal" then return nil end
+      choice~="build_storage" and choice~="build_farm" and choice~="build_pasture" and choice~="build_portal" and choice~="build_structure" then return nil end
   if chat.target or chat.targetError or deictic(requestText(chat,choice)) then return nil end
   local name=type(details)=="table" and type(details.name)=="string" and details.name or ""
   if name=="" then return nil end
@@ -3635,6 +3668,7 @@ local function classifyChat(chat)
     "Physical chest placement uses place_chests, not crafting-only delivery. A double chest is two ordinary chest blocks joined side by side; double_chest is not a real inventory item. "..
     "Use 1 only when no quantity was given. Map nicknames to real IDs, such as watch to clock. Preserve all outputs in a multi-item request, including blocks, signs and tools. "..
     "Argument contract AFTER selecting the action: "..
+    "For build_structure, items contains exactly its material with count=1; structure gives shape pyramid/platform/wall and width,height,depth. An unspecified stepped pyramid uses 5,3,5; platform uses 3,1,3; wall uses 5,3,1. Preserve explicit dimensions. Other actions use structure=null. "..
     "craft_items: items contains all output IDs/counts. "..
     "place_chests: items MUST contain {item='chest',count=number of regular chest blocks to place}. For one double chest return items=[{item='chest',count=2}]. An empty items array is INVALID for place_chests. "..
     "build_house/build_storage: items contains the explicitly requested structural block ID,count=1, or [] when material was unspecified. This is a shell material, not loose delivered items. "..
@@ -3648,7 +3682,7 @@ local function classifyChat(chat)
       (origin and ("\nEarlier unfinished request from <"..chat.sender..">: "..origin.text.."\nYou asked: "..origin.question..
         "\nLatest reply: <"..chat.sender.."> "..chat.text.."\nInterpret the earlier request as completed or corrected by the latest reply. "..
         "If the latest reply instead asks for a different task, interpret that task.") or ("\nChat: <" .. chat.sender .. "> " .. chat.text)),
-    {items=crafting.maxOutputs,name=true,requiredItems=requiredItems or false})
+    {items=crafting.maxOutputs,name=true,structure=true,requiredItems=requiredItems or false})
 end
 
 local function explicitBuildTarget(text,single)
@@ -4269,6 +4303,20 @@ function on_decision(key, choice, details)
     end
     if not enqueueRequest(chat,{kind="road",destination=destination,source=requestSource(chat)}) then return end
     say("I'll connect "..(registry.buildings[destination] and registry.buildings[destination].purpose or "the requested farm").." to the existing road network.")
+    return
+  end
+  if choice=='build_structure' then
+    local cells,why=goalSkills.geometry(type(details)=='table' and details.structure)
+    local outputs,unknown,excessive=crafting.requested(details)
+    if not cells or #outputs~=1 or #unknown>0 or #excessive>0 then
+      askClarification(chat,why or 'Which single building material and dimensions should the structure use?');return
+    end
+    local target,location,why=requestedPlace(chat,details)
+    if not target then askClarification(chat,why or 'The requested building location could not be observed.');return end
+    if enqueueRequest(chat,{kind='structure',structure=details.structure,material=outputs[1].item,target=target,source=requestSource(chat)}) then
+      say('I will build the '..details.structure.width..' by '..details.structure.depth..', '..details.structure.height..'-high '..
+        crafting.label(outputs[1].item)..' '..details.structure.shape..' using ordinary shared materials.')
+    end
     return
   end
   if choice=="build_storage" or choice=="build_house" or choice=="build_farm" then

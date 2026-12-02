@@ -642,6 +642,23 @@ end
 -- hypothetical supply ledger. Callers must acquire/verify shortages before
 -- executing it; the ledger is never an inventory grant.
 goalSkills = goalSkills or {}
+function goalSkills.cooking(observed,available)
+  local selected,input,best
+  for _,recipe in ipairs(observed.recipes or {}) do
+    if recipe.type=='minecraft:smelting' and recipe.ingredients_complete and recipe.output_count==1 and
+        type(recipe.cooking_ticks)=='number' and recipe.cooking_ticks>0 then
+      local parts=crafting.ingredients(recipe,true)
+      if #parts==1 and not parts[1].unknown then
+        for item in pairs(parts[1].accepted) do
+          local score=(available[item] or 0)*10+(item:match('^raw_') and 1 or 0)
+          if not best or score>best or score==best and item<input then selected,input,best=recipe,item,score end
+        end
+      end
+    end
+  end
+  return selected,input
+end
+
 function goalSkills.recipePlan(item,needed,available)
   local candidates=crafting.candidates(available)
   local observed,why=lookupRecipe(item,candidates)
@@ -649,5 +666,282 @@ function goalSkills.recipePlan(item,needed,available)
   local plan,why,permanent=crafting.choose(observed,needed,available,item,#candidates>0)
   if not plan then return nil,nil,why,permanent end
   local steps,after=crafting.chain(plan,available,candidates,item)
-  return steps,after,not steps and 'missing ingredients for '..crafting.label(item) or nil
+  return steps,after,not steps and 'missing ingredients for '..crafting.label(item) or nil,false,plan
+end
+
+-- A bounded geometric outcome, shared by companion and client hosts. Geometry
+-- is data from the accepted goal; acquisition and checkpoint publication are
+-- host callbacks. Existing blocks are never cleared to make a site fit.
+function goalSkills.geometry(spec)
+  if type(spec)~='table' then return nil,'missing structure dimensions' end
+  local w,h,d=spec.width,spec.height,spec.depth
+  for _,v in ipairs({w,h,d}) do if type(v)~='number' or math.tointeger(v)==nil or v<1 then return nil,'invalid structure dimensions' end end
+  if not w or not h or not d or w>9 or d>9 or h>5 then return nil,'structure exceeds the bounded building size' end
+  if spec.shape=='pyramid' then
+    if w~=d or w%2~=1 or h>(w+1)/2 then return nil,'a stepped pyramid needs an odd square base and a fitting height' end
+  elseif spec.shape=='platform' then
+    if h~=1 then return nil,'a platform is one block high' end
+  elseif spec.shape=='wall' then
+    if w~=1 and d~=1 then return nil,'a wall needs a one-block thickness' end
+  else return nil,'unsupported structure shape' end
+  local cells={}
+  for y=0,h-1 do
+    local inset=spec.shape=='pyramid' and y or 0
+    for x=inset,w-1-inset do for z=inset,d-1-inset do cells[#cells+1]={x=x,y=y,z=z} end end
+  end
+  return cells
+end
+
+function goalSkills.plainSlot(item)
+  local view,why=inspectInventory()
+  if not view then return nil,why end
+  local chosen,occupied
+  occupied={}
+  for _,s in ipairs(view.items or {}) do
+    occupied[s.slot]=s
+    if s.item==item and s.custom==false and (not chosen or s.slot<chosen.slot) then chosen=s end
+  end
+  if not chosen then return nil,'need ordinary '..crafting.label(item) end
+  if chosen.slot>=9 then
+    local target
+    for slot=0,8 do if not occupied[slot] then target=slot;break end end
+    if not target then for slot=0,8 do if occupied[slot].custom==false then target=slot;break end end end
+    if not target then return nil,'the hotbar contains only protected custom items' end
+    swapSlots(chosen.slot,target);waitTicks(2)
+    view,why=inspectInventory()
+    if not view then return nil,why end
+    for _,s in ipairs(view.items or {}) do if s.slot==target and s.item==item and s.custom==false then return target end end
+    return nil,'the ordinary item swap was not confirmed'
+  end
+  return chosen.slot
+end
+
+local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,
+  stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
+function goalSkills.structure(request,persist,provide)
+  local relative,why=goalSkills.geometry(request.structure)
+  if not relative then return false,why end
+  local material=request.material
+  if type(material)~='string' or not material:match('^[a-z0-9_]+$') then return false,'missing exact building material' end
+  local definition,why=lookupRecipe(material)
+  if not definition or definition.building_block~=true then return false,why or 'the requested material is not a stable full building block' end
+  local function count()
+    local seen,why=inspectInventory()
+    if not seen then return nil,why end
+    local n=0
+    for _,s in ipairs(seen.items or {}) do if s.item==material and s.custom==false then n=n+s.count end end
+    return n
+  end
+  if not request.structurePlan then
+    local p=request.target or request.origin or me
+    local w,h,d=request.structure.width,request.structure.height,request.structure.depth
+    local plan
+    for _,offset in ipairs({{4,0},{-4,0},{0,4},{0,-4}}) do
+      local x,y,z=math.floor(p.x)+offset[1]-math.floor(w/2),math.floor(p.y),math.floor(p.z)+offset[2]-math.floor(d/2)
+      local site=Site.new()
+      local safe=site:scan(x-1,y-1,z-1,x+w,y+h+1,z+d)
+      local protection=mining.protection(site,settlement.get())
+      for dx=-1,w do for dz=-1,d do
+        local ground=site:get(x+dx,y-1,z+dz)
+        local natural=GOAL_GROUND[ground or '']
+        if not mining.standable(site,x+dx,y,z+dz) or
+            not natural or settlement.protectedBy(protection,{x0=x+dx,x1=x+dx,z0=z+dz,z1=z+dz}) then safe=false end
+      end end
+      for _,c in ipairs(relative) do if site:get(x+c.x,y+c.y,z+c.z) then safe=false end end
+      if safe then
+        local cells,spots={},{}
+        for _,c in ipairs(relative) do cells[#cells+1]={x=x+c.x,y=y+c.y,z=z+c.z} end
+        for dx=-1,w do for dz=-1,d do
+          if dx==-1 or dx==w or dz==-1 or dz==d then spots[#spots+1]={x=x+dx+.5,y=y,z=z+dz+.5} end
+        end end
+        plan={cells=cells,spots=spots,bounds=site.bounds,placed=0};break
+      end
+      coroutine.yield()
+    end
+    if not plan then return false,'no nearby empty supported unprotected footprint fits the requested structure' end
+    request.structurePlan=plan;persist(request)
+  end
+  local plan=request.structurePlan
+  -- Settle a previously sent placement before fetching more material: an
+  -- extra withdrawal would invalidate its before/after custody comparison.
+  for _,c in ipairs(plan.cells) do
+    if c.before then
+      local have=count()
+      local seen=inspectBlock(c.x,c.y,c.z)
+      if not seen or not have then return false,'the unfinished placement cannot be observed' end
+      if seen.block==material and have==c.before-1 then
+        c.placed,c.before=true,nil;plan.placed=plan.placed+1;persist(request)
+      elseif seen.block=='air' and have==c.before then c.before=nil;persist(request)
+      else return false,'the unfinished placement changed; its material receipt is retained' end
+    end
+  end
+  local supplied,why=provide(material,#plan.cells-plan.placed)
+  if not supplied then return false,why end
+  local site=Site.new()
+  if not site:scan(table.unpack(plan.bounds)) then return false,'the building site is unavailable' end
+  for _,c in ipairs(plan.cells) do
+    if not c.placed then
+      local have,why=count()
+      if not have then return false,why end
+      local seen=inspectBlock(c.x,c.y,c.z)
+      if not seen then return false,'the next structure cell is unavailable' end
+      if c.before then
+        if seen.block==material and have==c.before-1 then
+          c.placed,c.before=true,nil;plan.placed=plan.placed+1;persist(request)
+        elseif seen.block=='air' and have==c.before then c.before=nil;persist(request)
+        else return false,'the unfinished placement changed; its material receipt is retained' end
+      end
+      if not c.placed then
+        if seen.block~='air' then return false,'the planned structure cell is now occupied' end
+        local spots={}
+        -- Confirmed lower layers can become ordinary one-step walking
+        -- supports. Do not assume an unreached ledge or synthesize scaffolds.
+        local b=plan.bounds
+        for y=b[2]+1,b[5]-1 do
+          for x=b[1],b[4] do for z=b[3],b[6] do
+            if mining.standable(site,x,y,z) and not bodyOverlaps(x+.5,y,z+.5,c.x,c.y,c.z) and
+                placementFrom(site,x+.5,y+1.27,z+.5,c.x,c.y,c.z) then spots[#spots+1]={x=x+.5,y=y,z=z+.5} end
+          end end
+          coroutine.yield()
+        end
+        table.sort(spots,function(a,b) return (a.x-me.x)^2+(a.y-me.y)^2+(a.z-me.z)^2<(b.x-me.x)^2+(b.y-me.y)^2+(b.z-me.z)^2 end)
+        local reached=false
+        for _,s in ipairs(spots) do
+          if goTo(s.x,s.z,.2,180,nil,s.y) then reached=true;break end
+        end
+        if not reached then return false,'no supported reachable placement face for the next structure block' end
+        local slot,why=goalSkills.plainSlot(material)
+        if not slot then return false,why end
+        c.before=count();persist(request)
+        local ok=placeAt(site,c.x,c.y,c.z,'^'..material..'$',{slot=slot})
+        local observed=inspectBlock(c.x,c.y,c.z)
+        local after=count()
+        if not ok or not observed or observed.block~=material or after~=c.before-1 then
+          return false,'Minecraft has not confirmed the next structure block and its material consumption'
+        end
+        c.placed,c.before=true,nil;plan.placed=plan.placed+1;persist(request)
+        jobs.checkpoint({phase='building requested '..request.structure.shape,placed=plan.placed,total=#plan.cells})
+      end
+      site:set(c.x,c.y,c.z,material)
+    end
+  end
+  for _,c in ipairs(plan.cells) do
+    local observed=inspectBlock(c.x,c.y,c.z)
+    if not observed or observed.block~=material then return false,'the finished structure has a missing or changed block' end
+  end
+  return true
+end
+
+-- Extract only visible matching blocks using the existing tool, sight, hazard,
+-- path and pickup skills. The host supplies the resource-identity predicate;
+-- clients cannot claim to have inspected server-only loot tables.
+function goalSkills.extract(request,step,persist,match,prepare)
+  step.harvested=step.harvested or 0
+  local function plain()
+    if not tools.observe() then return nil end
+    return mining.plainCount(step.item)
+  end
+  local function oldDrops()
+    if not dropsComplete then return true end
+    for _,drop in ipairs(drops) do if drop.item==step.item then return true end end
+    return false
+  end
+  for _=1,step.count+1 do
+    if step.harvested>=step.count then return true end
+    local active=step.cut
+    if not active then
+      local selected
+      local rejected
+      for _,pattern in ipairs(step.patterns or {'*'..step.item..'_ore'}) do
+        for _,p in ipairs(findBlocks(pattern,12) or {}) do
+          if mining.inDomain(request.origin or request.target,p.x+.5,p.y,p.z+.5) then
+            local seen=inspectBlock(p.x,p.y,p.z)
+            if seen and match(seen) then
+              local why=mining.hazard(seen)
+              if not why then
+                local prepared,reason=prepare(seen.harvestTools)
+                if not prepared then return false,reason end
+                local site=Site.new()
+                if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
+                  for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
+                    if i>6 then break end
+                    if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) then
+                      local fresh=inspectBlock(p.x,p.y,p.z)
+                      if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) then
+                        selected={x=p.x,y=p.y,z=p.z,block=seen.block,harvest=fresh.harvestTools,aimY=spot.aimY};break
+                      end
+                    end
+                  end
+                end
+              else rejected=why end
+            end
+          end
+          if selected then break end
+        end
+        if selected then break end
+      end
+      if not selected then return false,rejected or 'no visible safely reachable source of '..crafting.label(step.item)..' was found in the received nearby world' end
+      if oldDrops() then return false,'existing loose '..crafting.label(step.item)..' makes fresh mining yield ambiguous; no new block was broken' end
+      selected.before=plain()
+      if selected.before==nil then return false,'ordinary mining inventory metadata is unavailable' end
+      local tool=mining.carriedTool(selected.harvest)
+      local meta=tool and tools.carried(tool)
+      if not meta then return false,'the required mining tool cannot be observed' end
+      selected.tool,selected.damage=tool.item,meta.damage
+      selected.stage='breaking';step.cut=selected;persist(request);active=selected
+    end
+    if active.stage=='breaking' then
+      local seen=inspectBlock(active.x,active.y,active.z)
+      if not seen then return false,'the retained mining block is unavailable' end
+      if seen.block==active.block then
+        if not match(seen) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
+        local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource')
+        if not ok then return false,why end
+      elseif seen.block~='air' and seen.block~='cave_air' then return false,'the retained mining block changed before its break was confirmed' end
+      local view=inspectInventory()
+      local worn=false
+      for _,s in ipairs(view and view.items or {}) do if s.item==active.tool and s.custom==false and s.damage>active.damage then worn=true end end
+      if not worn then return false,'the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction' end
+      active.stage='pickup';step.breaks=(step.breaks or 0)+1;persist(request)
+    end
+    mining.collect(active,{[step.item]=true})
+    local after=plain()
+    if not after or after<=active.before then return false,'the last mined drop has not reached ordinary inventory; its pickup receipt is retained' end
+    step.harvested=step.harvested+after-active.before
+    step.cut=nil;persist(request)
+    jobs.checkpoint({phase='collecting requested resource',item=step.item,confirmed=step.harvested})
+  end
+  return step.harvested>=step.count,'the bounded resource attempt did not supply the requested amount'
+end
+
+function goalSkills.structureSupplies(request,item,needed,persist,load)
+  local ok,why=jobs.resolveTransfer()
+  if not ok then return false,why end
+  local saved=load(request.id)
+  request.materials=saved.materials
+  local m=request.materials[item]
+  if not tools.observe() then return false,'ordinary building inventory is unavailable' end
+  local have=mining.plainCount(item)
+  if have==nil then return false,'ordinary building inventory is unknown' end
+  local deficit=m.baseline+needed-have
+  if deficit<=0 then return true end
+  storage.discoverLabels()
+  for _,source in ipairs(storage.sources(storage.category(item) or 'stone')) do
+    if deficit<=0 then break end
+    if eyeDistance(source.x+.5,source.y+.5,source.z+.5)>23 and not approachContainer(source.x,source.y,source.z) then
+      return false,'the shared building supplies are unreachable'
+    end
+    local view,why=inspectBlock(source.x,source.y,source.z)
+    if not view or not view.items then return false,why or 'shared building supplies cannot be inspected' end
+    for _,s in ipairs(view.items) do
+      if deficit>0 and s.item==item and s.custom==false then
+        local moved,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',math.min(deficit,s.count),s.slot,
+          {id=request.id,before=m.fetched or 0},nil,true)
+        request.materials=load(request.id).materials;m=request.materials[item]
+        deficit=deficit-moved
+        if why or memory.get('__transfer') then return false,why or 'the building supply transfer is still pending' end
+      end
+    end
+  end
+  return deficit<=0,deficit>0 and ('need '..deficit..' more ordinary '..crafting.label(item)..' in usable shared storage') or nil
 end

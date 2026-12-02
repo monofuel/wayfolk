@@ -19,6 +19,7 @@ type
     itemSlots*: int
     requiredItems*: bool
     nameField*: bool
+    structureField*: bool
     generation*: int
 
   Decision* = object
@@ -100,6 +101,16 @@ proc requestBody*(model, reasoning: string, job: DecisionJob): string =
     let schema=body["response_format"]["json_schema"]["schema"]
     schema["required"].add %"name"
     schema["properties"]["name"]= %*{"type":"string","maxLength":64}
+  if job.structureField:
+    let schema=body["response_format"]["json_schema"]["schema"]
+    schema["required"].add %"structure"
+    schema["properties"]["structure"] = %*{
+      "anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
+        "required":["shape","width","height","depth"],"properties":{
+          "shape":{"type":"string","enum":["pyramid","platform","wall"]},
+          "width":{"type":"integer","minimum":1,"maximum":9},
+          "height":{"type":"integer","minimum":1,"maximum":5},
+          "depth":{"type":"integer","minimum":1,"maximum":9}}}]}
   if reasoning != "":
     body["reasoning_effort"] = %reasoning
   $body
@@ -125,6 +136,18 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
     if option[0]==result.choice: offered=true
   if not offered: raise newException(ValueError,"decision model selected an action that was not offered: " & result.choice)
   var details=newJObject()
+  if job.structureField:
+    let spec=parsed{"structure"}
+    if spec.isNil: raise newException(ValueError,"decision omitted structure arguments")
+    if spec.kind!=JNull:
+      if spec.kind!=JObject or spec{"shape"}.isNil or spec["shape"].kind!=JString or spec["shape"].getStr notin ["pyramid","platform","wall"]:
+        raise newException(ValueError,"invalid structure shape")
+      for field in ["width","height","depth"]:
+        let value=spec{field}
+        if value.isNil or value.kind!=JInt or value.getInt notin 1..(if field=="height":5 else:9):
+          raise newException(ValueError,"structure dimensions exceed the supported bounds")
+      details["structure"]=spec
+    result.details= $details
   if job.nameField:
     let name=parsed{"name"}
     if name.isNil or name.kind!=JString or name.getStr.len>64:
@@ -162,7 +185,7 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
 
 proc systemOneChoice(api: OpenAiApi, cfg: Config, job: DecisionJob): string =
   ## Request an offered choice through the decision model API.
-  if job.itemSlots > 0 or job.nameField:
+  if job.itemSlots > 0 or job.nameField or job.structureField:
     raise newException(ValueError, "requested items need a structured chat-completion decision model")
   var
     criteria = newJObject()
@@ -418,6 +441,7 @@ proc importState*(node: JsonNode) =
     if not stored.hasKey("itemSlots"): stored["itemSlots"] = %0
     if not stored.hasKey("requiredItems"): stored["requiredItems"] = %false
     if not stored.hasKey("nameField"): stored["nameField"] = %false
+    if not stored.hasKey("structureField"): stored["structureField"] = %false
     var job = stored.to(DecisionJob)
     job.generation = generation
     if job.key.foreground:chatJobs.send(job)

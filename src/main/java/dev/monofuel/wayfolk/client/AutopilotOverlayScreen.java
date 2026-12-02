@@ -32,7 +32,12 @@ final class AutopilotOverlayScreen extends Screen {
     }
     @Override public boolean keyPressed(int key,int scan,int modifiers) {
         if(AutopilotEvents.MONITOR.isActiveAndMatches(InputConstants.getKey(key,scan))) {Autopilot.INSTANCE.open();return true;}
+        if(AutopilotEvents.TALK.isActiveAndMatches(InputConstants.getKey(key,scan))) {PilotSpeech.INSTANCE.start();return true;}
         return super.keyPressed(key,scan,modifiers);
+    }
+    @Override public boolean keyReleased(int key,int scan,int modifiers) {
+        if(AutopilotEvents.TALK.isActiveAndMatches(InputConstants.getKey(key,scan))) {PilotSpeech.INSTANCE.stop();return true;}
+        return super.keyReleased(key,scan,modifiers);
     }
     @Override public void onClose() { Autopilot.INSTANCE.takeControl(); }
     @Override public boolean isPauseScreen() { return false; }

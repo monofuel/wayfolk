@@ -1704,7 +1704,7 @@ function storage.requestedOutstanding(item,includeIngredients,exceptRequest)
   local outstanding=0
   for _,request in ipairs(memory.get("requests") or {}) do
     if exceptRequest==nil or request.id~=exceptRequest then
-    if (request.kind=="pasture" or request.kind=="portal") and (request.status=="queued" or request.status=="working" or request.status=="blocked" or request.status=="parked") then
+    if (request.kind=="pasture" or request.kind=="portal" or request.kind=="structure") and (request.status=="queued" or request.status=="working" or request.status=="blocked" or request.status=="parked") then
       local held=(request.materials or {})[item]
       if held then outstanding=outstanding+(held.baseline or 0)+math.min(math.max(0,held.needed-(held.used or 0)),math.max(0,countItem("^"..item.."$")-(held.baseline or 0))) end
       if includeIngredients then outstanding=outstanding+(((request.materialCraft or {}).ingredientReserve or {})[item] or 0) end

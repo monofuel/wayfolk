@@ -243,6 +243,19 @@ public final class Queries {
                 return reply.toString();
             }
             var target = BuiltInRegistries.ITEM.get(id);
+            boolean buildable=false;
+            if(target instanceof net.minecraft.world.item.BlockItem blockItem) {
+                var state=blockItem.getBlock().defaultBlockState();
+                buildable=state.isCollisionShapeFullBlock(level,BlockPos.ZERO) && state.getFluidState().isEmpty()
+                    && !(blockItem.getBlock() instanceof net.minecraft.world.level.block.FallingBlock) && !state.hasBlockEntity();
+            }
+            reply.addProperty("building_block",buildable);
+            JsonObject fuels=new JsonObject();
+            for(var candidate:candidates) {
+                int ticks=net.minecraftforge.common.ForgeHooks.getBurnTime(candidate,net.minecraft.world.item.crafting.RecipeType.SMELTING);
+                if(ticks>0) fuels.addProperty(BuiltInRegistries.ITEM.getKey(candidate.getItem()).getPath(),ticks);
+            }
+            reply.add("fuels",fuels);
             boolean complete = true;
             int scanned = 0;
             for (var recipe : level.getRecipeManager().getRecipes()) {

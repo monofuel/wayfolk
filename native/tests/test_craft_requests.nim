@@ -100,6 +100,7 @@ decide.importState(%*{"jobs": [{"stop": false, "folk": "Probe", "key": "intent:o
   "choice": "idle", "error": "", "generation": 1}]})
 let restored = decide.exportState()
 doAssert restored["jobs"][0]["itemSlots"].getInt == 0
+doAssert not restored["jobs"][0]["structureField"].getBool
 doAssert restored["results"][0]["details"].getStr == ""
 decide.requestStop()
 while not decide.stopped(): sleep(1)

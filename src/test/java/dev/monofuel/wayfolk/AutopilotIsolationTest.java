@@ -32,6 +32,7 @@ public final class AutopilotIsolationTest {
 
         dev.monofuel.wayfolk.client.nim.Wayfolk.load(args[2]);
         dev.monofuel.wayfolk.client.nim.Wayfolk.start(data.resolve("client/lua").toString());
+        dev.monofuel.wayfolk.client.nim.Wayfolk.setNames(1,"minecraft:air\nminecraft:crafting_table");
         var client=snapshot(7,30); var clientActions=ByteBuffer.allocateDirect((int)Wayfolk.ACTION_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
         dev.monofuel.wayfolk.client.nim.Wayfolk.bindBuffers(client,client.capacity(),clientActions,clientActions.capacity());
         dev.monofuel.wayfolk.client.nim.Wayfolk.addFolk("Wayfarer",7);

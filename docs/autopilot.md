@@ -40,8 +40,8 @@ microphone availability/driver conversion varies; typed goals remain available.
 5. Open Thinking to see the accepted steps and inventory confirmations.
    Add, replace or forget a personal note in Memories.
 
-The local player needs an ordinary reachable route, inventory space and the
-necessary recipe unlocks. Gathering uses an ordinary axe when available or a
+The local player needs an ordinary reachable route and inventory space.
+Gathering uses an ordinary axe when available or a
 safe ordinary/empty hotbar slot for bare-hand harvesting. Custom equipment is
 not spent. Soil, vertical trunk and nearby foliage checks conservatively
 distinguish trees from buildings; harvest only where you have permission.
@@ -61,14 +61,38 @@ impersonate a companion or alter inventory directly.
   twelve horizontal blocks and four blocks above/below the player. Unknown
   chunks, fluids, crops, doors and partial collision surfaces are conservative
   obstacles. No teleportation or server-only pathfinder is used.
-- Crafting uses synced fixed recipes and Minecraft's recipe book. It can make
-  intermediate ingredients, gather missing wood and place a needed crafting
-  table. Missing unlocks or other supplies produce a specific blocker.
-- Custom ingredients, an occupied crafting grid or an ambiguous menu are
-  blocked conservatively. A human takeover leaves grid contents in Minecraft;
+- Crafting uses synced fixed recipes and ordinary, slot-specific menu clicks.
+  It can make intermediate ingredients, gather wood or safely exposed mining
+  resources, prepare tools and place needed workstations. It uses ordinary
+  ingredients while leaving matching named/custom stacks alone.
+- Supplied raw metals can be smelted in a furnace placed for the goal, using
+  observed recipes and fuel values. Exact input/output receipts survive a
+  supported reconnect; furnace transfers are checked against a fresh server
+  menu, including fuel immediately consumed by a burning furnace.
+- Geometric structures use the requested material and dimensions. Supported
+  shapes are stepped pyramids, platforms and walls, bounded to nine blocks
+  across and five high. An unspecified pyramid defaults to a 5×5 base and
+  three layers (35 blocks); this default is shown before construction.
+  The builder finds an empty supported footprint, preserves existing blocks,
+  walks/climbs normally and checks every placement and material decrement.
+- Mining uses visible resources, correct healthy ordinary tools, safe
+  standing cells and the shared sight/hazard checks. It counts confirmed
+  fresh pickups and tool use; loose existing resources cannot prove mining.
+  No exposed safe source nearby is a blocker, not a claim that an entire
+  world lacks the resource. No hidden ore target, tunneling or teleport is used.
+- An occupied crafting grid or an ambiguous menu is blocked conservatively.
+  A human takeover leaves grid contents in Minecraft;
   clear/check that grid before resuming an interrupted craft.
-- Combat, storage transfers, building, ore mining and expeditions are outside
-  V1. Unsupported requests return control without claiming progress.
+- Combat, general chest transfers and deep expeditions remain incomplete.
+  A missing action leaves the original goal retained without substituting
+  another chore or claiming completion.
+
+For example, **“Make an iron pickaxe”** retains that output while preparing
+sticks, a table, a furnace and ingots when needed. **“Make a pyramid of
+cobblestone”** means actual placed blocks. **“Mine some diamonds”** requests
+eight fresh diamonds by default, not an unrelated crafted item or old stock.
+Explicit quantities are retained across takeover and reconnect. Accessible
+materials and safe routes still determine whether the goal can finish.
 
 Task and Thinking reflect the accepted plan, real inventory observations and
 blockers. They do not fabricate reasoning text or a percentage. Physical
@@ -102,6 +126,10 @@ excluded from release JARs. It connects only to a separately prepared loopback
 vanilla fixture on port 25571 (override with `-PautopilotTestPort=...`). Run it
 on a private display with null/muted audio, never on a person's desktop. Its
 controlled interpretation checks actual survival harvest/craft, retained
-stock, manual takeover and reconnect. `-PautopilotTestModel=true` additionally
-interprets the combined harvest/craft goal through the configured model. A receipt is
+stock, manual takeover and reconnect. `-PautopilotCorrections=true` checks a
+bench goal from empty ordinary supplies with the camera facing away from the
+tree, and the free-cursor monitor at the reported window size.
+`-PautopilotGoals=true` checks furnace/tool, geometric building and fresh
+mining outcomes; `-PautopilotTestModel=true` uses the configured model for
+the actual goals instead of controlled interpretation. A receipt is
 required for the Gradle run to pass; a clean client exit alone is insufficient.

@@ -28,6 +28,7 @@ public final class Autopilot {
     private boolean nativeReady;
     private PilotWorld bridge;
     private PilotCraft craft;
+    private PilotContainer container;
     private String actor="",worldKey="",policy="";
     private int entity;
     private long tick;
@@ -140,6 +141,10 @@ public final class Autopilot {
                 Wayfolk.queryResult(craft.id(),craft.actor(),PilotWorld.error("You took control during crafting. Check the grid before resuming.").toString());
                 craft=null;
             }
+            if(container!=null) {
+                Wayfolk.queryResult(container.id(),container.actor(),PilotWorld.error("You took control during a furnace interaction. Its receipt is retained.").toString());
+                container=null;
+            }
             refresh();
         }
         notice=why;
@@ -199,7 +204,8 @@ public final class Autopilot {
             if(!error.isEmpty()) { notice="Autopilot policy could not load: "+error; actor=""; return; }
             bridge.snapshot(++tick); Wayfolk.tick(); pause("You have control. Choose a goal or Resume.");
         }
-        boolean ownedMenu=craft!=null && craft.ownsScreen && mc.screen instanceof CraftingScreen;
+        boolean ownedMenu=craft!=null && craft.ownsScreen && mc.screen instanceof CraftingScreen ||
+            container!=null && container.ownsScreen && mc.screen instanceof FurnaceScreen;
         if(control.controlling() && (!mc.player.isAlive() || mc.isPaused() || mc.player.getHealth()<6 || mc.gameMode.getPlayerMode()!=GameType.SURVIVAL))
             pause("Autopilot paused for safety. You have control.");
         boolean pilotUi=mc.screen instanceof AutopilotScreen || mc.screen instanceof AutopilotOverlayScreen;
@@ -211,13 +217,21 @@ public final class Autopilot {
             if(result!=null) { Wayfolk.queryResult(craft.id(),craft.actor(),result.toString()); craft=null; }
             bridge.snapshot(tick);
         }
+        if(container!=null && control.controlling()) {
+            JsonObject result=container.tick(tick);
+            if(result!=null) {Wayfolk.queryResult(container.id(),container.actor(),result.toString());container=null;}
+            bridge.snapshot(tick);
+        }
         for(int i=0;i<2 && Wayfolk.pendingQueries()>0;i++) {
             try(Query q=Wayfolk.takeQuery()) {
                 String result;
                 if(!control.controlling()) result=PilotWorld.error("Autopilot is paused; no action was issued.").toString();
                 else if(q.getKind().equals("craft")) {
-                    if(craft!=null) result=PilotWorld.error("A crafting interaction is already pending.").toString();
+                    if(craft!=null || container!=null) result=PilotWorld.error("A menu interaction is already pending.").toString();
                     else { craft=new PilotCraft(mc,q.getId(),q.getFolk(),JsonParser.parseString(q.getName()).getAsJsonObject(),tick); continue; }
+                } else if(q.getKind().equals("interact")) {
+                    if(craft!=null || container!=null) result=PilotWorld.error("A menu interaction is already pending.").toString();
+                    else {container=new PilotContainer(mc,q.getId(),q.getFolk(),JsonParser.parseString(q.getName()).getAsJsonObject(),tick);continue;}
                 } else result=bridge.query(q.getKind(),q.getName(),(int)q.getRadius());
                 Wayfolk.queryResult(q.getId(),q.getFolk(),result);
             } catch(RuntimeException e) { pause("The observation changed unexpectedly. Your goal is retained; Resume to recheck."); }
@@ -238,23 +252,23 @@ public final class Autopilot {
         var p=mc.player; var a=bridge.actions;
         forward=a.getFloat((int)ACTION_FORWARD); strafe=a.getFloat((int)ACTION_STRAFE);
         jumping=a.get((int)ACTION_JUMP)!=0; sneaking=a.get((int)ACTION_SNEAK)!=0;
-        if(craft!=null) { forward=strafe=0; jumping=sneaking=false; }
+        if(craft!=null || container!=null) { forward=strafe=0; jumping=sneaking=false; }
         appliedYaw=a.getFloat((int)ACTION_YAW); appliedPitch=a.getFloat((int)ACTION_PITCH);
         if(!Float.isFinite(appliedYaw) || !Float.isFinite(appliedPitch)) { pause("Autopilot returned an invalid view direction."); return; }
         p.setYRot(appliedYaw); p.setXRot(appliedPitch); aimed=true;
         p.setSprinting(false);
         int slot=a.get((int)ACTION_SELECT_SLOT); if(slot>=0 && slot<9) p.getInventory().selected=slot;
         int from=a.get((int)ACTION_SWAP_FROM),to=a.get((int)ACTION_SWAP_TO);
-        if(craft==null && from>=0 && from<36 && to>=0 && to<9 && p.containerMenu==p.inventoryMenu) {
+        if(craft==null && container==null && from>=0 && from<36 && to>=0 && to<9 && p.containerMenu==p.inventoryMenu) {
             var source=p.getInventory().getItem(from);var destination=p.getInventory().getItem(to);
             if(!PilotWorld.custom(source) && !PilotWorld.custom(destination))
                 mc.gameMode.handleInventoryMouseClick(0,from<9?36+from:from,to,net.minecraft.world.inventory.ClickType.SWAP,p);
         }
         var hit=p.pick(Math.min(4.5,mc.gameMode.getPickRange()),1,false);
-        if(craft==null && a.get((int)ACTION_MINE)!=0 && hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
+        if(craft==null && container==null && a.get((int)ACTION_MINE)!=0 && hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
             mc.gameMode.continueDestroyBlock(block.getBlockPos(),block.getDirection()); p.swing(InteractionHand.MAIN_HAND);
         } else mc.gameMode.stopDestroyBlock();
-        if(craft==null && a.get((int)ACTION_USE)!=0 && hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
+        if(craft==null && container==null && a.get((int)ACTION_USE)!=0 && hit instanceof BlockHitResult block && hit.getType()==HitResult.Type.BLOCK) {
             var held=p.getMainHandItem();
             if(!PilotWorld.custom(held) && held.getItem() instanceof net.minecraft.world.item.BlockItem) {
                 mc.gameMode.useItemOn(p,InteractionHand.MAIN_HAND,block);p.swing(InteractionHand.MAIN_HAND);

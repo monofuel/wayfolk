@@ -25,6 +25,9 @@ public final class AutopilotClientRehearsal {
     private static String actor;
     private static net.minecraft.world.phys.Vec3 startPosition;
     private static final boolean CORRECTIONS=Boolean.getBoolean("wayfolk.autopilot.corrections");
+    private static final boolean GOALS=Boolean.getBoolean("wayfolk.autopilot.goals");
+    private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
+    private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
     private static boolean shot;
     private static final Minecraft MC=Minecraft.getInstance();
     private static final Path OUTPUT=Path.of("rehearsal-result.txt");
@@ -42,7 +45,7 @@ public final class AutopilotClientRehearsal {
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
         if(!Boolean.getBoolean("wayfolk.autopilot.rehearsal") || event.phase!=TickEvent.Phase.END || stage==99) return;
         ticks++;
-        if(System.nanoTime()-wallStart>java.util.concurrent.TimeUnit.SECONDS.toNanos(240)) {fail("finite rehearsal deadline");return;}
+        if(System.nanoTime()-wallStart>java.util.concurrent.TimeUnit.SECONDS.toNanos(GOALS?600:240)) {fail("finite rehearsal deadline");return;}
         try {
             var pilot=Autopilot.INSTANCE;
             if(stage==0 && MC.screen instanceof TitleScreen) {
@@ -56,7 +59,7 @@ public final class AutopilotClientRehearsal {
                 // exactly two old logs. No privileged world writes in this client.
                 MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(CORRECTIONS?3:2); MC.resizeDisplay();
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
-                if(count(Items.OAK_LOG)!=(CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1 ||
+                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
                 MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
@@ -66,6 +69,16 @@ public final class AutopilotClientRehearsal {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
                 if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {stage=7;started=ticks;return;}
+                if(GOALS) {
+                    if(RESUME_GOALS) {
+                        check(!pilot.control.controlling(),"reconnect silently took control");
+                        check(pilot.goal().equals("Make an iron pickaxe") || pilot.goal().equals("Mine some diamonds"),"no retained goal for this physical continuation");
+                        boolean diamonds=pilot.goal().equals("Mine some diamonds");
+                        pilot.resume();stage=diamonds?72:70;return;
+                    }
+                    check(count(Items.RAW_IRON)==3 && count(Items.COAL)==(WOOD_FUEL?0:1) && count(Items.COBBLESTONE)==43,"physical goal supplies not ready");
+                    goal("Make an iron pickaxe","craft_items","{items={{item='iron_pickaxe',count=1}},malformed=0}");stage=70;return;
+                }
                 if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");
                 pilot.remember("Private demo note: leave the stone marker and custom cobblestone untouched.");
                 photo("autopilot-task.png");
@@ -130,6 +143,39 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling(),"completion did not return control");
                 photo("autopilot-harvest-complete.png");
                 tool();
+            } else if(stage==70) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());
+                if(!pilot.phase().equals("done")) return;
+                check(count(Items.IRON_PICKAXE)==1 && count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==0,"iron processing/output conservation");
+                check(count(Items.COBBLESTONE)==35 && count(Items.COAL)==0 && count(Items.OAK_LOG)==1 && count(Items.OAK_PLANKS)==(WOOD_FUEL?0:2) && count(Items.STICK)==2,"station/fuel/wood conservation");
+                var r=pilot.view().getAsJsonObject("task");
+                check(r.getAsJsonArray("plan").get(0).getAsJsonObject().getAsJsonObject("dependencies").getAsJsonObject("iron_ingot").getAsJsonObject("smelt").get("collected").getAsInt()==3,"no actual furnace receipt");
+                photo("autopilot-iron-complete.png");
+                Files.writeString(Path.of("goals-iron-result.txt"),"PASS actual vanilla raw3+"+(WOOD_FUEL?"planks2":"coal1")+" -> ingots3 -> iron pickaxe1; furnace8 cobble/table1 placed normally; custom2 retained\n"+pilot.view());
+                goal("Make a pyramid of cobblestone","build_structure","{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0}");stage=71;
+            } else if(stage==71) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("structure goal: "+pilot.detail()+" "+pilot.view());
+                if(!pilot.phase().equals("done")) return;
+                var r=pilot.view().getAsJsonObject("task");
+                check(r.getAsJsonObject("structurePlan").get("placed").getAsInt()==35 && count(Items.COBBLESTONE)==0,"actual pyramid material count");
+                for(var cell:r.getAsJsonObject("structurePlan").getAsJsonArray("cells")) {
+                    var c=cell.getAsJsonObject();check(MC.level.getBlockState(new BlockPos(c.get("x").getAsInt(),c.get("y").getAsInt(),c.get("z").getAsInt())).is(net.minecraft.world.level.block.Blocks.COBBLESTONE),"missing actual pyramid block");
+                }
+                photo("autopilot-pyramid-complete.png");
+                Files.writeString(Path.of("goals-pyramid-result.txt"),"PASS actual vanilla 5x5/3x3/1 stepped pyramid, 35 ordinary cobblestone consumed; original goal retained\n"+pilot.view());
+                goal("Mine some diamonds","mine_resource","{items={{item='diamond',count=8}},malformed=0}");stage=72;
+            } else if(stage==72) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("diamond goal: "+pilot.detail()+" "+pilot.view());
+                if(!pilot.phase().equals("done")) return;
+                var step=pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject();
+                check(step.get("harvested").getAsInt()==8 && step.get("breaks").getAsInt()==8 && count(Items.DIAMOND)==8,"fresh diamond extraction receipt");
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.IRON_PICKAXE)&&!PilotWorld.custom(s)).findFirst().orElseThrow().getDamageValue()==8,"actual mining tool wear");
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
+                check(MC.level.getBlockState(new BlockPos(3,64,1)).is(net.minecraft.world.level.block.Blocks.OAK_LOG),"constructed log changed");
+                photo("autopilot-diamonds-complete.png");
+                String completed=RESUME_GOALS?"resumed retained accepted diamond goal, no reinterpretation; ":"iron pickaxe from raw3/fuel/station recipe; stepped cobblestone pyramid35; ";
+                Files.writeString(OUTPUT,"PASS actual vanilla "+completed+"fresh diamond8 with8 breaks/tool damage8; custom2/constructed log retained; "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"real configured model interpretations":"controlled interpretation, normal physical executor")+"\n"+pilot.view());
+                pilot.open();stage=7;started=ticks;
             } else if(stage==61) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("normal table menu craft: "+pilot.detail());
                 if(!pilot.phase().equals("done")) return;
@@ -137,6 +183,11 @@ public final class AutopilotClientRehearsal {
                 finish();
             }
         } catch(Throwable e) { e.printStackTrace();fail(e.toString()); }
+    }
+    private static void goal(String text,String action,String details) {
+        if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");
+        Autopilot.INSTANCE.submit(text);
+        if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"local r=memory.get('autopilot');on_decision(r.key,'"+action+"',"+details+");return true");
     }
     private static void tool() {
         Wayfolk.evalLua(actor,"decide=function() return true end;return true");

@@ -494,7 +494,10 @@ proc luaDecide(L: PState): cint {.cdecl.} =
     discard L.getfield(5,"name")
     job.nameField=L.toBool(-1)
     L.pop()
-    if (slots==0 and not job.nameField) or slots<0 or slots>decide.MaxRequestedItems.int64:
+    discard L.getfield(5,"structure")
+    job.structureField=L.toBool(-1)
+    L.pop()
+    if (slots==0 and not job.nameField and not job.structureField) or slots<0 or slots>decide.MaxRequestedItems.int64:
       raise newException(ValueError, "decision item extraction must request between one and " &
         $decide.MaxRequestedItems & " items")
     job.itemSlots = slots.int

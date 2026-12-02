@@ -86,6 +86,29 @@ final class PilotWorld {
         if(!mc.level.hasChunkAt(p) || p.distSqr(mc.player.blockPosition())>24*24) return error("That block is outside the loaded nearby world.");
         var out=new JsonObject(); out.addProperty("ok",true); var state=known(p);out.addProperty("block",name(state));
         if(state.hasProperty(net.minecraft.world.level.block.RotatedPillarBlock.AXIS)) out.addProperty("axis",state.getValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS).getName());
+        // Tool/tag/collision facts are available in the received client world.
+        // Loot tables are server-only: do not invent oreDrops observations.
+        var kinds=new JsonArray();
+        for(var family:List.of("iron","copper","gold","coal","diamond","emerald","lapis","redstone"))
+            if(state.is(net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.BLOCK,new ResourceLocation("minecraft",family+"_ores")))) kinds.add(family);
+        out.add("oreKinds",kinds);out.addProperty("ore",!kinds.isEmpty());
+        out.addProperty("requiresTool",state.requiresCorrectToolForDrops());
+        var harvest=new JsonArray();
+        for(var tier:List.of("wooden","stone","iron","diamond","netherite","golden")) {
+            var stack=new ItemStack(BuiltInRegistries.ITEM.get(new ResourceLocation("minecraft",tier+"_pickaxe")));
+            if(stack.isCorrectToolForDrops(state)) harvest.add(name(stack));
+        }
+        out.add("harvestTools",harvest);
+        boolean fluid=!state.getFluidState().isEmpty(),stable=true;
+        for(var direction:Direction.values()) {
+            var at=p.relative(direction);var neighbor=known(at);
+            if(!mc.level.hasChunkAt(at)) stable=false;
+            if(!neighbor.getFluidState().isEmpty()) fluid=true;
+            if(!neighbor.isAir() && (!neighbor.isCollisionShapeFullBlock(mc.level,at) || neighbor.getBlock() instanceof net.minecraft.world.level.block.FallingBlock || mc.level.getBlockEntity(at)!=null)) stable=false;
+        }
+        out.addProperty("fluidAdjacent",fluid);
+        out.addProperty("fallingAbove",known(p.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock);
+        out.addProperty("neighborsStable",stable);
         return out;
     }
     private boolean visible(BlockPos pos) {

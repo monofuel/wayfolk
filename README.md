@@ -35,8 +35,11 @@ Both modes share the Nim/Lua decision engine, navigation, mining and recipe
 skills, with separate runtime state. Model services must be configured on the
 client process too; defaults remain `local-max`.
 
-This is a bounded first version, not a full survival player. It does not yet
-handle arbitrary building, combat, chest transfers or expeditions. See
+Goals can also include crafting an iron pickaxe, building a small geometric
+structure such as a cobblestone pyramid, or mining exposed diamonds. The AI
+keeps the requested outcome while preparing materials, tools and workstations;
+missing safe access or resources leaves that same goal blocked with a reason.
+Combat, general chest transfers and deep expeditions remain incomplete. See
 [Autopilot controls, demo and limits](docs/autopilot.md).
 
 ## Life with a companion

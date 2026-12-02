@@ -12,7 +12,7 @@ let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 const
   Actor="11111111-1111-1111-1111-111111111111"
-  FixtureItems="minecraft:air\nminecraft:raw_iron\nminecraft:chest\nminecraft:torch\nminecraft:stick\nminecraft:coal\nminecraft:diamond"
+  FixtureItems="minecraft:air\nminecraft:raw_iron\nminecraft:chest\nminecraft:torch\nminecraft:stick\nminecraft:coal\nminecraft:diamond\nminecraft:cobblestone"
   Incident="The taught mine entrance is at -37.860667414165 69 9.5985907756771. Please mine the original four raw iron there and put the newly mined ore in shared storage."
   # Exact retained production reply: an empty item list, coordinates as name.
   IncidentReply="""{"items":[],"name":"-37.860667414165 69 9.5985907756771","choice":"mine_ore"}"""
@@ -324,6 +324,13 @@ if lua("return #(memory.get('requests') or {})")=="0":
   while policy.pendingLogs()>0: echo policy.takeLog()
   echo "pending owner: ", chat(ownerMining,"tostring(c.stage)..':'..tostring(c.validationError)..':'..tostring(c.invalidAnswers)..':'..tostring(c.suspended)")
 doAssert lua("local r=memory.get('requests');return memory.get('mode')=='idle' and #r==1 and r[1].actor=='"&Actor&"' and r[1].count==4 and tasks.current()=='request'")=="true", "owner/delegate result: "&lua("local r=memory.get('requests') or {};local c=memory.get('fixture_decision_context') or {};local s=memory.get('test_speech') or {};return tostring(memory.get('mode'))..':'..tostring(tasks.current())..' count='..#r..' role='..tostring(c.authority)..' status='..tostring(r[1] and r[1].status)..' speech='..tostring(s[#s])")
+let structureKey=whisper("Please make a pyramid of cobblestone here.")
+let structureJob=DecisionJob(folk:"Probe",key:structureKey,itemSlots:4,nameField:true,structureField:true,
+  options: @[("build_structure","build the requested geometric structure")])
+let structureArgs=structureJob.parseDecision("""{"choice":"build_structure","items":[{"item":"cobblestone","count":1}],"name":"","structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}""")
+deliverDecision(Decision(folk:"Probe",key:structureKey,choice:structureArgs.choice,details:structureArgs.details));step()
+echo "structure route: ",lua("local a=memory.get('requests') or {};local r=a[#a] or {};local s=memory.get('test_speech') or {};return #a..':'..tostring(r.kind)..':'..tostring(r.actor)..':'..tostring(r.recipient)..':'..tostring(r.material)..':'..tostring(r.target and r.target.x)..':'..tostring(r.target and r.target.y)..':'..tostring(s[#s])")
+doAssert lua("local all=memory.get('requests');local r=all[#all];return r.kind=='structure' and r.actor=='"&Actor&"' and r.recipient=='"&Actor&"' and r.material=='cobblestone' and r.structure.width==5 and r.structure.height==3 and r.structure.depth==5 and r.target.x==14.5 and r.target.y==71 and r.source.key=='"&structureKey&"'")=="true", "ordinary private owner structure request lost its geometry, route or captured location"
 policy.shutdown()
 removeDir(ownerDir)
 

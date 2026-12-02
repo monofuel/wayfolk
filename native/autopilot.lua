@@ -9,7 +9,7 @@ local function phase(r,state,detail)
   save(r)
 end
 local function block(r,why)
-  phase(r,'blocked',why)
+  phase(r,'blocked',type(why)=='string' and why or 'The next action could not be confirmed. Your original goal and supplies are retained.')
   return false
 end
 
@@ -45,11 +45,15 @@ function autopilotControl(command,payload)
       'gather_and_craft only when the human explicitly requests BOTH harvesting and crafting. List requested logs before crafted outputs in that combined case. '..
       'Preserve exact quantities; unquantified logs use 4. Use item="logs" for generic wood/logs with unspecified species; the executor finds a suitable real tree. Use an exact species ID only when requested. '..
       'Crafting prerequisites need not be listed; the recipe planner makes intermediates and obtains missing wood itself. '..
-      'Use unsupported for combat, storage transfer, building, mining ore, autonomous exploration or questions. '..
+      'Use mine_resource for requested extraction of ore drops, diamonds or cobblestone. Keep the requested resource and count; use a batch of 8 only when mining quantity is unspecified. '..
+      'Use build_structure for geometric construction. Its items contains exactly the structural material with count=1, not loose delivered items. '..
+      'For build_structure, structure contains shape pyramid/platform/wall and exact width,height,depth. An unspecified stepped pyramid defaults to width=5,depth=5,height=3; an unspecified platform to 3,1,3; a wall to 5,3,1. Preserve explicitly requested dimensions. For all other actions structure=null. '..
+      'Use unsupported for combat, storage transfer or questions. '..
       'Return items=[] for walk/unsupported. Never add unrelated tasks or turn existing ingredients into gathering orders.',
-      {craft_items='Craft requested outputs, obtaining missing wood prerequisites as needed',gather_wood='Find natural trees and harvest the requested logs',
-        gather_and_craft='Explicit request to harvest logs AND craft requested outputs',walk='Walk near the block the player pointed at',unsupported='Goal is outside these V1 actions'},
-      state,{items=8}) then block(r,'The model queue could not accept this goal. Resume to try again.') end
+      {craft_items='Craft requested outputs, obtaining their missing materials, tools and workstations as needed',gather_wood='Find natural trees and harvest the requested logs',
+        gather_and_craft='Explicit request to harvest logs AND craft requested outputs',mine_resource='Find safely reachable resources and mine the requested fresh drops',
+        build_structure='Build the requested geometric structure from ordinary materials',walk='Walk near the block the player pointed at',unsupported='No offered action can do the requested goal'},
+      state,{items=8,structure=true}) then block(r,'The model queue could not accept this goal. Resume to try again.') end
   elseif command=='resume' then
     if not r or r.phase=='done' or r.phase=='cancelled' then return 'Enter a new goal.' end
     active=true
@@ -85,14 +89,36 @@ function on_decision(key,choice,details)
   if choice=='error' or not details or (details.malformed or 0)>0 then
     block(r,'The model did not return a valid action plan. Your inventory is unchanged.'); return
   end
-  if choice=='unsupported' then block(r,'I can find and gather nearby wood, craft items, and walk nearby. That goal needs an ability I do not have yet.'); return end
-  if choice~='craft_items' and choice~='gather_wood' and choice~='gather_and_craft' and choice~='walk' then block(r,'The model did not select a supported action.'); return end
+  if choice=='unsupported' then block(r,'The goal needs an action this executor cannot perform. Your original request is retained; no substitute task was started.'); return end
+  if choice~='craft_items' and choice~='gather_wood' and choice~='gather_and_craft' and choice~='walk' and choice~='mine_resource' and choice~='build_structure' then block(r,'The model did not select a supported action.'); return end
   if choice~='walk' and #details.items==0 then block(r,'The model omitted the requested items and quantities.'); return end
+  if choice=='walk' and #details.items>0 then block(r,'Walking alone cannot fulfill the requested item outputs. Your goal is retained.');return end
+  local outputs,index={},{}
+  for _,item in ipairs(details.items) do
+    local canonical=item.item=='logs' and 'logs' or crafting.canonical(item.item)
+    if not canonical then block(r,'I could not match '..tostring(item.item)..' to an unambiguous item in this world. Your goal is retained.');return end
+    local entry=index[canonical]
+    if entry then entry.count=entry.count+item.count
+    else entry={item=canonical,count=item.count};index[canonical]=entry;outputs[#outputs+1]=entry end
+    if entry.count>64 then block(r,'The combined requested quantity exceeds 64 per output; the original goal is retained.');return end
+  end
+  details.items=outputs
+  if choice~='build_structure' and choice~='walk' then
+    crafting.correctQuantities(details,r.goal)
+    if details.quantityRefusals and #details.quantityRefusals>0 then block(r,'The requested quantity exceeds 64 per output; the original goal is retained.');return end
+  end
+  if details.structure and choice~='build_structure' then block(r,'The interpretation mixed construction with a different action. Your original goal is retained.');return end
   for _,item in ipairs(details.items) do
     local wood=item.item=='logs' or item.item:match('_log$')
     if choice=='craft_items' and wood or choice=='gather_wood' and not wood then
       block(r,'The model mixed up requested outputs and ingredients. Your goal is retained; no work was started.'); return
     end
+    if choice=='mine_resource' then item.extractOnly=true end
+  end
+  if choice=='build_structure' then
+    local geometry,why=goalSkills.geometry(details.structure)
+    if not geometry or #details.items~=1 then block(r,why or 'The structure needs one exact material.');return end
+    r.structure,r.material=details.structure,details.items[1].item
   end
   r.plan,r.action,r.index=details.items,choice,1
   if active then phase(r,'working','Plan ready. Checking prerequisites before acting.')
@@ -218,7 +244,8 @@ local function gather(r,step)
   return block(r,'The bounded tree attempt ended before the requested inventory amount was confirmed.')
 end
 
-local function prepareCraft(r,step,available)
+local obtain,station
+local function prepareCraft(r,step,available,depth)
   if r.workBlock and step.preparation and r.workBlock.item==step.preparation.item then
     if not gather(r,step.preparation) then return nil,current().detail end
     local fresh,why=plainInventory()
@@ -226,21 +253,38 @@ local function prepareCraft(r,step,available)
     available=fresh
   end
   local needed=step.target-(available[step.item] or 0)
-  local chain,after,reason,permanent=goalSkills.recipePlan(step.item,needed,available)
+  local chain,after,reason,permanent,plan=goalSkills.recipePlan(step.item,needed,available)
   if chain then return chain end
   if permanent then return nil,reason end
   -- Plan against a nearby real tree before cutting anything. A failed iron
   -- or other non-wood dependency must not trigger unrelated tree harvesting.
   local tree=findTree(r,'logs')
-  if not tree then return nil,reason or 'no reachable source for the missing ingredients' end
   local possible={}
   for item,n in pairs(available) do possible[item]=n end
-  local logs=findBlocks(tree.block,12) or {}
+  local logs=tree and findBlocks(tree.block,12) or {}
   local count=0
   for _,p in ipairs(logs) do if p.x==tree.x and p.z==tree.z then count=count+1 end end
-  possible[tree.block]=(possible[tree.block] or 0)+count
-  chain,after=goalSkills.recipePlan(step.item,needed,possible)
-  if not chain then return nil,reason or 'missing ingredients that nearby wood cannot supply' end
+  if tree then possible[tree.block]=(possible[tree.block] or 0)+count end
+  local missing
+  chain,after,missing,permanent,plan=goalSkills.recipePlan(step.item,needed,possible)
+  if not chain then
+    if not plan or not plan.missing[1] then return nil,reason or missing end
+    local part=plan.missing[1]
+    local choices={}
+    for item in pairs(part.accepted) do choices[#choices+1]=item end
+    table.sort(choices)
+    if #choices==0 then return nil,'the recipe has no observed usable '..part.label end
+    local item=choices[1]
+    step.dependencies=step.dependencies or {}
+    local child=step.dependencies[item]
+    if not child then child={item=item,count=part.count,target=(available[item] or 0)+part.count};step.dependencies[item]=child;save(r) end
+    local ok,why=obtain(r,child,(depth or 0)+1)
+    if not ok then return nil,why end
+    local fresh,why=plainInventory()
+    if not fresh then return nil,why end
+    return prepareCraft(r,step,fresh,(depth or 0)+1)
+  end
+  if not tree then return chain end
   local take=(possible[tree.block] or 0)-(after[tree.block] or 0)
   if take<=0 then return nil,reason end
   step.preparation={item=tree.block,target=(available[tree.block] or 0)+take,count=take};save(r)
@@ -254,33 +298,35 @@ end
 -- The shared recipe executor asks its host policy for a workstation. Obtain
 -- and place an ordinary table through the same recipes/placement primitives;
 -- this remains a substep of the accepted goal, never a replacement goal.
-function crafting.ensureStation()
-  local r=current()
-  local available,why=plainInventory()
-  if not available then return nil end
-  if (available.crafting_table or 0)==0 and not r.stationPending then
-    r.workstationPlan=r.workstationPlan or {item='crafting_table',target=1,count=1};save(r)
-    local steps=prepareCraft(r,r.workstationPlan,available)
-    if not steps then return nil end
-    for _,part in ipairs(steps) do
-      if part.table then return nil end
-      local ok=crafting.make(part.item,countItem('^'..part.item..'$')+part.batches*part.output_count,part,{})
-      if not ok then return nil end
-    end
+station=function(r,item,depth)
+  r.stations=r.stations or {}
+  local work=r.stations[item] or {};r.stations[item]=work
+  if work.position then
+    local seen=inspectBlock(work.position.x,work.position.y,work.position.z)
+    if seen and seen.block==item then return work.position end
+    return nil,'the retained '..crafting.label(item)..' is missing or unavailable'
   end
-  local pending=r.stationPending
+  local available,why=plainInventory()
+  if not available then return nil,why end
+  if (available[item] or 0)==0 and not work.pending then
+    work.acquire=work.acquire or {item=item,target=1,count=1};save(r)
+    local ok,why=obtain(r,work.acquire,(depth or 0)+1)
+    if not ok then return nil,why end
+  end
+  local pending=work.pending
   if pending then
     local view=inspectBlock(pending.x,pending.y,pending.z)
     local carried=plainInventory()
-    if view and carried and view.block=='crafting_table' and (carried.crafting_table or 0)==pending.before-1 then
-      memory.set('crafting_table',{x=pending.x,y=pending.y,z=pending.z});r.stationPending=nil;save(r)
-      return {x=pending.x,y=pending.y,z=pending.z}
+    if view and carried and view.block==item and (carried[item] or 0)==pending.before-1 then
+      work.position={x=pending.x,y=pending.y,z=pending.z};work.pending=nil;save(r)
+      if item=='crafting_table' then memory.set(item,work.position) end
+      return work.position
     end
-    if not view or not carried or view.block~='air' or (carried.crafting_table or 0)~=pending.before then return nil end
+    if not view or not carried or view.block~='air' or (carried[item] or 0)~=pending.before then return nil,'the workstation placement receipt changed' end
   end
   local x,y,z=math.floor(me.x),math.floor(me.y),math.floor(me.z)
   local site=Site.new()
-  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil end
+  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil,'the nearby workstation site is unavailable' end
   local selected=pending
   if not selected then
     for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2},{2,2},{-2,-2}}) do
@@ -290,27 +336,219 @@ function crafting.ensureStation()
           site:get(cx,y,cz)==nil and site:get(cx,y+1,cz)==nil then selected={x=cx,y=y,z=cz};break end
     end
   end
-  if not selected then return nil end
-  local slot=toHotbar('^crafting_table$')
-  if not slot or not tools.observe() then return nil end
+  if not selected then return nil,'no empty supported nearby site fits the '..crafting.label(item) end
+  local slot,why=goalSkills.plainSlot(item)
+  if not slot then return nil,why end
+  if not tools.observe() then return nil,'ordinary workstation item metadata is unavailable' end
   local stack
   for _,s in ipairs(inventory) do if s.slot==slot then stack=s end end
-  if not stack or not tools.carried(stack) or tools.carried(stack).custom~=false then return nil end
-  local carried=plainInventory()
-  selected.before=selected.before or carried.crafting_table
-  r.stationPending=selected;save(r)
-  phase(r,'working','Setting up a crafting table for this goal.')
-  if not placeAt(site,selected.x,selected.y,selected.z,'^crafting_table$',{slot=slot}) then return nil end
+  if not stack or not tools.carried(stack) or tools.carried(stack).custom~=false then return nil,'the ordinary workstation stack changed' end
+  local carried,why=plainInventory()
+  if not carried then return nil,why end
+  selected.before=selected.before or carried[item]
+  work.pending=selected;save(r)
+  phase(r,'working','Setting up a '..crafting.label(item)..' for this goal.')
+  if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',{slot=slot}) then return nil,'the workstation placement is not confirmed' end
   local seen=inspectBlock(selected.x,selected.y,selected.z)
   carried=plainInventory()
-  if not seen or seen.block~='crafting_table' or not carried or (carried.crafting_table or 0)~=selected.before-1 then return nil end
-  memory.set('crafting_table',{x=selected.x,y=selected.y,z=selected.z})
-  r.stationPending=nil;save(r);return {x=selected.x,y=selected.y,z=selected.z}
+  if not seen or seen.block~=item or not carried or (carried[item] or 0)~=selected.before-1 then return nil,'the workstation world/inventory receipt is not confirmed' end
+  work.position={x=selected.x,y=selected.y,z=selected.z};work.pending=nil;save(r)
+  if item=='crafting_table' then memory.set(item,work.position) end
+  sneak(false);waitTicks(2);return work.position
+end
+
+function crafting.ensureStation()
+  return station(current(),'crafting_table',0)
+end
+
+local function furnaceView(p)
+  sneak(false);waitTicks(2)
+  if not goTo(p.x+.5,p.z+.5,2,180,nil,p.y) then return nil,'the owned furnace has no supported walking route' end
+  return interactBlock('inspect',p.x,p.y,p.z)
+end
+
+local function smelt(r,step,depth)
+  local batch=step.smelt
+  if not batch then
+    local available,why=plainInventory()
+    if not available then return false,why end
+    local tree=findTree(r,'logs')
+    local fuels={'coal','charcoal'}
+    local knownFuel={coal=true,charcoal=true}
+    for item in pairs(available) do
+      local plank=item:match('_log$') and item:gsub('_log$','_planks') or item:match('_planks$') and item
+      if plank and not knownFuel[plank] then fuels[#fuels+1]=plank;knownFuel[plank]=true end
+    end
+    if tree then fuels[#fuels+1]=tree.block:gsub('_log$','_planks') end
+    local candidates={'raw_iron','raw_gold','raw_copper','iron_ore','gold_ore','copper_ore'}
+    for _,item in ipairs(fuels) do candidates[#candidates+1]=item end
+    for item in pairs(available) do candidates[#candidates+1]=item end
+    local observed,why=lookupRecipe(step.item,candidates)
+    if not observed then return false,why end
+    local recipe,input=goalSkills.cooking(observed,available)
+    if not recipe then return false,'no observed ordinary furnace recipe for '..crafting.label(step.item) end
+    local n=step.target-(available[step.item] or 0)
+    step.raw=step.raw or {item=input,target=n,count=math.max(0,n-(available[input] or 0))};save(r)
+    local ok,why=obtain(r,step.raw,depth+1)
+    if not ok then return false,why end
+    available,why=plainInventory()
+    if not available then return false,why end
+    local fuel,burn
+    for _,item in ipairs(fuels) do
+      local ticks=observed.fuels and observed.fuels[item]
+      if ticks and (available[item] or 0)>=math.ceil(n*recipe.cooking_ticks/ticks) then fuel,burn=item,ticks;break end
+    end
+    if not fuel then
+      local preferred=fuels[#fuels]:match('_planks$') and fuels[#fuels] or 'coal'
+      if observed.fuels and observed.fuels[preferred] then fuel,burn=preferred,observed.fuels[preferred] end
+    end
+    if not fuel then return false,'no observed usable furnace fuel for this batch' end
+    local fuelCount=math.ceil(n*recipe.cooking_ticks/burn)
+    step.fuel=step.fuel or {item=fuel,target=fuelCount,count=math.max(0,fuelCount-(available[fuel] or 0))};save(r)
+    ok,why=obtain(r,step.fuel,depth+1)
+    if not ok then return false,why end
+    local p,why=station(r,'furnace',depth+1)
+    if not p then return false,why end
+    local view,why=furnaceView(p)
+    if not view then return false,why end
+    if #view.items>0 then return false,'the newly placed furnace already contains other supplies; they were left untouched' end
+    batch={position=p,input=input,fuel=fuel,amount=n,fuelCount=fuelCount,inputDeposited=0,fuelDeposited=0,collected=0,cookingTicks=recipe.cooking_ticks}
+    step.smelt=batch;save(r)
+  end
+  local p=batch.position
+  local function transfer(item,direction,n,fromSlot,toSlot,field)
+    local available,why=plainInventory()
+    if not available then return false,why end
+    batch.pending={item=item,direction=direction,amount=n,before=available[item] or 0,field=field};save(r)
+    local result,why=interactBlock('transfer',p.x,p.y,p.z,{item=item,direction=direction,count=n,fromSlot=fromSlot,toSlot=toSlot})
+    if not result or result.moved~=n then return false,why or 'the exact furnace batch was not confirmed' end
+    batch[field]=batch[field]+n;batch.pending=nil;save(r);return true
+  end
+  if batch.pending then
+    local available,why=plainInventory()
+    if not available then return false,why end
+    local pending=batch.pending
+    local change=(available[pending.item] or 0)-pending.before
+    if pending.direction=='deposit' then change=-change end
+    if change==pending.amount then batch[pending.field]=batch[pending.field]+change;batch.pending=nil;save(r)
+    elseif change==0 then batch.pending=nil;save(r)
+    else return false,'the interrupted furnace transfer has an ambiguous item count; its receipt is retained' end
+  end
+  for _,input in ipairs({{item=batch.input,amount=batch.amount,field='inputDeposited',slot=0},
+      {item=batch.fuel,amount=batch.fuelCount,field='fuelDeposited',slot=1}}) do
+    while batch[input.field]<input.amount do
+      local view,why=furnaceView(p)
+      if not view then return false,why end
+      for _,s in ipairs(view.items) do
+        local expected=s.slot==0 and batch.input or s.slot==1 and batch.fuel or step.item
+        if s.custom~=false or s.item~=expected then return false,'the owned furnace now contains unrecognized supplies; they were left untouched' end
+      end
+      local slot,why=goalSkills.plainSlot(input.item)
+      if not slot then return false,why end
+      local n=math.min(8,input.amount-batch[input.field])
+      local ok,why=transfer(input.item,'deposit',n,slot,input.slot,input.field)
+      if not ok then return false,why end
+    end
+  end
+  if not batch.cookStarted then
+    batch.cookStarted=wallClock()
+    batch.untilAt=batch.cookStarted+math.ceil((batch.amount*(batch.cookingTicks or 200)+400)/20)
+    save(r)
+  end
+  while batch.collected<batch.amount do
+    local view,why=furnaceView(p)
+    if not view then return false,why end
+    local output
+    for _,s in ipairs(view.items) do if s.slot==2 then output=s end end
+    if output then
+      if output.item~=step.item or output.custom~=false or output.count>batch.amount-batch.collected or output.count>8 then
+        return false,'the furnace output differs from its retained batch'
+      end
+      local ok,why=transfer(step.item,'withdraw',output.count,2,nil,'collected')
+      if not ok then return false,why end
+    elseif wallClock()>batch.untilAt then return false,'the furnace has not produced its expected output; retained inputs were not replaced'
+    else phase(r,'working','Smelting the supplies for your original goal: '..batch.collected..' / '..batch.amount..' confirmed.');waitTicks(20) end
+  end
+  return true
+end
+
+obtain=function(r,step,depth)
+  depth=depth or 0
+  if depth>8 then return false,'the bounded prerequisite chain is too deep; the original goal and supplies are retained' end
+  local available,why=plainInventory()
+  if not available then return false,why end
+  if not step.target then step.target=(available[step.item] or 0)+step.count;save(r) end
+  if (available[step.item] or 0)>=step.target and not step.cut and not (step.smelt and step.smelt.pending) and
+      (not step.extractOnly or (step.harvested or 0)>=step.count) then return true end
+  if step.item=='logs' then
+    local tree=findTree(r,'logs')
+    if not tree then return false,'no reachable natural tree found nearby' end
+    step.item=tree.block;save(r)
+  end
+  if step.item:match('_log$') then return gather(r,step) end
+  if mining.kinds[step.item] or step.item=='cobblestone' then
+    step.count=step.count or math.max(1,step.target-(available[step.item] or 0))
+    step.patterns=step.item=='cobblestone' and {'stone'} or {'*'..(mining.kinds[step.item] or step.item)..'_ore'}
+    phase(r,'working','Finding a safely reachable source of '..crafting.label(step.item)..' for your goal.')
+    return goalSkills.extract(r,step,save,function(seen)
+      if step.item=='cobblestone' then return seen.block=='stone' end
+      for _,family in ipairs(seen.oreKinds or {}) do if family==mining.kinds[step.item] then return true end end
+      return false
+    end,function(harvest)
+      if mining.carriedTool(harvest) then return true end
+      for _,tool in ipairs(harvest or {}) do
+        if tool:match('_pickaxe$') and not tool:match('^golden_') then
+          step.tools=step.tools or {}
+          local have=plainInventory()
+          if not have then return false,'tool inventory is unavailable' end
+          if not step.tools[tool] or (have[tool] or 0)>=step.tools[tool].target then
+            step.tools[tool]={item=tool,target=(have[tool] or 0)+1,count=1};save(r)
+          end
+          local ok,why=obtain(r,step.tools[tool],depth+1)
+          if not ok then return false,why end
+          if mining.carriedTool(harvest) then return true end
+          return false,'the required healthy mining tool was not confirmed'
+        end
+      end
+      return false,'no supported ordinary tool can harvest the observed resource'
+    end)
+  end
+  if step.item=='iron_ingot' or step.item=='gold_ingot' or step.item=='copper_ingot' then return smelt(r,step,depth) end
+  local _,_,_,_,plan=goalSkills.recipePlan(step.item,step.target-(available[step.item] or 0),available)
+  if plan and plan.table and not findCraftingTable() then
+    local p,why=station(r,'crafting_table',depth+1)
+    if not p then return false,why end
+    available,why=plainInventory()
+    if not available then return false,why end
+  end
+  local chain,why=prepareCraft(r,step,available,depth)
+  if not chain then return false,why end
+  for _,part in ipairs(chain) do
+    if part.gather then return false,'the requested recipe needs an unavailable gathering adapter' end
+    phase(r,'working','Crafting '..crafting.label(part.item)..' for your original goal.')
+    local ok,why=crafting.make(part.item,countItem('^'..part.item..'$')+part.batches*part.output_count,part,{})
+    if not ok then return false,why end
+  end
+  local final,why=plainInventory()
+  return final and (final[step.item] or 0)>=step.target,why or 'the requested crafted output was not confirmed'
 end
 
 local function run()
   local r=current()
-  if r.action=='walk' then
+  if r.action=='build_structure' then
+    phase(r,'working','Building the requested '..r.structure.width..' × '..r.structure.depth..' × '..r.structure.height..' '..r.material..' '..r.structure.shape..'.')
+    local ok,why=goalSkills.structure(r,save,function(item,n)
+      local have,why=plainInventory()
+      if not have then return false,why end
+      if (have[item] or 0)>=n and not (r.buildSupply and r.buildSupply.cut) then return true end
+      if not r.buildSupply or r.buildSupply.harvested and r.buildSupply.harvested>=r.buildSupply.count then
+        r.buildSupply={item=item,target=n,count=n-(have[item] or 0)}
+      end
+      r.buildSupply.target=n;save(r)
+      return obtain(r,r.buildSupply,0)
+    end)
+    if not ok then return block(r,why) end
+  elseif r.action=='walk' then
     local p=r.pointed
     if not p then return block(r,'Point at a nearby destination before handing over control.') end
     phase(r,'working','Walking to the pointed destination.')
@@ -318,6 +556,11 @@ local function run()
   else
     while r.index<=#r.plan do
       local step=r.plan[r.index]
+      if step.item~='logs' then
+        local canonical=crafting.canonical(step.item)
+        if not canonical then return block(r,'The retained output '..tostring(step.item)..' is not an unambiguous item in this world.') end
+        if canonical~=step.item then step.item=canonical;save(r) end
+      end
       if step.item=='logs' then
         local tree=findTree(r,'logs')
         if not tree then return block(r,'No reachable natural tree found in the nearby loaded area; wooden structures were left alone.') end
@@ -328,20 +571,10 @@ local function run()
       -- Persist the target before issuing actions. Pause/resume cannot turn
       -- an already confirmed batch into a second request for the same quantity.
       if not step.target then step.target=(available[step.item] or 0)+step.count; save(r) end
-      if (available[step.item] or 0)<step.target then
-        if step.item:match('_log$') then
-          if not gather(r,step) then return false end
-        else
-          phase(r,'working','Checking actual recipes and carried ingredients for '..step.item..'.')
-          local chain,reason=prepareCraft(r,step,available)
-          if not chain then return block(r,reason or 'Missing ordinary ingredients for '..step.item..'. Your custom items will not be used.') end
-          for _,part in ipairs(chain) do
-            if part.gather then return block(r,'This recipe needs materials that V1 cannot gather yet.') end
-            phase(r,'working','Crafting '..part.item..' through Minecraft; waiting for confirmed inventory changes.')
-            local ok,why=crafting.make(part.item,countItem('^'..part.item..'$')+part.batches*part.output_count,part,{})
-            if not ok then return block(r,why) end
-          end
-        end
+      if (available[step.item] or 0)<step.target or step.cut or step.smelt and step.smelt.pending or
+          r.action=='mine_resource' and (step.harvested or 0)<step.count then
+        local ok,why=obtain(r,step,0)
+        if not ok then return block(r,why or current().detail) end
       end
       local observed,why=plainInventory()
       if not observed then return block(r,why) end
@@ -349,7 +582,7 @@ local function run()
       step.confirmed=observed[step.item]; r.index=r.index+1; save(r)
     end
   end
-  phase(r,'done','Finished. Confirmed results are in your inventory; you have control.')
+  phase(r,'done',r.action=='build_structure' and 'Finished the requested structure; every block and material receipt was checked. You have control.' or 'Finished. Confirmed results are in your inventory; you have control.')
   active=false
   return true
 end

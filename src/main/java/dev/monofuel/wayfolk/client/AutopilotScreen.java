@@ -78,7 +78,14 @@ final class AutopilotScreen extends Screen {
             y=text(g,"Actual plan and observations",y,0xff66dfc2);
             y=text(g,pilot.detail(),y,0xffd6e0e9);
             var task=pilot.view().get("task");
-            if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("plan")) {
+            if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("structure")) {
+                var r=task.getAsJsonObject();var shape=r.getAsJsonObject("structure");
+                y=text(g,shape.get("width").getAsInt()+" × "+shape.get("depth").getAsInt()+" × "+shape.get("height").getAsInt()+" "+r.get("material").getAsString()+" "+shape.get("shape").getAsString(),y,0xffbdccd9);
+                if(r.has("structurePlan")) {
+                    var plan=r.getAsJsonObject("structurePlan");
+                    y=text(g,plan.get("placed").getAsInt()+" / "+plan.getAsJsonArray("cells").size()+" placements confirmed",y,0xffbdccd9);
+                }
+            } else if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("plan")) {
                 for(var item:task.getAsJsonObject().getAsJsonArray("plan")) {
                     var step=item.getAsJsonObject();String line=step.get("count").getAsInt()+" "+step.get("item").getAsString();
                     y=text(g,line+(step.has("confirmed")?" — inventory confirmed":" — pending"),y,0xffbdccd9);

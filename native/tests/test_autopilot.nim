@@ -1,6 +1,6 @@
 ## Ordinary shared Lua skill execution with controlled interpretation and real
 ## buffer/query boundaries. Physical Minecraft confirmation is tested separately.
-import std/[json, os, strutils], bridge, policy
+import std/[json, strutils], bridge, policy, decide
 const PilotPolicy=staticRead("../autopilot.lua")
 
 var wb=newSeq[byte](WorldBufferSize)
@@ -23,7 +23,7 @@ proc check(code:string) =
 
 policy.start("")
 setNames(0,"minecraft:air\nminecraft:stone\nminecraft:oak_log\nminecraft:oak_leaves")
-setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table")
+setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe")
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
@@ -44,13 +44,15 @@ doAssert pendingQueries()>0
 let initial=takeQuery()
 doAssert initial.kind=="inventory"
 queryResult(initial.id,initial.folk,"""{"ok":true,"items":[]}""")
-for _ in 0..2: step()
 var recipeSeen=false
-while pendingQueries()>0:
-  let q=takeQuery()
-  if q.kind=="recipe":
-    recipeSeen=true
-    queryResult(q.id,q.folk,"""{"ok":true,"complete":true,"registered_item":true,"remainders_reported":true,"recipes":[]}""")
+for _ in 0..20:
+  step()
+  while pendingQueries()>0:
+    let q=takeQuery()
+    if q.kind=="inventory": queryResult(q.id,q.folk,"""{"ok":true,"items":[]}""")
+    elif q.kind=="recipe":
+      recipeSeen=true
+      queryResult(q.id,q.folk,"""{"ok":true,"complete":true,"registered_item":true,"remainders_reported":true,"recipes":[]}""")
 for _ in 0..3: step()
 doAssert recipeSeen
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').detail:find('recipe')~=nil")
@@ -115,5 +117,81 @@ on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
 """)
 for _ in 0..6:step()
 check("memory.get('autopilot').phase=='done' and memory.get('autopilot').pointed==nil and approached and harvested and memory.get('autopilot').goal=='Gather one log' and memory.get('autopilot').tree.x==5 and memory.get('autopilot').plan[1].confirmed==1")
+let structureJob=DecisionJob(key:"intent:structure",itemSlots:1,structureField:true,
+  options: @[("build_structure","build"),("craft_items","craft")])
+doAssert parseJson(requestBody("local-max","none",structureJob))["response_format"]["json_schema"]["schema"]["properties"].hasKey("structure")
+let geometry=structureJob.parseDecision("""{"choice":"build_structure","items":[{"item":"cobblestone","count":1}],"structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}""")
+doAssert parseJson(geometry.details)["structure"]["width"].getInt==5
+for bad in ["""{"choice":"build_structure","items":[],"structure":{"shape":"pyramid","width":10,"height":3,"depth":5}}""",
+    """{"choice":"build_structure","items":[],"structure":{"shape":"sphere","width":5,"height":3,"depth":5}}"""]:
+  var refused=false
+  try: discard structureJob.parseDecision(bad)
+  except ValueError: refused=true
+  doAssert refused
+doAssert setPolicy("Pilot",PilotPolicy)==""
+check("#assert(goalSkills.geometry({shape='pyramid',width=5,height=3,depth=5}))==35")
+check("goalSkills.geometry({shape='pyramid',width=4,height=3,depth=4})==nil")
+check("""
+local function recipe(item)
+ return {id=item,type='minecraft:smelting',output_count=1,cooking_ticks=200,ingredients_complete=true,
+ slots={{constraint={item=item},candidates={item}}}}
+end
+local selected,input=goalSkills.cooking({recipes={recipe('iron_ore'),recipe('raw_iron')}},{raw_iron=3})
+return selected.id=='raw_iron' and input=='raw_iron'
+""")
+const BuildStubs="""
+decide=function(key) captured=key;return true end
+lookupRecipe=function() return {building_block=true} end
+inspectInventory=function() return {items={{slot=0,item='cobblestone',count=2,custom=true},
+ {slot=1,item='cobblestone',count=memory.get('fixture_stock'),custom=false}}} end
+inspectBlock=function(x,y,z) return {block=(memory.get('fixture_cells') or {})[x..','..y..','..z] or (y==63 and 'stone' or 'air')} end
+regionBlocks=function(x0,y0,z0,x1,y1,z1)
+ local cells={}
+ for x=x0,x1 do for y=y0,y1 do for z=z0,z1 do
+  local n=inspectBlock(x,y,z).block
+  if n~='air' then cells[#cells+1]={x=x,y=y,z=z,block=n} end
+ end end end
+ return cells
+end
+goTo=function(x,z,_,_,_,y) me.x,me.y,me.z=x,y,z;return true end
+placeAt=function(site,x,y,z,pattern,options)
+ assert(options.slot==1,'custom stock selected')
+ local cells=memory.get('fixture_cells') or {};assert(not cells[x..','..y..','..z],'duplicate placement')
+ cells[x..','..y..','..z]='cobblestone';memory.set('fixture_cells',cells)
+ memory.set('fixture_stock',memory.get('fixture_stock')-1)
+ coroutine.yield();return true
+end
+"""
+discard lua("memory.set('fixture_stock',35);memory.set('fixture_cells',{})")
+discard lua(BuildStubs)
+discard lua("autopilotControl('goal','Make a pyramid of cobblestone');on_decision(captured,'build_structure',{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0})")
+for _ in 0..8:
+  step()
+  if lua("memory.get('fixture_stock')")=="34":break
+check("memory.get('fixture_stock')==34 and memory.get('autopilot').structurePlan.cells[1].before==35")
+discard lua("autopilotControl('pause','manual takeover during placement')")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua(BuildStubs)
+discard lua("autopilotControl('resume','')")
+for _ in 0..300:step()
+check("memory.get('autopilot').phase=='done' and memory.get('autopilot').goal=='Make a pyramid of cobblestone' and memory.get('fixture_stock')==0 and memory.get('autopilot').structurePlan.placed==35")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua("""
+decide=function(key) captured=key;return true end
+inspectInventory=function() return {items={{slot=0,item='diamond',count=1,custom=false}}} end
+findBlocks=function() return {} end
+autopilotControl('goal','Mine one diamond')
+on_decision(captured,'mine_resource',{items={{item='diamond',count=1}},malformed=0})
+local r=memory.get('autopilot');r.plan[1].target=1;memory.set('autopilot',r)
+""")
+for _ in 0..4:step()
+check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').goal=='Mine one diamond' and memory.get('autopilot').plan[1].extractOnly and memory.get('autopilot').plan[1].harvested==0")
+discard lua("autopilotControl('goal','Mine some diamonds');on_decision(captured,'mine_resource',{items={{item='diamonds',count=8}},malformed=0})")
+check("memory.get('autopilot').plan[1].item=='diamond' and memory.get('autopilot').plan[1].count==8")
+discard lua("autopilotControl('pause','retained old spelling');local r=memory.get('autopilot');r.plan[1].item='diamonds';r.plan[1].target=8;memory.set('autopilot',r)")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua("inspectInventory=function() return {items={}} end;findBlocks=function() return {} end;decide=function() error('must not reinterpret accepted goal') end;autopilotControl('resume','')")
+for _ in 0..4:step()
+check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').plan[1].item=='diamond' and memory.get('autopilot').plan[1].count==8 and memory.get('autopilot').plan[1].target==8 and memory.get('autopilot').goal=='Mine some diamonds'")
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"
