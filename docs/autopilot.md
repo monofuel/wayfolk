@@ -32,7 +32,8 @@ microphone availability/driver conversion varies; typed goals remain available.
 ## A short demo
 
 1. Join a peaceful Survival world with the client mod. The server may be vanilla.
-2. Stand in an area with a reachable natural tree nearby. You need not aim at it.
+2. Start where natural resources and safe routes are available. You need not
+   aim at a tree or walk to it first.
 3. Enter “Make one crafting bench,” then Let AI play. The AI finds a tree,
    walks to it and obtains the wood needed by the actual crafting recipe.
 4. Use F8 during the harvest to take over, then Resume task. Observe the logs
@@ -55,17 +56,19 @@ The client Java bridge supplies only locally received observations and normal
 movement/mining/menu interactions. It does not query a hidden server world,
 impersonate a companion or alter inventory directly.
 
-- Gathering discovers nearby visible trunks/leaves from received world data and
+- Gathering searches reached terrain for visible trunks/leaves, then uses
   normal reach. It does not scaffold upward, fell an entire forest or replant.
 - Walking uses the shared supported-route planner over a loaded volume within
-  twelve horizontal blocks and four blocks above/below the player. Unknown
+  twelve horizontal blocks and four blocks above/below the player. Grounded
+  endpoints leave room for support/headroom, so longer vertical trips use
+  actual walked legs of at most three blocks. Unknown
   chunks, fluids, crops, doors and partial collision surfaces are conservative
   obstacles. No teleportation or server-only pathfinder is used.
 - Crafting uses synced fixed recipes and ordinary, slot-specific menu clicks.
-  It can make intermediate ingredients, gather wood or safely exposed mining
+  It can make intermediate ingredients, gather wood and discover mining
   resources, prepare tools and place needed workstations. It uses ordinary
   ingredients while leaving matching named/custom stacks alone.
-- Supplied raw metals can be smelted in a furnace placed for the goal, using
+- Acquired or supplied raw metals can be smelted in a furnace placed for the goal, using
   observed recipes and fuel values. Exact input/output receipts survive a
   supported reconnect; furnace transfers are checked against a fresh server
   menu, including fuel immediately consumed by a burning furnace.
@@ -78,12 +81,22 @@ impersonate a companion or alter inventory directly.
 - Mining uses visible resources, correct healthy ordinary tools, safe
   standing cells and the shared sight/hazard checks. It counts confirmed
   fresh pickups and tool use; loose existing resources cannot prove mining.
-  No exposed safe source nearby is a blocker, not a claim that an entire
-  world lacks the resource. No hidden ore target, tunneling or teleport is used.
+  When no safe source is visible, it explores supported passages and can open
+  descending access through observed natural soil/stone. Each cut needs dry,
+  stable, unprotected surroundings, a suitable ordinary tool and actual
+  block/tool/pickup observations. Known return-route supports are preserved.
+  Buried ore coordinates never choose a search destination.
+- Resource discovery stays within 96 horizontal/vertical blocks of the fixed
+  goal origin, with six reached areas per work segment and 24 retained areas
+  per resource search. Actual walks connect its return graph; visiting two
+  branches does not imply a walking shortcut between them. Once a resource
+  site is reached, extraction keeps the existing 40-horizontal/24-vertical
+  site domain. Exhausting a search retains the original goal with a concrete
+  blocker; it does not establish that the whole world lacks the resource.
 - An occupied crafting grid or an ambiguous menu is blocked conservatively.
   A human takeover leaves grid contents in Minecraft;
   clear/check that grid before resuming an interrupted craft.
-- Combat, general chest transfers and deep expeditions remain incomplete.
+- Combat, general chest transfers and unbounded expeditions remain incomplete.
   A missing action leaves the original goal retained without substituting
   another chore or claiming completion.
 
@@ -133,3 +146,7 @@ tree, and the free-cursor monitor at the reported window size.
 mining outcomes; `-PautopilotTestModel=true` uses the configured model for
 the actual goals instead of controlled interpretation. A receipt is
 required for the Gradle run to pass; a clean client exit alone is insufficient.
+`-PautopilotAcquisition=true` checks ordinary resource progression from an
+empty ordinary inventory, with a distant tree and a separately prepared cave
+and buried-ore fixture. The executor receives no fixture resource coordinates;
+it must discover, reach, mine and process materials through the client bridge.

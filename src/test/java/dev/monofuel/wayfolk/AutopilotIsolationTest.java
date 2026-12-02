@@ -62,6 +62,15 @@ public final class AutopilotIsolationTest {
         terrain.add("cells",cells);
         var route=JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject();
         check(route.get("reached").getAsBoolean() && !route.getAsJsonArray("nodes").isEmpty(),"fractional drop target retains existing cell-centre tolerance");
+        terrain.addProperty("x",1.2);terrain.addProperty("z",0.5);terrain.addProperty("targetY",65);
+        cells.set(12+1,new JsonPrimitive("stone"));
+        route=JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject();
+        check(route.get("reached").getAsBoolean() && !route.getAsJsonArray("nodes").isEmpty() && route.getAsJsonArray("nodes").get(0).getAsJsonObject().get("y").getAsInt()==65,"same-XZ tolerance must still walk to the requested grounded height");
+        terrain.addProperty("x",0.5);
+        check(!JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject().get("reached").getAsBoolean(),"same XZ on another level is not arrival");
+        terrain.remove("targetY");
+        terrain.addProperty("x",2.12);terrain.addProperty("z",1.04);
+        cells.set(12+1,new JsonPrimitive("air"));
         for(int i=0;i<12;i++) cells.set(i,new JsonPrimitive("water"));
         check(!JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject().get("reached").getAsBoolean(),"unknown/fluid support is not a route");
         var controls=new PilotControl(); controls.handOver(); long epoch=controls.epoch(); controls.takeOver();

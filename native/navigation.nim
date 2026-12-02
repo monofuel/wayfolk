@@ -49,7 +49,7 @@ proc standable(terrain: Terrain, cell: RouteCell): bool =
     passable(terrain.blocks.getOrDefault((cell.x, cell.y + 1, cell.z)))
 
 proc planRoute*(survey: Terrain, start: RouteCell, targetX, targetZ, radius: float,
-    climbBlocks: int): Route =
+    climbBlocks: int, targetY = NaN): Route =
   ## Find a supported route, trying a short starting pillar only if walking fails.
   if not survey.contains(start): return
   var terrain = survey
@@ -77,7 +77,8 @@ proc planRoute*(survey: Terrain, start: RouteCell, targetX, targetZ, radius: flo
       let entry = queue.pop()
       let cell = entry.cell
       if entry.cost != costs[cell]: continue
-      if hypot(cell.x.float + 0.5 - targetX, cell.z.float + 0.5 - targetZ) <= max(radius, 0.15):
+      if hypot(cell.x.float + 0.5 - targetX, cell.z.float + 0.5 - targetZ) <= max(radius, 0.15) and
+          (targetY.isNaN or abs(cell.y.float-targetY)<=0.2):
         goal = cell
         found = true
         break

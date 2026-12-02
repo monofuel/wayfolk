@@ -28,11 +28,13 @@ public final class AutopilotClientRehearsal {
     private static final boolean GOALS=Boolean.getBoolean("wayfolk.autopilot.goals");
     private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
+    private static final boolean ACQUISITION=Boolean.getBoolean("wayfolk.autopilot.acquisition");
+    private static String acceptedKey;
     private static boolean shot;
     private static final Minecraft MC=Minecraft.getInstance();
     private static final Path OUTPUT=Path.of("rehearsal-result.txt");
     private static void fail(String why) {
-        try {Files.writeString(OUTPUT,"FAILED stage="+stage+" tick="+ticks+" "+why+"\n"+Autopilot.INSTANCE.view());}catch(Exception ignored){}
+        try {Files.writeString(OUTPUT,"FAILED stage="+stage+" tick="+ticks+" feet="+(MC.player==null?"disconnected":MC.player.position())+" "+why+"\n"+Autopilot.INSTANCE.view());}catch(Exception ignored){}
         System.err.println("AUTOPILOT REHEARSAL FAILED: "+why); MC.stop(); stage=99;
     }
     private static void check(boolean ok,String why) { if(!ok) throw new AssertionError(why); }
@@ -45,7 +47,7 @@ public final class AutopilotClientRehearsal {
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
         if(!Boolean.getBoolean("wayfolk.autopilot.rehearsal") || event.phase!=TickEvent.Phase.END || stage==99) return;
         ticks++;
-        if(System.nanoTime()-wallStart>java.util.concurrent.TimeUnit.SECONDS.toNanos(GOALS?600:240)) {fail("finite rehearsal deadline");return;}
+        if(System.nanoTime()-wallStart>java.util.concurrent.TimeUnit.SECONDS.toNanos(ACQUISITION?900:GOALS?600:240)) {fail("finite rehearsal deadline");return;}
         try {
             var pilot=Autopilot.INSTANCE;
             if(stage==0 && MC.screen instanceof TitleScreen) {
@@ -59,7 +61,7 @@ public final class AutopilotClientRehearsal {
                 // exactly two old logs. No privileged world writes in this client.
                 MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(CORRECTIONS?3:2); MC.resizeDisplay();
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
-                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
+                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
                 MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
@@ -68,7 +70,24 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
-                if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {stage=7;started=ticks;return;}
+                if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {
+                    var feet=MC.player.blockPosition();
+                    Files.writeString(Path.of("observed-feet.txt"),MC.player.position()+"\n"+new PilotWorld(MC).region((feet.getX()-2)+","+(feet.getY()-1)+","+(feet.getZ()-2)+","+(feet.getX()+2)+","+(feet.getY()+3)+","+(feet.getZ()+2)));
+                    stage=7;started=ticks;return;
+                }
+                if(ACQUISITION) {
+                    if(RESUME_GOALS) {
+                        check(!pilot.control.controlling(),"reconnect silently took control");
+                        check(pilot.goal().equals("Make an iron pickaxe from materials you find") || pilot.goal().equals("Mine one diamond"),"missing original acquisition goal");
+                        acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();
+                        pilot.resume();stage=pilot.goal().equals("Mine one diamond")?81:80;return;
+                    }
+                    check(MC.player.getInventory().items.stream().filter(s->!s.isEmpty()&&!PilotWorld.custom(s)).count()==0,"ordinary starting inventory must be empty");
+                    check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"retained custom stock missing");
+                    check(new PilotWorld(MC).find("*_log",12).isEmpty(),"tree must be outside the starting visible search");
+                    goal("Make an iron pickaxe from materials you find","craft_items","{items={{item='iron_pickaxe',count=1}},malformed=0}");
+                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=80;return;
+                }
                 if(GOALS) {
                     if(RESUME_GOALS) {
                         check(!pilot.control.controlling(),"reconnect silently took control");
@@ -143,6 +162,29 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling(),"completion did not return control");
                 photo("autopilot-harvest-complete.png");
                 tool();
+            } else if(stage==80) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary acquisition: "+pilot.detail()+" "+pilot.view());
+                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"acquisition switched accepted goal");
+                if(!pilot.phase().equals("done")) return;
+                check(count(Items.IRON_PICKAXE)==1 && count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==0,"fresh iron processing and output missing");
+                var task=pilot.view().getAsJsonObject("task");
+                var raw=task.getAsJsonArray("plan").get(0).getAsJsonObject().getAsJsonObject("dependencies").getAsJsonObject("iron_ingot").getAsJsonObject("raw");
+                check(raw.get("harvested").getAsInt()==3 && raw.get("breaks").getAsInt()==3,"no fresh iron mining receipt");
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock consumed during acquisition");
+                Files.writeString(Path.of("acquisition-iron-result.txt"),"PASS empty ordinary inventory; distant tree; normal tools/access cuts/fresh iron/furnace/fuel/iron pickaxe; same goal; custom2 retained\n"+pilot.view());
+                photo("autopilot-acquired-iron.png");
+                goal("Mine one diamond","mine_resource","{items={{item='diamond',count=1}},malformed=0}");
+                acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=81;
+            } else if(stage==81) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary diamond acquisition: "+pilot.detail()+" "+pilot.view());
+                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"diamond acquisition switched goal");
+                if(!pilot.phase().equals("done")) return;
+                var step=pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject();
+                check(count(Items.DIAMOND)==1 && step.get("harvested").getAsInt()==1 && step.get("breaks").getAsInt()==1,"fresh requested diamond proof missing");
+                check(pilot.view().getAsJsonObject("task").getAsJsonObject("searches").getAsJsonObject("diamond").has("dig") || pilot.view().getAsJsonObject("task").getAsJsonObject("searches").getAsJsonObject("diamond").has("access"),"buried diamond must require actual natural access cuts");
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
+                Files.writeString(OUTPUT,"PASS ordinary client progression from empty supplies: distant wood, tools, prospecting, fresh iron, furnace/fuel, iron pickaxe then fresh diamond; exact goals/custody retained\n"+pilot.view());
+                pilot.open();stage=7;started=ticks;
             } else if(stage==70) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());
                 if(!pilot.phase().equals("done")) return;

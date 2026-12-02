@@ -1,15 +1,21 @@
 ## Ordinary shared Lua skill execution with controlled interpretation and real
 ## buffer/query boundaries. Physical Minecraft confirmation is tested separately.
-import std/[json, strutils], bridge, policy, decide
-const PilotPolicy=staticRead("../autopilot.lua")
+import std/[json, os, strutils], bridge, policy, decide
+const DefaultPilotPolicy=staticRead("../autopilot.lua")
+let PilotPolicy=if getEnv("WAYFOLK_AUTOPILOT_POLICY")=="":DefaultPilotPolicy else:readFile(getEnv("WAYFOLK_AUTOPILOT_POLICY"))
 
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 var time:int64
+var simulatedMotion=false
 proc step() =
   ## Advance one unchanged policy tick.
+  if simulatedMotion:
+    for (name,offset) in [("sim_x",FolkPosX),("sim_y",FolkPosY),("sim_z",FolkPosZ)]:
+      let value=policy.evalLua("Pilot",name)
+      if value!="nil":w.write(folkSlot(0)+offset,parseFloat(value))
   inc time
   w.write(HeaderTick,time)
   policy.tick(w,a)
@@ -180,6 +186,7 @@ discard lua("""
 decide=function(key) captured=key;return true end
 inspectInventory=function() return {items={{slot=0,item='diamond',count=1,custom=false}}} end
 findBlocks=function() return {} end
+regionBlocks=function() return nil end
 autopilotControl('goal','Mine one diamond')
 on_decision(captured,'mine_resource',{items={{item='diamond',count=1}},malformed=0})
 local r=memory.get('autopilot');r.plan[1].target=1;memory.set('autopilot',r)
@@ -190,8 +197,143 @@ discard lua("autopilotControl('goal','Mine some diamonds');on_decision(captured,
 check("memory.get('autopilot').plan[1].item=='diamond' and memory.get('autopilot').plan[1].count==8")
 discard lua("autopilotControl('pause','retained old spelling');local r=memory.get('autopilot');r.plan[1].item='diamonds';r.plan[1].target=8;memory.set('autopilot',r)")
 doAssert setPolicy("Pilot",PilotPolicy)==""
-discard lua("inspectInventory=function() return {items={}} end;findBlocks=function() return {} end;decide=function() error('must not reinterpret accepted goal') end;autopilotControl('resume','')")
+discard lua("inspectInventory=function() return {items={}} end;findBlocks=function() return {} end;regionBlocks=function() return nil end;decide=function() error('must not reinterpret accepted goal') end;autopilotControl('resume','')")
 for _ in 0..4:step()
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').plan[1].item=='diamond' and memory.get('autopilot').plan[1].count==8 and memory.get('autopilot').plan[1].target==8 and memory.get('autopilot').goal=='Mine some diamonds'")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+simulatedMotion=true
+discard lua("""
+decide=function(key) captured=key;return true end
+sim_x,sim_y,sim_z=0,64,0
+local have=0
+inspectInventory=function() return {items={{slot=0,item='oak_log',count=have,custom=false,damage=0,maxDamage=0}}} end
+findBlocks=function(pattern)
+ if math.abs(me.x-20)>12 or math.abs(me.z)>12 then return {} end
+ if pattern:find('leaves',1,true) then return {{x=20,y=67,z=0}} end
+ return {{x=20,y=64,z=0}}
+end
+inspectBlock=function(x,y,z)
+ if x==20 and z==0 and y==64 then return {block='oak_log',axis='y'} end
+ return {block=y==63 and 'dirt' or 'air'}
+end
+regionBlocks=function(x0,y0,z0,x1,y1,z1)
+ local out={}
+ if y0<=63 and y1>=63 then for x=x0,x1 do for z=z0,z1 do out[#out+1]={x=x,y=63,z=z,block='dirt'} end end end
+ return out
+end
+goTo=function(x,z,_,_,_,y)
+ assert(math.abs(x-me.x)<=12 and math.abs(z-me.z)<=12 and math.abs((y or 64)-me.y)<=4,'search issued an out-of-bound walk')
+ sim_x,sim_y,sim_z=x,y or 64,z;me.x,me.y,me.z=sim_x,sim_y,sim_z
+ walkedSearch=(walkedSearch or 0)+1;return true
+end
+mineAt=function(x,y,z) assert(x==20 and y==64 and z==0);return true end
+collectDrops=function() have=1;return true end
+autopilotControl('goal','Gather one log without me finding the tree')
+on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
+""")
+for _ in 0..600:
+  step()
+  if lua("memory.get('autopilot').phase")=="done":break
+check("memory.get('autopilot').phase=='done' and memory.get('autopilot').origin.x==0 and memory.get('autopilot').tree.x==20 and walkedSearch>2 and memory.get('autopilot').plan[1].confirmed==1 and #memory.get('autopilot').searches['wood:logs'].visited>2")
+# Return routing uses actual edges, not the visitation order across a fork.
+# Each new query keeps the original common deadline even if a leg overruns.
+check("""
+local nodes={a={x=0,y=64,z=0},b={x=10,y=61,z=0},c={x=20,y=58,z=0},d={x=30,y=55,z=0},fork={x=20,y=58,z=10}}
+local function route()
+ return {travel={nodes=nodes,edges={a={b=true},b={a=true,c=true},c={b=true,d=true,fork=true},d={c=true},fork={c=true}}}}
+end
+local r=route();me.x,me.y,me.z,me.onGround=30,55,0,true
+local calls=0
+local function walk(x,z,_,remaining,_,y)
+ assert(math.abs(me.x-x)<=12 and math.abs(me.y-y)<=4 and math.abs(me.z-z)<=12)
+ if math.abs(me.x-x)<.2 and math.abs(me.y-y)<.2 and math.abs(me.z-z)<.2 then return true end
+ calls=calls+1;me.x,me.y,me.z=x,y,z;return true
+end
+assert(goalSkills.walk(r,function() end,walk,0,0,.2,120,nil,64))
+assert(me.x==0 and me.y==64 and calls==3)
+me.x,me.y,me.z=30,55,0;calls=0
+local initial=tick
+local function slow(...)
+ assert(tick<initial+60,'late path request')
+ local before=calls
+ local ok=walk(...);if calls>before then tick=tick+50 end;return ok
+end
+assert(not goalSkills.walk(route(),function() end,slow,0,0,.2,60,nil,64) and calls==2)
+me.x,me.y,me.z=90,20,90;calls=0
+assert(not goalSkills.walk(route(),function() end,walk,0,0,.2,120,nil,64) and calls==0)
+assert(goalSkills.searchInside({x=0,y=64,z=0},{x=95,y=0,z=0}))
+assert(not goalSkills.searchInside({x=0,y=64,z=0},{x=97,y=64,z=0}))
+local stair={travel={nodes={a={x=12.5,y=64,z=1.5},b={x=7.5,y=61,z=1.5},c={x=8.5,y=60,z=1.5}},edges={a={b=true},b={a=true,c=true},c={b=true}}}}
+me.x,me.y,me.z=12.5,64,1.5;calls=0
+local function supported(...)
+ local x,z,r,t,g,y=...
+ assert(math.abs(me.y-y)<=3,'endpoint lacks support/headroom in the +/-4 survey')
+ return walk(...)
+end
+assert(goalSkills.walk(stair,function() end,supported,8.5,1.5,.2,120,nil,60) and calls==2 and me.y==60)
+assert(goalSkills.routeSupport(stair,8,59,1) and not goalSkills.routeSupport(stair,8,58,1))
+local calls=0
+findBlocks=function() return {{x=8,y=59,z=1}} end
+inspectBlock=function() error('a known return support must be rejected before tool preparation or cuts') end
+local ok,why,kind=goalSkills.extract(stair,{item='raw_iron',count=1,patterns={'*iron_ore'}},function() end,function() return true end,function() calls=calls+1;return true end)
+assert(not ok and kind=='source_missing' and calls==0)
+me.x,me.y,me.z,me.onGround=.5,64,.5,true
+goTo=function() error('unsafe/unknown access must not move') end
+local function noTool() error('unsafe/unknown access must not prepare tools') end
+inspectBlock=function() return nil end
+assert(not goalSkills.prospectLeg({origin={x=.5,y=64,z=.5}},{},function() end,noTool))
+inspectBlock=function() return {block='stone',fluidAdjacent=true,fallingAbove=false,neighborsStable=true} end
+assert(not goalSkills.prospectLeg({origin={x=.5,y=64,z=.5}},{},function() end,noTool))
+return true
+""")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+check("""
+local available={}
+local probed=false
+lookupRecipe=function(item,candidates)
+ if item~='stone_pickaxe' then return {complete=true,recipes={}} end
+ for _,name in ipairs(candidates) do if name=='cobblestone' then probed=true end end
+ local slot={constraint={tag='minecraft:stone_tool_materials'},candidates=probed and {'minecraft:cobblestone'} or {}}
+ return {complete=true,recipes={{id='stone_pickaxe',type='minecraft:crafting',output_count=1,ingredients_complete=true,requires_crafting_table=true,slots={slot,slot,slot}}}}
+end
+local chain,after,why,permanent,plan=goalSkills.recipePlan('stone_pickaxe',1,available)
+return probed and not chain and plan.missing[1].accepted.cobblestone and plan.missing[1].count==3 and available.cobblestone==nil
+""")
+check("""
+me.x,me.y,me.z,me.onGround=.5,64,.5,true
+findBlocks=function() return {{x=1,y=64,z=0}} end
+inspectBlock=function() return {block='iron_ore',fluidAdjacent=false,fallingAbove=false,neighborsStable=true,harvestTools={'stone_pickaxe'}} end
+local returns=0
+goTo=function(x,z,r,t,g,y)
+ assert(x==.5 and z==.5 and y==64 and t<=900)
+ returns=returns+1;return false,'changed return leg'
+end
+local r,s={}, {item='raw_iron',count=1,patterns={'*iron_ore'}}
+local function prepare() me.x,me.y,me.z=30,70,0;return true end
+local ok,why=goalSkills.extract(r,s,function() end,function() return true end,prepare)
+assert(not ok and why=='changed return leg' and returns==1 and s.sourceApproach.feet.x==.5 and s.harvested==0 and not s.cut)
+findBlocks=function() error('must restore the retained source approach before searching elsewhere') end
+ok,why=goalSkills.extract(r,s,function() end,function() return true end,prepare)
+return not ok and why=='changed return leg' and returns==2 and s.sourceApproach.feet.y==64
+""")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua("sim_x,sim_y,sim_z=.5,64,.5")
+step()
+discard lua("""
+decide=function(key) captured=key;return true end
+inspectInventory=function() return {items={}} end
+findBlocks=function(pattern) return {{x=5,y=pattern:find('leaves',1,true) and 67 or 64,z=0}} end
+inspectBlock=function(x,y,z) return {block=y==63 and 'dirt' or y==64 and 'oak_log' or 'air',axis='y'} end
+minecraftPath=function() coroutine.yield();coroutine.yield();return nil,'controlled path wait' end
+autopilotControl('goal','Gather one log')
+on_decision(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
+""")
+step()
+discard lua("sim_x=2.5")
+step()
+check("memory.get('autopilot').walkedSupports['2,63,0']==true and goalSkills.routeSupport(memory.get('autopilot'),2,63,0)")
+discard lua("autopilotControl('pause','Manual control');sim_x=3.5")
+step()
+check("memory.get('autopilot').phase=='paused' and memory.get('autopilot').walkedSupports['3,63,0']==nil")
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"

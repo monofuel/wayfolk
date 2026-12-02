@@ -642,6 +642,259 @@ end
 -- hypothetical supply ledger. Callers must acquire/verify shortages before
 -- executing it; the ledger is never an inventory grant.
 goalSkills = goalSkills or {}
+-- Goal discovery has a fixed entrance and finite observations. It does not
+-- change an accepted mine's 40/24 domain or the native per-query walk bounds.
+-- A resource site is chosen only after reaching it through received terrain.
+goalSkills.searchRange=96
+goalSkills.searchDepth=96
+local function goalPoint() return {x=me.x,y=me.y,z=me.z,grounded=me.onGround} end
+local function pointKey(p) return math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z) end
+local function localLeg(p,q)
+  -- The +/-4 snapshot also needs a support and headroom cell. A usable
+  -- grounded endpoint therefore lies within three vertical cells.
+  return math.abs(p.x-q.x)<=12 and math.abs(p.z-q.z)<=12 and math.abs(p.y-q.y)<=3
+end
+function goalSkills.searchInside(origin,p)
+  return (p.x-origin.x)^2+(p.z-origin.z)^2<=goalSkills.searchRange^2 and math.abs(p.y-origin.y)<=goalSkills.searchDepth
+end
+function goalSkills.routeSupport(request,x,y,z)
+  if (request.walkedSupports or {})[x..','..y..','..z] then return true end
+  for _,p in pairs(request.travel and request.travel.nodes or {}) do
+    if math.floor(p.x)==x and math.floor(p.y+.05)-1==y and math.floor(p.z)==z then return true end
+  end
+  return false
+end
+
+-- Edges are recorded only after actual successful walks. Coverage history
+-- is not a linear return route: retain junctions across branch changes.
+function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY,waterStep,gateCell)
+  local deadline=tick+(timeout or 600)
+  local graph=request.travel or {nodes={},edges={}};request.travel=graph
+  local function remember(before)
+    local after=goalPoint()
+    if not me.onGround or before.grounded==false then return end
+    local a,b=pointKey(before),pointKey(after)
+    graph.nodes[a],graph.nodes[b]=before,after
+    graph.edges[a],graph.edges[b]=graph.edges[a] or {},graph.edges[b] or {}
+    if a~=b then graph.edges[a][b],graph.edges[b][a]=true,true end
+    memory.set('autopilot_routes',graph)
+    persist(request)
+  end
+  local function leg(p,r,exact)
+    if tick>=deadline or not localLeg(goalPoint(),p) then return false,'the known route has an out-of-range leg' end
+    local before=goalPoint()
+    local ok,why=walk(p.x,p.z,r,deadline-tick,groundY,exact and p.y or nil,waterStep,gateCell)
+    if ok and (not me.onGround or exact and math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>((r or 1)+.05)^2) then
+      return false,'the retained route endpoint was not actually reached'
+    end
+    if ok then remember(before) end
+    return ok,why
+  end
+  local target={x=x,y=targetY or groundY or me.y,z=z}
+  local exact=targetY~=nil or groundY~=nil
+  if localLeg(goalPoint(),target) then return leg(target,radius,exact) end
+  local candidates={}
+  for key,p in pairs(graph.nodes) do
+    if localLeg(goalPoint(),p) then candidates[#candidates+1]={key=key,p=p,d=(p.x-me.x)^2+(p.y-me.y)^2+(p.z-me.z)^2} end
+  end
+  table.sort(candidates,function(a,b) return a.d<b.d end)
+  local chosen
+  for _,start in ipairs(candidates) do
+    local queue,head,parent={start.key},1,{[start.key]=false}
+    while head<=#queue do
+      local key=queue[head];head=head+1
+      if localLeg(graph.nodes[key],target) then
+        local path={key};local previous=parent[key]
+        while previous do table.insert(path,1,previous);previous=parent[previous] end
+        chosen=path;break
+      end
+      for neighbor in pairs(graph.edges[key] or {}) do
+        if graph.nodes[neighbor] and parent[neighbor]==nil then parent[neighbor]=key;queue[#queue+1]=neighbor end
+      end
+      if head%32==0 then coroutine.yield() end
+    end
+    if chosen then break end
+  end
+  if not chosen then return false,'no actually walked route connects the retained destination' end
+  for _,key in ipairs(chosen) do
+    local ok,why=leg(graph.nodes[key],.25,true)
+    if not ok then return false,why or 'a previously walked return leg is now blocked' end
+  end
+  return leg(target,radius,exact)
+end
+
+-- Follow supported open passages before selecting a new resource site.
+-- Only actual arrivals spend history; failed approaches remain separate.
+function goalSkills.searchHop(request,search,mode,persist)
+  if (search.workHops or 0)>=mining.explore.hops then return false,'segment','segment' end
+  search.visited,search.blocked=search.visited or {},search.blocked or {}
+  if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget','exhausted' end
+  local center={x=math.floor(me.x),y=math.floor(me.y+.05),z=math.floor(me.z)}
+  if #search.visited==0 then search.visited[1]=center;persist(request) end
+  local site=Site.new()
+  if not site:scan(center.x-8,center.y-4,center.z-8,center.x+8,center.y+5,center.z+8) then return false,'the next search area is unavailable','unknown' end
+  local reach=mining.reachable(site)
+  -- This is a local frontier selector. The wider SEARCH envelope is checked
+  -- against the same immutable goal origin below; it is not a mine recenter.
+  local options=mining.frontiers(site,reach,search,center,settlement.get())
+  local allowed={}
+  for _,p in ipairs(options) do
+    if goalSkills.searchInside(request.origin,p) and (not search.mineDomain or mining.inDomain(search.mineDomain,p.x+.5,p.y,p.z+.5)) and
+        (mode~='wood' or p.y>=request.origin.y-4) then allowed[#allowed+1]=p end
+  end
+  table.sort(allowed,function(a,b)
+    if mode~='wood' and a.y~=b.y then return a.y<b.y end
+    local ad=(a.x-request.origin.x)^2+(a.z-request.origin.z)^2
+    local bd=(b.x-request.origin.x)^2+(b.z-request.origin.z)^2
+    if ad~=bd then return ad<bd end
+    if a.x~=b.x then return a.x>b.x end
+    return a.z>b.z
+  end)
+  if mode~='wood' and allowed[1] and allowed[1].y>=center.y and (search.flatHops or 0)>=2 then
+    return false,'no lower continuation is visible from this reached area','blocked'
+  end
+  for i=1,math.min(mining.explore.tries,#allowed) do
+    local p=allowed[i]
+    local ok=goTo(p.x+.5,p.z+.5,.25,240,nil,p.y)
+    if ok and me.onGround and math.abs(me.y-p.y)<=.2 and (me.x-p.x-.5)^2+(me.z-p.z-.5)^2<=.25^2 then
+      search.visited[#search.visited+1]={x=me.x,y=me.y,z=me.z}
+      search.flatHops=p.y<center.y and 0 or (search.flatHops or 0)+1
+      search.workHops=(search.workHops or 0)+1;persist(request)
+      return true
+    end
+    if #search.blocked<mining.explore.memory then search.blocked[#search.blocked+1]=p;persist(request) end
+  end
+  return false,'no new supported open passage was reachable in the observed search area','blocked'
+end
+
+local SEARCH_STONE={stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
+local SEARCH_SOIL={grass_block=true,dirt=true,coarse_dirt=true,rooted_dirt=true,podzol=true,mycelium=true}
+local function accessBlock(seen)
+  return seen and (SEARCH_STONE[seen.block] or SEARCH_SOIL[seen.block] or seen.ore==true)
+end
+local function airBlock(seen) return seen and (seen.block=='air' or seen.block=='cave_air' or seen.block=='void_air') end
+
+-- Reconcile one already issued access cut before any new excavation. Access
+-- is not ore yield; desired resources still need the extraction receipt.
+function goalSkills.resolveAccess(request,search,persist)
+  local dig=search.dig
+  local cut=dig and dig.pending
+  if not cut then return true end
+  local view,why=inspectBlock(cut.x,cut.y,cut.z)
+  if not view then return false,why or 'the retained access cut is unavailable' end
+  if view.block==cut.block then return false,'the retained access cut has not finished' end
+  if not airBlock(view) then return false,'the retained access cut changed to another block' end
+  local inventory=inspectInventory()
+  local used=false
+  for _,s in ipairs(inventory and inventory.items or {}) do
+    if s.item==cut.tool and s.custom==false and s.damage>cut.damage then used=true end
+  end
+  if not used then return false,'the opened access face has no confirmed tool-use receipt' end
+  dig.opened=dig.opened or {};dig.opened[#dig.opened+1]={x=cut.x,y=cut.y,z=cut.z,block=cut.block}
+  dig.pending=nil;persist(request)
+  collectDrops(3,40,{cobblestone=true,cobbled_deepslate=true,dirt=true},cut)
+  return true
+end
+
+-- At most three actually walked stair steps form one local discovery leg.
+-- Direction is chosen without ore locations; buried ore never supplies a
+-- destination. Only natural adjacent cells with dry stable support qualify.
+function goalSkills.prospectLeg(request,search,persist,prepare)
+  if (search.workHops or 0)>=mining.explore.hops then return false,'segment' end
+  search.visited,search.blocked=search.visited or {},search.blocked or {}
+  if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget' end
+  local dig=search.dig
+  if dig and dig.pending then
+    local seen=inspectBlock(dig.pending.x,dig.pending.y,dig.pending.z)
+    if airBlock(seen) then return goalSkills.resolveAccess(request,search,persist) end
+  end
+  if not dig then
+    if not me.onGround or math.abs(me.y-math.floor(me.y+.05))>.2 then return false,'prospecting needs observed grounded footing' end
+    dig={steps=0,opened={},attempted={}}
+    search.dig=dig;persist(request)
+  end
+  if not dig.cells then
+    local fx,fy,fz=math.floor(me.x),math.floor(me.y+.05),math.floor(me.z)
+    local directions={{1,0},{0,1},{-1,0},{0,-1}}
+    if dig.heading then table.insert(directions,1,dig.heading) end
+    local protection=settlement.protection(settlement.get())
+    for _,d in ipairs(directions) do
+      local x,z=fx+d[1],fz+d[2]
+      local key=x..','..(fy-1)..','..z
+      local safe=not dig.attempted[key] and goalSkills.searchInside(request.origin,{x=x+.5,y=fy-1,z=z+.5}) and
+        (not search.mineDomain or mining.inDomain(search.mineDomain,x+.5,fy-1,z+.5)) and
+        not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z})
+      for _,station in pairs(request.stations or {}) do
+        local p=station.position
+        if p and math.abs(p.x-x)<=1 and math.abs(p.z-z)<=1 then safe=false end
+      end
+      local support=inspectBlock(x,fy-2,z)
+      if not accessBlock(support) or mining.hazard(support) then safe=false end
+      local cells={}
+      for y=fy+1,fy-1,-1 do
+        local view=inspectBlock(x,y,z)
+        if not view or (not airBlock(view) and not accessBlock(view)) or mining.hazard(view) or
+            not airBlock(view) and goalSkills.routeSupport(request,x,y,z) then safe=false end
+        cells[#cells+1]={x=x,y=y,z=z}
+      end
+      if safe then
+        dig.cells,dig.index,dig.destination,dig.stand,dig.heading=cells,1,{x=x+.5,y=fy-1,z=z+.5},goalPoint(),d
+        persist(request);break
+      end
+      dig.attempted[key]=true;persist(request)
+    end
+    if not dig.cells then return false,'no dry stable unprotected adjacent staircase fits the bounded search' end
+  end
+  if not goTo(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'the retained access standing cell is no longer reachable' end
+  while dig.index<=#dig.cells do
+    local p=dig.cells[dig.index]
+    local seen,why=inspectBlock(p.x,p.y,p.z)
+    if not seen then return false,why end
+    if not airBlock(seen) then
+      if seen.visible~=true then return false,'the next access face is not actually visible from the reached standing cell' end
+      if seen.ore==true then
+        -- After a preceding cut exposes ore, let the normal visible-resource
+        -- path inspect it. Never clear valuable ore merely to continue digging.
+        dig.attempted[pointKey(dig.destination)]=true;dig.cells=nil;persist(request)
+        return true
+      end
+      if not accessBlock(seen) or mining.hazard(seen) then return false,'the next natural access face is no longer safe' end
+      local ok,why=prepare(seen.requiresTool and seen.harvestTools or mining.prospectTools)
+      if not ok then return false,why end
+      if not goTo(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'cannot return to the prepared access face' end
+      seen=inspectBlock(p.x,p.y,p.z)
+      if not seen or not accessBlock(seen) or seen.ore or mining.hazard(seen) then return false,'the access face changed during preparation' end
+      local tool=mining.carriedTool(seen.requiresTool and seen.harvestTools or mining.prospectTools)
+      local meta=tool and tools.carried(tool)
+      if not meta then return false,'the ordinary access tool cannot be confirmed' end
+      if not mining.hold(tool) then return false,'the ordinary access tool is not held' end
+      dig.pending={x=p.x,y=p.y,z=p.z,block=seen.block,tool=tool.item,damage=meta.damage};persist(request)
+      local opened
+      if SEARCH_SOIL[seen.block] then opened=mineAt(p.x,p.y,p.z,300,seen.block)
+      else opened,why=mining.breakBlock(p.x,p.y,p.z,seen.block,300,seen.harvestTools,nil,'opening goal access') end
+      local view=inspectBlock(p.x,p.y,p.z)
+      if not airBlock(view) then return false,why or 'the natural access face did not open' end
+      local resolved,why=goalSkills.resolveAccess(request,search,persist)
+      if not resolved then return false,why end
+      return true
+    end
+    dig.index=dig.index+1;persist(request)
+  end
+  local target=dig.destination
+  local site=Site.new()
+  if not site:scan(math.floor(target.x)-2,target.y-1,math.floor(target.z)-2,math.floor(target.x)+2,target.y+2,math.floor(target.z)+2) or
+      not mining.standable(site,math.floor(target.x),target.y,math.floor(target.z)) then return false,'the excavated step is not safely supported' end
+  if not goTo(target.x,target.z,.2,240,nil,target.y) or not me.onGround or math.abs(me.y-target.y)>.2 then
+    return false,'the excavated step was not actually reached'
+  end
+  dig.steps=dig.steps+1;dig.cells=nil;persist(request)
+  if dig.steps>=3 then
+    search.visited[#search.visited+1]=goalPoint();search.workHops=(search.workHops or 0)+1
+    search.access=search.access or {};search.access[#search.access+1]=dig;search.dig=nil;persist(request)
+  end
+  return true
+end
+
 function goalSkills.cooking(observed,available)
   local selected,input,best
   for _,recipe in ipairs(observed.recipes or {}) do
@@ -661,6 +914,11 @@ end
 
 function goalSkills.recipePlan(item,needed,available)
   local candidates=crafting.candidates(available)
+  -- The host can acquire ordinary cobblestone even before it owns a pickaxe.
+  -- Probe that real adapter against tagged recipes; this is not usable stock.
+  local stone=false
+  for _,name in ipairs(candidates) do if name=='cobblestone' then stone=true end end
+  if not stone and #candidates<crafting.maxCandidates then candidates[#candidates+1]='cobblestone' end
   local observed,why=lookupRecipe(item,candidates)
   if not observed then return nil,nil,why end
   local plan,why,permanent=crafting.choose(observed,needed,available,item,#candidates>0)
@@ -850,17 +1108,36 @@ function goalSkills.extract(request,step,persist,match,prepare)
     if step.harvested>=step.count then return true end
     local active=step.cut
     if not active then
+      local approach=step.sourceApproach
+      if approach then
+        local p=approach.feet
+        if math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>1 then
+          local ok,why=goTo(p.x,p.z,.3,900,nil,p.y)
+          if not ok then return false,why or 'the retained observed resource approach is blocked' end
+        end
+        local seen=inspectBlock(approach.x,approach.y,approach.z)
+        if not seen then return false,'the retained observed resource is unavailable' end
+        step.sourceApproach=nil;persist(request)
+      end
       local selected
       local rejected
       for _,pattern in ipairs(step.patterns or {'*'..step.item..'_ore'}) do
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
-          if mining.inDomain(request.origin or request.target,p.x+.5,p.y,p.z+.5) then
+          if (not step.mineOrigin or mining.inDomain(step.mineOrigin,p.x+.5,p.y,p.z+.5)) and
+              not goalSkills.routeSupport(request,p.x,p.y,p.z) then
             local seen=inspectBlock(p.x,p.y,p.z)
             if seen and match(seen) then
               local why=mining.hazard(seen)
               if not why then
+                local sourceFeet=goalPoint()
+                step.sourceApproach={x=p.x,y=p.y,z=p.z,block=seen.block,feet=sourceFeet};persist(request)
                 local prepared,reason=prepare(seen.harvestTools)
                 if not prepared then return false,reason end
+                if math.abs(me.y-sourceFeet.y)>.2 or (me.x-sourceFeet.x)^2+(me.z-sourceFeet.z)^2>1 then
+                  local returned,why=goTo(sourceFeet.x,sourceFeet.z,.3,900,nil,sourceFeet.y)
+                  if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
+                end
+                step.sourceApproach=nil;persist(request)
                 local site=Site.new()
                 if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
                   for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
@@ -868,6 +1145,7 @@ function goalSkills.extract(request,step,persist,match,prepare)
                     if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) then
                       local fresh=inspectBlock(p.x,p.y,p.z)
                       if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) then
+                        if not step.mineOrigin then step.mineOrigin=goalPoint();persist(request) end
                         selected={x=p.x,y=p.y,z=p.z,block=seen.block,harvest=fresh.harvestTools,aimY=spot.aimY};break
                       end
                     end
@@ -880,7 +1158,7 @@ function goalSkills.extract(request,step,persist,match,prepare)
         end
         if selected then break end
       end
-      if not selected then return false,rejected or 'no visible safely reachable source of '..crafting.label(step.item)..' was found in the received nearby world' end
+      if not selected then return false,rejected or 'no visible safely reachable source of '..crafting.label(step.item)..' was found in the received nearby world','source_missing' end
       if oldDrops() then return false,'existing loose '..crafting.label(step.item)..' makes fresh mining yield ambiguous; no new block was broken' end
       selected.before=plain()
       if selected.before==nil then return false,'ordinary mining inventory metadata is unavailable' end
@@ -894,6 +1172,7 @@ function goalSkills.extract(request,step,persist,match,prepare)
       local seen=inspectBlock(active.x,active.y,active.z)
       if not seen then return false,'the retained mining block is unavailable' end
       if seen.block==active.block then
+        if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
         if not match(seen) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
         local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource')
         if not ok then return false,why end

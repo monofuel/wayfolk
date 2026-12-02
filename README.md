@@ -36,10 +36,10 @@ skills, with separate runtime state. Model services must be configured on the
 client process too; defaults remain `local-max`.
 
 Goals can also include crafting an iron pickaxe, building a small geometric
-structure such as a cobblestone pyramid, or mining exposed diamonds. The AI
+structure such as a cobblestone pyramid, or finding and mining diamonds. The AI
 keeps the requested outcome while preparing materials, tools and workstations;
 missing safe access or resources leaves that same goal blocked with a reason.
-Combat, general chest transfers and deep expeditions remain incomplete. See
+Discovery and excavation are bounded; combat and general chest transfers remain incomplete. See
 [Autopilot controls, demo and limits](docs/autopilot.md).
 
 ## Life with a companion

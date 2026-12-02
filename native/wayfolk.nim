@@ -490,15 +490,17 @@ when defined(wayfolkAutopilot):
       # Match Queries.walkingPath's cell-centre tolerance. The shared goTo
       # still checks the original fractional destination on its final leg.
       let cellRadius=max(radius,sqrt(0.5))
-      let route=planRoute(terrain,(origin[0],origin[1],origin[2]),x,z,cellRadius,0)
+      let targetY=if data.hasKey("targetY"):data["targetY"].getFloat else:NaN
+      let route=planRoute(terrain,(origin[0],origin[1],origin[2]),x,z,cellRadius,0,targetY)
       var nodes=newJArray()
       for step in route.steps:
         nodes.add %*{"x":step.cell.x.float+0.5,"y":step.cell.y,"z":step.cell.z.float+0.5}
-      let close=hypot(origin[0].float+0.5-x,origin[2].float+0.5-z)<=cellRadius
+      let close=hypot(origin[0].float+0.5-x,origin[2].float+0.5-z)<=cellRadius and
+        (targetY.isNaN or abs(origin[1].float-targetY)<=0.2)
       var reached=nodes.len>0 or close
       if data.hasKey("targetY"):
         let y=if nodes.len>0:nodes[^1]["y"].getFloat else:origin[1].float
-        reached=reached and abs(y-data["targetY"].getFloat)<=1.2
+        reached=reached and abs(y-targetY)<=0.2
       result= $(%*{"ok":true,"reached":reached,"nodes":nodes,
         "error":if reached:"" else:"no supported walking route in the loaded nearby terrain"})
 

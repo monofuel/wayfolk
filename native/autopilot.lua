@@ -2,8 +2,20 @@
 -- navigation, mining and recipe skills are loaded unchanged before this policy.
 local active=false
 local decisionKey=nil
+local executing,walkingTask
 local function current() return memory.get('autopilot') end
 local function save(r) memory.set('autopilot',r) end
+local sharedWalk=goTo
+function goTo(...)
+  local thread=coroutine.running()
+  if walkingTask==thread then return sharedWalk(...) end
+  local r=executing
+  if not active or not r then return false,'Autopilot has no active goal' end
+  walkingTask=thread
+  local ok,why=goalSkills.walk(r,save,sharedWalk,...)
+  walkingTask=nil
+  return ok,why
+end
 local function phase(r,state,detail)
   r.phase,r.detail=state,detail
   save(r)
@@ -16,12 +28,12 @@ end
 function autopilotControl(command,payload)
   local r=current()
   if command=='pause' then
-    active=false; tasks.cancel()
+    active=false;executing=nil; tasks.cancel()
     if r and r.phase~='done' and r.phase~='cancelled' then
       r.previous=r.phase; phase(r,'paused',payload~='' and payload or 'You have control. Resume when ready.')
     end
   elseif command=='cancel' then
-    active=false; decisionKey=nil; tasks.cancel()
+    active=false;executing=nil; decisionKey=nil; tasks.cancel()
     if r then phase(r,'cancelled','Task cancelled. You have control.') end
   elseif command=='goal' then
     if #payload==0 or #payload>1000 then return 'Enter a goal of at most 1000 characters.' end
@@ -31,6 +43,7 @@ function autopilotControl(command,payload)
     decisionKey='intent:autopilot:'..sequence
     r={id=sequence,goal=payload,phase='planning',detail='Waiting for the configured model to interpret your goal.',
       key=decisionKey,index=1,started=wallClock(),origin={x=me.x,y=me.y,z=me.z},
+      travel=memory.get('autopilot_routes') or {nodes={},edges={}},
       pointed=me.look and {x=me.look.x,y=me.look.y,z=me.look.z,block=me.look.block} or nil}
     save(r)
     local state='Goal: '..payload..'\nCarried items: '
@@ -136,7 +149,7 @@ local function plainInventory()
 end
 
 local SOIL={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true}
-local function findTree(r,item)
+local function findTree(r,item,discover)
   if r.workBlock and r.pointed and r.treeVerified and not r.tree then r.tree=r.pointed end
   if r.tree and (item=='logs' or r.tree.block==item) then return r.tree end
   phase(r,'working','Looking for a natural tree and a safe walking route.')
@@ -144,8 +157,7 @@ local function findTree(r,item)
   for _,p in ipairs(findBlocks(item=='logs' and '*_log' or item,12) or {}) do
     local column=p.x..','..p.z
     local origin=r.origin or me
-    if not checked[column] and not (r.avoidedTrees or {})[column] and
-        math.abs(p.x-origin.x)<=12 and math.abs(p.z-origin.z)<=12 then
+    if not checked[column] and not (r.avoidedTrees or {})[column] and goalSkills.searchInside(origin,p) then
       checked[column]=true
       local base,seen=p.y,inspectBlock(p.x,p.y,p.z)
       local species=seen and seen.block
@@ -179,7 +191,14 @@ local function findTree(r,item)
       end
     end
   end
-  return nil
+  if discover==false then return nil end
+  r.searches=r.searches or {}
+  local key='wood:'..item
+  r.searches[key]=r.searches[key] or {visited={},blocked={}}
+  save(r)
+  local advanced,why=goalSkills.searchHop(r,r.searches[key],'wood',save)
+  if advanced then return findTree(r,item,true) end
+  return nil,why
 end
 
 local function safeHarvestSlot()
@@ -198,8 +217,8 @@ local function safeHarvestSlot()
 end
 
 local function gather(r,step)
-  local target=findTree(r,step.item)
-  if not target then return block(r,'I could not find a reachable natural tree nearby. I left wooden buildings and your supplies untouched.') end
+  local target,why=findTree(r,step.item)
+  if not target then return false,why or 'I could not find a reachable natural tree in the bounded search. Wooden buildings were left untouched.' end
   for _=1,16 do
     local carried,why=plainInventory()
     if not carried then return block(r,why) end
@@ -223,7 +242,7 @@ local function gather(r,step)
     end
     if chosen.stage~='pickup' then
     phase(r,'working','Approaching the selected tree; '..(carried[step.item] or 0)..' / '..step.target..' '..step.item..' carried.')
-    if not goTo(chosen.x+0.5,chosen.z+0.5,2.5,240) then return block(r,'The selected tree has no supported nearby walking route.') end
+    if not goTo(chosen.x+0.5,chosen.z+0.5,2.5,600,nil,target.y) then return block(r,'The selected tree has no supported walking route from the recorded passages.') end
     local slot=safeHarvestSlot()
     if not slot then return block(r,'The hotbar only has custom equipment. I left it untouched rather than spend its durability.') end
     selectSlot(slot)
@@ -258,12 +277,24 @@ local function prepareCraft(r,step,available,depth)
   if permanent then return nil,reason end
   -- Plan against a nearby real tree before cutting anything. A failed iron
   -- or other non-wood dependency must not trigger unrelated tree harvesting.
-  local tree=findTree(r,'logs')
+  local tree=findTree(r,'logs',false)
+  if tree and ((tree.x-me.x)^2+(tree.z-me.z)^2>8^2 or math.abs(tree.y-me.y)>4) then
+    if not goTo(tree.x+.5,tree.z+.5,2.5,900,nil,tree.y) then return nil,'the retained natural tree has no supported return route for recipe supplies' end
+    available,reason=plainInventory()
+    if not available then return nil,reason end
+  end
   local possible={}
   for item,n in pairs(available) do possible[item]=n end
   local logs=tree and findBlocks(tree.block,12) or {}
   local count=0
   for _,p in ipairs(logs) do if p.x==tree.x and p.z==tree.z then count=count+1 end end
+  if tree and count==0 and not r.workBlock then
+    r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[tree.x..','..tree.z]=true
+    r.tree=nil;save(r)
+    local nextTree,why=findTree(r,'logs',true)
+    if not nextTree then return nil,why end
+    return prepareCraft(r,step,available,depth)
+  end
   if tree then possible[tree.block]=(possible[tree.block] or 0)+count end
   local missing
   chain,after,missing,permanent,plan=goalSkills.recipePlan(step.item,needed,possible)
@@ -273,7 +304,12 @@ local function prepareCraft(r,step,available,depth)
     local choices={}
     for item in pairs(part.accepted) do choices[#choices+1]=item end
     table.sort(choices)
-    if #choices==0 then return nil,'the recipe has no observed usable '..part.label end
+    if #choices==0 then
+      if tree then return nil,'The observed '..part.label..' has no supported acquisition candidate; the original goal and supplies are retained.' end
+      local tree,why=findTree(r,'logs',true)
+      if not tree then return nil,why or 'the recipe has no observed usable '..part.label end
+      return prepareCraft(r,step,available,depth)
+    end
     local item=choices[1]
     step.dependencies=step.dependencies or {}
     local child=step.dependencies[item]
@@ -302,6 +338,8 @@ station=function(r,item,depth)
   r.stations=r.stations or {}
   local work=r.stations[item] or {};r.stations[item]=work
   if work.position then
+    local p=work.position
+    if not goTo(p.x+.5,p.z+.5,2,900,nil,p.y) then return nil,'the retained workstation has no currently supported return route' end
     local seen=inspectBlock(work.position.x,work.position.y,work.position.z)
     if seen and seen.block==item then return work.position end
     return nil,'the retained '..crafting.label(item)..' is missing or unavailable'
@@ -358,7 +396,7 @@ station=function(r,item,depth)
 end
 
 function crafting.ensureStation()
-  return station(current(),'crafting_table',0)
+  return station(executing or current(),'crafting_table',0)
 end
 
 local function furnaceView(p)
@@ -372,7 +410,7 @@ local function smelt(r,step,depth)
   if not batch then
     local available,why=plainInventory()
     if not available then return false,why end
-    local tree=findTree(r,'logs')
+    local tree=findTree(r,'logs',false)
     local fuels={'coal','charcoal'}
     local knownFuel={coal=true,charcoal=true}
     for item in pairs(available) do
@@ -481,8 +519,8 @@ obtain=function(r,step,depth)
   if (available[step.item] or 0)>=step.target and not step.cut and not (step.smelt and step.smelt.pending) and
       (not step.extractOnly or (step.harvested or 0)>=step.count) then return true end
   if step.item=='logs' then
-    local tree=findTree(r,'logs')
-    if not tree then return false,'no reachable natural tree found nearby' end
+    local tree,why=findTree(r,'logs')
+    if not tree then return false,why or 'no reachable natural tree found in the bounded search' end
     step.item=tree.block;save(r)
   end
   if step.item:match('_log$') then return gather(r,step) end
@@ -490,11 +528,12 @@ obtain=function(r,step,depth)
     step.count=step.count or math.max(1,step.target-(available[step.item] or 0))
     step.patterns=step.item=='cobblestone' and {'stone'} or {'*'..(mining.kinds[step.item] or step.item)..'_ore'}
     phase(r,'working','Finding a safely reachable source of '..crafting.label(step.item)..' for your goal.')
-    return goalSkills.extract(r,step,save,function(seen)
+    local function matches(seen)
       if step.item=='cobblestone' then return seen.block=='stone' end
       for _,family in ipairs(seen.oreKinds or {}) do if family==mining.kinds[step.item] then return true end end
       return false
-    end,function(harvest)
+    end
+    local function prepare(harvest)
       if mining.carriedTool(harvest) then return true end
       for _,tool in ipairs(harvest or {}) do
         if tool:match('_pickaxe$') and not tool:match('^golden_') then
@@ -511,7 +550,23 @@ obtain=function(r,step,depth)
         end
       end
       return false,'no supported ordinary tool can harvest the observed resource'
-    end)
+    end
+    r.searches=r.searches or {}
+    r.searches[step.item]=r.searches[step.item] or {visited={},blocked={}}
+    local search=r.searches[step.item]
+    while true do
+      local ok,why,kind=goalSkills.extract(r,step,save,matches,prepare)
+      if ok or kind~='source_missing' then return ok,why end
+      search.mineDomain=step.mineOrigin;save(r)
+      local advanced,reason,state
+      if not search.dig then advanced,reason,state=goalSkills.searchHop(r,search,'ore',save) end
+      if not advanced then
+        if state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
+        phase(r,'working','Opening a safe natural access step to look for '..crafting.label(step.item)..'.')
+        advanced,reason=goalSkills.prospectLeg(r,search,save,prepare)
+        if not advanced then return false,reason or why end
+      end
+    end
   end
   if step.item=='iron_ingot' or step.item=='gold_ingot' or step.item=='copper_ingot' then return smelt(r,step,depth) end
   local _,_,_,_,plan=goalSkills.recipePlan(step.item,step.target-(available[step.item] or 0),available)
@@ -535,6 +590,11 @@ end
 
 local function run()
   local r=current()
+  executing=r
+  for _,search in pairs(r.searches or {}) do
+    if (search.workHops or 0)>=mining.explore.hops then search.workHops=0 end
+  end
+  save(r)
   if r.action=='build_structure' then
     phase(r,'working','Building the requested '..r.structure.width..' × '..r.structure.depth..' × '..r.structure.height..' '..r.material..' '..r.structure.shape..'.')
     local ok,why=goalSkills.structure(r,save,function(item,n)
@@ -547,7 +607,7 @@ local function run()
       r.buildSupply.target=n;save(r)
       return obtain(r,r.buildSupply,0)
     end)
-    if not ok then return block(r,why) end
+    if not ok then if why=='segment' then return nil end;return block(r,why) end
   elseif r.action=='walk' then
     local p=r.pointed
     if not p then return block(r,'Point at a nearby destination before handing over control.') end
@@ -562,8 +622,8 @@ local function run()
         if canonical~=step.item then step.item=canonical;save(r) end
       end
       if step.item=='logs' then
-        local tree=findTree(r,'logs')
-        if not tree then return block(r,'No reachable natural tree found in the nearby loaded area; wooden structures were left alone.') end
+        local tree,why=findTree(r,'logs')
+        if not tree then if why=='segment' then return nil end;return block(r,why or 'No reachable natural tree found in the bounded search; wooden structures were left alone.') end
         step.item=tree.block;save(r)
       end
       local available,why=plainInventory()
@@ -574,13 +634,17 @@ local function run()
       if (available[step.item] or 0)<step.target or step.cut or step.smelt and step.smelt.pending or
           r.action=='mine_resource' and (step.harvested or 0)<step.count then
         local ok,why=obtain(r,step,0)
-        if not ok then return block(r,why or current().detail) end
+        if not ok then if why=='segment' then return nil end;return block(r,why or current().detail) end
       end
       local observed,why=plainInventory()
       if not observed then return block(r,why) end
       if (observed[step.item] or 0)<step.target then return block(r,'The requested '..step.item..' amount was not confirmed in your inventory.') end
       step.confirmed=observed[step.item]; r.index=r.index+1; save(r)
     end
+  end
+  for _,search in pairs(r.searches or {}) do
+    local ok,why=goalSkills.resolveAccess(r,search,save)
+    if not ok then return block(r,why) end
   end
   phase(r,'done',r.action=='build_structure' and 'Finished the requested structure; every block and material receipt was checked. You have control.' or 'Finished. Confirmed results are in your inventory; you have control.')
   active=false
@@ -595,6 +659,11 @@ end
 function update()
   local r=current()
   if not active then return end
+  if r and r.phase=='working' and walkingTask and executing and me.onGround then
+    local key=math.floor(me.x)..','..(math.floor(me.y+.05)-1)..','..math.floor(me.z)
+    executing.walkedSupports=executing.walkedSupports or {}
+    if not executing.walkedSupports[key] then executing.walkedSupports[key]=true;save(executing) end
+  end
   if r and r.phase=='planning' and wallClock()-(r.started or wallClock())>decisionTimeoutTicks()/20 then
     decisionKey=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
   end
