@@ -50,6 +50,8 @@ Discovery and excavation are bounded; combat and general chest transfers remain 
 - **Useful base work.** Supported jobs include wood gathering and replanting,
   wheat farming, crafting, smelting supplied metals, categorized storage,
   houses, workshops and connecting roads.
+  Crafting can prepare missing metal ingredients from observed raw supplies
+  in the workshop furnace while retaining the requested finished item.
 - **Conversation with memory.** Ask about shared supplies or current work,
   teach a meeting place, or choose a new name for your bot. Private messages
   and privately taught facts stay private to their player.

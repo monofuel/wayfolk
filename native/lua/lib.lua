@@ -666,6 +666,55 @@ goalSkills = goalSkills or {}
 -- A resource site is chosen only after reaching it through received terrain.
 goalSkills.searchRange=96
 goalSkills.searchDepth=96
+function goalSkills.smeltLimit(n)
+  if n==nil then return 8 end
+  if type(n)=='number' and math.tointeger(n) and n>=1 and n<=8 then return n end
+end
+
+-- Probe products of observed raw supplies too: tagged recipes only report
+-- membership for submitted candidates. This does not add owned ingredients.
+function goalSkills.metalCandidates(available,candidates)
+  local seen={}
+  for _,item in ipairs(candidates) do seen[item]=true end
+  for raw,ingot in pairs(storage.metalRecipes) do
+    if (available[raw] or 0)>0 and not seen[ingot] then
+      candidates[#candidates+1]=ingot;seen[ingot]=true
+    end
+  end
+  return candidates
+end
+
+-- Prepare an observed missing metal ingredient through the existing owned
+-- furnace skill. This is a prerequisite of the same craft, not a second order
+-- or delivery credited to that request's finished output.
+function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
+  local pending=memory.get('metal_batch')
+  if pending and pending.requestId and pending.requestId~=request.id then return false end
+  for _,part in ipairs(plan.missing or {}) do
+    local choices={}
+    for raw,ingot in pairs(storage.metalRecipes) do
+      if part.accepted[ingot] then
+        local plain=crafting.plainCount(raw)
+        if plain==nil then return false,'I could not check the carried smelting supplies' end
+        local n=plain+(supplies[raw] and supplies[raw].count or 0)
+        if n>0 or pending and pending.output==ingot then choices[ingot]=(choices[ingot] or 0)+n end
+      end
+    end
+    local names={}
+    for ingot in pairs(choices) do names[#names+1]=ingot end
+    table.sort(names,function(a,b) if choices[a]~=choices[b] then return choices[a]>choices[b] end;return a<b end)
+    local ingot=names[1]
+    if ingot then
+      local limit=math.min(8,part.count)
+      output.metalPreparation={item=ingot,count=limit};persist(request)
+      local ok,why,batches=smeltSuppliedMetals(ingot,nil,limit)
+      if not ok then output.preparationBlocker=why;persist(request);return false,why end
+      if batches and batches>0 then output.metalPreparation=nil;persist(request);return true end
+      return false
+    end
+  end
+  return false
+end
 local function goalPoint() return {x=me.x,y=me.y,z=me.z,grounded=me.onGround} end
 local function pointKey(p) return math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z) end
 local function localLeg(p,q)

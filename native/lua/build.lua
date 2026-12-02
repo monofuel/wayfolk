@@ -1719,7 +1719,8 @@ local metalTransfer=storage.metalTransfer
 local carriedMetal=storage.smeltAvailable
 local metalDeposit=storage.depositMetal
 
-function smeltSuppliedMetals(wantedOutput, requestId)
+function smeltSuppliedMetals(wantedOutput, requestId,n)
+  n=goalSkills.smeltLimit(n);if not n then return false,"invalid limit" end
   local resolved,transferError=jobs.resolveTransfer()
   if not resolved then return false,transferError end
   if wantedOutput and wantedOutput~="iron_ingot" and wantedOutput~="copper_ingot" and wantedOutput~="gold_ingot" then
@@ -1760,7 +1761,7 @@ function smeltSuppliedMetals(wantedOutput, requestId)
         item,amount=carriedItem,carriedAmount
         if not item then
           local why,code
-          item,amount,why,code=storage.fetchSmeltInput(names)
+          item,amount,why,code=storage.fetchSmeltInput(names,n)
           if why then return false,why,nil,code end
           if not item then return true,nil,0,code end
           local available,why=carriedMetal(item)
@@ -1769,6 +1770,7 @@ function smeltSuppliedMetals(wantedOutput, requestId)
           if amount==0 then return false,"need unreserved plain supplied smelting materials" end
         end
       end
+      amount=math.min(n,amount)
       local fuel,fuelCount
       if storage.metalHeatSufficient(seen,amount) then
         fuel,fuelCount=existingFuel and existingFuel.item or "coal",0

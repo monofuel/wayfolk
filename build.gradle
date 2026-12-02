@@ -505,6 +505,11 @@ tasks.register('testCraftPrerequisites', Exec) {
 }
 tasks.named('check') { dependsOn 'testCraftPrerequisites' }
 
+tasks.register('testCraftAcquisition', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_craft_acquisition.nim'
+}
+tasks.named('check') { dependsOn 'testCraftAcquisition' }
+
 tasks.register('testPrivateChat', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_private_chat.nim'
 }

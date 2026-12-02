@@ -1100,6 +1100,8 @@ local function craftNotice(request)
       local place=storage.labels[storage.category(output.item) or "inbox"].." chest at "..d.x..", "..d.y..", "..d.z
       if not places[place] then places[place]={}; order[#order+1]=place end
       table.insert(places[place],owned(output))
+    elseif output.preparationBlocker then
+      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the metal ingredients: "..output.preparationBlocker
     elseif output.missing then
       local parts={}
       for _,missing in ipairs(output.missing) do parts[#parts+1]=missing.label.." ×"..missing.count end
@@ -1166,7 +1168,7 @@ local function planCraft(request,output,needed,supplies)
       available[item]=math.max(0,carried+stored-reserve)
     else available[item]=math.max(0,carried-storage.reserved(item))+stored end
   end
-  candidates=crafting.candidates(available)
+  candidates=goalSkills.metalCandidates(available,crafting.candidates(available))
   if not names.cobblestone and bestTool("pickaxe") and memory.get("house") then candidates[#candidates+1]="cobblestone" end
   local truncated=#candidates>crafting.maxCandidates
   for i=#candidates,crafting.maxCandidates+1,-1 do candidates[i]=nil end
@@ -1212,6 +1214,10 @@ local function planCraft(request,output,needed,supplies)
       output.notice="I couldn't finish checking the available recipes"
       return nil
     end
+    if not chain and request.kind=="craft" and goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest) then
+      local refreshed=storage.census(true)
+      return planCraft(request,output,needed,refreshed)
+    end
     if chain and #chain>1 then
       for index=1,#chain-1 do
         local step=chain[index]
@@ -1236,7 +1242,7 @@ local function planCraft(request,output,needed,supplies)
     output.missing=plan.missing
     output.blocked="missing ingredients"
   else
-    return plan,available
+    return plan,available,supplies
   end
 end
 
@@ -1378,7 +1384,7 @@ local function craftRequestJob(request)
   local supplies
   for index=1,#request.outputs do
     local output=request.outputs[index]
-    output.missing,output.notice,output.blocked=nil,nil,nil
+    output.missing,output.notice,output.blocked,output.preparationBlocker=nil,nil,nil,nil
     if not output.unsupported and output.delivered<output.count then
       local pattern="^"..output.item.."$"
       if not output.craftTarget then
@@ -1399,7 +1405,8 @@ local function craftRequestJob(request)
             for _,label in ipairs(unavailable) do if not seen[label] then seen[label]=true; labels[#labels+1]="the "..label.." chest" end end
             request.unavailable=#labels>0 and crafting.join(labels) or nil
           end
-          local plan,available=planCraft(request,output,needed,supplies)
+          local plan,available,refreshed=planCraft(request,output,needed,supplies)
+          supplies=refreshed or supplies
           if plan then
             -- Prerequisite gathering can equip this tool again. Protect the
             -- working copies after preparation, immediately before crafting.
