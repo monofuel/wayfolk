@@ -1237,8 +1237,9 @@ end
 -- Ambiguous attachments, personal/custom labels and unreadable cells are left
 -- alone. Existing registrations remain authoritative.
 function storage.discoverLabels()
-  local signs=findBlocks("*_wall_sign",24)
+  local signs=findBlocks("*_wall_sign",24,memory.get("storage_label_cursor"))
   if not signs then return false,"I couldn't inspect nearby storage labels" end
+  local function key(s) return s.x..","..s.y..","..s.z end
   local found=0
   for i,sign in ipairs(signs) do
     if i>32 then break end
@@ -1275,6 +1276,7 @@ function storage.discoverLabels()
         if not known then storage.register(category,chest);found=found+1 end
       end
     end
+    memory.set("storage_label_cursor",key(sign))
     jobs.checkpoint({phase="finding labeled shared storage",inspected=i})
   end
   return found>0

@@ -502,9 +502,11 @@ function on_query(id, results)
 end
 
 -- Inside a task: blocks matching name ("oak_log", "*_log") within radius,
--- nearest first, as {x, y, z} tables. Nil on timeout.
-function findBlocks(name, radius)
-  local id = query.findBlocks(name, radius or 16)
+-- nearest first by default, as {x, y, z} tables. Optional observed "x,y,z"
+-- cursor resumes the bounded current result set; the query centre stays here.
+-- Nil on timeout.
+function findBlocks(name, radius, after)
+  local id = query.findBlocks(name, radius or 16, after)
   if not waitUntil(function() return queryResults[id] ~= nil end, 40) then return nil end
   local r = queryResults[id]
   queryResults[id] = nil

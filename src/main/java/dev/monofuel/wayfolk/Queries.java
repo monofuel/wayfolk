@@ -396,6 +396,14 @@ public final class Queries {
     /** Nearest matching blocks within radius, as "x,y,z;x,y,z". */
     static String findBlocks(FolkPlayer folk, String name, int radius) {
         if (radius < 1 || radius > 24 || name.length() > 256) return "";
+        BlockPos after = null;
+        if (name.startsWith("{")) {
+            var request = JsonParser.parseString(name).getAsJsonObject();
+            name = request.get("pattern").getAsString();
+            var point = request.get("after").getAsString().split(",", -1);
+            if (point.length != 3) return "";
+            after = new BlockPos(Integer.parseInt(point[0]), Integer.parseInt(point[1]), Integer.parseInt(point[2]));
+        }
         BitSet ids = matchingBlocks(name);
         if (ids.isEmpty()) {
             return "";
@@ -420,9 +428,13 @@ public final class Queries {
             }
         }
         found.sort(Comparator.comparingDouble(p -> p.distSqr(center)));
+        // Resume relative to the THEN-current observed set. A removed cursor
+        // starts at the nearest result again; it never changes the query centre.
+        int start = after == null ? 0 : found.indexOf(after) + 1;
+        if (!found.isEmpty()) start %= found.size();
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < Math.min(found.size(), MAX_RESULTS); i++) {
-            BlockPos p = found.get(i);
+            BlockPos p = found.get((start + i) % found.size());
             if (i > 0) {
                 out.append(';');
             }

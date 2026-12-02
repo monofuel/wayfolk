@@ -533,15 +533,26 @@ proc luaWallClock(L: PState): cint {.cdecl.} =
   1
 
 proc luaFindBlocks(L: PState): cint {.cdecl.} =
-  ## query.findBlocks(name, radius) -> request id; answered via on_query.
-  ## `name` may use `*` as a wildcard, e.g. "*_log".
+  ## query.findBlocks(name, radius, after=nil) -> request id; on_query reply.
+  ## `after` is a previously observed "x,y,z" cursor, not a query centre.
   if L.kind(1) != TSTRING or L.toString(1).len > 256 or queries.len >= 64:
     raise newException(ValueError, "invalid block query or too many queued queries")
+  var name=L.toString(1)
+  if L.gettop()>=3 and L.kind(3)!=TNIL:
+    if L.kind(3)!=TSTRING:raise newException(ValueError,"invalid observed block cursor")
+    let after=L.toString(3)
+    let parts=after.split(',')
+    if parts.len!=3:raise newException(ValueError,"invalid observed block cursor")
+    for part in parts:
+      let coordinate=parseBiggestInt(part)
+      if coordinate<low(int32) or coordinate>high(int32):raise newException(ValueError,"invalid observed block cursor")
+    name= $(%*{"pattern":name,"after":after})
+    if name.len>256:raise newException(ValueError,"block query exceeds payload limit")
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
     queries.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
-      name: L.toString(1), radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
+      name: name, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
     outstanding[id] = cur.name
   L.pushinteger(id)
   1
