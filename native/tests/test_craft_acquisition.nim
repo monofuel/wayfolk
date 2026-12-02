@@ -98,5 +98,51 @@ return r and r.id==36 and r.kind=='craft' and r.status=='blocked' and r.recipien
  r.outputs[1].preparationBlocker=='need ordinary furnace fuel' and smelts==2 and
  chests.metals.items.raw_gold==4 and chests.tools.items.clock==1 and memory.get('__transfer')==nil
 """)=="true"
+
+# Backtracking retains an uncompleted walking leg across saved state; it is
+# marked covered only after arrival. It spends neither a new visited area nor
+# a new work hop, and cannot bypass the ordinary segment/history caps.
+doAssert lua("""
+local oldSite,oldReach,oldFrontiers=Site.new,mining.reachable,mining.frontiers
+Site.new=function() return {scan=function() return true end} end
+mining.reachable=function() return {} end;mining.frontiers=function() return {} end
+local search={followLevel=true,workHops=5,visited={{x=0,y=64,z=0},{x=7,y=64,z=0},{x=14,y=64,z=0}},blocked={}}
+local r={origin={x=0,y=64,z=0}}
+local calls=0
+local function save() memory.set('fixture_search',search) end
+local ok,why=goalSkills.searchHop(r,search,'ore',save,function(x,z)
+ assert(x==7 and z==0);calls=calls+1;return false,'known leg blocked'
+end)
+assert(not ok and why=='known leg blocked' and search.backtrack.index==2 and not search.backtracked['2'])
+search=memory.get('fixture_search')
+Site.new=function() error('must finish the saved return leg before surveying again') end
+ok=goalSkills.searchHop(r,search,'ore',save,function(x,z)
+ assert(x==7 and z==0);calls=calls+1;return true
+end)
+assert(ok and search.backtrack==nil and search.backtracked['2'] and search.workHops==5 and #search.visited==3 and calls==2)
+search.workHops=6
+local _,reason=goalSkills.searchHop(r,search,'ore',save,function() error('work limit bypassed') end)
+assert(reason=='segment')
+search.workHops=0;for i=4,24 do search.visited[i]={x=i,y=64,z=0} end
+local _,_,kind=goalSkills.searchHop(r,search,'ore',save,function() error('history limit bypassed') end)
+assert(kind=='exhausted')
+Site.new,mining.reachable,mining.frontiers=oldSite,oldReach,oldFrontiers
+return true
+""")=="true"
+doAssert lua("""
+local oldExtract,oldWalk=goalSkills.extract,goalSkills.walk
+goalSkills.extract=function(_,step,_,matches)
+ assert(not matches({oreKinds={'gold'},oreDrops={'gold_nugget'}}),'same ore family is not proof of the required raw material')
+ assert(not matches({oreKinds={'gold'}}),'unknown loot is not usable raw material')
+ assert(matches({oreKinds={'gold'},oreDrops={'raw_gold'}}))
+ step.harvested=step.count;return true
+end
+goalSkills.walk=function() return true end
+local r,o={id=99},{}
+assert(goalSkills.acquireMetal(r,o,'raw_gold',4,function() end))
+assert(o.metalAcquisition.returned and o.metalAcquisition.step.harvested==4)
+goalSkills.extract,goalSkills.walk=oldExtract,oldWalk
+return true
+""")=="true"
 policy.shutdown()
 echo "PASS same private craft receipt: bounded metal prerequisite -> actual craft/delivery; original custom stock, other receipt and raw remainder retained"

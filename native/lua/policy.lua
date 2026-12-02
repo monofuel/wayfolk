@@ -1100,12 +1100,13 @@ local function craftNotice(request)
       local place=storage.labels[storage.category(output.item) or "inbox"].." chest at "..d.x..", "..d.y..", "..d.z
       if not places[place] then places[place]={}; order[#order+1]=place end
       table.insert(places[place],owned(output))
-    elseif output.preparationBlocker then
-      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the metal ingredients: "..output.preparationBlocker
     elseif output.missing then
       local parts={}
       for _,missing in ipairs(output.missing) do parts[#parts+1]=missing.label.." ×"..missing.count end
-      pending[#pending+1]="for "..remaining.." I still need "..crafting.join(parts)
+      pending[#pending+1]="for "..remaining.." I still need "..crafting.join(parts)..
+        (output.preparationBlocker and ("; preparing those ingredients stopped because "..output.preparationBlocker) or "")
+    elseif output.preparationBlocker then
+      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the metal ingredients: "..output.preparationBlocker
     elseif output.notice then
       pending[#pending+1]="for "..remaining.." "..output.notice
     else
@@ -1168,7 +1169,7 @@ local function planCraft(request,output,needed,supplies)
       available[item]=math.max(0,carried+stored-reserve)
     else available[item]=math.max(0,carried-storage.reserved(item))+stored end
   end
-  candidates=goalSkills.metalCandidates(available,crafting.candidates(available))
+  candidates=goalSkills.metalCandidates(available,crafting.candidates(available),request.kind=='craft')
   if not names.cobblestone and bestTool("pickaxe") and memory.get("house") then candidates[#candidates+1]="cobblestone" end
   local truncated=#candidates>crafting.maxCandidates
   for i=#candidates,crafting.maxCandidates+1,-1 do candidates[i]=nil end

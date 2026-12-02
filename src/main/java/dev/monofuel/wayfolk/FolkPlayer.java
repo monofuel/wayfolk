@@ -502,7 +502,14 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("age", crop.getAge(state));
                 result.addProperty("maxAge", crop.getMaxAge());
             }
-            if (state.is(net.minecraftforge.common.Tags.Blocks.ORES) || state.is(Blocks.OBSIDIAN)) addMiningFacts(result, level, pos, state);
+            var sight=level.clip(new net.minecraft.world.level.ClipContext(getEyePosition(),net.minecraft.world.phys.Vec3.atCenterOf(pos),
+                net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,this));
+            result.addProperty("visible",sight.getType()==net.minecraft.world.phys.HitResult.Type.MISS||sight.getBlockPos().equals(pos));
+            if (state.is(net.minecraftforge.common.Tags.Blocks.ORES) || state.is(Blocks.OBSIDIAN) ||
+                    state.is(Blocks.STONE)||state.is(Blocks.DEEPSLATE)||state.is(Blocks.GRANITE)||state.is(Blocks.DIORITE)||
+                    state.is(Blocks.ANDESITE)||state.is(Blocks.TUFF)||state.is(Blocks.DIRT)||state.is(Blocks.GRASS_BLOCK)||
+                    state.is(Blocks.COARSE_DIRT)||state.is(Blocks.ROOTED_DIRT)||state.is(Blocks.PODZOL)||state.is(Blocks.MYCELIUM))
+                addMiningFacts(result, level, pos, state);
             if (level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity furnace) {
                 var data=furnace.saveWithFullMetadata();
                 result.addProperty("burnTicks",Math.max(0,data.getShort("BurnTime")));

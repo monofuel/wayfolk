@@ -673,15 +673,61 @@ end
 
 -- Probe products of observed raw supplies too: tagged recipes only report
 -- membership for submitted candidates. This does not add owned ingredients.
-function goalSkills.metalCandidates(available,candidates)
+function goalSkills.metalCandidates(available,candidates,acquire)
   local seen={}
   for _,item in ipairs(candidates) do seen[item]=true end
   for raw,ingot in pairs(storage.metalRecipes) do
-    if (available[raw] or 0)>0 and not seen[ingot] then
+    if (acquire or (available[raw] or 0)>0) and not seen[ingot] then
       candidates[#candidates+1]=ingot;seen[ingot]=true
     end
   end
   return candidates
+end
+
+-- Missing raw metal is a substep of its original craft. The same bounded
+-- discovery/extraction skills serve clients and companions; only tool and
+-- movement adapters differ. No destination comes from buried ore metadata.
+function goalSkills.acquireMetal(request,output,raw,count,persist)
+  local a=output.metalAcquisition
+  if not a then
+    request.materialOrigin=request.materialOrigin or {x=me.x,y=me.y,z=me.z}
+    a={origin=request.materialOrigin,search={visited={},blocked={},followLevel=true},returnTo={x=me.x,y=me.y,z=me.z},
+      step={item=raw,count=math.min(8,count),patterns={'*'..mining.kinds[raw]..'_ore'}}}
+    output.metalAcquisition=a;persist(request)
+  elseif a.returned then
+    if a.step.item~=raw then return false,'the retained metal preparation belongs to another material' end
+    a.step.count=a.step.count+math.min(8,count)
+    a.returned=false;a.search.workHops=0;persist(request)
+  end
+  local function save() persist(request) end
+  local function move(...) return goalSkills.walk(a,save,goTo,...) end
+  local function prepare(harvest) return mining.prepareTool(harvest,true) end
+  local function matches(seen)
+    local drops=false
+    for _,item in ipairs(seen.oreDrops or {}) do drops=drops or item==a.step.item end
+    if not drops then return false end
+    for _,kind in ipairs(seen.oreKinds or {}) do if kind==mining.kinds[a.step.item] then return true end end
+    return false
+  end
+  while not a.returning do
+    local ok,why,kind=goalSkills.extract(a,a.step,save,matches,prepare,move)
+    if ok then a.returning=true;save();break end
+    if kind~='source_missing' then return false,why end
+    a.search.mineDomain=a.step.mineOrigin;save()
+    local advanced,reason,state
+    if not a.search.dig then advanced,reason,state=goalSkills.searchHop(a,a.search,'ore',save,move) end
+    if not advanced then
+      if state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
+      advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
+      if not advanced then return false,reason or why end
+    end
+    jobs.checkpoint({phase='finding raw metal for requested craft',item=a.step.item,confirmed=a.step.harvested})
+  end
+  local p=a.returnTo
+  local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
+  if not ok then return false,why or 'the known material return route is blocked' end
+  a.returned=true;a.returning=nil;save()
+  return true
 end
 
 -- Prepare an observed missing metal ingredient through the existing owned
@@ -690,14 +736,20 @@ end
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
   local pending=memory.get('metal_batch')
   if pending and pending.requestId and pending.requestId~=request.id then return false end
+  if output.metalAcquisition and not output.metalAcquisition.returned then
+    local ok,why=goalSkills.acquireMetal(request,output,nil,nil,persist)
+    if not ok then output.preparationBlocker=why;persist(request) end
+    return ok,why
+  end
   for _,part in ipairs(plan.missing or {}) do
-    local choices={}
+    local choices,missing={},{}
     for raw,ingot in pairs(storage.metalRecipes) do
       if part.accepted[ingot] then
         local plain=crafting.plainCount(raw)
         if plain==nil then return false,'I could not check the carried smelting supplies' end
         local n=plain+(supplies[raw] and supplies[raw].count or 0)
         if n>0 or pending and pending.output==ingot then choices[ingot]=(choices[ingot] or 0)+n end
+        if raw:match('^raw_') then missing[#missing+1]=raw end
       end
     end
     local names={}
@@ -711,6 +763,12 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
       if not ok then output.preparationBlocker=why;persist(request);return false,why end
       if batches and batches>0 then output.metalPreparation=nil;persist(request);return true end
       return false
+    end
+    table.sort(missing)
+    if missing[1] then
+      local ok,why=goalSkills.acquireMetal(request,output,missing[1],part.count,persist)
+      if not ok then output.preparationBlocker=why;persist(request) end
+      return ok,why
     end
   end
   return false
@@ -793,7 +851,17 @@ end
 
 -- Follow supported open passages before selecting a new resource site.
 -- Only actual arrivals spend history; failed approaches remain separate.
-function goalSkills.searchHop(request,search,mode,persist)
+function goalSkills.searchHop(request,search,mode,persist,move)
+  move=move or goTo
+  local function resumeBacktrack()
+    local pending=search.backtrack
+    local p=pending.point
+    local ok,why=move(p.x,p.z,.3,900,nil,p.y)
+    if not ok then return false,why or 'the known search return leg is blocked','blocked' end
+    search.backtracked[tostring(pending.index)]=true;search.backtrack=nil;persist(request)
+    return true
+  end
+  if search.backtrack then return resumeBacktrack() end
   if (search.workHops or 0)>=mining.explore.hops then return false,'segment','segment' end
   search.visited,search.blocked=search.visited or {},search.blocked or {}
   if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget','exhausted' end
@@ -818,12 +886,12 @@ function goalSkills.searchHop(request,search,mode,persist)
     if a.x~=b.x then return a.x>b.x end
     return a.z>b.z
   end)
-  if mode~='wood' and allowed[1] and allowed[1].y>=center.y and (search.flatHops or 0)>=2 then
+  if mode~='wood' and not search.followLevel and allowed[1] and allowed[1].y>=center.y and (search.flatHops or 0)>=2 then
     return false,'no lower continuation is visible from this reached area','blocked'
   end
   for i=1,math.min(mining.explore.tries,#allowed) do
     local p=allowed[i]
-    local ok=goTo(p.x+.5,p.z+.5,.25,240,nil,p.y)
+    local ok=move(p.x+.5,p.z+.5,.25,240,nil,p.y)
     if ok and me.onGround and math.abs(me.y-p.y)<=.2 and (me.x-p.x-.5)^2+(me.z-p.z-.5)^2<=.25^2 then
       search.visited[#search.visited+1]={x=me.x,y=me.y,z=me.z}
       search.flatHops=p.y<center.y and 0 or (search.flatHops or 0)+1
@@ -831,6 +899,19 @@ function goalSkills.searchHop(request,search,mode,persist)
       return true
     end
     if #search.blocked<mining.explore.memory then search.blocked[#search.blocked+1]=p;persist(request) end
+  end
+  -- A reached branch end is not the whole search. Companions follow only
+  -- their recorded walking graph back to earlier survey centers, once each;
+  -- coverage history alone never establishes a shortcut through the world.
+  if search.followLevel then
+    search.backtracked=search.backtracked or {}
+    for index=#search.visited-1,1,-1 do
+      if not search.backtracked[tostring(index)] then
+        local p=search.visited[index]
+        search.backtrack={index=index,point=p};persist(request)
+        return resumeBacktrack()
+      end
+    end
   end
   return false,'no new supported open passage was reachable in the observed search area','blocked'
 end
@@ -867,7 +948,8 @@ end
 -- At most three actually walked stair steps form one local discovery leg.
 -- Direction is chosen without ore locations; buried ore never supplies a
 -- destination. Only natural adjacent cells with dry stable support qualify.
-function goalSkills.prospectLeg(request,search,persist,prepare)
+function goalSkills.prospectLeg(request,search,persist,prepare,move)
+  move=move or goTo
   if (search.workHops or 0)>=mining.explore.hops then return false,'segment' end
   search.visited,search.blocked=search.visited or {},search.blocked or {}
   if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget' end
@@ -913,7 +995,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare)
     end
     if not dig.cells then return false,'no dry stable unprotected adjacent staircase fits the bounded search' end
   end
-  if not goTo(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'the retained access standing cell is no longer reachable' end
+  if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'the retained access standing cell is no longer reachable' end
   while dig.index<=#dig.cells do
     local p=dig.cells[dig.index]
     local seen,why=inspectBlock(p.x,p.y,p.z)
@@ -929,7 +1011,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare)
       if not accessBlock(seen) or mining.hazard(seen) then return false,'the next natural access face is no longer safe' end
       local ok,why=prepare(seen.requiresTool and seen.harvestTools or mining.prospectTools)
       if not ok then return false,why end
-      if not goTo(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'cannot return to the prepared access face' end
+      if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'cannot return to the prepared access face' end
       seen=inspectBlock(p.x,p.y,p.z)
       if not seen or not accessBlock(seen) or seen.ore or mining.hazard(seen) then return false,'the access face changed during preparation' end
       local tool=mining.carriedTool(seen.requiresTool and seen.harvestTools or mining.prospectTools)
@@ -952,7 +1034,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare)
   local site=Site.new()
   if not site:scan(math.floor(target.x)-2,target.y-1,math.floor(target.z)-2,math.floor(target.x)+2,target.y+2,math.floor(target.z)+2) or
       not mining.standable(site,math.floor(target.x),target.y,math.floor(target.z)) then return false,'the excavated step is not safely supported' end
-  if not goTo(target.x,target.z,.2,240,nil,target.y) or not me.onGround or math.abs(me.y-target.y)>.2 then
+  if not move(target.x,target.z,.2,240,nil,target.y) or not me.onGround or math.abs(me.y-target.y)>.2 then
     return false,'the excavated step was not actually reached'
   end
   dig.steps=dig.steps+1;dig.cells=nil;persist(request)
@@ -1161,7 +1243,8 @@ end
 -- Extract only visible matching blocks using the existing tool, sight, hazard,
 -- path and pickup skills. The host supplies the resource-identity predicate;
 -- clients cannot claim to have inspected server-only loot tables.
-function goalSkills.extract(request,step,persist,match,prepare)
+function goalSkills.extract(request,step,persist,match,prepare,move)
+  move=move or goTo
   step.harvested=step.harvested or 0
   local function plain()
     if not tools.observe() then return nil end
@@ -1180,7 +1263,7 @@ function goalSkills.extract(request,step,persist,match,prepare)
       if approach then
         local p=approach.feet
         if math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>1 then
-          local ok,why=goTo(p.x,p.z,.3,900,nil,p.y)
+          local ok,why=move(p.x,p.z,.3,900,nil,p.y)
           if not ok then return false,why or 'the retained observed resource approach is blocked' end
         end
         local seen=inspectBlock(approach.x,approach.y,approach.z)
@@ -1202,7 +1285,7 @@ function goalSkills.extract(request,step,persist,match,prepare)
                 local prepared,reason=prepare(seen.harvestTools)
                 if not prepared then return false,reason end
                 if math.abs(me.y-sourceFeet.y)>.2 or (me.x-sourceFeet.x)^2+(me.z-sourceFeet.z)^2>1 then
-                  local returned,why=goTo(sourceFeet.x,sourceFeet.z,.3,900,nil,sourceFeet.y)
+                  local returned,why=move(sourceFeet.x,sourceFeet.z,.3,900,nil,sourceFeet.y)
                   if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
                 end
                 step.sourceApproach=nil;persist(request)
@@ -1210,7 +1293,7 @@ function goalSkills.extract(request,step,persist,match,prepare)
                 if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
                   for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
                     if i>6 then break end
-                    if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) then
+                    if move(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) then
                       local fresh=inspectBlock(p.x,p.y,p.z)
                       if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) then
                         if not step.mineOrigin then step.mineOrigin=goalPoint();persist(request) end
