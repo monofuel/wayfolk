@@ -72,7 +72,7 @@ final class AutopilotScreen extends Screen {
             y=text(g,pilot.goal(),y,0xfff4f7fb);
             y=text(g,pilot.phase().toUpperCase(java.util.Locale.ROOT),y,0xff66dfc2);
             y=text(g,pilot.detail(),y,0xffc7d4df);
-            y=text(g,"The AI controls your character; your cursor stays free. "+AutopilotEvents.TAKEOVER.getTranslatedKeyMessage().getString()+" takes control back.",y,0xff9cabb9);
+            y=text(g,pilot.control.controlling()?"The AI controls your character; your cursor stays free. "+AutopilotEvents.TAKEOVER.getTranslatedKeyMessage().getString()+" takes control back.":"You have control. Choose a new goal or resume a paused task.",y,0xff9cabb9);
             if(PilotSpeech.INSTANCE.busy()) y=text(g,PilotSpeech.INSTANCE.status(),y,0xff9cabb9);
         } else if(tab==1) {
             y=text(g,"Actual plan and observations",y,0xff66dfc2);
