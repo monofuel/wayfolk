@@ -786,16 +786,21 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
   local job=current and current.job and (jobRecord() or {}).id
-  local function endTrip()
+  local function endTrip(exhausted)
     if not a.trip then a.trip={point={x=me.x,y=me.y,z=me.z,grounded=me.onGround},job=job};save() end
+    if exhausted then a.trip.exhausted=true;save() end
     local p=a.returnTo
-    local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
-    if not ok then return false,why or 'the known resource trip return is blocked' end
+    if not a.trip.returned or not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.3^2 then
+      local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
+      if not ok then return false,why or 'the known resource trip return is blocked' end
+    end
     a.trip.returned=true;save()
+    if a.trip.exhausted then return false,'the finite resource search is exhausted; its reached progress is retained at the starting point' end
     return false,'the bounded resource trip ended; the same goal and reached progress are retained at base'
   end
   if a.trip and a.trip.returned and a.returning then a.trip=nil;save() end
   if a.trip then
+    if a.trip.exhausted then return endTrip(true) end
     if not a.trip.returned or a.trip.job and a.trip.job==job then return endTrip() end
     local p=a.trip.point
     local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
@@ -875,7 +880,8 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     end
     if not advanced then
       if reason=='segment' then return endTrip() end
-      if state=='unknown' or state=='exhausted' then return false,reason end
+      if state=='exhausted' then return endTrip(true) end
+      if state=='unknown' then return false,reason end
       if not triedAccess then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
       if reason=='segment' then return endTrip() end
       if not advanced then return false,reason or why end
