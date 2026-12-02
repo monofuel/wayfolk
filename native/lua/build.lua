@@ -1767,7 +1767,7 @@ function smeltSuppliedMetals(wantedOutput, requestId,n)
         end
       end
       if not fuel then
-        fuel=(memory.get("house").wood or "oak").."_planks"
+        fuel=((memory.get("house") or {}).wood or "oak").."_planks"
         fuelCount=math.ceil(amount/1.5)
         local ready,why=storage.prepareWoodFuel(fuel,fuelCount)
         if not ready then return false,why end

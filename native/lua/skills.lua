@@ -1963,11 +1963,14 @@ function storage.prepareWoodFuel(fuel,count)
     if wanted>8 then return have,"wood fuel needs a larger material batch" end
     for _=1,8 do
       if have>=wanted then return have end
+      local before=crafting.plainCount(item)
       local _,moved,reason=storage.fetchSmeltInput({item},wanted-have,"wood")
       if not moved or moved<=0 then return have,reason end
       local after,error=storage.smeltAvailable(item)
       if after==nil then return nil,error end
-      if after<=have then return have,"the fetched wood is not available as ordinary unreserved fuel" end
+      -- Filling the retained floor is real ordinary transfer progress even
+      -- while none of it may be burned yet. The existing eight-pass cap stays.
+      if after<=have and (crafting.plainCount(item) or -1)<=(before or 0) then return have,"the fetched wood is not available as ordinary unreserved fuel" end
       have=after
       jobs.checkpoint({phase="preparing ordinary wood fuel",item=item})
     end

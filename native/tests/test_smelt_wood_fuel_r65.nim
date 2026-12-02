@@ -2,7 +2,7 @@
 ## Not a real model/human trial; real furnace evidence is a separate GameTest.
 import std/[strutils,os,osproc,json], bridge, policy, decide
 if paramCount()>0 and paramStr(1)=="all":
-  for name in ["named-plank-source","carried-custom-planks","split-planks","reserved-carried-planks","protected-wood-reason","unknown-wood-reason","changed-wood-reason"]:
+  for name in ["named-plank-source","unhoused-wood","deferred-plank-floor","carried-custom-planks","split-planks","reserved-carried-planks","protected-wood-reason","unknown-wood-reason","changed-wood-reason"]:
     let code=execCmd(quoteShell(getAppFilename())&" "&quoteShell(name))
     if code!=0:quit(code)
   quit(0)
@@ -20,7 +20,7 @@ w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
-policy.start("");addFolk("Probe",7);step()
+policy.start(getEnv("WAYFOLK_WOOD_FUEL_TEST_SOURCE"));addFolk("Probe",7);step()
 let argument=if paramCount()>0:paramStr(1) else:"named-plank-source"
 let oldSource=argument.startsWith("old-")
 let scenario=if oldSource:argument[4..^1] else:argument
@@ -102,7 +102,7 @@ end
 update=function() inventory=carriedStacks;tasks.step() end
 """)
 discard lua("carriedStacks={}")
-if scenario.endsWith("-wood-reason"):
+if scenario.endsWith("-wood-reason") or scenario=="deferred-plank-floor":
   discard lua("""
 fuelLoaded=false;local s=memory.get('storage');s.wood={{x=10,y=64,z=0}};memory.set('storage',s)
 lookupRecipe=function(output,candidates)
@@ -113,6 +113,8 @@ case scenario
 of "protected-wood-reason": discard lua("sharedWood={{slot=0,item='oak_log',count=1,custom=true}}")
 of "unknown-wood-reason": discard lua("woodUnknown=true")
 of "changed-wood-reason": discard lua("sharedWood={{slot=0,item='oak_log',count=2,custom=false}};changeWood=true")
+of "deferred-plank-floor": discard lua("fuelLoaded=false;local s=memory.get('storage');s.wood={{x=10,y=64,z=0}};memory.set('storage',s);sharedWood={{slot=0,item='oak_planks',count=1,custom=true},{slot=1,item='oak_planks',count=14,custom=false}};local r=memory.get('requests');r[2].status='blocked';r[2].retryAt=100000;r[2].outputs[1].ingredientReserve={oak_planks=8};memory.set('requests',r)")
+of "unhoused-wood": discard lua("fuelLoaded=false;local s=memory.get('storage');s.wood={{x=10,y=64,z=0}};memory.set('storage',s);memory.set('house',nil);sharedWood={{slot=0,item='oak_planks',count=1,custom=true},{slot=1,item='oak_planks',count=6,custom=false}}")
 of "named-plank-source": discard lua("fuelLoaded=false;local s=memory.get('storage');s.wood={{x=10,y=64,z=0}};memory.set('storage',s);sharedWood={{slot=0,item='oak_planks',count=1,custom=true},{slot=1,item='oak_planks',count=6,custom=false}}")
 of "carried-custom-planks": discard lua("fuelLoaded=false;local s=memory.get('storage');s.wood={{x=10,y=64,z=0}};memory.set('storage',s);carriedStacks={{slot=0,item='oak_planks',count=6,custom=true}};sharedWood={{slot=0,item='oak_planks',count=6,custom=false}}")
 of "split-planks": discard lua("fuelLoaded=false;local s=memory.get('storage');s.wood={{x=10,y=64,z=0}};memory.set('storage',s);sharedWood={{slot=0,item='oak_planks',count=1,custom=true},{slot=1,item='oak_planks',count=3,custom=false},{slot=2,item='oak_planks',count=3,custom=false}}")
@@ -160,6 +162,9 @@ if scenario.endsWith("-wood-reason"):
   if scenario=="protected-wood-reason":doAssert reason.contains("protected wood"),"wood blocker mislabeled: "&reason
   elif scenario=="unknown-wood-reason":doAssert reason.contains("shared wood supplies"),"wood uncertainty mislabeled: "&reason
   else:doAssert reason.contains("not available as ordinary") and not reason.contains("reserved for other work"),"invented allocation cause: "&reason
+if scenario=="deferred-plank-floor":
+  doAssert lua("local n=0;for _,s in ipairs(carriedStacks) do if s.item=='oak_planks' and not s.custom then n=n+s.count end end;return n==8 and memory.get('requests')[2].outputs[1].ingredientReserve.oak_planks==8")=="true","fetched other-request plank floor was spent"
+if scenario=="unhoused-wood":doAssert lua("memory.get('house')==nil")=="true","house prerequisite was silently inserted"
 if scenario=="reserved-carried-planks":
   doAssert lua("local ordinary,named=0,0;for _,s in ipairs(carriedStacks) do if s.item=='oak_planks' then if s.custom then named=named+s.count else ordinary=ordinary+s.count end end end;return ordinary==2 and named==2 and memory.get('requests')[2].outputs[1].ingredientReserve.oak_planks==2")=="true","wood-fuel ingredient reserve or custom stock was consumed"
 if scenario=="reserved-carried-fuel":
