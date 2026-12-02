@@ -975,9 +975,34 @@ end
 
 local function emptyTradeHand()
   local seen,why=inspectInventory();if not seen then return nil,why end
-  local occupied={};for _,stack in ipairs(seen.items or {}) do occupied[stack.slot]=true end
+  local occupied={};for _,stack in ipairs(seen.items or {}) do occupied[stack.slot]=stack end
   for slot=0,8 do if not occupied[slot] then selectSlot(slot);waitTicks(1);return seen end end
-  return nil,'need one empty hotbar slot for an ordinary trader interaction'
+  if memory.get('__transfer') then return nil,'the current inventory transfer must settle before opening a shop' end
+  local free
+  for slot=9,35 do if not occupied[slot] then free=slot;break end end
+  if not free then return nil,'need one free carried slot before opening a shop' end
+  local record=jobRecord();local state=record and (record.plan or {}).trade
+  for slot=0,8 do
+    local stack=occupied[slot]
+    local funded=state and ((state.fundSlots or {})[stack.item] or {})[tostring(slot)] or 0
+    local held=state and state.holding and state.holding.count>0 and state.holding.slot==slot
+    if stack.custom==false and funded==0 and not held and storage.requestedOutstanding(stack.item,true)==0 then
+      -- Same inventory action as tool preparation: park the whole ordinary
+      -- stack, without touching custom slots or another operation's sources.
+      swapSlots(free,slot);waitTicks(2)
+      local after;after,why=inspectInventory();if not after then return nil,why end
+      local parked
+      for _,current in ipairs(after.items or {}) do
+        if current.slot==slot then return nil,'the hand-clearing swap did not leave an empty hotbar slot' end
+        if current.slot==free then parked=current end
+      end
+      if not parked or parked.item~=stack.item or parked.count~=stack.count or parked.custom~=false or parked.damage~=stack.damage then
+        return nil,'the parked ordinary stack changed during the inventory swap'
+      end
+      selectSlot(slot);waitTicks(1);return after
+    end
+  end
+  return nil,'no ordinary hotbar stack can be parked without disturbing protected supplies'
 end
 
 -- One bounded autonomous work segment, on the existing job/checkpoint system.

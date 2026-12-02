@@ -16,6 +16,11 @@ the vanilla shop, reports adjusted prices, outputs and stock, then closes its
 own menu. Opening a shop can generate vanilla offers; this is different from
 the passive observation above.
 
+The job frees its hand itself when the hotbar is full and the backpack has
+room: it parks a whole ordinary stack with the existing inventory swap action
+and verifies it before opening the shop. Custom slots, another request's
+reserved stock and the job's owned currency/output slots are left in place.
+
 `trading.prepare(trader, offer, inventory, wanted, maxCosts, operation)` prepares
 one purchase. `wanted` names the useful output and remaining quantity;
 `maxCosts` maps ordinary payment item names to maximum total prices. Preparation
