@@ -21,7 +21,8 @@ public class MiningDiscoveryTests {
     public static void diamondGoalDiscoversWithoutOwnerChoosingASite(GameTestHelper h) {
         run(h,false);
     }
-    static void run(GameTestHelper h,boolean craftTool) {
+    static void run(GameTestHelper h,boolean craftTool) { run(h,craftTool,false); }
+    static void run(GameTestHelper h,boolean craftTool,boolean smeltTool) {
         WayfolkTests.floor(h);
         for(int x=0;x<=34;x++)for(int z=0;z<=10;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
@@ -35,6 +36,9 @@ public class MiningDiscoveryTests {
         var unstable=new BlockPos(25,1,2);h.setBlock(unstable,Blocks.DIAMOND_ORE);h.setBlock(25,2,2,Blocks.SAND);
         var chestPos=new BlockPos(3,1,5);h.setBlock(chestPos,Blocks.CHEST);
         var tablePos=new BlockPos(7,1,7);if(craftTool)h.setBlock(tablePos,Blocks.CRAFTING_TABLE);
+        var ovenPos=new BlockPos(7,1,8);if(smeltTool)h.setBlock(ovenPos,Blocks.FURNACE);
+        var oven=smeltTool?(Container)h.getBlockEntity(ovenPos):null;
+        if(smeltTool)oven.setItem(1,new ItemStack(Items.COAL));
         var chest=(Container)h.getBlockEntity(chestPos);chest.setItem(0,new ItemStack(Items.OAK_PLANKS,8));
         var owner=NewOwnerWoodTests.player(h,"Dm"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,9));
         String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'mine_ore',{items={{item='diamond',count=1}}}) end return true end\n";
@@ -45,10 +49,13 @@ public class MiningDiscoveryTests {
         var namedIron=new ItemStack(Items.IRON_INGOT,3);namedIron.setHoverName(Component.literal("Keep personal iron"));
         var namedStick=new ItemStack(Items.STICK,2);namedStick.setHoverName(Component.literal("Keep personal sticks"));
         if(craftTool) {
-            folk.getInventory().setItem(2,namedIron.copy());folk.getInventory().setItem(3,new ItemStack(Items.IRON_INGOT,6));
+            folk.getInventory().setItem(2,namedIron.copy());folk.getInventory().setItem(3,new ItemStack(Items.IRON_INGOT,smeltTool?3:6));
             folk.getInventory().setItem(4,namedStick.copy());folk.getInventory().setItem(5,new ItemStack(Items.STICK,4));
             folk.getInventory().setItem(6,new ItemStack(Items.TORCH,4));
         }
+        var namedRaw=new ItemStack(Items.RAW_IRON,3);namedRaw.setHoverName(Component.literal("Keep personal raw iron"));
+        if(smeltTool) {folk.getInventory().setItem(7,new ItemStack(Items.RAW_IRON,3));folk.getInventory().setItem(8,namedRaw.copy());}
+        boolean[] smeltReload={false};
         boolean[] sent={false},walkReload={false},pickupReload={false},toolReload={false};int[] generation={0};
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();var p=h.absolutePos(chestPos);
@@ -59,10 +66,12 @@ public class MiningDiscoveryTests {
                 var t=h.absolutePos(tablePos);
                 WayfolkTests.lua(name,"memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});local r=memory.get('requests');r[1].outputs[1].ingredientReserve={iron_ingot=3,stick=2};memory.set('requests',r)");
             }
+            if(smeltTool) {var o=h.absolutePos(ovenPos);WayfolkTests.lua(name,"memory.set('furnace',{x="+o.getX()+",y="+o.getY()+",z="+o.getZ()+"})");}
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Mine one diamond",actor);sent[0]=true;
         });
         h.onEachTick(()->{
             if(!sent[0])return;
+            if(smeltTool&&!smeltReload[0]&&!oven.getItem(0).isEmpty()) {ReloadCoordinator.request("lua");smeltReload[0]=true;}
             String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
             if(state.equals("blocked"))h.fail("ordinary diamond goal blocked: "+WayfolkTests.lua(name,"memory.get('requests')[2].error"));
             if(craftTool&&!toolReload[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {
@@ -87,6 +96,12 @@ public class MiningDiscoveryTests {
             if(craftTool) {
                 h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedIron)).mapToInt(ItemStack::getCount).sum()==3&&folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedStick)).mapToInt(ItemStack::getCount).sum()==2,"named tool materials were spent");
                 h.assertTrue(folk.getInventory().items.stream().filter(s->s.is(Items.IRON_INGOT)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==3&&folk.getInventory().items.stream().filter(s->s.is(Items.STICK)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==2,"other request tool-material reserves were spent");
+            }
+            if(smeltTool) {
+                h.assertTrue(smeltReload[0],"smelting checkpoint not reloaded");
+                h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,namedRaw)).mapToInt(ItemStack::getCount).sum()==3,"named raw iron spent");
+                h.assertTrue(folk.getInventory().items.stream().filter(s->s.is(Items.RAW_IRON)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==0&&oven.getItem(0).isEmpty()&&oven.getItem(2).isEmpty(),"supplied raw/tool furnace accounting changed");
+                h.assertTrue(chest.countItem(Items.IRON_INGOT)==0&&WayfolkTests.lua(name,"memory.get('metal_batch')==nil").equals("true"),"tool smelting batch was stranded or overproduced");
             }
             h.assertBlockPresent(Blocks.AIR,ore);h.assertBlockPresent(Blocks.DIAMOND_ORE,wet);h.assertBlockPresent(Blocks.WATER,new BlockPos(24,1,8));
             h.assertBlockPresent(Blocks.DIAMOND_ORE,unstable);h.assertBlockPresent(Blocks.SAND,new BlockPos(25,2,2));

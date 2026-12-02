@@ -1174,9 +1174,25 @@ function goalSkills.settleToolPreparation()
       countItem('^'..work.item..'$')>=work.target then jobs.toolPreparation(nil,true) end
 end
 
+local function finishToolSmelting(owner,work,available)
+  local pending=memory.get('metal_batch')
+  if pending and pending.requestId and owner~='request:'..pending.requestId then
+    return false,'the furnace is finishing another request'
+  end
+  if not pending and (available[work.metal.item] or 0)>=work.metal.target then
+    work.metal=nil;jobs.toolPreparation(work,true)
+    return true
+  end
+  local ok,why,batches=smeltSuppliedMetals(work.metal.item,nil,work.metal.count)
+  if not ok then return false,why end
+  if not batches or batches<1 then return false,'the required tool metal is not yet confirmed from the furnace' end
+  work.metal=nil;jobs.toolPreparation(work,true)
+  return true
+end
+
 -- Use the same typed, plain-slot recipe executor as requested crafting.
 -- Reservations stay with the enclosing work while intermediate recipes yield.
-function goalSkills.craftOrdinaryTool(item)
+function goalSkills.craftOrdinaryTool(item,preparedMetal)
   goalSkills.settleToolPreparation()
   local owner,work=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
@@ -1197,7 +1213,12 @@ function goalSkills.craftOrdinaryTool(item)
     if n==nil then return false,'ordinary tool ingredient metadata is unavailable' end
     available[name]=math.max(0,n+(supplies[name] and supplies[name].count or 0)-retained(name))
   end
-  local candidates=crafting.candidates(available)
+  if work.metal then
+    local ok,why=finishToolSmelting(owner,work,available)
+    if not ok then return false,why end
+    return goalSkills.craftOrdinaryTool(item,true)
+  end
+  local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),false)
   if #candidates>crafting.maxCandidates then return false,'too many tool ingredient alternatives to verify' end
   local observed,why=lookupRecipe(item,candidates)
   if not observed or observed.complete==false or observed.remainders_reported~=true then
@@ -1214,6 +1235,26 @@ function goalSkills.craftOrdinaryTool(item)
         local plan=crafting.plan(alternative,needed,available,true,item)
         if plan then chain=crafting.chain(plan,available,candidates,item,nil,nil,search) end
         if chain then break end
+      end
+    end
+  end
+  if not chain and not preparedMetal then
+    -- One bounded existing furnace batch, then re-observe the actual ingots.
+    -- Do not credit its output as delivery of the enclosing mining goal.
+    for _,part in ipairs(recipe.missing or {}) do
+      local choices={}
+      for raw,ingot in pairs(storage.metalRecipes) do
+        if part.accepted[ingot] and (available[raw] or 0)>=part.count and part.count<=8 then
+          choices[#choices+1]={raw=raw,item=ingot,count=part.count}
+        end
+      end
+      table.sort(choices,function(a,b) return a.raw<b.raw end)
+      if choices[1] then
+        work.reserve=recipe.use;work.metal={item=choices[1].item,count=choices[1].count,target=(available[choices[1].item] or 0)+choices[1].count}
+        jobs.toolPreparation(work,true)
+        local ok,why=finishToolSmelting(owner,work,available)
+        if not ok then return false,why end
+        return goalSkills.craftOrdinaryTool(item,true)
       end
     end
   end
