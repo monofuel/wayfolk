@@ -524,6 +524,20 @@ tasks.register('testObsidianDiscovery') {
 }
 tasks.named('check') { dependsOn 'testObsidianDiscovery' }
 
+tasks.register('testResourceAim', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_resource_aim.nim'
+}
+tasks.named('check') { dependsOn 'testResourceAim' }
+
+tasks.register('testPortalAcquisition') {
+    doLast {
+        ['mine', 'mine_tool', 'mine_resume'].each { mode ->
+            exec { commandLine 'nim', 'r', 'native/tests/test_portal_request_r100.nim', mode }
+        }
+    }
+}
+tasks.named('check') { dependsOn 'testPortalAcquisition' }
+
 tasks.register('testPrivateChat', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_private_chat.nim'
 }

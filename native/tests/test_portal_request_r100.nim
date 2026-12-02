@@ -17,6 +17,7 @@ policy.start("");addFolk("Probe",7);step()
 discard lua("scenario='" & scenario & "'")
 discard lua("""
 say=function(s) memory.set('portal_test_speech',s) end
+log=function(s) memory.set('portal_test_log',((memory.get('portal_test_log') or '')..'\n'..tostring(s)):sub(-1200)) end
 survival.poll=function() end
 pathQueries=0
 minecraftPath=function() pathQueries=pathQueries+1;if scenario=='cover_survey' then return {reached=true} end;error('must preflight supplies before walking') end
@@ -63,6 +64,57 @@ if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fal
  end
  portal.build=function() remotePrepared=true;return false,'controlled after material preflight' end
 end
+if scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
+ fixtureCarried={{slot=0,item='obsidian',count=2,custom=false,damage=0,maxDamage=0},
+  {slot=1,item='obsidian',count=3,custom=true,damage=0,maxDamage=0},
+  {slot=2,item='dirt',count=11,custom=false,damage=0,maxDamage=0},
+  {slot=3,item='flint_and_steel',count=1,custom=false,damage=0,maxDamage=64},
+  {slot=4,item='diamond_pickaxe',count=1,custom=false,damage=0,maxDamage=1561}}
+ inspectInventory=function() return {items=fixtureCarried} end
+ storage.sources=function() return {} end
+ if scenario=='mine_tool' then
+  fixtureCarried[5]=nil
+  mining.prepareTool=function(harvest,mayCraft)
+   assert(not mayCraft)
+   local correct,upkeep=false,false
+   for _,item in ipairs(harvest) do correct=correct or item=='diamond_pickaxe';upkeep=upkeep or item=='wooden_pickaxe' or item=='stone_pickaxe' end
+   return correct and not upkeep,'only the observed required tier is available'
+  end
+ end
+ if scenario=='mine_resume' then
+  local normalPrepare=portal.prepare
+  portal.prepare=function(r)
+   if not r.portalMining then
+    fixtureCarried[1].count=6
+    r.materials.obsidian={needed=14,used=0,fetched=0,baseline=2,mined=4}
+    r.portalMining={returned=false,step={item='obsidian',count=8,harvested=4,breaks=4,cut={marker='pending pickup'}}}
+    portal.save(r)
+   end
+   return normalPrepare(r)
+  end
+  storage.sources=function() return resumeDone and {} or {{x=2,y=64,z=0}} end
+  inspectBlock=function() return {block='chest',items={{slot=0,item='obsidian',count=14,custom=false}}} end
+  interactBlock=function() error('must finish the owned pickup before fetching different supplies') end
+ end
+ miningCalls,prepared=0,false
+ goalSkills.acquireResource=function(request,holder,item,count,persist,key)
+  assert(request.id==memory.get('requests')[2].id and request.kind=='portal' and holder==request and item=='obsidian' and key=='portalMining')
+  assert(request.target.x==8 and request.target.y==64 and request.target.z==8)
+  miningCalls=miningCalls+1;local amount=math.min(8,count)
+  if scenario=='mine_resume' and miningCalls==1 then
+   assert(count==0 and request.portalMining.step.cut.marker=='pending pickup')
+   amount=4;resumeDone=true
+  else assert((miningCalls==1 and amount==8) or (miningCalls==2 and amount==6),'exact missing portal quantity changed') end
+  fixtureCarried[1].count=fixtureCarried[1].count+amount
+  local previous=request.portalMining and request.portalMining.step.harvested or 0
+  request.portalMining={returned=true,step={item=item,count=previous+amount,harvested=previous+amount,breaks=previous+amount}}
+  persist(request);return true
+ end
+ portal.build=function(r)
+  assert(fixtureCarried[1].count==16 and fixtureCarried[2].count==3 and r.materials.obsidian.mined==14 and r.materials.obsidian.fetched==0)
+  prepared=true;return false,'controlled after material preflight'
+ end
+end
 memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,
  actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',
  source={key='intent:other'},outputs={{item='chest',count=1,delivered=0,ingredientReserve={obsidian=2}}}}})
@@ -88,6 +140,7 @@ else:
   for _ in 0..<80:step()
 
 echo lua("local r=memory.get('requests')[2];return r and (r.kind..'; '..r.status..'; '..tostring(r.error)) or 'no accepted portal receipt'")
+if scenario.startsWith("mine"):echo lua("memory.get('portal_test_log')")
 discard lua("""
 local r=memory.get('requests')[2]
 assert(r and r.kind=='portal' and r.target.x==8 and r.target.y==64 and r.target.z==8)
@@ -95,6 +148,9 @@ assert(r.status=='blocked' and type(r.error)=='string')
 if scenario=='remote_unreachable' then
  assert(not remotePrepared and prepVisits>0 and r.materials.obsidian.fetched==0 and r.error:find('known shared',1,true),'unreachable supplies became missing stock or started work')
  assert(sourceItems[1].count==16 and sourceItems[2].count==11 and sourceItems[3].count==1)
+elseif scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
+ assert(prepared and miningCalls==2 and r.materials.obsidian.mined==14 and r.materials.obsidian.used==0 and r.materials.obsidian.fetched==0,'the same portal request never acquired its missing obsidian')
+ assert(fixtureCarried[1].count==16 and fixtureCarried[2].count==3 and fixtureCarried[3].count==11 and fixtureCarried[4].damage==0,'original/reserved/custom/ignition supplies changed')
 elseif scenario=='remote' or scenario=='remote_fallback' then
  assert(remotePrepared and prepVisits>0 and r.materials.obsidian.fetched==14 and r.materials.dirt.fetched==3 and r.materials.flint_and_steel.fetched==1,'known remote supplies were never observed/fetched')
  assert(sourceItems[1].count==2 and sourceItems[2].count==8 and sourceItems[3].count==0,'shared reserves were consumed')

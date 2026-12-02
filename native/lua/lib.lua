@@ -726,6 +726,13 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   if table.concat(a.step.patterns or {},',')~=table.concat(patterns,',') then
     a.step.patterns=patterns;persist(request)
   end
+  -- Preparing materials must not quarry the same accepted structure after
+  -- an interruption. These are its existing exact planned cells, not a new
+  -- exclusion radius or an invented claim about nearby land.
+  a.reservedBlocks={}
+  for _,cell in ipairs(request.portal and request.portal.cells or request.structurePlan and request.structurePlan.cells or {}) do
+    a.reservedBlocks[cell.x..','..cell.y..','..cell.z]=true
+  end
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
   local function prepare(harvest) return mining.prepareTool(harvest,true) end
@@ -751,6 +758,25 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   if not ok then return false,why or 'the known material return route is blocked' end
   a.returned=true;a.returning=nil;save()
   return true
+end
+
+function goalSkills.portalObsidian(request,needed)
+  local previous=request.portalMining
+  if not previous or previous.returned then
+    local ready,why=mining.prepareTool({'diamond_pickaxe','netherite_pickaxe'},false)
+    if not ready then
+      log('portal mining preparation: '..tostring(why))
+      return false,'cannot prepare a healthy diamond or netherite pickaxe for obsidian'
+    end
+  end
+  request.materialOrigin=request.materialOrigin or request.target
+  local function persist()
+    local work=request.portalMining
+    local material=request.materials.obsidian
+    if work and material then material.mined=work.step.harvested or 0 end
+    portal.save(request)
+  end
+  return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')
 end
 
 -- Prepare an observed missing metal ingredient through the existing owned
@@ -1006,7 +1032,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       local cells={}
       for y=fy+1,fy-1,-1 do
         local view=inspectBlock(x,y,z)
-        if not view or (not airBlock(view) and not accessBlock(view)) or mining.hazard(view) or
+        if (request.reservedBlocks or {})[x..','..y..','..z] or not view or (not airBlock(view) and not accessBlock(view)) or mining.hazard(view) or
             not airBlock(view) and goalSkills.routeSupport(request,x,y,z) then safe=false end
         cells[#cells+1]={x=x,y=y,z=z}
       end
@@ -1266,6 +1292,19 @@ end
 -- Extract only visible matching blocks using the existing tool, sight, hazard,
 -- path and pickup skills. The host supplies the resource-identity predicate;
 -- clients cannot claim to have inspected server-only loot tables.
+local function aimResource(x,y,z,height)
+  local deadline,confirmed=tick+20,0
+  while tick<deadline do
+    lookAt(x+.5,height or y+.5,z+.5)
+    if lookingAt(x,y,z) then
+      confirmed=confirmed+1
+      if confirmed>=2 then return true end
+    else confirmed=0 end
+    coroutine.yield()
+  end
+  return false
+end
+
 function goalSkills.extract(request,step,persist,match,prepare,move)
   move=move or goTo
   step.harvested=step.harvested or 0
@@ -1297,7 +1336,8 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       local rejected
       for _,pattern in ipairs(step.patterns or {'*'..step.item..'_ore'}) do
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
-          if (not request.origin or goalSkills.searchInside(request.origin,p)) and
+          if not (request.reservedBlocks or {})[p.x..','..p.y..','..p.z] and
+              (not request.origin or goalSkills.searchInside(request.origin,p)) and
               (not step.mineOrigin or mining.inDomain(step.mineOrigin,p.x+.5,p.y,p.z+.5)) and
               not goalSkills.routeSupport(request,p.x,p.y,p.z) then
             local seen=inspectBlock(p.x,p.y,p.z)
@@ -1319,9 +1359,10 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
                     if i>6 then break end
                     if move(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) then
                       local fresh=inspectBlock(p.x,p.y,p.z)
-                      if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) then
+                      if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) and
+                          aimResource(p.x,p.y,p.z,spot.aimY) then
                         if not step.mineOrigin then step.mineOrigin=goalPoint();persist(request) end
-                        selected={x=p.x,y=p.y,z=p.z,block=seen.block,harvest=fresh.harvestTools,aimY=spot.aimY};break
+                        selected={x=p.x,y=p.y,z=p.z,block=seen.block,harvest=fresh.harvestTools,aimY=spot.aimY,stand=goalPoint()};break
                       end
                     end
                   end
@@ -1347,8 +1388,17 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       local seen=inspectBlock(active.x,active.y,active.z)
       if not seen then return false,'the retained mining block is unavailable' end
       if seen.block==active.block then
+        if (request.reservedBlocks or {})[active.x..','..active.y..','..active.z] then return false,'the retained mining block belongs to the accepted structure' end
         if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
         if not match(seen) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
+        local stand=active.stand
+        if stand and (math.abs(me.y-stand.y)>.2 or (me.x-stand.x)^2+(me.z-stand.z)^2>.01) then
+          local reached,why=move(stand.x,stand.z,.08,900,nil,stand.y)
+          if not reached then return false,why or 'the retained clear mining pose is no longer reachable' end
+        end
+        if not aimResource(active.x,active.y,active.z,active.aimY) then
+          return false,'the retained resource is no longer in clear sight; its block receipt is preserved'
+        end
         local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource')
         if not ok then return false,why end
       elseif seen.block~='air' and seen.block~='cave_air' then return false,'the retained mining block changed before its break was confirmed' end

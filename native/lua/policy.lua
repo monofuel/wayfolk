@@ -1320,6 +1320,12 @@ local function portalHave(item)
 end
 function portal.prepare(r)
   if not tools.observe() then return false,'cannot inspect the portal supplies' end
+  if r.portalMining and not r.portalMining.returned then
+    local ok,why=goalSkills.portalObsidian(r,0)
+    if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
+    r=loadRequest(r.id)
+    if not tools.observe() then return false,'cannot verify the acquired portal supplies' end
+  end
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
   for _,item in ipairs({'obsidian','dirt','flint_and_steel'}) do
     local need=item=='obsidian' and 14 or item=='dirt' and 3 or 1
@@ -1356,7 +1362,21 @@ function portal.prepare(r)
     end
     if have<target then
       if not observed then return false,'some known shared portal supplies are not reachable or readable right now' end
-      if item=='obsidian' or item=='dirt' then return false,'need '..(target-have)..' more ordinary unreserved '..item..' from reachable shared supplies' end
+      if item=='obsidian' then
+        for _=1,2 do
+          local before=have
+          local ok,why=goalSkills.portalObsidian(r,target-have)
+          if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
+          r=loadRequest(r.id);m=r.materials[item]
+          if not tools.observe() then return false,'cannot verify acquired obsidian' end
+          have=portalHave(item)
+          if have==nil then return false,'ordinary portal supply metadata is unavailable' end
+          if have>=target then break end
+          if have<=before then return false,'the acquired obsidian is not confirmed in ordinary inventory' end
+        end
+        if have<target then return false,'the bounded obsidian work has not supplied the full portal yet' end
+      elseif item=='dirt' then return false,'need '..(target-have)..' more ordinary unreserved '..item..' from reachable shared supplies'
+      else
       local supplies,unavailable=storage.census(true)
       r.unavailable=#unavailable>0 and crafting.join(unavailable) or nil
       r.materialCraft={item=item,count=target-have,delivered=0};saveRequest(r)
@@ -1368,6 +1388,7 @@ function portal.prepare(r)
       if not ok then return false,why end
       if not tools.observe() or (portalHave(item) or 0)<target then return false,'the usable ignition tool is not confirmed' end
       r.materialCraft=nil;saveRequest(r)
+      end
     end
     jobs.checkpoint({phase='preparing real portal supplies',item=item})
   end
