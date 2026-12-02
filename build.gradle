@@ -543,6 +543,11 @@ tasks.register('testPortalTravel', Exec) {
 }
 tasks.named('check') { dependsOn 'testPortalTravel' }
 
+tasks.register('testFurnaceSetup', Exec) {
+    commandLine 'bash', '-c', 'for mode in ordinary shared reserved shared_reserved unknown occupied changed remembered; do nim r native/tests/test_furnace_setup.nim "$mode" || exit $?; done'
+}
+tasks.named('check') { dependsOn 'testFurnaceSetup' }
+
 tasks.register('testPrivateChat', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_private_chat.nim'
 }

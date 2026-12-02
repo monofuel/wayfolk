@@ -1664,3 +1664,177 @@ function goalSkills.visitPortal(r)
   end
   return t.entered==true and t.returned==true
 end
+
+local function portalHave(item)
+  if item~='flint_and_steel' then return crafting.plainCount(item) end
+  local v=inspectInventory();if not v or not v.items then return nil end
+  local n=0
+  for _,s in ipairs(v.items) do
+    if s.item==item and s.custom==false and type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2 then n=n+s.count end
+  end
+  return n
+end
+function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,saveRequest)
+  if not tools.observe() then return false,'cannot inspect the portal supplies' end
+  if r.portalMining and not r.portalMining.returned then
+    local ok,why=goalSkills.portalObsidian(r,0)
+    if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
+    r=loadRequest(r.id)
+    if not tools.observe() then return false,'cannot verify the acquired portal supplies' end
+  end
+  if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
+  for _,item in ipairs({'obsidian','dirt','flint_and_steel'}) do
+    local need=item=='obsidian' and 14 or item=='dirt' and 3 or 1
+    local have=portalHave(item)
+    if have==nil then return false,'ordinary portal supply metadata is unavailable' end
+    local m=r.materials[item]
+    if not m then
+      m={needed=need,used=0,fetched=0,baseline=math.min(have,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id)))}
+      r.materials[item]=m;saveRequest(r)
+    end
+    if item=='flint_and_steel' and portal.verify(r) then r.portal.lit=true;saveRequest(r);return true end
+    local target=m.baseline+m.needed-m.used
+    local keep=math.max(0,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id))-have)
+    local observed=true
+    for _,chest in ipairs(storage.sources(item=='flint_and_steel' and 'tools' or 'stone')) do
+      if have>=target then break end
+      local reached=eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z)
+      local v=reached and inspectBlock(chest.x,chest.y,chest.z)
+      if not v or type(v.items)~='table' then observed=false end
+      for _,s in ipairs(v and v.items or {}) do
+        if s.item==item and s.custom==false and (item~='flint_and_steel' or type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2) then
+          local retained=math.min(keep,s.count);keep=keep-retained
+          local take=math.min(target-have,s.count-retained)
+          if take>0 then
+            local moved,why=jobs.transfer('portal_material',chest,item,'withdraw',take,s.slot,{id=r.id,fetched=m.fetched},nil,true)
+            if why or memory.get('__transfer') then return false,why or 'the portal supply transfer is still pending' end
+            r=loadRequest(r.id);m=r.materials[item]
+            if not tools.observe() then return false,'cannot verify the portal supply withdrawal' end
+            have=portalHave(item)
+            if have==nil then return false,'ordinary portal supply metadata is unavailable' end
+          end
+        elseif s.item==item and type(s.custom)~='boolean' then observed=false end
+      end
+    end
+    if have<target then
+      if not observed then return false,'some known shared portal supplies are not reachable or readable right now' end
+      if item=='obsidian' then
+        for _=1,2 do
+          local before=have
+          local ok,why=goalSkills.portalObsidian(r,target-have)
+          if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
+          r=loadRequest(r.id);m=r.materials[item]
+          if not tools.observe() then return false,'cannot verify acquired obsidian' end
+          have=portalHave(item)
+          if have==nil then return false,'ordinary portal supply metadata is unavailable' end
+          if have>=target then break end
+          if have<=before then return false,'the acquired obsidian is not confirmed in ordinary inventory' end
+        end
+        if have<target then return false,'the bounded obsidian work has not supplied the full portal yet' end
+      elseif item=='dirt' then return false,'need '..(target-have)..' more ordinary unreserved '..item..' from reachable shared supplies'
+      else
+      local supplies,unavailable=storage.census(true)
+      r.unavailable=#unavailable>0 and crafting.join(unavailable) or nil
+      r.materialCraft={item=item,count=target-have,delivered=0};saveRequest(r)
+      local output=r.materialCraft
+      local plan=planCraft(r,output,target-have,supplies)
+      if not plan then return false,output.blocked or output.unsupported or 'need an ordinary usable flint and steel' end
+      local ok,why=crafting.make(item,countItem('^'..item..'$')+target-have,plan,supplies,
+        function(remaining) reserveCraftInputs(r,output,remaining) end,r.id)
+      if not ok then return false,why end
+      if not tools.observe() or (portalHave(item) or 0)<target then return false,'the usable ignition tool is not confirmed' end
+      r.materialCraft=nil;saveRequest(r)
+      end
+    end
+    jobs.checkpoint({phase='preparing real portal supplies',item=item})
+  end
+  return true
+end
+
+-- Workshop setup shares ordinary recipes and exact-slot material selection
+-- with requested crafting. A named workstation is never a spare to place.
+function goalSkills.ensureFurnace(house,approach)
+  local furnace=memory.get('furnace')
+  if furnace then
+    local reached=approach(furnace)
+    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if seen and seen.block=='furnace' then return furnace end
+    return nil,not seen and not reached and 'cannot reach the remembered furnace' or 'remembered furnace is missing or unavailable'
+  end
+  local workshop=settlement.get().buildings.workshop
+  local plan=workshop and (workshop.state=='shell' or workshop.state=='complete') and workshop.plan or house
+  if not plan then return nil,'need a base site for a furnace' end
+  furnace={x=math.floor((plan.x0+plan.x1)/2),y=plan.floorY+1,z=plan.z0+1}
+  local seen,why=inspectBlock(furnace.x,furnace.y,furnace.z)
+  if not seen then return nil,why end
+  if seen.block~='air' then return nil,'furnace site is occupied' end
+  local function retained(item) return math.max(storage.reserved(item),storage.requestedOutstanding(item,true)) end
+  local function ordinary()
+    if not tools.observe() then return nil,'cannot inspect ordinary furnace materials' end
+    local n=crafting.plainCount('furnace')
+    return n and n-retained('furnace'),n==nil and 'ordinary furnace metadata is unavailable' or nil
+  end
+  local free;free,why=ordinary()
+  if free==nil then return nil,why end
+  if free<1 then
+    local supplies,unavailable=storage.census(true)
+    local entry=supplies.furnace
+    local keep=math.max(0,retained('furnace')-(crafting.plainCount('furnace') or 0))
+    for _,chest in ipairs(entry and entry.chests or {}) do
+      if free>=1 then break end
+      if approachContainer(chest.x,chest.y,chest.z) then
+        local view=inspectBlock(chest.x,chest.y,chest.z)
+        for _,stack in ipairs(view and view.items or {}) do
+          if stack.item=='furnace' and stack.custom==false then
+            local held=math.min(keep,stack.count);keep=keep-held
+            if stack.count>held then
+              local _,error=storage.transfer(chest,'furnace','withdraw',1,stack.slot,nil,true)
+              if error then return nil,error end
+              free,why=ordinary();if free==nil then return nil,why end
+              if free>=1 then break end
+            end
+          end
+        end
+      end
+    end
+    if free<1 then
+      if not tools.observe() then return nil,'cannot inspect ordinary furnace ingredients' end
+      local available,names={},{}
+      for _,stack in ipairs(inventory) do names[stack.item]=true end
+      for item in pairs(supplies) do names[item]=true end
+      for item in pairs(names) do
+        local plain=crafting.plainCount(item)
+        if plain==nil then return nil,'ordinary furnace ingredient metadata is unavailable' end
+        available[item]=math.max(0,plain+(supplies[item] and supplies[item].count or 0)-retained(item))
+      end
+      local candidates=crafting.candidates(available)
+      if #candidates>crafting.maxCandidates then return nil,'too many furnace ingredient alternatives to verify' end
+      local observation;observation,why=lookupRecipe('furnace',candidates)
+      if not observation or observation.complete==false or observation.remainders_reported~=true then return nil,why or 'the furnace recipe observation is incomplete' end
+      local recipe;recipe,why=crafting.choose(observation,1,available,'furnace',true)
+      if not recipe or recipe.incomplete or #recipe.missing>0 then
+        return nil,#unavailable>0 and 'some shared furnace ingredients are unobserved' or why or 'need ordinary unreserved materials for a furnace'
+      end
+      local ok;ok,why=crafting.make('furnace',countItem('^furnace$')+recipe.batches*recipe.output_count,recipe,supplies,nil,true)
+      if not ok then return nil,why end
+    end
+  end
+  free,why=ordinary();if not free or free<1 then return nil,why or 'the prepared ordinary furnace is reserved or unavailable' end
+  local slot;slot,why=goalSkills.plainSlot('furnace');if not slot then return nil,why end
+  local function verify(selected)
+    local n=ordinary();if not n or n<1 then return false end
+    for _,stack in ipairs(inventory) do
+      if stack.slot==selected then
+        local meta=tools.carried(stack)
+        return stack.item=='furnace' and meta and meta.custom==false and stack.count>0
+      end
+    end
+    return false
+  end
+  local site=Site.new()
+  if not site:scan(furnace.x-2,plan.floorY,furnace.z-2,furnace.x+2,furnace.y+1,furnace.z+2) or
+      not placeFurniture(site,furnace.x,furnace.y,furnace.z,'^furnace$',nil,nil,{slot=slot,verify=verify}) then return nil,'cannot safely place the ordinary furnace' end
+  memory.set('furnace',furnace)
+  jobs.checkpoint({phase='setting up furnace'})
+  return furnace
+end

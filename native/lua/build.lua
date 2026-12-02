@@ -229,6 +229,7 @@ function placeAt(site, x, y, z, pattern, options)
     end
   end
   if not aimed then return false end
+  if options and options.verify and not options.verify(slot) then sneak(false);return false end
   sneak(crouch)
   use()
   coroutine.yield()
@@ -1496,31 +1497,7 @@ local function approachFurnace(furnace)
 end
 
 function ensureFurnace(house)
-  local furnace = memory.get("furnace")
-  if furnace then
-    local reached = approachFurnace(furnace)
-    local seen = inspectBlock(furnace.x, furnace.y, furnace.z)
-    if seen and seen.block == "furnace" then return furnace end
-    if not seen and not reached then return nil, "cannot reach the remembered furnace" end
-    return nil, "remembered furnace is missing or unavailable"
-  end
-  local workshop = settlement.get().buildings.workshop
-  local sitePlan = workshop and (workshop.state == "shell" or workshop.state == "complete") and workshop.plan or house
-  if not sitePlan then return nil, "need a base site for a furnace" end
-  furnace = {x = math.floor((sitePlan.x0 + sitePlan.x1) / 2), y = sitePlan.floorY + 1, z = sitePlan.z0 + 1}
-  local seen, error = inspectBlock(furnace.x, furnace.y, furnace.z)
-  if not seen then return nil, error end
-  if seen.block ~= "air" then return nil, "furnace site is occupied" end
-  if countItem("^furnace$") == 0 then
-    if countItem("^cobblestone$") < 8 then storage.fetch("stone", "^cobblestone$", 8 - countItem("^cobblestone$")) end
-    if not craftItem("furnace", 1) then return nil, "need eight cobblestone for a furnace" end
-  end
-  local site = Site.new()
-  if not site:scan(furnace.x - 2, sitePlan.floorY, furnace.z - 2, furnace.x + 2, furnace.y + 1, furnace.z + 2) or
-      not placeFurniture(site, furnace.x, furnace.y, furnace.z, "^furnace$") then return nil, "cannot place furnace" end
-  memory.set("furnace", furnace)
-  jobs.checkpoint({phase = "setting up furnace"})
-  return furnace
+  return goalSkills.ensureFurnace(house,approachFurnace)
 end
 
 local function furnaceFuelUnits(item)
