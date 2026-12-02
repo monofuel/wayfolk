@@ -38,7 +38,8 @@ public class PortalRequestTests {
     static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies) {
         run(h,remote,covered,mineSupplies,false);
     }
-    static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip) {
+    static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip) { run(h,remote,covered,mineSupplies,trip,false); }
+    static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
@@ -58,7 +59,7 @@ public class PortalRequestTests {
         var protectedPick=new ItemStack(Items.DIAMOND_PICKAXE);protectedPick.setHoverName(net.minecraft.network.chat.Component.literal("Keep named mining tool"));
         var wornPick=new ItemStack(Items.DIAMOND_PICKAXE);wornPick.setDamageValue(1560);
         if(mineSupplies) {
-            stock.setItem(4,new ItemStack(Items.DIAMOND_PICKAXE));stock.setItem(5,protectedPick.copy());stock.setItem(6,wornPick.copy());
+            if(!craftDiamond)stock.setItem(4,new ItemStack(Items.DIAMOND_PICKAXE));stock.setItem(5,protectedPick.copy());stock.setItem(6,wornPick.copy());
         }
         var customTool=new ItemStack(Items.FLINT_AND_STEEL);
         customTool.setHoverName(net.minecraft.network.chat.Component.literal("Keep custom ignition tool"));
@@ -78,12 +79,25 @@ public class PortalRequestTests {
             var workingPick=new ItemStack(Items.IRON_PICKAXE);workingPick.setDamageValue(workingPick.getMaxDamage()-1);
             folk.getInventory().setItem(6,workingPick);
         }
+        var personalGems=new ItemStack(Items.DIAMOND,3);personalGems.setHoverName(net.minecraft.network.chat.Component.literal("Keep personal gems"));
+        var personalSticks=new ItemStack(Items.STICK,2);personalSticks.setHoverName(net.minecraft.network.chat.Component.literal("Keep personal tool sticks"));
+        var table=new BlockPos(4,1,2);
+        if(craftDiamond) {
+            h.setBlock(table,Blocks.CRAFTING_TABLE);
+            folk.getInventory().setItem(7,new ItemStack(Items.DIAMOND,5));folk.getInventory().setItem(8,personalGems.copy());
+            folk.getInventory().setItem(9,new ItemStack(Items.STICK,4));folk.getInventory().setItem(10,personalSticks.copy());
+        }
+        boolean[] toolMid={false};
         int initialGeneration=ReloadCoordinator.generation();
         boolean[] sent={false},mid={false},last={false},miningMid={false},entered={false},tripMid={false};int[] generation={0};
         String owner="11111111-1111-1111-1111-111111111111";
         Runnable dispatch=()->{
             BlockPos s=h.absolutePos(source),t=h.absolutePos(target);
             WayfolkTests.lua(name,"memory.set('storage',{stone={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}},tools={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count=1,delivered=0,ingredientReserve={obsidian=2}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
+            if(craftDiamond) {
+                var b=h.absolutePos(table);
+                WayfolkTests.lua(name,"memory.set('crafting_table',{x="+b.getX()+",y="+b.getY()+",z="+b.getZ()+"});local q=memory.get('requests');q[1].outputs[1].ingredientReserve.diamond=2;q[1].outputs[2]={item='stone_shovel',count=1,delivered=0,ingredientReserve={stick=2,cobblestone=1}};memory.set('requests',q)");
+            }
             ReloadCoordinator.privateChat(name,42,"Alice",(trip?"Please visit the Nether and return to my departure, using our base at ":"Please build and light a Nether portal at ")+t.getX()+", "+t.getY()+", "+t.getZ(),owner);
             sent[0]=true;
         };
@@ -98,6 +112,7 @@ public class PortalRequestTests {
         else h.runAfterDelay(3,dispatch);
         h.onEachTick(()->{
             if(!sent[0]) return;
+            if(craftDiamond&&!toolMid[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {ReloadCoordinator.request("lua");toolMid[0]=true;}
             String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
             if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported"))
                 h.fail("normal portal request blocked: "+WayfolkTests.lua(name,"return memory.get('requests')[2].error or ''"));
@@ -148,6 +163,14 @@ public class PortalRequestTests {
             h.assertTrue(folk.isAlive()&&folk.getHealth()==20&&folk.onGround()&&folk.getZ()<t.getZ()-.5&&Math.abs(folk.getY()-t.getY())<.3,"safe grounded approach/health not physically reached");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local other=memory.get('requests')[1];return r.id==35 and r.kind=='portal' and r.status=='done' and r.actor=='"+owner+"' and r.recipient==r.actor and r.portal.lit and r.materials.obsidian.used==14 and r.materials.obsidian.fetched=="+(mineSupplies?0:14)+" and memory.get('__transfer')==nil and other.id==34 and other.recipient=='22222222-2222-2222-2222-222222222222' and other.retryClock==memory.get('portal_other_clock') and other.outputs[1].ingredientReserve.obsidian==2")),"request/private/other-receipt/custody changed");
             if(mineSupplies) {
+                if(craftDiamond) {
+                    h.assertTrue(toolMid[0],"new diamond tool checkpoint was not reloaded");
+                    h.assertTrue(folk.getInventory().items.stream().filter(s->s.is(Items.DIAMOND)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==2,"reserved ordinary diamonds were spent");
+                    h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,personalGems)).mapToInt(ItemStack::getCount).sum()==3,"personal diamonds were spent");
+                    h.assertTrue(folk.getInventory().items.stream().filter(s->s.is(Items.STICK)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==2&&folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,personalSticks)).mapToInt(ItemStack::getCount).sum()==2,"reserved or personal sticks were spent");
+                    h.assertTrue("true".equals(WayfolkTests.lua(name,"local q=memory.get('requests');return q[1].outputs[1].ingredientReserve.diamond==2 and q[1].outputs[2].ingredientReserve.stick==2 and q[1].outputs[2].delivered==0 and q[2].toolPreparation==nil")),"other recipe or current prerequisite custody changed");
+                    h.assertBlockPresent(Blocks.CRAFTING_TABLE,table);
+                }
                 h.assertTrue(miningMid[0],"mining prerequisite reload was not exercised");
                 for(int x=1;x<=14;x++) {h.assertBlockPresent(Blocks.AIR,new BlockPos(x,2,13));h.assertBlockPresent(Blocks.STONE,new BlockPos(x,3,13));}
                 h.assertTrue(stock.getItem(4).isEmpty()&&ItemStack.matches(stock.getItem(5),protectedPick)&&ItemStack.matches(stock.getItem(6),wornPick),"mining tool source custody changed");
@@ -161,7 +184,7 @@ public class PortalRequestTests {
                 h.assertTrue(h.getBlockState(new BlockPos(14,1,13)).is(Blocks.SUGAR_CANE)&&h.getBlockState(new BlockPos(15,0,13)).is(Blocks.WATER),"adjacent cane root/water changed");
                 h.assertTrue(h.getBlockState(new BlockPos(2,1,13)).is(Blocks.SNOW),"unrelated snow was cleared");
             }
-            org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info(trip?"ordinary SAME private visit goal: actual14frame/6lit -> natural Nether entry/supported exit/outside cooldown -> same portal Overworld return/original departure; mid-frame+Nether cooldown+terminal native reload, exact14 supply/ignition1wear/plain2/named3/other private reserve2/clock/scaffold custody retained. STAGED resources/controlled interpretation; no main or hostile expedition claim":"ordinary private request: actual14-frame/6lit; exact14 shared obsidian; reserve2/custom source+carried3/raw2/custom+worn tools retained; ignition wear1/scaffold3 reclaimed/shared dirt reserve8 retained; grounded approach; mid-Lua and terminal save/native reload. STAGED shared supplies, no real-model/main acquisition/travel claim");
+            if(!mineSupplies||trip)org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info(trip?"ordinary SAME private visit goal: actual14frame/6lit -> natural Nether entry/supported exit/outside cooldown -> same portal Overworld return/original departure; mid-frame+Nether cooldown+terminal native reload, exact14 supply/ignition1wear/plain2/named3/other private reserve2/clock/scaffold custody retained. STAGED resources/controlled interpretation; no main or hostile expedition claim":"ordinary private request: actual14-frame/6lit; exact14 shared obsidian; reserve2/custom source+carried3/raw2/custom+worn tools retained; ignition wear1/scaffold3 reclaimed/shared dirt reserve8 retained; grounded approach; mid-Lua and terminal save/native reload. STAGED shared supplies, no real-model/main acquisition/travel claim");
             WayfolkTests.despawn(h,name);h.succeed();
         });
     }

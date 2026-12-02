@@ -75,7 +75,7 @@ if scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
  if scenario=='mine_tool' then
   fixtureCarried[5]=nil
   mining.prepareTool=function(harvest,mayCraft)
-   assert(not mayCraft)
+   assert(mayCraft,'accepted portal work may prepare its genuinely required tool')
    local correct,upkeep=false,false
    for _,item in ipairs(harvest) do correct=correct or item=='diamond_pickaxe';upkeep=upkeep or item=='wooden_pickaxe' or item=='stone_pickaxe' end
    return correct and not upkeep,'only the observed required tier is available'

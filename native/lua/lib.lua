@@ -805,7 +805,7 @@ end
 function goalSkills.portalObsidian(request,needed)
   local previous=request.portalMining
   if not previous or previous.returned then
-    local ready,why=mining.prepareTool({'diamond_pickaxe','netherite_pickaxe'},false)
+    local ready,why=mining.prepareTool({'diamond_pickaxe','netherite_pickaxe'},true)
     if not ready then
       log('portal mining preparation: '..tostring(why))
       return false,'cannot prepare a healthy diamond or netherite pickaxe for obsidian'
@@ -2129,12 +2129,15 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
     for _,kind in ipairs(order) do
       local tiers={}
       for _,tier in ipairs({"stone","wooden","iron"}) do if kinds[kind][tier] then tiers[#tiers+1]=tier end end
+      local cheaper=false
+      for tier in pairs(kinds[kind]) do if tools.upkeepTiers[tier] then cheaper=true;break end end
+      if not cheaper and kinds[kind].diamond then tiers[#tiers+1]='diamond' end
       if #tiers>0 and tools.craftFresh(kind,tiers,true) and mining.carriedTool(harvest) then return true end
     end
   end
   -- Only after adequate stock/recipes fail, fetch a basic tool for the
   -- stone recipe's quarry. Do not replace an already owned pending recipe.
-  if not upgrading and mayCraft and kinds.pickaxe and not mining.carriedTool(mining.prospectTools) and
+  if not upgrading and mayCraft and kinds.pickaxe and kinds.pickaxe.stone and not mining.carriedTool(mining.prospectTools) and
       not select(2,jobs.toolPreparation()) then
     local ready=tools.fetchHealthy('pickaxe',function(item)
       return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0

@@ -803,6 +803,11 @@ tasks.register('testBasicPick', Exec) {
 }
 tasks.named('check') { dependsOn 'testBasicPick' }
 
+tasks.register('testRequiredDiamondTool', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_required_diamond_tool.nim'
+}
+tasks.named('check') { dependsOn 'testRequiredDiamondTool' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }
