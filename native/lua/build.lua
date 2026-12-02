@@ -821,7 +821,7 @@ function setupStorage(house)
   return true
 end
 
-function maintainFarm(plan,deferStorage)
+function maintainFarm(plan,deferStorage,harvest)
   if not plan then return false, "need a remembered farm" end
   jobs.plan(plan)
   local harvested, planted = 0, 0
@@ -832,7 +832,7 @@ function maintainFarm(plan,deferStorage)
       if not crop then return false, error end
       -- Keep replanting empty cells, but do not add to a harvest that the
       -- existing transfer path has already proved unable to put away.
-      if crop.block == "wheat" and crop.age == crop.maxAge and not (memory.get("storage_capacity_needed") or {}).food then
+      if harvest~=false and crop.block == "wheat" and crop.age == crop.maxAge and not (memory.get("storage_capacity_needed") or {}).food then
         if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
         if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
           return false, "cannot aim at mature wheat"
@@ -873,10 +873,10 @@ function maintainFarm(plan,deferStorage)
   return true
 end
 
-function maintainAllFarms()
+function maintainAllFarms(harvest)
   for _,plot in ipairs(farmPlots()) do
     if plot.state~="reserved" then
-      local ok,why=maintainFarm(plot,true)
+      local ok,why=maintainFarm(plot,true,harvest)
       if not ok then return false,why end
     end
   end

@@ -1469,17 +1469,22 @@ local function stockView(category,chest)
   return seen
 end
 
-function storage.stock(category, pattern, enough)
-  local total = 0
+-- Ordinary-only surveys exclude custom stock; unknown metadata stays unknown.
+function storage.stock(category, pattern, enough, ordinary)
+  local total,unknown = 0,false
   for _, chest in ipairs(storage.sources(category)) do
     local seen, reason = stockView(category,chest)
     if not seen then return nil,reason or storage.labels[category].." storage is missing" end
     for _, stack in ipairs(seen.items) do
-      if stack.item:match(pattern) then total = total + stack.count end
+      if stack.item:match(pattern) then
+        if not ordinary or stack.custom==false then total=total+stack.count
+        elseif stack.custom==nil then unknown=true end
+      end
     end
     jobs.checkpoint({phase = "checking storage", category = category})
     if enough and total>=enough then return total end
   end
+  if unknown then return nil,"shared item metadata is incomplete" end
   return total
 end
 
