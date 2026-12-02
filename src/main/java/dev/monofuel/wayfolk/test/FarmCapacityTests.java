@@ -39,7 +39,14 @@ public class FarmCapacityTests {
     public static void stockedReserveReplantsWithoutHarvestThenResumesAfterConsumption(GameTestHelper h) {
         farm(h,true);
     }
+    @GameTest(template="empty16",timeoutTicks=5000,batch="farm_named_custody")
+    public static void namedWheatStaysCarriedThroughOrdinaryStorageAndReload(GameTestHelper h) {
+        farm(h,true,true);
+    }
     private static void farm(GameTestHelper h,boolean stocked) {
+        farm(h,stocked,false);
+    }
+    private static void farm(GameTestHelper h,boolean stocked,boolean protectWheat) {
         WayfolkTests.floor(h);
         h.getLevel().getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_RANDOMTICKING).set(0,h.getLevel().getServer());
         BlockPos food=new BlockPos(2,1,3);
@@ -64,6 +71,8 @@ public class FarmCapacityTests {
         folk.getInventory().setItem(3,new ItemStack(Items.RAW_IRON,4));
         ItemStack named=new ItemStack(Items.IRON_INGOT,2);named.setHoverName(Component.literal("preserved"));
         folk.getInventory().setItem(4,named);
+        ItemStack keptWheat=new ItemStack(Items.WHEAT,5);keptWheat.setHoverName(Component.literal("Keep this wheat"));
+        if(protectWheat) folk.getInventory().setItem(0,keptWheat.copy());
         String policy="""
             jobs.register('r79_farm',function(payload)
             if not memory.get('r79_init') then
@@ -113,9 +122,10 @@ public class FarmCapacityTests {
             String failure=lua(name,"memory.get('r79_failure')");
             if(failure.equals("error: no snapshot yet")) return;
             h.assertTrue(failure.equals("nil"),"physical farm task failed: "+failure);
-            if(stocked&&!requested[0]) h.assertTrue(count(name,Items.WHEAT)<=8,"stocked reserve still harvested extra wheat");
+            if(protectWheat) h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,keptWheat)).mapToInt(ItemStack::getCount).sum()==5,"ordinary farm storage moved named wheat");
+            if(stocked&&!requested[0]) h.assertTrue(count(name,Items.WHEAT)<=8+(protectWheat?5:0),"stocked reserve still harvested extra wheat");
             if(!requested[0] && lua(name,"memory.get('r79_blocked_done')==true and not tasks.current()").equals("true")) {
-                h.assertTrue(count(name,Items.WHEAT)==(stocked?0:8),"initial wheat was not conserved");
+                h.assertTrue(count(name,Items.WHEAT)==(stocked?0:8)+(protectWheat?5:0),"initial wheat was not conserved");
                 h.assertTrue(count(name,Items.WHEAT_SEEDS)==7,"empty cell did not consume exactly one seed");
                 h.assertTrue(stored(chest,Items.WHEAT)==(stocked?8*64+8:27*64),"unneeded harvest changed the stored wheat total");
                 h.assertTrue(h.getBlockState(new BlockPos(7,1,7)).getValue(CropBlock.AGE)==7 && h.getBlockState(new BlockPos(9,1,7)).getValue(CropBlock.AGE)==7,"mature crops changed while full");
@@ -134,14 +144,14 @@ public class FarmCapacityTests {
                 lua(name,"memory.set('r79_phase','recover')");
             }
             if(opened[0] && lua(name,"memory.get('r79_recovered')==true and not tasks.current()").equals("true")) {
-                h.assertTrue(count(name,Items.WHEAT)==0 && stored(chest,Items.WHEAT)==(stocked?98:25*64+10),"actual two-crop harvest/storage was not conserved");
+                h.assertTrue(count(name,Items.WHEAT)==(protectWheat?5:0) && stored(chest,Items.WHEAT)==(stocked?98:25*64+10),"actual two-crop harvest/storage was not conserved");
                 for(int x=7;x<=9;x++) h.assertBlockPresent(Blocks.WHEAT,new BlockPos(x,1,7));
                 h.assertBlockPresent(Blocks.WATER,new BlockPos(8,0,6));
                 h.assertBlockPresent(Blocks.TORCH,new BlockPos(8,1,8));
                 h.assertTrue(count(name,Items.RAW_IRON)==4 && count(name,Items.IRON_INGOT)==2,"other request/custom custody changed");
                 h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_INGOT)&&s.hasCustomHoverName()&&s.getHoverName().getString().equals("preserved")&&s.getCount()==2),"named stock changed");
                 h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==99 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and memory.get('__transfer')==nil").equals("true"),"other receipt or pending transfer changed");
-                System.out.println("PASS farm-capacity actual mature2 preserved/empty1 replanted/"+(stocked?"reserve512+oldCarry8/consumer424 removed/final98":"full27x64/consumer128 removed/newHarvest2 stored10")+"/reload/otherRaw4+named2 preserved");
+                System.out.println("PASS farm-capacity actual mature2 preserved/empty1 replanted/"+(stocked?"reserve512+oldCarry8/consumer424 removed/final98":"full27x64/consumer128 removed/newHarvest2 stored10")+"/reload/otherRaw4+named2 preserved"+(protectWheat?"/namedWheat5 exact NBT preserved":""));
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }
         });

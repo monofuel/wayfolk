@@ -33,6 +33,25 @@ function faceTowards(p)
   lookAt(p.x, p.y + EYE_HEIGHT, p.z)
 end
 
+-- Keeps within dist blocks of a player and faces them. False if they are gone.
+function follow(id, dist)
+  local p = findPlayer(id)
+  if not p then return false end
+  walkTo(p.x, p.z, dist or 3)
+  faceTowards(p)
+  return true
+end
+
+function stay()
+end
+
+-- Glances somewhere new every few seconds.
+function lookAround()
+  if tick % 100 == 0 then
+    look(me.yaw + math.random(-60, 60), math.random(-10, 10))
+  end
+end
+
 tasks = {}
 local current = nil
 jobs = {resumers = {}, transfers = {}, paused = false}
@@ -484,6 +503,34 @@ function countItem(pattern)
     if s.item:match(pattern) then n = n + s.count end
   end
   return n
+end
+
+-- Fresh ordinary carried stacks, retaining exact slots for guarded transfer.
+-- Missing metadata is uncertainty, never permission to move a named item.
+function ordinaryItems(pattern)
+  local seen,reason=inspectInventory()
+  if not seen or not seen.items then return nil,reason or "carried inventory is unavailable" end
+  local rows,total={},0
+  for _,s in ipairs(seen.items) do
+    if s.item:match(pattern) then
+      if type(s.custom)~="boolean" or type(s.slot)~="number" then return nil,"carried item metadata is unavailable" end
+      if not s.custom and s.count>0 then rows[#rows+1]=s;total=total+s.count end
+    end
+  end
+  return rows,total
+end
+
+function lookingAt(x, y, z)
+  local l = me.look
+  return l ~= nil and l.x == x and l.y == y and l.z == z
+end
+
+-- Hotbar slot (0-8) holding an item matching pattern, or nil.
+function hotbarSlot(pattern)
+  for _, s in ipairs(inventory) do
+    if s.slot < 9 and s.item:match(pattern) then return s.slot end
+  end
+  return nil
 end
 
 -- Inside a task: every non-air block in a box (at most 16 per side) as

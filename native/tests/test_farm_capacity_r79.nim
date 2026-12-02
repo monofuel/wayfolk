@@ -4,7 +4,7 @@ import std/[os, osproc, strutils], bridge, policy
 
 if paramCount()==0:
   for name in ["full-harvest", "full-replant", "reopened", "ordinary", "new-expansion", "menu-full", "menu-replant",
-      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion"]:
+      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion","named-output","named-only","unknown-output","split-output","changed-output","fallback-output"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -32,6 +32,11 @@ tasks.cancel();update=function() inventory=inv;tasks.step() end
 inv={{slot=0,item='wheat',count=8},{slot=1,item='wheat_seeds',count=6},
  {slot=2,item='raw_iron',count=4},{slot=3,item='iron_ingot',count=2,customName='preserved'}}
 inventory=inv
+inspectInventory=function()
+ local rows={}
+ for _,s in ipairs(inv) do rows[#rows+1]={slot=s.slot,item=s.item,count=s.count,custom=s.custom==true or s.customName~=nil} end
+ return {items=rows}
+end
 memory.set('requests',{{id=99,kind='mine_ore',status='blocked',actor='other-owner',recipient='other-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={},retryAt=100000}})
 memory.set('farm',{x0=0,x1=1,z0=0,z1=0,floorY=63})
 memory.set('settlement',{schema=1,buildings={home={footprint={x0=0,x1=5,z0=0,z1=5}}},roads={}})
@@ -82,6 +87,36 @@ of "ordinary":discard lua("memory.set('storage_capacity_needed',{});room=true")
 of "reopened":discard lua("room=true;storage.observeCapacity('food',chest,inspectBlock(2,64,0));assert(not memory.get('storage_capacity_needed').food)")
 of "full-replant":discard lua("empty=true")
 of "new-expansion":discard lua("ensureTool=function() return false,'fixture tool check' end")
+of "named-output", "named-only", "unknown-output", "split-output", "changed-output", "fallback-output":
+  discard lua("""
+  room=true;memory.set('storage_capacity_needed',{})
+  inv[1].slot=4
+  inv[#inv+1]={slot=0,item='wheat',count=5,custom=true}
+  inspectInventory=function()
+    local rows={}
+    for _,s in ipairs(inv) do rows[#rows+1]={slot=s.slot,item=s.item,count=s.count,custom=s.custom==true} end
+    return {items=rows}
+  end
+  interactBlock=function(action,x,y,z,args)
+    assert(action=='transfer' and args.direction=='deposit' and args.item=='wheat')
+    local selected
+    if changeSource and args.requirePlain then return nil,'the selected ordinary source changed; stock was left in place' end
+    for _,s in ipairs(inv) do
+      if s.item==args.item and s.count>0 and (args.fromSlot==nil or s.slot==args.fromSlot) and
+          (not args.requirePlain or s.custom~=true) and (not selected or s.slot<selected.slot) then selected=s end
+    end
+    local moved=selected and math.min(args.count,selected.count) or 0
+    if selected then selected.count=selected.count-moved end
+    stored=stored+moved;return {moved=moved}
+  end
+  """)
+  case scenario
+  of "named-only":discard lua("inv[1].count=0")
+  of "unknown-output":discard lua("inspectInventory=function() return nil,'inventory unavailable' end")
+  of "split-output":discard lua("inv[#inv+1]={slot=6,item='wheat',count=3,custom=false}")
+  of "changed-output":discard lua("changeSource=true")
+  of "fallback-output":discard lua("storage.register('food',{x=3,y=64,z=0});approachContainer=function(x) return x~=2 end")
+  else:discard
 else:discard
 if scenario.startsWith("menu-"):
   discard lua("""
@@ -153,6 +188,8 @@ else:
     if SCENARIO=='new-expansion' then
       -- Restore the actual executor after the transfer-only test stub.
       local ok,why=expandFarm();memory.set('result',{ok=ok,reason=why})
+    elseif (SCENARIO):find('output',1,true) or SCENARIO=='named-only' then
+      local ok,why=maintainAllFarms(false);memory.set('result',{ok=ok,reason=why})
     else
       local ok,why=maintainFarm(memory.get('farm'),true);memory.set('result',{ok=ok,reason=why})
     end
@@ -184,6 +221,10 @@ of "full-harvest":doAssert lua("done and harvested==0 and planted==0 and countIt
 of "full-replant":doAssert lua("done and harvested==0 and planted==1 and countItem('^wheat_seeds$')==5")=="true","blocked output prevented replanting or harvested more"
 of "ordinary", "reopened":doAssert lua("done and harvested==2 and planted==2 and countItem('^wheat$')==10 and countItem('^wheat_seeds$')==6")=="true","usable capacity did not restore ordinary harvest"
 of "new-expansion":doAssert lua("local r=memory.get('result');return done and r.ok==false and r.reason=='need usable food storage before expanding the farm' and memory.get('farm_expansion')==nil")=="true","known full storage began another farm expansion"
+of "named-output", "fallback-output":doAssert lua("done and memory.get('result').ok and harvested==0 and stored==8 and inventory[5].count==5 and countItem('^wheat$')==5")=="true","ordinary farm storage moved named wheat or failed to deposit plain wheat"
+of "named-only":doAssert lua("done and memory.get('result').ok and stored==0 and inventory[5].count==5 and not memory.get('storage_capacity_needed').food")=="true","named-only stock moved or created false capacity pressure"
+of "split-output":doAssert lua("done and memory.get('result').ok and stored==11 and inventory[5].count==5 and countItem('^wheat$')==5")=="true","split ordinary stacks were lost or custom stock moved"
+of "unknown-output", "changed-output":doAssert lua("done and not memory.get('result').ok and stored==0 and inventory[5].count==5 and countItem('^wheat$')==13 and not memory.get('storage_capacity_needed').food")=="true","unknown/changed source was moved or called full storage"
 of "menu-full":doAssert lua("offered~=nil and not offered.farm and not offered.expand_farm and not expanded")=="true","normal homestead still offered more production with full output storage"
 of "menu-replant":doAssert lua("offered~=nil and offered.farm~=nil and not offered.expand_farm and not expanded")=="true","normal homestead lost replanting or expanded despite blocked output"
 else:quit("unknown case")

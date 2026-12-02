@@ -66,25 +66,6 @@ function walkTo(x, z, stopDist)
   return false
 end
 
--- Keeps within dist blocks of a player and faces them. False if they are gone.
-function follow(id, dist)
-  local p = findPlayer(id)
-  if not p then return false end
-  walkTo(p.x, p.z, dist or 3)
-  faceTowards(p)
-  return true
-end
-
-function stay()
-end
-
--- Glances somewhere new every few seconds.
-function lookAround()
-  if tick % 100 == 0 then
-    look(me.yaw + math.random(-60, 60), math.random(-10, 10))
-  end
-end
-
 -- The first clearable block (feet or head height) one step ahead in the
 -- facing direction, as world coordinates, or nil.
 function clearableAhead()
@@ -539,11 +520,6 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
   return true
 end
 
-function lookingAt(x, y, z)
-  local l = me.look
-  return l ~= nil and l.x == x and l.y == y and l.z == z
-end
-
 -- Blocks a folk may break to get at something behind them: leaves and
 -- plants.
 local CLEARABLE = {"leaves", "grass", "fern", "flower", "tulip", "orchid",
@@ -644,14 +620,6 @@ function collectDrops(radius, timeout, wanted, source)
     coroutine.yield()
   end
   return false
-end
-
--- Hotbar slot (0-8) holding an item matching pattern, or nil.
-function hotbarSlot(pattern)
-  for _, s in ipairs(inventory) do
-    if s.slot < 9 and s.item:match(pattern) then return s.slot end
-  end
-  return nil
 end
 
 -- Yielding: climb one block by jumping and placing a block (matching
@@ -1502,12 +1470,18 @@ end
 -- chest refuses does it ask storage.expand for more capacity. Each item's
 -- request, and the total, is capped at the carried amount, so a multi-item
 -- pattern never reports a chest with room as full.
-function storage.put(category, pattern, count)
+-- Ordinary mode rechecks metadata and guards each exact source slot in Java.
+function storage.put(category, pattern, count, ordinary)
   if count ~= nil and count <= 0 then return true end
-  if countItem(pattern) == 0 then return true end
-  count = math.min(count or countItem(pattern), countItem(pattern))
+  local stacks,available=inventory,countItem(pattern)
+  if ordinary then
+    stacks,available=ordinaryItems(pattern)
+    if not stacks then return false,available end
+  end
+  if available==0 then return true end
+  count=math.min(count or available,available)
   local names = {}
-  for _, stack in ipairs(inventory) do if stack.item:match(pattern) then names[stack.item] = true end end
+  for _, stack in ipairs(stacks) do if stack.item:match(pattern) and stack.count>0 then names[stack.item] = true end end
   local function deposit()
     local targets=storage.chests(category)
     local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
@@ -1521,14 +1495,29 @@ function storage.put(category, pattern, count)
     end
     for _, chest in ipairs(targets) do
       for item in pairs(names) do
-        local wanted = math.min(count, countItem("^" .. item .. "$"))
-        if wanted > 0 then count = count - storage.transfer(chest, item, "deposit", wanted) end
+        repeat
+          local source,wanted=nil,math.min(count,countItem("^"..item.."$"))
+          if ordinary then
+            local rows,why=ordinaryItems("^"..item.."$")
+            if not rows then return false,why end
+            source=rows[1]
+            if not source then return false,"ordinary carried supplies changed" end
+            wanted=math.min(count,source.count)
+          end
+          if wanted<=0 then break end
+          local moved,why=storage.transfer(chest,item,"deposit",wanted,nil,source and source.slot,ordinary)
+          count=count-moved
+          if ordinary and why and why~="cannot reach storage" then return false,why end
+          if not ordinary or moved==0 then break end
+        until count<=0
         if count <= 0 then return true end
       end
     end
     return false
   end
-  if deposit() then return true end
+  local deposited,why=deposit()
+  if deposited then return true end
+  if why then return false,why end
   if not storage.expand then return false end
   local ok, reason = storage.expand(category)
   if not ok then return false, reason end

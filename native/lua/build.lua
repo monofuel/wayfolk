@@ -867,7 +867,7 @@ function maintainFarm(plan,deferStorage,harvest)
     end
   end
   if deferStorage then return true end
-  if not storage.put("food", "^wheat$") then return false, "cannot store harvested wheat" end
+  if not storage.put("food", "^wheat$",nil,true) then return false, "cannot store harvested wheat" end
   local surplus = countItem("^wheat_seeds$") - 8
   if surplus > 0 and not storage.put("food", "^wheat_seeds$", surplus) then return false, "cannot store surplus seeds" end
   return true
@@ -880,7 +880,7 @@ function maintainAllFarms(harvest)
       if not ok then return false,why end
     end
   end
-  if not storage.put("food","^wheat$") then return false,"cannot store harvested wheat" end
+  if not storage.put("food","^wheat$",nil,true) then return false,"cannot store harvested wheat" end
   local surplus=countItem("^wheat_seeds$")-8
   if surplus>0 and not storage.put("food","^wheat_seeds$",surplus) then return false,"cannot store surplus seeds" end
   return true
