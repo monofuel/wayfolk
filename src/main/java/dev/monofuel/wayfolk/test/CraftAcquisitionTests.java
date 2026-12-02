@@ -59,7 +59,8 @@ public class CraftAcquisitionTests {
     static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace) {
         pickaxe(h,mine,missingFurnace,false);
     }
-    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow) {
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow) { pickaxe(h,mine,missingFurnace,narrow,false); }
+    static void pickaxe(GameTestHelper h,boolean mine,boolean missingFurnace,boolean narrow,boolean quarryTool) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         if(mine) {
@@ -84,7 +85,7 @@ public class CraftAcquisitionTests {
         stock.setItem(2,new ItemStack(Items.COAL,2));stock.setItem(3,new ItemStack(Items.STICK,4));
         stock.setItem(4,new ItemStack(Items.OAK_PLANKS,8));
         if(!mine&&!missingFurnace)furnace.setItem(2,new ItemStack(Items.IRON_INGOT,1));
-        if(mine)destination.setItem(0,new ItemStack(Items.STONE_PICKAXE));
+        if(mine&&!quarryTool)destination.setItem(0,new ItemStack(Items.STONE_PICKAXE));
         var suffix=Long.toString(System.nanoTime()%1000000,36);
         var owner=NewOwnerWoodTests.player(h,"Ca"+suffix,new BlockPos(1,1,14));
         String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=1}}});local r=memory.get('requests')[2];memory.set('fixture_top_delivery',{has=r.delivered~=nil,value=r.delivered}) end return true end\n";
@@ -97,6 +98,12 @@ public class CraftAcquisitionTests {
             folk.getInventory().setItem(4,namedFurnace.copy());folk.getInventory().setItem(5,namedCobble.copy());
             folk.getInventory().setItem(6,new ItemStack(Items.COBBLESTONE,16));folk.getInventory().setItem(7,new ItemStack(Items.IRON_INGOT));
         }
+        var quarryStone=named(Items.COBBLESTONE,3,"Keep personal recipe stone");
+        if(quarryTool) {
+            folk.getInventory().setItem(4,quarryStone.copy());folk.getInventory().setItem(5,new ItemStack(Items.DIRT,11));folk.getInventory().setItem(6,new ItemStack(Items.WOODEN_PICKAXE));
+            for(int x=0;x<=34;x++)for(int z=0;z<=10;z++)h.setBlock(x,-1,z,Blocks.STONE);
+        }
+        boolean[] quarryReload={false};
         boolean[] sent={false},reloaded={false},walkReloaded={false};int[] generation={0};
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();
@@ -111,11 +118,16 @@ public class CraftAcquisitionTests {
                 var a=h.absolutePos(new BlockPos(narrow?5:4,0,7));var b=h.absolutePos(new BlockPos(narrow?7:8,0,narrow?10:12));
                 WayfolkTests.lua(name,"memory.set('furnace',nil);memory.set('house',{wood='oak',x0="+a.getX()+",x1="+b.getX()+",z0="+a.getZ()+",z1="+b.getZ()+",floorY="+a.getY()+"});local r=memory.get('requests');r[1].outputs[1].ingredientReserve={cobblestone=8};memory.set('requests',r)");
             }
+            if(quarryTool) {
+                var a=h.absolutePos(new BlockPos(4,0,7));var b=h.absolutePos(new BlockPos(8,0,12));
+                WayfolkTests.lua(name,"memory.set('house',{wood='oak',x0="+a.getX()+",x1="+b.getX()+",z0="+a.getZ()+",z1="+b.getZ()+",floorY="+a.getY()+"})");
+            }
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Please make one iron pickaxe from our raw metal supplies and put it in shared storage.",actor);
             sent[0]=true;
         });
         h.onEachTick(()->{
             if(!sent[0])return;
+            if(quarryTool&&!quarryReload[0]&&"true".equals(WayfolkTests.lua(name,"return (memory.get('surface_stone_mined') or 0)>0 and memory.get('surface_stone_batch')~=nil"))) {ReloadCoordinator.request("lua");quarryReload[0]=true;}
             if(missingFurnace) {
                 h.assertTrue(ItemStack.matches(folk.getInventory().getItem(4),namedFurnace),"named furnace was used instead of preparing an ordinary workstation");
                 h.assertTrue(ItemStack.matches(folk.getInventory().getItem(5),namedCobble),"named cobblestone was used to prepare the furnace");
@@ -139,23 +151,31 @@ public class CraftAcquisitionTests {
             }
             h.assertTrue(reloaded[0]&&WayfolkTests.reloaded(h,folk,generation[0]),"smelting reload not committed");
             h.assertTrue(plain(destination,Items.IRON_PICKAXE)==1,"requested plain pickaxe not delivered");
-            h.assertTrue(plain(stock,Items.RAW_IRON)==(mine?0:6)&&plain(stock,Items.COAL)==1&&plain(stock,Items.STICK)==2&&plain(stock,Items.OAK_PLANKS)==8,"source quantity/reserve conservation failed");
+            h.assertTrue(plain(stock,Items.RAW_IRON)==(mine?0:6)&&plain(stock,Items.COAL)==1&&plain(stock,Items.STICK)==(quarryTool?0:2)&&plain(stock,Items.OAK_PLANKS)==8,"source quantity/reserve conservation failed");
             h.assertTrue(plain(metalStore,Items.IRON_INGOT)==0,"unnecessary ingots produced or left behind");
             for(var original:new ItemStack[]{namedRaw,namedIngots,namedPick}) {
                 int n=folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,original)).mapToInt(ItemStack::getCount).sum();
                 h.assertTrue(n==original.getCount(),"custom carried stock changed: "+original.getHoverName().getString());
+            }
+            if(quarryTool) {
+                h.assertTrue(quarryReload[0],"surface stone pickup checkpoint was not reloaded");
+                h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,quarryStone)).mapToInt(ItemStack::getCount).sum()==3,"named stone was spent instead of fresh quarry supply");
+                h.assertTrue(WayfolkTests.count(name,Items.DIRT)==8,"owned quarry ground was not restored with exactly three dirt");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return memory.get('surface_stone_mined')==3 and memory.get('surface_stone_batch')==nil and next((memory.get('__job') or {}).excavations or {})==nil")),"quarry completion/custody changed");
+                h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.WOODEN_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==3),"three real wooden-pick surface breaks not retained");
             }
             h.assertTrue(WayfolkTests.count(name,Items.TORCH)==4,"unrelated torch stock changed");
             String actor=owner.getUUID().toString();
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local other,r=table.unpack(memory.get('requests'));local old=memory.get('fixture_top_delivery');return r.id==35 and r.kind=='craft' and r.actor=='"+actor+"' and r.recipient=='"+actor+"' and r.outputs[1].item=='iron_pickaxe' and r.outputs[1].count==1 and r.outputs[1].delivered==1 and (r.delivered~=nil)==old.has and r.delivered==old.value and other.id==34 and other.outputs[1].delivered==0 and other.retryClock==memory.get('fixture_other_clock') and memory.get('metal_batch')==nil and memory.get('__transfer')==nil")),"request identity/delivery/custody changed");
             if(mine) {
                 for(int z=3;z<=5;z++)h.assertBlockPresent(Blocks.AIR,new BlockPos(28,1,z));
-                h.assertTrue(walkReloaded[0],"known-branch return was not interrupted/reloaded");
+                h.assertTrue(quarryTool?quarryReload[0]:walkReloaded[0],"required quarry-or-known-branch checkpoint was not reloaded");
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r.outputs[1].metalAcquisition;return a and a.returned and a.step.breaks==3 and a.step.harvested==3 and #a.search.visited>1 and #a.search.visited<=24 and a.search.workHops>0 and a.search.workHops<=6 and a.search.backtrack==nil and a.origin.x==r.materialOrigin.x and a.origin.y==r.materialOrigin.y and a.origin.z==r.materialOrigin.z")),"no actual discovery/mining/return receipt");
                 h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.STONE_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==3),"three real mining tool uses not retained");
                 System.out.println("PASS same private pickaxe goal: discovered iron beyond initial scan, actual3 ore breaks/pickups -> smelt3 -> tool1 stored; actual return, original custom/private/reserve/reload custody retained");
             }
-            System.out.println("PASS private iron pickaxe: existing plain ingot1 + fresh smelt2 -> correct tool1 stored; raw6/coal1/stick2/plank8/custom source2+carried2+2+1/other receipt/committed mid-smelt reload retained");
+            if(!mine)System.out.println("PASS private iron pickaxe: existing plain ingot1 + fresh smelt2 -> correct tool1 stored; raw6/coal1/stick2/plank8/custom source2+carried2+2+1/other receipt/committed mid-smelt reload retained");
+            if(quarryTool)System.out.println("PASS tool prerequisite: fresh surface stone3/restored ground/dirt3/wooden-pick wear3 -> stone tool -> same private iron goal3 ore/smelt3/tool1 stored; named stock/other receipt/quarry+smelt reloads retained");
             if(narrow)System.out.println("PASS managed narrow-room access: original inside-door6,8 stays clear; actual ordinary furnace6,9; same private pickaxe finishes actual source walks/smelting/crafting/delivery through reload, named and reserved stock retained");
             Folks.despawn(h.getLevel().getServer(),name);
         });

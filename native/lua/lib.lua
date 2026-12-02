@@ -1277,7 +1277,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal)
     end
     reserve(step.use or {})
     local ok
-    if step.gather then ok,why=gatherCobblestone(step.gather)
+    if step.gather then ok,why=gatherCobblestone(countItem("^cobblestone$")+step.gather)
     else
       local target=countItem('^'..step.item..'$')+step.batches*step.output_count
       ok,why=crafting.make(step.item,target,step,supplies,reserve,true,

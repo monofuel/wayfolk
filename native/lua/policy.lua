@@ -1235,7 +1235,7 @@ local function planCraft(request,output,needed,supplies)
         local ok,why
         if step.gather then
           reserveCraftInputs(request,output,{},future)
-          ok,why=gatherCobblestone(step.gather)
+          ok,why=gatherCobblestone(countItem("^cobblestone$")+step.gather)
         else
           local target=countItem("^"..step.item.."$")+step.batches*step.output_count
           ok,why=crafting.make(step.item,target,step,supplies,function(remaining) reserveCraftInputs(request,output,remaining,future) end,request.id)

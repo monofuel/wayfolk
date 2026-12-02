@@ -2380,7 +2380,7 @@ end
 
 -- Yielding: store worn and custom copies of a kind in Tools storage once a
 -- healthy working copy is carried. They are preserved, not discarded.
-function tools.retire(kind)
+function tools.retire(kind,wornOnly)
   local ok, reason = true, nil
   for _ = 1, 6 do
     tools.observe()
@@ -2389,7 +2389,7 @@ function tools.retire(kind)
     local victim
     for _, s in ipairs(inventory) do
       local condition = tools.carriedCondition(s)
-      if s.slot ~= work.slot and toolKind(s.item) == kind and (condition == "worn" or condition == "custom") then
+      if s.slot ~= work.slot and toolKind(s.item) == kind and (condition == "worn" or not wornOnly and condition == "custom") then
         victim = s
         break
       end
@@ -2436,7 +2436,7 @@ function ensureTool(kind)
   tools.observe()
   local carried = bestTool(kind)
   local condition = carried and tools.carriedCondition(carried)
-  if condition == "healthy" then tools.retire(kind); return true end
+  if condition == "healthy" then tools.retire(kind,true); return true end
   if condition == "unknown" then return true end
   local ok, reason = tools.fetchHealthy(kind)
   if not ok then
