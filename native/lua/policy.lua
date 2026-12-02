@@ -369,6 +369,7 @@ local function compactPlanningState()
     if compactResource(value,'state') then changed=true end
   end
   if changed then memory.set('homestead_blocked',blocked) end
+  goalSkills.releaseDuplicateRoutes()
 end
 
 local function blockedChores()

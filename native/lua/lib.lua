@@ -969,6 +969,48 @@ local function localLeg(p,q)
   -- grounded endpoint therefore lies within three vertical cells.
   return math.abs(p.x-q.x)<=12 and math.abs(p.z-q.z)<=12 and math.abs(p.y-q.y)<=3
 end
+
+-- Old companions wrote the client's cross-goal cache too. Retire that copy
+-- only when an existing durable owner already retains every reached leg.
+-- A unique/unconfirmed point or edge, and every actual client cache, stays.
+function goalSkills.releaseDuplicateRoutes()
+  if type(autopilotControl)=='function' then return false end
+  local cached=memory.get('autopilot_routes')
+  if type(cached)~='table' or type(cached.nodes)~='table' or type(cached.edges)~='table' then return false end
+  for key in pairs(cached) do if key~='nodes' and key~='edges' then return false end end
+  local function covered(work)
+    local graph=type(work)=='table' and work.travel
+    if type(graph)~='table' or type(graph.nodes)~='table' or type(graph.edges)~='table' then return false end
+    for key,p in pairs(cached.nodes) do
+      local q=graph.nodes[key]
+      if type(p)~='table' or type(q)~='table' or not p.grounded or not q.grounded then return false end
+      for _,axis in ipairs({'x','y','z'}) do if type(p[axis])~='number' or type(q[axis])~='number' then return false end end
+      if pointKey(p)~=key or pointKey(q)~=key or math.abs(p.y-q.y)>.2 then return false end
+    end
+    for from,edges in pairs(cached.edges) do
+      if type(edges)~='table' or type(graph.edges[from])~='table' then return false end
+      for to,linked in pairs(edges) do
+        if linked~=true or not cached.nodes[from] or not cached.nodes[to] or graph.edges[from][to]~=true then return false end
+      end
+    end
+    return true
+  end
+  local function retained(request)
+    if type(request)~='table' then return false end
+    if covered(request) or covered(request.discovery) or covered(request.portalMining) or
+        covered((request.toolPreparation or {}).toolAcquisition) then return true end
+    for _,output in ipairs(request.outputs or {}) do if covered(output.metalAcquisition) then return true end end
+    return false
+  end
+  for _,request in ipairs(memory.get('requests') or {}) do
+    if retained(request) then memory.set('autopilot_routes',nil);return true end
+  end
+  for _,key in ipairs({'__job','background_job'}) do
+    if retained((memory.get(key) or {}).plan) then memory.set('autopilot_routes',nil);return true end
+  end
+  return false
+end
+
 function goalSkills.searchInside(origin,p)
   return (p.x-origin.x)^2+(p.z-origin.z)^2<=goalSkills.searchRange^2 and math.abs(p.y-origin.y)<=goalSkills.searchDepth
 end
