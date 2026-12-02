@@ -1192,7 +1192,7 @@ end
 
 -- Use the same typed, plain-slot recipe executor as requested crafting.
 -- Reservations stay with the enclosing work while intermediate recipes yield.
-function goalSkills.craftOrdinaryTool(item,preparedMetal)
+function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   goalSkills.settleToolPreparation()
   local owner,work=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
@@ -1204,7 +1204,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal)
   if not tools.observe() then return false,'ordinary tool ingredient metadata is unavailable' end
   local plain=crafting.plainCount(item)
   if plain==nil then return false,'ordinary tool metadata is unavailable' end
-  work=work or {item=item,target=countItem('^'..item..'$')+1,plainTarget=plain+1,reserve={}}
+  work=work or {item=item,target=countItem('^'..item..'$')+1,plainTarget=plain+1,reserve={},upgrade=upgrade}
   local names,available={},{}
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for name in pairs(supplies) do names[name]=true end
@@ -2101,6 +2101,11 @@ end
 -- Shared required-tool preparation; skills keeps the public adapter entry.
 function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
   goalSkills.settleToolPreparation()
+  local _,pending=jobs.toolPreparation()
+  if mayCraft and pending and pending.upgrade and pending.item=='wooden_pickaxe' then
+    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,true)
+    if not ok then return false,why end
+  end
   if mining.carriedTool(harvest) then return true end
   local allowed,kinds,order={},{},{}
   for _,item in ipairs(harvest or {}) do
@@ -2134,6 +2139,7 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
     local ready=tools.fetchHealthy('pickaxe',function(item)
       return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
     end,{wooden=true})
+    if not ready then ready=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true) end
     if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true) end
   end
   return false,"need a healthy "..mining.toolLabel(harvest).." to mine this ore"

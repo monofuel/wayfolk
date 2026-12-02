@@ -51,6 +51,12 @@ tools.craftFresh=function(kind,tiers,required)
  end
  return nil,'need a usable basic pick before stone gathering'
 end
+-- These admission scenes contain no wood recipe ingredients. The dedicated
+-- basic-pick and physical cases exercise creating the missing prerequisite.
+goalSkills.craftOrdinaryTool=function(item,_,upgrade)
+ assert(item=='wooden_pickaxe' and upgrade==true)
+ return false,'no ordinary wood supplies in this scene'
+end
 jobs.register('upgrade_fixture',function()
  local ok,why=mining.prepareTool({'stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'},true)
  memory.set('upgrade_result',{ok=ok,why=why});return ok

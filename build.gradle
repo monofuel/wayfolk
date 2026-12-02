@@ -798,6 +798,11 @@ tasks.register('testToolUpgrade', Exec) {
 }
 tasks.named('check') { dependsOn 'testToolUpgrade' }
 
+tasks.register('testBasicPick', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_basic_pick.nim'
+}
+tasks.named('check') { dependsOn 'testBasicPick' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }
