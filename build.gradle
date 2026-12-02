@@ -823,6 +823,11 @@ tasks.register('testAcquisitionReentry', Exec) {
 }
 tasks.named('check') { dependsOn 'testAcquisitionReentry' }
 
+tasks.register('testRequiredToolBlockers', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_required_tool_blockers.nim'
+}
+tasks.named('check') { dependsOn 'testRequiredToolBlockers' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }

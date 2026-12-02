@@ -834,7 +834,7 @@ function goalSkills.portalObsidian(request,needed)
     local ready,why=mining.prepareTool({'diamond_pickaxe','netherite_pickaxe'},true)
     if not ready then
       log('portal mining preparation: '..tostring(why))
-      return false,'cannot prepare a healthy diamond or netherite pickaxe for obsidian'
+      return false,why or 'cannot prepare a healthy diamond or netherite pickaxe for obsidian'
     end
   end
   request.materialOrigin=request.materialOrigin or request.target
@@ -2344,18 +2344,23 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
       local cheaper=false
       for tier in pairs(kinds[kind]) do if tools.upkeepTiers[tier] then cheaper=true;break end end
       if not cheaper and kinds[kind].diamond then tiers[#tiers+1]='diamond' end
-      if #tiers>0 and tools.craftFresh(kind,tiers,true) and mining.carriedTool(harvest) then return true end
+      if #tiers>0 then
+        local made,why=tools.craftFresh(kind,tiers,true)
+        if made and mining.carriedTool(harvest) then return true end
+        reason=why or reason
+      end
     end
   end
   -- Only after adequate stock/recipes fail, fetch a basic tool for the
   -- stone recipe's quarry. Do not replace an already owned pending recipe.
   if not upgrading and mayCraft and kinds.pickaxe and kinds.pickaxe.stone and not mining.carriedTool(mining.prospectTools) and
       not select(2,jobs.toolPreparation()) then
-    local ready=tools.fetchHealthy('pickaxe',function(item)
+    local ready,why=tools.fetchHealthy('pickaxe',function(item)
       return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
     end,{wooden=true})
-    if not ready then ready=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true) end
+    if not ready then ready,why=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true) end
     if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true) end
+    reason=why or reason
   end
-  return false,"need a healthy "..mining.toolLabel(harvest).." to mine this ore"
+  return false,reason or "need a healthy "..mining.toolLabel(harvest).." to mine this ore"
 end
