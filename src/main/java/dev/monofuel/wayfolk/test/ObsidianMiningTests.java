@@ -24,6 +24,10 @@ public class ObsidianMiningTests {
     public static void missingCorrectToolBlocksWithoutDestroyingOrSpendingStock(GameTestHelper h) { run(h,false); }
 
     private static void run(GameTestHelper h,boolean supplied) {
+        run(h,supplied,false);
+    }
+
+    static void run(GameTestHelper h,boolean supplied,boolean implicit) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("owned isolated world required");
         WayfolkTests.floor(h);
@@ -50,7 +54,7 @@ public class ObsidianMiningTests {
         folk.getInventory().setItem(0,new ItemStack(Items.IRON_PICKAXE));
         var named=new ItemStack(Items.OBSIDIAN,2);named.setHoverName(net.minecraft.network.chat.Component.literal("Keep personal obsidian"));
         folk.getInventory().setItem(1,named.copy());folk.getInventory().setItem(2,new ItemStack(Items.OBSIDIAN,2));
-        if(supplied) {
+        if(supplied&&!implicit) {
             var old=h.absoluteVec(new net.minecraft.world.phys.Vec3(6.5,1,6.5));
             var drop=new ItemEntity(h.getLevel(),old.x,old.y,old.z,new ItemStack(Items.OBSIDIAN,3));
             drop.setUnlimitedLifetime();h.getLevel().addFreshEntity(drop);
@@ -61,7 +65,8 @@ public class ObsidianMiningTests {
             BlockPos t=h.absolutePos(target),protectedBlock=h.absolutePos(new BlockPos(3,2,7));
             WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"stone",output)+WayfolkTests.chestRegistration(h,"tools",tools));
             WayfolkTests.lua(name,"memory.set('settlement',{schema=1,buildings={human={state='existing',footprint={x0="+protectedBlock.getX()+",x1="+protectedBlock.getX()+",z0="+protectedBlock.getZ()+",z1="+protectedBlock.getZ()+"}}},roads={}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='obsidian',count=2,delivered=0}}}});memory.set('r102_other_clock',memory.get('requests')[1].retryClock)");
-            ReloadCoordinator.privateChat(name,42,"Alice","Please mine four obsidian at "+t.getX()+", "+t.getY()+", "+t.getZ()+" and store the new material.",owner);
+            String text=implicit ? "Please mine four obsidian and store the new material." : "Please mine four obsidian at "+t.getX()+", "+t.getY()+", "+t.getZ()+" and store the new material.";
+            ReloadCoordinator.privateChat(name,42,"Alice",text,owner);
             sent[0]=true;
         };
         h.runAfterDelay(3,()->{
@@ -90,7 +95,8 @@ public class ObsidianMiningTests {
             if(!supplied) {
                 if(!state.equals("blocked")) return;
                 for(int x=6;x<=9;x++) h.assertBlockPresent(Blocks.OBSIDIAN,new BlockPos(x,2,7));
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r.kind=='mine_ore' and r.item=='obsidian' and r.count==4 and r.minedBlocks==0 and next(r.yield)==nil and next(r.stored)==nil and r.active==nil and r.retryClock>wallClock() and r.error:find('diamond pickaxe',1,true)~=nil and memory.get('__transfer')==nil")),"wrong-tool request did not remain truthfully blocked with zero yield/custody");
+                String noYield=implicit ? "(r.yield.obsidian or 0)==0" : "next(r.yield)==nil";
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r.kind=='mine_ore' and r.item=='obsidian' and r.count==4 and r.minedBlocks==0 and "+noYield+" and next(r.stored)==nil and r.active==nil and r.retryClock>wallClock() and r.error:find('diamond pickaxe',1,true)~=nil and memory.get('__transfer')==nil")),"wrong-tool request did not remain truthfully blocked with zero yield/custody");
                 h.assertTrue(WayfolkTests.stored(h,output,Items.OBSIDIAN)==0&&WayfolkTests.count(name,Items.OBSIDIAN)==4&&folk.getInventory().getItem(0).getDamageValue()==0,"wrong tool destroyed or spent material");
                 org.slf4j.LoggerFactory.getLogger("WayfolkObsidianMining").info("missing correct tool: actual0break/0store, plain2+named2/iron-tool/custom+worn shared tools intact; ordinary private blocked receipt/cooldown retained");
                 WayfolkTests.despawn(h,name);h.succeed();return;
@@ -110,11 +116,12 @@ public class ObsidianMiningTests {
             h.assertTrue(WayfolkTests.stored(h,output,Items.OBSIDIAN)==4&&stock.getItem(3).isEmpty(),"four newly mined blocks not stored in Stone & Building or exact tool source not withdrawn");
             int plain=0,custom=0;
             for(var s:folk.getInventory().items) if(s.is(Items.OBSIDIAN)) {if(s.hasTag()) custom+=s.getCount();else plain+=s.getCount();}
-            h.assertTrue(plain==5&&custom==2,"starting plain2/old ground3/custom2 not retained apart from fresh four");
+            h.assertTrue(plain==(implicit?2:5)&&custom==2,"starting/old ground/custom stock not retained apart from fresh four");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&!s.isEnchanted()&&s.getDamageValue()>=4),"observed shared diamond pick was not fetched/used");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&s.getDamageValue()==0),"wrong-tier carried iron pick used");
-            h.assertTrue("true".equals(WayfolkTests.lua(name,"local rows=memory.get('requests');local r=rows[2];local o=rows[1];return #rows==2 and r.id==35 and r.actor=='"+owner+"' and r.recipient==r.actor and r.item=='obsidian' and r.count==4 and r.minedBlocks==4 and r.yield.obsidian==4 and r.stored.obsidian==4 and ((r.original or {}).obsidian or 0)+((r.preexisting or {}).obsidian or 0)==5 and r.active==nil and memory.get('__transfer')==nil and o.id==34 and o.outputs[1].delivered==0 and o.retryClock==memory.get('r102_other_clock')")),"exact private/new-yield/old-stock/other receipt/custody changed");
-            org.slf4j.LoggerFactory.getLogger("WayfolkObsidianMining").info("actual4obsidianBreak/4freshStoneStored; originalPlain2+oldGround3+named2 retained; actualVanillaFacts ore=false/correctSharedDiamondPickFetchedAndWorn/ironUntouched; protected/fluid/sand/hidden/upperWall intact; midLua+saveNative/privateOtherReceipt preserved; STAGED isolated resources/no main target or acquisition claim");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local rows=memory.get('requests');local r=rows[2];local o=rows[1];return #rows==2 and r.id==35 and r.actor=='"+owner+"' and r.recipient==r.actor and r.item=='obsidian' and r.count==4 and r.minedBlocks==4 and r.yield.obsidian==4 and r.stored.obsidian==4 and ((r.original or {}).obsidian or 0)+((r.preexisting or {}).obsidian or 0)=="+(implicit?2:5)+" and r.active==nil and memory.get('__transfer')==nil and o.id==34 and o.outputs[1].delivered==0 and o.retryClock==memory.get('r102_other_clock')")),"exact private/new-yield/old-stock/other receipt/custody changed");
+            if(implicit)h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r.discovery;return r.autoDiscover and a.returned and a.step.item=='obsidian' and a.step.patterns[1]=='obsidian' and a.origin.x==r.target.x and a.origin.y==r.target.y and a.origin.z==r.target.z and (a.search.workHops or 0)<=6 and #a.search.visited<=24")),"implicit resource goal/domain/return changed");
+            org.slf4j.LoggerFactory.getLogger("WayfolkObsidianMining").info("actual4obsidianBreak/4freshStoneStored; implicit={}, originalPlain2+oldGround{}+named2 retained; actualVanillaFacts ore=false/correctSharedDiamondPickFetchedAndWorn/ironUntouched; protected/fluid/sand/hidden/upperWall intact; midLua+saveNative/privateOtherReceipt preserved; STAGED isolated resources/no main acquisition claim",implicit,implicit?0:3);
             WayfolkTests.despawn(h,name);h.succeed();
         });
     }

@@ -526,12 +526,10 @@ obtain=function(r,step,depth)
   if step.item:match('_log$') then return gather(r,step) end
   if mining.kinds[step.item] or step.item=='cobblestone' then
     step.count=step.count or math.max(1,step.target-(available[step.item] or 0))
-    step.patterns=step.item=='cobblestone' and {'stone'} or {'*'..(mining.kinds[step.item] or step.item)..'_ore'}
+    step.patterns=goalSkills.resourcePatterns(step.item)
     phase(r,'working','Finding a safely reachable source of '..crafting.label(step.item)..' for your goal.')
     local function matches(seen)
-      if step.item=='cobblestone' then return seen.block=='stone' end
-      for _,family in ipairs(seen.oreKinds or {}) do if family==mining.kinds[step.item] then return true end end
-      return false
+      return goalSkills.resourceMatches(step.item,seen)
     end
     local function prepare(harvest)
       if mining.carriedTool(harvest) then return true end

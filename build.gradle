@@ -515,6 +515,15 @@ tasks.register('testMiningDiscovery', Exec) {
 }
 tasks.named('check') { dependsOn 'testMiningDiscovery' }
 
+tasks.register('testObsidianDiscovery') {
+    doLast {
+        ['fresh', 'restore'].each { mode ->
+            exec { commandLine 'nim', 'r', 'native/tests/test_obsidian_discovery.nim', mode }
+        }
+    }
+}
+tasks.named('check') { dependsOn 'testObsidianDiscovery' }
+
 tasks.register('testPrivateChat', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_private_chat.nim'
 }

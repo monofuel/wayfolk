@@ -684,7 +684,29 @@ function goalSkills.metalCandidates(available,candidates,acquire)
   return candidates
 end
 
--- Missing raw metal is a substep of its original craft. The same bounded
+local RESOURCE_BLOCKS={obsidian=true,ancient_debris=true}
+function goalSkills.resourcePatterns(item)
+  if item=='cobblestone' then return {'stone'} end
+  if RESOURCE_BLOCKS[item] then return {item} end
+  return {'*'..(mining.kinds[item] or item)..'_ore'}
+end
+
+-- The client knows received block/tag facts; companions additionally know
+-- observed loot identities. A non-ore resource is still its actual block.
+function goalSkills.resourceMatches(item,seen,requireDrops)
+  if type(seen)~='table' then return false end
+  if requireDrops then
+    local found=false
+    for _,drop in ipairs(seen.oreDrops or {}) do found=found or drop==item end
+    if not found then return false end
+  end
+  if item=='cobblestone' then return seen.block=='stone' end
+  if RESOURCE_BLOCKS[item] then return seen.block==item end
+  for _,kind in ipairs(seen.oreKinds or {}) do if kind==mining.kinds[item] then return true end end
+  return false
+end
+
+-- Acquisition is a substep of its original accepted request. The same bounded
 -- discovery/extraction skills serve clients and companions; only tool and
 -- movement adapters differ. No destination comes from buried ore metadata.
 function goalSkills.acquireResource(request,output,raw,count,persist,key)
@@ -693,22 +715,22 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   if not a then
     request.materialOrigin=request.materialOrigin or {x=me.x,y=me.y,z=me.z}
     a={origin=request.materialOrigin,search={visited={},blocked={},followLevel=true},returnTo={x=me.x,y=me.y,z=me.z},
-      step={item=raw,count=math.min(8,count),patterns={'*'..mining.kinds[raw]..'_ore'}}}
+      step={item=raw,count=math.min(8,count),patterns=goalSkills.resourcePatterns(raw)}}
     output[key]=a;persist(request)
   elseif a.returned then
-    if a.step.item~=raw then return false,'the retained metal preparation belongs to another material' end
+    if a.step.item~=raw then return false,'the retained resource work belongs to another material' end
     a.step.count=a.step.count+math.min(8,count)
     a.returned=false;a.search.workHops=0;persist(request)
+  end
+  local patterns=goalSkills.resourcePatterns(a.step.item)
+  if table.concat(a.step.patterns or {},',')~=table.concat(patterns,',') then
+    a.step.patterns=patterns;persist(request)
   end
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
   local function prepare(harvest) return mining.prepareTool(harvest,true) end
   local function matches(seen)
-    local drops=false
-    for _,item in ipairs(seen.oreDrops or {}) do drops=drops or item==a.step.item end
-    if not drops then return false end
-    for _,kind in ipairs(seen.oreKinds or {}) do if kind==mining.kinds[a.step.item] then return true end end
-    return false
+    return goalSkills.resourceMatches(a.step.item,seen,true)
   end
   while not a.returning do
     local ok,why,kind=goalSkills.extract(a,a.step,save,matches,prepare,move)
@@ -722,7 +744,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
       if not advanced then return false,reason or why end
     end
-    jobs.checkpoint({phase='finding raw metal for requested craft',item=a.step.item,confirmed=a.step.harvested})
+    jobs.checkpoint({phase='finding resources for accepted request',item=a.step.item,confirmed=a.step.harvested})
   end
   local p=a.returnTo
   local ok,why=move(p.x,p.z,.3,1800,nil,p.y)

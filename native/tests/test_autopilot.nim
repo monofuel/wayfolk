@@ -29,7 +29,7 @@ proc check(code:string) =
 
 policy.start("")
 setNames(0,"minecraft:air\nminecraft:stone\nminecraft:oak_log\nminecraft:oak_leaves")
-setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe")
+setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe\nminecraft:obsidian")
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
@@ -335,5 +335,23 @@ check("memory.get('autopilot').walkedSupports['2,63,0']==true and goalSkills.rou
 discard lua("autopilotControl('pause','Manual control');sim_x=3.5")
 step()
 check("memory.get('autopilot').phase=='paused' and memory.get('autopilot').walkedSupports['3,63,0']==nil")
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua("""
+decide=function(key) captured=key;return true end
+fixtureObsidian,fixtureResourceCalls=0,0
+inspectInventory=function()
+ return {items=fixtureObsidian>0 and {{slot=0,item='obsidian',count=fixtureObsidian,custom=false,damage=0,maxDamage=0}} or {}}
+end
+goalSkills.extract=function(_,step,_,matches)
+ assert(step.item=='obsidian' and step.count==1 and step.patterns[1]=='obsidian')
+ assert(matches({block='obsidian',ore=false,oreKinds={}}),'client cannot require private server loot tables or an ore tag')
+ assert(not matches({block='stone',ore=false,oreKinds={}}))
+ fixtureResourceCalls=fixtureResourceCalls+1;fixtureObsidian=1;step.harvested=1;return true
+end
+autopilotControl('goal','Mine one obsidian')
+on_decision(captured,'mine_resource',{items={{item='obsidian',count=1}},malformed=0})
+""")
+for _ in 0..<8:step()
+check("local r=memory.get('autopilot');return r.phase=='done' and r.goal=='Mine one obsidian' and r.plan[1].item=='obsidian' and r.plan[1].count==1 and r.plan[1].target==1 and fixtureResourceCalls==1")
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"
