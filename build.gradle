@@ -510,6 +510,11 @@ tasks.register('testCraftAcquisition', Exec) {
 }
 tasks.named('check') { dependsOn 'testCraftAcquisition' }
 
+tasks.register('testCraftMinedInputs', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_craft_mined_inputs.nim'
+}
+tasks.named('check') { dependsOn 'testCraftMinedInputs' }
+
 tasks.register('testMiningDiscovery', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_mining_discovery.nim'
 }

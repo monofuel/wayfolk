@@ -713,14 +713,22 @@ function goalSkills.smeltLimit(n)
   if type(n)=='number' and math.tointeger(n) and n>=1 and n<=8 then return n end
 end
 
--- Probe products of observed raw supplies too: tagged recipes only report
--- membership for submitted candidates. This does not add owned ingredients.
+-- Tagged recipes report membership only for submitted candidates. Probe
+-- supported acquisition inputs too, without adding them to owned supplies.
 function goalSkills.metalCandidates(available,candidates,acquire)
   local seen={}
   for _,item in ipairs(candidates) do seen[item]=true end
   for raw,ingot in pairs(storage.metalRecipes) do
     if (acquire or (available[raw] or 0)>0) and not seen[ingot] then
       candidates[#candidates+1]=ingot;seen[ingot]=true
+    end
+  end
+  if acquire then
+    local items={}
+    for item in pairs(mining.kinds) do items[#items+1]=item end
+    table.sort(items)
+    for _,item in ipairs(items) do
+      if not seen[item] then candidates[#candidates+1]=item;seen[item]=true end
     end
   end
   return candidates
@@ -828,9 +836,8 @@ function goalSkills.portalObsidian(request,needed)
   return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')
 end
 
--- Prepare an observed missing metal ingredient through the existing owned
--- furnace skill. This is a prerequisite of the same craft, not a second order
--- or delivery credited to that request's finished output.
+-- Prepare observed missing recipe inputs through owned furnace/acquisition
+-- skills. They remain prerequisites of the same finished-output receipt.
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
   local pending=memory.get('metal_batch')
   if pending and pending.requestId and pending.requestId~=request.id then return false end
@@ -863,7 +870,19 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
       return false
     end
     table.sort(missing)
+    if not missing[1] then
+      for item in pairs(part.accepted) do
+        if mining.kinds[item] then missing[#missing+1]=item end
+      end
+      table.sort(missing)
+    end
     if missing[1] then
+      local previous=output.metalAcquisition
+      if previous and previous.returned and previous.step.item~=missing[1] then
+        output.materialReceipts=output.materialReceipts or {}
+        output.materialReceipts[previous.step.item]=previous
+        output.metalAcquisition=nil;persist(request)
+      end
       local ok,why=goalSkills.acquireResource(request,output,missing[1],part.count,persist)
       if not ok then output.preparationBlocker=why;persist(request) end
       return ok,why

@@ -1168,7 +1168,7 @@ local function planCraft(request,output,needed,supplies)
       return nil
     end
     local stored=supplies[item] and supplies[item].count or 0
-    if request.kind=='pasture' then
+    if request.kind=='pasture' or request.kind=='craft' then
       local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
       available[item]=math.max(0,carried+stored-reserve)
     else available[item]=math.max(0,carried-storage.reserved(item))+stored end
@@ -1189,6 +1189,15 @@ local function planCraft(request,output,needed,supplies)
     return nil
   end
   local plan,unsupported,permanent=crafting.choose(observation,needed,available,output.item,#candidates>0,output.recipe)
+  local acquisition=output.metalAcquisition
+  if acquisition and not acquisition.returned then
+    if plan and not plan.incomplete and #plan.missing==0 then
+      acquisition.returning=true;saveRequest(request)
+    end
+    local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest)
+    if not ok then output.blocked=why;output.preparationBlocker=why;return nil end
+    return planCraft(request,output,needed,storage.census(true))
+  end
   if not plan then
     if permanent then output.unsupported=unsupported else output.blocked=unsupported end
   elseif plan.incomplete or (#plan.missing>0 and (truncated or request.unavailable)) then
