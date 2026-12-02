@@ -373,6 +373,15 @@ local function fuelWanted(coal, charcoal, logs)
   return math.max(0, math.min(8, ((memory.get("stock_targets") or {}).fuel or 8) - coal - charcoal))
 end
 
+local function foodReserveMet(item)
+  local target=tonumber((memory.get("stock_targets") or {})[item]) or 128
+  if target<=0 then return true end
+  local reserved=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+  local needed=target+reserved
+  local stock=storage.stock("food","^"..item.."$",needed,true)
+  return stock~=nil and stock>=needed
+end
+
 local function chooseHomestead(logs)
   if memory.get("storage_balance") then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
@@ -398,7 +407,9 @@ local function chooseHomestead(logs)
   local mature, empty = 0, 0
   local farm = memory.get("farm")
   local cane=inspectSugarCane(memory.get("sugar_cane_patch"))
-  if cane and cane.upper>0 and caneReady then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
+  local wheatMet=foodReserveMet("wheat")
+  local caneMet=cane and cane.upper>0 and foodReserveMet("sugar_cane") or false
+  if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
   for _,plot in ipairs(farmPlots()) do
     if plot.state~="reserved" then
     for x = plot.x0, plot.x1 do
@@ -418,8 +429,8 @@ local function chooseHomestead(logs)
     options.labels = "attach readable signs directly to the sides of categorized storage chests"
   end
   local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
-  if (mature > 0 and not foodBlocked) or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0) then
-    options.farm = foodBlocked and "replant empty farm cells; leave mature wheat growing until food storage is usable" or
+  if (mature > 0 and not foodBlocked and not wheatMet) or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0) then
+    options.farm = (foodBlocked or wheatMet) and "replant empty farm cells; leave mature wheat growing until more food is needed and can be stored" or
       "harvest mature wheat, replant and store the surplus"
   end
   if options.farm and (seeds or 0) < (targets.seeds or 8) then
@@ -427,7 +438,7 @@ local function chooseHomestead(logs)
   end
   local expansion = memory.get("farm_expansion")
   local expanding = farm ~= nil and expansion ~= nil and expansion.state == "reserved"
-  if expanding or (not foodBlocked and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3) then
+  if expanding or (not foodBlocked and not wheatMet and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3) then
     options.expand_farm = "enlarge the fully planted wheat farm by up to two rows on open sides using shared seeds; " ..
       "preserve roads, buildings, water, torches and other plants"
   end
@@ -515,6 +526,7 @@ local function chooseHomestead(logs)
     "; seed reserve target: " .. (targets.seeds or 8) ..
     "; pending quarry pickup: "..tostring(memory.get("surface_stone_batch") and
       memory.get("surface_stone_batch").goal-countItem("^cobblestone$"))..
+    "; food reserve met: wheat="..tostring(wheatMet)..", cane="..tostring(caneMet)..
     "; mature wheat: " .. mature .. "; empty farm cells: " .. empty ..
     "; cane upper blocks: "..tostring(cane and cane.upper)..
     "; farm size: " .. (farm and ((farm.x1 - farm.x0 + 1) .. "x" .. (farm.z1 - farm.z0 + 1)) or "none") ..
@@ -637,12 +649,16 @@ local function runChore(choice, logs)
   local ok, reason = true, nil
   if choice == "organize" then ok, reason = storage.sortInventory()
   elseif choice == "labels" then ok, reason = labelStorage(memory.get("house"))
-  elseif choice == "farm" then ok, reason = maintainAllFarms()
+  elseif choice == "farm" then ok, reason = maintainAllFarms(not foodReserveMet("wheat"))
   elseif choice == "harvest_cane" then
+    if not memory.get("sugar_cane_harvest") and foodReserveMet("sugar_cane") then return true,nil,"not_needed" end
     ok, reason = maintainSugarCane()
     local receipt=memory.get("sugar_cane_harvest")
     if not ok and receipt then receipt.retryAt=tick+1200; memory.set("sugar_cane_harvest",receipt) end
-  elseif choice == "expand_farm" then ok, reason = expandFarm((targets.seeds or 8)+8)
+  elseif choice == "expand_farm" then
+    local pending=memory.get("farm_expansion")
+    if not (pending and pending.state=="reserved") and foodReserveMet("wheat") then return true,nil,"not_needed" end
+    ok, reason = expandFarm((targets.seeds or 8)+8)
   elseif choice == "tools" then ok, reason = tools.upkeep()
   elseif choice == "survival_supplies" then ok, reason = survival.prepare()
   elseif choice=="drop_off" then ok,reason=settlement.setupDropOff()
@@ -769,7 +785,7 @@ local function homesteadJob()
           jobs.checkpoint({phase="starting base chore",chore=choice})
           ok, reason,outcome = runChore(choice, logs)
           local metrics=memory.get("upkeep_metrics") or {completed=0,blocked=0,waits=0}
-          if choice=="wait" then metrics.waits=metrics.waits+1
+          if choice=="wait" or outcome=="not_needed" then metrics.waits=metrics.waits+1
           elseif ok then metrics.completed=metrics.completed+1
           else metrics.blocked=metrics.blocked+1 end
           metrics.lastChoice,metrics.lastTick=choice,tick

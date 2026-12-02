@@ -3,7 +3,8 @@
 import std/[os, osproc, strutils], bridge, policy
 
 if paramCount()==0:
-  for name in ["full-harvest", "full-replant", "reopened", "ordinary", "new-expansion", "menu-full", "menu-replant"]:
+  for name in ["full-harvest", "full-replant", "reopened", "ordinary", "new-expansion", "menu-full", "menu-replant",
+      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -43,7 +44,7 @@ end
 local crops={[0]='wheat',[1]='wheat'}
 inspectBlock=function(x,y,z)
  if x==2 then
-  local rows={};if not room then for i=1,27 do rows[i]={slot=i-1,item='wheat',count=64} end end
+  local rows=stockRows or {};if not room then for i=1,27 do rows[i]={slot=i-1,item='wheat',count=64} end end
   return {block='chest',containerSlots=27,items=rows}
  end
  if y==63 then return {block='farmland'} end
@@ -84,18 +85,66 @@ of "new-expansion":discard lua("ensureTool=function() return false,'fixture tool
 else:discard
 if scenario.startsWith("menu-"):
   discard lua("""
-  empty=SCENARIO=='menu-replant'
+  scenario=SCENARIO;empty=scenario=='menu-replant' or scenario=='menu-stocked-replant'
   memory.set('job','homestead');memory.set('house',{wood='oak'})
   memory.set('drop_off',{state='complete'});memory.set('storage_expansion_blocked',{food={tick=tick,reason='no safe site'}})
   setupStorage=function() return true end
-  storage.stock=function(category,pattern) return pattern=='_log$' and 64 or 32 end
+  local realStock=storage.stock
+  storage.stock=function(category,pattern,enough,ordinary)
+    if category=='food' and stockRows then
+      local n,why=realStock(category,pattern,enough,ordinary)
+      if ordinary and pattern=='^wheat$' then wheatSeen=n end
+      return n,why
+    end
+    return pattern=='_log$' and 64 or 32
+  end
   tools.upkeepNeeds=function() return {},'healthy fixture' end
   bestTool=function() return nil end
   farmExpansionDue=function() return true end
   settlement.get=function() return {buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}} end
   settlement.summary=function() return 'fixture buildings' end
   expandFarm=function() expanded=true;return true end
-  decide=function(key,instructions,options) offered=options;return true end
+  decide=function(key,instructions,options)
+    offered=options
+    if scenario=='menu-stocked-replant' and options.farm then on_decision(key,'farm') end
+    return true
+  end
+  if scenario~='menu-full' and scenario~='menu-replant' then
+    room=true;memory.set('storage_capacity_needed',{})
+    stockRows={}
+    for _,item in ipairs({'wheat','sugar_cane'}) do
+      for _,n in ipairs({64,64,32}) do stockRows[#stockRows+1]={slot=#stockRows,item=item,count=n,custom=false} end
+    end
+    stockRows[#stockRows+1]={slot=#stockRows,item='wheat_seeds',count=32,custom=false}
+    if scenario=='menu-below' then stockRows[2].count=1;stockRows[3].count=1 end
+    if scenario=='menu-target' then memory.set('stock_targets',{wheat=256}) end
+    if scenario=='menu-zero' then memory.set('stock_targets',{wheat=0,sugar_cane=0}) end
+    if scenario=='menu-custom' or scenario=='menu-unknown' then
+      for i=1,3 do stockRows[i].custom=scenario=='menu-custom' and true or nil end
+    end
+    if scenario=='menu-reserved' then
+      local r=memory.get('requests');r[#r+1]={id=100,kind='craft',status='blocked',retryAt=100000,recipient='private-other',
+        outputs={{item='bread',count=32,delivered=0,ingredientReserve={wheat=64}}}}
+      memory.set('requests',r)
+    end
+    if scenario=='menu-stocked-cane' or scenario=='menu-owned-cane' or scenario=='menu-stale-cane' then
+      inspectSugarCane=function() return {roots=3,upper=2} end
+      maintainSugarCane=function() caneRuns=(caneRuns or 0)+1;done=true;return true end
+    end
+    if scenario=='menu-owned-cane' then memory.set('sugar_cane_harvest',{beforeHave=2,expected=4,stored=1}) end
+    if scenario=='menu-owned-expansion' then memory.set('farm_expansion',{state='reserved',original=true}) end
+    if scenario=='menu-stale-cane' or scenario=='menu-stale-expansion' then
+      local first=scenario=='menu-stale-cane' and 4 or 1
+      stockRows[first+1].count=1;stockRows[first+2].count=1
+      local checkpoint=jobs.checkpoint
+      jobs.checkpoint=function(p)
+        checkpoint(p)
+        if p and p.phase=='starting base chore' then
+          stockRows[first].count=64;stockRows[first+1].count=64;stockRows[first+2].count=32
+        end
+      end
+    end
+  end
   update=function() inventory=inv;tasks.step();if not tasks.current() and not offered and not expanded then jobs.start('homestead') end end
   """.replace("SCENARIO", "'"&scenario&"'"))
 else:
@@ -113,9 +162,24 @@ else:
   """.replace("SCENARIO", "'"&scenario&"'"))
 for _ in 0..<200:
   step()
-  if lua("done or offered~=nil or expanded==true")=="true":break
+  if scenario=="menu-stocked-replant":
+    if lua("memory.get('last_chore')=='farm'")=="true":break
+  elif lua("done or offered~=nil or expanded==true")=="true":break
 echo scenario,": ",lua("return 'harvested='..harvested..'; planted='..planted..'; wheat='..countItem('^wheat$')..'; seeds='..countItem('^wheat_seeds$')..'; expanded='..tostring(expanded)..'; farmOption='..tostring(offered and offered.farm)..'; reason='..tostring((memory.get('result') or {}).reason)")
 case scenario
+of "menu-stocked", "menu-stocked-cane", "menu-zero":
+  doAssert lua("offered~=nil and not offered.farm and not offered.expand_farm and not expanded and (caneRuns or 0)==0")=="true","stocked reserves still caused autonomous food production/expansion"
+of "menu-stocked-replant":
+  doAssert lua("memory.get('last_chore')=='farm' and harvested==0 and planted==1 and not expanded and countItem('^wheat_seeds$')==5")=="true","reserve target suppressed replanting or harvested more mature crops"
+of "menu-below", "menu-custom", "menu-unknown", "menu-reserved", "menu-owned-expansion", "menu-target":
+  doAssert lua("expanded==true")=="true","needed production or reserved expansion was suppressed"
+  if scenario=="menu-custom":doAssert lua("wheatSeen==0 and stockRows[1].custom==true")=="true"
+  if scenario=="menu-unknown":doAssert lua("wheatSeen==nil and stockRows[1].custom==nil")=="true"
+  if scenario=="menu-reserved":doAssert lua("memory.get('requests')[2].outputs[1].ingredientReserve.wheat==64")=="true"
+of "menu-owned-cane":
+  doAssert lua("caneRuns==1 and memory.get('sugar_cane_harvest').expected==4 and memory.get('sugar_cane_harvest').stored==1")=="true","stock targets discarded already collected cane custody"
+of "menu-stale-cane", "menu-stale-expansion":
+  doAssert lua("(caneRuns or 0)==0 and not expanded and memory.get('upkeep_metrics').completed==0 and memory.get('upkeep_metrics').waits>=1")=="true","a stale plan overproduced or counted skipped work as completion"
 of "full-harvest":doAssert lua("done and harvested==0 and planted==0 and countItem('^wheat$')==8 and countItem('^wheat_seeds$')==6")=="true","full output storage still produced crops"
 of "full-replant":doAssert lua("done and harvested==0 and planted==1 and countItem('^wheat_seeds$')==5")=="true","blocked output prevented replanting or harvested more"
 of "ordinary", "reopened":doAssert lua("done and harvested==2 and planted==2 and countItem('^wheat$')==10 and countItem('^wheat_seeds$')==6")=="true","usable capacity did not restore ordinary harvest"
