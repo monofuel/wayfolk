@@ -1166,8 +1166,10 @@ storage.metalRecipes={raw_iron="iron_ingot",raw_copper="copper_ingot",raw_gold="
   deepslate_iron_ore="iron_ingot",deepslate_copper_ore="copper_ingot",deepslate_gold_ore="gold_ingot"}
 local woodKinds={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,
   mangrove=true,cherry=true,bamboo=true,crimson=true,warped=true}
+local SURVIVAL_FOOD={"cooked_beef","cooked_porkchop","cooked_mutton","cooked_chicken","bread","baked_potato","carrot"}
 
 function storage.category(item)
+  for _,meal in ipairs(SURVIVAL_FOOD) do if item==meal then return "food" end end
   if ({granite=true,diorite=true,andesite=true,tuff=true,calcite=true,moss_block=true,moss_carpet=true,
       clay_ball=true,flint=true,snowball=true,chest=true,furnace=true,obsidian=true})[item] then return "stone" end
   if item:match("_axe$") or item:match("_pickaxe$") or item:match("_hoe$") or
@@ -3852,7 +3854,6 @@ end
 -- Survival uses observed equipment and ordinary held-item/player interactions.
 -- It runs at the same safe checkpoints as crafting and construction.
 survival = {nextPoll=0,nextCare=0,pending=nil,active=false,expired={}}
-local SURVIVAL_FOOD={"cooked_beef","cooked_porkchop","cooked_mutton","cooked_chicken","bread","baked_potato","carrot"}
 local ARMOR_SLOTS={head="helmet",chest="chestplate",legs="leggings",feet="boots"}
 
 function survival.observe(view)

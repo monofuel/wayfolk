@@ -128,6 +128,20 @@ memory.set('metal_batch',nil);memory.set('requests',nil)
 return true
 """)
   doAssert startupReserve=="true",startupReserve
+  let meals=evalLua("Probe","""
+inventory={{slot=0,item='bread',count=2}}
+memory.set('survival_food',{bread=2})
+memory.set('storage',{food={{x=30,y=64,z=0}},inbox={{x=40,y=64,z=0}}})
+chests['30,64,0']={};chests['40,64,0']={cooked_beef=6,chicken=2,nautilus_shell=1}
+assert(storage.sortDropOff())
+assert(chests['30,64,0'].cooked_beef==6,'supported cooked meals were left unsorted in Drop Off')
+assert((chests['40,64,0'].cooked_beef or 0)==0 and chests['40,64,0'].chicken==2 and chests['40,64,0'].nautilus_shell==1,'unsafe or unknown supplies were reclassified')
+assert(countItem('^bread$')==2 and not chests['30,64,0'].bread,'reserved expedition food moved')
+memory.set('survival_food',nil)
+memory.set('storage',{metals={{x=2,y=64,z=0}},wood={{x=10,y=64,z=0}},stone={{x=20,y=64,z=0}}})
+return true
+""")
+  doAssert meals=="true",meals
   let search=evalLua("Probe","""
 inventory={}; me.x,me.z=0,0
 local moves=0
