@@ -520,20 +520,6 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
   return true
 end
 
--- Blocks a folk may break to get at something behind them: leaves and
--- plants.
-local CLEARABLE = {"leaves", "grass", "fern", "flower", "tulip", "orchid",
-  "allium", "bluet", "daisy", "poppy", "dandelion", "bush", "sapling", "vine",
-  "snow"}
-
-function clearable(name)
-  if name == nil or name == "grass_block" then return false end
-  for _, part in ipairs(CLEARABLE) do
-    if name:find(part, 1, true) then return true end
-  end
-  return false
-end
-
 -- Yielding: break the block at (x, y, z). Leaves in the line of sight are
 -- broken first. True once the block is gone; false if it can't be targeted
 -- (out of reach or hidden behind something else) or takes too long.
@@ -4187,13 +4173,14 @@ function survival.needsSupplies()
   return false
 end
 
-local function retreatFrom(enemy)
+local function retreatFrom(enemy,deadline)
   local dx,dz=me.x-enemy.x,me.z-enemy.z
   local length=math.max(0.1,math.sqrt(dx*dx+dz*dz))
   if length<0.5 then dx,dz,length=1,0,1 end
   for _,side in ipairs({0,4,-4}) do
+    if tick>=deadline then return false,"the retreat search ran out of time" end
     local x,z=me.x+dx/length*8-dz/length*side,me.z+dz/length*8+dx/length*side
-    if goTo(x,z,1,120) then return true end
+    if goTo(x,z,1,math.min(120,deadline-tick)) then return true end
   end
   return false
 end
@@ -4252,10 +4239,11 @@ function survival.guard()
         survival.phase="retreating from "..enemy.type
         status(survival.phase)
         memory.set("survival_retreats",(memory.get("survival_retreats") or 0)+1)
-        if not retreatFrom(enemy) then
-          memory.set("survival_blocker",{reason="a hostile mob is nearby and I cannot find a safe retreat",at=tick})
+        local escaped,why=retreatFrom(enemy,deadline)
+        if not escaped then
+          memory.set("survival_blocker",{reason=why or "a hostile mob is nearby and I cannot find a safe retreat",at=tick})
           deferHostile(enemy,view.health)
-          status("blocked: no safe walking retreat from the hostile mob")
+          status("blocked: "..(why or "no safe walking retreat from the hostile mob"))
           break
         end
         local after=survival.refresh()
@@ -4281,7 +4269,7 @@ function survival.guard()
         end
         if not reached or stillHidden then
           memory.set("survival_blocker",{reason="no reachable melee approach to the hostile mob",at=tick})
-          retreatFrom(enemy)
+          retreatFrom(enemy,deadline)
           deferHostile(enemy,view.health)
           break
         end
@@ -4292,7 +4280,7 @@ function survival.guard()
         if hit and hit.performed then memory.set("survival_attacks",(memory.get("survival_attacks") or 0)+1) end
         if not hit then
           memory.set("survival_blocker",{reason=reason,at=tick})
-          retreatFrom(enemy)
+          retreatFrom(enemy,deadline)
           deferHostile(enemy,view.health)
           break
         end

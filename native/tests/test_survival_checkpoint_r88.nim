@@ -2,7 +2,7 @@
 ## The separate original physical failure retains actual creeper/reload death.
 import std/[os,osproc,strutils], bridge, policy
 if paramCount()==0:
-  for name in ["emergency","ordinary","pending","no-reload","owner-stop","travel-poll","idle-poll","survival-poll","queue-backoff","parked-poll","staying-poll","paused-poll","stationary-poll"]:
+  for name in ["emergency","ordinary","pending","no-reload","owner-stop","travel-poll","idle-poll","survival-poll","queue-backoff","parked-poll","staying-poll","paused-poll","stationary-poll","retreat-deadline","retreat-remaining","retreat-ordinary"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     doAssert code==0,"checkpoint contract: " & name
@@ -20,7 +20,57 @@ proc lua(code:string):string =
   doAssert not result.startsWith("error:"),result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
-policy.start(if paramCount()>1:paramStr(2) else:"");addFolk("Probe",7);step()
+policy.start(if paramCount()>1:paramStr(2) else:getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
+if scenario.startsWith("retreat-"):
+  discard lua("scenario='"&scenario&"'")
+  discard lua("""
+  tasks.cancel();memory.set('__job',nil);survival.active=false
+  memory.set('requests',{{id=41,kind='craft',status='working',recipient='owner',outputs={{item='chest',count=1,delivered=0}}},
+    {id=34,kind='mine_ore',status='blocked',recipient='other-owner',count=4,retryClock=999999,yield={raw_iron=2}}})
+  queries,delays=0,0
+  survival.poll=function() end
+  survival.refresh=function()
+    local view={at=tick,health=20,maxHealth=20,food=20,attackCharge=1,equipment={},hostiles={
+      {id=99,type='skeleton',target=me.id,visible=true,distance=3,x=me.x+3,y=me.y,z=me.z}}}
+    survival.view=view;return view
+  end
+  survival.refresh()
+  blocks.name=function(_,dy) return dy<0 and 'stone' or 'air' end
+  minecraftPath=function() queries=queries+1;lastQuery=tick;return nil,'controlled unreachable path' end
+  local checkpoint=jobs.checkpoint
+  jobs.checkpoint=function(p)
+    checkpoint(p)
+    if p and p.phase=='Minecraft pathfinding' then
+      local delay=scenario=='retreat-deadline' and delays==0 and 610 or
+        scenario=='retreat-remaining' and delays<2 and (delays==0 and 550 or 60)
+      if delay then
+        delays=delays+1
+        for _=1,delay do coroutine.yield() end
+      end
+    end
+  end
+  jobs.register('retreat_fixture',function(payload)
+    assert(payload.id==41);started=tick
+    survival.guard()
+    finishedAt=tick;memory.set('owner_work_resumed',true);return true
+  end)
+  local started=false
+  update=function()
+    if not started then started=true;jobs.start('retreat_fixture',{id=41,recipient='owner'}) end
+    tasks.step()
+  end
+  """)
+  for _ in 0..<660:
+    step()
+    if lua("memory.get('owner_work_resumed')==true")=="true":break
+  echo scenario,": ",lua("'queries='..queries..';last='..tostring(lastQuery)..';start='..tostring(started)..';end='..tostring(finishedAt)")
+  doAssert lua("memory.get('owner_work_resumed')==true and not survival.active and tasks.current()==nil")=="true","retreat failed to return control"
+  if scenario!="retreat-ordinary":
+    let expected=if scenario=="retreat-deadline":1 else:2
+    doAssert lua("delays==" & $expected & " and queries==0 and finishedAt>=started+600")=="true","expired retreat started another path query"
+  else:doAssert lua("queries==3 and finishedAt<started+600")=="true","ordinary three-leg retreat changed"
+  doAssert lua("local r=memory.get('requests');return #r==2 and r[1].id==41 and r[1].recipient=='owner' and r[1].outputs[1].count==1 and r[1].outputs[1].delivered==0 and r[2].retryClock==999999 and r[2].yield.raw_iron==2 and r[2].recipient=='other-owner'")=="true","retreat changed accepted work or other custody"
+  policy.shutdown();quit(0)
 if scenario.endsWith("-poll") or scenario=="queue-backoff":
   while pendingQueries()>0:
     let q=takeQuery()
