@@ -625,6 +625,16 @@ proc luaVillagerTrade(L:PState):cint {.cdecl.} =
   if payload.kind!=JObject: raise newException(ValueError,"trade plan must be an object")
   L.enqueueInteraction("villagerTrade",$payload)
 
+proc luaVillagerTradeResolve(L:PState):cint {.cdecl.} =
+  ## Ordered receipt recovery/cancellation; never opens or buys from a shop.
+  let plan=L.toJson(1)
+  if plan.kind!=JObject: raise newException(ValueError,"retained trade plan must be an object")
+  L.enqueueInteraction("villagerTradeResolve",$(%*{"plan":plan,"cancel":L.toBool(2)}))
+
+proc luaVillagerTradeLatest(L:PState):cint {.cdecl.} =
+  ## Read the own player's terminal predecessor; unknown outcomes refuse.
+  L.enqueueInteraction("villagerTradeResolve","{\"latest\":true}")
+
 proc luaUseHeld(L:PState):cint {.cdecl.} =
   ## Use a selected held armor or food item through normal Minecraft mechanics.
   let payload=L.toJson(1)
@@ -964,6 +974,8 @@ proc registerApi(L: PState) =
   L.setFn("villagers",luaVillagers)
   L.setFn("villagerOffers",luaVillagerOffers)
   L.setFn("villagerTrade",luaVillagerTrade)
+  L.setFn("villagerTradeResolve",luaVillagerTradeResolve)
+  L.setFn("villagerTradeLatest",luaVillagerTradeLatest)
   L.setFn("useHeld",luaUseHeld)
   L.setFn("attackEntity",luaAttackEntity)
   L.setFn("path",luaMinecraftPath)

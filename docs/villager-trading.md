@@ -1,7 +1,8 @@
 # Villager trading primitives
 
-Trading is developing. These primitives do not yet provide an autonomous
-settlement shopping job, delivery or restock scheduling.
+Trading is developing. The owned job below discovers nearby visible shops,
+walks to them, buys and stores a bounded goal. Automatic upkeep selection and
+shared-currency acquisition are separate from accepting an explicit trade goal.
 
 `inspectVillagers()` observes at most sixteen visible loaded traders within
 24 blocks. It reports identity, position, profession, level and busy state.
@@ -35,9 +36,25 @@ the query. The Java player retains its last transaction result so a sequential
 operation can recover a lost reply without buying again, including across a
 native reload. Reusing that operation with changed arguments refuses. This is
 not a permanent archive of older operations or a power-loss atomicity guarantee.
-An uncertain transaction requires reconciliation before another purchase;
-absence of a reply is never permission to create a replacement operation.
+Each new operation binds to the last terminal receipt. An uncertain transaction
+blocks a different purchase; absence of a reply is never permission to create
+a replacement operation.
 
-Autonomous scheduling, cancellation/reconciliation, storage delivery and bounded
-restock recovery still need to be connected and verified before this is a full
-trading job. Do not count traded materials or equipment as mined resources.
+An authorized caller can start the existing resumable `trade` job with a stable
+goal `id`, ordinary output `item`, exact `count`, per-trade `maxCosts` and optional
+whole-goal `budget`. It retains the output and quantities across movement,
+interruption and reload. Payment must already be carried and reserve-approved.
+Registered shared storage must exist before buying. A batch makes at most eight
+purchases; stock/budget/access blockers retain the goal with a wall-clock
+cooldown. It observes actual stock again when due, never forces a restock.
+
+Purchased outputs are reserved to that job and deposited from their exact
+ordinary inventory slot through the existing durable transfer receipts.
+Storage failure retains that custody and requests capacity. `trading.cancel()`
+marks the owned job for cancellation. An unexecuted operation gets an ordered
+cancellation tombstone; an already bought output is delivered without another
+purchase. Cancellation does not report the original goal as achieved. Stop/stay
+can park the job; normal recovery settles its receipts before replacing it.
+
+Automatic selection, shared payment withdrawal and actual main-world acceptance
+remain unfinished. Do not count traded materials or equipment as mined resources.

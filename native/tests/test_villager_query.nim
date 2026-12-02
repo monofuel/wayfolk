@@ -70,6 +70,50 @@ assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
 """)
 for invalid in ["query.villagerOffers(1.5,'00000000-0000-0000-0000-000000000099')","query.villagerOffers(1,'unknown')"]:
  doAssert evalLua("Probe",invalid).startsWith("error:")
+const PendingTrade="""
+tasks.cancel();on_task_done=function() end
+local plan={operation='owned:trade:1',previous_operation='',id=99,uuid='00000000-0000-0000-0000-000000000099',offer=0,
+cost={item='minecraft:wheat',count=20,custom=false},cost_b={item='minecraft:air',count=0,custom=false},
+result={item='minecraft:emerald',count=1,custom=false},sources={{slot=10,count_before=40}},output_slot=0}
+memory.set('__job',{schema=1,id='owned',kind='trade',payload={id=81},plan={trade={goal={id=81,item='emerald',count=1,maxCosts={wheat=20}},
+acquired=0,stored=0,paid={},reserve={wheat=20},pending=plan}},progress={},temporary={},excavations={},pending={kind='villager trade'}})
+"""
+discard lua(PendingTrade)
+discard lua("jobs.start('trade',{id=81,item='emerald',count=1,maxCosts={wheat=20}})")
+step();let pending=takeQuery()
+doAssert pending.kind=="villagerTradeResolve" and not parseJson(pending.name)["cancel"].getBool
+discard lua("tasks.cancel()") # Supported interruption retains the owned pending record.
+requestCheckpoint()
+doAssert checkpointsReady()
+let frozen=exportState()
+policy.shutdown();importState(frozen)
+var restored=false
+for _ in 0..<1000:
+ if restoreStep():restored=true;break
+doAssert restored
+discard lua("tasks.cancel();survival.poll=function() end;update=function() tasks.step() end;on_task_done=function() end;jobs.start('trade',{id=81,item='emerald',count=1,maxCosts={wheat=20}})")
+step();let recovery=takeQuery()
+doAssert recovery.kind=="villagerTradeResolve" and parseJson(recovery.name)["plan"]["operation"].getStr=="owned:trade:1"
+queryResult(recovery.id,recovery.folk,"""{"ok":true,"operation":"owned:trade:1","received":{"item":"minecraft:emerald","count":1},"paid":{"item":"minecraft:wheat","count":20},"paid_b":{"item":"minecraft:air","count":0},"uses_before":2,"uses_after":3}""")
+step()
+doAssert lua("local s=memory.get('__job').plan.trade;return s.goal.id==81 and s.goal.count==1 and s.acquired==1 and s.stored==0 and s.holding.count==1 and s.pending==nil and jobs.toolReserved('emerald')==1 and memory.get('other_receipt').retryClock==999999")=="true"
+doAssert pendingQueries()==0
+discard lua(PendingTrade)
+discard lua("jobs.register('parked_test',function() memory.set('replacement_started',true);return false end);jobs.start('parked_test',{id=82})")
+step();let cancel=takeQuery()
+doAssert cancel.kind=="villagerTradeResolve" and parseJson(cancel.name)["cancel"].getBool
+queryResult(cancel.id,cancel.folk,"""{"ok":true,"operation":"owned:trade:1","cancelled":true}""")
+step()
+doAssert lua("local s=memory.get('trade_status');return s.cancelled and s.acquired==0 and s.stored==0 and memory.get('replacement_started') and memory.get('__job').kind=='parked_test'")=="true"
+doAssert pendingQueries()==0
+discard lua(PendingTrade)
+discard lua("memory.set('replacement_started',nil);jobs.start('parked_test',{id=83})")
+step();let unknown=takeQuery()
+doAssert unknown.kind=="villagerTradeResolve"
+queryResult(unknown.id,unknown.folk,"""{"ok":false,"error":"the previous trade needs reconciliation"}""")
+step();step()
+doAssert lua("local r=memory.get('__job');return r.id=='owned' and r.pending.kind=='villager trade' and r.plan.trade.pending.operation=='owned:trade:1' and jobs.toolReserved('wheat')==20 and not memory.get('replacement_started')")=="true"
+doAssert pendingQueries()==0
 discard lua("for i=1,64 do query.inventory() end")
 doAssert pendingQueries()==64
 doAssert evalLua("Probe","query.villagers()").startsWith("error:")

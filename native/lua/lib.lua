@@ -112,12 +112,14 @@ function jobs.start(kind, payload)
   end)
   current.job = true
   current.payload = record.payload
+  current.jobId = record.id
 end
 
 function jobs.plan(plan)
   if not current or not current.job then return end
   local record = jobRecord()
   plan.toolPreparation = plan.toolPreparation or (record.plan or {}).toolPreparation
+  plan.trade = plan.trade or (record.plan or {}).trade
   record.plan = plan
   memory.set("__job", record)
 end
@@ -154,6 +156,9 @@ function jobs.toolReserved(item,exceptOwner,observed)
       seen[record.id]=true
       if exceptOwner~='job:'..record.id then
         count=count+((((record.plan or {}).toolPreparation or {}).reserve or {})[item] or 0)
+        local trade=(record.plan or {}).trade
+        if trade then count=count+((trade.reserve or {})[item] or 0)+
+          ((trade.holding and trade.holding.item==item) and trade.holding.count or 0) end
       end
     end
   end
@@ -358,6 +363,10 @@ function jobs.reconcile(record, depth)
     assert(ok,reason)
     record=jobRecord() or record
   end
+  if (record.plan or {}).trade then
+    local ok,reason=trading.reconcile(record,current and current.jobId~=record.id)
+    assert(ok,reason);record=jobRecord() or record
+  end
   if record.pending and record.pending.kind=="storage expansion placement" and storage and storage.resolvePlacement then
     -- The storage receipt records the intended cell and carried chests, so
     -- it can settle this action without assuming ownership of the cell.
@@ -417,6 +426,9 @@ end
 
 function reload_validate()
   local pending=(memory.get("__job") or {}).pending
+  if pending and pending.kind=='villager trade' then
+    assert(trading and type(trading.reconcile)=='function','the pending trade has no compatible handler')
+  end
   if pending and pending.kind=='portal placement' then
     assert(portal and type(portal.resolvePlacement)=='function','the pending portal placement has no compatible handler')
   end
@@ -513,6 +525,13 @@ function tasks.step()
     end
     local success = ok and result ~= false
     if c.job and success then memory.set("__job", nil) end
+    local ended=jobRecord()
+    if c.job and not success and ended and ended.id==c.jobId and ended.kind=='trade' then
+      local s=(ended.plan or {}).trade
+      -- Retire a cancelled, fully settled trade without reporting goal success.
+      if s and s.cancelled and s.complete and s.stored==s.acquired and not s.pending and
+          (not s.holding or s.holding.count==0) and not ended.pending and not memory.get('__transfer') then memory.set('__job',nil) end
+    end
     log("task " .. (success and "done" or "failed") .. ": " .. c.name ..
       ((not ok) and (": " .. tostring(result)) or ""))
     if on_task_done then on_task_done(c.name, success, result, c.payload) end
@@ -729,6 +748,217 @@ function trading.prepare(trader,offer,seen,wanted,maxCosts,operation)
   if not free then return nil,'need one empty carried slot for the purchased output' end
   return {operation=operation,id=trader.id,uuid=trader.uuid,offer=offer.index,
     cost=offer.cost,cost_b=offer.cost_b,result=output,sources=sources,output_slot=free}
+end
+
+local function saveTrade(record,state)
+  local fresh=jobRecord()
+  assert(fresh and fresh.id==record.id,'trade custody belongs to a different job')
+  fresh.plan=fresh.plan or {};fresh.plan.trade=state
+  if state.pending then fresh.pending={kind='villager trade'}
+  elseif fresh.pending and fresh.pending.kind=='villager trade' then fresh.pending=nil end
+  memory.set('__job',fresh)
+  local background=memory.get('background_job')
+  if background and background.id==record.id then
+    background.plan=background.plan or {};background.plan.trade=state
+    if state.pending then background.pending={kind='villager trade'}
+    elseif background.pending and background.pending.kind=='villager trade' then background.pending=nil end
+    memory.set('background_job',background)
+  end
+  memory.set('trade_status',{job=record.id,item=state.goal.item,count=state.goal.count,acquired=state.acquired,
+    stored=state.stored,paid=state.paid,cancelled=state.cancelled,complete=state.complete,
+    lastReceipt=state.lastReceipt,lastDelivery=state.lastDelivery,blocker=state.blocker,retryClock=state.retryClock})
+end
+
+local function resolveTrade(plan,cancel)
+  if not query.villagerTradeResolve then return nil,'trade recovery needs the updated server' end
+  return worldResult(query.villagerTradeResolve(plan,cancel==true))
+end
+
+local function applyTrade(record,s,result)
+  local p=assert(s.pending)
+  assert(result.operation==p.operation,'the trade result belongs to another operation')
+  if not result.cancelled then
+    assert(result.received and result.received.item==p.result.item and result.received.count==p.result.count and
+      result.paid.item==p.cost.item and result.paid.count==p.cost.count and
+      result.paid_b.item==p.cost_b.item and result.paid_b.count==p.cost_b.count and
+      result.uses_after==result.uses_before+1,'the observed trade receipt disagrees with its plan')
+    assert(not s.holding or s.holding.count==0,'the previous trade output is still in custody')
+    s.acquired=s.acquired+result.received.count
+    s.holding={item=p.result.item:sub(11),count=result.received.count,slot=p.output_slot}
+    s.operation={plan=p,result=result,storedBefore=s.stored}
+    s.paid=s.paid or {}
+    for _,cost in ipairs({result.paid,result.paid_b}) do
+      if cost.count>0 then local item=cost.item:sub(11);s.paid[item]=(s.paid[item] or 0)+cost.count end
+    end
+  end
+  s.lastOperation=p.operation;s.lastReceipt=result;s.pending=nil;s.reserve={}
+  record.pending=nil;saveTrade(record,s)
+end
+
+-- Reconcile only the same retained operation. A retiring/cancelled job can
+-- tombstone an unexecuted operation, but never starts a replacement purchase.
+function trading.reconcile(record,retiring)
+  local s=(record.plan or {}).trade
+  if not s then return true end
+  if retiring then s.cancelled=true;saveTrade(record,s) end
+  if s.pending then
+    if not retiring and s.retryClock and s.retryClock>wallClock() then return false,s.blocker end
+    local result,why=resolveTrade(s.pending,s.cancelled)
+    if not result then s.blocker=why;s.retryClock=wallClock()+60;saveTrade(record,s);return false,why end
+    if result.not_recorded then
+      result,why=tradeVillager(s.pending)
+      if not result then
+        local cancelled,reason=resolveTrade(s.pending,true)
+        if not cancelled then s.blocker=reason or why;s.retryClock=wallClock()+60;saveTrade(record,s);return false,s.blocker end
+        applyTrade(record,s,cancelled)
+        s.blocker=why;s.retryClock=wallClock()+60;saveTrade(record,s)
+        return false,why
+      end
+    end
+    applyTrade(record,s,result)
+  end
+  if retiring and s.holding and s.holding.count>0 then return trading.deliver(record,s) end
+  return true
+end
+
+-- Mark synchronously at the existing owned checkpoint. Resolution is ordered
+-- behind admitted work; stopping the coroutine does not discard its receipt.
+function trading.cancel()
+  local record=jobRecord();local s=record and (record.plan or {}).trade
+  if s then s.cancelled=true;saveTrade(record,s) end
+end
+
+jobs.registerTransfer('villager_trade',function(receipt,moved)
+  local record=assert(jobRecord());local s=assert((record.plan or {}).trade)
+  assert(record.id==receipt.payload.job and s.operation.plan.operation==receipt.payload.operation and
+    receipt.direction=='deposit' and receipt.item==s.holding.item,'trade delivery custody changed')
+  local stored=receipt.payload.storedBefore+moved
+  assert(stored<=s.acquired and s.stored<=stored,'trade delivery quantity changed')
+  s.stored=stored
+  s.holding.count=s.operation.result.received.count-(s.stored-s.operation.storedBefore)
+  s.lastDelivery={target=receipt.target,item=receipt.item,moved=moved,operation=receipt.payload.operation}
+  saveTrade(record,s)
+end)
+
+function trading.deliver(record,s)
+  if not s.holding or s.holding.count==0 then return true end
+  local settled,why=jobs.resolveTransfer();if not settled then return false,why end
+  s=assert((jobRecord().plan or {}).trade)
+  if not s.holding or s.holding.count==0 then return true end
+  local targets=storage.chests(s.goal.category or storage.category(s.holding.item) or 'inbox')
+  for i=1,math.min(4,#targets) do
+    local chest=targets[i]
+    local seen;seen,why=inspectInventory();if not seen then return false,why end
+    local source
+    for _,stack in ipairs(seen.items or {}) do if stack.slot==s.holding.slot then source=stack end end
+    if not source or source.custom~=false or source.item~=s.holding.item or source.count<s.holding.count then
+      return false,'the purchased output changed before shared storage'
+    end
+    local moved;moved,why=jobs.transfer('villager_trade',chest,s.holding.item,'deposit',s.holding.count,nil,
+      {job=record.id,operation=s.operation.plan.operation,storedBefore=s.stored},s.holding.slot,true)
+    s=assert((jobRecord().plan or {}).trade)
+    if s.holding.count==0 then return true end
+    if moved==0 then storage.requestCapacity(chest) end
+    if why and why~='cannot reach storage' then return false,why end
+  end
+  return false,why or 'need reachable shared storage with room for the purchased output'
+end
+
+local function emptyTradeHand()
+  local seen,why=inspectInventory();if not seen then return nil,why end
+  local occupied={};for _,stack in ipairs(seen.items or {}) do occupied[stack.slot]=true end
+  for slot=0,8 do if not occupied[slot] then selectSlot(slot);waitTicks(1);return seen end end
+  return nil,'need one empty hotbar slot for an ordinary trader interaction'
+end
+
+-- One bounded autonomous work segment, on the existing job/checkpoint system.
+-- The original useful output survives search, stock waits and partial storage.
+local function tradeWork(goal)
+  local record=assert(jobRecord(),'trading needs an owned resumable job')
+  local s=(record.plan or {}).trade
+  if not s or s.complete then
+    assert(goal and type(goal.count)=='number' and goal.count>=1 and goal.count<=64 and goal.count%1==0 and
+      type(goal.maxCosts)=='table' and (goal.item or goal.tools),'trade goal needs a useful bounded output and price limits')
+    s={goal=goal,acquired=0,stored=0,sequence=0,paid={},reserve={}};saveTrade(record,s)
+  end
+  local ok,why=trading.reconcile(record,false);if not ok then return false,why end
+  s=assert((jobRecord().plan or {}).trade)
+  ok,why=trading.deliver(record,s);if not ok then return false,why end
+  s=assert((jobRecord().plan or {}).trade)
+  if s.cancelled then s.complete=true;saveTrade(record,s);return false,'trade cancelled; any purchased output is stored' end
+  if s.retryClock and s.retryClock>wallClock() then
+    if s.retryClock>wallClock()+300 then s.retryClock=wallClock()+300;saveTrade(record,s) end
+    return false,s.blocker
+  end
+  s.retryClock=nil
+  for _=1,8 do
+    if s.stored>=s.goal.count then s.complete=true;s.retryClock=nil;saveTrade(record,s);return true end
+    jobs.checkpoint({phase='finding a useful reachable trade'})
+    local view;view,why=inspectVillagers();if not view then return false,why end
+    local selected,shop
+    for _,v in ipairs(view.villagers or {}) do
+      if not v.baby and not v.busy and not v.named and goTo(v.x,v.z,2.5,240,nil,v.y) then
+        local hand;hand,why=emptyTradeHand()
+        if hand then
+          local offers;offers,why=inspectVillagerOffers(v.id,v.uuid)
+          if offers then
+            for _,offer in ipairs(offers.offers or {}) do
+              local item=offer.result and offer.result.item:match('^minecraft:(.+)$')
+              local kind=item and item:match('_([^_]+)$')
+              local useful=s.goal.item and item==s.goal.item or not s.goal.item and kind and s.goal.tools[kind]
+              if useful and not offer.out_of_stock and offer.result.count<=s.goal.count-s.acquired then
+                local seen;seen,why=inspectInventory()
+                local limits={}
+                for item,cap in pairs(s.goal.maxCosts) do limits[item]=math.min(cap,((s.goal.budget or {})[item] or cap*s.goal.count)-(s.paid[item] or 0)) end
+                local plan
+                if seen then plan,why=trading.prepare(v,offer,seen,{item=offer.result.item,count=s.goal.count-s.acquired},limits,
+                  record.id..':trade:'..(s.sequence+1)) end
+                if plan then selected,shop=plan,v;break end
+              end
+            end
+          end
+        end
+      end
+      if selected then break end
+      jobs.checkpoint({phase='checking observed shops'})
+    end
+    if not selected then
+      s.blocker=why or 'no reachable observed shop currently offers the useful output within the retained budget'
+      s.retryClock=wallClock()+300;s.stockChecks=(s.stockChecks or 0)+1;saveTrade(record,s)
+      return false,s.blocker
+    end
+    if not s.goal.item then s.goal.item=selected.result.item:sub(11);s.goal.tools=nil end
+    s.goal.category=s.goal.category or storage.category(s.goal.item) or 'inbox'
+    if #storage.chests(s.goal.category)==0 then return false,'need registered shared storage before buying these supplies' end
+    s.sequence=s.sequence+1
+    if not query.villagerTradeLatest then return false,'trade receipts need the updated server' end
+    local latest;latest,why=worldResult(query.villagerTradeLatest());if not latest then return false,why end
+    selected.previous_operation=latest.operation
+    s.pending=selected;s.trader=shop;s.reserve={}
+    for _,cost in ipairs({selected.cost,selected.cost_b}) do
+      if cost.count>0 then local item=cost.item:sub(11);s.reserve[item]=(s.reserve[item] or 0)+cost.count end
+    end
+    record.pending={kind='villager trade'};saveTrade(record,s)
+    local result;result,why=tradeVillager(selected)
+    if result then applyTrade(record,s,result)
+    else local recovered,reason=trading.reconcile(record,false);if not recovered then return false,reason or why end end
+    s=assert((jobRecord().plan or {}).trade)
+    ok,why=trading.deliver(record,s);if not ok then return false,why end
+    s=assert((jobRecord().plan or {}).trade)
+    jobs.checkpoint({phase='trade output stored',stored=s.stored})
+  end
+  if s.stored>=s.goal.count then s.complete=true;saveTrade(record,s);return true end
+  s.blocker='the bounded trade batch is stored; the remaining goal is retained';s.retryClock=wallClock()+300;saveTrade(record,s)
+  return false,s.blocker
+end
+
+jobs.register('trade',function(payload) return trading.run(payload) end)
+
+function trading.run(goal)
+  local ok,why=tradeWork(goal)
+  local record=jobRecord();local s=record and (record.plan or {}).trade
+  if s and not ok then s.blocker=why;s.retryClock=math.max(s.retryClock or 0,wallClock()+60);saveTrade(record,s) end
+  return ok,why
 end
 
 function useHeldItem(slot,item)

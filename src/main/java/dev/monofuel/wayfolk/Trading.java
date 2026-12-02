@@ -17,11 +17,19 @@ import net.minecraft.world.item.ItemStack;
 final class Trading {
     private Trading() {}
     private static final String RECEIPT="WayfolkLastTrade";
+    private static String previous(JsonObject plan) {
+        return plan.has("previous_operation")?plan.get("previous_operation").getAsString():"";
+    }
+
+    private static boolean custom(ItemStack item) {
+        return item.hasTag()&&!(item.isDamageableItem()&&item.getTag().size()==1&&item.getTag().contains("Damage"));
+    }
 
     private static JsonObject stack(ItemStack item) {
         JsonObject out=new JsonObject();
         out.addProperty("item",BuiltInRegistries.ITEM.getKey(item.getItem()).toString());
-        out.addProperty("count",item.getCount());out.addProperty("custom",item.hasTag());
+        out.addProperty("count",item.getCount());out.addProperty("custom",custom(item));
+        if(item.isDamageableItem()) {out.addProperty("damage",item.getDamageValue());out.addProperty("maxDamage",item.getMaxDamage());}
         return out;
     }
 
@@ -64,6 +72,9 @@ final class Trading {
                     throw new IllegalArgumentException("the retained trade changed; inspect its result before continuing");
                 return saved.getString("result");
             }
+            if(!saved.getString("operation").isEmpty()&&!JsonParser.parseString(saved.getString("result")).getAsJsonObject().get("ok").getAsBoolean())
+                throw new IllegalArgumentException("the previous trade needs reconciliation before another purchase");
+            if(!saved.getString("operation").equals(previous(request)))throw new IllegalArgumentException("the previous trade receipt changed; reconcile before continuing");
             trader=reached(folk,request);folk.interactOn(trader,InteractionHand.MAIN_HAND);
             if(!(folk.containerMenu instanceof MerchantMenu menu)||trader.getTradingPlayer()!=folk)
                 throw new IllegalArgumentException("this trader did not open a shop");
@@ -72,7 +83,7 @@ final class Trading {
             var offer=offers.get(index);ItemStack[] costs={offer.getCostA(),offer.getCostB()};
             if(offer.isOutOfStock()||!stack(costs[0]).equals(request.get("cost"))||!stack(costs[1]).equals(request.get("cost_b"))||!stack(offer.getResult()).equals(request.get("result")))
                 throw new IllegalArgumentException("the price, output or available stock changed; look again");
-            if(offer.getResult().hasTag()||offer.getResult().isEmpty())throw new IllegalArgumentException("this output needs a supported item-specific purchase plan");
+            if(custom(offer.getResult())||offer.getResult().getDamageValue()!=0||offer.getResult().isEmpty())throw new IllegalArgumentException("this output needs a supported item-specific purchase plan");
             int output=inventorySlot(menu,folk,request.get("output_slot").getAsInt());
             if(menu.getSlot(output).hasItem())throw new IllegalArgumentException("the reserved output slot is no longer empty");
             var sources=request.getAsJsonArray("sources");int payments=costs[1].isEmpty()?1:2;
@@ -113,6 +124,41 @@ final class Trading {
             out.addProperty("error",error instanceof IllegalArgumentException?error.getMessage():"the trade could not be prepared safely");return out.toString();
         } finally {
             if(opened!=null&&folk.containerMenu==opened&&trader.getTradingPlayer()==folk)folk.closeContainer();
+        }
+    }
+
+    /** FIFO recovery/cancellation of one retained plan, without opening a shop.
+     * Cancellation records a tombstone if the original query never executed.
+     * An already executed purchase returns its real receipt for delivery.
+     */
+    static String resolve(FolkPlayer folk,String payload) {
+        try {
+            JsonObject input=JsonParser.parseString(payload).getAsJsonObject();
+            var saved=folk.getPersistentData().getCompound(RECEIPT);
+            if(input.has("latest")&&input.get("latest").getAsBoolean()) {
+                if(!saved.getString("operation").isEmpty()&&!JsonParser.parseString(saved.getString("result")).getAsJsonObject().get("ok").getAsBoolean())throw new IllegalArgumentException("the previous trade needs reconciliation before another purchase");
+                JsonObject out=new JsonObject();out.addProperty("ok",true);out.addProperty("operation",saved.getString("operation"));return out.toString();
+            }
+            JsonObject plan=input.getAsJsonObject("plan");
+            String op=plan.get("operation").getAsString();
+            if(op.isEmpty()||op.length()>128)throw new IllegalArgumentException("the owned trade operation is missing");
+            if(op.equals(saved.getString("operation"))) {
+                if(!JsonParser.parseString(saved.getString("request")).equals(plan))throw new IllegalArgumentException("the retained trade changed");
+                return saved.getString("result");
+            }
+            if(!saved.getString("operation").equals(previous(plan)))throw new IllegalArgumentException("a different trade receipt needs reconciliation");
+            if(!saved.getString("operation").isEmpty()&&!JsonParser.parseString(saved.getString("result")).getAsJsonObject().get("ok").getAsBoolean())throw new IllegalArgumentException("the previous trade needs reconciliation before another purchase");
+            JsonObject out=new JsonObject();out.addProperty("ok",true);out.addProperty("operation",op);
+            boolean cancel=input.get("cancel").getAsBoolean();
+            out.addProperty("not_recorded",!cancel);out.addProperty("cancelled",cancel);
+            if(cancel) {
+                var receipt=new net.minecraft.nbt.CompoundTag();receipt.putString("operation",op);receipt.putString("request",plan.toString());receipt.putString("result",out.toString());
+                folk.getPersistentData().put(RECEIPT,receipt);
+            }
+            return out.toString();
+        } catch(RuntimeException error) {
+            JsonObject out=new JsonObject();out.addProperty("ok",false);
+            out.addProperty("error",error instanceof IllegalArgumentException?error.getMessage():"the last trade result is unavailable");return out.toString();
         }
     }
 

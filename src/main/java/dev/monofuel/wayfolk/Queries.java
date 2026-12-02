@@ -74,6 +74,8 @@ public final class Queries {
                     result=Trading.offers(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("villagerTrade")) {
                     result=Trading.trade(folk,q.getName());
+                } else if (folk != null && q.getKind().equals("villagerTradeResolve")) {
+                    result=Trading.resolve(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("useHeld")) {
                     result=Survival.useHeld(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("attackEntity")) {
