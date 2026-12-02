@@ -799,6 +799,24 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   local function matches(seen)
     return goalSkills.resourceMatches(a.step.item,seen,true)
   end
+  -- Static passage discovery intentionally excludes doors. A resource goal
+  -- starting in a known room first uses its existing normal doorway route;
+  -- protected floors are never a substitute exit or excavation site.
+  if not a.returning and not a.step.mineOrigin then
+    for _,building in pairs(settlement.get().buildings or {}) do
+      local p,e,plan=building.footprint,building.entrance,building.plan
+      if p and e and plan and plan.doorX and plan.doorZ and
+          me.x>=p.x0 and me.x<p.x1+1 and me.z>=p.z0 and me.z<p.z1+1 and math.abs(me.y-e.y)<=3 then
+        local inner=goalSkills.insideDoor(building)
+        if not goalSkills.searchInside(a.origin,e) then return false,'the recorded building exit is outside the resource search domain' end
+        local ok,why=move(inner.x+.5,inner.z+.5,.2,400,nil,inner.y)
+        if not ok then return false,why or 'the known inner doorway is unreachable' end
+        ok,why=move(e.x+.5,e.z+.5,.2,600,nil,e.y)
+        if not ok then return false,why or 'the known building exit is unreachable' end
+        break
+      end
+    end
+  end
   -- Enclosing work may approach its own site again after a reload. Resume
   -- the reached source through recorded walking legs before surveying anew.
   local centre=a.step.mineOrigin
@@ -813,7 +831,10 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     if kind~='source_missing' then return false,why end
     a.search.mineDomain=a.step.mineOrigin;save()
     local advanced,reason,state
-    if not a.search.dig then advanced,reason,state=goalSkills.searchHop(a,a.search,'ore',save,move) end
+    local dig=a.search.dig
+    if not dig or not dig.cells and not dig.pending and (dig.steps or 0)==0 then
+      advanced,reason,state=goalSkills.searchHop(a,a.search,'ore',save,move)
+    end
     if not advanced then
       if state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
@@ -1000,7 +1021,9 @@ function goalSkills.searchHop(request,search,mode,persist,move)
   local reach=mining.reachable(site)
   -- This is a local frontier selector. The wider SEARCH envelope is checked
   -- against the same immutable goal origin below; it is not a mine recenter.
-  local options=mining.frontiers(site,reach,search,center,settlement.get())
+  -- This selector schedules walking only. Excavation still applies its full
+  -- protection checks; a safe road/room edge need not be a legal mine face.
+  local options=mining.frontiers(site,reach,search,center,settlement.get(),true)
   local allowed={}
   for _,p in ipairs(options) do
     if goalSkills.searchInside(request.origin,p) and (not search.mineDomain or mining.inDomain(search.mineDomain,p.x+.5,p.y,p.z+.5)) and

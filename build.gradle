@@ -828,6 +828,11 @@ tasks.register('testRequiredToolBlockers', Exec) {
 }
 tasks.named('check') { dependsOn 'testRequiredToolBlockers' }
 
+tasks.register('testResourceDeparture', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_resource_departure.nim'
+}
+tasks.named('check') { dependsOn 'testResourceDeparture' }
+
 tasks.register('testSurvival', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_survival_r26.nim'
 }

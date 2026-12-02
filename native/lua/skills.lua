@@ -4618,7 +4618,7 @@ end
 -- continues into unobserved space. A tight descending stair can reveal a new
 -- lower survey layer without being five blocks from the last survey centre.
 -- Prefer that new lower coverage; otherwise retain ordinary spacing/ranking.
-function mining.frontiers(site,reach,explore,target,registry)
+function mining.frontiers(site,reach,explore,target,registry,walkOnly)
   local b=site.bounds
   local list={}
   local protection=mining.protection(site,registry)
@@ -4637,7 +4637,7 @@ function mining.frontiers(site,reach,explore,target,registry)
       local lower=math.max(0,lowest-c.y)
       local rejected=nearest<mining.explore.spacing and lower==0
       for _,v in ipairs(explore.blocked or {}) do if exploreDistance(c,v)<=2 then rejected=true end end
-      if not rejected and not settlement.protectedBy(protection,{x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then
+      if not rejected and (walkOnly or not settlement.protectedBy(protection,{x0=c.x,x1=c.x,z0=c.z,z1=c.z})) then
         list[#list+1]={x=c.x,y=c.y,z=c.z,steps=c.steps,key=key,lower=lower,score=math.min(nearest,32)+0.5*math.max(0,ty-c.y)}
       end
     end
