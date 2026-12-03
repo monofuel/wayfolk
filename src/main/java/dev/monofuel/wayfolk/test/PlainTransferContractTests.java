@@ -22,7 +22,10 @@ public class PlainTransferContractTests {
     public static void ordinaryFilterIsOptionalTypedAndChecksBothLiveSources(GameTestHelper h) throws Exception {
         WayfolkTests.floor(h);
         BlockPos chest=new BlockPos(5,1,3),at=h.absolutePos(chest);
+        BlockPos neighbor=chest.east(2);
         h.setBlock(chest,Blocks.CHEST);
+        h.setBlock(neighbor,Blocks.CHEST);
+        ((ChestBlockEntity)h.getBlockEntity(neighbor)).setItem(0,new ItemStack(Items.RAW_IRON,7));
         ItemStack named=new ItemStack(Items.RAW_IRON);named.setHoverName(Component.literal("Explicit named transfer"));
         ((ChestBlockEntity)h.getBlockEntity(chest)).setItem(0,named);
         String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+
@@ -32,7 +35,7 @@ public class PlainTransferContractTests {
         h.onEachTick(()->{
             if(finished[0] || WayfolkTests.lua(name,"tick").startsWith("error:")) return;
             if(!started[0]) {
-                String task=WayfolkTests.chestRegistration(h,"metals",chest)+"task('ordinary_contract',function() local chest={x="+at.getX()+",y="+at.getY()+",z="+at.getZ()+"};"+
+                String task="task('ordinary_contract',function() local chest={x="+at.getX()+",y="+at.getY()+",z="+at.getZ()+"};"+
                     "local moved,why=storage.transfer(chest,'raw_iron','withdraw',1,nil,nil,true);assert(moved==0 and why and why:find('exact source slot',1,true),'unpinned ordinary request accepted');"+
                     "assert(storage.transfer(chest,'raw_iron','withdraw',1,0,nil,true)==0,'ordinary-only withdrawal moved named stock');"+
                     "assert(storage.transfer(chest,'raw_iron','withdraw',1,0)==1,'legacy omitted filter stopped explicit named transfer');"+
@@ -49,6 +52,7 @@ public class PlainTransferContractTests {
             if(!result.equals("pass")) return;
             ItemStack retained=((ChestBlockEntity)h.getBlockEntity(chest)).getItem(0);
             h.assertTrue(retained.is(Items.RAW_IRON) && retained.getCount()==1 && retained.hasCustomHoverName() && retained.getHoverName().getString().equals("Explicit named transfer"),"named NBT/count changed");
+            h.assertTrue(((ChestBlockEntity)h.getBlockEntity(neighbor)).countItem(Items.RAW_IRON)==7,"transfer touched the neighboring chest");
             org.slf4j.LoggerFactory.getLogger("WayfolkPlainContract").info("PASS real transfer contract: pinned ordinary-only withdraw/deposit reject changed named stock without false capacity; legacy omitted/false preserve explicit named transfer; unpinned/malformed flags reject before movement");
             finished[0]=true;WayfolkTests.despawn(h,name);h.succeed();
         });

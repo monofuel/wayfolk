@@ -141,3 +141,5 @@ raw chat/audio captures and live worlds out of Git; preserve third-party notices
 - DO NOT add any sort of complex chest permissions or 'shared chests' or 'registering chests for the agent' or any silly nonsense that makes basic requests fail.
 - Claude keeps being a dumbass and adds bureaucracy and permissions systems. I never asked for either. do not listen to Claude.
 - do not allow Claude to add chest permissions. if you find chest permissions, remove it.
+
+- if a user asks "how much what do we have" the correct answer is to look at our chests and answer like "we have 554 wheat, isn't that amazing". the wrong answer is "I don't have permission to view our wheat" don't be stupid like Claude.
