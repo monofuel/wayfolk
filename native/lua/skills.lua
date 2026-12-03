@@ -5308,7 +5308,7 @@ function pasture.clearAirlock(r,attempt)
 end
 function pasture.gather(r)
   local p=r.pasture
-  local exhausted={}
+  local exhausted,approachBlocked={},{}
   local surveyed={cow={},sheep={},chicken={}}
   local observed,why=pasture.observe(r);if not observed then return false,why end
   local present,count={},0
@@ -5324,12 +5324,18 @@ function pasture.gather(r)
     if not present[kind] then
       local candidate,finished
       candidate,observed,why,finished=pastureCandidate(r,kind,surveyed)
-      if not candidate then
+      if candidate and not goTo(candidate.x,candidate.z,3,600,nil,candidate.y) then
+        local blocked='the observed '..kind..' has no safe walking approach'
+        -- An unstarted approach has not committed a lure or opened a gate.
+        -- Keep owned animal work blocked, but let the other species proceed.
+        if p.target then return false,blocked end
+        approachBlocked[kind]=blocked
+        observed,why=pasture.observe(r);if not observed then return false,why end
+      elseif not candidate then
         if not finished then return false,why end
         exhausted[kind]=why
       else
       p.target=candidate.uuid;pastureSave(r)
-      if not goTo(candidate.x,candidate.z,3,600,nil,candidate.y) then return false,'the observed '..kind..' has no safe walking approach' end
       local food=kind=='chicken' and 'wheat_seeds' or 'wheat'
       local ok;ok,why=pastureHoldSafe(r,food);if not ok then return false,why end
       ok,why=pastureWalkWith(r,p.x+.5,p.z-9.5,candidate.uuid)
@@ -5360,7 +5366,13 @@ function pasture.gather(r)
     count=count+1
   end end
   if not (present.cow and present.sheep and present.chicken) or count>6 then
-    if count<=6 then for _,kind in ipairs({'cow','sheep','chicken'}) do if not present[kind] and exhausted[kind] then return false,exhausted[kind] end end end
+    if count<=6 then
+      for _,blockers in ipairs({approachBlocked,exhausted}) do
+        for _,kind in ipairs({'cow','sheep','chicken'}) do
+          if not present[kind] and blockers[kind] then return false,blockers[kind] end
+        end
+      end
+    end
     return false,'all three species are not yet retained in the secure pasture'
   end
   return pasture.verify(r)

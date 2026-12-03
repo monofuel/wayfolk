@@ -66,6 +66,12 @@ public class PastureRequestTests {
         run(h,gather,craft,outlying,outer,partial,false);
     }
     static void run(GameTestHelper h,boolean gather,boolean craft,boolean outlying,boolean outer,boolean partial,boolean sharedSearch) throws java.io.IOException {
+        run(h,gather,craft,outlying,outer,partial,sharedSearch,false);
+    }
+    static void unreachableCow(GameTestHelper h) throws java.io.IOException {
+        run(h,true,false,false,false,true,false,true);
+    }
+    private static void run(GameTestHelper h,boolean gather,boolean craft,boolean outlying,boolean outer,boolean partial,boolean sharedSearch,boolean unreachableCow) throws java.io.IOException {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) if(!outlying || (x>=4 && x<=14 && z>=1 && z<=14)) h.setBlock(x,0,z,Blocks.GRASS_BLOCK);
@@ -111,6 +117,19 @@ public class PastureRequestTests {
                 h.getLevel().addFreshEntity(animal);animals.add(animal);z+=3;
             }
         }
+        final net.minecraft.world.entity.animal.Cow isolatedCow;
+        if(unreachableCow) {
+            // A dry, visible island with a wide void between it and the pasture.
+            for(int x=16;x<=26;x++) for(int z=-5;z<=17;z++) for(int y=-4;y<=4;y++)
+                h.setBlock(x,y,z,Blocks.AIR);
+            for(int x=22;x<=25;x++) for(int z=0;z<=6;z++)
+                h.setBlock(x,0,z,Blocks.GRASS_BLOCK);
+            isolatedCow=net.minecraft.world.entity.EntityType.COW.create(h.getLevel());
+            isolatedCow.setNoAi(true);
+            var at=h.absoluteVec(new net.minecraft.world.phys.Vec3(23.5,1,3.5));
+            isolatedCow.moveTo(at.x,at.y,at.z);
+            h.getLevel().addFreshEntity(isolatedCow);
+        } else isolatedCow=null;
         String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'build_pasture',{items={},name='"+(outlying?"our shared base":"")+"'}) end return true end\n";
         // Controlled empty taught-place lookup, matching the native location
         // fixture; the physical test does not start a memory-provider service.
@@ -152,9 +171,12 @@ public class PastureRequestTests {
                 if(craft) org.slf4j.LoggerFactory.getLogger("WayfolkPastureRecipe").info("recipe blocked; namedSourceBoards={} namedSourceLogs={} actualCarried={}",stock.getItem(0).getCount(),stock.getItem(7).getCount(),folk.getInventory().items.stream().filter(s->s.hasCustomHoverName()).map(s->s.getItem()+":"+s.getCount()).toList());
                 h.fail("pasture blocked before enclosure: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));
             }
-            if(partial && state.equals("blocked") && !"true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];local n=0;for _ in pairs(r.pasture.animals) do n=n+1 end;return n==2 and r.error:find('free%-roaming cow')~=nil")))
-                h.fail("missing cow prevented actual partial-species collection: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));
-            if(state.equals("blocked") && ((gather && !partial) || !"true".equals(WayfolkTests.lua(name,"memory.get('requests')[1].error:find('no safely reachable free',1,true)~=nil")))) {
+            String blockedReason=state.equals("blocked")?WayfolkTests.lua(name,"memory.get('requests')[1].error"):"";
+            String expectedBlocker=unreachableCow?"the observed cow has no safe walking approach":"no safely reachable free";
+            if(partial && state.equals("blocked") && (!blockedReason.contains(expectedBlocker) ||
+                    !"true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];local n=0;for _ in pairs(r.pasture.animals) do n=n+1 end;return n==2"))))
+                h.fail((unreachableCow?"unreachable cow":"missing cow")+" prevented actual partial-species collection: "+blockedReason);
+            if(state.equals("blocked") && ((gather && !partial) || !blockedReason.contains(expectedBlocker))) {
                 if(gather) report(name,animals,"terminal blocked");
                 h.fail("pasture stopped before its missing-animal boundary: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));
             }
@@ -165,6 +187,11 @@ public class PastureRequestTests {
                 for(var animal:animals) {
                     h.assertTrue(animal.getX()<h.absolutePos(new BlockPos(5,1,0)).getX(),"staged animal entered before actual leading");
                     animal.setNoAi(false);
+                }
+                if(isolatedCow!=null) {
+                    h.assertTrue(folk.hasLineOfSight(isolatedCow) && folk.distanceTo(isolatedCow)<24,
+                        "isolated cow was outside the ordinary visible livestock observation");
+                    isolatedCow.setNoAi(false);
                 }
                 released[0]=true;
             }
@@ -184,13 +211,19 @@ public class PastureRequestTests {
             h.assertTrue(reload[0] && WayfolkTests.reloaded(h,folk,before),"mid-enclosure reload not committed");
             if(gather) {
                 h.assertTrue(finalReload[0] && WayfolkTests.reloaded(h,folk,finalGeneration[0]),"final native reload not committed");
-                String terminal=partial?"r.status=='blocked' and not r.pasture.complete and r.pasture.search.cow.next==9 and r.error:find('free%-roaming cow')~=nil":"r.status=='done' and r.pasture.complete";
+                String terminal=unreachableCow?"r.status=='blocked' and not r.pasture.complete and not r.pasture.target and r.pasture.search.cow.next==1":
+                    partial?"r.status=='blocked' and not r.pasture.complete and r.pasture.search.cow.next==9 and r.error:find('free%-roaming cow')~=nil":"r.status=='done' and r.pasture.complete";
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];return "+terminal+" and memory.get('__transfer')==nil and memory.get('pasture_luring')==nil")),"actual partial/all-species terminal state not retained");
                 if(partial) h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];local b=settlement.get().buildings[r.buildingId];local e=settlement.endpoints()[r.buildingId];return b.state=='shell' and b.pastureRequest==r.id and e and e.x==b.entrance.x and e.z==b.entrance.z and not r.pasture.complete")),"actual verified enclosure is not available for its separate access road");
                 h.assertTrue(baits.contains("wheat") && baits.contains("wheat_seeds"),"both actual vanilla lure items were not held");
                 for(var animal:animals) {
                     var pos=h.relativeVec(animal.position());
                     h.assertTrue(animal.isAlive() && animal.getHealth()==animal.getMaxHealth() && !animal.isLeashed() && pos.x>5 && pos.x<12 && pos.z>2 && pos.z<14,"actual staged animal not retained unharmed within the secure enclosure");
+                }
+                if(isolatedCow!=null) {
+                    var cow=h.relativeVec(isolatedCow.position());
+                    h.assertTrue(isolatedCow.isAlive() && cow.x>=22 && isolatedCow.getHealth()==isolatedCow.getMaxHealth() && !isolatedCow.isLeashed(),
+                        "isolated cow was disturbed or brought into the pasture");
                 }
             } else h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status=='blocked' and r.pasture and r.pasture.enclosed and r.error:find('no safely reachable free',1,true)~=nil and not r.pasture.complete and r.source and r.materials[r.pasture.wood..'_fence'].used==31")),"no durable truthful missing-animal state after real construction");
             if(sharedSearch) {
@@ -224,7 +257,7 @@ public class PastureRequestTests {
                 if(outer) h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];return #r.siteSurvey>5 and #r.siteSurvey<=13 and (r.pasture.x+.5-r.target.x)^2+(r.pasture.z+.5-r.target.z)^2<=48^2")),"outer site lost original anchor or exceeded bounded survey");
             }
             org.slf4j.LoggerFactory.getLogger("WayfolkPastureRequest").info("actual ordinary pasture request gather={};31fences6gates1chest, verified feed, originalraw2/workingseed8/customfences2+2/log16 conserved; mid-enclosure reload; full vanilla staged-animal luring/native reload or explicit missing-animal blocker",gather);
-            if(partial) org.slf4j.LoggerFactory.getLogger("WayfolkPasturePartialSpecies").info("actual staged sheep+chicken retained alive/unleashed inside closed pen after save+native reload; cow absent/search8 retained, SAME request blocked not Done; both vanilla bait types and quantity/custom custody verified");
+            if(partial) org.slf4j.LoggerFactory.getLogger("WayfolkPasturePartialSpecies").info("actual staged sheep+chicken retained alive/unleashed inside closed pen after save+native reload; cow {}; SAME request blocked; both vanilla bait types and quantity/custom custody verified",unreachableCow?"on a visible unreachable island":"absent after retained search8");
             WayfolkTests.despawn(h,name);
         });
     }

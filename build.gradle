@@ -197,6 +197,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_portal_restock/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_pasture_unreachable/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_rehearsal/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
@@ -944,7 +947,7 @@ tasks.register('testPastureSpecies', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_pasture_species_r95.nim', 'sheep'
 }
 tasks.register('testPastureSpeciesControls', Exec) {
-    commandLine 'bash', '-c', 'for mode in chicken empty protected unavailable population; do nim r native/tests/test_pasture_species_r95.nim "$mode" || exit $?; done'
+    commandLine 'bash', '-c', 'for mode in chicken empty protected unavailable population unreachable_cow owned_cow; do nim r native/tests/test_pasture_species_r95.nim "$mode" || exit $?; done'
 }
 tasks.named('check') { dependsOn 'testPastureSpecies', 'testPastureSpeciesControls' }
 

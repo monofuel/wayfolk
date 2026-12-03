@@ -22,6 +22,7 @@ pasture.plan=function(r)
  if not r.pasture then
   r.pasture={x=0,y=64,z=0,cells={},enclosed=true,animals={},feed={wheat=8,wheat_seeds=8},search={cow={next=9,observed={{x=-8,y=64,z=0}}}}}
   if scenario=='chicken' then r.pasture.search.sheep={next=9,observed={{x=8,y=64,z=0}}} end
+  if scenario=='owned_cow' then r.pasture.target='observed-cow' end
   r.buildingId='pasture_'..r.id;pasture.save(r)
  end
  return true
@@ -38,6 +39,10 @@ pasture.observe=function()
  elseif scenario~='empty' then
   animals[1]={uuid='free-later-species',type=scenario=='chicken' and 'chicken' or 'sheep',x=8,y=64,z=0,distance=8,visible=true,named=false,leashed=false,passenger=false,baby=false,inLove=false}
   if scenario=='protected' then animals[2]={uuid='protected-cow',type='cow',x=0,y=64,z=0,distance=1,visible=true,named=true,leashed=false,passenger=false,baby=false,inLove=false} end
+  if scenario=='unreachable_cow' or scenario=='owned_cow' then
+   animals[2]={uuid='observed-cow',type='cow',x=12,y=64,z=0,distance=12,visible=true}
+   animals[3]={uuid='free-chicken',type='chicken',x=-8,y=64,z=0,distance=8,visible=true}
+  end
  end
  return {animals=animals}
 end
@@ -82,6 +87,10 @@ elseif scenario=='protected' then
  assert(approachCalls==1 and r.error:find('protected animal',1,true),'protected group did not remain a hard refusal')
 elseif scenario=='population' then
  assert(approachCalls==0 and pathQueries==0 and r.error:find('modest population',1,true),'modest population limit changed')
+elseif scenario=='unreachable_cow' then
+ assert(approachCalls==3 and pathQueries==0 and not r.pasture.target and r.error:find('observed cow has no safe walking approach',1,true),'a refused initial approach prevented independent species work')
+elseif scenario=='owned_cow' then
+ assert(approachCalls==1 and pathQueries==0 and r.pasture.target=='observed-cow' and r.error:find('observed cow has no safe walking approach',1,true),'an already-owned animal approach was abandoned or another lure started')
 else
  assert(approachCalls==0 and pathQueries==0 and not r.pasture.search.sheep and r.error:find('unavailable',1,true),'unavailable observation became fabricated absence')
 end
