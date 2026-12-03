@@ -502,5 +502,55 @@ for (mode, reason) in [("unknown","cooking state is unknown"),("unlit","out of b
   else:
     check("memory.get('autopilot').plan[1].smelt.recoveryUntilAt==nil")
 echo "PASS furnace recovery refuses unknown, fuel-starved, stalled and expired observations without rewriting receipts"
+
+const ReplacementStubs="""
+local mode=memory.get('replacement_fixture')
+local made,extracted=nil,false
+crafting.canonical=function(item) return item end
+inspectInventory=function()
+ local items={{slot=0,item='cobblestone',count=64,custom=true},
+              {slot=1,item='stick',count=2,custom=false},{slot=2,item='oak_planks',count=3,custom=false}}
+ if mode~='named_only' then items[#items+1]={slot=3,item='cobblestone',count=3,custom=false} end
+ if made then items[#items+1]={slot=4,item=made,count=1,custom=false,damage=0,maxDamage=59} end
+ if extracted then items[#items+1]={slot=5,item='raw_iron',count=1,custom=false} end
+ return {items=items}
+end
+findCraftingTable=function() return {x=0,y=64,z=0} end
+lookupRecipe=function(item)
+ if item~='wooden_pickaxe' and item~='stone_pickaxe' then return {complete=true,recipes={}} end
+ local head={constraint={item=item=='wooden_pickaxe' and 'oak_planks' or 'cobblestone'},candidates={}}
+ local handle={constraint={item='stick'},candidates={}}
+ return {complete=true,recipes={{id=item,type='minecraft:crafting',output_count=1,
+  ingredients_complete=true,requires_crafting_table=true,slots={head,head,head,handle,handle}}}}
+end
+crafting.make=function(item,count,plan)
+ assert(count==1 and plan.use.stick==2 and (plan.use.oak_planks or plan.use.cobblestone)==3)
+ made=item;replacementMade=item;return true
+end
+mining.carriedTool=function() return made end
+goalSkills.extract=function(_,step,_,_,prepare)
+ local allowed=mode=='wood_only' and {'wooden_pickaxe'} or mining.prospectTools
+ local ok,why=prepare(allowed)
+ if ok then extracted=true;step.harvested=1 end
+ return ok,why
+end
+local step={item='raw_iron',count=1,target=1}
+if mode=='pending' then step.tools={wooden_pickaxe={item='wooden_pickaxe',target=1,count=1}} end
+memory.set('autopilot',{id=42,key='intent:autopilot:42',goal='Mine one raw iron',phase='paused',
+ action='mine_resource',origin={x=0,y=64,z=0},index=1,plan={step}})
+autopilotControl('resume','')
+"""
+for (mode, tool) in [("ordinary","stone_pickaxe"),("named_only","wooden_pickaxe"),
+    ("pending","wooden_pickaxe"),("wood_only","wooden_pickaxe")]:
+  doAssert setPolicy("Pilot",PilotPolicy)==""
+  discard lua("memory.set('replacement_fixture','" & mode & "')")
+  discard lua(ReplacementStubs)
+  for _ in 0..<10:
+    step()
+    if lua("memory.get('autopilot').phase") in ["done","blocked"]:break
+  check("local r=memory.get('autopilot'); local s=r.plan[1]; return r.phase=='done' and r.id==42 and " &
+    "s.item=='raw_iron' and s.count==1 and s.harvested==1 and replacementMade=='" & tool & "'")
+echo "PASS mining replacement uses a feasible admitted recipe while retaining owned prerequisites"
+
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"

@@ -353,6 +353,19 @@ public final class AutopilotClientRehearsal {
             } else if(stage==80) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary acquisition: "+pilot.detail()+" "+pilot.view());
                 check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"acquisition switched accepted goal");
+                if(Boolean.getBoolean("wayfolk.autopilot.toolReplacement") &&
+                    MC.player.getInventory().items.stream().anyMatch(s->s.is(Items.STONE_PICKAXE)&&s.getDamageValue()>0)) {
+                    var task=pilot.view().getAsJsonObject("task");
+                    var dig=task.getAsJsonObject("searches").getAsJsonObject("raw_iron").getAsJsonObject("dig");
+                    if(dig.has("pending")&&!dig.get("pending").isJsonNull()) return;
+                    check(count(Items.WOODEN_PICKAXE)==3&&count(Items.STONE_PICKAXE)==1&&count(Items.IRON_PICKAXE)==0,
+                        "the saved wooden recipe, replacement quantity or original output changed");
+                    check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName())
+                        .mapToInt(s->s.getCount()).sum()==2,"the replacement spent named stone");
+                    pilot.takeControl();
+                    Files.writeString(OUTPUT,"PASS original mining goal resumed, retained wooden recipe completed, then a fresh stone replacement used in survival\n"+pilot.view());
+                    MC.stop();stage=99;return;
+                }
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.IRON_PICKAXE)==1 && count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==0,"fresh iron processing and output missing");
                 var task=pilot.view().getAsJsonObject("task");
