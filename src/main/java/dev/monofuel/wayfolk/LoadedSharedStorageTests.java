@@ -232,6 +232,7 @@ public class LoadedSharedStorageTests {
         // Outside ordinary interaction range, but in the bot's loaded chunk.
         BlockPos distant = a.above(28), loot = new BlockPos(10, 1, 4);
         h.setBlock(distant, Blocks.CHEST);
+        h.setBlock(distant.above(), Blocks.AIR);
         ((Container) h.getBlockEntity(distant)).setItem(0, new ItemStack(Items.DIAMOND_PICKAXE));
         h.setBlock(loot, Blocks.CHEST);
         var lootChest = (ChestBlockEntity) h.getBlockEntity(loot);
@@ -253,6 +254,8 @@ public class LoadedSharedStorageTests {
         player.setPos(start.x, start.y, start.z + 1);
         long[] token = {0};
         h.runAfterDelay(3, () -> {
+            h.assertTrue(FolkPlayer.containerAt(h.getLevel(),h.absolutePos(distant)) != null,
+                "the distant fixture chest is not normally accessible");
             token[0] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_chests", "{\"item\":\"pickaxes\"}");
             ReloadCoordinator.privateChat(name, player.getId(), player.getGameProfile().getName(),
                 "How many pickaxes do we have?", player.getUUID().toString());
