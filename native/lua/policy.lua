@@ -1133,6 +1133,12 @@ local CRAFT_NOTICES={
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
 local function planCraft(request,output,needed,supplies)
+  if output.metalPreparation and output.metalPreparation.field then
+    local ok,why=goalSkills.fieldMetalInputs(request,output,supplies,saveRequest)
+    if ok then return planCraft(request,output,needed,storage.census(true)) end
+    output.blocked=why
+    return nil
+  end
   if not tools.observe() then
     output.blocked="carried ingredient metadata is unavailable"
     output.notice="I couldn't check my carried ingredients"
@@ -1245,7 +1251,7 @@ local function planCraft(request,output,needed,supplies)
       return planCraft(request,output,needed,supplies)
     end
     output.missing=plan.missing
-    output.blocked="missing ingredients"
+    output.blocked=output.metalPreparation and output.metalPreparation.field and output.preparationBlocker or "missing ingredients"
   else
     return plan,available,supplies
   end

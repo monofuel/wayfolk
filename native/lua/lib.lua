@@ -1632,7 +1632,7 @@ function goalSkills.reservePosts(item,observed)
 end
 function goalSkills.reservationSnapshot()
   local observed={byItem={},posts={}}
-  for _,key in ipairs({'requests','__job','background_job','metal_batch','survival_weapon','survival_food',
+  for _,key in ipairs({'requests','__job','background_job','metal_batch','field_metal_batches','survival_weapon','survival_food',
       'sugar_cane_harvest','settlement','storage_balance','storage_expansion','surface_stone_batch'}) do
     observed[key]=memory.get(key)
   end
@@ -1961,8 +1961,15 @@ end
 -- Prepare observed missing recipe inputs through owned furnace/acquisition
 -- skills. They remain prerequisites of the same finished-output receipt.
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
+  local work=output.metalPreparation
+  if work and work.field then return goalSkills.fieldMetalInputs(request,output,supplies,persist) end
   local pending=memory.get('metal_batch')
-  if pending and pending.requestId and pending.requestId~=request.id then return false end
+  local workshop=settlement.get().buildings.workshop
+  local hasStation=memory.get('furnace') or memory.get('house') or workshop and workshop.plan and
+    (workshop.state=='shell' or workshop.state=='complete')
+  if hasStation and not output.fieldFurnace and pending and pending.requestId and pending.requestId~=request.id then
+    return false
+  end
   if output.metalAcquisition and not output.metalAcquisition.returned then
     local ok,why=goalSkills.acquireResource(request,output,nil,nil,persist)
     if not ok then output.preparationBlocker=why;persist(request) end
@@ -1985,6 +1992,13 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
     local ingot=names[1]
     if ingot then
       local limit=math.min(8,part.count)
+      if not hasStation or output.fieldFurnace then
+        local station=output.fieldFurnace
+        output.metalPreparation={item=ingot,count=limit,field=true,prior=output.ingredientReserve or {},
+          station=station,furnace=station and station.cell}
+        persist(request)
+        return goalSkills.fieldMetalInputs(request,output,supplies,persist)
+      end
       output.metalPreparation={item=ingot,count=limit};persist(request)
       local ok,why,batches=smeltSuppliedMetals(ingot,nil,limit)
       if not ok then output.preparationBlocker=why;persist(request);return false,why end
@@ -2793,7 +2807,7 @@ end
 local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,
   stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
 
-local function fieldStationGround(c)
+local function fieldStationGround(c,expected)
   if settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then return nil end
   for _,p in ipairs(players or {}) do
     if (p.x-c.x-.5)^2+(p.z-c.z-.5)^2<1 and math.abs(p.y-c.y)<2 then return nil end
@@ -2801,8 +2815,56 @@ local function fieldStationGround(c)
   local block=inspectBlock(c.x,c.y,c.z)
   local above=inspectBlock(c.x,c.y+1,c.z)
   local floor=inspectBlock(c.x,c.y-1,c.z)
-  if block and block.block=='air' and above and above.block=='air' and
+  if block and block.block==(expected or 'air') and above and above.block=='air' and
       floor and GOAL_GROUND[floor.block] and floor.fluidAdjacent==false and not floor.fallingAbove then return floor.block end
+end
+
+local function findFieldStation(label)
+  local stand=goalPoint()
+  if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
+    return nil,'a field '..label..' needs observed level ground'
+  end
+  local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
+  local site=Site.new()
+  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil,'the field '..label..' surroundings are unavailable' end
+  for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2}}) do
+    local cell={x=x+d[1],y=y,z=z+d[2]}
+    local floor=fieldStationGround(cell)
+    if floor and placementFrom(site,stand.x,stand.y+1.27,stand.z,cell.x,y,cell.z,nil,true,true) then
+      return {cell=cell,floor=floor,stand=stand}
+    end
+  end
+  return nil,'there is no empty unprotected ground nearby for a field '..label
+end
+
+local function placeFieldStation(work,item,label,retained,reserve,confirm)
+  local c,p=work.cell,work.stand
+  if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the retained field '..label..' approach is blocked' end
+  local site=Site.new()
+  if not site:scan(c.x-3,c.y-1,c.z-3,c.x+3,c.y+2,c.z+3) or fieldStationGround(c)~=work.floor or
+      not placementFrom(site,me.x,me.y+1.27,me.z,c.x,c.y,c.z,nil,true,true) then
+    return false,'the field '..label..' has no safe placement face from the retained approach'
+  end
+  local slot,why=goalSkills.plainSlot(item)
+  if not slot then return false,why end
+  local have=tools.observe() and crafting.plainCount(item)
+  if type(have)~='number' or have<=retained(item) then return false,'no ordinary unreserved field '..label..' is confirmed' end
+  work.pending={before=have};reserve({[item]=1})
+  local function verify(selected)
+    if fieldStationGround(c)~=work.floor or not tools.observe() or crafting.plainCount(item)~=have or have<=retained(item) then return false end
+    for _,s in ipairs(inventory) do
+      if s.slot==selected and s.item==item then
+        local meta=tools.carried(s)
+        return meta and meta.custom==false
+      end
+    end
+    return false
+  end
+  local placed=placeAt(site,c.x,c.y,c.z,'^'..item..'$',{slot=slot,belowOnly=true,verify=verify})
+  local seen=inspectBlock(c.x,c.y,c.z)
+  local count=tools.observe() and crafting.plainCount(item)
+  if placed and seen and seen.block==item and count==have-1 then return confirm() end
+  return false,'the field '..label..' placement is awaiting confirmation'
 end
 
 -- An ordinary field table is one prerequisite of this accepted output. The
@@ -2815,22 +2877,11 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
     for _,f in ipairs(workshop and workshop.furniture or {}) do
       if f.item=='crafting_table' then return false,'the registered workshop table cannot be restored safely' end
     end
-    local stand=goalPoint()
-    if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
-      return false,'a field table needs observed level ground'
-    end
-    local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
-    local site=Site.new()
-    if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return false,'the field table surroundings are unavailable' end
-    for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2}}) do
-      local cell={x=x+d[1],y=y,z=z+d[2]}
-      local floor=fieldStationGround(cell)
-      if floor and placementFrom(site,stand.x,stand.y+1.27,stand.z,cell.x,y,cell.z,nil,true,true) then
-        work={cell=cell,floor=floor,stand=stand,prior=output.ingredientReserve or {},bench={item='crafting_table'}}
-        output.fieldStation=work;persist(request);break
-      end
-    end
-    if not work then return false,'there is no empty unprotected ground nearby for a field table' end
+    local why
+    work,why=findFieldStation('table')
+    if not work then return false,why end
+    work.prior,work.bench=output.ingredientReserve or {},{item='crafting_table'}
+    output.fieldStation=work;persist(request)
   end
   local c,bench=work.cell,work.bench
   local item='crafting_table'
@@ -2892,33 +2943,107 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
       if not ok then return false,why end
     end
   end
-  local p=work.stand
-  if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the retained field table approach is blocked' end
-  local site=Site.new()
-  if not site:scan(c.x-3,c.y-1,c.z-3,c.x+3,c.y+2,c.z+3) or fieldStationGround(c)~=work.floor or
-      not placementFrom(site,me.x,me.y+1.27,me.z,c.x,c.y,c.z,nil,true,true) then
-    return false,'the field table has no safe placement face from the retained approach'
+  return placeFieldStation(work,item,'table',retained,reserve,confirm)
+end
+
+function goalSkills.fieldMetalInputs(request,output,supplies,persist)
+  local work=output.metalPreparation
+  local key=tostring(request.id)..':'..output.item
+  local function save() persist(request) end
+  local function fail(why)
+    output.preparationBlocker=why;save()
+    return false,why
   end
-  local slot,why=goalSkills.plainSlot(item)
-  if not slot then return false,why end
-  have=tools.observe() and crafting.plainCount(item)
-  if type(have)~='number' or have<=retained(item) then return false,'no ordinary unreserved field table is confirmed' end
-  work.pending={before=have};reserve({[item]=1})
-  local function verify(selected)
-    if fieldStationGround(c)~=work.floor or not tools.observe() or crafting.plainCount(item)~=have or have<=retained(item) then return false end
-    for _,s in ipairs(inventory) do
-      if s.slot==selected and s.item==item then
-        local meta=tools.carried(s)
-        return meta and meta.custom==false
+  if work.finished then
+    storage.saveMetalBatch(key,nil)
+    output.metalPreparation=nil;save()
+    return true
+  end
+  local batch=storage.metalBatch(key)
+  if batch and batch.owner~=request.id then return fail('the retained field batch belongs to another request') end
+  if not batch then
+    local why
+    local station=work.station
+    if not station then
+      station,why=findFieldStation('furnace')
+      if not station then return fail(why) end
+      work.station=station;save()
+    end
+    local recipe
+    recipe,why=storage.fieldMetalRecipe(work.item,work.count,supplies,key)
+    if not recipe then return fail(why) end
+    local function retained(name)
+      return math.max(storage.reserved(name,request.id),storage.requestedOutstanding(name,true,request.id))+(work.prior[name] or 0)
+    end
+    local function reserve(remaining)
+      local held={}
+      for name,n in pairs(work.prior) do held[name]=n end
+      for name,n in pairs(remaining or {}) do held[name]=(held[name] or 0)+n end
+      output.ingredientReserve=held;save()
+    end
+    local function confirm()
+      work.furnace=station.cell;station.pending=nil;reserve()
+      return true
+    end
+    local c=station.cell
+    if not work.furnace and station.pending then
+      local seen=inspectBlock(c.x,c.y,c.z)
+      local have=tools.observe() and crafting.plainCount('furnace')
+      if seen and seen.block=='furnace' and have==station.pending.before-1 then
+        confirm()
+      elseif not seen or seen.block~='air' or have~=station.pending.before then
+        return fail('the retained field furnace placement cannot be confirmed')
       end
     end
-    return false
+    if not work.furnace then
+      if fieldStationGround(c)~=station.floor then return fail('the retained field furnace site changed') end
+      local have=tools.observe() and crafting.plainCount('furnace')
+      if type(have)~='number' then return fail('ordinary furnace inventory is unavailable') end
+      if have<=retained('furnace') then
+        local budget={}
+        for _,s in ipairs(inventory) do
+          local meta=tools.carried(s)
+          if meta and meta.custom==false then budget[s.item]=(budget[s.item] or 0)+s.count end
+        end
+        for name,s in pairs(supplies) do budget[name]=(budget[name] or 0)+s.count end
+        for name,n in pairs(budget) do budget[name]=math.max(0,n-retained(name)) end
+        local chain=goalSkills.recipePlan('furnace',1,budget)
+        local step=chain and #chain==1 and chain[1]
+        if not step or step.gather then return fail('the field furnace needs ordinary unreserved recipe materials') end
+        local ok
+        ok,why=crafting.make('furnace',countItem('^furnace$')+1,step,supplies,reserve,true,retained,true)
+        if not ok then return fail(why) end
+      end
+      local ok
+      ok,why=placeFieldStation(station,'furnace','furnace',retained,reserve,confirm)
+      if not ok then return fail(why) end
+    end
+    local seen=inspectBlock(c.x,c.y,c.z)
+    if fieldStationGround(c,'furnace')~=station.floor or not seen or not seen.items or #seen.items>0 or
+        ((seen.burnTicks or 0)>0 and not output.fieldFurnace) then
+      return fail('the retained field furnace is unavailable or already in use')
+    end
+    recipe,why=storage.fieldMetalRecipe(work.item,work.count,{},key)
+    if not recipe then return fail(why) end
+    recipe.furnace=c;recipe.floor=station.floor;recipe.owner=request.id
+    storage.saveMetalBatch(key,recipe)
   end
-  local placed=placeAt(site,c.x,c.y,c.z,'^crafting_table$',{slot=slot,belowOnly=true,verify=verify})
-  local seen=inspectBlock(c.x,c.y,c.z)
-  local count=tools.observe() and crafting.plainCount(item)
-  if placed and seen and seen.block==item and count==have-1 then return confirm() end
-  return false,'the field table placement is awaiting confirmation'
+  local ok,why=smeltSuppliedMetals(work.item,nil,work.count,key)
+  if not ok then return fail(why) end
+  batch=storage.metalBatch(key)
+  if not batch or batch.collected<=0 or batch.remaining~=0 then return fail('field furnace output is not confirmed') end
+  local held={}
+  for name,n in pairs(work.prior) do held[name]=n end
+  held[batch.output]=(held[batch.output] or 0)+batch.collected
+  output.ingredientReserve=held
+  output.fieldFurnace=work.station
+  output.preparationBlocker=nil
+  -- Record the released batch before removing the transfer state. Re-entry
+  -- can repeat this assignment without granting another batch of ingots.
+  work.finished=batch.collected;save()
+  storage.saveMetalBatch(key,nil)
+  output.metalPreparation=nil;save()
+  return true
 end
 
 local function confirmedStructureSupply(material,have)
@@ -3871,6 +3996,467 @@ end
 
 -- Shared stock observations and staged workshop supplies.
 storage = {}
+
+function storage.furnaceFuelUnits(item)
+  local units=({coal=8,charcoal=8,stick=0.5,lava_bucket=100,blaze_rod=12})[item]
+  if item:match("_planks$") or item:match("_log$") or item:match("_wood$") then return 1.5 end
+  return units
+end
+
+function storage.metalBatch(key)
+  if not key then return memory.get("metal_batch") end
+  return (memory.get("field_metal_batches") or {})[key]
+end
+
+function storage.saveMetalBatch(key,batch)
+  if not key then memory.set("metal_batch",batch);return end
+  local batches=memory.get("field_metal_batches") or {}
+  batches[key]=batch
+  memory.set("field_metal_batches",next(batches) and batches or nil)
+end
+
+local function metalHeld(batch,item)
+  if not batch then return 0 end
+  local n=0
+  if batch.input==item then n=n+(batch.inputRemaining or 0) end
+  if batch.fuel==item then n=n+(batch.fuelRemaining or 0) end
+  if batch.output==item then n=n+(batch.collected or 0) end
+  return n
+end
+
+function storage.fieldMetalReserved(item,exceptRequest,observed)
+  local n=0
+  for _,batch in pairs(goalSkills.reserveState("field_metal_batches",observed) or {}) do
+    if exceptRequest~=batch.owner then n=n+metalHeld(batch,item) end
+  end
+  return n
+end
+
+-- Only a confirmed field furnace and its own ordinary batch participate.
+-- Unexpected slots, quantities or terrain leave the retained custody intact.
+local function fieldMetalView(batch)
+  local c=batch.furnace
+  if fieldStationGround(c,"furnace")~=batch.floor then return nil,"the retained field furnace site changed" end
+  local seen,why=inspectBlock(c.x,c.y,c.z)
+  if not seen or seen.block~="furnace" or not seen.items then return nil,why or "cannot inspect the retained field furnace" end
+  local live,fuel=0,nil
+  for _,s in ipairs(seen.items) do
+    if s.custom~=false then return nil,"the field furnace contains protected or unverified items" end
+    if s.slot==0 and s.item==batch.input or s.slot==2 and s.item==batch.output then
+      live=live+s.count
+    elseif s.slot==1 and s.item==batch.fuel and s.count<=batch.fuelCount-(batch.fuelRemaining or 0) then
+      fuel=s
+    else
+      return nil,"the field furnace contents changed; I preserved the pending batch"
+    end
+  end
+  if live~=batch.remaining then return nil,"the field furnace quantity changed; I preserved the pending batch" end
+  return seen,nil,fuel
+end
+
+function storage.metalTransfer(operation,target,item,direction,count,slot,fromSlot,key)
+  local ok,reason=jobs.resolveTransfer()
+  if not ok then return 0,reason end
+  local batch=assert(storage.metalBatch(key))
+  local delivered=0
+  if batch.requestId then
+    for _,request in ipairs(memory.get("requests") or {}) do
+      if request.id==batch.requestId then delivered=request.delivered or 0 end
+    end
+  end
+  local verify
+  if key then
+    verify=function()
+      local seen,why=fieldMetalView(batch)
+      if not seen then return nil,why end
+      if direction=="deposit" and (storage.smeltAvailable(item,key) or 0)<count then
+        return nil,"the required ordinary supplies are no longer free"
+      end
+      return seen
+    end
+  elseif operation=="load" or operation=="fuel" then verify=function() return storage.checkFurnaceFuel(target) end end
+  return jobs.transfer("metal",target,item,direction,count,slot,
+    {key=key,operation=operation,remaining=batch.remaining,collected=batch.collected or 0,
+      inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true,verify)
+end
+
+local function metalRetained(item,key)
+  local retained=storage.requestedOutstanding(item,true)
+  if key then retained=retained-metalHeld(storage.metalBatch(key),item)+storage.workshopReserved(item) end
+  return retained
+end
+
+function storage.smeltAvailable(item,key)
+  local observed,reason=tools.observe()
+  if not observed then return nil,reason end
+  local plain=mining.plainCount(item)
+  if plain==nil then return nil,"carried metal metadata is unavailable" end
+  return math.max(0,plain-metalRetained(item,key))
+end
+
+function storage.depositMetal(operation,target,item,count,slot,key)
+  local total=0
+  for _=1,#inventory do
+    if total>=count then break end
+    local available,reason=storage.smeltAvailable(item,key)
+    if available==nil then return total,reason end
+    local chosen=storage.plainStack(item)
+    if not chosen or available<=0 then break end
+    local moved,why=storage.metalTransfer(operation,target,item,"deposit",math.min(count-total,available,chosen.count),slot,chosen.slot,key)
+    total=total+moved
+    if why or moved==0 then return total,why end
+  end
+  return total
+end
+
+function storage.ordinaryMetalOutput(output)
+  return output.item:match("_ingot$") and output.custom==false and
+    type(output.count)=="number" and output.count>0
+end
+
+-- Existing furnace output is not this request's newly smelted delivery.
+-- Persist its exact storage obligation BEFORE the existing owned transfer.
+function storage.startMetalOutput(furnace,output)
+  if not storage.ordinaryMetalOutput(output) then
+    return nil,"the furnace has custom or unverified output; I left it in place"
+  end
+  local batch={furnace=furnace,output=output.item,remaining=output.count,
+    collected=0,inputRemaining=0,fuelRemaining=0,startup=true}
+  memory.set("metal_batch",batch)
+  return batch
+end
+
+function storage.checkFurnaceFuel(furnace)
+  local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
+  if not seen then return nil,reason or "cannot inspect furnace fuel" end
+  local fuel
+  for _,stack in ipairs(seen.items or {}) do
+    if stack.slot==0 and stack.custom~=false then return nil,storage.protectedFurnaceInput end
+    if stack.slot==1 then fuel=stack end
+  end
+  if fuel and fuel.custom~=false then return nil,"the furnace has custom or unverified fuel; I left it in place" end
+  return seen,nil,fuel
+end
+
+-- An ordinary incompatible fuel stack must burn naturally before a refill can
+-- enter its slot. Keep the owned input/transfer receipt while yielding.
+function storage.metalHeatSufficient(seen,count)
+  local cook=(seen.cookTotalTicks or 0)>0 and seen.cookTotalTicks or 200
+  local progress=0
+  for _,stack in ipairs(seen.items or {}) do
+    if stack.slot==0 then progress=seen.cookTicks or 0 end
+  end
+  return (seen.burnTicks or 0)+(seen.storedFuelTicks or 0)>=count*cook-progress
+end
+
+function storage.fuelMetalBatch(furnace,key)
+  local batch=assert(storage.metalBatch(key))
+  local deadline=tick+300*batch.remaining+200
+  while tick<deadline do
+    local seen,reason,fuel
+    if key then seen,reason,fuel=fieldMetalView(batch)
+    else seen,reason,fuel=storage.checkFurnaceFuel(furnace) end
+    if not seen then return false,reason end
+    if storage.metalHeatSufficient(seen,batch.remaining) then
+      batch.fuelRemaining=0
+      storage.saveMetalBatch(key,batch)
+      return true
+    end
+    if fuel and fuel.item~=batch.fuel then
+      for _,stack in ipairs(seen.items or {}) do
+        if stack.slot==2 and stack.item==batch.output and stack.custom==false and stack.count>=batch.remaining then
+          batch.fuelRemaining=0
+          storage.saveMetalBatch(key,batch)
+          return true
+        end
+      end
+    end
+    if not fuel or fuel.item==batch.fuel then
+      local available,why=storage.smeltAvailable(batch.fuel,key)
+      if available==nil then return false,why end
+      if not key then storage.fetchSmeltInput({batch.fuel},math.max(0,batch.fuelRemaining-available),storage.category(batch.fuel)) end
+      if not key and batch.fuel:match("_planks$") then
+        local ready,error=storage.prepareWoodFuel(batch.fuel,batch.fuelRemaining)
+        if not ready then return false,error end
+      end
+      local _,error=storage.depositMetal("fuel",furnace,batch.fuel,batch.fuelRemaining,1,key)
+      batch=storage.metalBatch(key)
+      if error or batch.fuelRemaining>0 then return false,error or "cannot fuel the metal batch; input remains in the furnace" end
+      return true
+    end
+    if (seen.burnTicks or 0)<=0 and (seen.storedFuelTicks or 0)<=0 then
+      return false,"the furnace fuel slot contains unusable fuel; input remains in the furnace"
+    end
+    waitTicks(20)
+    jobs.checkpoint({phase="waiting for the metal fuel slot",furnace=furnace})
+  end
+  return false,"the metal fuel slot remains occupied; the pending batch is preserved"
+end
+
+-- A known carried batch needs no global absence proof from remote storage.
+function storage.carriedSmeltInput(names,key)
+  for _,name in ipairs(names) do
+    if countItem("^"..name.."$")>0 then
+      local available,why=storage.smeltAvailable(name,key)
+      if available==nil then return nil,nil,why end
+      if available>0 then return name,math.min(8,available) end
+    end
+  end
+end
+
+function storage.fieldMetalRecipe(output,limit,supplies,key)
+  local names={}
+  for item,result in pairs(storage.metalRecipes) do
+    if result==output then names[#names+1]=item end
+  end
+  table.sort(names)
+  local function available(item,count)
+    local carried,why=storage.smeltAvailable(item,key)
+    if carried==nil then return nil,why end
+    local shared=(supplies[item] or {}).count or 0
+    if carried<count and shared>0 then
+      local retained=metalRetained(item,key)
+      local plain=mining.plainCount(item)
+      local keep=math.max(0,retained-plain)
+      if shared<=keep then return carried end
+      local short=count-carried+keep
+      local _,_,blocked=storage.fetchSmeltInput({item},math.min(short,shared),storage.category(item))
+      carried,why=storage.smeltAvailable(item,key)
+      if carried==nil or carried==0 and blocked then return nil,why or blocked end
+    end
+    return carried
+  end
+  local item,amount,why=storage.carriedSmeltInput(names,key)
+  if item and amount<limit then
+    local n=available(item,limit)
+    amount=n and math.max(amount,n) or amount
+  elseif not item and not why then
+    for _,source in ipairs(names) do
+      local n,blocked=available(source,limit)
+      if n and n>0 then item,amount=source,n;break end
+      if blocked then why=blocked end
+    end
+  end
+  if not item then return nil,why or "need ordinary unreserved raw metal for the field furnace" end
+  amount=math.min(limit,amount)
+  for _,fuel in ipairs({"coal","charcoal"}) do
+    local need=math.ceil(amount/storage.furnaceFuelUnits(fuel))
+    local n,why=available(fuel,need)
+    if n==nil then return nil,why end
+    if n>=need then
+      return {input=item,output=output,inputRemaining=amount,remaining=0,
+        fuel=fuel,fuelCount=need,fuelRemaining=need,collected=0}
+    end
+  end
+  return nil,"need ordinary unreserved coal or charcoal to run the field furnace"
+end
+
+jobs.registerTransfer("metal",function(receipt,moved)
+  local p=receipt.payload
+  local batch=assert(storage.metalBatch(p.key),"metal transfer has no batch")
+  if p.operation=="load" then
+    assert(receipt.item==batch.input and receipt.direction=="deposit")
+    batch.remaining=p.remaining+moved
+    batch.inputRemaining=p.inputRemaining-moved
+  elseif p.operation=="fuel" then
+    assert(receipt.item==batch.fuel and receipt.direction=="deposit")
+    batch.fuelRemaining=p.fuelRemaining-moved
+  elseif p.operation=="collect" then
+    assert(receipt.item==batch.output and receipt.direction=="withdraw")
+    batch.remaining=p.remaining-moved
+    batch.collected=p.collected+moved
+  elseif p.operation=="store" then
+    assert(not p.key and receipt.item==batch.output and receipt.direction=="deposit")
+    batch.collected=p.collected-moved
+    if batch.requestId then
+      local requests=memory.get("requests") or {}
+      for _,request in ipairs(requests) do
+        if request.id==batch.requestId then
+          request.delivered=p.delivered+moved
+          if moved>0 then request.destination=receipt.target end
+        end
+      end
+      memory.set("requests",requests)
+    end
+  else error("unknown metal transfer operation") end
+  storage.saveMetalBatch(p.key,batch)
+end)
+
+local metalTransfer=storage.metalTransfer
+local carriedMetal=storage.smeltAvailable
+local metalDeposit=storage.depositMetal
+
+function smeltSuppliedMetals(wantedOutput, requestId,n,key)
+  n=goalSkills.smeltLimit(n);if not n then return false,"invalid limit" end
+  local resolved,transferError=jobs.resolveTransfer()
+  if not resolved then return false,transferError end
+  if wantedOutput and wantedOutput~="iron_ingot" and wantedOutput~="copper_ingot" and wantedOutput~="gold_ingot" then
+    return false,"unsupported supplied metal"
+  end
+  local batch=storage.metalBatch(key)
+  local furnace,reason
+  if key then
+    if not batch or batch.output~=wantedOutput then return false,"the retained field batch is unavailable" end
+    furnace=batch.furnace
+  else
+    if memory.get("charcoal_batch") then return false,"the furnace is finishing a charcoal batch" end
+    furnace,reason=ensureFurnace(memory.get("house"))
+  end
+  if not furnace then return false,reason end
+  if not batch then
+    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if not seen then return false,"cannot inspect the workshop furnace" end
+    local input,output,existingFuel
+    for _,stack in ipairs(seen.items or {}) do
+      if stack.slot==0 then input=stack elseif stack.slot==1 then existingFuel=stack elseif stack.slot==2 then output=stack end
+    end
+    if output then
+      batch,reason=storage.startMetalOutput(furnace,output)
+      if not batch then return false,reason end
+    end
+    if not batch then
+      if existingFuel and existingFuel.custom~=false then return false,"the furnace has custom or unverified fuel; I left it in place" end
+      local item,amount
+      if input then
+        if input.custom~=false then return false,storage.protectedFurnaceInput end
+        if not storage.metalRecipes[input.item] then return false,"the furnace is already processing another material" end
+        if wantedOutput and storage.metalRecipes[input.item]~=wantedOutput then
+          return false,"the furnace is processing a different metal"
+        end
+        item,amount=input.item,math.min(8,input.count)
+      else
+        local names={}
+        for name,outputName in pairs(storage.metalRecipes) do
+          if not wantedOutput or outputName==wantedOutput then names[#names+1]=name end
+        end
+        table.sort(names)
+        local carriedItem,carriedAmount,why=storage.carriedSmeltInput(names)
+        if why then return false,why end
+        item,amount=carriedItem,carriedAmount
+        if not item then
+          local why,code
+          item,amount,why,code=storage.fetchSmeltInput(names,n)
+          if why then return false,why,nil,code end
+          if not item then return true,nil,0,code end
+          local available,why=carriedMetal(item)
+          if available==nil then return false,why end
+          amount=math.min(amount,available)
+          if amount==0 then return false,"need unreserved plain supplied smelting materials" end
+        end
+      end
+      amount=math.min(n,amount)
+      local fuel,fuelCount
+      if storage.metalHeatSufficient(seen,amount) then
+        fuel,fuelCount=existingFuel and existingFuel.item or "coal",0
+      elseif existingFuel then
+        local units=storage.furnaceFuelUnits(existingFuel.item)
+        if units and units*existingFuel.count>=amount then fuel,fuelCount=existingFuel.item,0 end
+      end
+      if not fuel then
+        for _,name in ipairs({"coal","charcoal"}) do
+          local wanted=math.ceil(amount/8)
+          local available,why=carriedMetal(name)
+          if available==nil then return false,why end
+          storage.fetchSmeltInput({name},math.max(0,wanted-available))
+          available,why=carriedMetal(name)
+          if available==nil then return false,why end
+          if available>=wanted then fuel,fuelCount=name,wanted;break end
+        end
+      end
+      if not fuel then
+        fuel=((memory.get("house") or {}).wood or "oak").."_planks"
+        fuelCount=math.ceil(amount/1.5)
+        local ready,why=storage.prepareWoodFuel(fuel,fuelCount)
+        if not ready then return false,why end
+      end
+      batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=input and amount or 0,
+        inputRemaining=input and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
+      memory.set("metal_batch",batch)
+    end
+  end
+  if batch.furnace.x~=furnace.x or batch.furnace.y~=furnace.y or batch.furnace.z~=furnace.z then
+    return false,"the pending metal batch belongs to another furnace"
+  end
+  if requestId and not batch.startup and batch.output==wantedOutput and not batch.requestId then
+    batch.requestId=requestId
+    memory.set("metal_batch",batch)
+  end
+  if (batch.inputRemaining or 0)>0 then
+    local checked,why
+    if key then checked,why=fieldMetalView(batch)
+    else checked,why=storage.checkFurnaceFuel(furnace) end
+    if not checked then return false,why end
+    local available,why=carriedMetal(batch.input,key)
+    if available==nil then return false,why end
+    if not key and available==0 then
+      storage.fetch("metals","^"..batch.input.."$",math.min(8,batch.inputRemaining))
+    end
+    local moved,error=metalDeposit("load",furnace,batch.input,math.min(8,batch.inputRemaining),0,key)
+    batch=storage.metalBatch(key)
+    if error or moved==0 or batch.inputRemaining>0 then return false,error or "need unreserved plain metal to finish loading the pending batch" end
+  end
+  local function storeCollected()
+    if not batch.collected then
+      batch.collected=batch.remaining==0 and countItem("^"..batch.output.."$") or 0
+      memory.set("metal_batch",batch)
+    end
+    local function storeAt(chest)
+      if batch.collected>0 then
+        local _,error=metalDeposit("store",chest,batch.output,batch.collected)
+        batch=memory.get("metal_batch")
+        if error and memory.get("__transfer") then return false end
+      end
+      return true
+    end
+    for _,chest in ipairs(storage.chests("metals")) do
+      if not storeAt(chest) then return false end
+    end
+    if batch.collected>0 and storage.expand("metals") then
+      for _,chest in ipairs(storage.chests("metals")) do
+        if not storeAt(chest) then return false end
+      end
+    end
+    return batch.collected==0
+  end
+  if not key and not storeCollected() then return false,"cannot store smelted metal ingots" end
+  if (batch.fuelRemaining or 0)>0 then
+    local fueled,why=storage.fuelMetalBatch(furnace,key)
+    batch=storage.metalBatch(key)
+    if not fueled then return false,why end
+  end
+  local deadline=tick+300*batch.remaining+200
+  while tick<deadline do
+    local seen
+    if key then seen,reason=fieldMetalView(batch)
+    else seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z) end
+    if not seen then return false,reason end
+    for _,stack in ipairs(seen.items or {}) do
+      if stack.slot==0 and not batch.startup then
+        if stack.custom~=false then return false,storage.protectedFurnaceInput end
+        if stack.item~=batch.input then return false,"the furnace input changed during metal smelting" end
+      end
+      if stack.slot==2 then
+        if stack.item~=batch.output then return false,"the furnace output changed during metal smelting" end
+        local moved,error=metalTransfer("collect",furnace,batch.output,"withdraw",math.min(stack.count,batch.remaining),2,nil,key)
+        batch=storage.metalBatch(key)
+        if error then return false,error end
+        if not key and moved==0 and batch.collected>0 and not storeCollected() then
+          return false,"cannot store smelted metal ingots"
+        end
+      end
+    end
+    if batch.remaining<=0 then
+      if key then return true,nil,1 end
+      if not storeCollected() then return false,"cannot store smelted metal ingots" end
+      memory.set("metal_batch",nil)
+      return true,nil,1
+    end
+    waitTicks(20)
+    jobs.checkpoint({phase="smelting supplied metals",remaining=batch.remaining})
+  end
+  return false,"metal smelting did not finish; the pending batch is preserved"
+end
+
 storage.firstStockRead = firstStockRead
 storage.protectedFurnaceInput = "the furnace has custom or unverified input; I left it in place"
 

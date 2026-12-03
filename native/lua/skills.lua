@@ -1659,7 +1659,7 @@ function storage.keep(item,exceptRequest,exceptTool,observed)
 end
 
 function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool,observed)
-  local outstanding=jobs.toolReserved(item,exceptTool,observed)
+  local outstanding=jobs.toolReserved(item,exceptTool,observed)+storage.fieldMetalReserved(item,exceptRequest,observed)
   for _,request in ipairs(goalSkills.reserveRequests(item,observed)) do
     if exceptRequest==nil or request.id~=exceptRequest then
     if exceptTool~='request:'..tostring(request.id) and (request.status=='queued' or request.status=='working' or request.status=='blocked' or request.status=='parked') then
@@ -1724,33 +1724,6 @@ function storage.reserved(item,exceptRequest,exceptTool,observed)
   return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed),storage.workshopReserved(item,observed))
 end
 
--- Furnace receipts stay registered with the furnace policy. Shared storage
--- operations live here within the existing four-file source limits.
-function storage.metalTransfer(operation,target,item,direction,count,slot,fromSlot)
-  local ok,reason=jobs.resolveTransfer()
-  if not ok then return 0,reason end
-  local batch=assert(memory.get("metal_batch"))
-  local delivered=0
-  if batch.requestId then
-    for _,request in ipairs(memory.get("requests") or {}) do
-      if request.id==batch.requestId then delivered=request.delivered or 0 end
-    end
-  end
-  local verify
-  if operation=="load" or operation=="fuel" then verify=function() return storage.checkFurnaceFuel(target) end end
-  return jobs.transfer("metal",target,item,direction,count,slot,
-    {operation=operation,remaining=batch.remaining,collected=batch.collected or 0,
-      inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true,verify)
-end
-
-function storage.smeltAvailable(item)
-  local observed,reason=tools.observe()
-  if not observed then return nil,reason end
-  local plain=mining.plainCount(item)
-  if plain==nil then return nil,"carried metal metadata is unavailable" end
-  return math.max(0,plain-storage.requestedOutstanding(item,true))
-end
-
 function storage.plainStack(item)
   for _,stack in ipairs(inventory) do
     local meta=tools.carried(stack)
@@ -1776,114 +1749,6 @@ function storage.depositCane(target,wanted)
     if moved==0 then break end
   end
   return total
-end
-
-function storage.depositMetal(operation,target,item,count,slot)
-  local total=0
-  for _=1,#inventory do
-    if total>=count then break end
-    local available,reason=storage.smeltAvailable(item)
-    if available==nil then return total,reason end
-    local chosen=storage.plainStack(item)
-    if not chosen or available<=0 then break end
-    local moved,why=storage.metalTransfer(operation,target,item,"deposit",math.min(count-total,available,chosen.count),slot,chosen.slot)
-    total=total+moved
-    if why or moved==0 then return total,why end
-  end
-  return total
-end
-
-function storage.ordinaryMetalOutput(output)
-  return output.item:match("_ingot$") and output.custom==false and
-    type(output.count)=="number" and output.count>0
-end
-
--- Existing furnace output is not this request's newly smelted delivery.
--- Persist its exact storage obligation BEFORE the existing owned transfer.
-function storage.startMetalOutput(furnace,output)
-  if not storage.ordinaryMetalOutput(output) then
-    return nil,"the furnace has custom or unverified output; I left it in place"
-  end
-  local batch={furnace=furnace,output=output.item,remaining=output.count,
-    collected=0,inputRemaining=0,fuelRemaining=0,startup=true}
-  memory.set("metal_batch",batch)
-  return batch
-end
-
-function storage.checkFurnaceFuel(furnace)
-  local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
-  if not seen then return nil,reason or "cannot inspect furnace fuel" end
-  local fuel
-  for _,stack in ipairs(seen.items or {}) do
-    if stack.slot==0 and stack.custom~=false then return nil,storage.protectedFurnaceInput end
-    if stack.slot==1 then fuel=stack end
-  end
-  if fuel and fuel.custom~=false then return nil,"the furnace has custom or unverified fuel; I left it in place" end
-  return seen,nil,fuel
-end
-
--- An ordinary incompatible fuel stack must burn naturally before a refill can
--- enter its slot. Keep the owned input/transfer receipt while yielding.
-function storage.metalHeatSufficient(seen,count)
-  local cook=(seen.cookTotalTicks or 0)>0 and seen.cookTotalTicks or 200
-  local progress=0
-  for _,stack in ipairs(seen.items or {}) do
-    if stack.slot==0 then progress=seen.cookTicks or 0 end
-  end
-  return (seen.burnTicks or 0)+(seen.storedFuelTicks or 0)>=count*cook-progress
-end
-
-function storage.fuelMetalBatch(furnace)
-  local batch=assert(memory.get("metal_batch"))
-  local deadline=tick+300*batch.remaining+200
-  while tick<deadline do
-    local seen,reason,fuel=storage.checkFurnaceFuel(furnace)
-    if not seen then return false,reason end
-    if storage.metalHeatSufficient(seen,batch.remaining) then
-      batch.fuelRemaining=0
-      memory.set("metal_batch",batch)
-      return true
-    end
-    if fuel and fuel.item~=batch.fuel then
-      for _,stack in ipairs(seen.items or {}) do
-        if stack.slot==2 and stack.item==batch.output and stack.custom==false and stack.count>=batch.remaining then
-          batch.fuelRemaining=0
-          memory.set("metal_batch",batch)
-          return true
-        end
-      end
-    end
-    if not fuel or fuel.item==batch.fuel then
-      local available,why=storage.smeltAvailable(batch.fuel)
-      if available==nil then return false,why end
-      storage.fetchSmeltInput({batch.fuel},math.max(0,batch.fuelRemaining-available),storage.category(batch.fuel))
-      if batch.fuel:match("_planks$") then
-        local ready,error=storage.prepareWoodFuel(batch.fuel,batch.fuelRemaining)
-        if not ready then return false,error end
-      end
-      local _,error=storage.depositMetal("fuel",furnace,batch.fuel,batch.fuelRemaining,1)
-      batch=memory.get("metal_batch")
-      if error or batch.fuelRemaining>0 then return false,error or "cannot fuel the metal batch; input remains in the furnace" end
-      return true
-    end
-    if (seen.burnTicks or 0)<=0 and (seen.storedFuelTicks or 0)<=0 then
-      return false,"the furnace fuel slot contains unusable fuel; input remains in the furnace"
-    end
-    waitTicks(20)
-    jobs.checkpoint({phase="waiting for the metal fuel slot",furnace=furnace})
-  end
-  return false,"the metal fuel slot remains occupied; the pending batch is preserved"
-end
-
--- A known carried batch needs no global absence proof from remote storage.
-function storage.carriedSmeltInput(names)
-  for _,name in ipairs(names) do
-    if countItem("^"..name.."$")>0 then
-      local available,why=storage.smeltAvailable(name)
-      if available==nil then return nil,nil,why end
-      if available>0 then return name,math.min(8,available) end
-    end
-  end
 end
 
 -- Choose from actual authorized source observations, not a complete village

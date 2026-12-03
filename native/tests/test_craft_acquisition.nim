@@ -32,6 +32,7 @@ discard lua("""
 productionUpdate=update;update=function() end
 inventory={{slot=0,item='raw_gold',count=2,custom=true},{slot=1,item='torch',count=4}}
 chests={metals={x=1,y=64,z=1,items={raw_gold=8,redstone=1}},tools={x=3,y=64,z=1,items={}}}
+memory.set('furnace',{x=2,y=64,z=1})
 memory.set('requests',{{id=34,kind='craft',status='blocked',sender='other',actor='other',recipient='other',outputs={{item='chest',count=2,delivered=0}},retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000}})
 memory.set('request_sequence',34);memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)
 """)
