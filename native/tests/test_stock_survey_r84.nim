@@ -1,6 +1,8 @@
 ## Ordinary maintain-base dispatch and actual stock/planning helpers.
 ## Controlled container reads/travel count, not real native walking proof.
-import std/[strutils], bridge, policy, decide
+import std/[os, strutils], bridge, policy, decide
+let scenario = if paramCount()==0: "ordinary" else: paramStr(1)
+doAssert scenario in ["ordinary", "furnace-ready", "furnace-missing"]
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -19,8 +21,8 @@ w.write(folkSlot(0)+FolkOnGround,1'u8)
 w.write(HeaderPlayerCount,1'i32)
 w.write(playerSlot(0)+PlayerEntityId,42'i32)
 w.write(playerSlot(0)+PlayerPosY,64.0)
-policy.start("");addFolk("Probe",7);step()
-discard lua("""
+policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
+discard lua("local scenario='" & scenario & "'\n" & """
 tasks.cancel();visits={};reads={};travel=0
 decide=function() return true end;say=function() end
 reply=function() error('no model reply permitted') end
@@ -51,6 +53,15 @@ local contents={
  ['10,64,-10']={{item='coal',count=4}},
  ['20,64,20']={{item='oak_log',count=32},{item='oak_planks',count=16},
    {item='wheat_seeds',count=4},{item='torch',count=16},{item='cobblestone',count=4},{item='coal',count=4}}}
+if scenario~='ordinary' then
+ table.remove(contents['0,64,-20'],2)
+ table.remove(contents['20,64,20'],5)
+ contents['60,64,50']={{item='cobblestone',count=8}}
+ local registered=memory.get('storage')
+ registered.stone[2]={x=60,y=64,z=50}
+ memory.set('storage',registered)
+ if scenario=='furnace-missing' then memory.set('furnace',nil) end
+end
 approachContainer=function(x,y,z)
  local k=x..','..y..','..z;visits[#visits+1]=k
  travel=travel+distanceTo(x,z);me.x,me.y,me.z=x,y,z;return true
@@ -75,7 +86,11 @@ echo lua("local p=memory.get('homestead_plan');return 'visits='..#visits..';trav
 while pendingLogs()>0:echo takeLog()
 doAssert lua("local p=memory.get('homestead_plan');return p and p.choice=='wait'")=="true","fully supplied normal planning did not settle on wait"
 doAssert lua("local seen={};for _,k in ipairs(visits) do if seen[k] then return true end;seen[k]=true end;return false")=="false","one read-only planning pass revisited a previously observed chest"
-doAssert lua("#visits<=3 and travel<150")=="true","planning did not reduce the retained six-trip/235-block control"
+if scenario=="ordinary":
+  doAssert lua("#visits<=3 and travel<150")=="true","planning did not reduce the retained six-trip/235-block control"
+else:
+  let visits = lua("return table.concat(visits,';')")
+  doAssert ("60,64,50" in visits)==(scenario=="furnace-missing"),scenario & ": " & visits
 doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.outputs[1].delivered==0 and memory.get('__transfer')==nil")=="true","planning changed other request/custody"
 echo "Candidate planning reuses current-pass observations; synthetic scene, no physical or main-world acceptance."
 policy.shutdown()

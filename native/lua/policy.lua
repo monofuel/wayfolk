@@ -434,7 +434,9 @@ local function chooseHomestead(logs)
   local caneReceipt=memory.get("sugar_cane_harvest")
   local caneReady=not caneReceipt or not caneReceipt.retryAt or tick>=caneReceipt.retryAt or caneReceipt.retryAt>tick+1200
   if caneReceipt and caneReady then return "harvest_cane" end
-  settlement.get()
+  local buildings = settlement.get().buildings
+  local furnace = memory.get("furnace")
+  local needsFurnace = not furnace or (buildings.workshop and buildings.workshop.state ~= "complete")
   local targets = memory.get("stock_targets") or {logs = 64, planks = 32, seeds = 8, torches = 32}
   local options = {}
   local carried = {}
@@ -447,7 +449,7 @@ local function chooseHomestead(logs)
   table.sort(carried)
   local planks = storage.stock("wood", "_planks$",targets.planks or 32)
   local torches = storage.stock("stone", "^torch$",targets.torches or 32)
-  local cobble = storage.stock("stone", "^cobblestone$",8)
+  local cobble = needsFurnace and storage.stock("stone", "^cobblestone$",8) or nil
   local fuel = storage.stock("metals", "coal$",targets.fuel or 8)
   local charcoal = 0
   local seeds = storage.stock("food", "^wheat_seeds$",targets.seeds or 8)
@@ -493,7 +495,7 @@ local function chooseHomestead(logs)
   end
   if planks and planks < (targets.planks or 32) and logs > 0 then options.planks = "craft a modest reserve of planks for the shared base" end
   if torches and torches < (targets.torches or 32) and ((fuel or 0) + (charcoal or 0) > 0 or
-      (logs > 0 and (memory.get("furnace") or (cobble or 0) >= 8))) then options.torches = "make torches from shared fuel or smelt charcoal, then store the surplus" end
+      (logs > 0 and (furnace or (cobble or 0) >= 8))) then options.torches = "make torches from shared fuel or smelt charcoal, then store the surplus" end
   if logs < (targets.logs or 64) then options.wood = "gather wood from natural trees in one trip, replant each stump and store it; stop at the stock target" end
   local owedSaplings = 0
   local _, blockedStumps, blockedReason = forestry.debt()
@@ -512,7 +514,6 @@ local function chooseHomestead(logs)
     options.maintain_buildings = "inspect the completed " .. settlement.get().buildings[upkeepDue].purpose ..
       " and repair missing wall, floor, door or furniture blocks in place; keep player changes"
   end
-  local buildings = settlement.get().buildings
   local stonePressure=(memory.get("storage_capacity_sources") or {}).stone
   if buildings.bulk_store and buildings.bulk_store.state~="complete" or
       (stonePressure and not buildings.bulk_store and logs*4+(planks or 0)>=120) then
@@ -536,7 +537,6 @@ local function chooseHomestead(logs)
     memory.set("base_facts",memory.get("base_facts").." The labeled double Drop Off chest is inside the storage shed at "..
       dropOff.x..", "..dropOff.y..", "..dropOff.z.."; recognized exploration loot is sorted into shared storage.")
   end
-  local needsFurnace = not memory.get("furnace") or (buildings.workshop and buildings.workshop.state ~= "complete")
   if memory.get("surface_stone_batch") or (needsFurnace and (cobble or 0) + countItem("^cobblestone$") < 8 and countItem("^dirt$") > 0) then
     options.stone = "gather up to eight exposed cobblestone near the base for a furnace; replace each opened floor tile with dirt and store the materials"
   end
@@ -564,7 +564,7 @@ local function chooseHomestead(logs)
   for _,category in ipairs(storage.categories) do storageCounts[#storageCounts+1]=category..":"..#storage.chests(category) end
   local state = "Shared logs: " .. logs .. "; target: " .. (targets.logs or 64) ..
     "; shared planks: " .. tostring(planks) .. "; shared torches: " .. tostring(torches) ..
-    "; shared fuel: " .. tostring((fuel or 0) + (charcoal or 0)) .. "; shared cobble: " .. tostring(cobble) .. "; shared seeds: " .. tostring(seeds) ..
+    "; shared fuel: " .. tostring((fuel or 0) + (charcoal or 0)) .. "; shared cobble: " .. (needsFurnace and tostring(cobble) or "not needed for furnace setup") .. "; shared seeds: " .. tostring(seeds) ..
     "; seed reserve target: " .. (targets.seeds or 8) ..
     "; pending quarry pickup: "..tostring(memory.get("surface_stone_batch") and
       memory.get("surface_stone_batch").goal-countItem("^cobblestone$"))..
