@@ -11,6 +11,9 @@ persistent simulated player with its own inventory, equipment, memories and
 work. Companions play independently. Optional **Autopilot** lets you explicitly
 hand your own character to the AI and take control back at any time.
 
+[Remote bots](docs/remote-bots.md) let an off-server controller direct a
+dedicated companion while Minecraft runs its movement and skills locally.
+
 ## Autopilot
 
 Install Wayfolk on your **Forge client** and use `/autopilot` or **G** to open

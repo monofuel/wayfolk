@@ -82,6 +82,7 @@ proc toPointer*(L: PState, idx: cint): pointer {.importc: "lua_topointer".}
 {.pop.}
 
 proc openlibs*(L: PState) = discard L.operation(0)
+proc openPlanBase*(L: PState) = discard L.operation(19)
 proc pushnil*(L: PState) = discard L.operation(12)
 proc pushnumber*(L: PState, n: Number) = discard L.operation(13, p = n.unsafeAddr)
 proc pushinteger*(L: PState, n: Integer) = discard L.operation(14, number = n)
@@ -138,15 +139,16 @@ proc toInt*(L: PState, idx: cint, default = 0'i64): Integer =
 proc toBool*(L: PState, idx: cint): bool {.inline.} =
   L.toboolean(idx) != 0
 
-proc toString*(L: PState, idx: cint): string =
+proc toString*(L: PState, idx: cint, maxBytes = int.high): string =
   var len: csize_t
   let s = cast[cstring](L.operation(17, idx))
   if s != nil:
     discard L.tolstring(idx, len.addr)
   if s != nil:
-    result = newString(len)
-    if len > 0:
-      copyMem(result[0].addr, s, len)
+    let count = min(len, maxBytes.csize_t)
+    result = newString(count)
+    if count > 0:
+      copyMem(result[0].addr, s, count)
 
 proc compile*(L: PState, code, name: string): string =
   ## Compiles a text chunk and leaves its function on the stack without
@@ -187,10 +189,11 @@ proc eval*(L: PState, code: string): string =
     result = "error: " & e.msg
     L.pop()
 
-proc call*(L: PState, nargs: int): string =
+proc call*(L: PState, nargs: int, nresults = 0, maxError = int.high): string =
   ## Calls the function below `nargs` arguments. Returns "" or the error.
-  if L.pcallk(cint(nargs), 0, 0, 0, nil) != OK:
-    result = L.toString(-1)
+  if L.pcallk(cint(nargs), cint(nresults), 0, 0, nil) != OK:
+    result = L.toString(-1, maxError)
+    if result == "": result = "Lua execution failed"
     L.pop()
 
 proc register*(L: PState, name: string, fn: CFunction) =

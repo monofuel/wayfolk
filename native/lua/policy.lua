@@ -141,9 +141,10 @@ end
 -- replanting each stump. Sapling drops are gathered at recent stumps. True
 -- if the goal was reached or any log was gained; false if no tree could be
 -- chopped, with the sapling supply blocker when that prevented felling.
-local function chopRound(goal, pass, anchor)
+local function chopRound(goal, pass, anchor, item)
   local gained, moves, supply = false, 0, nil
   local unsupplied, wanted = {}, {}
+  local pattern = item and ("^"..item.."$") or "_log$"
   if forestry.pendingCut() then
     local got, reason, pending, felled = forestry.finishCut()
     if pending then return false, reason end
@@ -151,8 +152,8 @@ local function chopRound(goal, pass, anchor)
   end
   forestry.scavenge(pass, 0)
   for _ = 1, 32 do
-    if countItem("_log$") >= goal then break end
-    local logs = findBlocks("*_log", 24) or {}
+    if countItem(pattern) >= goal then break end
+    local logs = findBlocks(item or "*_log", 24) or {}
     local tree = pickTree(logs, pass, unsupplied)
     if not tree then
       -- Protected building logs can dominate a short result too. A sparse
@@ -209,7 +210,7 @@ local function chopRound(goal, pass, anchor)
     log("wood pass saplings: felled " .. (ledger.felled or 0) .. ", gathered " .. (ledger.gathered or 0) ..
       ", planted " .. (ledger.planted or 0) .. ", replaced " .. (ledger.replaced or 0))
   end
-  return gained or countItem("_log$") >= goal, supply
+  return gained or countItem(pattern) >= goal, supply
 end
 
 local function storeLogs(chest)
@@ -2655,20 +2656,21 @@ local function woodRequestJob(request)
         work.original[s.item]=plain
       end
     end
-    work.goal=countItem("_log$")+WOOD_PER_TRIP
+    work.goal=request.exactWood and countItem("^"..request.exactWood.item.."$")+request.exactWood.count or countItem("_log$")+WOOD_PER_TRIP
     work.felledBefore=(((memory.get("forestry_ledger") or {}).total or {}).felled or 0)
     work.anchor=destination;work.phase="harvesting";work.pass=beginWoodPass()
     saveRequest(request)
   end
   if work.phase=="harvesting" then
     jobs.checkpoint({phase="harvesting and replanting trees"})
-    local found,why=chopRound(work.goal,work.pass,work.anchor)
+    local found,why=chopRound(work.goal,work.pass,work.anchor,request.exactWood and request.exactWood.item)
     if not tools.observe() then return blocked("carried harvest metadata is unavailable") end
     for _,s in ipairs(inventory) do
-      if s.item:match("_log$") then
+      if s.item:match("_log$") and (not request.exactWood or s.item==request.exactWood.item) then
         local plain=mining.plainCount(s.item)
         if plain==nil then return blocked("carried harvest metadata is unavailable") end
         work.yield[s.item]=math.max(0,plain-(work.original[s.item] or 0))
+        if request.exactWood then work.yield[s.item]=math.min(work.yield[s.item],request.exactWood.count) end
       end
     end
     work.phase="delivering";saveRequest(request)
@@ -2707,6 +2709,9 @@ local function woodRequestJob(request)
   if due+waiting>0 or forestry.pendingCut() then return blocked(why or "the harvested trees still need replanting") end
   local delivered=0
   for _,count in pairs(work.stored) do delivered=delivered+count end
+  if request.exactWood and delivered<request.exactWood.count then
+    return blocked("I confirmed "..delivered.." of "..request.exactWood.count.." collected "..request.exactWood.item.." in Wood storage")
+  end
   if delivered==0 then work.phase="harvesting";saveRequest(request);return blocked("no harvested logs were confirmed in shared storage") end
   if (((memory.get("forestry_ledger") or {}).total or {}).felled or 0)<=work.felledBefore then
     work.phase="harvesting";saveRequest(request);return blocked("I haven't verified felling a new tree yet")
@@ -3115,6 +3120,7 @@ jobs.register("farm", farmJob)
 jobs.register("cleanup", function() return true end)
 jobs.register("homestead", homesteadJob)
 jobs.register("request", requestJob)
+remoteRuntime(requestJob, loadRequest)
 jobs.register("survival_watch",function() survival.guard(); return true end)
 
 -- Player movement uses the same yielding, surveyed navigation as work jobs.
@@ -4605,6 +4611,7 @@ local function ownsWork(record)
 end
 
 function on_task_done(name, ok, result, payload)
+  if name=="remote" then remoteFinished(ok,result,payload);return end
   if name=='request' then pasture.stopHolding() end
   if name=="survival_watch" then return end
   if name == "approach_player" then

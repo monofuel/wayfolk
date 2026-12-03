@@ -154,6 +154,21 @@ static void operate(lua_State *L, void *ud) {
   case 16: lua_pushvalue(L, a->index); break;
   case 17: a->result = (intptr_t)lua_tolstring(L, a->index, NULL); break;
   case 18: lua_pushcfunction(L, sandbox_setmetatable); lua_setglobal(L, "setmetatable"); break;
+  case 19: {
+    /* Remote plans run in a separate VM. Open only base, without protected
+       calls that could catch an expired instruction budget. */
+    const char *denied[] = {
+      "dofile", "loadfile", "load", "collectgarbage", "print",
+      "pcall", "xpcall", "getmetatable", "setmetatable", NULL
+    };
+    luaL_requiref(L, "_G", luaopen_base, 1);
+    lua_pop(L, 1);
+    for (const char **name = denied; *name; ++name) {
+      lua_pushnil(L);
+      lua_setglobal(L, *name);
+    }
+    break;
+  }
   }
 }
 

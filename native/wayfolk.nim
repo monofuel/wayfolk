@@ -264,6 +264,11 @@ proc evalLua(folk, code: string): string {.raises: [WayfolkError].} =
   guard:
     result = policy.evalLua(folk, code)
 
+proc remoteControl(folk, lease, operation, id, code: string): string {.raises: [WayfolkError].} =
+  guard:
+    result = policy.remoteControl(folk, lease, operation, id, code)
+    if operation == "enable": folks.removeFolk(folk)
+
 proc reloadLua(): string {.raises: [WayfolkError].} =
   guard:
     result = policy.reloadLua()
@@ -414,6 +419,7 @@ exportProcs:
   shutdown
   addFolk
   addFolkNamed
+  remoteControl
   removeFolk
   playerJoined
   playerIdentity

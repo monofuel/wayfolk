@@ -540,6 +540,119 @@ function tasks.step()
   end
 end
 
+-- A remote program supplies a validated, bounded list of calls. Only these
+-- trusted routines can turn the list into Minecraft actions.
+function remoteRuntime(runRequest, loadRequest)
+  local key = "__remote_batch"
+  local function save(batch) memory.set(key, batch) end
+
+  local function wood(step, batch)
+    if not batch.request then
+      local id = (memory.get("request_sequence") or 0) + 1
+      memory.set("request_sequence", id)
+      memory.set("requests", {{id=id, kind="wood", status="queued", exactWood=step}})
+      batch.request = id
+      save(batch)
+    end
+    runRequest({id=batch.request})
+    local request = assert(loadRequest(batch.request))
+    local count = ((request.wood or {}).stored or {})[step.item] or 0
+    return {skill=step.skill, item=step.item, count=count, destination="wood",
+      ok=request.status=="done" and count==step.count, reason=request.error}
+  end
+
+  local function walk(step)
+    local inRange = distanceTo(step.x, step.z)<=24 and math.abs(me.y-step.y)<=12
+    local reached = inRange and goTo(step.x, step.z, 0.7, 600, nil, step.y)
+    local arrived = reached and me.onGround and distanceTo(step.x, step.z)<=0.7 and math.abs(me.y-step.y)<=0.6
+    return {skill=step.skill, ok=not not arrived,
+      reason=(not arrived) and (inRange and "no safe walking route to the requested position" or "walking leg exceeds the local range") or nil}
+  end
+
+  jobs.register("remote", function(payload)
+    local batch = assert(memory.get(key))
+    assert(batch.id==payload.id)
+    if batch.cancel then return true end
+    while batch.next<=#batch.steps do
+      local step = batch.steps[batch.next]
+      jobs.checkpoint({phase=step.skill})
+      local receipt
+      if step.skill=="gather_wood" then receipt=wood(step,batch)
+      elseif step.skill=="walk_to" then receipt=walk(step)
+      elseif batch.results[batch.next] then receipt=batch.results[batch.next]
+      else
+        -- Record the chat intent first. Reloads must never replay a send.
+        batch.results[batch.next]={skill="say",ok=false,reason="chat delivery was not confirmed"}
+        save(batch)
+        local sent=remoteSay(step.text)
+        receipt={skill="say",ok=not not sent,reason=not sent and "chat is rate limited or unavailable" or nil}
+      end
+      batch.results[batch.next]=receipt
+      if not receipt.ok then batch.blocked=receipt.reason or "the requested outcome was not confirmed";save(batch);return true end
+      batch.next=batch.next+1
+      batch.request=nil
+      save(batch)
+      memory.set("requests", nil)
+    end
+    return true
+  end)
+
+  function remoteFinished(ok, result, payload)
+    local batch = memory.get(key)
+    if not batch or batch.id~=payload.id then return end
+    if batch.request then
+      local request=loadRequest(batch.request)
+      local step=batch.steps[batch.next]
+      if request and not batch.results[batch.next] then
+        batch.results[batch.next]={skill=step.skill, item=step.item,
+          count=((request.wood or {}).stored or {})[step.item] or 0, destination="wood", ok=false}
+      end
+    end
+    if not ok then
+      batch.state, batch.blocked="blocked", tostring(result):sub(1,400)
+    elseif batch.cancel then
+      batch.state="cancelled"
+      if forestry.pendingCut() then batch.blocked="an unfinished tree is retained for operator recovery" end
+    else
+      batch.state=batch.blocked and "blocked" or "done"
+    end
+    if not jobRecord() and not memory.get("__transfer") then memory.set("requests",nil) end
+    save(batch)
+  end
+
+  function remoteUpdate(lease)
+    local batch = memory.get(key)
+    if not batch or batch.lease~=lease or batch.state~="running" then return end
+    survival.poll()
+    local cancel = batch.cancel or tick>=batch.deadline
+    if cancel and not batch.cleaning then
+      tasks.cancel()
+      batch.cancel, batch.cleaning = true, true
+      save(batch)
+    end
+    if not tasks.current() then jobs.start("remote",{id=batch.id}) end
+    tasks.step()
+  end
+
+  function remoteControl(op, lease, payload)
+    local batch = memory.get(key)
+    if op=="submit" then
+      if (batch and batch.state=="running") or tasks.current() or jobRecord() or memory.get("__transfer") or
+          memory.get("background_job") or forestry.pendingCut() or #(memory.get("requests") or {})>0 then
+        return {error="this bot has retained work or custody; resolve it before starting another job"}
+      end
+      batch={id=payload.id, lease=lease, steps=payload.steps, next=1, results={}, state="running", deadline=tick+12000}
+      save(batch)
+    elseif not batch or batch.id~=payload.id or batch.lease~=lease then
+      return {error="this job has no active execution checkpoint"}
+    elseif op=="cancel" and batch.state=="running" then
+      batch.cancel=true
+      save(batch)
+    end
+    return {id=batch.id, state=batch.state, results=batch.results, reason=batch.blocked}
+  end
+end
+
 -- Inside a task: wait n ticks.
 function waitTicks(n)
   local t = tick + n

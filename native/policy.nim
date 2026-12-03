@@ -3,7 +3,7 @@
 
 import
   std/[base64, hashes, json, locks, math, monotimes, os, sequtils, sets, strutils, tables, times],
-  bridge, lua53, decide, navigation, boundedjson, chattools, observations, ownership, memories
+  bridge, lua53, decide, navigation, boundedjson, chattools, observations, ownership, memories, remoteplan
 from folks import nil
 
 const
@@ -61,6 +61,7 @@ type
     activeChat: Event
     inChat: bool
     decisionChats: Table[string, Event]
+    remoteLease: string
     invHash, dropsHash, playersHash: Hash
 
 var
@@ -378,6 +379,7 @@ proc deliveryContext(folk: Folk): tuple[recipient,actor,sender:string] =
           return (request{"recipient"}.getStr,request{"actor"}.getStr,request{"sender"}.getStr)
 
 proc luaSay(L: PState): cint {.cdecl.} =
+  if cur.memory{"__remote"}.getBool(): return 0
   if L.toString(1).len > 4096: raise newException(ValueError, "chat message exceeds size limit")
   var recipient=cur.deliveryContext().recipient
   if L.kind(2)==TSTRING:
@@ -395,6 +397,16 @@ proc luaSay(L: PState): cint {.cdecl.} =
     folks.say(cur.name, L.toString(1), recipient)
   except CatchableError:
     discard
+
+proc luaRemoteSay(L: PState): cint {.cdecl.} =
+  if cur.remoteLease == "" or ownership.owned(cur.name): return 0
+  let last = cur.memory{"__remote_spoke"}.getBiggestInt()
+  if last > 0 and tickNow >= last and tickNow - last < 300: return 0
+  folks.say(cur.name, L.toString(1), "")
+  cur.memory["__remote_spoke"] = %tickNow
+  cur.memoryDirty = true
+  L.pushbool(true)
+  1
 
 proc luaNotifyRequester(L: PState): cint {.cdecl.} =
   ## notifyRequester(id, text): send `text` on the original public or private
@@ -941,6 +953,7 @@ proc registerApi(L: PState) =
   L.register("craft", luaCraft)
   L.register("swapSlots", luaSwapSlots)
   L.register("say", luaSay)
+  L.register("remoteSay", luaRemoteSay)
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("recallLocation", luaRecallLocation)
@@ -1055,6 +1068,11 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
       L.pop()
       if kind != TFUNCTION and (name == "update" or kind != TNIL):
         raise newException(LuaError, name & " must be a function")
+    if folk.memory{"__remote"}.getBool():
+      for name in ["remoteControl", "remoteUpdate"]:
+        let kind = L.getglobal(name.cstring)
+        L.pop()
+        if kind != TFUNCTION: raise newException(LuaError, "the remote bot needs " & name)
     if bundle!=nil and folk.memory.hasKey("__transfer"):
       if L.eval("reload_validate()")!="true":
         raise newException(LuaError,"pending container transfer validation failed")
@@ -1270,6 +1288,7 @@ proc heard*(senderId: int32, sender, text: string, actor="") =
     inc nextQueryId
     for name in publicAudience(actor,text):
       let folk=folkByName[name]
+      if folk.memory{"__remote"}.getBool(): continue
       folk.events.add Event(kind: ekChat, senderId: senderId,
         sender: sender, text: text, key: messageKey,actor:actor)
 
@@ -1277,6 +1296,7 @@ proc heardPrivate*(folkName: string, senderId: int32, sender, text, recipient: s
   ## Enqueue a private message only for the named bot, retaining its reply route.
   if recipient.len!=36: raise newException(ValueError,"private chat needs a player UUID")
   if folkName notin folkByName: raise newException(ValueError,"private message target is not a live bot")
+  if folkByName[folkName].memory{"__remote"}.getBool(): return
   ownership.notePlayer(recipient, sender)
   withLock eventLock:
     playerNames[senderId]=sender
@@ -1655,7 +1675,7 @@ proc exportState*(): JsonNode =
   for folk in folkByName.values:
     result["folks"].add %*{"name": folk.name, "entityId": folk.entityId,
       "memory": folk.memory, "override": folk.policyOverride, "events": folk.events,
-      "pending": folk.pending, "decisionChats": folk.decisionChats}
+      "pending": folk.pending, "decisionChats": folk.decisionChats, "remoteLease": folk.remoteLease}
   for id, name in playerNames:
     result["players"].add %*{"id": id, "name": name}
   result["ownership"] = ownership.exportState()
@@ -1703,6 +1723,7 @@ proc restoreStep*(): bool =
       memory: value["memory"].copy(), memoryDirty: true,
       policyOverride: value["override"].getStr(), events: value["events"].to(seq[Event]),
       pending: value["pending"].to(seq[string]), decisionChats: value["decisionChats"].to(Table[string, Event]))
+    folk.remoteLease = value{"remoteLease"}.getStr()
     if world != nil:
       for i in 0 ..< clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks):
         if world.read[:int32](folkSlot(i) + FolkEntityId) == folk.entityId:
@@ -1916,6 +1937,52 @@ proc prepare(L: PState, fn: string): bool =
     return false
   true
 
+proc remoteControl*(name, lease, op, id, code: string): string =
+  ## The host calls this on the server thread after checking the controller.
+  ## User Lua executes only in planRemote's disconnected compiler VM.
+  let folk = folkByName.getOrDefault(name)
+  if op == "suspend":
+    if folk != nil and folk.remoteLease == lease: folk.remoteLease = ""
+    return "{\"ok\":true}"
+  if folk == nil or folk.L == nil or ownership.owned(name):
+    raise newException(ValueError, "remote bot is offline or has a local owner")
+  let L = folk.L
+  cur = folk
+  defer:
+    L.budget(0)
+    L.settop(0)
+    cur = nil
+  if not L.prepare("remoteControl"):
+    raise newException(ValueError, "the loaded policy does not support remote jobs")
+  if op == "enable":
+    if not folk.memory{"__remote"}.getBool():
+      for key in ["__job", "__transfer", "background_job", "job", "requests", "pending_chats"]:
+        let value = folk.memory{key}
+        if value != nil and value.kind != JNull and (value.kind != JArray or value.len > 0):
+          raise newException(ValueError, "remote mode requires a dedicated bot without local work")
+      folk.memory["__remote"] = %true
+      folk.memoryDirty = true
+      folk.saveMemory()
+    folk.remoteLease = lease
+    return "{\"ok\":true}"
+  if lease == "" or folk.remoteLease != lease or op notin ["submit", "status", "cancel"]:
+    raise newException(ValueError, "remote controller is unavailable")
+  var payload = %*{"id": id}
+  if op == "submit":
+    payload["steps"] = planRemote(code)
+  L.budget(20_000, 5)
+  L.pushstring(op)
+  L.pushstring(lease)
+  L.pushJson(payload)
+  let error = L.call(3, 1)
+  if error != "": raise newException(ValueError, error)
+  let response = L.toJson(-1)
+  response["version"] = %1
+  let results = response{"results"}
+  if results != nil and results.kind == JObject and results.len == 0:
+    response["results"] = newJArray()
+  result = $response
+
 proc pushResults(L: PState, results: string) =
   if results.startsWith("{"):
     L.pushJson(parseBoundedJson(results, 131_072, 8, 2048))
@@ -1996,7 +2063,14 @@ proc runFolk(folk: Folk, playerCount: int) =
         discard folk.callGlobal("on_query", 2)
   profile[3] += (getMonoTime() - t0).inNanoseconds
   let t1 = getMonoTime()
-  if L.prepare("update") and not folk.callGlobal("update", 0):
+  var ok = true
+  if folk.memory{"__remote"}.getBool():
+    if folk.remoteLease != "" and not ownership.owned(folk.name) and L.prepare("remoteUpdate"):
+      L.pushstring(folk.remoteLease)
+      ok = folk.callGlobal("remoteUpdate", 1)
+  elif L.prepare("update"):
+    ok = folk.callGlobal("update", 0)
+  if not ok:
     folk.action = Action(yaw: folk.action.yaw, pitch: folk.action.pitch, selectSlot: -1, swapFrom: -1)
   profile[4] += (getMonoTime() - t1).inNanoseconds
   if L.gettop() != 0:

@@ -54,10 +54,12 @@ public class Wayfolk {
         if (!(event.getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) {
             Folks.restore(event.getServer(), DEFAULT_FOLK);
         }
+        RemoteBots.start(event.getServer());
     }
 
     @SubscribeEvent
     public void onServerStopping(ServerStoppingEvent event) {
+        RemoteBots.stop();
         DevMcp.worldStopped();
         DevApi.stop();
         Voice.stop();
@@ -73,6 +75,7 @@ public class Wayfolk {
         }
         try {
             DevMode.tick(event.getServer());
+            RemoteBots.tick(event.getServer());
             Folks.tick(event.getServer());
             Voice.tick(event.getServer());
             DevMcp.tick(event.getServer());
@@ -107,6 +110,7 @@ public class Wayfolk {
         try {
             DevLog.info("chat <" + event.getUsername() + "> " + event.getRawText());
             DevMcp.humanChat(event.getPlayer().getId(), event.getUsername(), event.getRawText());
+            RemoteBots.addressed(event.getUsername(), event.getRawText());
             ReloadCoordinator.chat(event.getPlayer().getId(), event.getUsername(), event.getRawText(), event.getPlayer().getUUID().toString());
         } catch (RuntimeException e) {
             LOGGER.error("wayfolk: chat forwarding failed", e);
