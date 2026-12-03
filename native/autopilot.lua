@@ -920,7 +920,7 @@ local function smelt(r,step,depth)
     local output
     for _,s in ipairs(view.items) do if s.slot==2 then output=s end end
     if output then
-      if output.item~=step.item or output.custom~=false or output.count>batch.amount-batch.collected or output.count>8 then
+      if output.item~=step.item or output.custom~=false or output.count<1 or output.count>batch.amount-batch.collected then
         return false,'the furnace output differs from its retained batch'
       end
       local ok,why=transfer(step.item,'withdraw',output.count,2,nil,'collected')

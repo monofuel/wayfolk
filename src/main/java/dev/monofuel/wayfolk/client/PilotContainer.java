@@ -5,6 +5,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.inventory.*;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.*;
 
 /** Bounded, slot-specific vanilla furnace inspection/transfer. No inventory writes. */
@@ -27,6 +28,18 @@ final class PilotContainer {
         int n=0;
         for(var s:mc.player.getInventory().items) if(PilotWorld.name(s).equals(item)&&!PilotWorld.custom(s)) n+=s.getCount();
         return n;
+    }
+    private static boolean outputFits(AbstractContainerMenu menu,ItemStack output) {
+        int remaining=output.getCount();
+        // The furnace result moves into player slots 3–38, never the offhand.
+        for(int i=3;i<menu.slots.size();i++) {
+            var slot=menu.getSlot(i);
+            var carried=slot.getItem();
+            if(!slot.mayPlace(output) || !(carried.isEmpty() || ItemStack.isSameItemSameTags(carried,output))) continue;
+            remaining-=Math.max(0,slot.getMaxStackSize(output)-carried.getCount());
+            if(remaining<=0) return true;
+        }
+        return false;
     }
     private JsonObject finish(JsonObject result) {
         if(ownsScreen && mc.player.containerMenu.containerId==menuId) mc.player.closeContainer();
@@ -69,8 +82,9 @@ final class PilotContainer {
             if(!action.equals("transfer")) return finish(PilotWorld.error("Unsupported furnace operation."));
             item=args.get("item").getAsString();amount=args.get("count").getAsInt();
             deposit=args.get("direction").getAsString().equals("deposit");
-            if(amount<1 || amount>8) return finish(PilotWorld.error("Furnace transfers use at most eight items per acknowledged batch."));
+            if(amount<1) return finish(PilotWorld.error("Furnace transfers require a positive item count."));
             if(deposit) {
+                if(amount>8) return finish(PilotWorld.error("Furnace deposits use at most eight items per acknowledged batch."));
                 int slot=args.get("fromSlot").getAsInt();destination=args.get("toSlot").getAsInt();
                 if(slot<0 || slot>=36 || destination<0 || destination>1) return finish(PilotWorld.error("Invalid furnace input slot."));
                 source=slot<9?30+slot:3+slot-9;
@@ -84,9 +98,11 @@ final class PilotContainer {
                 source=args.get("fromSlot").getAsInt();
                 if(source!=2) return finish(PilotWorld.error("Only confirmed furnace output can be collected."));
                 var output=menu.getSlot(source).getItem();
-                if(output.isEmpty() || PilotWorld.custom(output) || !PilotWorld.name(output).equals(item) || output.getCount()>amount)
+                if(output.isEmpty() || PilotWorld.custom(output) || !PilotWorld.name(output).equals(item) ||
+                        output.getCount()!=amount || amount>output.getMaxStackSize())
                     return finish(PilotWorld.error("The furnace output does not match the retained batch."));
-                amount=output.getCount();
+                if(!outputFits(menu,output))
+                    return finish(PilotWorld.error("There is not enough inventory room for the confirmed furnace output."));
             }
             beforeInventory=count();clickedState=menu.getStateId();
             if(!deposit) {
