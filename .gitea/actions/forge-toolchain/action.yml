@@ -1,9 +1,9 @@
 name: Pinned Forge toolchain
 description: Reuse the immutable closure of the Wayfolk Nix dev shell
 outputs:
-  profile:
-    description: Run commands with nix develop against this job's profile
-    value: ${{ steps.toolchain.outputs.profile }}
+  environment:
+    description: Bash environment from this job's pinned dev shell
+    value: ${{ steps.toolchain.outputs.environment }}
 runs:
   using: composite
   steps:
@@ -40,7 +40,9 @@ runs:
             nix-store --export "${paths[@]}" | zstd -q -T2 -o "$cache/closure.nar.zst"
           fi
         fi
-        echo "profile=$profile" >> "$GITHUB_OUTPUT"
+        environment="$GITHUB_WORKSPACE/.wayfolk-forge-env"
+        nix print-dev-env --offline "$profile" > "$environment"
+        echo "environment=$environment" >> "$GITHUB_OUTPUT"
         echo "Pinned toolchain ready in $((SECONDS - start))s (restored closure: $restored)"
     - uses: actions/cache/save@v4
       if: steps.closure.outputs.cache-hit != 'true'
