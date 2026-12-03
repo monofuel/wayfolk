@@ -2,7 +2,7 @@
 # Wayfolk bot test runner (Linux). Run from anywhere; paths resolve to this checkout.
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
 #   test-bots prepare                         fetch and build the Forge test runtime
-#   test-bots forge [remote|tree]               deterministic headless Forge
+#   test-bots forge [remote|tree|restart]       deterministic headless Forge
 #   test-bots model [remote|companion]          Switchyard-local bench scenario (opt-in network)
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
@@ -148,15 +148,22 @@ run_forge() {
   case "${1:-remote}" in
     remote) namespace=wayfolk_remote; minimum=2 ;;
     tree) namespace=wayfolk_bench_timber; minimum=8 ;;
+    restart) namespace=wayfolk_remote_restart; minimum=1 ;;
     *) usage ;;
   esac
   # Isolated run directory; the world stays in $work and is deleted afterwards.
   local gradleOptions=()
   [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
-  step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" env WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 \
-    WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
+  local args=(env WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR=)
+  local command=(
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
-    -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run"
+    -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run")
+  if [[ "$namespace" == wayfolk_remote_restart ]]; then
+    step restart-submit "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=submit "${command[@]}" &&
+      step restart-recover "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=recover "${command[@]}"
+  else
+    step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" "${args[@]}" "${command[@]}"
+  fi
 }
 
 run_model() {

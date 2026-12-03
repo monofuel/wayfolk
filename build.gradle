@@ -194,6 +194,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_companion_model/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_remote_restart/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_drop_off/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
