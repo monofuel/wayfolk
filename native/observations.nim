@@ -67,6 +67,7 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     result.context["item"]= %item
     var seen=initHashSet[string]()
     let registry=memory.field("storage")
+    let recordedSigns=memory.field("storage_signs")
     for current in Categories:
       if category!="all" and current!=category: continue
       var locations=registry.field(current)
@@ -84,6 +85,19 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
                 ["x","y","z"].allIt(dropOff.field(it).kind==JInt and dropOff[it]==tagged.field(it)):
               tagged["purpose"]= %"Drop Off"
             result.addLocation(tagged)
+            let sign=recordedSigns.field(key)
+            let chest=result.queries[^1]
+            if ["x","y","z"].allIt(sign.field(it).kind==JInt) and sign["y"]==chest["y"]:
+              let x=chest["x"].getInt
+              let z=chest["z"].getInt
+              let sx=sign["x"].getBiggestInt
+              let sz=sign["z"].getBiggestInt
+              let side=if sz==z and sx==x+1: "east"
+                elif sz==z and sx==x-1: "west"
+                elif sx==x and sz==z+1: "south"
+                elif sx==x and sz==z-1: "north"
+                else: ""
+              if side!="": chest["labelSide"]= %side
     let shared=memory.field("shared_storage")
     if shared.kind==JArray:
       for location in shared:
@@ -395,9 +409,17 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
     for i in 0..<observation.locations.len:
       let answer=observation.answers[i]
       let location=observation.locations[i]
-      var container= %*{"position":observation.queries[i],"storage_category":location.field("category"),
+      let query=observation.queries[i]
+      var container= %*{"position":{"x":query["x"],"y":query["y"],"z":query["z"]},"storage_category":location.field("category"),
         "purpose":location.field("purpose"),"label":location.field("label")}
-      if not answer.field("ok").getBool or answer.field("block").getStr notin ["chest","trapped_chest"] or answer.field("items").kind!=JArray:
+      let chestObserved=answer.field("ok").getBool and answer.field("block").getStr in ["chest","trapped_chest"] and
+        answer.field("items").kind==JArray
+      if query.hasKey("labelSide"):
+        let label=answer.field("chestLabel")
+        let known=chestObserved and answer.field("chestLabelObserved").getBool and label.kind in {JNull,JString}
+        container["label_observed"]= %known
+        container["label"]=if known:label else:newJNull()
+      if not chestObserved:
         complete=false
         inc unobservedCount
         let category=location.field("category").getStr("unknown")

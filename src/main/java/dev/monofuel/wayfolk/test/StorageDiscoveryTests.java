@@ -1,14 +1,19 @@
 package dev.monofuel.wayfolk.test;
 
+import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
+import dev.monofuel.wayfolk.nim.Wayfolk;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -17,6 +22,69 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_storage_discovery")
 @PrefixGameTestTemplate(false)
 public class StorageDiscoveryTests {
+    @GameTest(template="empty16",batch="storage_label_observation",timeoutTicks=160)
+    public static void sharedStorageReadsCurrentAttachedLabel(GameTestHelper h) {
+        BlockPos chest = new BlockPos(3, 1, 3);
+        BlockPos other = new BlockPos(7, 1, 3);
+        h.setBlock(chest, Blocks.CHEST);
+        h.setBlock(other, Blocks.CHEST);
+        ((Container) h.getBlockEntity(chest)).setItem(0, new ItemStack(Items.WHEAT, 11));
+        NewOwnerWoodTests.label(h, chest, "North grain");
+        SignBlockEntity label = (SignBlockEntity) h.getBlockEntity(chest.north());
+        label.setText(label.getBackText().setMessage(0, Component.literal("Back note")), false);
+        h.setBlock(other.east().south(), Blocks.STONE);
+        h.setBlock(other.east(), Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.NORTH));
+        SignBlockEntity unrelated = (SignBlockEntity) h.getBlockEntity(other.east());
+        unrelated.setText(unrelated.getFrontText().setMessage(0, Component.literal("Notice board")), true);
+        BlockPos a = h.absolutePos(chest), b = h.absolutePos(other);
+        String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 2), "function update() end");
+        String memory = """
+            memory.set('storage',{food={{x=%d,y=%d,z=%d},{x=%d,y=%d,z=%d}}})
+            memory.set('storage_signs',{['%d,%d,%d']={x=%d,y=%d,z=%d},['%d,%d,%d']={x=%d,y=%d,z=%d}})
+            """.formatted(a.getX(),a.getY(),a.getZ(),b.getX(),b.getY(),b.getZ(),
+                a.getX(),a.getY(),a.getZ(),a.getX(),a.getY(),a.getZ()-1,
+                b.getX(),b.getY(),b.getZ(),b.getX()+1,b.getY(),b.getZ());
+        long[] token = {0};
+        boolean[] second = {false};
+        String args = "{\"category\":\"food\",\"item\":\"\"}";
+        h.runAfterDelay(3, () -> {
+            h.assertTrue("true".equals(WayfolkTests.lua(name,memory + "\nreturn true")),
+                "the fixture could not register both shared chests");
+            token[0] = Wayfolk.devInspect(name, "inspect_storage", args);
+        });
+        h.onEachTick(() -> {
+            if (token[0] == 0) return;
+            String observed = Wayfolk.devInspectResult(token[0]);
+            if (observed.isEmpty()) return;
+            var read = JsonParser.parseString(observed).getAsJsonObject();
+            h.assertTrue(read.get("ok").getAsBoolean() && read.has("containers"), "storage read did not complete: " + observed);
+            var containers = read.getAsJsonArray("containers");
+            var food = containers.get(0).getAsJsonObject();
+            var neighbor = containers.get(1).getAsJsonObject();
+            String expected = second[0] ? "Dry grain" : "North grain";
+            h.assertTrue(food.has("label_observed") && food.get("label_observed").getAsBoolean()
+                    && !food.get("label").isJsonNull() && food.get("label").getAsString().equals(expected),
+                "storage observation did not return the attached front label");
+            h.assertTrue(neighbor.get("label_observed").getAsBoolean() && neighbor.get("label").isJsonNull(),
+                "a wall sign mounted elsewhere was treated as a chest label");
+            h.assertTrue(food.getAsJsonObject("items").get("wheat").getAsInt() == 11,
+                "observing the label changed ordinary storage evidence");
+            if (second[0]) {
+                h.assertTrue(label.getBackText().getMessage(0, false).getString().equals("Back note")
+                    && unrelated.getFrontText().getMessage(0, false).getString().equals("Notice board"),
+                    "reading storage labels changed a player sign");
+                token[0] = 0;
+                Folks.despawn(h.getLevel().getServer(),name);
+                h.succeed();
+            } else {
+                label.setText(label.getFrontText().setMessage(0, Component.literal("Dry grain")), true);
+                label.setChanged();
+                second[0] = true;
+                token[0] = Wayfolk.devInspect(name, "inspect_storage", args);
+            }
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=1600)
     public static void laterSharedLabelsRemainDiscoverableAcrossReload(GameTestHelper h) {
         for(int x=-10;x<=23;x++) for(int z=-4;z<=14;z++) {

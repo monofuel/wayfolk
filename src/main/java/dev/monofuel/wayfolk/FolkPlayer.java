@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -39,6 +40,7 @@ import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
@@ -536,6 +538,11 @@ public class FolkPlayer extends ServerPlayer {
                     items.add(entry);
                 }
                 result.add("items", items);
+                if (kind.equals("inspect") && (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST))
+                    && request.has("labelSide") && request.get("labelSide").isJsonPrimitive()
+                    && request.getAsJsonPrimitive("labelSide").isString()) {
+                    addChestLabel(result, level, pos, Direction.byName(request.get("labelSide").getAsString()));
+                }
             }
             if (level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
                 JsonArray front = new JsonArray(), back = new JsonArray();
@@ -551,6 +558,24 @@ public class FolkPlayer extends ServerPlayer {
             result.addProperty("error", e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
         }
         return result.toString();
+    }
+
+    private void addChestLabel(JsonObject result, ServerLevel level, BlockPos chest, Direction side) {
+        if (side == null || side.getAxis() == Direction.Axis.Y) return;
+        BlockPos pos = chest.relative(side);
+        if (pos.distSqr(blockPosition()) > 24 * 24 || !level.hasChunkAt(pos)) return;
+        BlockState state = level.getBlockState(pos);
+        if (state.getBlock() instanceof WallSignBlock && state.getValue(WallSignBlock.FACING) == side
+            && level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
+            for (int i = 0; i < 4; i++) {
+                String line = sign.getFrontText().getMessage(i, false).getString().strip();
+                if (line.isEmpty()) continue;
+                if (line.length() > 160) return;
+                result.addProperty("chestLabel", line);
+                break;
+            }
+        }
+        result.addProperty("chestLabelObserved", true);
     }
 
     /** Vanilla digging tools, lowest tier first, checked against an observed block. */

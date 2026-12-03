@@ -34,7 +34,10 @@ proc fakeModel() {.thread.} =
     var body=""
     while body.len<size: body.add client.recv(size-body.len)
     let request=parseJson(body)
-    doAssert request["tools"].len==6
+    var tools:seq[string]
+    for tool in request["tools"]: tools.add tool["name"].getStr
+    doAssert tools== @["inspect_storage","inspect_farm","inspect_self","inspect_villagers",
+      "inspect_settlement","lookup_recipe","lookup_minecraft_fact"]
     doAssert request["tool_choice"].getStr==(if (round<9 and round mod 2==0) or (round in [9,11,13]) or (round>=16 and round mod 2==0):"required" else:"auto")
     var output=newJArray()
     if round>=16:
@@ -62,6 +65,8 @@ proc fakeModel() {.thread.} =
             doAssert storage["counts"]["wheat"].getInt==23 and storage["complete"].getBool
             doAssert storage["containers"][0]["position"]["x"].getInt==7
             doAssert storage["containers"][0]["free_slots"].getInt==26
+            doAssert storage["containers"][0]["label_observed"].getBool
+            doAssert storage["containers"][0]["label"].getStr=="North grain"
         output.add %*{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Verified stock details " & $round}]}
     elif round==13:
       output.add %*{"type":"function_call","name":"inspect_self","call_id":"work","arguments":"{}"}
@@ -133,7 +138,9 @@ proc step() =
     doAssert query.kind=="inspect"
     let position=parseJson(query.name)
     let response=if position["x"].getInt==7:
-        if available: %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat","count":wheat}]}
+        doAssert position["labelSide"].getStr=="east"
+        if available: %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat","count":wheat}],
+          "chestLabel":"North grain","chestLabelObserved":true}
         else: %*{"ok":false,"error":"unavailable chest"}
       elif position["x"].getInt==99: %*{"ok":false,"error":"block unavailable or outside observation range"}
       elif position["x"].getInt==14 and position["z"].getInt==0: %*{"ok":true,"block":"water"}
@@ -171,6 +178,7 @@ discard policy.evalLua("Wayfarer","""
 update=function() end
 memory.set('job','homestead'); memory.set('__job',{phase='preserved'})
 memory.set('storage',{food={{x=7,y=71,z=-2}}})
+memory.set('storage_signs',{['7,71,-2']={x=8,y=71,z=-2}})
 memory.set('farm',{x0=13,x1=15,z0=-1,z1=1,floorY=70})
 """)
 folks.start(dumpDir)

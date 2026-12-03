@@ -196,6 +196,23 @@ doAssert $memory==original
 # An unregistered plural or category name never becomes zero or one silently
 # chosen item: matching registered stack IDs are listed separately.
 let twoChests= %*{"storage":{"wood":[{"x":7,"y":71,"z": -2}],"stone":[{"x":40,"y":71,"z":0}]}}
+let labelMemory=twoChests.copy()
+labelMemory["storage_signs"]= %*{"7,71,-2":{"x":8,"y":71,"z": -2},"40,71,0":{"x":43,"y":71,"z":0}}
+let labels=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"\"}"),labelMemory,inventory,position,300)
+doAssert labels.queries.len==2 and labels.queries[0]["labelSide"].getStr=="east" and not labels.queries[1].hasKey("labelSide")
+labels.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"oak_log","count":11}]}
+labels.answers[1]= %*{"ok":false,"error":"outside observation range"}
+let unknownLabel=finishObservation(labels,300)["containers"][0]
+doAssert not unknownLabel["label_observed"].getBool and unknownLabel["label"].kind==JNull
+labels.answers[0]["chestLabelObserved"]= %true
+labels.answers[0]["chestLabel"]= %"North wood"
+let knownLabel=finishObservation(labels,301)["containers"][0]
+doAssert knownLabel["label_observed"].getBool and knownLabel["label"].getStr=="North wood"
+doAssert not knownLabel["position"].hasKey("labelSide") and knownLabel["items"]["oak_log"].getInt==11
+labels.answers[0].delete("chestLabel")
+let clearedLabel=finishObservation(labels,302)["containers"][0]
+doAssert clearedLabel["label_observed"].getBool and clearedLabel["label"].kind==JNull
+
 for name in ["seed","seeds","Seeds"]:
   let seeds=beginObservation(ToolRequest(name:"inspect_storage",arguments: $(%*{"item":name})),twoChests,inventory,position,300)
   seeds.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat_seeds","count":12},
