@@ -93,6 +93,78 @@ public class StorageOverflowTests {
         });
     }
 
+    @GameTest(template="empty16", timeoutTicks=1200)
+    public static void ordinaryDepositSkipsChestWithOnlyNamedMergeRoom(GameTestHelper h) {
+        ordinaryDeposit(h, false);
+    }
+
+    @GameTest(template="empty16", timeoutTicks=1200)
+    public static void ordinaryDepositUsesMergeRoomInAnOccupiedChest(GameTestHelper h) {
+        ordinaryDeposit(h, true);
+    }
+
+    private static void ordinaryDeposit(GameTestHelper h, boolean merge) {
+        WayfolkTests.floor(h);
+        BlockPos first = new BlockPos(2, 1, 2);
+        BlockPos spare = new BlockPos(10, 1, 2);
+        h.setBlock(first, Blocks.CHEST);
+        h.setBlock(spare, Blocks.CHEST);
+        Container original = (Container) h.getBlockEntity(first);
+        for (int i = 0; i < original.getContainerSize(); i++) {
+            original.setItem(i, new ItemStack(Items.WHEAT, 64));
+        }
+        original.getItem(0).setCount(60);
+        if (!merge) original.getItem(0).setHoverName(Component.literal("Keep named wheat"));
+        ListTag before = items(original);
+        String code = """
+            jobs.register('deposit_check',function()
+              local first,spare=%s,%s
+              storage.register('food',first);storage.register('food',spare)
+              local approach,visits=approachContainer,{}
+              approachContainer=function(x,y,z)
+                visits[#visits+1]=x==first.x and 'first' or x==spare.x and 'spare' or 'other'
+                return approach(x,y,z)
+              end
+              local ok,why=storage.put('food','^wheat$',8,true)
+              approachContainer=approach
+              memory.set('deposit_visits',table.concat(visits,','))
+              assert(ok,why)
+              return true
+            end)
+            function update()
+              if not memory.get('deposit_started') then memory.set('deposit_started',true);jobs.start('deposit_check') end
+              tasks.step()
+            end
+            function on_task_done(_,ok,why) memory.set('deposit_result',ok and 'complete' or tostring(why)) end
+            """.formatted(pos(h.absolutePos(first)), pos(h.absolutePos(spare)));
+        String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 7), code);
+        var folk = Folks.get(name);
+        ItemStack kept = new ItemStack(Items.WHEAT, 2);
+        kept.setHoverName(Component.literal("Keep carried wheat"));
+        folk.getInventory().setItem(0, kept);
+        folk.getInventory().setItem(1, new ItemStack(Items.WHEAT, 8));
+        h.onEachTick(() -> {
+            String result = lua(name, "memory.get('deposit_result')");
+            if (result.equals("nil") || result.equals("error: no snapshot yet")) return;
+            h.assertTrue(result.equals("complete"), "ordinary deposit failed: " + result);
+            int stored = WayfolkTests.stored(h, spare, Items.WHEAT);
+            String visits = lua(name, "memory.get('deposit_visits')");
+            System.out.printf("ordinary deposit merge=%s visits=%s first=%d spare=%d%n",
+                merge, visits, original.getItem(0).getCount(), stored);
+            h.assertTrue(visits.equals(merge ? "first,first,spare" : "spare"),
+                "ordinary deposit took an unnecessary route: " + visits);
+            h.assertTrue(stored == (merge ? 4 : 8) && count(name, Items.WHEAT, false) == 0
+                && count(name, Items.WHEAT, true) == 2 && folk.onGround(), "ordinary deposit did not conserve the stock");
+            if (merge) {
+                h.assertTrue(original.getItem(0).getCount() == 64, "did not merge into the ordinary stack");
+            } else {
+                h.assertTrue(items(original).equals(before), "changed the occupied chest");
+            }
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullHomeUsesExistingSharedStoreWithOwnedPlacementAndReload(GameTestHelper h) {
         capacity(h,false);

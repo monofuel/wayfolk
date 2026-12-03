@@ -1424,6 +1424,21 @@ function storage.fetch(category, pattern, count)
   return false
 end
 
+-- Only bypass a walk when a fresh chest read rules out both an empty slot
+-- and a compatible partial stack. Unknown slots still need a real attempt.
+local function noOrdinaryDepositRoom(chest,item)
+  local distance=eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)
+  if distance<=4 or distance>23 then return false end
+  local seen=inspectBlock(chest.x,chest.y,chest.z)
+  if not seen or (seen.block~="chest" and seen.block~="trapped_chest") or
+      not seen.items or not seen.containerSlots or #seen.items~=seen.containerSlots then return false end
+  for _,stack in ipairs(seen.items) do
+    if stack.item==item and stack.custom~=true and
+        (not stack.maxCount or not stack.count or stack.count<stack.maxCount) then return false end
+  end
+  return true
+end
+
 -- Deposits into the category's registered chests first, including a newly
 -- placed chest whose label is still pending. Only when every registered
 -- chest refuses does it ask storage.expand for more capacity. Each item's
@@ -1464,7 +1479,13 @@ function storage.put(category, pattern, count, ordinary)
             wanted=math.min(count,source.count)
           end
           if wanted<=0 then break end
-          local moved,why=storage.transfer(chest,item,"deposit",wanted,nil,source and source.slot,ordinary)
+          local moved,why
+          if ordinary and noOrdinaryDepositRoom(chest,item) then
+            storage.requestCapacity(chest)
+            moved=0
+          else
+            moved,why=storage.transfer(chest,item,"deposit",wanted,nil,source and source.slot,ordinary)
+          end
           count=count-moved
           if ordinary and why and why~="cannot reach storage" then return false,why end
           if not ordinary or moved==0 then break end
