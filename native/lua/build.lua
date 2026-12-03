@@ -4052,7 +4052,9 @@ function maintainSugarCane()
   local first=batch.cells[1]
   if first and eyeDistance(first.x+0.5,first.y+0.5,first.z+0.5)>20 and not goTo(first.x+0.5,first.z+0.5,3,1200,nil,first.y) then return false,"cannot return to confirm the planted cane roots" end
   local roots,why=inspectSugarCane({cells=batch.cells})
-  if not roots or roots.roots~=#batch.cells then return false,why or "a harvested root is missing" end
+  if not roots or roots.roots==0 then return false,why or "a harvested root is missing" end
+  local missing=#batch.cells-roots.roots
+  if missing>0 then batch.missingRootsAfter=missing end
   batch.finished=tick
   if (batch.unrecovered or 0)>0 then
     memory.set("sugar_cane_last_loss",{expected=batch.expected,stored=batch.stored,unrecovered=batch.unrecovered,finished=tick})
@@ -4062,6 +4064,9 @@ function maintainSugarCane()
   memory.set("sugar_cane_harvest",nil)
   if (batch.unrecovered or 0)>0 then
     return false,"stored "..batch.stored.." recovered cane; "..batch.unrecovered.." harvested cane remains unaccounted for"
+  end
+  if missing>0 then
+    return false,"stored "..batch.stored.." cane with "..missing.." recorded cane root"..(missing==1 and "" or "s").." missing"
   end
   return true
 end

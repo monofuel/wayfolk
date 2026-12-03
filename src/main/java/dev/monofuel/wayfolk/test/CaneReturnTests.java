@@ -24,6 +24,15 @@ public class CaneReturnTests {
     }
     @GameTest(template="empty32x16",timeoutTicks=7000,batch="cane_remote_return")
     public static void remoteDeliveryReturnsForRootsAcrossReloadWithoutRepeatedTransfer(GameTestHelper h) {
+        runCase(h,false);
+    }
+
+    @GameTest(template="empty32x16",timeoutTicks=7000,batch="cane_changed_root_return")
+    public static void deliveredHarvestClosesWhenAnObservedRootWasRemoved(GameTestHelper h) {
+        runCase(h,true);
+    }
+
+    private static void runCase(GameTestHelper h, boolean replaceRoot) {
         h.getLevel().getServer().setDifficulty(net.minecraft.world.Difficulty.PEACEFUL,true);
         for(int x=0;x<32;x++) for(int z=0;z<16;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
@@ -78,13 +87,22 @@ public class CaneReturnTests {
         h.onEachTick(()->{
             if(reloaded[0]&&!WayfolkTests.reloaded(h,folk,before)) return;
             String fail=lua(name,"memory.get('r81_failure')");if(fail.equals("error: no snapshot yet")) return;
-            h.assertTrue(fail.equals("nil"),"cane chore failed after remote delivery: "+fail+" stored="+cane(food));
-            if(!reloaded[0]&&lua(name,"memory.get('r81_gate')==true").equals("true")) {reloaded[0]=true;ReloadCoordinator.request("native");}
-            if(lua(name,"memory.get('r81_done')==true and not tasks.current()").equals("true")) {
+            if(!replaceRoot) h.assertTrue(fail.equals("nil"),"cane chore failed after remote delivery: "+fail+" stored="+cane(food));
+            if(!reloaded[0]&&lua(name,"memory.get('r81_gate')==true").equals("true")) {
+                if(replaceRoot) {
+                    h.assertTrue(cane(food)==17,"root edit must follow the full confirmed deposit");
+                    h.assertBlockPresent(Blocks.SUGAR_CANE,new BlockPos(3,1,8));
+                    h.setBlock(3,1,8,Blocks.OAK_PLANKS);
+                }
+                reloaded[0]=true;ReloadCoordinator.request("native");
+            }
+            boolean terminal=replaceRoot?!fail.equals("nil"):lua(name,"memory.get('r81_done')==true and not tasks.current()").equals("true");
+            if(terminal) {
                 h.assertTrue(reloaded[0]&&ReloadCoordinator.generation()>before,"root-return reload did not commit");
                 h.assertTrue(cane(food)==17,"three actual upper blocks were lost or deposited twice");
                 for(int i=0;i<3;i++) {
-                    int z=4+2*i;h.assertBlockPresent(Blocks.SUGAR_CANE,new BlockPos(3,1,z));
+                    int z=4+2*i;
+                    h.assertBlockPresent(replaceRoot&&i==2?Blocks.OAK_PLANKS:Blocks.SUGAR_CANE,new BlockPos(3,1,z));
                     h.assertBlockPresent(Blocks.AIR,new BlockPos(3,2,z));h.assertBlockPresent(Blocks.AIR,new BlockPos(3,3,z));
                     h.assertBlockPresent(Blocks.SAND,new BlockPos(3,0,z));h.assertBlockPresent(Blocks.WATER,new BlockPos(4,0,z));
                 }
@@ -93,8 +111,15 @@ public class CaneReturnTests {
                 h.assertTrue(folk.getInventory().getItem(0).is(Items.SUGAR_CANE)&&folk.getInventory().getItem(0).getCount()==2,"plain starting cane changed");
                 h.assertTrue(folk.getInventory().getItem(1).getCount()==2&&folk.getInventory().getItem(1).getHoverName().getString().equals("kept cane"),"named cane changed");
                 h.assertTrue(folk.getInventory().getItem(2).is(Items.RAW_IRON)&&folk.getInventory().getItem(2).getCount()==4,"other request stock changed");
-                h.assertTrue(lua(name,"local b=memory.get('sugar_cane_last_harvest');local r=memory.get('requests')[1];return b and b.expected==3 and b.stored==3 and memory.get('sugar_cane_harvest')==nil and memory.get('__transfer')==nil and r.status=='parked' and r.yield.raw_iron==4 and memory.get('sugar_cane_unrecovered_total')==5").equals("true"),"receipt/private/loss-history conservation failed");
-                System.out.println("PASS cane-return actual3harvest/3store/3roots/remoteWalk/nativeReload/groundedReturn/plain2+named2+raw4");
+                h.assertTrue(lua(name,"memory.get('sugar_cane_harvest')==nil").equals("true"),
+                    "verified delivered cane remained pending after confirmed root loss");
+                h.assertTrue(lua(name,"local b=memory.get('sugar_cane_last_harvest');local r=memory.get('requests')[1];return b and b.expected==3 and b.stored==3 and (b.missingRootsAfter or 0)=="+(replaceRoot?1:0)
+                    +" and memory.get('__transfer')==nil and r.status=='parked' and r.yield.raw_iron==4 and memory.get('sugar_cane_unrecovered_total')==5").equals("true"),
+                    "receipt/private/loss-history conservation failed");
+                if(replaceRoot) {
+                    h.assertTrue(fail.contains("1 recorded cane root missing"),"changed root was not reported: "+fail);
+                    System.out.println("PASS changed-root cane return stored three once, preserved two roots and the owner edit, and closed the actual receipt");
+                } else System.out.println("PASS cane-return actual3harvest/3store/3roots/remoteWalk/nativeReload/groundedReturn/plain2+named2+raw4");
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }
         });
