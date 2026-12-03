@@ -386,6 +386,10 @@ public final class AutopilotClientRehearsal {
                 check(activePickSlot!=1,"the unused alternate pickaxe was selected");
                 if(MINING_RECEIPT.equals("manual")) {
                     pilot.takeControl();stage=63;started=ticks;
+                } else if(MINING_RECEIPT.equals("approach")) {
+                    pilot.takeControl();
+                    MC.getConnection().getConnection().disconnect(Component.literal("Isolated mining approach reconnect"));
+                    MC.clearLevel(new TitleScreen());stage=67;started=ticks;
                 } else stage=69;
             } else if(stage==63 && ticks-started>4) {
                 MC.player.getInventory().selected=1;
@@ -405,6 +409,18 @@ public final class AutopilotClientRehearsal {
                 check(MC.level.getBlockState(receiptOre).isAir() && slots.get(activePickSlot).getDamageValue()==0,
                     "fixture did not manually break with only the other pickaxe");
                 MC.gameMode.stopDestroyBlock();pilot.resume();stage=69;
+            } else if(stage==67 && MC.player==null && ticks-started>20) {
+                String address="127.0.0.1:"+Integer.getInteger("wayfolk.autopilot.testPort",25571);
+                ConnectScreen.startConnecting(new TitleScreen(),MC,ServerAddress.parseString(address),new ServerData("Isolated vanilla rehearsal",address,false),false);
+                stage=68;started=ticks;
+            } else if(stage==68 && MC.player!=null && pilot.ready() && ticks-started>25) {
+                check(!pilot.control.controlling() && pilot.phase().equals("paused") &&
+                    MC.level.getBlockState(receiptOre).is(net.minecraft.world.level.block.Blocks.IRON_ORE),
+                    "reconnect did not preserve the paused unbroken target");
+                var task=pilot.view().getAsJsonObject("task");
+                check(task.get("key").getAsString().equals(acceptedKey) && count(Items.RAW_IRON)==2,
+                    "mining approach reconnect changed the original goal or stock");
+                pilot.resume();stage=69;
             } else if(stage==69) {
                 if(pilot.phase().equals("working")) return;
                 var task=pilot.view().getAsJsonObject("task");
@@ -421,9 +437,16 @@ public final class AutopilotClientRehearsal {
                     check(pilot.phase().equals("done") && step.get("breaks").getAsInt()==1 && step.get("harvested").getAsInt()==1 &&
                         slots.get(activePickSlot).getDamageValue()==1 && slots.get(1).getDamageValue()==230 && count(Items.RAW_IRON)==3,
                         "actual ordinary mining and exact tool wear were not confirmed");
+                    if(MINING_RECEIPT.equals("approach")) {
+                        var supportKey=receiptOre.getX()+","+receiptOre.getY()+","+receiptOre.getZ();
+                        check(receiptOre.equals(new BlockPos(3,64,0)) && MC.level.getBlockState(receiptOre.below()).is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK) &&
+                            !task.getAsJsonObject("walkedSupports").has(supportKey),"ore or its floor was used as a return support");
+                    }
                 }
                 check(!pilot.control.controlling(),"terminal mining case retained control");
-                Files.writeString(OUTPUT,"PASS "+(MINING_RECEIPT.equals("manual")?"alternate manual pickaxe break refused with exact original goal":"backpack pickaxe moved to hotbar, one fresh ore obtained with exact wear")+"\n"+pilot.view());
+                Files.writeString(OUTPUT,"PASS "+(MINING_RECEIPT.equals("manual")?"alternate manual pickaxe break refused with exact original goal":
+                    MINING_RECEIPT.equals("approach")?"one fresh ore after detouring and explicit reconnect, with the target excluded from actual return supports":
+                    "backpack pickaxe moved to hotbar, one fresh ore obtained with exact wear")+"\n"+pilot.view());
                 MC.stop();stage=99;return;
             } else if(stage==70) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());

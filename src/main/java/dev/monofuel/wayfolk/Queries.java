@@ -129,6 +129,8 @@ public final class Queries {
             context.setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.WATER,8);
             context.setPathfindingMalus(net.minecraft.world.level.pathfinder.BlockPathTypes.LAVA,-1);
             JsonObject avoid=args.has("avoid")?args.getAsJsonObject("avoid"):null;
+            JsonObject support=args.has("avoidSupport")?args.getAsJsonObject("avoidSupport"):null;
+            BlockPos excludedFeet=support==null?null:new BlockPos(support.get("x").getAsInt(),support.get("y").getAsInt()+1,support.get("z").getAsInt());
             var evaluator=new net.minecraft.world.level.pathfinder.WalkNodeEvaluator() {
                 @Override public int getNeighbors(net.minecraft.world.level.pathfinder.Node[] neighbors,
                     net.minecraft.world.level.pathfinder.Node from) {
@@ -136,6 +138,7 @@ public final class Queries {
                     double start=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(from.x,from.y,from.z));
                     for(int i=0;i<count;i++) {
                         var node=neighbors[i];
+                        if(excludedFeet!=null && node.x==excludedFeet.getX() && node.y==excludedFeet.getY() && node.z==excludedFeet.getZ()) continue;
                         double height=net.minecraft.world.level.pathfinder.WalkNodeEvaluator.getFloorLevel(level,new BlockPos(node.x,node.y,node.z));
                         // Stay within the existing player's tested one-block jumps
                         // and two-block descents, including fractional chest tops.
@@ -170,6 +173,7 @@ public final class Queries {
                     int high=args.has("targetY")?(int)Math.ceil(targetY)+1:y+6;
                     for(int ty=low;ty<=high;ty++) {
                         BlockPos at=new BlockPos(tx,ty,tz);
+                        if(at.equals(excludedFeet)) continue;
                         if(level.getBlockState(at.below()).getCollisionShape(level,at.below()).isEmpty()
                             || level.getBlockState(at.below()).hasBlockEntity()
                             || (!level.getFluidState(at).isEmpty() && !level.getFluidState(at).is(net.minecraft.tags.FluidTags.WATER))

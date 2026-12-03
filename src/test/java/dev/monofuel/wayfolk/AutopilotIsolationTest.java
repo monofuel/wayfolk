@@ -73,6 +73,28 @@ public final class AutopilotIsolationTest {
         cells.set(12+1,new JsonPrimitive("air"));
         for(int i=0;i<12;i++) cells.set(i,new JsonPrimitive("water"));
         check(!JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject().get("reached").getAsBoolean(),"unknown/fluid support is not a route");
+        for(int i=0;i<12;i++) cells.set(i,new JsonPrimitive("stone"));
+        cells.set(13,new JsonPrimitive("iron_ore"));
+        terrain.addProperty("x",2.5);terrain.addProperty("z",0.5);terrain.addProperty("targetY",64);
+        terrain.add("avoidSupport",JsonParser.parseString("{\"x\":1,\"y\":64,\"z\":0}"));
+        route=JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject();
+        check(route.get("reached").getAsBoolean(),"a safe detour exists");
+        boolean sideStep=false;
+        for(var entry:route.getAsJsonArray("nodes")) {
+            var node=entry.getAsJsonObject();
+            check(node.get("x").getAsDouble()!=1.5 || node.get("y").getAsInt()!=65 || node.get("z").getAsDouble()!=0.5,
+                "the route must not stand on the ore");
+            sideStep|=node.get("z").getAsDouble()>0.5;
+        }
+        check(sideStep,"the route should detour around the ore");
+        for(int i=4;i<12;i++) cells.set(i,new JsonPrimitive("water"));
+        check(!JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject().get("reached").getAsBoolean(),
+            "refuse a route that necessarily stands on the designated support");
+        cells.set(13,new JsonPrimitive("air"));
+        cells.set(37,new JsonPrimitive("iron_ore"));
+        terrain.add("avoidSupport",JsonParser.parseString("{\"x\":1,\"y\":66,\"z\":0}"));
+        check(JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotPath(terrain.toString())).getAsJsonObject().get("reached").getAsBoolean(),
+            "the exact support exclusion must not obstruct travel below it");
         var controls=new PilotControl(); controls.handOver(); long epoch=controls.epoch(); controls.takeOver();
         check(!controls.accepts(epoch),"manual takeover revokes pending control"); controls.handOver(); check(!controls.accepts(epoch),"resume does not revive stale input");
         System.out.println("PASS two real JNI cores / same-name actor, buffers, memory, takeover, cancellation, delayed plan and continued Wayfarer");

@@ -1,5 +1,5 @@
 import
-  std/[algorithm, heapqueue, math, strutils, tables]
+  std/[algorithm, heapqueue, math, options, strutils, tables]
 
 type
   RouteCell* = tuple[x, y, z: int]
@@ -7,6 +7,7 @@ type
     low*, high*: RouteCell
     blocks*: Table[RouteCell, string]
     preferred*: Table[RouteCell, bool]
+    avoidSupport*: Option[RouteCell]
   RouteStep* = object
     cell*: RouteCell
     clear*: seq[RouteCell]
@@ -41,8 +42,9 @@ proc contains(terrain: Terrain, cell: RouteCell): bool =
 
 proc standable(terrain: Terrain, cell: RouteCell): bool =
   ## Require solid dry support and two passable body cells.
-  let support = terrain.blocks.getOrDefault((cell.x, cell.y - 1, cell.z))
-  terrain.contains(cell) and not passable(support) and
+  let supportCell: RouteCell = (cell.x, cell.y - 1, cell.z)
+  let support = terrain.blocks.getOrDefault(supportCell)
+  terrain.contains(cell) and terrain.avoidSupport != some(supportCell) and not passable(support) and
     not support.endsWith("_fence") and not support.endsWith("_wall") and not support.endsWith("_fence_gate") and
     support notin ["water", "lava"] and
     passable(terrain.blocks.getOrDefault(cell)) and

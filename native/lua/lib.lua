@@ -937,9 +937,9 @@ function inspectBlock(x, y, z)
   return worldResult(query.inspect(x, y, z))
 end
 
-function minecraftPath(x,z,radius,avoid,targetY)
+function minecraftPath(x,z,radius,avoid,targetY,avoidSupport)
   if not query.path then return nil,"Minecraft pathfinding needs the updated bridge" end
-  return worldResult(query.path({x=x,z=z,radius=radius,avoid=avoid,targetY=targetY}))
+  return worldResult(query.path({x=x,z=z,radius=radius,avoid=avoid,targetY=targetY,avoidSupport=avoidSupport}))
 end
 
 function inspectInventory()
@@ -1896,7 +1896,7 @@ end
 
 -- Edges are recorded only after actual successful walks. Coverage history
 -- is not a linear return route: retain junctions across branch changes.
-function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY,waterStep,gateCell)
+function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY,waterStep,gateCell,_,avoidSupport)
   local deadline=tick+(timeout or 600)
   local graph=request.travel or {nodes={},edges={}};request.travel=graph
   local function remember(before)
@@ -1914,7 +1914,7 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
   local function leg(p,r,exact)
     if tick>=deadline or not localLeg(goalPoint(),p) then return false,'the known route has an out-of-range leg' end
     local before=goalPoint()
-    local ok,why=walk(p.x,p.z,r,deadline-tick,groundY,exact and p.y or nil,waterStep,gateCell)
+    local ok,why=walk(p.x,p.z,r,deadline-tick,groundY,exact and p.y or nil,waterStep,gateCell,nil,avoidSupport)
     if ok and (not me.onGround or exact and math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>((r or 1)+.05)^2) then
       return false,'the retained route endpoint was not actually reached'
     end
@@ -2683,6 +2683,10 @@ end
 function goalSkills.extract(request,step,persist,match,prepare,move)
   move=move or goTo
   step.harvested=step.harvested or 0
+  local function approach(p,radius,timeout,ore)
+    local avoidSupport={x=ore.x,y=ore.y,z=ore.z}
+    return move(p.x,p.z,radius,timeout,nil,p.y,nil,nil,nil,avoidSupport)
+  end
   local function plain()
     if not tools.observe() then return nil end
     return mining.plainCount(step.item)
@@ -2696,14 +2700,14 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
     if step.harvested>=step.count then return true end
     local active=step.cut
     if not active then
-      local approach=step.sourceApproach
-      if approach then
-        local p=approach.feet
+      local retained=step.sourceApproach
+      if retained then
+        local p=retained.feet
         if math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>1 then
-          local ok,why=move(p.x,p.z,.3,900,nil,p.y)
+          local ok,why=approach(p,.3,900,retained)
           if not ok then return false,why or 'the retained observed resource approach is blocked' end
         end
-        local seen=inspectBlock(approach.x,approach.y,approach.z)
+        local seen=inspectBlock(retained.x,retained.y,retained.z)
         if not seen then return false,'the retained observed resource is unavailable' end
         step.sourceApproach=nil;persist(request)
       end
@@ -2724,7 +2728,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
                 local prepared,reason=prepare(seen.harvestTools)
                 if not prepared then return false,reason end
                 if math.abs(me.y-sourceFeet.y)>.2 or (me.x-sourceFeet.x)^2+(me.z-sourceFeet.z)^2>1 then
-                  local returned,why=move(sourceFeet.x,sourceFeet.z,.3,900,nil,sourceFeet.y)
+                  local returned,why=approach(sourceFeet,.3,900,p)
                   if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
                 end
                 step.sourceApproach=nil;persist(request)
@@ -2732,7 +2736,8 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
                 if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
                   for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
                     if i>6 then break end
-                    if move(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) then
+                    if approach({x=spot.x+.5,y=spot.y,z=spot.z+.5},.2,180,p) and
+                        not goalSkills.routeSupport(request,p.x,p.y,p.z) then
                       local fresh=inspectBlock(p.x,p.y,p.z)
                       if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) and
                           aimResource(p.x,p.y,p.z,spot.aimY) then
@@ -2765,9 +2770,10 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
         if not match(seen) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
         local stand=active.stand
         if stand and (math.abs(me.y-stand.y)>.2 or (me.x-stand.x)^2+(me.z-stand.z)^2>.01) then
-          local reached,why=move(stand.x,stand.z,.08,900,nil,stand.y)
+          local reached,why=approach(stand,.08,900,active)
           if not reached then return false,why or 'the retained clear mining pose is no longer reachable' end
         end
+        if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
         if not aimResource(active.x,active.y,active.z,active.aimY) then
           return false,'the retained resource is no longer in clear sight; its block receipt is preserved'
         end

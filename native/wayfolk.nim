@@ -469,7 +469,7 @@ exportProcs:
   onBuildingEdit
 
 when defined(wayfolkAutopilot):
-  import std/[math, tables], navigation
+  import std/[math, options, tables], navigation
 
   proc pilotPath(observation: string): string {.raises: [WayfolkError].} =
     ## Reuse supported-walking navigation over a bounded client-observed volume.
@@ -479,6 +479,10 @@ when defined(wayfolkAutopilot):
       let high = data["high"].to(array[3,int])
       let origin = data["start"].to(array[3,int])
       var terrain = Terrain(low:(low[0],low[1],low[2]),high:(high[0],high[1],high[2]))
+      if data.hasKey("avoidSupport"):
+        let support = data["avoidSupport"]
+        let cell: RouteCell = (support["x"].getInt, support["y"].getInt, support["z"].getInt)
+        terrain.avoidSupport = some(cell)
       if high[0]-low[0] notin 0..24 or high[1]-low[1] notin 0..8 or high[2]-low[2] notin 0..24:
         raise newException(ValueError,"client walking survey exceeds bounds")
       let cells=data["cells"]
@@ -503,7 +507,8 @@ when defined(wayfolkAutopilot):
         nodes.add %*{"x":step.cell.x.float+0.5,"y":step.cell.y,"z":step.cell.z.float+0.5}
       let close=hypot(origin[0].float+0.5-x,origin[2].float+0.5-z)<=cellRadius and
         (targetY.isNaN or abs(origin[1].float-targetY)<=0.2)
-      var reached=nodes.len>0 or close
+      let originSupport: RouteCell = (origin[0], origin[1]-1, origin[2])
+      var reached=nodes.len>0 or (close and terrain.avoidSupport != some(originSupport))
       if data.hasKey("targetY"):
         let y=if nodes.len>0:nodes[^1]["y"].getFloat else:origin[1].float
         reached=reached and abs(y-targetY)<=0.2

@@ -301,7 +301,14 @@ function surveyRouteTo(x, z, dist, deadline)
   return goTo(x, z, dist, math.max(1, deadline - tick), route.steps[#route.steps].y)
 end
 
-function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprintOnLevel)
+function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprintOnLevel, avoidSupport)
+  local function usesSupport(px,py,pz)
+    return avoidSupport and math.floor(px)==avoidSupport.x and math.floor(py+.05)-1==avoidSupport.y and
+      math.floor(pz)==avoidSupport.z
+  end
+  if avoidSupport and (not query.path or me.onGround and usesSupport(me.x,me.y,me.z)) then
+    return false,"cannot route off the designated support safely"
+  end
   local record = memory.get("__job")
   navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry or record.plan.sugarCane or record.plan.pasture) and memory.get("farm") or nil
   if not groundY and query.path then
@@ -315,9 +322,9 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
         for _,side in ipairs({0,8,-8}) do
           if tick>=deadline then return false end
           local legX,legZ=originX+dx*length-dz*side,originZ+dz*length+dx*side
-          local path=minecraftPath(legX,legZ,1.5,navigationFarm)
+          local path=minecraftPath(legX,legZ,1.5,navigationFarm,nil,avoidSupport)
           if path and path.reached then
-            goTo(legX,legZ,1.5,math.max(1,deadline-tick))
+            goTo(legX,legZ,1.5,math.max(1,deadline-tick),nil,nil,nil,nil,nil,avoidSupport)
             if distanceTo(x,z)<before-1 then progressed=true; break end
           else
             local metrics=memory.get("minecraft_navigation_metrics") or {paths=0,nodes=0,legs=0,ticks=0}
@@ -343,7 +350,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       if tick>=deadline then return false end
       jobs.checkpoint({phase="Minecraft pathfinding",target={x=x,z=z}})
       if tick>=deadline then return false end
-      local path,reason=minecraftPath(x,z,math.max(0.2,math.min(5,dist or 1)),navigationFarm,targetY)
+      local path,reason=minecraftPath(x,z,math.max(0.2,math.min(5,dist or 1)),navigationFarm,targetY,avoidSupport)
       if not path then
         status(reason or "Minecraft path unavailable")
         log("navigation: Minecraft query failed: "..tostring(reason).." target="..x..","..z.." feet="..me.x..","..me.y..","..me.z)
@@ -357,6 +364,11 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       end
       local progressed=false
       local nodes=path.nodes or {}
+      if avoidSupport then
+        for _,node in ipairs(nodes) do
+          if usesSupport(node.x,node.y,node.z) then return false,"the path uses the designated support" end
+        end
+      end
       local fromX,fromZ=me.x,me.z
       local started,legs,index,replan=tick,0,1,false
       while index<=#nodes do
@@ -378,7 +390,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
         if distanceTo(node.x,node.z)>0.18 or math.abs(me.y-node.y)>0.2 then
           status("walking a Minecraft path")
           local gate=node.gateY and node or ((nodes[index-1] or {}).gateY and nodes[index-1])
-          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,gate,sprintOnLevel)
+          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,gate,sprintOnLevel,avoidSupport)
           if not reached then
             if why=="replan after checkpoint movement" then
               replan=true
@@ -400,7 +412,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       log("navigation: Minecraft path "..#nodes.." nodes, "..legs.." legs, "..(tick-started).." ticks")
       local last=path.nodes and path.nodes[#path.nodes]
       if not replan and last and distanceTo(x,z)<=(dist or 1)+1 then
-        local arrived,why=goTo(x,z,dist,math.max(1,deadline-tick),last.y,nil,last.water,nil,sprintOnLevel)
+        local arrived,why=goTo(x,z,dist,math.max(1,deadline-tick),last.y,nil,last.water,nil,sprintOnLevel,avoidSupport)
         if arrived then memory.set("navigation_blocker",nil); return true end
         if why~="replan after checkpoint movement" then return false,why end
         replan=true
@@ -434,6 +446,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       support and support ~= "water" and support ~= "lava" and not passableName(support)
   end
   while distanceTo(x, z) > (dist or 1) or not grounded() do
+    if me.onGround and usesSupport(me.x,me.y,me.z) then return false,"the designated block became a walking support" end
     if me.onGround then
       local beforeX,beforeY,beforeZ=me.x,me.y,me.z
       jobs.checkpoint({phase = "moving", target = {x = x, z = z}})
@@ -510,6 +523,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       lookAt(x, me.y + EYE_HEIGHT, z)
       move(math.min(1, d * 2), 0)
     elseif planning > 0 and not (math.floor(x) == math.floor(me.x) and math.floor(z) == math.floor(me.z)) then
+      if avoidSupport then return false,"the checked walking route is obstructed" end
       planning = planning - 1
       local moved
       moved, waypoint = stepAlong(x, z, waypoint)
@@ -519,6 +533,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
     end
     coroutine.yield()
   end
+  if me.onGround and usesSupport(me.x,me.y,me.z) then return false,"the designated block became a walking support" end
   return true
 end
 
