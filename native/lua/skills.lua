@@ -353,6 +353,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
       end
       local progressed=false
       local nodes=path.nodes or {}
+      local fromX,fromZ=me.x,me.z
       local started,legs,index,replan=tick,0,1,false
       while index<=#nodes do
         local last=index
@@ -402,7 +403,8 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
         log("navigation: replan endpoint after checkpoint movement")
       end
       log("navigation: Minecraft endpoint "..tostring(last and last.x)..","..tostring(last and last.y)..","..tostring(last and last.z).." feet="..me.x..","..me.y..","..me.z.." target="..x..","..z)
-      if not progressed and not replan then return false end
+      -- A long merged leg can move before a new obstacle blocks its end.
+      if not progressed and not replan and (not me.onGround or distanceTo(fromX,fromZ)<=1) then return false end
     end
     return distanceTo(x,z)<=(dist or 1) and (not targetY or math.abs(me.y-targetY)<=1.2)
   end

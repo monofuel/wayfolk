@@ -9,6 +9,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -17,6 +18,51 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_endpoint")
 @PrefixGameTestTemplate(false)
 public class EndpointReplanTests {
+    @GameTest(template="empty16",timeoutTicks=1600,batch="partial_path")
+    public static void partialLegReplansAroundAnObstacleAddedAfterDeparture(GameTestHelper h) {
+        if (!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) {
+            throw new IllegalStateException("isolated world only");
+        }
+        WayfolkTests.floor(h);
+        String name=WayfolkTests.spawn(h,new BlockPos(3,1,8),"""
+            function update() tasks.step() end
+            function on_task_done(_,ok)
+              memory.set('partial_leg_arrived',ok)
+            end
+            """);
+        var folk=Folks.get(name);
+        Vec3 start=folk.position();
+        Vec3 goal=h.absoluteVec(new Vec3(13.5,1,8.5));
+        var named=new ItemStack(Items.RAW_IRON,2);
+        named.setHoverName(net.minecraft.network.chat.Component.literal("Keep personal ore"));
+        folk.getInventory().setItem(0,named);
+        boolean[] started={false},wall={false};
+        h.onEachTick(()->{
+            if (!started[0]) {
+                if (WayfolkTests.lua(name,"tick").startsWith("error:")) return;
+                String setup="task('partial_leg',function() return goTo("+goal.x+","+goal.z+",0.3,700,nil,"+goal.y+") end)";
+                h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"could not start the partial path fixture");
+                started[0]=true;
+            }
+            if (!wall[0] && folk.getX()>start.x+1.5) {
+                h.assertTrue(folk.getX()<h.absolutePos(new BlockPos(8,1,8)).getX(),"bot passed the wall site before placement");
+                for (int z=2; z<=13; z++) for (int y=1; y<=3; y++) h.setBlock(8,y,z,Blocks.STONE);
+                wall[0]=true;
+            }
+            String result=WayfolkTests.lua(name,"memory.get('partial_leg_arrived')");
+            if (result.equals("nil")) return;
+            if (!result.equals("true")) h.fail("partially completed path stopped at the new wall");
+            h.assertTrue(wall[0] && folk.onGround() && folk.position().distanceTo(goal)<0.31,"did not reach the grounded goal after the wall appeared");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"return memory.get('minecraft_navigation_metrics').paths>=2")),
+                "partial travel did not use another observed path");
+            h.assertTrue(h.getBlockState(new BlockPos(8,1,8)).is(Blocks.STONE) && folk.getInventory().getItem(0).getCount()==2
+                && folk.getInventory().getItem(0).hasCustomHoverName(),"navigation consumed or changed protected materials");
+            System.out.println("PASS partial vanilla path: actual departure, new wall, replanned detour and grounded arrival.");
+            WayfolkTests.despawn(h,name);
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=2000)
     public static void endpointCorrectionReplansAfterActuallyWalkingToRefuge(GameTestHelper h) throws java.io.IOException {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
