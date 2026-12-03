@@ -76,6 +76,14 @@ jobs:
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Run real-model bench scenarios
         run: |
+          # A private Switchyard may use a CA supplied by the Gitea repository.
+          if [[ -n "$WAYFOLK_LLM_CA_PEM" ]]; then
+            trust=$(mktemp -d)
+            printf '%s\n' "$WAYFOLK_LLM_CA_PEM" > "$trust/model-root.pem"
+            openssl x509 -in "$trust/model-root.pem" -noout -checkend 0
+            cat /etc/ssl/certs/ca-certificates.crt "$trust/model-root.pem" > "$trust/bundle.pem"
+            export SSL_CERT_FILE="$trust/bundle.pem" CURL_CA_BUNDLE="$trust/bundle.pem"
+          fi
           actors=("$WAYFOLK_TEST_ACTOR")
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             actors=(remote companion)
@@ -90,6 +98,7 @@ jobs:
           FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
           WAYFOLK_TEST_ACTOR: ${{ inputs.actor || 'remote' }}
           WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
+          WAYFOLK_LLM_CA_PEM: ${{ vars.WAYFOLK_LLM_CA_PEM }}
           WAYFOLK_LLM_MODEL: local
           RESULTS_ROOT: ${{ github.workspace }}/results/gameplay
       - if: always()
