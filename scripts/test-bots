@@ -3,7 +3,7 @@
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
 #   test-bots prepare                         fetch and build the Forge test runtime
 #   test-bots forge [smoke|remote|tree|restart|owners|recovery] deterministic headless Forge
-#   test-bots model [remote|companion] [bench|iron|pyramid|diamonds|memory|reload|cancel|takeover|restart]
+#   test-bots model remote|companion bench|iron|pyramid|diamonds|memory|reload|cancel|takeover|restart
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
 # Exit: 0 pass, 1 failure, 2 usage, 3 timeout, 4 interrupted, 78 suite unavailable/unconfigured.
@@ -101,7 +101,7 @@ diagnostics() {
         sub(/ failed!.*/, " failed", line)
         if (stage != "") line = line " (" stage ")"
       }
-      if (detail > 0 || line ~ /Running test batch|Model fixture:|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
+      if (detail > 0 || line ~ /Running test batch|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
         gsub(/[a-zA-Z]+:\/\/[^[:space:]<>]+/, "[url]", line)
         if (tolower(line) !~ /password|authorization|api.key|token|credential|secret/) print substr(line, 1, 260)
         if (detail > 0) detail--
@@ -160,6 +160,27 @@ game_timings() {
   fi
 }
 
+record_model_fixture() {
+  local log="$1" observed
+  [[ -n "${expected_model_fixture:-}" ]] || return 0
+  observed="$(sed -n 's/^Model fixture: //p' "$log")"
+  if [[ "$observed" != "$expected_model_fixture" ]]; then
+    printf 'Model fixture unverified: expected exactly one %s marker\n' "$expected_model_fixture"
+    record "$expected_model_fixture" fixture_unverified 0
+    return 1
+  fi
+  printf 'Verified model fixture: %s\n' "$expected_model_fixture"
+  record "$expected_model_fixture" fixture_verified 0
+  awk '
+    index($0, "Stop trace: ") {
+      fields = substr($0, index($0, "Stop trace: ") + length("Stop trace: "))
+      if (fields ~ /^event=(command_accepted logs=[0-9]+ delivered=0|stay_observed|stop_verified status=[a-z_]+ logs=[0-9]+ delivered=0|request_done delivered=[0-9]+ carried=[0-9]+ stay=(true|false)|observation_end stay=(true|false)) serverTick=[0-9]+ testTick=[0-9]+$/ ||
+          fields ~ /^event=(policy_received enqueued=(true|false)|decision stage=(route|action) source=(callback|derived) choice=[a-z_]+|stay_applied) policyTick=[0-9]+$/)
+        print "Stop trace: " fields
+    }
+  ' "$log"
+}
+
 # step NAME TIMEOUT MIN_GAME_TESTS CMD... : own a bounded process group.
 step() {
   local name="$1" limit="$2" minimum="$3"; shift 3
@@ -171,6 +192,7 @@ step() {
     if (( SECONDS - start >= limit )); then
       reap || return 1
       echo "TIMEOUT $name (${limit}s)"; record "$name" timeout "$limit"
+      record_model_fixture "$log" || true
       diagnostics "$log"
       return 3
     fi
@@ -180,6 +202,11 @@ step() {
   reap || { record "$name" cleanup_failed 0; return 1; }
   local took=$((SECONDS - start))
   if ((minimum > 0)); then game_timings "$log" "$name" "$startedAt"; fi
+  if ! record_model_fixture "$log" && ((rc == 0)); then
+    echo "FAIL $name (fixture identity did not match)"
+    record "$name" fixture_unverified "$took"
+    return 1
+  fi
   if ((rc == 0 && minimum > 0)); then
     local passed
     passed="$(sed -nE 's/.*All ([0-9]+) required tests passed.*/\1/p' "$log" | tail -n 1)"
@@ -254,9 +281,9 @@ run_forge() {
 }
 
 run_model() {
+  [[ "$#" -eq 2 && -n "$1" && -n "$2" ]] || usage
   local base="${WAYFOLK_LLM_BASE_URL:-}" model="${WAYFOLK_LLM_MODEL:-}"
-  local actor="${1:-remote}" scenario="${2:-bench}" namespace hostModel
-  [[ "$#" -le 2 ]] || usage
+  local actor="$1" scenario="$2" namespace hostModel
   if [[ -z "$base" || "$model" != local ]]; then
     echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
     record model unconfigured 0; exit 78
@@ -283,9 +310,10 @@ run_model() {
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
     -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run")
   local limit="${WAYFOLK_TEST_TIMEOUT:-330}"
+  local expected_model_fixture="$actor/$scenario"
   if [[ "$scenario" == restart ]]; then
-    step model-restart-submit "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=submit "${command[@]}" &&
-      step model-restart-recover "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=recover "${command[@]}"
+    expected_model_fixture="$actor/$scenario/submit" step model-restart-submit "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=submit "${command[@]}" &&
+      expected_model_fixture="$actor/$scenario/recover" step model-restart-recover "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=recover "${command[@]}"
   else
     step real-model "$limit" 1 "${args[@]}" "${command[@]}"
   fi

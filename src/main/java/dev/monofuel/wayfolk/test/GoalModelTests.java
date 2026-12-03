@@ -136,6 +136,7 @@ public final class GoalModelTests {
         int[] stoppedLogs = {-1};
         Vec3[] stoppedAt = {null};
         boolean[] interrupted = {false};
+        CompanionStopTrace[] stopTrace = {null};
         String[] acceptedId = {recovering ? saved.get("id").getAsString() : null};
         h.onEachTick(() -> {
             boolean finish = false;
@@ -153,6 +154,9 @@ public final class GoalModelTests {
                     }, site.chest()));
                     if (!remote) h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                         "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
+                    if (!remote && (goal == Goal.CANCEL || goal == Goal.TAKEOVER)) {
+                        stopTrace[0] = CompanionStopTrace.install(h, name, owner.getUUID());
+                    }
                     stage[0]++;
                 } else if (stage[0] == 1 && (remote ? journal != null && journal.has("inbox")
                         : "owner".equals(dev.monofuel.wayfolk.nim.Wayfolk.authority(name, owner.getUUID().toString())))) {
@@ -195,11 +199,19 @@ public final class GoalModelTests {
                             if (!midCut) return;
                             whisper(h, owner, name, "Stay.");
                             stopAt[0] = h.getTick();
+                            if (stopTrace[0] != null) stopTrace[0].commandAccepted(h, countLogs(h, site));
                             return;
                         }
                         boolean stopped = remote ? status.equals("cancelled")
                             : "stay".equals(WayfolkTests.lua(name, "memory.get('mode')"));
-                        h.assertTrue(!status.equals("done"), "the original craft completed despite the stop");
+                        if (stopTrace[0] != null) {
+                            stopTrace[0].observeMode(h, stopped);
+                            if (stopTrace[0].completedDespiteStop(h, status.equals("done"),
+                                WayfolkTests.stored(h, site.chest(), goal.output), WayfolkTests.count(name, goal.output),
+                                goal.ticks)) return;
+                        } else {
+                            h.assertTrue(!status.equals("done"), "the original craft completed despite the stop");
+                        }
                         if (!stopped) return;
                         if (stoppedAt[0] == null) {
                             stoppedAt[0] = folk.position();
@@ -212,6 +224,7 @@ public final class GoalModelTests {
                         h.assertTrue(WayfolkTests.stored(h, site.chest(), goal.output) == 0
                             && WayfolkTests.count(name, goal.output) == 0
                             && ItemStack.matches(folk.getInventory().getItem(0), personal), "stop changed the output or protected supplies");
+                        if (stopTrace[0] != null) stopTrace[0].stopVerified(h, status, stoppedLogs[0]);
                         if (goal == Goal.CANCEL) {
                             finish = true;
                         } else {

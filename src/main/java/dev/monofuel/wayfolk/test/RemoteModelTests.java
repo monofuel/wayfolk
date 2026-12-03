@@ -27,6 +27,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class RemoteModelTests {
     @GameTest(template="empty16", timeoutTicks=10000, batch="remote_model")
     public static void localModelCraftsBenchFromObservedTimber(GameTestHelper helper) throws Exception {
+        System.out.println("Model fixture: remote/bench");
         String modelUrl = System.getenv("WAYFOLK_REMOTE_TEST_REAL_MODEL_URL");
         helper.assertTrue(modelUrl != null && !modelUrl.isBlank(), "set WAYFOLK_REMOTE_TEST_REAL_MODEL_URL for real inference");
         String name = RemoteInboxTests.BOT;

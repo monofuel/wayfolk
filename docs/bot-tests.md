@@ -24,6 +24,9 @@ WAYFOLK_LLM_BASE_URL=https://switchyard.mle.monofuel.dev/v1 WAYFOLK_LLM_MODEL=lo
 
 Use `scripts/test-bots model remote CASE` or `scripts/test-bots model companion CASE`. The remote test uses the external controller and authenticated API. The ordinary companion runs the decision and action code in the Forge test process. Both receive normal private player messages and use the configured Switchyard `local` model.
 
+Specify both actor and case. A passing Forge result must also report the exact fixture identity, including the phase of each restart process. The runner records this check in the summary TSV.
+For companion Stay cases, the runner logs the command, policy callback, observed mode and checked output with their simulation ticks. A completion that occurred despite Stay remains a failure while the observer records any late callback.
+
 | Case | Required outcome |
 | --- | --- |
 | `bench` | One crafting bench reaches the requested chest after harvesting and replanting ordinary timber. |
