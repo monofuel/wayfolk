@@ -1,7 +1,7 @@
 ## Real Lua jobs/interaction boundary, controlled world data. No physical proof.
 import std/[os,osproc,strutils], bridge, policy
 if paramCount()==0:
-  for name in ["end","transfer","cancel","error","unknown","capacity","isolation"]:
+  for name in ["end","transfer","cancel","error","unknown","capacity","isolation","enough","short"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -54,7 +54,28 @@ query.interact=function(r)
 end
 jobs.register('survey_scope',function()
  storage.beginStockSurvey()
- if scenario=='unknown' then
+ if scenario=='enough' or scenario=='short' then
+  memory.set('storage',{wood={{x=2,y=64,z=0},{x=38,y=64,z=0},{x=63,y=64,z=0}}})
+  me.x=2
+  local visited={}
+  approachContainer=function(x) visited[#visited+1]=x;me.x=x;return true end
+  inspectBlock=function(x)
+   reads=reads+1
+   local items=x==63 and {} or {{item='oak_log',count=32,custom=false}}
+   if x==2 then items[#items+1]={item='oak_planks',count=32,custom=false} end
+   if x==63 then items[1]={item='oak_planks',count=16,custom=false} end
+   return {block='chest',containerSlots=27,items=items}
+  end
+  assert(storage.stock('wood','_log$',64)==64)
+  local total=storage.stock('wood','_planks$',scenario=='enough' and 32 or 48,true)
+  local route=table.concat(visited,',')
+  memory.set('scope_observation','stock '..tostring(total)..'; approached '..route)
+  if scenario=='enough' then
+   assert(total==32 and route=='38','an extra survey walk came before a sufficient earlier observation: '..route)
+  else
+   assert(total==48 and route=='38,63','a genuine shortfall must still reach the next supply')
+  end
+ elseif scenario=='unknown' then
   unknown=true
   local n,why=storage.stock('wood','_log$');assert(n==nil and why=='unobserved fixture container','unknown became zero/available stock')
   unknown=false;assert(storage.stock('wood','_log$')==64,'unknown result became a retained observation')
@@ -111,7 +132,7 @@ elif scenario=="isolation":
 for unused in 0..<20:
   if lua("memory.get('done')")=="true":break
   step()
-doAssert lua("memory.get('done')")=="true",scenario&": registered scope case did not complete"
+doAssert lua("memory.get('done')")=="true",scenario&": registered scope case did not complete: "&lua("memory.get('scope_observation')")
 doAssert lua("local r=memory.get('requests')[1];return countItem('^raw_iron$')==4 and countItem('^iron_ingot$')==2 and inv[2].custom and r.id==77 and r.status=='parked' and r.yield.raw_iron==4 and (r.stored.raw_iron or 0)==0 and r.recipient=='private-owner' and memory.get('__transfer')==nil")=="true","private/plain/named custody changed"
 echo "PASS stock survey scope ",scenario,": reads=",lua("reads"),"; private/plain/named custody retained"
 policy.shutdown()

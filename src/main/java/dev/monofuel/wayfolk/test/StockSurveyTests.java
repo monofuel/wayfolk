@@ -27,6 +27,67 @@ public class StockSurveyTests {
     @GameTest(template="empty64x16",timeoutTicks=6000,batch="stock_survey_reload")
     public static void resumedPlanningReadsChangedStockAgain(GameTestHelper h) throws Exception { run(h,true); }
 
+    @GameTest(template="empty64x16",timeoutTicks=3000,batch="stock_survey_sufficient")
+    public static void earlierStockSatisfiesTargetWithoutAnotherWalk(GameTestHelper h) {
+        if (!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) {
+            throw new IllegalStateException("isolated world only");
+        }
+        for (int x=0; x<64; x++) {
+            for (int z=0; z<16; z++) {
+                h.setBlock(x,0,z,Blocks.STONE);
+                for (int y=1; y<=3; y++) h.setBlock(x,y,z,Blocks.AIR);
+            }
+        }
+        var near = new BlockPos(2,1,8);
+        var supply = new BlockPos(38,1,8);
+        var spare = new BlockPos(63,1,8);
+        for (var pos : new BlockPos[]{near,supply,spare}) h.setBlock(pos,Blocks.CHEST);
+        chest(h,near).setItem(0,new ItemStack(Items.OAK_LOG,32));
+        chest(h,near).setItem(1,new ItemStack(Items.OAK_PLANKS,32));
+        chest(h,supply).setItem(0,new ItemStack(Items.OAK_LOG,32));
+        chest(h,spare).setItem(0,new ItemStack(Items.OAK_PLANKS,16));
+        String name=WayfolkTests.spawn(h,new BlockPos(3,1,8),"""
+            local approach=approachContainer
+            local moves=0
+            approachContainer=function(...)
+              moves=moves+1
+              return approach(...)
+            end
+            jobs.register('stock_bound',function()
+              storage.beginStockSurvey()
+              local logs=assert(storage.stock('wood','_log$',64))
+              local planks=assert(storage.stock('wood','_planks$',32))
+              local firstMoves=moves
+              local allPlanks=assert(storage.stock('wood','_planks$',48))
+              storage.endStockSurvey()
+              memory.set('stock_bound_proof',{logs=logs,planks=planks,firstMoves=firstMoves,allPlanks=allPlanks,moves=moves})
+              return true
+            end)
+            function update()
+              if tasks.current() then tasks.step() end
+            end
+            function on_task_done(_,ok,result)
+              if not ok then memory.set('stock_bound_failure',tostring(result)) end
+            end
+            """);
+        boolean[] started={false};
+        h.onEachTick(()->{
+            if (started[0] || WayfolkTests.lua(name,"tick").startsWith("error:")) return;
+            String setup=WayfolkTests.chestRegistration(h,"wood",near)+WayfolkTests.chestRegistration(h,"wood",supply)
+                +WayfolkTests.chestRegistration(h,"wood",spare)+"jobs.start('stock_bound')";
+            h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"stock bound fixture setup failed");
+            started[0]=true;
+        });
+        h.succeedWhen(()->{
+            var result=WayfolkTests.lua(name,"local p=memory.get('stock_bound_proof');return p and table.concat({p.logs,p.planks,p.firstMoves,p.allPlanks,p.moves},',') or memory.get('stock_bound_failure')");
+            h.assertTrue(result.equals("64,32,1,48,2"),"stock survey: "+result);
+            h.assertTrue(WayfolkTests.stored(h,near,Items.OAK_PLANKS)==32 && WayfolkTests.stored(h,spare,Items.OAK_PLANKS)==16,
+                "stock moved during planning");
+            System.out.println("PASS threshold survey: enough cached planks needed no second walk; higher target made the real follow-up walk.");
+            WayfolkTests.despawn(h,name);
+        });
+    }
+
     private static void run(GameTestHelper h,boolean reload) throws Exception {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("stock planning proof requires its isolated world");

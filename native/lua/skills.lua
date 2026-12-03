@@ -1364,15 +1364,23 @@ function storage.registerShared(chest, label)
   memory.set("shared_storage",list)
 end
 
-function storage.sources(category)
+local function stockKey(c) return c.x..","..c.y..","..c.z end
+
+function storage.sources(category, views)
   local list,seen={},{}
   for _,group in ipairs({storage.chests(category),memory.get("shared_storage") or {}}) do
     for _,c in ipairs(group) do
-      local key=c.x..","..c.y..","..c.z
+      local key=stockKey(c)
       if not seen[key] then list[#list+1]=c; seen[key]=true end
     end
   end
-  table.sort(list,function(a,b) return distanceTo(a.x,a.z)<distanceTo(b.x,b.z) end)
+  table.sort(list,function(a,b)
+    if views then
+      local seenA,seenB=views[stockKey(a)]~=nil,views[stockKey(b)]~=nil
+      if seenA~=seenB then return seenA end
+    end
+    return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
+  end)
   return list
 end
 
@@ -1381,11 +1389,14 @@ end
 -- transient view is neither a remembered inventory nor a source of capacity
 -- confirmations. A failed/cancelled coroutine cannot lend its views to work.
 local stockSurvey
+local function ownedSurvey()
+  return stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
+end
 function storage.beginStockSurvey()
   stockSurvey={owner=coroutine.running(),views={}}
 end
 function storage.endStockSurvey()
-  if stockSurvey and stockSurvey.owner==coroutine.running() then stockSurvey=nil end
+  if ownedSurvey() then stockSurvey=nil end
 end
 function storage.invalidateStockSurvey()
   -- A double chest can have more than one block anchor. Any transfer drops
@@ -1393,8 +1404,8 @@ function storage.invalidateStockSurvey()
   if stockSurvey then stockSurvey.views={} end
 end
 local function stockView(category,chest)
-  local survey=stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
-  local key=chest.x..","..chest.y..","..chest.z
+  local survey=ownedSurvey()
+  local key=stockKey(chest)
   if survey and survey.views[key] then return survey.views[key] end
   if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)>23 and
       not approachContainer(chest.x,chest.y,chest.z) then return nil,"cannot reach "..storage.labels[category].." storage" end
@@ -1408,9 +1419,10 @@ end
 -- Ordinary-only surveys exclude custom stock; unknown metadata stays unknown.
 function storage.stock(category, pattern, enough, ordinary)
   local total,unknown = 0,false
-  for _, chest in ipairs(storage.sources(category)) do
+  local survey=enough and ownedSurvey()
+  for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
     local seen, reason = stockView(category,chest)
-    if not seen then return nil,reason or storage.labels[category].." storage is missing" end
+    if not seen then return nil,reason end
     for _, stack in ipairs(seen.items) do
       if stack.item:match(pattern) then
         if not ordinary or stack.custom==false then total=total+stack.count
@@ -2122,10 +2134,10 @@ local function availableSmeltStock(enough)
   else unknown=true;inventoryKnown=false end
   if available()>=enough then return available() end
   local sources=storage.sources("metals")
-  local survey=stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
+  local survey=ownedSurvey()
   if #sources==0 then unknown=true end
   for _,chest in ipairs(sources) do
-    local key=chest.x..","..chest.y..","..chest.z
+    local key=stockKey(chest)
     local seen=survey and survey.views[key] or inspectBlock(chest.x,chest.y,chest.z)
     if not seen or type(seen.items)~="table" then
       unknown=true;unseen[#unseen+1]=key
