@@ -3819,41 +3819,51 @@ function storage.prepareCharcoalLogs(wanted)
   return fetchWorkshopSupply("wood","_log$",wanted)
 end
 
-function storage.prepareWorkshopSticks(wanted,input,inputCount)
-  local have,why=fillWorkshopStock("wood","stick",wanted)
+local function prepareWorkshopWood(item,wanted,input,inputCount)
+  local have,why=fillWorkshopStock("wood",item,wanted)
   if have==nil then return false,why end
   if have>=wanted then return true end
   local supplies=storage.census(true)
-  have,why=storage.workshopAvailable("stick")
+  have,why=storage.workshopAvailable(item)
   if have==nil then return false,why end
   if have>=wanted then return true end
   local names,available={},{}
-  local function floor(item)
-    return storage.workshopReserve(item)+(item==input and inputCount or 0)
+  local function floor(ingredient)
+    return storage.workshopReserve(ingredient)+(ingredient==input and inputCount or 0)
   end
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for name in pairs(supplies) do names[name]=true end
   for name in pairs(names) do
-    if name:match("_planks$") or name:match("_log$") then
+    if name:match("_planks$") or name:match("_log$") or (name=="stick" and item~="stick") then
       local plain=crafting.plainCount(name)
-      if plain==nil then return false,"the ordinary wooden fuel ingredients are unverified" end
+      if plain==nil then return false,"the ordinary wood ingredients are unverified" end
       available[name]=math.max(0,plain+(supplies[name] and supplies[name].count or 0)-floor(name))
     end
   end
-  local steps,_,reason=goalSkills.recipePlan("stick",wanted-have,available)
-  if not steps then return false,reason or "need ordinary wooden furnace fuel" end
+  local missing="need ordinary unreserved supplies for "..crafting.label(item)
+  local steps,_,reason=goalSkills.recipePlan(item,wanted-have,available)
+  if not steps then return false,reason or missing end
   for i,step in ipairs(steps) do
-    if step.gather then return false,"need ordinary wooden furnace fuel" end
+    if step.gather then return false,missing end
     local future=goalSkills.futureInputs(steps,i)
     local target=countItem("^"..step.item.."$")+step.batches*step.output_count
     local ok,why=crafting.make(step.item,target,step,supplies,nil,true,function(item)
       return floor(item)+(future[item] or 0)
-    end)
+    end,item~="stick") -- Road-post preparation uses an existing workstation.
     if not ok then return false,why end
   end
-  local finished,why=storage.workshopAvailable("stick")
-  if not finished or finished<wanted then return false,why or "need ordinary wooden furnace fuel" end
+  local finished,why=storage.workshopAvailable(item)
+  if not finished or finished<wanted then return false,why or missing end
   return true
+end
+
+function storage.prepareWorkshopSticks(wanted,input,inputCount)
+  return prepareWorkshopWood("stick",wanted,input,inputCount)
+end
+
+function storage.prepareRoadFences(item,wanted)
+  if type(item)~="string" or not item:match("^[a-z0-9_]+_fence$") then return false,"invalid recorded roadside fence" end
+  return prepareWorkshopWood(item,wanted)
 end
 
 -- Coal and charcoal use separate recipes. Spend only confirmed surplus of

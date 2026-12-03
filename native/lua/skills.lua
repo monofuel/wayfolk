@@ -3026,7 +3026,7 @@ function crafting.plainCount(item)
   return mining.plainCount(item)
 end
 
-function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor)
+function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly)
   local pattern="^"..item.."$"
   local function retained(ingredient)
     if reserveFloor then return reserveFloor(ingredient) end
@@ -3037,7 +3037,7 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
   if reserveInputs then reserveInputs(plan.use) end
   if freeSlots()<crafting.slotsNeeded(item,plan) then return false,"need free inventory space" end
   local station=plan.table and findCraftingTable() or nil
-  if plan.table and not station and crafting.ensureStation then station=crafting.ensureStation(supplies) end
+  if plan.table and not station and not existingOnly and crafting.ensureStation then station=crafting.ensureStation(supplies) end
   if plan.table and not station then return false,"need a crafting table" end
   for ingredient,n in pairs(plan.use) do
     if not tools.observe() then return false,"carried ingredient metadata is unavailable" end

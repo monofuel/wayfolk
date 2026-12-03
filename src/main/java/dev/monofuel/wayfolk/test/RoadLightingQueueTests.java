@@ -18,17 +18,30 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_road_lighting")
 @PrefixGameTestTemplate(false)
 public final class RoadLightingQueueTests {
+    private enum Supplies { ORDINARY, TORCH, FENCE }
+
     @GameTest(template = "empty16", timeoutTicks = 6000)
     public static void completedRoadGetsLightsWhileAnotherRoadIsUnfinished(GameTestHelper h) {
-        lightCompletedRoad(h, false);
+        lightCompletedRoad(h, Supplies.ORDINARY);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 6000, batch = "road_light_custody")
     public static void completedRoadUsesOrdinaryUnreservedTorches(GameTestHelper h) {
-        lightCompletedRoad(h, true);
+        lightCompletedRoad(h, Supplies.TORCH);
     }
 
-    private static void lightCompletedRoad(GameTestHelper h, boolean protectedStock) {
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "road_fence_custody")
+    public static void completedRoadUsesOrdinaryUnreservedFences(GameTestHelper h) {
+        lightCompletedRoad(h, Supplies.FENCE);
+    }
+
+    private static void lightCompletedRoad(GameTestHelper h, Supplies supplies) {
+        boolean protectedTorches = supplies == Supplies.TORCH;
+        boolean protectedFences = supplies == Supplies.FENCE;
+        boolean protectedStock = supplies != Supplies.ORDINARY;
+        var guardedItem = protectedFences ? Items.OAK_FENCE : Items.TORCH;
+        String guardedName = protectedFences ? "oak_fence" : "torch";
+        int namedSlot = protectedFences ? 4 : 5;
         var server = h.getLevel().getServer();
         server.setDifficulty(Difficulty.PEACEFUL, true);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
@@ -43,13 +56,25 @@ public final class RoadLightingQueueTests {
         var furnace = new BlockPos(2, 1, 9);
         for (var chest : new BlockPos[]{wood, stone, metals, food, human}) h.setBlock(chest, Blocks.CHEST);
         h.setBlock(furnace, Blocks.FURNACE);
-        ((Container) h.getBlockEntity(wood)).setItem(0, new ItemStack(Items.OAK_LOG, 64));
-        ((Container) h.getBlockEntity(wood)).setItem(1, new ItemStack(Items.OAK_PLANKS, 32));
+        var woodStock = (Container) h.getBlockEntity(wood);
+        woodStock.setItem(0, new ItemStack(Items.OAK_LOG, 64));
+        woodStock.setItem(1, new ItemStack(Items.OAK_PLANKS, protectedFences ? 4 : 32));
         var stoneStock = (Container) h.getBlockEntity(stone);
-        var namedStored = new ItemStack(Items.TORCH, 8);
-        namedStored.setHoverName(Component.literal("Named shared torches"));
-        stoneStock.setItem(0, protectedStock ? namedStored.copy() : new ItemStack(Items.TORCH, 32));
-        if (protectedStock) stoneStock.setItem(1, new ItemStack(Items.TORCH, 5));
+        var namedStored = new ItemStack(guardedItem, 8);
+        namedStored.setHoverName(Component.literal("Named shared lighting material"));
+        stoneStock.setItem(0, protectedTorches ? namedStored.copy() : new ItemStack(Items.TORCH, 32));
+        if (protectedTorches) stoneStock.setItem(1, new ItemStack(Items.TORCH, 5));
+        var keptPlanks = new ItemStack(Items.OAK_PLANKS, 4);
+        keptPlanks.setHoverName(Component.literal("Named oak planks"));
+        var keptSticks = new ItemStack(Items.STICK, 2);
+        keptSticks.setHoverName(Component.literal("Named sticks"));
+        if (protectedFences) {
+            h.setBlock(5, 1, 9, Blocks.CRAFTING_TABLE);
+            woodStock.setItem(2, namedStored.copy());
+            woodStock.setItem(3, new ItemStack(Items.OAK_FENCE));
+            woodStock.setItem(4, new ItemStack(Items.STICK, 2));
+            woodStock.setItem(5, keptPlanks.copy());
+        }
         ((Container) h.getBlockEntity(metals)).setItem(0, new ItemStack(Items.COAL, 8));
         ((Container) h.getBlockEntity(food)).setItem(0, new ItemStack(Items.WHEAT_SEEDS, 16));
         var owned = new ItemStack(Items.DIAMOND, 3);
@@ -62,7 +87,7 @@ public final class RoadLightingQueueTests {
         String changedSlot = protectedStock ? """
             local place=placeAt
             placeAt=function(site,x,y,z,pattern,options)
-              if pattern=='^torch$' and options and options.slot and not memory.get('fixture_slot') then
+              if pattern=='^%s$' and options and options.slot and not memory.get('fixture_slot') then
                 memory.set('fixture_slot',options.slot)
                 while not memory.get('fixture_swapped') do coroutine.yield() end
                 local placed=place(site,x,y,z,pattern,options)
@@ -72,7 +97,7 @@ public final class RoadLightingQueueTests {
               end
               return place(site,x,y,z,pattern,options)
             end
-            """ : "";
+            """.formatted(guardedName) : "";
         var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 7), WayfolkTests.normalPolicy("road_lights") + """
             jobs.register('road_light_fixture',function()
               local pending=memory.get('road_light_fixture_choice')
@@ -100,13 +125,18 @@ public final class RoadLightingQueueTests {
         bot.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
         bot.getInventory().add(new ItemStack(Items.STONE_SHOVEL));
         bot.getInventory().add(new ItemStack(Items.WOODEN_HOE));
-        bot.getInventory().add(new ItemStack(Items.OAK_FENCE, 6));
-        var namedCarried = new ItemStack(Items.TORCH, 2);
-        namedCarried.setHoverName(Component.literal("Personal road torches"));
+        if (!protectedFences) bot.getInventory().add(new ItemStack(Items.OAK_FENCE, 6));
+        if (!protectedTorches) bot.getInventory().setItem(5, new ItemStack(Items.TORCH, 8));
+        var namedCarried = new ItemStack(guardedItem, 2);
+        namedCarried.setHoverName(Component.literal("Personal lighting material"));
         if (protectedStock) {
-            bot.getInventory().setItem(5, namedCarried.copy());
-            bot.getInventory().setItem(10, new ItemStack(Items.TORCH, 6));
-        } else bot.getInventory().add(new ItemStack(Items.TORCH, 8));
+            bot.getInventory().setItem(namedSlot, namedCarried.copy());
+            bot.getInventory().setItem(10, new ItemStack(guardedItem, protectedFences ? 2 : 6));
+        }
+        if (protectedFences) {
+            bot.getInventory().setItem(6, keptSticks.copy());
+            bot.getInventory().setItem(11, new ItemStack(Items.STICK, 2));
+        }
         var home = h.absolutePos(new BlockPos(0, 0, 4));
         var crop = h.absolutePos(farm);
         var complete = road(h, 4, 11, 5);
@@ -118,8 +148,9 @@ public final class RoadLightingQueueTests {
             memory.set('fixture_clock',clock)
             memory.set('requests',{{id=82,kind='craft',status='blocked',blockedAt=tick,
               retryAt=due,retryClockTick=due,retryClock=clock,actor='prior-owner',recipient='prior-owner',
-              outputs={{item='lantern',count=6,delivered=0,ingredientReserve={torch=6}}}}})
-            """ : "";
+              outputs={{item='%s',count=%d,delivered=0,ingredientReserve={%s}}}}})
+            """.formatted(protectedFences ? "oak_fence" : "lantern", protectedFences ? 2 : 6,
+                protectedFences ? "stick=2" : "torch=6") : "";
         String setup = WayfolkTests.chestRegistration(h, "wood", wood)
             + WayfolkTests.chestRegistration(h, "stone", stone)
             + WayfolkTests.chestRegistration(h, "metals", metals)
@@ -159,26 +190,27 @@ public final class RoadLightingQueueTests {
             if (protectedStock) {
                 var items = bot.getInventory();
                 h.assertTrue(items.items.stream().anyMatch(stack -> ItemStack.matches(stack, namedCarried)),
-                    "road lighting used a carried named torch");
-                h.assertTrue(ItemStack.matches(stoneStock.getItem(0), namedStored), "road lighting withdrew named shared torches");
+                    "road lighting used a carried named " + guardedName);
+                var stocked = protectedFences ? woodStock.getItem(2) : stoneStock.getItem(0);
+                h.assertTrue(ItemStack.matches(stocked, namedStored), "road lighting withdrew named shared stock");
                 if (selected[0] < 0) {
                     String choice = WayfolkTests.lua(name, "memory.get('fixture_slot') or -1");
                     if (!choice.equals("-1") && !choice.equals("error: no snapshot yet")) {
                         selected[0] = (int) Double.parseDouble(choice);
                         var stack = items.getItem(selected[0]);
-                        h.assertTrue(selected[0] != 5 && stack.is(Items.TORCH) && !stack.hasTag(),
-                            "fixture expected a selected ordinary torch");
-                        items.setItem(selected[0], items.getItem(5));
-                        items.setItem(5, stack);
+                        h.assertTrue(selected[0] != namedSlot && stack.is(guardedItem) && !stack.hasTag(),
+                            "fixture expected a selected ordinary item");
+                        items.setItem(selected[0], items.getItem(namedSlot));
+                        items.setItem(namedSlot, stack);
                         WayfolkTests.lua(name, "memory.set('fixture_swapped',true)");
                     }
                 } else if (!slotRestored[0]) {
                     String result = WayfolkTests.lua(name, "memory.get('fixture_result')");
                     if (!result.equals("nil")) {
-                        h.assertTrue(result.equals("refused"), "road torch placement accepted the changed slot");
+                        h.assertTrue(result.equals("refused"), "road placement accepted the changed slot");
                         var stack = items.getItem(selected[0]);
-                        items.setItem(selected[0], items.getItem(5));
-                        items.setItem(5, stack);
+                        items.setItem(selected[0], items.getItem(namedSlot));
+                        items.setItem(namedSlot, stack);
                         slotRestored[0] = true;
                         WayfolkTests.lua(name, "memory.set('fixture_restored',true)");
                     }
@@ -210,20 +242,33 @@ public final class RoadLightingQueueTests {
                     && !(x >= 8 && x <= 11 && z == 4), "a post obstructed a current or planned lane");
                 posts++;
             }
-            h.assertTrue(posts >= 2 && WayfolkTests.count(name, Items.OAK_FENCE) + posts == 6
+            h.assertTrue(posts >= 2 && WayfolkTests.count(name, Items.OAK_FENCE) + posts == (protectedFences ? 8 : 6)
                 && WayfolkTests.count(name, Items.TORCH) + WayfolkTests.stored(h, stone, Items.TORCH) + posts
-                    == (protectedStock ? 21 : 40),
+                    == (protectedTorches ? 21 : 40),
                 "post and torch materials did not reconcile");
             if (protectedStock) {
-                h.assertTrue(slotRestored[0] && posts == 2 && stoneStock.getItem(1).getCount() == 3
-                    && WayfolkTests.count(name, Items.TORCH) == 8 && ItemStack.matches(stoneStock.getItem(0), namedStored),
-                    "exact ordinary withdrawals, two posts and carried torch custody did not reconcile");
+                h.assertTrue(slotRestored[0] && posts == 2, "the changed slot refusal and two posts were not observed");
+                if (protectedFences) {
+                    h.assertTrue(woodStock.getItem(1).isEmpty() && woodStock.getItem(3).isEmpty() && woodStock.getItem(4).isEmpty()
+                        && ItemStack.matches(woodStock.getItem(2), namedStored) && ItemStack.matches(woodStock.getItem(5), keptPlanks)
+                        && woodStock.getItem(0).getCount() == 64 && WayfolkTests.count(name, Items.STICK) == 4
+                        && bot.getInventory().items.stream().anyMatch(stack -> ItemStack.matches(stack, keptSticks)),
+                        "one ordinary fence withdrawal, recipe ingredients or retained sticks changed");
+                } else {
+                    h.assertTrue(stoneStock.getItem(1).getCount() == 3 && WayfolkTests.count(name, Items.TORCH) == 8
+                        && ItemStack.matches(stoneStock.getItem(0), namedStored),
+                        "exact ordinary withdrawals, two posts and carried torch custody did not reconcile");
+                }
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                     local r=memory.get('requests')[1]
                     return r.id==82 and r.status=='blocked' and r.retryClock==memory.get('fixture_clock')
-                      and r.recipient=='prior-owner' and r.outputs[1].ingredientReserve.torch==6
-                    """)), "the accepted torch reserve or its clock changed");
-                System.out.println("PASS two road posts across reload with a late named-slot refusal and exact ordinary stock and reserve");
+                      and r.recipient=='prior-owner' and r.outputs[1].item=='%s'
+                      and r.outputs[1].count==%d and r.outputs[1].ingredientReserve.%s==%d
+                    """.formatted(protectedFences ? "oak_fence" : "lantern", protectedFences ? 2 : 6,
+                        protectedFences ? "stick" : "torch", protectedFences ? 2 : 6))),
+                    "the accepted reserve or its clock changed");
+                System.out.println("PASS two road posts across reload with a late named "
+                    + guardedName + " slot refusal and exact ordinary stock and reserve");
             }
             for (int x = 4; x <= 11; x++) for (int z = 5; z <= 6; z++) {
                 h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(x, 0, z));
