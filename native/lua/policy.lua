@@ -2768,13 +2768,13 @@ local function requestJob(payload)
   end
   if request.kind=="mine_ore" then return mineRequestJob(request) end
   if request.kind=='portal' then
-    local ok,reason=(request.tripRequested and goalSkills.visitPortal or portal.run)(request)
+    local ok,reason,blockerNotice=(request.tripRequested and goalSkills.visitPortal or portal.run)(request)
     request=loadRequest(request.id)
     request.status,request.error=ok and 'done' or 'blocked',reason
     if not ok then request.retryAt,request.blockedAt=tick+6000,tick end
     local p=request.portal
     local notice=ok and (request.tripRequested and 'I entered the Nether and returned through the observed portal to my departure.' or ('The Nether portal is built and lit at '..p.x..', '..p.y..', '..p.z..', with its approach checked.')) or
-      ((request.tripRequested and 'The Nether visit and return is unfinished: ' or 'The portal is unfinished: ')..tostring(reason)..'.')
+      blockerNotice or ((request.tripRequested and 'The Nether visit and return is unfinished: ' or 'The portal is unfinished: ')..tostring(reason)..'.')
     if request.notice~=notice then request.notice=notice;say(request.sender..', '..notice) end
     if ok and not request.tripRequested then
       local registry=settlement.get();registry.buildings[request.buildingId].state='complete';memory.set('settlement',registry)

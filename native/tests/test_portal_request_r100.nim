@@ -38,10 +38,23 @@ end
 local production=update
 update=function() inventory=fixtureCarried or {};production() end
 decide=function(key,instructions,actions)
- if key:find('intent:',1,true)==1 then memory.set('portal_test_offered',actions.build_portal~=nil) end
+ if key:find('intent:',1,true)==1 then
+  local portalAction=scenario=='tool_notice_visit' and 'visit_nether' or 'build_portal'
+  memory.set('portal_test_offered',actions[portalAction]~=nil)
+ end
  return true
 end
 local restock=scenario:match('^restock')~=nil
+if scenario:match('^tool_notice') then
+ storage.sources=function() return {} end
+ mining.prepareTool=function(harvest,mayCraft)
+  assert(mayCraft and harvest[1]=='diamond_pickaxe' and harvest[2]=='netherite_pickaxe')
+  if scenario=='tool_notice_unknown' then return false,'ordinary tool ingredient metadata is unavailable' end
+  jobs.toolPreparation({item='diamond_pickaxe',reserve={diamond=3,stick=2},
+   toolAcquisition={step={item='diamond',harvested=0},trip={exhausted=true,returned=true}}},true)
+  return false,'the finite resource search is exhausted; its reached progress is retained at the starting point'
+ end
+end
 if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fallback' or restock then
  fixtureCarried={};prepVisits=0;remotePrepared=false;sourceVisible=false
  sourceItems={{slot=0,item='obsidian',count=16,custom=false,maxDamage=0,damage=0},
@@ -146,13 +159,17 @@ otherClock=memory.get('requests')[1].retryClock
 if scenario=='cover_survey' then memory.set('house',{x0=6,x1=10,z0=6,z1=10,floorY=63,wood='oak'});recallLocation=function() return nil,'unknown' end end
 if scenario=='protected' then memory.set('settlement',{schema=1,buildings={human={state='complete',footprint={x0=8,x1=9,z0=8,z1=9}}},roads={}}) end
 """)
-let requestText=if scenario=="cover_survey": "Please build and light a Nether portal near our shared base." else: "Please build and light a Nether portal at 8, 64, 8."
+let requestText=
+  if scenario=="cover_survey": "Please build and light a Nether portal near our shared base."
+  elif scenario=="tool_notice_visit": "Please visit the Nether and return, using our base at 8, 64, 8."
+  else: "Please build and light a Nether portal at 8, 64, 8."
 heardPrivate("Probe",42,"Alice",requestText,"11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 echo "ordinary portal action offered=",lua("tostring(memory.get('portal_test_offered'))")
 doAssert lua("tostring(memory.get('portal_test_offered'))")=="true","normal dispatcher has no supported portal construction action"
-deliverDecision(Decision(folk:"Probe",key:key,choice:"build_portal",details:"{\"items\":[],\"name\":\"\"}"));step()
+let action=if scenario=="tool_notice_visit": "visit_nether" else: "build_portal"
+deliverDecision(Decision(folk:"Probe",key:key,choice:action,details:"{\"items\":[],\"name\":\"\"}"));step()
 if scenario=="cover_survey":
   # Existing radius14 means <=841 candidate windows plus29row/9tile/8path
   # yields. Observe actual receipt completion within that unchanged bound;
@@ -165,6 +182,8 @@ else:
 
 echo lua("local r=memory.get('requests')[2];return r and (r.kind..'; '..r.status..'; '..tostring(r.error)) or 'no accepted portal receipt'")
 if scenario.startsWith("mine"):echo lua("memory.get('portal_test_log')")
+if scenario.startsWith("tool_notice"):
+  echo "portal notice: ",lua("memory.get('requests')[2].notice")
 discard lua("""
 local r=memory.get('requests')[2]
 assert(r and r.kind=='portal' and r.target.x==8 and r.target.y==64 and r.target.z==8)
@@ -181,6 +200,7 @@ elseif scenario=='remote' or scenario=='remote_fallback' or scenario=='restock' 
  if scenario=='restock' then assert(restockReturns==0 and (r.materials.obsidian.mined or 0)==0) end
 elseif scenario=='restock_short' then
  assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==4 and sourceItems[1].count==2 and r.error:find('finite resource search is exhausted',1,true))
+ assert(not r.notice:find('pickaxe',1,true),'an actual obsidian search was mislabeled as tool preparation')
 elseif scenario=='restock_unknown' then
  assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==0 and sourceItems[1].count==16 and r.error:find('not reachable or readable',1,true))
 elseif scenario=='restock_cut' or scenario=='restock_return' or scenario=='restock_dig' then
@@ -189,6 +209,18 @@ elseif scenario=='cover' or scenario=='cover_survey' then
  assert(r.portal and #r.portal.cells==14 and r.error:find('obsidian',1,true),'ordinary natural cover was rejected before supply preflight')
  if scenario=='cover_survey' then assert(r.exact==false and r.locationSource=='shared base survey' and pathQueries>0 and pathQueries<=8,'bounded original shared-base survey changed') end
 elseif scenario=='missing' then assert(r.error:find('obsidian',1,true) and r.portal and #r.portal.cells==14)
+elseif scenario:match('^tool_notice') then
+ assert(r.portal and #r.portal.cells==14 and not r.portalMining and r.materials.obsidian.fetched==0 and r.materials.obsidian.used==0)
+ assert((r.tripRequested==true)==(scenario=='tool_notice_visit'))
+ if scenario=='tool_notice_unknown' then
+  assert(r.error:find('metadata is unavailable',1,true) and not r.toolPreparation)
+  assert(not r.notice:find('area I checked',1,true),'unknown metadata was reported as an exhausted search')
+ else
+  assert(r.error:find('finite resource search is exhausted',1,true) and r.toolPreparation.toolAcquisition.trip.returned)
+  assert(r.notice:find('diamonds',1,true) and r.notice:find('area I checked',1,true),'notice did not identify the exhausted diamond search')
+ end
+ assert(r.notice:find('pickaxe',1,true) and r.notice:find('obsidian',1,true),'notice did not identify the needed mining tool')
+ assert(memory.get('portal_test_speech')=='Alice, '..r.notice and r.retryClock and r.retryClockTick==r.retryAt,'notice, owner route, or ordinary retry changed')
 else assert(r.portal==nil,'unsafe or unobserved site was accepted') end
 assert((scenario=='cover_survey' or pathQueries==0) and memory.get('__transfer')==nil,'missing supplies caused physical work')
 if scenario:match('^restock') then

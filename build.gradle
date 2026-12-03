@@ -584,7 +584,7 @@ tasks.named('check') { dependsOn 'testResourceAim' }
 
 tasks.register('testPortalAcquisition') {
     doLast {
-        ['mine', 'mine_tool', 'mine_resume'].each { mode ->
+        ['mine', 'mine_tool', 'mine_resume', 'tool_notice', 'tool_notice_unknown', 'tool_notice_visit'].each { mode ->
             exec { commandLine 'nim', 'r', 'native/tests/test_portal_request_r100.nim', mode }
         }
     }

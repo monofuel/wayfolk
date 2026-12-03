@@ -5559,7 +5559,8 @@ function portal.run(r)
   local ok;ok,why=jobs.resolveTransfer();if not ok then return false,why end
   ok,why=portal.plan(r);if not ok then return false,why end
   r=portalOrder(r.id)
-  ok,why=portal.prepare(r);if not ok then return false,why end
+  local notice
+  ok,why,notice=portal.prepare(r);if not ok then return false,why,notice end
   r=portalOrder(r.id)
   ok,why=portal.build(r);if not ok then return false,why end
   r=portalOrder(r.id)

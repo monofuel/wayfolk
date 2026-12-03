@@ -1760,7 +1760,14 @@ function goalSkills.portalObsidian(request,needed)
     local ready,why=mining.prepareTool({'diamond_pickaxe','netherite_pickaxe'},true)
     if not ready then
       log('portal mining preparation: '..tostring(why))
-      return false,why or 'cannot prepare a healthy diamond or netherite pickaxe for obsidian'
+      local notice="I still need a usable diamond or netherite pickaxe to mine obsidian for the portal."
+      local _,tool=jobs.toolPreparation()
+      local input=tool and tool.toolAcquisition
+      if why==RESOURCE_SEARCH_EXHAUSTED and input and input.step and input.step.item=='diamond' and
+          input.trip and input.trip.exhausted and input.trip.returned then
+        notice="The portal still needs obsidian. I couldn't find enough diamonds in the area I checked to make a pickaxe that can mine it."
+      end
+      return false,why or 'cannot prepare a healthy diamond or netherite pickaxe for obsidian',notice
     end
   end
   request.materialOrigin=request.materialOrigin or request.target
@@ -2974,8 +2981,8 @@ function goalSkills.visitPortal(r)
       end
     end
     if not t.entry then
-      local ok;ok,why=portal.run(r)
-      if not ok then return false,why end
+      local ok,notice;ok,why,notice=portal.run(r)
+      if not ok then return false,why,notice end
       for _,latest in ipairs(memory.get('requests') or {}) do if latest.id==r.id then r=latest;break end end
       t=r.trip
       local p=r.portal
@@ -3053,8 +3060,8 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     miningWork.step and miningWork.step.item=='obsidian' and not miningWork.step.cut and not miningWork.step.sourceApproach and
     not (dig and dig.pending) and not r.toolPreparation and not memory.get('mine_exit') and not memory.get('__transfer')
   if miningWork and not miningWork.returned and not returnedExhausted then
-    local ok,why=goalSkills.portalObsidian(r,0)
-    if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
+    local ok,why,notice=goalSkills.portalObsidian(r,0)
+    if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why),notice end
     r=loadRequest(r.id)
     if not tools.observe() then return false,'cannot verify the acquired portal supplies' end
   end
@@ -3098,8 +3105,8 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
         if returnedExhausted then return false,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
         for _=1,2 do
           local before=have
-          local ok,why=goalSkills.portalObsidian(r,target-have)
-          if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
+          local ok,why,notice=goalSkills.portalObsidian(r,target-have)
+          if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why),notice end
           r=loadRequest(r.id);m=r.materials[item]
           if not tools.observe() then return false,'cannot verify acquired obsidian' end
           have=portalHave(item)
