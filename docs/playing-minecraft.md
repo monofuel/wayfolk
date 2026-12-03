@@ -31,6 +31,9 @@ In the default first-person view, moving the mouse turns the player's head.
 WASD moves the player relative to the direction they're facing, and Space
 jumps. Looking at a block and moving toward it are separate actions.
 
+- **Jumping:** A normal jump clears a one-block rise, not a two-block wall.
+  If there is no walkable route to a higher spot, place steps or jump and
+  place cheap blocks such as dirt or cobblestone underfoot to build a pillar.
 - **Sneaking:** Hold Left Shift to crouch. While grounded and sneaking, the
   player won't walk off a ledge under their own movement, but knockback can
   still push them off. Sneaking is useful near dangerous drops. Players also
@@ -102,3 +105,17 @@ and sticks, can be made there without a workstation. Recipes that need more
 space, such as a pickaxe, require opening a placed crafting table to use its
 3×3 grid. Carrying a crafting table is not the same as having it placed and
 ready to use.
+
+## Harvesting trees
+
+- **Uneven ground is normal.** The base of a tree may be a block above or below
+  where you're standing. Move to a spot with a clear view and a safe foothold.
+  Leaves can hide logs, and dirt can block access to the base. Break obstructing
+  leaves or ordinary dirt as needed, without damaging player builds or gardens.
+- **Get the whole tree.** If the upper logs are out of reach, use nearby terrain
+  or pillar up with dirt or cobblestone. Don't leave a floating treetop behind.
+  Dismantle the temporary pillar from the top down as you descend and collect
+  the blocks so you can reuse them. In a shared world, cleaning up both is part
+  of harvesting, not a separate favor.
+- **Pick up saplings.** Collect any that drop as the leaves break or decay.
+  Replant where appropriate or save them to grow another tree later.
