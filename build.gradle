@@ -1007,7 +1007,9 @@ tasks.register('testPastureAnimals', Exec) {
 tasks.named('check') { dependsOn 'testPastureProtection', 'testPastureAnimals' }
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
-    if (providers.gradleProperty('wayfolkTestNamespace').orNull in ['wayfolk_remote', 'wayfolk_remote_model']) {
+    if (providers.gradleProperty('wayfolkTestNamespace').getOrElse('').tokenize(',').any {
+        it in ['wayfolk_remote', 'wayfolk_remote_model']
+    }) {
         dependsOn 'buildRemoteController'
         environment 'WAYFOLK_REMOTE_TEST_CONTROLLER', file('build/wayfolk-remote').absolutePath
     }

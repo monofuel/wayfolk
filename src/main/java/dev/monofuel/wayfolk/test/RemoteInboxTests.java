@@ -12,6 +12,10 @@ import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -85,11 +90,13 @@ public final class RemoteInboxTests {
         ReloadCoordinator.chat(alice.getId(), alice.getGameProfile().getName(), "@" + BOT + " stale request",
             alice.getUUID().toString());
         var failure = new AtomicReference<String>();
+        var craftDecisions = new AtomicInteger();
         var model = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 4);
         model.createContext("/v1/chat/completions", exchange -> {
             try (exchange) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 if (body.contains("stale request")) failure.set("cold start interpreted old inbox traffic");
+                if (body.contains(GOAL)) craftDecisions.incrementAndGet();
                 String decision = body.contains(GOAL)
                     ? "{\"choice\":\"craft_items\",\"items\":[{\"item\":\"crafting_table\",\"count\":1}]}"
                     : "{\"choice\":\"chat\",\"items\":[]}";
@@ -119,7 +126,10 @@ public final class RemoteInboxTests {
         Path state = root.resolve("persistent-controller.json").toAbsolutePath();
         Path log = root.resolve("persistent-controller.log").toAbsolutePath();
         String host = InetAddress.getLoopbackAddress().getHostName();
-        String endpoint = "http://" + host + ":" + port;
+        var craftPuts = new AtomicInteger();
+        var lostResponse = new AtomicReference<String>();
+        var proxy = dropCraftResponse("http://" + host + ":" + port, craftPuts, lostResponse);
+        String endpoint = "http://" + host + ":" + proxy.getAddress().getPort();
         String modelUrl = "http://" + host + ":" + model.getAddress().getPort() + "/v1";
         Process[] process = {null};
         int[] stage = {0};
@@ -166,9 +176,21 @@ public final class RemoteInboxTests {
                         stage[0]++;
                     }
                     case 5 -> {
+                        String id = lostResponse.get();
+                        if (id == null) return;
+                        var task = journal.getAsJsonObject("job");
+                        if (task == null || !task.get("id").getAsString().equals(id)) return;
+                        helper.assertTrue(task.get("submitted").getAsBoolean(), "no durable pre-submission checkpoint");
+                        stop(process[0]);
+                        process[0] = startController(state, log, endpoint, token, modelUrl);
+                        stage[0]++;
+                    }
+                    case 6 -> {
                         var task = journal.getAsJsonObject("job");
                         if (task == null || !task.getAsJsonObject("message").get("text").getAsString().equals(GOAL) || !task.has("outcome")) return;
                         helper.assertTrue(done(journal), task.get("outcome").toString());
+                        helper.assertTrue(task.get("id").getAsString().equals(lostResponse.get()), "reconnect replaced the original durable ID");
+                        helper.assertTrue(craftDecisions.get() == 1 && craftPuts.get() == 1, "reconnect repeated inference or admission");
                         helper.assertTrue(WayfolkTests.stored(helper, inbox, Items.CRAFTING_TABLE) == 1, "the original request produced no table in Drop Off");
                         helper.assertTrue(WayfolkTests.count(BOT, Items.SPRUCE_PLANKS) == 0, "the exact recipe inputs were not consumed");
                         terminal = true;
@@ -183,6 +205,7 @@ public final class RemoteInboxTests {
                     try { stop(process[0]); }
                     catch (Exception e) { throw new IllegalStateException(e); }
                     finally {
+                        proxy.stop(0);
                         model.stop(0);
                         RemoteBots.stop();
                         Folks.despawn(server, BOT);
@@ -221,6 +244,39 @@ public final class RemoteInboxTests {
         if (process.waitFor(Duration.ofSeconds(3).toMillis(), TimeUnit.MILLISECONDS)) return;
         process.destroyForcibly();
         if (!process.waitFor(3, TimeUnit.SECONDS)) throw new IllegalStateException("isolated controller did not exit");
+    }
+
+    /** Drops just the response to a real admission. The server still runs its exact job. */
+    private static HttpServer dropCraftResponse(String target, AtomicInteger craftPuts,
+            AtomicReference<String> lostResponse) throws IOException {
+        var proxy = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 4);
+        var client = HttpClient.newHttpClient();
+        proxy.createContext("/v1/bots/", exchange -> {
+            try (exchange) {
+                String input = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                var request = HttpRequest.newBuilder(URI.create(target + exchange.getRequestURI()))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Authorization", exchange.getRequestHeaders().getFirst("Authorization"));
+                String bound = exchange.getRequestHeaders().getFirst("X-Wayfolk-Event");
+                if (bound != null) request.header("X-Wayfolk-Event", bound);
+                var response = client.send(request.method(exchange.getRequestMethod(), HttpRequest.BodyPublishers.ofString(input)).build(),
+                    HttpResponse.BodyHandlers.ofByteArray());
+                if (exchange.getRequestMethod().equals("PUT") && input.startsWith("craft(")) {
+                    if (craftPuts.incrementAndGet() == 1 && response.statusCode() == 202) {
+                        String path = exchange.getRequestURI().getPath();
+                        lostResponse.set(path.substring(path.lastIndexOf('/') + 1));
+                        return;
+                    }
+                }
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(response.statusCode(), response.body().length);
+                exchange.getResponseBody().write(response.body());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        proxy.start();
+        return proxy;
     }
 
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, String body) throws IOException {

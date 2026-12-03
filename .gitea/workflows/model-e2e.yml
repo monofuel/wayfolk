@@ -24,7 +24,7 @@ jobs:
           nimby create && (cd wayfolk && nimby sync -g nimby.lock)
       - run: wayfolk/scripts/test-bots model
         env:
-          WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL }}
+          WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
           WAYFOLK_LLM_MODEL: local
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results
       - if: always()

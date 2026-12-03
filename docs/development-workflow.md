@@ -25,6 +25,29 @@ still follows the existing server workflow and then-current gameplay, human,
 voice, ownership and durable-job safeguards. Never overwrite a loaded jar or
 use a repository update to replay accepted world orders.
 
+## Automated bot tests
+
+```sh
+scripts/test-bots unit
+scripts/test-bots unit --only test_remote_inbox
+WAYFOLK_ALLOW_FORGE=1 scripts/test-bots forge remote
+WAYFOLK_ALLOW_FORGE=1 scripts/test-bots forge tree
+WAYFOLK_LLM_BASE_URL="$SWITCHYARD_URL" WAYFOLK_LLM_MODEL=local scripts/test-bots model
+```
+
+The fast unit suite runs on every Gitea push. The remote and tree suites are
+separate choices in the manual `forge-integration` workflow. They run the
+actual Forge 1.20.1 server in disposable worlds. The tree tests check cut
+blocks, delivered items, replants, unsafe sites and retained work during
+interruption. The remote tests use a deterministic inference fixture and
+check both the actual controller protocol and changes to the world.
+
+The manual `model-e2e` workflow uses the configured Switchyard `local`
+route. Each gameplay scenario has its own tick deadline. Set
+`WAYFOLK_TEST_RESULTS` to retain a result summary. Only summaries are
+uploaded by CI. `WAYFOLK_TEST_KEEP_FAILED=1` preserves local failure worlds
+and logs for private inspection. Continue local development while CI runs.
+
 ## December 2026 consolidation
 
 The accumulated primary checkout was committed first. Later development had

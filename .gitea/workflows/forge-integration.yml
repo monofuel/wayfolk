@@ -1,6 +1,13 @@
 # Manual deterministic Forge GameTest run (headless, throwaway world; world is not uploaded).
 name: forge-integration
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "Forge scenario group"
+        type: choice
+        options: [remote, tree]
+        default: remote
 concurrency:
   group: forge-integration-${{ github.ref }}
   cancel-in-progress: false
@@ -28,8 +35,12 @@ jobs:
         with:
           path: ~/.gradle/caches
           key: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/gradle.properties') }}
-      - run: wayfolk/scripts/test-bots forge
-        env: {WAYFOLK_ALLOW_FORGE: "1", WAYFOLK_TEST_TIMEOUT: "1800", WAYFOLK_TEST_RESULTS: "${{ github.workspace }}/results"}
+      - run: wayfolk/scripts/test-bots forge "$WAYFOLK_TEST_SUITE"
+        env:
+          WAYFOLK_TEST_SUITE: ${{ inputs.suite || 'remote' }}
+          WAYFOLK_ALLOW_FORGE: "1"
+          WAYFOLK_TEST_TIMEOUT: "300"
+          WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results
       - if: always()
         uses: actions/upload-artifact@v3
         with: { name: forge-results, path: results/summary.tsv, if-no-files-found: ignore }
