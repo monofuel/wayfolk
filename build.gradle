@@ -161,6 +161,12 @@ minecraft.runs.gameTestServer {
 
 tasks.named('processResources') {
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_goal_model/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_memory_model/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_furnace_stock/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
@@ -1014,7 +1020,7 @@ tasks.named('check') { dependsOn 'testPastureProtection', 'testPastureAnimals' }
 
 tasks.matching { it.name == 'runGameTestServer' }.configureEach {
     if (providers.gradleProperty('wayfolkTestNamespace').getOrElse('').tokenize(',').any {
-        it in ['wayfolk_remote', 'wayfolk_remote_model']
+        it in ['wayfolk_remote', 'wayfolk_remote_model', 'wayfolk_goal_model', 'wayfolk_memory_model']
     }) {
         dependsOn 'buildRemoteController'
         environment 'WAYFOLK_REMOTE_TEST_CONTROLLER', file('build/wayfolk-remote').absolutePath
