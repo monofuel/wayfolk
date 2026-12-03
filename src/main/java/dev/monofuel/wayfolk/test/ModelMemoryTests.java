@@ -221,7 +221,8 @@ public final class ModelMemoryTests {
                 return false;
             }
             if (!RemoteInboxTests.done(journal)) {
-                throw new IllegalStateException("remote controller did not complete the private memory turn");
+                throw new net.minecraft.gametest.framework.GameTestAssertException(
+                    "remote controller did not complete the private memory turn");
             }
         }
         return witness.lines.stream().anyMatch(line -> fromBot(line, bot));

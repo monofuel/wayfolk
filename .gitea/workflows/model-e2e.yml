@@ -29,7 +29,7 @@ on:
       scenario:
         description: "Natural request to verify"
         type: choice
-        options: [bench, iron, pyramid, diamonds, memory, reload]
+        options: [bench, iron, pyramid, diamonds, memory, reload, cancel, takeover, restart]
         default: bench
 concurrency:
   group: model-e2e-${{ github.ref }}-${{ github.event_name }}
@@ -37,7 +37,9 @@ concurrency:
 jobs:
   model:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    # Twenty sequential Forge launches, including both JVMs for each restart.
+    # The per-launch test bound remains 330 seconds.
+    timeout-minutes: 125
     env:
       WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
       WAYFOLK_LLM_MODEL: local
@@ -124,7 +126,7 @@ jobs:
           scenarios=("$TEST_SCENARIO")
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             actors=(remote companion)
-            scenarios=(iron pyramid diamonds memory reload)
+            scenarios=(iron pyramid diamonds memory reload cancel takeover restart)
           fi
           result=0
           for scenario in "${scenarios[@]}"; do
