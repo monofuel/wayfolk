@@ -5493,10 +5493,37 @@ local function needsRepair(report)
   return #report.cells > 0 or report.door or #report.furniture > 0
 end
 
--- Yielding: inspect one managed building and repair a bounded number of
--- known cells, its door and registered furniture in place. The first pass
--- over a building only records its baseline.
+local function recordMaintenanceProgress(id, summary)
+  local state = maintenanceState()
+  if summary then state.pending[id] = summary
+  else state.pending[id], state.inspected[id] = nil, tick end
+  memory.set("building_maintenance", state)
+end
+
+local function confirmInspection(id, entry, report, baseline)
+  saveBaseline(entry, report, baseline)
+  if report.foreign > 0 or report.openings > 0 or report.human > 0 or report.unclaimed > 0 then
+    log("maintenance: " .. entry.purpose .. " keeps " .. report.foreign .. " player blocks, " .. report.openings ..
+      " original openings, " .. report.human .. " human-edited cells and " .. report.unclaimed .. " empty furniture spots")
+  end
+  recordMaintenanceProgress(id)
+  return true
+end
+
+local function inspectLoadedIntactBuilding(id, entry)
+  local state = maintenanceState()
+  if not maintainedEntry(id, entry) or not baselineFor(entry) or state.pending[id] or state.review[id] then return false end
+  local report = settlement.inspectBuilding(entry)
+  local baseline = baselineFor(entry)
+  local _, overflow = humanEdits()
+  if not report or not baseline or needsRepair(report) or reviewReason(entry, report, overflow) then return false end
+  return confirmInspection(id, entry, report, baseline)
+end
+
+-- Yielding: inspect and repair one managed building. A routine intact survey
+-- can also finish up to two already-due inspections from the same position.
 function settlement.maintain(id)
+  local routine = id == nil
   local state = maintenanceState()
   id = id or settlement.maintenanceDue()
   if not id then return true end
@@ -5507,30 +5534,16 @@ function settlement.maintain(id)
     return true
   end
   jobs.plan({maintenance = id})
-  local function finish(summary)
-    state = maintenanceState()
-    if summary then state.pending[id] = summary
-    else state.pending[id], state.inspected[id] = nil, tick end
-    memory.set("building_maintenance", state)
-  end
-  local function confirm(report, baseline)
-    saveBaseline(entry, report, baseline)
-    if report.foreign > 0 or report.openings > 0 or report.human > 0 or report.unclaimed > 0 then
-      log("maintenance: " .. entry.purpose .. " keeps " .. report.foreign .. " player blocks, " .. report.openings ..
-        " original openings, " .. report.human .. " human-edited cells and " .. report.unclaimed .. " empty furniture spots")
+  if inspectLoadedIntactBuilding(id, entry) then
+    if routine then
+      for _ = 1, 2 do
+        local nextId = settlement.maintenanceDue()
+        if not nextId then break end
+        jobs.checkpoint({phase = "checking nearby building", building = nextId})
+        if not inspectLoadedIntactBuilding(nextId, settlement.get().buildings[nextId]) then break end
+      end
     end
-    finish(nil)
     return true
-  end
-  -- Use the existing read of loaded blocks for a routine intact survey.
-  -- Unobserved buildings and repairs still need the local approach.
-  if baselineFor(entry) and not state.pending[id] and not state.review[id] then
-    local observed = settlement.inspectBuilding(entry)
-    local baseline = baselineFor(entry)
-    local _, overflow = humanEdits()
-    if observed and baseline and not needsRepair(observed) and not reviewReason(entry, observed, overflow) then
-      return confirm(observed, baseline)
-    end
   end
   local entrance = entry.entrance
   if not leaveOtherBuilding(entry) then return false, "cannot leave the current building" end
@@ -5545,10 +5558,10 @@ function settlement.maintain(id)
     local ok, reason = settlement.captureBaseline(id, true)
     if not ok then
       setReview(id, reason)
-      finish(nil)
+      recordMaintenanceProgress(id)
       return true
     end
-    finish(nil)
+    recordMaintenanceProgress(id)
     return true
   end
   local report, reason = settlement.inspectBuilding(entry)
@@ -5557,7 +5570,7 @@ function settlement.maintain(id)
   local blocker = reviewReason(entry, report, overflow)
   setReview(id, blocker)
   if blocker then
-    finish(nil)
+    recordMaintenanceProgress(id)
     return true
   end
   local plan = entry.plan
@@ -5570,7 +5583,7 @@ function settlement.maintain(id)
   if #report.cells > 0 or report.door then
     local cells = {}
     for i = 1, math.min(#report.cells, REPAIRS_PER_PASS) do cells[i] = report.cells[i] end
-    finish({cells = #report.cells, door = report.door, furniture = #report.furniture})
+    recordMaintenanceProgress(id, {cells = #report.cells, door = report.door, furniture = #report.furniture})
     local ok
     ok, reason = enterBuilding(entry)
     if not ok then return false, reason end
@@ -5599,7 +5612,7 @@ function settlement.maintain(id)
     if not seen then return false, reason end
     local edits = humanEdits()
     if seen.block ~= cell.item and replaceableSite(seen.block) and not edits[cellKey(cell)] then
-      finish({cells = 0, door = false, furniture = #report.furniture})
+      recordMaintenanceProgress(id, {cells = 0, door = false, furniture = #report.furniture})
       local ok, preserved
       if cell.item == "chest" and dropOffCell(cell) then
         ok, reason = settlement.setupDropOff()
@@ -5638,9 +5651,9 @@ function settlement.maintain(id)
   report, reason = settlement.inspectBuilding(entry)
   if not report then return false, reason end
   if needsRepair(report) then
-    finish({cells = #report.cells, door = report.door, furniture = #report.furniture})
+    recordMaintenanceProgress(id, {cells = #report.cells, door = report.door, furniture = #report.furniture})
     return true
   end
-  return confirm(report, baseline)
+  return confirmInspection(id, entry, report, baseline)
 end
 

@@ -270,6 +270,44 @@ public class HumanEditsMaintenanceTests {
             }).thenSucceed();
     }
 
+    static void batchesLoadedIntactBuildingsAndLeavesRepairDue(GameTestHelper h) {
+        floor(h);
+        shell(h, 2, 2, 5, 5);
+        shell(h, 9, 2, 12, 5);
+        shell(h, 8, 9, 12, 12);
+        String name = spawn(h, new BlockPos(6, 1, 7), policy("""
+            if memory.get('stage') == 'baseline' then
+              assert(settlement.captureBaseline('storage_shed'))
+              assert(settlement.captureBaseline('workshop'))
+              return settlement.captureBaseline('bulk_store')
+            end
+            return settlement.maintain()
+            """));
+        FolkPlayer folk = Folks.get(name);
+        Vec3 start = folk.position();
+        h.startSequence()
+            .thenExecuteAfter(2, () -> lua(name,
+                building(h, "storage_shed", "shared shed", 2, 2, 5, 5, "")
+                + building(h, "workshop", "communal workshop", 9, 2, 12, 5, "")
+                + building(h, "bulk_store", "bulk store", 8, 9, 12, 12, "")
+                + "memory.set('stage','baseline'); memory.set('go',true)"))
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.setBlock(8, 2, 10, Blocks.AIR);
+                rerun(name, "inspect");
+            })
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.assertTrue("true".equals(lua(name, "local v=memory.get('building_maintenance').inspected; "
+                    + "return v.storage_shed~=nil and v.workshop~=nil")), "second loaded intact building was left due");
+                h.assertTrue("bulk_store".equals(lua(name, "settlement.maintenanceDue()")), "damaged building was not left due");
+                h.assertTrue(air(h, 8, 2, 10) && folk.position().distanceTo(start) < 0.5,
+                    "read-only maintenance moved the bot or repaired the damaged building");
+                System.out.println("PASS maintenance batch completed two intact inspections without walking and left the actual repair due.");
+                Folks.despawn(h.getLevel().getServer(), name);
+            }).thenSucceed();
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 12000, batch = "human_edits_initial")
     public static void initialOpeningsAndEmptyFixtureSpotsArePreserved(GameTestHelper h) {
         floor(h);
