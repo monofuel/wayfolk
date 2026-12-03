@@ -18,7 +18,7 @@ jobs:
           key: nim-${{ runner.os }}-${{ hashFiles('wayfolk/nimby.lock') }}
       - name: Workspace dependencies (README pins)
         run: |
-          git clone --depth 1 --branch java-jni https://github.com/treeform/genny.git genny
+          git clone --depth 1 --branch java-jni https://github.com/monofuel/genny.git genny
           export PATH="$HOME/.nimble/bin:$PATH"
           nimble install -y nimby@0.2.3
           nimby create && (cd wayfolk && nimby sync -g nimby.lock)

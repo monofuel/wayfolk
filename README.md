@@ -128,7 +128,7 @@ sibling `../genny/` directory. Reuse that checkout if it is already present:
 
 ```sh
 git submodule update --init
-git clone --branch java-jni https://github.com/treeform/genny.git ../genny
+git clone --branch java-jni https://github.com/monofuel/genny.git ../genny
 ```
 
 For a fresh workspace, create the Nimby workspace in the parent directory.
