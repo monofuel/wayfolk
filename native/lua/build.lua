@@ -1298,6 +1298,16 @@ local function planStorageSite(category,chests)
   return nil,"no safe storage space inside managed buildings"
 end
 
+local function capacityFull(category, view)
+  if not view or view.block ~= "chest" or not view.items or not view.containerSlots then return nil end
+  if category == "inbox" then
+    for _, stack in ipairs(view.items) do
+      if storage.category(stack.item) then return false, true end
+    end
+  end
+  return #view.items >= view.containerSlots - 1, false
+end
+
 -- Add capacity to full managed storage, retaining placement/label custody.
 -- Release obsolete plans and replan an obstructed site at most once.
 function storage.expand(category,replanned)
@@ -1327,20 +1337,20 @@ function storage.expand(category,replanned)
     local group=source and storage.capacityPool(category,source)
     for _,chest in ipairs(chests) do
       if not group or group==storage.capacityPool(category,chest) then
-      if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot inspect storage capacity safely" end
-      local view=inspectBlock(chest.x,chest.y,chest.z)
-      if not view or view.block~="chest" or not view.items or not view.containerSlots then
-        return false,"storage capacity observation is incomplete"
-      end
-      local sortable=false
-      if category=="inbox" then
-        for _,stack in ipairs(view.items) do if storage.category(stack.item) then sortable=true end end
-      end
-      if #view.items<view.containerSlots-1 or sortable then
-        needed[category]=nil; memory.set("storage_capacity_needed",needed)
-        if sortable then return false,"sort recognized Drop Off loot before adding capacity" end
-        return true
-      end
+        -- A complete read can rule out a full chest from here. A spare slot
+        -- or sortable loot is only useful after the normal reachable check.
+        local view = eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) <= 23 and
+          inspectBlock(chest.x, chest.y, chest.z)
+        if capacityFull(category, view) ~= true then
+          if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot inspect storage capacity safely" end
+          local full, sortable = capacityFull(category, inspectBlock(chest.x,chest.y,chest.z))
+          if full == nil then return false,"storage capacity observation is incomplete" end
+          if not full then
+            needed[category]=nil; memory.set("storage_capacity_needed",needed)
+            if sortable then return false,"sort recognized Drop Off loot before adding capacity" end
+            return true
+          end
+        end
       end
     end
     local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store

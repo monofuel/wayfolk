@@ -40,6 +40,59 @@ public class StorageOverflowTests {
     private static int count(String name,Item item,boolean named) {
         return Folks.get(name).getInventory().items.stream().filter(s->s.is(item)&&s.hasCustomHoverName()==named).mapToInt(ItemStack::getCount).sum();
     }
+    @GameTest(template="empty16",timeoutTicks=1200)
+    public static void visibleFullChestDoesNotDelayUseOfReachableSpare(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        BlockPos full=new BlockPos(2,1,2), spare=new BlockPos(10,1,2);
+        h.setBlock(full,Blocks.CHEST);
+        h.setBlock(spare,Blocks.CHEST);
+        Container source=(Container)h.getBlockEntity(full);
+        for(int i=0;i<source.getContainerSize();i++) source.setItem(i,new ItemStack(Items.WHEAT,64));
+        ListTag original=items(source);
+        String name="Room"+Long.toString(System.nanoTime(),36);
+        h.assertTrue(Folks.spawn(h.getLevel().getServer(),name),"spawn failed");
+        var folk=Folks.get(name);
+        Vec3 start=Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(2,1,7)));
+        folk.teleportTo(h.getLevel(),start.x,start.y,start.z,0,0);
+        folk.getInventory().setItem(1,new ItemStack(Items.WHEAT,8));
+        ItemStack named=new ItemStack(Items.WHEAT,2);
+        named.setHoverName(Component.literal("Keep this wheat"));
+        folk.getInventory().setItem(2,named);
+        String code="""
+            jobs.register('check_room',function()
+              local full,spare=%s,%s
+              storage.register('food',full);storage.register('food',spare)
+              storage.requestCapacity(full)
+              local approach,walks=approachContainer,{}
+              approachContainer=function(x,y,z)
+                walks[#walks+1]=x
+                return approach(x,y,z)
+              end
+              local ok,why=storage.expand('food')
+              approachContainer=approach
+              assert(ok,why)
+              assert(#walks==1 and walks[1]==spare.x,'a loaded full chest caused a capacity detour')
+              assert(not (memory.get('storage_capacity_needed') or {}).food and not memory.get('storage_expansion'))
+              assert(storage.transfer(spare,'wheat','deposit',8,nil,1,true)==8,'could not use the verified spare chest')
+              return true
+            end)
+            update=function()
+              if not memory.get('room_started') then memory.set('room_started',true);jobs.start('check_room') end
+              tasks.step()
+            end
+            on_task_done=function(_,ok,why) memory.set('room_result',ok and 'complete' or tostring(why)) end
+            """.formatted(pos(h.absolutePos(full)),pos(h.absolutePos(spare)));
+        h.assertTrue(dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name,code).isEmpty(),"fixture policy failed");
+        h.succeedWhen(() -> {
+            h.assertTrue("complete".equals(lua(name,"memory.get('room_result')")),"capacity check or transfer unfinished");
+            Container dest=(Container)h.getBlockEntity(spare);
+            h.assertTrue(dest.getItem(0).is(Items.WHEAT)&&dest.getItem(0).getCount()==8,"actual ordinary wheat missing");
+            h.assertTrue(folk.position().distanceTo(start)>4&&items(source).equals(original),"spare approach or original chest custody changed");
+            h.assertTrue(count(name,Items.WHEAT,false)==0&&count(name,Items.WHEAT,true)==2,"named or ordinary wheat custody changed");
+            Folks.despawn(h.getLevel().getServer(),name);
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullHomeUsesExistingSharedStoreWithOwnedPlacementAndReload(GameTestHelper h) {
         capacity(h,false);

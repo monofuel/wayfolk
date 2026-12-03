@@ -7,7 +7,8 @@ if paramCount()==0:
   for name in ["fallback", "doorway-mode", "local", "private", "unreachable", "unknown", "unsafe",
       "pool-linked", "pool-unlinked", "pool-other-category", "pool-private", "pool-cycle", "pool-missing", "pool-cold",
       "chest-plain", "chest-reserved", "chest-custom-only", "chest-unknown", "chest-hotbar",
-      "stacked", "stack-ceiling", "stack-unknown", "stack-changed"]:
+      "stacked", "stack-ceiling", "stack-unknown", "stack-changed",
+      "capacity-visible-full", "capacity-unobserved-full", "capacity-unreachable-spare"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -51,6 +52,22 @@ inspectBlock=function()
  return {block='chest',items=items,containerSlots=27}
 end
 approachContainer=function() return true end
+if scenario:match('^capacity%-') then
+ local fullView=inspectBlock
+ storage.register('food',{x=3,y=64,z=1})
+ capacityVisits={}
+ local reachedFull=false
+ inspectBlock=function(x)
+  if x==3 then return {block='chest',items={},containerSlots=27} end
+  if scenario=='capacity-unobserved-full' and not reachedFull then return nil,'chest not observed yet' end
+  return fullView()
+ end
+ approachContainer=function(x)
+  capacityVisits[#capacityVisits+1]=x
+  if x==1 then reachedFull=true;return scenario=='capacity-unobserved-full' end
+  return scenario~='capacity-unreachable-spare'
+ end
+end
 goTo=function(x,z,dist,timeout,groundY,targetY)
  visits[#visits+1]={x=x,z=z}
  if scenario=='doorway-mode' and x>5 then
@@ -163,6 +180,14 @@ of "local":
   doAssert lua("local p=memory.get('storage_expansion');return p and p.building=='home'")=="true","remote overflow displaced safe local capacity"
 of "private", "unreachable", "unknown", "unsafe":
   doAssert lua("memory.get('storage_expansion')==nil")=="true","private/unobserved/unusable overflow became a placement plan"
+of "capacity-visible-full", "capacity-unobserved-full", "capacity-unreachable-spare":
+  let walks=if scenario=="capacity-unobserved-full": "1,3" else: "3"
+  let reachable= $(scenario!="capacity-unreachable-spare")
+  doAssert lua("table.concat(capacityVisits,',')") == walks,
+    "known-full storage caused a detour or an unknown view skipped its required approach"
+  doAssert lua("return memory.get('result').ok and not (memory.get('storage_capacity_needed') or {}).food or false") == reachable,
+    "only a freshly checked reachable spare chest may clear capacity pressure"
+  doAssert lua("memory.get('storage_expansion')==nil")=="true","a capacity probe started unsolicited placement"
 else:
   if scenario.startsWith("chest-"):
     let ready=scenario in ["chest-plain","chest-hotbar"]
