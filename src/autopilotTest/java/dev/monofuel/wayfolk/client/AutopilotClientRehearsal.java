@@ -40,6 +40,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREE_PILLAR_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.treePillarSupply");
     private static final boolean PYRAMID_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.pyramidSupply");
     private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
+    private static final boolean MODEL_TREE_WIDE=TREE_WIDE&&Boolean.getBoolean("wayfolk.autopilot.testModel");
     private static final int WIDE_TABLES=Boolean.getBoolean("wayfolk.autopilot.testModel")?1:2;
     private static final boolean TREE_CANCEL=Boolean.getBoolean("wayfolk.autopilot.treeCancel");
     private static String acceptedKey;
@@ -53,6 +54,9 @@ public final class AutopilotClientRehearsal {
     private static BlockPos cancelledSupport;
     private static BlockPos interruptedSoil;
     private static boolean cleanedCancelledSupport;
+    private static boolean wideTakeoverChecked;
+    private static int widePausedLogs;
+    private static net.minecraft.world.phys.Vec3 widePausedPosition;
     private static final Minecraft MC=Minecraft.getInstance();
     private static final Path OUTPUT=Path.of("rehearsal-result.txt");
     private static void fail(String why) {
@@ -62,6 +66,13 @@ public final class AutopilotClientRehearsal {
     private static void check(boolean ok,String why) { if(!ok) throw new AssertionError(why); }
     private static int count(net.minecraft.world.item.Item item) {
         return MC.player.getInventory().items.stream().filter(s->s.is(item)&&!PilotWorld.custom(s)).mapToInt(s->s.getCount()).sum();
+    }
+    private static int wideLogs() {
+        int count=0;
+        for(int x=8;x<=9;x++) for(int z=0;z<=1;z++) for(int y=64;y<=67;y++) {
+            if(MC.level.getBlockState(new BlockPos(x,y,z)).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG)) count++;
+        }
+        return count;
     }
     private static void photo(String file) {
         Screenshot.grab(MC.gameDirectory,file,MC.getInstance().getMainRenderTarget(),c->{});
@@ -79,11 +90,11 @@ public final class AutopilotClientRehearsal {
                 ConnectScreen.startConnecting(MC.screen,MC,ServerAddress.parseString(address),new ServerData("Isolated vanilla rehearsal",address,false),false);
                 stage=1;
             } else if(stage==1 && MC.player!=null && MC.level!=null) {
-                // The separate console fixture must signal readiness by giving
-                // exactly two old logs. No privileged world writes in this client.
+                // The separate console fixture signals readiness with the gold marker.
+                // The model-driven tree starts without oak logs or recipe ingredients.
                 MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(CORRECTIONS?3:2); MC.resizeDisplay();
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
-                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
+                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(MODEL_TREE_WIDE?0:ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
                 if(PYRAMID_SUPPLY && count(Items.STONE_PICKAXE)!=1) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
@@ -109,7 +120,9 @@ public final class AutopilotClientRehearsal {
                     acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=71;return;
                 }
                 if(TREE_WIDE) {
-                    check(count(Items.SPRUCE_LOG)==0&&count(Items.CRAFTING_TABLE)==0,"wood was pre-supplied");
+                    check(count(Items.SPRUCE_LOG)==0&&count(Items.CRAFTING_TABLE)==0
+                        && (!MODEL_TREE_WIDE || count(Items.OAK_LOG)==0 && count(Items.OAK_PLANKS)==0
+                            && count(Items.SPRUCE_PLANKS)==0),"wood or recipe ingredients were pre-supplied");
                     String request=WIDE_TABLES==1?"Harvest four spruce logs and then make one crafting table":
                         "Harvest four spruce logs and then make two crafting tables";
                     if(Boolean.getBoolean("wayfolk.autopilot.testModel")) pilot.submit(request);
@@ -264,7 +277,16 @@ public final class AutopilotClientRehearsal {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("wide tree: "+pilot.detail()+" "+pilot.view());
                 var receipt=pilot.view().getAsJsonObject("task");
                 check(receipt.get("key").getAsString().equals(acceptedKey),"wide tree goal switched");
+                int logsRemaining=wideLogs();
+                if(MODEL_TREE_WIDE && !wideTakeoverChecked && logsRemaining<16 && logsRemaining>0) {
+                    AutopilotEvents.key(new net.minecraftforge.client.event.InputEvent.Key(GLFW.GLFW_KEY_F8,0,GLFW.GLFW_PRESS,0));
+                    pausedAt=ticks;
+                    stage=94;
+                    return;
+                }
                 if(!pilot.phase().equals("done")) return;
+                check(!MODEL_TREE_WIDE || wideTakeoverChecked,
+                    "the model-driven harvest did not exercise F8 takeover");
                 check(receipt.getAsJsonObject("tree").getAsJsonArray("cells").size()==4,"wide footprint was not retained");
                 var plan=receipt.getAsJsonArray("plan");
                 check(plan.get(0).getAsJsonObject().get("target").getAsInt()==4&&plan.get(1).getAsJsonObject().get("target").getAsInt()==WIDE_TABLES,"natural goal output changed");
@@ -281,8 +303,24 @@ public final class AutopilotClientRehearsal {
                     "activity did not retain each confirmed table craft exactly once");
                 check(activity.stream().filter(line->line.equals("Crafted 4 × spruce planks.")).count()==WIDE_TABLES,
                     "activity lost a confirmed prerequisite craft");
-                Files.writeString(OUTPUT,"PASS four-column trunk with 16 survival cuts, exact four-log plus "+WIDE_TABLES+" table goal, existing log marker and ground stock preserved, confirmed craft activity, "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"configured model interpretation":"controlled interpretation")+"\n"+String.join("\n",activity)+"\n"+pilot.view());
+                Files.writeString(OUTPUT,"PASS four-column trunk with 16 survival cuts, exact four-log plus "+WIDE_TABLES+" table goal, existing log marker and ground stock preserved, confirmed craft activity, "+(wideTakeoverChecked?"configured model, F8 takeover and explicit resume":"controlled interpretation")+"\n"+String.join("\n",activity)+"\n"+pilot.view());
                 pilot.open();stage=7;started=ticks;
+            } else if(stage==94) {
+                check(!pilot.control.controlling() && pilot.phase().equals("paused"),"F8 did not give the player control");
+                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),
+                    "takeover changed the active goal");
+                // Observe after any block update already in flight has reached the client.
+                if(ticks-pausedAt==4) {
+                    widePausedLogs=wideLogs();
+                    widePausedPosition=MC.player.position();
+                }
+                if(ticks-pausedAt<24) return;
+                check(widePausedLogs>0 && wideLogs()==widePausedLogs && count(Items.CRAFTING_TABLE)==0,
+                    "the paused executor continued cutting or crafting");
+                check(MC.player.position().distanceTo(widePausedPosition)<0.25,"the paused executor kept moving");
+                wideTakeoverChecked=true;
+                pilot.resume();
+                stage=95;
             } else if(stage==92) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("whole tree on slope: "+pilot.detail()+" "+pilot.view());
                 var receipt=pilot.view().getAsJsonObject("task");
