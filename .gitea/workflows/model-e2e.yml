@@ -18,6 +18,7 @@ on:
       - '.gitmodules'
       - 'scripts/test-bots'
       - '.gitea/workflows/**'
+      - '.gitea/actions/**'
   workflow_dispatch:
     inputs:
       actor:
@@ -58,14 +59,12 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/settings.gradle', 'wayfolk/gradle/**', 'wayfolk/gradle.properties', 'wayfolk/flake.lock') }}
           restore-keys: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
-      - name: Realize the pinned toolchain
-        run: |
-          start=$SECONDS
-          nix develop ./wayfolk -c true
-          echo "Pinned toolchain ready in $((SECONDS - start))s"
+      - uses: ./wayfolk/.gitea/actions/forge-toolchain
+        id: forge-toolchain
       - name: Prepare Forge and its dependencies
-        run: wayfolk/scripts/test-bots prepare
+        run: nix develop "$FORGE_PROFILE" -c wayfolk/scripts/test-bots prepare
         env:
+          FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
       - uses: actions/cache/save@v4
@@ -83,10 +82,12 @@ jobs:
           fi
           result=0
           for actor in "${actors[@]}"; do
-            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$actor" wayfolk/scripts/test-bots model "$actor" || result=1
+            echo "Real-model bench actor: $actor"
+            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$actor" nix develop "$FORGE_PROFILE" -c wayfolk/scripts/test-bots model "$actor" || result=1
           done
           exit "$result"
         env:
+          FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
           WAYFOLK_TEST_ACTOR: ${{ inputs.actor || 'remote' }}
           WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
           WAYFOLK_LLM_MODEL: local
