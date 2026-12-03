@@ -1613,6 +1613,8 @@ function goalSkills.resourceMatches(item,seen,requireDrops)
   return false
 end
 
+local RESOURCE_SEARCH_EXHAUSTED='the finite resource search is exhausted; its reached progress is retained at the starting point'
+
 -- Acquisition is a substep of its original accepted request. The same bounded
 -- discovery/extraction skills serve clients and companions; only tool and
 -- movement adapters differ. No destination comes from buried ore metadata.
@@ -1652,7 +1654,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
       if not ok then return false,why or 'the known resource trip return is blocked' end
     end
     a.trip.returned=true;save()
-    if a.trip.exhausted then return false,'the finite resource search is exhausted; its reached progress is retained at the starting point' end
+    if a.trip.exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
     return false,'the bounded resource trip ended; the same goal and reached progress are retained at base'
   end
   if a.trip and a.trip.returned and a.returning then a.trip=nil;save() end
@@ -2413,7 +2415,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
       math.abs(me.y-reachedStorage.y)<=.2 and distanceTo(reachedStorage.x,reachedStorage.z)<=.3
     if trip and trip.exhausted and trip.returned and safeStorage and not acquisition.returning and
         acquisition.step and not acquisition.step.cut and not acquisition.step.sourceApproach then
-      if not chain then return false,'the finite resource search is exhausted; its reached progress is retained at the starting point' end
+      if not chain then return false,RESOURCE_SEARCH_EXHAUSTED end
       acquisition.returned=true
       jobs.toolPreparation(work,true)
     else
@@ -3042,7 +3044,15 @@ local function portalHave(item)
 end
 function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,saveRequest)
   if not tools.observe() then return false,'cannot inspect the portal supplies' end
-  if r.portalMining and not r.portalMining.returned then
+  local miningWork=r.portalMining
+  local dig=miningWork and miningWork.search and miningWork.search.dig
+  -- A verified, exhausted return can use new shared supplies without
+  -- renewing the mine search or claiming its shortfall as mined output.
+  local returnedExhausted=miningWork and not miningWork.returned and miningWork.trip and
+    miningWork.trip.exhausted and miningWork.trip.returned and not miningWork.returning and
+    miningWork.step and miningWork.step.item=='obsidian' and not miningWork.step.cut and not miningWork.step.sourceApproach and
+    not (dig and dig.pending) and not r.toolPreparation and not memory.get('mine_exit') and not memory.get('__transfer')
+  if miningWork and not miningWork.returned and not returnedExhausted then
     local ok,why=goalSkills.portalObsidian(r,0)
     if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why) end
     r=loadRequest(r.id)
@@ -3085,6 +3095,7 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     if have<target then
       if not observed then return false,'some known shared portal supplies are not reachable or readable right now' end
       if item=='obsidian' then
+        if returnedExhausted then return false,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
         for _=1,2 do
           local before=have
           local ok,why=goalSkills.portalObsidian(r,target-have)

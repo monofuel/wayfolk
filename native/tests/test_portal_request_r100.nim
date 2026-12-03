@@ -41,7 +41,8 @@ decide=function(key,instructions,actions)
  if key:find('intent:',1,true)==1 then memory.set('portal_test_offered',actions.build_portal~=nil) end
  return true
 end
-if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fallback' then
+local restock=scenario:match('^restock')~=nil
+if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fallback' or restock then
  fixtureCarried={};prepVisits=0;remotePrepared=false;sourceVisible=false
  sourceItems={{slot=0,item='obsidian',count=16,custom=false,maxDamage=0,damage=0},
    {slot=1,item='dirt',count=11,custom=false,maxDamage=0,damage=0},
@@ -49,7 +50,7 @@ if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fal
  memory.set('storage',{stone={{x=30,y=64,z=0}},tools={{x=30,y=64,z=0}}})
  if scenario=='remote_fallback' then memory.set('storage',{stone={{x=30,y=64,z=0},{x=35,y=64,z=0}},tools={{x=30,y=64,z=0},{x=35,y=64,z=0}}}) end
  inspectInventory=function() return {items=fixtureCarried} end
- approachContainer=function(x) prepVisits=prepVisits+1;if scenario=='remote_unreachable' or scenario=='remote_fallback' and x==30 then return false end;sourceVisible=true;return true end
+ approachContainer=function(x) prepVisits=prepVisits+1;if scenario=='remote_unreachable' or scenario=='restock_unknown' or scenario=='remote_fallback' and x==30 then return false end;sourceVisible=true;return true end
  inspectBlock=function(x)
    if x==30 or x==35 then return sourceVisible and {block='chest',items=sourceItems} or nil,'outside current read range' end
    return {block='air'}
@@ -63,6 +64,29 @@ if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fal
    return {moved=args.count}
  end
  portal.build=function() remotePrepared=true;return false,'controlled after material preflight' end
+ if restock then
+  if scenario=='restock_short' then sourceItems[1].count=6 end
+  restockReturns=0
+  local prepare=portal.prepare
+  portal.prepare=function(r)
+   if not r.portalMining then
+    r.portalMining={
+     trip={exhausted=true,returned=scenario~='restock_return'},
+     returnTo={x=0,y=64,z=0},
+     search={workHops=6,visited={{x=0,y=64,z=0}},
+       dig=scenario=='restock_dig' and {pending={marker='unsettled access cut'}} or nil},
+     step={item='obsidian',count=8,harvested=0,breaks=0,
+       cut=scenario=='restock_cut' and {marker='unsettled pickup'} or nil}}
+    portal.save(r)
+   end
+   return prepare(r)
+  end
+  goalSkills.portalObsidian=function(_,count)
+   assert(count==0,'a returned exhausted search must not be renewed')
+   restockReturns=restockReturns+1
+   return false,'the earlier owned obsidian work still needs recovery'
+  end
+ end
 end
 if scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
  fixtureCarried={{slot=0,item='obsidian',count=2,custom=false,damage=0,maxDamage=0},
@@ -151,15 +175,29 @@ if scenario=='remote_unreachable' then
 elseif scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
  assert(prepared and miningCalls==2 and r.materials.obsidian.mined==14 and r.materials.obsidian.used==0 and r.materials.obsidian.fetched==0,'the same portal request never acquired its missing obsidian')
  assert(fixtureCarried[1].count==16 and fixtureCarried[2].count==3 and fixtureCarried[3].count==11 and fixtureCarried[4].damage==0,'original/reserved/custom/ignition supplies changed')
-elseif scenario=='remote' or scenario=='remote_fallback' then
+elseif scenario=='remote' or scenario=='remote_fallback' or scenario=='restock' then
  assert(remotePrepared and prepVisits>0 and r.materials.obsidian.fetched==14 and r.materials.dirt.fetched==3 and r.materials.flint_and_steel.fetched==1,'known remote supplies were never observed/fetched')
  assert(sourceItems[1].count==2 and sourceItems[2].count==8 and sourceItems[3].count==0,'shared reserves were consumed')
+ if scenario=='restock' then assert(restockReturns==0 and (r.materials.obsidian.mined or 0)==0) end
+elseif scenario=='restock_short' then
+ assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==4 and sourceItems[1].count==2 and r.error:find('finite resource search is exhausted',1,true))
+elseif scenario=='restock_unknown' then
+ assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==0 and sourceItems[1].count==16 and r.error:find('not reachable or readable',1,true))
+elseif scenario=='restock_cut' or scenario=='restock_return' or scenario=='restock_dig' then
+ assert(not remotePrepared and restockReturns==1 and prepVisits==0 and sourceItems[1].count==16 and r.error:find('owned obsidian work still needs recovery',1,true))
 elseif scenario=='cover' or scenario=='cover_survey' then
  assert(r.portal and #r.portal.cells==14 and r.error:find('obsidian',1,true),'ordinary natural cover was rejected before supply preflight')
  if scenario=='cover_survey' then assert(r.exact==false and r.locationSource=='shared base survey' and pathQueries>0 and pathQueries<=8,'bounded original shared-base survey changed') end
 elseif scenario=='missing' then assert(r.error:find('obsidian',1,true) and r.portal and #r.portal.cells==14)
 else assert(r.portal==nil,'unsafe or unobserved site was accepted') end
 assert((scenario=='cover_survey' or pathQueries==0) and memory.get('__transfer')==nil,'missing supplies caused physical work')
+if scenario:match('^restock') then
+ local saved=r.portalMining
+ assert(saved.trip.exhausted and saved.trip.returned==(scenario~='restock_return') and not saved.returned)
+ assert(saved.step.harvested==0 and saved.step.breaks==0 and saved.search.workHops==6 and #saved.search.visited==1)
+ assert((saved.step.cut~=nil)==(scenario=='restock_cut'))
+ assert((saved.search.dig~=nil)==(scenario=='restock_dig'))
+end
 assert(r.actor=='11111111-1111-1111-1111-111111111111' and r.recipient==r.actor and r.source.key)
 local other=memory.get('requests')[1]
 assert(other.id==34 and other.actor=='22222222-2222-2222-2222-222222222222' and other.retryClock==otherClock and other.outputs[1].ingredientReserve.obsidian==2)

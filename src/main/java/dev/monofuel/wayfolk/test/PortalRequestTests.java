@@ -43,7 +43,11 @@ public class PortalRequestTests {
         run(h,remote,covered,mineSupplies,trip,craftDiamond,false);
     }
     static void mineToolMaterials(GameTestHelper h) {run(h,false,false,true,false,true,true);}
+    static void restockAfterSearch(GameTestHelper h) {run(h,true,false,false,false,false,false,true);}
     private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool) {
+        run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,false);
+    }
+    private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
@@ -77,6 +81,26 @@ public class PortalRequestTests {
         customTool.setDamageValue(60);
         var worn=new ItemStack(Items.FLINT_AND_STEEL);worn.setDamageValue(63);
         String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'"+(trip?"visit_nether":"build_portal")+"',{items={},name=''}) end return true end\n";
+        if(restocked) {
+            policy += """
+                local preparePortal=portal.prepare
+                portal.prepare=function(r)
+                  if not r.portalMining then
+                    -- Stage the durable outcome of a previously exhausted,
+                    -- grounded return. Actual supplies and construction remain vanilla.
+                    local point={x=me.x,y=me.y,z=me.z,grounded=me.onGround}
+                    assert(point.grounded)
+                    r.portalMining={origin=r.target,returnTo=point,
+                      trip={exhausted=true,returned=true,point=point},
+                      search={workHops=6,visited={point},blocked={}},
+                      step={item='obsidian',count=8,patterns={'obsidian'},harvested=0,breaks=0}}
+                    portal.save(r)
+                    log('staged exhausted obsidian return on the accepted portal')
+                  end
+                  return preparePortal(r)
+                end
+                """;
+        }
         String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);
         var folk=Folks.get(name);
         folk.getInventory().setItem(0,named.copy());
@@ -126,8 +150,10 @@ public class PortalRequestTests {
             if(mineTool&&!inputMid[0]&&"true".equals(WayfolkTests.lua(name,"local w=memory.get('requests')[2].toolPreparation;local a=w and w.toolAcquisition;return a and (a.step.harvested or 0)>=1 and not a.returned or false"))) {ReloadCoordinator.request("lua");inputMid[0]=true;}
             if(craftDiamond&&!toolMid[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {ReloadCoordinator.request("lua");toolMid[0]=true;}
             String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
-            if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported"))
-                h.fail("normal portal request blocked: "+WayfolkTests.lua(name,"return memory.get('requests')[2].error or ''"));
+            if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported")) {
+                String stockResult=restocked ? "; ordinary obsidian remaining="+stock.getItem(0).getCount() : "";
+                h.fail("normal portal request blocked: "+WayfolkTests.lua(name,"return memory.get('requests')[2].error or ''")+stockResult);
+            }
             if(!trip)h.assertTrue(folk.serverLevel().dimension().equals(Level.OVERWORLD),"construction accidentally entered another dimension");
             if(trip&&folk.serverLevel().dimension().equals(Level.NETHER))entered[0]=true;
             if(trip&&!tripMid[0]&&"true".equals(WayfolkTests.lua(name,"local t=(memory.get('requests')[2] or {}).trip;return t and t.stage=='cooldown' and t.remaining<250 or false"))) {
@@ -174,6 +200,10 @@ public class PortalRequestTests {
                 if(z!=7) h.assertTrue(h.getBlockState(new BlockPos(x,y,z)).isAir()||(covered&&y==1&&h.getBlockState(new BlockPos(x,y,z)).is(Blocks.SNOW)),"owned portal scaffold was not recovered");
             h.assertTrue(folk.isAlive()&&folk.getHealth()==20&&folk.onGround()&&folk.getZ()<t.getZ()-.5&&Math.abs(folk.getY()-t.getY())<.3,"safe grounded approach/health not physically reached");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local other=memory.get('requests')[1];return r.id==35 and r.kind=='portal' and r.status=='done' and r.actor=='"+owner+"' and r.recipient==r.actor and r.portal.lit and r.materials.obsidian.used==14 and r.materials.obsidian.fetched=="+(mineSupplies?0:14)+" and memory.get('__transfer')==nil and other.id==34 and other.recipient=='22222222-2222-2222-2222-222222222222' and other.retryClock==memory.get('portal_other_clock') and other.outputs[1].ingredientReserve.obsidian==2")),"request/private/other-receipt/custody changed");
+            if(restocked) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r.portalMining;return a.trip.exhausted and a.trip.returned and not a.returned and a.step.harvested==0 and a.step.breaks==0 and a.search.workHops==6 and #a.search.visited==1 and (r.materials.obsidian.mined or 0)==0")),"restock reset the search or credited supplied stock as mined");
+                System.out.println("PASS returned obsidian search retained; ordinary restock built the same portal across reload");
+            }
             if(mineSupplies) {
                 if(craftDiamond) {
                     h.assertTrue(toolMid[0],"new diamond tool checkpoint was not reloaded");
