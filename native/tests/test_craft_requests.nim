@@ -62,7 +62,7 @@ let job = DecisionJob(folk: "Probe", key: "intent:1", instructions: "fixture", s
 let body = parseJson(requestBody("local", "low", job))
 doAssert body["reasoning_effort"].getStr == "low"
 doAssert body["max_tokens"].getInt >= 32768
-doAssert body["response_format"]["json_schema"]["schema"]["required"] == %*["choice", "items"]
+doAssert body["response_format"]["json_schema"]["schema"]["required"] == %*["choice", "items", "reference_query"]
 doAssert body["response_format"]["json_schema"]["schema"]["properties"]["items"]["maxItems"].getInt == 4
 doAssert not body["response_format"]["json_schema"]["schema"]["properties"]["choice"].hasKey("enum")
 doAssert body["response_format"]["json_schema"]["schema"]["properties"]["choice"]["maxLength"].getInt == 64
@@ -70,6 +70,10 @@ doAssert not parseJson(requestBody("local", "none", DecisionJob(options: @[("a",
 let parsed = job.parseDecision("""{"choice":"craft_items","items":[{"item":"minecraft:compass","count":1},{"item":"Clock!","count":1},{"item":"clock","count":99}]}""")
 doAssert parsed.choice == "craft_items"
 doAssert parseJson(parsed.details) == %*{"items": [{"item": "compass", "count": 1}], "malformed": 2}
+try:
+  discard job.parseDecision("""{"choice":"craft_items","items":[{"item":"compass","count":1}],"reference_query":"crafting"}""")
+  doAssert false, "a provisional reference request was accepted as an action"
+except ValueError: discard
 var rejected = false
 try: discard job.parseDecision("""{"choice":"craft_items"}""")
 except ValueError: rejected = true

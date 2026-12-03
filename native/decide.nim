@@ -145,6 +145,9 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
   let parsed = parseBoundedJson(content, 16_384, 16, 256)
   if parsed.kind != JObject or parsed{"choice"}.isNil or parsed["choice"].kind != JString:
     raise newException(ValueError, "decision model returned no choice")
+  let reference = parsed{"reference_query"}
+  if not reference.isNil and reference.kind != JNull:
+    raise newException(ValueError, "a provisional reference request is not a final decision")
   result.choice = parsed["choice"].getStr
   var offered=false
   for option in job.options:
@@ -263,9 +266,6 @@ proc structuredMessage(api: OpenAiApi, cfg: Config, job: DecisionJob): JsonNode 
       raise newException(ValueError, "invalid decision reference query")
     let lookup = lookupMinecraftFact(query.getStr)
     result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup), deadline)
-    let extra = result.referenceQuery()
-    if not extra.isNil and extra.kind != JNull:
-      raise newException(ValueError, "decision exceeded its reference tool budget")
 
 proc answer(api, systemOneApi: OpenAiApi, config: Config, job: DecisionJob): Decision =
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
