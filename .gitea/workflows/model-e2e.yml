@@ -6,6 +6,7 @@ on:
     paths:
       - 'native/**'
       - 'src/**'
+      - 'knowledge/*.md'
       - 'gradle/**'
       - 'build.gradle'
       - 'settings.gradle'
@@ -39,7 +40,9 @@ jobs:
         with: { nim-version: "2.2.4" }
       - uses: actions/cache@v4
         with:
-          path: ~/.nimble
+          path: |
+            ~/.nimble
+            ~/.nimby/pkgs
           key: nim-${{ runner.os }}-${{ hashFiles('wayfolk/nimby.lock') }}
       - name: Workspace dependencies (README pins)
         run: |
@@ -47,17 +50,31 @@ jobs:
           export PATH="$HOME/.nimble/bin:$PATH"
           nimble install -y nimby@0.2.3
           nimby create && (cd wayfolk && nimby sync -g nimby.lock)
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: gradle-cache
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
+          key: gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/settings.gradle', 'wayfolk/gradle/**', 'wayfolk/gradle.properties', 'wayfolk/flake.lock') }}
+          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
+      - name: Realize the pinned toolchain
+        run: |
+          start=$SECONDS
+          nix develop ./wayfolk -c true
+          echo "Pinned toolchain ready in $((SECONDS - start))s"
       - name: Prepare Forge and its dependencies
         run: wayfolk/scripts/test-bots prepare
         env:
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
+      - uses: actions/cache/save@v4
+        if: steps.gradle-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Run real-model bench scenarios
         run: |
           actors=("$WAYFOLK_TEST_ACTOR")
