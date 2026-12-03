@@ -567,13 +567,15 @@ public class FolkPlayer extends ServerPlayer {
         BlockState state = level.getBlockState(pos);
         if (state.getBlock() instanceof WallSignBlock && state.getValue(WallSignBlock.FACING) == side
             && level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
+            StringBuilder title = new StringBuilder();
             for (int i = 0; i < 4; i++) {
                 String line = sign.getFrontText().getMessage(i, false).getString().strip();
                 if (line.isEmpty()) continue;
-                if (line.length() > 160) return;
-                result.addProperty("chestLabel", line);
-                break;
+                if (title.length() > 0) title.append(' ');
+                if (line.length() > 160 - title.length()) return;
+                title.append(line);
             }
+            if (title.length() > 0) result.addProperty("chestLabel", title.toString());
         }
         result.addProperty("chestLabelObserved", true);
     }

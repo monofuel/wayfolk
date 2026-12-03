@@ -29,8 +29,9 @@ public class StorageDiscoveryTests {
         h.setBlock(chest, Blocks.CHEST);
         h.setBlock(other, Blocks.CHEST);
         ((Container) h.getBlockEntity(chest)).setItem(0, new ItemStack(Items.WHEAT, 11));
-        NewOwnerWoodTests.label(h, chest, "North grain");
+        NewOwnerWoodTests.label(h, chest, "Food &");
         SignBlockEntity label = (SignBlockEntity) h.getBlockEntity(chest.north());
+        label.setText(label.getFrontText().setMessage(1, Component.literal("Seeds")), true);
         label.setText(label.getBackText().setMessage(0, Component.literal("Back note")), false);
         h.setBlock(other.east().south(), Blocks.STONE);
         h.setBlock(other.east(), Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.NORTH));
@@ -45,7 +46,7 @@ public class StorageDiscoveryTests {
                 a.getX(),a.getY(),a.getZ(),a.getX(),a.getY(),a.getZ()-1,
                 b.getX(),b.getY(),b.getZ(),b.getX()+1,b.getY(),b.getZ());
         long[] token = {0};
-        boolean[] second = {false};
+        int[] phase = {0};
         String args = "{\"category\":\"food\",\"item\":\"\"}";
         h.runAfterDelay(3, () -> {
             h.assertTrue("true".equals(WayfolkTests.lua(name,memory + "\nreturn true")),
@@ -61,25 +62,38 @@ public class StorageDiscoveryTests {
             var containers = read.getAsJsonArray("containers");
             var food = containers.get(0).getAsJsonObject();
             var neighbor = containers.get(1).getAsJsonObject();
-            String expected = second[0] ? "Dry grain" : "North grain";
-            h.assertTrue(food.has("label_observed") && food.get("label_observed").getAsBoolean()
-                    && !food.get("label").isJsonNull() && food.get("label").getAsString().equals(expected),
-                "storage observation did not return the attached front label");
+            if (phase[0] < 2) {
+                String expected = phase[0] == 0 ? "Food & Seeds" : "Dry grain";
+                h.assertTrue(food.has("label_observed") && food.get("label_observed").getAsBoolean()
+                        && !food.get("label").isJsonNull() && food.get("label").getAsString().equals(expected),
+                    "storage observation did not return the complete attached front label: " + food.get("label"));
+            } else {
+                h.assertTrue(!food.get("label_observed").getAsBoolean() && food.get("label").isJsonNull(),
+                    "an oversized front label was returned as an observed title");
+            }
             h.assertTrue(neighbor.get("label_observed").getAsBoolean() && neighbor.get("label").isJsonNull(),
                 "a wall sign mounted elsewhere was treated as a chest label");
             h.assertTrue(food.getAsJsonObject("items").get("wheat").getAsInt() == 11,
                 "observing the label changed ordinary storage evidence");
-            if (second[0]) {
+            if (phase[0] == 2) {
                 h.assertTrue(label.getBackText().getMessage(0, false).getString().equals("Back note")
                     && unrelated.getFrontText().getMessage(0, false).getString().equals("Notice board"),
                     "reading storage labels changed a player sign");
+                System.out.println("PASS complete multiline chest front labels, cross-chest attachment, back isolation and whole-label limit");
                 token[0] = 0;
                 Folks.despawn(h.getLevel().getServer(),name);
                 h.succeed();
             } else {
-                label.setText(label.getFrontText().setMessage(0, Component.literal("Dry grain")), true);
+                var text = label.getFrontText();
+                if (phase[0] == 0) {
+                    text = text.setMessage(0, Component.literal(" Dry "))
+                        .setMessage(1, Component.empty()).setMessage(2, Component.literal("grain"));
+                } else {
+                    for (int i = 0; i < 4; i++) text = text.setMessage(i, Component.literal("x".repeat(40)));
+                }
+                label.setText(text, true);
                 label.setChanged();
-                second[0] = true;
+                phase[0]++;
                 token[0] = Wayfolk.devInspect(name, "inspect_storage", args);
             }
         });
