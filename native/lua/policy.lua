@@ -1650,7 +1650,7 @@ local function deliverMined(request)
         if amount<=0 then break end
         status("storing mined "..crafting.label(item))
         local moved,error=jobs.transfer("mining_delivery",chest,item,"deposit",amount,nil,
-          {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot)
+          {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot,true)
         if error then reason=error end
         if memory.get("__transfer") then return loadRequest(request.id),false,reason or "a storage transfer is still unconfirmed" end
         if moved==0 then break end
