@@ -77,6 +77,11 @@ final class PilotContainer {
                     var entry=new JsonObject();entry.addProperty("slot",i);entry.addProperty("item",PilotWorld.name(stack));
                     entry.addProperty("count",stack.getCount());entry.addProperty("custom",PilotWorld.custom(stack));items.add(entry);
                 }
+                var furnace=(FurnaceMenu)menu;
+                var cooking=new JsonObject();
+                cooking.addProperty("lit",furnace.isLit());
+                cooking.addProperty("progress",furnace.getBurnProgress());
+                result.add("cooking",cooking);
                 result.add("items",items);return finish(result);
             }
             if(!action.equals("transfer")) return finish(PilotWorld.error("Unsupported furnace operation."));

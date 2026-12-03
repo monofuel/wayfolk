@@ -29,6 +29,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean GOALS=Boolean.getBoolean("wayfolk.autopilot.goals");
     private static final boolean SPLIT_FURNACE=Boolean.getBoolean("wayfolk.autopilot.splitFurnace");
     private static final boolean FURNACE_RECONNECT=Boolean.getBoolean("wayfolk.autopilot.furnaceReconnect");
+    private static final String FURNACE_RECOVERY=System.getProperty("wayfolk.autopilot.furnaceRecovery","");
     private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
     private static final boolean ACQUISITION=Boolean.getBoolean("wayfolk.autopilot.acquisition");
@@ -42,6 +43,8 @@ public final class AutopilotClientRehearsal {
     private static boolean shot, upperLogSelected;
     private static boolean resumedSplitFurnace;
     private static PilotContainer furnaceInspection;
+    private static long originalCookStart, originalCookDeadline;
+    private static int manuallyRecoveredOre;
     private static BlockPos cancelledSupport;
     private static boolean cleanedCancelledSupport;
     private static final Minecraft MC=Minecraft.getInstance();
@@ -396,11 +399,16 @@ public final class AutopilotClientRehearsal {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("furnace before reconnect: "+pilot.detail());
                 var task=pilot.view().getAsJsonObject("task");
                 var batch=furnaceBatch(task);
-                if(batch==null || batch.has("pending") || batch.get("fuelDeposited").getAsInt()!=2) return;
+                if(batch==null || batch.has("pending") || batch.get("fuelDeposited").getAsInt()!=2 || !batch.has("untilAt")) return;
                 check(batch.get("inputDeposited").getAsInt()==9 && batch.get("collected").getAsInt()==0 &&
                     count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==1,"pre-disconnect furnace custody");
                 acceptedKey=task.get("key").getAsString();
+                originalCookStart=batch.get("cookStarted").getAsLong();
+                originalCookDeadline=batch.get("untilAt").getAsLong();
                 pilot.takeControl();
+                if(!FURNACE_RECOVERY.isEmpty()) {
+                    disconnectFurnace();return;
+                }
                 stage=76;started=ticks;
             } else if(stage==76 && ticks-started>=2000) {
                 if(furnaceInspection==null) {
@@ -414,9 +422,9 @@ public final class AutopilotClientRehearsal {
                 var output=contents.getAsJsonArray("items").get(0).getAsJsonObject();
                 check(output.get("slot").getAsInt()==2 && output.get("item").getAsString().equals("iron_ingot") &&
                     output.get("count").getAsInt()==9 && !output.get("custom").getAsBoolean(),"the actual furnace did not cook nine ordinary ingots");
-                MC.getConnection().getConnection().disconnect(Component.literal("Isolated furnace reconnect"));
-                MC.clearLevel(new TitleScreen());stage=79;started=ticks;
-            } else if(stage==79 && MC.player==null && ticks-started>20) {
+                disconnectFurnace();
+            } else if(stage==79 && MC.player==null && ticks-started>20 &&
+                    (!FURNACE_RECOVERY.equals("live") || java.time.Instant.now().getEpochSecond()>originalCookDeadline)) {
                 String address="127.0.0.1:"+Integer.getInteger("wayfolk.autopilot.testPort",25571);
                 ConnectScreen.startConnecting(new TitleScreen(),MC,ServerAddress.parseString(address),new ServerData("Isolated vanilla rehearsal",address,false),false);
                 stage=77;started=ticks;
@@ -429,8 +437,57 @@ public final class AutopilotClientRehearsal {
                     batch.get("inputDeposited").getAsInt()==9 && batch.get("fuelDeposited").getAsInt()==2 &&
                     batch.get("collected").getAsInt()==0 && count(Items.IRON_INGOT)==1 && countNamedIronIngots()==2,
                     "furnace reconnect changed the accepted goal or custody");
+                if(!FURNACE_RECOVERY.isEmpty()) {
+                    var position=batch.getAsJsonObject("position");
+                    var pos=new BlockPos(position.get("x").getAsInt(),position.get("y").getAsInt(),position.get("z").getAsInt());
+                    if(furnaceInspection==null) {
+                        MC.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,net.minecraft.world.phys.Vec3.atCenterOf(pos));
+                        var args=position.deepCopy();args.addProperty("action","inspect");
+                        furnaceInspection=new PilotContainer(MC,0,actor,args,ticks);
+                    }
+                    var contents=furnaceInspection.tick(ticks);
+                    if(contents==null) return;
+                    check(contents.get("ok").getAsBoolean(),"incomplete furnace observation failed");
+                    int ore=0;
+                    for(var item:contents.getAsJsonArray("items")) {
+                        var slot=item.getAsJsonObject();
+                        if(slot.get("slot").getAsInt()==0 && slot.get("item").getAsString().equals("raw_iron")) ore=slot.get("count").getAsInt();
+                    }
+                    check(ore>0 && contents.getAsJsonObject("cooking").get("lit").getAsBoolean(),
+                        "fixture needs genuine incomplete, lit furnace contents after reconnect");
+                    Files.writeString(Path.of("furnace-on-reconnect.json"),contents.toString()+"\n");
+                    if(FURNACE_RECOVERY.equals("missingInput")) {
+                        var hit=MC.player.pick(4.5,1,false);
+                        check(hit instanceof net.minecraft.world.phys.BlockHitResult block && block.getBlockPos().equals(pos),"manual furnace face unavailable");
+                        MC.gameMode.useItemOn(MC.player,net.minecraft.world.InteractionHand.MAIN_HAND,(net.minecraft.world.phys.BlockHitResult)hit);
+                        stage=65;return;
+                    }
+                    check(java.time.Instant.now().getEpochSecond()>originalCookDeadline,"resume would precede the original cooking deadline");
+                }
                 MC.setScreen(null);pilot.resume();stage=78;
+            } else if(stage==65 && MC.player.containerMenu instanceof net.minecraft.world.inventory.FurnaceMenu menu && menu.getStateId()!=0) {
+                var ore=menu.getSlot(0).getItem();
+                check(ore.is(Items.RAW_IRON) && !PilotWorld.custom(ore),"manual removal requires ordinary remaining ore");
+                manuallyRecoveredOre=ore.getCount();
+                MC.gameMode.handleInventoryMouseClick(menu.containerId,0,0,net.minecraft.world.inventory.ClickType.QUICK_MOVE,MC.player);
+                stage=66;started=ticks;
+            } else if(stage==66 && ticks-started>5) {
+                check(count(Items.RAW_IRON)==manuallyRecoveredOre && MC.player.containerMenu.getSlot(0).getItem().isEmpty(),
+                    "manual vanilla removal was not confirmed");
+                MC.player.closeContainer();pilot.resume();stage=78;
             } else if(stage==78) {
+                if(FURNACE_RECOVERY.equals("missingInput")) {
+                    if(pilot.phase().equals("working")) return;
+                    var task=pilot.view().getAsJsonObject("task");
+                    var batch=furnaceBatch(task);
+                    check(pilot.phase().equals("blocked") && pilot.detail().contains("retained furnace supplies changed") &&
+                        task.get("key").getAsString().equals(acceptedKey) && batch.get("untilAt").getAsLong()==originalCookDeadline &&
+                        !batch.has("recoveryUntilAt") && !batch.has("pending") && batch.get("collected").getAsInt()==0 &&
+                        count(Items.RAW_IRON)==manuallyRecoveredOre && count(Items.IRON_INGOT)==1 && countNamedIronIngots()==2,
+                        "changed input must block without replacing ingredients or extending the clock");
+                    Files.writeString(OUTPUT,"PASS manual removal of ordinary furnace input blocked the same goal with original clock and custody\n"+pilot.view());
+                    MC.stop();stage=99;return;
+                }
                 if(pilot.phase().equals("blocked")) throw new AssertionError("furnace after reconnect: "+pilot.detail());
                 if(!pilot.phase().equals("done")) return;
                 var task=pilot.view().getAsJsonObject("task");
@@ -442,7 +499,12 @@ public final class AutopilotClientRehearsal {
                     "reconnected furnace did not complete its exact original batch");
                 check(count(Items.IRON_INGOT)==10 && countNamedIronIngots()==2 &&
                     count(Items.RAW_IRON)==0 && count(Items.COAL)==0 && !pilot.control.controlling(),"furnace reconnect conservation");
-                Files.writeString(OUTPUT,"PASS furnace held nine cooked ingots at disconnect; explicit same-goal resume collected nine once, old ingot and named two retained\n"+pilot.view());
+                if(FURNACE_RECOVERY.equals("live")) {
+                    check(batch.get("cookStarted").getAsLong()==originalCookStart && batch.get("untilAt").getAsLong()==originalCookDeadline &&
+                        batch.get("recoveryUntilAt").getAsLong()>originalCookDeadline,"recovery lost the original cooking clock or actual progress window");
+                }
+                Files.writeString(OUTPUT,"PASS "+(FURNACE_RECOVERY.equals("live")?"unfinished at reconnect after original deadline":"nine cooked ingots at disconnect")+
+                    "; explicit same-goal resume collected nine once, old ingot and named two retained\n"+pilot.view());
                 MC.stop();stage=99;return;
             } else if(stage==71) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("structure goal: "+pilot.detail()+" "+pilot.view());
@@ -489,6 +551,10 @@ public final class AutopilotClientRehearsal {
     }
     private static int countNamedIronIngots() {
         return MC.player.getInventory().items.stream().filter(s->s.is(Items.IRON_INGOT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum();
+    }
+    private static void disconnectFurnace() {
+        MC.getConnection().getConnection().disconnect(Component.literal("Isolated furnace reconnect"));
+        MC.clearLevel(new TitleScreen());stage=79;started=ticks;
     }
     private static void goal(String text,String action,String details) {
         if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");

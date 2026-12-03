@@ -914,19 +914,54 @@ local function smelt(r,step,depth)
     batch.untilAt=batch.cookStarted+math.ceil((batch.amount*(batch.cookingTicks or 200)+400)/20)
     save(r)
   end
+  local progress,lastAdvance
   while batch.collected<batch.amount do
     local view,why=furnaceView(p)
     if not view then return false,why end
-    local output
-    for _,s in ipairs(view.items) do if s.slot==2 then output=s end end
-    if output then
-      if output.item~=step.item or output.custom~=false or output.count<1 or output.count>batch.amount-batch.collected then
-        return false,'the furnace output differs from its retained batch'
+    local counts={}
+    local expected={[0]=batch.input,[1]=batch.fuel,[2]=step.item}
+    for _,slot in ipairs(view.items) do
+      if slot.custom~=false or slot.item~=expected[slot.slot] or slot.count<1 then
+        return false,'the owned furnace now contains unrecognized supplies; they were left untouched'
       end
-      local ok,why=transfer(step.item,'withdraw',output.count,2,nil,'collected')
+      counts[slot.slot]=slot.count
+    end
+    local output=counts[2]
+    if (counts[0] or 0)+(output or 0)+batch.collected~=batch.amount or (counts[1] or 0)>batch.fuelDeposited then
+      return false,'the retained furnace supplies changed; they were left untouched'
+    end
+    if output then
+      local ok,why=transfer(step.item,'withdraw',output,2,nil,'collected')
       if not ok then return false,why end
-    elseif wallClock()>batch.untilAt then return false,'the furnace has not produced its expected output; retained inputs were not replaced'
-    else phase(r,'working','Smelting the supplies for your original goal: '..batch.collected..' / '..batch.amount..' confirmed.');waitTicks(20) end
+      progress=nil
+    else
+      local now=wallClock()
+      if now>batch.untilAt then
+        if batch.recoveryUntilAt and now>=batch.recoveryUntilAt then
+          return false,'the furnace reached its recovery time limit; retained inputs were not replaced'
+        end
+        local cooking=view.cooking
+        if not cooking or type(cooking.lit)~='boolean' or type(cooking.progress)~='number' then
+          return false,'the furnace cooking state is unknown; retained inputs were not replaced'
+        end
+        if not cooking.lit and not counts[1] then
+          return false,'the furnace is out of burning fuel; retained inputs were not replaced'
+        end
+        -- A flame alone does not prove the original recipe is progressing.
+        -- Preserve the original clock and allow one bounded recovery only
+        -- after two fresh menu observations show actual cooking progress.
+        if progress==nil or cooking.lit and cooking.progress>progress then
+          if progress~=nil and not batch.recoveryUntilAt then
+            batch.recoveryUntilAt=now+math.ceil(((batch.amount-batch.collected)*(batch.cookingTicks or 200)+400)/20)
+            save(r)
+          end
+          progress,lastAdvance=cooking.progress,now
+        elseif now-lastAdvance>=5 then
+          return false,'the furnace is not showing cooking progress; retained inputs were not replaced'
+        end
+      end
+      phase(r,'working','Smelting the supplies for your original goal: '..batch.collected..' / '..batch.amount..' confirmed.');waitTicks(20)
+    end
   end
   return true
 end

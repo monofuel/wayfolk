@@ -398,5 +398,44 @@ for _ in 0..<100:
   step()
   if lua("memory.get('autopilot').phase") in ["done","blocked"]:break
 check("local r=memory.get('autopilot');return r.goal=='Harvest one fresh dirt' and r.phase=='blocked' and r.plan[1].harvested==0 and r.plan[1].cut.stage=='pickup' and dirtHave==14 and dirtBreaks==1")
+
+const FurnaceRecoveryStubs="""
+local known={lit=true,progress=8}
+local mode=memory.get('furnace_fixture')
+local clock=101
+wallClock=function() return clock end
+waitTicks=function(n) clock=clock+math.ceil(n/20);coroutine.yield() end
+crafting.canonical=function(item) return item end
+inspectInventory=function() return {items={{slot=1,item='iron_ingot',count=1,custom=false}}} end
+goTo=function() return true end
+interactBlock=function(action)
+ assert(action=='inspect','unconfirmed furnace must not transfer')
+ local items={{slot=0,item='raw_iron',count=2,custom=false}}
+ if mode=='unknown' then return {items=items} end
+ if mode=='unlit' then return {items=items,cooking={lit=false,progress=0}} end
+ return {items=items,cooking=known}
+end
+local batch={position={x=1,y=64,z=0},input='raw_iron',fuel='coal',amount=2,
+ inputDeposited=2,fuelDeposited=1,fuelCount=1,collected=0,cookStarted=60,untilAt=100,cookingTicks=200}
+if mode=='expired' then batch.recoveryUntilAt=101 end
+memory.set('autopilot',{id=41,key='intent:autopilot:41',goal='Make two iron ingots',phase='paused',action='craft_items',
+ origin={x=0,y=64,z=0},index=1,plan={{item='iron_ingot',count=2,target=3,smelt=batch}}})
+autopilotControl('resume','')
+"""
+for (mode, reason) in [("unknown","cooking state is unknown"),("unlit","out of burning fuel"),
+    ("stalled","not showing cooking progress"),("expired","reached its recovery time limit")]:
+  doAssert setPolicy("Pilot",PilotPolicy)==""
+  discard lua("memory.set('furnace_fixture','" & mode & "')")
+  discard lua(FurnaceRecoveryStubs)
+  for _ in 0..<30:
+    step()
+    if lua("memory.get('autopilot').phase")=="blocked":break
+  check("local r=memory.get('autopilot'); local b=r.plan[1].smelt; return r.phase=='blocked' and r.id==41 and r.detail:find('" &
+    reason & "',1,true)~=nil and b.cookStarted==60 and b.untilAt==100 and b.collected==0 and b.pending==nil")
+  if mode=="expired":
+    check("memory.get('autopilot').plan[1].smelt.recoveryUntilAt==101")
+  else:
+    check("memory.get('autopilot').plan[1].smelt.recoveryUntilAt==nil")
+echo "PASS furnace recovery refuses unknown, fuel-starved, stalled and expired observations without rewriting receipts"
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"
