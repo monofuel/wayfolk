@@ -36,6 +36,7 @@ public final class ModelMemoryTests {
     private static final String TEACH = "Please remember privately: the block that marks my lookout is an amethyst block.";
     private static final String ASK = "Which block did I tell you marks my lookout?";
     private static final String CORRECT = "Correction, please update that memory: my lookout marker is a lapis block now, not amethyst.";
+    private static final String ASK_CURRENT = "What block marks my lookout now? Just the current block name, please.";
     private static final String FORGET = "Please forget the memory about my lookout marker block.";
     private static final int STAGE_TICKS = 2400;
 
@@ -139,7 +140,7 @@ public final class ModelMemoryTests {
                         if (!replied(ownerPackets, name, remote, journal, sent[0])) return;
                         if (facts != null) helper.assertTrue(privateFact(facts, ownerId, CORRECTED) && !factMentions(facts, ownerId, ORIGINAL),
                             "correction did not durably replace the original fact");
-                        whisper(server, owner, name, ASK, ownerPackets, otherPackets, sent);
+                        whisper(server, owner, name, ASK_CURRENT, ownerPackets, otherPackets, sent);
                         advance(stage, since, helper);
                     }
                     case RECALL_CORRECTED -> {
