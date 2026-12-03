@@ -25,7 +25,8 @@ proc lua(code:string):string =
   doAssert not result.startsWith("error:"),result
 proc check(code:string) =
   ## Fail with the actual predicate when an invariant is not met.
-  doAssert lua(code)=="true",code & " => " & lua(code)
+  let result = lua(code)
+  doAssert result=="true",code & " => " & result
 
 policy.start("")
 setNames(0,"minecraft:air\nminecraft:stone\nminecraft:oak_log\nminecraft:oak_leaves")
@@ -245,9 +246,7 @@ for _ in 0..600:
   step()
   if lua("memory.get('autopilot').phase")=="done":break
 check("memory.get('autopilot').phase=='done' and memory.get('autopilot').origin.x==0 and memory.get('autopilot').tree.x==20 and walkedSearch>2 and memory.get('autopilot').plan[1].confirmed==1 and #memory.get('autopilot').searches['wood:logs'].visited>2")
-# Return routing uses actual edges, not the visitation order across a fork.
-# Each new query keeps the original common deadline even if a leg overruns.
-check("""
+const ReturnRouteFixture = """
 local nodes={a={x=0,y=64,z=0},b={x=10,y=61,z=0},c={x=20,y=58,z=0},d={x=30,y=55,z=0},fork={x=20,y=58,z=10}}
 local function route()
  return {travel={nodes=nodes,edges={a={b=true},b={a=true,c=true},c={b=true,d=true,fork=true},d={c=true},fork={c=true}}}}
@@ -259,9 +258,17 @@ local function walk(x,z,_,remaining,_,y)
  if math.abs(me.x-x)<.2 and math.abs(me.y-y)<.2 and math.abs(me.z-z)<.2 then return true end
  calls=calls+1;me.x,me.y,me.z=x,y,z;return true
 end
+"""
+
+# Return routing follows the recorded edges across a fork.
+check(ReturnRouteFixture & """
 assert(goalSkills.walk(r,function() end,walk,0,0,.2,120,nil,64))
 assert(me.x==0 and me.y==64 and calls==3)
-me.x,me.y,me.z=30,55,0;calls=0
+return true
+""")
+
+# The route keeps its original common deadline when a leg overruns.
+check(ReturnRouteFixture & """
 local initial=tick
 local function slow(...)
  assert(tick<initial+60,'late path request')
@@ -269,10 +276,19 @@ local function slow(...)
  local ok=walk(...);if calls>before then tick=tick+50 end;return ok
 end
 assert(not goalSkills.walk(route(),function() end,slow,0,0,.2,60,nil,64) and calls==2)
+tick=initial
+return true
+""")
+
+check(ReturnRouteFixture & """
 me.x,me.y,me.z=90,20,90;calls=0
 assert(not goalSkills.walk(route(),function() end,walk,0,0,.2,120,nil,64) and calls==0)
 assert(goalSkills.searchInside({x=0,y=64,z=0},{x=95,y=0,z=0}))
 assert(not goalSkills.searchInside({x=0,y=64,z=0},{x=97,y=64,z=0}))
+return true
+""")
+
+check(ReturnRouteFixture & """
 local stair={travel={nodes={a={x=12.5,y=64,z=1.5},b={x=7.5,y=61,z=1.5},c={x=8.5,y=60,z=1.5}},edges={a={b=true},b={a=true,c=true},c={b=true}}}}
 me.x,me.y,me.z=12.5,64,1.5;calls=0
 local function supported(...)
@@ -282,6 +298,15 @@ local function supported(...)
 end
 assert(goalSkills.walk(stair,function() end,supported,8.5,1.5,.2,120,nil,60) and calls==2 and me.y==60)
 assert(goalSkills.routeSupport(stair,8,59,1) and not goalSkills.routeSupport(stair,8,58,1))
+calls=0
+findBlocks=function() return {{x=8,y=59,z=1}} end
+inspectBlock=function() error('a known return support must be rejected before tool preparation or cuts') end
+local ok,why,kind=goalSkills.extract(stair,{item='raw_iron',count=1,patterns={'*iron_ore'}},function() end,function() return true end,function() calls=calls+1;return true end)
+assert(not ok and kind=='source_missing' and calls==0)
+return true
+""")
+
+check("""
 local previousRoutes,previousTick=memory.get('autopilot_routes'),tick
 local edge={x=4.570520349008197,y=61,z=-5.5}
 local anchor={x=6.5,y=63,z=-3.5}
@@ -307,10 +332,22 @@ end
 assert(goalSkills.walk(work,function() end,drift,home.x,home.z,.25,120,nil,home.y))
 assert(#legs==3 and legs[2].x==anchor.x and legs[2].y==anchor.y and legs[3].x==home.x)
 assert(legs[1].remaining==120 and legs[2].remaining==113 and legs[3].remaining==113)
+memory.set('autopilot_routes',previousRoutes)
+tick=previousTick
+return true
+""")
+
+check(ReturnRouteFixture & """
 local boundary={travel={nodes={a={x=4.5,y=61,z=-5.5}},edges={a={}}}}
 me.x,me.y,me.z=3.5,61,-5.5;calls=0
+local home={x=16.5,y=64,z=1.5}
 assert(goalSkills.walk(boundary,function() end,walk,home.x,home.z,.25,120,nil,home.y))
 assert(calls==2 and me.x==home.x and me.y==home.y)
+return true
+""")
+
+const DenseRouteFixture = """
+local previousRoutes,previousTick=memory.get('autopilot_routes'),tick
 local function denseRoute()
  local travel={nodes={},edges={}}
  for x=0,25 do
@@ -333,10 +370,18 @@ local function denseWalk(x,z,radius,remaining,_,y,_,_,_,avoid)
  me.x=x
  return true
 end
+"""
+
+check(DenseRouteFixture & """
 assert(goalSkills.walk(denseRoute(),function() end,denseWalk,0,0,.25,60,nil,64,nil,nil,nil,excluded))
 assert(me.x==0 and tick==denseStart+54 and #denseLegs==3)
 assert(denseLegs[1].x==14 and denseLegs[2].x==11 and denseLegs[3].remaining==24)
-me.x=25;denseLegs={}
+memory.set('autopilot_routes',previousRoutes)
+tick=previousTick
+return true
+""")
+
+check(DenseRouteFixture & """
 local refused=false
 local function fallback(x,...)
  if x==14 and not refused then refused=true;tick=tick+7;return false,'route changed' end
@@ -347,11 +392,10 @@ assert(goalSkills.walk(denseRoute(),function() end,fallback,0,0,.25,600,nil,64,n
 assert(refused and me.x==0 and denseLegs[1].x==24 and denseLegs[#denseLegs].x==0)
 memory.set('autopilot_routes',previousRoutes)
 tick=previousTick
-local calls=0
-findBlocks=function() return {{x=8,y=59,z=1}} end
-inspectBlock=function() error('a known return support must be rejected before tool preparation or cuts') end
-local ok,why,kind=goalSkills.extract(stair,{item='raw_iron',count=1,patterns={'*iron_ore'}},function() end,function() return true end,function() calls=calls+1;return true end)
-assert(not ok and kind=='source_missing' and calls==0)
+return true
+""")
+
+check("""
 me.x,me.y,me.z,me.onGround=.5,64,.5,true
 goTo=function() error('unsafe/unknown access must not move') end
 local function noTool() error('unsafe/unknown access must not prepare tools') end
