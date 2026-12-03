@@ -4569,7 +4569,8 @@ end
 
 -- Whether a job checkpoint still owns world blocks or an unconfirmed action.
 local function ownsWork(record)
-  return record.pending~=nil or next(record.temporary or {})~=nil or next(record.excavations or {})~=nil
+  return record.pending~=nil or (record.plan or {}).treeScaffold~=nil or
+    next(record.temporary or {})~=nil or next(record.excavations or {})~=nil
 end
 
 function on_task_done(name, ok, result, payload)

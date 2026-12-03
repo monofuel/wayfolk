@@ -4625,7 +4625,8 @@ function forestry.finishCut()
   local cut = memory.get("forestry_cut")
   if not cut then return 0, nil, false, false end
   if cut.phase == "cutting" then
-    local _,blocker=chopTree(cut.x, cut.y, cut.z, cut)
+    local _,blocker,cleanup=chopTree(cut.x, cut.y, cut.z, cut)
+    if cleanup then return math.max(0,countItem("_log$")-cut.logs),blocker,true,false end
     local state = trunkState(cut)
     if state == "standing" then
       memory.set("forestry_cut", nil)

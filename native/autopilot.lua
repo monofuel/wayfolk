@@ -159,7 +159,7 @@ local function plainInventory()
 end
 
 local SOIL={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true}
-local MAX_TREE_LIFT=4
+local MAX_TREE_LIFT=treeHarvest.maxLift
 local safeHarvestSlot
 local function treeClimbRoom(tree,lift)
   local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)

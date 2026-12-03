@@ -636,6 +636,7 @@ function pillarStep(pattern, selected, custody)
   if not slot then if pattern then slot=hotbarSlot(pattern) else slot=pillarSlot() end end
   if not slot then log("pillar: nothing to place in the hotbar") return nil end
   if clearable(blocks.name(0, 2, 0)) then
+    if custody then return nil end
     mineAt(math.floor(me.x), math.floor(me.y) + 2, math.floor(me.z), 100)
   end
   if blocks.solid(0, 2, 0) then log("pillar: blocked overhead") return nil end
@@ -683,13 +684,16 @@ function pillarStep(pattern, selected, custody)
     return me.onGround and math.floor(me.y + 0.01) == y0 + 1
   end, 20)
   if not ok then
-    jobs.intent(nil)
+    if not custody then jobs.intent(nil) end
     log(string.format("pillar: block not placed (y %.2f from %d, look %s)",
       me.y, y0, tostring(me.look and me.look.block)))
     return nil
   end
-  if blocks.name(0, -1, 0) ~= material then jobs.intent(nil); return nil end
-  jobs.confirmTemporary(x0, y0, z0, material)
+  if blocks.name(0, -1, 0) ~= material then
+    if not custody then jobs.intent(nil) end
+    return nil
+  end
+  if not custody then jobs.confirmTemporary(x0, y0, z0, material) end
   jobs.checkpoint({phase = "pillar"})
   return x0, y0, z0, material
 end
@@ -698,7 +702,7 @@ end
 -- feet. Only ever mines a block listed in `placed` ("x,y,z" keys); anything
 -- else under us (natural ground, or we slipped off the pillar) stops it, so
 -- this can't dig a hole.
-function pillarDown(placed, removed)
+function pillarDown(placed, removed, prepareBreak)
   local top = nil
   for key in pairs(placed) do
     local x, y, z = key:match("(-?%d+),(-?%d+),(-?%d+)")
@@ -725,7 +729,12 @@ function pillarDown(placed, removed)
     local owned=placed[key]
     if not owned then return true end
     local block=type(owned)=="table" and owned.block or nil
-    if not mineAt(x,y,z,200,block,nil,block and {x=x+.5,y=y+.5,z=z+.5}) then
+    local beforeSwing,why
+    if prepareBreak then
+      beforeSwing,why=prepareBreak()
+      if not beforeSwing then return false,why end
+    end
+    if not mineAt(x,y,z,200,block,nil,block and {x=x+.5,y=y+.5,z=z+.5},beforeSwing) then
       log("pillar descent: cannot mine owned block "..x..","..y..","..z)
       return false
     end
@@ -832,9 +841,17 @@ end
 function chopTree(x, y, z, tree)
   local before = countItem("_log$")
   local hand=tree and tree.hand
+  local scaffold,lifted
+  local function failedHand(why)
+    local ok,reason=treeHarvest.cleanScaffold()
+    return countItem("_log$")-before,ok and why or reason,not ok
+  end
   if hand then
-    local ok,why=treeHarvest.approachByHand(tree)
-    if not ok then return 0,why end
+    if not treeHarvest.approachByHand(tree) then
+      local why
+      scaffold,why=treeHarvest.prepareScaffold(tree)
+      if not scaffold then return failedHand(why) end
+    end
   elseif not goTo(x + 0.5, z + 0.5, 1.8) then return 0 end
   local climbed = 0
   local placed = {}
@@ -846,6 +863,7 @@ function chopTree(x, y, z, tree)
     local broke, above = 0, 0
     for _, b in ipairs(logs) do
       if eyeDistance(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= REACH then
+        if lifted then jobs.checkpoint({phase="cutting the upper trunk",target={x=b.x,y=b.y,z=b.z}}) end
         if not hand then equip("axe") end
         local ok,why
         if tree then ok,why=treeHarvest.companionCut(tree,b)
@@ -856,7 +874,11 @@ function chopTree(x, y, z, tree)
       end
     end
     log(string.format("chopTree pass: %d logs, broke %d, above %d, feet %.1f", #logs, broke, above, me.y))
-    if not hand and above > 0 and broke == 0 then
+    if scaffold and above>0 and broke==0 then
+      local ok,why=treeHarvest.raiseScaffold(scaffold)
+      if not ok then return failedHand(why) end
+      scaffold,lifted=nil,true
+    elseif not hand and above > 0 and broke == 0 then
       if climbed >= 24 then break end
       if not pillarSlot() and #pits == 0 then pits = digDirt(4) end
       local px, py, pz = pillarStep()
@@ -866,6 +888,10 @@ function chopTree(x, y, z, tree)
     elseif broke == 0 then
       break
     end
+  end
+  if hand then
+    local ok,why=treeHarvest.cleanScaffold()
+    if not ok then return countItem("_log$")-before,why,true end
   end
   if climbed > 0 then pillarDown(placed) end
   -- Walking to one part of the drop cloud must not exclude the opposite part.
