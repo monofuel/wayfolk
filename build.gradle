@@ -191,6 +191,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_mixed_threat/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_near_fuse/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_rehearsal/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {

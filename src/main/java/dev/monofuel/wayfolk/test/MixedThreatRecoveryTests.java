@@ -10,6 +10,6 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class MixedThreatRecoveryTests {
     @GameTest(template = "empty16", timeoutTicks = 3000)
     public static void creeperRetreatTakesPriorityOverCloserZombie(GameTestHelper h) throws java.io.IOException {
-        SurvivalRecoveryTests.exercise(h, false, -1, true);
+        SurvivalRecoveryTests.exercise(h, false, -1, 5.5);
     }
 }

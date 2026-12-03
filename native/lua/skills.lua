@@ -41,7 +41,7 @@ function dropAhead(x, z)
 end
 
 -- One tick of walking toward (x, z). Returns true once within stopDist.
-function walkTo(x, z, stopDist)
+function walkTo(x, z, stopDist, sprintOnLevel)
   local dist = distanceTo(x, z)
   if dist <= (stopDist or 1) then return true end
   lookAt(x, me.y + EYE_HEIGHT, z)
@@ -59,7 +59,9 @@ function walkTo(x, z, stopDist)
     return false
   end
   move(1, 0)
-  sprint(dist > 4 and me.onGround)
+  -- Short path legs normally slow down for precision. A close creeper retreat
+  -- can keep sprinting while the next step is supported, level and dry.
+  sprint(me.onGround and (dist>4 or sprintOnLevel==true and dist>1 and standable(dx,0,dz)))
   local supportedSnow = navigationBlock(dx,0,dz) == "snow" and standable(dx,0,dz) and
     passableName(navigationBlock(dx,2,dz)) and passableName(navigationBlock(0,2,0))
   if me.blocked and me.onGround and (canStepUp or supportedSnow) then jump() end
@@ -299,7 +301,7 @@ function surveyRouteTo(x, z, dist, deadline)
   return goTo(x, z, dist, math.max(1, deadline - tick), route.steps[#route.steps].y)
 end
 
-function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
+function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprintOnLevel)
   local record = memory.get("__job")
   navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry or record.plan.sugarCane or record.plan.pasture) and memory.get("farm") or nil
   if not groundY and query.path then
@@ -376,7 +378,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
         if distanceTo(node.x,node.z)>0.18 or math.abs(me.y-node.y)>0.2 then
           status("walking a Minecraft path")
           local gate=node.gateY and node or ((nodes[index-1] or {}).gateY and nodes[index-1])
-          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,gate)
+          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,gate,sprintOnLevel)
           if not reached then
             if why=="replan after checkpoint movement" then
               replan=true
@@ -398,7 +400,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
       log("navigation: Minecraft path "..#nodes.." nodes, "..legs.." legs, "..(tick-started).." ticks")
       local last=path.nodes and path.nodes[#path.nodes]
       if not replan and last and distanceTo(x,z)<=(dist or 1)+1 then
-        local arrived,why=goTo(x,z,dist,math.max(1,deadline-tick),last.y,nil,last.water)
+        local arrived,why=goTo(x,z,dist,math.max(1,deadline-tick),last.y,nil,last.water,nil,sprintOnLevel)
         if arrived then memory.set("navigation_blocker",nil); return true end
         if why~="replan after checkpoint movement" then return false,why end
         replan=true
@@ -512,7 +514,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
       local moved
       moved, waypoint = stepAlong(x, z, waypoint)
       if not moved then return recover() end
-    elseif walkTo(x, z, dist) and not groundY then
+    elseif walkTo(x, z, dist, sprintOnLevel) and not groundY then
       break
     end
     coroutine.yield()
@@ -4110,14 +4112,14 @@ function survival.needsSupplies()
   return false
 end
 
-local function retreatFrom(enemy,deadline)
+local function retreatFrom(enemy,deadline,sprintOnLevel)
   local dx,dz=me.x-enemy.x,me.z-enemy.z
   local length=math.max(0.1,math.sqrt(dx*dx+dz*dz))
   if length<0.5 then dx,dz,length=1,0,1 end
   for _,side in ipairs({0,4,-4}) do
     if tick>=deadline then return false,"the retreat search ran out of time" end
     local x,z=me.x+dx/length*8-dz/length*side,me.z+dz/length*8+dx/length*side
-    if goTo(x,z,1,math.min(120,deadline-tick)) then return true end
+    if goTo(x,z,1,math.min(120,deadline-tick),nil,nil,nil,nil,sprintOnLevel) then return true end
   end
   return false
 end
@@ -4177,7 +4179,8 @@ function survival.guard()
         survival.phase="retreating from "..enemy.type
         status(survival.phase)
         memory.set("survival_retreats",(memory.get("survival_retreats") or 0)+1)
-        local escaped,why=retreatFrom(enemy,deadline)
+        local sprintOnLevel=enemy.type=="creeper" and enemy.visible and enemy.distance<=6 and view.food>6
+        local escaped,why=retreatFrom(enemy,deadline,sprintOnLevel)
         if not escaped then
           memory.set("survival_blocker",{reason=why or "a hostile mob is nearby and I cannot find a safe retreat",at=tick})
           deferHostile(enemy,view.health)

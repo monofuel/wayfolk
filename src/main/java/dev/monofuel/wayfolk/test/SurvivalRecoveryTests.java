@@ -40,10 +40,12 @@ public class SurvivalRecoveryTests {
     }
 
     static void exercise(GameTestHelper h,boolean ranged,int coverX) throws java.io.IOException {
-        exercise(h,ranged,coverX,false);
+        exercise(h,ranged,coverX,0);
     }
 
-    static void exercise(GameTestHelper h,boolean ranged,int coverX,boolean mixed) throws java.io.IOException {
+    static void exercise(GameTestHelper h,boolean ranged,int coverX,double mixedCreeperDistance) throws java.io.IOException {
+        boolean mixed=mixedCreeperDistance>0;
+        boolean nearFuse=mixed && mixedCreeperDistance<3;
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("survival recovery requires the owned isolated server");
         var server=h.getLevel().getServer();
@@ -88,6 +90,8 @@ public class SurvivalRecoveryTests {
         int[] generation={0};double[] separation={0};
         int[] coverTicks={0};
         boolean[] actualArrow={false};
+        float[] peakSwell={0};
+        long[] encounterTick={-1};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->WayfolkTests.lua(name,
             WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",store)+
@@ -104,11 +108,11 @@ public class SurvivalRecoveryTests {
             String state=WayfolkTests.lua(name,"local r=memory.get('requests');return r and r[1] and r[1].status or 'pending'");
             if(enemy[0]==null && state.equals("working")) {
                 contact[0]=folk.position();
+                encounterTick[0]=h.getTick();
                 enemy[0]=ranged?EntityType.SKELETON.create(h.getLevel()):EntityType.CREEPER.create(h.getLevel());
                 if(ranged) enemy[0].setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.BOW));
                 enemy[0].setPersistenceRequired();
-                // Test early retreat inside the existing awareness radius, before the fuse starts.
-                enemy[0].moveTo(folk.getX()+(mixed?5.5:2.5),folk.getY(),folk.getZ());
+                enemy[0].moveTo(folk.getX()+(mixed?mixedCreeperDistance:2.5),folk.getY(),folk.getZ());
                 enemy[0].setTarget(folk);h.getLevel().addFreshEntity(enemy[0]);
                 if(mixed) {
                     closerMelee[0]=EntityType.ZOMBIE.create(h.getLevel());
@@ -121,6 +125,16 @@ public class SurvivalRecoveryTests {
                         && folk.distanceTo(closerMelee[0])<folk.distanceTo(enemy[0]),"mixed encounter did not start with a closer visible melee mob");
                 }
                 org.slf4j.LoggerFactory.getLogger("WayfolkSurvivalRecovery").info("actual private craft working; hostile={} at={} bot={} health={}",ranged?"skeleton":"creeper",enemy[0].position(),folk.position(),folk.getHealth());
+            }
+            if(nearFuse && enemy[0] instanceof Creeper creeper && !escaped[0]) {
+                float swell=creeper.getSwelling(1);
+                peakSwell[0]=Math.max(peakSwell[0],swell);
+                if(h.getTick()-encounterTick[0]<45 || !creeper.isAlive()) {
+                    org.slf4j.LoggerFactory.getLogger("WayfolkSurvivalRecovery").info(
+                        "near-fuse tick={} swell={} direction={} live={} gap={} travel={} sprint={} health={}",
+                        h.getTick()-encounterTick[0],swell,creeper.getSwellDir(),creeper.isAlive(),
+                        folk.distanceTo(creeper),folk.position().distanceTo(contact[0]),folk.isSprinting(),folk.getHealth());
+                }
             }
             if(mixed && closerMelee[0]!=null && !mixedRetreat[0] && "true".equals(WayfolkTests.lua(name,
                 "(memory.get('survival_attacks') or 0)>0 and (memory.get('survival_retreats') or 0)==0"))) {
@@ -167,6 +181,7 @@ public class SurvivalRecoveryTests {
             if(state.equals("blocked")) {finished[0]=true;h.fail("normal craft blocked: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));return;}
             if(!state.equals("done")) return;
             h.assertTrue(escaped[0] && reloaded[0] && ReloadCoordinator.generation()>generation[0] && ReloadCoordinator.status().get("phase").getAsString().equals("committed"),"craft finished without actual escape+committed interruption reload");
+            if(nearFuse) h.assertTrue(peakSwell[0]>0,"the close creeper never primed");
             if(coverX< -1) h.assertTrue(actualArrow[0]&&"true".equals(WayfolkTests.lua(name,"(memory.get('survival_retreats') or 0)>=2")),"distant-cover escape lacked an actual vanilla arrow or second retreat");
             h.assertTrue(WayfolkTests.stored(h,store,Items.CHEST)==1 && WayfolkTests.count(name,Items.CHEST)==0,"one actual chest was not delivered exactly");
             h.assertTrue(WayfolkTests.stored(h,wood,Items.OAK_PLANKS)+WayfolkTests.count(name,Items.OAK_PLANKS)==8,"plank recipe conservation failed");

@@ -28,7 +28,7 @@ proc setup() =
         world.write(cell(dx, dy, dz), 1'i32)
 
 policy.start(dir / "lua")
-setNames(0, "minecraft:air\nminecraft:stone\nminecraft:dirt_path\nminecraft:farmland\nminecraft:oak_slab\nminecraft:chest")
+setNames(0, "minecraft:air\nminecraft:stone\nminecraft:dirt_path\nminecraft:farmland\nminecraft:oak_slab\nminecraft:chest\nminecraft:water")
 addFolk("Wayfarer", 7)
 
 for surface in [2'i32,3'i32,4'i32,5'i32]:
@@ -72,6 +72,29 @@ world.write(cell(0, 1, 1), 1'i32)
 policy.tick(world, actions)
 doAssert actions.read[:float32](ActionForward) == 0
 doAssert actions.read[:uint8](ActionJump) == 0
+
+setup()
+doAssert setPolicy("Wayfarer", "function update() walkTo(0, 3, 1) end") == ""
+policy.tick(world, actions)
+doAssert actions.read[:uint8](ActionSprint) == 0, "ordinary short approach sprinted"
+doAssert setPolicy("Wayfarer", "function update() walkTo(0, 3, 1, true) end") == ""
+policy.tick(world, actions)
+doAssert actions.read[:uint8](ActionSprint) == 1, "close retreat slowed on a level path"
+world.write(folkSlot(0) + FolkOnGround, 0'u8)
+policy.tick(world, actions)
+doAssert actions.read[:uint8](ActionSprint) == 0, "retreat sprinted while airborne"
+setup()
+world.write(cell(0, 0, 1), 1'i32)
+policy.tick(world, actions)
+doAssert actions.read[:uint8](ActionJump) == 1
+doAssert actions.read[:uint8](ActionSprint) == 0, "retreat sprinted into a step up"
+for support in [0'i32,6'i32]:
+  setup()
+  world.write(cell(0, -1, 1), support)
+  world.write(cell(0, -2, 1), 0'i32)
+  policy.tick(world, actions)
+  doAssert actions.read[:float32](ActionForward) == 0, "retreat stepped into an unsupported or wet cell"
+  doAssert actions.read[:uint8](ActionSprint) == 0
 
 setup()
 for dx in -4 .. 4:
