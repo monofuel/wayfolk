@@ -219,8 +219,8 @@ run_forge() {
   [[ "$#" -le 1 ]] || usage
   local namespace minimum
   case "${1:-remote}" in
-    smoke) namespace=wayfolk_remote,wayfolk_bench_timber; minimum=10 ;;
-    remote) namespace=wayfolk_remote; minimum=2 ;;
+    smoke) namespace=wayfolk_remote,wayfolk_bench_timber; minimum=11 ;;
+    remote) namespace=wayfolk_remote; minimum=3 ;;
     tree) namespace=wayfolk_bench_timber; minimum=8 ;;
     restart) namespace=wayfolk_remote_restart; minimum=1 ;;
     *) usage ;;

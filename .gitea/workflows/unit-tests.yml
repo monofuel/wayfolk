@@ -1,6 +1,24 @@
-# Fast native bot tests on every push: no Forge, no model, no network calls from tests.
+# Fast native bot tests on relevant pushes. Tests make no network calls.
 name: unit-tests
-on: [push, workflow_dispatch]
+on:
+  push:
+    paths:
+      - 'native/**'
+      - 'src/**'
+      - 'knowledge/*.md'
+      - 'gradle/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'flake.*'
+      - 'nimby.lock'
+      - 'wayfolk.nimble'
+      - '.gitmodules'
+      - 'scripts/test-bots'
+      - '.gitea/workflows/**'
+      - '.gitea/actions/**'
+  workflow_dispatch:
 concurrency:
   group: unit-tests-${{ github.ref }}
   cancel-in-progress: true

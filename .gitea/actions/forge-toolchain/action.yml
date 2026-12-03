@@ -1,0 +1,49 @@
+name: Pinned Forge toolchain
+description: Reuse the immutable closure of the Wayfolk Nix dev shell
+outputs:
+  profile:
+    description: Run commands with nix develop against this job's profile
+    value: ${{ steps.toolchain.outputs.profile }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v4
+      id: closure
+      with:
+        path: ${{ github.workspace }}/.wayfolk-toolchain-cache
+        key: forge-nix-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wayfolk/flake.nix', 'wayfolk/flake.lock') }}
+    - name: Restore or realize the pinned toolchain
+      id: toolchain
+      shell: bash
+      env:
+        CLOSURE_CACHE_HIT: ${{ steps.closure.outputs.cache-hit }}
+      run: |
+        start=$SECONDS
+        cache="$GITHUB_WORKSPACE/.wayfolk-toolchain-cache"
+        profile="$GITHUB_WORKSPACE/.wayfolk-forge-shell"
+        mkdir -p "$cache"
+        restored=false
+        if [[ "$CLOSURE_CACHE_HIT" == true && -s "$cache/profile" && -s "$cache/closure.nar.zst" ]]; then
+          read -r ref < "$cache/profile"
+          if [[ "$ref" =~ ^/nix/store/[a-z0-9]{32}-nix-shell-env$ ]] &&
+            zstd -qdc "$cache/closure.nar.zst" | nix-store --import >/dev/null && nix path-info "$ref" >/dev/null; then
+            ln -s "$ref" "$profile"
+            restored=true
+          fi
+        fi
+        if [[ "$restored" == false ]]; then
+          nix develop "$GITHUB_WORKSPACE/wayfolk" --profile "$profile" -c true
+          if [[ "$CLOSURE_CACHE_HIT" != true ]]; then
+            ref="$(readlink -f "$profile")"
+            printf '%s\n' "$ref" > "$cache/profile"
+            mapfile -t paths < <(nix-store -qR "$ref")
+            nix-store --export "${paths[@]}" | zstd -q -T2 -o "$cache/closure.nar.zst"
+          fi
+        fi
+        echo "profile=$profile" >> "$GITHUB_OUTPUT"
+        echo "Pinned toolchain ready in $((SECONDS - start))s (restored closure: $restored)"
+    - uses: actions/cache/save@v4
+      if: steps.closure.outputs.cache-hit != 'true'
+      with:
+        path: ${{ github.workspace }}/.wayfolk-toolchain-cache
+        key: ${{ steps.closure.outputs.cache-primary-key }}

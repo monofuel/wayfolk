@@ -30,7 +30,7 @@ proc check(code:string) =
 
 policy.start("")
 setNames(0,"minecraft:air\nminecraft:stone\nminecraft:oak_log\nminecraft:oak_leaves")
-setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe\nminecraft:obsidian\nminecraft:dirt")
+setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_planks\nminecraft:crafting_table\nminecraft:cobblestone\nminecraft:diamond\nminecraft:iron_pickaxe\nminecraft:obsidian\nminecraft:dirt\nminecraft:torch\nminecraft:iron_ore")
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
@@ -77,6 +77,26 @@ check("#memory.get('autopilot_notes')==0 and memory.get('autopilot').phase=='pau
 discard lua("decide=function(key,instructions,options) captured=key;offered=options;return true end;autopilotControl('goal','Craft planks from carried logs')")
 discard lua("on_decision(captured,'craft_items',{items={{item='oak_log',count=4}},malformed=0})")
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').detail:find('outputs')~=nil and tasks.current()==nil")
+
+for (goal, action, item, reason) in [
+    ("Make one herb", "craft_items", "herb", "unambiguous item"),
+    ("Mine one torch", "mine_resource", "torch", "cannot mine"),
+    ("Mine one iron ore block and keep the block", "mine_resource", "iron_ore", "Silk Touch")]:
+  discard lua("autopilotControl('goal'," & $newJString(goal) & "); on_decision(captured,'" & action &
+    "',{items={{item='" & item & "',count=1}},malformed=0})")
+  check("local r=memory.get('autopilot'); return r.goal==" & $newJString(goal) &
+    " and r.phase=='blocked' and r.detail:find('" & reason & "',1,true)~=nil and tasks.current()==nil")
+
+discard lua("""
+local r=memory.get('autopilot')
+r.phase='paused';r.action='mine_resource';r.index=1
+r.plan={{item='iron_ore',count=1,target=2,extractOnly=true}}
+memory.set('autopilot',r)
+autopilotControl('resume','')
+""")
+step()
+check("local r=memory.get('autopilot'); return r.phase=='blocked' and r.plan[1].target==2 and r.detail:find('Silk Touch',1,true)~=nil")
+
 # An interrupted pickup is settled before any additional tree block is cut.
 discard lua("""
 decide=function(key) captured=key;return true end
