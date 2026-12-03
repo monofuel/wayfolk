@@ -1698,6 +1698,7 @@ local RESOURCE_SEARCH_EXHAUSTED='the finite resource search is exhausted; its re
 -- movement adapters differ. No destination comes from buried ore metadata.
 function goalSkills.acquireResource(request,output,raw,count,persist,key)
   key=key or 'metalAcquisition'
+  local structureStone=key=='structureAcquisition'
   local a=output[key]
   if not a then
     request.materialOrigin=request.materialOrigin or {x=me.x,y=me.y,z=me.z}
@@ -1755,7 +1756,12 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade)
     if not ok then return false,why end
   end
-  local function matches(seen)
+  local function matches(seen,p,selecting)
+    if structureStone then
+      local b=request.structurePlan.bounds
+      if (selecting and seen.visible~=true) or (p.x>=b[1] and p.x<=b[4] and p.z>=b[3] and p.z<=b[6]) or
+          settlement.protected({x0=p.x,x1=p.x,z0=p.z,z1=p.z}) then return false end
+    end
     return goalSkills.resourceMatches(a.step.item,seen,true)
   end
   -- Static passage discovery intentionally excludes doors. A resource goal
@@ -1794,7 +1800,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     local advanced,reason,state
     local dig=a.search.dig
     local committed=dig and (dig.cells or dig.pending or (dig.steps or 0)>0)
-    local triedAccess=committed or (a.search.flatHops or 0)>=2
+    local triedAccess=not structureStone and (committed or (a.search.flatHops or 0)>=2)
     if triedAccess and (a.search.workHops or 0)<mining.explore.hops then
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
       dig=a.search.dig
@@ -1819,7 +1825,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
       if reason=='segment' then return endTrip() end
       if state=='exhausted' then return endTrip(true) end
       if state=='unknown' then return false,reason end
-      if not triedAccess then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
+      if not triedAccess and not structureStone then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
       if reason=='segment' then return endTrip() end
       if not advanced then return false,reason or why end
     end
@@ -2717,6 +2723,9 @@ end
 
 local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,
   stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
+local function confirmedStructureSupply(material,have)
+  return math.min(have-material.baseline,material.fetched+(material.mined or 0)-material.used)
+end
 function goalSkills.structure(request,persist,provide)
   local relative,why=goalSkills.geometry(request.structure)
   if not relative then return false,why end
@@ -2724,12 +2733,17 @@ function goalSkills.structure(request,persist,provide)
   if type(material)~='string' or not material:match('^[a-z0-9_]+$') then return false,'missing exact building material' end
   local definition,why=lookupRecipe(material)
   if not definition or definition.building_block~=true then return false,why or 'the requested material is not a stable full building block' end
-  local function count()
+  local function count(slot)
     local seen,why=inspectInventory()
     if not seen then return nil,why end
-    local n=0
-    for _,s in ipairs(seen.items or {}) do if s.item==material and s.custom==false then n=n+s.count end end
-    return n
+    local n,selected=0,false
+    for _,s in ipairs(seen.items or {}) do
+      if s.item==material and s.custom==false then
+        n=n+s.count
+        if s.slot==slot then selected=true end
+      end
+    end
+    return n,nil,selected
   end
   if not request.structurePlan then
     local p=request.target or request.origin or me
@@ -2813,8 +2827,19 @@ function goalSkills.structure(request,persist,provide)
         if not reached then return false,'no supported reachable placement face for the next structure block' end
         local slot,why=goalSkills.plainSlot(material)
         if not slot then return false,why end
-        c.before=count();persist(request)
-        local ok=placeAt(site,c.x,c.y,c.z,'^'..material..'$',{slot=slot})
+        local before,why=count()
+        if not before then return false,why end
+        local options={slot=slot}
+        local materials=request.materials and request.materials[material]
+        if materials then
+          if confirmedStructureSupply(materials,before)<=0 then return false,'the accepted structure has no verified material left to place' end
+          options.verify=function()
+            local actual,_,selected=count(slot)
+            return actual==before and selected
+          end
+        end
+        c.before=before;persist(request)
+        local ok=placeAt(site,c.x,c.y,c.z,'^'..material..'$',options)
         local observed=inspectBlock(c.x,c.y,c.z)
         local after=count()
         if not ok or not observed or observed.block~=material or after~=c.before-1 then
@@ -2889,7 +2914,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
               (not step.mineOrigin or mining.inDomain(step.mineOrigin,p.x+.5,p.y,p.z+.5)) and
               not goalSkills.routeSupport(request,p.x,p.y,p.z) then
             local seen=inspectBlock(p.x,p.y,p.z)
-            if seen and match(seen) then
+            if seen and match(seen,p,true) then
               local why=mining.hazard(seen)
               if not why then
                 local sourceFeet=goalPoint()
@@ -2908,7 +2933,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
                     if approach({x=spot.x+.5,y=spot.y,z=spot.z+.5},.2,180,p) and
                         not goalSkills.routeSupport(request,p.x,p.y,p.z) then
                       local fresh=inspectBlock(p.x,p.y,p.z)
-                      if fresh and fresh.block==seen.block and match(fresh) and not mining.hazard(fresh) and
+                      if fresh and fresh.block==seen.block and match(fresh,p) and not mining.hazard(fresh) and
                           aimResource(p.x,p.y,p.z,spot.aimY) then
                         if not step.mineOrigin then step.mineOrigin=goalPoint();persist(request) end
                         selected={x=p.x,y=p.y,z=p.z,block=seen.block,harvest=fresh.harvestTools,aimY=spot.aimY,stand=goalPoint()};break
@@ -2936,7 +2961,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       if seen.block==active.block then
         if (request.reservedBlocks or {})[active.x..','..active.y..','..active.z] then return false,'the retained mining block belongs to the accepted structure' end
         if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
-        if not match(seen) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
+        if not match(seen,active) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
         local stand=active.stand
         if stand and (math.abs(me.y-stand.y)>.2 or (me.x-stand.x)^2+(me.z-stand.z)^2>.01) then
           local reached,why=approach(stand,.08,900,active)
@@ -2990,12 +3015,32 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
   local saved=load(request.id)
   request.materials=saved.materials
   local m=request.materials[item]
-  if not tools.observe() then return false,'ordinary building inventory is unavailable' end
-  local have=mining.plainCount(item)
-  if have==nil then return false,'ordinary building inventory is unknown' end
-  local deficit=m.baseline+needed-have
+  local function shortfall()
+    local have=tools.observe() and mining.plainCount(item)
+    if type(have)~='number' then return nil,'ordinary building inventory is unavailable' end
+    if have<m.baseline then return nil,'the original carried building stock changed' end
+    return needed-confirmedStructureSupply(m,have)
+  end
+  local function quarry(count)
+    return goalSkills.acquireResource(request,m,item,count,function(r)
+      m.mined=m.structureAcquisition.step.harvested or 0
+      persist(r)
+    end,'structureAcquisition')
+  end
+  local work=m.structureAcquisition
+  local exhausted=work and work.trip and work.trip.exhausted and work.trip.returned and not work.step.cut
+  if work and not work.returned and not exhausted then
+    local mined,why=quarry(0)
+    if not mined then return false,why end
+  end
+  local deficit,why=shortfall()
+  if not deficit then return false,why end
   if deficit<=0 then return true end
+  m.supplyAt=m.supplyAt or goalPoint()
+  persist(request)
   storage.discoverLabels()
+  local reserved=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
+  local keep,connections=math.max(0,reserved-m.baseline),{}
   for _,source in ipairs(storage.sources(storage.category(item) or 'stone')) do
     if deficit<=0 then break end
     if eyeDistance(source.x+.5,source.y+.5,source.z+.5)>23 and not approachContainer(source.x,source.y,source.z) then
@@ -3003,17 +3048,55 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
     end
     local view,why=inspectBlock(source.x,source.y,source.z)
     if not view or not view.items then return false,why or 'shared building supplies cannot be inspected' end
-    for _,s in ipairs(view.items) do
+    local first,error=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
+    if first==nil then return false,error end
+    for _,s in ipairs(first and view.items or {}) do
+      if s.item==item and type(s.custom)~='boolean' then return false,'building supply stack metadata is unavailable' end
       if deficit>0 and s.item==item and s.custom==false then
-        local moved,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',math.min(deficit,s.count),s.slot,
-          {id=request.id,before=m.fetched or 0},nil,true)
-        request.materials=load(request.id).materials;m=request.materials[item]
-        deficit=deficit-moved
-        if why or memory.get('__transfer') then return false,why or 'the building supply transfer is still pending' end
+        local held=math.min(keep,s.count)
+        keep=keep-held
+        local take=math.min(deficit,s.count-held)
+        if take>0 then
+          local function verify()
+            local current,why=inspectBlock(source.x,source.y,source.z)
+            if not current or not current.items then return false,why or 'the shared building chest is unavailable' end
+            local peer,old=current.chestPeer,view.chestPeer
+            if (peer==nil)~=(old==nil) or peer and (peer.x~=old.x or peer.y~=old.y or peer.z~=old.z) then
+              return false,'the shared building chest connection changed'
+            end
+            if math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))>reserved then
+              return false,'another accepted material reservation changed'
+            end
+            for _,stack in ipairs(current.items) do
+              if stack.slot==s.slot and stack.item==item and stack.custom==false and stack.count>=held+take then return true end
+            end
+            return false,'the ordinary unreserved building slot changed'
+          end
+          local _,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',take,s.slot,
+            {id=request.id,before=m.fetched},nil,true,verify)
+          request.materials=load(request.id).materials;m=request.materials[item]
+          if why or memory.get('__transfer') then return false,why or 'the building supply transfer is still pending' end
+          deficit,why=shortfall()
+          if not deficit then return false,why end
+        end
       end
     end
   end
-  return deficit<=0,deficit>0 and ('need '..deficit..' more ordinary '..crafting.label(item)..' in usable shared storage') or nil
+  local p=m.supplyAt
+  if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the original building supply approach is no longer reachable' end
+  if deficit<=0 then return true end
+  if item~='cobblestone' then return false,'need '..deficit..' more ordinary '..crafting.label(item)..' in usable shared storage' end
+  if exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
+  for _=1,2 do
+    local mined,why=quarry(deficit)
+    if not mined then return false,why end
+    local remaining,why=shortfall()
+    if not remaining then return false,why end
+    if remaining>=deficit then return false,'the acquired cobblestone was not confirmed in ordinary inventory' end
+    if remaining<=0 then return true end
+    deficit=remaining
+  end
+  return false,'some cobblestone is ready at the building site; more exposed stone is still needed'
 end
 -- Explicit portal contact follows a real Minecraft path. Ordinary navigation
 -- keeps treating portal membranes as unsuitable destinations; only this short
