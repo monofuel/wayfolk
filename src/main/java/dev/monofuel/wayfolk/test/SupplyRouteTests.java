@@ -10,6 +10,8 @@ import net.minecraft.world.Difficulty;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -24,6 +26,7 @@ public class SupplyRouteTests {
             for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
         }
         var wood = new BlockPos(46, 1, 8);
+        var woodPeer = wood.east();
         var farStone = new BlockPos(49, 1, 10);
         var removed = new BlockPos(49, 1, 12);
         var nearStone = new BlockPos(8, 1, 5);
@@ -36,8 +39,13 @@ public class SupplyRouteTests {
             h.setBlock(chest, Blocks.CHEST);
         }
         h.setBlock(table, Blocks.CRAFTING_TABLE);
+        var woodState = h.getBlockState(wood);
+        h.setBlock(wood, woodState.setValue(ChestBlock.TYPE, ChestType.LEFT));
+        h.setBlock(woodPeer, woodState.setValue(ChestBlock.TYPE, ChestType.RIGHT));
         var woodStock = (ChestBlockEntity) h.getBlockEntity(wood);
-        woodStock.setItem(0, new ItemStack(Items.STICK, 2));
+        woodStock.setItem(0, new ItemStack(Items.STICK, 1));
+        var peerStock = (ChestBlockEntity) h.getBlockEntity(woodPeer);
+        peerStock.setItem(0, new ItemStack(Items.STICK, 1));
         ((ChestBlockEntity) h.getBlockEntity(farStone)).setItem(0, new ItemStack(Items.COBBLESTONE, 16));
         var metalStock = (ChestBlockEntity) h.getBlockEntity(metals);
         var named = new ItemStack(Items.IRON_INGOT, 2);
@@ -64,7 +72,7 @@ public class SupplyRouteTests {
             function storage.census(...)
               surveying=not memory.get('fixture_surveyed')
               local stock,unknown,stood=census(...)
-              if surveying then memory.set('fixture_surveyed',{sticks=stock.stick.count,
+              if surveying then memory.set('fixture_surveyed',{sticks=stock.stick.count,stickSources=#stock.stick.chests,
                 iron=stock.iron_ingot.count,unknown=#unknown,
                 stood=stood and me.onGround and math.abs(me.y-stood.y)<.2 and distanceTo(stood.x,stood.z)<.3}) end
               surveying=false
@@ -82,6 +90,7 @@ public class SupplyRouteTests {
             var first = h.absolutePos(wood);
             var station = h.absolutePos(table);
             String setup = WayfolkTests.chestRegistration(h, "wood", wood)
+                + WayfolkTests.chestRegistration(h, "wood", woodPeer)
                 + WayfolkTests.chestRegistration(h, "stone", farStone)
                 + WayfolkTests.chestRegistration(h, "stone", nearStone)
                 + WayfolkTests.chestRegistration(h, "food", food)
@@ -112,8 +121,12 @@ public class SupplyRouteTests {
             h.assertTrue(bot.onGround() && furthest[0] > 25, "no actual walk to the distant storage area");
             h.assertTrue(ItemStack.isSameItemSameTags(metalStock.getItem(0), named) && metalStock.getItem(0).getCount() == 2,
                 "named ingots changed");
-            h.assertTrue(metalStock.getItem(1).isEmpty() && metalStock.getItem(2).getCount() == 4 && woodStock.getItem(0).isEmpty(),
+            h.assertTrue(metalStock.getItem(1).isEmpty() && metalStock.getItem(2).getCount() == 4 && woodStock.getItem(0).isEmpty() && peerStock.getItem(0).isEmpty(),
                 "the actual recipe inputs or the other receipt's stock changed");
+            String sticks = WayfolkTests.lua(name, """
+                local scan=memory.get('fixture_surveyed');return scan.sticks..','..scan.stickSources
+                """);
+            h.assertTrue(sticks.equals("2,1"), "crafting census joined stick count,sources was " + sticks);
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local scan=memory.get('fixture_surveyed');local rs=memory.get('requests')
                 return scan.sticks==2 and scan.iron==3 and scan.unknown==1 and scan.stood

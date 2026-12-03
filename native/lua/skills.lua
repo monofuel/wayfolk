@@ -2009,8 +2009,8 @@ function storage.prepareWoodFuel(fuel,count)
 end
 
 function storage.census(ordinaryOnly)
-  local supplies,unavailable,seen,sources={},{},{},{}
-  local reachedStorage
+  local supplies,unavailable,seen,sources,connections={},{},{},{},{}
+  local reachedStorage,changed
   for _,category in ipairs(storage.categories) do
     for _,chest in ipairs(storage.sources(category)) do
       local key=chest.x..","..chest.y..","..chest.z
@@ -2031,7 +2031,9 @@ function storage.census(ordinaryOnly)
     local byItem={}
     if view and view.items then
       if reached and me.onGround then reachedStorage={x=me.x,y=me.y,z=me.z} end
-      for _,stack in ipairs(view.items) do
+      local first,why=storage.firstStockRead(connections,source.key,view)
+      changed=changed or why
+      for _,stack in ipairs(first and view.items or {}) do
         if ordinaryOnly and type(stack.custom)~='boolean' then
           unavailable[#unavailable+1]=source.label
         end
@@ -2065,6 +2067,7 @@ function storage.census(ordinaryOnly)
     observe(nearest,nearby or reached,reached)
   end
 
+  if changed then return {},{"shared chests whose connection changed"} end
   -- Keep the source listing in the normal category order for withdrawals.
   for _,source in ipairs(sources) do
     local c=source.chest

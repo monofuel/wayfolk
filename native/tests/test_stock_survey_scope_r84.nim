@@ -103,6 +103,13 @@ jobs.register('survey_scope',function()
   local stock,why=storage.stock('wood','_log$',48,true)
   local expected=scenario=='pair-unreadable' and 'unobserved fixture container' or 'shared chest connection changed during stock check'
   assert(stock==nil and why==expected and reads==2,'the incomplete or changed pair fabricated a stock total')
+  local supplies,unavailable,stood=storage.census(true)
+  assert(reads==4 and #unavailable==1 and stood==nil,'the census did not report the incomplete or changed pair')
+  if scenario=='pair-unreadable' then
+   assert(supplies.oak_log.count==32 and #supplies.oak_log.chests==1,'the observed lid did not establish its lower bound')
+  else
+   assert(next(supplies)==nil and unavailable[1]=='shared chests whose connection changed','a contradictory mapping supplied a recipe')
+  end
  elseif scenario=='unknown' then
   unknown=true
   local n,why=storage.stock('wood','_log$');assert(n==nil and why=='unobserved fixture container','unknown became zero/available stock')

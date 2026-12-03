@@ -3480,6 +3480,7 @@ end
 
 -- Shared stock observations and staged workshop supplies.
 storage = {}
+storage.firstStockRead = firstStockRead
 storage.protectedFurnaceInput = "the furnace has custom or unverified input; I left it in place"
 
 function storage.sources(category, views)
