@@ -11,12 +11,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { path: wayfolk, submodules: true }
-      - uses: cachix/install-nix-action@v27
       - uses: jiro4989/setup-nim-action@v2
         with: { nim-version: "2.2.4" }
       - uses: actions/cache@v4
         with:
-          path: ~/.nimble
+          path: |
+            ~/.nimble
+            ~/.nimby/pkgs
           key: nim-${{ runner.os }}-${{ hashFiles('wayfolk/nimby.lock') }}
       - name: Workspace dependencies (README pins)
         run: |
@@ -24,6 +25,16 @@ jobs:
           export PATH="$HOME/.nimble/bin:$PATH"
           nimble install -y nimby@0.2.3
           nimby create && (cd wayfolk && nimby sync -g nimby.lock)
+      - name: Resolve libcurl for native tests
+        run: |
+          library="$(cc -print-file-name=libcurl.so)"
+          if [[ "$library" != /* || ! -f "$library" ]]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev
+            library="$(cc -print-file-name=libcurl.so)"
+          fi
+          [[ "$library" = /* && -f "$library" ]]
+          printf 'WAYFOLK_CURL_LIB=%s\n' "$(dirname "$(realpath "$library")")" >> "$GITHUB_ENV"
       - run: wayfolk/scripts/test-bots unit
         env: {WAYFOLK_TEST_TIMEOUT: "300", WAYFOLK_TEST_RESULTS: "${{ github.workspace }}/results"}
       - if: always()

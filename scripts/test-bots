@@ -13,7 +13,7 @@ mode="${1:-}"; shift || true
 # Key shared goal/custody/ownership/receipt and sandbox regressions. Each runs
 # offline from fixtures; *_live* and model-routing tests belong to `model`.
 unit_tests=(
-  test_ownership test_remote_inbox test_remote_plan test_transfer_receipts
+  test_ownership test_memories test_remote_inbox test_remote_plan test_transfer_receipts
   test_healthy_tool_custody test_autopilot
 )
 
@@ -26,11 +26,17 @@ if [[ -z "${WAYFOLK_CURL_LIB:-}" && -z "${WAYFOLK_TEST_BOTS_IN_NIX:-}" ]]; then
   WAYFOLK_TEST_BOTS_IN_NIX=1 exec nix develop "$here" -c "$here/scripts/test-bots" "$mode" "$@"
 fi
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/wayfolk-test-bots.XXXXXX")" || exit 1
+results="${WAYFOLK_TEST_RESULTS:-}"
+scratch="${TMPDIR:-/tmp}"
+if [[ "${WAYFOLK_TEST_KEEP_FAILED:-0}" == 1 ]]; then
+  scratch="${results:-${XDG_STATE_HOME:-$HOME/.local/state}/wayfolk/tests}"
+  mkdir -p -- "$scratch" || exit 1
+  scratch="$(cd "$scratch" && pwd)" || exit 1
+fi
+work="$(mktemp -d "$scratch/wayfolk-test-bots.XXXXXX")" || exit 1
 mkdir "$work/tmp" || exit 1
 export TMPDIR="$work/tmp"
 owned="" # one process group started by this runner
-results="${WAYFOLK_TEST_RESULTS:-}"
 [[ -n "$results" ]] && mkdir -p "$results" && : >"$results/summary.tsv"
 
 reap() {
@@ -67,9 +73,9 @@ trap 'echo "test-bots: interrupted"; reap; exit 4' INT TERM HUP
 
 record() { [[ -n "$results" ]] && printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$results/summary.tsv"; return 0; }
 
-# step NAME TIMEOUT CMD... : own session/group, bounded, logged, one-line result.
+# step NAME TIMEOUT MIN_GAME_TESTS CMD... : own a bounded process group.
 step() {
-  local name="$1" limit="$2"; shift 2
+  local name="$1" limit="$2" minimum="$3"; shift 3
   local log="$work/$name.log" start=$SECONDS rc
   setsid "$@" >"$log" 2>&1 </dev/null &
   local pid=$!; owned="$pid"
@@ -85,6 +91,16 @@ step() {
   wait "$pid"; rc=$?
   reap || { record "$name" cleanup_failed 0; return 1; }
   local took=$((SECONDS - start))
+  if ((rc == 0 && minimum > 0)); then
+    local passed
+    passed="$(sed -nE 's/.*All ([0-9]+) required tests passed.*/\1/p' "$log" | tail -n 1)"
+    if [[ -z "$passed" ]] || ((passed < minimum)); then
+      echo "FAIL $name (expected at least $minimum real Forge tests; found ${passed:-0})"
+      record "$name" missing_results "$took"
+      return 1
+    fi
+    echo "Forge completed $passed required tests"
+  fi
   if ((rc == 0)); then echo "PASS $name (${took}s)"; record "$name" pass "$took"; return 0; fi
   echo "FAIL $name (rc=$rc, ${took}s)"; record "$name" "fail:$rc" "$took"
   if [[ "$mode" == unit ]]; then
@@ -111,7 +127,7 @@ run_unit() {
   export WAYFOLK_LLM_API_KEY=none WAYFOLK_SYSTEMONE_API_KEY=none WAYFOLK_DECIDE_TRACE=0 WAYFOLK_CHAT_DUMP_DIR=
   local limit="${WAYFOLK_TEST_TIMEOUT:-300}" failed=0
   for t in "${list[@]}"; do
-    step "$t" "$limit" nim r --hints:off --nimcache:"$work/cache/$t" -o:"$work/bin/$t" \
+    step "$t" "$limit" 0 nim r --hints:off --nimcache:"$work/cache/$t" -o:"$work/bin/$t" \
       "$here/native/tests/$t.nim" || failed=1
   done
   ((failed)) && { echo "unit: FAILED"; return 1; }
@@ -121,14 +137,14 @@ run_unit() {
 run_forge() {
   [[ "${WAYFOLK_ALLOW_FORGE:-0}" == 1 ]] || { echo "test-bots: forge needs WAYFOLK_ALLOW_FORGE=1 (starts a headless Forge server)"; exit 78; }
   [[ "$#" -le 1 ]] || usage
-  local namespace
+  local namespace minimum
   case "${1:-remote}" in
-    remote) namespace=wayfolk_remote ;;
-    tree) namespace=wayfolk_bench_timber ;;
+    remote) namespace=wayfolk_remote; minimum=2 ;;
+    tree) namespace=wayfolk_bench_timber; minimum=8 ;;
     *) usage ;;
   esac
   # Isolated run directory; the world stays in $work and is deleted afterwards.
-  step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" env WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 \
+  step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" env WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 \
     WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
     "$here/gradlew" -p "$here" --no-daemon runGameTestServer \
     -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run"
@@ -141,7 +157,7 @@ run_model() {
     echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
     record model unconfigured 0; exit 78
   fi
-  step real-model "${WAYFOLK_TEST_TIMEOUT:-330}" env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base" \
+  step real-model "${WAYFOLK_TEST_TIMEOUT:-330}" 1 env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base" \
     WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
     "$here/gradlew" -p "$here" --no-daemon runGameTestServer \
     -PwayfolkTestNamespace=wayfolk_remote_model -PwayfolkTestDirectory="$work/gametest-run"

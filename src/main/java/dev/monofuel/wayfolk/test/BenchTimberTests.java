@@ -10,19 +10,26 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 @GameTestHolder("wayfolk_bench_timber")
 @PrefixGameTestTemplate(false)
 public class BenchTimberTests {
-    private enum Scenario { AXE, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT }
+    private enum Scenario { AXE, ELEVATED, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_axe")
     public static void privateBenchUsesNaturalTimberAndReplantsAfterReload(GameTestHelper h) {
         request(h, Scenario.AXE);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_elevated")
+    public static void privateBenchReachesAnElevatedTreeBehindLeaves(GameTestHelper h) {
+        request(h, Scenario.ELEVATED);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_hand")
@@ -56,7 +63,8 @@ public class BenchTimberTests {
     }
 
     private static void request(GameTestHelper h, Scenario scenario) {
-        boolean withAxe = scenario == Scenario.AXE;
+        boolean elevated = scenario == Scenario.ELEVATED;
+        boolean withAxe = scenario == Scenario.AXE || elevated;
         boolean namedAxe = scenario == Scenario.NAMED_AXE;
         boolean highTrunk = scenario == Scenario.HIGH_TRUNK;
         boolean stay = scenario == Scenario.STAY;
@@ -68,7 +76,14 @@ public class BenchTimberTests {
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         WayfolkTests.floor(h);
-        var root = new BlockPos(11, 1, 7);
+        var root = new BlockPos(11, elevated ? 2 : 1, 7);
+        var screen = new BlockPos(9, 3, 7);
+        if (elevated) {
+            for (int x=9; x<=13; x++) for (int z=5; z<=9; z++) {
+                h.setBlock(new BlockPos(x, 1, z), Blocks.GRASS_BLOCK);
+            }
+            h.setBlock(screen, Blocks.OAK_LEAVES);
+        }
         h.setBlock(root.below(), Blocks.GRASS_BLOCK);
         var dirtNorth = new BlockPos(8, 1, 6);
         var dirtSouth = new BlockPos(8, 1, 8);
@@ -97,6 +112,7 @@ public class BenchTimberTests {
         named.setHoverName(Component.literal("Keep these logs"));
         var owner = NewOwnerWoodTests.player(h, switch (scenario) {
             case AXE -> "BenchTimberCheck";
+            case ELEVATED -> "BenchElevation";
             case HAND -> "BareHandBench";
             case NAMED_AXE -> "NamedAxeBench";
             case HIGH_TRUNK -> "HighTrunkBench";
@@ -106,6 +122,23 @@ public class BenchTimberTests {
         }, new BlockPos(6, 1, 11));
         var actor = owner.getUUID().toString();
         String message = "Make one crafting bench and put it in shared storage.";
+        // Hold the last crown cuts until the real reload commits. A faster
+        // tick rate otherwise lets the bot finish cutting while IO prepares
+        // the replacement library, before the test has inspected its snapshot.
+        String reloadBarrier = scenario == Scenario.PILLAR ? """
+            local actualMineAt=mineAt
+            mineAt=function(x,y,z,timeout,block,...)
+              local work=((memory.get('__job') or {}).plan or {}).treeScaffold
+              if block=='oak_log' and y>=%d and work and next(work.owned or {}) then
+                memory.set('fixture_waiting_at_crown',true)
+                while not memory.get('fixture_reload_released') do
+                  jobs.checkpoint({phase='waiting before the crown swing'})
+                  coroutine.yield()
+                end
+              end
+              return actualMineAt(x,y,z,timeout,block,...)
+            end
+            """.formatted(h.absolutePos(root).getY()+6) : "";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
             local normalDecide=decide
@@ -117,8 +150,15 @@ public class BenchTimberTests {
               else return normalDecide(key,instructions,options) end
               return true
             end
-            """);
+            """ + reloadBarrier);
         var folk = Folks.get(name);
+        if (elevated) {
+            Vec3 top = Vec3.atCenterOf(h.absolutePos(root.above(2)));
+            var firstHit = h.getLevel().clip(new ClipContext(folk.getEyePosition(), top,
+                ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, folk));
+            h.assertTrue(firstHit.getBlockPos().equals(h.absolutePos(screen)),
+                "the initial ray must encounter leaves before the upper trunk");
+        }
         var inventory = folk.getInventory();
         if (withAxe) {
             inventory.setItem(0, new ItemStack(Items.STONE_AXE));
@@ -159,11 +199,20 @@ public class BenchTimberTests {
         int[] generation = {-1};
         BlockPos[] actualPillar = {null};
         boolean[] witnessedReload = {false};
+        boolean[] reachedHigherGround = {false};
         h.onEachTick(() -> {
+            if (elevated && folk.onGround() && folk.getY() >= h.absolutePos(root).getY() - 0.1) {
+                reachedHigherGround[0] = true;
+            }
             var phase = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
             if (phase.equals("blocked")) {
                 var reason=WayfolkTests.lua(name, "return memory.get('requests')[2].outputs[1].preparationBlocker");
-                if (!highTrunk && !looseDirt) h.fail("private bench blocked: " + reason + "; trunk intact=" + h.getBlockState(root).is(Blocks.OAK_LOG));
+                if (!highTrunk && !looseDirt) {
+                    int actualDrops = h.getLevel().getEntitiesOfClass(ItemEntity.class,
+                        folk.getBoundingBox().inflate(16), ItemEntity::isAlive).size();
+                    h.fail("private bench blocked: " + reason + "; trunk intact=" + h.getBlockState(root).is(Blocks.OAK_LOG)
+                        + "; actual nearby loose items=" + actualDrops);
+                }
                 String expected = looseDirt ? "loose dirt near the proposed cut cannot be distinguished from borrowed soil"
                     : "no reachable dry natural soil column has room for a bounded dirt pillar beside this tree";
                 h.assertTrue(reason.equals(expected), "the blocked case must preserve the concrete safety blocker: " + reason);
@@ -195,6 +244,7 @@ public class BenchTimberTests {
                         h.getLevel().getBlockState(actualPillar[0]).is(Blocks.DIRT),
                         "reload did not commit while the unfinished crown and owned pillar still stood");
                     witnessedReload[0] = true;
+                    WayfolkTests.lua(name, "memory.set('fixture_reload_released',true)");
                 }
             }
             boolean partial = false;
@@ -244,7 +294,9 @@ public class BenchTimberTests {
                 h.succeed();
                 return;
             }
-            if (!stay && generation[0] < 0 && (pillar ? actualPillar[0] != null : partial) &&
+            boolean readyToReload = pillar ? actualPillar[0] != null &&
+                "true".equals(WayfolkTests.lua(name, "return memory.get('fixture_waiting_at_crown')==true")) : partial;
+            if (!stay && generation[0] < 0 && readyToReload &&
                     "true".equals(WayfolkTests.lua(name, "return memory.get('forestry_cut')~=nil"))) {
                 h.assertTrue(WayfolkTests.stored(h, delivery, Items.CRAFTING_TABLE) == 0, "bench delivered before reload");
                 h.assertTrue((withAxe ? "false" : "true").equals(WayfolkTests.lua(name,
@@ -259,6 +311,12 @@ public class BenchTimberTests {
             h.assertTrue(generation[0] >= 0 && (!withAxe || inventory.getItem(0).getDamageValue() == 4),
                 "one four-log cut was required across reload");
             h.assertBlockPresent(Blocks.OAK_SAPLING, root);
+            if (elevated) {
+                h.assertTrue(reachedHigherGround[0], "the bot never reached the raised approach");
+                h.assertTrue(h.getBlockState(screen).is(Blocks.OAK_LEAVES) || h.getBlockState(screen).isAir(),
+                    "the approach changed the foliage to an unexpected block");
+                h.assertBlockPresent(Blocks.GRASS_BLOCK, root.below());
+            }
             for (int y = 1; y < height; y++) h.assertBlockPresent(Blocks.AIR, root.above(y));
             h.assertTrue((!withAxe || ItemStack.matches(inventory.getItem(1), named)) &&
                 (!namedAxe || ItemStack.matches(inventory.getItem(0), privateAxe)) &&
