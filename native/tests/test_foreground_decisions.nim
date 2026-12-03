@@ -43,8 +43,9 @@ proc server() {.thread.} =
       listener.accept(foreground)
       let request=foreground.body()
       doAssert request["reasoning_effort"].getStr=="low","argument extraction lost the explicit human-intent setting"
-      doAssert request["response_format"]["json_schema"]["schema"]["required"].len==2
-      foreground.answer("{\"choice\":\"craft_items\",\"items\":[{\"item\":\"chest\",\"count\":2}]}")
+      doAssert request["response_format"]["json_schema"]["schema"]["required"] ==
+        %*["choice", "items", "reference_query"]
+      foreground.answer("{\"choice\":\"craft_items\",\"items\":[{\"item\":\"chest\",\"count\":2}],\"reference_query\":null}")
       discard release.recv()
       break
   background.answer("{\"choice\":\"wait\"}")
