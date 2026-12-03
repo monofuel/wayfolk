@@ -1,6 +1,22 @@
-# Manual real-model Forge scenario. Only the configured Switchyard local route runs.
+# Real-model Forge tests use the configured Switchyard local route.
 name: model-e2e
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'native/**'
+      - 'src/**'
+      - 'gradle/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'flake.*'
+      - 'nimby.lock'
+      - 'wayfolk.nimble'
+      - '.gitmodules'
+      - 'scripts/test-bots'
+      - '.gitea/workflows/**'
   workflow_dispatch:
     inputs:
       actor:
@@ -8,7 +24,9 @@ on:
         type: choice
         options: [remote, companion]
         default: remote
-concurrency: { group: model-e2e, cancel-in-progress: false }
+concurrency:
+  group: model-e2e-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   model:
     runs-on: ubuntu-latest
@@ -40,13 +58,22 @@ jobs:
         env:
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
-      - run: wayfolk/scripts/test-bots model "$WAYFOLK_TEST_ACTOR"
+      - name: Run real-model bench scenarios
+        run: |
+          actors=("$WAYFOLK_TEST_ACTOR")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            actors=(remote companion)
+          fi
+          result=0
+          for actor in "${actors[@]}"; do
+            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$actor" wayfolk/scripts/test-bots model "$actor" || result=1
+          done
+          exit "$result"
         env:
           WAYFOLK_TEST_ACTOR: ${{ inputs.actor || 'remote' }}
           WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
           WAYFOLK_LLM_MODEL: local
-          WAYFOLK_TEST_OFFLINE: "1"
-          WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/gameplay
+          RESULTS_ROOT: ${{ github.workspace }}/results/gameplay
       - if: always()
         uses: actions/upload-artifact@v3
         with: { name: model-results, path: "results/**/*.tsv", if-no-files-found: ignore }
