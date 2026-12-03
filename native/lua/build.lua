@@ -2466,20 +2466,33 @@ function settlement.requestedFarm(id,anchor)
     jobs.checkpoint({phase="reserved requested farm",farm=id})
   end
   if plan.state=="complete" then return true end
-  local ready,reason=ensureTool("hoe")
-  if not ready then return false,reason end
+  local centreX=math.floor((plan.x0+plan.x1)/2)
+  local centreZ=math.floor((plan.z0+plan.z1)/2)
+  local fieldY=plan.floorY+1
+  -- A reserved plot can resume from the supply shed after interruption.
+  -- Observe its remaining work before a tool or material trip leaves it.
+  if eyeDistance(centreX+.5,fieldY+.5,centreZ+.5)>21 and
+      not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then
+    return false,"cannot reach the requested field to check its remaining work"
+  end
   local missing=0
+  local lit=false
   for x=plan.x0,plan.x1 do for z=plan.z0,plan.z1 do
-    if x~=math.floor((plan.x0+plan.x1)/2) or z~=math.floor((plan.z0+plan.z1)/2) then
-      local crop=inspectBlock(x,plan.floorY+1,z)
-      if not crop then return false,"cannot inspect the requested field" end
-      if crop.block~="wheat" then missing=missing+1 end
-    end
+    local crop=inspectBlock(x,fieldY,z)
+    if not crop then return false,"cannot inspect the requested field" end
+    if x==centreX and z==centreZ then lit=crop.block=="torch"
+    elseif crop.block~="wheat" then missing=missing+1 end
   end end
-  storage.fetch("food","^wheat_seeds$",math.max(0,missing-countItem("^wheat_seeds$")))
-  if countItem("^wheat_seeds$")<missing then return false,"need "..missing.." wheat seeds to plant the requested farm" end
-  if not makeTorches(1) then return false,"need a torch to light the requested farm" end
-  if not goTo((plan.x0+plan.x1)/2+0.5,(plan.z0+plan.z1)/2+0.5,2,1200) then return false,"cannot return to the requested field" end
+  if missing>0 then
+    local ready,reason=ensureTool("hoe")
+    if not ready then return false,reason end
+    storage.fetch("food","^wheat_seeds$",math.max(0,missing-countItem("^wheat_seeds$")))
+    if countItem("^wheat_seeds$")<missing then
+      return false,"need "..missing.." wheat seeds to plant the requested farm"
+    end
+  end
+  if not lit and not makeTorches(1) then return false,"need a torch to light the requested farm" end
+  if not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then return false,"cannot return to the requested field" end
   for x=plan.x0,plan.x1 do for z=plan.z0,plan.z1 do
     local crop=inspectBlock(x,plan.floorY+1,z)
     if not crop then return false,"cannot inspect the requested field" end
@@ -2490,7 +2503,7 @@ function settlement.requestedFarm(id,anchor)
   if not beginFarm(plan) then return false,"cannot finish planting the requested field" end
   for x=plan.x0,plan.x1 do for z=plan.z0,plan.z1 do
     local seen=inspectBlock(x,plan.floorY+1,z)
-    local center=x==math.floor((plan.x0+plan.x1)/2) and z==math.floor((plan.z0+plan.z1)/2)
+    local center=x==centreX and z==centreZ
     if not seen or seen.block~=(center and "torch" or "wheat") then return false,"the requested field is not fully planted and lit" end
   end end
   plan.state="complete"
