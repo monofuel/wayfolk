@@ -4065,6 +4065,7 @@ function survival.threat(view)
   for id,blocked in pairs(hostileRetry) do
     if not observed[id] or (tick>=blocked.untilAt and not blocked.hidden) then hostileRetry[id]=nil end
   end
+  local first
   for _,enemy in ipairs(view.hostiles or {}) do
     local blocked=hostileRetry[enemy.id]
     local passive=enemy.neutral or enemy.type=="enderman" or enemy.type=="zombified_piglin" or enemy.type=="piglin"
@@ -4075,8 +4076,13 @@ function survival.threat(view)
       (enemy.x-blocked.x)^2+(enemy.y-blocked.y)^2+(enemy.z-blocked.z)^2<=4
     local cooling=blocked and (tick<blocked.untilAt or unchangedHidden) and
       view.health>=blocked.health and not (enemy.visible and (enemy.distance<=3 or blocked.hidden))
-    if not cooling and (enemy.target==me.id or (enemy.visible and enemy.distance<=6 and not passive)) then return enemy end
+    if not cooling and (enemy.target==me.id or (enemy.visible and enemy.distance<=6 and not passive)) then
+      -- Retreat from a visible close creeper even when a melee attacker is closer.
+      if enemy.type=="creeper" and enemy.visible and enemy.distance<=6 then return enemy end
+      first=first or enemy
+    end
   end
+  return first
 end
 
 function survival.needsSupplies()
