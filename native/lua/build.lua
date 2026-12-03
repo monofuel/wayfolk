@@ -1458,54 +1458,6 @@ jobs.registerTransfer("storage_balance",function(receipt,moved)
   memory.set("storage_balance",batch)
 end)
 
--- Yielding: free two stacks in a pressured workshop in one bounded trip to
--- the new bulk store. Only ordinary shared building materials move; exact
--- verified transfers preserve the contents through interruption and reload.
-function storage.balanceBuildingMaterials(source)
-  local batch=memory.get("storage_balance")
-  if not batch then
-    local target
-    for _,chest in ipairs(storage.chests("stone")) do
-      if storage.capacityGroup(chest)=="bulk_store" then target=chest; break end
-    end
-    if not target then return false,"the bulk store has no registered materials chest" end
-    if not approachContainer(source.x,source.y,source.z) then return false,"cannot reach the pressured materials chest" end
-    local seen=inspectBlock(source.x,source.y,source.z)
-    if not seen or not seen.items then return false,"cannot observe the materials to move" end
-    local counts,custom={},{}
-    for _,stack in ipairs(seen.items) do
-      counts[stack.item]=(counts[stack.item] or 0)+stack.count
-      if stack.custom then custom[stack.item]=true end
-    end
-    local item,quantity
-    for name,count in pairs(counts) do
-      if storage.category(name)=="stone" and not custom[name] and countItem("^"..name.."$")==0 and
-          storage.reserved(name)==0 and (not quantity or count>quantity) then item,quantity=name,count end
-    end
-    if not item then return false,"no unreserved ordinary building-material batch can move safely" end
-    batch={schema=1,source=source,target=target,item=item,count=math.min(128,quantity),collected=0,stored=0}
-    memory.set("storage_balance",batch)
-  end
-  local ok,why=jobs.resolveTransfer()
-  if not ok then return false,why end
-  batch=memory.get("storage_balance")
-  while batch.collected<batch.count do
-    if not approachContainer(batch.source.x,batch.source.y,batch.source.z) then return false,"cannot collect the shared materials batch" end
-    local moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",batch.count-batch.collected,nil,{before=batch.collected})
-    if moved==0 then return false,why or "the source materials changed" end
-    batch=memory.get("storage_balance")
-  end
-  while batch.stored<batch.collected do
-    if not approachContainer(batch.target.x,batch.target.y,batch.target.z) then return false,"cannot reach the bulk storage chest" end
-    local moved,why=jobs.transfer("storage_balance",batch.target,batch.item,"deposit",batch.collected-batch.stored,nil,{before=batch.stored})
-    if moved==0 then return false,why or "the bulk materials chest is full" end
-    batch=memory.get("storage_balance")
-  end
-  memory.set("storage_last_balance",batch)
-  memory.set("storage_balance",nil)
-  return true
-end
-
 local function approachFurnace(furnace)
   if eyeDistance(furnace.x + 0.5, furnace.y + 0.5, furnace.z + 0.5) <= 23 then return true end
   return approachContainer(furnace.x, furnace.y, furnace.z)
