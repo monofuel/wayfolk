@@ -2799,14 +2799,16 @@ function goalSkills.structure(request,persist,provide)
         for y=b[2]+1,b[5]-1 do
           for x=b[1],b[4] do for z=b[3],b[6] do
             if mining.standable(site,x,y,z) and not bodyOverlaps(x+.5,y,z+.5,c.x,c.y,c.z) and
-                placementFrom(site,x+.5,y+1.27,z+.5,c.x,c.y,c.z) then spots[#spots+1]={x=x+.5,y=y,z=z+.5} end
+                placementFrom(site,x+.5,y+1.27,z+.5,c.x,c.y,c.z,nil,true) then spots[#spots+1]={x=x+.5,y=y,z=z+.5} end
           end end
           coroutine.yield()
         end
         table.sort(spots,function(a,b) return (a.x-me.x)^2+(a.y-me.y)^2+(a.z-me.z)^2<(b.x-me.x)^2+(b.y-me.y)^2+(b.z-me.z)^2 end)
         local reached=false
         for _,s in ipairs(spots) do
-          if goTo(s.x,s.z,.2,180,nil,s.y) then reached=true;break end
+          if goTo(s.x,s.z,.2,180,nil,s.y) and
+              not bodyOverlaps(me.x,me.y,me.z,c.x,c.y,c.z) and
+              placementFrom(site,me.x,me.y+1.27,me.z,c.x,c.y,c.z,nil,true) then reached=true;break end
         end
         if not reached then return false,'no supported reachable placement face for the next structure block' end
         local slot,why=goalSkills.plainSlot(material)

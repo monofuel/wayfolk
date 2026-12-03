@@ -1130,16 +1130,36 @@ local function run()
   end
   save(r)
   if r.action=='build_structure' then
-    phase(r,'working','Building the requested '..r.structure.width..' × '..r.structure.depth..' × '..r.structure.height..' '..r.material..' '..r.structure.shape..'.')
+    local building='Building the requested '..r.structure.width..' × '..r.structure.depth..' × '..r.structure.height..' '..r.material..' '..r.structure.shape..'.'
+    phase(r,'working',building)
     local ok,why=goalSkills.structure(r,save,function(item,n)
       local have,why=plainInventory()
       if not have then return false,why end
-      if (have[item] or 0)>=n and not (r.buildSupply and r.buildSupply.cut) then return true end
-      if not r.buildSupply or r.buildSupply.harvested and r.buildSupply.harvested>=r.buildSupply.count then
-        r.buildSupply={item=item,target=n,count=n-(have[item] or 0)}
+      if (have[item] or 0)<n or (r.buildSupply and r.buildSupply.cut) then
+        if not r.buildSupply or r.buildSupply.harvested and r.buildSupply.harvested>=r.buildSupply.count then
+          r.buildSupply={item=item,target=n,count=n-(have[item] or 0)}
+        end
+        r.buildSupply.target=n;save(r)
+        local ok,why=obtain(r,r.buildSupply,0)
+        if not ok then return false,why end
       end
-      r.buildSupply.target=n;save(r)
-      return obtain(r,r.buildSupply,0)
+      if r.buildSupply then
+        -- Test the farthest corner with the same loaded-world observation
+        -- used by the builder. A quarry trip can leave its whole site out of range.
+        local b=r.structurePlan.bounds
+        local function far(lo,hi,at)
+          return math.abs(hi-at)>math.abs(lo-at) and hi or lo
+        end
+        if not inspectBlock(far(b[1],b[4],me.x),far(b[2],b[5],me.y),far(b[3],b[6],me.z)) then
+          local origin=r.origin
+          phase(r,'working','Returning to the original build site with the supplies.')
+          if not goTo(origin.x,origin.z,1,900,nil,origin.y) then
+            return false,'I collected the building supplies but could not walk back to the original site.'
+          end
+        end
+      end
+      phase(r,'working',building)
+      return true
     end)
     if not ok then if why=='segment' then return nil end;return block(r,why) end
   elseif r.action=='walk' then

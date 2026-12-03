@@ -38,6 +38,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREES=Boolean.getBoolean("wayfolk.autopilot.trees");
     private static final boolean TREE_PILLAR=Boolean.getBoolean("wayfolk.autopilot.treePillar");
     private static final boolean TREE_PILLAR_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.treePillarSupply");
+    private static final boolean PYRAMID_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.pyramidSupply");
     private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
     private static final int WIDE_TABLES=Boolean.getBoolean("wayfolk.autopilot.testModel")?1:2;
     private static final boolean TREE_CANCEL=Boolean.getBoolean("wayfolk.autopilot.treeCancel");
@@ -68,7 +69,7 @@ public final class AutopilotClientRehearsal {
     @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
         if(!Boolean.getBoolean("wayfolk.autopilot.rehearsal") || event.phase!=TickEvent.Phase.END || stage==99) return;
         ticks++;
-        if(System.nanoTime()-wallStart>java.util.concurrent.TimeUnit.SECONDS.toNanos(ACQUISITION?900:GOALS?600:240)) {fail("finite rehearsal deadline");return;}
+        if(System.nanoTime()-wallStart>java.util.concurrent.TimeUnit.SECONDS.toNanos(ACQUISITION?900:GOALS||PYRAMID_SUPPLY?600:240)) {fail("finite rehearsal deadline");return;}
         try {
             var pilot=Autopilot.INSTANCE;
             if(stage==0 && MC.screen instanceof TitleScreen) {
@@ -84,6 +85,7 @@ public final class AutopilotClientRehearsal {
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
                 if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
+                if(PYRAMID_SUPPLY && count(Items.STONE_PICKAXE)!=1) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
                 MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
                 startPosition=MC.player.position();
@@ -91,6 +93,21 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(PYRAMID_SUPPLY) {
+                    if(RESUME_GOALS) {
+                        var saved=pilot.view().getAsJsonObject("task");
+                        int placed=saved.getAsJsonObject("structurePlan").get("placed").getAsInt();
+                        check(pilot.goal().equals("Make a pyramid of cobblestone")&&(placed==0||placed==5)&&
+                            count(Items.COBBLESTONE)==35-placed&&
+                            saved.getAsJsonObject("buildSupply").get("harvested").getAsInt()==35&&!pilot.control.controlling(),
+                            "saved quarry trip or original pyramid goal changed");
+                        pilot.resume();
+                    } else {
+                        check(count(Items.COBBLESTONE)==0&&new PilotWorld(MC).find("stone",12).isEmpty(),"pyramid materials were supplied or initially visible");
+                        goal("Make a pyramid of cobblestone","build_structure","{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0}");
+                    }
+                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=71;return;
+                }
                 if(TREE_WIDE) {
                     check(count(Items.SPRUCE_LOG)==0&&count(Items.CRAFTING_TABLE)==0,"wood was pre-supplied");
                     String request=WIDE_TABLES==1?"Harvest four spruce logs and then make one crafting table":
@@ -633,6 +650,14 @@ public final class AutopilotClientRehearsal {
                 check(r.getAsJsonObject("structurePlan").get("placed").getAsInt()==35 && count(Items.COBBLESTONE)==0,"actual pyramid material count");
                 for(var cell:r.getAsJsonObject("structurePlan").getAsJsonArray("cells")) {
                     var c=cell.getAsJsonObject();check(MC.level.getBlockState(new BlockPos(c.get("x").getAsInt(),c.get("y").getAsInt(),c.get("z").getAsInt())).is(net.minecraft.world.level.block.Blocks.COBBLESTONE),"missing actual pyramid block");
+                }
+                if(PYRAMID_SUPPLY) {
+                    check(pilot.goal().equals("Make a pyramid of cobblestone")&&r.get("key").getAsString().equals(acceptedKey)&&
+                        r.getAsJsonObject("buildSupply").get("harvested").getAsInt()==35,"original goal or fresh supply receipt changed");
+                    check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&PilotWorld.custom(s)).mapToInt(s->s.getCount()).sum()==2,"named cobblestone changed");
+                    check(!pilot.control.controlling(),"pyramid completion did not return control");
+                    Files.writeString(OUTPUT,"PASS same 35-block pyramid after discovering and mining all 35 ordinary cobblestone; named two retained\n"+pilot.view());
+                    MC.stop();stage=99;return;
                 }
                 photo("autopilot-pyramid-complete.png");
                 Files.writeString(Path.of("goals-pyramid-result.txt"),"PASS actual vanilla 5x5/3x3/1 stepped pyramid, 35 ordinary cobblestone consumed; original goal retained\n"+pilot.view());
