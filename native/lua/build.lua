@@ -649,7 +649,7 @@ function gatherHouseMaterials(site, plan, chest)
 end
 
 -- Yielding: hang the door from inside the house, on the floor block.
-function placeDoor(site, plan)
+function placeDoor(site, plan, options)
   local y = plan.floorY + 1
   local cur = site:get(plan.doorX, y, plan.doorZ) or ""
   if cur:find("_door", 1, true) then return true end
@@ -658,7 +658,7 @@ function placeDoor(site, plan)
   -- Stand two blocks in, facing the doorway.
   local sx, sz = plan.doorX + dx * 2, plan.doorZ + dz * 2
   if not walkSite(site, sx + 0.5, sz + 0.5, plan.floorY) then return false end
-  if not placeAt(site, plan.doorX, y, plan.doorZ, "^" .. plan.door .. "$") then
+  if not placeAt(site, plan.doorX, y, plan.doorZ, "^" .. plan.door .. "$", options) then
     return false
   end
   site:set(plan.doorX, y + 1, plan.doorZ, site:get(plan.doorX, y, plan.doorZ))
@@ -5190,10 +5190,7 @@ local function humanEdits()
   return value.cells or {}, value.overflow or {}, value.actors or {}
 end
 
-local function doorEdited(plan, edits)
-  return edits[plan.doorX .. "," .. (plan.floorY + 1) .. "," .. plan.doorZ] ~= nil or
-    edits[plan.doorX .. "," .. (plan.floorY + 2) .. "," .. plan.doorZ] ~= nil
-end
+local doorEdited = goalSkills.doorEdited
 
 local function baselineFor(entry)
   local baseline = (memory.get("building_baseline") or {})[entry.id]
@@ -5607,7 +5604,12 @@ function settlement.maintain(id)
     if #targets > 0 and not buildBlueprint(site, targets, houseSpots(site, plan), plan.floorY) then
       return false, "cannot reach the missing building cells"
     end
-    if report.door and not doorEdited(plan, humanEdits()) and not placeDoor(site, plan) then return false, "cannot rehang the building door" end
+    if report.door then
+      local function eligible() return not doorEdited(plan, humanEdits()) end
+      if eligible() and not placeDoor(site,plan,{verify=eligible}) and eligible() then
+        return false, "cannot rehang the building door"
+      end
+    end
     jobs.checkpoint({phase = "repaired building shell", building = id})
   end
   for _, cell in ipairs(report.furniture) do

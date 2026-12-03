@@ -375,6 +375,71 @@ public class HumanEditsMaintenanceTests {
             }).thenSucceed();
     }
 
+    static void lateDoorEditDuringRepairIsPreserved(GameTestHelper h) {
+        floor(h);
+        shell(h, 8, 8, 12, 12);
+        var supply = new BlockPos(3, 1, 10);
+        h.setBlock(supply, Blocks.CHEST);
+        ((Container) h.getBlockEntity(supply)).setItem(0, new ItemStack(Items.OAK_PLANKS, 16));
+        String gate = """
+            local normalPlace=placeAt
+            placeAt=function(site,x,y,z,pattern,options)
+              if pattern=='^oak_door$' and not memory.get('late_door_ready') then
+                memory.set('late_door_ready',true)
+                while not memory.get('late_door_edited') do coroutine.yield() end
+              end
+              return normalPlace(site,x,y,z,pattern,options)
+            end
+            """;
+        String name = spawn(h, new BlockPos(5, 1, 10), policy(MAINTAIN_WORKSHOP) + "\n" + gate);
+        FolkPlayer folk = Folks.get(name);
+        ServerPlayer player = human(h);
+        folk.getInventory().add(new ItemStack(Items.OAK_DOOR));
+        folk.getInventory().add(new ItemStack(Items.DIRT, 8));
+        int generation = ReloadCoordinator.generation();
+        h.startSequence()
+            .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12, "")
+                + "storage.register('wood'," + abs(h, 3, 1, 10) + ")\n"
+                + "memory.set('stage','baseline');memory.set('go',true)"))
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.setBlock(12, 3, 11, Blocks.AIR);
+                h.setBlock(12, 1, 10, Blocks.AIR);
+                h.setBlock(12, 2, 10, Blocks.AIR);
+                rerun(name, "repair");
+            })
+            .thenWaitUntil(() -> h.assertTrue("true".equals(lua(name, "memory.get('late_door_ready')")),
+                "repair has not walked in to hang the door"))
+            .thenExecute(() -> {
+                h.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(12, 3, 11));
+                humanPlaceOnTop(h, player, Items.OAK_DOOR, 12, 0, 10);
+                h.assertBlockPresent(Blocks.OAK_DOOR, new BlockPos(12, 1, 10));
+                humanBreak(h, player, 12, 1, 10);
+                h.assertTrue(air(h, 12, 1, 10) && air(h, 12, 2, 10)
+                    && "workshop|break|0".equals(edit(name, h, 12, 1, 10)), "late door removal was not recorded");
+                lua(name, "memory.set('late_door_edited',true)");
+            })
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.assertTrue(air(h, 12, 1, 10) && air(h, 12, 2, 10), "late human doorway edit was overwritten");
+                h.getLevel().getServer().saveEverything(true, false, true);
+                ReloadCoordinator.request("native");
+            })
+            .thenWaitUntil(() -> h.assertTrue(reloaded(h, folk, generation), "door custody reload pending"))
+            .thenExecute(() -> {
+                h.assertTrue(air(h, 12, 1, 10) && air(h, 12, 2, 10)
+                    && "workshop|break|0".equals(edit(name, h, 12, 1, 10)), "door opening or human edit lost after reload");
+                h.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(12, 3, 11));
+                h.assertTrue(count(name, Items.OAK_DOOR) == 1 && count(name, Items.DIRT) == 8
+                    && stored(h, supply, Items.OAK_PLANKS) + count(name, Items.OAK_PLANKS) == 15,
+                    "repair did not spend only the one eligible plank");
+                h.assertTrue("nil".equals(lua(name, "memory.get('due_after')")), "completed maintenance was left pending");
+                assertNoScaffold(h);
+                System.out.println("PASS performed the real wall repair and preserved the late player doorway edit and spare door after native reload");
+                Folks.despawn(h.getLevel().getServer(), name);
+            }).thenSucceed();
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 12000, batch = "human_edits_events")
     public static void humanEditsAfterBaselineSurviveReloadWhileBotEditsAreRepaired(GameTestHelper h) {
         floor(h);

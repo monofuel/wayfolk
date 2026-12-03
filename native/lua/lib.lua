@@ -3354,6 +3354,11 @@ function goalSkills.fixturePoint(entry,cell,cells)
   end
   return nil,'the managed room has no furniture space outside its entrance'
 end
+function goalSkills.doorEdited(plan, edits)
+  return edits[plan.doorX .. "," .. (plan.floorY + 1) .. "," .. plan.doorZ] ~= nil or
+    edits[plan.doorX .. "," .. (plan.floorY + 2) .. "," .. plan.doorZ] ~= nil
+end
+
 function goalSkills.newFurniture(entry)
   local plan=entry.plan
   local y,furniture=plan.floorY+1

@@ -8,6 +8,11 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_maintenance")
 @PrefixGameTestTemplate(false)
 public final class BuildingMaintenanceFocusTests {
+    @GameTest(template = "empty16", timeoutTicks = 3500, batch = "late_door_edit")
+    public static void lateDoorEditDuringRepairIsPreserved(GameTestHelper h) {
+        HumanEditsMaintenanceTests.lateDoorEditDuringRepairIsPreserved(h);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 600)
     public static void inspectsLoadedIntactBuildingWithoutWalking(GameTestHelper h) {
         HumanEditsMaintenanceTests.inspectIntactBuildingFromHere(h);
