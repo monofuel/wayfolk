@@ -2892,7 +2892,7 @@ function crafting.plainCount(item)
   return mining.plainCount(item)
 end
 
-function crafting.requestBudget(request,output,supplies)
+function crafting.requestBudget(request,output,supplies,toolFloor)
   if not tools.observe() then return nil end
   local names,available={},{}
   for _,stack in ipairs(inventory) do names[stack.item]=true end
@@ -2902,7 +2902,8 @@ function crafting.requestBudget(request,output,supplies)
     local carried=crafting.plainCount(item)
     if carried==nil then return nil end
     local stored=(supplies[item] or {}).count or 0
-    if request.kind=='pasture' or request.kind=='craft' then
+    if toolFloor then available[item]=math.max(0,carried+stored-toolFloor(item))
+    elseif request.kind=='pasture' or request.kind=='craft' then
       local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
       available[item]=math.max(0,carried+stored-reserve)
     else available[item]=math.max(0,carried-storage.reserved(item))+stored end
@@ -2910,16 +2911,16 @@ function crafting.requestBudget(request,output,supplies)
   return available,names
 end
 
-function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed)
+function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor)
   if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id,walkFailed) then return true end
-  if request.kind~='craft' then return false end
+  if request.kind~='craft' and not toolFloor then return false end
   if walkFailed and output.fieldStation and output.fieldStation.position then
     return false,'the retained field table has no supported walking route'
   end
-  return goalSkills.fieldStation(request,output,supplies,available,plan,persist)
+  return goalSkills.fieldStation(request,output,supplies,available,plan,persist,toolFloor)
 end
 
-function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor)
+function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor,toolFloor)
   plan.item=item
   local function recoverStation()
     -- An ordinary craft can use a safe field table after actually trying the
@@ -2927,9 +2928,9 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
     -- reservation instead of queuing or reinterpreting another request.
     for _=1,2 do
       local fresh=storage.census(true)
-      local available=crafting.requestBudget(request,output,fresh)
+      local available=crafting.requestBudget(request,output,fresh,toolFloor)
       if not available then return false,'carried ingredient metadata is unavailable' end
-      local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true)
+      local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true,toolFloor)
       if not ok then return false,why end
       if not output.fieldStation or output.fieldStation.position then
         return approachCraftingTable(findCraftingTable()),'the prepared crafting table has no supported walking route'
@@ -2938,6 +2939,10 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
       -- A second pass resumes that same receipt using the refreshed supplies.
     end
     return false,'field table preparation is still pending'
+  end
+  if toolFloor and output.fieldStation and output.fieldStation.pending then
+    local ok,why=recoverStation()
+    if not ok then return false,why end
   end
   return crafting.make(item,target,plan,supplies,reserve,request.id,floor,true,recoverStation)
 end

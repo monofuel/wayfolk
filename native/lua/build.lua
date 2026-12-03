@@ -4524,7 +4524,7 @@ end
 -- Yielding: plant one sapling at a cell. Returns ok, reason, whether a
 -- failure is worth retrying at this cell, and whether a sapling was placed
 -- now (false when the matching sapling was already there).
-local function plantSapling(cell, species)
+local function plantSapling(cell, species, pass)
   local sapling = forestry.sapling(species)
   if eyeDistance(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5) > 20 and
       not goTo(cell.x + 0.5, cell.z + 0.5, 3, 600) then return false, "cannot reach the stump", true end
@@ -4537,7 +4537,7 @@ local function plantSapling(cell, species)
   if not TREE_SOIL[soil.block] then return false, "stump soil cannot hold a sapling", false end
   if protectedCell(cell.x, cell.z) then return false, "stump is inside a protected buffer", false end
   if occupiedByPlayer(cell) then return false, "someone is standing on the stump", true end
-  if (forestry.availableSaplings(sapling) or 0)==0 then return false, "need an unreserved ordinary " .. sapling, true end
+  if (forestry.availableSaplings(sapling,pass) or 0)==0 then return false, "need an unreserved ordinary " .. sapling, true end
   local site = Site.new()
   if not site:scan(cell.x - 2, cell.y - 2, cell.z - 2, cell.x + 2, cell.y + 2, cell.z + 2) then
     return false, "cannot survey the stump", true
@@ -4551,7 +4551,7 @@ local function plantSapling(cell, species)
         passableName(site:get(spot[1], cell.y, spot[2]) or "air") and
         passableName(site:get(spot[1], cell.y + 1, spot[2]) or "air") and
         goTo(spot[1] + 0.5, spot[2] + 0.5, 0.2, 300) then
-      local options,reason=forestry.plantingOptions(sapling)
+      local options,reason=forestry.plantingOptions(sapling,pass)
       if not options then return false,reason,true end
       jobs.intent({kind = "plant sapling", x = cell.x, y = cell.y, z = cell.z})
       placed = placeAt(site, cell.x, cell.y, cell.z, "^" .. sapling .. "$", options)
@@ -4571,7 +4571,7 @@ function forestry.replant(tree, pass)
   local cells = tree.species == "dark_oak" and tree.cells or {tree.cells[1]}
   local planted, reason = 0, nil
   for _, cell in ipairs(cells) do
-    local ok, why, retry, fresh = plantSapling(cell, tree.species)
+    local ok, why, retry, fresh = plantSapling(cell, tree.species, pass)
     if ok then
       planted = planted + 1
       if fresh then forestry.tally(pass, "planted", 1) end
@@ -4654,7 +4654,7 @@ end
 -- and whether the tree was felled.
 function forestry.fell(tree, pass, hand)
   local need, item = forestry.need(tree)
-  if (forestry.availableSaplings(item) or 0) < need then
+  if (forestry.availableSaplings(item,pass) or 0) < need then
     return 0, "need " .. need .. " " .. item .. " carried to replant before felling", true, false, false
   end
   local cut = {x = tree.x, y = tree.y, z = tree.z, species = tree.species, cells = tree.cells,

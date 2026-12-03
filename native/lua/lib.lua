@@ -2922,18 +2922,19 @@ end
 
 local function saveToolTimber(work) jobs.toolPreparation(work,true) end
 
-local function prepareToolTimber(item,work,available,owner)
+local function prepareToolTimber(item,work,available,owner,allowHand)
   -- The first quarry tool needs timber before it can obtain stone.
   if item~='wooden_pickaxe' or work.timber then return false end
   if forestry.pendingCut() then return false,'another forestry cut is unfinished' end
   local axe=bestTool('axe')
-  if (not axe or tools.carriedCondition(axe)~='healthy' or storage.requestedOutstanding(axe.item,true)>0) and #storage.chests('tools')==0 then return false,'need a healthy unreserved ordinary axe or known shared Tools storage to gather the tool timber' end
+  local axeSource=axe and tools.carriedCondition(axe)=='healthy' and storage.requestedOutstanding(axe.item,true)==0 or #storage.chests('tools')>0
+  if not allowHand and not axeSource then return false,'need a healthy unreserved ordinary axe or known shared Tools storage to gather the tool timber' end
   local t,logItem,logs,sapling,need=chooseRecipeTimber(item,math.max(1,work.target-countItem('^'..item..'$')),
-    available,owner..':tool-timber:'..tick)
+    available,owner..':tool-timber:'..tick,allowHand and not axeSource)
   if not t then return false,'need reachable natural timber and ordinary unreserved replant saplings for the basic tool' end
   work.reserve={[logItem]=logs,[sapling]=need}
   work.timber=t;saveToolTimber(work)
-  return finishRecipeTimber(work,saveToolTimber,toolSaplings)
+  return finishRecipeTimber(work,saveToolTimber,toolSaplings,allowHand)
 end
 
 function goalSkills.craftTimber(request,output,persist,needed,available)
@@ -2968,6 +2969,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   local owner,work,request=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
   if work and work.item~=item then return false,'another tool recipe is still unfinished' end
+  local quarryPick=item=='wooden_pickaxe' and request and request.kind=='structure' and request.material=='cobblestone'
   local function retained(name,observed)
     return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
   end
@@ -2988,7 +2990,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     end
   end
   if work.timber and not work.timber.returned then
-    local ok,why=finishRecipeTimber(work,saveToolTimber,toolSaplings)
+    local ok,why=finishRecipeTimber(work,saveToolTimber,toolSaplings,quarryPick)
     if not ok then return false,why end
     return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
@@ -3073,7 +3075,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
         return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
       end
     end
-    local ok,reason=prepareToolTimber(item,work,available,owner)
+    local ok,reason=prepareToolTimber(item,work,available,owner,quarryPick)
     if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade) end
     return false,reason or (#unavailable>0 and 'some shared tool ingredients are unobserved' or 'need ordinary unreserved ingredients for '..crafting.label(item))
   end
@@ -3095,8 +3097,11 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     if step.gather then ok,why=gatherCobblestone(countItem("^cobblestone$")+step.gather)
     else
       local target=countItem('^'..step.item..'$')+step.batches*step.output_count
-      ok,why=crafting.make(step.item,target,step,supplies,reserve,true,
-        function(name) return retained(name)+(future[name] or 0) end)
+      local function floor(name) return retained(name)+(future[name] or 0) end
+      if quarryPick and step.item==item and step.table then
+        ok,why=goalSkills.makeRequestRecipe(request,work,item,target,step,supplies,reserve,
+          function() jobs.toolPreparation(work,true) end,floor,retained)
+      else ok,why=crafting.make(step.item,target,step,supplies,reserve,true,floor) end
     end
     if not ok then return false,why end
   end
@@ -3169,7 +3174,7 @@ local function fieldStationGround(c,expected)
       floor and GOAL_GROUND[floor.block] and floor.fluidAdjacent==false and not floor.fallingAbove then return floor.block end
 end
 
-local function findFieldStation(label,heldCell)
+local function findFieldStation(label,heldCell,bounds)
   local stand=goalPoint()
   if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
     return nil,'a field '..label..' needs observed level ground'
@@ -3179,7 +3184,8 @@ local function findFieldStation(label,heldCell)
   if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil,'the field '..label..' surroundings are unavailable' end
   for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2}}) do
     local cell={x=x+d[1],y=y,z=z+d[2]}
-    local floor=not sameTableCell(heldCell,cell) and fieldStationGround(cell)
+    local footprint=bounds and cell.x>=bounds[1] and cell.x<=bounds[4] and cell.z>=bounds[3] and cell.z<=bounds[6]
+    local floor=not footprint and not sameTableCell(heldCell,cell) and fieldStationGround(cell)
     if floor and placementFrom(site,stand.x,stand.y+1.27,stand.z,cell.x,y,cell.z,nil,true,true) then
       return {cell=cell,floor=floor,stand=stand}
     end
@@ -3220,27 +3226,29 @@ end
 -- An ordinary field table is one prerequisite of this accepted output. The
 -- selected cell and inventory delta survive reload. It is neither a furniture
 -- repair nor a claim on somebody else's table.
-function goalSkills.fieldStation(request,output,supplies,available,following,persist)
+function goalSkills.fieldStation(request,output,supplies,available,following,persist,toolFloor)
   local work=output.fieldStation
+  local holdKey=toolFloor and 'reserve' or 'ingredientReserve'
   if not work then
     local why
     local metal=output.metalPreparation
     local furnace=metal and metal.field and metal.station
-    work,why=findFieldStation('table',furnace and furnace.cell)
+    work,why=findFieldStation('table',furnace and furnace.cell,request.structurePlan and request.structurePlan.bounds)
     if not work then return false,why end
-    work.prior,work.bench=output.ingredientReserve or {},{item='crafting_table'}
+    work.prior,work.bench=output[holdKey] or {},{item='crafting_table'}
     output.fieldStation=work;persist(request)
   end
   local c,bench=work.cell,work.bench
   local item='crafting_table'
   local function retained(name)
-    return math.max(storage.reserved(name,request.id),storage.requestedOutstanding(name,true,request.id))+(work.prior[name] or 0)
+    local base=toolFloor and toolFloor(name) or math.max(storage.reserved(name,request.id),storage.requestedOutstanding(name,true,request.id))
+    return base+(work.prior[name] or 0)
   end
   local function reserve(remaining)
     local held={}
     for name,n in pairs(work.prior) do held[name]=n end
     for name,n in pairs(remaining or {}) do held[name]=(held[name] or 0)+n end
-    output.ingredientReserve=held;persist(request)
+    output[holdKey]=held;persist(request)
   end
   local function confirm()
     work.position=c;work.pending=nil
@@ -5407,24 +5415,29 @@ function forestry.isSapling(item)
   return item ~= nil and (item:match("_sapling$") ~= nil or item == "mangrove_propagule")
 end
 
-local function saplingReserve(item)
-  return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+local function saplingReserve(item,pass)
+  local own
+  if pass then
+    local owner,work=jobs.toolPreparation()
+    if work and work.timber and work.timber.pass==pass then own=owner end
+  end
+  return math.max(storage.reserved(item,nil,own),storage.requestedOutstanding(item,true,nil,own))
 end
 
 -- Yielding: ordinary carried saplings that are free for forestry.
-function forestry.availableSaplings(item)
+function forestry.availableSaplings(item,pass)
   if countItem("^"..item.."$")==0 then return 0 end
   if not tools.observe() then return nil end
   local plain=crafting.plainCount(item)
-  if plain~=nil then return math.max(0,plain-saplingReserve(item)) end
+  if plain~=nil then return math.max(0,plain-saplingReserve(item,pass)) end
 end
 
 -- Yielding: pin planting to a plain slot and recheck it after aiming.
-function forestry.plantingOptions(item)
+function forestry.plantingOptions(item,pass)
   local slot,why=goalSkills.plainSlot(item)
   if not slot then return nil,why end
   return {belowOnly=true,crouch=false,slot=slot,verify=function()
-    if (forestry.availableSaplings(item) or 0)==0 then return false end
+    if (forestry.availableSaplings(item,pass) or 0)==0 then return false end
     for _,stack in ipairs(inventory) do
       if stack.slot==slot and stack.item==item then
         local meta=tools.carried(stack)
