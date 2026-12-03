@@ -1957,34 +1957,66 @@ function storage.prepareWoodFuel(fuel,count)
 end
 
 function storage.census(ordinaryOnly)
-  local supplies,unavailable,seen={},{},{}
+  local supplies,unavailable,seen,sources={},{},{},{}
   for _,category in ipairs(storage.categories) do
     for _,chest in ipairs(storage.sources(category)) do
       local key=chest.x..","..chest.y..","..chest.z
       if not seen[key] then
         seen[key]=true
-        local view
-        if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)<=23 or approachContainer(chest.x,chest.y,chest.z) then
-          view=inspectBlock(chest.x,chest.y,chest.z)
-        end
-        if view and view.items then
-          for _,stack in ipairs(view.items) do
-            if ordinaryOnly and type(stack.custom)~='boolean' then unavailable[#unavailable+1]=chest.label or storage.labels[category] end
-            if not ordinaryOnly or stack.custom==false then
-            local entry=supplies[stack.item] or {count=0,chests={}}
-            supplies[stack.item]=entry
-            entry.count=entry.count+stack.count
-            local listed
-            for _,c in ipairs(entry.chests) do if c.key==key then listed=c end end
-            if listed then listed.count=listed.count+stack.count
-            else entry.chests[#entry.chests+1]={key=key,x=chest.x,y=chest.y,z=chest.z,count=stack.count} end
-            end
-          end
-        else
-          unavailable[#unavailable+1]=chest.label or storage.labels[category]
-        end
-        jobs.checkpoint({phase="checking shared supplies"})
+        sources[#sources+1]={chest=chest,key=key,label=chest.label or storage.labels[category]}
       end
+    end
+  end
+  local function distance(source)
+    local c=source.chest
+    return eyeDistance(c.x+.5,c.y+.5,c.z+.5)
+  end
+  local function observe(source,readable)
+    local c=source.chest
+    local view=readable and inspectBlock(c.x,c.y,c.z)
+    source.checked=true
+    local byItem={}
+    if view and view.items then
+      for _,stack in ipairs(view.items) do
+        if ordinaryOnly and type(stack.custom)~='boolean' then
+          unavailable[#unavailable+1]=source.label
+        end
+        if not ordinaryOnly or stack.custom==false then
+          byItem[stack.item]=(byItem[stack.item] or 0)+stack.count
+        end
+      end
+    else
+      unavailable[#unavailable+1]=source.label
+    end
+    source.items=byItem
+    jobs.checkpoint({phase="checking shared supplies"})
+  end
+
+  -- Each stop reads every authorized chest in range before another walk.
+  -- The observations live only in this census. Transfers still inspect
+  -- their source afresh, and a missed or unreadable chest stays unknown.
+  while true do
+    local nearest,nearestDistance
+    for _,source in ipairs(sources) do
+      if not source.checked then
+        local d=distance(source)
+        if d<=23 then observe(source,true)
+        elseif not nearest or d<nearestDistance then nearest,nearestDistance=source,d end
+      end
+    end
+    if not nearest then break end
+    local c=nearest.chest
+    observe(nearest,distance(nearest)<=23 or approachContainer(c.x,c.y,c.z))
+  end
+
+  -- Keep the source listing in the normal category order for withdrawals.
+  for _,source in ipairs(sources) do
+    local c=source.chest
+    for item,count in pairs(source.items) do
+      local entry=supplies[item] or {count=0,chests={}}
+      supplies[item]=entry
+      entry.count=entry.count+count
+      entry.chests[#entry.chests+1]={key=source.key,x=c.x,y=c.y,z=c.z,count=count}
     end
   end
   return supplies,unavailable
