@@ -221,6 +221,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_natural_iron_goal/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_natural_diamond_goal/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_bench_timber/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
@@ -1138,3 +1141,8 @@ tasks.register('testToolTimber', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_tool_timber.nim'
 }
 tasks.named('check') { dependsOn 'testToolTimber' }
+
+tasks.register('testCompanionHandRetry', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_companion_hand_retry.nim'
+}
+tasks.named('check') { dependsOn 'testCompanionHandRetry' }

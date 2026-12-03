@@ -58,7 +58,7 @@ public class NaturalIronGoalTests {
         h.setBlock(root.above(4), Blocks.OAK_LEAVES);
         var destination = new BlockPos(5, 1, 11);
         h.setBlock(destination, Blocks.CHEST);
-        var owner = NewOwnerWoodTests.player(h, "NaturalIron", new BlockPos(4, 1, 12));
+        var owner = NewOwnerWoodTests.player(h, suppliedFuel ? "NaturalIron" : "WoodFuelIron", new BlockPos(4, 1, 12));
         String actor = owner.getUUID().toString();
         String message = "Make one iron pickaxe and put it in shared storage.";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """

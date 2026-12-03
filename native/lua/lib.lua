@@ -820,15 +820,16 @@ local function handClear(slot)
   return true
 end
 
+local HAND_CHANGED="the selected hand did not stay empty"
 local function holdTreeHand(ownedSupport)
   local seen,why=inspectInventory()
   if not seen then return nil,why end
   local slot=treeHarvest.emptyHotbarSlot(seen.items)
   if not slot then return nil,"need an empty hotbar slot to cut this tree by hand" end
   selectSlot(slot);waitTicks(1)
-  if not handClear(slot) then return nil,"the selected hand did not stay empty" end
+  if not handClear(slot) then return nil,HAND_CHANGED end
   return function(x,y,z)
-    if not handClear(slot) then return false,"the selected hand did not stay empty" end
+    if not handClear(slot) then return false,HAND_CHANGED end
     if not me.onGround or (not ownedSupport and x==math.floor(me.x) and z==math.floor(me.z) and y<me.y) or
         settlement.protected({x0=x,x1=x,z0=z,z1=z}) then
       return false,"the observed hand-cut position or tree cell is no longer safe"
@@ -905,7 +906,7 @@ function treeHarvest.cutRay(tree,item,target,beforeSwing)
   return nil,nil,'The leaves in front of this trunk could not be cleared.'
 end
 
-function treeHarvest.companionCut(tree,target)
+local function cutCompanionTree(tree,target)
   local item=tree.species.."_log"
   local beforeSwing,why
   if tree.hand then
@@ -915,6 +916,14 @@ function treeHarvest.companionCut(tree,target)
   local hit,aim,blocked=treeHarvest.cutRay(tree,item,target,beforeSwing)
   if not hit then return false,blocked end
   return mineAt(hit.x,hit.y,hit.z,240,item,nil,aim,beforeSwing)
+end
+
+function treeHarvest.companionCut(tree,target)
+  local ok,why=cutCompanionTree(tree,target)
+  -- A pickup can fill the selected slot while aiming. Reobserve the hand
+  -- and ray once; neither the occupied slot nor a stale ray may swing.
+  if not ok and why==HAND_CHANGED then return cutCompanionTree(tree,target) end
+  return ok,why
 end
 
 -- Consider the reached feet first, then nearby dry standing cells. The caller
@@ -2970,12 +2979,39 @@ local function acquireToolInput(request,work,item,count)
   end
   return goalSkills.acquireResource(request,work,item,count,persist,'toolAcquisition')
 end
+
+local function prepareFieldIronPick(request,work,recipe,available)
+  if recipe.incomplete then return false end
+  for _,part in ipairs(recipe.missing) do
+    if part.accepted.iron_ingot then
+      local short=part.count-(available.raw_iron or 0)
+      if short>0 then
+        if work.toolAcquisition then return false,'the acquired raw iron is no longer available' end
+        -- Complete the lower tool before taking ownership of the iron recipe.
+        local ok,why=goalSkills.prepareMiningTool({'stone_pickaxe'},true)
+        if not ok then return false,why end
+        work.reserve={raw_iron=part.count}
+        for name,n in pairs(recipe.use) do work.reserve[name]=n end
+        saveToolTimber(work)
+        return acquireToolInput(request,work,'raw_iron',short)
+      end
+      work.reserve=recipe.use
+      work.ingredientReserve=work.reserve
+      work.metalPreparation={item='iron_ingot',count=part.count,field=true,prior=work.reserve}
+      saveToolTimber(work)
+      return true
+    end
+  end
+  return false
+end
+
 function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   goalSkills.settleToolPreparation()
   local owner,work,request=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
   if work and work.item~=item then return false,'another tool recipe is still unfinished' end
-  local quarryPick=item=='wooden_pickaxe' and request and request.kind=='structure' and request.material=='cobblestone'
+  local fieldMining=request and request.kind=='mine_ore' and request.autoDiscover and not memory.get('house')
+  local quarryPick=item=='wooden_pickaxe' and (fieldMining or request and request.kind=='structure' and request.material=='cobblestone')
   local function retained(name,observed)
     return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
   end
@@ -3000,13 +3036,22 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     if not ok then return false,why end
     return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
+  if work.metalPreparation then
+    local function persist()
+      work.reserve=work.ingredientReserve
+      saveToolTimber(work)
+    end
+    local ok,why=goalSkills.fieldMetalInputs(request,work,supplies,persist)
+    if not ok then return false,why end
+    return goalSkills.craftOrdinaryTool(item,true,upgrade)
+  end
   if work.metal then
     local ok,why=finishToolSmelting(owner,work,available)
     if not ok then return false,why end
     return goalSkills.craftOrdinaryTool(item,true)
   end
   local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),true)
-  local fieldUpgrade=item=='stone_pickaxe' and request and request.kind=='craft' and not memory.get('house')
+  local fieldUpgrade=item=='stone_pickaxe' and (fieldMining or request and request.kind=='craft' and not memory.get('house'))
   if fieldUpgrade and not (available.cobblestone and available.cobblestone>0) then candidates[#candidates+1]='cobblestone' end
   if #candidates>crafting.maxCandidates then return false,'too many tool ingredient alternatives to verify' end
   local observed,why=lookupRecipe(item,candidates)
@@ -3049,6 +3094,11 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     end
   end
   if not chain and not preparedMetal then
+    if fieldMining and item=='iron_pickaxe' then
+      local ok,why=prepareFieldIronPick(request,work,recipe,available)
+      if ok then return goalSkills.craftOrdinaryTool(item,nil,upgrade) end
+      if why then return false,why end
+    end
     -- One bounded existing furnace batch, then re-observe the actual ingots.
     -- Do not credit its output as delivery of the enclosing mining goal.
     for _,part in ipairs(recipe.missing or {}) do
@@ -3112,7 +3162,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     else
       local target=countItem('^'..step.item..'$')+step.batches*step.output_count
       local function floor(name) return retained(name)+(future[name] or 0) end
-      if quarryPick and step.item==item and step.table then
+      if (quarryPick or fieldMining) and step.item==item and step.table then
         ok,why=goalSkills.makeRequestRecipe(request,work,item,target,step,supplies,reserve,
           function() jobs.toolPreparation(work,true) end,floor,retained)
       else ok,why=crafting.make(step.item,target,step,supplies,reserve,true,floor) end
@@ -3124,53 +3174,6 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
   jobs.toolPreparation(nil,true)
   return true
-end
-
--- A bounded geometric outcome, shared by companion and client hosts. Geometry
--- is data from the accepted goal; acquisition and checkpoint publication are
--- host callbacks. Existing blocks are never cleared to make a site fit.
-function goalSkills.geometry(spec)
-  if type(spec)~='table' then return nil,'missing structure dimensions' end
-  local w,h,d=spec.width,spec.height,spec.depth
-  for _,v in ipairs({w,h,d}) do if type(v)~='number' or math.tointeger(v)==nil or v<1 then return nil,'invalid structure dimensions' end end
-  if not w or not h or not d or w>9 or d>9 or h>5 then return nil,'structure exceeds the bounded building size' end
-  if spec.shape=='pyramid' then
-    if w~=d or w%2~=1 or h>(w+1)/2 then return nil,'a stepped pyramid needs an odd square base and a fitting height' end
-  elseif spec.shape=='platform' then
-    if h~=1 then return nil,'a platform is one block high' end
-  elseif spec.shape=='wall' then
-    if w~=1 and d~=1 then return nil,'a wall needs a one-block thickness' end
-  else return nil,'unsupported structure shape' end
-  local cells={}
-  for y=0,h-1 do
-    local inset=spec.shape=='pyramid' and y or 0
-    for x=inset,w-1-inset do for z=inset,d-1-inset do cells[#cells+1]={x=x,y=y,z=z} end end
-  end
-  return cells
-end
-
-function goalSkills.plainSlot(item)
-  local view,why=inspectInventory()
-  if not view then return nil,why end
-  local chosen,occupied
-  occupied={}
-  for _,s in ipairs(view.items or {}) do
-    occupied[s.slot]=s
-    if s.item==item and s.custom==false and (not chosen or s.slot<chosen.slot) then chosen=s end
-  end
-  if not chosen then return nil,'need ordinary '..crafting.label(item) end
-  if chosen.slot>=9 then
-    local target
-    for slot=0,8 do if not occupied[slot] then target=slot;break end end
-    if not target then for slot=0,8 do if occupied[slot].custom==false then target=slot;break end end end
-    if not target then return nil,'the hotbar contains only protected custom items' end
-    swapSlots(chosen.slot,target);waitTicks(2)
-    view,why=inspectInventory()
-    if not view then return nil,why end
-    for _,s in ipairs(view.items or {}) do if s.slot==target and s.item==item and s.custom==false then return target,nil,s.count end end
-    return nil,'the ordinary item swap was not confirmed'
-  end
-  return chosen.slot,nil,chosen.count
 end
 
 local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,

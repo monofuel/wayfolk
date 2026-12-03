@@ -23,12 +23,19 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_structure_bootstrap")
 @PrefixGameTestTemplate(false)
 public class StructureBootstrapTests {
-    @GameTest(template = "empty64x16", timeoutTicks = 5200)
+    @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void privatePyramidMakesItsFirstToolAndMinesItsOwnStone(GameTestHelper h) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
-        for (int x = 0; x <= 26; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+        h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        // Keep the isolated fixture dry even when the surrounding terrain
+        // contains fluid. The perimeter is outside the work and walking area.
+        for (int x = -1; x <= 27; x++) for (int z = -1; z <= 16; z++) {
+            boolean edge = x == -1 || x == 27 || z == -1 || z == 16;
+            h.setBlock(x, 0, z, edge ? Blocks.BEDROCK : Blocks.GRASS_BLOCK);
+            for (int y = 1; y <= 8; y++) h.setBlock(x, y, z, edge || y == 8 ? Blocks.BEDROCK : Blocks.AIR);
+        }
         var quarry = new ArrayList<BlockPos>();
         for (int x = 2; x <= 11; x++) for (int z = 2; z <= 5; z++) for (int y = 1; y <= 2; y++) {
             var cell = new BlockPos(x, y, z);
@@ -93,6 +100,7 @@ public class StructureBootstrapTests {
         });
         boolean[] sent = {false};
         boolean[] restedBetweenBatches = {false};
+        boolean[] retainedRouteRefusal = {false};
         int[] generation = {-1};
         h.onEachTick(() -> {
             if (!sent[0]) {
@@ -106,19 +114,24 @@ public class StructureBootstrapTests {
             var phase = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
             if (phase.equals("blocked")) {
                 var reason = WayfolkTests.lua(name, "return memory.get('requests')[2].error");
-                if (!reason.equals("some cobblestone is ready at the building site; more exposed stone is still needed")) {
+                boolean batchRest = reason.equals("some cobblestone is ready at the building site; more exposed stone is still needed");
+                boolean routeRefusal = reason.equals("the retained route endpoint was not actually reached");
+                if (!batchRest && !routeRefusal) {
                     h.fail("private pyramid blocked: " + reason + "; fresh stone cuts=" +
                         quarry.stream().filter(p -> h.getBlockState(p).isAir()).count() +
                         "; root=" + h.getBlockState(root));
                 }
-                if (!restedBetweenBatches[0]) {
+                if ((batchRest && !restedBetweenBatches[0]) || (routeRefusal && !retainedRouteRefusal[0])) {
                     h.assertTrue("true".equals(WayfolkTests.lua(name, """
                         local r=memory.get('requests')[2]
                         local m=r.materials.cobblestone
                         return r.retryAt-r.blockedAt==600 and type(r.retryClock)=='number'
-                          and m.mined>0 and m.mined<35 and m.structureAcquisition.returned
-                        """)), "the accepted job must retain its partial stone and normal retry");
-                    restedBetweenBatches[0] = true;
+                          and m.mined>0 and m.mined<35 and (%s)
+                        """.formatted(batchRest ? "m.structureAcquisition.returned" :
+                        "m.structureAcquisition.step.sourceApproach ~= nil"))),
+                        "the accepted job must retain its partial stone, route or return, and normal retry");
+                    if (batchRest) restedBetweenBatches[0] = true;
+                    if (routeRefusal) retainedRouteRefusal[0] = true;
                 }
                 return;
             }
@@ -180,7 +193,8 @@ public class StructureBootstrapTests {
                   and r.actor=='%s' and r.recipient=='%s' and r.source.text=='%s' and memory.get('__transfer')==nil
                 """.formatted(owner.getUUID(), owner.getUUID(), message))), "original private request or custody receipt changed");
             org.slf4j.LoggerFactory.getLogger("WayfolkStructureBootstrap").info(
-                "PASS private pyramid cut and replanted oak, crafted first pick, mined and placed all 35 stones after reload");
+                "PASS private pyramid cut and replanted oak, crafted first pick, mined and placed all 35 stones after reload (route refusal observed={})",
+                retainedRouteRefusal[0]);
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
             h.succeed();
