@@ -1,0 +1,175 @@
+## Exercise the real Lua executor and transfer ledger with isolated chest views.
+import std/[os, strutils], bridge, policy
+
+var worldBytes = newSeq[byte](WorldBufferSize)
+var actionBytes = newSeq[byte](ActionBufferSize)
+let world = cast[Buffer](worldBytes[0].addr)
+let actions = cast[Buffer](actionBytes[0].addr)
+var tick: int64
+proc step() =
+  inc tick
+  world.write(HeaderTick, tick)
+  policy.tick(world, actions)
+proc lua(code: string): string =
+  result = evalLua("Probe", code)
+  doAssert not result.startsWith("error:"), result
+
+world.write(HeaderFolkCount, 1'i32)
+world.write(folkSlot(0)+FolkEntityId, 7'i32)
+world.write(folkSlot(0)+FolkPosY, 64.0)
+world.write(folkSlot(0)+FolkOnGround, 1'u8)
+policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"))
+addFolk("Probe", 7)
+step()
+discard lua("""
+tasks.cancel()
+function item(slot,name,count,max,custom,food)
+  return {slot=slot,item=name,count=count,maxCount=max,custom=custom,food=food}
+end
+function chest(at,items)
+  return {block='chest',containerSlots=27,exactStackTransfer=true,containerProtected=false,storageId=at.storageId,items=items}
+end
+function startFixture(case)
+  tasks.cancel();memory.set('__job',nil);memory.set('__transfer',nil);memory.set('test_result',nil)
+  caseMode=case;used={};inventory={};reached=nil;reads=0
+  first={x=0,y=64,z=0,storageId='11111111-1111-4111-8111-111111111111'}
+  second={x=14,y=64,z=0,storageId='22222222-2222-4222-8222-222222222222'}
+  private={x=18,y=64,z=0,storageId='33333333-3333-4333-8333-333333333333'}
+  chests={
+    [0]=chest(first,{item(2,'bread',12,64,false,true),item(4,'bread',3,64,true,true)}),
+    [14]=chest(second,{item(8,'bread',52,64,false,true),item(11,'wheat',4,64,false,false)}),
+    [18]=chest(private,{item(1,'bread',50,64,false,true)})}
+  memory.set('storage',{food={first,second}})
+  memory.set('shared_storage',{private})
+  memory.set('requests',{{id=1,kind='consolidate_food',status='working',locations={first,second}}})
+  if case=='reserved' then
+    local requests=memory.get('requests')
+    requests[2]={id=2,kind='craft',status='queued',outputs={{item='cake',count=1,ingredientReserve={bread=3}}}}
+    memory.set('requests',requests)
+  elseif case=='double' then chests[14].chestPeer=private
+  elseif case=='protected' then chests[14].containerProtected=true
+  elseif case=='replaced' then chests[14].storageId=private.storageId
+  elseif case=='reregistered' then
+    chests[14].storageId=private.storageId
+    local r=memory.get('storage');r.food[2].storageId=private.storageId;memory.set('storage',r)
+  elseif case=='legacy' then
+    local r=memory.get('requests');r[1].locations[2].storageId=nil;memory.set('requests',r)
+  elseif case=='unguarded' then chests[14].exactStackTransfer=nil
+  elseif case=='unknown-stack' then chests[14].items[1].food=nil
+  elseif case=='empty-target' then table.remove(chests[14].items,1)
+  elseif case=='custom-target' then chests[14].items[1].custom=true
+  elseif case=='unregistered' then
+    local requests=memory.get('requests');requests[1].locations[2]=private;memory.set('requests',requests)
+  end
+end
+function stackAt(view,slot)
+  for i,s in ipairs(view.items) do if s.slot==slot then return s,i end end
+end
+approachContainer=function(x)
+  reached=x;return true
+end
+local function copy(v)
+  if type(v)~='table' then return v end
+  local out={};for k,value in pairs(v) do out[k]=copy(value) end;return out
+end
+inspectBlock=function(x,y,z,id)
+  assert(x==reached,'must approach the chest before reading')
+  assert(id==first.storageId or id==second.storageId,'must read approved identity only')
+  reads=reads+1
+  return copy(chests[x])
+end
+inspectInventory=function() return {items=copy(inventory)} end
+interactBlock=function(action,x,y,z,args)
+  assert(action=='transfer' and reached==x and x~=18 and args.requirePlain)
+  local view=chests[x]
+  local stack,index=stackAt(view,args.slot)
+  local guard=assert(args.exactStack,'transfer has no atomic slot guard')
+  if (caseMode=='destination-race' or caseMode=='return-blocked') and x==14 and args.direction=='deposit' then
+    -- The target was changed after the Lua slot read but before server mutation.
+    table.remove(view.items,index)
+    if caseMode=='return-blocked' then chests[0].items[#chests[0].items+1]=item(2,'carrot',6,64,false,true) end
+    return nil,'the exact target slot has changed'
+  end
+  assert(guard.storageId==view.storageId and guard.block==view.block and guard.count==(stack and stack.count or 0))
+  assert(guard.maxCount==64 and args.item=='bread' and args.count==12)
+  used[#used+1]=args.direction
+  if args.direction=='withdraw' then
+    assert(x==0 and args.slot==2 and not args.fromSlot)
+    table.remove(view.items,index)
+    inventory={item(7,args.item,args.count,64,false,true)}
+    if caseMode=='cancel' or caseMode=='resume-take' then coroutine.yield() end
+  elseif guard.restore then
+    assert(x==0 and args.slot==2 and args.fromSlot==7 and not stack)
+    view.items[#view.items+1]=item(args.slot,args.item,args.count,64,false,true)
+    inventory={}
+  else
+    assert(x==14 and args.slot==8 and args.fromSlot==7 and stack and stack.custom==false)
+    stack.count=stack.count+args.count
+    inventory={}
+    if caseMode=='resume-deposit' then coroutine.yield() end
+  end
+  return {moved=args.count}
+end
+update=function() tasks.step() end
+jobs.register('consolidation_fixture',function()
+  local request=memory.get('requests')[1]
+  local ok,why,progress=storage.consolidateSharedFood(request)
+  memory.set('test_result',{ok=ok,why=why,progress=progress});return true
+end)
+jobs.register('consolidation_cancel_fixture',function()
+  local ok,why,progress=storage.cancelConsolidation(memory.get('requests')[1])
+  memory.set('test_result',{ok=ok,why=why,progress=progress});return true
+end)
+startFixture('merge')
+assert(type(storage.consolidateSharedFood)=='function','durable food-chest executor is missing')
+jobs.start('consolidation_fixture')
+""")
+for _ in 1..100:
+  step()
+  if lua("return memory.get('test_result')~=nil") == "true": break
+let observed = lua("local r=memory.get('test_result') or {};return 'ok='..tostring(r.ok)..'; reason='..tostring(r.why)..'; transfers='..table.concat(used,',')")
+doAssert lua("local r=memory.get('test_result');return r and r.ok and r.progress.moved==12 and r.progress.freedSlots==1 and r.progress.transfers==1") == "true", observed
+doAssert lua("return #used==2 and #inventory==0 and stackAt(chests[0],2)==nil and stackAt(chests[0],4).count==3 and stackAt(chests[14],8).count==64 and stackAt(chests[14],11).count==4 and stackAt(chests[18],1).count==50") == "true", "food conservation or protected contents changed: " & observed
+doAssert lua("local r=memory.get('requests')[1];return r.consolidation.moved==12 and r.consolidation.batch==nil and memory.get('__transfer')==nil") == "true", "confirmed movement not retained"
+echo "food consolidation: ", observed
+
+discard lua("startFixture('cancel');jobs.start('consolidation_fixture')")
+for _ in 1..100:
+  step()
+  if lua("return #inventory==1") == "true": break
+doAssert lua("return #inventory==1 and memory.get('__transfer').direction=='withdraw'") == "true", "must interrupt after withdrawal, before the receipt"
+doAssert lua("return storage.reserved('bread')==12") == "true", "pending withdrawal was not protected"
+discard lua("assert(type(storage.cancelConsolidation)=='function','food cancellation recovery is missing');tasks.cancel();jobs.start('consolidation_cancel_fixture')")
+for _ in 1..100:
+  step()
+  if lua("return memory.get('test_result')~=nil") == "true": break
+let cancellation = lua("local r=memory.get('test_result') or {};return 'ok='..tostring(r.ok)..'; reason='..tostring(r.why)..'; transfers='..table.concat(used,',')")
+doAssert lua("local r=memory.get('test_result');return r and r.ok and r.progress.moved==0 and r.progress.returned==12 and not r.progress.batch") == "true", cancellation
+doAssert lua("return #used==2 and #inventory==0 and stackAt(chests[0],2).count==12 and stackAt(chests[14],8).count==52 and memory.get('__transfer')==nil") == "true", cancellation
+echo "food consolidation cancellation: ", cancellation
+
+for scenario in ["protected", "double", "replaced", "reregistered", "legacy", "unguarded", "unknown-stack", "reserved", "unregistered", "empty-target", "custom-target", "destination-race", "return-blocked", "resume-take", "resume-deposit"]:
+  discard lua("startFixture('" & scenario & "');jobs.start('consolidation_fixture')")
+  if scenario.startsWith("resume-"):
+    let direction = if scenario == "resume-take": "withdraw" else: "deposit"
+    for _ in 1..100:
+      step()
+      if lua("local t=memory.get('__transfer'); return t and t.direction=='" & direction & "'") == "true": break
+    doAssert lua("return memory.get('__transfer').direction=='" & direction & "'") == "true", "must interrupt before the receipt"
+    discard lua("tasks.cancel();jobs.start('consolidation_fixture')")
+  for _ in 1..100:
+    step()
+    if lua("return memory.get('test_result')~=nil") == "true": break
+  let info = lua("local r=memory.get('test_result') or {};return 'ok='..tostring(r.ok)..'; reason='..tostring(r.why)..'; transfers='..table.concat(used,',')")
+  let isDone = scenario.startsWith("resume-") or scenario in ["empty-target", "custom-target"]
+  doAssert lua("local r=memory.get('test_result'); return r and r.ok==" & $isDone) == "true", scenario & ": " & info
+  case scenario
+  of "destination-race":
+    doAssert lua("local p=memory.get('test_result').progress; return p.moved==0 and p.returned==12 and not p.batch and #used==2 and #inventory==0 and stackAt(chests[0],2).count==12 and not stackAt(chests[14],8)") == "true", info
+  of "return-blocked":
+    doAssert lua("local p=memory.get('test_result').progress; return p.moved==0 and p.returned==0 and p.batch.stage=='carried' and #used==1 and inventory[1].count==12 and storage.reserved('bread')==12 and stackAt(chests[0],2).item=='carrot'") == "true", info
+  of "resume-take", "resume-deposit":
+    doAssert lua("local p=memory.get('test_result').progress; return p.moved==12 and p.transfers==1 and p.freedSlots==1 and not p.batch and #used==2 and #inventory==0 and stackAt(chests[14],8).count==64 and not memory.get('__transfer')") == "true", info
+  else:
+    doAssert lua("local p=memory.get('test_result').progress;return #used==0 and #inventory==0 and p.moved==0 and not p.batch and stackAt(chests[0],2).count==12 and stackAt(chests[18],1).count==50") == "true", info
+  echo scenario, ": ", info
