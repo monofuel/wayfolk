@@ -2687,7 +2687,7 @@ local function woodRequestJob(request)
           local meta=tools.carried(stack)
           if need>0 and stack.item==item and meta and meta.custom==false then
             local moved,why=jobs.transfer("wood_delivery",chest,item,"deposit",math.min(need,stack.count),nil,
-              {id=request.id,stored=work.stored[item] or 0},stack.slot)
+              {id=request.id,stored=work.stored[item] or 0},stack.slot,true)
             request=loadRequest(request.id);work=request.wood
             need=work.yield[item]-(work.stored[item] or 0)
             if memory.get("__transfer") then return blocked(why or "the log delivery is awaiting confirmation") end

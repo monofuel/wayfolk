@@ -1805,7 +1805,7 @@ function storage.depositCane(target,wanted)
     if not stack then return total,"cannot identify ordinary harvested cane for delivery; preserving custom items" end
     local batch=memory.get("sugar_cane_harvest")
     if not batch then return total,"the cane harvest receipt is unavailable" end
-    local moved,error=jobs.transfer("cane_yield",target,"sugar_cane","deposit",math.min(wanted-total,stack.count),nil,{stored=batch.stored},stack.slot)
+    local moved,error=jobs.transfer("cane_yield",target,"sugar_cane","deposit",math.min(wanted-total,stack.count),nil,{stored=batch.stored},stack.slot,true)
     total=total+moved
     if error then return total,error end
     if moved==0 then break end
