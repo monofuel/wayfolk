@@ -4423,25 +4423,35 @@ end
 
 -- Yielding: restore only the workshop's registered table cell. Unknown or
 -- occupied cells are preserved; materials and recipes come from shared supplies.
-function crafting.ensureStation(supplies,followingPlan)
+function crafting.ensureStation(supplies,followingPlan,requestId)
   local registry=memory.get("settlement") or {}
   local workshop=(registry.buildings or {}).workshop
   local cell
   for _,furniture in ipairs(workshop and workshop.furniture or {}) do
     if furniture.item=="crafting_table" then cell=furniture; break end
   end
-  if not cell then return nil end
+  if not cell or workshop.observed then return nil end
+  local key=cell.x..","..cell.y..","..cell.z
+  local function edited()
+    local edits=memory.get("building_edits") or {}
+    return (edits.cells or {})[key] or ((edits.overflow or {}).workshop or 0)>0
+  end
   local seen=inspectBlock(cell.x,cell.y,cell.z)
   if not seen or (seen.block~="air" and seen.block~="snow" and seen.block~="crafting_table") then return nil end
   if seen.block~="crafting_table" then
-    local reserved=storage.reserved("crafting_table")
-    local available={}
-    for item,entry in pairs(supplies) do available[item]=entry.count end
-    for _,stack in ipairs(inventory) do available[stack.item]=(available[stack.item] or 0)+stack.count end
-    for item,n in pairs(available) do available[item]=math.max(0,n-storage.reserved(item)) end
+    if edited() or not tools.observe() then return nil end
+    local names,ordinary,available={crafting_table=true},{},{}
+    for item in pairs(supplies) do names[item]=true end
+    for _,stack in ipairs(inventory) do names[stack.item]=true end
+    for item in pairs(names) do
+      local carried=crafting.plainCount(item)
+      if carried==nil then return nil end
+      ordinary[item]=carried+(supplies[item] and supplies[item].count or 0)
+      available[item]=math.max(0,ordinary[item]-storage.workshopReserve(item))
+    end
     local candidates=crafting.candidates(available)
     local chain,after={},available
-    if countItem("^crafting_table$")<=reserved then
+    if crafting.plainCount("crafting_table")<=storage.workshopReserve("crafting_table") then
       if #candidates==0 or #candidates>crafting.maxCandidates then return nil end
       local observation=lookupRecipe("crafting_table",candidates)
       if not observation or observation.complete==false or observation.remainders_reported~=true then return nil end
@@ -4449,18 +4459,43 @@ function crafting.ensureStation(supplies,followingPlan)
       if plan then chain,after=crafting.chain(plan,available,candidates,"crafting_table") else chain=nil end
       if not chain then return nil end
     end
-    after.crafting_table=(after.crafting_table or 0)-1
-    if followingPlan and not crafting.chain(followingPlan,after,candidates,followingPlan.item) then return nil end
+    if followingPlan then
+      -- Restore first from surplus. The requesting craft can still use its
+      -- own held inputs after those exact station material costs are removed.
+      local remaining={}
+      for item,n in pairs(after) do
+        local keep=math.max(storage.reserved(item,requestId),storage.requestedOutstanding(item,true,requestId))
+        remaining[item]=math.max(0,(ordinary[item] or 0)+n-(available[item] or 0)-keep)
+      end
+      remaining.crafting_table=math.max(0,(remaining.crafting_table or 0)-1)
+      if not crafting.chain(followingPlan,remaining,crafting.candidates(remaining),followingPlan.item) then return nil end
+    end
+    for _,step in ipairs(chain) do if step.table or step.gather then return nil end end
     for _,step in ipairs(chain) do
-      if step.table then return nil end
-      if not crafting.make(step.item,countItem("^"..step.item.."$")+step.batches*step.output_count,step,supplies) then return nil end
+      local target=countItem("^"..step.item.."$")+step.batches*step.output_count
+      if not crafting.make(step.item,target,step,supplies,nil,true,storage.workshopReserve,true) then return nil end
     end
     local entrance=workshop.entrance
     if entrance and not goTo(entrance.x+0.5,entrance.z+0.5,1.2) then return nil end
     if not goTo(cell.x+0.5,cell.z+0.5,1.8) then return nil end
     local site=Site.new()
     if not site:scan(cell.x-1,cell.y-1,cell.z-1,cell.x+1,cell.y+1,cell.z+1) then return nil end
-    if not placeAt(site,cell.x,cell.y,cell.z,"^crafting_table$") then return nil end
+    local slot=goalSkills.plainSlot("crafting_table")
+    if not slot then return nil end
+    local function verify(selected)
+      local target=inspectBlock(cell.x,cell.y,cell.z)
+      if not target or (target.block~="air" and target.block~="snow") then return false end
+      local spare=storage.workshopAvailable("crafting_table")
+      if not spare or spare<1 or edited() or me.slot~=selected then return false end
+      for _,stack in ipairs(inventory) do
+        if stack.slot==selected and stack.item=="crafting_table" then
+          local meta=tools.carried(stack)
+          return meta and meta.custom==false
+        end
+      end
+      return false
+    end
+    if not placeAt(site,cell.x,cell.y,cell.z,"^crafting_table$",{slot=slot,verify=verify}) then return nil end
     seen=inspectBlock(cell.x,cell.y,cell.z)
     if not seen or seen.block~="crafting_table" then return nil end
   end

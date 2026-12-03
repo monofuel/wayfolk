@@ -67,8 +67,9 @@ local oldComplete=recipes.paper.ingredients_complete
 recipes.paper.ingredients_complete=false
 assert(crafting.chain(shelfPlan,library,crafting.candidates(library),'bookshelf')==nil)
 recipes.paper.ingredients_complete=oldComplete
-local tools={spruce_log=2,cobblestone=2}
-steps,left=crafting.chain(crafting.plan(recipes.stone_hoe,1,tools,true,'stone_hoe'),tools,crafting.candidates(tools),'stone_hoe')
+local toolMaterials={spruce_log=2,cobblestone=2}
+steps,left=crafting.chain(crafting.plan(recipes.stone_hoe,1,toolMaterials,true,'stone_hoe'),
+  toolMaterials,crafting.candidates(toolMaterials),'stone_hoe')
 assert(#steps==3 and steps[1].item=='spruce_planks' and steps[2].item=='stick' and steps[3].item=='stone_hoe')
 assert(left.spruce_log==1 and left.spruce_planks==2 and left.stick==2 and left.cobblestone==0 and left.stone_hoe==1)
 local missing={spruce_log=2,cobblestone=7}
@@ -87,9 +88,17 @@ recipes.spruce_planks=recipe('spruce_planks',4,ingredient('spruce_log',1))
 recipes.crafting_table=recipe('crafting_table',1,ingredient('spruce_planks',4))
 memory.set('settlement',{buildings={workshop={furniture={{item='crafting_table',x=5,y=64,z=5}}}}})
 inventory={}
+tools.observe=function() return true end
+crafting.plainCount=function() return 0 end
 local following=crafting.plan(recipes.chest,1,{spruce_planks=8},true,'chest')
 following.item='chest'
-assert(crafting.ensureStation({spruce_planks={count=8}},following)==nil)
+local ok,stationResult=pcall(crafting.ensureStation,{spruce_planks={count=8}},following)
+assert(ok and not stationResult,'station preparation without enough output stock: '..tostring(stationResult))
+memory.set('building_edits',{cells={['5,64,5']='workshop|break|1'}})
+tools.observe=function() error('an edited station cell should refuse before supply preparation') end
+ok,stationResult=pcall(crafting.ensureStation,{spruce_planks={count=12}},following)
+assert(ok and not stationResult,'station preparation for an edited cell: '..tostring(stationResult))
+memory.set('building_edits',nil)
 local whole={spruce_log=3}
 local stationSteps,afterStation=crafting.chain(crafting.plan(recipes.crafting_table,1,whole,true,'crafting_table'),whole,crafting.candidates(whole),'crafting_table')
 afterStation.crafting_table=afterStation.crafting_table-1

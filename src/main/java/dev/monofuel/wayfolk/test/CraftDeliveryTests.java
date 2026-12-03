@@ -18,6 +18,100 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_craft_delivery")
 @PrefixGameTestTemplate(false)
 public class CraftDeliveryTests {
+    @GameTest(template = "empty16", timeoutTicks = 2600, batch = "craft_workshop_station")
+    public static void privateCraftRestoresTheOrdinaryWorkshopTable(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        WayfolkTests.floor(h);
+        var wood = new BlockPos(3, 1, 8);
+        var stone = new BlockPos(11, 1, 8);
+        var station = new BlockPos(7, 1, 6);
+        h.setBlock(wood, Blocks.CHEST);
+        h.setBlock(stone, Blocks.CHEST);
+        var woodStock = (Container) h.getBlockEntity(wood);
+        var namedPlanks = new ItemStack(Items.OAK_PLANKS, 8);
+        namedPlanks.setHoverName(Component.literal("Personal workshop planks"));
+        woodStock.setItem(0, namedPlanks.copy());
+        woodStock.setItem(1, new ItemStack(Items.OAK_PLANKS, 12));
+        var owner = NewOwnerWoodTests.player(h, "WorkshopCheck", new BlockPos(11, 1, 11));
+        var actor = owner.getUUID().toString();
+        String request = "Make one chest and put it in shared storage.";
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 6), WayfolkTests.normalPolicy("wait") + """
+            survival.poll=function() end
+            local normalDecide=decide
+            decide=function(key,instructions,options)
+              if key:match('^chat_route:') then on_decision(key,'task')
+              elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='chest',count=1}}})
+              else return normalDecide(key,instructions,options) end
+              return true
+            end
+            """);
+        var bot = Folks.get(name);
+        var inventory = bot.getInventory();
+        var namedTable = new ItemStack(Items.CRAFTING_TABLE);
+        namedTable.setHoverName(Component.literal("Personal crafting table"));
+        inventory.setItem(0, namedTable.copy());
+        inventory.setItem(1, new ItemStack(Items.CRAFTING_TABLE));
+        inventory.setItem(2, new ItemStack(Items.OAK_PLANKS, 4));
+        var cell = h.absolutePos(station);
+        h.runAfterDelay(3, () -> {
+            String setup = WayfolkTests.chestRegistration(h, "wood", wood) + WayfolkTests.chestRegistration(h, "stone", stone) + """
+                local s=settlement.get()
+                s.buildings.workshop={id='workshop',purpose='communal workshop',state='complete',
+                  furniture={{item='crafting_table',x=%d,y=%d,z=%d}}}
+                memory.set('settlement',s)
+                local due=tick+20000
+                memory.set('request_sequence',900)
+                memory.set('requests',{{id=900,kind='craft',status='blocked',blockedAt=tick,
+                  retryAt=due,retryClockTick=due,retryClock=wallClock()+1000,actor='%s',recipient='%s',
+                  outputs={{item='crafting_table',count=1,delivered=0,ingredientReserve={oak_planks=4}}}}})
+                memory.set('fixture_clock',memory.get('requests')[1].retryClock)
+                return true
+                """.formatted(cell.getX(), cell.getY(), cell.getZ(), actor, actor);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, setup)), "workstation fixture setup failed");
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), request, actor);
+        });
+
+        int[] generation = {-1};
+        h.onEachTick(() -> {
+            h.assertTrue(inventory.items.stream().anyMatch(stack -> ItemStack.matches(stack, namedTable)),
+                "restoring the crafting station consumed the named table");
+            if (generation[0] >= 0 && !WayfolkTests.reloaded(h, bot, generation[0])) return;
+            if (generation[0] < 0 && h.getBlockState(station).is(Blocks.CRAFTING_TABLE)) {
+                h.assertTrue(WayfolkTests.stored(h, stone, Items.CHEST) == 0, "request delivered before the workstation reload");
+                server.saveEverything(true, false, true);
+                generation[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "workstation reload did not start");
+                return;
+            }
+            String status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
+            if (status.equals("blocked")) h.fail("private workstation craft blocked: " + WayfolkTests.lua(name, "memory.get('requests')[2].error"));
+            if (!status.equals("done")) return;
+            h.assertTrue(generation[0] >= 0, "ordinary table was not observed before reload");
+            h.assertBlockPresent(Blocks.CRAFTING_TABLE, station);
+            h.assertTrue(WayfolkTests.count(name, Items.CRAFTING_TABLE) == 2 && WayfolkTests.count(name, Items.OAK_PLANKS) == 4
+                && WayfolkTests.stored(h, stone, Items.CHEST) == 1 && woodStock.getItem(1).isEmpty()
+                && ItemStack.matches(woodStock.getItem(0), namedPlanks), "table, planks and chest did not conserve");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local rows=memory.get('requests');local r=rows[2];local o=r.outputs[1];local other=rows[1]
+                local t=memory.get('crafting_table')
+                return #rows==2 and r.id==901 and r.actor=='%s' and r.recipient=='%s'
+                  and r.source.text=='%s' and o.item=='chest' and o.delivered==1 and o.count==1
+                  and t.x==%d and t.y==%d and t.z==%d and other.id==900 and other.status=='blocked'
+                  and other.retryClock==memory.get('fixture_clock') and other.outputs[1].ingredientReserve.oak_planks==4
+                  and other.outputs[1].delivered==0 and memory.get('__transfer')==nil
+                """.formatted(actor, actor, request, cell.getX(), cell.getY(), cell.getZ()))),
+                "private output, workshop or other accepted clock and custody changed");
+            System.out.println("PASS ordinary workshop table restored and one private chest delivered across native reload with named and reserved stock intact");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 2600, batch = "craft_legacy_torches")
     public static void privateTorchDeliveryRetainsOrdinaryReserveAcrossReload(GameTestHelper h) {
         var server = h.getLevel().getServer();

@@ -1228,7 +1228,7 @@ local function planCraft(request,output,needed,supplies)
       or "I couldn't confirm which of our supplies fit the recipe"
   elseif plan.table and not findCraftingTable() then
     plan.item=output.item
-    if not crafting.ensureStation(supplies,plan) then output.blocked="need a crafting table"; output.notice=CRAFT_NOTICES[output.blocked]; return nil end
+    if not crafting.ensureStation(supplies,plan,request.id) then output.blocked="need a crafting table"; output.notice=CRAFT_NOTICES[output.blocked]; return nil end
     return planCraft(request,output,needed,supplies)
   elseif #plan.missing>0 then
     -- An unavailable first recipe (for example bamboo sticks) must not hide
