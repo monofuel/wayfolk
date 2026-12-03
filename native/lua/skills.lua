@@ -1786,7 +1786,7 @@ function storage.smeltAvailable(item)
   return math.max(0,plain-storage.requestedOutstanding(item,true))
 end
 
-function storage.plainSmeltStack(item)
+function storage.plainStack(item)
   for _,stack in ipairs(inventory) do
     local meta=tools.carried(stack)
     if stack.item==item and stack.count>0 and meta and meta.custom==false then return stack end
@@ -1801,7 +1801,7 @@ function storage.depositCane(target,wanted)
     if total>=wanted then break end
     local observed,why=tools.observe()
     if not observed then return total,why end
-    local stack=storage.plainSmeltStack("sugar_cane")
+    local stack=storage.plainStack("sugar_cane")
     if not stack then return total,"cannot identify ordinary harvested cane for delivery; preserving custom items" end
     local batch=memory.get("sugar_cane_harvest")
     if not batch then return total,"the cane harvest receipt is unavailable" end
@@ -1819,7 +1819,7 @@ function storage.depositMetal(operation,target,item,count,slot)
     if total>=count then break end
     local available,reason=storage.smeltAvailable(item)
     if available==nil then return total,reason end
-    local chosen=storage.plainSmeltStack(item)
+    local chosen=storage.plainStack(item)
     if not chosen or available<=0 then break end
     local moved,why=storage.metalTransfer(operation,target,item,"deposit",math.min(count-total,available,chosen.count),slot,chosen.slot)
     total=total+moved

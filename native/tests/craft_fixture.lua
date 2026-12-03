@@ -46,8 +46,17 @@ interactBlock=function(action,x,y,z,request)
   assert(action=='transfer' and request.direction=='deposit')
   local c=chestAt(x,y,z)
   if c.full then return {ok=true,moved=0} end
-  local moved=math.min(request.count,countItem('^'..request.item..'$'))
-  carry(request.item,-moved)
+  local moved=0
+  assert(not request.requirePlain or request.fromSlot~=nil,'ordinary transfer needs a source slot')
+  for i,stack in ipairs(inventory) do
+    if stack.item==request.item and (request.fromSlot==nil or stack.slot==request.fromSlot) then
+      if request.requirePlain and stack.custom then return nil,'the selected ordinary source changed' end
+      moved=math.min(request.count,stack.count)
+      stack.count=stack.count-moved
+      if stack.count==0 then table.remove(inventory,i) end
+      break
+    end
+  end
   c.items[request.item]=(c.items[request.item] or 0)+moved
   return {ok=true,moved=moved}
 end

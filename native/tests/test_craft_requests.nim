@@ -268,6 +268,8 @@ check("memory.get('requests')[1].outputs[1].recipe", "minecraft:compass")
 let blockedNotice = evalLua("Probe", "said[#said]")
 doAssert "compass" in blockedNotice and "clock" in blockedNotice and "torch" notin blockedNotice, blockedNotice
 
+# Older saved orders retained only the total starting stock.
+lua("local rows=memory.get('requests'); for _,o in ipairs(rows[1].outputs) do o.plainBaseline=nil end; memory.set('requests',rows)")
 requestCheckpoint()
 step()
 let snapshot = policy.exportState()

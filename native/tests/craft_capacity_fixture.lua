@@ -70,12 +70,17 @@ interactBlock=function(action,x,y,z,request)
   local c=chestAt(x,y,z)
   local moved=0
   sorted()
+  assert(not request.requirePlain or request.fromSlot~=nil,'ordinary transfer needs a source slot')
   while moved<request.count and (c.capacity or 1e9)>0 do
-    local source
-    for _,s in ipairs(inventory) do if s.item==request.item then source=s; break end end
+    local source,index
+    for i,s in ipairs(inventory) do
+      if s.item==request.item and (request.fromSlot==nil or s.slot==request.fromSlot) then source,index=s,i;break end
+    end
     if not source then break end
+    if request.requirePlain and source.own then return nil,'the selected ordinary source changed' end
     if source.own then ownDelivered=true end
-    carry(request.item,-1)
+    source.count=source.count-1
+    if source.count==0 then table.remove(inventory,index) end
     c.items[request.item]=(c.items[request.item] or 0)+1
     c.capacity=c.capacity and c.capacity-1
     moved=moved+1

@@ -1160,28 +1160,6 @@ local function craftNotice(request)
   return table.concat(text,"; ").."."
 end
 
-local function deliverCrafted(request,index,limit)
-  local output=request.outputs[index]
-  local category=storage.category(output.item) or "inbox"
-  local reason
-  local goal=output.delivered+limit
-  for _,chest in ipairs(storage.chests(category)) do
-    if output.delivered<goal then
-      local _,error=jobs.transfer("request_delivery",chest,output.item,"deposit",goal-output.delivered,nil,
-        {id=request.id,output=index,delivered=output.delivered})
-      request=loadRequest(request.id)
-      output=request.outputs[index]
-      if error then reason=error end
-      if memory.get("__transfer") then break end
-    end
-  end
-  if output.delivered<goal then
-    output.blocked=reason or storage.labels[category].." storage is missing, full or unreachable"
-    output.notice="the "..storage.labels[category].." chest is missing, full or out of reach"
-  end
-  return request
-end
-
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
 local function planCraft(request,output,needed,supplies)
@@ -1372,6 +1350,13 @@ local function craftRequestJob(request)
     if not output.unsupported and output.delivered<output.count then
       local pattern="^"..output.item.."$"
       if not output.craftTarget then
+        local plain=tools.observe() and crafting.plainCount(output.item)
+        if not plain then
+          output.blocked="carried output metadata is unavailable"
+          output.notice="I couldn't check the items I already carry"
+          goto nextOutput
+        end
+        output.plainBaseline=plain
         output.craftTarget=countItem(pattern)+output.count-output.delivered
         output.planDelivered=output.delivered
         saveRequest(request)
@@ -1420,7 +1405,7 @@ local function craftRequestJob(request)
         if deliverable>0 and not output.unsupported then
           local craftBlocker,craftNotice=output.blocked,output.notice
           output.blocked,output.notice=nil,nil
-          request=deliverCrafted(request,index,deliverable)
+          request=goalSkills.deliverCrafted(request,index,deliverable,loadRequest)
           output=request.outputs[index]
           if not output.blocked and not (FULL_INVENTORY[craftBlocker] and output.delivered>delivered) then
             output.blocked,output.notice=craftBlocker,craftNotice
@@ -1431,6 +1416,7 @@ local function craftRequestJob(request)
         if countItem(pattern)==before and output.delivered==delivered then break end
       end
     end
+    ::nextOutput::
   end
   local finished,delivered,blocker=true,false,nil
   for _,output in ipairs(request.outputs) do

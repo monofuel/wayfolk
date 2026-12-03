@@ -1808,6 +1808,40 @@ function goalSkills.portalObsidian(request,needed)
   return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')
 end
 
+function goalSkills.deliverCrafted(request,index,limit,loadRequest)
+  local output=request.outputs[index]
+  local category=storage.category(output.item) or "inbox"
+  local reason
+  local goal=output.delivered+limit
+  local floor=output.plainBaseline or output.craftTarget-output.count+output.planDelivered
+  local function available()
+    local plain=tools.observe() and crafting.plainCount(output.item)
+    return plain and plain-floor or 0
+  end
+  for _,chest in ipairs(storage.chests(category)) do
+    for _=1,36 do
+      if output.delivered>=goal then return request end
+      local spare=available()
+      local stack=storage.plainStack(output.item)
+      if not stack or spare<=0 then reason="cannot verify ordinary crafted output";break end
+      local amount=math.min(goal-output.delivered,spare,stack.count)
+      local moved,error=jobs.transfer("request_delivery",chest,output.item,"deposit",amount,nil,
+        {id=request.id,output=index,delivered=output.delivered},stack.slot,true,
+        function() return available()>=amount,"the ordinary crafted output changed" end)
+      request=loadRequest(request.id)
+      output=request.outputs[index]
+      if error then reason=error end
+      if moved==0 or memory.get("__transfer") then break end
+    end
+    if memory.get("__transfer") then break end
+  end
+  if output.delivered<goal then
+    output.blocked=reason or storage.labels[category].." storage is missing, full or unreachable"
+    output.notice="the "..storage.labels[category].." chest is missing, full or out of reach"
+  end
+  return request
+end
+
 -- Prepare observed missing recipe inputs through owned furnace/acquisition
 -- skills. They remain prerequisites of the same finished-output receipt.
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
