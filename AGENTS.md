@@ -14,18 +14,6 @@ paused development or authorize new gameplay orders.
   never grants or denies access. An ordinary chest works without setup. Use
   normal Minecraft access and respect restrictions the game or server actually
   enforces. If the destination is ambiguous, ask which chest, not how to register it.
-- **Stock questions read the server, not the bot's address book.** On the
-  server, count the requested item in ordinary chests in the relevant loaded
-  area, including unlabeled chests the bot has never seen. Do not narrow an
-  item count to a matching chest category: wheat in a chest labeled Tools is
-  still wheat. Count a double chest once. Don't make the bot walk over or look
-  at a chest just to count its contents. This is a read, not a transfer.
-- Give the count and, when needed, the actual scope: "554 wheat in nearby
-  chests." If the read is incomplete, say why in Minecraft terms (for example,
-  the requested chest's chunk isn't loaded). Don't call a chest "untracked" or
-  omit it because it isn't in memory. If an internal query limit stops the
-  survey, continue it in bounded batches where practical; don't turn the limit
-  into setup the player has to do or report a partial count as the total.
 - For a transfer, match the requested chest, item and quantity, confirm the
   actual result, and leave unrelated containers and items alone. Don't let a
   read-only question start a job. Keep exact transfer and recovery checks; those
@@ -35,9 +23,7 @@ paused development or authorize new gameplay orders.
   agent skills that require the old layer are stale, not reasons to restore it.
 - When changing storage, verify that a request to deliver an item to a normal
   chest works with no prior interaction, sign or setup and leaves a neighboring
-  chest untouched. For "How much wheat do we have?", put wheat in a labeled
-  chest and in a never-seen unlabeled chest in loaded chunks. The answer must
-  include both, change neither, and require no setup.
+  chest untouched. A read-only count must leave both chests untouched.
 
 ## Scope and layout
 
