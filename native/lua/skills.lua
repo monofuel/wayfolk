@@ -1771,9 +1771,11 @@ function storage.metalTransfer(operation,target,item,direction,count,slot,fromSl
       if request.id==batch.requestId then delivered=request.delivered or 0 end
     end
   end
+  local verify
+  if operation=="load" or operation=="fuel" then verify=function() return storage.checkMetalFuel(target) end end
   return jobs.transfer("metal",target,item,direction,count,slot,
     {operation=operation,remaining=batch.remaining,collected=batch.collected or 0,
-      inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true)
+      inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true,verify)
 end
 
 function storage.smeltAvailable(item)
@@ -1847,7 +1849,10 @@ function storage.checkMetalFuel(furnace)
   local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
   if not seen then return nil,reason or "cannot inspect furnace fuel" end
   local fuel
-  for _,stack in ipairs(seen.items or {}) do if stack.slot==1 then fuel=stack end end
+  for _,stack in ipairs(seen.items or {}) do
+    if stack.slot==0 and stack.custom~=false then return nil,storage.protectedFurnaceInput end
+    if stack.slot==1 then fuel=stack end
+  end
   if fuel and fuel.custom~=false then return nil,"the furnace has custom or unverified fuel; I left it in place" end
   return seen,nil,fuel
 end

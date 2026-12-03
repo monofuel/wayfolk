@@ -1737,6 +1737,7 @@ function smeltSuppliedMetals(wantedOutput, requestId,n)
       if existingFuel and existingFuel.custom~=false then return false,"the furnace has custom or unverified fuel; I left it in place" end
       local item,amount
       if input then
+        if input.custom~=false then return false,storage.protectedFurnaceInput end
         if not storage.metalRecipes[input.item] then return false,"the furnace is already processing another material" end
         if wantedOutput and storage.metalRecipes[input.item]~=wantedOutput then
           return false,"the furnace is processing a different metal"
@@ -1846,7 +1847,10 @@ function smeltSuppliedMetals(wantedOutput, requestId,n)
     seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
     if not seen then return false,reason end
     for _,stack in ipairs(seen.items or {}) do
-      if stack.slot==0 and not batch.startup and stack.item~=batch.input then return false,"the furnace input changed during metal smelting" end
+      if stack.slot==0 and not batch.startup then
+        if stack.custom~=false then return false,storage.protectedFurnaceInput end
+        if stack.item~=batch.input then return false,"the furnace input changed during metal smelting" end
+      end
       if stack.slot==2 then
         if stack.item~=batch.output then return false,"the furnace output changed during metal smelting" end
         local moved,error=metalTransfer("collect",furnace,batch.output,"withdraw",math.min(stack.count,batch.remaining),2)

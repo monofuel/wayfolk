@@ -254,13 +254,17 @@ function jobs.resolveTransfer()
   return true,moved
 end
 
-function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot,requirePlain)
+function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot,requirePlain,verify)
   if count<=0 then return 0 end
   assert(direction=="deposit" or direction=="withdraw","invalid container transfer direction")
   assert(jobs.transfers[handler],"unregistered container transfer handler")
   local resolved,reason=jobs.resolveTransfer()
   if not resolved then return 0,reason end
   if not approachContainer(target.x,target.y,target.z) then return 0,"cannot reach storage" end
+  if verify then
+    local ok,why=verify()
+    if not ok then return 0,why end
+  end
   local receipt={schema=1,handler=handler,target=target,item=item,direction=direction,
     count=math.min(64,count),slot=slot,fromSlot=fromSlot,requirePlain=requirePlain,payload=payload or {},beforeHave=countItem("^"..item.."$")}
   memory.set("__transfer",receipt)
@@ -3447,6 +3451,7 @@ end
 
 -- Shared stock observations and staged workshop supplies.
 storage = {}
+storage.protectedFurnaceInput = "the furnace has custom or unverified input; I left it in place"
 
 function storage.sources(category, views)
   local list,seen={},{}
