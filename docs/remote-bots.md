@@ -21,7 +21,9 @@ For example, generate one with `openssl rand -hex 32` and substitute it below.
 ```
 
 Use fresh, unowned Minecraft names and keep the file private. With no file,
-Wayfolk starts normally without the endpoint. The listener binds to loopback.
+Wayfolk starts normally without the endpoint. The listener binds to the JVM's
+loopback address. Use `http://[::1]:8787` for `WAYFOLK_REMOTE_URL` if the listener
+uses IPv6 loopback.
 For a separate controller host, use a loopback tunnel or a TLS reverse proxy
 with request and connection limits. The proxy only needs to route `/v1/bots/`.
 Direct Minecraft gameplay still uses the normal server connection.
