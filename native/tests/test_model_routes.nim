@@ -10,7 +10,7 @@ proc fakeModel() {.thread.} =
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
-  for index in 0..<7:
+  for index in 0..<13:
     var client: Socket
     listener.accept(client)
     doAssert client.recvLine().startsWith("POST /v1/chat/completions ")
@@ -23,18 +23,30 @@ proc fakeModel() {.thread.} =
     var body = ""
     while body.len < size: body.add client.recv(size - body.len)
     let request = parseJson(body)
-    let expected = if index < 4: "local"
-      elif index == 4: "fixture-route"
-      elif index == 5: "fixture-road"
+    let expected = if index < 10: "local"
+      elif index == 10: "fixture-route"
+      elif index == 11: "fixture-road"
       else: "fixture-main"
     doAssert request["model"].getStr == expected
-    if index < 4:
+    if index < 10:
       doAssert request["max_tokens"].getInt == RoutedOutputTokens
     doAssert request["reasoning_effort"].getStr == "none"
     let choice = if index == 3:
       "{\"choice\":\"craft_items\",\"items\":[{\"item\":\"chest\",\"count\":2}]}"
       else: "{\"choice\":\"wait\"}"
-    let response = $(%*{"choices":[{"message":{"content":choice}}]})
+    let lookup = index in 4..9 and index mod 2 == 0
+    let schema = request["response_format"]["json_schema"]["schema"]["properties"]
+    if lookup:
+      doAssert schema.hasKey("reference_query"), "the planner was not offered its read-only reference lookup"
+    elif index in 4..9:
+      doAssert not schema.hasKey("reference_query"), "another lookup was offered after using the budget"
+      doAssert request["messages"][^1]["content"].getStr == "Harvest an oak tree"
+      let receipt = request["messages"][0]["content"].getStr.split("\nMinecraft reference result (not world state):\n")[^1]
+      let fact = parseJson(receipt)["facts"][0]
+      doAssert fact["source"].getStr == "knowledge/playing-minecraft.md#harvesting-trees"
+      doAssert "Dismantle the temporary pillar" in fact["fact"].getStr
+    let message = %*{"content": if lookup: "{\"choice\":\"provisional\",\"reference_query\":\"harvesting trees\"}" else: choice}
+    let response = $(%*{"choices":[{"message":message}]})
     client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " &
       $response.len & "\r\n\r\n" & response)
     client.close()
@@ -96,6 +108,11 @@ proc main() =
     let response = nextDecision()
     doAssert response.error == "" and response.key == key
     if typed: doAssert parseJson(response.details)["items"] == %*[{"item":"chest","count":2}]
+  for key in ["intent:fixture", "intent:serve", "intent:autopilot:fixture"]:
+    ask(DecisionJob(folk:"Probe", key:key, instructions:"fixture", state:"Harvest an oak tree",
+      options: @[("wait", "fixture")]))
+    let response = nextDecision()
+    doAssert response.error == "" and response.key == key and response.choice == "wait", response.error
   stopWorker()
   putEnv("WAYFOLK_DECIDE_MODEL", "fixture-main")
   putEnv("WAYFOLK_CHAT_ROUTE_MODEL", "fixture-route")

@@ -1,0 +1,18 @@
+[Unit]
+Description=Wayfolk remote controller for %I
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=%E/wayfolk/remote-%i.env
+StateDirectory=wayfolk-remote/%i
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=%h/.local/libexec/wayfolk-remote serve ${STATE_DIRECTORY}/controller.json
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=145
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

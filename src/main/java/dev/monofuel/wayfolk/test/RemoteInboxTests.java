@@ -45,7 +45,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public final class RemoteInboxTests {
     static final String BOT = "RemoteCrafter";
-    private static final String PUBLIC = "A good day to build.";
+    private static final String REFERENCE_QUESTION = "How do half-height slab steps work?";
+    private static final String PUBLIC = "A bottom slab makes a half-block step.";
     private static final String PRIVATE = "A sprig of rosemary.";
     private static final String RECALL = "Rosemary, as you mentioned.";
     private static final String GOAL = "Please make one crafting table.";
@@ -97,11 +98,15 @@ public final class RemoteInboxTests {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 if (body.contains("stale request")) failure.set("cold start interpreted old inbox traffic");
                 if (body.contains(GOAL)) craftDecisions.incrementAndGet();
-                String decision = body.contains(GOAL)
+                var decision = JsonParser.parseString(body.contains(GOAL)
                     ? "{\"choice\":\"craft_items\",\"items\":[{\"item\":\"crafting_table\",\"count\":1}]}"
-                    : "{\"choice\":\"chat\",\"items\":[]}";
+                    : "{\"choice\":\"chat\",\"items\":[]}").getAsJsonObject();
+                var fields = JsonParser.parseString(body).getAsJsonObject().getAsJsonObject("response_format")
+                    .getAsJsonObject("json_schema").getAsJsonObject("schema").getAsJsonObject("properties");
+                if (fields.has("name")) decision.addProperty("name", "");
+                if (fields.has("structure")) decision.add("structure", com.google.gson.JsonNull.INSTANCE);
                 var message = new JsonObject();
-                message.addProperty("content", decision);
+                message.addProperty("content", decision.toString());
                 respond(exchange, "{\"choices\":[{\"message\":" + message + "}]}");
             }
         });
@@ -109,7 +114,29 @@ public final class RemoteInboxTests {
             try (exchange) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 String line = PUBLIC;
-                if (body.contains("What's that herb again?")) {
+                if (body.contains(REFERENCE_QUESTION)) {
+                    var request = JsonParser.parseString(body).getAsJsonObject();
+                    var tools = request.getAsJsonArray("tools");
+                    if (tools == null || tools.size() != 1
+                            || !tools.get(0).getAsJsonObject().get("name").getAsString().equals("lookup_minecraft_fact")) {
+                        failure.set("remote chat must see the Minecraft reference, not server world tools");
+                    } else {
+                        var input = request.getAsJsonArray("input");
+                        var last = input.get(input.size() - 1).getAsJsonObject();
+                        if (!last.get("type").getAsString().equals("function_call_output")) {
+                            respond(exchange, """
+                                {"output":[{"type":"function_call","name":"lookup_minecraft_fact",
+                                "call_id":"slab-note","arguments":"{\\"query\\":\\"half-height slab steps\\"}"}]}
+                                """);
+                            return;
+                        }
+                        var reference = JsonParser.parseString(last.get("output").getAsString()).getAsJsonObject();
+                        if (!reference.get("known").getAsBoolean()
+                                || !last.get("output").getAsString().contains("knowledge/playing-minecraft.md#slabs-torches-and-snow")) {
+                            failure.set("remote chat did not get the checked-in slab note");
+                        }
+                    }
+                } else if (body.contains("What's that herb again?")) {
                     if (!body.contains(PRIVATE)) failure.set("private conversation was lost across controller restart");
                     line = RECALL;
                 } else if (body.contains("private herb")) {
@@ -150,7 +177,7 @@ public final class RemoteInboxTests {
                     }
                     case 1 -> {
                         if (!journal.has("inbox")) return;
-                        ReloadCoordinator.chat(alice.getId(), alice.getGameProfile().getName(), BOT + ", hello there!",
+                        ReloadCoordinator.chat(alice.getId(), alice.getGameProfile().getName(), BOT + ", " + REFERENCE_QUESTION,
                             alice.getUUID().toString());
                         stage[0]++;
                     }

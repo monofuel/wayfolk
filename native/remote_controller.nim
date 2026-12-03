@@ -137,11 +137,17 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
   ## Structured capability selection. Returns empty lua with a scope reason when
   ## nothing safe can be issued; never reinterprets as a different goal.
   decide.ask DecisionJob(folk: bot, key: "intent:serve", state: m.text, itemSlots: MaxCraftOutputs,
+    nameField: true, structureField: true,
     instructions: "Choose the capability that matches the player's whole request. chat: conversation or a question with no world action. " &
       "craft_items: craft exact ordinary vanilla item IDs and quantities the player named. gather_wood: collect one vanilla log type and exact quantity for shared Wood storage. " &
+      "mine_ore: mine the named fresh drops, such as diamond or raw_iron, in the bot's area and store the actual drops. Use 8 only if no quantity was requested. " &
+      "build_structure: build the requested shape with the exact stated dimensions and one material item; a pyramid without dimensions uses a 5 by 5 base and height 3. " &
+      "Use structure=null for other actions. Use name only for a separately named site or destination; otherwise name is empty and the server handles the player's observed position or typed coordinates. " &
       "Never invent items or quantities, never substitute an output. If the request needs anything else, use unsupported with items=[].",
     options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the named items"),
-      ("gather_wood", "Collect and deliver logs to Wood storage"), ("unsupported", "A different or underspecified outcome")])
+      ("gather_wood", "Collect and deliver logs to Wood storage"), ("mine_ore", "Mine fresh drops and store them"),
+      ("build_structure", "Build a pyramid, platform or wall at the original site"),
+      ("unsupported", "A different or underspecified outcome")])
   let deadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
   while getMonoTime() < deadline and not stopRequested:
     for answer in decide.poll():
@@ -151,7 +157,7 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
       of "chat":
         folks.restoreConversation(bot, m.recipient, state.conversation(m.recipient))
         folks.reply(bot, "", message = m.text, includeStatus = false, recipient = m.recipient,
-          actor = m.actor, speaker = m.sender)
+          actor = m.actor, speaker = m.sender, referenceOnly = true)
         let replyDeadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
         while getMonoTime() < replyDeadline and not stopRequested:
           if folks.pendingReplies() > 0:
@@ -167,9 +173,35 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
       of "gather_wood":
         let lua = woodPlan(details)
         return (lua, if lua == "": "wood request needs one log type and quantity" else: "gather_wood", "")
+      of "mine_ore":
+        let lua = minePlan(details)
+        return (lua, if lua == "": "could not confirm the requested resource, quantity and mining site" else: "mine_ore", "")
+      of "build_structure":
+        let lua = structurePlan(details)
+        return (lua, if lua == "": "could not confirm the original building dimensions, material and site" else: "build_structure", "")
       else: return ("", "this request needs a capability the controller does not yet offer", "")
     sleep(50)
   raise newException(IOError, "the configured decision service did not return before its deadline")
+
+const MemoryHint = "Only memory tools exist in this conversation; you cannot observe the world, positions or inventories. " &
+  "This controller has no server-authenticated speaker coordinates, so a place-relative memory (here, this spot) is unsupported; " &
+  "say so instead of guessing. Use only the memory tool results to state what changed."
+
+proc memoryReply(bot: string, m: InboxMessage, state: JsonNode, intent: string): string =
+  ## One bounded memory-only turn through the shared chat loop. Mutation is
+  ## confirmed only by a tool result inside folks; text alone changes nothing.
+  folks.restoreConversation(bot, m.recipient, state.conversation(m.recipient))
+  folks.reply(bot, MemoryHint, message = m.text, includeStatus = false, requireObservation = true,
+    recipient = m.recipient, actor = m.actor, memoryAccess = memoryAccess(intent), speaker = m.sender,
+    memoryOnly = true)
+  let deadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
+  while getMonoTime() < deadline and not stopRequested:
+    if folks.pendingReplies() > 0:
+      let r = folks.takeReply()
+      if r.isError: raise newException(IOError, "memory reply failed")
+      return r.text
+    sleep(50)
+  raise newException(IOError, "memory reply did not return before its deadline")
 
 proc settle(state: JsonNode, outcome: JsonNode) =
   let job = state["job"]
@@ -208,7 +240,10 @@ proc serve(controller: Controller, path: string, state: JsonNode) =
   if not state.hasKey("history"): state["history"] = newJArray()
   if not state.hasKey("pending"): state["pending"] = newJArray()
   decide.start()
-  folks.start(dumpDir = path.absolutePath.parentDir / "remote-chat")
+  let memoryDir = path.absolutePath.parentDir / "remote-memory"
+  createDir(memoryDir)
+  setFilePermissions(memoryDir, {fpUserRead, fpUserWrite, fpUserExec})
+  folks.start(dumpDir = path.absolutePath.parentDir / "remote-chat", memoryDir = memoryDir)
   folks.addFolk(controller.bot)
   defer:
     decide.requestStop()
@@ -250,7 +285,13 @@ proc serve(controller: Controller, path: string, state: JsonNode) =
         connected = true
         report(state, "connected")
       let job = state{"job"}
-      if not job.isNil and job.kind == JObject and not job{"settled"}.getBool:
+      if not job.isNil and job.kind == JObject and not job{"settled"}.getBool and
+          job.hasKey("memory") and job["lua"].getStr == "":
+        # A crash after the durable marker never re-runs the mutation.
+        settle(state, %*{"state": "unknown", "reason": "memory turn was interrupted; recall to check it"})
+        save(path, state)
+        report(state, "settled")
+      elif not job.isNil and job.kind == JObject and not job{"settled"}.getBool:
         let outcome = controller.restoreOrRead(path, state, job, session)
         if outcome.settled:
           settle(state, outcome)
@@ -260,6 +301,23 @@ proc serve(controller: Controller, path: string, state: JsonNode) =
           raise newException(IOError, "receipt persistence failed; this job requires reconciliation")
       elif state["pending"].len > 0:
         let m = state["pending"][0].toMessage
+        let intent = if m.session == session: memoryIntent(m) else: ""
+        if intent != "":
+          state["pending"].elems.delete(0)
+          state["job"] = %*{"id": newId(), "session": m.session, "message": %m, "lua": "", "reply": "",
+            "scope": "memory", "memory": intent, "created": epochTime().int, "submitted": false}
+          save(path, state)
+          let reply = memoryReply(controller.bot, m, state, intent)
+          let job = state["job"]
+          job["reply"] = %reply
+          job["lua"] = %sayPlan(reply)
+          if job["lua"].getStr == "":
+            settle(state, %*{"state": "not_admitted", "reason": "memory reply could not be spoken"})
+          save(path, state)
+          report(state, "accepted")
+          attempt = 0
+          sleep(1000)
+          continue
         let (lua, scope, reply) =
           if m.session == session: classify(controller.bot, m, state)
           else: ("", "the original player message belongs to a previous server session", "")

@@ -21,6 +21,7 @@ build
 eclipse
 run
 chat-dumps
+/minecraft-wiki/
 
 # Files from Forge MDK
 forge*changelog.txt

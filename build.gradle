@@ -265,6 +265,7 @@ tasks.named('processResources') {
 // .so is bundled into the jar under natives/.
 def buildNative = tasks.register('buildNative', Exec) {
     inputs.dir 'native'
+    inputs.files fileTree('knowledge') { include '*.md' }
     inputs.dir '../genny/src'
     outputs.dir 'build/reload-v1'
     outputs.dir 'build/genny'
@@ -312,6 +313,7 @@ tasks.named('compileJava') { dependsOn buildNative }
 // The same policy engine, with separate JNI bindings/state for the local player.
 def buildAutopilotNative = tasks.register('buildAutopilotNative', Exec) {
     inputs.dir 'native'
+    inputs.files fileTree('knowledge') { include '*.md' }
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_autopilot.so'
     outputs.dir 'build/genny-autopilot'
@@ -1030,6 +1032,7 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
 
 tasks.register('buildRemoteController', Exec) {
     inputs.dir 'native'
+    inputs.files fileTree('knowledge') { include '*.md' }
     outputs.file 'build/wayfolk-remote'
     commandLine 'nim', 'c', '-d:release', '-o:build/wayfolk-remote', 'native/remote_controller.nim'
 }

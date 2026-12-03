@@ -26,6 +26,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.storage.LevelResource;
 
@@ -37,7 +38,7 @@ public final class RemoteBots implements AutoCloseable {
     private static final int MAX_MESSAGES = 16;
     private static RemoteBots installed;
 
-    private record InboxEvent(long id, String sender, String actor, String recipient, String text) {
+    private record InboxEvent(long id, String sender, String actor, String recipient, String text, BlockPos position) {
         JsonObject json() {
             var event = new JsonObject();
             event.addProperty("id", id);
@@ -46,6 +47,13 @@ public final class RemoteBots implements AutoCloseable {
             event.addProperty("actor", actor);
             event.addProperty("recipient", recipient);
             event.addProperty("authority", "unowned");
+            if (position != null) {
+                var observed = new JsonObject();
+                observed.addProperty("x", position.getX());
+                observed.addProperty("y", position.getY());
+                observed.addProperty("z", position.getZ());
+                event.add("position", observed);
+            }
             return event;
         }
     }
@@ -210,8 +218,13 @@ public final class RemoteBots implements AutoCloseable {
 
     private static void append(Bot bot, String sender, String actor, String recipient, String text) {
         if (!bot.online || text.isBlank() || text.length() > 1024 || actor.isEmpty()) return;
+        var folk = Folks.get(bot.name);
+        if (folk == null || !actor.matches("[0-9a-fA-F-]{36}")) return;
+        var player = folk.server.getPlayerList().getPlayer(UUID.fromString(actor));
+        if (player == null || player instanceof FolkPlayer || !player.getGameProfile().getName().equals(sender)) return;
+        BlockPos position = player.level() == folk.level() && player.onGround() ? player.blockPosition() : null;
         if (bot.messages.size() == MAX_MESSAGES) bot.messages.removeFirst();
-        bot.messages.addLast(new InboxEvent(++bot.messageSequence, sender, actor, recipient, text));
+        bot.messages.addLast(new InboxEvent(++bot.messageSequence, sender, actor, recipient, text, position));
     }
 
     private static void refresh(Bot bot, FolkPlayer player) {

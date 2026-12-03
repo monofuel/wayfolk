@@ -5557,7 +5557,98 @@ function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
   return receipt
 end
 
+-- Record a remote call as the single owned request with its event route.
+local function remoteRequest(batch,save,request)
+  local event=batch.event or {}
+  local id=(memory.get("request_sequence") or 0)+1
+  request.id,request.status,request.sender,request.actor,request.recipient=id,"queued",event.sender or me.name,event.actor,event.recipient
+  memory.set("request_sequence",id)
+  memory.set("requests",{request})
+  batch.request,batch.keepRequest=id,true
+  save(batch)
+end
+
+function goalSkills.requestId(record)
+  if not record then return nil end
+  if record.kind=="request" then return record.payload and record.payload.id end
+  if record.kind=="remote" then
+    local batch=memory.get("__remote_batch")
+    return batch and batch.request
+  end
+end
+
+local function runRemoteRequest(batch,runRequest,loadRequest,retry)
+  while true do
+    runRequest({id=batch.request})
+    local request=assert(loadRequest(batch.request))
+    if request.status~="blocked" or not retry(request) or not request.retryAt or request.retryAt>=batch.deadline then
+      return request
+    end
+    waitTicks(math.max(1,request.retryAt-tick))
+  end
+end
+
+-- A remote mine call reuses implicit bounded discovery from the current
+-- area: no stated site, ore block or substitution. Only stored drops count.
+function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
+  local receipt={skill=step.skill,item=step.item,count=0,destination=storage.category(step.item) or "inbox",ok=false}
+  if not batch.request then
+    local family=mining.kinds[step.item]
+    local why=goalSkills.remoteMiningCheck(batch.event,step)
+    if why or not family or mining.unit(step.item)~="items" then
+      receipt.reason=why or "mine takes a mined drop such as raw_iron, coal or diamond"
+      return receipt
+    end
+    if #storage.chests(receipt.destination)==0 then storage.discoverLabels() end
+    remoteRequest(batch,save,{kind="mine_ore",item=step.item,family=family,count=step.count,unit="items",autoDiscover=true,
+      target={x=me.x,y=me.y,z=me.z},placeName="a safely reached source",locationSource="autonomous resource search",minedBlocks=0,yield={},stored={}})
+  end
+  local request=runRemoteRequest(batch,runRequest,loadRequest,function(r)
+    return r.error=="bounded resource work segment ended" and r.noProgress==0
+  end)
+  receipt.count=(request.stored or {})[step.item] or 0
+  receipt.ok=request.status=="done" and receipt.count>=step.count
+  receipt.reason=request.error or (not receipt.ok and "the mined drops were not confirmed in storage" or nil)
+  batch.keepRequest=not receipt.ok
+  return receipt
+end
+
+-- A remote structure uses the accepted geometry at its explicit origin and
+-- the shared ordinary-material executor; it never moves to another site.
+function goalSkills.remoteStructure(step,batch,runRequest,loadRequest,save)
+  local spec={shape=step.shape,width=step.width,height=step.height,depth=step.depth}
+  local receipt={skill=step.skill,shape=step.shape,material=step.material,placed=0,ok=false}
+  if not batch.request then
+    local cells,why=goalSkills.geometry(spec)
+    local outputs,unknown,excessive=crafting.requested({items={{item=step.material,count=1}}})
+    if not cells or #unknown>0 or #excessive>0 or #outputs~=1 or outputs[1].item~=step.material then
+      receipt.reason=why or "the requested building material could not be confirmed"
+      return receipt
+    end
+    local target,reason
+    if step.x then target={x=step.x,y=step.y,z=step.z} else target,reason=goalSkills.remoteBuildTarget(batch.event) end
+    if not target then receipt.reason=reason;return receipt end
+    remoteRequest(batch,save,{kind="structure",structure=spec,material=step.material,target=target})
+  end
+  local request=runRemoteRequest(batch,runRequest,loadRequest,function(r)
+    return r.error=="some cobblestone is ready at the building site; more exposed stone is still needed"
+  end)
+  local plan=request.structurePlan
+  receipt.placed,receipt.needed=plan and plan.placed or 0,plan and #plan.cells or nil
+  receipt.ok=request.status=="done"
+  receipt.reason=request.error or (not receipt.ok and "the structure was not confirmed" or nil)
+  batch.keepRequest=not receipt.ok
+  return receipt
+end
+
 function goalSkills.remotePartial(step,request)
+  if step.skill=="mine" then
+    return {skill=step.skill,item=step.item,count=(request.stored or {})[step.item] or 0,destination=storage.category(step.item) or "inbox",ok=false}
+  end
+  if step.skill=="build_structure" then
+    local plan=request.structurePlan
+    return {skill=step.skill,shape=step.shape,material=step.material,placed=plan and plan.placed or 0,needed=plan and #plan.cells or nil,ok=false}
+  end
   if step.skill=="craft" then
     local output=request.outputs[1]
     return {skill=step.skill,item=step.item,count=output.delivered,destination=storage.category(step.item) or "inbox",ok=false}

@@ -2273,7 +2273,7 @@ local function mineRequestJob(request)
   -- The same owned checkpoint retains its starting counts across reload;
   -- a genuinely new job takes a fresh baseline, never crediting old openings.
   local job=memory.get("__job")
-  local startProgress=job and job.kind=="request" and job.payload and job.payload.id==request.id and
+  local startProgress=goalSkills.requestId(job)==request.id and
     type(job.plan)=="table" and job.plan.mining==request.id and job.plan.mineStart
   if type(startProgress)~="table" or type(startProgress.blocks)~="number" or not math.tointeger(startProgress.blocks) or
       startProgress.blocks<0 or type(startProgress.opened)~="number" or not math.tointeger(startProgress.opened) or startProgress.opened<0 then
@@ -3728,6 +3728,26 @@ local function explicitBuildTarget(text,single)
     end
   end
   return {x=x,y=y,z=z}
+end
+
+function goalSkills.remoteBuildTarget(event)
+  if not event then return nil,"building needs an explicit site or a bound player interaction" end
+  local exact,why=explicitBuildTarget(event.text or "")
+  if why then return nil,why end
+  return exact or event.position, "no grounded speaker position was observed for the building"
+end
+
+function goalSkills.remoteMiningCheck(event,step)
+  if not event then return nil end
+  local chat={text=event.text or ""}
+  local target,why=explicitBuildTarget(chat.text)
+  if target or why or deictic(chat.text) then return "this mining call needs an implicit discovery goal" end
+  local details={items={{item=step.item,count=step.count}}}
+  crafting.correctQuantities(details,chat.text)
+  if details.quantityRefusals or #details.items~=1 or details.items[1].count~=step.count then
+    return "the original mining quantity could not be confirmed"
+  end
+  return miningArguments(chat,details)
 end
 
 function on_chat(senderId, senderName, text, messageKey, recipient, actor)

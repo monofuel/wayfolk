@@ -54,6 +54,16 @@ An interrupted server session without a result needs operator reconciliation.
 The first connection establishes an inbox cursor. Later connections in the
 same server session pick up newer messages still in the buffer.
 
+For a systemd user service, install the built binary at
+`~/.local/libexec/wayfolk-remote` and copy
+`scripts/wayfolk-remote@.service` into `~/.config/systemd/user/`. Create
+`~/.config/wayfolk/remote-RemoteForester.env` with mode 0600 and put the
+three `WAYFOLK_REMOTE_*` settings there. Use `systemctl --user
+daemon-reload`, then `systemctl --user enable --now
+wayfolk-remote@RemoteForester.service`. Use the same unit name with
+`status` or `stop`. The systemd journal reports connection, job outcome
+and retry state. Keep the state directory and model traces private.
+
 The service answers addressed public chat and private Minecraft whispers
 through the shared chat worker. Recent conversation lives in its state
 directory, with private replies keyed to their recipient. Chat and decisions

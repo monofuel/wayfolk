@@ -55,3 +55,23 @@ suite "Wayfolk remote Lua":
     for i in 1..8:
       history.remember(nextRemote(bounded, history), %*{"ok":true})
     expect ValueError: discard nextRemote(bounded, history)
+
+  test "mining and structure calls carry exact validated arguments":
+    let mined = nextRemote("mine('diamond', 3)", newJArray())
+    check mined["step"] == %*{"skill":"mine","item":"diamond","count":3}
+    check mined["call"] == %*["mine","diamond",3]
+    let built = nextRemote("build_structure('wall', 5, 3, 1, 'cobblestone', 10, 64, -4)", newJArray())
+    check built["step"] == %*{"skill":"build_structure","shape":"wall","width":5,"height":3,
+      "depth":1,"material":"cobblestone","x":10,"y":64,"z": -4}
+    check built["call"] == %*["build_structure","wall",5,3,1,"cobblestone",10,64,-4]
+    let history = newJArray()
+    history.remember(built, %*{"ok":true,"placed":15,"needed":15})
+    check nextRemote("return build_structure('wall', 5, 3, 1, 'cobblestone', 10, 64, -4).ok", history) ==
+      %*{"done":true,"reason":""}
+    for source in ["mine('diamond', 0)", "mine('diamond', 65)", "mine('Diamond', 1)", "mine('diamond')",
+        "mine('diamond', 1.5)", "build_structure('house', 5, 3, 5, 'oak_planks', 0, 64, 0)",
+        "build_structure('wall', 10, 3, 1, 'cobblestone', 0, 64, 0)",
+        "build_structure('wall', 5, 3, 1, 'cobblestone', 0.5, 64, 0)",
+        "build_structure('wall', 5, 3, 1, 'cobblestone', 0, 400, 0)",
+        "build_structure('wall', 5, 3, 1, 'cobblestone', 0, 64)"]:
+      expect ValueError: discard nextRemote(source, newJArray())

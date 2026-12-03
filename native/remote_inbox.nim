@@ -99,7 +99,7 @@ proc ordinaryItem*(item: string): bool =
   item.len in 1..64 and item.allCharsInSet({'a'..'z', '0'..'9', '_'}) and
     not item.startsWith('_') and not item.endsWith('_')
 
-proc craftPlan*(details: JsonNode): tuple[lua: string, accepted, rejected: seq[string]] =
+proc itemPlan(details: JsonNode, skill: string): tuple[lua: string, accepted, rejected: seq[string]] =
   ## Do not submit a subset when any requested output is invalid.
   var seen: HashSet[string]
   if details{"malformed"}.getInt != 0 or details{"items"}.isNil or details["items"].kind != JArray: return
@@ -112,9 +112,30 @@ proc craftPlan*(details: JsonNode): tuple[lua: string, accepted, rejected: seq[s
       continue
     seen.incl item
     result.accepted.add item
-    result.lua.add "craft(" & $(%item) & ", " & $count & ")\n"
+    result.lua.add skill & "(" & $(%item) & ", " & $count & ")\n"
   if result.rejected.len > 0:
     result.lua = ""
+
+proc craftPlan*(details: JsonNode): tuple[lua: string, accepted, rejected: seq[string]] =
+  itemPlan(details, "craft")
+
+proc minePlan*(details: JsonNode): string =
+  if details{"name"}.getStr != "": return ""
+  itemPlan(details, "mine").lua
+
+proc structurePlan*(details: JsonNode): string =
+  let spec = details{"structure"}
+  let shape = spec{"shape"}.getStr
+  let items = details{"items"}
+  if shape notin ["pyramid", "wall", "platform"] or items.isNil or items.kind != JArray or
+      items.len != 1 or details{"malformed"}.getInt != 0 or details{"name"}.getStr != "":
+    return ""
+  let material = items[0]{"item"}.getStr
+  let width = spec{"width"}.getInt
+  let height = spec{"height"}.getInt
+  let depth = spec{"depth"}.getInt
+  if not material.ordinaryItem or width notin 1..9 or height notin 1..5 or depth notin 1..9: return ""
+  "build_structure(" & $(%shape) & ", " & $width & ", " & $height & ", " & $depth & ", " & $(%material) & ")"
 
 proc woodPlan*(details: JsonNode): string =
   ## Legacy exact wood adapter.
@@ -132,5 +153,25 @@ proc sayPlan*(text: string): string =
   if line.len > MaxSay: line = line[0 ..< MaxSay]
   if line == "": return ""
   "say(" & $(%line) & ")"
+
+proc memoryIntent*(m: InboxMessage): string =
+  ## Explicit memory command from the message's leading verb: "remember"
+  ## (also correct/update), "forget" or "recall"; else "". Mutation needs
+  ## command authority; ordinary chat never reaches a memory write.
+  let words = m.text.strip.toLowerAscii.split({' ', ',', ':', '!', '.', '?'})
+  if words.len == 0 or m.authority == "none" or m.actor.len != 36: return ""
+  let lead = words[0]
+  let mutation = lead in ["remember", "correct", "forget"] or
+    (lead == "update" and words.len > 1 and words[1] in ["memory", "your"])
+  if mutation and not m.mayCommand: return ""
+  if lead in ["remember", "correct", "update"] and mutation: return "remember"
+  if lead == "forget": return "forget"
+  if lead == "recall" or (words.len > 3 and words[0..2] == @["what", "do", "you"] and words[3] == "remember"):
+    return "recall"
+  ""
+
+proc memoryAccess*(intent: string): string =
+  ## The single mutation exposed to the model for an explicit intent.
+  if intent in ["remember", "forget"]: intent else: ""
 
 proc eventHeader*(session, id: string): string = session & ":" & id

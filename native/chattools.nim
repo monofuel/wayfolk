@@ -1,6 +1,6 @@
 import
   std/[json, monotimes, os],
-  boundedjson
+  boundedjson, minecraftfacts
 
 type
   ToolRequest* = object
@@ -22,6 +22,11 @@ var
   opened: bool
   sequence: int
 
+proc referenceDefinition*(): JsonNode =
+  ## Describe the bundled reference without exposing any game-thread reads.
+  result = lookupTool()
+  result["type"] = %"function"
+
 proc definitions*(): JsonNode =
   ## Describe focused read tools without attaching world state to the prompt.
   result = %*[
@@ -38,10 +43,9 @@ proc definitions*(): JsonNode =
     {"type":"function","name":"inspect_settlement","description":"Look up remembered buildings with their shell material, entrances, road progress, labeled shared storage locations, human-requested buildings (requested material and status; unfinished ones are not built) and chests placed for human requests. A record missing from these lists is unknown, not proof it does not exist.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
     {"type":"function","name":"lookup_recipe","description":"Read fixed recipes from this game's active recipe manager. Ingredient counts are spent per ONE crafting operation; output_count is the quantity received from that operation. Information only; does not check supplies or grant skills. Special/dynamic recipes may be absent.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{"item":{"type":"string","description":"Exact vanilla Minecraft output item ID, such as iron_pickaxe or iron_ingot."},"include_layout":{"type":"boolean","description":"True for how-to crafting instructions, placement, recipe shape or rows. False for ingredient-only counts or output quantities."}},"required":["item","include_layout"]}},
-    {"type":"function","name":"lookup_minecraft_fact","description":"Read sourced Minecraft Java 1.20.1 notes, including Nether portal frame construction/lighting, ore heights and polar bears, for general game knowledge and assembling structures; structures are not inventory recipe outputs. Without a sourced note, answer general game knowledge directly from what you know.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"}},"required":["query"]}}
+      "parameters":{"type":"object","additionalProperties":false,"properties":{"item":{"type":"string","description":"Exact vanilla Minecraft output item ID, such as iron_pickaxe or iron_ingot."},"include_layout":{"type":"boolean","description":"True for how-to crafting instructions, placement, recipe shape or rows. False for ingredient-only counts or output quantities."}},"required":["item","include_layout"]}}
   ]
+  result.add referenceDefinition()
 
 proc start*() =
   ## Open the worker-to-game observation mailbox.

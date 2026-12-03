@@ -25,6 +25,18 @@ paused development or authorize new gameplay orders.
   Kanban board linked from `goal.md`, and run/deployment evidence outside these
   instruction files. Do not append per-increment history here.
 
+## Minecraft mechanics reference
+
+For uncertain Java Edition 1.20.1 mechanics, use the offline Minecraft Wiki dump
+in the gitignored `minecraft-wiki/` directory. See the [wiki dump guide](docs/minecraft-wiki.md)
+to fetch and verify it if missing and stream only the relevant pages. Keep the
+archive compressed and out of Git. Use it for development research, not as a
+live bot dependency or a reason to automate calls to the public wiki.
+
+Check edition and version before relying on a wiki claim. The wiki explains
+mechanics; world observations and survival playtests establish what the bot
+can do in the current world and whether a request was fulfilled.
+
 ## Build and verification
 
 Follow the dependency setup in the README. Use the Nix shell so Java 17 and

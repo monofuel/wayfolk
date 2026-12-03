@@ -58,3 +58,22 @@ suite "remote inbox":
     check state["history"].len == MaxHistory
     check state["history"][^1]["recipient"].getStr == "p-uuid"
     check eventHeader("s1", "42") == "s1:42"
+
+  test "only explicit scoped memory commands route to memory":
+    const uuid = "11111111-1111-1111-1111-111111111111"
+    proc intent(text: string, authority = "delegate", actor = uuid): string =
+      msg(1, actor, authority, text).toMessage.memoryIntent
+    check intent("Remember: the farm key is under the oak") == "remember"
+    check intent("correct the farm key, it is under the birch") == "remember"
+    check intent("update memory farm key") == "remember"
+    check intent("forget the farm key") == "forget"
+    check intent("recall farm") == "recall"
+    check intent("What do you remember about the farm?") == "recall"
+    check intent("I remember the farm was here") == ""
+    check intent("please remember this") == ""
+    check intent("update the farm") == ""
+    check intent("remember the farm", authority = "none") == ""
+    check intent("recall farm", authority = "none") == ""
+    check intent("remember the farm", actor = "a-uuid") == ""
+    check memoryAccess("remember") == "remember" and memoryAccess("forget") == "forget"
+    check memoryAccess("recall") == ""

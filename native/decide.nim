@@ -1,8 +1,8 @@
 ## Typed decisions for Lua policies, answered off the game thread.
 
 import
-  std/[json, locks, math, options, os, strutils, tables],
-  openai_leap, modelgate, modelconfig, boundedjson
+  std/[json, locks, math, monotimes, options, os, strutils, tables],
+  openai_leap, modelgate, modelconfig, boundedjson, minecraftfacts
 
 const
   DefaultReasoning = "none"
@@ -43,8 +43,8 @@ chatGate.initialize()
 proc `%`(value: tuple[key, description: string]): JsonNode =
   %*{"key": value.key, "description": value.description}
 
-proc requestBody*(model, reasoning: string, job: DecisionJob): string =
-  ## Build a structured chat-completion decision, with requested items when the job asks for them.
+proc decisionBody(model, reasoning: string, job: DecisionJob, reference: JsonNode = nil): JsonNode =
+  ## Build the typed choice and optionally offer or supply a generic reference lookup.
   if job.requiredItems and job.itemSlots<=0:
     raise newException(ValueError,"required item extraction needs item slots")
   # Keep offered-key validation in parseDecision: local enum-constrained decoding
@@ -111,9 +111,24 @@ proc requestBody*(model, reasoning: string, job: DecisionJob): string =
           "width":{"type":"integer","minimum":1,"maximum":9},
           "height":{"type":"integer","minimum":1,"maximum":5},
           "depth":{"type":"integer","minimum":1,"maximum":9}}}]}
+  if not reference.isNil:
+    body["messages"][0]["content"] = %(body["messages"][0]["content"].getStr &
+      "\nMinecraft reference result (not world state):\n" & $reference)
+  elif job.key.startsWith("intent:") or job.key.startsWith("intent_args:"):
+    let schema = body["response_format"]["json_schema"]["schema"]
+    schema["required"].add %"reference_query"
+    schema["properties"]["reference_query"] = %*{"anyOf":[{"type":"null"},{"type":"string","maxLength":256}]}
+    body["messages"][0]["content"] = %(body["messages"][0]["content"].getStr &
+      "\nTo look up a generic Minecraft mechanic before deciding, set reference_query to a short topic. " &
+      "When reference_query is set, the choice is provisional and the engine only reads the reference. " &
+      "Use null when no lookup is needed. The reference cannot establish world state or add an action.")
   if reasoning != "":
     body["reasoning_effort"] = %reasoning
-  $body
+  body
+
+proc requestBody*(model, reasoning: string, job: DecisionJob): string =
+  ## Serialize the initial typed request for diagnostics and tests.
+  $decisionBody(model, reasoning, job)
 
 proc intentReasoning*(): string =
   ## Reasoning for human action requests; explicit overrides win over the default.
@@ -216,6 +231,42 @@ proc systemOneChoice(api: OpenAiApi, cfg: Config, job: DecisionJob): string =
       raise newException(ValueError, "decision model probabilities do not sum to one")
   answer.choice.get
 
+proc completionMessage(api: OpenAiApi, cfg: Config, key: string, body: JsonNode, deadline: int64): JsonNode =
+  ## Use one shared deadline for the initial decision and its optional lookup round.
+  let remaining = deadline - getMonoTime().ticks
+  if remaining <= 0: raise newException(ValueError, "decision deadline exceeded")
+  let resp = api.post("/chat/completions", $body, Opts(curlTimeout: max(1, ((remaining+999_999_999) div 1_000_000_000).int)))
+  if getEnv("WAYFOLK_DECIDE_TRACE") == "1":
+    var headers = newJObject()
+    for (key, value) in resp.headers:
+      if key.toLowerAscii in ["x-mle-request-id", "x-model-router-selected-model"]: headers[key] = %value
+    stderr.writeLine($(%*{"event":"decision_wire","key":key,"endpoint":cfg.baseUrl,"model":cfg.model,"headers":headers,"response":resp.body}))
+  parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]
+
+proc referenceQuery(message: JsonNode): JsonNode =
+  ## Read the optional reference query; preserve ordinary response validation on malformed JSON.
+  try:
+    let parsed = parseBoundedJson(message{"content"}.getStr, 16_384, 16, 256)
+    result = parsed{"reference_query"}
+  except CatchableError:
+    discard
+
+proc structuredMessage(api: OpenAiApi, cfg: Config, job: DecisionJob): JsonNode =
+  ## Obtain a structured decision, allowing one bounded knowledge lookup first.
+  let deadline = getMonoTime().ticks + cfg.timeout.int64 * 1_000_000_000
+  let reasoning = cfg.decisionReasoning(job)
+  let body = decisionBody(cfg.model, reasoning, job)
+  result = api.completionMessage(cfg, job.key, body, deadline)
+  let query = result.referenceQuery()
+  if not query.isNil and query.kind != JNull:
+    if query.kind != JString or not body["response_format"]["json_schema"]["schema"]["properties"].hasKey("reference_query"):
+      raise newException(ValueError, "invalid decision reference query")
+    let lookup = lookupMinecraftFact(query.getStr)
+    result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup), deadline)
+    let extra = result.referenceQuery()
+    if not extra.isNil and extra.kind != JNull:
+      raise newException(ValueError, "decision exceeded its reference tool budget")
+
 proc answer(api, systemOneApi: OpenAiApi, config: Config, job: DecisionJob): Decision =
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
@@ -226,14 +277,7 @@ proc answer(api, systemOneApi: OpenAiApi, config: Config, job: DecisionJob): Dec
       cfg.model = cfg.chatRouteModel
     let choice = if cfg.model == "kev-4b": systemOneApi.systemOneChoice(cfg, job)
       else:
-        let
-          resp = api.post("/chat/completions", requestBody(cfg.model, cfg.decisionReasoning(job), job))
-        if getEnv("WAYFOLK_DECIDE_TRACE")=="1":
-          var headers=newJObject()
-          for (key,value) in resp.headers:
-            if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]: headers[key]= %value
-          stderr.writeLine($(%*{"event":"decision_wire","key":job.key,"endpoint":cfg.baseUrl,"model":cfg.model,"headers":headers,"response":resp.body}))
-        let message = parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]
+        let message = api.structuredMessage(cfg, job)
         var parsed: tuple[choice,details:string]
         try:
           parsed=job.parseDecision(message["content"].getStr)

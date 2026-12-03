@@ -12,6 +12,8 @@ const
   Owner = "42608fe9-04b1-4a05-a918-dcf0f792ae1a"
   SeedsQuestion = "How many seeds do we have?"
   BedrockQuestion = "How did Bedrock Edition start?"
+  SlabQuestion = "What's the half-height slab step for?"
+  SlabAnswer = "Use a bottom slab to walk up a one-block rise without jumping."
   DiamondQuestion = "How many diamonds do we have, and where do they spawn?"
   SeedsAnswer = "Seed isn't one item ID. In the chests I can read: 12 wheat_seeds and 3 beetroot_seeds; one chest wasn't checked."
   BedrockAnswer = "From memory, Bedrock grew out of Pocket Edition and was unified around 2017; I may be fuzzy on details."
@@ -48,6 +50,9 @@ proc answer(request: JsonNode): JsonNode =
     elif question == BedrockQuestion:
       result.add %*{"type": "function_call", "name": "lookup_minecraft_fact", "call_id": "bedrock",
         "arguments": "{\"query\":\"origin of Minecraft Bedrock Edition\"}"}
+    elif question == SlabQuestion:
+      result.add %*{"type": "function_call", "name": "lookup_minecraft_fact", "call_id": "slab",
+        "arguments": "{\"query\":\"half-height slab steps\"}"}
     elif question == DiamondQuestion:
       result.add %*{"type": "function_call", "name": "inspect_storage", "call_id": "stock", "arguments": "{\"item\":\"diamond\"}"}
       result.add %*{"type": "function_call", "name": "lookup_minecraft_fact", "call_id": "ore", "arguments": "{\"query\":\"diamond ore height\"}"}
@@ -65,6 +70,12 @@ proc answer(request: JsonNode): JsonNode =
     doAssert fact["ok"].getBool and not fact["known"].getBool and fact["general_knowledge_allowed"].getBool
     doAssert not fact.hasKey("error"), "an empty reference must not read as a failure"
     result.add %*{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": BedrockAnswer}]}
+  elif question == SlabQuestion:
+    let fact = parseJson(last["output"].getStr)
+    doAssert fact["known"].getBool, "the committed slab note was not retrieved: " & $fact
+    doAssert fact["facts"][0]["source"].getStr == "knowledge/playing-minecraft.md#slabs-torches-and-snow"
+    doAssert "two half-block" in fact["facts"][0]["fact"].getStr
+    result.add %*{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": SlabAnswer}]}
   else:
     let stock = parseJson(input[^2]["output"].getStr)
     doAssert not stock["ok"].getBool and not stock.hasKey("invalid_query"), $stock
@@ -183,6 +194,11 @@ memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=40,y=71,z=0}}})
   route("status")
   doAssert receive(Owner) == BedrockAnswer
 
+  policy.heardPrivate("Wayfarer", 42, "monofuel", SlabQuestion, Owner)
+  step()
+  route("status")
+  doAssert receive(Owner) == SlabAnswer
+
   # A failed world read is never replaced by a guess, even when a knowledge
   # lookup in the same exchange succeeded.
   discard policy.evalLua("Wayfarer", "memory.set('storage',nil)")
@@ -212,7 +228,7 @@ memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=40,y=71,z=0}}})
     doAssert "Latency: " in content, "tool results must record their latency"
     inc dumps
     removeFile(path)
-  doAssert dumps == 4
+  doAssert dumps == 5
   removeDir(dumpDir)
 
 main()

@@ -1969,7 +1969,7 @@ proc remoteControl*(name, lease, op, id, code: string): string =
   if op in ["submit", "submit_event"]:
     var program = code
     if op == "submit_event":
-      let event = parseBoundedJson(code, 32_768, 8, 32)
+      let event = parseBoundedJson(code, 32_768, 8, 64)
       if not ownership.validUuid(event{"actor"}.getStr) or
           event{"recipient"}.getStr notin ["", event{"actor"}.getStr]:
         raise newException(ValueError, "remote player context is unavailable")

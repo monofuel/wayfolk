@@ -139,10 +139,11 @@ end
 function jobs.toolPreparation(value,write)
   if not current then return nil end
   local record=current.job and jobRecord()
-  if record and record.kind=='request' then
+  local requestId=goalSkills.requestId(record)
+  if requestId then
     local requests=memory.get('requests') or {}
     for _,r in ipairs(requests) do
-      if r.id==record.payload.id then
+      if r.id==requestId then
         if write then r.toolPreparation=value;memory.set('requests',requests) end
         return 'request:'..r.id,r.toolPreparation,r
       end
@@ -606,7 +607,8 @@ function remoteRuntime(runRequest, loadRequest)
   local function execute(step,batch)
     jobs.checkpoint({phase=step.skill})
     if step.skill=="gather_wood" then return wood(step,batch) end
-    if step.skill=="craft" then return goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save) end
+    local work=({craft=goalSkills.remoteCraft,mine=goalSkills.remoteMine,build_structure=goalSkills.remoteStructure})[step.skill]
+    if work then return work(step,batch,runRequest,loadRequest,save) end
     if step.skill=="walk_to" then return walk(step) end
     if step.skill=="observe" then return observe() end
     if step.skill=="say" then

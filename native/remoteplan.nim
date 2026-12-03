@@ -7,6 +7,9 @@ const
   MaxRemoteScript* = 8_192
   MaxRemoteCalls = 8
   WoodSpecies = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry"]
+  StructureShapes = ["pyramid", "platform", "wall"]
+  StructureAxes = ["width", "height", "depth"]
+  BuildHeights = -64'i64 .. 319'i64
   Boundary = "Wayfolk skill boundary"
   Prelude = """
 local history, limit, boundary = ...
@@ -32,8 +35,14 @@ function craft(...) return call("craft", ...) end
 function walk_to(...) return call("walk_to", ...) end
 function say(...) return call("say", ...) end
 function observe(...) return call("observe", ...) end
+function mine(...) return call("mine", ...) end
+function build_structure(...) return call("build_structure", ...) end
 return function() return pending, index end
 """
+
+proc ordinaryItem(item: string): bool =
+  ## Return whether `item` has the shape of a plain vanilla item ID.
+  item.len in 1..96 and item.allCharsInSet({'a'..'z', '0'..'9', '_'}) and item != "air"
 
 proc validatedCall(lua: PState, index: cint, history: JsonNode): JsonNode =
   discard lua.getfield(index, "count")
@@ -65,13 +74,60 @@ proc validatedCall(lua: PState, index: cint, history: JsonNode): JsonNode =
       raise newException(ValueError, "craft needs an item ID and integer count")
     let item = lua.toString(-2, 97)
     let quantity = lua.toInt(-1)
-    if item.len notin 1..96 or not item.allCharsInSet({'a'..'z', '0'..'9', '_'}) or
-        item == "air" or quantity notin 1..64:
+    if not item.ordinaryItem or quantity notin 1..64:
       raise newException(ValueError, "craft expects an ordinary item ID and a count from 1 to 64")
     step["item"] = %item
     step["count"] = %quantity
     call.add %item
     call.add %quantity
+  of "mine":
+    if count != 3 or lua.geti(args, 2) != TSTRING or lua.geti(args, 3) != TNUMBER:
+      raise newException(ValueError, "mine needs a mined drop item ID and integer count")
+    let item = lua.toString(-2, 97)
+    let quantity = lua.toInt(-1)
+    if not item.ordinaryItem or quantity notin 1..64:
+      raise newException(ValueError, "mine expects an ordinary drop item ID and a count from 1 to 64")
+    step["item"] = %item
+    step["count"] = %quantity
+    call.add %item
+    call.add %quantity
+  of "build_structure":
+    # Shape, dimensions, material and an explicit block origin; the trusted
+    # host checks geometry limits, the material and the surveyed site.
+    if count notin [6'i64, 9'i64] or lua.geti(args, 2) != TSTRING:
+      raise newException(ValueError, "build_structure needs shape, width, height, depth and material, optionally with x, y, z")
+    let shape = lua.toString(-1, 9)
+    lua.pop()
+    if shape notin StructureShapes:
+      raise newException(ValueError, "build_structure shape is pyramid, platform or wall")
+    step["shape"] = %shape
+    call.add %shape
+    for i, axis in StructureAxes:
+      if lua.geti(args, i + 3) != TNUMBER:
+        raise newException(ValueError, "build_structure needs integer width, height and depth")
+      let size = lua.toInt(-1)
+      lua.pop()
+      if size notin 1'i64..9'i64: raise newException(ValueError, "build_structure dimensions are 1 to 9 blocks")
+      step[axis] = %size
+      call.add %size
+    if lua.geti(args, 6) != TSTRING:
+      raise newException(ValueError, "build_structure needs a building material item ID")
+    let material = lua.toString(-1, 97)
+    lua.pop()
+    if not material.ordinaryItem:
+      raise newException(ValueError, "build_structure expects an ordinary material item ID")
+    step["material"] = %material
+    call.add %material
+    if count == 9:
+      for i, axis in ["x", "y", "z"]:
+        if lua.geti(args, i + 7) != TNUMBER:
+          raise newException(ValueError, "build_structure needs integer x, y and z")
+        let value = lua.toInt(-1)
+        lua.pop()
+        if (axis == "y" and value notin BuildHeights) or (axis != "y" and value notin -30_000_000'i64..30_000_000'i64):
+          raise newException(ValueError, "build_structure position is outside the Overworld bounds")
+        step[axis] = %value
+        call.add %value
   of "walk_to":
     if count != 4: raise newException(ValueError, "walk_to needs numeric x, y and z")
     for i, axis in ["x", "y", "z"]:
