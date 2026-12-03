@@ -2,7 +2,7 @@
 ## Controlled container reads/travel count, not real native walking proof.
 import std/[os, strutils], bridge, policy, decide
 let scenario = if paramCount()==0: "ordinary" else: paramStr(1)
-doAssert scenario in ["ordinary", "furnace-ready", "furnace-missing"]
+doAssert scenario in ["ordinary", "furnace-ready", "furnace-missing", "outbound-local"]
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -53,7 +53,15 @@ local contents={
  ['10,64,-10']={{item='coal',count=4}},
  ['20,64,20']={{item='oak_log',count=32},{item='oak_planks',count=16},
    {item='wheat_seeds',count=4},{item='torch',count=16},{item='cobblestone',count=4},{item='coal',count=4}}}
-if scenario~='ordinary' then
+if scenario=='outbound-local' then
+ contents={
+   ['42,64,0']={{item='oak_log',count=64},{item='oak_planks',count=32}},
+   ['2,64,0']={{item='wheat_seeds',count=8}},['4,64,0']={},
+   ['6,64,0']={{item='torch',count=32}},['8,64,0']={{item='charcoal',count=8}}}
+ memory.set('storage',{wood={{x=42,y=64,z=0}},food={{x=2,y=64,z=0}},
+   tools={{x=4,y=64,z=0}},stone={{x=6,y=64,z=0}},metals={{x=8,y=64,z=0}}})
+ memory.set('shared_storage',nil)
+elseif scenario~='ordinary' then
  table.remove(contents['0,64,-20'],2)
  table.remove(contents['20,64,20'],5)
  contents['60,64,50']={{item='cobblestone',count=8}}
@@ -88,6 +96,9 @@ doAssert lua("local p=memory.get('homestead_plan');return p and p.choice=='wait'
 doAssert lua("local seen={};for _,k in ipairs(visits) do if seen[k] then return true end;seen[k]=true end;return false")=="false","one read-only planning pass revisited a previously observed chest"
 if scenario=="ordinary":
   doAssert lua("#visits<=3 and travel<150")=="true","planning did not reduce the retained six-trip/235-block control"
+elif scenario=="outbound-local":
+  let visits = lua("return table.concat(visits,';')")
+  doAssert visits=="42,64,0","local supplies caused a second approach after the real wood search: " & visits
 else:
   let visits = lua("return table.concat(visits,';')")
   doAssert ("60,64,50" in visits)==(scenario=="furnace-missing"),scenario & ": " & visits

@@ -802,7 +802,16 @@ local function observeBaseWork()
     end
   end
   storage.beginStockSurvey()
-  local logs,reason=storage.stock("wood","_log$",(memory.get("stock_targets") or {}).logs or 64)
+  local targets=memory.get("stock_targets") or {}
+  local logTarget=targets.logs or 64
+  local logs,reason=storage.stock("wood","_log$",logTarget,nil,true)
+  if logs==nil then
+    -- Read supplies within reach before moving out of range to check timber.
+    storage.stock("stone","^torch$",targets.torches or 32,nil,true)
+    storage.stock("metals","coal$",targets.fuel or 8,nil,true)
+    storage.stock("food","^wheat_seeds$",targets.seeds or 8,nil,true)
+    logs,reason=storage.stock("wood","_log$",logTarget)
+  end
   local choice
   if logs~=nil then choice,reason=chooseHomestead(logs) end
   storage.endStockSurvey()

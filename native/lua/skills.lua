@@ -1384,10 +1384,7 @@ function storage.sources(category, views)
   return list
 end
 
--- Reuse actual container reads only inside one coroutine's read-only base
--- planning pass. Execution and other coroutines always inspect afresh; this
--- transient view is neither a remembered inventory nor a source of capacity
--- confirmations. A failed/cancelled coroutine cannot lend its views to work.
+-- Planning views belong to one coroutine for one pass. Execution reads afresh.
 local stockSurvey
 local function ownedSurvey()
   return stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
@@ -1416,12 +1413,12 @@ local function stockView(category,chest,noWalk)
   return seen
 end
 
--- Ordinary-only surveys exclude custom stock; unknown metadata stays unknown.
-function storage.stock(category, pattern, enough, ordinary)
+-- Near-only reads leave unreachable stock unknown; ordinary excludes custom items.
+function storage.stock(category, pattern, enough, ordinary, nearOnly)
   local total,unknown,unobserved = 0,false,nil
   local survey=enough and ownedSurvey()
   for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
-    local seen, reason = stockView(category,chest,unobserved~=nil)
+    local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
     if not seen then
       if not survey then return nil,reason end
       -- A failed read cannot settle a shortage. Count any remaining local
