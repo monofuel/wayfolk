@@ -1154,7 +1154,7 @@ local function craftNotice(request)
       pending[#pending+1]="for "..remaining.." I still need "..crafting.join(parts)..
         (output.preparationBlocker and ("; preparing those ingredients stopped because "..output.preparationBlocker) or "")
     elseif output.preparationBlocker then
-      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the metal ingredients: "..output.preparationBlocker
+      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the ingredients: "..output.preparationBlocker
     elseif output.notice then
       pending[#pending+1]="for "..remaining.." "..output.notice
     else
@@ -1253,6 +1253,11 @@ local function planCraft(request,output,needed,supplies)
     if not chain and request.kind=="craft" and goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest) then
       local refreshed=storage.census(true)
       return planCraft(request,output,needed,refreshed)
+    end
+    if not chain and request.kind=="craft" and not output.preparationBlocker then
+      local ok,why=goalSkills.craftTimber(request,output,saveRequest,needed,available)
+      if ok then return planCraft(request,output,needed,storage.census(true)) end
+      output.preparationBlocker=why
     end
     if chain and #chain>1 then
       for index=1,#chain-1 do
@@ -1358,6 +1363,10 @@ local function craftRequestJob(request)
     local output=request.outputs[index]
     output.missing,output.notice,output.blocked,output.preparationBlocker=nil,nil,nil,nil
     if not output.unsupported and output.delivered<output.count then
+      if output.timber and not output.timber.returned then
+        local ok,why=goalSkills.craftTimber(request,output,saveRequest)
+        if not ok then output.blocked=why;output.preparationBlocker=why;goto nextOutput end
+      end
       local pattern="^"..output.item.."$"
       if not output.craftTarget then
         local plain=tools.observe() and crafting.plainCount(output.item)
