@@ -902,9 +902,9 @@ local function smelt(r,step,depth)
         local expected=s.slot==0 and batch.input or s.slot==1 and batch.fuel or step.item
         if s.custom~=false or s.item~=expected then return false,'the owned furnace now contains unrecognized supplies; they were left untouched' end
       end
-      local slot,why=goalSkills.plainSlot(input.item)
+      local slot,why,available=goalSkills.plainSlot(input.item)
       if not slot then return false,why end
-      local n=math.min(8,input.amount-batch[input.field])
+      local n=math.min(8,input.amount-batch[input.field],available)
       local ok,why=transfer(input.item,'deposit',n,slot,input.slot,input.field)
       if not ok then return false,why end
     end

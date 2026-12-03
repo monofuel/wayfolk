@@ -2542,10 +2542,10 @@ function goalSkills.plainSlot(item)
     swapSlots(chosen.slot,target);waitTicks(2)
     view,why=inspectInventory()
     if not view then return nil,why end
-    for _,s in ipairs(view.items or {}) do if s.slot==target and s.item==item and s.custom==false then return target end end
+    for _,s in ipairs(view.items or {}) do if s.slot==target and s.item==item and s.custom==false then return target,nil,s.count end end
     return nil,'the ordinary item swap was not confirmed'
   end
-  return chosen.slot
+  return chosen.slot,nil,chosen.count
 end
 
 local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,

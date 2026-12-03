@@ -27,6 +27,7 @@ public final class AutopilotClientRehearsal {
     private static net.minecraft.world.phys.Vec3 startPosition;
     private static final boolean CORRECTIONS=Boolean.getBoolean("wayfolk.autopilot.corrections");
     private static final boolean GOALS=Boolean.getBoolean("wayfolk.autopilot.goals");
+    private static final boolean SPLIT_FURNACE=Boolean.getBoolean("wayfolk.autopilot.splitFurnace");
     private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
     private static final boolean ACQUISITION=Boolean.getBoolean("wayfolk.autopilot.acquisition");
@@ -38,6 +39,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREE_CANCEL=Boolean.getBoolean("wayfolk.autopilot.treeCancel");
     private static String acceptedKey;
     private static boolean shot, upperLogSelected;
+    private static boolean resumedSplitFurnace;
     private static BlockPos cancelledSupport;
     private static boolean cleanedCancelledSupport;
     private static final Minecraft MC=Minecraft.getInstance();
@@ -147,6 +149,12 @@ public final class AutopilotClientRehearsal {
                         pilot.resume();stage=diamonds?72:70;return;
                     }
                     check(count(Items.RAW_IRON)==3 && count(Items.COAL)==(WOOD_FUEL?0:1) && count(Items.COBBLESTONE)==43,"physical goal supplies not ready");
+                    if(SPLIT_FURNACE) {
+                        var slots=MC.player.getInventory().items;
+                        check(slots.get(0).is(Items.RAW_IRON) && !PilotWorld.custom(slots.get(0)) && slots.get(0).getCount()==1 &&
+                            slots.get(4).is(Items.RAW_IRON) && !PilotWorld.custom(slots.get(4)) && slots.get(4).getCount()==2 &&
+                            countNamedRawIron()==2,"split furnace fixture requires two ordinary stacks and protected raw iron");
+                    }
                     goal("Make an iron pickaxe","craft_items","{items={{item='iron_pickaxe',count=1}},malformed=0}");stage=70;return;
                 }
                 if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");
@@ -348,14 +356,34 @@ public final class AutopilotClientRehearsal {
                 pilot.open();stage=7;started=ticks;
             } else if(stage==70) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());
+                var task=pilot.view().getAsJsonObject("task");
+                if(SPLIT_FURNACE && !resumedSplitFurnace) {
+                    var batch=furnaceBatch(task);
+                    if(batch!=null && batch.get("inputDeposited").getAsInt()==1 && !batch.has("pending")) {
+                        acceptedKey=task.get("key").getAsString();
+                        pilot.takeControl();
+                        check(!pilot.control.controlling(),"take control did not pause the furnace job");
+                        stage=74;started=ticks;return;
+                    }
+                }
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.IRON_PICKAXE)==1 && count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==0,"iron processing/output conservation");
                 check(count(Items.COBBLESTONE)==35 && count(Items.COAL)==0 && count(Items.OAK_LOG)==1 && count(Items.OAK_PLANKS)==(WOOD_FUEL?0:2) && count(Items.STICK)==2,"station/fuel/wood conservation");
-                var r=pilot.view().getAsJsonObject("task");
-                check(r.getAsJsonArray("plan").get(0).getAsJsonObject().getAsJsonObject("dependencies").getAsJsonObject("iron_ingot").getAsJsonObject("smelt").get("collected").getAsInt()==3,"no actual furnace receipt");
+                check(furnaceBatch(task).get("collected").getAsInt()==3,"no actual furnace receipt");
+                if(SPLIT_FURNACE) {
+                    check(resumedSplitFurnace && task.get("key").getAsString().equals(acceptedKey),"split furnace goal did not complete after takeover on the same receipt");
+                    check(countNamedRawIron()==2,"split furnace consumed protected raw iron");
+                    Files.writeString(OUTPUT,"PASS split furnace raw1+2, takeover/resume, ingots3, iron pickaxe1, protected raw2 retained\n"+pilot.view());
+                    MC.stop();stage=99;return;
+                }
                 photo("autopilot-iron-complete.png");
                 Files.writeString(Path.of("goals-iron-result.txt"),"PASS actual vanilla raw3+"+(WOOD_FUEL?"planks2":"coal1")+" -> ingots3 -> iron pickaxe1; furnace8 cobble/table1 placed normally; custom2 retained\n"+pilot.view());
                 goal("Make a pyramid of cobblestone","build_structure","{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0}");stage=71;
+            } else if(stage==74 && ticks-started>10) {
+                var task=pilot.view().getAsJsonObject("task");
+                check(task.get("key").getAsString().equals(acceptedKey) && furnaceBatch(task).get("inputDeposited").getAsInt()==1 &&
+                    count(Items.RAW_IRON)==2 && countNamedRawIron()==2,"paused furnace receipt or stock changed");
+                pilot.resume();resumedSplitFurnace=true;stage=70;
             } else if(stage==71) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("structure goal: "+pilot.detail()+" "+pilot.view());
                 if(!pilot.phase().equals("done")) return;
@@ -386,6 +414,16 @@ public final class AutopilotClientRehearsal {
                 finish();
             }
         } catch(Throwable e) { e.printStackTrace();fail(e.toString()); }
+    }
+    private static com.google.gson.JsonObject furnaceBatch(com.google.gson.JsonObject task) {
+        var plan=task.getAsJsonArray("plan");
+        if(plan==null || plan.isEmpty()) return null;
+        var dependencies=plan.get(0).getAsJsonObject().getAsJsonObject("dependencies");
+        if(dependencies==null || !dependencies.has("iron_ingot")) return null;
+        return dependencies.getAsJsonObject("iron_ingot").getAsJsonObject("smelt");
+    }
+    private static int countNamedRawIron() {
+        return MC.player.getInventory().items.stream().filter(s->s.is(Items.RAW_IRON)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum();
     }
     private static void goal(String text,String action,String details) {
         if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");

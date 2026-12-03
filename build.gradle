@@ -89,13 +89,14 @@ minecraft {
             property 'forge.enabledGameTestNamespaces', mod_id
             // Opt-in isolated client rehearsal; never uses the normal run directory.
             if (providers.gradleProperty('autopilotRehearsal').isPresent()) {
-                workingDirectory project.file('build/autopilot-client')
+                workingDirectory project.file(providers.gradleProperty('autopilotTestDirectory').getOrElse('build/autopilot-client'))
                 property 'wayfolk.autopilot.rehearsal', 'true'
                 property 'wayfolk.autopilot.testPort', providers.gradleProperty('autopilotTestPort').getOrElse('25571')
                 property 'wayfolk.autopilot.testModel', providers.gradleProperty('autopilotTestModel').getOrElse('false')
                 property 'wayfolk.autopilot.uiOnly', providers.gradleProperty('autopilotUiOnly').getOrElse('false')
                 property 'wayfolk.autopilot.corrections', providers.gradleProperty('autopilotCorrections').getOrElse('false')
                 property 'wayfolk.autopilot.goals', providers.gradleProperty('autopilotGoals').getOrElse('false')
+                property 'wayfolk.autopilot.splitFurnace', providers.gradleProperty('autopilotSplitFurnace').getOrElse('false')
                 property 'wayfolk.autopilot.resumeGoals', providers.gradleProperty('autopilotResumeGoals').getOrElse('false')
                 property 'wayfolk.autopilot.woodFuel', providers.gradleProperty('autopilotWoodFuel').getOrElse('false')
                 property 'wayfolk.autopilot.acquisition', providers.gradleProperty('autopilotAcquisition').getOrElse('false')
@@ -507,13 +508,14 @@ tasks.register('testAutopilot', Exec) {
 tasks.named('check') { dependsOn 'testAutopilot', 'testAutopilotIsolation' }
 
 if (providers.gradleProperty('autopilotRehearsal').isPresent()) {
+    def rehearsalDirectory=project.file(providers.gradleProperty('autopilotTestDirectory').getOrElse('build/autopilot-client'))
     tasks.matching { it.name == 'runClient' }.configureEach {
         def resultName=providers.gradleProperty('autopilotUiOnly').getOrElse('false')=='true'?'ui-rehearsal-result.txt':'rehearsal-result.txt'
-        doFirst { delete file('build/autopilot-client/' + resultName) }
+        def receipt=new File(rehearsalDirectory, resultName)
+        doFirst { delete receipt }
         doLast {
-            def receipt=file('build/autopilot-client/' + resultName)
             if (!receipt.exists() || !receipt.text.startsWith('PASS ')) {
-                throw new GradleException('Autopilot client rehearsal did not pass; inspect build/autopilot-client/rehearsal-result.txt')
+                throw new GradleException("Autopilot client rehearsal did not pass; inspect ${receipt}")
             }
         }
     }
