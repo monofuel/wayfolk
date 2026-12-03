@@ -1,0 +1,35 @@
+# Manual deterministic Forge GameTest run (headless, throwaway world; world is not uploaded).
+name: forge-integration
+on: workflow_dispatch
+concurrency:
+  group: forge-integration-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  gametest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: wayfolk, submodules: true }
+      - uses: cachix/install-nix-action@v27
+      - uses: jiro4989/setup-nim-action@v2
+        with: { nim-version: "2.2.4" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nim-${{ runner.os }}-${{ hashFiles('wayfolk/nimby.lock') }}
+      - name: Workspace dependencies (README pins)
+        run: |
+          git clone --depth 1 --branch java-jni https://github.com/treeform/genny.git genny
+          export PATH="$HOME/.nimble/bin:$PATH"
+          nimble install -y nimby@0.2.3
+          nimby create && (cd wayfolk && nimby sync -g nimby.lock)
+      - uses: actions/cache@v4
+        with:
+          path: ~/.gradle/caches
+          key: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/gradle.properties') }}
+      - run: wayfolk/scripts/test-bots forge
+        env: {WAYFOLK_ALLOW_FORGE: "1", WAYFOLK_TEST_TIMEOUT: "1800", WAYFOLK_TEST_RESULTS: "${{ github.workspace }}/results"}
+      - if: always()
+        uses: actions/upload-artifact@v3
+        with: { name: forge-results, path: results/summary.tsv, if-no-files-found: ignore }

@@ -28,6 +28,7 @@ local function call(...)
   raise(boundary, 0)
 end
 function gather_wood(...) return call("gather_wood", ...) end
+function craft(...) return call("craft", ...) end
 function walk_to(...) return call("walk_to", ...) end
 function say(...) return call("say", ...) end
 function observe(...) return call("observe", ...) end
@@ -59,6 +60,18 @@ proc validatedCall(lua: PState, index: cint, history: JsonNode): JsonNode =
     call.add %species
     call.add %quantity
     call.add %destination
+  of "craft":
+    if count != 3 or lua.geti(args, 2) != TSTRING or lua.geti(args, 3) != TNUMBER:
+      raise newException(ValueError, "craft needs an item ID and integer count")
+    let item = lua.toString(-2, 97)
+    let quantity = lua.toInt(-1)
+    if item.len notin 1..96 or not item.allCharsInSet({'a'..'z', '0'..'9', '_'}) or
+        item == "air" or quantity notin 1..64:
+      raise newException(ValueError, "craft expects an ordinary item ID and a count from 1 to 64")
+    step["item"] = %item
+    step["count"] = %quantity
+    call.add %item
+    call.add %quantity
   of "walk_to":
     if count != 4: raise newException(ValueError, "walk_to needs numeric x, y and z")
     for i, axis in ["x", "y", "z"]:

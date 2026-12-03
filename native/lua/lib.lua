@@ -606,13 +606,14 @@ function remoteRuntime(runRequest, loadRequest)
   local function execute(step,batch)
     jobs.checkpoint({phase=step.skill})
     if step.skill=="gather_wood" then return wood(step,batch) end
+    if step.skill=="craft" then return goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save) end
     if step.skill=="walk_to" then return walk(step) end
     if step.skill=="observe" then return observe() end
     if step.skill=="say" then
       -- Mark intent before the side effect. A restored intent never resends.
       if batch.speaking then return {skill="say",ok=false,reason="chat delivery was not confirmed"} end
       batch.speaking=true;save(batch)
-      local sent=remoteSay(step.text)
+      local sent=remoteSay(step.text,batch.event and batch.event.recipient,batch.event~=nil)
       return {skill="say",ok=not not sent,reason=not sent and "chat is rate limited or unavailable" or nil}
     end
     error("unrecognized remote skill")
@@ -643,7 +644,7 @@ function remoteRuntime(runRequest, loadRequest)
       local receipt=execute(pending.step,batch)
       batch.history[#batch.history+1]={call=pending.call,receipt=receipt}
       batch.pending,batch.speaking=nil,nil
-      if jobRecord().pending or memory.get("__transfer") or forestry.pendingCut() then
+      if batch.keepRequest or jobRecord().pending or memory.get("__transfer") or forestry.pendingCut() then
         batch.blocked=receipt.reason or "retained physical custody must be settled before continuing"
         save(batch)
         return true
@@ -662,8 +663,7 @@ function remoteRuntime(runRequest, loadRequest)
       local request=loadRequest(batch.request)
       local step=batch.pending and batch.pending.step or batch.steps and batch.steps[batch.next]
       if request and step and not batch.results[batch.next] then
-        batch.results[batch.next]={skill=step.skill, item=step.item,
-          count=((request.wood or {}).stored or {})[step.item] or 0, destination="wood", ok=false}
+        batch.results[batch.next]=goalSkills.remotePartial(step,request)
       end
     end
     if not ok then
@@ -674,7 +674,8 @@ function remoteRuntime(runRequest, loadRequest)
     else
       batch.state=batch.blocked and "blocked" or "done"
     end
-    if not jobRecord() and not memory.get("__transfer") then memory.set("requests",nil) end
+    if not batch.keepRequest and not jobRecord() and not memory.get("__transfer") then memory.set("requests",nil) end
+    batch.event=nil
     save(batch)
   end
 
@@ -699,7 +700,7 @@ function remoteRuntime(runRequest, loadRequest)
           memory.get("background_job") or forestry.pendingCut() or #(memory.get("requests") or {})>0 then
         return {error="this bot has retained work or custody; resolve it before starting another job"}
       end
-      batch={id=payload.id,lease=lease,code=payload.code,pending=payload.pending,steps=payload.steps,history={},
+      batch={id=payload.id,lease=lease,code=payload.code,pending=payload.pending,steps=payload.steps,history={},event=payload.event,
         next=1,results={},state="running",deadline=tick+12000}
       save(batch)
     elseif not batch or batch.id~=payload.id or batch.lease~=lease then

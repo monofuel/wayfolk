@@ -382,9 +382,13 @@ proc luaSay(L: PState): cint {.cdecl.} =
 
 proc luaRemoteSay(L: PState): cint {.cdecl.} =
   if cur.remoteLease == "" or ownership.owned(cur.name): return 0
+  let bound = L.toBool(3)
+  let recipient = L.toString(2)
+  if recipient != "" and (not bound or not ownership.validUuid(recipient)): return 0
   let last = cur.memory{"__remote_spoke"}.getBiggestInt()
-  if last > 0 and tickNow >= last and tickNow - last < 300: return 0
-  folks.say(cur.name, L.toString(1), "")
+  let interval = if bound: 20 else: 300
+  if last > 0 and tickNow >= last and tickNow - last < interval: return 0
+  folks.say(cur.name, L.toString(1), recipient)
   cur.memory["__remote_spoke"] = %tickNow
   cur.memoryDirty = true
   L.pushbool(true)
@@ -1933,7 +1937,7 @@ proc prepare(L: PState, fn: string): bool =
 
 proc remoteControl*(name, lease, op, id, code: string): string =
   ## The host calls this on the server thread after checking the controller.
-  ## User Lua executes only in planRemote's disconnected compiler VM.
+  ## User Lua executes only in the disconnected program sandbox.
   let folk = folkByName.getOrDefault(name)
   if op == "suspend":
     if folk != nil and folk.remoteLease == lease: folk.remoteLease = ""
@@ -1959,14 +1963,23 @@ proc remoteControl*(name, lease, op, id, code: string): string =
       folk.saveMemory()
     folk.remoteLease = lease
     return "{\"ok\":true}"
-  if lease == "" or folk.remoteLease != lease or op notin ["submit", "status", "cancel"]:
+  if lease == "" or folk.remoteLease != lease or op notin ["submit", "submit_event", "status", "cancel"]:
     raise newException(ValueError, "remote controller is unavailable")
   var payload = %*{"id": id}
-  if op == "submit":
-    payload["pending"] = nextRemote(code, newJArray())
-    payload["code"] = %code
+  if op in ["submit", "submit_event"]:
+    var program = code
+    if op == "submit_event":
+      let event = parseBoundedJson(code, 32_768, 8, 32)
+      if not ownership.validUuid(event{"actor"}.getStr) or
+          event{"recipient"}.getStr notin ["", event{"actor"}.getStr]:
+        raise newException(ValueError, "remote player context is unavailable")
+      payload["event"] = event
+      program = event["lua"].getStr
+      event.delete("lua")
+    payload["pending"] = nextRemote(program, newJArray())
+    payload["code"] = %program
   L.budget(20_000, 5)
-  L.pushstring(op)
+  L.pushstring(if op == "submit_event": "submit" else: op)
   L.pushstring(lease)
   L.pushJson(payload)
   let error = L.call(3, 1)

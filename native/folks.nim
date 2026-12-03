@@ -548,6 +548,13 @@ proc onPrivateChat*(folk, recipient, sender, text: string) =
     let key=folk & ":" & recipient
     privateHistory.mgetOrPut(key,@[]).remember("<" & sender & "> " & text)
 
+proc restoreConversation*(folk, recipient: string, lines: seq[string]) =
+  ## A standalone controller restores the confirmed history for this route.
+  let bounded = lines[max(0, lines.len-HistoryLines)..<lines.len]
+  withLock stateLock:
+    if recipient == "": folks[folk] = bounded
+    else: privateHistory[folk & ":" & recipient] = bounded
+
 proc reply*(name, hint: string, message = "", includeStatus = true, requireObservation = false,
     recipient = "", actor = "", memoryAccess = "", speaker = "", displayName = "", speakerAt = "") =
   ## Answer a specific human message with optional verified activity context.

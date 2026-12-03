@@ -34,13 +34,41 @@ saplings for replanting. It finds reachable natural trees, uses ordinary
 survival actions and reports the observed delivery. A protected tree,
 unreachable route, missing supplies or full storage can block the job.
 
-## Reference controller
+## Continuous controller
 
 ```sh
 nix develop -c ./gradlew buildRemoteController
 export WAYFOLK_REMOTE_BOT=RemoteForester
 export WAYFOLK_REMOTE_URL=http://127.0.0.1:8787
 # Set WAYFOLK_REMOTE_TOKEN to this bot's token privately.
+install -d -m 700 "$HOME/.local/state/wayfolk"
+build/wayfolk-remote serve "$HOME/.local/state/wayfolk/forester.json"
+```
+
+Run one process per bot and keep its state directory private. Restart the
+process with the same state path. Send SIGTERM or stop its supervising service
+to shut the controller down. A submitted job can continue on the Minecraft
+server while the controller is offline. A restarted controller checks the
+original receipt and only retries the same ID within the original session.
+An interrupted server session without a result needs operator reconciliation.
+The first connection establishes an inbox cursor. Later connections in the
+same server session pick up newer messages still in the buffer.
+
+The service answers addressed public chat and private Minecraft whispers
+through the shared chat worker. Recent conversation lives in its state
+directory, with private replies keyed to their recipient. Chat and decisions
+use the same [model settings](model-routing-and-traces.md) as Wayfarer.
+The initial controller accepts ordinary crafting and the V1 wood delivery
+request. Crafting uses the shared recipe planner and ordinary storage
+delivery. Say `stop`, `stay` or `cancel` to cancel an active job you
+requested. The server retains unresolved physical custody for recovery.
+Dedicated public actors are supported by the current configuration. Owner
+assignment, delegation, explicitly taught facts, additional skills and
+routine upkeep are tracked under the RemoteWayfarer parity work.
+
+## One-shot controller
+
+```sh
 nix develop -c build/wayfolk-remote goal forester.json \
   "Gather eight spruce logs and put them in Wood storage"
 ```
@@ -67,6 +95,7 @@ Responses are JSON with `version: 1` and a `state`.
 | Method and path | Result |
 |---|---|
 | `GET /v1/bots/{bot}` | Online status, position, dimension and bounded addressed public messages |
+| `GET /v1/bots/{bot}?inbox=1` | Controller session and recent addressed messages with authenticated sender and reply route |
 | `PUT /v1/bots/{bot}/jobs/{id}` | Submit a UTF-8 Lua script, or retrieve the existing result for the same ID and source |
 | `GET /v1/bots/{bot}/jobs/{id}` | Read queued, running or terminal state and completed skill receipts |
 | `DELETE /v1/bots/{bot}/jobs/{id}` | Request cancellation and read the current state |
@@ -79,6 +108,11 @@ an admitted job without a durable outcome reads as `interrupted`. The server
 keeps any saved work for inspection and never starts that ID again on the
 strength of a network retry. A receipt and a Minecraft world save are separate
 writes, so reconcile the world before taking new action after a crash.
+
+For an addressed interaction, include `X-Wayfolk-Event: session:id` when
+submitting the job. The server binds the job to that message and chooses the
+reply route from it. Each message can admit one job. Legacy unbound scripts
+can still send public chat.
 
 Each script can use Lua functions, loops and conditions around up to eight
 skill or observation calls. Minecraft advances each skill locally on ticks.
@@ -107,10 +141,13 @@ return deliver("spruce", 8)
 - `gather_wood(species, count, "wood")` delivers 1–64 collected logs of a
   supported species to known shared Wood storage. It preserves pre-existing
   carried stock and may retain extra logs from completing a whole tree.
+- `craft(item, count)` makes the exact quantity of an ordinary item and
+  reports how many reached the shared destination for that item category.
 - `walk_to(x, y, z)` uses shared navigation for a local leg of up to 24 blocks
   horizontally and 12 vertically. Arrival requires grounded feet at the target
   height.
-- `say(text)` queues one short public line as the bot. Chat is rate limited.
+- `say(text)` queues one short line as the bot. It goes to the source
+  recipient for a private addressed job. Chat is rate limited.
 - `observe()` returns the bot's position, ground state, health, visible
   crosshair hit when present, and its own carried stacks when observed. Each
   stack has an item, count, slot and custom flag when known. It exposes no
@@ -131,12 +168,20 @@ It has no measured 100-bot capacity.
 ## Headless verification
 
 ```sh
-nix develop -c ./gradlew testRemotePlan runGameTestServer \
-  -PwayfolkTestNamespace=wayfolk_remote \
-  -PwayfolkTestDirectory=build/gametest-remote
+scripts/test-bots unit
+WAYFOLK_ALLOW_FORGE=1 scripts/test-bots forge
+WAYFOLK_LLM_BASE_URL="$SWITCHYARD_URL" WAYFOLK_LLM_MODEL=local scripts/test-bots model
 ```
 
-The isolated world uses the real controller and endpoint with a deterministic
-model fixture. It exercises inventory- and arrival-dependent navigation in
-one submitted program, a running-job disconnect, same-ID reconnect and an
-exact storage receipt from ordinary harvesting.
+The deterministic Forge suite covers public replies, private reply isolation,
+private conversation across controller restart, and physical crafting
+delivery. It also covers adaptive in-world Lua, the running wood-job
+disconnect, same-ID reconnect and an exact storage receipt from harvesting.
+The model suite sends ordinary player interactions through a real controller
+and the configured `local` route. Its current gameplay assertion is one
+crafting bench from a standing tree with no starting tools or timber.
+
+Gitea Actions runs the unit suite on pushes. Forge integration and model
+end-to-end runs are selected separately. The model workflow requires a runner
+that can reach the repository's configured Switchyard endpoint. Reports include
+test outcomes and elapsed time. CI runs independently of local development.

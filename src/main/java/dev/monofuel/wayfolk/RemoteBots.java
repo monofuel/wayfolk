@@ -16,7 +16,9 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
+import java.util.ArrayDeque;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -32,17 +34,33 @@ public final class RemoteBots implements AutoCloseable {
     private static final Logger LOGGER = LogUtils.getLogger();
     private static final int MAX_SCRIPT = 8192;
     private static final int MAX_RECEIPTS = 4096;
+    private static final int MAX_MESSAGES = 16;
     private static RemoteBots installed;
+
+    private record InboxEvent(long id, String sender, String actor, String recipient, String text) {
+        JsonObject json() {
+            var event = new JsonObject();
+            event.addProperty("id", id);
+            event.addProperty("sender", sender);
+            event.addProperty("text", text);
+            event.addProperty("actor", actor);
+            event.addProperty("recipient", recipient);
+            event.addProperty("authority", "unowned");
+            return event;
+        }
+    }
 
     private static final class Work {
         final String id, source;
+        final InboxEvent event;
         volatile String reply;
         volatile boolean cancellation, terminal;
         boolean started, cancelSent;
 
-        Work(String id, String source) {
+        Work(String id, String source, InboxEvent event) {
             this.id = id;
             this.source = source;
+            this.event = event;
             reply = receipt(id, "queued", "").toString();
         }
     }
@@ -52,8 +70,10 @@ public final class RemoteBots implements AutoCloseable {
         final byte[] authorization;
         final Path receipts;
         final String lease = UUID.randomUUID().toString();
-        final JsonArray messages = new JsonArray();
+        final ArrayDeque<InboxEvent> messages = new ArrayDeque<>();
+        volatile Map<Long, InboxEvent> inbox = Map.of();
         volatile String view;
+        volatile String inboxView;
         volatile boolean online;
         volatile Work work;
         int entityId;
@@ -64,6 +84,7 @@ public final class RemoteBots implements AutoCloseable {
             authorization = digest("Bearer " + token);
             this.receipts = receipts;
             view = receipt("", "offline", "").toString();
+            inboxView = view;
         }
     }
 
@@ -164,31 +185,68 @@ public final class RemoteBots implements AutoCloseable {
         if (installed != null && !ReloadCoordinator.detached()) installed.step(server.getTickCount());
     }
 
-    static void addressed(String sender, String message) {
-        if (installed == null || !message.startsWith("@")) return;
-        int split = message.indexOf(' ');
-        if (split <= 1 || split == message.length() - 1) return;
-        Bot bot = installed.bots.get(message.substring(1, split));
-        if (bot == null || !bot.online) return;
-        if (bot.messages.size() >= 16) bot.messages.remove(0);
-        var event = new JsonObject();
-        event.addProperty("id", ++bot.messageSequence);
-        event.addProperty("sender", sender);
-        event.addProperty("text", message.substring(split + 1));
-        bot.messages.add(event);
+    static void addressed(String sender, String actor, String message) {
+        if (installed == null) return;
+        String line = message.strip();
+        int split = line.indexOf(' ');
+        if (split <= 0) return;
+        String address = line.substring(0, split).toLowerCase(Locale.ROOT);
+        if (address.startsWith("@")) address = address.substring(1);
+        if (address.endsWith(",") || address.endsWith(":")) address = address.substring(0, address.length()-1);
+        for (Bot bot : installed.bots.values()) {
+            if (address.equals(bot.name.toLowerCase(Locale.ROOT))) {
+                append(bot, sender, actor, "", line.substring(split + 1).strip());
+                return;
+            }
+        }
+    }
+
+    static boolean privateMessage(String name, String sender, String recipient, String text) {
+        Bot bot = installed == null ? null : installed.bots.get(name);
+        if (bot == null) return false;
+        append(bot, sender, recipient, recipient, text);
+        return true;
+    }
+
+    private static void append(Bot bot, String sender, String actor, String recipient, String text) {
+        if (!bot.online || text.isBlank() || text.length() > 1024 || actor.isEmpty()) return;
+        if (bot.messages.size() == MAX_MESSAGES) bot.messages.removeFirst();
+        bot.messages.addLast(new InboxEvent(++bot.messageSequence, sender, actor, recipient, text));
     }
 
     private static void refresh(Bot bot, FolkPlayer player) {
         var view = receipt("", "online", "");
         view.addProperty("bot", bot.name);
         view.addProperty("session", bot.lease);
+        view.addProperty("inbox", 1);
+        view.addProperty("lastMessage", bot.messageSequence);
         var position = new JsonObject();
         position.addProperty("x", player.getX());
         position.addProperty("y", player.getY());
         position.addProperty("z", player.getZ());
         view.add("position", position);
         view.addProperty("dimension", player.level().dimension().location().toString());
-        view.add("messages", bot.messages);
+        var messages = new JsonArray();
+        var publicMessages = new JsonArray();
+        Map<Long, InboxEvent> inbox = new LinkedHashMap<>();
+        for (InboxEvent event : bot.messages) {
+            var payload = event.json();
+            messages.add(payload);
+            if (event.recipient().isEmpty()) {
+                var legacy = new JsonObject();
+                legacy.addProperty("id", event.id());
+                legacy.addProperty("sender", event.sender());
+                legacy.addProperty("text", event.text());
+                publicMessages.add(legacy);
+            }
+            inbox.put(event.id(), event);
+        }
+        bot.inbox = Map.copyOf(inbox);
+        view.add("messages", messages);
+        bot.inboxView = view.toString();
+        view.remove("inbox");
+        view.remove("lastMessage");
+        view.add("messages", publicMessages);
         bot.view = view.toString();
         bot.online = true;
     }
@@ -203,6 +261,7 @@ public final class RemoteBots implements AutoCloseable {
                 if (bot.online) control(bot, "suspend", "", "");
                 bot.online = false;
                 bot.view = receipt("", "offline", "").toString();
+                bot.inboxView = bot.view;
                 if (work != null && !work.terminal) finish(bot, work,
                     receipt(work.id, "interrupted", "the bound survival actor is no longer available"));
                 continue;
@@ -220,7 +279,13 @@ public final class RemoteBots implements AutoCloseable {
                     if (admitted) continue;
                     admitted = true;
                     work.started = true;
-                    outcome = control(bot, "submit", work.id, work.source);
+                    if (work.event == null) {
+                        outcome = control(bot, "submit", work.id, work.source);
+                    } else {
+                        var payload = work.event.json();
+                        payload.addProperty("lua", work.source);
+                        outcome = control(bot, "submit_event", work.id, payload.toString());
+                    }
                 } else if (work.cancellation && !work.cancelSent) {
                     work.cancelSent = true;
                     outcome = control(bot, "cancel", work.id, "");
@@ -267,7 +332,10 @@ public final class RemoteBots implements AutoCloseable {
                 return;
             }
             String method = exchange.getRequestMethod();
-            if (path.length == 4 && method.equals("GET")) { respond(exchange, 200, bot.view); return; }
+            if (path.length == 4 && method.equals("GET")) {
+                respond(exchange, 200, "inbox=1".equals(exchange.getRequestURI().getRawQuery()) ? bot.inboxView : bot.view);
+                return;
+            }
             if (path.length != 6 || !path[4].equals("jobs") || !path[5].matches("[0-9a-f]{32}")) {
                 respond(exchange, 404, receipt("", "not_found", "").toString());
                 return;
@@ -302,7 +370,12 @@ public final class RemoteBots implements AutoCloseable {
             respond(exchange, 400, receipt(id, "invalid", "Lua source must be UTF-8").toString());
             return;
         }
-        String hash = HexFormat.of().formatHex(digest(source));
+        String eventKey = method.equals("PUT") ? exchange.getRequestHeaders().getFirst("X-Wayfolk-Event") : null;
+        if (eventKey != null && !eventKey.matches("[0-9a-f-]{36}:[1-9][0-9]{0,17}")) {
+            respond(exchange, 400, receipt(id, "invalid", "invalid event identity").toString());
+            return;
+        }
+        String hash = HexFormat.of().formatHex(digest(eventKey == null ? source : eventKey + "\n" + source));
         Work work = bot.work;
         boolean same = work != null && work.id.equals(id);
         if (Files.exists(admission)) {
@@ -321,6 +394,17 @@ public final class RemoteBots implements AutoCloseable {
         } else if (!bot.online || work != null) {
             respond(exchange, 409, receipt(id, "busy", "the remote actor is offline or already has an active job").toString());
         } else {
+            InboxEvent event = null;
+            if (eventKey != null) {
+                int colon = eventKey.indexOf(':');
+                if (eventKey.substring(0, colon).equals(bot.lease)) {
+                    event = bot.inbox.get(Long.parseLong(eventKey.substring(colon + 1)));
+                }
+                if (event == null) {
+                    respond(exchange, 409, receipt(id, "event_unavailable", "the original player message is no longer available").toString());
+                    return;
+                }
+            }
             Files.createDirectories(bot.receipts);
             try (var files = Files.list(bot.receipts)) {
                 if (files.filter(path -> path.getFileName().toString().endsWith(".submitted")).limit(MAX_RECEIPTS).count() == MAX_RECEIPTS) {
@@ -328,9 +412,20 @@ public final class RemoteBots implements AutoCloseable {
                     return;
                 }
             }
+            if (eventKey != null) {
+                Path binding = bot.receipts.resolve("event-" + eventKey.replace(':', '-') + ".bound");
+                if (Files.exists(binding)) {
+                    if (!Files.readString(binding).equals(id + "\n" + hash)) {
+                        respond(exchange, 409, receipt(id, "conflict", "the message already has a different job").toString());
+                        return;
+                    }
+                } else {
+                    ReloadCoordinator.atomicWrite(binding, id + "\n" + hash);
+                }
+            }
             // Publish the durable ID before making any physical work visible to the tick.
             ReloadCoordinator.atomicWrite(admission, hash);
-            Work accepted = new Work(id, source);
+            Work accepted = new Work(id, source, event);
             bot.work = accepted;
             respond(exchange, 202, accepted.reply);
         }

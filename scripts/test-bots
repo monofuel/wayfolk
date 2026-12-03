@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# Wayfolk bot test runner (Linux). Run from anywhere; paths resolve to this checkout.
+#   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
+#   test-bots forge                            real Forge GameTest server (deterministic, headless)
+#   test-bots model                            Switchyard-local real-model suite (opt-in network)
+# Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
+# summary TSV; worlds and logs stay local. Failed unit steps print a log tail).
+# Exit: 0 pass, 1 failure, 2 usage, 3 timeout, 4 interrupted, 78 suite unavailable/unconfigured.
+set -uo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mode="${1:-}"; shift || true
+
+# Key shared goal/custody/ownership/receipt and sandbox regressions. Each runs
+# offline from fixtures; *_live* and model-routing tests belong to `model`.
+unit_tests=(
+  test_ownership test_remote_inbox test_remote_plan test_transfer_receipts
+  test_healthy_tool_custody test_autopilot
+)
+
+usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ -n "$mode" ]] || usage
+
+# The native tests link libcurl from the Nix pin; enter the dev shell once.
+if [[ -z "${WAYFOLK_CURL_LIB:-}" && -z "${WAYFOLK_TEST_BOTS_IN_NIX:-}" ]]; then
+  command -v nix >/dev/null || { echo "test-bots: need nix (or WAYFOLK_CURL_LIB) for the pinned toolchain" >&2; exit 78; }
+  WAYFOLK_TEST_BOTS_IN_NIX=1 exec nix develop "$here" -c "$here/scripts/test-bots" "$mode" "$@"
+fi
+
+work="$(mktemp -d "${TMPDIR:-/tmp}/wayfolk-test-bots.XXXXXX")" || exit 1
+mkdir "$work/tmp" || exit 1
+export TMPDIR="$work/tmp"
+owned="" # one process group started by this runner
+results="${WAYFOLK_TEST_RESULTS:-}"
+[[ -n "$results" ]] && mkdir -p "$results" && : >"$results/summary.tsv"
+
+reap() {
+  local pid="$owned"
+  [[ -n "$pid" ]] || return 0
+  kill -TERM -- "-$pid" 2>/dev/null || true
+  for _ in {1..10}; do
+    kill -0 -- "-$pid" 2>/dev/null || break
+    sleep 0.2
+  done
+  kill -KILL -- "-$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  for _ in {1..10}; do
+    if ! kill -0 -- "-$pid" 2>/dev/null; then owned=""; return 0; fi
+    sleep 0.2
+  done
+  echo "test-bots: owned group $pid still exists" >&2
+  return 1
+}
+cleanup() { reap && rm -rf -- "$work"; }
+trap cleanup EXIT
+trap 'echo "test-bots: interrupted"; reap; exit 4' INT TERM HUP
+
+record() { [[ -n "$results" ]] && printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$results/summary.tsv"; return 0; }
+
+# step NAME TIMEOUT CMD... : own session/group, bounded, logged, one-line result.
+step() {
+  local name="$1" limit="$2"; shift 2
+  local log="$work/$name.log" start=$SECONDS rc
+  setsid "$@" >"$log" 2>&1 </dev/null &
+  local pid=$!; owned="$pid"
+  while kill -0 "$pid" 2>/dev/null; do
+    if (( SECONDS - start >= limit )); then
+      reap || return 1
+      echo "TIMEOUT $name (${limit}s)"; record "$name" timeout "$limit"
+      [[ "$mode" == unit ]] && tail -n 30 "$log"
+      return 3
+    fi
+    sleep 0.2
+  done
+  wait "$pid"; rc=$?
+  reap || { record "$name" cleanup_failed 0; return 1; }
+  local took=$((SECONDS - start))
+  if ((rc == 0)); then echo "PASS $name (${took}s)"; record "$name" pass "$took"; return 0; fi
+  echo "FAIL $name (rc=$rc, ${took}s)"; record "$name" "fail:$rc" "$took"
+  if [[ "$mode" == unit ]]; then
+    tail -n 40 "$log"
+  else
+    rg 'All .* tests passed|tests failed|\[.*[Ee]rror.*\].*test|BUILD (FAILED|SUCCESSFUL)' "$log" | tail -n 12 || true
+  fi
+  return 1
+}
+
+run_unit() {
+  local list=("${unit_tests[@]}") only=() t
+  while (($#)); do case "$1" in
+    --list) printf '%s\n' "${unit_tests[@]}"; exit 0 ;;
+    --only) (($# >= 2)) || usage; only+=("$2"); shift 2 ;;
+    *) usage ;;
+  esac; done
+  if ((${#only[@]})); then
+    for t in "${only[@]}"; do [[ "$t" =~ ^test_[a-z0-9_]+$ && -f "$here/native/tests/$t.nim" ]] || { echo "unknown test $t" >&2; exit 2; }; done
+    list=("${only[@]}")
+  fi
+  # No model or network: drop configured routes so nothing can reach a provider.
+  export WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1
+  export WAYFOLK_LLM_API_KEY=none WAYFOLK_SYSTEMONE_API_KEY=none WAYFOLK_DECIDE_TRACE=0 WAYFOLK_CHAT_DUMP_DIR=
+  local limit="${WAYFOLK_TEST_TIMEOUT:-300}" failed=0
+  for t in "${list[@]}"; do
+    step "$t" "$limit" nim r --hints:off --nimcache:"$work/cache/$t" -o:"$work/bin/$t" \
+      "$here/native/tests/$t.nim" || failed=1
+  done
+  ((failed)) && { echo "unit: FAILED"; return 1; }
+  echo "unit: ${#list[@]} passed"
+}
+
+run_forge() {
+  [[ "${WAYFOLK_ALLOW_FORGE:-0}" == 1 ]] || { echo "test-bots: forge needs WAYFOLK_ALLOW_FORGE=1 (starts a headless Forge server)"; exit 78; }
+  # Isolated run directory; the world stays in $work and is deleted afterwards.
+  step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" env WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 \
+    WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
+    "$here/gradlew" -p "$here" --no-daemon runGameTestServer \
+    -PwayfolkTestNamespace=wayfolk_remote -PwayfolkTestDirectory="$work/gametest-run"
+}
+
+run_model() {
+  local base="${WAYFOLK_LLM_BASE_URL:-}" model="${WAYFOLK_LLM_MODEL:-}"
+  if [[ -z "$base" || "$model" != local ]]; then
+    echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
+    record model unconfigured 0; exit 78
+  fi
+  step real-model "${WAYFOLK_TEST_TIMEOUT:-330}" env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base" \
+    WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
+    "$here/gradlew" -p "$here" --no-daemon runGameTestServer \
+    -PwayfolkTestNamespace=wayfolk_remote_model -PwayfolkTestDirectory="$work/gametest-run"
+}
+
+case "$mode" in
+  unit) run_unit "$@" ;;
+  forge) run_forge ;;
+  model) run_model ;;
+  *) usage ;;
+esac

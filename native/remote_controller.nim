@@ -1,7 +1,7 @@
 ## Off-server reference controller. Its local checkpoint owns the natural goal
 ## and the exact Lua that was submitted, including across HTTP interruptions.
-import std/[httpclient, json, monotimes, os, posix, strutils, sysrand, tempfiles, times, uri]
-import boundedjson, decide
+import std/[httpclient, net, json, monotimes, os, posix, strutils, sysrand, tempfiles, times, uri]
+import boundedjson, decide, folks, remote_inbox
 
 const
   Usage = """
@@ -11,17 +11,23 @@ wayfolk-remote message STATE MESSAGE_ID
 wayfolk-remote script STATE PLAN.lua
 wayfolk-remote resume STATE
 wayfolk-remote cancel STATE
+wayfolk-remote serve STATE
 """
 
 type Controller = object
   url, bot: string
   http: HttpClient
 
-proc call(controller: Controller, httpMethod: HttpMethod, id = "", source = ""): JsonNode =
-  let path = controller.url & "/v1/bots/" & controller.bot & (if id == "": "" else: "/jobs/" & id)
-  let response = controller.http.request(path, httpMethod, source)
+proc call(controller: Controller, httpMethod: HttpMethod, id = "", source = "", query = "",
+    event = ""): JsonNode =
+  let path = controller.url & "/v1/bots/" & controller.bot & (if id == "": "" else: "/jobs/" & id) & query
+  var headers: HttpHeaders = nil
+  if event != "":
+    headers = newHttpHeaders({"X-Wayfolk-Event": event})
+  let response = controller.http.request(path, httpMethod, source, headers)
   result = parseBoundedJson(response.body, 65_536, 16, 2048)
-  if response.code.int notin 200..299 and not (httpMethod == HttpDelete and response.code == Http404):
+  if response.code.int notin 200..299 and not (id != "" and response.code == Http404) and
+      not (event != "" and response.code == Http409 and result{"state"}.getStr in ["event_unavailable", "conflict"]):
     raise newException(IOError, result{"state"}.getStr & " " & result{"reason"}.getStr)
   if result{"version"}.getInt != 1:
     raise newException(IOError, "unsupported Wayfolk remote protocol version")
@@ -112,6 +118,172 @@ proc follow(controller: Controller, path: string, state: JsonNode, cancellation:
     save(path, state)
   echo outcome
 
+var stopRequested {.volatile.} = false
+proc onTerm(sig: cint) {.noconv.} = stopRequested = true
+
+proc report(state: JsonNode, status: string, retry = 0, detail = "") =
+  ## One bounded status line; never includes message text or private history.
+  var line = %*{"state": status, "retry": retry, "at": epochTime().int}
+  if not state{"job"}.isNil and state["job"].kind == JObject:
+    line["job"] = state["job"]["id"]
+    line["age"] = %(epochTime().int - state["job"]{"created"}.getInt)
+    if state["job"].hasKey("outcome"): line["outcome"] = state["job"]["outcome"]{"state"}
+  if detail != "": line["detail"] = %detail[0 ..< min(detail.len, 160)]
+  echo line
+
+proc backoff(attempt: int): int = min(60_000, 1000 shl min(attempt, 6))
+
+proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, reply: string] =
+  ## Structured capability selection. Returns empty lua with a scope reason when
+  ## nothing safe can be issued; never reinterprets as a different goal.
+  decide.ask DecisionJob(folk: bot, key: "intent:serve", state: m.text, itemSlots: MaxCraftOutputs,
+    instructions: "Choose the capability that matches the player's whole request. chat: conversation or a question with no world action. " &
+      "craft_items: craft exact ordinary vanilla item IDs and quantities the player named. gather_wood: collect one vanilla log type and exact quantity for shared Wood storage. " &
+      "Never invent items or quantities, never substitute an output. If the request needs anything else, use unsupported with items=[].",
+    options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the named items"),
+      ("gather_wood", "Collect and deliver logs to Wood storage"), ("unsupported", "A different or underspecified outcome")])
+  let deadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
+  while getMonoTime() < deadline and not stopRequested:
+    for answer in decide.poll():
+      if answer.error != "": raise newException(IOError, "configured decision service did not return a usable decision")
+      let details = if answer.details == "": newJObject() else: parseJson(answer.details)
+      case answer.choice
+      of "chat":
+        folks.restoreConversation(bot, m.recipient, state.conversation(m.recipient))
+        folks.reply(bot, "", message = m.text, includeStatus = false, recipient = m.recipient,
+          actor = m.actor, speaker = m.sender)
+        let replyDeadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
+        while getMonoTime() < replyDeadline and not stopRequested:
+          if folks.pendingReplies() > 0:
+            let r = folks.takeReply()
+            if r.isError: raise newException(IOError, "chat reply failed")
+            return (sayPlan(r.text), "chat", r.text)
+          sleep(50)
+        raise newException(IOError, "chat reply did not return before its deadline")
+      of "craft_items":
+        let plan = craftPlan(details)
+        if plan.lua == "": return ("", "could not confirm all requested craft outputs", "")
+        return (plan.lua, "craft", "")
+      of "gather_wood":
+        let lua = woodPlan(details)
+        return (lua, if lua == "": "wood request needs one log type and quantity" else: "gather_wood", "")
+      else: return ("", "this request needs a capability the controller does not yet offer", "")
+    sleep(50)
+  raise newException(IOError, "the configured decision service did not return before its deadline")
+
+proc settle(state: JsonNode, outcome: JsonNode) =
+  let job = state["job"]
+  job["outcome"] = outcome
+  job["settled"] = %true
+  let reply = job{"reply"}.getStr
+  if reply != "" and outcome{"state"}.getStr == "done":
+    state.remember(job["message"]{"recipient"}.getStr, "<" & state["bot"].getStr & "> " & reply)
+
+proc settled(outcome: JsonNode): bool =
+  outcome{"state"}.getStr notin ["queued", "running", "persistence_error"]
+
+proc restoreOrRead(controller: Controller, path: string, state, job: JsonNode, session: string): JsonNode =
+  let id = job["id"].getStr
+  if job.hasKey("cancel"):
+    result = controller.call(HttpDelete, id)
+    if result["state"].getStr == "not_found":
+      return %*{"id": id, "state": "cancelled", "reason": "no matching admission"}
+    return
+  let originalSession = job["session"].getStr
+  if job{"submitted"}.getBool:
+    result = controller.call(HttpGet, id)
+    if result["state"].getStr != "not_found": return
+  if originalSession != session:
+    return %*{"id": id, "state": "unknown", "reason": "the server restarted without an outcome for the original job"}
+  job["submitted"] = %true
+  save(path, state)
+  result = controller.call(HttpPut, id, job["lua"].getStr,
+    event = eventHeader(originalSession, $job["message"]["id"].getBiggestInt))
+
+proc serve(controller: Controller, path: string, state: JsonNode) =
+  ## Persistent loop: poll inbox, stop/cancel authority, one job at a time,
+  ## durable submit-before-PUT and GET reconciliation before any reissue.
+  signal(SIGTERM, onTerm)
+  signal(SIGINT, onTerm)
+  if not state.hasKey("history"): state["history"] = newJArray()
+  if not state.hasKey("pending"): state["pending"] = newJArray()
+  decide.start()
+  folks.start(dumpDir = path.absolutePath.parentDir / "remote-chat")
+  folks.addFolk(controller.bot)
+  defer:
+    decide.requestStop()
+    folks.requestStop()
+    while not decide.stopped() or not folks.stopped(): sleep(5)
+    decide.shutdown()
+    folks.shutdown()
+  var attempt = 0
+  var connected = false
+  while not stopRequested:
+    try:
+      let view = controller.call(HttpGet, query = "?inbox=1")
+      if view{"state"}.getStr != "online":
+        raise newException(IOError, "dedicated bot is offline")
+      if view{"inbox"}.getInt != 1:
+        raise newException(IOError, "server lacks the addressed inbox protocol")
+      let absorbed = absorb(state, view)
+      let session = view{"session"}.getStr
+      if absorbed.overflow: report(state, "inbox_overflow", 0, "messages were dropped before this controller read them")
+      for m in absorbed.fresh:
+        let line = "<" & m.sender & "> " & m.text
+        remember(state, m.recipient, line)
+        let word = control(m.text)
+        let job = state{"job"}
+        if word != "":
+          if not job.isNil and job.kind == JObject and not job{"settled"}.getBool and mayStop(job, m):
+            job["cancel"] = %*{"by": m.actor, "word": word}
+          if m.mayCommand:
+            var retained = newJArray()
+            for queued in state["pending"]:
+              if m.actor != queued{"actor"}.getStr and m.authority != "owner": retained.add queued
+            state["pending"] = retained
+          continue
+        if m.mayCommand:
+          if state["pending"].len < 8: state["pending"].add %m
+          else: report(state, "inbox_full", 0, "an addressed message exceeded the eight-item pending limit")
+      if absorbed.established or absorbed.fresh.len > 0: save(path, state)
+      if not connected:
+        connected = true
+        report(state, "connected")
+      let job = state{"job"}
+      if not job.isNil and job.kind == JObject and not job{"settled"}.getBool:
+        let outcome = controller.restoreOrRead(path, state, job, session)
+        if outcome.settled:
+          settle(state, outcome)
+          save(path, state)
+          report(state, "settled")
+        elif outcome{"state"}.getStr == "persistence_error":
+          raise newException(IOError, "receipt persistence failed; this job requires reconciliation")
+      elif state["pending"].len > 0:
+        let m = state["pending"][0].toMessage
+        let (lua, scope, reply) =
+          if m.session == session: classify(controller.bot, m, state)
+          else: ("", "the original player message belongs to a previous server session", "")
+        state["pending"].elems.delete(0)
+        state["job"] = %*{"id": newId(), "session": m.session, "message": %m, "lua": lua, "reply": reply,
+          "scope": scope, "created": epochTime().int, "submitted": false}
+        if lua == "":
+          settle(state, %*{"state": "not_admitted", "reason": scope})
+        save(path, state)
+        report(state, "accepted")
+      attempt = 0
+      sleep(1000)
+    except IOError, OSError, ValueError, JsonParsingError, KeyError, HttpRequestError, TimeoutError:
+      inc attempt
+      connected = false
+      report(state, "retry", attempt, getCurrentExceptionMsg())
+      let wait = backoff(attempt)
+      var slept = 0
+      while slept < wait and not stopRequested:
+        sleep(250)
+        slept += 250
+  save(path, state)
+  report(state, "stopped")
+
 proc flock(fd, op: cint): cint {.importc, header: "<sys/file.h>".}
 
 proc main() =
@@ -122,8 +294,8 @@ proc main() =
   let command = args[0]
   if (command == "observe" and args.len != 1) or
       (command in ["goal", "message", "script"] and args.len != 3) or
-      (command in ["resume", "cancel"] and args.len != 2) or
-      command notin ["observe", "goal", "message", "script", "resume", "cancel"]:
+      (command in ["resume", "cancel", "serve"] and args.len != 2) or
+      command notin ["observe", "goal", "message", "script", "resume", "cancel", "serve"]:
     raise newException(ValueError, Usage)
   let controller = connect()
   defer: controller.http.close()
@@ -136,6 +308,17 @@ proc main() =
   defer: discard posix.close(lock)
   if flock(lock, 2 or 4) != 0: raise newException(IOError, "the controller state is in use")
   var state: JsonNode
+  if command == "serve":
+    if fileExists(path):
+      if getFileSize(path) > 65_536: raise newException(ValueError, "controller state is too large")
+      state = parseBoundedJson(readFile(path), 65_536, 16, 2048)
+      if state["url"].getStr != controller.url or state["bot"].getStr != controller.bot:
+        raise newException(ValueError, "this state belongs to another server or bot")
+    else:
+      state = %*{"url": controller.url, "bot": controller.bot, "serve": 1}
+      save(path, state)
+    controller.serve(path, state)
+    return
   if command in ["resume", "cancel"]:
     if getFileSize(path) > 65_536: raise newException(ValueError, "controller state is too large")
     state = parseBoundedJson(readFile(path), 65_536, 16, 2048)

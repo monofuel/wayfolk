@@ -531,11 +531,13 @@ public final class ReloadCoordinator {
     }
 
     public static void chat(int id, String name, String text, String actor) {
+        RemoteBots.addressed(name, actor, text);
         if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, text, null, null, actor));
         else Wayfolk.onPublicChat(id, name, text, actor);
     }
 
     public static void privateChat(String folk, int id, String name, String text, String recipient) {
+        if (RemoteBots.privateMessage(folk, name, recipient, text)) return;
         if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, text, folk, recipient, recipient));
         else Wayfolk.onPrivateChat(folk, id, name, text, recipient);
     }

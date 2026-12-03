@@ -5519,3 +5519,48 @@ function goalSkills.plainSlot(item)
   return chosen.slot,nil,chosen.count
 end
 
+-- Remote craft calls use the ordinary request executor and its actual transfer
+-- receipts. A blocked request retains its owned ingredients and checkpoints.
+function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
+  local category=storage.category(step.item) or "inbox"
+  local receipt={skill=step.skill,item=step.item,count=0,destination=category,ok=false}
+  if not batch.request then
+    local event=batch.event or {}
+    local details={items={{item=step.item,count=step.count}}}
+    if event.text then crafting.correctQuantities(details,event.text) end
+    local outputs,unknown,excessive=crafting.requested(details)
+    if details.quantityRefusals or #unknown>0 or #excessive>0 or #outputs~=1 or
+        outputs[1].count~=step.count or outputs[1].item~=step.item then
+      receipt.reason="the requested item or quantity could not be confirmed"
+      return receipt
+    end
+    if #storage.chests(category)==0 then storage.discoverLabels() end
+    if #storage.chests(category)==0 then
+      receipt.reason=storage.labels[category].." storage has no observed shared destination"
+      return receipt
+    end
+    local id=(memory.get("request_sequence") or 0)+1
+    local request={id=id,kind="craft",status="queued",outputs=outputs,sender=event.sender or me.name,
+      actor=event.actor,recipient=event.recipient}
+    memory.set("request_sequence",id)
+    memory.set("requests",{request})
+    batch.request=id
+    batch.keepRequest=true
+    save(batch)
+  end
+  runRequest({id=batch.request})
+  local request=assert(loadRequest(batch.request))
+  receipt.count=request.outputs[1].delivered
+  receipt.ok=request.status=="done" and receipt.count==step.count
+  receipt.reason=request.error or (not receipt.ok and request.outputs[1].unsupported or nil)
+  batch.keepRequest=not receipt.ok
+  return receipt
+end
+
+function goalSkills.remotePartial(step,request)
+  if step.skill=="craft" then
+    local output=request.outputs[1]
+    return {skill=step.skill,item=step.item,count=output.delivered,destination=storage.category(step.item) or "inbox",ok=false}
+  end
+  return {skill=step.skill,item=step.item,count=((request.wood or {}).stored or {})[step.item] or 0,destination="wood",ok=false}
+end

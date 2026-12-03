@@ -1,0 +1,31 @@
+# Fast native bot tests on every push: no Forge, no model, no network calls from tests.
+name: unit-tests
+on: [push, workflow_dispatch]
+concurrency:
+  group: unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: wayfolk, submodules: true }
+      - uses: cachix/install-nix-action@v27
+      - uses: jiro4989/setup-nim-action@v2
+        with: { nim-version: "2.2.4" }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nimble
+          key: nim-${{ runner.os }}-${{ hashFiles('wayfolk/nimby.lock') }}
+      - name: Workspace dependencies (README pins)
+        run: |
+          git clone --depth 1 --branch java-jni https://github.com/treeform/genny.git genny
+          export PATH="$HOME/.nimble/bin:$PATH"
+          nimble install -y nimby@0.2.3
+          nimby create && (cd wayfolk && nimby sync -g nimby.lock)
+      - run: wayfolk/scripts/test-bots unit
+        env: {WAYFOLK_TEST_TIMEOUT: "300", WAYFOLK_TEST_RESULTS: "${{ github.workspace }}/results"}
+      - if: always()
+        uses: actions/upload-artifact@v3
+        with: { name: unit-results, path: results/, if-no-files-found: ignore }
