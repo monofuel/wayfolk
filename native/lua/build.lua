@@ -2932,6 +2932,32 @@ local function roadOccupied(value)
   return occupied
 end
 
+-- Walking and aiming can yield after selecting the torch. Check its actual
+-- slot and the retained floor again at the existing placement boundary.
+local function placeRoadTorch(site,x,y,z,feetY,allowed)
+  local slot,reason=goalSkills.plainSlot("torch")
+  if not slot then return false,reason end
+  local function verify(selected)
+    local available,why=storage.workshopAvailable("torch")
+    if not available or available<1 then
+      reason=why or "need an ordinary unreserved torch for the road"
+      return false
+    end
+    for _,stack in ipairs(inventory) do
+      if stack.slot==selected and me.slot==selected and stack.item=="torch" then
+        local meta=tools.carried(stack)
+        if meta and meta.custom==false then return true end
+        break
+      end
+    end
+    reason="the selected ordinary road torch changed"
+    return false
+  end
+  local placed=placeFurniture(site,x,y,z,"^torch$",feetY,allowed,{slot=slot,crouch=false,verify=verify})
+  if placed then return true end
+  return false,reason
+end
+
 local function relocateRoadLights(road)
   local value=settlement.get()
   local occupied=roadOccupied(value)
@@ -2987,12 +3013,12 @@ local function relocateRoadLights(road)
       memory.set("settlement",value)
       jobs.checkpoint({phase="placing replacement torch post",road=road.id,post=index})
       if site:get(next.x,next.y+1,next.z)~="torch" then
-        storage.fetch("stone","^torch$",math.max(0,1-countItem("^torch$")))
-        local ok,reason=makeTorches(1)
+        local ok,reason=storage.prepareRoadTorches(1)
         if not ok then return false,reason end
         local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
-        if not replaceableSite(site:get(next.x,next.y+1,next.z)) or
-            not placeFurniture(site,next.x,next.y+1,next.z,"^torch$",next.y,allowed,{crouch=false}) then return false,"cannot light the replacement torch post" end
+        if not replaceableSite(site:get(next.x,next.y+1,next.z)) then return false,"cannot light the replacement torch post" end
+        ok,reason=placeRoadTorch(site,next.x,next.y+1,next.z,next.y,allowed)
+        if not ok then return false,reason or "cannot light the replacement torch post" end
       end
       local torch=inspectBlock(next.x,next.y+1,next.z)
       local fence=inspectBlock(next.x,next.y,next.z)
@@ -3778,15 +3804,17 @@ function settlement.lightRoad(id)
   end
   if #road.lights==0 then return false,"no unobstructed roadside site for torch posts" end
   local fence=(memory.get("house").wood or "oak").."_fence"
-  local missing=0
+  local missing,unlit=0,0
   for _,k in ipairs(road.lights) do
     local p=value.streetlights[k]
     if distanceTo(p.x+0.5,p.z+0.5)>20 and not goTo(p.x+0.5,p.z+0.5,3,1200,nil,p.y) then
       return false,"cannot reach the roadside lights to inspect their supplies"
     end
     local seen=inspectBlock(p.x,p.y,p.z)
-    if not seen then return false,"cannot inspect a torch post" end
+    local lamp=inspectBlock(p.x,p.y+1,p.z)
+    if not seen or not lamp then return false,"cannot inspect a torch post" end
     if seen.block~=p.fence then missing=missing+1 end
+    if lamp.block~="torch" then unlit=unlit+1 end
   end
   storage.fetch("wood","^"..fence.."$",math.max(0,missing-countItem("^"..fence.."$")))
   if countItem("^"..fence.."$")<missing then
@@ -3801,9 +3829,7 @@ function settlement.lightRoad(id)
     end
     if not craftUpTo(fence,missing) then return false,"cannot craft torch posts" end
   end
-  local wanted=#road.lights+4
-  storage.fetch("stone","^torch$",math.max(0,wanted-countItem("^torch$")))
-  local ok,reason=makeTorches(wanted)
+  local ok,reason=storage.prepareRoadTorches(unlit)
   if not ok then return false,reason end
   for _,k in ipairs(road.lights) do
     local p=value.streetlights[k]
@@ -3820,8 +3846,9 @@ function settlement.lightRoad(id)
           not placeFurniture(site,p.x,p.y,p.z,"^"..p.fence.."$",p.y,allowed) then return false,"cannot place a roadside torch post" end
     end
     if site:get(p.x,p.y+1,p.z)~="torch" then
-      if not replaceableSite(site:get(p.x,p.y+1,p.z)) or
-          not placeFurniture(site,p.x,p.y+1,p.z,"^torch$",p.y,allowed,{crouch=false}) then return false,"cannot light a roadside torch post" end
+      if not replaceableSite(site:get(p.x,p.y+1,p.z)) then return false,"cannot light a roadside torch post" end
+      ok,reason=placeRoadTorch(site,p.x,p.y+1,p.z,p.y,allowed)
+      if not ok then return false,reason or "cannot light a roadside torch post" end
     end
     local seen=inspectBlock(p.x,p.y+1,p.z)
     if not seen or seen.block~="torch" then return false,"road lighting was not confirmed" end

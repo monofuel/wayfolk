@@ -3902,6 +3902,14 @@ function makeTorches(count)
   return true
 end
 
+function storage.prepareRoadTorches(wanted)
+  if wanted<=0 then return true end
+  local available,why=fillWorkshopStock("stone","torch",wanted)
+  if available==nil then return false,why end
+  if available>=wanted then return true end
+  return makeTorches(wanted+storage.workshopReserve("torch"))
+end
+
 local function balanceChest(point)
   for _,chest in ipairs(storage.chests("stone")) do
     if sameStorageCell(chest,point) then
