@@ -1130,46 +1130,6 @@ local CRAFT_NOTICES={
   ["need free inventory space"]="I need more free inventory space first",
 }
 
-local function owned(output)
-  if output.count==1 then return crafting.label(output.item) end
-  return crafting.quantity(output.item,output.count)
-end
-
--- Ordinary-language progress for the requester, built only from recorded
--- outputs, missing ingredients and known blockers.
-local function craftNotice(request)
-  local places,order,pending={},{},{}
-  for _,output in ipairs(request.outputs) do
-    local remaining=crafting.quantity(output.item,output.count-(output.delivered or 0))
-    if output.unsupported then
-      pending[#pending+1]="I can't craft "..crafting.label(output.item).." yet: it "..output.unsupported
-    elseif (output.delivered or 0)>=output.count then
-      local d=output.destination
-      local place=storage.labels[storage.category(output.item) or "inbox"].." chest at "..d.x..", "..d.y..", "..d.z
-      if not places[place] then places[place]={}; order[#order+1]=place end
-      table.insert(places[place],owned(output))
-    elseif output.missing then
-      local parts={}
-      for _,missing in ipairs(output.missing) do parts[#parts+1]=missing.label.." ×"..missing.count end
-      pending[#pending+1]="for "..remaining.." I still need "..crafting.join(parts)..
-        (output.preparationBlocker and ("; preparing those ingredients stopped because "..output.preparationBlocker) or "")
-    elseif output.preparationBlocker then
-      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the ingredients: "..output.preparationBlocker
-    elseif output.notice then
-      pending[#pending+1]="for "..remaining.." "..output.notice
-    else
-      pending[#pending+1]="I haven't finished "..remaining.." yet; I'll try again shortly"
-    end
-  end
-  local text={}
-  for _,place in ipairs(order) do
-    local list=places[place]
-    text[#text+1]="your "..crafting.join(list)..(#list==1 and " is" or " are").." in the "..place
-  end
-  for _,line in ipairs(pending) do text[#text+1]=line end
-  return table.concat(text,"; ").."."
-end
-
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
 local function planCraft(request,output,needed,supplies)
@@ -1226,10 +1186,17 @@ local function planCraft(request,output,needed,supplies)
     output.blocked="incomplete supply or recipe observation"
     output.notice=request.unavailable and "I couldn't check "..request.unavailable..", so I don't know yet whether we have the ingredients"
       or "I couldn't confirm which of our supplies fit the recipe"
-  elseif plan.table and not findCraftingTable() then
+  elseif (output.fieldStation and not output.fieldStation.position) or plan.table and not findCraftingTable() then
     plan.item=output.item
-    if not crafting.ensureStation(supplies,plan,request.id) then output.blocked="need a crafting table"; output.notice=CRAFT_NOTICES[output.blocked]; return nil end
-    return planCraft(request,output,needed,supplies)
+    if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id) then
+      return planCraft(request,output,needed,supplies)
+    end
+    local ok,why
+    if request.kind=='craft' then ok,why=goalSkills.fieldStation(request,output,supplies,available,plan,saveRequest) end
+    if ok then return planCraft(request,output,needed,storage.census(true)) end
+    output.blocked=why or "need a crafting table"
+    output.notice=CRAFT_NOTICES[output.blocked] or output.blocked
+    return nil
   elseif #plan.missing>0 then
     -- An unavailable first recipe (for example bamboo sticks) must not hide
     -- a satisfiable alternative's ordinary prerequisites. All alternatives
@@ -1461,7 +1428,7 @@ local function craftRequestJob(request)
     request.status,request.error,request.retryAt,request.blockedAt="blocked",blocker or "unfinished",tick+6000,tick
     log("craft request blocked: "..tostring(request.error))
   end
-  local notice=craftNotice(request)
+  local notice=goalSkills.craftNotice(request)
   if request.skillNotice then notice=notice.." "..request.skillNotice end
   if notice~=request.notice then
     request.notice=notice

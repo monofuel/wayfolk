@@ -193,7 +193,15 @@ function placeAt(site, x, y, z, pattern, options)
   local belowOnly=pattern:find("_slab",1,true)~=nil or options and options.belowOnly
   local nx, ny, nz, face, px, py, pz, support = placementFrom(site, ex, ey, ez, x, y, z,nil,nil,belowOnly)
   if not nx then return false end
-  local aimed = false
+  local aimed,axUsed,ayUsed,azUsed=false,nil,nil,nil
+  local function aimConfirmed(ax,ay,az)
+    sneak(crouch)
+    selectSlot(slot)
+    lookAt(ax,ay,az,eyeHeight)
+    local l=me.look
+    return l and ((l.x==nx and l.y==ny and l.z==nz and l.face==face) or
+      (l.x==x and l.y==y and l.z==z and replaceableSite(l.block)))
+  end
   while nx and not aimed do
     for _, offset in ipairs({{0, 0}, {0.25, 0}, {-0.25, 0}, {0, 0.25}, {0, -0.25}}) do
       local ax, ay, az = px, py, pz
@@ -209,15 +217,8 @@ function placeAt(site, x, y, z, pattern, options)
         selectSlot(slot)
         lookAt(ax, ay, az, eyeHeight)
         coroutine.yield()
-        if waitUntil(function()
-          sneak(crouch)
-          selectSlot(slot)
-          lookAt(ax, ay, az, eyeHeight)
-          local l = me.look
-          return l ~= nil and ((l.x == nx and l.y == ny and l.z == nz and l.face == face) or
-            (l.x == x and l.y == y and l.z == z and replaceableSite(l.block)))
-        end, 5) then
-          aimed = true
+        if waitUntil(function() return aimConfirmed(ax,ay,az) end,5) then
+          aimed,axUsed,ayUsed,azUsed=true,ax,ay,az
           break
         end
       end
@@ -229,7 +230,11 @@ function placeAt(site, x, y, z, pattern, options)
     end
   end
   if not aimed then return false end
-  if options and options.verify and not options.verify(slot) then sneak(false);return false end
+  if options and options.verify then
+    if not options.verify(slot) then sneak(false);return false end
+    -- A yielding verification can release the crouched pose and shift the ray.
+    if not waitUntil(function() return aimConfirmed(axUsed,ayUsed,azUsed) end,5) then sneak(false);return false end
+  end
   sneak(crouch)
   use()
   coroutine.yield()

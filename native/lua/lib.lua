@@ -1922,6 +1922,42 @@ function goalSkills.deliverTorches(request,count,loadRequest)
   end,loadRequest)
 end
 
+-- Ordinary-language progress for the requester, built only from recorded
+-- outputs, missing ingredients and known blockers.
+function goalSkills.craftNotice(request)
+  local places,order,pending={},{},{}
+  for _,output in ipairs(request.outputs) do
+    local remaining=crafting.quantity(output.item,output.count-(output.delivered or 0))
+    if output.unsupported then
+      pending[#pending+1]="I can't craft "..crafting.label(output.item).." yet: it "..output.unsupported
+    elseif (output.delivered or 0)>=output.count then
+      local d=output.destination
+      local place=storage.labels[storage.category(output.item) or "inbox"].." chest at "..d.x..", "..d.y..", "..d.z
+      if not places[place] then places[place]={}; order[#order+1]=place end
+      local name=output.count==1 and crafting.label(output.item) or crafting.quantity(output.item,output.count)
+      table.insert(places[place],name)
+    elseif output.missing then
+      local parts={}
+      for _,missing in ipairs(output.missing) do parts[#parts+1]=missing.label.." ×"..missing.count end
+      pending[#pending+1]="for "..remaining.." I still need "..crafting.join(parts)..
+        (output.preparationBlocker and ("; preparing those ingredients stopped because "..output.preparationBlocker) or "")
+    elseif output.preparationBlocker then
+      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the ingredients: "..output.preparationBlocker
+    elseif output.notice then
+      pending[#pending+1]="for "..remaining.." "..output.notice
+    else
+      pending[#pending+1]="I haven't finished "..remaining.." yet; I'll try again shortly"
+    end
+  end
+  local text={}
+  for _,place in ipairs(order) do
+    local list=places[place]
+    text[#text+1]="your "..crafting.join(list)..(#list==1 and " is" or " are").." in the "..place
+  end
+  for _,line in ipairs(pending) do text[#text+1]=line end
+  return table.concat(text,"; ").."."
+end
+
 -- Prepare observed missing recipe inputs through owned furnace/acquisition
 -- skills. They remain prerequisites of the same finished-output receipt.
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
@@ -2756,6 +2792,135 @@ end
 
 local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,
   stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
+
+local function fieldStationGround(c)
+  if settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then return nil end
+  for _,p in ipairs(players or {}) do
+    if (p.x-c.x-.5)^2+(p.z-c.z-.5)^2<1 and math.abs(p.y-c.y)<2 then return nil end
+  end
+  local block=inspectBlock(c.x,c.y,c.z)
+  local above=inspectBlock(c.x,c.y+1,c.z)
+  local floor=inspectBlock(c.x,c.y-1,c.z)
+  if block and block.block=='air' and above and above.block=='air' and
+      floor and GOAL_GROUND[floor.block] and floor.fluidAdjacent==false and not floor.fallingAbove then return floor.block end
+end
+
+-- An ordinary field table is one prerequisite of this accepted output. The
+-- selected cell and inventory delta survive reload. It is neither a furniture
+-- repair nor a claim on somebody else's table.
+function goalSkills.fieldStation(request,output,supplies,available,following,persist)
+  local work=output.fieldStation
+  if not work then
+    local workshop=settlement.get().buildings.workshop
+    for _,f in ipairs(workshop and workshop.furniture or {}) do
+      if f.item=='crafting_table' then return false,'the registered workshop table cannot be restored safely' end
+    end
+    local stand=goalPoint()
+    if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
+      return false,'a field table needs observed level ground'
+    end
+    local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
+    local site=Site.new()
+    if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return false,'the field table surroundings are unavailable' end
+    for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2}}) do
+      local cell={x=x+d[1],y=y,z=z+d[2]}
+      local floor=fieldStationGround(cell)
+      if floor and placementFrom(site,stand.x,stand.y+1.27,stand.z,cell.x,y,cell.z,nil,true,true) then
+        work={cell=cell,floor=floor,stand=stand,prior=output.ingredientReserve or {},bench={item='crafting_table'}}
+        output.fieldStation=work;persist(request);break
+      end
+    end
+    if not work then return false,'there is no empty unprotected ground nearby for a field table' end
+  end
+  local c,bench=work.cell,work.bench
+  local item='crafting_table'
+  local function retained(name)
+    return math.max(storage.reserved(name,request.id),storage.requestedOutstanding(name,true,request.id))+(work.prior[name] or 0)
+  end
+  local function reserve(remaining)
+    local held={}
+    for name,n in pairs(work.prior) do held[name]=n end
+    for name,n in pairs(remaining or {}) do held[name]=(held[name] or 0)+n end
+    output.ingredientReserve=held;persist(request)
+  end
+  local function confirm()
+    work.position=c;work.pending=nil
+    memory.set('crafting_table',c)
+    reserve()
+    return true
+  end
+  if work.position or work.pending then
+    local seen=inspectBlock(c.x,c.y,c.z)
+    local have=tools.observe() and crafting.plainCount(item)
+    if seen and seen.block==item and (work.position or have==work.pending.before-1) then return confirm() end
+    if work.position or not seen or seen.block~='air' or have~=work.pending.before then
+      return false,'the retained field table cannot be confirmed'
+    end
+  end
+  local function saveTimber() reserve(bench.ingredientReserve) end
+  if bench.timber and not bench.timber.returned then
+    return goalSkills.craftTimber(request,bench,saveTimber)
+  end
+  if fieldStationGround(c)~=work.floor then return false,'the retained field table site changed' end
+  local have=tools.observe() and crafting.plainCount(item)
+  if type(have)~='number' then return false,'ordinary field table inventory is unavailable' end
+  if have<=retained(item) then
+    local budget={}
+    for name,n in pairs(available) do budget[name]=math.max(0,n-(work.prior[name] or 0)) end
+    local chain,after=goalSkills.recipePlan(item,1,budget)
+    if not chain then
+      local ok,why=goalSkills.craftTimber(request,bench,saveTimber,1,budget)
+      if ok then return true end
+      return false,why or 'the field table needs four ordinary unreserved planks'
+    end
+    if not crafting.chain(following,after,crafting.candidates(after),output.item) and
+        crafting.chain(following,available,crafting.candidates(available),output.item) then
+      return false,'making the field table would spend materials needed for the accepted recipe'
+    end
+    for _,step in ipairs(chain) do
+      if step.table or step.gather then return false,'the field table needs a table-free ordinary recipe' end
+    end
+    for index,step in ipairs(chain) do
+      local future=goalSkills.futureInputs(chain,index)
+      local target=countItem('^'..step.item..'$')+step.batches*step.output_count
+      local ok,why=crafting.make(step.item,target,step,supplies,function(remaining)
+        local need={}
+        for name,n in pairs(future) do need[name]=n end
+        for name,n in pairs(remaining) do need[name]=(need[name] or 0)+n end
+        reserve(need)
+      end,true,function(name) return retained(name)+(future[name] or 0) end,true)
+      if not ok then return false,why end
+    end
+  end
+  local p=work.stand
+  if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the retained field table approach is blocked' end
+  local site=Site.new()
+  if not site:scan(c.x-3,c.y-1,c.z-3,c.x+3,c.y+2,c.z+3) or fieldStationGround(c)~=work.floor or
+      not placementFrom(site,me.x,me.y+1.27,me.z,c.x,c.y,c.z,nil,true,true) then
+    return false,'the field table has no safe placement face from the retained approach'
+  end
+  local slot,why=goalSkills.plainSlot(item)
+  if not slot then return false,why end
+  have=tools.observe() and crafting.plainCount(item)
+  if type(have)~='number' or have<=retained(item) then return false,'no ordinary unreserved field table is confirmed' end
+  work.pending={before=have};reserve({[item]=1})
+  local function verify(selected)
+    if fieldStationGround(c)~=work.floor or not tools.observe() or crafting.plainCount(item)~=have or have<=retained(item) then return false end
+    for _,s in ipairs(inventory) do
+      if s.slot==selected and s.item==item then
+        local meta=tools.carried(s)
+        return meta and meta.custom==false
+      end
+    end
+    return false
+  end
+  local placed=placeAt(site,c.x,c.y,c.z,'^crafting_table$',{slot=slot,belowOnly=true,verify=verify})
+  local seen=inspectBlock(c.x,c.y,c.z)
+  local count=tools.observe() and crafting.plainCount(item)
+  if placed and seen and seen.block==item and count==have-1 then return confirm() end
+  return false,'the field table placement is awaiting confirmation'
+end
+
 local function confirmedStructureSupply(material,have)
   return math.min(have-material.baseline,material.fetched+(material.mined or 0)-material.used)
 end
