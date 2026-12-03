@@ -90,7 +90,52 @@ public final class RemoteInboxTests {
             && !new ItemStack(Items.STONE_PICKAXE).isCorrectToolForDrops(diamondOre), "diamond requires an iron-tier pick or better");
         helper.assertTrue(ForgeHooks.getBurnTime(new ItemStack(Items.CHARCOAL), RecipeType.SMELTING) == 1600
             && ForgeHooks.getBurnTime(new ItemStack(Items.OAK_PLANKS), RecipeType.SMELTING) == 300, "furnace fuel values must come from Minecraft");
+        var soil = new BlockPos(6, 1, 6);
+        helper.setBlock(soil, Blocks.FARMLAND);
+        helper.setBlock(soil.offset(2, 1, 0), Blocks.GLOWSTONE);
+        helper.runAfterDelay(20, () -> verifyVanillaProgression(helper, soil));
+    }
+
+    private static void verifyVanillaProgression(GameTestHelper helper, BlockPos soil) {
+        var world = helper.getLevel();
+        var crop = helper.absolutePos(soil.above());
+        var ripe = Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE, 7);
+        helper.assertTrue(world.getRawBrightness(crop, 0) >= 8 || world.canSeeSky(crop), "crop fixture did not receive light");
+        helper.assertTrue(ripe.canSurvive(world, crop), "wheat should survive on lit farmland");
+        var harvest = Block.getDrops(ripe, world, crop, null, null, ItemStack.EMPTY);
+        helper.assertTrue(harvest.stream().filter(stack -> stack.is(Items.WHEAT)).mapToInt(ItemStack::getCount).sum() == 1,
+            "one ripe wheat plant should drop one wheat");
+        helper.setBlock(soil, Blocks.STONE);
+        helper.assertTrue(!ripe.canSurvive(world, crop), "wheat cannot be planted on bare stone");
+        var raw = new net.minecraft.world.SimpleContainer(new ItemStack(Items.RAW_IRON));
+        var smelting = world.getRecipeManager().getRecipeFor(RecipeType.SMELTING, raw, world);
+        helper.assertTrue(smelting.isPresent()
+            && smelting.get().assemble(raw, world.registryAccess()).is(Items.IRON_INGOT),
+            "the vanilla furnace must turn raw iron into an iron ingot");
+        verifyClockRecipe(helper);
         helper.succeed();
+    }
+
+    private static void verifyClockRecipe(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var recipe = level.getRecipeManager().byKey(new ResourceLocation("minecraft:clock")).orElseThrow();
+        helper.assertTrue(recipe instanceof net.minecraft.world.item.crafting.CraftingRecipe,
+            "the clock should have a registered crafting recipe");
+        var shaped = (net.minecraft.world.item.crafting.CraftingRecipe) recipe;
+        var menu = new net.minecraft.world.inventory.AbstractContainerMenu(null, 0) {
+            @Override public boolean stillValid(net.minecraft.world.entity.player.Player player) { return true; }
+            @Override public ItemStack quickMoveStack(net.minecraft.world.entity.player.Player player, int slot) {
+                return ItemStack.EMPTY;
+            }
+        };
+        var grid = new net.minecraft.world.inventory.TransientCraftingContainer(menu, 3, 3);
+        for (int slot : new int[]{1, 3, 5, 7}) grid.setItem(slot, new ItemStack(Items.GOLD_INGOT));
+        grid.setItem(4, new ItemStack(Items.REDSTONE));
+        helper.assertTrue(shaped.matches(grid, level) && shaped.assemble(grid, level.registryAccess()).is(Items.CLOCK),
+            "the clock needs four gold ingots around redstone");
+        grid.setItem(1, ItemStack.EMPTY);
+        grid.setItem(0, new ItemStack(Items.GOLD_INGOT));
+        helper.assertTrue(!shaped.matches(grid, level), "the correct clock ingredients in the wrong shape must fail");
     }
 
     @GameTest(template="empty16", timeoutTicks=1800, batch="remote_inbox")
