@@ -153,7 +153,7 @@ local MAX_TREE_LIFT=4
 local safeHarvestSlot
 local function treeClimbRoom(tree,lift)
   local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
-  if not me.onGround or math.abs(me.y-y)>.02 or x==tree.x and z==tree.z then return false end
+  if not me.onGround or math.abs(me.y-y)>.02 or treeHarvest.nearRoots(tree,x,z,0) then return false end
   local soil=inspectBlock(x,y-1,z)
   if not soil or not SOIL[soil.block] or soil.fluidAdjacent or soil.fallingAbove then return false end
   for dy=0,lift+2 do
@@ -279,6 +279,46 @@ local function climbTree(r, tree, lift)
   return true
 end
 
+local function inspectTreeColumns(x,y,z,item,origin)
+  local observed={}
+  local function read(cx,cy,cz)
+    local key=cx..','..cy..','..cz
+    if observed[key]==nil then observed[key]=inspectBlock(cx,cy,cz) or false end
+    return observed[key] or nil
+  end
+  local cells,why=treeHarvest.roots(x,y,z,item,function(cx,cy,cz)
+    local seen=read(cx,cy,cz)
+    return seen and seen.block
+  end)
+  if not cells then return nil,why end
+  local tree={x=x,y=y,z=z,block=item,logs=0,cells=cells,top=y}
+  local footprint={}
+  for _,root in ipairs(cells) do footprint[root.x..','..root.z]=true end
+  for _,root in ipairs(cells) do
+    if not goalSkills.searchInside(origin,root) then return nil,'Part of this tree is outside the current search area.' end
+    local soil=read(root.x,y-1,root.z)
+    if not soil or not SOIL[soil.block] then return nil,'I could not confirm that every trunk column is rooted in soil.' end
+    for cy=y,y+15 do
+      local seen=read(root.x,cy,root.z)
+      if not seen then return nil,'The top of this tree is outside the observed area.' end
+      if seen.block~=item or seen.axis~='y' then root.top=cy-1;break end
+    end
+    if not root.top or root.top<y or #cells>1 and root.top==y then return nil,'I could not verify the whole rooted trunk.' end
+    tree.logs=tree.logs+root.top-y+1
+    tree.top=math.max(tree.top,root.top)
+    for dx=-1,1 do for dz=-1,1 do
+      local cx,cz=root.x+dx,root.z+dz
+      if not footprint[cx..','..cz] then
+        for cy=y,y+1 do
+          local seen=read(cx,cy,cz)
+          if not seen or seen.block:match('_log$') then return nil,'This trunk joins other logs, so I left it alone.' end
+        end
+      end
+    end end
+  end
+  return tree
+end
+
 local function findTree(r,item,discover)
   if r.workBlock and r.pointed and r.treeVerified and not r.tree then r.tree=r.pointed end
   if r.tree and (item=='logs' or r.tree.block==item) then return r.tree end
@@ -306,21 +346,18 @@ local function findTree(r,item,discover)
             if math.abs(leaf.x-p.x)<=3 and math.abs(leaf.z-p.z)<=3 and leaf.y>=base+2 and leaf.y<=base+8 then natural=true;break end
           end
           if natural then
-            local count,knownTop=0,false
-            for y=base,base+15 do
-              local log=inspectBlock(p.x,y,p.z)
-              if not log then break end
-              if log.block~=species or log.axis~='y' then knownTop=true;break end
-              count=count+1
-            end
-            phase(r,'working','Walking to a natural '..species:gsub('_log$','')..' tree.')
-            if knownTop and count>0 and count<16 then
-              local tree={x=p.x,y=base,z=p.z,block=species,logs=count,top=base+count-1}
-              local lift,why=approachTree(tree)
+            local tree,why=inspectTreeColumns(p.x,base,p.z,species,origin)
+            if tree then
+              for _,root in ipairs(tree.cells) do checked[root.x..','..root.z]=true end
+              phase(r,'working','Walking to a natural '..species:gsub('_log$','')..' tree.')
+              local lift
+              lift,why=approachTree(tree)
               if lift then tree.lift=lift;r.tree=tree;save(r);return tree end
-              rejection=why or rejection
             end
-            r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[column]=true;save(r)
+            rejection=why or rejection
+            r.avoidedTrees=r.avoidedTrees or {}
+            for _,root in ipairs(tree and tree.cells or {p}) do r.avoidedTrees[root.x..','..root.z]=true end
+            save(r)
           end
         end
       end
@@ -360,7 +397,7 @@ local function canopySupport(tree,item)
     local y=math.floor(drop.y-.05)
     if drop.item==item and drop.y>me.y+2.5 and y>=tree.y+2 and y<=tree.top+2 then
       for _,cell in ipairs(treeHarvest.dropFootprint(drop.x,drop.z)) do
-        if math.abs(cell.x-tree.x)<=3 and math.abs(cell.z-tree.z)<=3 then
+        if treeHarvest.nearRoots(tree,cell.x,cell.z,3) then
           local seen=inspectBlock(cell.x,y,cell.z)
           local candidate=seen and {x=cell.x,y=y,z=cell.z,block=seen.block}
           if candidate and treeHarvest.crownLeaf(tree,item,candidate) then return candidate end
@@ -426,7 +463,8 @@ end
 local function gather(r,step)
   local target,why=findTree(r,step.item)
   if not target then return false,why or 'I could not find a reachable natural tree in the bounded search. Wooden buildings were left untouched.' end
-  for _=1,16 do
+  local columns=target.cells or {target}
+  for _=1,16*#columns do
     local carried,why=plainInventory()
     if not carried then return block(r,why) end
     if (carried[step.item] or 0)>=step.target and not target.started and not r.workBlock then return true end
@@ -436,12 +474,15 @@ local function gather(r,step)
       -- A visible-only discovery query can omit the last log behind leaves.
       -- Recheck the received blocks of this already recorded natural column;
       -- an empty visible list is not evidence that the trunk is gone.
-      local top=target.top or target.y+(target.logs or 6)-1
       local elevated=(target.lift or 0)>0
-      for y=(elevated and top or target.y),(elevated and target.y or top),(elevated and -1 or 1) do
-        local seen=inspectBlock(target.x,y,target.z)
-        if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
-        if seen.block==step.item and seen.axis=='y' then chosen={x=target.x,y=y,z=target.z};break end
+      for _,root in ipairs(columns) do
+        local top=root.top or target.top or target.y+(target.logs or 6)-1
+        for y=(elevated and top or target.y),(elevated and target.y or top),(elevated and -1 or 1) do
+          local seen=inspectBlock(root.x,y,root.z)
+          if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
+          if seen.block==step.item and seen.axis=='y' then chosen={x=root.x,y=y,z=root.z};break end
+        end
+        if chosen then break end
       end
       if chosen then
         chosen={x=chosen.x,y=chosen.y,z=chosen.z,item=step.item,before=carried[step.item] or 0,stage='mining'}
@@ -473,7 +514,7 @@ local function gather(r,step)
       end
       return block(r,'I could not reach the remaining trunk safely. Your wood and unfinished tree are saved.')
     end
-    if not target.started then
+    if not target.started and not target.cells then
       -- Old checkpoints may predate the full-column observation. Keep their
       -- accepted goal, but verify the current upper trunk before another cut.
       local top=target.top or chosen.y
@@ -490,11 +531,11 @@ local function gather(r,step)
       chosen.stage='pickup';save(r)
     else
       if seen.block~=step.item or seen.axis~='y' then return block(r,'The saved trunk changed before I could finish cutting it.') end
-      local lift=treeHarvest.lift(target,me,chosen.y,MAX_TREE_LIFT)
+      local lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
       if not lift and memory.get('autopilot_pillar') then
         local cleaned,cleanup=cleanPillar(r)
         if not cleaned then return block(r,cleanup) end
-        lift=treeHarvest.lift(target,me,chosen.y,MAX_TREE_LIFT)
+        lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
       end
       if not lift then return block(r,'I could not reach this log from safe ground. The tree and wood are saved.') end
       if lift>0 then
@@ -515,7 +556,7 @@ local function gather(r,step)
       if not hit and lift==0 and me.look then
         local tried=0
         for _,spot in ipairs(treeHarvest.stands(target,me)) do
-          if treeHarvest.lift(target,spot,chosen.y,0)==0 and
+          if treeHarvest.lift(chosen,spot,chosen.y,0)==0 and
               (spot.x-me.x)^2+(spot.y-me.y)^2+(spot.z-me.z)^2>.0625 then
             tried=tried+1
             if goTo(spot.x,spot.z,.24,120,nil,spot.y) then hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen) end
@@ -529,7 +570,7 @@ local function gather(r,step)
         chosen.x,chosen.y,chosen.z=hit.x,hit.y,hit.z
       end
       phase(r,'working','Cutting the selected tree.')
-      if (target.lift or 0)>0 then
+      if (target.lift or 0)>0 or #columns>1 then
         target.batch=target.batch or {before=carried[step.item] or 0,cuts=0}
         chosen.batch=true
       end
@@ -665,7 +706,9 @@ local function prepareCraft(r,step,available,depth)
   for item,n in pairs(available) do possible[item]=n end
   local logs=tree and findBlocks(tree.block,12) or {}
   local count=0
-  for _,p in ipairs(logs) do if p.x==tree.x and p.z==tree.z then count=count+1 end end
+  for _,p in ipairs(logs) do
+    if treeHarvest.trunkLog(tree,tree.block,{x=p.x,y=p.y,z=p.z,block=tree.block}) then count=count+1 end
+  end
   if tree and count==0 and not r.workBlock then
     r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[tree.x..','..tree.z]=true
     r.tree=nil;save(r)

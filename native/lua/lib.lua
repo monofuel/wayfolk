@@ -628,6 +628,36 @@ end
 -- block. Keep the aim point that produced the hit, including when it was
 -- aimed through that log toward another. Never accept a foreign log by name.
 treeHarvest = {}
+
+-- A rooted trunk is a single column or a complete 2x2 footprint. A reader
+-- returns air for an observed empty cell and nil for an unobserved cell.
+function treeHarvest.roots(x,y,z,item,read)
+  local near={}
+  for dx=-1,1 do for dz=-1,1 do
+    if dx~=0 or dz~=0 then
+      local block=read(x+dx,y,z+dz)
+      if not block then return nil,'The neighbouring trunk cells could not be observed.' end
+      if block==item then near[#near+1]={dx,dz}
+      elseif block:match('_log$') then return nil,'neighbouring logs look built' end
+    end
+  end end
+  if #near==0 then return {{x=x,y=y,z=z}} end
+  if #near~=3 then return nil,'neighbouring logs look built' end
+  local sx,sz=0,0
+  for _,cell in ipairs(near) do sx,sz=sx+cell[1],sz+cell[2] end
+  if math.abs(sx)~=2 or math.abs(sz)~=2 then return nil,'neighbouring logs look built' end
+  local x0,z0=math.min(x,x+sx//2),math.min(z,z+sz//2)
+  return {{x=x0,y=y,z=z0},{x=x0+1,y=y,z=z0},{x=x0,y=y,z=z0+1},{x=x0+1,y=y,z=z0+1}}
+end
+
+function treeHarvest.nearRoots(tree,x,z,radius)
+  if not tree.cells then return math.abs(x-tree.x)<=radius and math.abs(z-tree.z)<=radius end
+  for _,root in ipairs(tree.cells) do
+    if math.abs(x-root.x)<=radius and math.abs(z-root.z)<=radius then return true end
+  end
+  return false
+end
+
 function treeHarvest.aim(target, accepts)
   for _, height in ipairs({.5,.15,.85}) do
     local point = {x=target.x+.5,y=target.y+height,z=target.z+.5}
@@ -640,8 +670,7 @@ end
 
 function treeHarvest.crownLeaf(tree,item,hit)
   local top=tree.top or tree.y+(tree.height or tree.logs or 1)-1
-  return hit.block==item:gsub('_log$','_leaves') and math.abs(hit.x-tree.x)<=3 and
-    math.abs(hit.z-tree.z)<=3 and hit.y>=tree.y+2 and hit.y<=top+2
+  return hit.block==item:gsub('_log$','_leaves') and treeHarvest.nearRoots(tree,hit.x,hit.z,3) and hit.y>=tree.y+2 and hit.y<=top+2
 end
 
 function treeHarvest.trunkLog(tree,item,hit)
@@ -649,7 +678,7 @@ function treeHarvest.trunkLog(tree,item,hit)
   if hit.block~=item or hit.y<tree.y or hit.y>top then return false end
   if not tree.cells then return hit.x==tree.x and hit.z==tree.z end
   for _,root in ipairs(tree.cells) do
-    if hit.x==root.x and hit.z==root.z then return true end
+    if hit.x==root.x and hit.z==root.z and hit.y<=(root.top or top) then return true end
   end
   return false
 end
@@ -683,7 +712,7 @@ function treeHarvest.stands(tree, from)
   local spots={}
   for dx=-2,2 do for dz=-2,2 do for dy=-3,3 do
     local sx,sy,sz=x+dx,y+dy,z+dz
-    if (dx~=0 or dz~=0) and mining.standable(site,sx,sy,sz) then
+    if not treeHarvest.nearRoots(tree,sx,sz,0) and mining.standable(site,sx,sy,sz) then
       spots[#spots+1]={x=sx+.5,y=sy,z=sz+.5,
         score=(sx+.5-from.x)^2+(sy-from.y)^2+(sz+.5-from.z)^2}
     end

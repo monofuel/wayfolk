@@ -36,7 +36,7 @@ proc lua(code: string): string =
   doAssert not result.startsWith("error:"), result
 
 let selected = getEnv("WAYFOLK_TREE_CASE")
-for kind in ["raised", "finish", "too_tall", "occluded"]:
+for kind in ["raised", "finish", "too_tall", "occluded", "wide"]:
   if selected != "" and selected != kind: continue
   doAssert setPolicy("Pilot", source) == ""
   step()
@@ -46,21 +46,26 @@ cutCount=nil;approachCount=nil
 fixture_ray=fixture_kind=='occluded'
 decide=function(key) captured=key;return true end
 local base=fixture_kind=='raised' and 65 or 64
-local height=fixture_kind=='finish' and 6 or fixture_kind=='too_tall' and 12 or 4
+local height=fixture_kind=='finish' and 6 or fixture_kind=='too_tall' and 12 or fixture_kind=='wide' and 3 or 4
 local have,cut=10,{}
+local width=fixture_kind=='wide' and 2 or 1
+local function key(x,y,z) return x..','..y..','..z end
 inspectInventory=function() return {items={{slot=0,item='stone',count=1,custom=false,maxDamage=0,damage=0},
  {slot=1,item='oak_log',count=have,custom=false,maxDamage=0,damage=0},
  {slot=2,item='oak_log',count=2,custom=true,maxDamage=0,damage=0}}} end
 findBlocks=function(pattern)
  if pattern:find('leaves',1,true) then return {{x=1,y=base+3,z=1}} end
  if fixture_kind=='finish' and have>=12 then return {} end -- upper logs hidden by leaves
- local out={};for y=base,base+height-1 do if not cut[y] then out[#out+1]={x=1,y=y,z=1} end end
+ local out={}
+ for x=1,width do for z=1,width do for y=base,base+height-1 do
+  if not cut[key(x,y,z)] then out[#out+1]={x=x,y=y,z=z} end
+ end end end
  return out
 end
 inspectBlock=function(x,y,z)
- if x==1 and z==1 then
+ if x>=1 and x<=width and z>=1 and z<=width then
   if y==base-1 then return {block='dirt'} end
-  if y>=base and y<base+height and not cut[y] then return {block='oak_log',axis='y'} end
+  if y>=base and y<base+height and not cut[key(x,y,z)] then return {block='oak_log',axis='y'} end
  end
  return {block='air'}
 end
@@ -71,29 +76,37 @@ goTo=function(x,z,_,_,_,targetY)
 end
 selectSlot=function() end
 mineAt=function(x,y,z)
- assert(not cut[y] and x==1 and z==1,'wrong or duplicate trunk cut')
- if fixture_kind=='occluded' and not cut[65] and y~=65 then return false end
+ assert(not cut[key(x,y,z)] and x>=1 and x<=width and z>=1 and z<=width,'wrong or duplicate trunk cut')
+ if fixture_kind=='occluded' and not cut[key(x,65,z)] and y~=65 then return false end
  if y==65 then fixture_ray=false end
- cut[y]=true;cutCount=(cutCount or 0)+1;return true
+ cut[key(x,y,z)]=true;cutCount=(cutCount or 0)+1;return true
 end
 collectDrops=function() have=10+(cutCount or 0);return true end
 autopilotControl('goal',fixture_kind=='finish' and 'Collect two logs' or 'Collect four logs')
 on_decision(captured,'gather_wood',{items={{item='oak_log',count=fixture_kind=='finish' and 2 or 4}},malformed=0})
 """)
-  for _ in 0..160: step()
+  for _ in 0..260: step()
   let state = lua("local r=memory.get('autopilot');return r.phase..': '..r.detail")
   if kind == "too_tall":
     doAssert lua("return (cutCount or 0)==0") == "true", "must not start an unfinishable trunk"
   else:
     doAssert state.startsWith("done:"), kind & ": " & state
-    doAssert lua("return cutCount==" & (if kind=="finish":"6" else:"4")) == "true", "left floating trunk: " & state
+    doAssert lua("return cutCount==" & (if kind=="finish":"6" elif kind=="wide":"12" else:"4")) == "true", "left floating trunk: " & state
     doAssert lua("return memory.get('autopilot').plan[1].target==" & (if kind=="finish":"12" else:"14")) == "true"
-    doAssert lua("return memory.get('autopilot').plan[1].confirmed==" & (if kind=="finish":"16" else:"14")) == "true"
+    doAssert lua("return memory.get('autopilot').plan[1].confirmed==" & (if kind=="finish":"16" elif kind=="wide":"22" else:"14")) == "true"
   echo "PASS ", kind
 
 if selected == "":
   doAssert setPolicy("Pilot", source) == ""
   step()
+  doAssert lua("""
+local joins={['0,0']='oak_log',['0,1']='oak_log',['1,0']='oak_log'}
+local function get(x,_,z) return joins[x..','..z] or 'air' end
+local partial=treeHarvest.roots(0,64,0,'oak_log',get)
+joins['1,1']='oak_log'
+local complete=treeHarvest.roots(1,64,1,'oak_log',get)
+return partial==nil and #complete==4 and complete[1].x==0 and complete[1].z==0
+""") == "true", "reject incomplete neighboring logs and accept a complete square from any root"
   doAssert lua("""
 local cells=treeHarvest.dropFootprint(7.95,1.91)
 return #cells==4 and cells[1].x==7 and cells[1].z==1 and cells[4].x==8 and cells[4].z==2

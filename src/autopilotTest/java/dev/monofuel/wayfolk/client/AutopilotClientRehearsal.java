@@ -33,8 +33,12 @@ public final class AutopilotClientRehearsal {
     private static final boolean BASICS=Boolean.getBoolean("wayfolk.autopilot.basics");
     private static final boolean TREES=Boolean.getBoolean("wayfolk.autopilot.trees");
     private static final boolean TREE_PILLAR=Boolean.getBoolean("wayfolk.autopilot.treePillar");
+    private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
+    private static final boolean TREE_CANCEL=Boolean.getBoolean("wayfolk.autopilot.treeCancel");
     private static String acceptedKey;
     private static boolean shot, upperLogSelected;
+    private static BlockPos cancelledSupport;
+    private static boolean cleanedCancelledSupport;
     private static final Minecraft MC=Minecraft.getInstance();
     private static final Path OUTPUT=Path.of("rehearsal-result.txt");
     private static void fail(String why) {
@@ -74,6 +78,13 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(TREE_WIDE) {
+                    check(count(Items.SPRUCE_LOG)==0&&count(Items.CRAFTING_TABLE)==0,"wood was pre-supplied");
+                    String request="Harvest four spruce logs and then make one crafting table";
+                    if(Boolean.getBoolean("wayfolk.autopilot.testModel")) pilot.submit(request);
+                    else goal(request,"gather_and_craft","{items={{item='spruce_log',count=4},{item='crafting_table',count=1}},malformed=0}");
+                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=95;return;
+                }
                 if(TREES || TREE_PILLAR) {
                     if(TREE_PILLAR && RESUME_GOALS) {
                         var receipt=pilot.view().getAsJsonObject("task");
@@ -199,12 +210,34 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling(),"completion did not return control");
                 photo("autopilot-harvest-complete.png");
                 tool();
+            } else if(stage==95) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("wide tree: "+pilot.detail()+" "+pilot.view());
+                var receipt=pilot.view().getAsJsonObject("task");
+                check(receipt.get("key").getAsString().equals(acceptedKey),"wide tree goal switched");
+                if(!pilot.phase().equals("done")) return;
+                check(receipt.getAsJsonObject("tree").getAsJsonArray("cells").size()==4,"wide footprint was not retained");
+                var plan=receipt.getAsJsonArray("plan");
+                check(plan.get(0).getAsJsonObject().get("target").getAsInt()==4&&plan.get(1).getAsJsonObject().get("target").getAsInt()==1,"natural goal output changed");
+                for(int x=8;x<=9;x++) for(int z=0;z<=1;z++) for(int y=64;y<=67;y++) {
+                    check(MC.level.getBlockState(new BlockPos(x,y,z)).isAir(),"remaining trunk at "+x+","+y+","+z);
+                }
+                check(count(Items.SPRUCE_LOG)==15&&count(Items.CRAFTING_TABLE)==1,"sixteen pickups and one table were not conserved");
+                check(MC.level.getBlockState(new BlockPos(12,64,-2)).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG),"nearby constructed log was cut");
+                check(count(Items.DIRT)==13&&!pilot.control.controlling(),"ground stock or return of control changed");
+                Files.writeString(OUTPUT,"PASS whole four-column trunk with 16 survival cuts, exact four-log plus table goal, existing log marker and ground stock preserved, "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"configured model interpretation":"controlled interpretation")+"\n"+pilot.view());
+                MC.stop();stage=99;
             } else if(stage==92) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("whole tree on slope: "+pilot.detail()+" "+pilot.view());
                 var receipt=pilot.view().getAsJsonObject("task");
                 check(receipt.get("key").getAsString().equals(acceptedKey),"tree goal switched");
+                if(TREE_CANCEL && cancelledSupport!=null && MC.level.getBlockState(cancelledSupport).isAir()) cleanedCancelledSupport=true;
                 if(TREE_PILLAR && !shot && count(Items.DIRT)<13 && MC.player.onGround() && MC.player.getY()>=65) {
                     check(count(Items.SPRUCE_LOG)==0,"first pillar interruption happened after the cut");
+                    if(TREE_CANCEL) {
+                        cancelledSupport=MC.player.blockPosition().below();
+                        check(MC.level.getBlockState(cancelledSupport).is(net.minecraft.world.level.block.Blocks.DIRT),"cancellation was not on owned dirt");
+                        pilot.cancel();stage=96;started=ticks;return;
+                    }
                     pilot.pause("Controlled takeover on a real dirt pillar.");
                     check(!pilot.control.controlling(),"takeover on pillar failed");
                     MC.getConnection().getConnection().disconnect(Component.literal("Isolated pillar reconnect"));
@@ -226,6 +259,7 @@ public final class AutopilotClientRehearsal {
                 if(!pilot.phase().equals("done")) return;
                 if(TREE_PILLAR) {
                     check(shot&&count(Items.SPRUCE_LOG)==7&&count(Items.CRAFTING_TABLE)==1,"whole crown/pillar reconnect/pickups/table incomplete");
+                    if(TREE_CANCEL) check(cleanedCancelledSupport,"replacement goal did not clear the cancelled pillar");
                     for(int y=64;y<=71;y++) check(MC.level.getBlockState(new BlockPos(8,y,0)).isAir(),"crown log remains at "+y);
                     for(int x=6;x<=10;x++) for(int z=-2;z<=2;z++) for(int y=64;y<=68;y++) {
                         if(x==6 && y==64 && z==-2) continue;
@@ -235,7 +269,7 @@ public final class AutopilotClientRehearsal {
                     check(count(Items.DIRT)==13&&MC.player.onGround()&&MC.player.getY()<65,"did not recover original dirt and return to ground");
                     check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"named dirt changed");
                     check(!pilot.control.controlling(),"completion did not return control");
-                    Files.writeString(OUTPUT,"PASS actual eight-log spruce from below with owned dirt pillar, takeover/reconnect, complete crown and pickups, ground return, dirt cleanup and requested crafting table\n"+pilot.view());
+                    Files.writeString(OUTPUT,"PASS actual eight-log spruce from below with owned dirt pillar, "+(TREE_CANCEL?"cancel and replacement handover":"takeover/reconnect")+", complete crown and pickups, ground return, dirt cleanup and requested crafting table\n"+pilot.view());
                     MC.stop();stage=99;return;
                 }
                 check(shot&&upperLogSelected&&count(Items.SPRUCE_LOG)==6,"whole trunk/upper-log ray/pause/pickups incomplete");
@@ -255,6 +289,14 @@ public final class AutopilotClientRehearsal {
                 var receipt=pilot.view().getAsJsonObject("task");
                 check(receipt.get("key").getAsString().equals(acceptedKey)&&receipt.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==4,"reconnect changed the accepted tree goal");
                 MC.setScreen(null);pilot.resume();shot=true;stage=92;
+            } else if(stage==96 && ticks-started>14) {
+                check(!pilot.control.controlling() && pilot.phase().equals("cancelled"),"cancelled goal reactivated");
+                check(MC.level.getBlockState(cancelledSupport).is(net.minecraft.world.level.block.Blocks.DIRT)&&count(Items.SPRUCE_LOG)==0,"cancel caused a cut or removed the user's standing block");
+                String oldKey=acceptedKey;
+                goal("Harvest four logs and make one crafting table","gather_and_craft","{items={{item='logs',count=4},{item='crafting_table',count=1}},malformed=0}");
+                acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();
+                check(!acceptedKey.equals(oldKey),"replacement reused the cancelled goal");
+                shot=true;stage=92;
             } else if(stage==90) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("natural wood goal: "+pilot.detail()+" "+pilot.view());
                 check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"wood goal switched");

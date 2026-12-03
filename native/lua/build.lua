@@ -4606,25 +4606,8 @@ function forestry.inspect(x, y, z, pass)
   if not species then return nil, "not an unstripped log" end
   while y > site.bounds[2] + 1 and site:get(x, y - 1, z) == name do y = y - 1 end
   if site:get(x, y - 1, z) == name then return nil, "trunk base is out of view" end
-  local around = {}
-  for dx = -1, 1 do
-    for dz = -1, 1 do
-      if (dx ~= 0 or dz ~= 0) and site:get(x + dx, y, z + dz) == name then around[#around + 1] = {dx, dz} end
-    end
-  end
-  local cells = {{x = x, y = y, z = z}}
-  if #around == 3 then
-    local sx, sz = 0, 0
-    for _, d in ipairs(around) do sx, sz = sx + d[1], sz + d[2] end
-    local ox, oz = sx > 0 and 1 or -1, sz > 0 and 1 or -1
-    if math.abs(sx) ~= 2 or math.abs(sz) ~= 2 or site:get(x + ox, y, z + oz) ~= name then
-      return nil, "neighbouring logs look built"
-    end
-    cells = {{x = math.min(x, x + ox), y = y, z = math.min(z, z + oz)}, {x = math.max(x, x + ox), y = y, z = math.min(z, z + oz)},
-      {x = math.min(x, x + ox), y = y, z = math.max(z, z + oz)}, {x = math.max(x, x + ox), y = y, z = math.max(z, z + oz)}}
-  elseif #around > 0 then
-    return nil, "neighbouring logs look built"
-  end
+  local cells,why=treeHarvest.roots(x,y,z,name,function(cx,cy,cz) return site:get(cx,cy,cz) or "air" end)
+  if not cells then return nil,why end
   local locked,new=0,0
   local recorded={}
   for _,r in ipairs(forestry.records()) do

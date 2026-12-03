@@ -57,16 +57,16 @@ movement/mining/menu interactions. It does not query a hidden server world,
 impersonate a companion or alter inventory directly.
 
 - Gathering looks for nearby natural trees and verifies a standing spot before
-  cutting. Autopilot and companions share ray targeting and crown clearance.
+  cutting. Autopilot and companions share recognition of single trunks and
+  complete 2×2 trunks, ray targeting and crown clearance.
   If the ray first hits another log in the selected trunk, that log is a valid
   cut. Autopilot can use up to four ordinary dirt blocks in a temporary pillar
   to reach a crown, then remove its placed blocks and collect the drops. It
-  confirms the whole selected column and its pickups before completing it. This
+  confirms the whole selected trunk and its pickups before completing it. This
   can yield extra logs beyond the requested minimum. Takeover or disconnect
   retains the unfinished cut and pillar record. Cancel leaves you in control,
-  with any remaining pillar cleanup saved for the next handover. Autopilot
-  harvests single-column trunks. Companion forestry also handles 2×2 trunks and
-  replants with matching saplings.
+  with any remaining pillar cleanup saved for the next handover. Companion
+  forestry replants with matching saplings.
 - “Harvest dirt” digs exposed dirt or grass using ordinary hands or a shovel,
   then confirms fresh pickups. It preserves existing plain/custom stock,
   crops, protected areas and the ground supporting its walked routes. A

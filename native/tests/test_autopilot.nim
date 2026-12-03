@@ -113,7 +113,7 @@ findBlocks=function(pattern)
 end
 inspectBlock=function(x,y,z)
  if harvested and x==5 and y==64 and z==1 then return {block='air'} end
- if y==64 and (x==1 or x==5) then return {block='oak_log',axis='y'} end
+ if y==64 and z==1 and (x==1 or x==5) then return {block='oak_log',axis='y'} end
  if y==63 then return {block=x==5 and 'dirt' or 'stone'} end
  return {block='air'}
 end
@@ -333,7 +333,7 @@ discard lua("""
 decide=function(key) captured=key;return true end
 inspectInventory=function() return {items={}} end
 findBlocks=function(pattern) return {{x=5,y=pattern:find('leaves',1,true) and 67 or 64,z=0}} end
-inspectBlock=function(x,y,z) return {block=y==63 and 'dirt' or y==64 and 'oak_log' or 'air',axis='y'} end
+inspectBlock=function(x,y,z) return {block=y==63 and 'dirt' or x==5 and y==64 and z==0 and 'oak_log' or 'air',axis='y'} end
 minecraftPath=function() coroutine.yield();coroutine.yield();return nil,'controlled path wait' end
 autopilotControl('goal','Gather one log')
 on_decision(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
