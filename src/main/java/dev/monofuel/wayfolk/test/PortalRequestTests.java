@@ -3,6 +3,7 @@ package dev.monofuel.wayfolk.test;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.Container;
@@ -10,6 +11,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -64,9 +67,18 @@ public class PortalRequestTests {
             for(int z=3;z<=5;z++)h.setBlock(24,1,z,Blocks.DIAMOND_ORE);
         }
         BlockPos source=new BlockPos(remote?30:1,1,1),target=new BlockPos(7,1,7);
+        BlockPos available = new BlockPos(34, 1, 1);
+        int reservedObsidian = restocked ? 16 : 2;
         h.setBlock(source,Blocks.CHEST);
+        if (restocked) {
+            var chest = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
+            h.setBlock(source, chest.setValue(ChestBlock.TYPE, ChestType.LEFT));
+            h.setBlock(source.east(), chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
+            h.setBlock(available, chest);
+            ((Container) h.getBlockEntity(available)).setItem(0, new ItemStack(Items.OBSIDIAN, 14));
+        }
         var stock=(Container)h.getBlockEntity(source);
-        if(!mineSupplies)stock.setItem(0,new ItemStack(Items.OBSIDIAN,16));
+        if(!mineSupplies)stock.setItem(0,new ItemStack(Items.OBSIDIAN,restocked ? 14 : 16));
         stock.setItem(1,new ItemStack(Items.FLINT_AND_STEEL));
         var named=new ItemStack(Items.OBSIDIAN,3);
         named.setHoverName(net.minecraft.network.chat.Component.literal("Keep original portal stock"));
@@ -128,7 +140,10 @@ public class PortalRequestTests {
         String owner="11111111-1111-1111-1111-111111111111";
         Runnable dispatch=()->{
             BlockPos s=h.absolutePos(source),t=h.absolutePos(target);
-            WayfolkTests.lua(name,"memory.set('storage',{stone={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}},tools={{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"}}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count=1,delivered=0,ingredientReserve={obsidian=2}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
+            String origin = chestPosition(s);
+            String stone = origin;
+            if (restocked) stone += "," + chestPosition(h.absolutePos(source.east())) + "," + chestPosition(h.absolutePos(available));
+            WayfolkTests.lua(name,"memory.set('storage',{stone={"+stone+"},tools={"+origin+"}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count="+(restocked ? 4 : 1)+",delivered=0,ingredientReserve={obsidian="+reservedObsidian+"}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
             if(craftDiamond) {
                 var b=h.absolutePos(table);
                 WayfolkTests.lua(name,"memory.set('crafting_table',{x="+b.getX()+",y="+b.getY()+",z="+b.getZ()+"});local q=memory.get('requests');q[1].outputs[1].ingredientReserve.diamond=2;q[1].outputs[2]={item='stone_shovel',count=1,delivered=0,ingredientReserve={stick=2,cobblestone=1}};memory.set('requests',q)");
@@ -187,7 +202,13 @@ public class PortalRequestTests {
             }
             h.assertTrue(frame==14&&opening==6,"independent frame/opening count changed");
             h.assertTrue(mid[0]&&ReloadCoordinator.generation()>generation[0],"mid-build and terminal reload not committed");
-            h.assertTrue((mineSupplies?stock.getItem(0).isEmpty():stock.getItem(0).is(Items.OBSIDIAN)&&stock.getItem(0).getCount()==2)&&stock.getItem(1).isEmpty(),"exact ordinary shared supply debit changed");
+            if (restocked) {
+                int reserved = stock.getItem(0).getCount();
+                int unused = ((Container) h.getBlockEntity(available)).getItem(0).getCount();
+                h.assertTrue(reserved==14 && unused==0,
+                    "aliased portal source broke the reserve: original=" + reserved + " available=" + unused);
+            }
+            h.assertTrue((mineSupplies?stock.getItem(0).isEmpty():stock.getItem(0).is(Items.OBSIDIAN)&&stock.getItem(0).getCount()==(restocked ? 14 : 2))&&stock.getItem(1).isEmpty(),"exact ordinary shared supply debit changed");
             h.assertTrue(ItemStack.matches(stock.getItem(2),named)&&ItemStack.matches(folk.getInventory().getItem(0),named),"custom source/carried obsidian changed");
             h.assertTrue(ItemStack.matches(folk.getInventory().getItem(1),customDirt)&&ItemStack.matches(folk.getInventory().getItem(3),customTool)&&ItemStack.matches(folk.getInventory().getItem(4),worn),"custom or last-use ignition spare changed");
             int ordinaryObsidian=0,usableTool=0;
@@ -199,10 +220,10 @@ public class PortalRequestTests {
             for(int x=5;x<=12;x++) for(int z=4;z<=10;z++) for(int y=1;y<=5;y++)
                 if(z!=7) h.assertTrue(h.getBlockState(new BlockPos(x,y,z)).isAir()||(covered&&y==1&&h.getBlockState(new BlockPos(x,y,z)).is(Blocks.SNOW)),"owned portal scaffold was not recovered");
             h.assertTrue(folk.isAlive()&&folk.getHealth()==20&&folk.onGround()&&folk.getZ()<t.getZ()-.5&&Math.abs(folk.getY()-t.getY())<.3,"safe grounded approach/health not physically reached");
-            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local other=memory.get('requests')[1];return r.id==35 and r.kind=='portal' and r.status=='done' and r.actor=='"+owner+"' and r.recipient==r.actor and r.portal.lit and r.materials.obsidian.used==14 and r.materials.obsidian.fetched=="+(mineSupplies?0:14)+" and memory.get('__transfer')==nil and other.id==34 and other.recipient=='22222222-2222-2222-2222-222222222222' and other.retryClock==memory.get('portal_other_clock') and other.outputs[1].ingredientReserve.obsidian==2")),"request/private/other-receipt/custody changed");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local other=memory.get('requests')[1];return r.id==35 and r.kind=='portal' and r.status=='done' and r.actor=='"+owner+"' and r.recipient==r.actor and r.portal.lit and r.materials.obsidian.used==14 and r.materials.obsidian.fetched=="+(mineSupplies?0:14)+" and memory.get('__transfer')==nil and other.id==34 and other.recipient=='22222222-2222-2222-2222-222222222222' and other.retryClock==memory.get('portal_other_clock') and other.outputs[1].ingredientReserve.obsidian=="+reservedObsidian)),"request/private/other-receipt/custody changed");
             if(restocked) {
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local a=r.portalMining;return a.trip.exhausted and a.trip.returned and not a.returned and a.step.harvested==0 and a.step.breaks==0 and a.search.workHops==6 and #a.search.visited==1 and (r.materials.obsidian.mined or 0)==0")),"restock reset the search or credited supplied stock as mined");
-                System.out.println("PASS returned obsidian search retained; ordinary restock built the same portal across reload");
+                System.out.println("PASS portal used 14 distinct obsidian; joined reserve14, own2 and exhausted search retained across reload");
             }
             if(mineSupplies) {
                 if(craftDiamond) {
@@ -234,5 +255,8 @@ public class PortalRequestTests {
             if(!mineSupplies||trip)org.slf4j.LoggerFactory.getLogger("WayfolkPortalRequest").info(trip?"ordinary SAME private visit goal: actual14frame/6lit -> natural Nether entry/supported exit/outside cooldown -> same portal Overworld return/original departure; mid-frame+Nether cooldown+terminal native reload, exact14 supply/ignition1wear/plain2/named3/other private reserve2/clock/scaffold custody retained. STAGED resources/controlled interpretation; no main or hostile expedition claim":"ordinary private request: actual14-frame/6lit; exact14 shared obsidian; reserve2/custom source+carried3/raw2/custom+worn tools retained; ignition wear1/scaffold3 reclaimed/shared dirt reserve8 retained; grounded approach; mid-Lua and terminal save/native reload. STAGED shared supplies, no real-model/main acquisition/travel claim");
             WayfolkTests.despawn(h,name);h.succeed();
         });
+    }
+    private static String chestPosition(BlockPos p) {
+        return "{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"}";
     }
 }

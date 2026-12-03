@@ -3093,6 +3093,21 @@ function goalSkills.visitPortal(r)
   return t.entered==true and t.returned==true
 end
 
+local function stockKey(c) return c.x..","..c.y..","..c.z end
+
+-- One live inventory can be observed through either lid of a joined chest.
+-- Keep reading registered anchors to detect a connection changed mid-scan.
+local function firstStockRead(connections,key,seen)
+  local peer=seen.chestPeer and stockKey(seen.chestPeer) or key
+  if (connections[key] and connections[key]~=peer) or
+      (connections[peer] and connections[peer]~=key) then
+    return nil,"shared chest connection changed during stock check"
+  end
+  local first=connections[key]==nil
+  connections[key],connections[peer]=peer,key
+  return first
+end
+
 local function portalHave(item)
   if item~='flint_and_steel' then return crafting.plainCount(item) end
   local v=inspectInventory();if not v or not v.items then return nil end
@@ -3131,13 +3146,19 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     if item=='flint_and_steel' and portal.verify(r) then r.portal.lit=true;saveRequest(r);return true end
     local target=m.baseline+m.needed-m.used
     local keep=math.max(0,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id))-have)
-    local observed=true
+    local observed,connections=true,{}
     for _,chest in ipairs(storage.sources(item=='flint_and_steel' and 'tools' or 'stone')) do
       if have>=target then break end
       local reached=eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z)
       local v=reached and inspectBlock(chest.x,chest.y,chest.z)
-      if not v or type(v.items)~='table' then observed=false end
-      for _,s in ipairs(v and v.items or {}) do
+      local first,why
+      if v and type(v.items)=='table' then
+        first,why=firstStockRead(connections,stockKey(chest),v)
+        if first==nil then return false,why end
+      else
+        observed=false
+      end
+      for _,s in ipairs(first and v.items or {}) do
         if s.item==item and s.custom==false and (item~='flint_and_steel' or type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2) then
           local retained=math.min(keep,s.count);keep=keep-retained
           local take=math.min(target-have,s.count-retained)
@@ -3427,8 +3448,6 @@ end
 -- Shared stock observations and staged workshop supplies.
 storage = {}
 
-local function stockKey(c) return c.x..","..c.y..","..c.z end
-
 function storage.sources(category, views)
   local list,seen={},{}
   for _,group in ipairs({storage.chests(category),memory.get("shared_storage") or {}}) do
@@ -3487,15 +3506,9 @@ function storage.stock(category, pattern, enough, ordinary, nearOnly)
     local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
     local items
     if seen then
-      -- A real double chest returns one inventory through either lid. Keep
-      -- independent observations, but count the connected inventory once.
-      local peer=seen.chestPeer and stockKey(seen.chestPeer) or key
-      if (connections[key] and connections[key]~=peer) or
-          (connections[peer] and connections[peer]~=key) then
-        return nil,"shared chest connection changed during stock check"
-      end
-      if not connections[key] then items=seen.items end
-      connections[key],connections[peer]=peer,key
+      local first,why=firstStockRead(connections,key,seen)
+      if first==nil then return nil,why end
+      if first then items=seen.items end
     else
       if not survey then return nil,reason end
       -- A failed read cannot settle a shortage. Count any remaining local
