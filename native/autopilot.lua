@@ -69,6 +69,7 @@ function autopilotControl(command,payload)
       'Preserve exact quantities; unquantified logs use 4. Use item="logs" for generic wood/logs with unspecified species; the executor finds a suitable real tree. Use an exact species ID only when requested. '..
       'Crafting prerequisites need not be listed; the recipe planner makes intermediates and obtains missing wood itself. '..
       'Use mine_resource for gathering natural terrain such as dirt, or extracting ore drops, diamonds or cobblestone. Keep the requested resource and count; use a batch of 8 only when mining quantity is unspecified. '..
+      'Ordinary ore mining yields drops such as raw iron. If the player explicitly asks to keep the ore block itself, preserve that requested block ID. '..
       'Use build_structure for geometric construction. Its items contains exactly the structural material with count=1, not loose delivered items. '..
       'For build_structure, structure contains shape pyramid/platform/wall and exact width,height,depth. An unspecified stepped pyramid defaults to width=5,depth=5,height=3; an unspecified platform to 3,1,3; a wall to 5,3,1. Preserve explicitly requested dimensions. For all other actions structure=null. '..
       'Use unsupported for combat, storage transfer or questions. '..
@@ -105,6 +106,19 @@ function autopilotControl(command,payload)
   return 'ok'
 end
 
+local function extractionIssue(item)
+  local label=crafting.label(item)
+  if item:match('_ore$') then
+    return 'Collecting '..label..' blocks needs Silk Touch. This task uses ordinary tools. Your original goal is retained.'
+  end
+  if item=='netherite_scrap' then
+    return 'Netherite scrap comes from smelting ancient debris. Autopilot cannot mine the scrap itself. Your original goal is retained.'
+  end
+  if item~='dirt' and item~='cobblestone' and item~='logs' and not item:match('_log$') and not mining.kinds[item] then
+    return 'Autopilot cannot mine '..label..' with its terrain extraction skills. Your original goal is retained.'
+  end
+end
+
 function on_decision(key,choice,details)
   local r=current()
   if not r or key~=r.key or key~=decisionKey or r.phase=='cancelled' then return end
@@ -136,7 +150,11 @@ function on_decision(key,choice,details)
     if choice=='craft_items' and wood or choice=='gather_wood' and not wood then
       block(r,'The model mixed up requested outputs and ingredients. Your goal is retained; no work was started.'); return
     end
-    if choice=='mine_resource' then item.extractOnly=true end
+    if choice=='mine_resource' then
+      local issue=extractionIssue(item.item)
+      if issue then block(r,issue);return end
+      item.extractOnly=true
+    end
   end
   if choice=='build_structure' then
     local geometry,why=goalSkills.geometry(details.structure)
@@ -1172,6 +1190,10 @@ local function run()
         local canonical=crafting.canonical(step.item)
         if not canonical then return block(r,'The retained output '..tostring(step.item)..' is not an unambiguous item in this world.') end
         if canonical~=step.item then step.item=canonical;save(r) end
+      end
+      if r.action=='mine_resource' then
+        local issue=extractionIssue(step.item)
+        if issue then return block(r,issue) end
       end
       if step.item=='logs' then
         local tree,why=findTree(r,'logs')

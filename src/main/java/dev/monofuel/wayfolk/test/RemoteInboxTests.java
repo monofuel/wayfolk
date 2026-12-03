@@ -26,18 +26,23 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.PacketSendListener;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundSystemChatPacket;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.ForgeHooks;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -46,8 +51,10 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class RemoteInboxTests {
     static final String BOT = "RemoteCrafter";
     private static final String PUBLIC = "A good day to build.";
-    private static final String PRIVATE = "A sprig of rosemary.";
-    private static final String RECALL = "Rosemary, as you mentioned.";
+    private static final String PRIVATE_NOTE = "Remember that my favorite block is moss.";
+    private static final String PRIVATE_QUESTION = "What was my favorite block again?";
+    private static final String PRIVATE = "You said your favorite block was moss.";
+    private static final String RECALL = "Your favorite was a moss block.";
     private static final String GOAL = "Please make one crafting table.";
 
     static final class Witness extends FolkConnection {
@@ -63,6 +70,26 @@ public final class RemoteInboxTests {
         var player = new ServerPlayer(server, server.overworld(), new GameProfile(UUID.randomUUID(), name));
         server.getPlayerList().placeNewPlayer(connection, player);
         return player;
+    }
+
+    @GameTest(template="empty16", batch="minecraft_reference")
+    public static void supportedReferencesMatchMinecraft(GameTestHelper helper) {
+        var registry = BuiltInRegistries.ITEM;
+        helper.assertTrue(!registry.containsKey(new ResourceLocation("minecraft:herb"))
+            && !registry.containsKey(new ResourceLocation("minecraft:rosemary")), "unexpected herb item in the vanilla registry");
+        helper.assertTrue(registry.get(new ResourceLocation("minecraft:moss_block")) == Items.MOSS_BLOCK,
+            "moss block is missing from the vanilla registry");
+        var ironOre = Blocks.IRON_ORE.defaultBlockState();
+        var ironPick = new ItemStack(Items.IRON_PICKAXE);
+        var drops = Block.getDrops(ironOre, helper.getLevel(), helper.absolutePos(new BlockPos(2, 1, 2)), null, null, ironPick);
+        helper.assertTrue(drops.size() == 1 && drops.get(0).is(Items.RAW_IRON) && drops.get(0).getCount() == 1,
+            "expected one raw iron from an ordinary pickaxe");
+        var diamondOre = Blocks.DIAMOND_ORE.defaultBlockState();
+        helper.assertTrue(ironPick.isCorrectToolForDrops(diamondOre)
+            && !new ItemStack(Items.STONE_PICKAXE).isCorrectToolForDrops(diamondOre), "diamond requires an iron-tier pick or better");
+        helper.assertTrue(ForgeHooks.getBurnTime(new ItemStack(Items.CHARCOAL), RecipeType.SMELTING) == 1600
+            && ForgeHooks.getBurnTime(new ItemStack(Items.OAK_PLANKS), RecipeType.SMELTING) == 300, "furnace fuel values must come from Minecraft");
+        helper.succeed();
     }
 
     @GameTest(template="empty16", timeoutTicks=1800, batch="remote_inbox")
@@ -109,10 +136,10 @@ public final class RemoteInboxTests {
             try (exchange) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 String line = PUBLIC;
-                if (body.contains("What's that herb again?")) {
+                if (body.contains(PRIVATE_QUESTION)) {
                     if (!body.contains(PRIVATE)) failure.set("private conversation was lost across controller restart");
                     line = RECALL;
-                } else if (body.contains("private herb")) {
+                } else if (body.contains(PRIVATE_NOTE)) {
                     if (body.contains(PUBLIC)) failure.set("public conversation was mixed into private context");
                     line = PRIVATE;
                 } else if (body.contains(PRIVATE)) {
@@ -156,7 +183,7 @@ public final class RemoteInboxTests {
                     }
                     case 2 -> {
                         if (!done(journal) || !bobPackets.contains(PUBLIC)) return;
-                        server.getCommands().performPrefixedCommand(alice.createCommandSourceStack(), "tell " + BOT + " our private herb");
+                        server.getCommands().performPrefixedCommand(alice.createCommandSourceStack(), "tell " + BOT + " " + PRIVATE_NOTE);
                         stage[0]++;
                     }
                     case 3 -> {
@@ -165,7 +192,7 @@ public final class RemoteInboxTests {
                         stop(process[0]);
                         Files.deleteIfExists(log);
                         process[0] = startController(state, log, endpoint, token, modelUrl);
-                        server.getCommands().performPrefixedCommand(alice.createCommandSourceStack(), "tell " + BOT + " What's that herb again?");
+                        server.getCommands().performPrefixedCommand(alice.createCommandSourceStack(), "tell " + BOT + " " + PRIVATE_QUESTION);
                         stage[0]++;
                     }
                     case 4 -> {
