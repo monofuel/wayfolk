@@ -25,17 +25,29 @@ paused development or authorize new gameplay orders.
   Kanban board linked from `goal.md`, and run/deployment evidence outside these
   instruction files. Do not append per-increment history here.
 
-## Minecraft mechanics reference
+## Reasoning about Minecraft gameplay
 
-For uncertain Java Edition 1.20.1 mechanics, use the offline Minecraft Wiki dump
-in the gitignored `minecraft-wiki/` directory. See the [wiki dump guide](docs/minecraft-wiki.md)
-to fetch and verify it if missing and stream only the relevant pages. Keep the
-archive compressed and out of Git. Use it for development research, not as a
-live bot dependency or a reason to automate calls to the public wiki.
+When diagnosing a gameplay problem, changing behavior, or designing a test:
 
-Check edition and version before relying on a wiki claim. The wiki explains
-mechanics; world observations and survival playtests establish what the bot
-can do in the current world and whether a request was fulfilled.
+1. **Work through the task as a survival player.** State the requested outcome
+   and what would prove it happened. Work out how to obtain the supplies, find
+   the target, reach a safe position, act, and check the result. Don't assume
+   the hard part has already been done for the bot.
+2. **Check the mechanics before making assumptions.** Start with the relevant
+   pages in [`knowledge/`](knowledge/). If they are silent or ambiguous, use
+   the [offline Minecraft Wiki dump](docs/minecraft-wiki.md) and check that the
+   mechanic applies to Java Edition 1.20.1. For consequential uncertainty,
+   cross-check version-matched game data or an isolated game test. Keep the
+   dump compressed and gitignored; don't use the public wiki as a live bot API.
+3. **Separate game knowledge from what was observed.** A reference can tell
+   you where an animal might spawn or what face to click. It cannot tell you
+   that the animal is here, that the face is reachable, or that a click worked.
+   Inspect the relevant world, inventory, or target state. If an attempt fails,
+   identify what changed or what different approach is worth trying before
+   repeating it; otherwise report the actual blocker.
+4. **Verify the original request.** Use a survival test that includes the hard
+   steps when claiming end-to-end success. A test with the target already in
+   place can verify the interaction, but not the search or acquisition.
 
 ## Build and verification
 
