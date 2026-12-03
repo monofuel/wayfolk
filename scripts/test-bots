@@ -84,7 +84,16 @@ diagnostics() {
     /^\* (Try|Exception is|Get more help):/ {detail=0}
     {
       line=$0
-      if (line ~ /LogTestReporter.*failed!/) sub(/ failed!.*/, " failed", line)
+      if (line ~ /LogTestReporter.*failed!/) {
+        stage = ""
+        if (match(line, /real-model scenario timed out at stage [012]/)) stage = substr(line, RSTART, RLENGTH)
+        if (line ~ /natural greeting did not produce a player-visible reply/) stage = "missing greeting reply"
+        if (line ~ /the original private bench request exceeded its tick deadline/) stage = "private request deadline"
+        if (line ~ /not_admitted/) stage = "controller did not admit the request"
+        if (line ~ /blocked:/) stage = "bench request blocked"
+        sub(/ failed!.*/, " failed", line)
+        if (stage != "") line = line " (" stage ")"
+      }
       if (detail > 0 || line ~ /Running test batch|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
         gsub(/[a-zA-Z]+:\/\/[^[:space:]<>]+/, "[url]", line)
         if (tolower(line) !~ /password|authorization|api.key|token|credential|secret/) print substr(line, 1, 260)
@@ -92,12 +101,59 @@ diagnostics() {
       }
     }
   ' "$1" | tail -n 24
+  if [[ "$mode" == model ]]; then
+    local controllerLog="$work/gametest-run/world/real-model-controller.log"
+    if [[ -f "$controllerLog" ]]; then
+      awk '
+        /"state":"(connected|accepted|settled|retry|stopped)"/ {
+          match($0, /"state":"[a-z_]+"/)
+          state = substr($0, RSTART + 9, RLENGTH - 10)
+          count[state]++
+          if (state == "retry") {
+            if ($0 ~ /configured decision service/) decision++
+            else if ($0 ~ /chat reply/) chat++
+            else other++
+          }
+        }
+        END {
+          printf "Controller: %d connections, %d admissions, %d settlements, %d decision retries, %d chat retries, %d other retries\n",
+            count["connected"], count["accepted"], count["settled"], decision, chat, other
+        }
+      ' "$controllerLog"
+    fi
+    local code=0
+    curl --silent --connect-timeout 5 --max-time 8 --output /dev/null \
+      --write-out 'Model endpoint: HTTP %{http_code}, DNS %{time_namelookup}s, TLS %{time_appconnect}s\n' \
+      "${WAYFOLK_LLM_BASE_URL%/}/models" || code=$?
+    echo "Model endpoint transport exit: $code"
+  fi
+}
+
+# Minecraft timestamps the first batch and the final assertion summary.
+game_timings() {
+  local log="$1" name="$2" start="$3" timings startup gameplay
+  timings="$(awk -v start="$start" '
+    function seconds(s, t) { split(s, t, ":"); return t[1]*3600+t[2]*60+t[3] }
+    /^\[[0-9][0-9]:[0-9][0-9]:[0-9][0-9]\]/ {
+      now = seconds(substr($0, 2, 8))
+      if (!batch && /Running test batch/) { first = now; batch = 1 }
+      if (batch && /required tests (passed|failed)/) { last = now; finished = 1 }
+    }
+    END { if (finished) print (86400+first-seconds(start))%86400, (86400+last-first)%86400 }
+  ' "$log")"
+  if [[ -n "$timings" ]]; then
+    read -r startup gameplay <<< "$timings"
+    echo "Forge timing $name: launch ${startup}s, gameplay ${gameplay}s"
+    record "$name-launch" observed "$startup"
+    record "$name-gameplay" observed "$gameplay"
+  fi
 }
 
 # step NAME TIMEOUT MIN_GAME_TESTS CMD... : own a bounded process group.
 step() {
   local name="$1" limit="$2" minimum="$3"; shift 3
-  local log="$work/$name.log" start=$SECONDS rc
+  local log="$work/$name.log" start=$SECONDS rc startedAt
+  startedAt="$(date +%H:%M:%S)"
   setsid "$@" >"$log" 2>&1 </dev/null &
   local pid=$!; owned="$pid"
   while kill -0 "$pid" 2>/dev/null; do
@@ -112,6 +168,7 @@ step() {
   wait "$pid"; rc=$?
   reap || { record "$name" cleanup_failed 0; return 1; }
   local took=$((SECONDS - start))
+  if ((minimum > 0)); then game_timings "$log" "$name" "$startedAt"; fi
   if ((rc == 0 && minimum > 0)); then
     local passed
     passed="$(sed -nE 's/.*All ([0-9]+) required tests passed.*/\1/p' "$log" | tail -n 1)"
@@ -131,7 +188,7 @@ step() {
 run_prepare() {
   [[ "$#" -eq 0 ]] || usage
   step forge-bootstrap "${WAYFOLK_TEST_TIMEOUT:-720}" 0 "$here/gradlew" -p "$here" --no-daemon \
-    buildRemoteController prepareRunGameTestServerCompile -PwayfolkTestDirectory="$work/gametest-run"
+    buildRemoteController prepareRunGameTestServerCompile prepareRunGameTestServer -PwayfolkTestDirectory="$work/gametest-run"
 }
 
 run_unit() {
