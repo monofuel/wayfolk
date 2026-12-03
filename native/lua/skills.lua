@@ -481,7 +481,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
       local tx, tz = math.floor(x), math.floor(z)
       local cellY=math.ceil(groundY)
       local support, body, head = inspectBlock(tx, cellY - 1, tz), inspectBlock(tx, cellY, tz), inspectBlock(tx, cellY + 1, tz)
-      if not support or not body or not head or support.block == "water" or support.block == "lava" or
+      if tick>=t or not support or not body or not head or support.block == "water" or support.block == "lava" or
           passableName(support.block) or not passableName(body.block) or not passableName(head.block) then return false end
       -- Pressing against a narrow opening (an open door panel leaves about
       -- 0.01 block of side clearance) cancels forward motion, and the distant
@@ -501,7 +501,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
       if groundY-me.y>0.6 or (body.block=="snow" and (wasBlocked or me.blocked)) then
         local currentTop=inspectBlock(math.floor(me.x),math.ceil(me.y)+2,math.floor(me.z))
         local targetTop=body.block=="snow" and inspectBlock(tx,cellY+2,tz) or head
-        if not currentTop or not targetTop or not passableName(currentTop.block) or not passableName(targetTop.block) then return false end
+        if tick>=t or not currentTop or not targetTop or not passableName(currentTop.block) or not passableName(targetTop.block) then return false end
         jump()
       end
     elseif groundY and me.y > groundY + 0.2 and me.y <= groundY + 3 then

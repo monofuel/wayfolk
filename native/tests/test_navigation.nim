@@ -183,5 +183,58 @@ function on_task_done(_,ok) done=ok end
   let expected=if delayed=="clear":"false/nil/nil/nil/3" else:"false/nil/nil/nil/1"
   doAssert proof==expected,delayed & " started a door or movement action after the original deadline: " & proof
   echo "PASS unchanged walking deadline after ",delayed
+
+setNames(0, "minecraft:air\nminecraft:stone\nminecraft:oak_slab")
+setup()
+world.write(folkSlot(0) + FolkPosY, 63.5)
+world.write(folkSlot(0) + FolkHorizontalCollision, 0'u8)
+world.write(cell(0, 0, 0), 2'i32)
+var slabFailures: seq[string]
+for delayedRead in [1, 4, 0]:
+  let code = "local delayedRead=" & $delayedRead & "\n" & """
+local started=false
+reads,moves,jumps=0,0,0
+local realMove,realJump=move,jump
+inspectBlock=function()
+  reads=reads+1
+  if reads==delayedRead then waitTicks(5) end
+  return {block=reads%4==1 and 'stone' or 'air'}
+end
+move=function(...)
+  moves=moves+1
+  if tick>=expires then lateMove=true end
+  return realMove(...)
+end
+jump=function()
+  jumps=jumps+1
+  if tick>=expires then lateJump=true end
+  return realJump()
+end
+function update()
+  if not started then
+    started=true
+    task('bounded_step',function()
+      expires=tick+3
+      return goTo(0,1,0.2,3,64.5)
+    end)
+  end
+  tasks.step()
+end
+function on_task_done(_,ok) done=ok end
+"""
+  doAssert setPolicy("Wayfarer",code)==""
+  for _ in 0..12:
+    world.write(HeaderTick,doorTick)
+    inc doorTick
+    policy.tick(world,actions)
+  let counts=evalLua("Wayfarer","return tostring(done)..'/'..tostring(lateMove)..'/'..tostring(lateJump)..'/'..moves..'/'..jumps")
+  let expected=case delayedRead
+    of 1: "false/nil/nil/0/0"
+    of 4: "false/nil/nil/1/0"
+    else: "false/nil/nil/3/3"
+  let outcome="slab step with delayed read " & $delayedRead & ": " & counts
+  if counts!=expected: slabFailures.add(outcome)
+  else: echo "PASS ",outcome
+doAssert slabFailures.len==0,slabFailures.join("\n")
 policy.shutdown()
 removeDir(dir)
