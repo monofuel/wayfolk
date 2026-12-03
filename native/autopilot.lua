@@ -1032,14 +1032,24 @@ obtain=function(r,step,depth)
     r.searches=r.searches or {}
     r.searches[step.item]=r.searches[step.item] or {visited={},blocked={}}
     local search=r.searches[step.item]
+    search.followLevel=true
     while true do
       local ok,why,kind=goalSkills.extract(r,step,save,matches,prepare)
       if ok or kind~='source_missing' then return ok,why end
       search.mineDomain=step.mineOrigin;save(r)
       local advanced,reason,state
-      if not search.dig then advanced,reason,state=goalSkills.searchHop(r,search,'ore',save) end
+      local dig=search.dig
+      local reached=dig and not dig.cells and not dig.pending and (dig.steps or 0)>0 and dig.destination
+      local atStep=reached and me.onGround and math.abs(me.y-reached.y)<=.2 and
+        (me.x-reached.x)^2+(me.z-reached.z)^2<=.3^2
+      -- An open continuation can become visible after a single completed
+      -- step. Recheck it before cutting again, while retaining issued work.
+      if not dig or atStep then
+        advanced,reason,state=goalSkills.searchHop(r,search,'ore',save,nil,not dig)
+        if advanced and dig then goalSkills.archiveAccess(search);save(r) end
+      end
       if not advanced then
-        if state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
+        if search.backtrack or state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end
         phase(r,'working','Opening a safe natural access step to look for '..crafting.label(step.item)..'.')
         advanced,reason=goalSkills.prospectLeg(r,search,save,prepare)
         if not advanced then return false,reason or why end

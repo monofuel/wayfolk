@@ -552,5 +552,65 @@ for (mode, tool) in [("ordinary","stone_pickaxe"),("named_only","wooden_pickaxe"
     "s.item=='raw_iron' and s.count==1 and s.harvested==1 and replacementMade=='" & tool & "'")
 echo "PASS mining replacement uses a feasible admitted recipe while retaining owned prerequisites"
 
+const PassageStubs="""
+local mode=memory.get('passage_fixture')
+local search={flatHops=2,workHops=2,visited={{x=.5,y=64,z=.5}},blocked={}}
+if mode~='earlier_fork' then
+ search.dig={steps=1,destination={x=.5,y=64,z=.5},opened={{x=1,y=64,z=0,block='stone'}}}
+ if mode=='issued_cut' then
+   search.dig.cells={{x=2,y=64,z=0}}
+   search.dig.pending={x=2,y=64,z=0,block='stone',tool='stone_pickaxe',damage=1}
+ end
+end
+local resources=0
+passageWalks,prospectCalls=0,0
+crafting.canonical=function(item) return item end
+inspectInventory=function()
+ return {items=resources==0 and {} or {{slot=0,item='raw_iron',count=resources,custom=false}}}
+end
+Site.new=function()
+ assert(mode~='issued_cut','an issued cut must settle before surveying another passage')
+ return {scan=function() return true end}
+end
+mining.reachable=function() return {} end
+mining.frontiers=function() return {{x=8,y=64,z=0}} end
+goTo=function(x,z,_,_,_,y)
+ assert(x==8.5 and z==.5 and y==64,'must walk the observed fork')
+ passageWalks=passageWalks+1;me.x,me.y,me.z=x,y,z;return true
+end
+goalSkills.prospectLeg=function(_,s)
+ prospectCalls=prospectCalls+1
+ if mode=='issued_cut' then assert(s.dig.pending.x==2 and #s.dig.opened==1) end
+ return false,'the access cut still needs confirmation'
+end
+goalSkills.extract=function(_,step)
+ if passageWalks==1 then resources=1;step.harvested=1;return true end
+ return false,'no exposed source here','source_missing'
+end
+memory.set('autopilot',{id=43,key='intent:autopilot:43',goal='Mine one raw iron',phase='paused',
+ action='mine_resource',origin={x=.5,y=64,z=.5},index=1,searches={raw_iron=search},
+ plan={{item='raw_iron',count=1,target=1}}})
+autopilotControl('resume','')
+"""
+for mode in ["earlier_fork","settled_step","issued_cut"]:
+  doAssert setPolicy("Pilot",PilotPolicy)==""
+  discard lua("memory.set('passage_fixture','" & mode & "');sim_x,sim_y,sim_z=.5,64,.5")
+  step()
+  discard lua(PassageStubs)
+  for _ in 0..<15:
+    step()
+    if lua("memory.get('autopilot').phase") in ["done","blocked"]:break
+  if mode=="issued_cut":
+    check("local r=memory.get('autopilot'); local s=r.searches.raw_iron; return r.phase=='blocked' and " &
+      "s.dig.pending.x==2 and #s.dig.opened==1 and s.workHops==2 and passageWalks==0 and prospectCalls==1")
+  else:
+    check("local r=memory.get('autopilot'); local s=r.searches.raw_iron; return r.phase=='done' and r.id==43 and " &
+      "r.plan[1].count==1 and r.plan[1].harvested==1 and #s.visited==2 and s.workHops==3 and " &
+      "not s.dig and passageWalks==1 and prospectCalls==0")
+    if mode=="settled_step":
+      check("local s=memory.get('autopilot').searches.raw_iron; return #s.access==1 and s.access[1].steps==1 " &
+        "and s.access[1].opened[1].block=='stone'")
+echo "PASS Autopilot follows an observed passage while retaining issued and settled access work"
+
 policy.shutdown()
 echo "PASS shared Autopilot dispatcher: no-action planning, delayed-result/manual/cancel isolation, actual missing-recipe blocker, retained exact targets and manual reload"

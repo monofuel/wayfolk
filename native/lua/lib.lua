@@ -1981,7 +1981,7 @@ end
 
 -- Follow supported open passages before selecting a new resource site.
 -- Only actual arrivals spend history; failed approaches remain separate.
-function goalSkills.searchHop(request,search,mode,persist,move)
+function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
   move=move or goTo
   local function resumeBacktrack()
     local pending=search.backtrack
@@ -2032,10 +2032,10 @@ function goalSkills.searchHop(request,search,mode,persist,move)
     end
     if #search.blocked<mining.explore.memory then search.blocked[#search.blocked+1]=p;persist(request) end
   end
-  -- A reached branch end is not the whole search. Companions follow only
+  -- A reached branch end is not the whole search. Return only along
   -- their recorded walking graph back to earlier survey centers, once each;
   -- coverage history alone never establishes a shortcut through the world.
-  if search.followLevel then
+  if search.followLevel and allowBacktrack~=false then
     search.backtracked=search.backtracked or {}
     for index=#search.visited-1,1,-1 do
       if not search.backtracked[tostring(index)] then
@@ -2046,6 +2046,12 @@ function goalSkills.searchHop(request,search,mode,persist,move)
     end
   end
   return false,'no new supported open passage was reachable in the observed search area','blocked'
+end
+
+function goalSkills.archiveAccess(search)
+  search.access=search.access or {}
+  search.access[#search.access+1]=search.dig
+  search.dig=nil
 end
 
 local SEARCH_STONE={stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
@@ -2172,7 +2178,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
   dig.steps=dig.steps+1;dig.cells=nil;persist(request)
   if dig.steps>=3 then
     search.visited[#search.visited+1]=goalPoint();search.workHops=(search.workHops or 0)+1
-    search.access=search.access or {};search.access[#search.access+1]=dig;search.dig=nil;persist(request)
+    goalSkills.archiveAccess(search);persist(request)
   end
   return true
 end
