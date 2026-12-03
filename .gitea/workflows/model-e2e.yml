@@ -58,13 +58,17 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/settings.gradle', 'wayfolk/gradle/**', 'wayfolk/gradle.properties', 'wayfolk/flake.lock') }}
-          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
+          restore-keys: |
+            gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-
+            gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
       - uses: ./wayfolk/.gitea/actions/forge-toolchain
         id: forge-toolchain
       - name: Prepare Forge and its dependencies
-        run: nix develop "$FORGE_PROFILE" -c wayfolk/scripts/test-bots prepare
+        run: |
+          source "$FORGE_ENV"
+          wayfolk/scripts/test-bots prepare
         env:
-          FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
+          FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
       - uses: actions/cache/save@v4
@@ -76,6 +80,7 @@ jobs:
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Run real-model bench scenarios
         run: |
+          source "$FORGE_ENV"
           # A private Switchyard may use a CA supplied by the Gitea repository.
           if [[ -n "$WAYFOLK_LLM_CA_PEM" ]]; then
             trust=$(mktemp -d)
@@ -91,11 +96,11 @@ jobs:
           result=0
           for actor in "${actors[@]}"; do
             echo "Real-model bench actor: $actor"
-            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$actor" nix develop "$FORGE_PROFILE" -c wayfolk/scripts/test-bots model "$actor" || result=1
+            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$actor" wayfolk/scripts/test-bots model "$actor" || result=1
           done
           exit "$result"
         env:
-          FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
+          FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
           WAYFOLK_TEST_ACTOR: ${{ inputs.actor || 'remote' }}
           WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
           WAYFOLK_LLM_CA_PEM: ${{ vars.WAYFOLK_LLM_CA_PEM }}

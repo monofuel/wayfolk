@@ -58,13 +58,17 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('wayfolk/build.gradle', 'wayfolk/settings.gradle', 'wayfolk/gradle/**', 'wayfolk/gradle.properties', 'wayfolk/flake.lock') }}
-          restore-keys: gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
+          restore-keys: |
+            gradle-forge-v2-${{ runner.os }}-${{ runner.arch }}-
+            gradle-${{ runner.os }}-${{ hashFiles('wayfolk/gradle/wrapper/gradle-wrapper.properties', 'wayfolk/gradle.properties') }}
       - uses: ./wayfolk/.gitea/actions/forge-toolchain
         id: forge-toolchain
       - name: Prepare Forge and its dependencies
-        run: nix develop "$FORGE_PROFILE" -c wayfolk/scripts/test-bots prepare
+        run: |
+          source "$FORGE_ENV"
+          wayfolk/scripts/test-bots prepare
         env:
-          FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
+          FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
       - uses: actions/cache/save@v4
@@ -76,6 +80,7 @@ jobs:
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Run Forge integration
         run: |
+          source "$FORGE_ENV"
           suites=("$WAYFOLK_TEST_SUITE")
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             suites=(smoke restart)
@@ -83,11 +88,11 @@ jobs:
           result=0
           for suite in "${suites[@]}"; do
             echo "Forge suite: $suite"
-            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$suite" nix develop "$FORGE_PROFILE" -c wayfolk/scripts/test-bots forge "$suite" || result=1
+            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$suite" wayfolk/scripts/test-bots forge "$suite" || result=1
           done
           exit "$result"
         env:
-          FORGE_PROFILE: ${{ steps.forge-toolchain.outputs.profile }}
+          FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
           WAYFOLK_TEST_SUITE: ${{ inputs.suite || 'remote' }}
           WAYFOLK_ALLOW_FORGE: "1"
           WAYFOLK_TEST_TIMEOUT: "300"
