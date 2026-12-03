@@ -1,0 +1,20 @@
+package dev.monofuel.wayfolk.test;
+
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_maintenance")
+@PrefixGameTestTemplate(false)
+public final class BuildingMaintenanceFocusTests {
+    @GameTest(template = "empty16", timeoutTicks = 600)
+    public static void inspectsLoadedIntactBuildingWithoutWalking(GameTestHelper h) {
+        HumanEditsMaintenanceTests.inspectIntactBuildingFromHere(h);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 12000)
+    public static void preservesOpeningsAndRepairsActualDamage(GameTestHelper h) {
+        HumanEditsMaintenanceTests.initialOpeningsAndEmptyFixtureSpotsArePreserved(h);
+    }
+}

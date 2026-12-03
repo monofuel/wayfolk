@@ -5447,6 +5447,10 @@ local function dropOffCell(cell)
   return plan and cell.y == plan.y and cell.z == plan.z and (cell.x == plan.x or cell.x == plan.x2)
 end
 
+local function needsRepair(report)
+  return #report.cells > 0 or report.door or #report.furniture > 0
+end
+
 -- Yielding: inspect one managed building and repair a bounded number of
 -- known cells, its door and registered furniture in place. The first pass
 -- over a building only records its baseline.
@@ -5461,18 +5465,37 @@ function settlement.maintain(id)
     return true
   end
   jobs.plan({maintenance = id})
+  local function finish(summary)
+    state = maintenanceState()
+    if summary then state.pending[id] = summary
+    else state.pending[id], state.inspected[id] = nil, tick end
+    memory.set("building_maintenance", state)
+  end
+  local function confirm(report, baseline)
+    saveBaseline(entry, report, baseline)
+    if report.foreign > 0 or report.openings > 0 or report.human > 0 or report.unclaimed > 0 then
+      log("maintenance: " .. entry.purpose .. " keeps " .. report.foreign .. " player blocks, " .. report.openings ..
+        " original openings, " .. report.human .. " human-edited cells and " .. report.unclaimed .. " empty furniture spots")
+    end
+    finish(nil)
+    return true
+  end
+  -- Use the existing read of loaded blocks for a routine intact survey.
+  -- Unobserved buildings and repairs still need the local approach.
+  if baselineFor(entry) and not state.pending[id] and not state.review[id] then
+    local observed = settlement.inspectBuilding(entry)
+    local baseline = baselineFor(entry)
+    local _, overflow = humanEdits()
+    if observed and baseline and not needsRepair(observed) and not reviewReason(entry, observed, overflow) then
+      return confirm(observed, baseline)
+    end
+  end
   local entrance = entry.entrance
   if not leaveOtherBuilding(entry) then return false, "cannot leave the current building" end
   if not inside(entry.plan, math.floor(me.x), math.floor(me.z)) and
       distanceTo(entrance.x + 0.5, entrance.z + 0.5) > 6 and
       not goTo(entrance.x + 0.5, entrance.z + 0.5, 2, 800) then
     return false, "cannot reach " .. entry.purpose
-  end
-  local function finish(summary)
-    state = maintenanceState()
-    if summary then state.pending[id] = summary
-    else state.pending[id], state.inspected[id] = nil, tick end
-    memory.set("building_maintenance", state)
   end
   local baseline, stale = baselineFor(entry)
   if not baseline then
@@ -5572,16 +5595,10 @@ function settlement.maintain(id)
   if spare > 0 then storage.put("wood", "^" .. plan.planks .. "$", spare) end
   report, reason = settlement.inspectBuilding(entry)
   if not report then return false, reason end
-  if #report.cells > 0 or report.door or #report.furniture > 0 then
+  if needsRepair(report) then
     finish({cells = #report.cells, door = report.door, furniture = #report.furniture})
     return true
   end
-  saveBaseline(entry, report, baseline)
-  if report.foreign > 0 or report.openings > 0 or report.human > 0 or report.unclaimed > 0 then
-    log("maintenance: " .. entry.purpose .. " keeps " .. report.foreign .. " player blocks, " .. report.openings ..
-      " original openings, " .. report.human .. " human-edited cells and " .. report.unclaimed .. " empty furniture spots")
-  end
-  finish(nil)
-  return true
+  return confirm(report, baseline)
 end
 

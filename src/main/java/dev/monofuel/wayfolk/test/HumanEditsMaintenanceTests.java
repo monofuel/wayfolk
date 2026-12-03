@@ -252,6 +252,24 @@ public class HumanEditsMaintenanceTests {
             }).thenSucceed();
     }
 
+    static void inspectIntactBuildingFromHere(GameTestHelper h) {
+        floor(h);
+        shell(h, 8, 8, 12, 12);
+        String name = spawn(h, new BlockPos(1, 1, 1), policy(
+            "assert(settlement.captureBaseline('workshop'))\n" + MAINTAIN_WORKSHOP));
+        FolkPlayer folk = Folks.get(name);
+        Vec3 start = folk.position();
+        h.startSequence()
+            .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12, "")
+                + "memory.set('go',true)"))
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.assertTrue(folk.position().distanceTo(start) < 0.5, "intact building inspection walked away");
+                h.assertTrue("nil".equals(lua(name, "memory.get('due_after')")), "the verified survey stayed due");
+                Folks.despawn(h.getLevel().getServer(), name);
+            }).thenSucceed();
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 12000, batch = "human_edits_initial")
     public static void initialOpeningsAndEmptyFixtureSpotsArePreserved(GameTestHelper h) {
         floor(h);

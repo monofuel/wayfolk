@@ -167,4 +167,41 @@ return true
 """)
   doAssert search=="true",search
 
+  let maintenance=evalLua("Probe","""
+local p=housePlan(30,0,36,6,63,'oak','west')
+local entry={id='workshop',purpose='test workshop',state='complete',plan=p,entrance={x=29,y=64,z=3}}
+memory.set('settlement',{schema=1,buildings={workshop=entry},roads={}})
+local cells=houseCells(p)
+local intact={}
+for _,cell in ipairs(cells) do
+  intact[#intact+1]={x=cell.x,y=cell.y,z=cell.z,block='oak_planks'}
+end
+for y=64,65 do intact[#intact+1]={x=p.doorX,y=y,z=p.doorZ,block='oak_door'} end
+local mode='intact'
+regionBlocks=function(x1,y1,z1,x2,y2,z2)
+  if mode=='unloaded' then return nil end
+  local visible={}
+  for i,cell in ipairs(intact) do
+    if (i~=1 or mode~='damaged') and cell.x>=x1 and cell.x<=x2 and cell.y>=y1 and cell.y<=y2 and cell.z>=z1 and cell.z<=z2 then
+      visible[#visible+1]=cell
+    end
+  end
+  return visible
+end
+local walks=0
+goTo=function() walks=walks+1;return false end
+me.x,me.z=0,0
+assert(settlement.captureBaseline('workshop'))
+local ok,why=settlement.maintain('workshop')
+assert(ok and walks==0,'loaded intact inspection walked toward the building: '..walks..'; '..tostring(why))
+assert(memory.get('building_maintenance').inspected.workshop==tick)
+for _,kind in ipairs({'unloaded','damaged'}) do
+  mode=kind;walks=0
+  local repaired=settlement.maintain('workshop')
+  assert(not repaired and walks==1,kind..' upkeep skipped or faked the physical approach')
+end
+return true
+""")
+  doAssert maintenance=="true",maintenance
+
 when isMainModule: main()
