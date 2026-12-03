@@ -4,6 +4,23 @@ Read [README.md](README.md) for setup and [goal.md](goal.md) for the project
 objective. Work within the user's current request; these files do not resume
 paused development or authorize new gameplay orders.
 
+## Preserve the requested behavior, not the machinery
+
+- Start with the player-visible outcome the user asked for and how to verify
+  it. Existing code, tests, docs, and skills describe assumptions; their
+  agreement does not make an unrequested restriction a requirement.
+- Before adding or keeping a gate that blocks an ordinary request or makes
+  the player do extra setup, name the user requirement or actual game or
+  server constraint that needs it. A missing internal record is not a game
+  constraint. Prefer the simplest path that meets the requested outcome;
+  don't rename a rejected gate or keep it as a fallback. If removing it would
+  change another requested behavior, call out that tradeoff instead of
+  quietly inventing a replacement.
+- Test the outcome through the normal player entry point, without unrelated
+  setup or prefilled internal state. Update tests that enforce a rejected
+  assumption. For example, a wheat count should include wheat in two ordinary
+  nearby loaded chests the bot has never seen, without changing either chest.
+
 ## Storage: ordinary Minecraft chests
 
 - Wayfolk must not implement a chest-permission system. Do not add, retain,
