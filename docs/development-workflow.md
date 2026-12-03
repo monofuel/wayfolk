@@ -70,12 +70,10 @@ acquisition or Nether travel. Gitea branch `wip/obsidian-r102` retains the origi
 unfinished snapshot as historical evidence.
 The original R35 dirty file versions and patch are preserved as inactive data
 on Gitea branch `wip/r35-preserved`. Neither is promoted by this consolidation.
-Earlier snapshots are
-superseded by the cumulative qualified source; their unique historical
-source-only diagnostics are retained under `archive/legacy-diagnostics`,
-clearly separated from current runnable acceptance tests. Obsolete checkouts
-are retired after their complete original contents, history, worlds and
-failure evidence are archived and compared against the originals.
+Earlier snapshots were superseded by the cumulative qualified source. Their
+historical diagnostics are available in Git at `d213fda`. Obsolete checkouts
+were retired after their complete original contents, history, worlds and
+failure evidence were archived and compared against the originals.
 
 The captured R4 regression fixture retains receipt geometry and quantities
 with player identifiers and original request text anonymized. Its private
