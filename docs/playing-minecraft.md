@@ -58,6 +58,18 @@ right face from there.
   to reach and aim at. If a face is hidden from below, move to where you can see
   and reach it rather than clicking at the intended coordinates.
 
+### Doors and chests
+
+- **Doors:** One placement fills two vertically adjacent cells, so leave room
+  above the lower half. The direction you face when placing the door determines
+  whether the closed panel sits flush with the inside or outside of the wall.
+  The hinge stays in one corner, and the panel switches between the two edges
+  that meet there. Opening or closing the door changes both halves together.
+  Check both the closed alignment and which side the open door takes up.
+- **Chests:** Two compatible chests placed directly side by side can join into
+  one double chest. In a storage room, decide which chests should be paired and
+  leave a gap or put a different block between groups to avoid unintended joins.
+
 ## Hotbar and hands
 
 The hotbar has nine slots. Selecting one puts its item in the main hand. The
