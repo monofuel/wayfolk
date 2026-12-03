@@ -1305,7 +1305,7 @@ local function capacityFull(category, view)
   if not view or view.block ~= "chest" or not view.items or not view.containerSlots then return nil end
   if category == "inbox" then
     for _, stack in ipairs(view.items) do
-      if storage.category(stack.item) then return false, true end
+      if storage.dropOffCategory(stack) then return false, true end
     end
   end
   return #view.items >= view.containerSlots - 1, false
@@ -2519,7 +2519,7 @@ function storage.inboxState()
     if not seen or not seen.items then return nil,reason or "drop-off chest is unavailable" end
     storage.observeCapacity("inbox",chest,seen)
     for _,stack in ipairs(seen.items) do
-      if storage.category(stack.item) then known=known+stack.count else unknown=unknown+stack.count end
+      if storage.dropOffCategory(stack) then known=known+stack.count else unknown=unknown+stack.count end
     end
   end
   return {known=known,unknown=unknown}

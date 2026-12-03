@@ -1177,7 +1177,7 @@ local SURVIVAL_FOOD={"cooked_beef","cooked_porkchop","cooked_mutton","cooked_chi
 function storage.category(item)
   for _,meal in ipairs(SURVIVAL_FOOD) do if item==meal then return "food" end end
   if ({granite=true,diorite=true,andesite=true,tuff=true,calcite=true,moss_block=true,moss_carpet=true,
-      clay_ball=true,flint=true,snowball=true,chest=true,furnace=true,obsidian=true})[item] then return "stone" end
+      clay_ball=true,flint=true,snowball=true,chest=true,furnace=true,obsidian=true,bookshelf=true})[item] then return "stone" end
   if item:match("_axe$") or item:match("_pickaxe$") or item:match("_hoe$") or
       item:match("_shovel$") or item:match("_sword$") or item == "shears" or
       item == "bow" or item == "fishing_rod" or item == "compass" or item == "clock" then return "tools" end
@@ -1197,6 +1197,11 @@ function storage.category(item)
       item:find("brick", 1, true) or item:find("sand", 1, true) or
       item:find("glass", 1, true) or item == "dirt" or item == "gravel" or
       item == "torch" then return "stone" end
+end
+
+-- Only a confirmed ordinary stack can be sorted out of communal Drop Off.
+function storage.dropOffCategory(stack)
+  if stack.custom==false and type(stack.slot)=="number" then return storage.category(stack.item) end
 end
 
 function storage.categoryFromText(text)
@@ -1577,7 +1582,7 @@ function storage.observeCapacity(category,chest,seen)
   local full=#seen.items>=seen.containerSlots-1
   if full and category=="inbox" then
     -- Recognized loot can be sorted out of the Drop Off; only unknown items need capacity.
-    for _,stack in ipairs(seen.items) do if storage.category(stack.item) then full=false end end
+    for _,stack in ipairs(seen.items) do if storage.dropOffCategory(stack) then full=false end end
   end
   usage[chest.x..","..chest.y..","..chest.z]={tick=tick,full=full}
   local groups={}
@@ -2026,9 +2031,15 @@ function storage.census(ordinaryOnly)
   return supplies,unavailable,reachedStorage
 end
 
-function storage.sortInventory()
+function storage.sortInventory(ordinary)
+  local stacks=inventory
+  if ordinary then
+    local why
+    stacks,why=ordinaryItems(".")
+    if not stacks then return false,why end
+  end
   local groups = {}
-  for _, stack in ipairs(inventory) do
+  for _, stack in ipairs(stacks) do
     local category = storage.category(stack.item)
     if category then
       groups[category]=groups[category] or {}
@@ -2046,15 +2057,22 @@ function storage.sortInventory()
     for item in pairs(groups[category]) do names[#names+1]=item end
     table.sort(names)
     for _,item in ipairs(names) do
-      if category=="tools" and tools and tools.parse then
+      if not ordinary and category=="tools" and tools and tools.parse then
         local _,kind=tools.parse(item)
         if kind and countItem("^"..item.."$")>storage.reserved(item) then
           local ok,reason=tools.retire(kind)
           if not ok then return false,reason end
         end
       end
-      local surplus = countItem("^" .. item .. "$") - storage.reserved(item)
-      if surplus > 0 and not storage.put(category, "^" .. item .. "$", surplus) then
+      local pattern="^"..item.."$"
+      local count
+      if ordinary then
+        local rows,total=ordinaryItems(pattern)
+        if not rows then return false,total end
+        count=total
+      else count=countItem(pattern) end
+      local surplus=count-storage.reserved(item)
+      if surplus>0 and not storage.put(category,pattern,surplus,ordinary) then
         return false, storage.labels[category] .. " storage is missing, full or unreachable"
       end
     end
@@ -2064,7 +2082,7 @@ function storage.sortInventory()
 end
 
 function storage.sortDropOff()
-  local ok,reason=storage.sortInventory()
+  local ok,reason=storage.sortInventory(true)
   if not ok then return false,reason end
   local movedStacks,movedItems=0,0
   local beforeRoutes=(memory.get("navigation_metrics") or {}).surveys or 0
@@ -2072,16 +2090,14 @@ function storage.sortDropOff()
     local seen
     seen,reason=inspectBlock(chest.x,chest.y,chest.z)
     if not seen or not seen.items then return false,reason or "drop-off chest is unavailable" end
-    local names={}
-    for _,stack in ipairs(seen.items) do if storage.category(stack.item) then names[stack.item]=true end end
     local ordered={}
-    for item in pairs(names) do ordered[#ordered+1]=item end
-    table.sort(ordered)
-    for _,item in ipairs(ordered) do
-      local category=storage.category(item)
+    for _,stack in ipairs(seen.items) do if storage.dropOffCategory(stack) then ordered[#ordered+1]=stack end end
+    table.sort(ordered,function(a,b) return a.item<b.item or a.item==b.item and a.slot<b.slot end)
+    for _,stack in ipairs(ordered) do
+      local item,category=stack.item,storage.dropOffCategory(stack)
       if #storage.chests(category)==0 then return false,"need "..storage.labels[category].." storage for drop-off items" end
       local moved
-      moved,reason=storage.transfer(chest,item,"withdraw",64)
+      moved,reason=storage.transfer(chest,item,"withdraw",math.min(64,stack.count),stack.slot,nil,true)
       if moved==0 then return false,reason or "cannot take items from the drop-off chest" end
       movedStacks=movedStacks+1
       movedItems=movedItems+moved
@@ -2090,7 +2106,7 @@ function storage.sortDropOff()
     end
     if movedStacks>=8 or #inventory>=32 then break end
   end
-  ok,reason=storage.sortInventory()
+  ok,reason=storage.sortInventory(true)
   if not ok then return false,reason end
   if movedStacks>0 then
     local metrics=memory.get("dropoff_metrics") or {batches=0,items=0,withdrawals=0}
