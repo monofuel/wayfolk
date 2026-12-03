@@ -474,10 +474,11 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   end
   if memory.get("charcoal_batch") then options.finish_charcoal="finish the owned charcoal batch already in the furnace; collect and store the fuel" end
   local inbox=storage.inboxState()
-  local smeltable,_,unseenMetal=storage.smeltableStock(1)
-  local smeltProbe=not memory.get("metal_batch") and smeltable==nil and memory.get("furnace") and unseenMetal or nil
-  if memory.get("metal_batch") or ((smeltable and smeltable>0 or smeltProbe) and memory.get("furnace")) then
-    options.smelt_metals=smeltProbe and "check currently unobserved registered shared metal storage; smelt only actual ordinary unreserved inputs found, in bounded batches, and store the ingots" or
+  local smeltable,_,unseenMetal,finishedMetal=storage.smeltableStock(1)
+  local smeltProbe=not finishedMetal and not memory.get("metal_batch") and smeltable==nil and memory.get("furnace") and unseenMetal or nil
+  if memory.get("metal_batch") or ((finishedMetal or smeltable and smeltable>0 or smeltProbe) and memory.get("furnace")) then
+    options.smelt_metals=finishedMetal and "collect the observed finished ingots from the shared furnace and store them" or
+      smeltProbe and "check currently unobserved registered shared metal storage; smelt only actual ordinary unreserved inputs found, in bounded batches, and store the ingots" or
       "smelt supplied raw iron, copper or gold in bounded furnace batches, then store the ingots"
   end
   if inbox and inbox.known>0 then options.sort_drop_off="sort exploration loot from the Drop Off chest into labeled shared storage; keep unrecognized items in the input chest" end
@@ -538,7 +539,7 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   local resources = storage.resourceKey(state)
   local blockers = blockedChores()
   local cooling = false
-  local delivery=storage.metalDelivery()
+  local delivery=storage.metalDelivery() or finishedMetal and ("furnace output "..finishedMetal.count.." "..finishedMetal.item)
   for choice, blocked in pairs(blockers) do
     -- An empty/failed exploratory input scan is retried on its own observed
     -- source set, not because an unrelated crop or plank count changed.

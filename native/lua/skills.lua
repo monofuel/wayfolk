@@ -1788,11 +1788,15 @@ function storage.depositMetal(operation,target,item,count,slot)
   return total
 end
 
+function storage.ordinaryMetalOutput(output)
+  return output.item:match("_ingot$") and output.custom==false and
+    type(output.count)=="number" and output.count>0
+end
+
 -- Existing furnace output is not this request's newly smelted delivery.
 -- Persist its exact storage obligation BEFORE the existing owned transfer.
 function storage.startMetalOutput(furnace,output)
-  if not output.item:match("_ingot$") or output.custom~=false or
-      type(output.count)~="number" or output.count<=0 then
+  if not storage.ordinaryMetalOutput(output) then
     return nil,"the furnace has custom or unverified output; I left it in place"
   end
   local batch={furnace=furnace,output=output.item,remaining=output.count,

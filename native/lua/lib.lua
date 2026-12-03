@@ -3523,19 +3523,26 @@ local function availableSmeltStock(enough)
     if available()>=enough then return available() end
   end
   local furnace=memory.get("furnace")
+  local finished
   if furnace then
     local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
     if not seen or type(seen.items)~="table" then unknown=true else
-      for _,stack in ipairs(seen.items) do if stack.slot==0 then add(stack,stack) end end
+      for _,stack in ipairs(seen.items) do
+        if stack.slot==0 then add(stack,stack)
+        elseif stack.slot==2 and seen.block=="furnace" and inventoryKnown and
+            not memory.get("charcoal_batch") and storage.ordinaryMetalOutput(stack) then
+          finished=stack
+        end
+      end
     end
   end
   local n=available()
-  if n>=enough or not unknown then return n end
+  if n>=enough or not unknown then return n,nil,nil,finished end
   table.sort(unseen)
   -- This is a current incomplete-observation identity, never an inventory
   -- total or a claim that a remote chest exists/is reachable. Reuse the
   -- ordinary smelting executor to inspect it only when inventory is known.
-  return nil,"some smelting supplies are unobserved",inventoryKnown and #unseen>0 and table.concat(unseen,";") or nil
+  return nil,"some smelting supplies are unobserved",inventoryKnown and #unseen>0 and table.concat(unseen,";") or nil,finished
 end
 
 function storage.smeltableStock(enough)
