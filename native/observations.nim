@@ -1,5 +1,5 @@
 import
-  std/[json, sequtils, sets, strutils],
+  std/[json, sequtils, sets, strutils, tables],
   chattools, boundedjson
 
 type
@@ -18,6 +18,15 @@ proc field(node: JsonNode, key: string): JsonNode =
   ## Read optional remembered data without converting absence into zero.
   if node!=nil and node.kind==JObject and node.hasKey(key): node[key]
   else: newJNull()
+
+proc positionKey(node: JsonNode): string =
+  for axis in ["x","y","z"]:
+    if node.field(axis).kind!=JInt: return ""
+  $node["x"].getInt & "," & $node["y"].getInt & "," & $node["z"].getInt
+
+proc observedChest(answer: JsonNode): bool =
+  answer.field("ok").getBool and answer.field("block").getStr in ["chest","trapped_chest"] and
+    answer.field("items").kind==JArray
 
 proc addLocation(observation: Observation, location: JsonNode) =
   ## Schedule one bounded block read and retain its source metadata.
@@ -406,33 +415,54 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
     var containers=newJArray()
     var observedCount,unobservedCount=0
     var unobservedByCategory=newJObject()
+    var answersByPosition=initTable[string,JsonNode]()
+    for i in 0..<observation.locations.len:
+      if observedChest(observation.answers[i]):
+        answersByPosition[positionKey(observation.queries[i])]=observation.answers[i]
+    var changedConnections=initHashSet[string]()
+    for key,answer in answersByPosition:
+      let peer=positionKey(answer.field("chestPeer"))
+      if answersByPosition.hasKey(peer) and positionKey(answersByPosition[peer].field("chestPeer"))!=key:
+        changedConnections.incl key
+        changedConnections.incl peer
+    var countedInventories=initHashSet[string]()
     for i in 0..<observation.locations.len:
       let answer=observation.answers[i]
       let location=observation.locations[i]
       let query=observation.queries[i]
       var container= %*{"position":{"x":query["x"],"y":query["y"],"z":query["z"]},"storage_category":location.field("category"),
         "purpose":location.field("purpose"),"label":location.field("label")}
-      let chestObserved=answer.field("ok").getBool and answer.field("block").getStr in ["chest","trapped_chest"] and
-        answer.field("items").kind==JArray
+      let key=positionKey(query)
+      let chestObserved=observedChest(answer)
       if query.hasKey("labelSide"):
         let label=answer.field("chestLabel")
         let known=chestObserved and answer.field("chestLabelObserved").getBool and label.kind in {JNull,JString}
         container["label_observed"]= %known
         container["label"]=if known:label else:newJNull()
-      if not chestObserved:
+      if not chestObserved or key in changedConnections:
         complete=false
         inc unobservedCount
         let category=location.field("category").getStr("unknown")
         unobservedByCategory[category]= %(unobservedByCategory.field(category).getInt+1)
         container["observed"]= %false
         container["contents"]= %"unknown"
-        container["reason"]=if not answer.field("ok").getBool and "observation range" in answer.field("error").getStr:
+        container["reason"]=if key in changedConnections:
+            %"the chest connection changed while it was being checked"
+          elif not answer.field("ok").getBool and "observation range" in answer.field("error").getStr:
             %"not observed: more than 24 blocks from the bot or in an unloaded chunk. This is not a pathfinding or reachability result."
           elif answer.field("ok").getBool and answer.field("block").getStr notin ["chest","trapped_chest"]:
             % ("no chest was observed at this remembered position; the block there is " & answer.field("block").getStr("unknown"))
           else: %"the game did not return this container's contents"
       else:
-        inc observedCount
+        let peer=positionKey(answer.field("chestPeer"))
+        let inventoryKey=if peer=="": key else: min(key,peer)
+        let counted=inventoryKey notin countedInventories
+        if counted:
+          countedInventories.incl inventoryKey
+          inc observedCount
+        if peer!="":
+          container["other_half"]=answer["chestPeer"]
+          container["included_in_totals"]= %counted
         container["observed"]= %true
         container["block"]=answer["block"]
         container["used_slots"]= %answer["items"].len
@@ -447,10 +477,10 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
           if not registered:
             if wanted.nameMatches(item):
               items[item]= %(items.field(item).getInt+count)
-              matches[item]= %(matches.field(item).getInt+count)
+              if counted: matches[item]= %(matches.field(item).getInt+count)
           elif wanted=="" or item==wanted:
             items[item]= %(items.field(item).getInt+count)
-            totals[item]= %(totals.field(item).getInt+count)
+            if counted: totals[item]= %(totals.field(item).getInt+count)
         if registered and wanted!="" and not items.hasKey(wanted): items[wanted]= %0
         container["items"]=items
       containers.add container

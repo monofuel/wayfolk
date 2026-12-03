@@ -28,6 +28,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerEntity;
+import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.player.Inventory;
@@ -523,6 +524,16 @@ public class FolkPlayer extends ServerPlayer {
             Container container = containerAt(level, pos);
             if (container != null) {
                 result.addProperty("containerSlots", container.getContainerSize());
+                // Vanilla only returns a CompoundContainer for a connected pair.
+                if (kind.equals("inspect") && container instanceof CompoundContainer
+                        && state.getBlock() instanceof ChestBlock) {
+                    BlockPos peer = pos.relative(ChestBlock.getConnectedDirection(state));
+                    JsonObject otherHalf = new JsonObject();
+                    otherHalf.addProperty("x", peer.getX());
+                    otherHalf.addProperty("y", peer.getY());
+                    otherHalf.addProperty("z", peer.getZ());
+                    result.add("chestPeer", otherHalf);
+                }
                 JsonArray items = new JsonArray();
                 for (int i = 0; i < Math.min(container.getContainerSize(), Bridge.MAX_CONTAINER_SLOTS); i++) {
                     ItemStack stack = container.getItem(i);

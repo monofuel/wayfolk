@@ -213,6 +213,25 @@ labels.answers[0].delete("chestLabel")
 let clearedLabel=finishObservation(labels,302)["containers"][0]
 doAssert clearedLabel["label_observed"].getBool and clearedLabel["label"].kind==JNull
 
+let pairStorage= %*{"storage":{"food":[{"x":7,"y":71,"z":0},{"x":8,"y":71,"z":0}]}}
+let pair=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"seeds\"}"),
+  pairStorage,inventory,position,300)
+pair.answers[0]= %*{"ok":true,"block":"chest","chestPeer":{"x":8,"y":71,"z":0},"containerSlots":54,
+  "items":[{"item":"wheat_seeds","count":7},{"item":"wheat_seeds","count":9}]}
+pair.answers[1]=pair.answers[0].copy()
+pair.answers[1]["chestPeer"]= %*{"x":7,"y":71,"z":0}
+pair.answers[^1]= %*{"ok":true,"registered_item":false}
+let joined=finishObservation(pair,300)
+doAssert joined["matching_observed_items"]== %*{"wheat_seeds":16}
+doAssert joined["observed_containers"].getInt==1 and joined["complete"].getBool
+doAssert joined["containers"][0]["included_in_totals"].getBool and
+  not joined["containers"][1]["included_in_totals"].getBool
+pair.answers[1].delete("chestPeer")
+pair.answers[1]["containerSlots"]= %27
+let changedPair=finishObservation(pair,301)
+doAssert not changedPair["complete"].getBool and changedPair["unobserved_containers"].getInt==2
+doAssert changedPair["matching_observed_items"].len==0
+
 for name in ["seed","seeds","Seeds"]:
   let seeds=beginObservation(ToolRequest(name:"inspect_storage",arguments: $(%*{"item":name})),twoChests,inventory,position,300)
   seeds.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat_seeds","count":12},

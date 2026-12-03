@@ -13,8 +13,10 @@ import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -22,6 +24,63 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_storage_discovery")
 @PrefixGameTestTemplate(false)
 public class StorageDiscoveryTests {
+    @GameTest(template="empty16", batch="storage_count_observation", timeoutTicks=160)
+    public static void twoRegisteredLidsCountOneDoubleChest(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        BlockPos left = new BlockPos(4, 1, 5);
+        BlockPos right = left.east();
+        BlockPos single = new BlockPos(8, 1, 5);
+        BlockPos privateChest = new BlockPos(11, 1, 5);
+        var chest = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
+        h.setBlock(left, chest.setValue(ChestBlock.TYPE, ChestType.LEFT));
+        h.setBlock(right, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
+        h.setBlock(single, chest);
+        h.setBlock(privateChest, chest);
+        var leftItems = (Container) h.getBlockEntity(left);
+        var rightItems = (Container) h.getBlockEntity(right);
+        var singleItems = (Container) h.getBlockEntity(single);
+        var privateItems = (Container) h.getBlockEntity(privateChest);
+        leftItems.setItem(0, new ItemStack(Items.WHEAT, 7));
+        rightItems.setItem(0, new ItemStack(Items.WHEAT, 9));
+        singleItems.setItem(0, new ItemStack(Items.WHEAT, 16));
+        privateItems.setItem(0, new ItemStack(Items.WHEAT, 64));
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 8), "function update() end");
+        long[] token = {0};
+        h.runAfterDelay(3, () -> {
+            String registration = WayfolkTests.chestRegistration(h, "food", left)
+                + WayfolkTests.chestRegistration(h, "food", right)
+                + WayfolkTests.chestRegistration(h, "food", single);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, registration + "\nreturn true")),
+                "the fixture could not register the three shared anchors");
+            token[0] = Wayfolk.devInspect(name, "inspect_storage", "{\"category\":\"food\",\"item\":\"wheat\"}");
+        });
+        h.onEachTick(() -> {
+            if (token[0] == 0) return;
+            String raw = Wayfolk.devInspectResult(token[0]);
+            if (raw.isEmpty()) return;
+            var result = JsonParser.parseString(raw).getAsJsonObject();
+            h.assertTrue(result.get("ok").getAsBoolean() && result.get("complete").getAsBoolean(),
+                "storage inspection did not complete");
+            var containers = result.getAsJsonArray("containers");
+            h.assertTrue(containers.size() == 3
+                && containers.get(0).getAsJsonObject().get("total_slots").getAsInt() == 54
+                && containers.get(1).getAsJsonObject().get("total_slots").getAsInt() == 54
+                && containers.get(2).getAsJsonObject().get("total_slots").getAsInt() == 27,
+                "fixture must observe both physical lids plus a distinct single chest");
+            int total = result.getAsJsonObject("counts").get("wheat").getAsInt();
+            h.assertTrue(total == 32, "double-chest lids inflated shared wheat to " + total);
+            h.assertTrue(result.get("observed_containers").getAsInt() == 2,
+                "the two lids did not resolve to one observed container");
+            h.assertTrue(leftItems.getItem(0).getCount() == 7 && rightItems.getItem(0).getCount() == 9
+                && singleItems.getItem(0).getCount() == 16 && privateItems.getItem(0).getCount() == 64,
+                "the read changed contents or private stock");
+            System.out.println("PASS one double chest plus one distinct single counted once, 32 wheat, private64 unchanged");
+            token[0] = 0;
+            Folks.despawn(h.getLevel().getServer(), name);
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty16",batch="storage_label_observation",timeoutTicks=160)
     public static void sharedStorageReadsCurrentAttachedLabel(GameTestHelper h) {
         BlockPos chest = new BlockPos(3, 1, 3);
