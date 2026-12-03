@@ -3479,17 +3479,30 @@ end
 -- Near-only reads leave unreachable stock unknown; ordinary excludes custom items.
 function storage.stock(category, pattern, enough, ordinary, nearOnly)
   local total,unknown,unobserved = 0,false,nil
+  local connections={}
   local survey=enough and ownedSurvey()
   for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
-    local cached=survey and survey.views[stockKey(chest)]
+    local key=stockKey(chest)
+    local cached=survey and survey.views[key]
     local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
-    if not seen then
+    local items
+    if seen then
+      -- A real double chest returns one inventory through either lid. Keep
+      -- independent observations, but count the connected inventory once.
+      local peer=seen.chestPeer and stockKey(seen.chestPeer) or key
+      if (connections[key] and connections[key]~=peer) or
+          (connections[peer] and connections[peer]~=key) then
+        return nil,"shared chest connection changed during stock check"
+      end
+      if not connections[key] then items=seen.items end
+      connections[key],connections[peer]=peer,key
+    else
       if not survey then return nil,reason end
       -- A failed read cannot settle a shortage. Count any remaining local
       -- evidence before giving up, without starting another walk.
       unobserved=unobserved or reason
     end
-    for _, stack in ipairs(seen and seen.items or {}) do
+    for _, stack in ipairs(items or {}) do
       if stack.item:match(pattern) then
         if not ordinary or stack.custom==false then total=total+stack.count
         elseif stack.custom==nil then unknown=true end

@@ -44,17 +44,49 @@ public class StorageDiscoveryTests {
         rightItems.setItem(0, new ItemStack(Items.WHEAT, 9));
         singleItems.setItem(0, new ItemStack(Items.WHEAT, 16));
         privateItems.setItem(0, new ItemStack(Items.WHEAT, 64));
-        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 8), "function update() end");
+        NewOwnerWoodTests.label(h, left, "Food East");
+        NewOwnerWoodTests.label(h, right, "Food West");
+        String policy = """
+            jobs.register('check_stock',function()
+              storage.beginStockSurvey()
+              local total=storage.stock('food','^wheat$',nil,true)
+              local reserveMet=storage.foodReserveMet('wheat',true)
+              storage.endStockSurvey()
+              memory.set('fixture_stock',tostring(total)..','..tostring(reserveMet))
+              return true
+            end)
+            function update()
+              if tasks.current() then tasks.step() end
+            end
+            """;
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 8), policy);
         long[] token = {0};
+        boolean[] checkedRead = {false};
         h.runAfterDelay(3, () -> {
+            BlockPos a = h.absolutePos(left);
+            BlockPos b = h.absolutePos(right);
             String registration = WayfolkTests.chestRegistration(h, "food", left)
                 + WayfolkTests.chestRegistration(h, "food", right)
-                + WayfolkTests.chestRegistration(h, "food", single);
+                + WayfolkTests.chestRegistration(h, "food", single) + """
+                memory.set('storage_signs',{['%d,%d,%d']={x=%d,y=%d,z=%d},['%d,%d,%d']={x=%d,y=%d,z=%d}})
+                memory.set('stock_targets',{wheat=40})
+                jobs.start('check_stock')
+                """.formatted(a.getX(), a.getY(), a.getZ(), a.getX(), a.getY(), a.getZ()-1,
+                    b.getX(), b.getY(), b.getZ(), b.getX(), b.getY(), b.getZ()-1);
             h.assertTrue("true".equals(WayfolkTests.lua(name, registration + "\nreturn true")),
                 "the fixture could not register the three shared anchors");
             token[0] = Wayfolk.devInspect(name, "inspect_storage", "{\"category\":\"food\",\"item\":\"wheat\"}");
         });
         h.onEachTick(() -> {
+            if (checkedRead[0]) {
+                String stock = WayfolkTests.lua(name, "memory.get('fixture_stock')");
+                if (stock.equals("nil")) return;
+                h.assertTrue(stock.equals("32,false"), "ordinary planner wheat total,reserveMet was " + stock);
+                System.out.println("PASS ordinary stock reports 32 wheat with a 40-wheat reserve still unmet");
+                Folks.despawn(h.getLevel().getServer(), name);
+                h.succeed();
+                return;
+            }
             if (token[0] == 0) return;
             String raw = Wayfolk.devInspectResult(token[0]);
             if (raw.isEmpty()) return;
@@ -71,13 +103,15 @@ public class StorageDiscoveryTests {
             h.assertTrue(total == 32, "double-chest lids inflated shared wheat to " + total);
             h.assertTrue(result.get("observed_containers").getAsInt() == 2,
                 "the two lids did not resolve to one observed container");
+            h.assertTrue(containers.get(0).getAsJsonObject().get("label").getAsString().equals("Food East")
+                && containers.get(1).getAsJsonObject().get("label").getAsString().equals("Food West"),
+                "both registered front labels must remain visible");
             h.assertTrue(leftItems.getItem(0).getCount() == 7 && rightItems.getItem(0).getCount() == 9
                 && singleItems.getItem(0).getCount() == 16 && privateItems.getItem(0).getCount() == 64,
                 "the read changed contents or private stock");
             System.out.println("PASS one double chest plus one distinct single counted once, 32 wheat, private64 unchanged");
             token[0] = 0;
-            Folks.despawn(h.getLevel().getServer(), name);
-            h.succeed();
+            checkedRead[0] = true;
         });
     }
 

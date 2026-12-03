@@ -2,7 +2,7 @@
 import std/[os,osproc,strutils], bridge, policy
 if paramCount()==0:
   for name in ["end","transfer","cancel","error","unknown","capacity","isolation","enough","short",
-      "unreadable-enough","unreadable-short"]:
+      "unreadable-enough","unreadable-short","pair-unreadable","pair-split","pair-joined"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -90,6 +90,19 @@ jobs.register('survey_scope',function()
    assert(n==nil and why=='unobserved fixture container','the observed shortfall replaced unknown stock with zero')
   end
   assert(reads==2 and approaches==0,'fallback must try the other local source without starting a remote walk')
+ elseif scenario=='pair-unreadable' or scenario=='pair-split' or scenario=='pair-joined' then
+  memory.set('storage',{wood={{x=2,y=64,z=0},{x=3,y=64,z=0}}})
+  inspectBlock=function(x)
+   reads=reads+1
+   if scenario=='pair-unreadable' and x==3 then return nil,'unobserved fixture container' end
+   local joined=scenario=='pair-unreadable' or (scenario=='pair-split' and x==2) or (scenario=='pair-joined' and x==3)
+   local view={block='chest',containerSlots=27,items={{item='oak_log',count=32,custom=false}}}
+   if joined then view.chestPeer={x=x==2 and 3 or 2,y=64,z=0};view.containerSlots=54 end
+   return view
+  end
+  local stock,why=storage.stock('wood','_log$',48,true)
+  local expected=scenario=='pair-unreadable' and 'unobserved fixture container' or 'shared chest connection changed during stock check'
+  assert(stock==nil and why==expected and reads==2,'the incomplete or changed pair fabricated a stock total')
  elseif scenario=='unknown' then
   unknown=true
   local n,why=storage.stock('wood','_log$');assert(n==nil and why=='unobserved fixture container','unknown became zero/available stock')
