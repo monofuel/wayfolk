@@ -98,6 +98,12 @@ diagnostics() {
           stage = stage " " substr(line, RSTART, RLENGTH)
         if (match(line, /the original craft completed despite the stop|stopped work continued moving or cutting|saved companion ownership did not survive restart|configured actor did not spawn or restore|saved unfinished harvest or original empty destination changed/))
           stage = substr(line, RSTART, RLENGTH)
+        if (line ~ /supportedreferencesmatchminecraft/ &&
+            match(line, /crop fixture did not receive light|wheat should survive on lit farmland|wheat cannot be planted on bare stone|one ripe wheat plant should drop one wheat|the vanilla furnace must turn raw iron into an iron ingot|the clock needs four gold ingots around redstone|the correct clock ingredients in the wrong shape must fail/))
+          stage = substr(line, RSTART, RLENGTH)
+        if (line ~ /privatebenchleavesunrelatedloosedirtuntouched/ &&
+            match(line, /loose dirt near the proposed cut cannot be distinguished from borrowed soil|no reachable dry natural soil column has room for a bounded dirt pillar beside this tree|the blocked case must preserve the concrete safety blocker|high-trunk safety refusal changed the tree, supplies or private goal|the refused dirt was taken or another stock was spent/))
+          stage = substr(line, RSTART, RLENGTH)
         sub(/ failed!.*/, " failed", line)
         if (stage != "") line = line " (" stage ")"
       }
