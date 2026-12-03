@@ -190,11 +190,7 @@ local function approachTree(tree)
     end
   end
   lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
-  if lift and lift>0 and treeClimbRoom(tree,lift) then
-    local stock=plainInventory()
-    if stock and (stock.dirt or 0)>=lift then return lift end
-    return nil,'I need '..lift..' ordinary dirt blocks to reach this tree’s top.'
-  end
+  if lift and lift>0 and treeClimbRoom(tree,lift) then return lift end
   return nil,'I could not find a safe position to reach the whole tree.'
 end
 
@@ -470,6 +466,23 @@ local function collectTreeBatch(r,tree,item)
   return received
 end
 
+local gatherDirt
+local function collectPillarSupply(r,tree,chosen)
+  local supply=chosen.pillarSupply
+  local ok,why=gatherDirt(r,supply,tree)
+  if not ok then return false,why end
+  local stand=supply.stand
+  phase(r,'working','Returning to the same tree with dirt for its temporary pillar.')
+  if not goTo(stand.x,stand.z,.24,180,nil,stand.y) or not me.onGround then
+    return false,'I collected the dirt but could not return to the selected tree’s pillar site.'
+  end
+  local carried,why=plainInventory()
+  if not carried then return false,why end
+  if (carried.dirt or 0)<supply.lift then return false,'The ordinary dirt for the selected tree’s pillar is no longer in your inventory.' end
+  chosen.pillarSupply=nil;save(r)
+  return true
+end
+
 local function gather(r,step)
   local target,why=findTree(r,step.item)
   if not target then return false,why or 'I could not find a reachable natural tree in the bounded search. Wooden buildings were left untouched.' end
@@ -515,6 +528,10 @@ local function gather(r,step)
       return block(r,'The nearby reachable trees did not supply the requested amount. Your goal and collected wood are retained.')
     end
     if chosen.stage~='pickup' then
+    if chosen.pillarSupply then
+      local ok,why=collectPillarSupply(r,target,chosen)
+      if not ok then return block(r,why) end
+    end
     phase(r,'working','Approaching the selected tree; '..(carried[step.item] or 0)..' / '..step.target..' '..step.item..' carried.')
     if (not me.onGround or distanceTo(chosen.x+.5,chosen.z+.5)>2) and not goTo(chosen.x+0.5,chosen.z+0.5,1.3,600) then
       if not target.started and not chosen.attempted then
@@ -548,6 +565,26 @@ local function gather(r,step)
         lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
       end
       if not lift then return block(r,'I could not reach this log from safe ground. The tree and wood are saved.') end
+      if lift>0 and not memory.get('autopilot_pillar') and treeClimbRoom(target,lift) then
+        local stock,why=plainInventory()
+        if not stock then return block(r,why) end
+        local missing=lift-(stock.dirt or 0)
+        if missing>0 then
+          chosen.pillarSupply={count=missing,lift=lift,
+            stand={x=math.floor(me.x)+.5,y=math.floor(me.y+.01),z=math.floor(me.z)+.5}}
+          save(r)
+          local ok,why=collectPillarSupply(r,target,chosen)
+          if not ok then return block(r,why) end
+          local trunk=inspectBlock(chosen.x,chosen.y,chosen.z)
+          if not trunk or trunk.block~=step.item or trunk.axis~='y' then
+            return block(r,'The selected log changed while I gathered dirt. The tree and supplies are saved.')
+          end
+          lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
+          if not lift or lift>(stock.dirt or 0)+missing then
+            return block(r,'I could not reach this log from the saved pillar site. The tree and supplies are saved.')
+          end
+        end
+      end
       if lift>0 then
         local ok,why=climbTree(r,target,lift)
         if not ok then
@@ -620,14 +657,20 @@ end
 
 -- Soil uses the same observed poses, survival breaking and pickup as wood;
 -- it does not need a recipe or a pickaxe/tool-wear receipt to yield dirt.
-local function gatherDirt(r,step)
+local function protectedDirt(r,step,tree,x,y,z)
+  local stand=step.stand
+  return goalSkills.routeSupport(r,x,y,z) or (tree and treeHarvest.nearRoots(tree,x,z,0)) or
+    (stand and x==math.floor(stand.x) and y==stand.y-1 and z==math.floor(stand.z))
+end
+
+gatherDirt=function(r,step,tree)
   step.harvested=step.harvested or 0
   while step.harvested<step.count do
     local carried,why=plainInventory()
     if not carried then return false,why end
     local cut=step.cut
     if cut and cut.stage=='breaking' and not cut.attempted and
-        (goalSkills.routeSupport(r,cut.x,cut.y,cut.z) or cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y) then
+        (protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y) then
       step.cut=nil;cut=nil;save(r)
     end
     if not cut then
@@ -635,7 +678,7 @@ local function gatherDirt(r,step)
       for _,drop in ipairs(drops) do if drop.item=='dirt' then return false,'Loose dirt is already nearby; I have not counted it as newly harvested.' end end
       for _,pattern in ipairs({'dirt','grass_block'}) do
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
-          if goalSkills.searchInside(r.origin,p) and not goalSkills.routeSupport(r,p.x,p.y,p.z) then
+          if goalSkills.searchInside(r.origin,p) and not protectedDirt(r,step,tree,p.x,p.y,p.z) then
             local seen=inspectBlock(p.x,p.y,p.z)
             if seen and (seen.block=='dirt' or seen.block=='grass_block') and seen.requiresTool==false and not mining.hazard(seen) then
               local site=Site.new()
@@ -646,7 +689,7 @@ local function gatherDirt(r,step)
                 end)
                 for i,spot in ipairs(spots) do
                   if i>6 then break end
-                  if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) and not goalSkills.routeSupport(r,p.x,p.y,p.z) and
+                  if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) and not protectedDirt(r,step,tree,p.x,p.y,p.z) and
                       not (p.x==math.floor(me.x) and p.z==math.floor(me.z) and p.y<me.y) then
                     local arrived,why=plainInventory()
                     if not arrived then return false,why end
@@ -669,7 +712,7 @@ local function gatherDirt(r,step)
       if seen and seen.block=='air' and cut.attempted then cut.stage='pickup';save(r)
       else
       if not seen or seen.block~=cut.block or seen.requiresTool~=false or mining.hazard(seen) or
-          goalSkills.routeSupport(r,cut.x,cut.y,cut.z) or
+          protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or
           settlement.protected({x0=cut.x,x1=cut.x,z0=cut.z,z1=cut.z}) or
           cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y then
         return false,'The selected dirt is no longer safe to dig; your goal and supplies are retained.'
@@ -677,7 +720,8 @@ local function gatherDirt(r,step)
       local slot=safeHarvestSlot('shovel')
       if not slot then return false,'There is no ordinary shovel or safe hotbar slot; custom equipment was left alone.' end
       selectSlot(slot);waitTicks(1)
-      phase(r,'working','Digging dirt for your goal: '..step.harvested..' / '..step.count..' collected.')
+      local purpose=tree and 'the selected tree’s temporary pillar' or 'your goal'
+      phase(r,'working','Digging dirt for '..purpose..': '..step.harvested..' / '..step.count..' collected.')
       cut.attempted=true;save(r)
       if not mineAt(cut.x,cut.y,cut.z,120,cut.block,cut.aimY) then return false,'The selected dirt could not be broken from the safe standing place.' end
       cut.stage='pickup';save(r)

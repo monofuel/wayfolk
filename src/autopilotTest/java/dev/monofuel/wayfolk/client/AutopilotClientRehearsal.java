@@ -37,6 +37,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean BASICS=Boolean.getBoolean("wayfolk.autopilot.basics");
     private static final boolean TREES=Boolean.getBoolean("wayfolk.autopilot.trees");
     private static final boolean TREE_PILLAR=Boolean.getBoolean("wayfolk.autopilot.treePillar");
+    private static final boolean TREE_PILLAR_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.treePillarSupply");
     private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
     private static final int WIDE_TABLES=Boolean.getBoolean("wayfolk.autopilot.testModel")?1:2;
     private static final boolean TREE_CANCEL=Boolean.getBoolean("wayfolk.autopilot.treeCancel");
@@ -49,6 +50,7 @@ public final class AutopilotClientRehearsal {
     private static BlockPos receiptOre;
     private static int activePickSlot;
     private static BlockPos cancelledSupport;
+    private static BlockPos interruptedSoil;
     private static boolean cleanedCancelledSupport;
     private static final Minecraft MC=Minecraft.getInstance();
     private static final Path OUTPUT=Path.of("rehearsal-result.txt");
@@ -104,8 +106,9 @@ public final class AutopilotClientRehearsal {
                         check(pilot.goal().equals("Harvest four logs and make one crafting table")&&count(Items.SPRUCE_LOG)==6,"saved pickup and crafting goal changed");
                         acceptedKey=receipt.get("key").getAsString();shot=true;pilot.resume();stage=92;return;
                     }
-                    check(count(Items.SPRUCE_LOG)==0&&count(Items.DIRT)==13,"initial tree stock changed");
-                    if(TREE_PILLAR) goal("Harvest four logs and make one crafting table","gather_and_craft","{items={{item='logs',count=4},{item='crafting_table',count=1}},malformed=0}");
+                    check(count(Items.SPRUCE_LOG)==0&&count(Items.DIRT)==(TREE_PILLAR_SUPPLY?0:13),"initial tree stock changed");
+                    if(TREE_PILLAR_SUPPLY) goal("Make one crafting bench","craft_items","{items={{item='crafting_table',count=1}},malformed=0}");
+                    else if(TREE_PILLAR) goal("Harvest four logs and make one crafting table","gather_and_craft","{items={{item='logs',count=4},{item='crafting_table',count=1}},malformed=0}");
                     else goal("Collect two logs","gather_wood","{items={{item='logs',count=2}},malformed=0}");
                     acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=92;return;
                 }
@@ -268,7 +271,21 @@ public final class AutopilotClientRehearsal {
                 var receipt=pilot.view().getAsJsonObject("task");
                 check(receipt.get("key").getAsString().equals(acceptedKey),"tree goal switched");
                 if(TREE_CANCEL && cancelledSupport!=null && MC.level.getBlockState(cancelledSupport).isAir()) cleanedCancelledSupport=true;
-                if(TREE_PILLAR && !shot && count(Items.DIRT)<13 && MC.player.onGround() && MC.player.getY()>=65) {
+                if(TREE_PILLAR_SUPPLY && !shot && receipt.has("workBlock") && receipt.get("workBlock").isJsonObject()) {
+                    var cut=receipt.getAsJsonObject("workBlock");
+                    if(cut.has("pillarSupply") && cut.getAsJsonObject("pillarSupply").has("cut")) {
+                        var soil=cut.getAsJsonObject("pillarSupply").getAsJsonObject("cut");
+                        var pos=new BlockPos(soil.get("x").getAsInt(),soil.get("y").getAsInt(),soil.get("z").getAsInt());
+                        if(soil.has("attempted") && MC.level.getBlockState(pos).isAir()) {
+                            interruptedSoil=pos;
+                            check(count(Items.SPRUCE_LOG)==0,"supply interruption happened after the tree cut");
+                            pilot.pause("Controlled takeover after an ordinary dirt cut.");
+                            MC.getConnection().getConnection().disconnect(Component.literal("Isolated supply reconnect"));
+                            MC.clearLevel(new TitleScreen());stage=93;started=ticks;return;
+                        }
+                    }
+                }
+                if(TREE_PILLAR && !TREE_PILLAR_SUPPLY && !shot && count(Items.DIRT)<13 && MC.player.onGround() && MC.player.getY()>=65) {
                     check(count(Items.SPRUCE_LOG)==0,"first pillar interruption happened after the cut");
                     if(TREE_CANCEL) {
                         cancelledSupport=MC.player.blockPosition().below();
@@ -303,10 +320,11 @@ public final class AutopilotClientRehearsal {
                         check(!MC.level.getBlockState(new BlockPos(x,y,z)).is(net.minecraft.world.level.block.Blocks.DIRT),"pillar dirt remains");
                     }
                     check(MC.level.getBlockState(new BlockPos(6,64,-2)).is(net.minecraft.world.level.block.Blocks.DIRT),"nearby original dirt was dug");
-                    check(count(Items.DIRT)==13&&MC.player.onGround()&&MC.player.getY()<65,"did not recover original dirt and return to ground");
+                    int dirt=count(Items.DIRT);
+                    check((TREE_PILLAR_SUPPLY?dirt>=1&&dirt<=4:dirt==13)&&MC.player.onGround()&&MC.player.getY()<65,"did not recover dirt and return to ground");
                     check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"named dirt changed");
                     check(!pilot.control.controlling(),"completion did not return control");
-                    Files.writeString(OUTPUT,"PASS actual eight-log spruce from below with owned dirt pillar, "+(TREE_CANCEL?"cancel and replacement handover":"takeover/reconnect")+", complete crown and pickups, ground return, dirt cleanup and requested crafting table\n"+pilot.view());
+                    Files.writeString(OUTPUT,"PASS actual eight-log spruce from below with owned dirt pillar, "+(TREE_PILLAR_SUPPLY?"fresh ordinary dirt from zero, interrupted acquisition and reconnect":TREE_CANCEL?"cancel and replacement handover":"takeover/reconnect")+", complete crown and pickups, ground return, dirt cleanup and requested crafting table\n"+pilot.view());
                     MC.stop();stage=99;return;
                 }
                 check(shot&&upperLogSelected&&count(Items.SPRUCE_LOG)==6,"whole trunk/upper-log ray/pause/pickups incomplete");
@@ -324,7 +342,13 @@ public final class AutopilotClientRehearsal {
             } else if(stage==94 && MC.player!=null && pilot.ready() && ticks-started>25) {
                 check(!pilot.control.controlling() && pilot.phase().equals("paused"),"reconnect silently took control");
                 var receipt=pilot.view().getAsJsonObject("task");
-                check(receipt.get("key").getAsString().equals(acceptedKey)&&receipt.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==4,"reconnect changed the accepted tree goal");
+                check(receipt.get("key").getAsString().equals(acceptedKey)&&receipt.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==(TREE_PILLAR_SUPPLY?1:4),"reconnect changed the accepted tree goal");
+                if(TREE_PILLAR_SUPPLY) {
+                    var soil=receipt.getAsJsonObject("workBlock").getAsJsonObject("pillarSupply").getAsJsonObject("cut");
+                    check(pilot.goal().equals("Make one crafting bench")&&
+                        interruptedSoil.equals(new BlockPos(soil.get("x").getAsInt(),soil.get("y").getAsInt(),soil.get("z").getAsInt())),
+                        "reconnect lost the original goal or exact dirt cut");
+                }
                 MC.setScreen(null);pilot.resume();shot=true;stage=92;
             } else if(stage==96 && ticks-started>14) {
                 check(!pilot.control.controlling() && pilot.phase().equals("cancelled"),"cancelled goal reactivated");

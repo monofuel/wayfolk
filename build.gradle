@@ -106,6 +106,7 @@ minecraft {
                 property 'wayfolk.autopilot.basics', providers.gradleProperty('autopilotBasics').getOrElse('false')
                 property 'wayfolk.autopilot.trees', providers.gradleProperty('autopilotTrees').getOrElse('false')
                 property 'wayfolk.autopilot.treePillar', providers.gradleProperty('autopilotTreePillar').getOrElse('false')
+                property 'wayfolk.autopilot.treePillarSupply', providers.gradleProperty('autopilotTreePillarSupply').getOrElse('false')
                 property 'wayfolk.autopilot.treeWide', providers.gradleProperty('autopilotTreeWide').getOrElse('false')
                 property 'wayfolk.autopilot.treeCancel', providers.gradleProperty('autopilotTreeCancel').getOrElse('false')
                 args '--username', 'PilotDemo', '--width', '1280', '--height', '720'
