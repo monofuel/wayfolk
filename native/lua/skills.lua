@@ -1958,6 +1958,7 @@ end
 
 function storage.census(ordinaryOnly)
   local supplies,unavailable,seen,sources={},{},{},{}
+  local reachedStorage
   for _,category in ipairs(storage.categories) do
     for _,chest in ipairs(storage.sources(category)) do
       local key=chest.x..","..chest.y..","..chest.z
@@ -1971,12 +1972,13 @@ function storage.census(ordinaryOnly)
     local c=source.chest
     return eyeDistance(c.x+.5,c.y+.5,c.z+.5)
   end
-  local function observe(source,readable)
+  local function observe(source,readable,reached)
     local c=source.chest
     local view=readable and inspectBlock(c.x,c.y,c.z)
     source.checked=true
     local byItem={}
     if view and view.items then
+      if reached and me.onGround then reachedStorage={x=me.x,y=me.y,z=me.z} end
       for _,stack in ipairs(view.items) do
         if ordinaryOnly and type(stack.custom)~='boolean' then
           unavailable[#unavailable+1]=source.label
@@ -2006,7 +2008,9 @@ function storage.census(ordinaryOnly)
     end
     if not nearest then break end
     local c=nearest.chest
-    observe(nearest,distance(nearest)<=23 or approachContainer(c.x,c.y,c.z))
+    local nearby=distance(nearest)<=23
+    local reached=not nearby and approachContainer(c.x,c.y,c.z)
+    observe(nearest,nearby or reached,reached)
   end
 
   -- Keep the source listing in the normal category order for withdrawals.
@@ -2019,7 +2023,7 @@ function storage.census(ordinaryOnly)
       entry.chests[#entry.chests+1]={key=source.key,x=c.x,y=c.y,z=c.z,count=count}
     end
   end
-  return supplies,unavailable
+  return supplies,unavailable,reachedStorage
 end
 
 function storage.sortInventory()

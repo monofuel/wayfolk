@@ -63,11 +63,12 @@ public class SupplyRouteTests {
             end
             function storage.census(...)
               surveying=not memory.get('fixture_surveyed')
-              local stock,unknown=census(...)
+              local stock,unknown,stood=census(...)
               if surveying then memory.set('fixture_surveyed',{sticks=stock.stick.count,
-                iron=stock.iron_ingot.count,unknown=#unknown}) end
+                iron=stock.iron_ingot.count,unknown=#unknown,
+                stood=stood and me.onGround and math.abs(me.y-stood.y)<.2 and distanceTo(stood.x,stood.z)<.3}) end
               surveying=false
-              return stock,unknown
+              return stock,unknown,stood
             end
             """);
         var bot = Folks.get(name);
@@ -115,7 +116,7 @@ public class SupplyRouteTests {
                 "the actual recipe inputs or the other receipt's stock changed");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local scan=memory.get('fixture_surveyed');local rs=memory.get('requests')
-                return scan.sticks==2 and scan.iron==3 and scan.unknown==1
+                return scan.sticks==2 and scan.iron==3 and scan.unknown==1 and scan.stood
                   and rs[1].id==700 and rs[1].retryClock==memory.get('fixture_other_clock')
                   and rs[1].outputs[1].delivered==0 and rs[2].id==701 and rs[2].recipient=='%s'
                   and memory.get('__transfer')==nil
