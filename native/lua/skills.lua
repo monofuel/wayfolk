@@ -2122,11 +2122,13 @@ local function availableSmeltStock(enough)
   else unknown=true;inventoryKnown=false end
   if available()>=enough then return available() end
   local sources=storage.sources("metals")
+  local survey=stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
   if #sources==0 then unknown=true end
   for _,chest in ipairs(sources) do
-    local seen=inspectBlock(chest.x,chest.y,chest.z)
+    local key=chest.x..","..chest.y..","..chest.z
+    local seen=survey and survey.views[key] or inspectBlock(chest.x,chest.y,chest.z)
     if not seen or type(seen.items)~="table" then
-      unknown=true;unseen[#unseen+1]=chest.x..","..chest.y..","..chest.z
+      unknown=true;unseen[#unseen+1]=key
     else for _,stack in ipairs(seen.items) do add(stack,stack) end end
     if available()>=enough then return available() end
   end

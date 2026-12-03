@@ -2,7 +2,8 @@
 ## Controlled scene: no actual main-world stock or human acceptance claim.
 import std/[json,os,osproc,strutils], bridge, policy, decide
 if paramCount()==0:
-  for name in ["probe","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity","legacy-plan"]:
+  for name in ["probe","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity",
+      "surveyed-empty","surveyed-stock","legacy-plan"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -26,7 +27,7 @@ w.write(folkSlot(0)+FolkOnGround,1'u8)
 w.write(HeaderPlayerCount,1'i32)
 w.write(playerSlot(0)+PlayerEntityId,42'i32)
 w.write(playerSlot(0)+PlayerPosY,64.0)
-policy.start("");addFolk("Probe",7);step()
+policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
 if scenario=="legacy-plan":
   discard lua("""
   update=function() end
@@ -54,7 +55,7 @@ if scenario=="legacy-plan":
   end)
   jobs.start('pressure_checkpoint',{id=77});tasks.step()
   """)
-  doAssert lua("local p=memory.get('homestead_plan');return p.state==nil and #p.resources==2400 and p.key=='homestead_plan:legacy' and p.choice=='wait' and p.cooling")=="true"
+  doAssert lua("local p=memory.get('homestead_plan');return p.state==nil and p.resources=='snapshot:2400:35bd329d2d40c525' and p.key=='homestead_plan:legacy' and p.choice=='wait' and p.cooling")=="true"
   doAssert lua("return #memory.get('fixture_padding')") == $padding
   doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.recipient=='private-owner' and r.outputs[1].count==2 and r.outputs[1].delivered==1 and memory.get('__job').payload.id==77")=="true"
   policy.shutdown()
@@ -114,6 +115,11 @@ if scenario=='complete' then
  local registry=memory.get('storage');table.remove(registry.metals,2);memory.set('storage',registry)
 elseif scenario=='known' then fixtureContents['10,64,0'][2]={item='raw_iron',count=8} end
 if scenario=='empty-cooldown' or scenario=='new-known' then fixtureContents['40,64,0']={} end
+if scenario=='surveyed-empty' or scenario=='surveyed-stock' then
+ fixtureContents['10,64,0']={}
+ fixtureContents['40,64,0']={{item='coal',count=8}}
+ if scenario=='surveyed-stock' then fixtureContents['40,64,0'][2]={item='raw_iron',count=8} end
+end
 """)
 heard(42,"Alice","Please maintain the shared base.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
@@ -123,11 +129,18 @@ for unused in 0..<40:
   if lua("local p=memory.get('homestead_plan');return p and p.resources~=nil")=="true":break
   step()
 doAssert lua("memory.get('homestead_plan').state==nil")=="true","planner persisted its unused duplicate prompt"
-if scenario in ["complete","inventory-unknown"]:
-  doAssert lua("smeltCalls==0 and memory.get('homestead_plan').choice=='wait' and memory.get('homestead_plan').smeltProbe==nil")=="true","unregistered sources or unavailable inventory caused speculative work"
+if scenario in ["surveyed-empty","surveyed-stock"]:
+  let survey = lua("return tostring(reads['40,64,0'])..'|'..table.concat(visits,';')")
+  doAssert survey=="1|40,64,0;4,64,0",
+    "the fuel and food checks did not observe the remote chest and move back: " & survey
+  doAssert lua("memory.get('homestead_plan').smeltProbe==nil")=="true",
+    "the previously inspected metal chest was offered as a speculative trip"
+if scenario in ["complete","inventory-unknown","surveyed-empty"]:
+  doAssert lua("smeltCalls==0 and memory.get('homestead_plan').choice=='wait' and memory.get('homestead_plan').smeltProbe==nil")=="true",
+    "supply observations incorrectly caused speculative work"
 else:
   doAssert lua("smeltCalls==1 and memory.get('homestead_plan').choice=='smelt_metals'")=="true","normal upkeep did not admit the existing supply-check executor"
-  if scenario=="known":
+  if scenario in ["known","surveyed-stock"]:
     doAssert lua("memory.get('homestead_plan').smeltProbe==nil")=="true","known stock became an unknown-source probe"
   else:
     doAssert lua("memory.get('homestead_plan').smeltProbe=='40,64,0'")=="true","probe was not bound to the actual unobserved registered source"
