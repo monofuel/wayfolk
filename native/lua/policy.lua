@@ -1139,29 +1139,13 @@ local function planCraft(request,output,needed,supplies)
     output.blocked=why
     return nil
   end
-  if not tools.observe() then
+  local available,names=crafting.requestBudget(request,output,supplies)
+  if not available then
     output.blocked="carried ingredient metadata is unavailable"
     output.notice="I couldn't check my carried ingredients"
     return nil
   end
-  local names,available,candidates={},{},{}
-  for _,stack in ipairs(inventory) do names[stack.item]=true end
-  for item in pairs(supplies) do names[item]=true end
-  names[output.item]=nil
-  for item in pairs(names) do
-    local carried=crafting.plainCount(item)
-    if carried==nil then
-      output.blocked="carried ingredient metadata is unavailable"
-      output.notice="I couldn't check my carried ingredients"
-      return nil
-    end
-    local stored=supplies[item] and supplies[item].count or 0
-    if request.kind=='pasture' or request.kind=='craft' then
-      local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
-      available[item]=math.max(0,carried+stored-reserve)
-    else available[item]=math.max(0,carried-storage.reserved(item))+stored end
-  end
-  candidates=goalSkills.metalCandidates(available,crafting.candidates(available),request.kind=='craft')
+  local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),request.kind=='craft')
   if not names.cobblestone and bestTool("pickaxe") and memory.get("house") then candidates[#candidates+1]="cobblestone" end
   local truncated=#candidates>crafting.maxCandidates
   for i=#candidates,crafting.maxCandidates+1,-1 do candidates[i]=nil end
@@ -1194,11 +1178,7 @@ local function planCraft(request,output,needed,supplies)
       or "I couldn't confirm which of our supplies fit the recipe"
   elseif (output.fieldStation and not output.fieldStation.position) or plan.table and not findCraftingTable() then
     plan.item=output.item
-    if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id) then
-      return planCraft(request,output,needed,supplies)
-    end
-    local ok,why
-    if request.kind=='craft' then ok,why=goalSkills.fieldStation(request,output,supplies,available,plan,saveRequest) end
+    local ok,why=goalSkills.prepareRequestStation(request,output,plan,supplies,available,saveRequest)
     if ok then return planCraft(request,output,needed,storage.census(true)) end
     output.blocked=why or "need a crafting table"
     output.notice=CRAFT_NOTICES[output.blocked] or output.blocked
@@ -1244,7 +1224,10 @@ local function planCraft(request,output,needed,supplies)
           ok,why=gatherCobblestone(countItem("^cobblestone$")+step.gather)
         else
           local target=countItem("^"..step.item.."$")+step.batches*step.output_count
-          ok,why=crafting.make(step.item,target,step,supplies,function(remaining) reserveCraftInputs(request,output,remaining,future) end,request.id)
+          local function reserve(remaining) reserveCraftInputs(request,output,remaining,future) end
+          if request.kind=="craft" then
+            ok,why=goalSkills.makeRequestRecipe(request,output,step.item,target,step,supplies,reserve,saveRequest)
+          else ok,why=crafting.make(step.item,target,step,supplies,reserve,request.id) end
         end
         if not ok then output.blocked=why; output.notice=CRAFT_NOTICES[why]; return nil end
       end
@@ -1385,7 +1368,8 @@ local function craftRequestJob(request)
             end
             output.recipe=plan.recipe
             saveRequest(request)
-            local ok,why=crafting.make(output.item,before+round,plan,supplies,function(remaining) reserveCraftInputs(request,output,remaining) end,request.id)
+            local function reserve(remaining) reserveCraftInputs(request,output,remaining) end
+            local ok,why=goalSkills.makeRequestRecipe(request,output,output.item,before+round,plan,supplies,reserve,saveRequest)
             if not ok then
               output.blocked=why
               output.notice=CRAFT_NOTICES[why]

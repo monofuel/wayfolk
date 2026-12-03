@@ -4226,7 +4226,7 @@ end
 
 -- Yielding: restore only the workshop's registered table cell. Unknown or
 -- occupied cells are preserved; materials and recipes come from shared supplies.
-function crafting.ensureStation(supplies,followingPlan,requestId)
+function crafting.ensureStation(supplies,followingPlan,requestId,missingOnly)
   local registry=memory.get("settlement") or {}
   local workshop=(registry.buildings or {}).workshop
   local cell
@@ -4241,6 +4241,7 @@ function crafting.ensureStation(supplies,followingPlan,requestId)
   end
   local seen=inspectBlock(cell.x,cell.y,cell.z)
   if not seen or (seen.block~="air" and seen.block~="snow" and seen.block~="crafting_table") then return nil end
+  if missingOnly and seen.block=="crafting_table" then return nil end
   if seen.block~="crafting_table" then
     if edited() or not tools.observe() then return nil end
     local names,ordinary,available={crafting_table=true},{},{}

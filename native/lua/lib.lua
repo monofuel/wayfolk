@@ -3169,7 +3169,7 @@ local function fieldStationGround(c,expected)
       floor and GOAL_GROUND[floor.block] and floor.fluidAdjacent==false and not floor.fallingAbove then return floor.block end
 end
 
-local function findFieldStation(label)
+local function findFieldStation(label,heldCell)
   local stand=goalPoint()
   if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
     return nil,'a field '..label..' needs observed level ground'
@@ -3179,7 +3179,7 @@ local function findFieldStation(label)
   if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil,'the field '..label..' surroundings are unavailable' end
   for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2}}) do
     local cell={x=x+d[1],y=y,z=z+d[2]}
-    local floor=fieldStationGround(cell)
+    local floor=not sameTableCell(heldCell,cell) and fieldStationGround(cell)
     if floor and placementFrom(site,stand.x,stand.y+1.27,stand.z,cell.x,y,cell.z,nil,true,true) then
       return {cell=cell,floor=floor,stand=stand}
     end
@@ -3223,12 +3223,10 @@ end
 function goalSkills.fieldStation(request,output,supplies,available,following,persist)
   local work=output.fieldStation
   if not work then
-    local workshop=settlement.get().buildings.workshop
-    for _,f in ipairs(workshop and workshop.furniture or {}) do
-      if f.item=='crafting_table' then return false,'the registered workshop table cannot be restored safely' end
-    end
     local why
-    work,why=findFieldStation('table')
+    local metal=output.metalPreparation
+    local furnace=metal and metal.field and metal.station
+    work,why=findFieldStation('table',furnace and furnace.cell)
     if not work then return false,why end
     work.prior,work.bench=output.ingredientReserve or {},{item='crafting_table'}
     output.fieldStation=work;persist(request)
@@ -3274,6 +3272,9 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
       if ok then return true end
       return false,why or 'the field table needs four ordinary unreserved planks'
     end
+    -- The held inputs were excluded from station spending. They still belong
+    -- to the following recipe, including inputs fetched before a failed walk.
+    for name,n in pairs(work.prior) do after[name]=(after[name] or 0)+math.min(n,available[name] or 0) end
     if not crafting.chain(following,after,crafting.candidates(after),output.item) and
         crafting.chain(following,available,crafting.candidates(available),output.item) then
       return false,'making the field table would spend materials needed for the accepted recipe'
@@ -3361,7 +3362,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
         local step=chain and #chain==1 and chain[1]
         if not step or step.gather then return fail('the field furnace needs ordinary unreserved recipe materials') end
         local ok
-        ok,why=crafting.make('furnace',countItem('^furnace$')+1,step,supplies,reserve,true,retained,true)
+        ok,why=goalSkills.makeRequestRecipe(request,output,'furnace',countItem('^furnace$')+1,step,supplies,reserve,persist,retained)
         if not ok then return fail(why) end
       end
       local ok

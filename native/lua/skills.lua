@@ -2892,7 +2892,57 @@ function crafting.plainCount(item)
   return mining.plainCount(item)
 end
 
-function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly)
+function crafting.requestBudget(request,output,supplies)
+  if not tools.observe() then return nil end
+  local names,available={},{}
+  for _,stack in ipairs(inventory) do names[stack.item]=true end
+  for item in pairs(supplies) do names[item]=true end
+  names[output.item]=nil
+  for item in pairs(names) do
+    local carried=crafting.plainCount(item)
+    if carried==nil then return nil end
+    local stored=(supplies[item] or {}).count or 0
+    if request.kind=='pasture' or request.kind=='craft' then
+      local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
+      available[item]=math.max(0,carried+stored-reserve)
+    else available[item]=math.max(0,carried-storage.reserved(item))+stored end
+  end
+  return available,names
+end
+
+function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed)
+  if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id,walkFailed) then return true end
+  if request.kind~='craft' then return false end
+  if walkFailed and output.fieldStation and output.fieldStation.position then
+    return false,'the retained field table has no supported walking route'
+  end
+  return goalSkills.fieldStation(request,output,supplies,available,plan,persist)
+end
+
+function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor)
+  plan.item=item
+  local function recoverStation()
+    -- An ordinary craft can use a safe field table after actually trying the
+    -- observed alternatives. Keep this attempt within the same recipe and
+    -- reservation instead of queuing or reinterpreting another request.
+    for _=1,2 do
+      local fresh=storage.census(true)
+      local available=crafting.requestBudget(request,output,fresh)
+      if not available then return false,'carried ingredient metadata is unavailable' end
+      local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true)
+      if not ok then return false,why end
+      if not output.fieldStation or output.fieldStation.position then
+        return approachCraftingTable(findCraftingTable()),'the prepared crafting table has no supported walking route'
+      end
+      -- Field timber can finish its own return before the station is placed.
+      -- A second pass resumes that same receipt using the refreshed supplies.
+    end
+    return false,'field table preparation is still pending'
+  end
+  return crafting.make(item,target,plan,supplies,reserve,request.id,floor,true,recoverStation)
+end
+
+function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly,recoverStation)
   local pattern="^"..item.."$"
   local function retained(ingredient)
     if reserveFloor then return reserveFloor(ingredient) end
@@ -2904,7 +2954,7 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
   if freeSlots()<crafting.slotsNeeded(item,plan) then return false,"need free inventory space" end
   local station=plan.table and findCraftingTable() or nil
   if plan.table and not station and not existingOnly and crafting.ensureStation then station=crafting.ensureStation(supplies) end
-  if plan.table and not station then return false,"need a crafting table" end
+  if plan.table and not station and not recoverStation then return false,"need a crafting table" end
   for ingredient,n in pairs(plan.use) do
     if not tools.observe() then return false,"carried ingredient metadata is unavailable" end
     local plain=crafting.plainCount(ingredient)
@@ -2939,7 +2989,13 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     end
     if short>0 then return false,"cannot collect "..crafting.label(ingredient).." from shared storage" end
   end
-  if plan.table and station and not approachCraftingTable(station) then return false,"cannot reach a crafting table" end
+  -- Resolve the worktable after fetching ingredients. A reported position
+  -- only guides the walk. The request can recover before any recipe action.
+  if plan.table and not approachCraftingTable(station) then
+    if not recoverStation then return false,"cannot reach a crafting table" end
+    local reached,why=recoverStation()
+    if not reached then return false,why or "cannot reach a crafting table" end
+  end
   local allowance={}
   for ingredient,n in pairs(plan.use) do allowance[ingredient]=n end
   for _=1,plan.batches do
