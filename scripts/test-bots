@@ -3,7 +3,7 @@
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
 #   test-bots prepare                         fetch and build the Forge test runtime
 #   test-bots forge [smoke|remote|tree|restart|owners|recovery] deterministic headless Forge
-#   test-bots model [remote|companion] [bench|iron|pyramid|diamonds|memory|reload]
+#   test-bots model [remote|companion] [bench|iron|pyramid|diamonds|memory|reload|cancel|takeover|restart]
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
 # Exit: 0 pass, 1 failure, 2 usage, 3 timeout, 4 interrupted, 78 suite unavailable/unconfigured.
@@ -94,10 +94,14 @@ diagnostics() {
         if (match(line, /(remote terminal [a-z_]+|goal deadline at stage [012]); stone cuts=[0-9]+, iron cuts=[0-9]+, diamond cuts=[0-9]+, stored=[0-9]+/))
           stage = substr(line, RSTART, RLENGTH)
         if (match(line, /memory model stage [A-Z_]+/)) stage = substr(line, RSTART, RLENGTH)
+        if (match(line, /remote controller did not complete the private memory turn|initial private recall did not return the taught material|teach was not durably stored as the owner.s private fact/))
+          stage = stage " " substr(line, RSTART, RLENGTH)
+        if (match(line, /the original craft completed despite the stop|stopped work continued moving or cutting|saved companion ownership did not survive restart|configured actor did not spawn or restore|saved unfinished harvest or original empty destination changed/))
+          stage = substr(line, RSTART, RLENGTH)
         sub(/ failed!.*/, " failed", line)
         if (stage != "") line = line " (" stage ")"
       }
-      if (detail > 0 || line ~ /Running test batch|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
+      if (detail > 0 || line ~ /Running test batch|Model fixture:|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
         gsub(/[a-zA-Z]+:\/\/[^[:space:]<>]+/, "[url]", line)
         if (tolower(line) !~ /password|authorization|api.key|token|credential|secret/) print substr(line, 1, 260)
         if (detail > 0) detail--
@@ -264,18 +268,27 @@ run_model() {
   esac
   case "$scenario" in
     bench) ;;
-    iron|pyramid|diamonds|reload) namespace=wayfolk_goal_model ;;
+    iron|pyramid|diamonds|reload|cancel|takeover|restart) namespace=wayfolk_goal_model ;;
     memory) namespace=wayfolk_memory_model ;;
     *) usage ;;
   esac
+  printf 'Model test: %s/%s\n' "$actor" "$scenario"
   local gradleOptions=()
   [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
-  step real-model "${WAYFOLK_TEST_TIMEOUT:-330}" 1 env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base" \
-    WAYFOLK_MODEL_TEST_ACTOR="$actor" WAYFOLK_MODEL_TEST_CASE="$scenario" \
-    WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL=local WAYFOLK_DECIDE_MODEL=local \
-    WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
+  local args=(env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base"
+    WAYFOLK_MODEL_TEST_ACTOR="$actor" WAYFOLK_MODEL_TEST_CASE="$scenario"
+    WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL=local WAYFOLK_DECIDE_MODEL=local
+    WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR=)
+  local command=(
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
-    -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run"
+    -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run")
+  local limit="${WAYFOLK_TEST_TIMEOUT:-330}"
+  if [[ "$scenario" == restart ]]; then
+    step model-restart-submit "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=submit "${command[@]}" &&
+      step model-restart-recover "$limit" 1 "${args[@]}" WAYFOLK_TEST_RESTART_PHASE=recover "${command[@]}"
+  else
+    step real-model "$limit" 1 "${args[@]}" "${command[@]}"
+  fi
 }
 
 case "$mode" in
