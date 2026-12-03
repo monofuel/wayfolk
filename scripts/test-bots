@@ -2,7 +2,7 @@
 # Wayfolk bot test runner (Linux). Run from anywhere; paths resolve to this checkout.
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
 #   test-bots prepare                         fetch and build the Forge test runtime
-#   test-bots forge [remote|tree|restart]       deterministic headless Forge
+#   test-bots forge [smoke|remote|tree|restart] deterministic headless Forge
 #   test-bots model [remote|companion]          Switchyard-local bench scenario (opt-in network)
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
@@ -74,6 +74,26 @@ trap 'echo "test-bots: interrupted"; reap; exit 4' INT TERM HUP
 
 record() { [[ -n "$results" ]] && printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$results/summary.tsv"; return 0; }
 
+diagnostics() {
+  if [[ "$mode" == unit || "$mode" == prepare ]]; then
+    tail -n 40 "$1"
+    return
+  fi
+  awk '
+    /^\* What went wrong:/ {detail=10}
+    /^\* (Try|Exception is|Get more help):/ {detail=0}
+    {
+      line=$0
+      if (line ~ /LogTestReporter.*failed!/) sub(/ failed!.*/, " failed", line)
+      if (detail > 0 || line ~ /Running test batch|LogTestReporter.* failed|required tests (passed|failed)|BUILD (FAILED|SUCCESSFUL)/) {
+        gsub(/[a-zA-Z]+:\/\/[^[:space:]<>]+/, "[url]", line)
+        if (tolower(line) !~ /password|authorization|api.key|token|credential|secret/) print substr(line, 1, 260)
+        if (detail > 0) detail--
+      }
+    }
+  ' "$1" | tail -n 24
+}
+
 # step NAME TIMEOUT MIN_GAME_TESTS CMD... : own a bounded process group.
 step() {
   local name="$1" limit="$2" minimum="$3"; shift 3
@@ -84,7 +104,7 @@ step() {
     if (( SECONDS - start >= limit )); then
       reap || return 1
       echo "TIMEOUT $name (${limit}s)"; record "$name" timeout "$limit"
-      [[ "$mode" == unit || "$mode" == prepare ]] && tail -n 30 "$log"
+      diagnostics "$log"
       return 3
     fi
     sleep 0.2
@@ -104,11 +124,7 @@ step() {
   fi
   if ((rc == 0)); then echo "PASS $name (${took}s)"; record "$name" pass "$took"; return 0; fi
   echo "FAIL $name (rc=$rc, ${took}s)"; record "$name" "fail:$rc" "$took"
-  if [[ "$mode" == unit || "$mode" == prepare ]]; then
-    tail -n 40 "$log"
-  else
-    awk '/All .* tests passed|tests failed|\[.*[Ee]rror.*\].*test|BUILD (FAILED|SUCCESSFUL)/' "$log" | tail -n 12
-  fi
+  diagnostics "$log"
   return 1
 }
 
@@ -146,6 +162,7 @@ run_forge() {
   [[ "$#" -le 1 ]] || usage
   local namespace minimum
   case "${1:-remote}" in
+    smoke) namespace=wayfolk_remote,wayfolk_bench_timber; minimum=10 ;;
     remote) namespace=wayfolk_remote; minimum=2 ;;
     tree) namespace=wayfolk_bench_timber; minimum=8 ;;
     restart) namespace=wayfolk_remote_restart; minimum=1 ;;

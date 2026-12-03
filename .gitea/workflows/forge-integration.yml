@@ -1,16 +1,32 @@
-# Manual deterministic Forge GameTest run (headless, throwaway world; world is not uploaded).
+# Deterministic Forge tests in a disposable world.
 name: forge-integration
 on:
+  push:
+    branches: [master]
+    paths:
+      - 'native/**'
+      - 'src/**'
+      - 'gradle/**'
+      - 'build.gradle'
+      - 'settings.gradle'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'flake.*'
+      - 'nimby.lock'
+      - 'wayfolk.nimble'
+      - '.gitmodules'
+      - 'scripts/test-bots'
+      - '.gitea/workflows/**'
   workflow_dispatch:
     inputs:
       suite:
         description: "Forge scenario group"
         type: choice
-        options: [remote, tree, restart]
+        options: [smoke, remote, tree, restart]
         default: remote
 concurrency:
-  group: forge-integration-${{ github.ref }}
-  cancel-in-progress: false
+  group: forge-integration-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   gametest:
     runs-on: ubuntu-latest
@@ -42,13 +58,22 @@ jobs:
         env:
           WAYFOLK_TEST_TIMEOUT: "720"
           WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/bootstrap
-      - run: wayfolk/scripts/test-bots forge "$WAYFOLK_TEST_SUITE"
+      - name: Run Forge integration
+        run: |
+          suites=("$WAYFOLK_TEST_SUITE")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            suites=(smoke restart)
+          fi
+          result=0
+          for suite in "${suites[@]}"; do
+            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$suite" wayfolk/scripts/test-bots forge "$suite" || result=1
+          done
+          exit "$result"
         env:
           WAYFOLK_TEST_SUITE: ${{ inputs.suite || 'remote' }}
           WAYFOLK_ALLOW_FORGE: "1"
-          WAYFOLK_TEST_OFFLINE: "1"
           WAYFOLK_TEST_TIMEOUT: "300"
-          WAYFOLK_TEST_RESULTS: ${{ github.workspace }}/results/gameplay
+          RESULTS_ROOT: ${{ github.workspace }}/results/gameplay
       - if: always()
         uses: actions/upload-artifact@v3
         with: { name: forge-results, path: "results/**/*.tsv", if-no-files-found: ignore }
