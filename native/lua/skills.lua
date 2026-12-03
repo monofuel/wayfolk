@@ -1079,9 +1079,9 @@ end
 -- A nearby table can be sealed behind a wall. Try other actually observed
 -- tables when the preferred one cannot be approached, keeping the successful
 -- station for the rest of the batch rather than repeating the failed trip.
-function approachCraftingTable(preferred)
+function approachCraftingTable(preferred, travelBudget)
   local function reach(t)
-    if t and approachBuilding(t.x,t.z) and goTo(t.x+0.5,t.z+0.5,2.5,nil,nil,t.y) then
+    if t and approachBuilding(t.x,t.z) and goTo(t.x+0.5,t.z+0.5,2.5,travelBudget and travelBudget(t),nil,t.y) then
       memory.set("crafting_table",t)
       return t
     end

@@ -1836,10 +1836,11 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
 end
 local function goalPoint() return {x=me.x,y=me.y,z=me.z,grounded=me.onGround} end
 local function pointKey(p) return math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z) end
-local function localLeg(p,q)
+local function localLeg(p,q,margin)
   -- The +/-4 snapshot also needs a support and headroom cell. A usable
   -- grounded endpoint therefore lies within three vertical cells.
-  return math.abs(p.x-q.x)<=12 and math.abs(p.z-q.z)<=12 and math.abs(p.y-q.y)<=3
+  local reach=12-(margin or 0)
+  return math.abs(p.x-q.x)<=reach and math.abs(p.z-q.z)<=reach and math.abs(p.y-q.y)<=3
 end
 
 -- Old companions wrote the client's cross-goal cache too. Retire that copy
@@ -1923,21 +1924,30 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
   end
   local target={x=x,y=targetY or groundY or me.y,z=z}
   local exact=targetY~=nil or groundY~=nil
-  if localLeg(goalPoint(),target) then return leg(target,radius,exact) end
+  if localLeg(goalPoint(),target) then
+    local arrived,why=leg(target,radius,exact)
+    if arrived or tick>=deadline or localLeg(goalPoint(),target) then return arrived,why end
+    -- Input already in flight can move the real feet beyond the original
+    -- snapshot window. Re-enter only via recorded legs, within this deadline.
+  end
   local candidates={}
   for key,p in pairs(graph.nodes) do
     if localLeg(goalPoint(),p) then candidates[#candidates+1]={key=key,p=p,d=(p.x-me.x)^2+(p.y-me.y)^2+(p.z-me.z)^2} end
   end
   table.sort(candidates,function(a,b) return a.d<b.d end)
-  local chosen
+  local chosen,edgePath
   for _,start in ipairs(candidates) do
     local queue,head,parent={start.key},1,{[start.key]=false}
     while head<=#queue do
       local key=queue[head];head=head+1
-      if localLeg(graph.nodes[key],target) then
+      local anchor=graph.nodes[key]
+      if localLeg(anchor,target) then
         local path={key};local previous=parent[key]
         while previous do table.insert(path,1,previous);previous=parent[previous] end
-        chosen=path;break
+        -- Prefer a waypoint with room for its .25 + .05 arrival tolerance.
+        -- A tighter endpoint is still usable if the actual feet fit.
+        if localLeg(anchor,target,.30) then chosen=path;break end
+        edgePath=edgePath or path
       end
       for neighbor in pairs(graph.edges[key] or {}) do
         if graph.nodes[neighbor] and parent[neighbor]==nil then parent[neighbor]=key;queue[#queue+1]=neighbor end
@@ -1946,10 +1956,25 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
     end
     if chosen then break end
   end
+  chosen=chosen or edgePath
   if not chosen then return false,'no actually walked route connects the retained destination' end
-  for _,key in ipairs(chosen) do
-    local ok,why=leg(graph.nodes[key],.25,true)
+  local index,followExact=1,false
+  while index<=#chosen do
+    local last=index
+    if not followExact then
+      local feet=goalPoint()
+      -- A route recorded during excavation can have a waypoint at every
+      -- block. Let the normal pathfinder connect reachable later waypoints.
+      while last<#chosen and localLeg(feet,graph.nodes[chosen[last+1]],.30) do last=last+1 end
+    end
+    local ok,why=leg(graph.nodes[chosen[last]],.25,true)
+    if not ok and last>index and tick<deadline then
+      followExact=true
+      last=index
+      ok,why=leg(graph.nodes[chosen[index]],.25,true)
+    end
     if not ok then return false,why or 'a previously walked return leg is now blocked' end
+    index=last+1
   end
   return leg(target,radius,exact)
 end

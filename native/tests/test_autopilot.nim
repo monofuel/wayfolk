@@ -282,6 +282,71 @@ local function supported(...)
 end
 assert(goalSkills.walk(stair,function() end,supported,8.5,1.5,.2,120,nil,60) and calls==2 and me.y==60)
 assert(goalSkills.routeSupport(stair,8,59,1) and not goalSkills.routeSupport(stair,8,58,1))
+local previousRoutes,previousTick=memory.get('autopilot_routes'),tick
+local edge={x=4.570520349008197,y=61,z=-5.5}
+local anchor={x=6.5,y=63,z=-3.5}
+local home={x=16.5,y=64,z=1.5}
+local work={travel={nodes={edge=edge,anchor=anchor,home=home},
+ edges={edge={anchor=true},anchor={edge=true,home=true},home={anchor=true}}}}
+me.x,me.y,me.z=edge.x,edge.y,edge.z
+local legs={}
+local function drift(x,z,radius,remaining,_,y)
+ if (me.x-x)^2+(me.z-z)^2<=radius^2 and me.y==y then return true end
+ legs[#legs+1]={x=x,y=y,z=z,remaining=remaining}
+ if #legs==1 then
+   assert(x==home.x and math.abs(me.x-x)<=12)
+   me.x=4.4995755265888
+   tick=tick+7
+   assert(math.abs(me.x-x)>12)
+   return false,'outside the navigation window'
+ end
+ assert(math.abs(me.x-x)<=12 and math.abs(me.z-z)<=12 and math.abs(me.y-y)<=3)
+ me.x,me.y,me.z=x,y,z
+ return true
+end
+assert(goalSkills.walk(work,function() end,drift,home.x,home.z,.25,120,nil,home.y))
+assert(#legs==3 and legs[2].x==anchor.x and legs[2].y==anchor.y and legs[3].x==home.x)
+assert(legs[1].remaining==120 and legs[2].remaining==113 and legs[3].remaining==113)
+local boundary={travel={nodes={a={x=4.5,y=61,z=-5.5}},edges={a={}}}}
+me.x,me.y,me.z=3.5,61,-5.5;calls=0
+assert(goalSkills.walk(boundary,function() end,walk,home.x,home.z,.25,120,nil,home.y))
+assert(calls==2 and me.x==home.x and me.y==home.y)
+local function denseRoute()
+ local travel={nodes={},edges={}}
+ for x=0,25 do
+   local key=tostring(x)
+   travel.nodes[key]={x=x,y=64,z=0}
+   travel.edges[key]={[tostring(x-1)]=true,[tostring(x+1)]=true}
+ end
+ return {travel=travel}
+end
+me.x,me.y,me.z=25,64,0
+local denseStart=tick
+local denseLegs={}
+local excluded={x=20,y=63,z=1}
+local function denseWalk(x,z,radius,remaining,_,y,_,_,_,avoid)
+ assert(avoid==excluded and y==64 and z==0 and math.abs(me.x-x)<=12)
+ if math.abs(me.x-x)<=radius then return true end
+ denseLegs[#denseLegs+1]={x=x,remaining=remaining}
+ tick=tick+18
+ if remaining<=18 then return false end
+ me.x=x
+ return true
+end
+assert(goalSkills.walk(denseRoute(),function() end,denseWalk,0,0,.25,60,nil,64,nil,nil,nil,excluded))
+assert(me.x==0 and tick==denseStart+54 and #denseLegs==3)
+assert(denseLegs[1].x==14 and denseLegs[2].x==11 and denseLegs[3].remaining==24)
+me.x=25;denseLegs={}
+local refused=false
+local function fallback(x,...)
+ if x==14 and not refused then refused=true;tick=tick+7;return false,'route changed' end
+ assert(math.abs(me.x-x)<=1 or x==0,'a refused shortcut must follow recorded adjacent waypoints')
+ return denseWalk(x,...)
+end
+assert(goalSkills.walk(denseRoute(),function() end,fallback,0,0,.25,600,nil,64,nil,nil,nil,excluded))
+assert(refused and me.x==0 and denseLegs[1].x==24 and denseLegs[#denseLegs].x==0)
+memory.set('autopilot_routes',previousRoutes)
+tick=previousTick
 local calls=0
 findBlocks=function() return {{x=8,y=59,z=1}} end
 inspectBlock=function() error('a known return support must be rejected before tool preparation or cuts') end

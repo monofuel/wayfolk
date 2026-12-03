@@ -16,6 +16,16 @@ function goTo(...)
   walkingTask=nil
   return ok,why
 end
+local sharedApproachTable=approachCraftingTable
+function approachCraftingTable(preferred)
+  local station=executing and executing.stations and executing.stations.crafting_table
+  local recorded=station and station.position
+  return sharedApproachTable(preferred,function(t)
+    -- Give a return to this goal's recorded workstation the same finite
+    -- allowance as a retained resource trip. Other tables keep ordinary travel.
+    if recorded and t.x==recorded.x and t.y==recorded.y and t.z==recorded.z then return 1800 end
+  end)
+end
 local function phase(r,state,detail)
   r.phase,r.detail=state,detail
   save(r)
