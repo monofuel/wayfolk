@@ -4,7 +4,7 @@ import std/[os, osproc, strutils], bridge, policy
 
 if paramCount()==0:
   for name in ["full-harvest", "full-replant", "reopened", "ordinary", "new-expansion", "menu-full", "menu-replant",
-      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion","named-output","named-only","unknown-output","split-output","changed-output","fallback-output"]:
+      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion","menu-unobserved-crop","named-output","named-only","unknown-output","split-output","changed-output","fallback-output"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -142,6 +142,7 @@ if scenario.startsWith("menu-"):
   decide=function(key,instructions,options)
     offered=options
     if scenario=='menu-stocked-replant' and options.farm then on_decision(key,'farm') end
+    if scenario=='menu-unobserved-crop' and not cropVisible and options.organize then on_decision(key,'organize') end
     return true
   end
   if scenario~='menu-full' and scenario~='menu-replant' then
@@ -179,6 +180,17 @@ if scenario.startsWith("menu-"):
         end
       end
     end
+    if scenario=='menu-unobserved-crop' then
+      stockRows={{slot=0,item='wheat_seeds',count=32,custom=false}}
+      local request=memory.get('requests')[1]
+      request.toolPreparation={reserve={iron_ingot=2}}
+      memory.set('requests',{request})
+      local inspect=inspectBlock
+      inspectBlock=function(x,y,z)
+        if x==1 and y==64 and not cropVisible then return nil,'out of inspection range' end
+        return inspect(x,y,z)
+      end
+    end
   end
   update=function() inventory=inv;tasks.step();if not tasks.current() and not offered and not expanded then jobs.start('homestead') end end
   """.replace("SCENARIO", "'"&scenario&"'"))
@@ -199,7 +211,9 @@ else:
   """.replace("SCENARIO", "'"&scenario&"'"))
 for _ in 0..<200:
   step()
-  if scenario=="menu-stocked-replant":
+  if scenario=="menu-unobserved-crop":
+    if lua("memory.get('last_chore')=='organize'")=="true":break
+  elif scenario=="menu-stocked-replant":
     if lua("memory.get('last_chore')=='farm'")=="true":break
   elif lua("done or offered~=nil or expanded==true")=="true":break
 echo scenario,": ",lua("return 'harvested='..harvested..'; planted='..planted..'; wheat='..countItem('^wheat$')..'; seeds='..countItem('^wheat_seeds$')..'; expanded='..tostring(expanded)..'; farmOption='..tostring(offered and offered.farm)..'; reason='..tostring((memory.get('result') or {}).reason)")
@@ -208,6 +222,15 @@ of "menu-stocked", "menu-stocked-cane", "menu-zero":
   doAssert lua("offered~=nil and not offered.farm and not offered.expand_farm and not expanded and (caneRuns or 0)==0")=="true","stocked reserves still caused autonomous food production/expansion"
 of "menu-stocked-replant":
   doAssert lua("memory.get('last_chore')=='farm' and harvested==0 and planted==1 and not expanded and countItem('^wheat_seeds$')==5")=="true","reserve target suppressed replanting or harvested more mature crops"
+of "menu-unobserved-crop":
+  doAssert lua("stored==8 and countItem('^wheat$')==0 and harvested==0 and planted==0 and not expanded and offered.organize and not offered.farm and not offered.expand_farm")=="true",
+    "one unobserved wheat cell prevented storing known surplus or caused unsafe wheat work"
+  discard lua("cropVisible=true;offered=nil")
+  for _ in 0..<200:
+    step()
+    if lua("expanded==true")=="true":break
+  doAssert lua("expanded==true and stored==8 and harvested==0 and planted==0")=="true",
+    "the next complete observation did not restore the existing wheat expansion decision"
 of "menu-below", "menu-custom", "menu-unknown", "menu-reserved", "menu-owned-expansion", "menu-target":
   doAssert lua("expanded==true")=="true","needed production or reserved expansion was suppressed"
   if scenario=="menu-custom":doAssert lua("wheatSeen==0 and stockRows[1].custom==true")=="true"

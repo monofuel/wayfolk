@@ -411,6 +411,23 @@ local function foodReserveMet(item)
   return stock~=nil and stock>=needed
 end
 
+local function observeWheat()
+  local mature, empty = 0, 0
+  for _, plot in ipairs(farmPlots()) do
+    if plot.state ~= "reserved" then
+      for x = plot.x0, plot.x1 do
+        for z = plot.z0, plot.z1 do
+          local crop = inspectBlock(x, plot.floorY + 1, z)
+          if not crop then return nil end
+          if crop.block == "wheat" and crop.age == crop.maxAge then mature = mature + 1
+          elseif crop.block == "air" or crop.block == "snow" then empty = empty + 1 end
+        end
+      end
+    end
+  end
+  return mature, empty
+end
+
 local function chooseHomestead(logs)
   if memory.get("storage_balance") then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
@@ -433,32 +450,22 @@ local function chooseHomestead(logs)
   local fuel = storage.stock("metals", "coal$",targets.fuel or 8)
   local charcoal = 0
   local seeds = storage.stock("food", "^wheat_seeds$",targets.seeds or 8)
-  local mature, empty = 0, 0
   local farm = memory.get("farm")
   local cane=inspectSugarCane(memory.get("sugar_cane_patch"))
   local wheatMet=foodReserveMet("wheat")
   local caneMet=cane and cane.upper>0 and foodReserveMet("sugar_cane") or false
   if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
-  for _,plot in ipairs(farmPlots()) do
-    if plot.state~="reserved" then
-    for x = plot.x0, plot.x1 do
-      for z = plot.z0, plot.z1 do
-        local crop, error = inspectBlock(x, plot.floorY + 1, z)
-        if not crop then return nil, error end
-        if crop.block == "wheat" and crop.age == crop.maxAge then mature = mature + 1
-        elseif crop.block == "air" or crop.block == "snow" then empty = empty + 1 end
-      end
-    end
-    end
-  end
+  -- An incomplete wheat survey only rules out work that depends on it.
+  local mature, empty = observeWheat()
   memory.set("base_facts", "Observed shared supply lower bounds: " .. logs .. " logs, " .. tostring(planks) ..
-    " planks and " .. tostring(torches) .. " stored torches. " .. mature .. " mature wheat crops; " ..
-    empty .. " empty farm cells. Sugar cane: "..(cane and (cane.roots.." planted roots, "..cane.upper.." harvestable upper blocks") or "not observable")..".")
+    " planks and " .. tostring(torches) .. " stored torches. " ..
+    (mature and (mature .. " mature wheat crops; " .. empty .. " empty farm cells") or "Wheat farm not fully observed") ..
+    ". Sugar cane: "..(cane and (cane.roots.." planted roots, "..cane.upper.." harvestable upper blocks") or "not observable")..".")
   if not memory.get("storage_labeled") or memory.get("storage_label_style")~="wall" or next(storage.labelQueue())~=nil then
     options.labels = "attach readable signs directly to the sides of categorized storage chests"
   end
   local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
-  if (mature > 0 and not foodBlocked and not wheatMet) or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0) then
+  if mature and ((mature > 0 and not foodBlocked and not wheatMet) or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0)) then
     options.farm = (foodBlocked or wheatMet) and "replant empty farm cells; leave mature wheat growing until more food is needed and can be stored" or
       "harvest mature wheat, replant and store the surplus"
   end
@@ -467,7 +474,7 @@ local function chooseHomestead(logs)
   end
   local expansion = memory.get("farm_expansion")
   local expanding = farm ~= nil and expansion ~= nil and expansion.state == "reserved"
-  if expanding or (not foodBlocked and not wheatMet and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3) then
+  if mature and (expanding or (not foodBlocked and not wheatMet and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3)) then
     options.expand_farm = "enlarge the fully planted wheat farm by up to two rows on open sides using shared seeds; " ..
       "preserve roads, buildings, water, torches and other plants"
   end
@@ -561,7 +568,7 @@ local function chooseHomestead(logs)
     "; pending quarry pickup: "..tostring(memory.get("surface_stone_batch") and
       memory.get("surface_stone_batch").goal-countItem("^cobblestone$"))..
     "; food reserve met: wheat="..tostring(wheatMet)..", cane="..tostring(caneMet)..
-    "; mature wheat: " .. mature .. "; empty farm cells: " .. empty ..
+    (mature and ("; mature wheat: " .. mature .. "; empty farm cells: " .. empty) or "; wheat farm not fully observed") ..
     "; cane upper blocks: "..tostring(cane and cane.upper)..
     "; farm size: " .. (farm and ((farm.x1 - farm.x0 + 1) .. "x" .. (farm.z1 - farm.z0 + 1)) or "none") ..
     "; farm extension in progress: " .. tostring(expanding) ..
