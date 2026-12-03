@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Wayfolk bot test runner (Linux). Run from anywhere; paths resolve to this checkout.
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
+#   test-bots prepare                         fetch and build the Forge test runtime
 #   test-bots forge [remote|tree]               deterministic headless Forge
-#   test-bots model                            Switchyard-local bench scenario (opt-in network)
+#   test-bots model [remote|companion]          Switchyard-local bench scenario (opt-in network)
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
 # Exit: 0 pass, 1 failure, 2 usage, 3 timeout, 4 interrupted, 78 suite unavailable/unconfigured.
@@ -17,7 +18,7 @@ unit_tests=(
   test_healthy_tool_custody test_autopilot
 )
 
-usage() { sed -n '2,8p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
+usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
 [[ -n "$mode" ]] || usage
 
 # The native tests link libcurl from the Nix pin; enter the dev shell once.
@@ -83,7 +84,7 @@ step() {
     if (( SECONDS - start >= limit )); then
       reap || return 1
       echo "TIMEOUT $name (${limit}s)"; record "$name" timeout "$limit"
-      [[ "$mode" == unit ]] && tail -n 30 "$log"
+      [[ "$mode" == unit || "$mode" == prepare ]] && tail -n 30 "$log"
       return 3
     fi
     sleep 0.2
@@ -103,12 +104,18 @@ step() {
   fi
   if ((rc == 0)); then echo "PASS $name (${took}s)"; record "$name" pass "$took"; return 0; fi
   echo "FAIL $name (rc=$rc, ${took}s)"; record "$name" "fail:$rc" "$took"
-  if [[ "$mode" == unit ]]; then
+  if [[ "$mode" == unit || "$mode" == prepare ]]; then
     tail -n 40 "$log"
   else
     awk '/All .* tests passed|tests failed|\[.*[Ee]rror.*\].*test|BUILD (FAILED|SUCCESSFUL)/' "$log" | tail -n 12
   fi
   return 1
+}
+
+run_prepare() {
+  [[ "$#" -eq 0 ]] || usage
+  step forge-bootstrap "${WAYFOLK_TEST_TIMEOUT:-720}" 0 "$here/gradlew" -p "$here" --no-daemon \
+    buildRemoteController prepareRunGameTestServerCompile -PwayfolkTestDirectory="$work/gametest-run"
 }
 
 run_unit() {
@@ -144,27 +151,39 @@ run_forge() {
     *) usage ;;
   esac
   # Isolated run directory; the world stays in $work and is deleted afterwards.
+  local gradleOptions=()
+  [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
   step gametest "${WAYFOLK_TEST_TIMEOUT:-300}" "$minimum" env WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 \
     WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
-    "$here/gradlew" -p "$here" --no-daemon runGameTestServer \
+    "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
     -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run"
 }
 
 run_model() {
   local base="${WAYFOLK_LLM_BASE_URL:-}" model="${WAYFOLK_LLM_MODEL:-}"
-  [[ "$#" -eq 0 ]] || usage
+  [[ "$#" -le 1 ]] || usage
   if [[ -z "$base" || "$model" != local ]]; then
     echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
     record model unconfigured 0; exit 78
   fi
+  local namespace hostModel
+  case "${1:-remote}" in
+    remote) namespace=wayfolk_remote_model; hostModel=http://127.0.0.1:9/v1 ;;
+    companion) namespace=wayfolk_companion_model; hostModel="$base" ;;
+    *) usage ;;
+  esac
+  local gradleOptions=()
+  [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
   step real-model "${WAYFOLK_TEST_TIMEOUT:-330}" 1 env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base" \
-    WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
-    "$here/gradlew" -p "$here" --no-daemon runGameTestServer \
-    -PwayfolkTestNamespace=wayfolk_remote_model -PwayfolkTestDirectory="$work/gametest-run"
+    WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL=local WAYFOLK_DECIDE_MODEL=local \
+    WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
+    "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \
+    -PwayfolkTestNamespace="$namespace" -PwayfolkTestDirectory="$work/gametest-run"
 }
 
 case "$mode" in
   unit) run_unit "$@" ;;
+  prepare) run_prepare "$@" ;;
   forge) run_forge "$@" ;;
   model) run_model "$@" ;;
   *) usage ;;
