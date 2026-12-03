@@ -4591,9 +4591,16 @@ function mining.frontiers(site,reach,explore,target,registry,walkOnly)
     local edge=c.x<=b[1]+1 or c.x>=b[4]-1 or c.z<=b[3]+1 or c.z>=b[6]-1 or c.y-1<=b[2]+1 or c.y+1>=b[5]-1
     local far=math.sqrt((c.x-tx)^2+(c.z-tz)^2)
     if edge and far<=mining.explore.range and math.abs(c.y-ty)<=mining.explore.depth then
-      local nearest=math.huge
-      for _,v in ipairs(explore.visited or {}) do nearest=math.min(nearest,exploreDistance(c,v)) end
+      local nearest,reachedLower=math.huge,false
+      for _,v in ipairs(explore.visited or {}) do
+        local distance=exploreDistance(c,v)
+        nearest=math.min(nearest,distance)
+        if walkOnly and v.y<=c.y and distance<mining.explore.spacing then reachedLower=true end
+      end
       local lower=math.max(0,lowest-c.y)
+      -- A descent in this walking branch can reveal fresh ground even if
+      -- a different branch reached a greater depth elsewhere.
+      if walkOnly and not reachedLower then lower=math.max(lower,ty-c.y) end
       local rejected=nearest<mining.explore.spacing and lower==0
       for _,v in ipairs(explore.blocked or {}) do if exploreDistance(c,v)<=2 then rejected=true end end
       if not rejected and (walkOnly or not settlement.protectedBy(protection,{x0=c.x,x1=c.x,z0=c.z,z1=c.z})) then

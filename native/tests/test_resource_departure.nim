@@ -2,7 +2,7 @@
 ## actual doors, source discovery and tool/material custody are qualified separately.
 import std/[os,osproc,strutils],bridge,policy
 if paramCount()==0:
-  for mode in ["inside","blocked","outside","retained_failed_access","half_step"]:
+  for mode in ["inside","blocked","outside","retained_failed_access","half_step","fork"]:
     let p=startProcess(getAppFilename(),args=[mode],options={poParentStreams})
     let code=p.waitForExit();p.close();doAssert code==0,mode
   quit(0)
@@ -12,9 +12,36 @@ var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
-w.write(folkSlot(0)+FolkPosX,if mode=="outside":12.5 else:5.5)
-w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkPosZ,4.5);w.write(folkSlot(0)+FolkOnGround,1'u8)
-policy.start("");addFolk("Probe",7);policy.tick(w,a)
+w.write(folkSlot(0)+FolkPosX,if mode=="fork":15.5 elif mode=="outside":12.5 else:5.5)
+w.write(folkSlot(0)+FolkPosY,if mode=="fork":63.0 else:64.0)
+w.write(folkSlot(0)+FolkPosZ,if mode=="fork":5.5 else:4.5)
+w.write(folkSlot(0)+FolkOnGround,1'u8)
+policy.start(if mode=="fork":getEnv("WAYFOLK_RESOURCE_DEPARTURE_LUA") else:"")
+addFolk("Probe",7);policy.tick(w,a)
+if mode=="fork":
+  let result=evalLua("Probe","""
+local site={bounds={7,59,-3,23,68,13}}
+function site:get(x,y,z)
+ local floor=68-z
+ if x==15 and z>=5 and z<=8 and y>=floor and y<=floor+2 then return 'air' end
+ return 'stone'
+end
+local reach=mining.reachable(site)
+assert(reach['15,60,8'],'the descending passage must already be connected')
+local current={x=15.5,y=63,z=5.5}
+local search={visited={{x=31.68,y=34,z=-5.5},current},blocked={}}
+local registry={buildings={},roads={}}
+local walking=mining.frontiers(site,reach,search,current,registry,true)
+assert(walking[1] and walking[1].y==60,'another branch suppressed this reachable descent')
+assert(#mining.frontiers(site,reach,search,current,registry)==0,'excavation frontier rules changed')
+search.visited[#search.visited+1]={x=15.5,y=60,z=8.5}
+assert(#mining.frontiers(site,reach,search,current,registry,true)==0,'already reached lower passage looped')
+return true
+""")
+  doAssert result=="true",result
+  echo "PASS supported resource descent survives an unrelated earlier deeper branch"
+  policy.shutdown()
+  quit(0)
 let code="""
 caseMode='MODE';calls={};extracted=0
 memory.set('settlement',{schema=1,roads={},buildings={home={state='existing',footprint={x0=2,x1=8,z0=1,z1=7},entrance={x=1,y=64,z=4},plan={doorX=2,doorZ=4,floorY=63}}}})
