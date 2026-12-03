@@ -1509,6 +1509,30 @@ end
 -- hypothetical supply ledger. Callers must acquire/verify shortages before
 -- executing it; the ledger is never an inventory grant.
 goalSkills = goalSkills or {}
+
+-- Try the visible animals from this observation within one approach budget.
+-- A failed, uncommitted walk can try another animal, without searching again.
+function goalSkills.approachPastureAnimal(request,candidate,observed,eligible)
+  local deadline=tick+600
+  local remaining={}
+  for _,animal in ipairs(observed.animals) do
+    if eligible(animal) then remaining[animal.uuid]=true end
+  end
+  local blocker="the observed "..candidate.type.." has no safe walking approach"
+  while candidate and tick<deadline do
+    if goTo(candidate.x,candidate.z,3,deadline-tick,nil,candidate.y) then return candidate,observed end
+    if request.pasture.target then return nil,nil,blocker end
+    remaining[candidate.uuid]=nil
+    local why
+    observed,why=pasture.observe(request)
+    if not observed then return nil,nil,why end
+    candidate=nil
+    for _,animal in ipairs(observed.animals) do
+      if remaining[animal.uuid] and eligible(animal) then candidate=animal;break end
+    end
+  end
+  return nil,observed,blocker
+end
 -- Goal discovery has a fixed entrance and finite observations. It does not
 -- change an accepted mine's 40/24 domain or the native per-query walk bounds.
 -- A resource site is chosen only after reaching it through received terrain.

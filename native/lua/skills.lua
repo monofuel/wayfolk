@@ -5255,6 +5255,9 @@ end
 local function pastureFind(v,uuid)
   for _,a in ipairs(v.animals) do if a.uuid==uuid then return a end end
 end
+local function pastureEligible(r,a)
+  return a.visible and not pastureProtected(r,a) and not pastureInside(r.pasture,a,true)
+end
 local function pastureCandidate(r,kind,surveyed)
   local p=r.pasture
   p.search=p.search or {};p.search[kind]=p.search[kind] or {next=1,observed={}}
@@ -5269,7 +5272,7 @@ local function pastureCandidate(r,kind,surveyed)
     if arrived and me.onGround and (me.x-arrived.x)^2+(me.z-arrived.z)^2<=.5^2 and math.abs(me.y-arrived.y)<=.2 then
       local eligible={}
       for _,a in ipairs(v.animals) do
-        if a.visible and not pastureProtected(r,a) and not pastureInside(p,a,true) then eligible[a.type]=true end
+        if pastureEligible(r,a) then eligible[a.type]=true end
       end
       for _,other in ipairs({'cow','sheep','chicken'}) do
         if not eligible[other] then surveyed[other][arrived.index]={x=me.x,y=me.y,z=me.z} end
@@ -5277,7 +5280,7 @@ local function pastureCandidate(r,kind,surveyed)
     end
     arrived=nil
     for _,a in ipairs(v.animals) do
-      if a.type==kind and a.visible and not pastureProtected(r,a) and not pastureInside(p,a,true) then return a,v end
+      if a.type==kind and pastureEligible(r,a) then return a,v end
     end
     local point=points[search.next]
     if not point then return nil,v,'no safely reachable free-roaming '..kind..' was seen during the retained local surface search',true end
@@ -5375,17 +5378,17 @@ function pasture.gather(r)
       if count>=6 then return false,'the secure pasture is at its modest population limit' end
       local candidate,finished
       candidate,observed,why,finished=pastureCandidate(r,kind,surveyed)
-      if candidate and not goTo(candidate.x,candidate.z,3,600,nil,candidate.y) then
-        local blocked='the observed '..kind..' has no safe walking approach'
-        -- An unstarted approach has not committed a lure or opened a gate.
-        -- Keep owned animal work blocked, but let the other species proceed.
-        if p.target then return false,blocked end
-        approachBlocked[kind]=blocked
-        observed,why=pasture.observe(r);if not observed then return false,why end
-      elseif not candidate then
+      if candidate then
+        candidate,observed,why=goalSkills.approachPastureAnimal(r,candidate,observed,function(a)
+          return a.type==kind and pastureEligible(r,a)
+        end)
+        if not observed then return false,why end
+        if not candidate then approachBlocked[kind]=why end
+      else
         if not finished then return false,why end
         exhausted[kind]=why
-      else
+      end
+      if candidate then
       p.target=candidate.uuid;pastureSave(r)
       local food=kind=='chicken' and 'wheat_seeds' or 'wheat'
       local ok;ok,why=pastureHoldSafe(r,food);if not ok then return false,why end
