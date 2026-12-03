@@ -70,6 +70,25 @@ right face from there.
   one double chest. In a storage room, decide which chests should be paired and
   leave a gap or put a different block between groups to avoid unintended joins.
 
+### Slabs, torches, and snow
+
+- **Half-height steps:** A slab can fill the bottom or top half of a cell.
+  A bottom slab at the foot of a one-block rise splits it into two half-block
+  steps, so you can walk up without jumping. Aim at the lower or upper half of
+  a face to control which half the slab fills.
+- **Stacking:** Two matching slabs in the same cell merge into a double slab
+  that looks and behaves like a full block. Use a full block if that's all you
+  need; it saves a placement. A regular block placed in the cell above a bottom
+  slab still snaps to the grid, leaving a half-block gap. That can be useful
+  for trim, but don't mistake it for a flush join.
+- **Surface support:** An upright torch won't sit on a bottom slab, and snow
+  won't collect on it. Top slabs and double slabs can support both. A row of
+  bottom slabs can stay snow-free, but place its torches on a suitable nearby
+  surface instead of aiming at the slabs.
+- **Snowfall:** Thin snow can cover exposed surfaces without blocking walking.
+  Thicker layers can change the height you step onto. Torchlight can prevent
+  snow from forming where it's bright enough and melt it closer to the torch.
+
 ## Hotbar and hands
 
 The hotbar has nine slots. Selecting one puts its item in the main hand. The
