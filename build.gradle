@@ -214,7 +214,7 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_structure_supply/structures'
     }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_bench_timber/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {

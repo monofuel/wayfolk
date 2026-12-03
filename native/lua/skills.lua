@@ -540,7 +540,7 @@ end
 -- Yielding: break the block at (x, y, z). Leaves in the line of sight are
 -- broken first. True once the block is gone; false if it can't be targeted
 -- (out of reach or hidden behind something else) or takes too long.
-function mineAt(x, y, z, timeout, block, aimY, ray)
+function mineAt(x, y, z, timeout, block, aimY, ray, beforeSwing)
   if aimY and (type(aimY)~='number' or aimY<=y or aimY>=y+1) then return false end
   local t = tick + (timeout or 600)
   local aimed, off = false, 0
@@ -553,6 +553,7 @@ function mineAt(x, y, z, timeout, block, aimY, ray)
     local height = aimY and aimY-y or name == "snow" and 0.0625 or 0.5
     if ray then lookAt(ray.x, ray.y, ray.z) else lookAt(x + 0.5, y + height, z + 0.5) end
     if lookingAt(x, y, z) then
+      if beforeSwing then local ok,why=beforeSwing(x,y,z);if not ok then return false,why end end
       aimed, off = true, 0
       mine()
     elseif aimed then
@@ -563,6 +564,7 @@ function mineAt(x, y, z, timeout, block, aimY, ray)
         return found ~= nil and (not found[1] or found[1].block ~= original)
       end
     elseif not ray and me.look and clearable(me.look.block) then
+      if beforeSwing then local ok,why=beforeSwing(me.look.x,me.look.y,me.look.z);if not ok then return false,why end end
       off = 0
       mine()
     else
@@ -829,24 +831,32 @@ end
 -- reach the top and comes back down. Returns how many logs were gained.
 function chopTree(x, y, z, tree)
   local before = countItem("_log$")
-  if not goTo(x + 0.5, z + 0.5, 1.8) then return 0 end
+  local hand=tree and tree.hand
+  if hand then
+    local ok,why=treeHarvest.approachByHand(tree)
+    if not ok then return 0,why end
+  elseif not goTo(x + 0.5, z + 0.5, 1.8) then return 0 end
   local climbed = 0
   local placed = {}
   local pits = {}
+  local blocker
   for _ = 1, 40 do
     local logs = columnLogs(x, y, z, placed)
     if #logs == 0 then break end
     local broke, above = 0, 0
     for _, b in ipairs(logs) do
       if eyeDistance(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= REACH then
-        equip("axe")
-        if (tree and treeHarvest.companionCut(tree,b)) or (not tree and mineAt(b.x,b.y,b.z)) then broke = broke + 1 end
+        if not hand then equip("axe") end
+        local ok,why
+        if tree then ok,why=treeHarvest.companionCut(tree,b)
+        else ok=mineAt(b.x,b.y,b.z) end
+        if ok then broke=broke+1 elseif why then blocker=why end
       elseif b.y > me.y then
         above = above + 1
       end
     end
     log(string.format("chopTree pass: %d logs, broke %d, above %d, feet %.1f", #logs, broke, above, me.y))
-    if above > 0 and broke == 0 then
+    if not hand and above > 0 and broke == 0 then
       if climbed >= 24 then break end
       if not pillarSlot() and #pits == 0 then pits = digDirt(4) end
       local px, py, pz = pillarStep()
@@ -864,7 +874,7 @@ function chopTree(x, y, z, tree)
   if #pits > 0 then refillPits(pits) end
   log("chopTree: climbed " .. climbed .. ", gained " .. (countItem("_log$") - before))
   collectDrops(6,nil,nil,pickupOrigin)
-  return countItem("_log$") - before
+  return countItem("_log$") - before,blocker
 end
 
 -- Tools ---------------------------------------------------------------

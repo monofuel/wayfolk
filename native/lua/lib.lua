@@ -797,6 +797,39 @@ end
 -- aimed through that log toward another. Never accept a foreign log by name.
 treeHarvest = {}
 
+function treeHarvest.emptyHotbarSlot(stacks)
+  if type(stacks)~="table" then return nil end
+  local occupied={}
+  for _,stack in ipairs(stacks) do
+    if type(stack.slot)~="number" then return nil end
+    occupied[stack.slot]=true
+  end
+  for slot=0,8 do if not occupied[slot] then return slot end end
+end
+
+local function handClear(slot)
+  if me.slot~=slot then return false end
+  for _,stack in ipairs(inventory) do if stack.slot==slot then return false end end
+  return true
+end
+
+local function holdTreeHand()
+  local seen,why=inspectInventory()
+  if not seen then return nil,why end
+  local slot=treeHarvest.emptyHotbarSlot(seen.items)
+  if not slot then return nil,"need an empty hotbar slot to cut this tree by hand" end
+  selectSlot(slot);waitTicks(1)
+  if not handClear(slot) then return nil,"the selected hand did not stay empty" end
+  return function(x,y,z)
+    if not handClear(slot) then return false,"the selected hand did not stay empty" end
+    if not me.onGround or (x==math.floor(me.x) and z==math.floor(me.z) and y<me.y) or
+        settlement.protected({x0=x,x1=x,z0=z,z1=z}) then
+      return false,"the observed hand-cut position or tree cell is no longer safe"
+    end
+    return true
+  end
+end
+
 -- A rooted trunk is a single column or a complete 2x2 footprint. A reader
 -- returns air for an observed empty cell and nil for an unobserved cell.
 function treeHarvest.roots(x,y,z,item,read)
@@ -853,21 +886,28 @@ end
 
 -- Prepare an exact cut while leaving the action receipt to the calling host.
 -- A leaf only becomes a cut target when it actually blocks this trunk's ray.
-function treeHarvest.cutRay(tree,item,target)
+function treeHarvest.cutRay(tree,item,target,beforeSwing)
   for _=1,7 do
     local hit,aim=treeHarvest.aim(target,function(candidate)
       return treeHarvest.trunkLog(tree,item,candidate) or treeHarvest.crownLeaf(tree,item,candidate)
     end)
     if not hit or hit.block==item then return hit,aim end
-    if not mineAt(hit.x,hit.y,hit.z,100,hit.block,nil,aim) then break end
+    local ok,why=mineAt(hit.x,hit.y,hit.z,100,hit.block,nil,aim,beforeSwing)
+    if not ok then return nil,nil,why or 'The leaves in front of this trunk could not be cleared.' end
   end
   return nil,nil,'The leaves in front of this trunk could not be cleared.'
 end
 
 function treeHarvest.companionCut(tree,target)
   local item=tree.species.."_log"
-  local hit,aim=treeHarvest.cutRay(tree,item,target)
-  return hit and mineAt(hit.x,hit.y,hit.z,240,item,nil,aim) or false
+  local beforeSwing,why
+  if tree.hand then
+    beforeSwing,why=holdTreeHand()
+    if not beforeSwing then return false,why end
+  end
+  local hit,aim,blocked=treeHarvest.cutRay(tree,item,target,beforeSwing)
+  if not hit then return false,blocked end
+  return mineAt(hit.x,hit.y,hit.z,240,item,nil,aim,beforeSwing)
 end
 
 -- Consider the reached feet first, then nearby dry standing cells. The caller
@@ -887,6 +927,29 @@ function treeHarvest.stands(tree, from)
   end end end
   table.sort(spots,function(a,b) return a.score<b.score end)
   return spots
+end
+
+-- A recipe hand cut must start within supported reach of the whole trunk.
+-- Use the shared standing cells to avoid starting a cut that needs excavation
+-- or emergency scaffolding partway through.
+function treeHarvest.approachByHand(tree)
+  local function reaches(feet)
+    for _,root in ipairs(tree.cells) do
+      local horizontal=(root.x+.5-feet.x)^2+(root.z+.5-feet.z)^2
+      for _,dy in ipairs({0,tree.height-1}) do
+        local vertical=tree.y+dy+.5-feet.y-EYE_HEIGHT
+        if horizontal+vertical^2>(REACH-.2)^2 then return false end
+      end
+    end
+    return true
+  end
+  for _,spot in ipairs(treeHarvest.stands(tree,me)) do
+    if reaches(spot) then
+      if goTo(spot.x,spot.z,.2,600,nil,spot.y) and me.onGround and reaches(me) then return true end
+      break
+    end
+  end
+  return false,"there is no reachable supported position to cut the whole trunk by hand"
 end
 
 function treeHarvest.lift(tree,feet,top,maxLift)
@@ -2494,7 +2557,7 @@ local function toolSaplings(work,tree)
   return false,'need ordinary unreserved replant saplings in usable shared Wood storage'
 end
 
-local function finishRecipeTimber(work,persist,checkSaplings)
+local function finishRecipeTimber(work,persist,checkSaplings,allowHand)
   local t=work.timber
   if t.done then return returnRecipeTimber(work,persist) end
   local cut=forestry.pendingCut()
@@ -2504,17 +2567,29 @@ local function finishRecipeTimber(work,persist,checkSaplings)
       if r.pass==t.pass and r.felled then t.done=true;persist(work);return returnRecipeTimber(work,persist) end
     end
   end
-  if not cut or cut.phase=='cutting' then
+  local hand=cut and cut.hand
+  if not hand and (not cut or cut.phase=='cutting') then
     local function usable()
       tools.observe();local axe=bestTool('axe')
       return axe and tools.carriedCondition(axe)=='healthy' and storage.requestedOutstanding(axe.item,true)==0
     end
-    if not usable() then
-      local ok,why=tools.fetchHealthy('axe',function(name) return storage.requestedOutstanding(name,true)==0 end)
-      if not ok then return false,why or 'need a healthy unreserved ordinary axe to finish the tool timber' end
+    local axeReady=usable()
+    if allowHand and not axeReady then
+      local view=inspectInventory()
+      hand=view and treeHarvest.emptyHotbarSlot(view.items)~=nil
     end
-    tools.arrange('axe')
-    if not usable() then return false,'the required ordinary axe is no longer available' end
+    if not hand then
+      if not axeReady then
+        local ok,why=tools.fetchHealthy('axe',function(name) return storage.requestedOutstanding(name,true)==0 end)
+        if not ok then return false,why or (allowHand and
+          'need a healthy unreserved ordinary axe or a confirmed empty hotbar slot' or
+          'need a healthy unreserved ordinary axe to finish the tool timber') end
+      end
+      tools.arrange('axe')
+      if not usable() then return false,'the required ordinary axe is no longer available' end
+    elseif cut then
+      cut.hand=true;memory.set('forestry_cut',cut)
+    end
   end
   local got,why,pending,felled
   if cut then got,why,pending,felled=forestry.finishCut()
@@ -2523,7 +2598,7 @@ local function finishRecipeTimber(work,persist,checkSaplings)
     if not tree then return false,why end
     local ready;ready,why=checkSaplings(work,tree)
     if not ready then return false,why end
-    local short;got,why,short,pending,felled=forestry.fell(tree,t.pass)
+    local short;got,why,short,pending,felled=forestry.fell(tree,t.pass,hand)
   end
   if pending or not felled then return false,why or 'the tool-material tree is not yet confirmed felled' end
   t.done=true;persist(work)
@@ -2599,7 +2674,7 @@ function goalSkills.craftTimber(request,output,persist,needed,available)
     output.ingredientReserve[logItem]=math.max(logs,output.ingredientReserve[logItem] or 0)
     save()
   end
-  return finishRecipeTimber(output,save,carriedRecipeSaplings)
+  return finishRecipeTimber(output,save,carriedRecipeSaplings,true)
 end
 
 -- Use the same typed, plain-slot recipe executor as requested crafting.

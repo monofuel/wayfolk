@@ -383,16 +383,14 @@ end
 safeHarvestSlot=function(kind)
   local view=inspectInventory()
   if not view then return nil end
-  local occupied,fallback={},nil
+  local fallback
   for _,s in ipairs(view.items or {}) do
-    occupied[s.slot]=true
     if s.slot<9 and s.custom==false then
       if s.item:match('_'..(kind or 'axe')..'$') and s.maxDamage>s.damage then return s.slot end
       if s.maxDamage==0 then fallback=s.slot end
     end
   end
-  for slot=0,8 do if not occupied[slot] then return slot end end
-  return fallback
+  return treeHarvest.emptyHotbarSlot(view.items) or fallback
 end
 
 -- Loot can land on the leaves after the last trunk log is gone. Confirm a

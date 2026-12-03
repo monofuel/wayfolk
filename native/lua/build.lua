@@ -4625,15 +4625,15 @@ function forestry.finishCut()
   local cut = memory.get("forestry_cut")
   if not cut then return 0, nil, false, false end
   if cut.phase == "cutting" then
-    chopTree(cut.x, cut.y, cut.z, cut)
+    local _,blocker=chopTree(cut.x, cut.y, cut.z, cut)
     local state = trunkState(cut)
     if state == "standing" then
       memory.set("forestry_cut", nil)
-      return 0, "could not fell the tree", false, false
+      return 0, (cut.hand and blocker) or "could not fell the tree", false, false
     end
     if state ~= "clear" then
       return math.max(0, countItem("_log$") - cut.logs),
-        state and "the tree at " .. cut.x .. " " .. cut.z .. " is only partly felled" or "cannot confirm the felled trunk",
+        (cut.hand and blocker) or (state and "the tree at " .. cut.x .. " " .. cut.z .. " is only partly felled" or "cannot confirm the felled trunk"),
         true, false
     end
     forestry.tally(cut.pass, "felled", 1)
@@ -4650,13 +4650,13 @@ end
 -- stump needs, then replant it. Returns logs gained, the blocker, whether
 -- the blocker is missing sapling supplies, whether the cut is still pending
 -- and whether the tree was felled.
-function forestry.fell(tree, pass)
+function forestry.fell(tree, pass, hand)
   local need, item = forestry.need(tree)
   if (forestry.availableSaplings(item) or 0) < need then
     return 0, "need " .. need .. " " .. item .. " carried to replant before felling", true, false, false
   end
   local cut = {x = tree.x, y = tree.y, z = tree.z, species = tree.species, cells = tree.cells,
-    height = tree.height, pass = pass, logs = countItem("_log$"), saplings = carriedSaplings(), phase = "cutting"}
+    height = tree.height, pass = pass, logs = countItem("_log$"), saplings = carriedSaplings(), phase = "cutting", hand = hand}
   local state, expected = trunkState(cut)
   if not state or state == "clear" then return 0, "the inspected trunk is unavailable or already gone", false, false, false end
   cut.trunkLogs = expected
