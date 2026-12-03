@@ -3786,3 +3786,82 @@ function storage.foodReserveMet(item,nearOnly)
   local stock=storage.stock("food","^"..item.."$",needed,true,nearOnly)
   return stock~=nil and stock>=needed
 end
+
+-- Keep sapling custody consistent across procurement, felling, planting and storage.
+forestry = {}
+
+function forestry.isSapling(item)
+  return item ~= nil and (item:match("_sapling$") ~= nil or item == "mangrove_propagule")
+end
+
+local function saplingReserve(item)
+  return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+end
+
+-- Yielding: ordinary carried saplings that are free for forestry.
+function forestry.availableSaplings(item)
+  if countItem("^"..item.."$")==0 then return 0 end
+  if not tools.observe() then return nil end
+  local plain=crafting.plainCount(item)
+  if plain~=nil then return math.max(0,plain-saplingReserve(item)) end
+end
+
+-- Yielding: pin planting to a plain slot and recheck it after aiming.
+function forestry.plantingOptions(item)
+  local slot,why=goalSkills.plainSlot(item)
+  if not slot then return nil,why end
+  return {belowOnly=true,crouch=false,slot=slot,verify=function()
+    if (forestry.availableSaplings(item) or 0)==0 then return false end
+    for _,stack in ipairs(inventory) do
+      if stack.slot==slot and stack.item==item then
+        local meta=tools.carried(stack)
+        return meta and meta.custom==false
+      end
+    end
+    return false
+  end}
+end
+
+-- Yielding: collect missing ordinary saplings for recorded replant debt.
+function forestry.fetchOwed(owed)
+  for item,debt in pairs(owed) do
+    local available=forestry.availableSaplings(item)
+    if available==nil then return false,"cannot verify the carried saplings" end
+    local remaining=debt-available
+    if remaining>0 then
+      local reserve=saplingReserve(item)
+      if reserve>0 then
+        local stock=storage.stock("wood","^"..item.."$",remaining+reserve,true)
+        if stock==nil then return false,"cannot verify shared saplings beyond the reserve" end
+        remaining=math.min(remaining,math.max(0,stock-reserve))
+      end
+      for _,chest in ipairs(storage.sources("wood")) do
+        if remaining<=0 then break end
+        local reached=eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z)
+        local view=reached and inspectBlock(chest.x,chest.y,chest.z)
+        for _,stack in ipairs(view and view.items or {}) do
+          if remaining<=0 then break end
+          if stack.item==item and stack.custom==false and type(stack.slot)=="number" then
+            local moved,why=storage.transfer(chest,item,"withdraw",math.min(remaining,stack.count),stack.slot,nil,true)
+            if why and why~="cannot reach storage" then return false,why end
+            remaining=remaining-moved
+          end
+        end
+      end
+    end
+  end
+  return true
+end
+
+-- Yielding: put ordinary unreserved carried saplings back into wood storage.
+function forestry.stow()
+  local items={}
+  for _,stack in ipairs(inventory) do
+    if forestry.isSapling(stack.item) then items[stack.item]=true end
+  end
+  for item in pairs(items) do
+    local count=forestry.availableSaplings(item)
+    if count==nil or (count>0 and not storage.put("wood","^"..item.."$",count,true)) then return false end
+  end
+  return true
+end

@@ -4499,7 +4499,8 @@ end
 -- the world now occupies stays blocked until a same-species sapling is
 -- observed at a safe replacement cell nearby. Debt is never waived.
 
-forestry = {maxRecords = 32, replaceRadius = 4, scavengeTicks = 600, recentTicks = 6000}
+forestry.maxRecords, forestry.replaceRadius = 32, 4
+forestry.scavengeTicks, forestry.recentTicks = 600, 6000
 
 local TREE_SOIL = {grass_block = true, dirt = true, podzol = true, coarse_dirt = true,
   rooted_dirt = true, mud = true, moss_block = true}
@@ -4528,9 +4529,7 @@ function forestry.sapling(species)
   return species .. "_sapling"
 end
 
-local function saplingItem(item)
-  return item ~= nil and (item:match("_sapling$") ~= nil or item == "mangrove_propagule")
-end
+local saplingItem = forestry.isSapling
 
 local function carriedSaplings()
   return countItem("_sapling$") + countItem("^mangrove_propagule$")
@@ -4721,7 +4720,7 @@ local function plantSapling(cell, species)
   if not TREE_SOIL[soil.block] then return false, "stump soil cannot hold a sapling", false end
   if protectedCell(cell.x, cell.z) then return false, "stump is inside a protected buffer", false end
   if occupiedByPlayer(cell) then return false, "someone is standing on the stump", true end
-  if countItem("^" .. sapling .. "$") == 0 then return false, "need " .. sapling, true end
+  if (forestry.availableSaplings(sapling) or 0)==0 then return false, "need an unreserved ordinary " .. sapling, true end
   local site = Site.new()
   if not site:scan(cell.x - 2, cell.y - 2, cell.z - 2, cell.x + 2, cell.y + 2, cell.z + 2) then
     return false, "cannot survey the stump", true
@@ -4735,8 +4734,10 @@ local function plantSapling(cell, species)
         passableName(site:get(spot[1], cell.y, spot[2]) or "air") and
         passableName(site:get(spot[1], cell.y + 1, spot[2]) or "air") and
         goTo(spot[1] + 0.5, spot[2] + 0.5, 0.2, 300) then
+      local options,reason=forestry.plantingOptions(sapling)
+      if not options then return false,reason,true end
       jobs.intent({kind = "plant sapling", x = cell.x, y = cell.y, z = cell.z})
-      placed = placeAt(site, cell.x, cell.y, cell.z, "^" .. sapling .. "$", {belowOnly = true, crouch = false})
+      placed = placeAt(site, cell.x, cell.y, cell.z, "^" .. sapling .. "$", options)
       jobs.intent(nil)
       if placed then break end
     end
@@ -4835,7 +4836,7 @@ end
 -- and whether the tree was felled.
 function forestry.fell(tree, pass)
   local need, item = forestry.need(tree)
-  if countItem("^" .. item .. "$") < need then
+  if (forestry.availableSaplings(item) or 0) < need then
     return 0, "need " .. need .. " " .. item .. " carried to replant before felling", true, false, false
   end
   local cut = {x = tree.x, y = tree.y, z = tree.z, species = tree.species, cells = tree.cells,
@@ -5000,7 +5001,7 @@ function forestry.settle(pass, limit)
       jobs.checkpoint({phase = "settling owed saplings", settled = settled})
     end
   end
-  return settled > 0 or reason == nil, reason
+  return settled > 0 or reason == nil, reason, settled
 end
 
 -- Whether carried saplings fall short of payable debt or of `wanted`
@@ -5122,12 +5123,6 @@ function forestry.prepare(limit)
     if carried >= limit then break end
   end
   return carried
-end
-
--- Yielding: put carried saplings back into wood storage.
-function forestry.stow()
-  local ok = storage.put("wood", "_sapling$")
-  return storage.put("wood", "^mangrove_propagule$") and ok
 end
 
 -- Managed building upkeep ---------------------------------------------

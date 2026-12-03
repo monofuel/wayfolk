@@ -209,6 +209,10 @@ public class ForestryRecoveryTests {
 
     @GameTest(template = "empty16", timeoutTicks = 3000, batch = "forestry_gate")
     public static void missingSaplingsPreventUnrenewedFelling(GameTestHelper h) {
+        missingSaplingsPreventUnrenewedFelling(h, false);
+    }
+
+    static void missingSaplingsPreventUnrenewedFelling(GameTestHelper h, boolean namedOak) {
         floor(h);
         tree(h, 3, 3, 1, Blocks.OAK_LOG, Blocks.OAK_LEAVES);
         tree(h, 10, 10, 2, Blocks.DARK_OAK_LOG, Blocks.DARK_OAK_LEAVES);
@@ -226,6 +230,9 @@ public class ForestryRecoveryTests {
         FolkPlayer folk = Folks.get(name);
         folk.getInventory().add(new ItemStack(Items.STONE_AXE));
         folk.getInventory().add(new ItemStack(Items.DARK_OAK_SAPLING, 3));
+        var custom = new ItemStack(Items.OAK_SAPLING);
+        custom.setHoverName(net.minecraft.network.chat.Component.literal("Keep my oak sapling"));
+        if (namedOak) folk.getInventory().add(custom.copy());
         h.startSequence()
             .thenWaitUntil(() -> {
                 failOn(h, name);
@@ -252,7 +259,13 @@ public class ForestryRecoveryTests {
             .thenExecute(() -> {
                 for (int y = 1; y <= 4; y++) h.assertBlockNotPresent(Blocks.OAK_LOG, new BlockPos(3, y, 3));
                 h.assertBlockPresent(Blocks.OAK_SAPLING, new BlockPos(3, 1, 3));
-                h.assertTrue(count(name, Items.OAK_LOG) == 4 && count(name, Items.OAK_SAPLING) == 0, "felled logs or sapling not conserved");
+                h.assertTrue(count(name, Items.OAK_LOG) == 4 && count(name, Items.OAK_SAPLING) == (namedOak ? 1 : 0),
+                    "felled logs or sapling not conserved");
+                if (namedOak) {
+                    h.assertTrue(folk.getInventory().items.stream().anyMatch(stack -> ItemStack.matches(stack, custom)),
+                        "felling spent the named sapling");
+                    System.out.println("PASS named-only felling refused; one ordinary sapling then enabled four logs and one real replant");
+                }
                 h.assertBlockPresent(Blocks.DARK_OAK_LOG, new BlockPos(10, 1, 10));
                 h.assertTrue(count(name, Items.DARK_OAK_SAPLING) == 3, "dark oak saplings were spent");
                 h.assertTrue("true".equals(lua(name, "local l=memory.get('forestry_ledger'); return l.felled==1 and l.planted==1")),
