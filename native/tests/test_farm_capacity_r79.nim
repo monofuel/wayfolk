@@ -4,7 +4,7 @@ import std/[os, osproc, strutils], bridge, policy
 
 if paramCount()==0:
   for name in ["full-harvest", "full-replant", "reopened", "ordinary", "new-expansion", "menu-full", "menu-replant",
-      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion","menu-unobserved-crop","named-output","named-only","unknown-output","split-output","changed-output","fallback-output"]:
+      "menu-stocked","menu-stocked-replant","menu-stocked-cane","menu-below","menu-custom","menu-unknown","menu-reserved","menu-owned-cane","menu-owned-expansion","menu-target","menu-zero","menu-stale-cane","menu-stale-expansion","menu-unobserved-crop","menu-travel-replant","menu-travel-blocked","named-output","named-only","unknown-output","split-output","changed-output","fallback-output"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -120,12 +120,18 @@ of "named-output", "named-only", "unknown-output", "split-output", "changed-outp
 else:discard
 if scenario.startsWith("menu-"):
   discard lua("""
-  scenario=SCENARIO;empty=scenario=='menu-replant' or scenario=='menu-stocked-replant'
+  scenario=SCENARIO
+  local travel=scenario=='menu-travel-replant' or scenario=='menu-travel-blocked'
+  empty=travel or scenario=='menu-replant' or scenario=='menu-stocked-replant'
   memory.set('job','homestead');memory.set('house',{wood='oak'})
   memory.set('drop_off',{state='complete'});memory.set('storage_expansion_blocked',{food={tick=tick,reason='no safe site'}})
   setupStorage=function() return true end
   local realStock=storage.stock
-  storage.stock=function(category,pattern,enough,ordinary)
+  storage.stock=function(category,pattern,enough,ordinary,nearOnly)
+    if travel and pattern=='_log$' then
+      if nearOnly then return nil,'the timber chest is outside observation range' end
+      me.x=40
+    end
     if category=='food' and stockRows then
       local n,why=realStock(category,pattern,enough,ordinary)
       if ordinary and pattern=='^wheat$' then wheatSeen=n end
@@ -141,7 +147,7 @@ if scenario.startsWith("menu-"):
   expandFarm=function() expanded=true;return true end
   decide=function(key,instructions,options)
     offered=options
-    if scenario=='menu-stocked-replant' and options.farm then on_decision(key,'farm') end
+    if (travel or scenario=='menu-stocked-replant') and options.farm then on_decision(key,'farm') end
     if scenario=='menu-unobserved-crop' and not cropVisible and options.organize then on_decision(key,'organize') end
     return true
   end
@@ -191,6 +197,21 @@ if scenario.startsWith("menu-"):
         return inspect(x,y,z)
       end
     end
+    if travel then
+      local inspect=inspectBlock
+      inspectBlock=function(x,y,z)
+        if x<2 and me.x>23 then return nil,'crop is outside observation range' end
+        return inspect(x,y,z)
+      end
+      goTo=function(x,z)
+        if me.x>23 and x<2 then
+          returned=(returned or 0)+1
+          if scenario=='menu-travel-blocked' then return false end
+        end
+        me.x,me.z=x,z
+        return true
+      end
+    end
   end
   update=function() inventory=inv;tasks.step();if not tasks.current() and not offered and not expanded then jobs.start('homestead') end end
   """.replace("SCENARIO", "'"&scenario&"'"))
@@ -213,7 +234,7 @@ for _ in 0..<200:
   step()
   if scenario=="menu-unobserved-crop":
     if lua("memory.get('last_chore')=='organize'")=="true":break
-  elif scenario=="menu-stocked-replant":
+  elif scenario in ["menu-stocked-replant", "menu-travel-replant", "menu-travel-blocked"]:
     if lua("memory.get('last_chore')=='farm'")=="true":break
   elif lua("done or offered~=nil or expanded==true")=="true":break
 echo scenario,": ",lua("return 'harvested='..harvested..'; planted='..planted..'; wheat='..countItem('^wheat$')..'; seeds='..countItem('^wheat_seeds$')..'; expanded='..tostring(expanded)..'; farmOption='..tostring(offered and offered.farm)..'; reason='..tostring((memory.get('result') or {}).reason)")
@@ -222,6 +243,12 @@ of "menu-stocked", "menu-stocked-cane", "menu-zero":
   doAssert lua("offered~=nil and not offered.farm and not offered.expand_farm and not expanded and (caneRuns or 0)==0")=="true","stocked reserves still caused autonomous food production/expansion"
 of "menu-stocked-replant":
   doAssert lua("memory.get('last_chore')=='farm' and harvested==0 and planted==1 and not expanded and countItem('^wheat_seeds$')==5")=="true","reserve target suppressed replanting or harvested more mature crops"
+of "menu-travel-replant":
+  doAssert lua("memory.get('last_chore')=='farm' and harvested==0 and planted==1 and returned==1 and countItem('^wheat_seeds$')==5")=="true",
+    "the timber trip lost observed farm work or failed to return and plant"
+of "menu-travel-blocked":
+  doAssert lua("memory.get('last_chore')=='farm' and (memory.get('homestead_status') or ''):find('reach the farm') and harvested==0 and planted==0 and returned==1 and countItem('^wheat_seeds$')==6")=="true",
+    "an obstructed farm return caused mutation or lost its blocker"
 of "menu-unobserved-crop":
   doAssert lua("stored==8 and countItem('^wheat$')==0 and harvested==0 and planted==0 and not expanded and offered.organize and not offered.farm and not offered.expand_farm")=="true",
     "one unobserved wheat cell prevented storing known surplus or caused unsafe wheat work"

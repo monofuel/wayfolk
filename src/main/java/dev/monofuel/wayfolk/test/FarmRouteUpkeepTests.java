@@ -1,0 +1,123 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.Wayfolk;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.CropBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_farm_capacity")
+@PrefixGameTestTemplate(false)
+public class FarmRouteUpkeepTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 4800, batch = "farm_outbound_stock")
+    public static void returnsFromTimberObservationToReplantAndSupplyWheat(GameTestHelper h) throws Exception {
+        var server = h.getLevel().getServer();
+        server.setDifficulty(Difficulty.PEACEFUL, true);
+        h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        for (int x = 0; x < 64; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
+        var timber = new BlockPos(46, 1, 7);
+        var furnace = new BlockPos(46, 1, 9);
+        var water = new BlockPos(8, 0, 6);
+        var gap = new BlockPos(8, 1, 7);
+        var ripe = Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 7);
+        h.setBlock(water, Blocks.WATER);
+        h.setBlock(8, 1, 8, Blocks.TORCH);
+        for (int x = 7; x <= 9; x++) {
+            h.setBlock(x, 0, 7, Blocks.FARMLAND);
+            if (x != 8) h.setBlock(x, 1, 7, ripe);
+        }
+        h.setBlock(furnace, Blocks.FURNACE);
+        h.setBlock(timber, Blocks.CHEST);
+        var chest = (ChestBlockEntity) h.getBlockEntity(timber);
+        chest.setItem(0, new ItemStack(Items.OAK_LOG, 64));
+        chest.setItem(1, new ItemStack(Items.OAK_PLANKS, 32));
+        chest.setItem(2, new ItemStack(Items.TORCH, 32));
+        chest.setItem(3, new ItemStack(Items.WHEAT_SEEDS, 16));
+        chest.setItem(4, new ItemStack(Items.CHARCOAL, 8));
+        chest.setItem(5, new ItemStack(Items.WHEAT, 64));
+        chest.setItem(6, new ItemStack(Items.WHEAT, 64));
+        var field = h.absolutePos(new BlockPos(7, 1, 7));
+        String policy = Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), policy + "\n" + """
+            bestTool=function() return {item='iron_axe'} end
+            tools.upkeepNeeds=function() return {},'healthy fixture tools' end
+            survival.needsSupplies=function() return false end
+            farmExpansionDue=function() return false end
+            jobs.register('farm_route',function(payload)
+              local logs,choice,why=observeBaseWork()
+              assert(choice=='farm',tostring(choice)..': '..tostring(why))
+              assert(distanceTo(%d.5,%d.5)>24,'no ordinary outbound timber approach')
+              local ok,error=runChore(choice, logs)
+              assert(ok,error)
+              memory.set('farm_route_completed',payload.pass)
+              return true
+            end)
+            function update() tasks.step() end
+            function on_task_done(_,ok,result) if not ok then memory.set('farm_route_failure',tostring(result)) end end
+            """.formatted(field.getX(), field.getZ()));
+        var folk = Folks.get(name);
+        var retained = new ItemStack(Items.PAPER, 1);
+        retained.setHoverName(Component.literal("Retained player note"));
+        folk.getInventory().setItem(0, new ItemStack(Items.WHEAT_SEEDS, 8));
+        folk.getInventory().setItem(1, retained.copy());
+        boolean[] started = {false}, consumed = {false};
+        h.onEachTick(() -> {
+            if (WayfolkTests.lua(name, "tick").startsWith("error:")) return;
+            if (!started[0]) {
+                var at = h.absolutePos(timber);
+                var oven = h.absolutePos(furnace);
+                String setup = WayfolkTests.chestRegistration(h, "food", timber)
+                    + "storage.registerShared({x=" + at.getX() + ",y=" + at.getY() + ",z=" + at.getZ() + "},'authorized supplies');"
+                    + "memory.set('storage_labeled',true);memory.set('storage_label_style','wall');memory.set('drop_off',{state='complete'});"
+                    + "memory.set('settlement',{schema=1,buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}});"
+                    + "memory.set('farm',{x0=" + field.getX() + ",x1=" + (field.getX() + 2) + ",z0=" + field.getZ() + ",z1=" + field.getZ() + ",floorY=" + (field.getY() - 1) + "});"
+                    + "memory.set('furnace',{x=" + oven.getX() + ",y=" + oven.getY() + ",z=" + oven.getZ() + "});"
+                    + "jobs.start('farm_route',{pass=1})";
+                h.assertTrue(!WayfolkTests.lua(name, setup).startsWith("error:"), "farm route fixture setup failed");
+                started[0] = true;
+            }
+            String failure = WayfolkTests.lua(name, "memory.get('farm_route_failure')");
+            h.assertTrue("nil".equals(failure), "farm route failed: " + failure);
+            if (!consumed[0] && "true".equals(WayfolkTests.lua(name, "memory.get('farm_route_completed')==1 and not tasks.current()"))) {
+                h.assertBlockPresent(Blocks.WHEAT, gap);
+                h.assertTrue(WayfolkTests.count(name, Items.WHEAT_SEEDS) == 7, "the empty cell did not use exactly one seed");
+                h.assertTrue(h.getBlockState(new BlockPos(7, 1, 7)).equals(ripe)
+                    && h.getBlockState(new BlockPos(9, 1, 7)).equals(ripe), "the stocked farm harvested ripe crops unnecessarily");
+                h.assertTrue(WayfolkTests.stored(h, timber, Items.WHEAT) == 128, "stocked wheat changed unexpectedly");
+                // An external consumer empties the shared wheat reserve between jobs.
+                chest.setItem(5, ItemStack.EMPTY);
+                chest.setItem(6, ItemStack.EMPTY);
+                h.assertTrue(!WayfolkTests.lua(name, "jobs.start('farm_route',{pass=2})").startsWith("error:"), "second farm job failed to start");
+                consumed[0] = true;
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(consumed[0] && "true".equals(WayfolkTests.lua(name, "memory.get('farm_route_completed')==2 and not tasks.current()")),
+                "farm route has not completed both passes");
+            h.assertTrue(WayfolkTests.stored(h, timber, Items.WHEAT) == 2, "two fresh wheat were not delivered from the depleted farm pass");
+            for (int x = 7; x <= 9; x++) {
+                var pos = new BlockPos(x, 1, 7);
+                h.assertBlockPresent(Blocks.WHEAT, pos);
+                h.assertTrue(h.getBlockState(pos).getValue(CropBlock.AGE) == 0, "the farm ground was not replanted");
+            }
+            h.assertBlockPresent(Blocks.WATER, water);
+            h.assertTrue(WayfolkTests.stored(h, timber, Items.OAK_LOG) == 64 && WayfolkTests.stored(h, timber, Items.CHARCOAL) == 8,
+                "farm work altered unrelated stock");
+            h.assertTrue(folk.getInventory().items.stream().anyMatch(s -> ItemStack.isSameItemSameTags(s, retained)), "named personal item moved");
+            System.out.println("PASS farm work after timber travel: one stocked replant, then two fresh wheat stored with all three crops planted.");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+}

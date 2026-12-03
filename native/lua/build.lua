@@ -829,6 +829,9 @@ function maintainFarm(plan,deferStorage,harvest)
   for x = plan.x0, plan.x1 do
     for z = plan.z0, plan.z1 do
       local y = plan.floorY + 1
+      if eyeDistance(x+0.5,y+0.5,z+0.5)>23 and not goTo(x+0.5,z+0.5,5,600,nil,y) then
+        return false, "cannot reach the farm to inspect its crops"
+      end
       local crop, error = inspectBlock(x, y, z)
       if not crop then return false, error end
       -- Keep replanting empty cells, but do not add to a harvest that the

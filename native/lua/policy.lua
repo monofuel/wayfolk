@@ -429,7 +429,7 @@ local function observeWheat()
   return mature, empty
 end
 
-local function chooseHomestead(logs)
+local function chooseHomestead(logs, mature, empty)
   if memory.get("storage_balance") then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
   local caneReady=not caneReceipt or not caneReceipt.retryAt or tick>=caneReceipt.retryAt or caneReceipt.retryAt>tick+1200
@@ -459,7 +459,7 @@ local function chooseHomestead(logs)
   local caneMet=cane and cane.upper>0 and foodReserveMet("sugar_cane") or false
   if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
   -- An incomplete wheat survey only rules out work that depends on it.
-  local mature, empty = observeWheat()
+  if mature==nil then mature,empty=observeWheat() end
   memory.set("base_facts", "Observed shared supply lower bounds: " .. logs .. " logs, " .. tostring(planks) ..
     " planks and " .. tostring(torches) .. " stored torches. " ..
     (mature and (mature .. " mature wheat crops; " .. empty .. " empty farm cells") or "Wheat farm not fully observed") ..
@@ -805,15 +805,17 @@ local function observeBaseWork()
   local targets=memory.get("stock_targets") or {}
   local logTarget=targets.logs or 64
   local logs,reason=storage.stock("wood","_log$",logTarget,nil,true)
+  local mature,empty
   if logs==nil then
     -- Read supplies within reach before moving out of range to check timber.
+    mature,empty=observeWheat()
     storage.stock("stone","^torch$",targets.torches or 32,nil,true)
     storage.stock("metals","coal$",targets.fuel or 8,nil,true)
     storage.stock("food","^wheat_seeds$",targets.seeds or 8,nil,true)
     logs,reason=storage.stock("wood","_log$",logTarget)
   end
   local choice
-  if logs~=nil then choice,reason=chooseHomestead(logs) end
+  if logs~=nil then choice,reason=chooseHomestead(logs,mature,empty) end
   storage.endStockSurvey()
   return logs,choice,reason
 end
