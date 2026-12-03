@@ -401,7 +401,7 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   end
   table.sort(carried)
   local planks = observedPlanks or storage.stock("wood", "_planks$",targets.planks or 32)
-  local torches = storage.stock("stone", "^torch$",targets.torches or 32)
+  local torches = storage.stock("stone", "^torch$",targets.torches or 32,true)
   local cobble = needsFurnace and storage.stock("stone", "^cobblestone$",8) or nil
   local fuel = storage.stock("metals", "coal$",targets.fuel or 8,true)
   local charcoal = 0
@@ -630,7 +630,7 @@ end
 -- Finishes an owned charcoal batch first, never takes a furnace that holds
 -- a pending metal batch, and confirms the stored output.
 local function storeCharcoal()
-  local spare,why=storage.charcoalAvailable("charcoal")
+  local spare,why=storage.workshopAvailable("charcoal")
   if not spare then return false,why end
   if spare==0 then return true end
   local before=storage.stock("metals","^charcoal$",nil,true)
@@ -717,9 +717,16 @@ local function runChore(choice, logs, timber)
     ok = craftItem(species .. "_planks", wanted) and storage.put("wood", "_planks$")
     if not ok then reason = "cannot replenish building planks" end
   elseif choice == "torches" then
-    local wanted = (targets.torches or 32) - (storage.stock("stone", "^torch$") or 0)
-    ok, reason = makeTorches(wanted + 4)
-    if ok then ok = storage.put("stone", "^torch$", countItem("^torch$") - 4) end
+    local target=targets.torches or 32
+    local stored,why=storage.stock("stone","^torch$",target,true)
+    if stored==nil then return false,why end
+    if stored>=target then return true end
+    ok,reason=makeTorches(target-stored+storage.workshopReserve("torch"))
+    if ok then
+      local spare,why=storage.workshopAvailable("torch")
+      if spare==nil then return false,why end
+      ok,reason=storage.put("stone","^torch$",spare,true)
+    end
     if not ok and not reason then reason = "cannot store surplus torches" end
   elseif choice == "wood" then
     -- One trip toward the whole bounded deficit, then one deposit.
@@ -792,7 +799,7 @@ local function observeBaseWork()
     -- Keep nearby observations for this pass before either wood check walks.
     mature,empty=observeWheat()
     cane=inspectSugarCane(memory.get("sugar_cane_patch"))
-    storage.stock("stone","^torch$",targets.torches or 32,nil,true)
+    storage.stock("stone","^torch$",targets.torches or 32,true,true)
     storage.stock("metals","coal$",targets.fuel or 8,true,true)
     storage.stock("food","^wheat_seeds$",targets.seeds or 8,nil,true)
     if mature and mature>0 then storage.foodReserveMet("wheat",true) end

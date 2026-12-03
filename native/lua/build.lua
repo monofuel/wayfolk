@@ -1516,7 +1516,7 @@ local function depositCharcoalInput(operation,furnace,item,slot,field)
   for _=1,36 do
     local left=memory.get("charcoal_batch")[field] or 0
     if left<=0 then return true end
-    local available,why=storage.charcoalAvailable(item)
+    local available,why=storage.workshopAvailable(item)
     local stack=storage.plainStack(item)
     if not stack or not available or available<left then return false,why or "need ordinary unreserved "..item end
     local moved,error=charcoalTransfer(operation,furnace,item,"deposit",math.min(left,stack.count),slot,stack.slot)
@@ -1572,7 +1572,7 @@ local function smeltCharcoalBatch(count, house)
     local fuelRemaining=charcoalFuelNeeded(fresh,count,false)
     local fuel="stick"
     if fuelRemaining>0 then
-      local ready,why=storage.prepareCharcoalSticks(fuelRemaining,input,count)
+      local ready,why=storage.prepareWorkshopSticks(fuelRemaining,input,count)
       if not ready then return false,why end
     end
     batch = {remaining = 0,inputRemaining=count,furnace=furnace,input=input,fuel=fuel,fuelRemaining=fuelRemaining}
@@ -1595,7 +1595,7 @@ local function smeltCharcoalBatch(count, house)
     memory.set("charcoal_batch",batch)
     if needed==0 then break end
     if not fuelStack or fuelStack.item=="stick" then
-      local ready,why=storage.prepareCharcoalSticks(needed)
+      local ready,why=storage.prepareWorkshopSticks(needed)
       if not ready then return false,why end
       local fueled,reason=depositCharcoalInput("fuel",furnace,"stick",1,"fuelRemaining")
       if not fueled then return false,reason end
@@ -1841,23 +1841,6 @@ function smeltSuppliedMetals(wantedOutput, requestId,n)
     jobs.checkpoint({phase="smelting supplied metals",remaining=batch.remaining})
   end
   return false,"metal smelting did not finish; the pending batch is preserved"
-end
-
-function makeTorches(count)
-  if countItem("^torch$") >= count then return true end
-  local batches = math.ceil((count - countItem("^torch$")) / 4)
-  local fuel = countItem("^coal$") + countItem("^charcoal$")
-  if fuel < batches then storage.fetch("metals", "^coal$", batches - fuel) end
-  fuel = countItem("^coal$") + countItem("^charcoal$")
-  if fuel < batches then storage.fetch("metals", "^charcoal$", batches - fuel) end
-  fuel = countItem("^coal$") + countItem("^charcoal$")
-  if fuel < batches then
-    local ok, error = makeCharcoal(batches - fuel, memory.get("house"))
-    if not ok then return false, error end
-  end
-  if not ensureSticks(batches) then return false, "need sticks for torches" end
-  if not craftItem("torch", math.min(count, 64)) or (count > 64 and not craftItem("torch", count)) then return false, "cannot craft torches" end
-  return true
 end
 
 settlement = settlement or {}

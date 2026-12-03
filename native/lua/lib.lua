@@ -3735,28 +3735,28 @@ local function sameStorageCell(a,b)
   return a and b and a.x==b.x and a.y==b.y and a.z==b.z
 end
 
-local function charcoalReserve(item)
+function storage.workshopReserve(item)
   return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
 end
 
-function storage.charcoalAvailable(item)
+function storage.workshopAvailable(item)
   local observed,why=tools.observe()
   if not observed then return nil,why end
   local plain=crafting.plainCount(item)
-  if plain==nil then return nil,"the ordinary charcoal supplies are unverified" end
-  return math.max(0,plain-charcoalReserve(item))
+  if plain==nil then return nil,"the ordinary workshop supplies are unverified" end
+  return math.max(0,plain-storage.workshopReserve(item))
 end
 
-local function fetchCharcoalWood(pattern,count)
-  for _,chest in ipairs(storage.sources("wood")) do
+local function fetchWorkshopSupply(category,pattern,count)
+  for _,chest in ipairs(storage.sources(category)) do
     if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z) then
       local seen=inspectBlock(chest.x,chest.y,chest.z)
       for _,stack in ipairs(seen and seen.items or {}) do
         if stack.item:match(pattern) and stack.custom==false and type(stack.slot)=="number" then
-          if not tools.observe() then return nil,nil,"cannot inspect the carried wood" end
+          if not tools.observe() then return nil,nil,"cannot inspect the carried workshop supplies" end
           local plain=crafting.plainCount(stack.item)
-          if plain==nil then return nil,nil,"the ordinary carried wood is unverified" end
-          local keep=math.max(0,charcoalReserve(stack.item)-plain)
+          if plain==nil then return nil,nil,"the ordinary carried workshop supplies are unverified" end
+          local keep=math.max(0,storage.workshopReserve(stack.item)-plain)
           local take=math.min(count,stack.count-keep)
           if take>0 then
             local moved,why=storage.transfer(chest,stack.item,"withdraw",take,stack.slot,nil,true)
@@ -3769,6 +3769,17 @@ local function fetchCharcoalWood(pattern,count)
   end
 end
 
+local function fillWorkshopStock(category,item,wanted)
+  for _=1,16 do
+    local have,why=storage.workshopAvailable(item)
+    if not have or have>=wanted then return have,why end
+    local _,moved,reason=fetchWorkshopSupply(category,"^"..item.."$",wanted-have)
+    if reason then return nil,reason end
+    if not moved then return have end
+  end
+  return storage.workshopAvailable(item)
+end
+
 function storage.prepareCharcoalLogs(wanted)
   if not tools.observe() then return nil,nil,"cannot inspect the carried logs" end
   local item,count=nil,0
@@ -3776,30 +3787,25 @@ function storage.prepareCharcoalLogs(wanted)
     if stack.item:match("_log$") then
       local plain=crafting.plainCount(stack.item)
       if plain==nil then return nil,nil,"the ordinary carried logs are unverified" end
-      local usable=plain-charcoalReserve(stack.item)
+      local usable=plain-storage.workshopReserve(stack.item)
       if usable>count then item,count=stack.item,usable end
     end
   end
   if count>0 then return item,math.min(wanted,count) end
-  return fetchCharcoalWood("_log$",wanted)
+  return fetchWorkshopSupply("wood","_log$",wanted)
 end
 
-function storage.prepareCharcoalSticks(wanted,input,inputCount)
-  for _=1,16 do
-    local have,why=storage.charcoalAvailable("stick")
-    if have==nil then return false,why end
-    if have>=wanted then return true end
-    local _,moved,error=fetchCharcoalWood("^stick$",wanted-have)
-    if error then return false,error end
-    if not moved then break end
-  end
+function storage.prepareWorkshopSticks(wanted,input,inputCount)
+  local have,why=fillWorkshopStock("wood","stick",wanted)
+  if have==nil then return false,why end
+  if have>=wanted then return true end
   local supplies=storage.census(true)
-  local have,why=storage.charcoalAvailable("stick")
+  have,why=storage.workshopAvailable("stick")
   if have==nil then return false,why end
   if have>=wanted then return true end
   local names,available={},{}
   local function floor(item)
-    return charcoalReserve(item)+(item==input and inputCount or 0)
+    return storage.workshopReserve(item)+(item==input and inputCount or 0)
   end
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for name in pairs(supplies) do names[name]=true end
@@ -3821,8 +3827,54 @@ function storage.prepareCharcoalSticks(wanted,input,inputCount)
     end)
     if not ok then return false,why end
   end
-  local finished,why=storage.charcoalAvailable("stick")
+  local finished,why=storage.workshopAvailable("stick")
   if not finished or finished<wanted then return false,why or "need ordinary wooden furnace fuel" end
+  return true
+end
+
+-- Coal and charcoal use separate recipes. Spend only confirmed surplus of
+-- each, and retain the same finite number of crafting batches as before.
+function makeTorches(count)
+  if not tools.observe() then return false,"cannot inspect carried torches" end
+  local plain=crafting.plainCount("torch")
+  if plain==nil then return false,"ordinary carried torches are unverified" end
+  local batches=math.ceil((count-plain)/4)
+  if batches<=0 then return true end
+  if batches>32 then return false,"need a smaller torch batch" end
+  local coal,why=storage.workshopAvailable("coal")
+  if not coal then return false,why end
+  local charcoal,reason=storage.workshopAvailable("charcoal")
+  if not charcoal then return false,reason end
+  if coal+charcoal<batches then
+    coal,why=fillWorkshopStock("metals","coal",batches-charcoal)
+    if not coal then return false,why end
+  end
+  if coal+charcoal<batches then
+    charcoal,why=fillWorkshopStock("metals","charcoal",batches-coal)
+    if not charcoal then return false,why end
+  end
+  if coal+charcoal<batches then
+    local ok,why=makeCharcoal(batches-coal-charcoal,memory.get("house"))
+    if not ok then return false,why end
+    charcoal,why=storage.workshopAvailable("charcoal")
+    if not charcoal or coal+charcoal<batches then return false,why or "need ordinary unreserved fuel for torches" end
+  end
+  local ready,why=storage.prepareWorkshopSticks(batches)
+  if not ready then return false,why end
+  for _,fuel in ipairs({"coal","charcoal"}) do
+    local use=math.min(batches,fuel=="coal" and coal or charcoal)
+    if use>0 then
+      local observed,why=lookupRecipe("torch",{fuel,"stick"})
+      if not observed then return false,why end
+      local plan,why=crafting.choose(observed,use*4,{[fuel]=use,stick=use},"torch",true)
+      if not plan or plan.incomplete or #plan.missing>0 then return false,why or "need ordinary fuel and sticks for torches" end
+      local ok,why=crafting.make("torch",countItem("^torch$")+use*4,plan,{},nil,true,storage.workshopReserve)
+      if not ok then return false,why end
+      batches=batches-use
+    end
+  end
+  if not tools.observe() then return false,"cannot confirm carried torches after crafting" end
+  if (crafting.plainCount("torch") or 0)<count then return false,"ordinary torch crafting stopped early" end
   return true
 end
 
