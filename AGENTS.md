@@ -17,6 +17,10 @@ paused development or authorize new gameplay orders.
   calls and preserve configured routing. See [model configuration](docs/model-routing-and-traces.md).
 - Keep code contracts beside the code, using Nimdoc for Nim APIs. The README
   introduces the project; it is not a test catalog or implementation log.
+- Keep generic Minecraft Java 1.20.1 facts and play advice for the bot in
+  `knowledge/`, not in developer docs. Add to the relevant page first and
+  verify uncertain mechanics against that version. Keep player and world facts
+  out. See the [knowledgebase guide](docs/knowledgebase.md).
 - Keep proposed ideas in [ideas.md](ideas.md), actionable work on the existing
   Kanban board linked from `goal.md`, and run/deployment evidence outside these
   instruction files. Do not append per-increment history here.
