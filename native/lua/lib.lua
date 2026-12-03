@@ -3525,36 +3525,36 @@ end
 
 -- Use only categorized chests actually observed during the ordinary stock
 -- pass. A general ingredient grant does not authorize moving that stock.
-function storage.worksiteTimberBatch(targetCount)
+function storage.worksiteTimberBatch(pattern,targetCount)
   local target=storage.worksiteWoodChest()
   local survey=ownedSurvey()
   if not target or not survey then return nil end
   local chests=storage.chests("wood")
   local view=survey.views[stockKey(target)]
   if not view or view.block~="chest" or not view.containerSlots or #view.items>=view.containerSlots then return nil end
-  local localLogs=0
+  local localStock=0
   for _,chest in ipairs(chests) do
     if nearWoodWorksite(chest,target) then
       local seen=survey.views[stockKey(chest)]
       if not seen or seen.block~="chest" then return nil end
       for _,stack in ipairs(seen.items) do
-        if stack.item:match("_log$") then
+        if stack.item:match(pattern) then
           if stack.custom==nil then return nil end
-          if stack.custom==false then localLogs=localLogs+stack.count end
+          if stack.custom==false then localStock=localStock+stack.count end
         end
       end
-      if localLogs>=targetCount then return nil end
+      if localStock>=targetCount then return nil end
     end
   end
   for _,chest in ipairs(chests) do
     local seen=survey.views[stockKey(chest)]
     if seen and seen.block=="chest" and not nearWoodWorksite(chest,target) then
       for _,stack in ipairs(seen.items) do
-        if stack.item:match("_log$") and stack.custom==false and type(stack.slot)=="number" and
+        if stack.item:match(pattern) and stack.custom==false and type(stack.slot)=="number" and
             countItem("^"..stack.item.."$")==0 and storage.reserved(stack.item)==0 and
             storage.requestedOutstanding(stack.item,true)==0 then
           return {schema=1,purpose="worksite_timber",target=target,source=chest,item=stack.item,
-            slot=stack.slot,count=math.min(64,targetCount-localLogs,stack.count),collected=0,stored=0}
+            slot=stack.slot,count=math.min(64,targetCount-localStock,stack.count),collected=0,stored=0}
         end
       end
     end

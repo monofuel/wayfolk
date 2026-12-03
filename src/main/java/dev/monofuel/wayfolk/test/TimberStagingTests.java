@@ -10,6 +10,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Difficulty;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -20,8 +21,17 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_timber_staging")
 @PrefixGameTestTemplate(false)
 public class TimberStagingTests {
-    @GameTest(template = "empty64x16", timeoutTicks = 4800)
+    @GameTest(template = "empty64x16", timeoutTicks = 4800, batch = "stage_logs")
     public static void stockPassStagesOrdinaryTimberAcrossReload(GameTestHelper h) throws Exception {
+        stage(h, false);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 4800, batch = "stage_planks")
+    public static void stockedLogsDoNotPreventStagingDistantPlanks(GameTestHelper h) throws Exception {
+        stage(h, true);
+    }
+
+    private static void stage(GameTestHelper h, boolean needsPlanks) throws Exception {
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL, true);
         for (int x = 0; x < 64; x++) {
             for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
@@ -34,11 +44,21 @@ public class TimberStagingTests {
         var metals = new BlockPos(8, 1, 10);
         var furnace = new BlockPos(9, 1, 10);
         var remote = new BlockPos(46, 1, 8);
+        var mixed = new BlockPos(11, 1, 10);
         for (var cell : new BlockPos[]{shed, planks, stone, food, metals, remote}) h.setBlock(cell, Blocks.CHEST);
         h.setBlock(furnace, Blocks.FURNACE);
+        Item stagedItem = needsPlanks ? Items.OAK_PLANKS : Items.OAK_LOG;
+        int moved = needsPlanks ? 30 : 44;
+        int localBefore = needsPlanks ? 0 : 20;
+        int remoteBefore = needsPlanks ? 30 : 64;
         var workChest = (ChestBlockEntity) h.getBlockEntity(shed);
-        workChest.setItem(0, new ItemStack(Items.OAK_LOG, 20));
-        ((ChestBlockEntity) h.getBlockEntity(planks)).setItem(0, new ItemStack(Items.OAK_PLANKS, 32));
+        workChest.setItem(0, new ItemStack(Items.OAK_LOG, needsPlanks ? 64 : 20));
+        if (needsPlanks) {
+            h.setBlock(mixed, Blocks.CHEST);
+            ((ChestBlockEntity) h.getBlockEntity(mixed)).setItem(0, new ItemStack(Items.OAK_PLANKS, 2));
+        } else {
+            ((ChestBlockEntity) h.getBlockEntity(planks)).setItem(0, new ItemStack(Items.OAK_PLANKS, 32));
+        }
         ((ChestBlockEntity) h.getBlockEntity(stone)).setItem(0, new ItemStack(Items.TORCH, 32));
         ((ChestBlockEntity) h.getBlockEntity(metals)).setItem(0, new ItemStack(Items.CHARCOAL, 8));
         var foodChest = (ChestBlockEntity) h.getBlockEntity(food);
@@ -46,10 +66,10 @@ public class TimberStagingTests {
         foodChest.setItem(1, new ItemStack(Items.WHEAT, 64));
         foodChest.setItem(2, new ItemStack(Items.WHEAT, 64));
         var farChest = (ChestBlockEntity) h.getBlockEntity(remote);
-        var named = new ItemStack(Items.OAK_LOG, 8);
-        named.setHoverName(Component.literal("Reserved keepsake logs"));
+        var named = new ItemStack(stagedItem, 8);
+        named.setHoverName(Component.literal("Reserved keepsake timber"));
         farChest.setItem(0, named.copy());
-        farChest.setItem(1, new ItemStack(Items.OAK_LOG, 64));
+        farChest.setItem(1, new ItemStack(stagedItem, remoteBefore));
 
         String policy = Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua")) + "\n" + """
             bestTool=function() return {item='iron_axe'} end
@@ -89,6 +109,7 @@ public class TimberStagingTests {
             + WayfolkTests.chestRegistration(h, "food", food)
             + WayfolkTests.chestRegistration(h, "stone", stone)
             + WayfolkTests.chestRegistration(h, "metals", metals)
+            + (needsPlanks ? "memory.set('shared_storage',{" + point(h.absolutePos(mixed)) + "})\n" : "")
             + """
             memory.set('storage_labeled',true)
             memory.set('storage_label_style','wall')
@@ -113,8 +134,8 @@ public class TimberStagingTests {
             }
             String failure = WayfolkTests.lua(name, "memory.get('timber_test_failure')");
             h.assertTrue("nil".equals(failure), "timber staging failed: " + failure);
-            if (!requested[0] && WayfolkTests.count(name, Items.OAK_LOG) == 44) {
-                h.assertTrue(WayfolkTests.stored(h, shed, Items.OAK_LOG) == 20, "timber already arrived before reload");
+            if (!requested[0] && WayfolkTests.count(name, stagedItem) == moved) {
+                h.assertTrue(WayfolkTests.stored(h, shed, stagedItem) == localBefore, "timber already arrived before reload");
                 requested[0] = true;
                 ReloadCoordinator.request("native");
             }
@@ -122,22 +143,28 @@ public class TimberStagingTests {
         h.succeedWhen(() -> {
             h.assertTrue("true".equals(WayfolkTests.lua(name, "memory.get('timber_test_done')")), "timber staging has not finished");
             h.assertTrue(requested[0] && ReloadCoordinator.generation() > generation, "collected timber was not reloaded");
-            h.assertTrue(bot.onGround() && WayfolkTests.count(name, Items.OAK_LOG) == 0, "wood was not delivered from a grounded position");
-            h.assertTrue(WayfolkTests.stored(h, shed, Items.OAK_LOG) == 64
-                && farChest.getItem(1).getCount() == 20, "exact staged timber quantity was not conserved");
+            h.assertTrue(bot.onGround() && WayfolkTests.count(name, stagedItem) == 0, "wood was not delivered from a grounded position");
+            h.assertTrue(WayfolkTests.stored(h, shed, stagedItem) == localBefore + moved
+                && farChest.getItem(1).getCount() == remoteBefore - moved, "exact staged timber quantity was not conserved");
             h.assertTrue(ItemStack.isSameItemSameTags(farChest.getItem(0), named)
-                && farChest.getItem(0).getCount() == 8, "named source logs were moved");
-            h.assertTrue(WayfolkTests.stored(h, planks, Items.OAK_PLANKS) == 32
+                && farChest.getItem(0).getCount() == 8, "named source timber was moved");
+            h.assertTrue((needsPlanks ? WayfolkTests.stored(h, mixed, Items.OAK_PLANKS) == 2
+                && WayfolkTests.stored(h, shed, Items.OAK_LOG) == 64 : WayfolkTests.stored(h, planks, Items.OAK_PLANKS) == 32)
                 && WayfolkTests.stored(h, metals, Items.CHARCOAL) == 8, "unrelated workshop stock changed");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local b=memory.get('storage_last_balance');local r=memory.get('requests')[1]
                 return memory.get('storage_balance')==nil and memory.get('__transfer')==nil
-                  and b.purpose=='worksite_timber' and b.collected==44 and b.stored==44
+                  and b.purpose=='worksite_timber' and b.collected==%d and b.stored==%d
                   and r.id==906 and r.status=='blocked' and r.outputs[1].delivered==0
                   and r.outputs[1].ingredientReserve.spruce_planks==2 and r.retryClock>wallClock()
-                """)), "transfer or unrelated request custody changed");
-            System.out.println("PASS staged 44 ordinary logs at the workshop across reload, next supply pass stayed local.");
+                """.formatted(moved, moved))), "transfer or unrelated request custody changed");
+            System.out.println("PASS staged " + moved + " ordinary " + (needsPlanks ? "planks" : "logs")
+                + " at the workshop across reload, next supply pass stayed local.");
             WayfolkTests.despawn(h, name);
         });
+    }
+
+    private static String point(BlockPos p) {
+        return "{x=" + p.getX() + ",y=" + p.getY() + ",z=" + p.getZ() + "}";
     }
 }

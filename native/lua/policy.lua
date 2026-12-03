@@ -558,7 +558,10 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
     local blocked=blockers.stage_timber
     if not balance and logs>=(targets.logs or 64) and
         (not blocked or blocked.state~=resources or tick<blocked.tick or tick-blocked.tick>=6000) then
-      local timber=storage.worksiteTimberBatch(targets.logs or 64)
+      local timber=storage.worksiteTimberBatch("_log$",targets.logs or 64)
+      if not timber and planks and planks>=(targets.planks or 32) then
+        timber=storage.worksiteTimberBatch("_planks$",targets.planks or 32)
+      end
       if timber then
         memory.set("homestead_plan",{choice="stage_timber",resources=resources})
         return "stage_timber",nil,timber
