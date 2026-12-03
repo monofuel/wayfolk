@@ -3026,23 +3026,14 @@ local function requestJob(payload)
     saveRequest(request)
     return true
   end
-  local ok, reason = makeTorches(request.count - (request.delivered or 0) + 4)
-  if ok then
-    local delivered = request.delivered or 0
-    for _, chest in ipairs(storage.chests("stone")) do
-      if delivered < request.count then
-        local moved, error = jobs.transfer("request_delivery",chest,"torch","deposit",request.count-delivered,nil,
-          {id=request.id,delivered=delivered})
-        delivered = delivered + moved
-        request.delivered = delivered
-        request.destination = chest
-        saveRequest(request)
-        if error then reason = error end
-        if memory.get("__transfer") then break end
-      end
+  local remaining=request.count-(request.delivered or 0)
+  local ok,reason=true
+  if remaining>0 then
+    ok,reason=makeTorches(remaining+storage.workshopReserve("torch"))
+    if ok then
+      request,reason=goalSkills.deliverTorches(request,remaining,loadRequest)
+      ok=(request.delivered or 0)>=request.count
     end
-    ok = delivered >= request.count
-    if not ok and not reason then reason = "torch storage is missing, full or unreachable" end
   end
   if ok then
     request.status = "done"

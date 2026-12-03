@@ -1808,38 +1808,62 @@ function goalSkills.portalObsidian(request,needed)
   return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')
 end
 
-function goalSkills.deliverCrafted(request,index,limit,loadRequest)
-  local output=request.outputs[index]
-  local category=storage.category(output.item) or "inbox"
+-- Both request formats use the same confirmed, guarded storage action. Read
+-- the saved absolute delivery count after each receipt, including a partial.
+local function deliverOrdinary(request,index,item,limit,available,loadRequest)
+  local function deliveredOutput(value) return index and value.outputs[index] or value end
+  local output=deliveredOutput(request)
+  local category=storage.category(item) or "inbox"
   local reason
-  local goal=output.delivered+limit
-  local floor=output.plainBaseline or output.craftTarget-output.count+output.planDelivered
-  local function available()
-    local plain=tools.observe() and crafting.plainCount(output.item)
-    return plain and plain-floor or 0
-  end
+  local goal=(output.delivered or 0)+limit
   for _,chest in ipairs(storage.chests(category)) do
     for _=1,36 do
-      if output.delivered>=goal then return request end
-      local spare=available()
-      local stack=storage.plainStack(output.item)
-      if not stack or spare<=0 then reason="cannot verify ordinary crafted output";break end
-      local amount=math.min(goal-output.delivered,spare,stack.count)
-      local moved,error=jobs.transfer("request_delivery",chest,output.item,"deposit",amount,nil,
-        {id=request.id,output=index,delivered=output.delivered},stack.slot,true,
-        function() return available()>=amount,"the ordinary crafted output changed" end)
+      local delivered=output.delivered or 0
+      if delivered>=goal then return request end
+      local spare,why=available()
+      local stack=storage.plainStack(item)
+      if not stack or not spare or spare<=0 then reason=why or "cannot verify ordinary crafted output";break end
+      local amount=math.min(goal-delivered,spare,stack.count)
+      local moved,error=jobs.transfer("request_delivery",chest,item,"deposit",amount,nil,
+        {id=request.id,output=index,delivered=delivered},stack.slot,true,function()
+          local current,why=available()
+          return current~=nil and current>=amount,why or "the ordinary crafted output changed"
+        end)
       request=loadRequest(request.id)
-      output=request.outputs[index]
+      output=deliveredOutput(request)
       if error then reason=error end
       if moved==0 or memory.get("__transfer") then break end
     end
     if memory.get("__transfer") then break end
   end
-  if output.delivered<goal then
-    output.blocked=reason or storage.labels[category].." storage is missing, full or unreachable"
-    output.notice="the "..storage.labels[category].." chest is missing, full or out of reach"
+  if (output.delivered or 0)<goal then
+    return request,reason or storage.labels[category].." storage is missing, full or unreachable"
   end
   return request
+end
+
+function goalSkills.deliverCrafted(request,index,limit,loadRequest)
+  local output=request.outputs[index]
+  local item=output.item
+  local floor=output.plainBaseline or output.craftTarget-output.count+output.planDelivered
+  local function available()
+    local plain=tools.observe() and crafting.plainCount(item)
+    return plain and plain-floor or 0
+  end
+  local updated,reason=deliverOrdinary(request,index,item,limit,available,loadRequest)
+  if reason then
+    output=updated.outputs[index]
+    local category=storage.category(item) or "inbox"
+    output.blocked=reason
+    output.notice="the "..storage.labels[category].." chest is missing, full or out of reach"
+  end
+  return updated
+end
+
+function goalSkills.deliverTorches(request,count,loadRequest)
+  return deliverOrdinary(request,nil,"torch",count,function()
+    return storage.workshopAvailable("torch")
+  end,loadRequest)
 end
 
 -- Prepare observed missing recipe inputs through owned furnace/acquisition

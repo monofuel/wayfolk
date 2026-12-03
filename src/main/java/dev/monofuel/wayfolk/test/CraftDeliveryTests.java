@@ -18,6 +18,149 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_craft_delivery")
 @PrefixGameTestTemplate(false)
 public class CraftDeliveryTests {
+    @GameTest(template = "empty16", timeoutTicks = 2600, batch = "craft_legacy_torches")
+    public static void privateTorchDeliveryRetainsOrdinaryReserveAcrossReload(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        WayfolkTests.floor(h);
+        var near = new BlockPos(6, 1, 5);
+        var partial = new BlockPos(9, 1, 6);
+        h.setBlock(near, Blocks.CHEST);
+        h.setBlock(partial, Blocks.CHEST);
+        var nearStock = (Container) h.getBlockEntity(near);
+        var partialStock = (Container) h.getBlockEntity(partial);
+        partialStock.setItem(0, new ItemStack(Items.TORCH, 62));
+        for (int slot = 1; slot < partialStock.getContainerSize(); slot++) {
+            partialStock.setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+        }
+        var owner = NewOwnerWoodTests.player(h, "TorchStockCheck", new BlockPos(6, 1, 12));
+        var actor = owner.getUUID().toString();
+        String request = "Make five torches and put them in shared storage.";
+        var name = WayfolkTests.spawn(h, new BlockPos(4, 1, 6), WayfolkTests.normalPolicy("wait") + """
+            survival.poll=function() end
+            local normalDecide=decide
+            decide=function(key,instructions,options)
+              if key:match('^chat_route:') then on_decision(key,'task')
+              elseif key:match('^intent:') then on_decision(key,'craft_torches',{items={{item='torch',count=5}}})
+              else return normalDecide(key,instructions,options) end
+              return true
+            end
+            local transfer=jobs.transfer
+            jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot,...)
+              if handler~='request_delivery' then return transfer(handler,target,item,direction,count,slot,payload,fromSlot,...) end
+              if not memory.get('fixture_swap_done') then
+                memory.set('fixture_slot',fromSlot or 0)
+                while not memory.get('fixture_swap_done') do coroutine.yield() end
+              end
+              if (payload.delivered or 0)>=2 and not memory.get('fixture_resume') then
+                while not memory.get('fixture_resume') do
+                  jobs.checkpoint({phase='fixture holding the confirmed partial delivery'})
+                  waitTicks(1)
+                end
+              end
+              local moved,why=transfer(handler,target,item,direction,count,slot,payload,fromSlot,...)
+              if not memory.get('fixture_first') then memory.set('fixture_first',{moved=moved,why=why or ''}) end
+              return moved,why
+            end
+            """);
+        var bot = Folks.get(name);
+        var inventory = bot.getInventory();
+        var named = new ItemStack(Items.TORCH, 3);
+        named.setHoverName(Component.literal("Personal torches"));
+        inventory.setItem(0, new ItemStack(Items.TORCH, 6));
+        inventory.setItem(1, named.copy());
+        inventory.setItem(2, new ItemStack(Items.COAL, 2));
+        inventory.setItem(3, new ItemStack(Items.STICK, 2));
+        h.runAfterDelay(3, () -> {
+            var setup = WayfolkTests.chestRegistration(h, "stone", near)
+                + WayfolkTests.chestRegistration(h, "stone", partial) + """
+                local due=tick+20000
+                memory.set('request_sequence',800)
+                memory.set('requests',{{id=800,kind='craft',status='blocked',blockedAt=tick,
+                   retryAt=due,retryClockTick=due,retryClock=wallClock()+1000,
+                   actor='%s',recipient='%s',
+                   outputs={{item='lantern',count=6,delivered=0,ingredientReserve={torch=6}}}}})
+                memory.set('fixture_clock',memory.get('requests')[1].retryClock)
+                return true
+                """.formatted(actor, actor);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, setup)), "fixture setup failed");
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), request, actor);
+        });
+        int[] generation = {-1};
+        boolean[] swapped = {false}, resumed = {false};
+        h.onEachTick(() -> {
+            if (!swapped[0]) {
+                String slotText = WayfolkTests.lua(name, "memory.get('fixture_slot') or -1");
+                if (slotText.equals("-1") || slotText.equals("error: no snapshot yet")) return;
+                int slot = (int) Double.parseDouble(slotText);
+                var selected = inventory.getItem(slot);
+                h.assertTrue(slot != 1 && selected.is(Items.TORCH) && !selected.hasTag()
+                    && ItemStack.matches(inventory.getItem(1), named), "fixture expected a selected ordinary torch slot");
+                inventory.setItem(slot, inventory.getItem(1));
+                inventory.setItem(1, selected);
+                WayfolkTests.lua(name, "memory.set('fixture_swap_done',true)");
+                swapped[0] = true;
+                return;
+            }
+            HarvestDepositTests.assertOrdinaryStorage(h, nearStock, "private torch request stored preexisting named torches");
+            HarvestDepositTests.assertOrdinaryStorage(h, partialStock, "private torch request stored preexisting named torches");
+            if (generation[0] >= 0 && !resumed[0]) {
+                if (!WayfolkTests.reloaded(h, bot, generation[0])) return;
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local r=memory.get('requests')[2]
+                    if r.id~=801 or r.kind~='torches' or r.delivered~=2 or memory.get('__transfer')~=nil then return false end
+                    memory.set('fixture_resume',true)
+                    return true
+                    """)), "reload lost the two confirmed torches or changed the request");
+                resumed[0] = true;
+                return;
+            }
+            var state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
+            if (state.equals("blocked")) h.fail("private torch request blocked: " + WayfolkTests.lua(name, "memory.get('requests')[2].error"));
+            if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[2];local first=memory.get('fixture_first')
+                return r and r.delivered==2 and first and first.moved==0
+                  and first.why:find('the selected ordinary source changed',1,true)~=nil
+                  and memory.get('__transfer')==nil
+                """))) {
+                h.assertTrue(nearStock.isEmpty() && partialStock.getItem(0).getCount() == 64,
+                    "the refused source or partial delivery custody disagreed with the world");
+                server.saveEverything(true, false, true);
+                generation[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),
+                    "the isolated native reload did not start");
+                return;
+            }
+            if (!state.equals("done")) return;
+            h.assertTrue(resumed[0] && nearStock.getItem(0).is(Items.TORCH) && nearStock.getItem(0).getCount() == 3
+                && partialStock.getItem(0).getCount() == 64, "normal delivery did not retain the exact partial and fallback quantities");
+            int ordinary = 0, kept = 0;
+            for (var stack : inventory.items) {
+                if (stack.is(Items.TORCH) && !stack.hasTag()) ordinary += stack.getCount();
+                if (ItemStack.matches(stack, named)) kept++;
+            }
+            h.assertTrue(ordinary == 9 && kept == 1 && WayfolkTests.count(name, Items.COAL) == 0
+                && WayfolkTests.count(name, Items.STICK) == 0, "ordinary reserve, named stack or recipe inputs disagreed");
+            var destination = h.absolutePos(near);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local rows=memory.get('requests');local r=rows[2];local d=r.destination;local other=rows[1]
+                return #rows==2 and r.id==801 and r.kind=='torches' and r.count==5 and r.delivered==5
+                  and r.source.text=='%s' and r.actor=='%s' and r.recipient=='%s'
+                  and d.x==%d and d.y==%d and d.z==%d and other.id==800 and other.status=='blocked'
+                  and other.retryClock==memory.get('fixture_clock') and other.outputs[1].ingredientReserve.torch==6
+                  and memory.get('__transfer')==nil
+                """.formatted(request, actor, actor, destination.getX(), destination.getY(), destination.getZ()))),
+                "the accepted torch delivery or other request's identity, deadline or custody changed");
+            System.out.println("PASS private five torches delivered as two plus three across native reload with named and reserved stock intact");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=2600)
     public static void privateCraftStoresOrdinaryOutputAndKeepsNamedStock(GameTestHelper h) {
         var server=h.getLevel().getServer();
