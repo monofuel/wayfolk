@@ -5,7 +5,7 @@
 ## lives in an owned temporary store; no Minecraft world or main chat is used.
 import
   std/[json, monotimes, os, strutils, times],
-  bridge, policy, folks, decide, ownership, memories
+  bridge, policy, folks, decide, ownership, memories, modelconfig
 
 const
   Folk = "Wayfarer"
@@ -152,9 +152,8 @@ proc main() =
   for name in ["lib.lua", "skills.lua", "build.lua", "policy.lua"]:
     copyFile(currentSourcePath().parentDir.parentDir / "lua" / name, scratch / name)
   putEnv("WAYFOLK_CHAT_DUMP_DIR", root / "chat-dumps")
-  event(%*{"event": "configuration", "llm_base_url": getEnv("WAYFOLK_LLM_BASE_URL", "(default)"),
-    "decide_model": getEnv("WAYFOLK_DECIDE_MODEL", "(default)"), "route_model": getEnv("WAYFOLK_CHAT_ROUTE_MODEL", "(default)"),
-    "systemone_base_url": getEnv("WAYFOLK_SYSTEMONE_BASE_URL", "(default)"),
+  let endpoint = llmBaseUrl()
+  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(endpoint),
     "intent_reasoning": getEnv("WAYFOLK_INTENT_REASONING", "(default)"), "recipe_source": RecipeFixture,
     "ownership_store": root / "ownership"})
   ownership.load(root / "ownership")

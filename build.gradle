@@ -1058,11 +1058,6 @@ tasks.register('testTransferReceipts', Exec) {
 }
 tasks.named('check') { dependsOn 'testTransferReceipts' }
 
-tasks.register('testSystemOne', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_systemone.nim'
-}
-tasks.named('check') { dependsOn 'testSystemOne' }
-
 tasks.register('testChatContext', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_chat_context.nim'
 }
@@ -1082,6 +1077,19 @@ tasks.register('testChatToolLimits', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_chat_tool_limits.nim'
 }
 tasks.named('check') { dependsOn 'testChatTools', 'testObservations', 'testChatToolLimits' }
+
+[
+    testStoragePlanner: 'test_storage_planner',
+    testStoragePlannerModel: 'test_storage_planner_model',
+    testFoodConsolidation: 'test_food_consolidation',
+    testExactTransferBarrier: 'test_exact_transfer_barrier',
+    testStorageRevocation: 'test_storage_revocation'
+].each { taskName, suite ->
+    tasks.register(taskName, Exec) {
+        commandLine 'nim', 'r', "native/tests/${suite}.nim"
+    }
+    tasks.named('check') { dependsOn taskName }
+}
 
 tasks.register('testWideRoads', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_wide_roads.nim'

@@ -35,7 +35,7 @@ proc step() =
         "id":"minecraft:iron_pickaxe","type":"minecraft:crafting","output_count":1,"requires_crafting_table":true,
         "width":3,"height":3,"ingredients_complete":true,"slots":[iron,iron,iron,nil,stick,nil,nil,stick,nil]}]}))
       continue
-    doAssert query.kind=="inspect"
+    doAssert query.kind in ["inspect","inspectSharedStorage"]
     let position=parseJson(query.name)
     var answer: JsonNode
     if position["x"].getInt==7:

@@ -119,7 +119,7 @@ proc step() =
       let item = parseJson(query.name)["item"].getStr
       policy.queryResult(query.id, query.folk, $(%*{"ok": true, "complete": true, "recipes": [],
         "registered_item": item notin ["seed", "seeds"]}))
-    elif query.kind == "inspect":
+    elif query.kind == "inspectSharedStorage":
       let position = parseJson(query.name)
       let response =
         if position["x"].getInt == 7: %*{"ok": true, "block": "chest", "containerSlots": 27, "items": [
@@ -169,6 +169,7 @@ proc main() =
   while not decide.quiescent(): sleep(1)
   step()
   discard policy.evalLua("Wayfarer", """
+planStorage=function() return nil end -- this fixture drives the legacy factual router
 memory.set('job','homestead'); memory.set('__job',{phase='preserved'})
 memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=40,y=71,z=0}}})
 """)

@@ -20,8 +20,7 @@ public final class CompanionModelTests {
     public static void ownerWhisperCraftsABenchFromNaturalTimber(GameTestHelper helper) {
         var server = helper.getLevel().getServer();
         System.out.println("Model fixture: companion/bench");
-        helper.assertTrue("local".equals(System.getenv("WAYFOLK_LLM_MODEL"))
-            && "local".equals(System.getenv("WAYFOLK_DECIDE_MODEL")), "this test requires the real local route");
+        helper.assertTrue("local".equals(System.getenv("WAYFOLK_LLM_MODEL")), "this test requires the real local route");
         helper.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         helper.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         WayfolkTests.floor(helper);

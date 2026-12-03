@@ -85,6 +85,8 @@ public final class Bridge {
     static final int PLAYER_LOOK_Y = (int) Wayfolk.PLAYER_LOOK_Y;
     static final int PLAYER_LOOK_Z = (int) Wayfolk.PLAYER_LOOK_Z;
     static final int PLAYER_LOOK_BLOCK = (int) Wayfolk.PLAYER_LOOK_BLOCK;
+    static final int PLAYER_LOOK_STORAGE_HI = (int) Wayfolk.PLAYER_LOOK_STORAGE_HI;
+    static final int PLAYER_LOOK_STORAGE_LO = (int) Wayfolk.PLAYER_LOOK_STORAGE_LO;
     static final int PLAYER_SLOT_SIZE = (int) Wayfolk.PLAYER_SLOT_SIZE;
     static final int FOLKS_OFFSET = (int) Wayfolk.FOLKS_OFFSET;
     static final int PLAYERS_OFFSET = (int) Wayfolk.PLAYERS_OFFSET;
@@ -194,8 +196,12 @@ public final class Bridge {
             world.putDouble(p + PLAYER_POS_X, player.getX());
             world.putDouble(p + PLAYER_POS_Y, player.getY());
             world.putDouble(p + PLAYER_POS_Z, player.getZ());
-            writeLook(p + PLAYER_LOOK_HIT, p + PLAYER_LOOK_X, p + PLAYER_LOOK_BLOCK,
-                player.serverLevel(), lookTarget(player, PLAYER_LOOK_RANGE));
+            var target = lookTarget(player, PLAYER_LOOK_RANGE);
+            var level = player.serverLevel();
+            writeLook(p + PLAYER_LOOK_HIT, p + PLAYER_LOOK_X, p + PLAYER_LOOK_BLOCK, level, target);
+            var storageId = target == null ? null : FolkPlayer.observeStorageId(level, target.getBlockPos());
+            world.putLong(p + PLAYER_LOOK_STORAGE_HI, storageId == null ? 0L : storageId.getMostSignificantBits());
+            world.putLong(p + PLAYER_LOOK_STORAGE_LO, storageId == null ? 0L : storageId.getLeastSignificantBits());
             playerCount++;
         }
         world.putInt(HEADER_PLAYER_COUNT, playerCount);

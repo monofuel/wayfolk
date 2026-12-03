@@ -6,7 +6,9 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
@@ -31,6 +33,7 @@ import net.minecraft.server.level.ServerEntity;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.LockCode;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -38,14 +41,20 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeType;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.HopperBlockEntity;
+import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
+import net.minecraft.world.level.block.entity.BaseContainerBlockEntity;
 import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.ChestType;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
@@ -300,13 +309,24 @@ public class FolkPlayer extends ServerPlayer {
         miningProgress = 0;
     }
 
-    /** The container (double chests combined) at pos, or null. */
+    /** A loaded, unprotected container; never implicitly open loot or bypass a lock. */
     static Container containerAt(ServerLevel level, BlockPos pos) {
-        BlockState state = level.getBlockState(pos);
+        LevelChunk chunk = loadedChunk(level, pos);
+        if (chunk == null) return null;
+        var entity = chunk.getBlockEntity(pos);
+        if (!(entity instanceof Container container) || entity.isRemoved()
+            || entity instanceof BaseContainerBlockEntity base && protectedStorage(base)) return null;
+        BlockState state = chunk.getBlockState(pos);
         if (state.getBlock() instanceof ChestBlock chest) {
-            return ChestBlock.getContainer(chest, state, level, pos, true);
+            if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                BlockPos peer = pos.relative(ChestBlock.getConnectedDirection(state));
+                LevelChunk other = loadedChunk(level, peer);
+                if (other == null || !(other.getBlockEntity(peer) instanceof ChestBlockEntity half)
+                    || half.isRemoved() || protectedStorage(half)) return null;
+            }
+            return ChestBlock.getContainer(chest, state, level, pos, false);
         }
-        return level.getBlockEntity(pos) instanceof Container c ? c : null;
+        return container;
     }
 
     private boolean inReach(BlockPos pos) {
@@ -386,13 +406,23 @@ public class FolkPlayer extends ServerPlayer {
                 } else if (c == '}' || c == ']') depth--;
             }
             JsonObject request = JsonParser.parseString(payload).getAsJsonObject();
-            BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
             ServerLevel level = serverLevel();
+            if (kind.equals("inspectNearbyChests")) return inspectNearbyChests(level, request.get("item").getAsString()).toString();
+            BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
+            if (kind.equals("inspectSharedStorage")) return inspectSharedStorage(level, pos, request).toString();
             if (Math.abs((long)pos.getX()) > 30000000 || Math.abs((long)pos.getZ()) > 30000000
                     || level.isOutsideBuildHeight(pos) || pos.distSqr(blockPosition()) > 24 * 24 || !level.hasChunkAt(pos)) {
                 throw new IllegalArgumentException("block unavailable or outside observation range");
             }
             BlockState state = level.getBlockState(pos);
+            if (kind.equals("inspect") && request.has("storageId")) {
+                if (!level.dimension().equals(Level.OVERWORLD) || !isSharedChest(state)
+                    || state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
+                    || !(level.getBlockEntity(pos) instanceof ChestBlockEntity chest)
+                    || !matchesStorageId(chest, request.get("storageId"))) {
+                    throw new IllegalArgumentException("the registered food chest was replaced or joined to another chest");
+                }
+            }
             if (kind.equals("interact")) {
                 BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
                 if (target == null || !target.getBlockPos().equals(pos)) throw new IllegalArgumentException("interaction target is not in sight and reach");
@@ -522,6 +552,13 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("storedFuelTicks",Math.max(0,net.minecraftforge.common.ForgeHooks.getBurnTime(fuel,net.minecraft.world.item.crafting.RecipeType.SMELTING))*fuel.getCount());
             }
             Container container = containerAt(level, pos);
+            if (kind.equals("inspect") && isSharedChest(state)) {
+                result.addProperty("exactStackTransfer", true);
+                result.addProperty("containerProtected", container == null);
+                if (container == null) return result.toString();
+                UUID id = observeStorageId(level, pos);
+                if (id != null) result.addProperty("storageId", id.toString());
+            }
             if (container != null) {
                 result.addProperty("containerSlots", container.getContainerSize());
                 // Vanilla only returns a CompoundContainer for a connected pair.
@@ -546,13 +583,14 @@ public class FolkPlayer extends ServerPlayer {
                     entry.addProperty("damage", stack.getDamageValue());
                     entry.addProperty("maxDamage", stack.getMaxDamage());
                     entry.addProperty("custom", Survival.custom(stack));
+                    entry.addProperty("food", stack.isEdible() && BuiltInRegistries.ITEM.getKey(stack.getItem()).getNamespace().equals("minecraft"));
                     items.add(entry);
                 }
                 result.add("items", items);
                 if (kind.equals("inspect") && (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST))
                     && request.has("labelSide") && request.get("labelSide").isJsonPrimitive()
                     && request.getAsJsonPrimitive("labelSide").isString()) {
-                    addChestLabel(result, level, pos, Direction.byName(request.get("labelSide").getAsString()));
+                    addChestLabel(result, level, pos, Direction.byName(request.get("labelSide").getAsString()), false);
                 }
             }
             if (level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
@@ -571,13 +609,176 @@ public class FolkPlayer extends ServerPlayer {
         return result.toString();
     }
 
-    private void addChestLabel(JsonObject result, ServerLevel level, BlockPos chest, Direction side) {
+    private static LevelChunk loadedChunk(ServerLevel level, BlockPos pos) {
+        return level.hasChunkAt(pos) ? level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) : null;
+    }
+
+    private static JsonObject storageUnavailable(String status) {
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", false);
+        result.addProperty("status", status);
+        return result;
+    }
+
+    private static boolean protectedStorage(BaseContainerBlockEntity chest) {
+        // getItem() would generate unopened loot. Read the saved markers first,
+        // without opening a menu, emitting a lock error, or disclosing any NBT.
+        CompoundTag data = chest.saveWithoutMetadata();
+        return data.contains(RandomizableContainerBlockEntity.LOOT_TABLE_TAG) || !data.getString(LockCode.TAG_LOCK).isEmpty();
+    }
+
+    private static final String STORAGE_ID = "wayfolk_storage_id";
+
+    private static boolean isSharedChest(BlockState state) {
+        return state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST);
+    }
+
+    /** Identify a seen chest for a new registration, not a coordinate-only legacy entry. */
+    static UUID observeStorageId(ServerLevel level, BlockPos pos) {
+        if (!level.dimension().equals(Level.OVERWORLD)) return null;
+        LevelChunk chunk = loadedChunk(level, pos);
+        if (chunk == null || !isSharedChest(chunk.getBlockState(pos))
+            || !(chunk.getBlockEntity(pos) instanceof ChestBlockEntity chest) || chest.isRemoved()
+            || protectedStorage(chest)) return null;
+        var data = chest.getPersistentData();
+        if (!data.hasUUID(STORAGE_ID)) {
+            data.putUUID(STORAGE_ID, UUID.randomUUID());
+            // No comparator/neighbor update or virtual container opening for this marker.
+            chunk.setUnsaved(true);
+        }
+        return data.getUUID(STORAGE_ID);
+    }
+
+    private static boolean matchesStorageId(ChestBlockEntity chest, com.google.gson.JsonElement expected) {
+        if (chest.isRemoved() || expected == null || !expected.isJsonPrimitive()
+            || !expected.getAsJsonPrimitive().isString()) return false;
+        var data = chest.getPersistentData();
+        return data.hasUUID(STORAGE_ID) && data.getUUID(STORAGE_ID).toString().equals(expected.getAsString());
+    }
+
+    /** Read ordinary chests in already loaded chunks around the bot, without marking or opening them. */
+    private JsonObject inspectNearbyChests(ServerLevel level, String item) {
+        var center = chunkPosition();
+        int radius = getServer().getPlayerList().getViewDistance();
+        var seen = new HashSet<BlockPos>();
+        var items = new JsonObject();
+        int checked = 0, visited = 0;
+        boolean complete = true;
+        survey:
+        for (int x = center.x - radius; x <= center.x + radius; x++) {
+            for (int z = center.z - radius; z <= center.z + radius; z++) {
+                LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+                if (chunk == null) continue;
+                for (var entry : chunk.getBlockEntities().entrySet()) {
+                    if (++visited > 8192) { complete = false; break survey; }
+                    BlockPos pos = entry.getKey();
+                    if (!(entry.getValue() instanceof ChestBlockEntity) || !seen.add(pos)) continue;
+                    BlockState state = chunk.getBlockState(pos);
+                    if (!isSharedChest(state)) continue;
+                    Container chest = containerAt(level, pos);
+                    if (chest == null) { complete = false; continue; }
+                    if (checked == 64) { complete = false; break survey; }
+                    if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
+                        seen.add(pos.relative(ChestBlock.getConnectedDirection(state)));
+                    }
+                    checked++;
+                    for (int slot = 0; slot < chest.getContainerSize(); slot++) {
+                        ItemStack stack = chest.getItem(slot);
+                        if (stack.isEmpty()) continue;
+                        var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                        if (!key.getNamespace().equals("minecraft")) continue;
+                        String id = key.getPath();
+                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && id.endsWith("_pickaxe"))) continue;
+                        if (!items.has(id) && items.size() == 256) { complete = false; continue; }
+                        items.addProperty(id, stack.getCount() + (items.has(id) ? items.get(id).getAsInt() : 0));
+                    }
+                }
+            }
+        }
+        var result = new JsonObject();
+        result.addProperty("ok", true);
+        result.addProperty("observed_containers", checked);
+        result.addProperty("complete", complete);
+        result.add("items", items);
+        return result;
+    }
+
+    /** Read registered storage anchors supplied by Nim's observation queue, never by Lua or a model. */
+    private JsonObject inspectSharedStorage(ServerLevel level, BlockPos pos, JsonObject request) {
+        // Homestead registrations are only issued in the Overworld.
+        if (!level.dimension().equals(Level.OVERWORLD)) return storageUnavailable("unsupported_dimension");
+        if (!Level.isInSpawnableBounds(pos) || level.isOutsideBuildHeight(pos)) return storageUnavailable("invalid_position");
+        LevelChunk chunk = loadedChunk(level, pos);
+        if (chunk == null) return storageUnavailable("unloaded");
+        BlockState state = chunk.getBlockState(pos);
+        JsonObject result = new JsonObject();
+        result.addProperty("ok", true);
+        result.addProperty("block", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+        if (!isSharedChest(state)) return result;
+
+        if (!(chunk.getBlockEntity(pos) instanceof ChestBlockEntity first))
+            return storageUnavailable("missing_inventory");
+        if (!request.has("storageId")) return storageUnavailable("unverified_registration");
+        if (!matchesStorageId(first, request.get("storageId"))) return storageUnavailable("changed_registration");
+        if (protectedStorage(first)) return storageUnavailable("protected");
+        Container inventory = first;
+        ChestType type = state.getValue(ChestBlock.TYPE);
+        if (type != ChestType.SINGLE) {
+            Direction side = ChestBlock.getConnectedDirection(state);
+            var allowed = request.get("sharedPeerIds");
+            var peerId = allowed != null && allowed.isJsonObject() && allowed.getAsJsonObject().size() <= 4
+                ? allowed.getAsJsonObject().get(side.getName()) : null;
+            // A chest may have been joined to private storage after registration.
+            // Don't read any contents or label until both halves are authorized.
+            if (peerId == null) return storageUnavailable("unshared_peer");
+            BlockPos peer = pos.relative(side);
+            if (!Level.isInSpawnableBounds(peer)) return storageUnavailable("changed_peer");
+            LevelChunk peerChunk = loadedChunk(level, peer);
+            if (peerChunk == null) return storageUnavailable("unloaded");
+            BlockState other = peerChunk.getBlockState(peer);
+            if (!other.is(state.getBlock()) || other.getValue(ChestBlock.TYPE) == ChestType.SINGLE
+                || other.getValue(ChestBlock.TYPE) == type || other.getValue(ChestBlock.FACING) != state.getValue(ChestBlock.FACING)
+                || ChestBlock.getConnectedDirection(other) != side.getOpposite()) return storageUnavailable("changed_peer");
+            if (!(peerChunk.getBlockEntity(peer) instanceof ChestBlockEntity second))
+                return storageUnavailable("missing_inventory");
+            if (!matchesStorageId(second, peerId)) return storageUnavailable("changed_peer");
+            if (protectedStorage(second)) return storageUnavailable("protected");
+            inventory = type == ChestType.RIGHT ? new CompoundContainer(first, second) : new CompoundContainer(second, first);
+            JsonObject otherHalf = new JsonObject();
+            otherHalf.addProperty("x", peer.getX());
+            otherHalf.addProperty("y", peer.getY());
+            otherHalf.addProperty("z", peer.getZ());
+            result.add("chestPeer", otherHalf);
+        }
+        int size = inventory.getContainerSize();
+        if (size > Bridge.MAX_CONTAINER_SLOTS) return storageUnavailable("missing_inventory");
+        result.addProperty("containerSlots", size);
+        JsonArray items = new JsonArray();
+        for (int i = 0; i < size; i++) {
+            ItemStack stack = inventory.getItem(i);
+            if (stack.isEmpty()) continue;
+            JsonObject entry = new JsonObject();
+            entry.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
+            entry.addProperty("count", stack.getCount());
+            items.add(entry);
+        }
+        result.add("items", items);
+        result.addProperty("storageId", request.get("storageId").getAsString());
+        var labelSide = request.get("labelSide");
+        if (labelSide != null && labelSide.isJsonPrimitive() && labelSide.getAsJsonPrimitive().isString())
+            addChestLabel(result, level, pos, Direction.byName(labelSide.getAsString()), true);
+        return result;
+    }
+
+    private void addChestLabel(JsonObject result, ServerLevel level, BlockPos chest, Direction side, boolean sharedRead) {
         if (side == null || side.getAxis() == Direction.Axis.Y) return;
         BlockPos pos = chest.relative(side);
-        if (pos.distSqr(blockPosition()) > 24 * 24 || !level.hasChunkAt(pos)) return;
-        BlockState state = level.getBlockState(pos);
+        if (!sharedRead && pos.distSqr(blockPosition()) > 24 * 24) return;
+        LevelChunk chunk = loadedChunk(level, pos);
+        if (chunk == null) return;
+        BlockState state = chunk.getBlockState(pos);
         if (state.getBlock() instanceof WallSignBlock && state.getValue(WallSignBlock.FACING) == side
-            && level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
+            && chunk.getBlockEntities().get(pos) instanceof SignBlockEntity sign) {
             StringBuilder title = new StringBuilder();
             for (int i = 0; i < 4; i++) {
                 String line = sign.getFrontText().getMessage(i, false).getString().strip();
@@ -664,6 +865,7 @@ public class FolkPlayer extends ServerPlayer {
     }
 
     private int transfer(BlockPos pos, JsonObject request) {
+        if (request.has("exactStack")) return transferExactFood(pos, request);
         Container container = containerAt(serverLevel(), pos);
         if (container == null) throw new IllegalArgumentException("target is not a container");
         ResourceLocation key = ResourceLocation.tryParse(request.get("item").getAsString());
@@ -731,6 +933,70 @@ public class FolkPlayer extends ServerPlayer {
             swing(InteractionHand.MAIN_HAND, true);
         }
         return moved;
+    }
+
+    /** Move one exact ordinary food stack, or leave both inventories unchanged. */
+    private int transferExactFood(BlockPos pos, JsonObject request) {
+        ServerLevel level = serverLevel();
+        BlockState state = level.getBlockState(pos);
+        JsonObject expected = request.getAsJsonObject("exactStack");
+        if (!level.dimension().equals(Level.OVERWORLD) || !(state.getBlock() instanceof ChestBlock chest)
+                || !BuiltInRegistries.BLOCK.getKey(chest).getPath().equals(expected.get("block").getAsString())
+                || state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
+                || !isSharedChest(state) || !(level.getBlockEntity(pos) instanceof ChestBlockEntity container)
+                || !matchesStorageId(container, expected.get("storageId")) || protectedStorage(container)
+                || ChestBlock.getContainer(chest, state, level, pos, false) != container) {
+            throw new IllegalArgumentException("the exact food chest changed or cannot be opened");
+        }
+        ResourceLocation id = ResourceLocation.tryParse(request.get("item").getAsString());
+        if (id == null || !id.getNamespace().equals("minecraft") || !BuiltInRegistries.ITEM.containsKey(id)
+                || !BuiltInRegistries.ITEM.get(id).isEdible()) {
+            throw new IllegalArgumentException("exact food transfer needs an ordinary vanilla food item");
+        }
+        Item item = BuiltInRegistries.ITEM.get(id);
+        int slot = requestInt(request, "slot"), count = requestInt(request, "count");
+        int before = requestInt(expected, "count"), max = requestInt(expected, "maxCount");
+        var restoreFlag = expected.get("restore");
+        if (restoreFlag == null || !restoreFlag.isJsonPrimitive() || !restoreFlag.getAsJsonPrimitive().isBoolean()
+                || slot < 0 || slot >= container.getContainerSize() || count < 1 || count > 64
+                || max != new ItemStack(item).getMaxStackSize() || before < 0 || before > max) {
+            throw new IllegalArgumentException("invalid exact food stack contract");
+        }
+        boolean restore = restoreFlag.getAsBoolean();
+        ItemStack inChest = container.getItem(slot);
+        if (before == 0 ? !inChest.isEmpty() : !inChest.is(item) || Survival.custom(inChest) || inChest.getCount() != before) {
+            throw new IllegalArgumentException("the exact food chest slot changed");
+        }
+        Inventory carried = getInventory();
+        switch (request.get("direction").getAsString()) {
+            case "withdraw" -> {
+                int empty = carried.getFreeSlot();
+                if (restore || before < count || request.has("fromSlot") || empty < 0
+                        || carried.items.stream().anyMatch(s -> s.is(item)) || getOffhandItem().is(item)) {
+                    throw new IllegalArgumentException("cannot take the exact stack into empty custody");
+                }
+                carried.setItem(empty, container.removeItem(slot, count));
+            }
+            case "deposit" -> {
+                int from = requestInt(request, "fromSlot");
+                if (from < 0 || from >= carried.items.size() || (!restore && before == 0)
+                        || before + count > Math.min(max, container.getMaxStackSize())) {
+                    throw new IllegalArgumentException("the exact food destination has no matching merge room");
+                }
+                ItemStack stack = carried.getItem(from);
+                if (!stack.is(item) || Survival.custom(stack) || stack.getCount() != count || !container.canPlaceItem(slot, stack)) {
+                    throw new IllegalArgumentException("the exact carried food stack changed");
+                }
+                if (inChest.isEmpty()) container.setItem(slot, stack.copy());
+                else inChest.grow(count);
+                carried.setItem(from, ItemStack.EMPTY);
+            }
+            default -> throw new IllegalArgumentException("invalid exact food transfer direction");
+        }
+        container.setChanged();
+        carried.setChanged();
+        swing(InteractionHand.MAIN_HAND, true);
+        return count;
     }
 
     /**

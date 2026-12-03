@@ -22,6 +22,10 @@ const
     ("build.lua", staticRead("lua/build.lua")),
     ("policy.lua", staticRead("lua/policy.lua"))
   ]
+  StorageModules = [
+    ("storage_consolidation.lua", staticRead("lua/storage_consolidation.lua")),
+    ("storage_turns.lua", staticRead("lua/storage_turns.lua"))
+  ]
 
 type
   EventKind = enum
@@ -63,6 +67,10 @@ type
     decisionChats: Table[string, Event]
     remoteLease: string
     invHash, dropsHash, playersHash: Hash
+    snapshotAt: uint64
+    exactQuery: int
+    exactAnsweredAt: uint64
+    exactReply: JsonNode
 
 var
   luaDir: string
@@ -79,6 +87,7 @@ var
   cur: Folk
   world: Buffer
   tickNow: int64
+  snapshotSerial: uint64
   ticksSinceSave: int
   lastPlayerCount: int
   profile: array[5, int64]
@@ -434,6 +443,36 @@ proc luaReply(L: PState): cint {.cdecl.} =
   except CatchableError:
     discard
 
+proc luaPlanStorage(L: PState): cint {.cdecl.} =
+  ## Enqueue one read-only planner turn against a real pending player message.
+  if not folks.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool(): return 0
+  let key = L.toString(1)
+  let intent = L.toString(2)
+  let message = L.toString(3)
+  let hint = L.toString(4)
+  L.pushbool(false)
+  if not intent.startsWith("intent:") or key != intent.replace("intent:", "storage_plan:") or
+      key.len > 128 or message.len > 4096 or hint.len > 1024 or key in cur.pending or cur.pending.len >= 16:
+    return 1
+  let chats = cur.memory{"pending_chats"}
+  if chats == nil or chats.kind != JArray: return 1
+  for chat in chats:
+    if chat{"key"}.getStr != intent or chat{"text"}.getStr != message: continue
+    try:
+      folks.reply(cur.name, hint, message, includeStatus = false, requireObservation = true,
+        recipient = chat{"recipient"}.getStr, actor = chat{"actor"}.getStr,
+        speaker = chat{"sender"}.getStr, displayName = cur.memory{"display_name"}.getStr, storageKey = key)
+    except CatchableError:
+      return 1
+    cur.pending.add key
+    cur.decisionChats[key] = Event(kind: ekChat, senderId: chat{"senderId"}.getInt.int32,
+      sender: chat{"sender"}.getStr, text: message, key: chat{"messageKey"}.getStr,
+      recipient: chat{"recipient"}.getStr, actor: chat{"actor"}.getStr)
+    L.pop()
+    L.pushbool(true)
+    break
+  1
+
 proc luaRecallLocation(L: PState): cint {.cdecl.} =
   ## recallLocation(name, actor, private) -> {x,y,z,key,scope} or nil, reason.
   ## Resolves a named place only from player-taught facts visible to that
@@ -602,7 +641,10 @@ proc enqueueInteraction(L: PState, kind, payload: string): cint =
 
 proc luaInspect(L: PState): cint {.cdecl.} =
   ## Request block state and container contents at bounded world coordinates.
-  L.enqueueInteraction("inspect", $(%*{"x": L.toInt(1), "y": L.toInt(2), "z": L.toInt(3)}))
+  let payload = %*{"x": L.toInt(1), "y": L.toInt(2), "z": L.toInt(3)}
+  if L.gettop() >= 4 and L.kind(4) != TNIL:
+    payload["storageId"] = %L.toString(4)
+  L.enqueueInteraction("inspect", $payload)
 
 proc luaInspectInventory(L: PState): cint {.cdecl.} =
   ## Request current carried stack metadata without changing the snapshot ABI.
@@ -679,11 +721,42 @@ proc luaCraftRecipe(L: PState): cint {.cdecl.} =
     raise newException(ValueError, "craft request needs a recipe, output and ingredient allowance")
   L.enqueueInteraction("craft", $payload)
 
+proc waitingExact(folk: Folk): bool =
+  ## Java drains after the current world snapshot. Neither dequeuing nor
+  ## answering a transfer makes that snapshot safe for reconciliation.
+  folk.exactQuery != 0 and (folk.exactQuery in outstanding or folk.snapshotAt <= folk.exactAnsweredAt or
+    folk.snapshotAt != snapshotSerial)
+
+proc luaExactReady(L: PState): cint {.cdecl.} =
+  ## Poll only this folk's guarded write without retaining abandoned Lua events.
+  let ready = not cur.waitingExact()
+  if L.gettop() == 0: L.pushbool(ready)
+  elif ready and L.toInt(1).int == cur.exactQuery and cur.exactReply != nil: L.pushJson(cur.exactReply)
+  else: L.pushnil()
+  1
+
 proc luaInteract(L: PState): cint {.cdecl.} =
   ## Request a survival interaction; Java checks reach and the current block.
   let payload = L.toJson(1)
   if payload.kind != JObject:
     raise newException(ValueError, "world interaction must be an object")
+  if payload.hasKey("exactStack"):
+    let receipt = cur.memory{"__transfer"}
+    if not L.toBool(2) or cur.memory{"__remote"}.getBool() or cur.waitingExact() or
+        payload{"action"}.getStr() != "transfer" or receipt{"handler"}.getStr() != "food_consolidation" or
+        receipt{"schema"}.getInt() != 1 or receipt{"exactMoved"} != %false or
+        payload{"exactStack"} != receipt{"payload"}{"exactStack"}:
+      raise newException(ValueError, "exact food transfers require a compatible pending custody receipt")
+    for field in ["item", "direction", "count", "slot", "fromSlot", "requirePlain"]:
+      if payload{field} != receipt{field}:
+        raise newException(ValueError, "exact food transfer disagrees with its custody receipt")
+    for axis in ["x", "y", "z"]:
+      if payload{axis} != receipt{"target"}{axis}:
+        raise newException(ValueError, "exact food transfer disagrees with its custody target")
+    result = L.enqueueInteraction("interact", $payload)
+    cur.exactQuery = L.toInt(-1).int
+    cur.exactReply = nil
+    return
   L.enqueueInteraction("interact", $payload)
 
 proc luaChooseName(L: PState): cint {.cdecl.} =
@@ -798,6 +871,8 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
   let key = L.toString(1)
   if key.len notin 1 .. 128:
     raise newException(ValueError, "memory keys must contain between 1 and 128 bytes")
+  if key == "__transfer" and cur.waitingExact():
+    raise newException(ValueError, "the exact food transfer still needs a server receipt and fresh snapshot")
   var candidate = cur.memory.copy()
   if L.kind(2) <= TNIL:
     if candidate.hasKey(key):
@@ -808,6 +883,9 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
     raise newException(ValueError, "memory exceeds 64 KiB limit")
   cur.memory = memoryDocument($candidate)
   cur.memoryDirty = true
+  if key == "__transfer" and not cur.memory.hasKey(key):
+    cur.exactQuery = 0
+    cur.exactReply = nil
 
 proc luaMemoryKeys(L: PState): cint {.cdecl.} =
   L.createtable(cint(cur.memory.len), 0)
@@ -954,6 +1032,7 @@ proc registerApi(L: PState) =
   L.register("remoteNext", luaRemoteNext)
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
+  L.register("planStorage", luaPlanStorage)
   L.register("recallLocation", luaRecallLocation)
   L.register("log", luaLog)
   L.register("status", luaStatus)
@@ -976,6 +1055,7 @@ proc registerApi(L: PState) =
   L.setFn("region", luaRegion)
   L.setFn("inspect", luaInspect)
   L.setFn("interact", luaInteract)
+  L.setFn("exactReady", luaExactReady)
   L.setFn("recipe", luaRecipe)
   L.setFn("craft", luaCraftRecipe)
   L.setFn("chooseName",luaChooseName)
@@ -1037,6 +1117,10 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
         except IOError:
           discard
       sources.add (name,code)
+      if name == "skills.lua":
+        # These bounded built-in chunks add capabilities without changing the
+        # four-file live bundle or its existing per-chunk sandbox limits.
+        sources.add StorageModules
     L.openSandbox()
     L.registerApi()
     if world != nil and folk.slot > 0:
@@ -1074,6 +1158,9 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
     if bundle!=nil and folk.memory.hasKey("__transfer"):
       if L.eval("reload_validate()")!="true":
         raise newException(LuaError,"pending container transfer validation failed")
+      if folk.memory{"__transfer"}{"payload"}{"exactStack"} != nil and
+          L.eval("type(jobs.exactStackTransfer)") != "function":
+        raise newException(LuaError, "pending exact food transfer requires receipt-aware Lua")
     L.budget(0)
     result = (L, "")
   except CatchableError as e:
@@ -1175,6 +1262,11 @@ proc removeFolk*(name: string) =
   ## Retire a controller without racing an immediate respawn against file IO.
   if name in folkByName:
     let folk = folkByName[name]
+    if folk.exactQuery != 0:
+      withLock eventLock:
+        # A queued request is addressed by name; don't let it hit a successor.
+        queries.keepItIf(it.id != folk.exactQuery)
+        outstanding.del(folk.exactQuery)
     folk.saveMemory()
     if luaDir!="": despawnedMemory[name]=folk.memory.copy()
     if folk.L != nil:
@@ -1549,10 +1641,32 @@ proc processChatTools() =
   chatObservations=remaining
 
 proc queryResult*(id: int, folkName, results: string) =
-  ## Java's answer to a query: "x,y,z;x,y,z".
+  ## Java's answer to a world query, including exact guarded write outcomes.
   if folkName notin folkByName or outstanding.getOrDefault(id) != folkName:
     return
   outstanding.del(id)
+  let folk = folkByName[folkName]
+  if id == folk.exactQuery:
+    folk.exactAnsweredAt = snapshotSerial
+    let receipt = folk.memory["__transfer"]
+    # Record terminal evidence independently of the Lua coroutine/event queue.
+    # A malformed or unsupported result is uncertainty, not proof of no write.
+    var moved = -1
+    var reason = "invalid exact food transfer receipt"
+    try:
+      let reply = parseBoundedJson(results, 32_768, 8, 512)
+      if reply{"ok"} == %false and reply{"moved"} == nil:
+        moved = 0
+        reason = reply{"error"}.getStr("the exact food transfer was refused")
+      elif reply{"ok"} == %true and reply{"moved"} == receipt{"count"}:
+        moved = receipt["count"].getInt()
+    except CatchableError:
+      discard
+    receipt["exactMoved"] = %moved
+    folk.memoryDirty = true
+    folk.exactReply = if moved > 0: %*{"ok":true,"moved":moved}
+      else: %*{"ok":false,"error":reason[0..<min(reason.len, 256)]}
+    return
   if id in chatQueryIds:
     let item=chatQueryIds[id]
     chatQueryIds.del(id)
@@ -1563,7 +1677,7 @@ proc queryResult*(id: int, folkName, results: string) =
     dec item.observation.waiting
     return
   withLock eventLock:
-    folkByName[folkName].events.add Event(kind: ekQuery, queryId: id, results: results)
+    folk.events.add Event(kind: ekQuery, queryId: id, results: results)
 
 proc cancelLua*() =
   for L in staged.values: L.close()
@@ -1606,6 +1720,7 @@ proc requestCheckpoint*() =
 proc checkpointsReady*(): bool =
   result = true
   for folk in folkByName.values:
+    if folk.waitingExact(): return false
     if folk.L != nil:
       cur = folk
       folk.L.budget()
@@ -1825,6 +1940,15 @@ proc updatePlayers(L: PState, playerCount: int) =
     L.setNum("y", world.read[:float64](p + PlayerPosY))
     L.setNum("z", world.read[:float64](p + PlayerPosZ))
     L.setLook(p, PlayerLookHit, PlayerLookX, PlayerLookY, PlayerLookZ, PlayerLookBlock)
+    if L.getfield(-1, "look") == TTABLE:
+      let hi = world.read[:uint64](p + PlayerLookStorageHi)
+      let lo = world.read[:uint64](p + PlayerLookStorageLo)
+      if hi == 0 and lo == 0: L.pushnil()
+      else:
+        let id = (toHex(hi, 16) & toHex(lo, 16)).toLowerAscii
+        L.pushstring(id[0..7] & "-" & id[8..11] & "-" & id[12..15] & "-" & id[16..19] & "-" & id[20..31])
+      L.setfield(-2, "storageId")
+    L.pop()
     L.pop()
   L.truncate(playerCount)
   L.pop()
@@ -2145,9 +2269,12 @@ proc writeAction(actions: Buffer, i: int, a: Action) =
 proc tick*(worldBuf, actions: Buffer) =
   world = worldBuf
   tickNow = world.read[:int64](HeaderTick)
+  inc snapshotSerial
   timed(0):
     for d in decide.poll():
       deliverDecision(d)
+    for turn in folks.pollStorageTurns():
+      deliverDecision(Decision(folk: turn.folk, key: turn.key, choice: "storage_plan", details: turn.details))
   memories.poll()
   inc profileTicks
   if profileTicks >= ProfileEveryTicks:
@@ -2178,6 +2305,7 @@ proc tick*(worldBuf, actions: Buffer) =
     for folk in folkByName.values:
       if folk.entityId == id:
         folk.slot = slot
+        folk.snapshotAt = snapshotSerial
         try:
           folk.runFolk(playerCount)
         except CatchableError as e:

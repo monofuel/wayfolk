@@ -77,7 +77,7 @@ end
 
 tasks = {}
 local current = nil
-jobs = {resumers = {}, transfers = {}, paused = false}
+jobs = {resumers = {}, transfers = {}, paused = false, exactStackTransfer = query.exactReady}
 
 local function jobRecord()
   return memory.get("__job")
@@ -186,9 +186,7 @@ function jobs.checkpoint(progress)
   if progress and not (survival and survival.active) then record.progress = progress; record.phase = progress.phase or record.phase end
   record.position = {x = me.x, y = me.y, z = me.z}
   memory.set("__job", record)
-  -- Finish immediate self-preservation before parking the enclosing job.
-  -- The coordinator retains its normal bounded wait/rejection; a reload must
-  -- not discard an active retreat and resume ordinary work into that threat.
+  -- Don't pause during survival work.
   if reloadRequested and not record.pending and me.onGround and not (survival and survival.active) then
     jobs.paused = true
     coroutine.yield()
@@ -238,17 +236,31 @@ end
 function jobs.resolveTransfer()
   local receipt=memory.get("__transfer")
   if not receipt then return true end
+  local exact=(receipt.payload or {}).exactStack
+  if exact and jobs.exactStackTransfer then
+    if not waitUntil(jobs.exactStackTransfer,40) then return false,"waiting for the exact food receipt and fresh inventory" end
+    receipt=memory.get("__transfer")
+  end
   if receipt.retryAt and receipt.retryAt>tick then return false,receipt.error end
   if receipt.schema~=1 or not jobs.transfers[receipt.handler] then return blockedTransfer(receipt,"unsupported container transfer receipt") end
-  local current=countItem("^"..receipt.item.."$")
+  local pattern="^"..receipt.item.."$"
+  local current=countItem(pattern)
   local moved=receipt.confirmed
   if moved==nil then moved=receipt.direction=="deposit" and receipt.beforeHave-current or current-receipt.beforeHave end
-  if moved<0 or moved>receipt.count then return blockedTransfer(receipt,"carried items disagree with the pending transfer") end
+  if moved<0 or moved>receipt.count or (receipt.exactMoved and moved~=receipt.exactMoved) then
+    return blockedTransfer(receipt,"carried items disagree with the pending transfer")
+  end
   if moved>0 and receipt.confirmed==nil then
-    local seen,reason=inspectBlock(receipt.target.x,receipt.target.y,receipt.target.z)
+    local p=receipt.target
+    local seen,reason=inspectBlock(p.x,p.y,p.z,exact and (p.storageId or ""))
     if not seen then return blockedTransfer(receipt,reason) end
     if seen.block~="chest" and seen.block~="trapped_chest" and seen.block~="furnace" then
       return blockedTransfer(receipt,"the pending transfer's container has changed")
+    end
+    local why=jobs.checkRecovery and jobs.checkRecovery(receipt,moved,seen)
+    if why then return blockedTransfer(receipt,why) end
+    if exact and countItem(pattern)~=current then
+      return blockedTransfer(receipt,"carried food changed during reconciliation")
     end
   end
   local confirmed,error=confirmTransfer(receipt,moved)
@@ -268,23 +280,26 @@ function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot
     if not ok then return 0,why end
   end
   local receipt={schema=1,handler=handler,target=target,item=item,direction=direction,
-    count=math.min(64,count),slot=slot,fromSlot=fromSlot,requirePlain=requirePlain,payload=payload or {},beforeHave=countItem("^"..item.."$")}
+    count=math.min(64,count),slot=slot,fromSlot=fromSlot,requirePlain=requirePlain,payload=payload or {},
+    beforeHave=payload and payload.beforeHave or countItem("^"..item.."$")}
+  receipt.exactMoved=receipt.payload.exactStack and false
   memory.set("__transfer",receipt)
   jobs.intent({kind="container transfer"})
   local result,error=interactBlock("transfer",target.x,target.y,target.z,
-    {item=item,direction=direction,count=receipt.count,slot=slot,fromSlot=fromSlot,requirePlain=requirePlain})
+    {item=item,direction=direction,count=receipt.count,slot=slot,fromSlot=fromSlot,requirePlain=requirePlain,exactStack=payload and payload.exactStack})
   if not result then
     local ok,moved=jobs.resolveTransfer()
     if not ok then return 0,moved end
     if moved>0 then return moved end
     return 0,error
   end
+  if receipt.payload.exactStack then receipt=memory.get("__transfer") end
   local confirmed,error=confirmTransfer(receipt,result.moved)
   if not confirmed then
     blockedTransfer(receipt,error)
     return 0,error
   end
-  if direction=="deposit" and storage and storage.afterDeposit then storage.afterDeposit(target,result.moved) end
+  if not receipt.payload.exactStack and direction=="deposit" and storage and storage.afterDeposit then storage.afterDeposit(target,result.moved) end
   return result.moved
 end
 
@@ -734,7 +749,6 @@ function waitUntil(fn, timeout)
   return true
 end
 
--- World queries. Results arrive a tick or two later through on_query.
 local queryResults = {}
 
 function on_query(id, results)
@@ -742,20 +756,20 @@ function on_query(id, results)
   queryResults[id] = results
 end
 
--- Inside a task: blocks matching name ("oak_log", "*_log") within radius,
--- nearest first by default, as {x, y, z} tables. Optional observed "x,y,z"
--- cursor resumes the bounded current result set; the query centre stays here.
--- Nil on timeout.
-function findBlocks(name, radius, after)
-  local id = query.findBlocks(name, radius or 16, after)
-  if not waitUntil(function() return queryResults[id] ~= nil end, 40) then return nil end
-  local r = queryResults[id]
-  queryResults[id] = nil
-  return r or nil
+local function awaitQuery(id,exact)
+  if exact then return waitUntil(exact,40) and exact(id) or nil end
+  if not waitUntil(function() return queryResults[id]~=nil end,40) then return nil end
+  local result=queryResults[id]
+  queryResults[id]=nil
+  return result
 end
 
--- A bounded survey over existing16-result pages. Duplicate/wrapped results
--- finish the observation; a failed page stays unknown rather than empty.
+-- Nearest matching blocks; an observed "x,y,z" cursor continues the same search.
+function findBlocks(name, radius, after)
+  return awaitQuery(query.findBlocks(name, radius or 16, after)) or nil
+end
+
+-- Survey bounded pages; failure leaves the result unknown.
 function findBlockBatch(name,radius,limit)
   limit=math.floor(math.max(0,math.min(64,limit or 16)))
   local found,seen,after={},{},nil
@@ -1267,28 +1281,21 @@ function hotbarSlot(pattern)
   return nil
 end
 
--- Inside a task: every non-air block in a box (at most 16 per side) as
--- {x, y, z, block} tables. Nil on timeout.
 function regionBlocks(x1, y1, z1, x2, y2, z2)
-  local id = query.region(x1, y1, z1, x2, y2, z2)
-  if not waitUntil(function() return queryResults[id] ~= nil end, 40) then return nil end
-  local r = queryResults[id]
-  queryResults[id] = nil
-  return r or nil
+  return awaitQuery(query.region(x1, y1, z1, x2, y2, z2)) or nil
 end
 
-local function worldResult(id)
-  if not waitUntil(function() return queryResults[id] ~= nil end, 40) then return nil, "world request timed out" end
-  local result = queryResults[id]
-  queryResults[id] = nil
+local function worldResult(id,exact)
+  local result=awaitQuery(id,exact)
+  if result==nil then return nil,"world request timed out" end
   if type(result) ~= "table" or result.ok == nil then return nil, "world interaction needs the updated Java bridge" end
   if not result.ok then return nil, result.error or "world interaction failed" end
   return result
 end
 
-function inspectBlock(x, y, z)
-  if not query.inspect then return nil, "block inspection needs the updated native runtime" end
-  return worldResult(query.inspect(x, y, z))
+function inspectBlock(x,y,z,id)
+  if not query.inspect then return nil,"block inspection unavailable" end
+  return worldResult(query.inspect(x,y,z,id))
 end
 
 function minecraftPath(x,z,radius,avoid,targetY,avoidSupport)
@@ -1884,12 +1891,11 @@ function interactBlock(action, x, y, z, details)
   if action=="transfer" and storage and storage.invalidateStockSurvey then storage.invalidateStockSurvey() end
   local request = details or {}
   request.action, request.x, request.y, request.z = action, x, y, z
-  return worldResult(query.interact(request))
+  local exact=request.exactStack and jobs.exactStackTransfer
+  return worldResult(query.interact(request,exact),exact)
 end
 
--- Inside a task: fixed recipes for an exact item from the server's recipe
--- manager. Candidates ask which observed items each ingredient accepts and
--- what crafting would leave behind.
+-- Fixed recipes and optional observed ingredient candidates.
 function lookupRecipe(item, candidates)
   if not query.recipe then return nil, "recipe lookup needs the updated native runtime" end
   if candidates and #candidates > 0 then

@@ -32,7 +32,7 @@ proc step() =
   policy.tick(world,actions)
   while policy.pendingQueries()>0:
     let query=policy.takeQuery()
-    if query.kind=="inspect":
+    if query.kind=="inspectSharedStorage":
       inc storageReads
       let location=parseJson(query.name)
       let response=case location["x"].getInt

@@ -62,8 +62,7 @@ public final class GoalModelTests {
         var goal = Goal.valueOf(System.getenv("WAYFOLK_MODEL_TEST_CASE").toUpperCase(Locale.ROOT));
         String actor = System.getenv("WAYFOLK_MODEL_TEST_ACTOR");
         h.assertTrue(List.of("remote", "companion").contains(actor), "select a real actor");
-        h.assertTrue("local".equals(System.getenv("WAYFOLK_LLM_MODEL"))
-            && "local".equals(System.getenv("WAYFOLK_DECIDE_MODEL")), "expected the existing local route");
+        h.assertTrue("local".equals(System.getenv("WAYFOLK_LLM_MODEL")), "expected the existing local route");
         boolean remote = actor.equals("remote");
         String name = remote ? RemoteInboxTests.BOT : "GoalCompanion";
         var server = h.getLevel().getServer();

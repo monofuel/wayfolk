@@ -35,7 +35,7 @@ proc step() =
       let item = parseJson(query.name)["item"].getStr
       policy.queryResult(query.id, query.folk, $(%*{"ok": true, "complete": true, "recipes": [],
         "registered_item": item in ["diamond", "wheat_seeds", "beetroot_seeds", "wheat"]}))
-    elif query.kind == "inspect":
+    elif query.kind == "inspectSharedStorage":
       let x = parseJson(query.name)["x"].getInt
       let response =
         if x == 7: %*{"ok": true, "block": "chest", "containerSlots": 27, "items": [

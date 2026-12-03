@@ -5,7 +5,7 @@ import
 var ports: Channel[int]
 
 proc fakeModel() {.thread.} =
-  ## Check actual decision transport for default routes and explicit overrides.
+  ## Check actual decision requests use the one model configured for all workers.
   let listener = newSocket()
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
@@ -23,13 +23,9 @@ proc fakeModel() {.thread.} =
     var body = ""
     while body.len < size: body.add client.recv(size - body.len)
     let request = parseJson(body)
-    let expected = if index < 10: "local"
-      elif index == 10: "fixture-route"
-      elif index == 11: "fixture-road"
-      else: "fixture-main"
-    doAssert request["model"].getStr == expected
-    if index < 10:
-      doAssert request["max_tokens"].getInt == RoutedOutputTokens
+    let expected = if index < 10: "local" else: "local-max"
+    doAssert request["model"].getStr == expected, $request["model"] & " instead of " & expected
+    doAssert request["max_tokens"].getInt == RoutedOutputTokens
     doAssert request["reasoning_effort"].getStr == "none"
     let choice = if index == 3:
       "{\"choice\":\"craft_items\",\"items\":[{\"item\":\"chest\",\"count\":2}]}"
@@ -77,9 +73,8 @@ proc stopWorker() =
   shutdown()
 
 proc main() =
-  ## Cover routed defaults, budgets, typed payloads and explicit model overrides.
-  for key in ["WAYFOLK_LLM_MODEL", "WAYFOLK_DECIDE_MODEL", "WAYFOLK_ROAD_MODEL",
-      "WAYFOLK_CHAT_ROUTE_MODEL", "WAYFOLK_LLM_TIMEOUT_SECONDS", "WAYFOLK_LLM_MAX_OUTPUT_TOKENS",
+  ## Cover routed defaults, budgets and typed payloads for both configured routes.
+  for key in ["WAYFOLK_LLM_MODEL", "WAYFOLK_LLM_TIMEOUT_SECONDS", "WAYFOLK_LLM_MAX_OUTPUT_TOKENS",
       "WAYFOLK_DECIDE_REASONING", "WAYFOLK_INTENT_REASONING"]:
     delEnv(key)
   doAssert defaultLlmModel(SwitchyardBaseUrl) == "local"
@@ -95,8 +90,7 @@ proc main() =
   var fixture: Thread[void]
   createThread(fixture, fakeModel)
   putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $ports.recv() & "/v1")
-  putEnv("WAYFOLK_SYSTEMONE_BASE_URL", "http://127.0.0.1:9/v1")
-  putEnv("WAYFOLK_DECIDE_MODEL", DefaultRoutedModel)
+  putEnv("WAYFOLK_LLM_MODEL", DefaultRoutedModel)
   start()
   doAssert timeoutSeconds() == RoutedTimeoutSeconds
   for key in ["chat_route:fixture", "road_surface:fixture", "homestead_plan:fixture", "intent_args:fixture"]:
@@ -114,9 +108,7 @@ proc main() =
     let response = nextDecision()
     doAssert response.error == "" and response.key == key and response.choice == "wait", response.error
   stopWorker()
-  putEnv("WAYFOLK_DECIDE_MODEL", "fixture-main")
-  putEnv("WAYFOLK_CHAT_ROUTE_MODEL", "fixture-route")
-  putEnv("WAYFOLK_ROAD_MODEL", "fixture-road")
+  putEnv("WAYFOLK_LLM_MODEL", "local-max")
   start()
   for key in ["chat_route:fixture", "road_surface:fixture", "homestead_plan:fixture"]:
     ask(DecisionJob(folk:"Probe", key:key, instructions:"fixture", state:"fixture", options: @[("wait", "wait")]))

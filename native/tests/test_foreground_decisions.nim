@@ -17,7 +17,8 @@ proc body(client:Socket):JsonNode =
     if line.toLowerAscii.startsWith("content-length:"): size=parseInt(line.split(':')[1].strip)
   var text=""
   while text.len<size: text.add client.recv(size-text.len)
-  parseJson(text)
+  result = parseJson(text)
+  doAssert result["model"].getStr == "fixture"
 
 proc answer(client:Socket,content:string) =
   ## Complete one fixture HTTP request.
@@ -57,7 +58,8 @@ proc main() =
   var fixture:Thread[void]
   createThread(fixture,server)
   putEnv("WAYFOLK_LLM_BASE_URL","http://127.0.0.1:" & $ports.recv() & "/v1")
-  putEnv("WAYFOLK_DECIDE_MODEL","fixture")
+  putEnv("WAYFOLK_LLM_API_KEY","none")
+  putEnv("WAYFOLK_LLM_MODEL","fixture")
   putEnv("WAYFOLK_INTENT_REASONING","low")
   start()
   defer:

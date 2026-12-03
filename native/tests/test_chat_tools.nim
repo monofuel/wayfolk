@@ -135,7 +135,7 @@ proc step() =
       let stick= %*{"constraint":{"item":"minecraft:stick"}}
       policy.queryResult(query.id,query.folk,$(%*{"ok":true,"complete":true,"recipes":[{"output_count":wheat,"slots":[iron,iron,iron,stick,stick]}]}))
       continue
-    doAssert query.kind=="inspect"
+    doAssert query.kind in ["inspect","inspectSharedStorage"]
     let position=parseJson(query.name)
     let response=if position["x"].getInt==7:
         doAssert position["labelSide"].getStr=="east"

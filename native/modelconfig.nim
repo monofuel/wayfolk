@@ -3,7 +3,6 @@ import
 
 const
   SwitchyardBaseUrl* = "https://switchyard.mle.monofuel.dev/v1"
-  AzemBaseUrl* = "http://10.11.2.22:1234/v1"
   LightningModel* = "nvidia/nemotron-3.5-lightning-30b-a3b@q8_0"
   DefaultRoutedModel* = "local"
   RoutedOutputTokens* = 32768
@@ -18,9 +17,13 @@ proc defaultLlmModel*(baseUrl: string): string =
   if parseUri(baseUrl).hostname.toLowerAscii == "switchyard.mle.monofuel.dev": DefaultRoutedModel
   else: LightningModel
 
+proc llmModel*(baseUrl: string): string =
+  ## Select the model for both conversation and structured decisions.
+  getEnv("WAYFOLK_LLM_MODEL", defaultLlmModel(baseUrl))
+
 proc routedModel*(model: string): bool =
-  ## Apply routed budgets to current aliases and explicitly configured legacy routes.
-  model in ["local", "local-max", "local-think", "local-nothink", "cloud", "auto-kev", "auto-lightning"]
+  ## Apply the shared budget to Switchyard's route aliases.
+  model in ["local", "local-max", "local-think", "local-nothink", "cloud"]
 
 proc outputTokens*(model:string,directDefault:int):int =
   ## Retain the routed output allowance unless explicitly overridden.

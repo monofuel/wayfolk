@@ -364,6 +364,8 @@ exportConsts:
   PlayerLookY
   PlayerLookZ
   PlayerLookBlock
+  PlayerLookStorageHi
+  PlayerLookStorageLo
   PlayerSlotSize
   FolksOffset
   PlayersOffset

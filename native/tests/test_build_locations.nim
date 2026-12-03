@@ -28,7 +28,9 @@ proc request(text,choice:string,moveAfterCapture=false) =
   step()
   let key=lua("memory.get('pending_chats')[1].key")
   discard lua("capturedTarget=memory.get('pending_chats')[1].target")
-  if moveAfterCapture: world.write(playerSlot(0)+PlayerLookX,15'i32)
+  if moveAfterCapture:
+    world.write(playerSlot(0)+PlayerLookX,15'i32)
+    world.write(playerSlot(0)+PlayerLookStorageHi,0x123456789abc4000'u64)
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
   deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details:"""{"name":"","items":[]}"""))
@@ -86,10 +88,14 @@ proc main() =
   world.write(playerSlot(0)+PlayerLookX,8'i32)
   world.write(playerSlot(0)+PlayerLookY,71'i32)
   world.write(playerSlot(0)+PlayerLookZ,8'i32)
+  world.write(playerSlot(0)+PlayerLookStorageHi,0x1122334455664788'u64)
+  world.write(playerSlot(0)+PlayerLookStorageLo,0x8899aabbccddeeff'u64)
   discard lua("memory.set('__job',{kind='request',payload={id=1}})")
   request("Use this chest for wood","designate_storage",true)
-  doAssert lua("local c=storage.chests('wood'); return #c==1 and c[1].x==8 and c[1].z==8")=="true","storage designation followed the speaker's later look"
+  doAssert lua("local c=storage.chests('wood'); return #c==1 and c[1].x==8 and c[1].z==8 and c[1].storageId=='11223344-5566-4788-8899-aabbccddeeff'")=="true","storage designation followed the speaker's later look or did not retain its identity"
   doAssert lua("memory.get('__job').payload.id")=="1","storage designation replaced the active building job"
+  request("Is this food chest full?","designate_storage")
+  doAssert lua("#storage.chests('food')")=="0","a stock question silently authorized a chest"
   for text in ["Build me a house here","Build us a farm here","Make me a cozy cabin here"]:
     request(text,if "farm" in text:"build_farm" else:"build_house")
     doAssert lua("#(memory.get('pending_chats') or {})")=="0",text & " lost its ordinary build action"

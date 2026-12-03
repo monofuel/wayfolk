@@ -3,7 +3,7 @@
 ## isolated fact store and native snapshot, and no Minecraft world or main chat.
 import
   std/[json, monotimes, os, strutils, times],
-  bridge, policy, folks, decide
+  bridge, policy, folks, decide, modelconfig
 
 const
   Folk = "Wayfarer"
@@ -126,9 +126,8 @@ proc main() =
     {"key": "north_tower", "value": "the tower at 10 80 10", "scope": "shared", "owner": Alice, "source": "monofuel"},
     {"key": "south_tower", "value": "the tower at 10 80 -90", "scope": "shared", "owner": Alice, "source": "monofuel"}]}))
   putEnv("WAYFOLK_CHAT_DUMP_DIR", root / "chat-dumps")
-  event(%*{"event": "configuration", "llm_base_url": getEnv("WAYFOLK_LLM_BASE_URL", "(default)"),
-    "decide_model": getEnv("WAYFOLK_DECIDE_MODEL", "(default)"), "route_model": getEnv("WAYFOLK_CHAT_ROUTE_MODEL", "(default)"),
-    "systemone_base_url": getEnv("WAYFOLK_SYSTEMONE_BASE_URL", "(default)"),
+  let endpoint = llmBaseUrl()
+  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(endpoint),
     "intent_reasoning": getEnv("WAYFOLK_INTENT_REASONING", "(default)"), "facts": factsDir})
   world.write(HeaderFolkCount, 1'i32)
   world.write(folkSlot(0) + FolkEntityId, 7'i32)

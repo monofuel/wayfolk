@@ -6,7 +6,7 @@
 ## chat is used.
 import
   std/[json, monotimes, os, re, strutils, times],
-  bridge, policy, folks, decide
+  bridge, policy, folks, decide, modelconfig
 
 const
   Folk = "Wayfarer"
@@ -210,11 +210,10 @@ proc main() =
   for name in ["lib.lua", "skills.lua", "build.lua", "policy.lua"]:
     copyFile(currentSourcePath().parentDir.parentDir / "lua" / name, scratch / name)
   putEnv("WAYFOLK_CHAT_DUMP_DIR", dumps)
-  event(%*{"event": "configuration", "llm_base_url": getEnv("WAYFOLK_LLM_BASE_URL", "(default)"),
-    "decide_model": getEnv("WAYFOLK_DECIDE_MODEL", "(default)"), "route_model": getEnv("WAYFOLK_CHAT_ROUTE_MODEL", "(default)"),
-    "systemone_base_url": getEnv("WAYFOLK_SYSTEMONE_BASE_URL", "(default)"),
+  let endpoint = llmBaseUrl()
+  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(endpoint),
     "intent_reasoning": getEnv("WAYFOLK_INTENT_REASONING", "(default)"), "facts": factsDir, "recipe_source": RecipeFixture,
-    "raw_route_response": "unknown: the route client's raw System One response is not exposed; only its delivered choice is logged"})
+    "raw_route_response": "this fixture logs the delivered route choice, not the raw response"})
   world.write(HeaderFolkCount, 1'i32)
   world.write(folkSlot(0) + FolkEntityId, 7'i32)
   world.write(folkSlot(0) + FolkOnGround, 1'u8)

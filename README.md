@@ -105,10 +105,10 @@ with the mod. The current build environment targets Linux x86-64.
 2. With Minecraft or your dedicated server stopped, copy the built Wayfolk JAR
    from `build/libs/` into its `mods/` directory. Use Minecraft 1.20.1 with
    Forge 47.4.26 and Java 17.
-3. Configure the model services on the game/server process. The repository's
+3. Configure the model service on the game/server process. The repository's
    defaults point at the author's private infrastructure. See
-   [model configuration](docs/model-routing-and-traces.md) for the chat/planning
-   service and the separate System One decision service.
+   [model configuration](docs/model-routing-and-traces.md) for the shared
+   conversation and planning model.
 4. Start the world and talk to your companion. `/tell <bot name> ...` keeps a
    conversation private. On an authenticated multiplayer server, joining
    creates your owned bot automatically.

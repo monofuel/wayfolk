@@ -17,7 +17,7 @@ Harness design, self-improvement ideas and testing notes: [harness.md](harness.m
 | Mod logic | Nim, compiled to `libwayfolk.so` (Linux x86_64 first). |
 | Java ↔ Nim | In-process JNI. No sockets or second process. |
 | Bindings | genny, new `java` backend on the `java-jni` branch. |
-| AI, V1 | Lightning and Kev decisions via openai_leap. |
+| AI | Shared conversation and decision model via `openai_leap`. |
 | Scripting | Lua embedded in the Nim library, as in decompbound. |
 | Not used | Mineflayer, JNA, FFM (final only in Java 22+; MC runs 17/21). |
 | Test env | `wayfolk` Prism instance, peaceful world, no other mods. |
@@ -31,17 +31,9 @@ changes to the bridge.
 
 ## LLM providers
 
-All LLM requests go through openai_leap (`newOpenAiApi(baseUrl, ...)`).
-Bot inference uses only Azem LM Studio at `http://10.11.2.22:1234/v1`.
-Do not fall back to localhost/high-steel LM Studio or another provider.
-The active model is `nvidia/nemotron-3.5-lightning-30b-a3b@q8_0` for chat,
-human requests and homestead planning. Kev 4B Q8 (`kev-4b`) handles road surfaces.
-Kev uses `/v1/systemone`, with `state` and keyed typed `questions`; its answers
-contain choices, probabilities and confidence. Wayfolk uses `createSystemOne`
-from `openai_leap` 16.0.0. Do not send Kev to chat completions.
-
-Azem details: racha_notes `AI/azem.md`. Nemotron request settings:
-racha_notes `AI/models/nemotron_agentic_settings.md`.
+All LLM requests go through `openai_leap`. Conversation and structured
+decisions share the configured endpoint and model. See
+[model configuration](model-routing-and-traces.md) for defaults and overrides.
 
 ## Repos
 
@@ -108,12 +100,9 @@ act in the world.
   auto-spawns on server start; `/wayfolk spawn|despawn <name>` and
   `/wayfolk list` (op level 2) manage folks. Despawn goes through the
   disconnect handler so "left the game" is broadcast.
-- Every human chat message goes to every folk. `native/folks.nim` keeps the
-  last 20 lines per folk and a worker thread calls Azem through openai_leap;
-  replies are posted as unsigned player chat.
-- LLM config: `WAYFOLK_LLM_BASE_URL`, `WAYFOLK_LLM_MODEL`,
-  `WAYFOLK_LLM_API_KEY` env vars, defaulting to Azem + Lightning. Replies
-  take ~12 s because Lightning thinks server-side.
+- In this milestone, every human chat message went to every folk.
+  `native/folks.nim` kept the last 20 lines per folk and a worker thread
+  called `openai_leap`; replies were posted as unsigned player chat.
 - The folk does not move or act; it is not ticked.
 
 ### Body, snapshot bridge, Nim actions (done, v0)
@@ -140,10 +129,9 @@ act in the world.
   `look`, `lookAt`, `jump`, `sprint`, `sneak`; plus `say` and `log`. Events:
   `on_chat`, `on_decision`. 200k-instruction budget per call; errors idle
   the folk and are logged once.
-- `decide(key, instructions, options, state)` asks the local LLM
-  (`native/decide.nim`, Chat Completions structured output, reasoning off,
-  ~0.6 s) and answers through `on_decision`. Road surfaces use Kev through
-  `openai_leap.createSystemOne`; both run on the same asynchronous worker.
+- `decide(key, instructions, options, state)` asks the configured LLM on
+  an asynchronous worker (`native/decide.nim`, Chat Completions structured
+  output) and answers through `on_decision`.
 - Cloud-written `native/lua/skills.lua` + `policy.lua` are copied to
   `<gameDir>/wayfolk/lua/` on first start, never overwritten, and hot
   reload within a second of being saved.
@@ -178,7 +166,7 @@ Open: what counts as a "house" for the first success check.
 
 ### M6: LLM-driven fake player (V1)
 
-- Azem provider config loaded by the Nim library.
+- Model configuration loaded by the Nim library.
 - openai_leap calls run off the server thread so a slow LLM never stalls a
   tick.
 - Embedded Lua as the per-tick policy layer, same pattern as decompbound.

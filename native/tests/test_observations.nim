@@ -34,6 +34,81 @@ stock.answers[0]= %*{"ok":true,"block":"chest","items":[]}
 stock.answers[1]= %*{"ok":true,"block":"chest","items":[]}
 doAssert finishObservation(stock,104)["counts"]["wheat"].getInt==0
 
+block ordinaryChestStock:
+  let read=observation("inspect_chests", "{\"item\":\"pickaxes\"}")
+  doAssert read.queryKind=="inspectNearbyChests" and read.queries.len==1
+  read.answers[0]= %*{"ok":true,"observed_containers":2,"complete":true,
+    "items":{"stone_pickaxe":2,"iron_pickaxe":1}}
+  let stock=finishObservation(read,105)
+  doAssert stock["known_counts"] == %*{"pickaxes":3}
+  doAssert not stock.hasKey("unobserved_containers")
+
+block pickaxeStock:
+  let read=observation("inspect_shared_storage", "{\"category\":\"all\",\"item\":\"pickaxes\"}")
+  read.answers[0]= %*{"ok":true,"block":"chest","items":[{"item":"stone_pickaxe","count":2},
+    {"item":"iron_pickaxe","count":1},{"item":"iron_axe","count":4}]}
+  read.answers[1]= %*{"ok":false,"status":"unverified_registration"}
+  let stock=finishObservation(read,105)
+  doAssert stock["ok"].getBool and not read.itemValidation
+  doAssert stock["known_counts"] == %*{"pickaxes":3}
+  doAssert stock["counts"].kind==JNull
+  doAssert "re-registered" in stock["containers"][1]["reason"].getStr
+  read.answers[1]= %*{"ok":true,"block":"chest","items":[]}
+  doAssert finishObservation(read,106)["counts"] == %*{"pickaxes":3}
+
+block loadedSharedStorage:
+  const leftId="11111111-1111-4111-8111-111111111111"
+  const rightId="22222222-2222-4222-8222-222222222222"
+  let registered= %*{
+    "storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId},{"x":45,"y":71,"z":0,"storageId":rightId},
+        {"x":7000,"y":71,"z":0},{"x":46,"y":71,"z":3},{"x":48,"y":71,"z":3}],
+      "private":[{"x":47,"y":71,"z":3}]},
+    "chest":{"x":49,"y":71,"z":3},
+    "storage_signs":{"44,71,0":{"x":44,"y":71,"z": -1}}}
+  let read=beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"item\":\"wheat\"}"),
+    registered,inventory,position,120)
+  doAssert read.queryKind=="inspectSharedStorage" and stock.queryKind=="inspectSharedStorage"
+  doAssert read.queries.len==6 and read.itemValidation
+  doAssert read.queries[0] == %*{"x":44,"y":71,"z":0,"storageId":leftId,"labelSide":"north","sharedPeerIds":{"east":rightId}}
+  doAssert read.queries[1]["sharedPeerIds"] == %*{"west":leftId}
+  doAssert not read.queries[3].hasKey("sharedPeerIds") # the adjacent private chest is not authorized
+  doAssert not read.queries[3].hasKey("storageId") # coordinate-only registrations stay unresolved
+  read.answers[0]= %*{"ok":true,"block":"chest","chestPeer":{"x":45,"y":71,"z":0},
+    "containerSlots":54,"storageId":leftId,"items":[{"item":"wheat","count":16}],"chestLabelObserved":true,"chestLabel":"Bulk wheat"}
+  read.answers[1]= %*{"ok":true,"block":"chest","chestPeer":{"x":44,"y":71,"z":0},
+    "containerSlots":54,"storageId":rightId,"items":[{"item":"wheat","count":16}]}
+  read.answers[2]= %*{"ok":false,"status":"unloaded"}
+  read.answers[3]= %*{"ok":false,"status":"unshared_peer"}
+  read.answers[4]= %*{"ok":true,"block":"stone"}
+  read.answers[^1]= %*{"ok":true,"registered_item":true}
+  let receipt=finishObservation(read,121)
+  doAssert not receipt["complete"].getBool and receipt["counts"].kind==JNull
+  doAssert receipt["known_counts"] == %*{"wheat":16} and receipt["observed_containers"].getInt==1
+  doAssert receipt["unobserved_by_storage_category"] == %*{"food":3}
+  doAssert receipt["containers"][0]["label"].getStr=="Bulk wheat"
+  doAssert "unloaded" in receipt["containers"][2]["reason"].getStr and "24" notin receipt["containers"][2]["reason"].getStr
+  doAssert "not registered" in receipt["containers"][3]["reason"].getStr
+  doAssert "stone" in receipt["containers"][4]["reason"].getStr
+  let filtered=beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"category\":\"food\",\"item\":\"\"}"),
+    %*{"storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId}],"wood":[{"x":45,"y":71,"z":0,"storageId":rightId}]}},inventory,position,120)
+  doAssert filtered.queries.len==1 and filtered.locations[0]["category"].getStr=="food"
+  doAssert filtered.queries[0]["sharedPeerIds"] == %*{"east":rightId}
+  let legacy=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"wheat\"}"),
+    %*{"storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId}],"wood":[{"x":45,"y":71,"z":0}]}},inventory,position,120)
+  doAssert legacy.queryKind=="inspectSharedStorage" and legacy.queries[0] == %*{"x":44,"y":71,"z":0,"storageId":leftId}
+  var invalid=false
+  try: discard observation("inspect_shared_storage","{\"item\":\"wheat\",\"x\":44}")
+  except ValueError: invalid=true
+  doAssert invalid
+  let many= %*{"storage":{"food":[]}}
+  for x in 0..<33: many["storage"]["food"].add %*{"x":x,"y":71,"z":0}
+  invalid=false
+  try:
+    discard beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"item\":\"wheat\"}"),
+      many,inventory,position,120)
+  except ValueError: invalid=true
+  doAssert invalid
+
 let farm=observation("inspect_farm","{}")
 for i in 0..<farm.answers.len:
   farm.answers[i]=if i==4: %*{"ok":true,"block":"water"}

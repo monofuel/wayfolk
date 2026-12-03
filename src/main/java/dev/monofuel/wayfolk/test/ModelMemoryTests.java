@@ -53,8 +53,7 @@ public final class ModelMemoryTests {
             helper.assertTrue(modelUrl != null && !modelUrl.isBlank(), "set WAYFOLK_REMOTE_TEST_REAL_MODEL_URL for real inference");
             helper.assertTrue(System.getenv("WAYFOLK_REMOTE_TEST_CONTROLLER") != null, "set WAYFOLK_REMOTE_TEST_CONTROLLER");
         } else {
-            helper.assertTrue("local".equals(System.getenv("WAYFOLK_LLM_MODEL"))
-                && "local".equals(System.getenv("WAYFOLK_DECIDE_MODEL")), "this test requires the real local route");
+            helper.assertTrue("local".equals(System.getenv("WAYFOLK_LLM_MODEL")), "this test requires the real local route");
         }
         var server = helper.getLevel().getServer();
         helper.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);

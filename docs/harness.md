@@ -85,7 +85,7 @@ the LLM.
 | Job | Effort |
 |---|---|
 | Chat replies | `none` |
-| Quick picks (`decide`) | `none`, or a decision model such as Kev |
+| Quick structured decisions | `none` by default |
 | Writing / repairing Lua, planning | on |
 
 ### Lessons from decompbound

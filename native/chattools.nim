@@ -1,6 +1,6 @@
 import
   std/[json, monotimes, os],
-  boundedjson, minecraftfacts
+  boundedjson, minecraftfacts, storageplanner
 
 type
   ToolRequest* = object
@@ -88,7 +88,7 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
   if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
   var queryArguments=arguments
   var quantitiesOnly=false
-  if name=="inspect_storage":
+  if name in ["inspect_storage", SharedStorageTool]:
     let input=parseBoundedJson(arguments,4096,8,128)
     if input.kind==JObject:
       let details=input{"include_containers"}

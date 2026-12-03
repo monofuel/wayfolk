@@ -884,8 +884,8 @@ upkeep = {
   end,
 }
 
--- Owner and legacy requests run before delegate requests. Requests from a
--- player whose permission was removed stay recorded but are not started.
+local storageTurns
+-- Owner and legacy requests run before delegate requests.
 local function requestRank(request)
   if type(request.actor)~="string" or request.actor=="" then return 0 end
   local level=authority(request.actor)
@@ -895,6 +895,8 @@ end
 
 local function readyRequest()
   local requests=memory.get("requests") or {}
+  local recovery=storageTurns.readyRecovery(requests)
+  if recovery then return recovery end
   local function ready(request)
     return request.status=="queued" or request.status=="working" or
       (request.status=="blocked" and (request.retryAt or 0)<=tick)
@@ -938,6 +940,8 @@ end
 -- work and are kept apart from the active queue and from finished records.
 local function stoppedWithProgress(request)
   if request.status~="parked" then return false end
+  local food=request.consolidation
+  if food and (food.batch or food.last or (food.moved or 0)>0) then return true end
   if request.parkedFrom=="working" or (request.delivered or 0)>0 or (request.chestConsumed or 0)>0 or
       (request.chestFetched or 0)>0 or request.buildingId or request.structurePlan or request.craftTarget or (request.minedBlocks or 0)>0 or request.active then return true end
   for _,output in ipairs(request.outputs or {}) do
@@ -972,23 +976,18 @@ local function reconcileStoppedCraft(request)
   end
 end
 
--- Requests whose actor lost permission are set aside when work is next
--- dispatched after the change is saved, with a notice on their original
--- route. The request currently running finishes normally. Parked records keep
--- their outputs and receipts but no longer count as active work or reserve
--- supplies. They are never resumed automatically.
+-- Park revoked orders once durable. Only exact food loan recovery may run
+-- from a parked request; non-food work already running finishes normally.
 local function parkUnauthorizedRequests()
-  -- Unsaved revocations already stop requests from starting; parking waits
-  -- until the change is durable, so a failed write leaves them queued.
-  if not ownership or not ownership.settled or not ownership.settled() then return end
   local requests=memory.get("requests") or {}
-  local job=memory.get("__job")
-  local running=tasks.current()=="request" and job and job.kind=="request" and job.payload and job.payload.id
+  local running=storageTurns.running(requests)
+  if not ownership or not ownership.settled or not ownership.settled() then return end
   local parked={}
   for _,request in ipairs(requests) do
     if requestActive(request) and request.id~=running and requestRank(request)==nil then
       request.parkedFrom,request.status,request.parkedAt=request.status,"parked",tick
       if request.kind=="craft" then reconcileStoppedCraft(request) end
+      if storageTurns.recovering(request) then request.retryAt=nil end
       parked[#parked+1]=request
     end
   end
@@ -1036,8 +1035,8 @@ local function saveRequest(request)
     -- The tool executor owns this field across yielding prerequisite work;
     -- a caller's older request snapshot must not erase its retained inputs.
     request.toolPreparation=value.toolPreparation
-    if request.status=="blocked" and type(request.retryAt)=="number" and type(wallClock)=="function" then
-      if value.status=="blocked" and value.retryAt==request.retryAt and value.retryClockTick==value.retryAt and type(value.retryClock)=="number" then
+    if (request.status=="blocked" or storageTurns.recovering(request)) and type(request.retryAt)=="number" and type(wallClock)=="function" then
+      if value.status==request.status and value.retryAt==request.retryAt and value.retryClockTick==value.retryAt and type(value.retryClock)=="number" then
         request.retryClock=value.retryClock
       else request.retryClock=wallClock()+math.max(0,request.retryAt-tick)/20 end
       request.retryClockTick=request.retryAt
@@ -2684,9 +2683,12 @@ jobs.registerTransfer('goal_structure_supply',function(receipt,moved)
 end)
 
 local function requestJob(payload)
-  local request
-  for _, value in ipairs(memory.get("requests") or {}) do if value.id == payload.id then request = value; break end end
-  if not request or request.status == "done" or request.status=="parked" then return true end
+  local request=loadRequest(payload.id)
+  if request and storageTurns.recovering(request) and mode=="idle" then
+    return storageTurns.run(request,loadRequest,saveRequest,true)
+  end
+  if not request or request.status == "done" or request.status=="parked" or request.status=="cancelled" then return true end
+  if request.kind=="consolidate_food" and requestRank(request)==nil then return true end
   if request.kind=="mine_ore" and request.status~="working" and request.explore then
     -- This is a new bounded work segment, not a new survey or new domain.
     request.explore.workHops=0
@@ -2695,6 +2697,7 @@ local function requestJob(payload)
   request.status = "working"
   request.error,request.retryAt,request.blockedAt=nil,nil,nil
   saveRequest(request)
+  if request.kind=="consolidate_food" then return storageTurns.run(request,loadRequest,saveRequest) end
   if request.kind=='structure' then
     local ok,why=mineReturn.run()
     if ok then
@@ -3565,7 +3568,9 @@ local function chestPlacementRequested(chat,choice)
       (text:match("%f[%a]put%f[%A]")~=nil and (text:match("%f[%a]here%f[%A]") or text:match("%f[%a]beside%f[%A]") or text:match("%f[%a]by%f[%A]") or text:match("%f[%a]side%f[%A]"))))
 end
 
-local function classifyChat(chat)
+local function classifyChat(chat,action,proposal)
+  local handled=storageTurns.route(chat,action,proposal)
+  if handled~=nil then return handled end
   local feedback=chat.validationError and ("\nPrevious answer rejected: "..chat.validationError..
     ". Answer the original request using only an offered action; preserve all requested outputs and quantities.") or ""
   local origin=chat.followUp
@@ -3762,9 +3767,12 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
       if chat.messageKey == messageKey then if not chat.suspended then classifyChat(chat) end; return end
     end
   end
+  local action,proposal=storageTurns.arrive({text=text,sender=senderName,actor=actor,recipient=recipient},chats)
   local active=0
   for _,chat in ipairs(chats) do if not chat.suspended then active=active+1 end end
-  if active >= 8 then say("I'm still catching up on requests; please give me a moment."); return end
+  if active >= 8 and not action then
+    say("I'm still catching up on requests; please give me a moment."); return
+  end
   -- Failed, unaccepted messages remain available for recovery without blocking
   -- new conversation. Bound that history separately from the eight active slots.
   if #chats>=16 then
@@ -3790,7 +3798,7 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   end
   local insertAt=#chats+1
   for i,chat in ipairs(chats) do if chat.suspended then insertAt=i; break end end
-  local record={key = key, senderId = senderId, sender = senderName, text = text, at = tick,receivedAt=tick,
+  local record={key = key, senderId = senderId, sender = senderName, text = text, at = tick,receivedAt=tick,storageLatest=true,
     category = storage.categoryFromText(text), messageKey = messageKey,recipient=recipient,actor=actor,observed=observed,target=target,targetError=targetError}
   local open=openClarification(record)
   if open then
@@ -3800,7 +3808,7 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   end
   table.insert(chats,insertAt,record)
   memory.set("pending_chats", chats)
-  if classifyChat(chats[insertAt]) then
+  if classifyChat(chats[insertAt],action,proposal) then
     memory.set("decision_speaker", speaker)
   end
 end
@@ -3958,7 +3966,12 @@ local function activityReply(chat)
   say(table.concat(parts," "),chat.key)
 end
 
+storageTurns=makeStorageTurns({sameScope=sameScope,authority=authority,held=heldByStop,
+  source=requestSource,enqueue=enqueueRequest,dispatch=classifyChat,setMode=setMode,ownerHolds=ownerHoldsMovement,
+  sequence=messageSequence})
+
 function on_decision(key, choice, details)
+  if key:match("^storage_plan:") then return storageTurns.finish(key:gsub("^storage_plan:","intent:"),details) end
   if choice=="designate_storage" then choice="use_chest" end
   local rejected=type(details)=="table" and details.validation_error or nil
   local providerError=type(details)=="table" and details.provider_error or nil
@@ -4475,8 +4488,8 @@ function on_decision(key, choice, details)
   speaker = requestedBy
   memory.set("speaker", speaker)
   if choice == "use_chest" then
-    local c=chat and chat.observed and chat.observed.look
-    if not c or not chat.category then say("Point at the chest and tell me its storage category."); return end
+    local c=storageTurns.designatedChest(chat)
+    if not c then return end
     storage.register(chat.category,c)
     if chat.category=="wood" then memory.set("chest",{x=c.x,y=c.y,z=c.z}) end
     say("I'll use that chest for "..storage.labels[chat.category]..".")
@@ -4551,9 +4564,10 @@ local function requestFailed(payload,reason)
   log("request "..tostring(payload and payload.id).." failed during work: "..tostring(reason))
   -- A handled blocked result, owner cancellation or already-persisted failure
   -- must not be overwritten or counted twice if completion is retried.
-  if not request or (request.status~="working" and request.status~="queued") then return end
+  local recovery=request and storageTurns.recovering(request)
+  if not request or (not recovery and request.status~="working" and request.status~="queued") then return end
   request.failures=(request.failures or 0)+1
-  request.status,request.error,request.blockedAt="blocked","the work stopped unexpectedly",tick
+  request.status,request.error,request.blockedAt=recovery and "parked" or "blocked","the work stopped unexpectedly",tick
   local receipt=memory.get("__transfer")
   if receipt and receipt.retryAt and receipt.retryAt>tick then
     -- A held transfer receipt already gates all work until it is retried.
@@ -4561,7 +4575,7 @@ local function requestFailed(payload,reason)
   else
     request.retryAt=tick+math.min(MAX_FAILED_REQUEST_RETRY,FAILED_REQUEST_RETRY<<math.min(3,request.failures-1))
   end
-  local notice="I couldn't continue "..requestLabel(request)..
+  local notice=recovery and "The food return stopped unexpectedly; the loan remains reserved." or "I couldn't continue "..requestLabel(request)..
     ", so I've paused it with its progress kept and will try again shortly."
   local changed=notice~=request.notice
   request.notice=notice
@@ -4653,7 +4667,7 @@ function update()
     for _, request in ipairs(requests) do
       if request.status=="done" then request.error,request.notice,request.retryAt,request.blockedAt=nil,nil,nil,nil end
       if request.kind=="smelt_iron" then request.count=nil end
-      if request.status=="blocked" and type(request.retryAt)=="number" then
+      if (request.status=="blocked" or storageTurns.recovering(request)) and type(request.retryAt)=="number" then
         local originalDelay=math.max(0,request.retryAt-(request.blockedAt or request.retryAt))
         if type(wallClock)=="function" then
           local now=wallClock()

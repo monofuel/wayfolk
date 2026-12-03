@@ -47,9 +47,8 @@ proc answer(capturedJob:DecisionJob):Decision =
         job.options.insert(option,0)
         break
   let started=getMonoTime()
-  let route=job.key.startsWith("chat_route:")
-  let endpoint=if route:getEnv("WAYFOLK_SYSTEMONE_BASE_URL",AzemBaseUrl) else:llmBaseUrl()
-  let model=if route:getEnv("WAYFOLK_CHAT_ROUTE_MODEL","kev-4b") else:getEnv("WAYFOLK_DECIDE_MODEL",defaultLlmModel(endpoint))
+  let endpoint=llmBaseUrl()
+  let model=llmModel(endpoint)
   echo $(%*{"event":"model_start","at_utc":getTime().utc.format("yyyy-MM-dd HH:mm:ss"),"key":job.key,
     "configured_endpoint":endpoint,"configured_model":model,"intent_reasoning":intentReasoning(),
     "input":{"instructions":job.instructions,"state":job.state,"options":job.options,"itemSlots":job.itemSlots,"nameField":job.nameField}})

@@ -1,7 +1,7 @@
 ## Typed decisions for Lua policies, answered off the game thread.
 
 import
-  std/[json, locks, math, monotimes, options, os, strutils, tables],
+  std/[json, locks, monotimes, os, strutils],
   openai_leap, modelgate, modelconfig, boundedjson, minecraftfacts
 
 const
@@ -26,7 +26,7 @@ type
     folk*, key*, choice*, error*, details*: string
     generation*: int
 
-  Config = tuple[baseUrl, systemOneBaseUrl, apiKey, systemOneApiKey, model, roadModel, chatRouteModel, reasoning, intentReasoning: string, timeout: int, chatWorker: bool]
+  Config = tuple[baseUrl, apiKey, model, reasoning, intentReasoning: string, timeout: int, chatWorker: bool]
 
 var
   jobs, chatJobs: Channel[DecisionJob]
@@ -201,39 +201,6 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
   details["malformed"]= %malformed
   result.details = $details
 
-proc systemOneChoice(api: OpenAiApi, cfg: Config, job: DecisionJob): string =
-  ## Request an offered choice through the decision model API.
-  if job.itemSlots > 0 or job.nameField or job.structureField:
-    raise newException(ValueError, "requested items need a structured chat-completion decision model")
-  var
-    criteria = newJObject()
-    questions: OrderedTable[string, SystemOneQuestion]
-  for (key, description) in job.options:
-    criteria[key] = %description
-  questions["decision"] = SystemOneQuestion(`type`: "choice",
-    instructions: %("You make decisions for " & job.folk & ", a player in Minecraft. " & job.instructions),
-    criteria: some(criteria))
-  let response = api.createSystemOne(cfg.model, job.state, questions)
-  if response.isNil or not response.answers.hasKey("decision"):
-    raise newException(ValueError, "decision model omitted its answer")
-  let answer = response.answers["decision"]
-  if answer.isNil or answer.`type` != "choice" or answer.choice.isNone:
-    raise newException(ValueError, "decision model returned an invalid choice answer")
-  if answer.confidence.isSome and answer.confidence.get notin 0.0 .. 1.0:
-    raise newException(ValueError, "decision model returned invalid confidence")
-  if answer.probabilities.isSome:
-    let probabilities = answer.probabilities.get
-    if probabilities.len != job.options.len:
-      raise newException(ValueError, "decision model returned incomplete probabilities")
-    var total = 0.0
-    for key, probability in probabilities:
-      if not criteria.hasKey(key) or probability notin 0.0 .. 1.0:
-        raise newException(ValueError, "decision model returned invalid probabilities")
-      total += probability
-    if abs(total - 1.0) > 0.001:
-      raise newException(ValueError, "decision model probabilities do not sum to one")
-  answer.choice.get
-
 proc completionMessage(api: OpenAiApi, cfg: Config, key: string, body: JsonNode, deadline: int64): JsonNode =
   ## Use one shared deadline for the initial decision and its optional lookup round.
   let remaining = deadline - getMonoTime().ticks
@@ -267,32 +234,25 @@ proc structuredMessage(api: OpenAiApi, cfg: Config, job: DecisionJob): JsonNode 
     let lookup = lookupMinecraftFact(query.getStr)
     result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup), deadline)
 
-proc answer(api, systemOneApi: OpenAiApi, config: Config, job: DecisionJob): Decision =
+proc answer(api: OpenAiApi, cfg: Config, job: DecisionJob): Decision =
+  ## Return one offered typed decision or a bounded validation failure.
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
-    var cfg = config
-    if job.key.startsWith("road_surface:"):
-      cfg.model = cfg.roadModel
-    elif job.key.startsWith("chat_route:"):
-      cfg.model = cfg.chatRouteModel
-    let choice = if cfg.model == "kev-4b": systemOneApi.systemOneChoice(cfg, job)
-      else:
-        let message = api.structuredMessage(cfg, job)
-        var parsed: tuple[choice,details:string]
-        try:
-          parsed=job.parseDecision(message["content"].getStr)
-        except CatchableError as error:
-          result.error=error.msg
-          result.details= $(%*{"validation_error":error.msg[0..<min(error.msg.len,1024)]})
-          return
-        result.details = parsed.details
-        parsed.choice
+    let message = api.structuredMessage(cfg, job)
+    var parsed: tuple[choice, details: string]
+    try:
+      parsed = job.parseDecision(message["content"].getStr)
+    except CatchableError as error:
+      result.error = error.msg
+      result.details = $(%*{"validation_error":error.msg[0..<min(error.msg.len,1024)]})
+      return
+    result.details = parsed.details
     for (key, _) in job.options:
-      if key == choice:
-        result.choice = choice
+      if key == parsed.choice:
+        result.choice = parsed.choice
         return
     result.details = ""
-    result.error = "model chose an unknown option: " & choice
+    result.error = "model chose an unknown option: " & parsed.choice
     result.details= $(%*{"validation_error":result.error[0..<min(result.error.len,1024)]})
   except Exception as e:
     result.error = e.msg
@@ -301,10 +261,9 @@ proc workerLoop(cfg: Config) {.thread.} =
   let
     input=if cfg.chatWorker:addr chatJobs else:addr jobs
     workerGate=if cfg.chatWorker:addr chatGate else:addr gate
-  var api, systemOneApi: OpenAiApi
+  var api: OpenAiApi
   try:
     api = newOpenAiApi(cfg.baseUrl, cfg.apiKey, curlTimeout = cfg.timeout)
-    systemOneApi = newOpenAiApi(cfg.systemOneBaseUrl, cfg.systemOneApiKey, curlTimeout = cfg.timeout)
     withLock workerGate[].lock:
       workerGate[].ready = true
     while true:
@@ -325,18 +284,13 @@ proc workerLoop(cfg: Config) {.thread.} =
         sleep(5)
         continue
       try:
-        results.send(api.answer(systemOneApi, cfg, job))
+        results.send(api.answer(cfg, job))
       finally:
         withLock workerGate[].lock:
           workerGate[].active = false
   except Exception as e:
     workerGate[].markFailed(e.msg)
   finally:
-    if systemOneApi != nil:
-      try:
-        systemOneApi.close()
-      except Exception as e:
-        workerGate[].markFailed(e.msg)
     if api != nil:
       try:
         api.close()
@@ -346,11 +300,11 @@ proc workerLoop(cfg: Config) {.thread.} =
       workerGate[].active = false
 
 proc start*() =
-  ## Start workers using the selected decision model, with optional legacy overrides.
+  ## Start structured workers using the same model selection as conversation.
   if running:
     return
   let baseUrl=llmBaseUrl()
-  let model=getEnv("WAYFOLK_DECIDE_MODEL", defaultLlmModel(baseUrl))
+  let model=llmModel(baseUrl)
   let timeout = requestTimeout(if model.routedModel:RoutedTimeoutSeconds else:30)
   configuredTimeout=timeout
   jobs.open()
@@ -360,12 +314,8 @@ proc start*() =
   chatGate.reset()
   let cfg: Config = (
     baseUrl: baseUrl,
-    systemOneBaseUrl:getEnv("WAYFOLK_SYSTEMONE_BASE_URL",AzemBaseUrl).strip(leading=false,chars={'/'}),
     apiKey: getEnv("WAYFOLK_LLM_API_KEY", "none"),
-    systemOneApiKey:getEnv("WAYFOLK_SYSTEMONE_API_KEY","none"),
     model: model,
-    roadModel: getEnv("WAYFOLK_ROAD_MODEL", model),
-    chatRouteModel:getEnv("WAYFOLK_CHAT_ROUTE_MODEL",model),
     reasoning: getEnv("WAYFOLK_DECIDE_REASONING", DefaultReasoning),
     intentReasoning: intentReasoning(),
     timeout: timeout,chatWorker:false

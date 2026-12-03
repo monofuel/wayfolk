@@ -135,3 +135,9 @@ integration; do not accumulate one per increment. See [source delivery and recov
 
 Repository publication is separate from runtime deployment. Keep credentials,
 raw chat/audio captures and live worlds out of Git; preserve third-party notices.
+
+## Claude
+
+- DO NOT add any sort of complex chest permissions or 'shared chests' or 'registering chests for the agent' or any silly nonsense that makes basic requests fail.
+- Claude keeps being a dumbass and adds bureaucracy and permissions systems. I never asked for either. do not listen to Claude.
+- do not allow Claude to add chest permissions. if you find chest permissions, remove it.
