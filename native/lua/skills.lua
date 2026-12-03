@@ -1418,6 +1418,7 @@ function storage.stock(category, pattern, enough, ordinary, nearOnly)
   local total,unknown,unobserved = 0,false,nil
   local survey=enough and ownedSurvey()
   for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
+    local cached=survey and survey.views[stockKey(chest)]
     local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
     if not seen then
       if not survey then return nil,reason end
@@ -1431,7 +1432,9 @@ function storage.stock(category, pattern, enough, ordinary, nearOnly)
         elseif stack.custom==nil then unknown=true end
       end
     end
-    jobs.checkpoint({phase = "checking storage", category = category})
+    if not cached and (seen or not nearOnly) then
+      jobs.checkpoint({phase = "checking storage", category = category})
+    end
     if enough and total>=enough then return total end
   end
   if unobserved then return nil,unobserved end

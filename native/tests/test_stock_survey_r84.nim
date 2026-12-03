@@ -24,6 +24,8 @@ w.write(playerSlot(0)+PlayerPosY,64.0)
 policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
 discard lua("local scenario='" & scenario & "'\n" & """
 tasks.cancel();visits={};reads={};travel=0
+local inspections,previousCheckpoint=0,0
+redundantStockChecks=0
 decide=function() return true end;say=function() end
 reply=function() error('no model reply permitted') end
 inspectInventory=function() return {items={}} end
@@ -77,9 +79,18 @@ end
 inspectBlock=function(x,y,z)
  if x==11 and y==64 and z==-10 then return {block='furnace',items={}} end
  local k=x..','..y..','..z;local rows=assert(contents[k],'unexpected read '..k)
+ inspections=inspections+1
  reads[k]=(reads[k] or 0)+1
  local items={};for i,s in ipairs(rows) do items[i]={slot=i-1,item=s.item,count=s.count,custom=false} end
  return {block='chest',containerSlots=27,items=items}
+end
+local checkpoint=jobs.checkpoint
+jobs.checkpoint=function(progress)
+ if progress and progress.phase=='checking storage' then
+  if inspections==previousCheckpoint then redundantStockChecks=redundantStockChecks+1 end
+  previousCheckpoint=inspections
+ end
+ return checkpoint(progress)
 end
 interactBlock=function() error('planning must not transfer or edit the world') end
 """)
@@ -99,6 +110,8 @@ if scenario=="ordinary":
 elif scenario=="outbound-local":
   let visits = lua("return table.concat(visits,';')")
   doAssert visits=="42,64,0","local supplies caused a second approach after the real wood search: " & visits
+  let redundantChecks = lua("return redundantStockChecks")
+  doAssert redundantChecks=="0","storage checkpoint repeated without another observation: " & redundantChecks
 else:
   let visits = lua("return table.concat(visits,';')")
   doAssert ("60,64,50" in visits)==(scenario=="furnace-missing"),scenario & ": " & visits
