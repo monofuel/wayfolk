@@ -46,6 +46,7 @@ public final class ModelMemoryTests {
     public static void privateTeachCorrectForgetStaysWithItsOwner(GameTestHelper helper) throws Exception {
         String actor = System.getenv("WAYFOLK_MODEL_TEST_ACTOR");
         helper.assertTrue("remote".equals(actor) || "companion".equals(actor), "set WAYFOLK_MODEL_TEST_ACTOR=remote|companion");
+        System.out.println("Model fixture: " + actor + "/memory");
         boolean remote = "remote".equals(actor);
         String modelUrl = System.getenv("WAYFOLK_REMOTE_TEST_REAL_MODEL_URL");
         if (remote) {

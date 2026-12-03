@@ -34,6 +34,7 @@ public final class RemoteModelTests {
         String scenario = System.getenv().getOrDefault("WAYFOLK_REMOTE_TEST_SCENARIO", "bench");
         helper.assertTrue(List.of("bench", "iron").contains(scenario), "unknown remote model scenario");
         boolean iron = scenario.equals("iron");
+        System.out.println("Model fixture: remote/" + scenario);
         String name = RemoteInboxTests.BOT;
         var server = helper.getLevel().getServer();
         helper.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
