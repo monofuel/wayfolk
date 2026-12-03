@@ -3735,6 +3735,97 @@ local function sameStorageCell(a,b)
   return a and b and a.x==b.x and a.y==b.y and a.z==b.z
 end
 
+local function charcoalReserve(item)
+  return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+end
+
+function storage.charcoalAvailable(item)
+  local observed,why=tools.observe()
+  if not observed then return nil,why end
+  local plain=crafting.plainCount(item)
+  if plain==nil then return nil,"the ordinary charcoal supplies are unverified" end
+  return math.max(0,plain-charcoalReserve(item))
+end
+
+local function fetchCharcoalWood(pattern,count)
+  for _,chest in ipairs(storage.sources("wood")) do
+    if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z) then
+      local seen=inspectBlock(chest.x,chest.y,chest.z)
+      for _,stack in ipairs(seen and seen.items or {}) do
+        if stack.item:match(pattern) and stack.custom==false and type(stack.slot)=="number" then
+          if not tools.observe() then return nil,nil,"cannot inspect the carried wood" end
+          local plain=crafting.plainCount(stack.item)
+          if plain==nil then return nil,nil,"the ordinary carried wood is unverified" end
+          local keep=math.max(0,charcoalReserve(stack.item)-plain)
+          local take=math.min(count,stack.count-keep)
+          if take>0 then
+            local moved,why=storage.transfer(chest,stack.item,"withdraw",take,stack.slot,nil,true)
+            if moved>0 then return stack.item,moved end
+            if why then return nil,nil,why end
+          end
+        end
+      end
+    end
+  end
+end
+
+function storage.prepareCharcoalLogs(wanted)
+  if not tools.observe() then return nil,nil,"cannot inspect the carried logs" end
+  local item,count=nil,0
+  for _,stack in ipairs(inventory) do
+    if stack.item:match("_log$") then
+      local plain=crafting.plainCount(stack.item)
+      if plain==nil then return nil,nil,"the ordinary carried logs are unverified" end
+      local usable=plain-charcoalReserve(stack.item)
+      if usable>count then item,count=stack.item,usable end
+    end
+  end
+  if count>0 then return item,math.min(wanted,count) end
+  return fetchCharcoalWood("_log$",wanted)
+end
+
+function storage.prepareCharcoalSticks(wanted,input,inputCount)
+  for _=1,16 do
+    local have,why=storage.charcoalAvailable("stick")
+    if have==nil then return false,why end
+    if have>=wanted then return true end
+    local _,moved,error=fetchCharcoalWood("^stick$",wanted-have)
+    if error then return false,error end
+    if not moved then break end
+  end
+  local supplies=storage.census(true)
+  local have,why=storage.charcoalAvailable("stick")
+  if have==nil then return false,why end
+  if have>=wanted then return true end
+  local names,available={},{}
+  local function floor(item)
+    return charcoalReserve(item)+(item==input and inputCount or 0)
+  end
+  for _,stack in ipairs(inventory) do names[stack.item]=true end
+  for name in pairs(supplies) do names[name]=true end
+  for name in pairs(names) do
+    if name:match("_planks$") or name:match("_log$") then
+      local plain=crafting.plainCount(name)
+      if plain==nil then return false,"the ordinary wooden fuel ingredients are unverified" end
+      available[name]=math.max(0,plain+(supplies[name] and supplies[name].count or 0)-floor(name))
+    end
+  end
+  local steps,_,reason=goalSkills.recipePlan("stick",wanted-have,available)
+  if not steps then return false,reason or "need ordinary wooden furnace fuel" end
+  for i,step in ipairs(steps) do
+    if step.gather then return false,"need ordinary wooden furnace fuel" end
+    local future=goalSkills.futureInputs(steps,i)
+    local target=countItem("^"..step.item.."$")+step.batches*step.output_count
+    local ok,why=crafting.make(step.item,target,step,supplies,nil,true,function(item)
+      return floor(item)+(future[item] or 0)
+    end)
+    if not ok then return false,why end
+  end
+  local finished,why=storage.charcoalAvailable("stick")
+  if not finished or finished<wanted then return false,why or "need ordinary wooden furnace fuel" end
+  return true
+end
+
 local function balanceChest(point)
   for _,chest in ipairs(storage.chests("stone")) do
     if sameStorageCell(chest,point) then

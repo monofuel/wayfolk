@@ -1490,12 +1490,39 @@ jobs.registerTransfer("charcoal",function(receipt,moved)
   memory.set("charcoal_batch",batch)
 end)
 
-local function charcoalTransfer(operation,target,item,direction,count,slot)
+local function charcoalView(furnace,batch)
+  local seen,why=storage.checkFurnaceFuel(furnace)
+  if not seen then return nil,why end
+  if seen.block~="furnace" or type(seen.items)~="table" then return nil,"cannot verify the charcoal furnace" end
+  for _,stack in ipairs(seen.items) do
+    if stack.slot==0 and batch and stack.item~=batch.input then return nil,"the furnace input changed during charcoal smelting" end
+    if stack.slot==2 and (stack.item~="charcoal" or stack.custom~=false) then
+      return nil,"the furnace has other or protected output; I left it in place"
+    end
+  end
+  return seen
+end
+
+local function charcoalTransfer(operation,target,item,direction,count,slot,fromSlot)
   local ok,reason=jobs.resolveTransfer()
   if not ok then return 0,reason end
   local batch=assert(memory.get("charcoal_batch"))
   return jobs.transfer("charcoal",target,item,direction,count,slot,
-    {operation=operation,remaining=batch.remaining,inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0})
+    {operation=operation,remaining=batch.remaining,inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0},
+    fromSlot,true,function() return charcoalView(target,batch) end)
+end
+
+local function depositCharcoalInput(operation,furnace,item,slot,field)
+  for _=1,36 do
+    local left=memory.get("charcoal_batch")[field] or 0
+    if left<=0 then return true end
+    local available,why=storage.charcoalAvailable(item)
+    local stack=storage.plainStack(item)
+    if not stack or not available or available<left then return false,why or "need ordinary unreserved "..item end
+    local moved,error=charcoalTransfer(operation,furnace,item,"deposit",math.min(left,stack.count),slot,stack.slot)
+    if moved==0 or error then return false,error or "the charcoal furnace did not accept "..item end
+  end
+  return false,"the charcoal input transfer did not finish"
 end
 
 local function charcoalFuelNeeded(seen,count,started)
@@ -1521,38 +1548,33 @@ local function smeltCharcoalBatch(count, house)
   if memory.get("metal_batch") then return false,"the furnace is finishing a supplied metal batch" end
   local furnace, error = ensureFurnace(house)
   if not furnace then return false, error end
-  local seen = inspectBlock(furnace.x, furnace.y, furnace.z)
-  if not seen then return false, "cannot inspect furnace" end
   local batch = memory.get("charcoal_batch")
+  local seen,why=charcoalView(furnace,batch)
+  if not seen then return false,why end
   if not batch then
     for _, stack in ipairs(seen.items or {}) do
       if stack.slot == 2 and stack.item == "charcoal" then
-        local moved = storage.transfer(furnace, "charcoal", "withdraw", math.min(count, stack.count), 2)
+        local moved,why = storage.transfer(furnace, "charcoal", "withdraw", math.min(count, stack.count), 2,nil,true)
+        if why then return false,why end
         count = count - moved
         if count <= 0 then return true end
-      elseif stack.slot == 2 then return false, "furnace has other output to collect"
       elseif stack.slot == 0 then return false, "furnace is already smelting community supplies" end
     end
-    if countItem("_log$") < count then storage.fetch("wood", "_log$", count - countItem("_log$")) end
-    if countItem("_log$") < count then return false, "need logs to make charcoal" end
-    local input, available = nil, 0
-    for _, stack in ipairs(inventory) do
-      if stack.item:match("_log$") and countItem("^" .. stack.item .. "$") > available then
-        input, available = stack.item, countItem("^" .. stack.item .. "$")
-      end
-    end
-    count = math.min(count, available,8)
+    local input,available,why=storage.prepareCharcoalLogs(math.min(8,count))
+    if not input then return false,why or "need ordinary unreserved logs to make charcoal" end
+    count=available
     if not approachFurnace(furnace) then return false,"cannot reach the furnace" end
-    local fresh=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not fresh then return false,"cannot inspect furnace fuel" end
-    for _,stack in ipairs(fresh.items or {}) do
+    local fresh,why=charcoalView(furnace)
+    if not fresh then return false,why end
+    for _,stack in ipairs(fresh.items) do
       if stack.slot==0 or stack.slot==2 then return false,"the furnace changed while collecting charcoal materials" end
     end
     local fuelRemaining=charcoalFuelNeeded(fresh,count,false)
     local fuel="stick"
-    if fuelRemaining>0 and not ensureSticks(fuelRemaining) then return false, "need wooden furnace fuel" end
-    count=math.min(count,countItem("^"..input.."$"))
-    if count==0 then return false,"need logs to make charcoal" end
+    if fuelRemaining>0 then
+      local ready,why=storage.prepareCharcoalSticks(fuelRemaining,input,count)
+      if not ready then return false,why end
+    end
     batch = {remaining = 0,inputRemaining=count,furnace=furnace,input=input,fuel=fuel,fuelRemaining=fuelRemaining}
     memory.set("charcoal_batch", batch)
   end
@@ -1560,27 +1582,24 @@ local function smeltCharcoalBatch(count, house)
     return false, "charcoal batch belongs to a different furnace"
   end
   if (batch.inputRemaining or 0)>0 then
-    local moved,reason=charcoalTransfer("load",furnace,batch.input,"deposit",batch.inputRemaining,0)
+    local loaded,reason=depositCharcoalInput("load",furnace,batch.input,0,"inputRemaining")
+    if not loaded then return false,reason end
     batch=memory.get("charcoal_batch")
-    if reason or moved==0 or batch.inputRemaining>0 then return false,reason or "cannot load furnace" end
   end
   local fuelDeadline=tick+300*batch.remaining+200
   while tick<fuelDeadline do
-    local current=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not current then return false,"cannot inspect the charcoal fuel" end
-    for _,stack in ipairs(current.items or {}) do
-      if stack.slot==0 and stack.item~=batch.input then return false,"the furnace input changed during charcoal smelting" end
-      if stack.slot==2 and stack.item~="charcoal" then return false,"the furnace output changed during charcoal smelting" end
-    end
+    local current,why=charcoalView(furnace,batch)
+    if not current then return false,why end
     local needed,fuelStack=charcoalFuelNeeded(current,batch.remaining,true)
     batch.fuel,batch.fuelRemaining="stick",needed
     memory.set("charcoal_batch",batch)
     if needed==0 then break end
     if not fuelStack or fuelStack.item=="stick" then
-      if not ensureSticks(needed) then return false,"need wooden furnace fuel" end
-      local _,reason=charcoalTransfer("fuel",furnace,"stick","deposit",needed,1)
+      local ready,why=storage.prepareCharcoalSticks(needed)
+      if not ready then return false,why end
+      local fueled,reason=depositCharcoalInput("fuel",furnace,"stick",1,"fuelRemaining")
+      if not fueled then return false,reason end
       batch=memory.get("charcoal_batch")
-      if reason or batch.fuelRemaining>0 then return false,reason or "cannot fuel furnace; batch remains in the furnace" end
       break
     end
     waitTicks(20)
@@ -1590,7 +1609,7 @@ local function smeltCharcoalBatch(count, house)
   local deadline = tick + 300 * batch.remaining + 200
   while tick < deadline do
     local output
-    output, error = inspectBlock(furnace.x, furnace.y, furnace.z)
+    output, error = charcoalView(furnace,batch)
     if not output then return false, error end
     for _, stack in ipairs(output.items or {}) do
       if stack.slot == 2 and stack.item == "charcoal" then
@@ -1753,7 +1772,7 @@ function smeltSuppliedMetals(wantedOutput, requestId,n)
     memory.set("metal_batch",batch)
   end
   if (batch.inputRemaining or 0)>0 then
-    local checked,why=storage.checkMetalFuel(furnace)
+    local checked,why=storage.checkFurnaceFuel(furnace)
     if not checked then return false,why end
     local available,why=carriedMetal(batch.input)
     if available==nil then return false,why end

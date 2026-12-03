@@ -1772,7 +1772,7 @@ function storage.metalTransfer(operation,target,item,direction,count,slot,fromSl
     end
   end
   local verify
-  if operation=="load" or operation=="fuel" then verify=function() return storage.checkMetalFuel(target) end end
+  if operation=="load" or operation=="fuel" then verify=function() return storage.checkFurnaceFuel(target) end end
   return jobs.transfer("metal",target,item,direction,count,slot,
     {operation=operation,remaining=batch.remaining,collected=batch.collected or 0,
       inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true,verify)
@@ -1845,7 +1845,7 @@ function storage.startMetalOutput(furnace,output)
   return batch
 end
 
-function storage.checkMetalFuel(furnace)
+function storage.checkFurnaceFuel(furnace)
   local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
   if not seen then return nil,reason or "cannot inspect furnace fuel" end
   local fuel
@@ -1872,7 +1872,7 @@ function storage.fuelMetalBatch(furnace)
   local batch=assert(memory.get("metal_batch"))
   local deadline=tick+300*batch.remaining+200
   while tick<deadline do
-    local seen,reason,fuel=storage.checkMetalFuel(furnace)
+    local seen,reason,fuel=storage.checkFurnaceFuel(furnace)
     if not seen then return false,reason end
     if storage.metalHeatSufficient(seen,batch.remaining) then
       batch.fuelRemaining=0
