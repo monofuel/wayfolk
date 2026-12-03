@@ -3766,8 +3766,9 @@ function settlement.pendingLighting()
   local value=settlement.get()
   local ids={}
   for id,road in pairs(value.roads or {}) do
-    if road.state~="complete" then return nil end
-    if not road.lit then ids[#ids+1]=id end
+    -- Post placement already reserves every planned road cell, including
+    -- unfinished lanes. Do not make a verified road wait for other routes.
+    if road.state=="complete" and road.width==2 and not road.lit then ids[#ids+1]=id end
   end
   table.sort(ids)
   return ids[1]

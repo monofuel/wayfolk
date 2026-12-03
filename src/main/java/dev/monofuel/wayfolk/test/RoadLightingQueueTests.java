@@ -1,0 +1,175 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
+import net.minecraft.world.Difficulty;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_road_lighting")
+@PrefixGameTestTemplate(false)
+public final class RoadLightingQueueTests {
+    @GameTest(template = "empty16", timeoutTicks = 6000)
+    public static void completedRoadGetsLightsWhileAnotherRoadIsUnfinished(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        server.setDifficulty(Difficulty.PEACEFUL, true);
+        h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
+        for (int x = 4; x <= 11; x++) for (int z = 5; z <= 6; z++) h.setBlock(x, 0, z, Blocks.OAK_SLAB);
+        h.setBlock(8, 0, 4, Blocks.OAK_SLAB);
+        var wood = new BlockPos(1, 1, 2);
+        var stone = new BlockPos(3, 1, 2);
+        var metals = new BlockPos(5, 1, 2);
+        var food = new BlockPos(7, 1, 2);
+        var human = new BlockPos(9, 1, 7);
+        var furnace = new BlockPos(2, 1, 9);
+        for (var chest : new BlockPos[]{wood, stone, metals, food, human}) h.setBlock(chest, Blocks.CHEST);
+        h.setBlock(furnace, Blocks.FURNACE);
+        ((Container) h.getBlockEntity(wood)).setItem(0, new ItemStack(Items.OAK_LOG, 64));
+        ((Container) h.getBlockEntity(wood)).setItem(1, new ItemStack(Items.OAK_PLANKS, 32));
+        ((Container) h.getBlockEntity(stone)).setItem(0, new ItemStack(Items.TORCH, 32));
+        ((Container) h.getBlockEntity(metals)).setItem(0, new ItemStack(Items.COAL, 8));
+        ((Container) h.getBlockEntity(food)).setItem(0, new ItemStack(Items.WHEAT_SEEDS, 16));
+        var owned = new ItemStack(Items.DIAMOND, 3);
+        owned.setHoverName(Component.literal("Owner's chest beside the boardwalk"));
+        ((Container) h.getBlockEntity(human)).setItem(0, owned.copy());
+
+        var farm = new BlockPos(13, 1, 6);
+        h.setBlock(farm.below(), Blocks.FARMLAND);
+        h.setBlock(farm, Blocks.WHEAT);
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 7), WayfolkTests.normalPolicy("road_lights") + """
+            jobs.register('road_light_fixture',function()
+              local pending=memory.get('road_light_fixture_choice')
+              if not pending then
+                local _,choice=observeBaseWork()
+                assert(choice=='road_lights','completed boardwalk lighting omitted while another road is unfinished')
+                memory.set('road_light_fixture_choice',choice)
+              end
+              local ok,reason=runChore('road_lights',64)
+              assert(ok,reason)
+              memory.set('road_light_fixture_done',true)
+              return true
+            end)
+            function update()
+              if memory.get('road_lighting_armed') and not memory.get('road_light_fixture_done') and
+                not memory.get('road_light_fixture_failure') and not tasks.current() then jobs.start('road_light_fixture') end
+              tasks.step()
+            end
+            function on_task_done(_,ok,result)
+              if not ok then memory.set('road_light_fixture_failure',tostring(result)) end
+            end
+            """);
+        var bot = Folks.get(name);
+        bot.getInventory().add(new ItemStack(Items.IRON_AXE));
+        bot.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
+        bot.getInventory().add(new ItemStack(Items.STONE_SHOVEL));
+        bot.getInventory().add(new ItemStack(Items.WOODEN_HOE));
+        bot.getInventory().add(new ItemStack(Items.OAK_FENCE, 6));
+        bot.getInventory().add(new ItemStack(Items.TORCH, 8));
+        var home = h.absolutePos(new BlockPos(0, 0, 4));
+        var crop = h.absolutePos(farm);
+        var complete = road(h, 4, 11, 5);
+        var shoulder = road(h, 4, 11, 6);
+        var unfinished = road(h, 8, 11, 4);
+        String setup = WayfolkTests.chestRegistration(h, "wood", wood)
+            + WayfolkTests.chestRegistration(h, "stone", stone)
+            + WayfolkTests.chestRegistration(h, "metals", metals)
+            + WayfolkTests.chestRegistration(h, "food", food)
+            + """
+            memory.set('house',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d,wood='oak',door='east'})
+            memory.set('farm',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d})
+            memory.set('furnace',%s)
+            memory.set('storage_labeled',true);memory.set('storage_label_style','wall')
+            local s=settlement.get()
+            s.roads.boardwalk={id='boardwalk',destination='farm',state='complete',width=2,widthPlan=2,progress=16,
+              source=s.buildings.home.entrance,target=%s,route='%s',shoulder='%s',block='oak_slab',recessed=true}
+            s.roads.unfinished={id='unfinished',destination='new_building',state='building',progress=1,
+              route='%s',block='oak_slab',recessed=true}
+            memory.set('settlement',s)
+            memory.set('road_lighting_armed',true)
+            return true
+            """.formatted(home.getX(), home.getX() + 2, home.getZ(), home.getZ() + 2, home.getY(),
+                crop.getX(), crop.getX(), crop.getZ(), crop.getZ(), crop.getY() - 1,
+                point(h.absolutePos(furnace)), point(h.absolutePos(new BlockPos(12, 1, 5))),
+                complete, shoulder, unfinished);
+        boolean[] armed = {false}, restored = {false};
+        int[] generation = {-1};
+        h.runAfterDelay(5, () -> {
+            var result = WayfolkTests.lua(name, setup);
+            h.assertTrue("true".equals(result), "road lighting fixture setup failed: " + result);
+            armed[0] = true;
+        });
+        h.onEachTick(() -> {
+            if (!armed[0]) return;
+            if (generation[0] >= 0 && !restored[0]) {
+                if (!WayfolkTests.reloaded(h, bot, generation[0])) return;
+                restored[0] = true;
+            }
+            var fail = WayfolkTests.lua(name, "memory.get('road_light_fixture_failure')");
+            h.assertTrue("nil".equals(fail), "road lighting failed: " + fail);
+            if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name, """
+                local s=settlement.get()
+                return s.streetlights and s.streetlights[1] and s.streetlights[1].state=='complete'
+                  and #s.streetlights>1 and not s.roads.boardwalk.lit
+                """))) {
+                generation[0] = ReloadCoordinator.generation();
+                ReloadCoordinator.request("native");
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(restored[0] && "true".equals(WayfolkTests.lua(name, """
+                local s=settlement.get(); local r=s.roads.unfinished
+                return memory.get('road_light_fixture_done') and not tasks.current() and s.roads.boardwalk.lit
+                  and r.state=='building' and r.progress==1 and r.lights==nil
+                  and not memory.get('__transfer')
+                """)), "completed route lighting did not finish through reload");
+            int posts = 0;
+            for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {
+                if (!h.getBlockState(new BlockPos(x, 1, z)).is(Blocks.OAK_FENCE)) continue;
+                h.assertBlockPresent(Blocks.TORCH, new BlockPos(x, 2, z));
+                h.assertTrue(!(x >= 4 && x <= 11 && (z == 5 || z == 6))
+                    && !(x >= 8 && x <= 11 && z == 4), "a post obstructed a current or planned lane");
+                posts++;
+            }
+            h.assertTrue(posts >= 2 && WayfolkTests.count(name, Items.OAK_FENCE) + posts == 6
+                && WayfolkTests.count(name, Items.TORCH) + WayfolkTests.stored(h, stone, Items.TORCH) + posts == 40,
+                "post and torch materials did not reconcile");
+            for (int x = 4; x <= 11; x++) for (int z = 5; z <= 6; z++) {
+                h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(x, 0, z));
+                h.assertBlockPresent(Blocks.AIR, new BlockPos(x, 1, z));
+            }
+            for (int x = 8; x <= 11; x++) {
+                h.assertBlockPresent(x == 8 ? Blocks.OAK_SLAB : Blocks.STONE, new BlockPos(x, 0, 4));
+                h.assertBlockPresent(Blocks.AIR, new BlockPos(x, 1, 4));
+            }
+            h.assertBlockPresent(Blocks.WHEAT, farm);
+            var retained = ((Container) h.getBlockEntity(human)).getItem(0);
+            h.assertTrue(ItemStack.isSameItemSameTags(retained, owned) && retained.getCount() == 3, "unregistered chest changed");
+            System.out.println("PASS ordinary road lighting resumed across reload with " + posts
+                + " posts; both lanes, unfinished road, crop and private stock preserved.");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
+    private static String road(GameTestHelper h, int start, int end, int z) {
+        var cells = new java.util.ArrayList<String>();
+        for (int x = start; x <= end; x++) {
+            var p = h.absolutePos(new BlockPos(x, 0, z));
+            cells.add(p.getX() + "," + p.getY() + "," + p.getZ() + ",oak_slab");
+        }
+        return String.join(";", cells);
+    }
+
+    private static String point(BlockPos p) {
+        return "{x=" + p.getX() + ",y=" + p.getY() + ",z=" + p.getZ() + "}";
+    }
+}

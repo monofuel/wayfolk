@@ -179,6 +179,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_drop_off/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_road_lighting/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_rehearsal/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
