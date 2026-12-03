@@ -126,7 +126,8 @@ Open the right chest before moving items. The chest and your inventory appear
 in the same menu, but a click on the wrong side can take items instead of
 depositing them. Transfers can be partial if the destination is nearly full.
 Check what actually moved and confirm the requested count in the intended
-chest. Use shared storage you're allowed to use, not the nearest private chest.
+chest. A named chest is the destination; don't substitute a different one
+just because it is closer.
 
 ## Crafting
 

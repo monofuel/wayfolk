@@ -70,9 +70,9 @@ For example, tell your companion:
 
 > Come here and wait.
 >
-> How much wheat do we have in shared storage?
+> How much wheat do we have in nearby chests?
 >
-> Make one chest and put it in storage.
+> Make one chest and put it in the Drop Off chest.
 >
 > Remember that the meeting point is the west workshop door.
 
@@ -85,7 +85,7 @@ world while learning what the companion can do.
 A mining goal without a stated place starts a bounded search from the bot's
 observed location; it does not require you to point at ore or find a mine first.
 Explicitly named sites, coordinates and “here” retain their own site bounds.
-The bot needs safe routes, suitable tools and usable shared storage, and keeps
+The bot needs safe routes, suitable tools and a reachable destination, and keeps
 the original goal if those prerequisites or the finite search are blocked.
 
 For Nether travel, **“Build and light a portal”** constructs only;

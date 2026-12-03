@@ -49,12 +49,12 @@ a replacement operation.
 An authorized caller can start the existing resumable `trade` job with a stable
 goal `id`, ordinary output `item`, exact `count`, per-trade `maxCosts` and optional
 whole-goal `budget`. It retains the output and quantities across movement,
-interruption and reload. Payment must be reserve-approved. Missing emeralds can
-be withdrawn from observed plain stock in registered shared Metals storage;
-other payment ingredients must already be carried. Currency withdrawal uses
-the existing durable transfer receipts, records exact gained slot shares, and
-returns unspent change to shared storage on completion or cancellation.
-Registered shared storage must exist before buying. A batch makes at most eight
+interruption and reload. Payment must fit the job's budget. Currency withdrawal
+uses durable transfer receipts, records exact gained slot shares, and returns
+unspent change to the source on completion or cancellation. Other payment
+ingredients must already be carried. The legacy trading path still depends on
+its saved storage records; this is an implementation limitation, not a storage
+rule to preserve. A batch makes at most eight
 purchases; stock/budget/access blockers retain the goal with a wall-clock
 cooldown. Repeated checks keep the original deadline, and unresolved receipts
 do not repeatedly restart physical jobs. It observes actual stock again when

@@ -4,6 +4,27 @@ Read [README.md](README.md) for setup and [goal.md](goal.md) for the project
 objective. Work within the user's current request; these files do not resume
 paused development or authorize new gameplay orders.
 
+## Storage: ordinary Minecraft chests
+
+- Wayfolk must not implement a chest-permission system. Do not add, retain,
+  or restore shared/private/protected chest classes, registration, allowlists,
+  chest ownership or access grants, or a separate approval step for a direct
+  storage request. This applies to companions, remote controllers and Autopilot.
+- A sign, label, location or remembered chest helps find a destination; it
+  never grants or denies access. An ordinary chest works without setup. Use
+  normal Minecraft access and respect restrictions the game or server actually
+  enforces. If the destination is ambiguous, ask which chest, not how to register it.
+- For a transfer, match the requested chest, item and quantity, confirm the
+  actual result, and leave unrelated containers and items alone. Don't let a
+  read-only question start a job. Keep exact transfer and recovery checks; those
+  checks prevent loss and duplication, not access to an unregistered chest.
+- Bot control, private chat, and private memories are separate. Do not extend
+  those boundaries into a new chest permission layer. Code, tests, docs or
+  agent skills that require the old layer are stale, not reasons to restore it.
+- When changing storage, verify that a request to deliver an item to a normal
+  chest works with no prior interaction, sign or setup and leaves a neighboring
+  chest untouched. A read-only count must leave both chests untouched.
+
 ## Scope and layout
 
 - Target Minecraft 1.20.1 with Forge. Companions control simulated players;
@@ -70,7 +91,7 @@ Prism setup and this repo must use the same nixpkgs pin.
 - Preserve normal survival behavior: real tools, materials, movement, drops
   and verified delivery. Do not use teleportation, item grants, hidden targets
   or administrative orders to manufacture acceptance.
-- Preserve player builds, private/protected storage, custom item data and
+- Preserve player builds, unrelated containers, custom item data and
   other requests' reserved supplies. Unknown observations remain unknown.
 - Keep accepted work, exact quantities/destinations, deadlines, transfers and
   owned recovery state durable across interruptions. Honor stop/stay/cancel;

@@ -18,9 +18,11 @@ The player can interrupt immediately and choose when to resume.
   memories and relationships. Chat and optional voice support natural
   conversation, remembered places/facts and clear requests, with ownership
   and private conversations respected.
-- Shared storage is categorized, accurately labeled, reachable and expanded
-  when needed. Companions find existing authorized supplies, maintain tools
-  and modest finished stocks, batch trips and avoid endless stockpiling.
+- Companions find supplies and put items in the requested ordinary Minecraft
+  chest. Signs help identify chests; no Wayfolk registration, permission
+  system or extra approval is required. They verify the count in the intended
+  chest and leave unrelated items alone. They maintain tools and modest stocks
+  without endless stockpiling.
 - The homestead has productive wheat and sugar-cane farms, sustainable wood,
   usable workshops, requested houses/storage buildings and connected walkable
   roads. Existing crops, paths and human builds remain intact.
