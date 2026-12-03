@@ -1,0 +1,73 @@
+# Playing Minecraft
+
+A running notebook on where AI play goes wrong in Minecraft Java Edition 1.20.1
+and what a capable survival player needs to understand. Add examples as they
+come up: what the AI tried, what happened, and what it should have done instead.
+
+## World and movement
+
+Minecraft generates a vast voxel world in chunks as players explore, within the
+world border. A block position is a grid cell, not necessarily a solid cube.
+The player moves through continuous, floating-point space and does not snap to
+block centers. How far the player is from an edge or a wall matters.
+Some blocks fill the cell, some have smaller collision shapes, and others can
+be walked through. Whether a player fits depends on the shape, its current
+state, and the space around it.
+
+- **Doors:** A closed door blocks the doorway. Opening it swings the panel to
+  one side. The opening is walkable, but the panel still occupies space.
+- **Fences:** A lone fence post occupies the middle of its cell. A player can
+  go around it if there is enough room. Neighboring fences connect, so the
+  gaps beside a lone post are not a reliable route through a fence line.
+- **Small blocks and crops:** You can walk over thin snow layers and through
+  torches, wheat, and sugar cane. A cell does not have to be air to be walkable.
+- **Water:** You can swim through water, but you can drown if you run out of
+  air. A route that goes underwater needs a reachable place to surface or
+  breathe.
+
+## Movement controls
+
+In the default first-person view, moving the mouse turns the player's head.
+WASD moves the player relative to the direction they're facing, and Space
+jumps. Looking at a block and moving toward it are separate actions.
+
+- **Sneaking:** Hold Left Shift to crouch. While grounded and sneaking, the
+  player won't walk off a ledge under their own movement, but knockback can
+  still push them off. Sneaking is useful near dangerous drops. Players also
+  crouch at one another as a quick hello.
+- **Sprinting:** Double-tap forward (W by default) or use Left Ctrl while
+  moving. Sprinting gets you there faster but drains food faster than walking.
+  Double-tapping Space toggles flight in Creative; it isn't sprint.
+
+## Aiming and block placement
+
+The crosshair traces a ray from the player's eyes in the direction they're
+looking. For a block click, the first targetable shape the ray hits within
+reach determines which block and face the click acts on. Look at the actual
+fence post or torch, not just its grid cell. A nearer block can hide a farther
+one, even when you know exactly where the farther block is.
+
+For ordinary block placement, you can't aim at the empty destination cell.
+Aim at an exposed face of a neighboring block so placement lands on the other
+side of that face. A nearby position is only useful if you can actually hit the
+right face from there.
+
+- **Corners:** From inside a house, the existing walls may hide the face needed
+  to fill an outside corner. Moving outside often gives a cleaner angle.
+- **Roofs:** Working from above often makes the leading edge of the roof easier
+  to reach and aim at. If a face is hidden from below, move to where you can see
+  and reach it rather than clicking at the intended coordinates.
+
+## Hotbar and hands
+
+The hotbar has nine slots. Selecting one puts its item in the main hand. The
+single offhand slot is separate, so the player can keep a shield or torches
+there while changing the selected tool.
+
+## Crafting
+
+The player inventory has a 2×2 crafting grid. Recipes that fit, such as planks
+and sticks, can be made there without a workstation. Recipes that need more
+space, such as a pickaxe, require opening a placed crafting table to use its
+3×3 grid. Carrying a crafting table is not the same as having it placed and
+ready to use.
