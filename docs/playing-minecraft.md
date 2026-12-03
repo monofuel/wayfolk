@@ -42,6 +42,18 @@ jumps. Looking at a block and moving toward it are separate actions.
   moving. Sprinting gets you there faster but drains food faster than walking.
   Double-tapping Space toggles flight in Creative; it isn't sprint.
 
+## Getting back out
+
+A route into a cave is not necessarily a route out. Before dropping down, look
+at the landing and work out how you'll climb back. A one-way drop may leave you
+below a wall you can't jump up. If you can't see a safe landing or a way back,
+look for a different entrance or make steps from the safe side.
+
+Bring food, torches, and cheap building blocks before going underground. Keep
+enough supplies for the return trip, and remember a landmark or the entrance
+coordinates. Don't use up the last blocks you need to climb out just to push
+one room deeper.
+
 ## Aiming and block placement
 
 The crosshair traces a ray from the player's eyes in the direction they're
@@ -92,11 +104,29 @@ right face from there.
   Thicker layers can change the height you step onto. Torchlight can prevent
   snow from forming where it's bright enough and melt it closer to the torch.
 
-## Hotbar and hands
+## Blocks that change their neighbors
+
+Breaking a block can change more than the cell you aimed at. Unsupported sand
+and gravel fall, water and lava can flow into a new opening, and a torch drops
+when its support is removed. The route you planned before mining may no longer
+be safe afterward.
+
+Don't dig straight down into an unseen space or straight up into unknown
+blocks. If possible, open the gap from the side while standing on known solid
+ground. Look again once the opening changes before moving into it.
+
+## Inventory and menus
 
 The hotbar has nine slots. Selecting one puts its item in the main hand. The
 single offhand slot is separate, so the player can keep a shield or torches
-there while changing the selected tool.
+there while changing the selected tool. An item elsewhere in the backpack
+must be moved to a usable slot before you can use it in the world.
+
+Open the right chest before moving items. The chest and your inventory appear
+in the same menu, but a click on the wrong side can take items instead of
+depositing them. Transfers can be partial if the destination is nearly full.
+Check what actually moved and confirm the requested count in the intended
+chest. Use shared storage you're allowed to use, not the nearest private chest.
 
 ## Crafting
 
@@ -105,6 +135,22 @@ and sticks, can be made there without a workstation. Recipes that need more
 space, such as a pickaxe, require opening a placed crafting table to use its
 3×3 grid. Carrying a crafting table is not the same as having it placed and
 ready to use.
+
+An item in the recipe output slot is a preview until you take it. Check how
+many items one craft makes and confirm the result is in your inventory rather
+than assuming each click produced exactly one item.
+
+## Mining and picking up drops
+
+- **Keep mining the intended block.** Hold the attack button and keep the
+  crosshair on the block until it breaks. A click that starts cracking a block
+  isn't a completed break, and switching targets can interrupt progress.
+- **Choose a tool for the drop, not just the break speed.** A stone pickaxe can
+  break diamond ore but won't yield a diamond. Use an iron pickaxe or better.
+  Check that the tool is equipped and has enough durability before starting.
+- **Collect the item.** Drops land in the world. They can fall off a ledge or
+  drift away in water, and a full inventory can prevent pickup. Walk close
+  enough to collect the drop, then check that the item count actually increased.
 
 ## Harvesting trees
 
@@ -119,3 +165,16 @@ ready to use.
   of harvesting, not a separate favor.
 - **Pick up saplings.** Collect any that drop as the leaves break or decay.
   Replant where appropriate or save them to grow another tree later.
+
+## Exploration and getting unstuck
+
+Unknown space is not empty space. If you can't see what is around a bend or
+behind a block, approach from safe ground and check from another angle. Keep
+track of landmarks and junctions so you can retrace your route instead of
+wandering farther every time a path is blocked.
+
+When a click does nothing, check what the crosshair is actually on, whether
+it's in reach, what you're holding, and whether a menu or an intervening block
+is in the way. Change the angle, move closer safely, or switch tools based on
+what you find. If nothing you can safely try changes the situation, stop and
+say what's blocking the task rather than repeating the same action.
