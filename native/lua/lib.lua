@@ -2753,10 +2753,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       if oldDrops() then return false,'existing loose '..crafting.label(step.item)..' makes fresh mining yield ambiguous; no new block was broken' end
       selected.before=plain()
       if selected.before==nil then return false,'ordinary mining inventory metadata is unavailable' end
-      local tool=mining.carriedTool(selected.harvest)
-      local meta=tool and tools.carried(tool)
-      if not meta then return false,'the required mining tool cannot be observed' end
-      selected.tool,selected.damage=tool.item,meta.damage
+      if not mining.carriedTool(selected.harvest) then return false,'the required mining tool cannot be observed' end
       selected.stage='breaking';step.cut=selected;persist(request);active=selected
     end
     if active.stage=='breaking' then
@@ -2774,12 +2771,31 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
         if not aimResource(active.x,active.y,active.z,active.aimY) then
           return false,'the retained resource is no longer in clear sight; its block receipt is preserved'
         end
-        local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource')
+        local function bindTool(slot)
+          local meta
+          for _,stack in ipairs(inventory) do
+            if stack.slot==slot then meta=tools.carried(stack);break end
+          end
+          if not meta or meta.count~=1 or meta.custom~=false or type(meta.damage)~='number' or type(meta.maxDamage)~='number' then
+            return false,'the selected mining tool could not be confirmed'
+          end
+          if active.toolSlot~=slot or active.tool~=meta.item or active.damage~=meta.damage or active.maxDamage~=meta.maxDamage then
+            active.toolSlot,active.tool,active.damage,active.maxDamage=slot,meta.item,meta.damage,meta.maxDamage
+            persist(request)
+          end
+          return true
+        end
+        local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource',nil,bindTool)
         if not ok then return false,why end
       elseif seen.block~='air' and seen.block~='cave_air' then return false,'the retained mining block changed before its break was confirmed' end
       local view=inspectInventory()
       local worn=false
-      for _,s in ipairs(view and view.items or {}) do if s.item==active.tool and s.custom==false and s.damage>active.damage then worn=true end end
+      for _,s in ipairs(view and view.items or {}) do
+        if type(active.toolSlot)=='number' and s.slot==active.toolSlot and s.item==active.tool and s.custom==false and s.count==1 and
+            s.maxDamage==active.maxDamage and type(active.damage)=='number' and s.damage==active.damage+1 then
+          worn=true;break
+        end
+      end
       if not worn then return false,'the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction' end
       active.stage='pickup';step.breaks=(step.breaks or 0)+1;persist(request)
     end

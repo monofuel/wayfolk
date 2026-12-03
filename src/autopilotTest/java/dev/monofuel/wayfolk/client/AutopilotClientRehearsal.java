@@ -30,6 +30,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean SPLIT_FURNACE=Boolean.getBoolean("wayfolk.autopilot.splitFurnace");
     private static final boolean FURNACE_RECONNECT=Boolean.getBoolean("wayfolk.autopilot.furnaceReconnect");
     private static final String FURNACE_RECOVERY=System.getProperty("wayfolk.autopilot.furnaceRecovery","");
+    private static final String MINING_RECEIPT=System.getProperty("wayfolk.autopilot.miningReceipt","");
     private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
     private static final boolean ACQUISITION=Boolean.getBoolean("wayfolk.autopilot.acquisition");
@@ -45,6 +46,8 @@ public final class AutopilotClientRehearsal {
     private static PilotContainer furnaceInspection;
     private static long originalCookStart, originalCookDeadline;
     private static int manuallyRecoveredOre;
+    private static BlockPos receiptOre;
+    private static int activePickSlot;
     private static BlockPos cancelledSupport;
     private static boolean cleanedCancelledSupport;
     private static final Minecraft MC=Minecraft.getInstance();
@@ -147,6 +150,11 @@ public final class AutopilotClientRehearsal {
                     acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=80;return;
                 }
                 if(GOALS) {
+                    if(!MINING_RECEIPT.isEmpty()) {
+                        check(count(Items.RAW_IRON)==2 && countNamedRawIron()==2,"mining receipt fixture stock changed");
+                        goal("Mine one raw iron","mine_resource","{items={{item='raw_iron',count=1}},malformed=0}");
+                        acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=62;return;
+                    }
                     if(FURNACE_RECONNECT) {
                         check(count(Items.RAW_IRON)==9 && count(Items.COAL)==2 && count(Items.IRON_INGOT)==1 &&
                             countNamedIronIngots()==2,"furnace reconnect fixture stock changed");
@@ -365,6 +373,58 @@ public final class AutopilotClientRehearsal {
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
                 Files.writeString(OUTPUT,"PASS ordinary client progression from empty supplies: distant wood, tools, prospecting, fresh iron, furnace/fuel, iron pickaxe then fresh diamond; exact goals/custody retained\n"+pilot.view());
                 pilot.open();stage=7;started=ticks;
+            } else if(stage==62) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("mining approach: "+pilot.detail());
+                var step=pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject();
+                var cut=step.getAsJsonObject("cut");
+                if(cut==null || !cut.get("stage").getAsString().equals("breaking")) return;
+                var chosen=MC.player.getInventory().getSelected();
+                if(!chosen.is(Items.IRON_PICKAXE) || chosen.getDamageValue()!=0 || !MC.gameMode.isDestroying()) return;
+                receiptOre=new BlockPos(cut.get("x").getAsInt(),cut.get("y").getAsInt(),cut.get("z").getAsInt());
+                check(MC.level.getBlockState(receiptOre).is(net.minecraft.world.level.block.Blocks.IRON_ORE),"takeover must occur before a break");
+                activePickSlot=MC.player.getInventory().selected;
+                check(activePickSlot!=1,"the unused alternate pickaxe was selected");
+                if(MINING_RECEIPT.equals("manual")) {
+                    pilot.takeControl();stage=63;started=ticks;
+                } else stage=69;
+            } else if(stage==63 && ticks-started>4) {
+                MC.player.getInventory().selected=1;
+                MC.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES,net.minecraft.world.phys.Vec3.atCenterOf(receiptOre));
+                var hit=MC.player.pick(4.5,1,false);
+                check(hit instanceof net.minecraft.world.phys.BlockHitResult block && block.getBlockPos().equals(receiptOre),"manual fixture could not aim at the ore");
+                MC.gameMode.startDestroyBlock(receiptOre,((net.minecraft.world.phys.BlockHitResult)hit).getDirection());
+                stage=64;
+            } else if(stage==64) {
+                if(MC.level.getBlockState(receiptOre).is(net.minecraft.world.level.block.Blocks.IRON_ORE)) {
+                    var hit=MC.player.pick(4.5,1,false);
+                    check(hit instanceof net.minecraft.world.phys.BlockHitResult block && block.getBlockPos().equals(receiptOre),"manual fixture lost the ore ray");
+                    MC.gameMode.continueDestroyBlock(receiptOre,((net.minecraft.world.phys.BlockHitResult)hit).getDirection());return;
+                }
+                var slots=MC.player.getInventory().items;
+                if(slots.get(1).getDamageValue()!=231) return;
+                check(MC.level.getBlockState(receiptOre).isAir() && slots.get(activePickSlot).getDamageValue()==0,
+                    "fixture did not manually break with only the other pickaxe");
+                MC.gameMode.stopDestroyBlock();pilot.resume();stage=69;
+            } else if(stage==69) {
+                if(pilot.phase().equals("working")) return;
+                var task=pilot.view().getAsJsonObject("task");
+                var step=task.getAsJsonArray("plan").get(0).getAsJsonObject();
+                var slots=MC.player.getInventory().items;
+                check(task.get("key").getAsString().equals(acceptedKey) && step.get("target").getAsInt()==3 && countNamedRawIron()==2,
+                    "mining goal or protected stock changed");
+                if(MINING_RECEIPT.equals("manual")) {
+                    check(pilot.phase().equals("blocked") && pilot.detail().contains("no confirmed tool-use receipt") &&
+                        step.get("harvested").getAsInt()==0 && step.getAsJsonObject("cut").get("stage").getAsString().equals("breaking") &&
+                        slots.get(activePickSlot).getDamageValue()==0 && slots.get(1).getDamageValue()==231,
+                        "manual break with a different pickaxe was not refused on the retained receipt");
+                } else {
+                    check(pilot.phase().equals("done") && step.get("breaks").getAsInt()==1 && step.get("harvested").getAsInt()==1 &&
+                        slots.get(activePickSlot).getDamageValue()==1 && slots.get(1).getDamageValue()==230 && count(Items.RAW_IRON)==3,
+                        "actual ordinary mining and exact tool wear were not confirmed");
+                }
+                check(!pilot.control.controlling(),"terminal mining case retained control");
+                Files.writeString(OUTPUT,"PASS "+(MINING_RECEIPT.equals("manual")?"alternate manual pickaxe break refused with exact original goal":"backpack pickaxe moved to hotbar, one fresh ore obtained with exact wear")+"\n"+pilot.view());
+                MC.stop();stage=99;return;
             } else if(stage==70) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());
                 var task=pilot.view().getAsJsonObject("task");

@@ -4810,7 +4810,8 @@ end
 
 -- Yielding: break one in-sight block with survival timing. Nothing else in
 -- the line of sight is cleared; an obstructed target is left alone.
-function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate)
+-- An owning receipt can confirm the selected slot immediately before a swing.
+function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,beforeSwing)
   aimY=aimY or y+0.5
   if type(aimY)~="number" or aimY<=y or aimY>=y+1 then return false,"the ore aiming point is invalid" end
   local deadline=tick+(timeout or 300)
@@ -4853,6 +4854,7 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate)
     if present~=nil and present~=block then return true end
     lookAt(x+0.5,aimY,z+0.5)
     if lookingAt(x,y,z) then
+      if beforeSwing then local ok,why=beforeSwing(selected);if not ok then return false,why end end
       off=0
       mine()
     else

@@ -99,6 +99,7 @@ minecraft {
                 property 'wayfolk.autopilot.splitFurnace', providers.gradleProperty('autopilotSplitFurnace').getOrElse('false')
                 property 'wayfolk.autopilot.furnaceReconnect', providers.gradleProperty('autopilotFurnaceReconnect').getOrElse('false')
                 property 'wayfolk.autopilot.furnaceRecovery', providers.gradleProperty('autopilotFurnaceRecovery').getOrElse('')
+                property 'wayfolk.autopilot.miningReceipt', providers.gradleProperty('autopilotMiningReceipt').getOrElse('')
                 property 'wayfolk.autopilot.resumeGoals', providers.gradleProperty('autopilotResumeGoals').getOrElse('false')
                 property 'wayfolk.autopilot.woodFuel', providers.gradleProperty('autopilotWoodFuel').getOrElse('false')
                 property 'wayfolk.autopilot.acquisition', providers.gradleProperty('autopilotAcquisition').getOrElse('false')

@@ -85,5 +85,25 @@ local ok,_,kind=goalSkills.extract({origin={x=0,y=64,z=0}},{item='diamond',count
 findBlocks,inspectBlock=oldFind,oldInspect
 return not ok and kind=='source_missing'
 """)=="true"
+doAssert lua("""
+local oldInspect,oldInv,oldCollect=inspectBlock,inspectInventory,mining.collect
+inspectBlock=function() return {block='air'} end
+mining.collect=function() error('an unconfirmed tool receipt must not collect') end
+for _,case in ipairs({
+ {bound=4,actual=1,damage=1}, -- wear on a different exact slot
+ {bound=4,actual=4,damage=2}, -- greater wear does not prove this one cut
+ {actual=4,damage=1}, -- legacy receipt never observed the selected slot
+}) do
+ inspectInventory=function()
+  return {items={{slot=case.actual,item='iron_pickaxe',count=1,custom=false,damage=case.damage,maxDamage=250}}}
+ end
+ local cut={x=1,y=64,z=0,block='iron_ore',stage='breaking',tool='iron_pickaxe',damage=0,maxDamage=250,toolSlot=case.bound}
+ local step={item='raw_iron',count=1,cut=cut}
+ local ok,why=goalSkills.extract({},step,function() end,function() return true end,function() return true end)
+ assert(not ok and why:find('no confirmed tool-use receipt',1,true) and step.harvested==0 and step.cut==cut)
+end
+inspectBlock,inspectInventory,mining.collect=oldInspect,oldInv,oldCollect
+return true
+""")=="true"
 policy.shutdown()
 echo "PASS ordinary private mining goal: exact resource/count/origin retained without a human-selected site"
