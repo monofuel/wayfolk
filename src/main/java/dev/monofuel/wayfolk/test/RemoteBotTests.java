@@ -135,6 +135,7 @@ public class RemoteBotTests {
             && expired.getAsJsonArray("results").size() == 1, expired.toString());
         // The next real job needs to start on the same bot without admin cleanup.
         checkAdaptiveJob(client, endpoint, token, firstLeg, secondLeg);
+        checkUnknownCraft(client, endpoint, token);
 
         String executable = System.getenv("WAYFOLK_REMOTE_TEST_CONTROLLER");
         require(executable != null, "build the reference controller for this namespace");
@@ -195,6 +196,32 @@ public class RemoteBotTests {
             require(calls.get() == 1, "reference re-interpreted an already accepted goal");
             return outcome;
         } finally { model.stop(0); }
+    }
+
+    private static void checkUnknownCraft(HttpClient client, URI endpoint, String token) throws Exception {
+        URI job = endpoint.resolve(endpoint.getPath() + "/jobs/00000000000000000000000000000004");
+        String source = """
+            observe()
+            local craftAttempt = craft("herb", 1)
+            observe()
+            if craftAttempt.ok then return false, "an unknown item was crafted" end
+            return true
+            """;
+        require(request(client, job, "PUT", token, source).statusCode() == 202, "unknown-item probe did not reach the craft skill");
+        var outcome = terminal(client, job, token);
+        var results = outcome.getAsJsonArray("results");
+        require("done".equals(outcome.get("state").getAsString()) && results.size() == 3,
+            "the unknown-item craft did not return a refusal and two observations");
+        var before = results.get(0).getAsJsonObject();
+        var refused = results.get(1).getAsJsonObject();
+        var after = results.get(2).getAsJsonObject();
+        require("herb".equals(refused.get("item").getAsString()) && refused.get("count").getAsInt() == 0
+            && !refused.get("ok").getAsBoolean()
+            && "the requested item or quantity could not be confirmed".equals(refused.get("reason").getAsString()),
+            "the craft skill did not report the exact unsupported request");
+        require(before.get("inventoryKnown").getAsBoolean() && after.get("inventoryKnown").getAsBoolean()
+            && before.get("inventory").equals(after.get("inventory")),
+            "the unsupported craft changed or obscured carried stock");
     }
 
     private static void checkAdaptiveJob(HttpClient client, URI endpoint, String token, Vec3 firstLeg, Vec3 secondLeg) throws Exception {
