@@ -1315,7 +1315,9 @@ end
 -- Release obsolete plans and replan an obstructed site at most once.
 function storage.expand(category,replanned)
   local balancing=memory.get("storage_balance")
-  if category=="stone" and balancing then return storage.balanceBuildingMaterials(balancing.source) end
+  if category=="stone" and balancing and balancing.purpose~="worksite_timber" then
+    return storage.balanceBuildingMaterials(balancing.source)
+  end
   if not storage.labels[category] then return false,"unsupported storage expansion" end
   local resolved,reason=storage.resolvePlacement()
   if not resolved then return false,reason end
@@ -1357,7 +1359,7 @@ function storage.expand(category,replanned)
       end
     end
     local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
-    if category=="stone" and source and bulk and bulk.state=="complete" and group~="bulk_store" then
+    if category=="stone" and not balancing and source and bulk and bulk.state=="complete" and group~="bulk_store" then
       return storage.balanceBuildingMaterials(source)
     end
     pending,reason=planStorageSite(category,chests)

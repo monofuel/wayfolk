@@ -346,33 +346,6 @@ local function farmJob()
   return ok
 end
 
--- Comparison cache only: the model still receives the full observed state.
--- Keep repeated stock/building prose out of scarce durable request memory.
-local function resourceKey(text)
-  if type(text)~='string' or text:match('^snapshot:%d+:%x+$') then return text end
-  local hash=0xcbf29ce484222325
-  for i=1,#text do hash=(hash~text:byte(i))*0x100000001b3 end
-  return ('snapshot:%d:%016x'):format(#text,hash)
-end
-
-local function compactResource(value,field)
-  if type(value)=='table' and type(value[field])=='string' and #value[field]>128 then
-    value[field]=resourceKey(value[field]);return true
-  end
-end
-
-local function compactPlanningState()
-  local plan=memory.get('homestead_plan')
-  if compactResource(plan,'resources') then memory.set('homestead_plan',plan) end
-  local blocked=memory.get('homestead_blocked') or {}
-  local changed=compactResource(blocked,'state')
-  for _,value in pairs(blocked) do
-    if compactResource(value,'state') then changed=true end
-  end
-  if changed then memory.set('homestead_blocked',blocked) end
-  goalSkills.releaseDuplicateRoutes()
-end
-
 local function blockedChores()
   local blocked = memory.get("homestead_blocked") or {}
   if blocked.choice then
@@ -382,18 +355,6 @@ local function blockedChores()
   return blocked
 end
 
--- Already collected background output needs its actual destination, not an
--- unrelated whole-base stock census. Request-owned batches keep their route.
-local function metalDelivery()
-  if memory.get("storage_balance") then return end
-  local b=memory.get("metal_batch")
-  if type(b)=="table" and not b.requestId and b.remaining==0 and (b.inputRemaining or 0)==0 and
-      type(b.collected)=="number" and b.collected>0 and type(b.output)=="string" and type(b.furnace)=="table" and
-      type(b.furnace.x)=="number" and type(b.furnace.y)=="number" and type(b.furnace.z)=="number" then
-    return table.concat({b.furnace.x,b.furnace.y,b.furnace.z,b.output,b.collected},",")
-  end
-end
-
 -- How much charcoal the workshop fuel floor still needs (0 when met,
 -- unobserved, without a furnace or while a metal batch owns the furnace).
 local function fuelWanted(coal, charcoal, logs)
@@ -401,15 +362,6 @@ local function fuelWanted(coal, charcoal, logs)
   local workshop = ((memory.get("settlement") or {}).buildings or {}).workshop
   if not memory.get("furnace") and not (workshop and workshop.state == "complete") then return 0 end
   return math.max(0, math.min(8, ((memory.get("stock_targets") or {}).fuel or 8) - coal - charcoal))
-end
-
-local function foodReserveMet(item)
-  local target=tonumber((memory.get("stock_targets") or {})[item]) or 128
-  if target<=0 then return true end
-  local reserved=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
-  local needed=target+reserved
-  local stock=storage.stock("food","^"..item.."$",needed,true)
-  return stock~=nil and stock>=needed
 end
 
 local function observeWheat()
@@ -430,7 +382,8 @@ local function observeWheat()
 end
 
 local function chooseHomestead(logs, mature, empty)
-  if memory.get("storage_balance") then return "storage_capacity" end
+  local balance=memory.get("storage_balance")
+  if balance and balance.purpose~="worksite_timber" then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
   local caneReady=not caneReceipt or not caneReceipt.retryAt or tick>=caneReceipt.retryAt or caneReceipt.retryAt>tick+1200
   if caneReceipt and caneReady then return "harvest_cane" end
@@ -455,8 +408,8 @@ local function chooseHomestead(logs, mature, empty)
   local seeds = storage.stock("food", "^wheat_seeds$",targets.seeds or 8)
   local farm = memory.get("farm")
   local cane=inspectSugarCane(memory.get("sugar_cane_patch"))
-  local wheatMet=foodReserveMet("wheat")
-  local caneMet=cane and cane.upper>0 and foodReserveMet("sugar_cane") or false
+  local wheatMet=storage.foodReserveMet("wheat")
+  local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane") or false
   if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
   -- An incomplete wheat survey only rules out work that depends on it.
   if mature==nil then mature,empty=observeWheat() end
@@ -582,26 +535,35 @@ local function chooseHomestead(logs, mature, empty)
     "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
     "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
     (blockedReason and (" ("..blockedReason..")") or "").."; building upkeep due: "..tostring(upkeepDue).."; buildings: " .. settlement.summary()
-  local resources = resourceKey(state)
+  local resources = storage.resourceKey(state)
   local blockers = blockedChores()
   local cooling = false
-  local delivery=metalDelivery()
+  local delivery=storage.metalDelivery()
   for choice, blocked in pairs(blockers) do
     -- An empty/failed exploratory input scan is retried on its own observed
     -- source set, not because an unrelated crop or plank count changed.
     local same=blocked.delivery and blocked.delivery==delivery or not blocked.delivery and
-      (blocked.smeltProbe and blocked.smeltProbe==smeltProbe or not blocked.smeltProbe and resourceKey(blocked.state)==resources)
+      (blocked.smeltProbe and blocked.smeltProbe==smeltProbe or not blocked.smeltProbe and storage.resourceKey(blocked.state)==resources)
     if options[choice] and same then
       if blocked.tick > tick then blocked.tick = tick; memory.set("homestead_blocked", blockers) end
       if tick - blocked.tick < 6000 then options[choice] = nil; cooling = true end
     end
   end
   if next(options) == nil then
+    local blocked=blockers.stage_timber
+    if not balance and logs>=(targets.logs or 64) and
+        (not blocked or blocked.state~=resources or tick<blocked.tick or tick-blocked.tick>=6000) then
+      local timber=storage.worksiteTimberBatch(targets.logs or 64)
+      if timber then
+        memory.set("homestead_plan",{choice="stage_timber",resources=resources})
+        return "stage_timber",nil,timber
+      end
+    end
     options.wait = "no useful chore is available; wait for conditions to change"
   end
   state = state .. "; blocked chore cooling down: " .. tostring(cooling) .. "; last blocker: " .. tostring(memory.get("homestead_reported"))
   local previous = memory.get("homestead_plan")
-  if options.wait and previous and resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
+  if options.wait and previous and storage.resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
   local sequence = (memory.get("plan_sequence") or 0) + 1
   memory.set("plan_sequence", sequence)
   local key = "homestead_plan:" .. sequence
@@ -686,20 +648,20 @@ local function stockFuel()
 end
 
 -- Yielding: run one homestead chore. `logs` is the observed shared log stock.
-local function runChore(choice, logs)
+local function runChore(choice, logs, timber)
   local targets = memory.get("stock_targets") or {logs = 64}
   local ok, reason = true, nil
   if choice == "organize" then ok, reason = storage.sortInventory()
   elseif choice == "labels" then ok, reason = labelStorage(memory.get("house"))
-  elseif choice == "farm" then ok, reason = maintainAllFarms(not foodReserveMet("wheat"))
+  elseif choice == "farm" then ok, reason = maintainAllFarms(not storage.foodReserveMet("wheat"))
   elseif choice == "harvest_cane" then
-    if not memory.get("sugar_cane_harvest") and foodReserveMet("sugar_cane") then return true,nil,"not_needed" end
+    if not memory.get("sugar_cane_harvest") and storage.foodReserveMet("sugar_cane") then return true,nil,"not_needed" end
     ok, reason = maintainSugarCane()
     local receipt=memory.get("sugar_cane_harvest")
     if not ok and receipt then receipt.retryAt=tick+1200; memory.set("sugar_cane_harvest",receipt) end
   elseif choice == "expand_farm" then
     local pending=memory.get("farm_expansion")
-    if not (pending and pending.state=="reserved") and foodReserveMet("wheat") then return true,nil,"not_needed" end
+    if not (pending and pending.state=="reserved") and storage.foodReserveMet("wheat") then return true,nil,"not_needed" end
     ok, reason = expandFarm((targets.seeds or 8)+8)
   elseif choice == "tools" then ok, reason = tools.upkeep()
   elseif choice == 'trade_supplies' then ok,reason=trading.run(memory.get('trade_goal'))
@@ -712,6 +674,7 @@ local function runChore(choice, logs)
     if ok and completed==0 then ok,reason=false,"no ordinary supplied metal was found in the shared storage I inspected" end
     return ok,reason,code
   elseif choice=="storage_capacity" then ok,reason=storage.expand(storage.pendingCategory())
+  elseif choice=="stage_timber" then ok,reason=storage.stageWorksiteTimber(timber)
   elseif choice=="finish_charcoal" then
     ok,reason=finishCharcoal(memory.get("house"))
     if ok then ok=storage.put("metals","^charcoal$") end
@@ -791,7 +754,12 @@ end
 local mineReturn = {}
 
 local function observeBaseWork()
-  local delivery=metalDelivery()
+  local balance=memory.get("storage_balance")
+  if balance and balance.purpose=="worksite_timber" then
+    local blocked=blockedChores().stage_timber
+    if not blocked or tick<blocked.tick or tick-blocked.tick>=6000 then return 0,"stage_timber" end
+  end
+  local delivery=storage.metalDelivery()
   if delivery then
     local blockers=blockedChores()
     local b=blockers.smelt_metals
@@ -814,10 +782,10 @@ local function observeBaseWork()
     storage.stock("food","^wheat_seeds$",targets.seeds or 8,nil,true)
     logs,reason=storage.stock("wood","_log$",logTarget)
   end
-  local choice
-  if logs~=nil then choice,reason=chooseHomestead(logs,mature,empty) end
+  local choice,timber
+  if logs~=nil then choice,reason,timber=chooseHomestead(logs,mature,empty) end
   storage.endStockSurvey()
-  return logs,choice,reason
+  return logs,choice,reason,timber
 end
 
 local function homesteadJob()
@@ -827,7 +795,7 @@ local function homesteadJob()
     local ok, reason = mineReturn.run()
     if ok then ok, reason = setupStorage(memory.get("house")) end
     if ok then
-      local logs, choice, error = observeBaseWork()
+      local logs, choice, error, timber = observeBaseWork()
       if logs == nil then ok, reason = false, error
       else
         reason=error
@@ -837,7 +805,7 @@ local function homesteadJob()
           memory.set("active_chore",choice)
           if choice~="wait" then log("upkeep: "..choice) end
           jobs.checkpoint({phase="starting base chore",chore=choice})
-          ok, reason,outcome = runChore(choice, logs)
+          ok, reason,outcome = runChore(choice, logs, timber)
           local metrics=memory.get("upkeep_metrics") or {completed=0,blocked=0,waits=0}
           if choice=="wait" or outcome=="not_needed" then metrics.waits=metrics.waits+1
           elseif ok then metrics.completed=metrics.completed+1
@@ -4591,7 +4559,7 @@ local FAILED_REQUEST_RETRY=1200
 local MAX_FAILED_REQUEST_RETRY=6000
 
 local function requestFailed(payload,reason)
-  if tostring(reason):find('memory exceeds 64 KiB limit',1,true) then compactPlanningState() end
+  if tostring(reason):find('memory exceeds 64 KiB limit',1,true) then goalSkills.compactPlanningState() end
   local request=payload and payload.id and loadRequest(payload.id)
   log("request "..tostring(payload and payload.id).." failed during work: "..tostring(reason))
   -- A handled blocked result, owner cancellation or already-persisted failure
@@ -4671,7 +4639,7 @@ end
 
 function update()
   if firstUpdate then
-    compactPlanningState()
+    goalSkills.compactPlanningState()
     -- Free the unused legacy prompt copy before startup/checkpoint writes.
     local plan=memory.get("homestead_plan")
     if plan and plan.state~=nil then plan.state=nil;memory.set("homestead_plan",plan) end

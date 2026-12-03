@@ -3337,3 +3337,333 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
   end
   return false,reason or "need a healthy "..mining.toolLabel(harvest).." to mine this ore"
 end
+
+-- Shared stock observations and staged workshop supplies.
+storage = {}
+
+local function stockKey(c) return c.x..","..c.y..","..c.z end
+
+function storage.sources(category, views)
+  local list,seen={},{}
+  for _,group in ipairs({storage.chests(category),memory.get("shared_storage") or {}}) do
+    for _,c in ipairs(group) do
+      local key=stockKey(c)
+      if not seen[key] then list[#list+1]=c; seen[key]=true end
+    end
+  end
+  table.sort(list,function(a,b)
+    if views then
+      local seenA,seenB=views[stockKey(a)]~=nil,views[stockKey(b)]~=nil
+      if seenA~=seenB then return seenA end
+    end
+    return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
+  end)
+  return list
+end
+
+-- Planning views belong to one coroutine for one pass. Execution reads afresh.
+local stockSurvey
+local function ownedSurvey()
+  return stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
+end
+function storage.beginStockSurvey()
+  stockSurvey={owner=coroutine.running(),views={}}
+end
+function storage.endStockSurvey()
+  if ownedSurvey() then stockSurvey=nil end
+end
+function storage.invalidateStockSurvey()
+  -- A double chest can have more than one block anchor. Any transfer drops
+  -- every old view, rather than guessing which aliases share its contents.
+  if stockSurvey then stockSurvey.views={} end
+end
+local function stockView(category,chest,noWalk)
+  local survey=ownedSurvey()
+  local key=stockKey(chest)
+  if survey and survey.views[key] then return survey.views[key] end
+  if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)>23 and
+      (noWalk or not approachContainer(chest.x,chest.y,chest.z)) then return nil,"cannot reach "..storage.labels[category].." storage" end
+  local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+  if not seen or not seen.items then return nil,reason or storage.labels[category].." storage is missing" end
+  storage.observeCapacity(category,chest,seen)
+  if survey then survey.views[key]=seen end
+  return seen
+end
+
+-- Near-only reads leave unreachable stock unknown; ordinary excludes custom items.
+function storage.stock(category, pattern, enough, ordinary, nearOnly)
+  local total,unknown,unobserved = 0,false,nil
+  local survey=enough and ownedSurvey()
+  for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
+    local cached=survey and survey.views[stockKey(chest)]
+    local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
+    if not seen then
+      if not survey then return nil,reason end
+      -- A failed read cannot settle a shortage. Count any remaining local
+      -- evidence before giving up, without starting another walk.
+      unobserved=unobserved or reason
+    end
+    for _, stack in ipairs(seen and seen.items or {}) do
+      if stack.item:match(pattern) then
+        if not ordinary or stack.custom==false then total=total+stack.count
+        elseif stack.custom==nil then unknown=true end
+      end
+    end
+    if not cached and (seen or not nearOnly) then
+      jobs.checkpoint({phase = "checking storage", category = category})
+    end
+    if enough and total>=enough then return total end
+  end
+  if unobserved then return nil,unobserved end
+  if unknown then return nil,"shared item metadata is incomplete" end
+  return total
+end
+
+-- The public shed near the workshop is the home for staged building timber.
+-- Do not choose a player's chest, an unbuilt shed, or a distant overflow.
+function storage.worksiteWoodChest()
+  local buildings=(memory.get("settlement") or {}).buildings or {}
+  local shed=buildings.storage_shed
+  local furnace=memory.get("furnace")
+  if not storage.sharedCapacityBuilding("storage_shed",shed) or not furnace or
+      not buildings.workshop or buildings.workshop.state~="complete" then return nil end
+  for _,chest in ipairs(storage.chests("wood")) do
+    if storage.capacityGroup(chest)=="storage_shed" and
+        (chest.x-furnace.x)^2+(chest.y-furnace.y)^2+(chest.z-furnace.z)^2<=23^2 then return chest end
+  end
+end
+
+local function nearWoodWorksite(chest,target)
+  return (chest.x-target.x)^2+(chest.y-target.y)^2+(chest.z-target.z)^2<=23^2
+end
+
+-- Use only categorized chests actually observed during the ordinary stock
+-- pass. A general ingredient grant does not authorize moving that stock.
+function storage.worksiteTimberBatch(targetCount)
+  local target=storage.worksiteWoodChest()
+  local survey=ownedSurvey()
+  if not target or not survey then return nil end
+  local chests=storage.chests("wood")
+  local view=survey.views[stockKey(target)]
+  if not view or view.block~="chest" or not view.containerSlots or #view.items>=view.containerSlots then return nil end
+  local localLogs=0
+  for _,chest in ipairs(chests) do
+    if nearWoodWorksite(chest,target) then
+      local seen=survey.views[stockKey(chest)]
+      if not seen or seen.block~="chest" then return nil end
+      for _,stack in ipairs(seen.items) do
+        if stack.item:match("_log$") then
+          if stack.custom==nil then return nil end
+          if stack.custom==false then localLogs=localLogs+stack.count end
+        end
+      end
+      if localLogs>=targetCount then return nil end
+    end
+  end
+  for _,chest in ipairs(chests) do
+    local seen=survey.views[stockKey(chest)]
+    if seen and seen.block=="chest" and not nearWoodWorksite(chest,target) then
+      for _,stack in ipairs(seen.items) do
+        if stack.item:match("_log$") and stack.custom==false and type(stack.slot)=="number" and
+            countItem("^"..stack.item.."$")==0 and storage.reserved(stack.item)==0 and
+            storage.requestedOutstanding(stack.item,true)==0 then
+          return {schema=1,purpose="worksite_timber",target=target,source=chest,item=stack.item,
+            slot=stack.slot,count=math.min(64,targetCount-localLogs,stack.count),collected=0,stored=0}
+        end
+      end
+    end
+  end
+end
+
+-- A positive lower bound can offer useful work even when a remote chest is
+-- unknown. Count only observed ordinary inputs after other-request custody;
+-- this observation does not walk, withdraw or replace the full census.
+local function availableSmeltStock(enough)
+  local totals,unknown,unseen,inventoryKnown={},false,{},true
+  local function add(stack,meta,carried)
+    if storage.metalRecipes[stack.item] and type(stack.count)=="number" and stack.count>0 then
+      if not meta or type(meta.custom)~="boolean" or type(stack.slot)~="number" then
+        unknown=true;if carried then inventoryKnown=false end
+      elseif not meta.custom then totals[stack.item]=(totals[stack.item] or 0)+stack.count end
+    end
+  end
+  local function available()
+    local n=0
+    for item,count in pairs(totals) do n=n+math.max(0,count-storage.requestedOutstanding(item,true)) end
+    return n
+  end
+  if tools.observe() then
+    for _,stack in ipairs(inventory) do add(stack,tools.carried(stack),true) end
+  else unknown=true;inventoryKnown=false end
+  if available()>=enough then return available() end
+  local sources=storage.sources("metals")
+  local survey=ownedSurvey()
+  if #sources==0 then unknown=true end
+  for _,chest in ipairs(sources) do
+    local key=stockKey(chest)
+    local seen=survey and survey.views[key] or inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or type(seen.items)~="table" then
+      unknown=true;unseen[#unseen+1]=key
+    else for _,stack in ipairs(seen.items) do add(stack,stack) end end
+    if available()>=enough then return available() end
+  end
+  local furnace=memory.get("furnace")
+  if furnace then
+    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if not seen or type(seen.items)~="table" then unknown=true else
+      for _,stack in ipairs(seen.items) do if stack.slot==0 then add(stack,stack) end end
+    end
+  end
+  local n=available()
+  if n>=enough or not unknown then return n end
+  table.sort(unseen)
+  -- This is a current incomplete-observation identity, never an inventory
+  -- total or a claim that a remote chest exists/is reachable. Reuse the
+  -- ordinary smelting executor to inspect it only when inventory is known.
+  return nil,"some smelting supplies are unobserved",inventoryKnown and #unseen>0 and table.concat(unseen,";") or nil
+end
+
+function storage.smeltableStock(enough)
+  if enough then return availableSmeltStock(enough) end
+  local total=0
+  for _,stack in ipairs(inventory) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
+  for _,chest in ipairs(storage.sources("metals")) do
+    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or not seen.items then return nil,reason or "metal storage is unavailable" end
+    for _,stack in ipairs(seen.items) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
+  end
+  local furnace=memory.get("furnace")
+  if furnace then
+    local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if not seen then return nil,reason end
+    for _,stack in ipairs(seen.items or {}) do
+      if stack.slot==0 and storage.metalRecipes[stack.item] then total=total+stack.count end
+    end
+  end
+  return total
+end
+
+local function sameStorageCell(a,b)
+  return a and b and a.x==b.x and a.y==b.y and a.z==b.z
+end
+
+-- Stage one observed ordinary stack in the workshop's public supply shed.
+-- The existing balance receipt protects the carried quantity across a park
+-- or reload. Finish a partially collected batch without taking another slot.
+function storage.stageWorksiteTimber(proposal)
+  local ok,why=jobs.resolveTransfer()
+  if not ok then return false,why end
+  local batch=memory.get("storage_balance")
+  if not batch and not proposal then return false,"no observed timber to stage" end
+  if batch and batch.purpose~="worksite_timber" then return false,"another storage movement is active" end
+  batch=batch or proposal
+  if not sameStorageCell(storage.worksiteWoodChest(),batch.target) then
+    if batch.collected==0 then memory.set("storage_balance",nil) end
+    return false,"the worksite Wood chest changed"
+  end
+  if batch.collected==0 then
+    local registered=false
+    for _,chest in ipairs(storage.chests("wood")) do
+      if sameStorageCell(chest,batch.source) then registered=true; break end
+    end
+    if not registered or sameStorageCell(batch.source,batch.target) or not
+        approachContainer(batch.source.x,batch.source.y,batch.source.z) then return false,"cannot reach the categorized timber source" end
+    local seen=inspectBlock(batch.source.x,batch.source.y,batch.source.z)
+    local source
+    if seen and seen.block=="chest" then
+      for _,stack in ipairs(seen.items or {}) do
+        if stack.slot==batch.slot and stack.item==batch.item and stack.custom==false then source=stack; break end
+      end
+    end
+    if not source or countItem("^"..batch.item.."$")~=0 or storage.reserved(batch.item)>0 or
+        storage.requestedOutstanding(batch.item,true)>0 then
+      memory.set("storage_balance",nil)
+      return false,"the observed ordinary timber is no longer free to move"
+    end
+    memory.set("storage_balance",batch)
+    local moved
+    moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",math.min(source.count,batch.count),
+      batch.slot,{before=0},nil,true)
+    if moved==0 then
+      if not memory.get("__transfer") then memory.set("storage_balance",nil) end
+      return false,why or "could not collect the ordinary timber"
+    end
+    batch=memory.get("storage_balance")
+  end
+
+  if not approachContainer(batch.target.x,batch.target.y,batch.target.z) then return false,"cannot reach the worksite Wood chest" end
+  local seen=inspectBlock(batch.target.x,batch.target.y,batch.target.z)
+  if not sameStorageCell(storage.worksiteWoodChest(),batch.target) or not seen or seen.block~="chest" or not seen.items then
+    return false,"cannot confirm the worksite Wood chest"
+  end
+  while batch.stored<batch.collected do
+    local slot,plain
+    if not tools.observe() then return false,"cannot inspect the staged timber in inventory" end
+    plain=0
+    for _,stack in ipairs(inventory) do
+      if stack.item==batch.item and (tools.carried(stack) or {}).custom==false then
+        plain=plain+stack.count
+        if not slot then slot=stack end
+      end
+    end
+    local remaining=batch.collected-batch.stored
+    if not slot or plain<remaining then return false,"cannot confirm the carried ordinary timber" end
+    local moved
+    moved,why=jobs.transfer("storage_balance",batch.target,batch.item,"deposit",math.min(remaining,slot.count),
+      nil,{before=batch.stored},slot.slot,true)
+    if moved==0 then return false,why or "the worksite Wood chest cannot accept the timber" end
+    batch=memory.get("storage_balance")
+  end
+  memory.set("storage_last_balance",batch)
+  memory.set("storage_balance",nil)
+  log("storage: staged "..batch.stored.." "..batch.item.." by the workshop")
+  return true
+end
+
+-- Comparison cache only: the model still receives the full observed state.
+-- Keep repeated stock/building prose out of scarce durable request memory.
+function storage.resourceKey(text)
+  if type(text)~='string' or text:match('^snapshot:%d+:%x+$') then return text end
+  local hash=0xcbf29ce484222325
+  for i=1,#text do hash=(hash~text:byte(i))*0x100000001b3 end
+  return ('snapshot:%d:%016x'):format(#text,hash)
+end
+
+local function compactResource(value,field)
+  if type(value)=='table' and type(value[field])=='string' and #value[field]>128 then
+    value[field]=storage.resourceKey(value[field]);return true
+  end
+end
+
+function goalSkills.compactPlanningState()
+  local plan=memory.get('homestead_plan')
+  if compactResource(plan,'resources') then memory.set('homestead_plan',plan) end
+  local blocked=memory.get('homestead_blocked') or {}
+  local changed=compactResource(blocked,'state')
+  for _,value in pairs(blocked) do
+    if compactResource(value,'state') then changed=true end
+  end
+  if changed then memory.set('homestead_blocked',blocked) end
+  goalSkills.releaseDuplicateRoutes()
+end
+
+-- Already collected background output needs its actual destination, not an
+-- unrelated whole-base stock census. Request-owned batches keep their route.
+function storage.metalDelivery()
+  if memory.get("storage_balance") then return end
+  local b=memory.get("metal_batch")
+  if type(b)=="table" and not b.requestId and b.remaining==0 and (b.inputRemaining or 0)==0 and
+      type(b.collected)=="number" and b.collected>0 and type(b.output)=="string" and type(b.furnace)=="table" and
+      type(b.furnace.x)=="number" and type(b.furnace.y)=="number" and type(b.furnace.z)=="number" then
+    return table.concat({b.furnace.x,b.furnace.y,b.furnace.z,b.output,b.collected},",")
+  end
+end
+
+function storage.foodReserveMet(item)
+  local target=tonumber((memory.get("stock_targets") or {})[item]) or 128
+  if target<=0 then return true end
+  local reserved=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+  local needed=target+reserved
+  local stock=storage.stock("food","^"..item.."$",needed,true)
+  return stock~=nil and stock>=needed
+end

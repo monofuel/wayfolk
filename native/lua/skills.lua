@@ -1164,7 +1164,6 @@ function depositInto(x, y, z, pattern)
   return countItem(pattern or ".") == 0
 end
 
-storage = {}
 storage.categories = {"wood", "stone", "food", "tools", "metals", "inbox"}
 storage.labels = {wood = "Wood", stone = "Stone & Building", food = "Food & Seeds",
   tools = "Tools", metals = "Ores & Metals", inbox="Drop Off"}
@@ -1362,84 +1361,6 @@ function storage.registerShared(chest, label)
   assert(#list<16,"too many shared supply chests")
   list[#list+1]={x=chest.x,y=chest.y,z=chest.z,label=label}
   memory.set("shared_storage",list)
-end
-
-local function stockKey(c) return c.x..","..c.y..","..c.z end
-
-function storage.sources(category, views)
-  local list,seen={},{}
-  for _,group in ipairs({storage.chests(category),memory.get("shared_storage") or {}}) do
-    for _,c in ipairs(group) do
-      local key=stockKey(c)
-      if not seen[key] then list[#list+1]=c; seen[key]=true end
-    end
-  end
-  table.sort(list,function(a,b)
-    if views then
-      local seenA,seenB=views[stockKey(a)]~=nil,views[stockKey(b)]~=nil
-      if seenA~=seenB then return seenA end
-    end
-    return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
-  end)
-  return list
-end
-
--- Planning views belong to one coroutine for one pass. Execution reads afresh.
-local stockSurvey
-local function ownedSurvey()
-  return stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
-end
-function storage.beginStockSurvey()
-  stockSurvey={owner=coroutine.running(),views={}}
-end
-function storage.endStockSurvey()
-  if ownedSurvey() then stockSurvey=nil end
-end
-function storage.invalidateStockSurvey()
-  -- A double chest can have more than one block anchor. Any transfer drops
-  -- every old view, rather than guessing which aliases share its contents.
-  if stockSurvey then stockSurvey.views={} end
-end
-local function stockView(category,chest,noWalk)
-  local survey=ownedSurvey()
-  local key=stockKey(chest)
-  if survey and survey.views[key] then return survey.views[key] end
-  if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)>23 and
-      (noWalk or not approachContainer(chest.x,chest.y,chest.z)) then return nil,"cannot reach "..storage.labels[category].." storage" end
-  local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-  if not seen or not seen.items then return nil,reason or storage.labels[category].." storage is missing" end
-  storage.observeCapacity(category,chest,seen)
-  if survey then survey.views[key]=seen end
-  return seen
-end
-
--- Near-only reads leave unreachable stock unknown; ordinary excludes custom items.
-function storage.stock(category, pattern, enough, ordinary, nearOnly)
-  local total,unknown,unobserved = 0,false,nil
-  local survey=enough and ownedSurvey()
-  for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
-    local cached=survey and survey.views[stockKey(chest)]
-    local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
-    if not seen then
-      if not survey then return nil,reason end
-      -- A failed read cannot settle a shortage. Count any remaining local
-      -- evidence before giving up, without starting another walk.
-      unobserved=unobserved or reason
-    end
-    for _, stack in ipairs(seen and seen.items or {}) do
-      if stack.item:match(pattern) then
-        if not ordinary or stack.custom==false then total=total+stack.count
-        elseif stack.custom==nil then unknown=true end
-      end
-    end
-    if not cached and (seen or not nearOnly) then
-      jobs.checkpoint({phase = "checking storage", category = category})
-    end
-    if enough and total>=enough then return total end
-  end
-  if unobserved then return nil,unobserved end
-  if unknown then return nil,"shared item metadata is incomplete" end
-  return total
 end
 
 function storage.transfer(chest, item, direction, count, slot, fromSlot,requirePlain)
@@ -1690,7 +1611,8 @@ end
 -- first category needing capacity that is neither cooling down nor held by
 -- an unresolved placement.
 function storage.pendingCategory()
-  if memory.get("storage_balance") then return "stone" end
+  local balance=memory.get("storage_balance")
+  if balance and balance.purpose~="worksite_timber" then return "stone" end
   local function cooling(category) return storage.surveyCooling and storage.surveyCooling(category) end
   local active=memory.get("storage_expansion")
   if active and (active.phase~="planned" or not cooling(active.category)) then return active.category end
@@ -2103,74 +2025,6 @@ function storage.sortInventory()
     groups[category]=nil
   end
   return true
-end
-
--- A positive lower bound can offer useful work even when a remote chest is
--- unknown. Count only observed ordinary inputs after other-request custody;
--- this observation does not walk, withdraw or replace the full census.
-local function availableSmeltStock(enough)
-  local totals,unknown,unseen,inventoryKnown={},false,{},true
-  local function add(stack,meta,carried)
-    if storage.metalRecipes[stack.item] and type(stack.count)=="number" and stack.count>0 then
-      if not meta or type(meta.custom)~="boolean" or type(stack.slot)~="number" then
-        unknown=true;if carried then inventoryKnown=false end
-      elseif not meta.custom then totals[stack.item]=(totals[stack.item] or 0)+stack.count end
-    end
-  end
-  local function available()
-    local n=0
-    for item,count in pairs(totals) do n=n+math.max(0,count-storage.requestedOutstanding(item,true)) end
-    return n
-  end
-  if tools.observe() then
-    for _,stack in ipairs(inventory) do add(stack,tools.carried(stack),true) end
-  else unknown=true;inventoryKnown=false end
-  if available()>=enough then return available() end
-  local sources=storage.sources("metals")
-  local survey=ownedSurvey()
-  if #sources==0 then unknown=true end
-  for _,chest in ipairs(sources) do
-    local key=stockKey(chest)
-    local seen=survey and survey.views[key] or inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or type(seen.items)~="table" then
-      unknown=true;unseen[#unseen+1]=key
-    else for _,stack in ipairs(seen.items) do add(stack,stack) end end
-    if available()>=enough then return available() end
-  end
-  local furnace=memory.get("furnace")
-  if furnace then
-    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not seen or type(seen.items)~="table" then unknown=true else
-      for _,stack in ipairs(seen.items) do if stack.slot==0 then add(stack,stack) end end
-    end
-  end
-  local n=available()
-  if n>=enough or not unknown then return n end
-  table.sort(unseen)
-  -- This is a current incomplete-observation identity, never an inventory
-  -- total or a claim that a remote chest exists/is reachable. Reuse the
-  -- ordinary smelting executor to inspect it only when inventory is known.
-  return nil,"some smelting supplies are unobserved",inventoryKnown and #unseen>0 and table.concat(unseen,";") or nil
-end
-
-function storage.smeltableStock(enough)
-  if enough then return availableSmeltStock(enough) end
-  local total=0
-  for _,stack in ipairs(inventory) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
-  for _,chest in ipairs(storage.sources("metals")) do
-    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or not seen.items then return nil,reason or "metal storage is unavailable" end
-    for _,stack in ipairs(seen.items) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
-  end
-  local furnace=memory.get("furnace")
-  if furnace then
-    local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not seen then return nil,reason end
-    for _,stack in ipairs(seen.items or {}) do
-      if stack.slot==0 and storage.metalRecipes[stack.item] then total=total+stack.count end
-    end
-  end
-  return total
 end
 
 function storage.sortDropOff()
