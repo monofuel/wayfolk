@@ -24,8 +24,8 @@ Autopilot finds reachable nearby natural trees itself and obtains missing wood
 for crafting. Try **“Make one crafting bench”** without aiming at a tree.
 It uses real recipes and ordinary supplies, retaining the goal across takeover
 and reconnect. Start in a
-peaceful survival test world. Task and Thinking show the actual plan and
-confirmed progress; Memories stores editable personal notes for that world.
+peaceful survival test world. Activity shows recent actions, confirmed crafts
+and the goal plan. Memories stores editable personal notes for that world.
 Hold **V** to dictate a goal, then review the transcript before handing over.
 
 Autopilot uses normal client movement, survival mining and crafting-menu
