@@ -24,7 +24,7 @@ on:
       suite:
         description: "Forge scenario group"
         type: choice
-        options: [smoke, remote, tree, restart]
+        options: [smoke, remote, tree, restart, owners, recovery]
         default: remote
 concurrency:
   group: forge-integration-${{ github.ref }}-${{ github.event_name }}
@@ -83,7 +83,7 @@ jobs:
           source "$FORGE_ENV"
           suites=("$WAYFOLK_TEST_SUITE")
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            suites=(smoke restart)
+            suites=(smoke restart owners recovery)
           fi
           result=0
           for suite in "${suites[@]}"; do

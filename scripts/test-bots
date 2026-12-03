@@ -2,8 +2,8 @@
 # Wayfolk bot test runner (Linux). Run from anywhere; paths resolve to this checkout.
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
 #   test-bots prepare                         fetch and build the Forge test runtime
-#   test-bots forge [smoke|remote|tree|restart] deterministic headless Forge
-#   test-bots model [remote|companion]          Switchyard-local bench scenario (opt-in network)
+#   test-bots forge [smoke|remote|tree|restart|owners|recovery] deterministic headless Forge
+#   test-bots model [remote|companion] [bench|iron|pyramid|diamonds|memory|reload]
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
 # Exit: 0 pass, 1 failure, 2 usage, 3 timeout, 4 interrupted, 78 suite unavailable/unconfigured.
@@ -91,6 +91,9 @@ diagnostics() {
         if (line ~ /the original private bench request exceeded its tick deadline/) stage = "private request deadline"
         if (line ~ /not_admitted/) stage = "controller did not admit the request"
         if (line ~ /blocked:/) stage = "bench request blocked"
+        if (match(line, /(remote terminal [a-z_]+|goal deadline at stage [012]); stone cuts=[0-9]+, iron cuts=[0-9]+, diamond cuts=[0-9]+, stored=[0-9]+/))
+          stage = substr(line, RSTART, RLENGTH)
+        if (match(line, /memory model stage [A-Z_]+/)) stage = substr(line, RSTART, RLENGTH)
         sub(/ failed!.*/, " failed", line)
         if (stage != "") line = line " (" stage ")"
       }
@@ -103,12 +106,16 @@ diagnostics() {
   ' "$1" | tail -n 24
   if [[ "$mode" == model ]]; then
     local controllerLog="$work/gametest-run/world/real-model-controller.log"
+    if [[ -f "$work/gametest-run/world/memory-model-controller.log" ]]; then
+      controllerLog="$work/gametest-run/world/memory-model-controller.log"
+    fi
     if [[ -f "$controllerLog" ]]; then
       awk '
         /"state":"(connected|accepted|settled|retry|stopped)"/ {
           match($0, /"state":"[a-z_]+"/)
           state = substr($0, RSTART + 9, RLENGTH - 10)
           count[state]++
+          if (state == "accepted" && $0 ~ /"outcome":"not_admitted"/) refused++
           if (state == "retry") {
             if ($0 ~ /configured decision service/) decision++
             else if ($0 ~ /chat reply/) chat++
@@ -116,8 +123,8 @@ diagnostics() {
           }
         }
         END {
-          printf "Controller: %d connections, %d admissions, %d settlements, %d decision retries, %d chat retries, %d other retries\n",
-            count["connected"], count["accepted"], count["settled"], decision, chat, other
+          printf "Controller: %d connections, %d decisions (%d declined), %d settlements, %d decision retries, %d chat retries, %d other retries\n",
+            count["connected"], count["accepted"], refused, count["settled"], decision, chat, other
         }
       ' "$controllerLog"
     fi
@@ -219,10 +226,12 @@ run_forge() {
   [[ "$#" -le 1 ]] || usage
   local namespace minimum
   case "${1:-remote}" in
-    smoke) namespace=wayfolk_remote,wayfolk_bench_timber; minimum=11 ;;
-    remote) namespace=wayfolk_remote; minimum=3 ;;
+    smoke) namespace=wayfolk_remote,wayfolk_bench_timber; minimum=12 ;;
+    remote) namespace=wayfolk_remote; minimum=4 ;;
     tree) namespace=wayfolk_bench_timber; minimum=8 ;;
     restart) namespace=wayfolk_remote_restart; minimum=1 ;;
+    owners) namespace=wayfolk_new_owner; minimum=5 ;;
+    recovery) namespace=wayfolk_drop_off; minimum=1 ;;
     *) usage ;;
   esac
   # Isolated run directory; the world stays in $work and is deleted afterwards.
@@ -242,20 +251,27 @@ run_forge() {
 
 run_model() {
   local base="${WAYFOLK_LLM_BASE_URL:-}" model="${WAYFOLK_LLM_MODEL:-}"
-  [[ "$#" -le 1 ]] || usage
+  local actor="${1:-remote}" scenario="${2:-bench}" namespace hostModel
+  [[ "$#" -le 2 ]] || usage
   if [[ -z "$base" || "$model" != local ]]; then
     echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
     record model unconfigured 0; exit 78
   fi
-  local namespace hostModel
-  case "${1:-remote}" in
+  case "$actor" in
     remote) namespace=wayfolk_remote_model; hostModel=http://127.0.0.1:9/v1 ;;
     companion) namespace=wayfolk_companion_model; hostModel="$base" ;;
+    *) usage ;;
+  esac
+  case "$scenario" in
+    bench) ;;
+    iron|pyramid|diamonds|reload) namespace=wayfolk_goal_model ;;
+    memory) namespace=wayfolk_memory_model ;;
     *) usage ;;
   esac
   local gradleOptions=()
   [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
   step real-model "${WAYFOLK_TEST_TIMEOUT:-330}" 1 env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base" \
+    WAYFOLK_MODEL_TEST_ACTOR="$actor" WAYFOLK_MODEL_TEST_CASE="$scenario" \
     WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL=local WAYFOLK_DECIDE_MODEL=local \
     WAYFOLK_SYSTEMONE_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_CHAT_DUMP_DIR= \
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \

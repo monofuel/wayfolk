@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.core.BlockPos;
@@ -119,11 +120,18 @@ public final class RemoteInboxTests {
             alice.getUUID().toString());
         var failure = new AtomicReference<String>();
         var craftDecisions = new AtomicInteger();
+        var outageResponses = new AtomicInteger();
+        var serviceRestored = new AtomicBoolean();
         var model = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 4);
         model.createContext("/v1/chat/completions", exchange -> {
             try (exchange) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 if (body.contains("stale request")) failure.set("cold start interpreted old inbox traffic");
+                if (body.contains(GOAL) && !serviceRestored.get()) {
+                    outageResponses.incrementAndGet();
+                    exchange.sendResponseHeaders(503, -1);
+                    return;
+                }
                 if (body.contains(GOAL)) craftDecisions.incrementAndGet();
                 var decision = JsonParser.parseString(body.contains(GOAL)
                     ? "{\"choice\":\"craft_items\",\"items\":[{\"item\":\"crafting_table\",\"count\":1}]}"
@@ -230,6 +238,12 @@ public final class RemoteInboxTests {
                         stage[0]++;
                     }
                     case 5 -> {
+                        if (!serviceRestored.get() && outageResponses.get() > 0) {
+                            helper.assertTrue(craftPuts.get()==0 && WayfolkTests.count(BOT, Items.SPRUCE_PLANKS)==4
+                                && WayfolkTests.stored(helper, inbox, Items.CRAFTING_TABLE)==0,
+                                "unavailable decision service changed the original ingredients or admitted work");
+                            serviceRestored.set(true);
+                        }
                         String id = lostResponse.get();
                         if (id == null) return;
                         var task = journal.getAsJsonObject("job");
@@ -244,7 +258,9 @@ public final class RemoteInboxTests {
                         if (task == null || !task.getAsJsonObject("message").get("text").getAsString().equals(GOAL) || !task.has("outcome")) return;
                         helper.assertTrue(done(journal), task.get("outcome").toString());
                         helper.assertTrue(task.get("id").getAsString().equals(lostResponse.get()), "reconnect replaced the original durable ID");
-                        helper.assertTrue(craftDecisions.get() == 1 && craftPuts.get() == 1, "reconnect repeated inference or admission");
+                        helper.assertTrue(outageResponses.get() > 0 && serviceRestored.get()
+                            && craftDecisions.get() == 1 && craftPuts.get() == 1,
+                            "expected unavailable service, then one decision and admission across reconnect");
                         helper.assertTrue(WayfolkTests.stored(helper, inbox, Items.CRAFTING_TABLE) == 1, "the original request produced no table in Drop Off");
                         helper.assertTrue(WayfolkTests.count(BOT, Items.SPRUCE_PLANKS) == 0, "the exact recipe inputs were not consumed");
                         terminal = true;

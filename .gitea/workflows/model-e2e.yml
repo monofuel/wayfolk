@@ -26,13 +26,24 @@ on:
         type: choice
         options: [remote, companion]
         default: remote
+      scenario:
+        description: "Natural request to verify"
+        type: choice
+        options: [bench, iron, pyramid, diamonds, memory, reload]
+        default: bench
 concurrency:
   group: model-e2e-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'push' }}
 jobs:
   model:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
+    env:
+      WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
+      WAYFOLK_LLM_MODEL: local
+      RESULTS_ROOT: ${{ github.workspace }}/results/gameplay
+      TEST_ACTOR: ${{ inputs.actor || 'remote' }}
+      TEST_SCENARIO: ${{ inputs.scenario || 'bench' }}
     steps:
       - uses: actions/checkout@v4
         with: { path: wayfolk, submodules: true }
@@ -78,34 +89,58 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
-      - name: Run real-model bench scenarios
+      - name: Configure trust for Switchyard
+        id: model-trust
         run: |
-          source "$FORGE_ENV"
-          # A private Switchyard may use a CA supplied by the Gitea repository.
           if [[ -n "$WAYFOLK_LLM_CA_PEM" ]]; then
             trust=$(mktemp -d)
             printf '%s\n' "$WAYFOLK_LLM_CA_PEM" > "$trust/model-root.pem"
             openssl x509 -in "$trust/model-root.pem" -noout -checkend 0
             cat /etc/ssl/certs/ca-certificates.crt "$trust/model-root.pem" > "$trust/bundle.pem"
-            export SSL_CERT_FILE="$trust/bundle.pem" CURL_CA_BUNDLE="$trust/bundle.pem"
+            printf 'SSL_CERT_FILE=%s\nCURL_CA_BUNDLE=%s\n' "$trust/bundle.pem" "$trust/bundle.pem" >> "$GITHUB_ENV"
+            printf 'directory=%s\n' "$trust" >> "$GITHUB_OUTPUT"
           fi
-          actors=("$WAYFOLK_TEST_ACTOR")
-          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            actors=(remote companion)
-          fi
+        env:
+          WAYFOLK_LLM_CA_PEM: ${{ vars.WAYFOLK_LLM_CA_PEM }}
+      - name: Verify the crafting bench through both actors
+        if: ${{ github.event_name == 'push' || inputs.scenario == 'bench' }}
+        run: |
+          source "$FORGE_ENV"
+          actors=("$TEST_ACTOR")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then actors=(remote companion); fi
           result=0
           for actor in "${actors[@]}"; do
-            echo "Real-model bench actor: $actor"
-            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$actor" wayfolk/scripts/test-bots model "$actor" || result=1
+            echo "Real-model actor: $actor, scenario: bench"
+            WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/bench/$actor" wayfolk/scripts/test-bots model "$actor" bench || result=1
           done
           exit "$result"
         env:
           FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
-          WAYFOLK_TEST_ACTOR: ${{ inputs.actor || 'remote' }}
-          WAYFOLK_LLM_BASE_URL: ${{ vars.WAYFOLK_LLM_BASE_URL || 'https://switchyard.mle.monofuel.dev/v1' }}
-          WAYFOLK_LLM_CA_PEM: ${{ vars.WAYFOLK_LLM_CA_PEM }}
-          WAYFOLK_LLM_MODEL: local
-          RESULTS_ROOT: ${{ github.workspace }}/results/gameplay
+      - name: Verify progression, private memory and interruption
+        if: ${{ !cancelled() && steps.model-trust.outcome == 'success' && (github.event_name == 'push' || inputs.scenario != 'bench') }}
+        run: |
+          source "$FORGE_ENV"
+          actors=("$TEST_ACTOR")
+          scenarios=("$TEST_SCENARIO")
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            actors=(remote companion)
+            scenarios=(iron pyramid diamonds memory reload)
+          fi
+          result=0
+          for scenario in "${scenarios[@]}"; do
+            for actor in "${actors[@]}"; do
+              echo "Real-model actor: $actor, scenario: $scenario"
+              WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/$scenario/$actor" wayfolk/scripts/test-bots model "$actor" "$scenario" || result=1
+            done
+          done
+          exit "$result"
+        env:
+          FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
+      - name: Remove the job trust bundle
+        if: ${{ always() && steps.model-trust.outputs.directory != '' }}
+        env:
+          TRUST_DIRECTORY: ${{ steps.model-trust.outputs.directory }}
+        run: rm -r -- "$TRUST_DIRECTORY"
       - if: always()
         uses: actions/upload-artifact@v3
         with: { name: model-results, path: "results/**/*.tsv", if-no-files-found: ignore }
