@@ -381,7 +381,7 @@ local function observeWheat()
   return mature, empty
 end
 
-local function chooseHomestead(logs, mature, empty)
+local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane)
   local balance=memory.get("storage_balance")
   if balance and balance.purpose~="worksite_timber" then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
@@ -400,14 +400,14 @@ local function chooseHomestead(logs, mature, empty)
     end
   end
   table.sort(carried)
-  local planks = storage.stock("wood", "_planks$",targets.planks or 32)
+  local planks = observedPlanks or storage.stock("wood", "_planks$",targets.planks or 32)
   local torches = storage.stock("stone", "^torch$",targets.torches or 32)
   local cobble = needsFurnace and storage.stock("stone", "^cobblestone$",8) or nil
   local fuel = storage.stock("metals", "coal$",targets.fuel or 8)
   local charcoal = 0
   local seeds = storage.stock("food", "^wheat_seeds$",targets.seeds or 8)
   local farm = memory.get("farm")
-  local cane=inspectSugarCane(memory.get("sugar_cane_patch"))
+  local cane=observedCane or inspectSugarCane(memory.get("sugar_cane_patch"))
   local wheatMet=storage.foodReserveMet("wheat")
   local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane") or false
   if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
@@ -773,17 +773,21 @@ local function observeBaseWork()
   local targets=memory.get("stock_targets") or {}
   local logTarget=targets.logs or 64
   local logs,reason=storage.stock("wood","_log$",logTarget,nil,true)
-  local mature,empty
-  if logs==nil then
-    -- Read supplies within reach before moving out of range to check timber.
+  local planks=storage.stock("wood","_planks$",targets.planks or 32,nil,true)
+  local mature,empty,cane
+  if logs==nil or planks==nil then
+    -- Keep nearby observations for this pass before either wood check walks.
     mature,empty=observeWheat()
+    cane=inspectSugarCane(memory.get("sugar_cane_patch"))
     storage.stock("stone","^torch$",targets.torches or 32,nil,true)
     storage.stock("metals","coal$",targets.fuel or 8,nil,true)
     storage.stock("food","^wheat_seeds$",targets.seeds or 8,nil,true)
-    logs,reason=storage.stock("wood","_log$",logTarget)
+    if mature and mature>0 then storage.foodReserveMet("wheat",true) end
+    if cane and cane.upper>0 then storage.foodReserveMet("sugar_cane",true) end
+    if logs==nil then logs,reason=storage.stock("wood","_log$",logTarget) end
   end
   local choice,timber
-  if logs~=nil then choice,reason,timber=chooseHomestead(logs,mature,empty) end
+  if logs~=nil then choice,reason,timber=chooseHomestead(logs,mature,empty,planks,cane) end
   storage.endStockSurvey()
   return logs,choice,reason,timber
 end

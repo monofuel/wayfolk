@@ -3674,11 +3674,11 @@ function storage.metalDelivery()
   end
 end
 
-function storage.foodReserveMet(item)
+function storage.foodReserveMet(item,nearOnly)
   local target=tonumber((memory.get("stock_targets") or {})[item]) or 128
   if target<=0 then return true end
   local reserved=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
   local needed=target+reserved
-  local stock=storage.stock("food","^"..item.."$",needed,true)
+  local stock=storage.stock("food","^"..item.."$",needed,true,nearOnly)
   return stock~=nil and stock>=needed
 end
