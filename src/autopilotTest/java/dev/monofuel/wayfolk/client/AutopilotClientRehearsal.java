@@ -34,6 +34,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREES=Boolean.getBoolean("wayfolk.autopilot.trees");
     private static final boolean TREE_PILLAR=Boolean.getBoolean("wayfolk.autopilot.treePillar");
     private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
+    private static final int WIDE_TABLES=Boolean.getBoolean("wayfolk.autopilot.testModel")?1:2;
     private static final boolean TREE_CANCEL=Boolean.getBoolean("wayfolk.autopilot.treeCancel");
     private static String acceptedKey;
     private static boolean shot, upperLogSelected;
@@ -80,9 +81,10 @@ public final class AutopilotClientRehearsal {
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
                 if(TREE_WIDE) {
                     check(count(Items.SPRUCE_LOG)==0&&count(Items.CRAFTING_TABLE)==0,"wood was pre-supplied");
-                    String request="Harvest four spruce logs and then make one crafting table";
+                    String request=WIDE_TABLES==1?"Harvest four spruce logs and then make one crafting table":
+                        "Harvest four spruce logs and then make two crafting tables";
                     if(Boolean.getBoolean("wayfolk.autopilot.testModel")) pilot.submit(request);
-                    else goal(request,"gather_and_craft","{items={{item='spruce_log',count=4},{item='crafting_table',count=1}},malformed=0}");
+                    else goal(request,"gather_and_craft","{items={{item='spruce_log',count=4},{item='crafting_table',count=2}},malformed=0}");
                     acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=95;return;
                 }
                 if(TREES || TREE_PILLAR) {
@@ -218,20 +220,21 @@ public final class AutopilotClientRehearsal {
                 if(!pilot.phase().equals("done")) return;
                 check(receipt.getAsJsonObject("tree").getAsJsonArray("cells").size()==4,"wide footprint was not retained");
                 var plan=receipt.getAsJsonArray("plan");
-                check(plan.get(0).getAsJsonObject().get("target").getAsInt()==4&&plan.get(1).getAsJsonObject().get("target").getAsInt()==1,"natural goal output changed");
+                check(plan.get(0).getAsJsonObject().get("target").getAsInt()==4&&plan.get(1).getAsJsonObject().get("target").getAsInt()==WIDE_TABLES,"natural goal output changed");
                 for(int x=8;x<=9;x++) for(int z=0;z<=1;z++) for(int y=64;y<=67;y++) {
                     check(MC.level.getBlockState(new BlockPos(x,y,z)).isAir(),"remaining trunk at "+x+","+y+","+z);
                 }
-                check(count(Items.SPRUCE_LOG)==15&&count(Items.CRAFTING_TABLE)==1,"sixteen pickups and one table were not conserved");
+                check(count(Items.SPRUCE_LOG)==16-WIDE_TABLES&&count(Items.CRAFTING_TABLE)==WIDE_TABLES,"sixteen pickups and the requested tables were not conserved");
                 check(MC.level.getBlockState(new BlockPos(12,64,-2)).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG),"nearby constructed log was cut");
                 check(count(Items.DIRT)==13&&!pilot.control.controlling(),"ground stock or return of control changed");
                 var activity=pilot.recentActivity();
                 check(!activity.isEmpty() && activity.size()<=8 && activity.get(0).equals(pilot.detail()),
                     "activity is unbounded or missing the final status");
-                check(activity.stream().filter(line->line.equals("Crafted 1 × crafting table.")).count()==1,
-                    "activity did not retain exactly one confirmed table craft");
-                check(activity.contains("Crafted 4 × spruce planks."),"activity lost the confirmed prerequisite craft");
-                Files.writeString(OUTPUT,"PASS whole four-column trunk with 16 survival cuts, exact four-log plus table goal, existing log marker and ground stock preserved, confirmed craft activity, "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"configured model interpretation":"controlled interpretation")+"\n"+String.join("\n",activity)+"\n"+pilot.view());
+                check(activity.stream().filter(line->line.equals("Crafted 1 × crafting table.")).count()==WIDE_TABLES,
+                    "activity did not retain each confirmed table craft exactly once");
+                check(activity.stream().filter(line->line.equals("Crafted 4 × spruce planks.")).count()==WIDE_TABLES,
+                    "activity lost a confirmed prerequisite craft");
+                Files.writeString(OUTPUT,"PASS four-column trunk with 16 survival cuts, exact four-log plus "+WIDE_TABLES+" table goal, existing log marker and ground stock preserved, confirmed craft activity, "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"configured model interpretation":"controlled interpretation")+"\n"+String.join("\n",activity)+"\n"+pilot.view());
                 pilot.open();stage=7;started=ticks;
             } else if(stage==92) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("whole tree on slope: "+pilot.detail()+" "+pilot.view());

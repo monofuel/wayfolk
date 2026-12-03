@@ -100,7 +100,7 @@ public final class Autopilot {
         initialize(); mc.setScreen(new AutopilotScreen());
     }
     private void recordActivity(String line) {
-        if(line.isBlank() || line.equals(activity.peekFirst())) return;
+        if(line.isBlank()) return;
         activity.addFirst(line);
         if(activity.size()>ACTIVITY_LIMIT) activity.removeLast();
     }
