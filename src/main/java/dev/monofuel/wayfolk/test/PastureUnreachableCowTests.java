@@ -12,4 +12,9 @@ public final class PastureUnreachableCowTests {
     public static void unreachableCowDoesNotPreventUsefulSpeciesWork(GameTestHelper h) throws java.io.IOException {
         PastureRequestTests.unreachableCow(h);
     }
+
+    @GameTest(template="empty16", timeoutTicks=20000, batch="pasture_population_at_limit")
+    public static void fullPastureDoesNotStartAnotherLure(GameTestHelper h) throws java.io.IOException {
+        PastureRequestTests.atPopulationLimit(h);
+    }
 }

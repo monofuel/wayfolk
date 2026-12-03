@@ -5367,6 +5367,7 @@ function pasture.gather(r)
       if pastureInside(p,a,true) and not pastureProtected(r,a) then present[a.type]=true;p.animals[a.uuid]={type=a.type} end
     end
     if not present[kind] then
+      if count>=6 then return false,'the secure pasture is at its modest population limit' end
       local candidate,finished
       candidate,observed,why,finished=pastureCandidate(r,kind,surveyed)
       if candidate and not goTo(candidate.x,candidate.z,3,600,nil,candidate.y) then
