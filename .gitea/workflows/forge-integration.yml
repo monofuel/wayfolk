@@ -6,7 +6,7 @@ on:
       suite:
         description: "Forge scenario group"
         type: choice
-        options: [remote, tree]
+        options: [remote, tree, restart]
         default: remote
 concurrency:
   group: forge-integration-${{ github.ref }}
