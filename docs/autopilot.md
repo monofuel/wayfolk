@@ -17,8 +17,9 @@ their own inventories, ownership, jobs and independent runtime.
 | Cancel task | End the goal; delayed model results cannot revive it. |
 | Hold V / Record voice | Record an explicit microphone turn, at most 30 seconds. |
 
-Key mappings are configurable under **Controls → Wayfolk**. The HUD shows who
-has control, the current phase and a brief actual status. The monitor does not
+Key mappings are configurable under **Controls → Wayfolk**. The upper-left
+panel shows who has control and what Autopilot is doing. The panel and monitor
+leave the hotbar visible. The monitor does not
 pause work, and cursor movement does not cancel it. Opening unrelated screens,
 disconnecting, dying or reaching low health pauses control.
 Reconnects and later model results never hand control back automatically.
@@ -38,7 +39,7 @@ microphone availability/driver conversion varies; typed goals remain available.
    walks to it and obtains the wood needed by the actual crafting recipe.
 4. Use F8 during the harvest to take over, then Resume task. Observe the logs
    and finished table in your real inventory.
-5. Open Thinking to see the accepted steps and inventory confirmations.
+5. Open Activity to see recent actions, confirmed crafting and the accepted steps.
    Add, replace or forget a personal note in Memories.
 
 The local player needs an ordinary reachable route and inventory space.
@@ -125,10 +126,10 @@ eight fresh diamonds by default, not an unrelated crafted item or old stock.
 Explicit quantities are retained across takeover and reconnect. Accessible
 materials and safe routes still determine whether the goal can finish.
 
-Task and Thinking reflect the accepted plan, real inventory observations and
-blockers. They do not fabricate reasoning text or a percentage. Physical
-steps begin only after interpretation. Slow configured reasoning is preserved;
-the monitor distinguishes model waiting from execution.
+Task shows what Autopilot is doing now. Activity lists the latest actions and
+blockers for the current goal, with crafted quantities confirmed by Minecraft.
+The short activity history is kept in memory for the current connection. The
+accepted plan and completed steps remain available after reconnect.
 
 Task checkpoints and personal notes are stored under
 `<gameDir>/wayfolk/autopilot/`, separate from companion state, keyed by the

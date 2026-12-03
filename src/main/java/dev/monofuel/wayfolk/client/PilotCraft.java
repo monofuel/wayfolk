@@ -127,4 +127,5 @@ final class PilotCraft {
     }
     long id() { return id; }
     String actor() { return actor; }
+    String output() { return output; }
 }

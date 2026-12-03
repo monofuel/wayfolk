@@ -7,7 +7,10 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.security.MessageDigest;
+import java.util.ArrayDeque;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.*;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.*;
@@ -21,6 +24,7 @@ import static dev.monofuel.wayfolk.client.nim.Wayfolk.*;
 /** Client host for the same Nim/Lua engine, isolated from server companions. */
 public final class Autopilot {
     public static final Autopilot INSTANCE=new Autopilot();
+    private static final int ACTIVITY_LIMIT=8;
     private final Minecraft mc=Minecraft.getInstance();
     public final PilotControl control=new PilotControl();
     private final ExecutorService io=Executors.newSingleThreadExecutor(r->{var t=new Thread(r,"Wayfolk Autopilot IO");t.setDaemon(true);return t;});
@@ -36,6 +40,7 @@ public final class Autopilot {
     private boolean aimed;
     private Path directory;
     private JsonObject view=new JsonObject();
+    private final ArrayDeque<String> activity=new ArrayDeque<>();
     private String notice="Enter a goal, then choose Let AI play.",draft="";
     private String fault="";
     private float forward,strafe;
@@ -52,19 +57,25 @@ public final class Autopilot {
     }
     public void draft(String value) { draft=value; }
     public JsonObject view() { return view; }
+    List<String> recentActivity() { return List.copyOf(activity); }
     public boolean ready() { return nativeReady && !actor.isEmpty(); }
+    private static JsonObject task(JsonObject view) {
+        var value=view.get("task");
+        return value!=null && value.isJsonObject()?value.getAsJsonObject():null;
+    }
     public String phase() {
         if(!fault.isEmpty()) return "blocked";
-        var task=view.get("task");
-        return task!=null && task.isJsonObject()?task.getAsJsonObject().get("phase").getAsString():"manual";
+        var task=task(view);
+        return task!=null?task.get("phase").getAsString():"manual";
     }
     public String detail() {
         if(!fault.isEmpty()) return fault;
-        var task=view.get("task");
-        return task!=null && task.isJsonObject()?task.getAsJsonObject().get("detail").getAsString():notice;
+        var task=task(view);
+        return task!=null?task.get("detail").getAsString():notice;
     }
     public String goal() {
-        var task=view.get("task"); return task!=null && task.isJsonObject()?task.getAsJsonObject().get("goal").getAsString():"No task yet";
+        var task=task(view);
+        return task!=null?task.get("goal").getAsString():"No task yet";
     }
     private static String hash(String s) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8))).substring(0,24); }
@@ -88,15 +99,32 @@ public final class Autopilot {
     public void open() {
         initialize(); mc.setScreen(new AutopilotScreen());
     }
+    private void recordActivity(String line) {
+        if(line.isBlank() || line.equals(activity.peekFirst())) return;
+        activity.addFirst(line);
+        if(activity.size()>ACTIVITY_LIMIT) activity.removeLast();
+    }
     private void refresh() {
         var latest=JsonParser.parseString(Wayfolk.pilotView(actor)).getAsJsonObject();
         if(!latest.equals(view)) Wayfolk.pilotCheckpoint(actor);
+        var previousTask=task(view);
+        var nextTask=task(latest);
+        if(nextTask!=null) {
+            boolean newTask=previousTask==null || !Objects.equals(previousTask.get("id"),nextTask.get("id"));
+            if(newTask) activity.clear();
+            if(newTask || !Objects.equals(previousTask.get("phase"),nextTask.get("phase")) ||
+                !Objects.equals(previousTask.get("detail"),nextTask.get("detail"))) {
+                recordActivity(nextTask.get("detail").getAsString());
+            }
+        }
         view=latest;
     }
     public void disconnected() {
         if(!ready()) return;
         pause("Disconnected. Your task is saved; Resume explicitly after joining.");
         Wayfolk.removeFolk(actor);actor="";worldKey="";writePending();
+        activity.clear();
+        view=new JsonObject();
         try { io.submit(()->{}).get(1,TimeUnit.SECONDS); }
         catch(InterruptedException e) { Thread.currentThread().interrupt(); }
         catch(ExecutionException|TimeoutException e) { notice="The last checkpoint write is still pending."; }
@@ -161,6 +189,7 @@ public final class Autopilot {
         if(mc.gameMode!=null) mc.gameMode.stopDestroyBlock();
         fault="Autopilot stopped safely before it could confirm the next action. Your task is retained; Resume rechecks it.";
         notice=fault;
+        recordActivity(fault);
         com.mojang.logging.LogUtils.getLogger().error("Autopilot action stopped",error);
     }
     public void cancel() { pause("Task cancelled."); if(ready()) { Wayfolk.pilotControl(actor,"cancel",""); refresh(); } }
@@ -198,6 +227,8 @@ public final class Autopilot {
         String key=server+"|"+mc.level.dimension().location()+"|"+mc.player.getUUID();
         if(!key.equals(worldKey) || mc.player.getId()!=entity || actor.isEmpty()) {
             if(!actor.isEmpty()) { pause("World or player changed. You have control."); Wayfolk.removeFolk(actor); writePending(); }
+            activity.clear();
+            view=new JsonObject();
             worldKey=key; entity=mc.player.getId(); actor="Pilot_"+hash(key);
             Wayfolk.addFolk(actor,entity);
             String error=Wayfolk.setPolicy(actor,policy);
@@ -214,7 +245,13 @@ public final class Autopilot {
         bridge.snapshot(++tick);
         if(craft!=null && control.controlling()) {
             JsonObject result=craft.tick(tick);
-            if(result!=null) { Wayfolk.queryResult(craft.id(),craft.actor(),result.toString()); craft=null; }
+            if(result!=null) {
+                Wayfolk.queryResult(craft.id(),craft.actor(),result.toString());
+                if(result.get("ok").getAsBoolean()) {
+                    recordActivity("Crafted "+result.get("count").getAsInt()+" × "+craft.output().replace('_',' ')+".");
+                }
+                craft=null;
+            }
             bridge.snapshot(tick);
         }
         if(container!=null && control.controlling()) {

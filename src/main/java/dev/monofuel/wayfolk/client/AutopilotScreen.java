@@ -8,6 +8,7 @@ import net.minecraft.network.chat.Component;
 
 /** Non-pausing monitor. Status comes from the actual native task record. */
 final class AutopilotScreen extends Screen {
+    private static final int HUD_HEIGHT=48;
     private final Autopilot pilot=Autopilot.INSTANCE;
     private EditBox entry;
     private int tab,left,top,panelWidth,panelHeight,selectedNote,entryY,scroll,bodyHeight;
@@ -15,12 +16,13 @@ final class AutopilotScreen extends Screen {
     private Button play,resume,record;
     AutopilotScreen() { super(Component.literal("Wayfolk Autopilot")); }
     @Override protected void init() {
-        panelWidth=Math.min(680,width-20); panelHeight=Math.min(380,height-16);
-        left=(width-panelWidth)/2; top=(height-panelHeight)/2; compact=panelWidth<360;
-        entryY=top+panelHeight-86;
+        int availableHeight=height-HUD_HEIGHT;
+        panelWidth=Math.min(680,width-20); panelHeight=Math.min(380,availableHeight-12);
+        left=(width-panelWidth)/2; top=(availableHeight-panelHeight)/2; compact=panelWidth<360;
+        entryY=top+panelHeight-72;
         int tabWidth=(panelWidth-40)/3;
         for(int i=0;i<3;i++) {
-            final int page=i; String label=new String[]{"Task","Thinking","Memories"}[i];
+            final int page=i; String label=new String[]{"Task","Activity","Memories"}[i];
             addRenderableWidget(Button.builder(Component.literal(label),b->{tab=page;scroll=0;rebuildWidgets();}).bounds(left+16+i*(tabWidth+4),top+30,tabWidth,18).build());
         }
         entry=new EditBox(font,left+16,entryY,panelWidth-32,20,Component.literal(tab==2?"Personal note":"Goal"));
@@ -59,7 +61,7 @@ final class AutopilotScreen extends Screen {
         return y+4;
     }
     @Override public void render(GuiGraphics g,int mouseX,int mouseY,float partial) {
-        g.fill(0,0,width,height,0xc20a1119);
+        g.fill(0,0,width,height-HUD_HEIGHT,0xc20a1119);
         g.fill(left,top,left+panelWidth,top+panelHeight,0xf0162430);
         g.fill(left,top,left+panelWidth,top+3,0xff66dfc2);
         String title=compact?"WAYFOLK / AI":"WAYFOLK / AUTOPILOT";
@@ -75,10 +77,12 @@ final class AutopilotScreen extends Screen {
             y=text(g,pilot.control.controlling()?"The AI controls your character; your cursor stays free. "+AutopilotEvents.TAKEOVER.getTranslatedKeyMessage().getString()+" takes control back.":"You have control. Choose a new goal or resume a paused task.",y,0xff9cabb9);
             if(PilotSpeech.INSTANCE.busy()) y=text(g,PilotSpeech.INSTANCE.status(),y,0xff9cabb9);
         } else if(tab==1) {
-            y=text(g,"Actual plan and observations",y,0xff66dfc2);
-            y=text(g,pilot.detail(),y,0xffd6e0e9);
+            var activity=pilot.recentActivity();
+            if(activity.isEmpty()) y=text(g,"No activity for this goal yet.",y,0xffc7d4df);
+            for(var event:activity) y=text(g,event,y,0xffd6e0e9);
             var task=pilot.view().get("task");
             if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("structure")) {
+                y=text(g,"Goal plan",y,0xff66dfc2);
                 var r=task.getAsJsonObject();var shape=r.getAsJsonObject("structure");
                 y=text(g,shape.get("width").getAsInt()+" × "+shape.get("depth").getAsInt()+" × "+shape.get("height").getAsInt()+" "+r.get("material").getAsString()+" "+shape.get("shape").getAsString(),y,0xffbdccd9);
                 if(r.has("structurePlan")) {
@@ -86,12 +90,12 @@ final class AutopilotScreen extends Screen {
                     y=text(g,plan.get("placed").getAsInt()+" / "+plan.getAsJsonArray("cells").size()+" placements confirmed",y,0xffbdccd9);
                 }
             } else if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("plan")) {
+                y=text(g,"Goal steps",y,0xff66dfc2);
                 for(var item:task.getAsJsonObject().getAsJsonArray("plan")) {
                     var step=item.getAsJsonObject();String line=step.get("count").getAsInt()+" "+step.get("item").getAsString();
                     y=text(g,line+(step.has("confirmed")?" — inventory confirmed":" — pending"),y,0xffbdccd9);
                 }
             }
-            y=text(g,"This is the execution plan, not a simulated reasoning stream. Waiting for the model means no physical work has started.",y,0xff9cabb9);
         } else {
             y=text(g,"Notes for this player, world and dimension",y,0xff66dfc2);
             var notes=pilot.view().get("memories");

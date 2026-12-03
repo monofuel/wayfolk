@@ -12,7 +12,7 @@ final class AutopilotOverlayScreen extends Screen {
     private int left,top,panelWidth;
     AutopilotOverlayScreen() { super(Component.literal("Autopilot controls")); }
     @Override protected void init() {
-        panelWidth=Math.min(310,width-16);left=8;top=height-102;
+        panelWidth=Math.min(310,width-16);left=8;top=8;
         int button=(panelWidth-24)/3;
         addRenderableWidget(Button.builder(Component.literal("Monitor"),b->Autopilot.INSTANCE.open()).bounds(left+8,top+72,button,20).build());
         addRenderableWidget(Button.builder(Component.literal("Take control"),b->Autopilot.INSTANCE.takeControl()).bounds(left+12+button,top+72,button,20).build());

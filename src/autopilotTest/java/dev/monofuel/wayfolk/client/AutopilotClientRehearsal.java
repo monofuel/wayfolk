@@ -121,7 +121,8 @@ public final class AutopilotClientRehearsal {
                 if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {
                     var feet=MC.player.blockPosition();
                     Files.writeString(Path.of("observed-feet.txt"),MC.player.position()+"\n"+new PilotWorld(MC).region((feet.getX()-2)+","+(feet.getY()-1)+","+(feet.getZ()-2)+","+(feet.getX()+2)+","+(feet.getY()+3)+","+(feet.getZ()+2)));
-                    stage=7;started=ticks;return;
+                    MC.setScreen(new AutopilotOverlayScreen());
+                    stage=6;started=ticks;return;
                 }
                 if(ACQUISITION) {
                     if(RESUME_GOALS) {
@@ -224,8 +225,14 @@ public final class AutopilotClientRehearsal {
                 check(count(Items.SPRUCE_LOG)==15&&count(Items.CRAFTING_TABLE)==1,"sixteen pickups and one table were not conserved");
                 check(MC.level.getBlockState(new BlockPos(12,64,-2)).is(net.minecraft.world.level.block.Blocks.SPRUCE_LOG),"nearby constructed log was cut");
                 check(count(Items.DIRT)==13&&!pilot.control.controlling(),"ground stock or return of control changed");
-                Files.writeString(OUTPUT,"PASS whole four-column trunk with 16 survival cuts, exact four-log plus table goal, existing log marker and ground stock preserved, "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"configured model interpretation":"controlled interpretation")+"\n"+pilot.view());
-                MC.stop();stage=99;
+                var activity=pilot.recentActivity();
+                check(!activity.isEmpty() && activity.size()<=8 && activity.get(0).equals(pilot.detail()),
+                    "activity is unbounded or missing the final status");
+                check(activity.stream().filter(line->line.equals("Crafted 1 × crafting table.")).count()==1,
+                    "activity did not retain exactly one confirmed table craft");
+                check(activity.contains("Crafted 4 × spruce planks."),"activity lost the confirmed prerequisite craft");
+                Files.writeString(OUTPUT,"PASS whole four-column trunk with 16 survival cuts, exact four-log plus table goal, existing log marker and ground stock preserved, confirmed craft activity, "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"configured model interpretation":"controlled interpretation")+"\n"+String.join("\n",activity)+"\n"+pilot.view());
+                pilot.open();stage=7;started=ticks;
             } else if(stage==92) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("whole tree on slope: "+pilot.detail()+" "+pilot.view());
                 var receipt=pilot.view().getAsJsonObject("task");
@@ -396,23 +403,37 @@ public final class AutopilotClientRehearsal {
     }
     @SubscribeEvent public static void rendered(TickEvent.RenderTickEvent event) {
         if(event.phase!=TickEvent.Phase.END) return;
-        if(stage==7 && ticks-started>15) {
+        if(stage==6 && ticks-started>15) {
+            checkHudClear();
+            photo("autopilot-driving-overlay.png");
+            Autopilot.INSTANCE.open();stage=7;started=ticks;
+        } else if(stage==7 && ticks-started>15) {
+            checkHudClear();
             photo("autopilot-complete-monitor.png");
             MC.options.guiScale().set(CORRECTIONS?2:3);MC.resizeDisplay();stage=8;started=ticks;
         } else if(stage==8 && ticks-started>15) {
+            checkHudClear();
             photo("autopilot-compact-monitor.png");
-            press("Thinking");stage=9;started=ticks;
+            press("Activity");stage=9;started=ticks;
         } else if(stage==9 && ticks-started>15) {
-            photo("autopilot-thinking.png");press("Memories");stage=10;started=ticks;
+            photo("autopilot-activity.png");press("Memories");stage=10;started=ticks;
         } else if(stage==10 && ticks-started>15) {
             photo("autopilot-memories.png");stage=11;started=ticks;
         } else if(stage==11 && ticks-started>20) {
             if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {
-                try {Files.writeString(Path.of("ui-rehearsal-result.txt"),"PASS Task/Thinking/Memories rendered at GUI scales2/3; no gameplay order or model request\n");}
+                try {Files.writeString(Path.of("ui-rehearsal-result.txt"),"PASS driving overlay and Task/Activity/Memories rendered with the hotbar area clear at the rehearsal sizes; no gameplay order or model request\n");}
                 catch(Exception e) {throw new IllegalStateException(e);}
             }
             System.out.println("AUTOPILOT REHEARSAL PASS");MC.stop();stage=99;
         }
+    }
+    private static void checkHudClear() {
+        int hudTop=MC.getWindow().getGuiScaledHeight()-48;
+        check(MC.screen.children().stream()
+            .filter(net.minecraft.client.gui.components.AbstractWidget.class::isInstance)
+            .map(net.minecraft.client.gui.components.AbstractWidget.class::cast)
+            .allMatch(widget->widget.getY()+widget.getHeight()+4<=hudTop),
+            "Autopilot controls overlap the vanilla hotbar area");
     }
     private static void press(String text) {
         MC.screen.children().stream().filter(c->c instanceof net.minecraft.client.gui.components.Button b && b.getMessage().getString().equals(text))
