@@ -56,6 +56,7 @@ storage.transfer=function(chest,item,direction,count)
 end
 approachContainer=function() return true end
 inspectBlock=function(x,y,z)
+  if x==2 and y==64 and z==2 then return {ok=true,block='crafting_table'} end
   local c=chestAt(x,y,z);if not c then return nil,'fixture source unavailable' end
   local names,items={},{}
   for item,count in pairs(c.items) do if count>0 then names[#names+1]=item end end

@@ -24,6 +24,7 @@ local function chestAt(x,y,z) for _,c in pairs(chests) do if c.x==x and c.y==y a
 -- These fixture source maps contain explicitly plain items. Model the actual
 -- bridge's slot/custom fields; absent production metadata remains unknown.
 inspectBlock=function(x,y,z)
+  if x==2 and y==64 and z==2 then return {ok=true,block='crafting_table'} end
   local c=chestAt(x,y,z);if not c then return nil,'fixture source unavailable' end
   local names,items={},{}
   for item,count in pairs(c.items) do if count>0 then names[#names+1]=item end end
