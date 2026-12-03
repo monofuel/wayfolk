@@ -1823,9 +1823,9 @@ end
 -- Prepare only ordinary wood fuel, preserving named stock and other accepted
 -- work. Conversion uses the live recipe and existing filtered recipe executor,
 -- never the generic craft action that may consume a named log.
-function storage.prepareWoodFuel(fuel,count)
+function storage.prepareWoodFuel(fuel,count,key)
   local function fetch(item,wanted)
-    local have,why=storage.smeltAvailable(item)
+    local have,why=storage.smeltAvailable(item,key)
     if have==nil then return nil,why end
     if wanted>8 then return have,"wood fuel needs a larger material batch" end
     for _=1,8 do
@@ -1833,7 +1833,7 @@ function storage.prepareWoodFuel(fuel,count)
       local before=crafting.plainCount(item)
       local _,moved,reason=storage.fetchSmeltInput({item},wanted-have,"wood")
       if not moved or moved<=0 then return have,reason end
-      local after,error=storage.smeltAvailable(item)
+      local after,error=storage.smeltAvailable(item,key)
       if after==nil then return nil,error end
       -- Filling the retained floor is real ordinary transfer progress even
       -- while none of it may be burned yet. The existing eight-pass cap stays.
@@ -1847,7 +1847,7 @@ function storage.prepareWoodFuel(fuel,count)
   if have==nil then return false,why end
   if have>=count then return true end
   local logItem=fuel:gsub("_planks$","_log")
-  local logs,error=storage.smeltAvailable(logItem)
+  local logs,error=storage.smeltAvailable(logItem,key)
   if logs==nil then return false,error end
   local observation,reason=lookupRecipe(fuel,{logItem})
   if not observation or observation.complete==false or observation.remainders_reported~=true then
@@ -1867,11 +1867,42 @@ function storage.prepareWoodFuel(fuel,count)
     return false,error or reason or "need ordinary unreserved wood or coal for smelting"
   end
   if (plan.use[logItem] or 0)>8 then return false,"wood fuel needs a larger material batch" end
-  local ok,why=crafting.make(fuel,countItem("^"..fuel.."$")+plan.batches*plan.output_count,plan,{})
+  local floor=key and function(item)
+    return math.max(storage.reserved(item),storage.metalRetained(item,key))
+  end
+  local ok,why=crafting.make(fuel,countItem("^"..fuel.."$")+plan.batches*plan.output_count,plan,{},nil,key,floor,key~=nil)
   if not ok then return false,why end
-  local available,why=storage.smeltAvailable(fuel)
+  local available,why=storage.smeltAvailable(fuel,key)
   if available==nil then return false,why end
   return available>=count,available<count and "need ordinary unreserved wood fuel" or nil
+end
+
+local fuelWoods={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,mangrove=true,cherry=true,bamboo=true}
+
+function storage.fieldWoodFuel(amount,supplies,key)
+  local observed,why=tools.observe()
+  if not observed then return nil,nil,why end
+  local seen,fuels={},{}
+  local function consider(item)
+    local species=item:match("^([a-z_]+)_log$") or item:match("^([a-z_]+)_planks$")
+    if species and fuelWoods[species] and not seen[species] then
+      seen[species]=true
+      fuels[#fuels+1]=species.."_planks"
+    end
+  end
+  for _,stack in ipairs(inventory) do
+    local meta=tools.carried(stack)
+    if meta and meta.custom==false then consider(stack.item) end
+  end
+  for item,supply in pairs(supplies) do if supply.count>0 then consider(item) end end
+  table.sort(fuels)
+  for _,fuel in ipairs(fuels) do
+    local count=math.ceil(amount/storage.furnaceFuelUnits(fuel))
+    local ok,reason=storage.prepareWoodFuel(fuel,count,key)
+    if ok then return fuel,count end
+    why=reason or why
+  end
+  return nil,nil,why or "need ordinary unreserved fuel for the field furnace"
 end
 
 function storage.census(ordinaryOnly)

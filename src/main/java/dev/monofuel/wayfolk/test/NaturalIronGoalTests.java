@@ -22,11 +22,24 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class NaturalIronGoalTests {
     @GameTest(template = "empty64x16", timeoutTicks = 5200)
     public static void privateIronPickBuildsStationsAndMinesItsIron(GameTestHelper h) {
+        privateIronPick(h, true);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 5200, batch = "natural_iron_wood_fuel")
+    public static void privateIronPickPreparesFuelFromHarvestedWood(GameTestHelper h) {
+        privateIronPick(h, false);
+    }
+
+    private static void privateIronPick(GameTestHelper h, boolean suppliedFuel) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
-        for (int x = 0; x <= 22; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+        for (int x = 0; x <= 22; x++) for (int z = 0; z < 16; z++) {
+            h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+            // The template can sit in terrain with existing water above its floor.
+            for (int y = 1; y <= 5; y++) h.setBlock(x, y, z, Blocks.AIR);
+        }
         var vein = List.of(new BlockPos(9, 2, 3), new BlockPos(10, 2, 3), new BlockPos(11, 2, 3));
         var quarry = new ArrayList<BlockPos>();
         for (int x = 3; x <= 14; x++) for (int z = 2; z <= 3; z++) for (int y = 1; y <= 2; y++) {
@@ -66,7 +79,7 @@ public class NaturalIronGoalTests {
         personal.setHoverName(Component.literal("Keep named stone"));
         inventory.setItem(0, personal.copy());
         inventory.setItem(1, new ItemStack(Items.OAK_SAPLING));
-        inventory.setItem(2, new ItemStack(Items.COAL));
+        if (suppliedFuel) inventory.setItem(2, new ItemStack(Items.COAL));
         inventory.setItem(3, new ItemStack(Items.GOLD_INGOT, 2));
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
@@ -121,8 +134,9 @@ public class NaturalIronGoalTests {
                 var coordinates = WayfolkTests.lua(name, """
                     local b=storage.metalBatch('2:iron_pickaxe')
                     local f=b and b.owner==2 and b.inputRemaining==0 and b.remaining==3 and b.fuelRemaining==0 and b.furnace
+                    if f then assert(b.fuel=='%s' and b.fuelCount==%d,'wrong keyed field fuel') end
                     return f and (f.x..','..f.y..','..f.z)
-                    """).split(",");
+                    """.formatted(suppliedFuel ? "coal" : "oak_planks", suppliedFuel ? 1 : 2)).split(",");
                 if (coordinates.length == 3) {
                     var p = new BlockPos(Integer.parseInt(coordinates[0]), Integer.parseInt(coordinates[1]),
                         Integer.parseInt(coordinates[2]));
@@ -155,13 +169,16 @@ public class NaturalIronGoalTests {
                 local r=rows[2];local output=r.outputs[1]
                 local f=output.fieldFurnace.cell
                 return #rows==2 and rows[1].retryClock==memory.get('fixture_other_deadline')
+                  and rows[1].outputs[1].ingredientReserve.gold_ingot==2
                   and r.actor=='%s' and r.recipient=='%s' and r.source.text=='%s'
                   and output.item=='iron_pickaxe' and output.count==1 and output.delivered==1
                   and f.x==%d and f.y==%d and f.z==%d
                   and not storage.metalBatch('2:iron_pickaxe') and not memory.get('metal_batch') and not memory.get('__transfer')
-                """.formatted(actor, actor, message, oven.getX(), oven.getY(), oven.getZ()))), "original private goal or durable custody changed");
+                """.formatted(actor, actor, message,
+                    oven.getX(), oven.getY(), oven.getZ()))), "original private goal or durable custody changed");
             org.slf4j.LoggerFactory.getLogger("WayfolkNaturalIron").info(
-                "PASS original private iron pick used eleven fresh stone, three fresh ore and its field stations across reload");
+                "PASS original private iron pick used eleven fresh stone, three fresh ore and {} across reload",
+                suppliedFuel ? "one supplied coal" : "two planks from harvested timber");
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
             h.succeed();

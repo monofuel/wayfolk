@@ -4469,7 +4469,7 @@ function storage.metalTransfer(operation,target,item,direction,count,slot,fromSl
       inputRemaining=batch.inputRemaining or 0,fuelRemaining=batch.fuelRemaining or 0,delivered=delivered},fromSlot,true,verify)
 end
 
-local function metalRetained(item,key)
+function storage.metalRetained(item,key)
   local retained=storage.requestedOutstanding(item,true)
   if key then retained=retained-metalHeld(storage.metalBatch(key),item)+storage.workshopReserved(item) end
   return retained
@@ -4480,7 +4480,7 @@ function storage.smeltAvailable(item,key)
   if not observed then return nil,reason end
   local plain=mining.plainCount(item)
   if plain==nil then return nil,"carried metal metadata is unavailable" end
-  return math.max(0,plain-metalRetained(item,key))
+  return math.max(0,plain-storage.metalRetained(item,key))
 end
 
 function storage.depositMetal(operation,target,item,count,slot,key)
@@ -4604,7 +4604,7 @@ function storage.fieldMetalRecipe(output,limit,supplies,key)
     if carried==nil then return nil,why end
     local shared=(supplies[item] or {}).count or 0
     if carried<count and shared>0 then
-      local retained=metalRetained(item,key)
+      local retained=storage.metalRetained(item,key)
       local plain=mining.plainCount(item)
       local keep=math.max(0,retained-plain)
       if shared<=keep then return carried end
@@ -4628,16 +4628,19 @@ function storage.fieldMetalRecipe(output,limit,supplies,key)
   end
   if not item then return nil,why or "need ordinary unreserved raw metal for the field furnace" end
   amount=math.min(limit,amount)
+  local function batch(fuel,need)
+    return {input=item,output=output,inputRemaining=amount,remaining=0,
+      fuel=fuel,fuelCount=need,fuelRemaining=need,collected=0}
+  end
   for _,fuel in ipairs({"coal","charcoal"}) do
     local need=math.ceil(amount/storage.furnaceFuelUnits(fuel))
     local n,why=available(fuel,need)
     if n==nil then return nil,why end
-    if n>=need then
-      return {input=item,output=output,inputRemaining=amount,remaining=0,
-        fuel=fuel,fuelCount=need,fuelRemaining=need,collected=0}
-    end
+    if n>=need then return batch(fuel,need) end
   end
-  return nil,"need ordinary unreserved coal or charcoal to run the field furnace"
+  local fuel,need,blocked=storage.fieldWoodFuel(amount,supplies,key)
+  if fuel then return batch(fuel,need) end
+  return nil,blocked
 end
 
 jobs.registerTransfer("metal",function(receipt,moved)
