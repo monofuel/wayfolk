@@ -204,6 +204,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_pasture_unreachable/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_mining_approach/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_rehearsal/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
