@@ -2052,12 +2052,18 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   if table.concat(a.step.patterns or {},',')~=table.concat(patterns,',') then
     a.step.patterns=patterns;persist(request)
   end
+  local exposedStone=a.step.item=='cobblestone'
   -- Preparing materials must not quarry the same accepted structure after
   -- an interruption. These are its existing exact planned cells, not a new
   -- exclusion radius or an invented claim about nearby land.
   a.reservedBlocks={}
   for _,cell in ipairs(request.portal and request.portal.cells or request.structurePlan and request.structurePlan.cells or {}) do
     a.reservedBlocks[cell.x..','..cell.y..','..cell.z]=true
+  end
+  if key=='stationStone' then
+    for _,p in ipairs({output.station.cell,output.station.stand}) do
+      a.reservedBlocks[math.floor(p.x)..','..(math.floor(p.y+.05)-1)..','..math.floor(p.z)]=true
+    end
   end
   local function save() persist(request) end
   local function move(...) return goalSkills.walk(a,save,goTo,...) end
@@ -2083,22 +2089,22 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     if not ok then return false,why or 'the known resource trip re-entry is blocked' end
     a.search.workHops=0;a.trip=nil;save()
   end
-  -- A tool's own ingredient search can use/fetch a suitable tool, but cannot
-  -- replace its enclosing recipe with a recursive second tool recipe.
-  local toolInputs=key=='toolAcquisition'
-  local function prepare(harvest) return mining.prepareTool(harvest,not toolInputs) end
+  -- Prerequisite stone can use or fetch a tool without starting a nested tool recipe.
+  local existingToolOnly=key=='toolAcquisition' or key=='stationStone'
+  local function prepare(harvest) return mining.prepareTool(harvest,not existingToolOnly) end
   -- A tool prerequisite may have walked away from the observed ore before
   -- yielding. Settle its owned recipe/return before re-entering that approach.
   local _,pending=jobs.toolPreparation()
-  if pending and not toolInputs then
+  if pending and not existingToolOnly then
     local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade)
     if not ok then return false,why end
   end
   local function matches(seen,p,selecting)
+    if exposedStone and ((selecting and seen.visible~=true) or
+        settlement.protected({x0=p.x,x1=p.x,z0=p.z,z1=p.z})) then return false end
     if structureStone then
       local b=request.structurePlan.bounds
-      if (selecting and seen.visible~=true) or (p.x>=b[1] and p.x<=b[4] and p.z>=b[3] and p.z<=b[6]) or
-          settlement.protected({x0=p.x,x1=p.x,z0=p.z,z1=p.z}) then return false end
+      if p.x>=b[1] and p.x<=b[4] and p.z>=b[3] and p.z<=b[6] then return false end
     end
     return goalSkills.resourceMatches(a.step.item,seen,true)
   end
@@ -2138,7 +2144,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
     local advanced,reason,state
     local dig=a.search.dig
     local committed=dig and (dig.cells or dig.pending or (dig.steps or 0)>0)
-    local triedAccess=not structureStone and (committed or (a.search.flatHops or 0)>=2)
+    local triedAccess=not exposedStone and (committed or (a.search.flatHops or 0)>=2)
     if triedAccess and (a.search.workHops or 0)<mining.explore.hops then
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
       dig=a.search.dig
@@ -2163,7 +2169,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
       if reason=='segment' then return endTrip() end
       if state=='exhausted' then return endTrip(true) end
       if state=='unknown' then return false,reason end
-      if not triedAccess and not structureStone then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
+      if not triedAccess and not exposedStone then advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move) end
       if reason=='segment' then return endTrip() end
       if not advanced then return false,reason or why end
     end
@@ -3000,6 +3006,8 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     return goalSkills.craftOrdinaryTool(item,true)
   end
   local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),true)
+  local fieldUpgrade=item=='stone_pickaxe' and request and request.kind=='craft' and not memory.get('house')
+  if fieldUpgrade and not (available.cobblestone and available.cobblestone>0) then candidates[#candidates+1]='cobblestone' end
   if #candidates>crafting.maxCandidates then return false,'too many tool ingredient alternatives to verify' end
   local observed,why=lookupRecipe(item,candidates)
   if not observed or observed.complete==false or observed.remainders_reported~=true then
@@ -3064,6 +3072,12 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     for _,part in ipairs(recipe.missing or {}) do
       local names={}
       for name in pairs(part.accepted) do if mining.kinds[name] then names[#names+1]=name end end
+      if fieldUpgrade and part.accepted.cobblestone and mining.carriedTool(mining.prospectTools) then
+        local projected={}
+        for name,n in pairs(available) do projected[name]=n end
+        projected.cobblestone=(projected.cobblestone or 0)+part.count
+        if crafting.chain(recipe,projected,candidates,item) then names[#names+1]='cobblestone' end
+      end
       table.sort(names)
       if names[1] then
         work.reserve={}
@@ -3344,6 +3358,9 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
       work.furnace=station.cell;station.pending=nil;reserve()
       return true
     end
+    local function quarry(count)
+      return goalSkills.acquireResource(request,work,'cobblestone',count,persist,'stationStone')
+    end
     local c=station.cell
     if not work.furnace and station.pending then
       local seen=inspectBlock(c.x,c.y,c.z)
@@ -3355,6 +3372,10 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
       end
     end
     if not work.furnace then
+      if work.stationStone and not work.stationStone.returned then
+        local ok,why=quarry(0)
+        if not ok then return fail(why) end
+      end
       if fieldStationGround(c)~=station.floor then return fail('the retained field furnace site changed') end
       local have=tools.observe() and crafting.plainCount('furnace')
       if type(have)~='number' then return fail('ordinary furnace inventory is unavailable') end
@@ -3366,9 +3387,18 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
         end
         for name,s in pairs(supplies) do budget[name]=(budget[name] or 0)+s.count end
         for name,n in pairs(budget) do budget[name]=math.max(0,n-retained(name)) end
-        local chain=goalSkills.recipePlan('furnace',1,budget)
+        local chain,_,_,_,plan=goalSkills.recipePlan('furnace',1,budget)
         local step=chain and #chain==1 and chain[1]
-        if not step or step.gather then return fail('the field furnace needs ordinary unreserved recipe materials') end
+        if not step or step.gather then
+          local gap=plan and not plan.incomplete and #plan.missing==1 and plan.missing[1]
+          if work.stationStone or not gap or not gap.accepted.cobblestone or gap.count>8 or not mining.carriedTool(mining.prospectTools) then
+            return fail('the field furnace needs ordinary unreserved recipe materials')
+          end
+          reserve({cobblestone=(plan.use.cobblestone or 0)+gap.count})
+          local ok,why=quarry(gap.count)
+          if not ok then return fail(why) end
+          return goalSkills.fieldMetalInputs(request,output,storage.census(true),persist)
+        end
         local ok
         ok,why=goalSkills.makeRequestRecipe(request,output,'furnace',countItem('^furnace$')+1,step,supplies,reserve,persist,retained)
         if not ok then return fail(why) end

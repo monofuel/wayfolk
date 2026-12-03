@@ -30,8 +30,9 @@ inspectBlock=function() return {block=fixtureBroken and 'air' or 'obsidian',ore=
 mining.spots=function() return {{x=2,y=64,z=2,aimY=65.5},{x=3,y=64,z=2,aimY=65.5}} end
 lookAt=function() end
 lookingAt=function() return simX==3.5 and simZ==2.5 end
-mining.breakBlock=function()
+mining.breakBlock=function(_,_,_,_,_,_,_,_,_,beforeSwing)
  assert(lookingAt(3,65,3),'committed a target from the occluded actual standing pose')
+ assert(beforeSwing(1),'the selected plain tool slot must be bound before the break')
  fixtureBroken=true;fixtureInv[2].damage=fixtureInv[2].damage+1;return true
 end
 mining.collect=function() assert(fixtureBroken);fixtureInv[1].count=3 end

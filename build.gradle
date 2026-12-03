@@ -218,6 +218,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_structure_bootstrap/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_natural_iron_goal/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_bench_timber/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {

@@ -1,0 +1,170 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_natural_iron_goal")
+@PrefixGameTestTemplate(false)
+public class NaturalIronGoalTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 5200)
+    public static void privateIronPickBuildsStationsAndMinesItsIron(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        for (int x = 0; x <= 22; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+        var vein = List.of(new BlockPos(9, 2, 3), new BlockPos(10, 2, 3), new BlockPos(11, 2, 3));
+        var quarry = new ArrayList<BlockPos>();
+        for (int x = 3; x <= 14; x++) for (int z = 2; z <= 3; z++) for (int y = 1; y <= 2; y++) {
+            var cell = new BlockPos(x, y, z);
+            if (vein.contains(cell)) h.setBlock(cell, Blocks.IRON_ORE);
+            else {
+                h.setBlock(cell, Blocks.STONE);
+                quarry.add(cell);
+            }
+        }
+        var root = new BlockPos(11, 1, 9);
+        for (int y = 0; y < 4; y++) h.setBlock(root.above(y), Blocks.OAK_LOG);
+        for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
+            if (x != 0 || z != 0) h.setBlock(root.offset(x, 3, z), Blocks.OAK_LEAVES);
+        }
+        h.setBlock(root.above(4), Blocks.OAK_LEAVES);
+        var destination = new BlockPos(5, 1, 11);
+        h.setBlock(destination, Blocks.CHEST);
+        var owner = NewOwnerWoodTests.player(h, "NaturalIron", new BlockPos(4, 1, 12));
+        String actor = owner.getUUID().toString();
+        String message = "Make one iron pickaxe and put it in shared storage.";
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
+            survival.poll=function() end
+            local normalDecide=decide
+            decide=function(key,instructions,options)
+              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
+              elseif key:match('^intent:') then
+                assert(options.craft_items)
+                on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=1}}})
+              else return normalDecide(key,instructions,options) end
+              return true
+            end
+            """);
+        var folk = Folks.get(name);
+        var inventory = folk.getInventory();
+        var personal = new ItemStack(Items.COBBLESTONE, 8);
+        personal.setHoverName(Component.literal("Keep named stone"));
+        inventory.setItem(0, personal.copy());
+        inventory.setItem(1, new ItemStack(Items.OAK_SAPLING));
+        inventory.setItem(2, new ItemStack(Items.COAL));
+        inventory.setItem(3, new ItemStack(Items.GOLD_INGOT, 2));
+        h.runAfterDelay(3, () -> {
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, "tools", destination) + """
+                local deadline=wallClock()+2400
+                memory.set('fixture_other_deadline',deadline)
+                memory.set('request_sequence',1)
+                memory.set('requests',{{id=1,kind='craft',status='blocked',blockedAt=tick,
+                  retryAt=tick+48000,retryClock=deadline,retryClockTick=tick+48000,
+                  outputs={{item='golden_sword',count=1,ingredientReserve={gold_ingot=2}}}}})
+                """);
+            var ore = h.absolutePos(vein.get(0));
+            var stone = h.absolutePos(new BlockPos(8, 2, 3));
+            WayfolkTests.lua(name, """
+                jobs.register('fixture_natural_iron_observation',function()
+                  local home={x=me.x,y=me.y,z=me.z}
+                  local reached=goTo(%s,%s,.2,200,nil,%s)
+                  local ore=reached and inspectBlock(%d,%d,%d)
+                  local stone=reached and inspectBlock(%d,%d,%d)
+                  local observed=ore and ore.visible and goalSkills.resourceMatches('raw_iron',ore,true)
+                    and stone and stone.visible and goalSkills.resourceMatches('cobblestone',stone,true)
+                  local returned=goTo(home.x,home.z,.2,200,nil,home.y)
+                  memory.set('fixture_natural_iron_observed',observed and returned and true or false)
+                  return true
+                end)
+                jobs.start('fixture_natural_iron_observation',{})
+                """.formatted(ore.getX()+.5, ore.getZ()+2.5, ore.getY()-1,
+                    ore.getX(), ore.getY(), ore.getZ(), stone.getX(), stone.getY(), stone.getZ()));
+        });
+        boolean[] sent = {false};
+        int[] generation = {-1};
+        BlockPos[] furnace = {null};
+        h.onEachTick(() -> {
+            if (!sent[0]) {
+                var proof = WayfolkTests.lua(name, "local v=memory.get('fixture_natural_iron_observed');return v==nil and 'pending' or tostring(v)");
+                if (proof.equals("pending") || proof.equals("error: no snapshot yet")) return;
+                h.assertTrue(proof.equals("true"), "iron and stone must both be ordinarily visible on the reached face");
+                ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, actor);
+                sent[0] = true;
+                return;
+            }
+            var phase = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
+            long stoneCuts = quarry.stream().filter(p -> h.getBlockState(p).isAir()).count();
+            long ironCuts = vein.stream().filter(p -> h.getBlockState(p).isAir()).count();
+            if (phase.equals("blocked")) h.fail("private iron pick blocked: " + WayfolkTests.lua(name, """
+                local r=memory.get('requests')[2];return r.error..'; '..tostring(r.outputs[1].preparationBlocker)
+                """) + "; quarry cuts=" + stoneCuts + "; iron cuts=" + ironCuts +
+                "; table site=" + h.getBlockState(new BlockPos(7, 1, 7)) +
+                "; support=" + h.getBlockState(new BlockPos(7, 0, 7)));
+            if (generation[0] < 0) {
+                var coordinates = WayfolkTests.lua(name, """
+                    local b=storage.metalBatch('2:iron_pickaxe')
+                    local f=b and b.owner==2 and b.inputRemaining==0 and b.remaining==3 and b.fuelRemaining==0 and b.furnace
+                    return f and (f.x..','..f.y..','..f.z)
+                    """).split(",");
+                if (coordinates.length == 3) {
+                    var p = new BlockPos(Integer.parseInt(coordinates[0]), Integer.parseInt(coordinates[1]),
+                        Integer.parseInt(coordinates[2]));
+                    if (h.getLevel().getBlockEntity(p) instanceof FurnaceBlockEntity block &&
+                        block.getItem(0).is(Items.RAW_IRON) && block.getItem(0).getCount() == 3 && block.getItem(2).isEmpty()) {
+                        furnace[0] = p;
+                        generation[0] = ReloadCoordinator.generation();
+                        server.saveEverything(true, false, true);
+                        h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "smelting reload did not start");
+                        return;
+                    }
+                }
+            }
+            if (generation[0] >= 0 && !WayfolkTests.reloaded(h, folk, generation[0])) return;
+            if (!phase.equals("done")) return;
+            h.assertTrue(generation[0] >= 0 && ironCuts == 3 && stoneCuts == 11,
+                "expect actual three ore and eleven ordinary stone cuts with an in-flight furnace reload");
+            h.assertBlockPresent(Blocks.OAK_SAPLING, root);
+            h.assertBlockPresent(Blocks.CRAFTING_TABLE, new BlockPos(7, 1, 7));
+            var oven = furnace[0];
+            h.assertTrue(h.getLevel().getBlockEntity(oven) instanceof FurnaceBlockEntity block &&
+                block.getItem(0).isEmpty() && block.getItem(2).isEmpty(),
+                "the same physical furnace must finish cooking and give up its output");
+            h.assertTrue(WayfolkTests.stored(h, destination, Items.IRON_PICKAXE) == 1 &&
+                ItemStack.matches(inventory.getItem(0), personal) && WayfolkTests.count(name, Items.GOLD_INGOT) == 2 &&
+                WayfolkTests.count(name, Items.COAL) == 0,
+                "original pick delivery or reserved and named stock changed");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local rows=memory.get('requests')
+                local r=rows[2];local output=r.outputs[1]
+                local f=output.fieldFurnace.cell
+                return #rows==2 and rows[1].retryClock==memory.get('fixture_other_deadline')
+                  and r.actor=='%s' and r.recipient=='%s' and r.source.text=='%s'
+                  and output.item=='iron_pickaxe' and output.count==1 and output.delivered==1
+                  and f.x==%d and f.y==%d and f.z==%d
+                  and not storage.metalBatch('2:iron_pickaxe') and not memory.get('metal_batch') and not memory.get('__transfer')
+                """.formatted(actor, actor, message, oven.getX(), oven.getY(), oven.getZ()))), "original private goal or durable custody changed");
+            org.slf4j.LoggerFactory.getLogger("WayfolkNaturalIron").info(
+                "PASS original private iron pick used eleven fresh stone, three fresh ore and its field stations across reload");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+}
