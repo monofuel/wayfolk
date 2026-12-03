@@ -405,13 +405,19 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   local cobble = needsFurnace and storage.stock("stone", "^cobblestone$",8) or nil
   local fuel = storage.stock("metals", "coal$",targets.fuel or 8)
   local charcoal = 0
-  local seeds = storage.stock("food", "^wheat_seeds$",targets.seeds or 8)
   local farm = memory.get("farm")
+  local expansion = memory.get("farm_expansion")
+  local expanding = farm ~= nil and expansion ~= nil and expansion.state == "reserved"
   local cane=observedCane or inspectSugarCane(memory.get("sugar_cane_patch"))
   local wheatMet=storage.foodReserveMet("wheat")
   local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane") or false
   if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
   -- An incomplete wheat survey only rules out work that depends on it.
+  if mature==nil then mature,empty=observeWheat() end
+  -- Retain the crop observations before walking for seeds. When the field is
+  -- fully planted and wheat stock is sufficient, a seed count is optional.
+  local seedSurveyOnly = mature~=nil and empty==0 and wheatMet and not expanding
+  local seeds = storage.stock("food", "^wheat_seeds$",targets.seeds or 8,nil,seedSurveyOnly)
   if mature==nil then mature,empty=observeWheat() end
   memory.set("base_facts", "Observed shared supply lower bounds: " .. logs .. " logs, " .. tostring(planks) ..
     " planks and " .. tostring(torches) .. " stored torches. " ..
@@ -428,8 +434,6 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   if options.farm and (seeds or 0) < (targets.seeds or 8) then
     options.farm = options.farm .. "; replenish the shared seed reserve toward " .. (targets.seeds or 8)
   end
-  local expansion = memory.get("farm_expansion")
-  local expanding = farm ~= nil and expansion ~= nil and expansion.state == "reserved"
   if mature and (expanding or (not foodBlocked and not wheatMet and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3)) then
     options.expand_farm = "enlarge the fully planted wheat farm by up to two rows on open sides using shared seeds; " ..
       "preserve roads, buildings, water, torches and other plants"
