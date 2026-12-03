@@ -133,5 +133,55 @@ for observed in ["true", "false", "null"]:
   doAssert interactions==(if observed=="false": 1 else: 0)
   doAssert evalLua("Wayfarer", "tostring(doorResult)")==(if observed=="false": "true" else: "false")
   doorTick+=20
+
+for delayed in ["clear", "inspect", "aim"]:
+  let code = "local delayed='" & delayed & "'\n" & """
+local started=false
+local realLook,realMove=lookAt,move
+clearableAhead=function() if delayed=='clear' then return 0,64,1 end end
+mineAt=function(x,y,z,timeout)
+  clearBudget=timeout
+  waitTicks(5)
+  return true
+end
+inspectBlock=function()
+  doorReads=(doorReads or 0)+1
+  if delayed=='inspect' then waitTicks(5) end
+  if delayed=='aim' then waitTicks(2) end
+  return {block='spruce_door',open=false}
+end
+lookAt=function(...)
+  if tick>=expires then lateLook=tick end
+  return realLook(...)
+end
+move=function(...)
+  if tick>=expires then lateMove=tick end
+  return realMove(...)
+end
+interactBlock=function()
+  openedAt=tick
+  return {open=true}
+end
+function update()
+  if not started then
+    started=true
+    task('bounded_walk',function()
+      expires=tick+3
+      return goTo(0,4,0.2,3,64)
+    end)
+  end
+  tasks.step()
+end
+function on_task_done(_,ok) done=ok end
+"""
+  doAssert setPolicy("Wayfarer",code)==""
+  for _ in 0..12:
+    world.write(HeaderTick,doorTick)
+    inc doorTick
+    policy.tick(world,actions)
+  let proof=evalLua("Wayfarer","return tostring(done)..'/'..tostring(openedAt)..'/'..tostring(lateLook)..'/'..tostring(lateMove)..'/'..tostring(clearBudget or doorReads)")
+  let expected=if delayed=="clear":"false/nil/nil/nil/3" else:"false/nil/nil/nil/1"
+  doAssert proof==expected,delayed & " started a door or movement action after the original deadline: " & proof
+  echo "PASS unchanged walking deadline after ",delayed
 policy.shutdown()
 removeDir(dir)

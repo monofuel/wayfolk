@@ -82,8 +82,9 @@ function clearableAhead()
 end
 
 local doorAt = -math.huge
-function openDoorAhead()
-  if tick - doorAt < 20 then return false end
+function openDoorAhead(deadline)
+  deadline=deadline or math.huge
+  if tick>=deadline or tick-doorAt<20 then return false end
   local yaw = math.rad(me.yaw)
   local dx = math.floor(-math.sin(yaw) + 0.5)
   local dz = math.floor(math.cos(yaw) + 0.5)
@@ -92,10 +93,11 @@ function openDoorAhead()
     if n and n:match("_door$") then
       local x,y,z=math.floor(me.x)+d[1],navigationFeetY(),math.floor(me.z)+d[2]
       local seen=inspectBlock(x,y,z)
-      if not seen or seen.open~=false then return false end
+      if tick>=deadline or not seen or seen.open~=false then return false end
       for _,offset in ipairs({{0.5,0.5},{0.9,0.5},{0.1,0.5},{0.5,0.9},{0.5,0.1}}) do
         lookAt(x+offset[1],y+0.5,z+offset[2])
         coroutine.yield()
+        if tick>=deadline then return false end
         local l=me.look
         if l and l.x==x and l.z==z and math.abs(l.y-y)<=1 and l.block:match("_door$") then
           doorAt=tick
@@ -445,11 +447,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell)
       bestDist, lastProgress = d, tick
     end
     local collided = me.blocked
-    if me.blocked then
-      local bx, by, bz = clearableAhead()
-      if bx then mineAt(bx, by, bz, 100) end
-      openDoorAhead()
-    end
+    if me.blocked and not clearPathObstruction(t) then return false end
     if tick - lastProgress > 10 then planning = 40 end
     if tick - lastProgress > 60 then return recover() end
     local floorBlock=blocks.name(0,0,0)

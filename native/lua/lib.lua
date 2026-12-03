@@ -66,6 +66,15 @@ function clearable(name)
   return false
 end
 
+-- Spend the enclosing movement allowance on clearing and opening in order.
+function clearPathObstruction(deadline)
+  local x,y,z=clearableAhead()
+  if x then mineAt(x,y,z,math.min(100,deadline-tick)) end
+  if tick>=deadline then return false end
+  openDoorAhead(deadline)
+  return tick<deadline
+end
+
 tasks = {}
 local current = nil
 jobs = {resumers = {}, transfers = {}, paused = false}
