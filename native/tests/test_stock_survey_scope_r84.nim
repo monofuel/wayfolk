@@ -1,7 +1,8 @@
 ## Real Lua jobs/interaction boundary, controlled world data. No physical proof.
 import std/[os,osproc,strutils], bridge, policy
 if paramCount()==0:
-  for name in ["end","transfer","cancel","error","unknown","capacity","isolation","enough","short"]:
+  for name in ["end","transfer","cancel","error","unknown","capacity","isolation","enough","short",
+      "unreadable-enough","unreadable-short"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
     if code!=0:quit(code)
@@ -75,6 +76,20 @@ jobs.register('survey_scope',function()
   else
    assert(total==48 and route=='38,63','a genuine shortfall must still reach the next supply')
   end
+ elseif scenario=='unreadable-enough' or scenario=='unreadable-short' then
+  memory.set('storage',{wood={{x=2,y=64,z=0},{x=4,y=64,z=0},{x=40,y=64,z=0}}})
+  unknown=true
+  qtyB=scenario=='unreadable-enough' and 64 or 32
+  local approaches=0
+  approachContainer=function() approaches=approaches+1;return false end
+  local n,why=storage.stock('wood','_log$',64,true)
+  memory.set('scope_observation','stock '..tostring(n)..'; '..tostring(why)..'; reads '..reads..'; approaches '..approaches)
+  if scenario=='unreadable-enough' then
+   assert(n==64,'an unreadable source hid sufficient observed stock')
+  else
+   assert(n==nil and why=='unobserved fixture container','the observed shortfall replaced unknown stock with zero')
+  end
+  assert(reads==2 and approaches==0,'fallback must try the other local source without starting a remote walk')
  elseif scenario=='unknown' then
   unknown=true
   local n,why=storage.stock('wood','_log$');assert(n==nil and why=='unobserved fixture container','unknown became zero/available stock')

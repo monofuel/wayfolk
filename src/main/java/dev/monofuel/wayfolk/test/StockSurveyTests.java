@@ -35,12 +35,12 @@ public class StockSurveyTests {
         for (int x=0; x<64; x++) {
             for (int z=0; z<16; z++) {
                 h.setBlock(x,0,z,Blocks.STONE);
-                for (int y=1; y<=3; y++) h.setBlock(x,y,z,Blocks.AIR);
+                for (int y=1; y<=8; y++) h.setBlock(x,y,z,Blocks.AIR);
             }
         }
         var near = new BlockPos(2,1,8);
-        var supply = new BlockPos(38,1,8);
-        var spare = new BlockPos(63,1,8);
+        var supply = new BlockPos(31,1,8);
+        var spare = new BlockPos(54,1,8);
         for (var pos : new BlockPos[]{near,supply,spare}) h.setBlock(pos,Blocks.CHEST);
         chest(h,near).setItem(0,new ItemStack(Items.OAK_LOG,32));
         chest(h,near).setItem(1,new ItemStack(Items.OAK_PLANKS,32));
@@ -84,6 +84,52 @@ public class StockSurveyTests {
             h.assertTrue(WayfolkTests.stored(h,near,Items.OAK_PLANKS)==32 && WayfolkTests.stored(h,spare,Items.OAK_PLANKS)==16,
                 "stock moved during planning");
             System.out.println("PASS threshold survey: enough cached planks needed no second walk; higher target made the real follow-up walk.");
+            WayfolkTests.despawn(h,name);
+        });
+    }
+
+    @GameTest(template="empty64x16",timeoutTicks=1000,batch="stock_survey_removed_chest")
+    public static void aRemovedChestDoesNotHideEnoughLocalStock(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var lost=new BlockPos(2,1,8);
+        var local=new BlockPos(5,1,8);
+        h.setBlock(lost,Blocks.CHEST);
+        h.setBlock(local,Blocks.CHEST);
+        chest(h,local).setItem(0,new ItemStack(Items.OAK_LOG,64));
+        String name=WayfolkTests.spawn(h,new BlockPos(1,1,8),"""
+            local approach=approachContainer
+            local moves=0
+            approachContainer=function(...)
+              moves=moves+1
+              return approach(...)
+            end
+            jobs.register('stock_fallback',function()
+              storage.beginStockSurvey()
+              local total,why=storage.stock('wood','_log$',64,true)
+              storage.endStockSurvey()
+              memory.set('stock_fallback_result',tostring(total)..','..moves..','..tostring(why))
+              return true
+            end)
+            function update()
+              if tasks.current() then tasks.step() end
+            end
+            """);
+        Vec3 start=Folks.get(name).position();
+        boolean[] started={false};
+        h.onEachTick(()->{
+            if (started[0] || WayfolkTests.lua(name,"tick").startsWith("error:")) return;
+            String setup=WayfolkTests.chestRegistration(h,"wood",lost)+WayfolkTests.chestRegistration(h,"wood",local)
+                +WayfolkTests.chestRegistration(h,"wood",new BlockPos(43,1,8))+"jobs.start('stock_fallback')";
+            h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"stock fallback setup failed");
+            h.setBlock(lost,Blocks.AIR);
+            started[0]=true;
+        });
+        h.succeedWhen(()->{
+            String result=WayfolkTests.lua(name,"memory.get('stock_fallback_result')");
+            h.assertTrue(result.equals("64,0,nil"),"missing chest prevented a local supply observation: "+result);
+            h.assertTrue(Folks.get(name).position().distanceTo(start)<0.3 && WayfolkTests.stored(h,local,Items.OAK_LOG)==64,
+                "read-only fallback moved the bot or stock");
+            System.out.println("PASS stock fallback: removed chest did not hide 64 available logs; no approach or transfer.");
             WayfolkTests.despawn(h,name);
         });
     }

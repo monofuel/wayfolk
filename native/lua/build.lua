@@ -2494,6 +2494,19 @@ function settlement.requestedFarm(id,anchor)
   return true
 end
 
+function storage.inboxState()
+  local known,unknown=0,0
+  for _,chest in ipairs(storage.chests("inbox")) do
+    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
+    if not seen or not seen.items then return nil,reason or "drop-off chest is unavailable" end
+    storage.observeCapacity("inbox",chest,seen)
+    for _,stack in ipairs(seen.items) do
+      if storage.category(stack.item) then known=known+stack.count else unknown=unknown+stack.count end
+    end
+  end
+  return {known=known,unknown=unknown}
+end
+
 function settlement.setupDropOff()
   local entry=settlement.get().buildings.storage_shed
   if not entry or entry.state~="complete" then return false,"need a completed storage shed for the drop-off chest" end

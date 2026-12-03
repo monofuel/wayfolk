@@ -1403,12 +1403,12 @@ function storage.invalidateStockSurvey()
   -- every old view, rather than guessing which aliases share its contents.
   if stockSurvey then stockSurvey.views={} end
 end
-local function stockView(category,chest)
+local function stockView(category,chest,noWalk)
   local survey=ownedSurvey()
   local key=stockKey(chest)
   if survey and survey.views[key] then return survey.views[key] end
   if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)>23 and
-      not approachContainer(chest.x,chest.y,chest.z) then return nil,"cannot reach "..storage.labels[category].." storage" end
+      (noWalk or not approachContainer(chest.x,chest.y,chest.z)) then return nil,"cannot reach "..storage.labels[category].." storage" end
   local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
   if not seen or not seen.items then return nil,reason or storage.labels[category].." storage is missing" end
   storage.observeCapacity(category,chest,seen)
@@ -1418,12 +1418,17 @@ end
 
 -- Ordinary-only surveys exclude custom stock; unknown metadata stays unknown.
 function storage.stock(category, pattern, enough, ordinary)
-  local total,unknown = 0,false
+  local total,unknown,unobserved = 0,false,nil
   local survey=enough and ownedSurvey()
   for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
-    local seen, reason = stockView(category,chest)
-    if not seen then return nil,reason end
-    for _, stack in ipairs(seen.items) do
+    local seen, reason = stockView(category,chest,unobserved~=nil)
+    if not seen then
+      if not survey then return nil,reason end
+      -- A failed read cannot settle a shortage. Count any remaining local
+      -- evidence before giving up, without starting another walk.
+      unobserved=unobserved or reason
+    end
+    for _, stack in ipairs(seen and seen.items or {}) do
       if stack.item:match(pattern) then
         if not ordinary or stack.custom==false then total=total+stack.count
         elseif stack.custom==nil then unknown=true end
@@ -1432,6 +1437,7 @@ function storage.stock(category, pattern, enough, ordinary)
     jobs.checkpoint({phase = "checking storage", category = category})
     if enough and total>=enough then return total end
   end
+  if unobserved then return nil,unobserved end
   if unknown then return nil,"shared item metadata is incomplete" end
   return total
 end
@@ -2097,19 +2103,6 @@ function storage.sortInventory()
     groups[category]=nil
   end
   return true
-end
-
-function storage.inboxState()
-  local known,unknown=0,0
-  for _,chest in ipairs(storage.chests("inbox")) do
-    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or not seen.items then return nil,reason or "drop-off chest is unavailable" end
-    storage.observeCapacity("inbox",chest,seen)
-    for _,stack in ipairs(seen.items) do
-      if storage.category(stack.item) then known=known+stack.count else unknown=unknown+stack.count end
-    end
-  end
-  return {known=known,unknown=unknown}
 end
 
 -- A positive lower bound can offer useful work even when a remote chest is
