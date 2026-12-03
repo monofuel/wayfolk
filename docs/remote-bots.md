@@ -78,19 +78,28 @@ keeps any saved work for inspection and never starts that ID again on the
 strength of a network retry. A receipt and a Minecraft world save are separate
 writes, so reconcile the world before taking new action after a crash.
 
-Each script can use Lua functions, loops and conditions to assemble up to
-eight calls. The server validates the whole plan before starting it. Minecraft
-advances each skill locally on ticks. A blocked step ends the batch with
-receipts for earlier effects. A controller that wants to branch on actual
-effects can read a receipt and submit a new plan.
+Each script can use Lua functions, loops and conditions around up to eight
+skill or observation calls. Minecraft advances each skill locally on ticks.
+The call returns a receipt containing `ok`, any confirmed effects and a reason
+when available. The script can inspect that receipt and choose its next call
+inside the same job. Returning `false, reason` marks the job blocked.
+Returning `true` explicitly accepts the outcome. With no return value the
+job succeeds only if all calls succeeded.
 
 ```lua
 local function deliver(species, logs)
-  gather_wood(species, logs, "wood")
-  say("The Wood chest has the requested logs.")
+  local before = observe()
+  if not before.inventoryKnown then
+    return false, "Couldn't check my carried stock."
+  end
+  local stored = gather_wood(species, logs, "wood")
+  if not stored.ok or stored.count ~= logs then
+    return false, stored.reason or "Wood delivery is incomplete."
+  end
+  return say("The Wood chest has the requested logs.").ok
 end
 
-deliver("spruce", 8)
+return deliver("spruce", 8)
 ```
 
 - `gather_wood(species, count, "wood")` delivers 1–64 collected logs of a
@@ -100,10 +109,16 @@ deliver("spruce", 8)
   horizontally and 12 vertically. Arrival requires grounded feet at the target
   height.
 - `say(text)` queues one short public line as the bot. Chat is rate limited.
+- `observe()` returns the bot's position, ground state, health, visible
+  crosshair hit when present, and its own carried stacks when observed. Each
+  stack has an item, count, slot and custom flag when known. It exposes no
+  unrelated inventories or hidden blocks.
 
 The script VM has an instruction, time, source and memory budget. It cannot
 access the server's Lua policy, filesystem, network, player memories or game
-commands. Remote bot jobs still use the mod's existing ownership, terrain,
+commands. Between calls, the server re-evaluates the script using recorded
+receipts. Only its next validated call can affect Minecraft. A program that
+changes a recorded call stops with a blocker. Remote jobs use the mod's existing ownership, terrain,
 survival and custody checks. Cancellation stops new domain actions and tries
 to settle already-owned recovery state. If an unfinished tree or ambiguous
 transfer remains, the next job is held until that custody is reconciled.
@@ -120,5 +135,6 @@ nix develop -c ./gradlew testRemotePlan runGameTestServer \
 ```
 
 The isolated world uses the real controller and endpoint with a deterministic
-model fixture. It exercises a running-job disconnect, same-ID reconnect and
-an exact storage receipt from ordinary Minecraft harvesting.
+model fixture. It exercises inventory- and arrival-dependent navigation in
+one submitted program, a running-job disconnect, same-ID reconnect and an
+exact storage receipt from ordinary harvesting.

@@ -74,8 +74,10 @@ public class RemoteBotTests {
         var named = new ItemStack(Items.SPRUCE_LOG, 2);
         named.setHoverName(Component.literal("Keep these logs"));
         folk.getInventory().setItem(5, named);
+        var firstLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 11)));
+        var secondLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(9, 1, 9)));
         var result = CompletableFuture.supplyAsync(() -> {
-            try { return checkWire(root, port, token); }
+            try { return checkWire(root, port, token, firstLeg, secondLeg); }
             catch (Exception e) { throw new IllegalStateException(e); }
         });
         helper.onEachTick(() -> {
@@ -116,7 +118,7 @@ public class RemoteBotTests {
         }
     }
 
-    private static JsonObject checkWire(Path root, int port, String token) throws Exception {
+    private static JsonObject checkWire(Path root, int port, String token, Vec3 firstLeg, Vec3 secondLeg) throws Exception {
         String base = "http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port;
         URI endpoint = URI.create(base + "/v1/bots/" + BOT);
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
@@ -125,6 +127,14 @@ public class RemoteBotTests {
         require(request(client, invalid, "PUT", token, "while true do end").statusCode() == 202, "plan was not admitted");
         var rejected = terminal(client, invalid, token);
         require("blocked".equals(rejected.get("state").getAsString()) && rejected.toString().contains("budget"), rejected.toString());
+        URI runaway = endpoint.resolve(endpoint.getPath() + "/jobs/00000000000000000000000000000003");
+        require(request(client, runaway, "PUT", token, "local before = observe(); while true do end").statusCode() == 202,
+            "program did not reach a real observation before the bound");
+        var expired = terminal(client, runaway, token);
+        require("blocked".equals(expired.get("state").getAsString()) && expired.toString().contains("budget")
+            && expired.getAsJsonArray("results").size() == 1, expired.toString());
+        // The next real job needs to start on the same bot without admin cleanup.
+        checkAdaptiveJob(client, endpoint, token, firstLeg, secondLeg);
 
         String executable = System.getenv("WAYFOLK_REMOTE_TEST_CONTROLLER");
         require(executable != null, "build the reference controller for this namespace");
@@ -187,6 +197,51 @@ public class RemoteBotTests {
         } finally { model.stop(0); }
     }
 
+    private static void checkAdaptiveJob(HttpClient client, URI endpoint, String token, Vec3 firstLeg, Vec3 secondLeg) throws Exception {
+        URI job = endpoint.resolve(endpoint.getPath() + "/jobs/00000000000000000000000000000002");
+        String program = """
+            local function at(view, x, y, z)
+              local p = view.position
+              return view.onGround and (p.x-x)^2 + (p.z-z)^2 <= 0.49 and (p.y-y)^2 <= 0.36
+            end
+            local before = observe()
+            local plain, named = 0, 0
+            for _, stack in ipairs(before.inventory or {}) do
+              if stack.item == "spruce_log" then
+                if stack.custom == false then plain = plain + stack.count end
+                if stack.custom == true then named = named + stack.count end
+              end
+            end
+            if not before.inventoryKnown or plain ~= 5 or named ~= 2 then
+              return false, "carried stock observation did not match the world"
+            end
+            local x1, y1, z1 = %s, %s, %s
+            local first = walk_to(x1, y1, z1)
+            if not first.ok or not at(observe(), x1, y1, z1) then
+              return false, "first arrival was not confirmed"
+            end
+            local x2, y2, z2 = %s, %s, %s
+            local second = walk_to(x2, y2, z2)
+            if not second.ok or not at(observe(), x2, y2, z2) then
+              return false, "second arrival was not confirmed"
+            end
+            return true
+            """.formatted(firstLeg.x, firstLeg.y, firstLeg.z, secondLeg.x, secondLeg.y, secondLeg.z);
+        require(request(client, job, "PUT", token, program).statusCode() == 202, "adaptive program was not admitted");
+        var outcome = terminal(client, job, token);
+        require("done".equals(outcome.get("state").getAsString()), outcome.toString());
+        var results = outcome.getAsJsonArray("results");
+        require(results.size() == 5, "expected two real walks and three observations in one job");
+        for (int i=0; i<results.size(); i++) {
+            var receipt = results.get(i).getAsJsonObject();
+            require(receipt.get("ok").getAsBoolean()
+                && receipt.get("skill").getAsString().equals(i%2==0 ? "observe" : "walk_to"), outcome.toString());
+        }
+        var returned = request(HttpClient.newHttpClient(), job, "PUT", token, program);
+        require(returned.statusCode() == 200 && outcome.equals(JsonParser.parseString(returned.body())),
+            "adaptive receipt changed on a new connection");
+    }
+
     private static Process controller(String executable, Path state, Path log, String base, String token, String modelUrl, String command) throws Exception {
         var builder = command.equals("goal") ? new ProcessBuilder(executable, command, state.toString(), GOAL)
             : new ProcessBuilder(executable, command, state.toString());
@@ -208,7 +263,7 @@ public class RemoteBotTests {
     }
 
     private static JsonObject terminal(HttpClient client, URI job, String token) throws Exception {
-        for (int i=0; i<100; i++) {
+        for (int i=0; i<1000; i++) {
             var result=JsonParser.parseString(request(client, job, "GET", token, "").body()).getAsJsonObject();
             String state=result.get("state").getAsString();
             if (!state.equals("queued") && !state.equals("running")) return result;

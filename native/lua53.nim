@@ -2,7 +2,7 @@
 ## straight into this library.
 
 import
-  std/[macros, math]
+  std/[json, macros, math]
 
 {.compile: "lua_adapter.c".}
 
@@ -114,6 +114,24 @@ proc pushcstring*(L: PState, s: cstring) {.inline.} =
 
 proc pushbool*(L: PState, b: bool) {.inline.} =
   L.pushboolean(cint(b))
+
+proc pushJson*(L: PState, node: JsonNode) =
+  case node.kind
+  of JNull: L.pushnil()
+  of JBool: L.pushbool(node.getBool)
+  of JInt: L.pushinteger(node.getBiggestInt)
+  of JFloat: L.pushnumber(node.getFloat)
+  of JString: L.pushstring(node.getStr)
+  of JArray:
+    L.createtable(cint(node.len), 0)
+    for i, value in node.elems:
+      L.pushJson(value)
+      L.seti(-2, i + 1)
+  of JObject:
+    L.createtable(0, cint(node.len))
+    for key, value in node.pairs:
+      L.pushJson(value)
+      L.setfield(-2, key.cstring)
 
 proc toNumber*(L: PState, idx: cint, default = 0.0): Number =
   if L.kind(idx) <= TNIL:

@@ -1,32 +1,57 @@
 import std/[json, unittest]
 import remoteplan
 
+proc remember(history, boundary, receipt: JsonNode) =
+  history.add %*{"call": boundary["call"], "receipt": receipt}
+
 suite "Wayfolk remote Lua":
-  test "functions and a loop compose validated skills":
-    let plan = planRemote("""
-      local function visit(x)
-        walk_to(x, 64, 5)
+  test "runtime observations and skill receipts choose the next call":
+    let program = """
+      local before = observe()
+      local logs = 0
+      for _, stack in ipairs(before.inventory or {}) do
+        if stack.item == "spruce_log" and stack.custom == false then
+          logs = logs + stack.count
+        end
       end
-      for x = 1, 2 do visit(x) end
-      gather_wood("spruce", 8, "wood")
-      say("Wood delivered.")
-    """)
-    check plan == parseJson("""[
-      {"skill":"walk_to","x":1.0,"y":64.0,"z":5.0},
-      {"skill":"walk_to","x":2.0,"y":64.0,"z":5.0},
-      {"skill":"gather_wood","item":"spruce_log","count":8},
-      {"skill":"say","text":"Wood delivered."}
-    ]""")
+      if logs >= 8 then return true end
+      local gathered = gather_wood("spruce", 8 - logs, "wood")
+      if not gathered.ok then return false, gathered.reason end
+      return walk_to(4, 64, 5).ok
+    """
+    let history = newJArray()
+    let observation = nextRemote(program, history)
+    check observation["call"] == %*["observe"]
+    history.remember(observation, %*{"ok":true, "inventory":[
+      {"item":"spruce_log","count":3,"custom":false},
+      {"item":"spruce_log","count":20,"custom":true}]})
+    let gather = nextRemote(program, history)
+    check gather["step"] == %*{"skill":"gather_wood","item":"spruce_log","count":5}
+    history.remember(gather, %*{"ok":false, "reason":"the chest is full"})
+    check nextRemote(program, history) == %*{"done":true,"reason":"the chest is full"}
+    history[1]["receipt"] = %*{"ok":true,"count":5}
+    let walk = nextRemote(program, history)
+    check walk["step"]["x"].getFloat == 4
+    history.remember(walk, %*{"ok":true})
+    check nextRemote(program, history) == %*{"done":true,"reason":""}
+
+  test "recorded calls must replay exactly before any new action":
+    let history = %*[{"call":["observe"],"receipt":{"ok":true}}]
+    expect ValueError: discard nextRemote("walk_to(1,2,3)", history)
+    expect ValueError: discard nextRemote("return true", history)
 
   test "the controller has neither host capabilities nor policy globals":
     for name in ["debug", "os", "io", "load", "loadfile", "require", "package",
         "coroutine", "pcall", "xpcall", "memory", "me", "mineAt"]:
-      discard planRemote("assert(" & name & " == nil); gather_wood('oak', 1, 'wood')")
+      discard nextRemote("assert(" & name & " == nil); gather_wood('oak', 1, 'wood')", newJArray())
 
-  test "budget and invalid later calls reject the whole script":
-    for source in ["while true do end",
-        "assert = function() end; for i=1,9 do walk_to(i,2,3) end",
-        "walk_to(1,2,3); gather_wood('oak',0,'wood')",
-        "gather_wood('spruce',8,'personal')",
+  test "runaway scripts and invalid calls fail before the next action":
+    for source in ["while true do end", "gather_wood('oak',0,'wood')",
+        "gather_wood('spruce',8,'personal')", "observe('someone else')",
         "walk_to(0/0,64,0)", "say('/op player')", "error({})", ""]:
-      expect ValueError: discard planRemote(source)
+      expect ValueError: discard nextRemote(source, newJArray())
+    let bounded = "for i=1,9 do observe() end"
+    let history = newJArray()
+    for i in 1..8:
+      history.remember(nextRemote(bounded, history), %*{"ok":true})
+    expect ValueError: discard nextRemote(bounded, history)

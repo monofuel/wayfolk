@@ -211,24 +211,6 @@ proc toJson(L: PState, idx: cint): JsonNode =
   finally:
     L.settop(top)
 
-proc pushJson(L: PState, node: JsonNode) =
-  case node.kind
-  of JNull: L.pushnil()
-  of JBool: L.pushbool(node.getBool)
-  of JInt: L.pushinteger(node.getBiggestInt)
-  of JFloat: L.pushnumber(node.getFloat)
-  of JString: L.pushstring(node.getStr)
-  of JArray:
-    L.createtable(cint(node.len), 0)
-    for i, v in node.elems:
-      L.pushJson(v)
-      L.seti(-2, i + 1)
-  of JObject:
-    L.createtable(0, cint(node.len))
-    for k, v in node.fields:
-      L.pushJson(v)
-      L.setfield(-2, k.cstring)
-
 proc memoryPath(name: string): string =
   if name.len notin 1 .. 64 or name.anyIt(it notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-'}):
     raise newException(ValueError, "invalid folk name for persistent memory")
@@ -406,6 +388,17 @@ proc luaRemoteSay(L: PState): cint {.cdecl.} =
   cur.memory["__remote_spoke"] = %tickNow
   cur.memoryDirty = true
   L.pushbool(true)
+  1
+
+proc luaRemoteNext(L: PState): cint {.cdecl.} =
+  if cur.remoteLease == "" or ownership.owned(cur.name):
+    raise newException(ValueError, "the remote controller no longer owns this job")
+  let code = L.toString(1)
+  let history = L.toJson(2)
+  let next =
+    try: nextRemote(code, history)
+    except ValueError as e: %*{"done": true, "reason": e.msg}
+  L.pushJson(next)
   1
 
 proc luaNotifyRequester(L: PState): cint {.cdecl.} =
@@ -954,6 +947,7 @@ proc registerApi(L: PState) =
   L.register("swapSlots", luaSwapSlots)
   L.register("say", luaSay)
   L.register("remoteSay", luaRemoteSay)
+  L.register("remoteNext", luaRemoteNext)
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("recallLocation", luaRecallLocation)
@@ -1969,7 +1963,8 @@ proc remoteControl*(name, lease, op, id, code: string): string =
     raise newException(ValueError, "remote controller is unavailable")
   var payload = %*{"id": id}
   if op == "submit":
-    payload["steps"] = planRemote(code)
+    payload["pending"] = nextRemote(code, newJArray())
+    payload["code"] = %code
   L.budget(20_000, 5)
   L.pushstring(op)
   L.pushstring(lease)
@@ -1981,6 +1976,11 @@ proc remoteControl*(name, lease, op, id, code: string): string =
   let results = response{"results"}
   if results != nil and results.kind == JObject and results.len == 0:
     response["results"] = newJArray()
+  elif results != nil and results.kind == JArray:
+    for receipt in results:
+      let items = receipt{"inventory"}
+      if items != nil and items.kind == JObject and items.len == 0:
+        receipt["inventory"] = newJArray()
   result = $response
 
 proc pushResults(L: PState, results: string) =

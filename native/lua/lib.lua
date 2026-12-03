@@ -540,8 +540,8 @@ function tasks.step()
   end
 end
 
--- A remote program supplies a validated, bounded list of calls. Only these
--- trusted routines can turn the list into Minecraft actions.
+-- The isolated program gets a receipt for each call. Only these trusted
+-- routines can inspect Minecraft or turn a validated call into an action.
 function remoteRuntime(runRequest, loadRequest)
   local key = "__remote_batch"
   local function save(batch) memory.set(key, batch) end
@@ -569,30 +569,68 @@ function remoteRuntime(runRequest, loadRequest)
       reason=(not arrived) and (inRange and "no safe walking route to the requested position" or "walking leg exceeds the local range") or nil}
   end
 
+  local function observe()
+    local known=not not tools.observe()
+    local view={skill="observe",ok=true,onGround=me.onGround,health=me.health,inventoryKnown=known,
+      position={x=me.x,y=me.y,z=me.z},look=me.look}
+    if known then
+      view.inventory={}
+      for _,stack in ipairs(inventory) do
+        local meta=tools.carried(stack)
+        view.inventory[#view.inventory+1]={item=stack.item,count=stack.count,slot=stack.slot,custom=meta and meta.custom}
+      end
+    end
+    return view
+  end
+
+  local function execute(step,batch)
+    jobs.checkpoint({phase=step.skill})
+    if step.skill=="gather_wood" then return wood(step,batch) end
+    if step.skill=="walk_to" then return walk(step) end
+    if step.skill=="observe" then return observe() end
+    if step.skill=="say" then
+      -- Mark intent before the side effect. A restored intent never resends.
+      if batch.speaking then return {skill="say",ok=false,reason="chat delivery was not confirmed"} end
+      batch.speaking=true;save(batch)
+      local sent=remoteSay(step.text)
+      return {skill="say",ok=not not sent,reason=not sent and "chat is rate limited or unavailable" or nil}
+    end
+    error("unrecognized remote skill")
+  end
+
   jobs.register("remote", function(payload)
     local batch = assert(memory.get(key))
     assert(batch.id==payload.id)
     if batch.cancel then return true end
-    while batch.next<=#batch.steps do
-      local step = batch.steps[batch.next]
-      jobs.checkpoint({phase=step.skill})
-      local receipt
-      if step.skill=="gather_wood" then receipt=wood(step,batch)
-      elseif step.skill=="walk_to" then receipt=walk(step)
-      elseif batch.results[batch.next] then receipt=batch.results[batch.next]
-      else
-        -- Record the chat intent first. Reloads must never replay a send.
-        batch.results[batch.next]={skill="say",ok=false,reason="chat delivery was not confirmed"}
-        save(batch)
-        local sent=remoteSay(step.text)
-        receipt={skill="say",ok=not not sent,reason=not sent and "chat is rate limited or unavailable" or nil}
-      end
+    -- Keep older admitted plans resumable across a policy reload.
+    while batch.steps and batch.next<=#batch.steps do
+      local receipt=batch.results[batch.next] or execute(batch.steps[batch.next],batch)
       batch.results[batch.next]=receipt
       if not receipt.ok then batch.blocked=receipt.reason or "the requested outcome was not confirmed";save(batch);return true end
       batch.next=batch.next+1
-      batch.request=nil
+      batch.request,batch.speaking=nil,nil
       save(batch)
       memory.set("requests", nil)
+    end
+    while batch.code do
+      local pending=batch.pending or remoteNext(batch.code,batch.history)
+      if pending.done then
+        batch.blocked=pending.reason~="" and pending.reason or nil
+        save(batch)
+        return true
+      end
+      batch.pending=pending;save(batch)
+      local receipt=execute(pending.step,batch)
+      batch.history[#batch.history+1]={call=pending.call,receipt=receipt}
+      batch.pending,batch.speaking=nil,nil
+      if jobRecord().pending or memory.get("__transfer") or forestry.pendingCut() then
+        batch.blocked=receipt.reason or "retained physical custody must be settled before continuing"
+        save(batch)
+        return true
+      end
+      batch.request=nil;save(batch)
+      memory.set("requests",nil)
+      coroutine.yield()
     end
     return true
   end)
@@ -602,8 +640,8 @@ function remoteRuntime(runRequest, loadRequest)
     if not batch or batch.id~=payload.id then return end
     if batch.request then
       local request=loadRequest(batch.request)
-      local step=batch.steps[batch.next]
-      if request and not batch.results[batch.next] then
+      local step=batch.pending and batch.pending.step or batch.steps and batch.steps[batch.next]
+      if request and step and not batch.results[batch.next] then
         batch.results[batch.next]={skill=step.skill, item=step.item,
           count=((request.wood or {}).stored or {})[step.item] or 0, destination="wood", ok=false}
       end
@@ -641,7 +679,8 @@ function remoteRuntime(runRequest, loadRequest)
           memory.get("background_job") or forestry.pendingCut() or #(memory.get("requests") or {})>0 then
         return {error="this bot has retained work or custody; resolve it before starting another job"}
       end
-      batch={id=payload.id, lease=lease, steps=payload.steps, next=1, results={}, state="running", deadline=tick+12000}
+      batch={id=payload.id,lease=lease,code=payload.code,pending=payload.pending,steps=payload.steps,history={},
+        next=1,results={},state="running",deadline=tick+12000}
       save(batch)
     elseif not batch or batch.id~=payload.id or batch.lease~=lease then
       return {error="this job has no active execution checkpoint"}
@@ -649,7 +688,10 @@ function remoteRuntime(runRequest, loadRequest)
       batch.cancel=true
       save(batch)
     end
-    return {id=batch.id, state=batch.state, results=batch.results, reason=batch.blocked}
+    local results={}
+    for _,entry in ipairs(batch.history or {}) do results[#results+1]=entry.receipt end
+    for _,receipt in ipairs(batch.results) do results[#results+1]=receipt end
+    return {id=batch.id,state=batch.state,results=results,reason=batch.blocked}
   end
 end
 
