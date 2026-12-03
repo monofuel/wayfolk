@@ -2217,12 +2217,7 @@ function tools.storedSpareCounts()
   return counts
 end
 
--- Yielding: take one observed healthy plain tool of a kind from a chest by
--- its container slot. Default upkeep leaves valuable tiers stored; a task
--- may supply the observed required tiers. Worn/custom tools always stay.
-function tools.withdrawHealthy(chest, kind, allowItem, tiers)
-  local seen, reason = toolChestView(chest)
-  if not seen then return false, reason end
+local function healthyStoredTool(seen, kind, allowItem, tiers)
   local pick, pickRank
   for _, stack in ipairs(seen.items) do
     local tier, k = tools.parse(stack.item)
@@ -2232,10 +2227,24 @@ function tools.withdrawHealthy(chest, kind, allowItem, tiers)
       if not pick or rank < pickRank then pick, pickRank = stack, rank end
     end
   end
-  if not pick then return false, "no healthy " .. kind .. " is stored" end
+  return pick
+end
+
+-- Yielding: only a freshly observed healthy plain tool is eligible. A
+-- promising remote read avoids visiting empty chests but cannot select the
+-- slot used for the actual transfer.
+function tools.withdrawHealthy(chest, kind, allowItem, tiers)
+  local seen, reason = toolChestView(chest)
+  if not seen then return false, reason end
+  if not healthyStoredTool(seen,kind,allowItem,tiers) then return false,"no healthy "..kind.." is stored" end
+  if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot reach Tools storage" end
   tools.observe()
   local before = #healthyCarried(kind)
-  local moved, error = storage.transfer(chest, pick.item, "withdraw", 1, pick.slot)
+  seen,reason=toolChestView(chest)
+  if not seen then return false,reason end
+  local pick=healthyStoredTool(seen,kind,allowItem,tiers)
+  if not pick then return false,"no healthy "..kind.." remains in this chest" end
+  local moved, error = storage.transfer(chest, pick.item, "withdraw", 1, pick.slot,nil,true)
   if moved ~= 1 then return false, error or ("cannot take the stored " .. kind) end
   waitTicks(2)
   tools.observe()
