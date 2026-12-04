@@ -72,11 +72,11 @@ proc luaRemoteNext(L: PState): cint {.cdecl.} =
   if cur.remoteLease == "" or ownership.owned(cur.name):
     raise newException(ValueError, "the remote controller no longer owns this job")
   let code = L.toString(1)
-  let history = L.toJson(2)
+  let history = $L.toJson(2)
   let next =
     try: nextRemote(code, history)
-    except ValueError as e: %*{"done": true, "reason": e.msg}
-  L.pushJson(next)
+    except ValueError as e: finishedRemoteRound(e.msg)
+  L.pushJson(fromJson(toJson(next), JsonNode))
   1
 
 proc luaNotifyRequester(L: PState): cint {.cdecl.} =

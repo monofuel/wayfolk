@@ -5,7 +5,7 @@ import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
   bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
-  ownership, policy_state, remoteplan,
+  ownership, policy_state, remoteplan, wire_fields,
   policy/[actor_actions, actors, building_history, conversation_api, game_view, logging, lua_memory, memory_store,
     observation_dispatch, world_queries]
 from folks import nil
@@ -701,6 +701,17 @@ proc prepare(L: PState, fn: string): bool =
     return false
   true
 
+type
+  RemoteControlRequest = object
+    id: string
+    event: Option[RemotePlayerEvent]
+    pending: Option[RemoteRound]
+    code: Option[string]
+
+proc dumpHook(text: var string, request: RemoteControlRequest) =
+  ## Encode only the actual fields for this remote lifecycle operation.
+  text.dumpPresent(request)
+
 proc remoteControl*(name, lease, op, id, code: string): string =
   ## The host calls this on the server thread after checking the controller.
   ## User Lua executes only in the disconnected program sandbox.
@@ -731,7 +742,7 @@ proc remoteControl*(name, lease, op, id, code: string): string =
     return "{\"ok\":true}"
   if lease == "" or folk.remoteLease != lease or op notin ["submit", "submit_event", "status", "cancel"]:
     raise newException(ValueError, "remote controller is unavailable")
-  var payload = %*{"id": id}
+  var payload = RemoteControlRequest(id: id)
   if op in ["submit", "submit_event"]:
     var program = code
     if op == "submit_event":
@@ -740,14 +751,14 @@ proc remoteControl*(name, lease, op, id, code: string): string =
         raise newException(ValueError, "remote player context is unavailable")
       let context = RemotePlayerEvent(id: event.id, actor: event.actor, recipient: event.recipient,
         sender: event.sender, authority: event.authority, text: event.text, position: event.position)
-      payload["event"] = fromJson(toJson(context), JsonNode)
+      payload.event = some(context)
       program = event.lua
-    payload["pending"] = nextRemote(program, newJArray())
-    payload["code"] = %program
+    payload.pending = some(nextRemote(program))
+    payload.code = some(program)
   L.budget(20_000, 5)
   L.pushstring(if op == "submit_event": "submit" else: op)
   L.pushstring(lease)
-  L.pushJson(payload)
+  L.pushJson(fromJson(toJson(payload), JsonNode))
   let error = L.call(3, 1)
   if error != "": raise newException(ValueError, error)
   let response = L.toJson(-1)

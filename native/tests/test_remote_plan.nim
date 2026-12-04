@@ -1,7 +1,11 @@
 import
   std/[json, unittest],
-  remoteplan, storage_skills,
+  jsony, remoteplan, storage_skills,
   observations/queries
+
+proc nextRemote(code: string, history: JsonNode): JsonNode =
+  ## Observe JSON only where the serialized round crosses the Lua adapter.
+  fromJson(toJson(remoteplan.nextRemote(code, $history)), JsonNode)
 
 proc remember(history, boundary, receipt: JsonNode) =
   ## Preserve the actual call and result at the continuation boundary.

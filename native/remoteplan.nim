@@ -69,6 +69,19 @@ type
     of rsSay: text: string
     of rsObserve: discard
 
+  RemoteRound* = object
+    case done*: bool
+    of true: reason*: string
+    of false: pending: SkillCall
+
+  FinishedRound = object
+    done: bool
+    reason: string
+
+  PendingRound[T] = object
+    step: T
+    call: seq[RemoteArgument]
+
   HistoryEntry = object
     arguments: seq[RemoteArgument]
     receipt: Option[RemoteResult]
@@ -108,25 +121,38 @@ proc numeric(value: RemoteArgument): float64 =
   ## Compare integral and fractional encodings of the same Lua number.
   if value.kind == integerArgument: value.whole.float64 else: value.number
 
-proc restoreHistory(saved: JsonNode): seq[HistoryEntry] =
-  ## Decode the supported fields of the Lua-owned continuation at the sandbox boundary.
-  if saved.kind != JArray or saved.len > MaxRemoteCalls:
+proc parseHook(text: string, offset: var int, argument: var RemoteArgument) =
+  ## Preserve the primitive argument used to match a previously committed call.
+  text.eatSpace(offset)
+  if offset >= text.len: raise newException(ValueError, "invalid saved skill argument")
+  case text[offset]
+  of '"':
+    var value: string
+    text.parseHook(offset, value)
+    argument = RemoteArgument(kind: textArgument, text: value)
+  of '-', '0'..'9':
+    var value: float64
+    text.parseHook(offset, value)
+    if value in -30_000_000.0..30_000_000.0 and value == value.int.float64:
+      argument = RemoteArgument(kind: integerArgument, whole: value.int)
+    else:
+      argument = RemoteArgument(kind: numberArgument, number: value)
+  else: raise newException(ValueError, "invalid saved skill argument")
+
+proc renameHook(entry: var HistoryEntry, key: var string) =
+  ## Decode the saved Lua key without using it as an application field name.
+  if key == "call": key = "arguments"
+
+proc restoreHistory(saved: string): seq[HistoryEntry] =
+  ## Decode the bounded, durable continuation captured at the Lua boundary.
+  if not saved.strip(leading = true, trailing = false).startsWith('['):
     raise newException(ValueError, "invalid remote skill history")
-  for record in saved:
-    let call = record{"call"}
-    if call == nil or call.kind != JArray or call.len notin 1..9:
+  result = fromJson(saved, seq[HistoryEntry])
+  if result.len > MaxRemoteCalls:
+    raise newException(ValueError, "invalid remote skill history")
+  for entry in result:
+    if entry.arguments.len notin 1..9:
       raise newException(ValueError, "invalid saved skill call")
-    var entry: HistoryEntry
-    for value in call:
-      case value.kind
-      of JString: entry.arguments.add RemoteArgument(kind: textArgument, text: value.getStr())
-      of JInt: entry.arguments.add RemoteArgument(kind: integerArgument, whole: value.getInt())
-      of JFloat: entry.arguments.add RemoteArgument(kind: numberArgument, number: value.getFloat())
-      else: raise newException(ValueError, "invalid saved skill argument")
-    let receipt = record{"receipt"}
-    if receipt != nil and receipt.kind == JObject:
-      entry.receipt = some(fromJson($receipt, RemoteResult))
-    result.add entry
 
 proc sameArguments(arguments, saved: openArray[RemoteArgument]): bool =
   ## Replay only the same primitive values, allowing equivalent numeric spellings.
@@ -225,25 +251,34 @@ proc dumpHook(text: var string, step: BuildStep) =
   ## Omit coordinates when the skill uses the accepted interaction's site.
   text.dumpPresent(step)
 
-proc encodeStep(call: SkillCall): JsonNode =
-  ## Transfer a validated step to its game-side action adapter.
+proc finishedRemoteRound*(reason: string): RemoteRound =
+  ## Report a terminal program outcome without a pending world action.
+  RemoteRound(done: true, reason: reason)
+
+proc dumpHook*(text: var string, round: RemoteRound) =
+  ## Serialize the exact step and call for the game adapter, or the terminal outcome.
+  if round.done:
+    text.dumpHook(FinishedRound(done: true, reason: round.reason))
+    return
+  let call = round.pending
   let skill = call.skill
-  let wire = case skill
-    of rsWood, rsCraft, rsMine:
-      toJson(MaterialStep(skill: skill, item: call.item, count: call.count, destination: call.destination))
-    of rsBuild:
-      var step = BuildStep(skill: skill, shape: call.shape.shape, material: call.material,
-        width: call.shape.width, height: call.shape.height, depth: call.shape.depth)
-      if call.origin.isSome:
-        let site = call.origin.get()
-        step.x = some(site.x)
-        step.y = some(site.y)
-        step.z = some(site.z)
-      toJson(step)
-    of rsWalk: toJson(WalkStep(skill: skill, x: call.walk.x, y: call.walk.y, z: call.walk.z))
-    of rsSay: toJson(TextStep(skill: skill, text: call.text))
-    of rsObserve: toJson(ObserveStep(skill: skill))
-  fromJson(wire, JsonNode)
+  template writeStep(payload: untyped) =
+    text.dumpHook(PendingRound[typeof(payload)](step: payload, call: call.arguments))
+  case skill
+  of rsWood, rsCraft, rsMine:
+    writeStep(MaterialStep(skill: skill, item: call.item, count: call.count, destination: call.destination))
+  of rsBuild:
+    var step = BuildStep(skill: skill, shape: call.shape.shape, material: call.material,
+      width: call.shape.width, height: call.shape.height, depth: call.shape.depth)
+    if call.origin.isSome:
+      let site = call.origin.get()
+      step.x = some(site.x)
+      step.y = some(site.y)
+      step.z = some(site.z)
+    writeStep(step)
+  of rsWalk: writeStep(WalkStep(skill: skill, x: call.walk.x, y: call.walk.y, z: call.walk.z))
+  of rsSay: writeStep(TextStep(skill: skill, text: call.text))
+  of rsObserve: writeStep(ObserveStep(skill: skill))
 
 proc invokeSkill(L: PState, skill: RemoteSkill): cint =
   ## Return recorded outcomes or suspend before the next new world action.
@@ -287,7 +322,7 @@ proc remoteSkillCallback*(fn: CFunction): bool =
   for (_, callback) in bindings:
     if fn == callback: return true
 
-proc nextRemote*(code: string, history: JsonNode): JsonNode =
+proc nextRemote*(code: string, history = "[]"): RemoteRound =
   ## Interpret one bounded program without repeating any world effect from its history.
   if code.len notin 1..MaxRemoteScript: raise newException(ValueError, "invalid remote Lua size")
   let recorded = restoreHistory(history)
@@ -308,8 +343,7 @@ proc nextRemote*(code: string, history: JsonNode): JsonNode =
   # Lua adds a source location to native errors. Only the host's pending call
   # can suspend execution, regardless of what error text a program generates.
   if failure != "" and program.pending.isSome:
-    let pending = program.pending.get()
-    return %*{"step": pending.encodeStep(), "call": fromJson(toJson(pending.arguments), JsonNode)}
+    return RemoteRound(done: false, pending: program.pending.get())
   if failure != "": raise newException(ValueError, failure)
   if program.index != recorded.len:
     raise newException(ValueError, "the script did not replay its recorded skills")
@@ -329,4 +363,4 @@ proc nextRemote*(code: string, history: JsonNode): JsonNode =
       reason = if lua.kind(2) == TSTRING: lua.toString(2, 400) else: ""
       if reason == "": reason = "the script reported an unfinished goal"
   else: raise newException(ValueError, "return true, false with a reason, or no value")
-  %*{"done":true,"reason":reason}
+  finishedRemoteRound(reason)
