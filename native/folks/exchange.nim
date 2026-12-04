@@ -166,7 +166,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       writeChatDump(path,transcript & "\n## Request failure\n\n```\n" & error.msg & "\n```\n")
       if gameReply!="":
         toolEvidence.entries = evidence
-        return $(%*{"action":"reply","text":gameReply})
+        return gameReply
       raise
     let exactResponse="\n## Exact response JSON\n\n```json\n" & rawResponse & "\n```\n"
     transcript.add responseMetadata & exactResponse
@@ -200,7 +200,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           elif text.strip.len==0: "I couldn't answer that just now."
           else: cleanReply(text)
         toolEvidence.entries = evidence
-        result = $(%*{"action":"reply","text":line})
+        result = line
         writeChatDump(path, transcript & "\n## Chat text\n\n" & line & "\n")
         return
       if "<tool_call>" in text or "<function=" in text:
@@ -266,6 +266,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       var observation: JsonNode
       var reference: Option[MinecraftReference]
       var memoryReply: Option[MemoryReply]
+      var actionReply: Option[ActionReceipt]
       try:
         if calls>MaxToolCalls:
           observation= %*{"ok":false,"error":"chat tool call limit reached"}
@@ -281,9 +282,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
               selectedAction = some(action)
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
               return
-            observation=chattools.observe(job.folk,"game_action",toJson(action),job.generation,
-              recipient=job.recipient,turnKey=job.storageKey)
-            gameReply=cleanReply(observation{"policy_reply"}.getStr)
+            let receipt = chattools.perform(job.folk, action, job.generation, job.recipient, job.storageKey)
+            gameReply = cleanReply(receipt.policy_reply.get(""))
+            actionReply = some(receipt)
         elif job.memoryOnly and call.name notin ["recall_memory","remember_fact","forget_fact"]:
           observation= %*{"ok":false,"error":"world tools are unavailable here; only memory tools exist"}
         elif job.referenceOnly and call.name!=LookupToolName:
@@ -302,6 +303,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       let encoded =
         if reference.isSome: toJson(reference.get())
         elif memoryReply.isSome: toJson(memoryReply.get())
+        elif actionReply.isSome: toJson(actionReply.get())
         else: $observation
       let output = ConversationItem(`type`: "function_call_output", call_id: some(call.callId), output: some(encoded))
       body.input.get().add output
@@ -312,12 +314,13 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       let usable =
         if reference.isSome: reference.get().ok
         elif memoryReply.isSome: true
+        elif actionReply.isSome: actionReply.get().ok
         else: observation{"ok"}.getBool or observation{"invalid_query"}.getBool
       if usable: answered=true
       if call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
         worldAttempted=true
         if usable: worldAnswered=true
-      let display = if reference.isSome or memoryReply.isSome: encoded else: observation.pretty
+      let display = if reference.isSome or memoryReply.isSome or actionReply.isSome: encoded else: observation.pretty
       transcript.add "\n### Tool result: " & call.name & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & display & "\n```\n"
     body.tool_choice = some(%"auto")
     writeChatDump(path,transcript)

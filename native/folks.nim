@@ -154,7 +154,8 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
       try:
         let text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction, memoryWriteAttempted)
         if job.storageKey != "":
-          storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:text,
+          let reply = if job.captureAction: default(SavedAgentReply) else: agentReply(text)
+          storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:reply,
             generation:job.generation,evidence:toolEvidence,queuedAt:job.queuedAt,
             selectedAction:selectedAction,memoryWriteAttempted:memoryWriteAttempted))
         else:
@@ -163,8 +164,9 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
             publishReply(FolkReply(folk: job.folk, text: reply, trace:trace, generation: job.generation, recipient:job.recipient))
       except CatchableError as e:
         if job.storageKey != "":
-          let detail = if e of ModelIdleError: $(%*{"action":"reply","text":
-            "The model stopped responding for " & $cfg.timeout & " seconds. Please try again."}) else: ""
+          let detail = if e of ModelIdleError:
+              agentReply("The model stopped responding for " & $cfg.timeout & " seconds. Please try again.")
+            else: default(SavedAgentReply)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:detail,generation:job.generation,
             failed:true,memoryWriteAttempted:memoryWriteAttempted))
           continue

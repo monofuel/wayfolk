@@ -4,7 +4,7 @@
 import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
-  bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
+  agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
   ownership, policy_state, remoteplan, wire_fields,
   policy/[actor_actions, actors, building_history, conversation_api, game_view, logging, lua_memory, memory_store,
     observation_dispatch, world_queries]
@@ -845,8 +845,18 @@ proc runFolk(folk: Folk, playerCount: int) =
         folk.agentQueuedAt=e.agentQueuedAt
       if L.prepare("on_agent_reply"):
         L.pushstring(e.key)
-        if e.results.startsWith("{"): L.pushJson(fromJson(e.results, JsonNode))
-        else: L.pushnil()
+        let reply = e.reply.replyValue()
+        if reply.isSome:
+          let value = reply.get()
+          L.createtable(0, 2)
+          if value.action.isSome:
+            L.pushstring(value.action.get())
+            L.setfield(-2, "action")
+          if value.text.isSome:
+            L.pushstring(value.text.get())
+            L.setfield(-2, "text")
+        else:
+          L.pushnil()
         discard folk.callGlobal("on_agent_reply", 2)
       folk.inChat=false
       folk.agentEvidence.entries.setLen(0)
@@ -854,21 +864,21 @@ proc runFolk(folk: Folk, playerCount: int) =
     of ekQuery:
       if L.prepare("on_query"):
         L.pushinteger(e.queryId)
-        L.pushResults(e.results)
+        L.pushResults(e.queryResult)
         discard folk.callGlobal("on_query", 2)
     of ekGoal:
       if L.prepare("on_goal"):
         L.pushstring(e.key)
         L.pushstring(e.choice)
-        if e.results == "": L.pushnil()
-        else: L.pushJson(fromJson(e.results, JsonNode))
+        if e.arguments.isSome: L.pushActionArguments(e.arguments.get())
+        else: L.pushnil()
         discard folk.callGlobal("on_goal", 3)
   for request in move(folk.actionCalls):
     if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
-    let action=fromJson(request.arguments, GameAction)
+    let action = request.action.get()
     if request.turnKey notin folk.pending or not folk.agentChats.hasKey(request.turnKey) or
         not L.prepare("on_agent_action"):
-      chattools.respond(request,%*{"ok":false,"error":"the original request is no longer pending"})
+      chattools.respond(request, ActionReceipt(error: some("the original request is no longer pending")))
       continue
     folk.activeChat=folk.agentChats[request.turnKey]
     folk.inChat=true
@@ -877,14 +887,14 @@ proc runFolk(folk: Folk, playerCount: int) =
     let before=folk.memory{"request_sequence"}.getInt
     L.pushstring(request.turnKey)
     L.pushstring(action.choice)
-    L.pushJson(parseJson(toJson(action.arguments)))
+    L.pushActionArguments(action.arguments)
     let ok=folk.callGlobal("on_agent_action",3)
     folk.handlingAction=false
     folk.inChat=false
     let after=folk.memory{"request_sequence"}.getInt
-    let receipt = %*{"ok":ok,"policy_reply":folk.actionMessages.join(" ")}
-    if after>before: receipt["queued_request_ids"] = %(toSeq(before+1..after))
-    if not ok: receipt["error"] = %"the game could not finish handling the action"
+    var receipt = ActionReceipt(ok: ok, policy_reply: some(folk.actionMessages.join(" ")))
+    if after > before: receipt.queued_request_ids = some(toSeq(before+1..after))
+    if not ok: receipt.error = some("the game could not finish handling the action")
     chattools.respond(request,receipt)
     folk.actionMessages.setLen(0)
   profile[3] += (getMonoTime() - t0).inNanoseconds

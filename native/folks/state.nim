@@ -3,7 +3,9 @@
 import
   std/[options, strutils, tables],
   jsony,
-  ../[game_actions, modelwire]
+  ../[agent_reply, game_actions, modelwire]
+
+export agent_reply
 
 type
   ChatContext* = object
@@ -57,7 +59,8 @@ type
     historyRecorded*: bool
 
   StorageTurn* = object
-    folk*, key*, details*: string
+    folk*, key*: string
+    details*: SavedAgentReply
     evidence*: ToolExchangeMessages
     queuedAt*: int64
     generation*: int

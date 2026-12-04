@@ -229,12 +229,41 @@ proc deliverAgentTurn*(turn: conversation.StorageTurn) =
       if turn.selectedAction.isSome:
         let action = turn.selectedAction.get()
         folk.events.add Event(kind: ekGoal, key: turn.key, choice: action.choice,
-          results: toJson(action.arguments))
+          arguments: some(action.arguments))
       else:
         folk.events.add Event(kind: ekGoal, key: turn.key)
     else:
-      folk.events.add Event(kind:ekAgentReply,key:turn.key,results:turn.details,
+      folk.events.add Event(kind:ekAgentReply,key:turn.key,reply:turn.details,
         agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
+
+proc pushActionArguments*(L: PState, arguments: ActionArguments) =
+  ## Pass validated goals and actions to their Lua callbacks without JSON conversion.
+  L.createtable(0, 4)
+  L.createtable(arguments.items.len.cint, 0)
+  for index, item in arguments.items:
+    L.createtable(0, 2)
+    L.pushstring(item.item)
+    L.setfield(-2, "item")
+    L.pushinteger(item.count)
+    L.setfield(-2, "count")
+    L.seti(-2, index + 1)
+  L.setfield(-2, "items")
+  L.pushinteger(arguments.malformed)
+  L.setfield(-2, "malformed")
+  L.pushstring(arguments.name)
+  L.setfield(-2, "name")
+  if arguments.structure.isSome:
+    let spec = arguments.structure.get()
+    L.createtable(0, 4)
+    L.pushstring(spec.shape)
+    L.setfield(-2, "shape")
+    L.pushinteger(spec.width)
+    L.setfield(-2, "width")
+    L.pushinteger(spec.height)
+    L.setfield(-2, "height")
+    L.pushinteger(spec.depth)
+    L.setfield(-2, "depth")
+    L.setfield(-2, "structure")
 
 proc registerConversation*(L: PState) =
   ## Register the current companion, Autopilot and remote conversation callbacks.

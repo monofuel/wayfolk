@@ -3,7 +3,7 @@
 import
   std/[options, strutils, tables],
   jsony,
-  structure_skills
+  structure_skills, wire_fields
 
 export StructureSpec
 
@@ -22,6 +22,12 @@ type
     choice*: string
     arguments*: ActionArguments
 
+  ActionReceipt* = object
+    ok*: bool
+    policy_reply*, error*: Option[string]
+    queued_request_ids*: Option[seq[int]]
+    complete*: Option[bool]
+
   OptionalName = distinct string
 
   ActionInput = object
@@ -31,6 +37,10 @@ type
     structure: Option[StructureSpec]
 
 const MaxRequestedCount* = 64
+
+proc dumpHook*(wire: var string, receipt: ActionReceipt) =
+  ## Omit fields the action did not report, including absent queued work.
+  wire.dumpPresent(receipt)
 
 proc shortItemId*(item: string, maximum = 64): bool =
   ## Validate the short form of a Minecraft item key before using the game registry.

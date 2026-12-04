@@ -1,7 +1,7 @@
 import
-  std/[json, monotimes, os],
+  std/[json, monotimes, options, os],
   jsony,
-  minecraftfacts, modelwire
+  game_actions, minecraftfacts, modelwire
 
 type
   ToolRequest* = object
@@ -10,9 +10,11 @@ type
     deadline*: int64
     recipient*: string
     turnKey*: string
+    action*: Option[GameAction]
   ToolResult = object
     id, generation: int
     text: string
+    action: Option[ActionReceipt]
 
 const
   MaxToolWaitMs* = 10_000
@@ -93,18 +95,42 @@ proc respond*(request: ToolRequest, value: JsonNode) =
   ## Deliver the value supplied by a dynamic tool.
   respond(request, $value)
 
-proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
-    recipient = "", turnKey = ""): JsonNode =
-  ## Wait off the game thread for a tool receipt, with a fixed deadline.
-  if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
+proc respond*(request: ToolRequest, action: ActionReceipt) =
+  ## Return an action receipt across the worker mailbox as a typed value.
+  if not opened: return
+  results.send(ToolResult(id: request.id, generation: request.generation, action: some(action)))
+
+proc waitForTool(request: sink ToolRequest, exchangeDeadline: int64): ToolResult =
+  ## Wait off the game thread for the original request within its fixed deadline.
   inc sequence
+  request.id = sequence
   let deadline=getMonoTime().ticks+MaxToolWaitMs.int64*1_000_000
-  let request=ToolRequest(id:sequence,folk:folk,name:name,arguments:arguments,generation:generation,recipient:recipient,turnKey:turnKey,
-    deadline:if exchangeDeadline>0:min(deadline,exchangeDeadline) else:deadline)
+  request.deadline = if exchangeDeadline>0:min(deadline,exchangeDeadline) else:deadline
   requests.send(request)
   while getMonoTime().ticks<request.deadline:
     let item=results.tryRecv()
-    if item.dataAvailable and item.msg.id==request.id and item.msg.generation==generation:
-      return fromJson(item.msg.text, JsonNode)
+    if item.dataAvailable and item.msg.id==request.id and item.msg.generation==request.generation:
+      return item.msg
     sleep(2)
+
+proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
+    recipient = ""): JsonNode =
+  ## Read a dynamic observation supplied by one of the world tools.
+  if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
+  let receipt = waitForTool(ToolRequest(folk: folk, name: name, arguments: arguments,
+    generation: generation, recipient: recipient), exchangeDeadline)
+  if receipt.text != "": return fromJson(receipt.text, JsonNode)
   %*{"ok":false,"error":"the game did not return an observation in time","complete":false}
+
+proc perform*(folk: string, action: GameAction, generation: int,
+    recipient, turnKey: string): ActionReceipt =
+  ## Run the already validated action for the original pending conversation.
+  if toJson(action).len > 4096:
+    return ActionReceipt(error: some("tool arguments exceed size limit"))
+  let receipt = waitForTool(ToolRequest(folk: folk, name: "game_action", action: some(action),
+    generation: generation, recipient: recipient, turnKey: turnKey), 0)
+  if receipt.action.isNone:
+    return ActionReceipt(error: some("the game did not return an observation in time"), complete: some(false))
+  result = receipt.action.get()
+  if toJson(result).len > MaxToolResultBytes:
+    result = ActionReceipt(error: some("observation exceeds result size limit"))

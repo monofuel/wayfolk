@@ -3,7 +3,7 @@
 import
   std/[json, options, strutils, tables],
   jsony,
-  modelwire, ownership,
+  agent_reply, game_actions, modelwire, ownership,
   policy/memory_store
 
 export memory_store
@@ -13,14 +13,21 @@ type
   EventKind* = enum
     ekChat, ekAgentReply, ekQuery, ekGoal
 
-  Event* = object
+  EventFields = object of RootObj
     kind*: EventKind
     senderId*: int32
     sender*, text*, key*, choice*, recipient*, actor*: string
     queryId*: int
-    results*: string
     agentEvidence*: ToolExchangeMessages
     agentQueuedAt*: int64
+
+  Event* = object of EventFields
+    queryResult*: string
+    reply*: SavedAgentReply
+    arguments*: Option[ActionArguments]
+
+  SavedEvent = object of EventFields
+    results: string
 
   LuaFile* = enum
     lfLib = "lib.lua"
@@ -78,6 +85,33 @@ proc parseHook*(input: string, offset: var int, value: var EventKind) =
   var key: string
   parseHook(input, offset, key)
   value = if key == "ekDecision": ekAgentReply else: parseEnum[EventKind](key)
+
+proc parseHook*(input: string, offset: var int, value: var Event) =
+  ## Decode the old result field according to the event that owns it.
+  var saved: SavedEvent
+  input.parseHook(offset, saved)
+  EventFields(value) = EventFields(saved)
+  case value.kind
+  of ekChat: discard
+  of ekAgentReply:
+    if value.key.startsWith("agent:"):
+      value.reply = readAgentReply(saved.results)
+  of ekQuery: value.queryResult = saved.results
+  of ekGoal:
+    if saved.results != "":
+      value.arguments = some(fromJson(saved.results, ActionArguments))
+
+proc dumpHook*(output: var string, value: Event) =
+  ## Keep checkpoint exchange compatible with the current and previous runtimes.
+  var saved: SavedEvent
+  EventFields(saved) = EventFields(value)
+  saved.results = case value.kind
+    of ekChat: ""
+    of ekAgentReply: value.reply.replyWire()
+    of ekQuery: value.queryResult
+    of ekGoal:
+      if value.arguments.isSome: toJson(value.arguments.get()) else: ""
+  output.dumpHook(saved)
 
 proc renameHook*(folk: var SavedFolk, key: var string) =
   ## Read the previous field for pending player conversation context.

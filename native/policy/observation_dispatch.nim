@@ -1,9 +1,9 @@
 ## Coordinate typed model and developer observations with the Minecraft host.
 
 import
-  std/[json, locks, monotimes, sequtils, tables],
+  std/[json, locks, monotimes, options, sequtils, tables],
   jsony,
-  ../[chattools, observations, ownership, policy_state],
+  ../[chattools, game_actions, observations, ownership, policy_state],
   ./[actors, exact_transfer_reply, game_view, logging, world_queries]
 
 var
@@ -91,7 +91,7 @@ proc processChatTools*() =
     try:
       if request.folk notin folkByName: raise newException(ValueError,"the bot is no longer in this world")
       let folk=folkByName[request.folk]
-      if request.name=="game_action":
+      if request.action.isSome:
         if request.turnKey notin folk.pending or not folk.agentChats.hasKey(request.turnKey):
           raise newException(ValueError,"the original request is no longer pending")
         if not ownership.validUuid(folk.agentChats[request.turnKey].actor):
@@ -104,7 +104,10 @@ proc processChatTools*() =
       else: chatObservations.add observation
     except CatchableError as error:
       log("chat tool failed: " & error.msg & "\n" & error.getStackTrace())
-      chattools.respond(request, observationFailureWire(error.msg))
+      if request.action.isSome:
+        chattools.respond(request, ActionReceipt(error: some(error.msg), complete: some(false)))
+      else:
+        chattools.respond(request, observationFailureWire(error.msg))
   var dispatched=0
   var remaining: seq[Observation]
   for observation in chatObservations:
@@ -168,4 +171,4 @@ proc queryResult*(id: int, folkName, results: string) =
     dec item.observation.waiting
     return
   withLock eventLock:
-    folk.events.add Event(kind: ekQuery, queryId: id, results: results)
+    folk.events.add Event(kind: ekQuery, queryId: id, queryResult: results)

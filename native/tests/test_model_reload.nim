@@ -1,7 +1,7 @@
 import
   std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
   jsony,
-  folks, folks/state
+  folks, folks/state, policy_state
 from policy import nil
 
 const
@@ -126,6 +126,7 @@ proc restorePreviousPolicy() =
   doAssert restored["memory"]["requests"] == %*[accepted]
   doAssert restored["pending"] == %*["agent:16"]
   doAssert restored["events"].len == 1 and restored["events"][0]["kind"].getStr == "ekAgentReply"
+  doAssert parseJson(restored["events"][0]["results"].getStr) == %*{"text":"Keep this receipt."}
   doAssert parseJson(restored["events"][0]["agentEvidence"].getStr) == parseJson(evidence)
   doAssert restored["agentChats"].len == 1 and restored["agentChats"]["agent:16"]["text"].getStr == "Keep this reply route"
 
@@ -146,7 +147,27 @@ proc restorePreviousChatJobs() =
   for key in ["transcript", "agentActions"]:
     doAssert parseJson(roundTrip[key].getStr) == parseJson(parseJson(record)[key].getStr)
 
+proc restoreAgentResults() =
+  ## Restore actual queued reply and goal fields using the previous checkpoint shape.
+  let goal = %*{"items":[{"item":"cobblestone","count":35}],"malformed":0,"name":"Base",
+    "structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}
+  let event = fromJson(toJson(%*{"kind":"ekGoal","key":"agent:pilot:2",
+    "choice":"build_structure","results": $goal}), Event)
+  doAssert event.arguments.isSome and event.arguments.get().items[0].count == 35
+  doAssert event.arguments.get().structure.get().height == 3
+  doAssert parseJson(parseJson(toJson(event))["results"].getStr) == goal
+  let reply = %*{"action":"reply","text":"Four iron pickaxes."}
+  let turn = fromJson(toJson(%*{"folk":"Probe","key":"agent:81","details": $reply}), StorageTurn)
+  doAssert turn.details.replyValue().get().text == some("Four iron pickaxes.")
+  doAssert parseJson(parseJson(toJson(turn))["details"].getStr) == reply
+  let absent = fromJson("""{"kind":"ekGoal","key":"agent:pilot:3","results":""}""", Event)
+  doAssert absent.arguments.isNone
+  let query = fromJson("""{"kind":"ekQuery","queryId":5,"results":"[true,18]"}""", Event)
+  doAssert query.queryResult == "[true,18]"
+  doAssert parseJson(toJson(query))["results"].getStr == "[true,18]"
+
 when isMainModule:
   main()
   restorePreviousPolicy()
   restorePreviousChatJobs()
+  restoreAgentResults()
