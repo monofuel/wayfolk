@@ -28,6 +28,11 @@ assert(#stands == 2 and stands[1].x == 9.5 and stands[1].y == 64 and stands[1].s
 assert(stands[2].x == 8.5 and stands[2].y == 65 and stands[2].score == 2)
 assert(math.type(stands[1].y) == 'integer')
 
+assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
+assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')
+assert(chooseHomesteadChore({roads=true, wait=true}) == 'roads')
+assert(chooseHomesteadChore({wait=true}) == 'wait')
+
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}
 local recipe = {id='minecraft:clock',type='minecraft:crafting',ingredients_complete=true,

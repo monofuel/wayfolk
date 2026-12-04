@@ -82,8 +82,7 @@ public class WayfolkTests {
     static String normalPolicy(String preferred) {
         try {
             return java.nio.file.Files.readString(java.nio.file.Path.of(Wayfolk.luaDir()).resolve("policy.lua"))
-                +"\ndecide=function(key,instructions,options) if key:match('^homestead_plan:') then "
-                +"on_decision(key,options['"+preferred+"'] and '"+preferred+"' or next(options)); return true end return false end\n";
+                +"\nchooseHomesteadChore=function(options) return options['"+preferred+"'] and '"+preferred+"' or next(options) end\n";
         } catch(java.io.IOException e) { throw new IllegalStateException(e); }
     }
 

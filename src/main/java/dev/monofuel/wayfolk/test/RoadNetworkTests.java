@@ -200,7 +200,7 @@ public final class RoadNetworkTests {
         Vec3 target = h.absoluteVec(new Vec3(30.5, 1, 14.5));
         visitor.teleportTo(h.getLevel(), target.x, target.y, target.z, 0, 0);
         String policy = WayfolkTests.normalPolicy("wait") + """
-            local normalUpdate, chores = update, decide
+            local normalUpdate = update
             local nextTurn
             agentTurn=function(key,_,_,actions)
               assert(actions.build_storage)
@@ -216,10 +216,7 @@ public final class RoadNetworkTests {
               end
               return normalUpdate()
             end
-            decide=function(key,...)
-              assert(not key:match('^road_surface:'),'road surfaces do not require a model')
-              return chores(key,...)
-            end
+            decide=function() error('road and upkeep planning do not require a model') end
             """;
         String name = WayfolkTests.spawn(h, new BlockPos(22, 1, 10), policy);
         var bot = Folks.get(name);

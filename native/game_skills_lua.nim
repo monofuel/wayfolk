@@ -259,6 +259,22 @@ proc luaRoadSurface(L: PState): cint {.cdecl.} =
     L.toInt(4).int, L.toBool(5)))
   1
 
+proc luaHomesteadChore(L: PState): cint {.cdecl.} =
+  ## Choose a currently available upkeep task, keeping owned batches and immediate needs first.
+  if L.kind(1) != TTABLE:
+    raise newException(ValueError, "the available chores must be a table")
+  const priority = ["finish_charcoal", "smelt_metals", "survival_supplies", "replant", "wood", "stone",
+    "workshop", "tools", "farm", "planks", "torches", "fuel", "organize", "sort_drop_off", "drop_off",
+    "labels", "storage_shed", "roads", "road_lights", "maintain_buildings", "trade_supplies", "wait"]
+  for chore in priority:
+    let offered = L.getfield(1, chore.cstring) > TNIL and L.toBool(-1)
+    L.pop()
+    if offered:
+      L.pushstring(chore)
+      return 1
+  L.pushnil()
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -275,3 +291,4 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeChooseRecipe", luaChooseRecipe)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeRoadSurface", luaRoadSurface)
+  L.register("chooseHomesteadChore", luaHomesteadChore)

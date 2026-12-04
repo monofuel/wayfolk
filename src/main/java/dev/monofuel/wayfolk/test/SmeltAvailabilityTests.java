@@ -48,9 +48,9 @@ public class SmeltAvailabilityTests {
         furnace.setItem(1,new ItemStack(Items.COAL));furnace.setItem(2,new ItemStack(Items.IRON_INGOT));
         String production=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
         production+="\nlocal ordinaryUpdate=update;function update() if memory.get('fixture_ready') then ordinaryUpdate() end end\n"+
-            "decide=function(key,instructions,options,state) if key:match('^homestead_plan:') then "+
-            "memory.set('fixture_offered',options.smelt_metals~=nil);memory.set('fixture_plan_state',state);"+
-            "if options.smelt_metals then on_decision(key,'smelt_metals') end;return true end;error('unexpected decision route') end\n";
+            "decide=function() error('upkeep must not request model inference') end\n"+
+            "local choose=chooseHomesteadChore;function chooseHomesteadChore(options) "+
+            "memory.set('fixture_offered',options.smelt_metals~=nil);return choose(options) end\n";
         final String policy=production;
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
         var bot=Folks.get(name);
@@ -90,7 +90,7 @@ public class SmeltAvailabilityTests {
             // subsequent new-input batch rather than calling startup the end.
             if(WayfolkTests.stored(h,near,Items.IRON_INGOT)<9) return;
             if(!"true".equals(WayfolkTests.lua(name,"memory.get('metal_batch')==nil and memory.get('__transfer')==nil"))) return;
-            h.assertTrue(offered.equals("true"),"actual decision was not offered smelting");
+            h.assertTrue(offered.equals("true"),"smelting was unavailable to the ordinary scheduler");
             h.assertTrue(restarted[0],"owned input transfer not restarted");
             h.assertTrue(WayfolkTests.stored(h,near,Items.IRON_INGOT)==9,"existing1+new8 not stored");
             h.assertTrue(WayfolkTests.stored(h,near,Items.RAW_IRON)==3,"shared raw conservation");

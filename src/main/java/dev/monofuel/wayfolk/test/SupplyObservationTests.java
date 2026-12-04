@@ -25,7 +25,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class SupplyObservationTests {
     @GameTest(template="empty64x16",timeoutTicks=9000)
-    public static void upkeepChecksUnobservedSharedInputAndStoresOneOwnedBatch(GameTestHelper h) throws Exception {
+    public static void upkeepUsesObservedDistantInputAndStoresOneOwnedBatch(GameTestHelper h) throws Exception {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world only");
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL,true);
@@ -50,10 +50,25 @@ public class SupplyObservationTests {
             "local realInspect=inspectBlock;function inspectBlock(x,y,z) local v,why=realInspect(x,y,z);"+
             "if x=="+remote.getX()+" and y=="+remote.getY()+" and z=="+remote.getZ()+" and not memory.get('r85_offered') then "+
             "memory.set('r85_unknown',v==nil or v.items==nil) end;return v,why end\n"+
-            "local normalUpdate=update;function update() if memory.get('r85_ready') then normalUpdate() end end\n"+
-            "decide=function(key,instructions,options,state) if key:match('^homestead_plan:') then "+
-            "if options.smelt_metals then on_decision(key,'smelt_metals') "+
-            "elseif options.wait then on_decision(key,'wait') else error('unexpected fixture chore menu') end;return true end;return true end\n"+
+            """
+            local normalUpdate, pending = update, nil
+            agentTurn=function(key,_,_,actions)
+              assert(actions.maintain_base)
+              pending=key
+              return true
+            end
+            function update()
+              if not memory.get('r85_ready') then return end
+              if pending then
+                local key=pending
+                pending=nil
+                on_agent_action(key,'maintain_base',{name='',items={}})
+                on_decision(key,'',{text=''})
+              end
+              return normalUpdate()
+            end
+            """+
+            "decide=function() error('upkeep must not request model inference') end\n"+
             "local realSmelt=smeltSuppliedMetals;function smeltSuppliedMetals(...) if not memory.get('r85_offered') then "+
             "memory.set('r85_offered',true);memory.set('r85_probe',(memory.get('homestead_plan') or {}).smeltProbe) end;return realSmelt(...) end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
@@ -75,7 +90,7 @@ public class SupplyObservationTests {
             "memory.set('furnace',"+point(f)+");local due=tick+100000;local wall=wallClock()+5000;"+
             "memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',item='raw_iron',count=4,yield={raw_iron=4},stored={},original={}},"+
             "{id=901,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('r85_ready',true)";
-        boolean[] configured={false},routed={false},interpreted={false},requested={false},finished={false};
+        boolean[] configured={false},requested={false},finished={false};
         int before=ReloadCoordinator.generation();
         double[] walked={0},maxX={bot.getX()};Vec3[] last={bot.position()};
         h.onEachTick(()->{
@@ -87,12 +102,6 @@ public class SupplyObservationTests {
                 h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"supply setup failed");
                 configured[0]=true;server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" please maintain the shared base");return;
             }
-            if(!routed[0]||!interpreted[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                if(!routed[0]) {WayfolkTests.lua(name,"on_decision('"+key.replace("intent:","chat_route:")+"','task')");routed[0]=true;}
-                else {WayfolkTests.lua(name,"on_decision('"+key+"','maintain_base')");interpreted[0]=true;}return;
-            }
             if(!requested[0]&&WayfolkTests.stored(h,oven,Items.RAW_IRON)>0&&
                 WayfolkTests.lua(name,"memory.get('metal_batch')~=nil").equals("true")) {
                 requested[0]=true;ReloadCoordinator.request("native");return;
@@ -100,8 +109,8 @@ public class SupplyObservationTests {
             if(WayfolkTests.stored(h,near,Items.IRON_INGOT)!=8) return;
             if(!WayfolkTests.lua(name,"memory.get('last_chore')=='smelt_metals' and memory.get('metal_batch')==nil and memory.get('__transfer')==nil").equals("true")) return;
             h.assertTrue(requested[0]&&ReloadCoordinator.generation()>before,"owned batch did not resume across reload");
-            h.assertTrue(WayfolkTests.lua(name,"memory.get('r85_offered')==true and memory.get('r85_probe')~=nil").equals("true"),"unknown source did not enter ordinary upkeep choice");
-            h.assertTrue(WayfolkTests.lua(name,"memory.get('r85_unknown')").equals("true"),"real planning did not observe the remote source as unknown before work");
+            h.assertTrue(WayfolkTests.lua(name,"memory.get('r85_offered')==true and memory.get('r85_probe')==nil").equals("true"),"loaded source was not offered as known ordinary supply");
+            h.assertTrue(WayfolkTests.lua(name,"memory.get('r85_unknown')").equals("false"),"loaded distant chest should have an inventory observation");
             h.assertTrue(bot.onGround()&&walked[0]>60&&maxX[0]>=remote.getX()-6,"no actual source walk and return");
             h.assertTrue(WayfolkTests.stored(h,far,Items.RAW_IRON)==3&&chest(h,far).getItem(0).hasCustomHoverName(),"shared named ore changed or plain input not consumed");
             h.assertTrue(plain(name,Items.RAW_IRON)==4&&custom(name,Items.RAW_IRON)==2,"reserved or named carried ore consumed");
@@ -110,7 +119,7 @@ public class SupplyObservationTests {
             h.assertTrue(WayfolkTests.stored(h,near,Items.COAL)==7,"expected exactly one ordinary coal consumed");
             h.assertTrue(WayfolkTests.stored(h,wood,Items.OAK_LOG)==64&&WayfolkTests.stored(h,wood,Items.OAK_PLANKS)==32,"unrelated wood consumed");
             h.assertTrue(WayfolkTests.lua(name,"local a,b=memory.get('requests')[1],memory.get('requests')[2];return a.id==900 and a.status=='blocked' and a.recipient=='00000000-0000-0000-0000-000000000043' and a.yield.raw_iron==4 and (a.stored.raw_iron or 0)==0 and a.retryAt==a.retryClockTick and a.retryClock>wallClock() and b.id==901 and b.status=='blocked' and b.outputs[1].delivered==0 and b.outputs[1].ingredientReserve.iron_ingot==3").equals("true"),"other receipt/deadline changed");
-            System.out.println("PASS normal whisper/controlled maintain_base -> previously unobserved registered source -> actual raw8 smelted/stored8; grounded walk="+walked[0]+"; owned batch native reload; reserved raw4/ingot3 and named raw2/ingot3/sharedraw3 intact; no new mined credit/main-world acceptance");
+            System.out.println("PASS normal whisper/controlled maintain_base -> observed distant chest -> actual raw8 smelted/stored8; grounded walk="+walked[0]+"; owned batch native reload; reserved raw4/ingot3 and named raw2/ingot3/sharedraw3 intact; no new mined credit/main-world acceptance");
             finished[0]=true;server.getPlayerList().remove(visitor);WayfolkTests.despawn(h,name);h.succeed();
         });
     }

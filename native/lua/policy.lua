@@ -551,13 +551,9 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
     end
     options.wait = "no useful chore is available; wait for conditions to change"
   end
-  state = state .. "; blocked chore cooling down: " .. tostring(cooling) .. "; last blocker: " .. tostring(memory.get("homestead_reported"))
   local previous = memory.get("homestead_plan")
   if options.wait and previous and storage.resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
-  local sequence = (memory.get("plan_sequence") or 0) + 1
-  memory.set("plan_sequence", sequence)
-  local key = "homestead_plan:" .. sequence
-  local plan = {key = key, resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
+  local plan = {resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
   if (memory.get("wood_pass") or forestry.pendingCut()) and options.wood then
     plan.choice = "wood"
     memory.set("homestead_plan", plan)
@@ -575,31 +571,11 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
       return urgent
     end
   end
-  local only = next(options)
-  if next(options, only) == nil then
-    plan.choice = only
-    memory.set("homestead_plan", plan)
-    return only
-  end
+  local choice = chooseHomesteadChore(options)
+  if not choice or not options[choice] then return nil, "no available base chore could be selected" end
+  plan.choice = choice
   memory.set("homestead_plan", plan)
-  if not decide(key, "", options, state) then
-    return nil, "could not request a background plan"
-  end
-  while true do
-    local plan = memory.get("homestead_plan")
-    if plan and plan.key == key and plan.error then return nil, plan.error end
-    if plan and plan.key == key and plan.choice then
-      if options[plan.choice] then
-        log("planner: " .. plan.choice)
-        return plan.choice
-      end
-      return nil, "planner chose a job that is no longer available"
-    end
-    if not decisionPending(key) then return nil, "background planning did not return a decision" end
-    status("planning the next base chore")
-    waitTicks(20)
-    jobs.checkpoint({phase = "planning", key = key})
-  end
+  return choice
 end
 
 -- Yielding: keep a modest coal and charcoal floor for the workshop furnace.
@@ -3414,13 +3390,6 @@ function on_decision(key,choice,details)
     table.remove(chats,i)
     memory.set("pending_chats",chats)
     return
-  end
-  if key:match("^homestead_plan:") then
-    local plan=memory.get("homestead_plan")
-    if plan and plan.key==key then
-      if choice=="" then plan.error="background model request failed" else plan.choice=choice end
-      memory.set("homestead_plan",plan)
-    end
   end
 end
 
