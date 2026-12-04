@@ -87,7 +87,7 @@ type
   CompletionResponse = object
     choices: seq[CompletionChoice]
 
-  DecisionState = object
+  DecisionState* = object
     jobs: seq[DecisionJob]
     results: seq[Decision]
 
@@ -192,11 +192,11 @@ proc decisionReasoning(cfg: Config, job: DecisionJob): string =
   else: cfg.reasoning
 
 proc wireString(raw: RawJson, fallback = ""): string =
-  let text = string(raw)
+  let text = string(raw).strip()
   if text.len > 0 and text[0] == '"': fromJson(text, string) else: fallback
 
 proc wireCount(raw: RawJson): int =
-  let text = string(raw)
+  let text = string(raw).strip()
   if text.len in 1..2 and text.allCharsInSet({'0'..'9'}): parseInt(text) else: 0
 
 proc decisionArguments*(job: DecisionJob, input: DecisionInput): tuple[choice: string, arguments: DecisionArguments] =
@@ -237,7 +237,7 @@ proc decisionArguments*(job: DecisionJob, input: DecisionInput): tuple[choice: s
   if job.requiredItems and items.len == 0:
     raise newException(ValueError, "the selected action requires at least one requested item and quantity")
   for entry in items:
-    let raw = string(entry)
+    let raw = string(entry).strip()
     let fields = if raw.startsWith("{"): fromJson(raw, ItemInput) else: ItemInput()
     var name = wireString(fields.item).strip()
     if name.startsWith("minecraft:"): name = name[10..^1]
@@ -464,7 +464,7 @@ proc poll*(): seq[Decision] =
       break
     result.add d
 
-proc exportState*(): JsonNode =
+proc checkpoint*(): DecisionState =
   if not quiescent():
     raise newException(ValueError, "decision worker is not quiescent")
   var state: DecisionState
@@ -479,13 +479,13 @@ proc exportState*(): JsonNode =
   state.results = poll()
   for item in state.results:
     results.send(item)
-  parseJson(toJson(state))
+  state
 
-proc importState*(node: JsonNode) =
-  ## Restore queued work, including snapshots written before typed item requests existed.
-  if node{"jobs"}.isNil or node["jobs"].kind!=JArray or node{"results"}.isNil or node["results"].kind!=JArray:
-    raise newException(ValueError,"invalid model checkpoint")
-  let state = fromJson($node, DecisionState)
+proc exportState*(): JsonNode =
+  ## Development and compatibility view of the typed checkpoint.
+  fromJson(toJson(checkpoint()), JsonNode)
+
+proc restore*(state: DecisionState) =
   for job in state.jobs:
     var job = job
     job.generation = generation
@@ -495,4 +495,10 @@ proc importState*(node: JsonNode) =
     var item = item
     item.generation = generation
     results.send(item)
+
+proc importState*(node: JsonNode) =
+  ## Restore queued work supplied by a development or compatibility caller.
+  if node{"jobs"}.isNil or node["jobs"].kind!=JArray or node{"results"}.isNil or node["results"].kind!=JArray:
+    raise newException(ValueError,"invalid model checkpoint")
+  restore(fromJson($node, DecisionState))
 

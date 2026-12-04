@@ -33,8 +33,8 @@ proc definitions*(): seq[FunctionTool] =
   ## Describe the tools available to server companions.
   @[
     functionTool(ChestReadTool,
-      "Count items directly in every loaded chest inventory. Report the observed quantity and any requested types, including the returned breakdown for pickaxes or seeds. If naming the source, say the chests. Shared, private, registered and tracked are not categories of this count. Use a fresh result for stock follow-ups. An empty item lists inventory totals.",
-      [("item", RawJson("""{"type":"string","description":"A Minecraft item ID, pickaxes, seeds, or an empty string for all items."}"""))],
+      "Answer a question about how much is stored or what types are available. Count the requested item directly in every loaded chest inventory. Report the observed counts, including the breakdown for pickaxes or seeds. If naming the source, say the chests. Shared, private, registered and tracked are not categories of this count. Use a fresh result for stock follow-ups.",
+      [("item", RawJson("""{"type":"string","description":"The requested Minecraft item ID or the group pickaxes or seeds."}"""))],
       ["item"]),
     functionTool("inspect_farm",
       "Observe planted wheat and mature crops, and sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",
@@ -49,7 +49,7 @@ proc definitions*(): seq[FunctionTool] =
       "Read known buildings and their materials, entrances, road progress, storage labels and player-requested buildings. Registered labels describe organization. Distinguish requested materials and unfinished work from actual buildings.",
       [], []),
     functionTool("lookup_recipe",
-      "Read fixed recipes from the active game recipe manager. Use the returned layout for crafting instructions and report the observed shape, including empty cells. Ingredients and output count refer to one craft. This read does not check supplies.",
+      "Answer a question about how an item is crafted or what ingredients it needs. Use the active recipe manager's layout and report the observed shape. Ingredient and output counts refer to one craft. A requested crafting action handles its own recipe and materials.",
       [("item", RawJson("""{"type":"string","description":"Exact Minecraft output item ID."}""")),
        ("include_layout", RawJson("""{"type":"boolean","description":"True for how to craft, including the arrangement and empty cells. False for ingredient or output counts alone."}"""))],
       ["item", "include_layout"]),

@@ -1,5 +1,5 @@
 import
-  std/[json, os, strutils],
+  std/[json, options, os, strutils],
   jsony,
   genny,
   bridge, policy_state
@@ -31,7 +31,8 @@ type
   RuntimeSnapshot = object
     schema, layout: int
     policy: PolicySnapshot
-    chat, decide: JsonNode
+    chat: Option[folks.ChatState]
+    decide: Option[decide.DecisionState]
 
 const SnapshotSchema = 2
 
@@ -124,13 +125,13 @@ proc exportState(): string {.raises: [WayfolkError].} =
   ## Serialize the committed engine and both model worker checkpoints.
   guard:
     result = toJson(RuntimeSnapshot(schema: SnapshotSchema, layout: LayoutHash,
-      policy: policy.checkpoint(), chat: folks.exportState(), decide: decide.exportState()))
+      policy: policy.checkpoint(), chat: some(folks.checkpoint()), decide: some(decide.checkpoint())))
 
 proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} =
   ## Start workers for compatible prior state, preserving queued work.
   guard:
     let state = fromJson(snapshot, RuntimeSnapshot)
-    if state.schema != SnapshotSchema or state.layout != LayoutHash:
+    if state.schema != SnapshotSchema or state.layout != LayoutHash or state.chat.isNone or state.decide.isNone:
       raise newException(ValueError, "incompatible runtime snapshot")
     policy.generation = generation
     folks.setGeneration(generation)
@@ -140,8 +141,8 @@ proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} 
     decide.start()
     requestQuiescence()
     policy.restore(state.policy)
-    folks.importState(state.chat)
-    decide.importState(state.decide)
+    folks.restore(state.chat.get())
+    decide.restore(state.decide.get())
 
 proc restoreStep(): bool {.raises: [WayfolkError].} =
   guard: result = policy.restoreStep()

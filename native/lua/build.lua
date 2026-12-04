@@ -5520,7 +5520,7 @@ end
 -- receipts. A blocked request retains its owned ingredients and checkpoints.
 function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
   local category=storage.category(step.item) or "inbox"
-  local receipt={skill=step.skill,item=step.item,count=0,destination=category,ok=false}
+  local receipt={skill=step.skill,item=step.item,count=0,destination=step.destination or category,ok=false}
   if not batch.request then
     local event=batch.event or {}
     local details={items={{item=step.item,count=step.count}}}
@@ -5531,14 +5531,9 @@ function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
       receipt.reason="the requested item or quantity could not be confirmed"
       return receipt
     end
-    if #storage.chests(category)==0 then storage.discoverLabels() end
-    if #storage.chests(category)==0 then
-      receipt.reason=storage.labels[category].." storage has no observed shared destination"
-      return receipt
-    end
     local id=(memory.get("request_sequence") or 0)+1
     local request={id=id,kind="craft",status="queued",outputs=outputs,sender=event.sender or me.name,
-      actor=event.actor,recipient=event.recipient}
+      actor=event.actor,recipient=event.recipient,destination=step.destination}
     memory.set("request_sequence",id)
     memory.set("requests",{request})
     batch.request=id

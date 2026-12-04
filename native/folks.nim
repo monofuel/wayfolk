@@ -49,11 +49,15 @@ type
     queuedAt*: int64
     generation*: int
 
+  ToolExchangeMessages = object
+    entries: seq[ConversationItem]
+
   ToolExchange = object
     priorAt: int64
-    reply, pairs: string
+    reply: string
+    pairs: ToolExchangeMessages
 
-  ChatState = object
+  ChatState* = object
     contextVersion: int
     history: OrderedTable[string, seq[string]]
     privateHistory: Table[string, seq[string]]
@@ -82,6 +86,15 @@ const
 proc newHook(job: var Job) =
   # Snapshots written before the question budget allowed questions by default.
   job.allowQuestions = true
+
+proc dumpHook(text: var string, messages: ToolExchangeMessages) =
+  ## Keep the checkpoint's original JSON string field for older runtimes.
+  text.dumpHook(toJson(messages.entries))
+
+proc parseHook(text: string, offset: var int, messages: var ToolExchangeMessages) =
+  var encoded: string
+  parseHook(text, offset, encoded)
+  messages.entries = fromJson(encoded, seq[ConversationItem])
 
 var
   jobs: Channel[Job]
@@ -156,7 +169,7 @@ proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
         for j in evidenceAt..<history.len:
           let exchange = history[j]
           if exchange.priorAt < job.queuedAt and exchange.reply == text:
-            for pair in fromJson(exchange.pairs, seq[ConversationItem]):
+            for pair in exchange.pairs.entries:
               var historical = pair
               if pair.`type` == "function_call_output":
                 historical.output = toJson(HistoricalResult(historical: true, result: RawJson(pair.output)))
@@ -188,16 +201,14 @@ proc rememberAgentTools*(folk, recipient, encoded, answer: string, queuedAt: int
   if encoded.len==0 or encoded.len>24_000: return
   let pairs = fromJson(encoded, seq[ConversationItem])
   if pairs.len == 0 or pairs[^1].`type` != "function_call_output": return
-  let
-    line = cleanReply(answer)
-    exchange = toJson(pairs)
-  if exchange.len>24_000 or line.len==0: return
+  let line = cleanReply(answer)
+  if line.len==0: return
   {.cast(gcsafe).}:
     withLock stateLock:
       if folk notin folks: return
       let route=folk & ":" & recipient
       var history=toolHistory.getOrDefault(route)
-      history.add ToolExchange(priorAt:queuedAt,reply:line,pairs:exchange)
+      history.add ToolExchange(priorAt:queuedAt,reply:line,pairs:ToolExchangeMessages(entries:pairs))
       if history.len>4: history.delete(0)
       toolHistory[route]=history
 
@@ -244,7 +255,7 @@ proc gameActionTool(actions: OrderedTable[string, string]): FunctionTool =
     names.add name
     descriptions.add name & ": " & description
   functionTool("game_action",
-    "Submit game work explicitly requested by the player. Read-only questions and ordinary conversation do not start work. Send this action on its own. The receipt reports acceptance, completion, a clarification or a game blocker. " & descriptions.join(". "),
+    "Carry out the player's requested gameplay outcome, including work asked for politely as a question. For crafting, gathering and building, submit the original output, quantity and any specified destination directly. The game looks up recipes and acquires needed materials during the work. Send one action on its own. The receipt reports acceptance, completion, a clarification or a game blocker. " & descriptions.join(". "),
     [("action", RawJson("""{"type":"string","enum":""" & toJson(names) & "}")),
      ("name", RawJson("""{"type":"string","maxLength":64,"description":"Name explicitly supplied for the action, such as a named place."}""")),
      ("items", RawJson("""{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["item","count"],"properties":{"item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":""" & $MaxRequestedCount & "}}}}")),
@@ -763,7 +774,7 @@ proc say*(folk, text: string, recipient = "") =
   if running and line.len > 0:
     publishReply(FolkReply(folk: folk, text: line, generation: generation, recipient:recipient))
 
-proc exportState*(): JsonNode =
+proc checkpoint*(): ChatState =
   if not quiescent():
     raise newException(ValueError, "chat worker is not quiescent")
   var state = ChatState(contextVersion: ChatContextVersion, history: folks, privateHistory: privateHistory,
@@ -783,14 +794,13 @@ proc exportState*(): JsonNode =
     if not item.dataAvailable: break
     state.storageTurns.add item.msg
   for item in state.storageTurns: storageTurns.send(item)
-  parseJson(toJson(state))
+  state
 
-proc importState*(node: JsonNode) =
-  if node{"history"}.isNil or node["history"].kind!=JObject or node{"statuses"}.isNil or
-      node["statuses"].kind!=JObject or node{"jobs"}.isNil or node["jobs"].kind!=JArray or
-      node{"results"}.isNil or node["results"].kind!=JArray:
-    raise newException(ValueError,"invalid chat checkpoint")
-  let state = fromJson($node, ChatState)
+proc exportState*(): JsonNode =
+  ## Development and compatibility view of the typed checkpoint.
+  fromJson(toJson(checkpoint()), JsonNode)
+
+proc restore*(state: ChatState) =
   folks = state.history
   privateHistory = state.privateHistory
   toolHistory = state.toolHistory
@@ -814,3 +824,11 @@ proc importState*(node: JsonNode) =
     var turn = turn
     turn.generation = generation
     storageTurns.send(turn)
+
+proc importState*(node: JsonNode) =
+  ## Restore the checkpoint supplied by development or compatibility callers.
+  if node{"history"}.isNil or node["history"].kind!=JObject or node{"statuses"}.isNil or
+      node["statuses"].kind!=JObject or node{"jobs"}.isNil or node["jobs"].kind!=JArray or
+      node{"results"}.isNil or node["results"].kind!=JArray:
+    raise newException(ValueError,"invalid chat checkpoint")
+  restore(fromJson($node, ChatState))

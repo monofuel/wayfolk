@@ -26,7 +26,7 @@ local INTENTS = {
   smelt_iron = "smelt raw iron or iron ore ALREADY in shared supplies into iron ingots and store them in the Metals & Fuel chest; it processes existing inputs and never mines, digs or gathers ore",
   mine_ore = "mine the requested fresh ore drops with real tools and store them; preserve a stated mine, coordinates or HERE and its existing bounded site; without a stated place, discover safe resources through bounded observed passages/access from the bot's current area, without asking the human to find them; never choose destinations from buried ore, substitute smelting/crafting or change the requested resource/count",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
-  craft_items = "supply requested quantities of items, tools or blocks by crafting their real recipes from shared materials and delivering to shared storage; the default way to fulfill requests for items",
+  craft_items = "craft the requested items and quantities using their actual Minecraft recipes; put the output in the specified chest by setting name to its label, or leave name empty for a suitable chest",
   place_chests = "physically place existing plain chests at the captured requested location, joining adjacent pairs into double chests; use shared existing supplies, not a crafting-only delivery or a storage building",
   plant_sugar_cane = "plant supplied sugar cane beside existing nearby water on suitable dirt or sand; this only plants cane already in shared supplies, and cannot find or gather wild cane",
   use_chest = "the speaker is pointing out or naming a chest to use, " ..
@@ -1057,7 +1057,6 @@ local function planCraft(request,output,needed,supplies)
   end
   local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),request.kind=='craft')
   if not names.cobblestone and bestTool("pickaxe") and memory.get("house") then candidates[#candidates+1]="cobblestone" end
-  local truncated=#candidates>crafting.maxCandidates
   for i=#candidates,crafting.maxCandidates+1,-1 do candidates[i]=nil end
   local observation,why=lookupRecipe(output.item,candidates)
   if not observation then
@@ -1082,10 +1081,9 @@ local function planCraft(request,output,needed,supplies)
   end
   if not plan then
     if permanent then output.unsupported=unsupported else output.blocked=unsupported end
-  elseif plan.incomplete or (#plan.missing>0 and (truncated or request.unavailable)) then
-    output.blocked="incomplete supply or recipe observation"
-    output.notice=request.unavailable and "I couldn't check "..request.unavailable..", so I don't know yet whether we have the ingredients"
-      or "I couldn't confirm which of our supplies fit the recipe"
+  elseif plan.incomplete then
+    output.blocked="recipe ingredient compatibility is unavailable"
+    output.notice="I couldn't confirm which materials the recipe accepts"
   elseif (output.fieldStation and not output.fieldStation.position) or plan.table and not findCraftingTable() then
     plan.item=output.item
     local ok,why=goalSkills.prepareRequestStation(request,output,plan,supplies,available,saveRequest)
@@ -1192,10 +1190,7 @@ function pasture.prepare(request)
     end
     if have<target then
       if item=='wheat' or item=='wheat_seeds' then return false,'need more ordinary shared '..crafting.label(item)..' for the pasture feed chest' end
-      if not supplies then
-        local unavailable;supplies,unavailable=storage.census(true)
-        request.unavailable=#unavailable>0 and crafting.join(unavailable) or nil
-      end
+      if not supplies then supplies=storage.census(true) end
       request.materialCraft={item=item,count=target-have,delivered=0}
       saveRequest(request)
       local output=request.materialCraft
@@ -1252,13 +1247,7 @@ local function craftRequestJob(request)
         local before,delivered=countItem(pattern),output.delivered
         local needed=target-before
         if needed>0 then
-          if not supplies then
-            local unavailable
-            supplies,unavailable=storage.census(request.id~=nil)
-            local labels,seen={},{}
-            for _,label in ipairs(unavailable) do if not seen[label] then seen[label]=true; labels[#labels+1]="the "..label.." chest" end end
-            request.unavailable=#labels>0 and crafting.join(labels) or nil
-          end
+          if not supplies then supplies=storage.census(request.id~=nil) end
           local plan,available,refreshed=planCraft(request,output,needed,supplies)
           supplies=refreshed or supplies
           if plan then
@@ -3723,15 +3712,14 @@ function on_agent_action(key,choice,details)
         chat and chat.recipient and chat.recipient~="")
       if not selectedSkill then say(reason.."."); return end
     end
-    local names,places,seen={},{},{}
+    local names={}
+    local destination=not selectedSkill and details.name and details.name~="" and details.name or nil
     for _,output in ipairs(outputs) do
       names[#names+1]=crafting.quantity(output.item,output.count)
-      local place=storage.labels[storage.category(output.item) or "inbox"]
-      if not seen[place] then seen[place]=true; places[#places+1]="the "..place.." chest" end
     end
-    if not enqueueRequest(chat,{kind="craft",outputs=outputs,skill=selectedSkill,learnSkill=learning,source=requestSource(chat)}) then return end
-    say("I'll craft "..crafting.join(names).." from our shared supplies and put "..
-      (#outputs==1 and outputs[1].count==1 and "it" or "them").." in "..crafting.join(places)..".")
+    if not enqueueRequest(chat,{kind="craft",outputs=outputs,skill=selectedSkill,learnSkill=learning,
+      source=requestSource(chat),destination=destination}) then return end
+    say("I'll craft "..crafting.join(names)..(destination and " and put the result in "..destination or "")..".")
     return
   end
   if choice == "craft_torches" or choice=="smelt_iron" or choice=="craft_iron_pickaxe" or choice=="plant_sugar_cane" then

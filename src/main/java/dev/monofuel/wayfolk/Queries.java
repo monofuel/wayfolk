@@ -94,7 +94,8 @@ public final class Queries {
                     }
                     result = reply.toString();
                 } else if (folk != null && (q.getKind().equals("inspect") || q.getKind().equals("interact")
-                        || q.getKind().equals("inspectSharedStorage") || q.getKind().equals("inspectLoadedChests"))) {
+                        || q.getKind().equals("inspectSharedStorage") || q.getKind().equals("inspectLoadedChests")
+                        || q.getKind().equals("chestDestinations"))) {
                     result = folk.worldRequest(q.getKind(), q.getName());
                 }
                 Wayfolk.queryResult(q.getId(), q.getFolk(), result);

@@ -49,7 +49,7 @@ public final class CompanionModelTests {
         var bystanderPackets = new RemoteInboxTests.Witness();
         var owner = RemoteInboxTests.human(server, "LocalBenchOwner", ownerPackets);
         var bystander = RemoteInboxTests.human(server, "BenchBystander", bystanderPackets);
-        String goal = "Could you make me one crafting bench and put it in shared storage?";
+        String goal = "Could you make me one crafting bench and put it in the Drop Off chest?";
         int[] stage = {0};
         helper.onEachTick(() -> {
             boolean finish = false;
@@ -57,7 +57,6 @@ public final class CompanionModelTests {
                 helper.assertTrue(helper.getTick() < 9500, "the original private bench request exceeded its tick deadline");
                 Thread.sleep(20);
                 if (stage[0] == 0 && helper.getTick() >= 4) {
-                    WayfolkTests.lua(name, WayfolkTests.chestRegistration(helper, "inbox", inbox));
                     helper.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                         "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
                     stage[0]++;

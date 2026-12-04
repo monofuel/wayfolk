@@ -1,6 +1,15 @@
 import
   std/[json, monotimes, net, os, strutils, times],
-  bridge, folks, modelconfig, modelgate, policy
+  bridge, decide, folks, modelconfig, modelgate, policy
+
+block:
+  let contract = decide.DecisionJob(nameField: true, itemSlots: 16, structureField: true,
+    options: @[("craft_items", "Craft the requested item.")])
+  let parsed = decide.parseDecision(contract, """{"choice":"craft_items","name":"","structure":null,"items":[{"item": "crafting_table", "count": 1}]}""")
+  let details = parseJson(parsed.details)
+  doAssert details["malformed"].getInt == 0
+  doAssert details["items"][0]["item"].getStr == "crafting_table"
+  doAssert details["items"][0]["count"].getInt == 1
 
 const ChatPrompt = staticRead("../prompts/conversation.md")
 const Actor = "11111111-1111-4111-8111-111111111111"
@@ -214,6 +223,17 @@ if not live:
   doAssert policy.evalLua("Probe", "#(memory.get('requests') or {})") == "0"
   joinThread(server)
   ports.close()
+  folks.requestQuiescence()
+  let chatDeadline = getMonoTime() + initDuration(seconds = 5)
+  while not folks.quiescent() and getMonoTime() < chatDeadline: sleep(5)
+  let chatSnapshot = folks.exportState()
+  let exchanges = chatSnapshot["toolHistory"]["Probe:" & Actor]
+  doAssert exchanges.len > 0
+  let recent = parseJson(exchanges[^1]["pairs"].getStr)
+  doAssert recent[^1]["type"].getStr == "function_call_output"
+  folks.importState(chatSnapshot)
+  doAssert folks.exportState() == chatSnapshot
+  folks.resume()
   policy.requestCheckpoint()
   step()
   doAssert policy.checkpointsReady()

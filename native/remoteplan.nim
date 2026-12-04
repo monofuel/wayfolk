@@ -70,8 +70,8 @@ proc validatedCall(lua: PState, index: cint, history: JsonNode): JsonNode =
     call.add %quantity
     call.add %destination
   of "craft":
-    if count != 3 or lua.geti(args, 2) != TSTRING or lua.geti(args, 3) != TNUMBER:
-      raise newException(ValueError, "craft needs an item ID and integer count")
+    if count notin [3'i64, 4'i64] or lua.geti(args, 2) != TSTRING or lua.geti(args, 3) != TNUMBER:
+      raise newException(ValueError, "craft needs an item ID and integer count, with an optional chest label")
     let item = lua.toString(-2, 97)
     let quantity = lua.toInt(-1)
     if not item.ordinaryItem or quantity notin 1..64:
@@ -80,6 +80,14 @@ proc validatedCall(lua: PState, index: cint, history: JsonNode): JsonNode =
     step["count"] = %quantity
     call.add %item
     call.add %quantity
+    if count == 4:
+      if lua.geti(args, 4) != TSTRING:
+        raise newException(ValueError, "the destination must be a chest label")
+      let destination = lua.toString(-1, 161)
+      if destination.strip().len notin 1..160 or destination.find({'\x00'..'\x1f', '\x7f'}) >= 0:
+        raise newException(ValueError, "the chest label is empty or invalid")
+      step["destination"] = %destination
+      call.add %destination
   of "mine":
     if count != 3 or lua.geti(args, 2) != TSTRING or lua.geti(args, 3) != TNUMBER:
       raise newException(ValueError, "mine needs a mined drop item ID and integer count")

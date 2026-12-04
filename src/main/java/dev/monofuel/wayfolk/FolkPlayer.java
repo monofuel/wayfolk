@@ -33,14 +33,12 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerEntity;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
-import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.LockCode;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.minecraft.world.item.PickaxeItem;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeType;
@@ -410,7 +408,8 @@ public class FolkPlayer extends ServerPlayer {
             }
             JsonObject request = JsonParser.parseString(payload).getAsJsonObject();
             ServerLevel level = serverLevel();
-            if (kind.equals("inspectLoadedChests")) return inspectLoadedChests(request.get("item").getAsString()).toString();
+            if (kind.equals("inspectLoadedChests")) return LoadedChests.counts(this, request.get("item").getAsString()).toString();
+            if (kind.equals("chestDestinations")) return LoadedChests.destinations(this).toString();
             BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
             if (kind.equals("inspectSharedStorage")) return inspectSharedStorage(level, pos, request).toString();
             if (Math.abs((long)pos.getX()) > 30000000 || Math.abs((long)pos.getZ()) > 30000000
@@ -593,7 +592,9 @@ public class FolkPlayer extends ServerPlayer {
                 if (kind.equals("inspect") && (state.is(Blocks.CHEST) || state.is(Blocks.TRAPPED_CHEST))
                     && request.has("labelSide") && request.get("labelSide").isJsonPrimitive()
                     && request.getAsJsonPrimitive("labelSide").isString()) {
-                    addChestLabel(result, level, pos, Direction.byName(request.get("labelSide").getAsString()), false);
+                    Direction side = Direction.byName(request.get("labelSide").getAsString());
+                    if (side != null && pos.relative(side).distSqr(blockPosition()) <= 24 * 24)
+                        LoadedChests.addLabel(result, level, pos, side);
                 }
             }
             if (level.getBlockEntity(pos) instanceof SignBlockEntity sign) {
@@ -659,52 +660,6 @@ public class FolkPlayer extends ServerPlayer {
         return data.hasUUID(STORAGE_ID) && data.getUUID(STORAGE_ID).toString().equals(expected.getAsString());
     }
 
-    /** Read each physical chest inventory in loaded chunks without opening or changing it. */
-    private JsonObject inspectLoadedChests(String item) {
-        var counts = new java.util.TreeMap<String, Long>();
-        var items = new JsonObject();
-        int checked = 0;
-        for (ServerLevel level : getServer().getAllLevels()) {
-            for (var holder : level.getChunkSource().chunkMap.getChunks()) {
-                LevelChunk chunk = holder.getFullChunk();
-                if (chunk == null) continue;
-                for (BlockPos pos : chunk.getBlockEntitiesPos()) {
-                    var entity = chunk.getBlockEntities().get(pos);
-                    List<ItemStack> contents;
-                    if (entity instanceof ChestBlockEntity chest && !chest.isRemoved()) {
-                        // A double chest has two distinct 27-slot block entities.
-                        contents = chest.getItems();
-                    } else {
-                        // Loaded chunks need not tick. Read their packed slots
-                        // without promoting a pending block entity.
-                        if (entity != null || !(chunk.getBlockState(pos).getBlock() instanceof ChestBlock)) continue;
-                        var packed = chunk.getBlockEntityNbt(pos);
-                        if (packed == null) continue;
-                        var slots = NonNullList.withSize(27, ItemStack.EMPTY);
-                        ContainerHelper.loadAllItems(packed, slots);
-                        contents = slots;
-                    }
-                    checked++;
-                    for (ItemStack stack : contents) {
-                        if (stack.isEmpty()) continue;
-                        var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-                        String id = key.getNamespace().equals("minecraft") ? key.getPath() : key.toString();
-                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && stack.getItem() instanceof PickaxeItem)
-                            && !(item.equals("seeds") && key.getPath().endsWith("_seeds"))) continue;
-                        counts.merge(id, (long) stack.getCount(), Long::sum);
-                    }
-                }
-            }
-        }
-        counts.forEach(items::addProperty);
-        var result = new JsonObject();
-        result.addProperty("ok", true);
-        result.addProperty("observed_containers", checked);
-        result.addProperty("complete", true);
-        result.add("items", items);
-        return result;
-    }
-
     /** Read registered storage anchors supplied by Nim's observation queue, never by Lua or a model. */
     private JsonObject inspectSharedStorage(ServerLevel level, BlockPos pos, JsonObject request) {
         // Homestead registrations are only issued in the Overworld.
@@ -768,30 +723,8 @@ public class FolkPlayer extends ServerPlayer {
         result.addProperty("storageId", request.get("storageId").getAsString());
         var labelSide = request.get("labelSide");
         if (labelSide != null && labelSide.isJsonPrimitive() && labelSide.getAsJsonPrimitive().isString())
-            addChestLabel(result, level, pos, Direction.byName(labelSide.getAsString()), true);
+            LoadedChests.addLabel(result, level, pos, Direction.byName(labelSide.getAsString()));
         return result;
-    }
-
-    private void addChestLabel(JsonObject result, ServerLevel level, BlockPos chest, Direction side, boolean sharedRead) {
-        if (side == null || side.getAxis() == Direction.Axis.Y) return;
-        BlockPos pos = chest.relative(side);
-        if (!sharedRead && pos.distSqr(blockPosition()) > 24 * 24) return;
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null) return;
-        BlockState state = chunk.getBlockState(pos);
-        if (state.getBlock() instanceof WallSignBlock && state.getValue(WallSignBlock.FACING) == side
-            && chunk.getBlockEntities().get(pos) instanceof SignBlockEntity sign) {
-            StringBuilder title = new StringBuilder();
-            for (int i = 0; i < 4; i++) {
-                String line = sign.getFrontText().getMessage(i, false).getString().strip();
-                if (line.isEmpty()) continue;
-                if (title.length() > 0) title.append(' ');
-                if (line.length() > 160 - title.length()) return;
-                title.append(line);
-            }
-            if (title.length() > 0) result.addProperty("chestLabel", title.toString());
-        }
-        result.addProperty("chestLabelObserved", true);
     }
 
     /** Vanilla digging tools, lowest tier first, checked against an observed block. */

@@ -2690,16 +2690,6 @@ function crafting.completeSkill(request)
   request.skillRecorded=true
 end
 
-local function constraintKey(c)
-  if type(c)~="table" then return tostring(c) end
-  if c.item then return "item:"..shortId(c.item) end
-  if c.tag then return "tag:"..shortId(c.tag) end
-  local keys={}
-  for _,value in pairs(c) do keys[#keys+1]=constraintKey(value) end
-  table.sort(keys)
-  return "["..table.concat(keys,"|").."]"
-end
-
 -- Reads a tag as conversation: a family path such as forge:ingots/iron keeps
 -- its family ("iron ingot"), so raw materials and ingots stay distinct.
 function crafting.tagLabel(tag)
@@ -2710,66 +2700,11 @@ function crafting.tagLabel(tag)
   return crafting.label(leaf).." "..crafting.label(family)
 end
 
-local function constraintLabel(c)
-  if type(c)~="table" then return "an unknown ingredient" end
-  if c.item then return crafting.label(c.item) end
-  if c.tag then return "any "..crafting.tagLabel(c.tag) end
-  local names={}
-  for _,value in pairs(c) do names[#names+1]=constraintLabel(value) end
-  table.sort(names)
-  return table.concat(names," or ")
-end
+crafting.ingredients=nativeCraftIngredients
 
--- Groups a recipe's grid slots into ingredients with per-batch counts and
--- the candidate items the server confirmed each one accepts. Without that
--- confirmation an ingredient is unknown, not absent.
-function crafting.ingredients(recipe,candidatesSent)
-  local parts,order={},{}
-  for _,slot in pairs(recipe.slots or {}) do
-    if type(slot)=="table" and slot.constraint then
-      local key=constraintKey(slot.constraint)
-      local part=parts[key]
-      if not part then
-        part={label=constraintLabel(slot.constraint),per=0,accepted={},remainders={},
-          unknown=candidatesSent and type(slot.candidates)~="table"}
-        for _,id in ipairs(type(slot.candidates)=="table" and slot.candidates or {}) do part.accepted[shortId(id)]=true end
-        if type(slot.constraint.item)=="string" then part.accepted[shortId(slot.constraint.item)]=true end
-        for id,rest in pairs(type(slot.remainders)=="table" and slot.remainders or {}) do part.remainders[shortId(id)]=shortId(rest) end
-        parts[key]=part
-        order[#order+1]=part
-      end
-      part.per=part.per+1
-    end
-  end
-  table.sort(order,function(a,b) return a.label<b.label end)
-  return order
-end
-
--- Plans batches of one fixed crafting recipe against usable quantities.
 function crafting.plan(recipe,needed,available,candidatesSent,output)
-  if recipe.type~="minecraft:crafting" then return nil end
-  if recipe.ingredients_complete~=true or math.tointeger(recipe.output_count)==nil or recipe.output_count<1 then return nil end
-  local parts=crafting.ingredients(recipe,candidatesSent)
-  if #parts==0 then return nil end
-  local plan={source=recipe,recipe=recipe.id,batches=math.ceil(needed/recipe.output_count),output_count=recipe.output_count,
-    use={},missing={},remainders={},table=recipe.requires_crafting_table==true}
-  for _,part in ipairs(parts) do
-    if part.unknown then plan.incomplete=true end
-    local want=part.per*plan.batches
-    local names={}
-    for item in pairs(part.accepted) do if item~=output then names[#names+1]=item end end
-    local function free(item) return (available[item] or 0)-(plan.use[item] or 0) end
-    table.sort(names,function(a,b) if free(a)~=free(b) then return free(a)>free(b) end return a<b end)
-    for _,item in ipairs(names) do
-      local n=math.min(math.max(0,free(item)),want)
-      if n>0 then
-        plan.use[item]=(plan.use[item] or 0)+n
-        want=want-n
-        if part.remainders[item] then plan.remainders[part.remainders[item]]=true end
-      end
-    end
-    if want>0 then plan.missing[#plan.missing+1]={label=part.label,count=want,accepted=part.accepted} end
-  end
+  local plan=nativeCraftPlan(recipe,needed,available,candidatesSent,output)
+  if plan then plan.source=recipe end
   return plan
 end
 

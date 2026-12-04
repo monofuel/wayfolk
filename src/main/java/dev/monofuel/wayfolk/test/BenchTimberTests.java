@@ -108,6 +108,7 @@ public class BenchTimberTests {
         h.setBlock(root.above(height - 1).west(), Blocks.OAK_LEAVES);
         var delivery = new BlockPos(3, 1, 9);
         h.setBlock(delivery, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, delivery, "Drop Off");
         var named = new ItemStack(Items.OAK_LOG, 2);
         named.setHoverName(Component.literal("Keep these logs"));
         var owner = NewOwnerWoodTests.player(h, switch (scenario) {
@@ -141,14 +142,23 @@ public class BenchTimberTests {
             """.formatted(h.absolutePos(root).getY()+6) : "";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                if memory.get('fixture_stop') then assert(options.stay);on_decision(key,'stay')
-                else assert(options.craft_items);on_decision(key,'craft_items',{items={{item='crafting_table',count=1}}}) end
-              else return normalDecide(key,instructions,options) end
+            local normalUpdate=update
+            local nextAction
+            agentTurn=function(key,_,_,actions)
+              local action=memory.get('fixture_stop') and 'stay' or 'craft_items'
+              assert(actions[action])
+              nextAction={key=key,action=action}
               return true
+            end
+            function update()
+              if nextAction then
+                local turn=nextAction
+                nextAction=nil
+                local args=turn.action=='stay' and {} or {items={{item='crafting_table',count=1}}}
+                on_agent_action(turn.key,turn.action,args)
+                on_decision(turn.key,'reply',{text=''})
+              end
+              return normalUpdate()
             end
             """ + reloadBarrier);
         var folk = Folks.get(name);
@@ -180,7 +190,7 @@ public class BenchTimberTests {
             inventory.setItem(5, new ItemStack(Items.DIRT));
         }
         h.runAfterDelay(3, () -> {
-            h.assertTrue("true".equals(WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, "inbox", delivery) + """
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local deadline=wallClock()+1800
                 memory.set('fixture_other_deadline',deadline)
                 memory.set('request_sequence',1)

@@ -4,7 +4,8 @@
 import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
-  bridge, chattools, decide, lua53, memories, navigation, observations, ownership, policy_state, remoteplan
+  bridge, chattools, decide, game_skills_lua, lua53, lua_values, memories, navigation,
+  observations, ownership, policy_state, remoteplan
 from folks import nil
 
 const
@@ -154,67 +155,6 @@ proc shortName(names: seq[string], id: int32): string =
     ""
 
 # --- Lua <-> JSON (memory) --------------------------------------------------
-
-proc absIndex(L: PState, idx: cint): cint =
-  if idx < 0: L.gettop() + idx + 1 else: idx
-
-proc toJsonValue(L: PState, idx: cint, depth: int, nodes: var int,
-    visiting: var HashSet[pointer]): JsonNode =
-  let idx = L.absIndex(idx)
-  inc nodes
-  if nodes > 4096 or depth > 16:
-    raise newException(ValueError, "memory exceeds depth or node limit")
-  case L.kind(idx)
-  of TBOOLEAN: newJBool(L.toBool(idx))
-  of TNUMBER:
-    let n = L.toNumber(idx)
-    if classify(n) in {fcNan, fcInf, fcNegInf}:
-      raise newException(ValueError, "memory numbers must be finite")
-    if n == floor(n) and abs(n) < 1e15: newJInt(n.int) else: newJFloat(n)
-  of TSTRING: newJString(L.toString(idx))
-  of TTABLE:
-    let identity = L.toPointer(idx)
-    if identity in visiting:
-      raise newException(ValueError, "memory cannot contain cycles")
-    visiting.incl identity
-    defer: visiting.excl identity
-    var arr: Table[int, JsonNode]
-    var obj = newJObject()
-    L.pushnil()
-    while L.next(idx) != 0:
-      let v = L.toJsonValue(-1, depth + 1, nodes, visiting)
-      if L.kind(-2) == TNUMBER:
-        let key = L.toInt(-2)
-        if key notin 1'i64 .. 4096'i64:
-          raise newException(ValueError, "memory array keys must be consecutive positive integers")
-        arr[key.int] = v
-      elif L.kind(-2) == TSTRING:
-        obj[L.toString(-2)] = v
-      else:
-        raise newException(ValueError, "memory keys must be strings or array indices")
-      L.pop()
-    if obj.len == 0 and arr.len > 0:
-      var j = newJArray()
-      for i in 1 .. arr.len:
-        if i notin arr:
-          raise newException(ValueError, "memory array contains holes")
-        j.add arr[i]
-      j
-    else:
-      if arr.len > 0:
-        raise newException(ValueError, "memory cannot mix array and object keys")
-      obj
-  of TNIL: newJNull()
-  else: raise newException(ValueError, "memory contains an unsupported value")
-
-proc toJson(L: PState, idx: cint): JsonNode =
-  var nodes: int
-  var visiting: HashSet[pointer]
-  let top = L.gettop()
-  try:
-    result = L.toJsonValue(idx, 2, nodes, visiting)
-  finally:
-    L.settop(top)
 
 proc memoryPath(name: string): string =
   if name.len notin 1 .. 64 or name.anyIt(it notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-'}):
@@ -663,6 +603,9 @@ proc luaInspectInventory(L: PState): cint {.cdecl.} =
   ## Request current carried stack metadata without changing the snapshot ABI.
   L.enqueueInteraction("inventory", "")
 
+proc luaChestDestinations(L: PState): cint {.cdecl.} =
+  L.enqueueInteraction("chestDestinations", "{}")
+
 proc luaSurvival(L:PState):cint {.cdecl.} =
   ## Observe actual equipment, food, health and nearby hostile mobs.
   L.enqueueInteraction("survival", "")
@@ -1027,6 +970,7 @@ proc guardCallback(fn: CFunction) =
 callbackGuard = guardCallback
 
 proc registerApi(L: PState) =
+  L.registerGameSkills()
   L.register("move", luaMove)
   L.register("look", luaLook)
   L.register("lookAt", luaLookAt)
@@ -1068,6 +1012,9 @@ proc registerApi(L: PState) =
   L.setFn("findBlocks", luaFindBlocks)
   L.setFn("region", luaRegion)
   L.setFn("inspect", luaInspect)
+  L.setFn("chestDestinations", luaChestDestinations)
+  L.setFn("chestDestinations", proc(state: PState): cint {.cdecl.} =
+    state.enqueueInteraction("chestDestinations", "{}"))
   L.setFn("interact", luaInteract)
   L.setFn("exactReady", luaExactReady)
   L.setFn("recipe", luaRecipe)

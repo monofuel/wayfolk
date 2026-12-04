@@ -858,31 +858,14 @@ end
 -- A rooted trunk is a single column or a complete 2x2 footprint. A reader
 -- returns air for an observed empty cell and nil for an unobserved cell.
 function treeHarvest.roots(x,y,z,item,read)
-  local near={}
+  local neighbours={}
   for dx=-1,1 do for dz=-1,1 do
-    if dx~=0 or dz~=0 then
-      local block=read(x+dx,y,z+dz)
-      if not block then return nil,'The neighbouring trunk cells could not be observed.' end
-      if block==item then near[#near+1]={dx,dz}
-      elseif block:match('_log$') then return nil,'neighbouring logs look built' end
-    end
+    if dx~=0 or dz~=0 then neighbours[#neighbours+1]=read(x+dx,y,z+dz) or false end
   end end
-  if #near==0 then return {{x=x,y=y,z=z}} end
-  if #near~=3 then return nil,'neighbouring logs look built' end
-  local sx,sz=0,0
-  for _,cell in ipairs(near) do sx,sz=sx+cell[1],sz+cell[2] end
-  if math.abs(sx)~=2 or math.abs(sz)~=2 then return nil,'neighbouring logs look built' end
-  local x0,z0=math.min(x,x+sx//2),math.min(z,z+sz//2)
-  return {{x=x0,y=y,z=z0},{x=x0+1,y=y,z=z0},{x=x0,y=y,z=z0+1},{x=x0+1,y=y,z=z0+1}}
+  return nativeTreeRoots(x,y,z,item,neighbours)
 end
 
-function treeHarvest.nearRoots(tree,x,z,radius)
-  if not tree.cells then return math.abs(x-tree.x)<=radius and math.abs(z-tree.z)<=radius end
-  for _,root in ipairs(tree.cells) do
-    if math.abs(x-root.x)<=radius and math.abs(z-root.z)<=radius then return true end
-  end
-  return false
-end
+treeHarvest.nearRoots=nativeTreeNearRoots
 
 function treeHarvest.aim(target, accepts)
   for _, height in ipairs({.5,.15,.85}) do
@@ -895,18 +878,11 @@ function treeHarvest.aim(target, accepts)
 end
 
 function treeHarvest.crownLeaf(tree,item,hit)
-  local top=tree.top or tree.y+(tree.height or tree.logs or 1)-1
-  return hit.block==item:gsub('_log$','_leaves') and treeHarvest.nearRoots(tree,hit.x,hit.z,3) and hit.y>=tree.y+2 and hit.y<=top+2
+  return nativeTreeRay(tree,item,hit)==2
 end
 
 function treeHarvest.trunkLog(tree,item,hit)
-  local top=tree.top or tree.y+(tree.height or tree.logs or 1)-1
-  if hit.block~=item or hit.y<tree.y or hit.y>top then return false end
-  if not tree.cells then return hit.x==tree.x and hit.z==tree.z end
-  for _,root in ipairs(tree.cells) do
-    if hit.x==root.x and hit.z==root.z and hit.y<=(root.top or top) then return true end
-  end
-  return false
+  return nativeTreeRay(tree,item,hit)==1
 end
 
 -- Prepare an exact cut while leaving the action receipt to the calling host.
@@ -914,7 +890,7 @@ end
 function treeHarvest.cutRay(tree,item,target,beforeSwing)
   for _=1,7 do
     local hit,aim=treeHarvest.aim(target,function(candidate)
-      return treeHarvest.trunkLog(tree,item,candidate) or treeHarvest.crownLeaf(tree,item,candidate)
+      return nativeTreeRay(tree,item,candidate)~=0
     end)
     if not hit or hit.block==item then return hit,aim end
     local ok,why=mineAt(hit.x,hit.y,hit.z,100,hit.block,nil,aim,beforeSwing)
@@ -986,11 +962,7 @@ function treeHarvest.approachByHand(tree)
 end
 
 function treeHarvest.lift(tree,feet,top,maxLift)
-  for height=0,maxLift do
-    local dx,dz=tree.x+.5-feet.x,tree.z+.5-feet.z
-    local dy=top+.5-feet.y-EYE_HEIGHT-height
-    if dx*dx+dy*dy+dz*dz<=(REACH-.2)^2 then return height end
-  end
+  return nativeTreeLift(tree,feet,top,maxLift,EYE_HEIGHT,REACH-.2)
 end
 
 treeHarvest.maxLift=4
@@ -2228,13 +2200,52 @@ end
 
 -- Both request formats use the same confirmed, guarded storage action. Read
 -- the saved absolute delivery count after each receipt, including a partial.
+local function craftDestinations(category,name)
+  local view,why=worldResult(query.chestDestinations())
+  if not view then return nil,why end
+  local title=(name or storage.labels[category]):lower()
+  local shortName=name and title:match("^(.+) chest$")
+  local ranked={}
+  for _,chest in ipairs(view.chests) do
+    local rank=2
+    for _,label in ipairs(chest.labels) do
+      local actual=label:lower()
+      if actual==title then rank=0;break end
+      if actual==shortName then rank=1 end
+    end
+    if not name or rank<2 then
+      ranked[#ranked+1]={cell={x=chest.x,y=chest.y,z=chest.z},rank=rank,
+        distance=(chest.x+0.5-me.x)^2+(chest.y-me.y)^2+(chest.z+0.5-me.z)^2}
+    end
+  end
+  table.sort(ranked,function(a,b)
+    if a.rank~=b.rank then return a.rank<b.rank end
+    return a.distance<b.distance
+  end)
+  if name and #ranked>0 and ranked[1].rank==0 then
+    while ranked[#ranked].rank~=0 do ranked[#ranked]=nil end
+  end
+  local chests={}
+  for _,candidate in ipairs(ranked) do chests[#chests+1]=candidate.cell end
+  return chests
+end
+
 local function deliverOrdinary(request,index,item,limit,available,loadRequest)
   local function deliveredOutput(value) return index and value.outputs[index] or value end
   local output=deliveredOutput(request)
   local category=storage.category(item) or "inbox"
   local reason
   local goal=(output.delivered or 0)+limit
-  for _,chest in ipairs(storage.chests(category)) do
+  local destinations
+  if index then
+    destinations,reason=craftDestinations(category,request.destination)
+    if not destinations then return request,reason end
+    if #destinations==0 then
+      return request,request.destination and "I couldn't find a loaded chest labeled "..request.destination
+        or "there is no loaded chest to put the crafted items in"
+    end
+  else destinations=storage.chests(category) end
+  for _,chest in ipairs(destinations) do
     for _=1,36 do
       local delivered=output.delivered or 0
       if delivered>=goal then return request end
@@ -2255,7 +2266,7 @@ local function deliverOrdinary(request,index,item,limit,available,loadRequest)
     if memory.get("__transfer") then break end
   end
   if (output.delivered or 0)<goal then
-    return request,reason or storage.labels[category].." storage is missing, full or unreachable"
+    return request,reason or "the destination chest has no room for the crafted items"
   end
   return request
 end
@@ -2271,9 +2282,8 @@ function goalSkills.deliverCrafted(request,index,limit,loadRequest)
   local updated,reason=deliverOrdinary(request,index,item,limit,available,loadRequest)
   if reason then
     output=updated.outputs[index]
-    local category=storage.category(item) or "inbox"
     output.blocked=reason
-    output.notice="the "..storage.labels[category].." chest is missing, full or out of reach"
+    output.notice=reason
   end
   return updated
 end

@@ -209,7 +209,7 @@ proc classify(bot: string, m: InboxMessage, state: ControllerState): tuple[lua, 
   ## nothing safe can be issued; never reinterprets as a different goal.
   decide.ask DecisionJob(folk: bot, key: "intent:serve", state: m.text, itemSlots: MaxCraftOutputs,
     nameField: true, structureField: true,
-    options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the exact Minecraft item IDs and quantities requested."),
+    options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the exact Minecraft item IDs and quantities requested. Set name to the exact chest label if specified, otherwise leave name empty."),
       ("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage."), ("mine_ore", "Mine fresh requested drops, such as diamond or raw_iron, and store them. Default to 8 only when the player gave no count."),
       ("build_structure", "Build at the original site with the named shape, dimensions and one material. An unspecified pyramid has a 5 by 5 base and height 3."),
       ("unsupported", "A different or underspecified outcome")])
