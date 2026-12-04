@@ -65,8 +65,8 @@ paused development or authorize new gameplay orders.
   optional client Autopilot controls the local player only after explicit
   handover, with immediate manual takeover. Keep the mod standalone; no
   Mineflayer or dependencies on other Minecraft mods.
-- Put native logic in Nim under `native/`, keep Java a thin Minecraft/JNI
-  bridge, and use `native/lua/` for skills and behavior.
+- Put native code and shared logic in Nim under `native/`. Use Lua to
+  expose bot functions to the LLM. Keep Java a thin Minecraft/JNI bridge.
 - Give each Lua file one clear responsibility. Use 500 lines as a review
   trigger. If a file is already over that size, put new responsibilities in
   their own named modules. Split existing large files one responsibility at a
