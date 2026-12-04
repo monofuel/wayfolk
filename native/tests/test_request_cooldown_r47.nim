@@ -55,7 +55,7 @@ step()
 let key=lua("memory.get('pending_chats')[1].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",details:"""{"items":[{"item":"clock","count":2}],"name":""}"""))
+deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"clock","count":2}],"name":""}""")))
 for _ in 0..<800:
   step()
   if lua("local r=memory.get('requests');return r and r[1] and r[1].status=='blocked'")=="true":break

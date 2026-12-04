@@ -103,7 +103,7 @@ proc hear(text: string, private = false): string =
 
 proc decided(key, choice: string, details = "") =
   ## Deliver a model decision for an interpretation stage.
-  policy.deliverDecision(Decision(folk: "Probe", key: key, choice: choice, details: details))
+  policy.deliverDecision(Decision(folk: "Probe", key: key, choice: choice, payload:payloadFromJson(details)))
   step()
 
 proc lastChatJob(): JsonNode =

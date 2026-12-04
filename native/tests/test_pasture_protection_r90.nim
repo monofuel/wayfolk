@@ -48,7 +48,7 @@ minecraftPath=function() return nil,'bounded control stops after bait selection'
   heardPrivate("Probe",42,"Alice","Please build a pasture at 0, 64, 0.","11111111-1111-1111-1111-111111111111");step()
   let key=lua("memory.get('pending_chats')[1].key")
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",details:"{\"items\":[],\"name\":\"\"}"));step()
+  deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
   for _ in 0..<20:step()
   let actual=lua("local r=memory.get('requests')[1];return tostring(foodSelections)..':'..r.status..':'..tostring(r.error)")
   echo "named-inside ordinary pasture dispatcher: ",actual

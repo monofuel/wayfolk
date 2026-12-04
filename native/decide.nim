@@ -3,7 +3,7 @@
 import
   std/[json, locks, options, os, strutils, tables],
   jsony, openai_leap/tokenstreams,
-  minecraftfacts, modelconfig, modelgate, modelwire
+  minecraftfacts, modelconfig, modelgate, modelwire, wire_fields
 
 type
   DecisionOption = tuple[key, description: string]
@@ -18,10 +18,6 @@ type
     requiredItems*: bool
     nameField*: bool
     structureField*: bool
-    generation*: int
-
-  Decision* = object
-    folk*, key*, choice*, error*, details*: string
     generation*: int
 
   # Raw fields keep the distinction between omitted, null and invalid fields
@@ -46,6 +42,21 @@ type
   GameAction* = object
     choice*: string
     arguments*: DecisionArguments
+
+  DecisionPayload* = object
+    structure*: Option[StructureSpec]
+    name*, validation_error*: Option[string]
+    items*: Option[seq[RequestedItem]]
+    malformed*: Option[int]
+
+  Decision* = object
+    folk*, key*, choice*, error*: string
+    generation*: int
+    payload*: DecisionPayload
+
+  SavedDecision = object
+    folk, key, choice, error, details: string
+    generation: int
 
   ItemInput = object
     item, count: RawJson
@@ -112,6 +123,36 @@ proc parseHook(text: string, index: var int, choice: var DecisionOption) =
   var wire: DecisionOptionWire
   parseHook(text,index,wire)
   choice = (wire.key,wire.description)
+
+proc dumpHook(text: var string, payload: DecisionPayload) =
+  ## Encode only the arguments present in this decision's contract.
+  text.dumpPresent(payload)
+
+proc payloadFromJson*(encoded: string): DecisionPayload =
+  ## Read the existing serialized arguments at a checkpoint or fixture boundary.
+  if encoded != "": result = fromJson(encoded, DecisionPayload)
+
+proc details*(decision: Decision): string =
+  ## Serialize a validated decision for the Lua boundary.
+  let encoded = toJson(decision.payload)
+  if encoded != "{}": result = encoded
+
+proc arguments*(decision: Decision): DecisionArguments =
+  ## Give model consumers the validated values without decoding JSON again.
+  DecisionArguments(items: decision.payload.items.get(@[]), malformed: decision.payload.malformed.get(0),
+    name: decision.payload.name.get(""), structure: decision.payload.structure)
+
+proc dumpHook(text: var string, decision: Decision) =
+  ## Serialize queued results for readers of the established snapshot format.
+  text.dumpHook SavedDecision(folk: decision.folk, key: decision.key, choice: decision.choice,
+    error: decision.error, generation: decision.generation, details: decision.details())
+
+proc parseHook(text: string, index: var int, decision: var Decision) =
+  ## Reconstitute validated arguments from a queued result's snapshot.
+  var saved: SavedDecision
+  parseHook(text, index, saved)
+  decision = Decision(folk: saved.folk, key: saved.key, choice: saved.choice, error: saved.error,
+    generation: saved.generation, payload: payloadFromJson(saved.details))
 
 var
   jobs, chatJobs: Channel[DecisionJob]
@@ -249,19 +290,21 @@ proc decisionArguments*(job: DecisionJob, input: DecisionInput): tuple[choice: s
   if job.requiredItems and result.arguments.items.len == 0:
     raise newException(ValueError, "the selected action requires at least one valid item ID and positive quantity")
 
-proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: string] =
-  ## Marshal the typed action into the existing Lua and remote reply contract.
+proc selectedDecision(job: DecisionJob, content: string): tuple[choice: string, payload: DecisionPayload] =
+  ## Keep optional fields tied to the supplied decision contract.
   let input = fromJson(content, DecisionInput)
   let (choice, args) = decisionArguments(job, input)
   result.choice = choice
-  if not (job.structureField or job.nameField or job.itemSlots > 0): return
-  var fields: OrderedTable[string, RawJson]
-  if args.structure.isSome: fields["structure"] = RawJson(toJson(args.structure.get()))
-  if job.nameField: fields["name"] = RawJson(toJson(args.name))
+  result.payload.structure = args.structure
+  if job.nameField: result.payload.name = some(args.name)
   if job.itemSlots > 0:
-    fields["items"] = RawJson(toJson(args.items))
-    fields["malformed"] = RawJson(toJson(args.malformed))
-  result.details = toJson(fields)
+    result.payload.items = some(args.items)
+    result.payload.malformed = some(args.malformed)
+
+proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: string] =
+  ## Expose the Lua argument wire for fixture and development callers.
+  let parsed = selectedDecision(job, content)
+  (parsed.choice, Decision(payload: parsed.payload).details())
 
 proc completionMessage(api: ModelConnection, cfg: Config, key, body: string): CompletionMessage =
   let resp = api.postModel("/chat/completions", body, cfg.timeout)
@@ -299,21 +342,13 @@ proc answer(api: ModelConnection, cfg: Config, job: DecisionJob): Decision =
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
     let message = api.structuredMessage(cfg, job)
-    var parsed: tuple[choice, details: string]
     try:
-      parsed = job.parseDecision(message.content)
+      let selected = selectedDecision(job, message.content)
+      result.choice = selected.choice
+      result.payload = selected.payload
     except CatchableError as error:
       result.error = error.msg
-      result.details = $(%*{"validation_error":error.msg[0..<min(error.msg.len,1024)]})
-      return
-    result.details = parsed.details
-    for (key, _) in job.options:
-      if key == parsed.choice:
-        result.choice = parsed.choice
-        return
-    result.details = ""
-    result.error = "model chose an unknown option: " & parsed.choice
-    result.details= $(%*{"validation_error":result.error[0..<min(result.error.len,1024)]})
+      result.payload.validation_error = some(error.msg[0..<min(error.msg.len,1024)])
   except Exception as e:
     result.error = e.msg
 

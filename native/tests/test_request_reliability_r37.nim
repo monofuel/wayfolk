@@ -45,7 +45,7 @@ proc hear(text:string):string =
 proc ask(text,choice,details:string) =
   let key=hear(text)
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details:details));step()
+  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson(details)));step()
 proc fresh() =
   setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_sapling\nminecraft:iron_axe\nminecraft:stick\nminecraft:oak_planks")
   policy.start("");addFolk("Probe",7);step()

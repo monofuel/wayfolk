@@ -26,7 +26,7 @@ proc intent(name:string,choice="choose_name") =
   let key=evalLua("Probe","memory.get('pending_chats')[1].key")
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details: $(%*{"name":name,"items":[]})))
+  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson($(%*{"name":name,"items":[]}))))
   step()
 
 proc answerName(expected,response:string) =

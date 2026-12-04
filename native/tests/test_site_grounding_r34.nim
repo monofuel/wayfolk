@@ -20,7 +20,7 @@ proc hear(message:string):string =
   deliverDecision(Decision(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"))
   step()
 proc act(key,choice,details:string) =
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details:details))
+  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson(details)))
   step()
 
 w.write(HeaderFolkCount,1'i32)

@@ -41,7 +41,7 @@ proc intent(choice,details:string) =
   let key=lua("memory.get('pending_chats')[1].key")
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details:details))
+  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson(details)))
   step()
 
 proc until(code:string) =

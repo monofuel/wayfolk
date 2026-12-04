@@ -41,7 +41,7 @@ proc ask(text,choice:string) =
   heard(42,"Alice",text,Actor);step()
   let key=lua("local c=memory.get('pending_chats');return c[#c].key")
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details:"{\"items\":[],\"name\":\"\"}"));step()
+  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,71.0)

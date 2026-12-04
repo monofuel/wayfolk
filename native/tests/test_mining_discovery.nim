@@ -22,7 +22,7 @@ discard lua("update=function() end;decide=function(key) captured=key;return true
 heardPrivate("Probe",42,"FixtureOwner","Mine one diamond",Owner);step()
 let key=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",details:"""{"items":[{"item":"diamond","count":1}],"malformed":0}"""));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",payload:payloadFromJson("""{"items":[{"item":"diamond","count":1}],"malformed":0}""")));step()
 let accepted=lua("""
 local list=memory.get('requests') or {};local r=list[1]
 return r and r.kind=='mine_ore' and r.item=='diamond' and r.count==1 and r.autoDiscover==true and

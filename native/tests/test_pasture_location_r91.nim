@@ -20,7 +20,7 @@ proc runCase(name, text, target, setup: string, accepted = true, exact = false) 
   step()
   let key=lua("local c=memory.get('pending_chats'); return c[#c].key")
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task")); step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",details:"{\"items\":[],\"name\":\"" & name & "\"}")); step()
+  deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"" & name & "\"}"))); step()
   for i in 0..<12: step()
   if accepted:
     doAssert lua("local r=(memory.get('requests') or {})[1]; return r~=nil and r.kind=='pasture' and " &

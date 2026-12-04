@@ -26,7 +26,7 @@ proc request(text, choice, details: string, contradictory = false): string =
     doAssert lua("return offered['" & choice & "']~=nil") == "true", "supported action not offered: " & text
   else:
     doAssert lua("return offered.smelt_iron==nil") == "true", "actual extraction incorrectly offered supplied smelting: " & text
-  deliverDecision(Decision(folk:"Probe",key:result,choice:choice,details:details))
+  deliverDecision(Decision(folk:"Probe",key:result,choice:choice,payload:payloadFromJson(details)))
   step()
 
 w.write(HeaderFolkCount, 1'i32)
@@ -82,7 +82,7 @@ if group=="all":
  let key=request("Mine four raw iron at the mine entrance and put what you collect in shared storage.","mine_ore","""{"items":[],"name":"mine entrance"}""")
  doAssert lua("#(memory.get('requests') or {})==0 and memory.get('pending_chats')[1].invalidAnswers==1")=="true"
  discard lua("memory.set('requests',{{id=9000,kind='craft',status='done',recipient='private-other',outputs={{item='torch',count=4,delivered=4}}}})")
- deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",details:"""{"items":[{"item":"raw_iron","count":4}],"name":"mine entrance"}"""))
+ deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",payload:payloadFromJson("""{"items":[{"item":"raw_iron","count":4}],"name":"mine entrance"}""")))
  step()
  doAssert lua("local a=memory.get('requests');local r=a[2];return #a==2 and a[1].id==9000 and a[1].recipient=='private-other' and a[1].outputs[1].delivered==4 and r and r.kind=='mine_ore' and r.item=='raw_iron' and r.count==4 and r.target.x==2.5 and r.target.y==64 and r.target.z==8.5 and r.recipient=='" & Actor & "' and r.source.key=='" & key & "' and #(memory.get('pending_chats') or {})==0")=="true","typed repair lost the original quantity, private input, location or other receipt"
 echo "Normal private decision dispatch preserves crafting purposes/compound labels and rejects mine-to-smelt substitution."

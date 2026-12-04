@@ -66,7 +66,7 @@ end
 heardPrivate("Probe",42,"Alice","Please make one chest.",Actor);step()
 let key=lua("local c=memory.get('pending_chats');return c[#c].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",details:"{\"items\":[{\"item\":\"chest\",\"count\":1}]}"));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",payload:payloadFromJson("{\"items\":[{\"item\":\"chest\",\"count\":1}]}")));step()
 for _ in 0..<30:step()
 let report=lua("local r=memory.get('requests')[2];return r.status..':runs='..runs..':failures='..tostring(r.failures)..':task='..tostring(tasks.current())..':notes='..#notes")
 echo report," bytes=",($policy.memorySnapshot("Probe")).len

@@ -124,7 +124,7 @@ end
 heard(42,"Alice","Please maintain the shared base.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",details:"{\"items\":[],\"name\":\"\"}"));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
 for unused in 0..<40:
   if lua("local p=memory.get('homestead_plan');return p and p.resources~=nil")=="true":break
   step()

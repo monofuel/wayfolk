@@ -1465,9 +1465,10 @@ proc deliverDecision*(d: Decision) =
     folk.pending.delete(i)
   if d.error != "":
     log(d.folk & ": decide(" & d.key & ") failed: " & d.error)
+  let details = d.details()
   withLock eventLock:
     folk.events.add Event(kind: ekDecision, key: d.key, choice: (if d.error == "": d.choice else: ""),
-      results: (if d.error == "" or d.details.startsWith("{"): d.details
+      results: (if d.error == "" or details.len > 0: details
         else: $(%*{"provider_error":d.error[0..<min(d.error.len,1024)]})))
 
 proc deliverAgentTurn(turn: folks.StorageTurn) =

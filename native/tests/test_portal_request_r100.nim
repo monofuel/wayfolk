@@ -169,7 +169,7 @@ deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),c
 echo "ordinary portal action offered=",lua("tostring(memory.get('portal_test_offered'))")
 doAssert lua("tostring(memory.get('portal_test_offered'))")=="true","normal dispatcher has no supported portal construction action"
 let action=if scenario=="tool_notice_visit": "visit_nether" else: "build_portal"
-deliverDecision(Decision(folk:"Probe",key:key,choice:action,details:"{\"items\":[],\"name\":\"\"}"));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:action,payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
 if scenario=="cover_survey":
   # Existing radius14 means <=841 candidate windows plus29row/9tile/8path
   # yields. Observe actual receipt completion within that unchanged bound;

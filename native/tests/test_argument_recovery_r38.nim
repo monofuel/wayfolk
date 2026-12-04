@@ -106,9 +106,9 @@ proc modelReply(key,content:string) =
   var d=Decision(folk:"Probe",key:key)
   try:
     let parsed=job.parseDecision(content)
-    d.choice=parsed.choice;d.details=parsed.details
+    d.choice=parsed.choice;d.payload=payloadFromJson(parsed.details)
   except CatchableError as e:
-    d.error=e.msg;d.details= $(%*{"validation_error":e.msg})
+    d.error=e.msg;d.payload=payloadFromJson($(%*{"validation_error":e.msg}))
   deliverDecision(d);step()
 proc steps(n:int) =
   for _ in 0..<n: step()
@@ -328,7 +328,7 @@ let structureKey=whisper("Please make a pyramid of cobblestone here.")
 let structureJob=DecisionJob(folk:"Probe",key:structureKey,itemSlots:4,nameField:true,structureField:true,
   options: @[("build_structure","build the requested geometric structure")])
 let structureArgs=structureJob.parseDecision("""{"choice":"build_structure","items":[{"item":"cobblestone","count":1}],"name":"","structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}""")
-deliverDecision(Decision(folk:"Probe",key:structureKey,choice:structureArgs.choice,details:structureArgs.details));step()
+deliverDecision(Decision(folk:"Probe",key:structureKey,choice:structureArgs.choice,payload:payloadFromJson(structureArgs.details)));step()
 echo "structure route: ",lua("local a=memory.get('requests') or {};local r=a[#a] or {};local s=memory.get('test_speech') or {};return #a..':'..tostring(r.kind)..':'..tostring(r.actor)..':'..tostring(r.recipient)..':'..tostring(r.material)..':'..tostring(r.target and r.target.x)..':'..tostring(r.target and r.target.y)..':'..tostring(s[#s])")
 doAssert lua("local all=memory.get('requests');local r=all[#all];return r.kind=='structure' and r.actor=='"&Actor&"' and r.recipient=='"&Actor&"' and r.material=='cobblestone' and r.structure.width==5 and r.structure.height==3 and r.structure.depth==5 and r.target.x==14.5 and r.target.y==71 and r.source.key=='"&structureKey&"'")=="true", "ordinary private owner structure request lost its geometry, route or captured location"
 policy.shutdown()

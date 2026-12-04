@@ -66,7 +66,7 @@ otherClock=memory.get('requests')[1].retryClock
 heardPrivate("Probe",42,"Alice","Please build a pasture at 0, 64, 0.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",details:"{\"items\":[],\"name\":\"\"}"));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
 for _ in 0..<100:step()
 echo "actual dispatcher ",scenario,": ",lua("local r=pastureReceipt();return r.status..'; '..tostring(r.error)..'; approaches='..approachCalls..'; paths='..pathQueries")
 discard lua("""

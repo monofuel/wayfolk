@@ -63,7 +63,7 @@ else:
     doAssert lua("#memory.get('requests')==1 and memory.get('job')=='homestead'")=="true","generic farm upkeep was turned into a named road order"
   else:
     let dest=if scenario in ["unknown-target","invalid-model-coordinate"]:"unknown_building" elif scenario in ["public-coordinate","private-coordinate","unknown-coordinate","ambiguous-coordinate","multi-coordinate","multi-labeled","repeated-coordinate"]:"" else:"requested_store_7"
-    deliverDecision(Decision(folk:"Probe",key:key,choice:"build_road",details:"{\"name\":\""&dest&"\",\"items\":[]}"));step()
+    deliverDecision(Decision(folk:"Probe",key:key,choice:"build_road",payload:payloadFromJson("{\"name\":\""&dest&"\",\"items\":[]}")));step()
     if scenario in ["unknown-target","unknown-coordinate","ambiguous-coordinate","coordinate-error","multi-coordinate","multi-labeled"]:
       doAssert lua("#memory.get('requests')==1 and memory.get('request_sequence')==34 and lastSpeech~=nil")=="true","unknown destination was invented or another construction started"
     else:

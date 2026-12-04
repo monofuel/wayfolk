@@ -20,7 +20,7 @@ policy.start("");addFolk("Probe",7);step()
 discard lua("decide=function() return true end;say=function(s) memory.set('test_speech',s) end;survival.poll=function() end;pasture.plan=function() return false,'no level grassy site clear of crops' end")
 let key=hear("Please build a pasture for cows, sheep and chickens at 8, 64, 10.")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",details:"{\"items\":[],\"name\":\"\"}"));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
 for _ in 0..<12: step()
 doAssert lua("local r=memory.get('requests')[1];return r.kind=='pasture' and r.status=='blocked' and r.error=='no level grassy site clear of crops' and r.recipient=='11111111-1111-1111-1111-111111111111' and r.actor=='11111111-1111-1111-1111-111111111111' and r.source.key=='"&key&"'")=="true"
 doAssert lua("memory.get('test_speech'):find('unfinished',1,true)~=nil and not memory.get('test_speech'):find('has cows',1,true)")=="true"

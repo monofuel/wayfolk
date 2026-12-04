@@ -32,7 +32,7 @@ let key=lua("memory.get('pending_chats')[1].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
 w.write(playerSlot(0)+PlayerPosX,99.0)
-deliverDecision(Decision(folk:"Probe",key:key,choice:"place_chests",details:"""{"items":[{"item":"chest","count":2}],"name":""}"""))
+deliverDecision(Decision(folk:"Probe",key:key,choice:"place_chests",payload:payloadFromJson("""{"items":[{"item":"chest","count":2}],"name":""}""")))
 step()
 doAssert lua("local r=memory.get('requests'); return #r==1 and r[1].kind=='place_chests' and r[1].count==2 and r[1].target.x==11.5 and r[1].target.y==69 and r[1].nearTable")=="true"
 doAssert lua("storage.requestedOutstanding('chest')")=="2"

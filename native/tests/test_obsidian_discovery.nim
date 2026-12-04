@@ -46,7 +46,7 @@ end
 heardPrivate("Probe",42,"FixtureOwner","Mine one obsidian",Owner);step()
 let key=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",details:"""{"items":[{"item":"obsidian","count":1}],"malformed":0}"""));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",payload:payloadFromJson("""{"items":[{"item":"obsidian","count":1}],"malformed":0}""")));step()
 if restored:
   discard lua("""
 local list=memory.get('requests');local r=list[1]

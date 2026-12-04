@@ -84,7 +84,7 @@ deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),c
 if scenario=="stop":
   deliverDecision(Decision(folk:"Probe",key:key,choice:"stay"));step()
 else:
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",details:"{\"items\":[],\"name\":\"\"}"));step()
+  deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
 for unused in 0..<220:step()
 let observed=lua("local b=memory.get('metal_batch');return 'smeltCalls='..smeltCalls..';stored='..stored..';woodReads='..woodReads..';woodApproaches='..woodApproaches..';collected='..tostring(b and b.collected)..';status='..tostring(memory.get('homestead_status'))")
 echo scenario,": ",observed

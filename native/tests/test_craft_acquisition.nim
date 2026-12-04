@@ -59,7 +59,7 @@ step()
 let key=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",details:"""{"items":[{"item":"clock","count":1}],"malformed":0}"""))
+deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"clock","count":1}],"malformed":0}""")))
 step()
 discard lua("update=productionUpdate")
 for _ in 0..<500:
@@ -88,7 +88,7 @@ step()
 let blockedKey=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
 deliverDecision(Decision(folk:"Probe",key:blockedKey.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:blockedKey,choice:"craft_items",details:"""{"items":[{"item":"clock","count":1}],"malformed":0}"""))
+deliverDecision(Decision(folk:"Probe",key:blockedKey,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"clock","count":1}],"malformed":0}""")))
 for _ in 0..<500:
   step()
   if lua("local r=(memory.get('requests') or {})[3];return r and r.status=='blocked' or false")=="true":break

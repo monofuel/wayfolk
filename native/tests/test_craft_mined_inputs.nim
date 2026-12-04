@@ -61,7 +61,7 @@ end
 heardPrivate("Probe",42,"FixtureOwner","Make one diamond pickaxe",Owner);step()
 let key=lua("memory.get('pending_chats')[1].key")
 deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",details:"""{"items":[{"item":"diamond_pickaxe","count":1}],"malformed":0}"""));step()
+deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"diamond_pickaxe","count":1}],"malformed":0}""")));step()
 if mode=="late_return":discard lua("local r=memory.get('requests');r[2].outputs[1].metalAcquisition={step={item='diamond',count=3,harvested=3},returned=false};memory.set('requests',r);carry('diamond',3)")
 discard lua("update=productionUpdate")
 for _ in 0..<500:

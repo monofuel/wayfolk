@@ -3,7 +3,7 @@
 import
   std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tempfiles, times, uri],
   jsony,
-  decide, folks, remote_inbox, remote_wire
+  decide, folks, remote_inbox, remote_wire, wire_fields
 
 type
   Controller = object
@@ -132,7 +132,7 @@ proc interpret(bot, goal: string): string =
       if answer.error != "": raise newException(ValueError, answer.error)
       if answer.choice != "gather_wood":
         raise newException(ValueError, "the reference controller needs a log species, quantity and Wood delivery goal")
-      let plan = woodPlan(fromJson(answer.details, DecisionArguments))
+      let plan = woodPlan(answer.arguments())
       if plan == "": raise newException(ValueError, "the model did not return one exact log species and quantity")
       return plan
     sleep(50)
@@ -196,7 +196,7 @@ proc classify(bot: string, m: InboxMessage, state: ControllerState): tuple[lua, 
     if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
     for answer in decide.poll():
       if answer.error != "": raise newException(IOError, "configured decision service did not return a usable decision")
-      let details = if answer.details == "": DecisionArguments() else: fromJson(answer.details, DecisionArguments)
+      let details = answer.arguments()
       case answer.choice
       of "chat":
         folks.restoreConversation(bot, m.recipient, state.history.conversation(m.recipient))

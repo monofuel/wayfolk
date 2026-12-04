@@ -18,7 +18,7 @@ proc send(text,choice,details:string):string =
   heardPrivate("Probe",42,"Alice",text,Actor);step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
   deliverDecision(Decision(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:result,choice:choice,details:details));step()
+  deliverDecision(Decision(folk:"Probe",key:result,choice:choice,payload:payloadFromJson(details)));step()
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");addFolk("Probe",7);step()

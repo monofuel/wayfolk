@@ -33,7 +33,7 @@ proc request(text,choice:string,moveAfterCapture=false) =
     world.write(playerSlot(0)+PlayerLookStorageHi,0x123456789abc4000'u64)
   deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,details:"""{"name":"","items":[]}"""))
+  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson("""{"name":"","items":[]}""")))
   step()
 
 proc main() =
