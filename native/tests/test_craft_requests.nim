@@ -69,17 +69,12 @@ step()
 lua("productionUpdate=update; update=function() end; said={}; say=function(m) said[#said+1]=m end; agentTurn=function() return true end")
 
 # Several requested outputs become one request tied to the original message.
-check("local d={items={{item='chest',count=1},{item='furnace',count=1}}}; crafting.correctQuantities(d,'Learn a routine named Shed Kit: two chests and one furnace.'); return d.items[1].count..':'..d.items[2].count","2:1")
-check("local d={items={{item='iron_hoe',count=1},{item='stone_shovel',count=1}}}; crafting.correctQuantities(d,'please craft twenty-two iron hoes and 3 stone shovels'); return d.items[1].count..':'..d.items[2].count","22:3")
-check("local d={items={{item='chest',count=2}}}; crafting.correctQuantities(d,'one chest and another chest'); return d.items[1].count","2")
-check("local d={items={{item='bookshelf',count=1}}}; crafting.correctQuantities(d,'please craft two bookshelves'); return d.items[1].count..':'..crafting.quantity('bookshelf',2)","2:2 bookshelves")
-check("local d={items={{item='chest',count=1},{item='chest',count=1}}}; crafting.correctQuantities(d,'two chests'); return #d.items..':'..d.items[1].count","1:2")
-check("local d={items={{item='chest',count=64}}}; crafting.correctQuantities(d,'100 chests'); return d.quantityRefusals[1]","chest")
-check("local d={items={{item='chest',count=1}}}; crafting.correctQuantities(d,'zero chests'); return d.quantityRefusals[1]","chest")
-check("local d={items={{item='golden_carrots',count=8},{item='iron_hoes',count=1},{item='torches',count=1}}}; crafting.correctQuantities(d,'one golden carrot, two iron hoes and four torches'); local out,unknown=crafting.requested(d); return #unknown..':'..out[1].item..':'..out[1].count..':'..out[2].count..':'..out[3].count","0:golden_carrot:1:2:4")
+check("return crafting.quantity('bookshelf',2)","2 bookshelves")
+check("local _,unknown,excessive=crafting.requested({items={{item='chest',count=100},{item='chest',count=0}}}); return #unknown..':'..excessive[1]","1:chest")
+check("local out,unknown=crafting.requested({items={{item='golden_carrots',count=8},{item='iron_hoes',count=2},{item='torches',count=4}}}); return #unknown..':'..out[1].item..':'..out[1].count..':'..out[2].count..':'..out[3].count","0:golden_carrot:8:2:4")
 check("local out,unknown=crafting.requested({items={{item='bookshelves',count=2},{item='double_chests',count=1}}}); return #unknown..':'..out[1].item..':'..out[1].count..':'..out[2].item..':'..out[2].count","0:bookshelf:2:chest:2")
 check("return crafting.canonical('minecraft:glass')..':'..crafting.canonical('oak_leaves')..':'..crafting.canonical('shears')","glass:oak_leaves:shears")
-check("local d={items={{item='chests',count=1},{item='chest',count=1}}}; crafting.correctQuantities(d,'two chests'); return #d.items..':'..d.items[1].item..':'..d.items[1].count","1:chest:2")
+check("local out=crafting.requested({items={{item='chests',count=1},{item='chest',count=1}}}); return #out..':'..out[1].item..':'..out[1].count","1:chest:2")
 check("local out,unknown=crafting.requested({items={{item='invented_gearboxes',count=2},{item='axes',count=1}}}); return #out..':'..#unknown","0:2")
 let both = intentKey("could you make me a compass and a clock?")
 deliverFixtureAction(FixtureAction(folk: "Probe", key: both, choice: "craft_items",
@@ -166,11 +161,11 @@ check("tostring(madeTorches)", "nil")
 
 # The typed craft action retains the requested output.
 lua("update=function() end; memory.set('requests',{})")
-let single = intentKey("make me a compass")
+let single = intentKey("I already have six compasses. Make me one more.")
 deliverFixtureAction(FixtureAction(folk: "Probe", key: single, choice: "craft_items",
   payload: fixtureArguments("""{"items":[{"item":"compass","count":1}],"malformed":0}""")))
 step()
-check("local r=memory.get('requests')[1]; return r.kind..':'..r.outputs[1].item", "craft:compass")
+check("local r=memory.get('requests')[1]; return r.kind..':'..r.outputs[1].item..':'..r.outputs[1].count", "craft:compass:1")
 let eight = intentKey("make me eight torches")
 deliverFixtureAction(FixtureAction(folk: "Probe", key: eight, choice: "craft_torches",
   payload: fixtureArguments("""{"items":[{"item":"torch","count":8}],"malformed":0}""")))

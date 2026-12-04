@@ -134,10 +134,6 @@ function on_goal(key,choice,details)
     if entry.count>64 then block(r,'The combined requested quantity exceeds 64 per output; the original goal is retained.');return end
   end
   details.items=outputs
-  if choice~='build_structure' and choice~='walk' then
-    crafting.correctQuantities(details,r.goal)
-    if details.quantityRefusals and #details.quantityRefusals>0 then block(r,'The requested quantity exceeds 64 per output; the original goal is retained.');return end
-  end
   if details.structure and choice~='build_structure' then block(r,'The interpretation mixed construction with a different action. Your original goal is retained.');return end
   for _,item in ipairs(details.items) do
     local wood=item.item=='logs' or item.item:match('_log$')

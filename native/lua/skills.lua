@@ -2442,55 +2442,6 @@ function crafting.quantity(item,count)
   return count.." "..name.."s"
 end
 
--- Keep an unambiguous literal quantity attached to its requested item. The
--- model still resolves recipes, aliases and general language; this only guards
--- a provable contradiction such as 'two chests' becoming one chest.
-function crafting.correctQuantities(details,text)
-  if type(details)~="table" or type(details.items)~="table" then return 0 end
-  text=" "..(text or ""):lower():gsub("minecraft:",""):gsub("_"," "):gsub("[^%w%s]"," "):gsub("%s+"," ").." "
-  local numbers={zero=0,a=1,an=1,one=1,two=2,three=3,four=4,five=5,six=6,seven=7,eight=8,nine=9,ten=10,
-    eleven=11,twelve=12,thirteen=13,fourteen=14,fifteen=15,sixteen=16,seventeen=17,eighteen=18,nineteen=19,
-    twenty=20,thirty=30,forty=40,fifty=50,sixty=60}
-  local merged,index={},{}
-  for _,entry in ipairs(details.items) do
-    local item=type(entry)=="table" and type(entry.item)=="string" and (crafting.canonical(entry.item) or shortId(entry.item))
-    if item and type(entry.count)=="number" and math.tointeger(entry.count) then
-      if index[item] then index[item].count=index[item].count+entry.count
-      else local value={item=item,count=entry.count}; merged[#merged+1]=value; index[item]=value end
-    else merged[#merged+1]=entry end
-  end
-  details.items=merged
-  details.quantityRefusals=nil
-  local adjusted=0
-  for _,entry in ipairs(details.items) do
-    if type(entry)=="table" and type(entry.item)=="string" and shortId(entry.item):match("^[a-z0-9_]+$") then
-      local seen,expected=0,nil
-      for _,label in ipairs({crafting.label(entry.item),(crafting.quantity(entry.item,2):gsub("^2 ",""))}) do
-        local start=1
-        while true do
-          local a,b=text:find("%f[%w]"..label.."%f[%W]",start)
-          if not a then break end
-          seen=seen+1
-          local prefix=text:sub(1,a-1)
-          local last=prefix:match("(%w+)%s*$")
-          local count=tonumber(last) or numbers[last]
-          local tens=prefix:match("(%a+)%s+%w+%s*$")
-          if count and count<10 and numbers[tens] and numbers[tens]>=20 then count=numbers[tens]+count end
-          expected=count
-          start=b+1
-        end
-      end
-      if seen==1 and expected then
-        if expected<1 or expected>64 then
-          details.quantityRefusals=details.quantityRefusals or {}
-          details.quantityRefusals[#details.quantityRefusals+1]=crafting.label(entry.item)
-        elseif entry.count~=expected then entry.count=expected; adjusted=adjusted+1 end
-      end
-    end
-  end
-  return adjusted
-end
-
 function crafting.join(parts)
   if #parts<=1 then return parts[1] or "" end
   return table.concat(parts,", ",1,#parts-1).." and "..parts[#parts]

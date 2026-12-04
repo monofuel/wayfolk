@@ -3265,10 +3265,6 @@ function goalSkills.remoteMiningTarget(event,step)
     locationSource="captured speaker position"
   end
   local details={items={{item=step.item,count=step.count}}}
-  crafting.correctQuantities(details,text)
-  if details.quantityRefusals or #details.items~=1 or details.items[1].count~=step.count then
-    return nil,nil,"the original mining quantity could not be confirmed"
-  end
   return target,locationSource,miningArguments(details)
 end
 
@@ -3428,7 +3424,6 @@ function on_agent_action(key,choice,details)
   continueClarification(chat,choice)
 
   if choice=="place_chests" then
-    crafting.correctQuantities(details,requestText(chat))
     local outputs,unknown,excessive=crafting.requested(details)
     if #outputs~=1 or outputs[1].item~="chest" or #unknown>0 or #excessive>0 then
       askClarification(chat,"Which quantity of ordinary chests should I place? One double chest uses two.",false,true)
@@ -3666,11 +3661,6 @@ function on_agent_action(key,choice,details)
     choice="craft_items"
   elseif choice=="learn_craft_skill" then learning=true end
   if choice=="craft_items" or learning then
-    crafting.correctQuantities(details,requestText(chat))
-    if type(details)=="table" and details.quantityRefusals and #details.quantityRefusals>0 then
-      askClarification(chat,"I can take at most 64 of each item in one request. How many "..crafting.join(details.quantityRefusals).." should I make?")
-      return
-    end
     local outputs,unknown,excessive=crafting.requested(details)
     if #excessive>0 then
       askClarification(chat,(chat and chat.sender or "monofuel")..", I can take at most 64 of each item in one request; how many "..

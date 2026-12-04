@@ -5475,9 +5475,8 @@ function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
   if not batch.request then
     local event=batch.event or {}
     local details={items={{item=step.item,count=step.count}}}
-    if event.text then crafting.correctQuantities(details,event.text) end
     local outputs,unknown,excessive=crafting.requested(details)
-    if details.quantityRefusals or #unknown>0 or #excessive>0 or #outputs~=1 or
+    if #unknown>0 or #excessive>0 or #outputs~=1 or
         outputs[1].count~=step.count or outputs[1].item~=step.item then
       receipt.reason="the requested item or quantity could not be confirmed"
       return receipt

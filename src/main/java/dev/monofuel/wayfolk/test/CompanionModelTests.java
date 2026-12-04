@@ -49,7 +49,7 @@ public final class CompanionModelTests {
         var bystanderPackets = new RemoteInboxTests.Witness();
         var owner = RemoteInboxTests.human(server, "LocalBenchOwner", ownerPackets);
         var bystander = RemoteInboxTests.human(server, "BenchBystander", bystanderPackets);
-        String goal = "Could you make me one crafting bench and put it in the Drop Off chest?";
+        String goal = "I had six crafting tables in my old world. Could you make me one crafting bench and put it in the Drop Off chest?";
         int[] stage = {0};
         helper.onEachTick(() -> {
             boolean finish = false;
