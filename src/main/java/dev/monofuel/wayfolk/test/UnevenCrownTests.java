@@ -1,0 +1,100 @@
+package dev.monofuel.wayfolk.test;
+
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
+import java.util.ArrayList;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+/** Private order over an uneven 2x2 natural trunk, with independent cuts and delivery. */
+@GameTestHolder("wayfolk_uneven_crown")
+@PrefixGameTestTemplate(false)
+public class UnevenCrownTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 3500)
+    public static void completesAllColumnsBeforeDeliveringTheHarvest(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        WayfolkTests.floor(h);
+        var stump = new BlockPos(12, 1, 7);
+        var destination = new BlockPos(5, 1, 10);
+        var otherChest = new BlockPos(4, 1, 8);
+        h.setBlock(destination, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, destination, "Log Order");
+        h.setBlock(otherChest, Blocks.CHEST);
+        var leaves = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
+        var logs = new ArrayList<BlockPos>();
+        for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++) {
+            var root = stump.offset(dx, 0, dz);
+            h.setBlock(root.below(), Blocks.GRASS_BLOCK);
+            int height = 3 + dx + (1 - dz);
+            for (int y = 0; y < height; y++) {
+                var at = root.above(y);
+                h.setBlock(at, Blocks.SPRUCE_LOG);
+                logs.add(at);
+            }
+        }
+        for (int dx = -1; dx <= 2; dx++) for (int dz = -1; dz <= 2; dz++)
+            h.setBlock(stump.offset(dx, 5, dz), leaves);
+        var owner = NewOwnerWoodTests.player(h, "CrownOwner", new BlockPos(6, 1, 12));
+        String ownerId = owner.getUUID().toString();
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), OrdinaryCraftSupplyTests.requestPolicy("gather_wood",
+            "{name='Log Order',items={{item='spruce_log',count=16}}}"));
+        var inventory = Folks.get(name).getInventory();
+        var named = new ItemStack(Items.SPRUCE_LOG, 2);
+        named.setHoverName(Component.literal("Keep these named logs"));
+        inventory.setItem(0, new ItemStack(Items.IRON_AXE));
+        inventory.setItem(1, new ItemStack(Items.SPRUCE_SAPLING));
+        inventory.setItem(2, named.copy());
+        h.runAfterDelay(3, () -> {
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
+                "Harvest sixteen spruce logs and put them in Log Order.", ownerId);
+        });
+        int[] reload = {-1};
+        boolean[] finished = {false};
+        h.onEachTick(() -> {
+            if (finished[0]) return;
+            int standing = 0;
+            for (var at : logs) if (h.getBlockState(at).is(Blocks.SPRUCE_LOG)) standing++;
+            String status = WayfolkTests.lua(name,
+                "local r=(memory.get('requests') or {})[1];return r and r.status");
+            if (reload[0] < 0 && standing > 0 && standing < logs.size() && status.equals("working")) {
+                reload[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "mid-trunk reload did not start");
+                return;
+            }
+            int stored = WayfolkTests.stored(h, destination, Items.SPRUCE_LOG);
+            if (status.equals("blocked")) h.fail("uneven tree blocked with " + standing + " logs still standing and " + stored + " delivered");
+            if (!status.equals("done")) return;
+            h.assertTrue(reload[0] >= 0 && ReloadCoordinator.generation() > reload[0],
+                "tree completion did not cross the actual native reload");
+            h.assertTrue(standing == 0 && stored == 16 && WayfolkTests.stored(h, otherChest, Items.SPRUCE_LOG) == 0,
+                "the original crown or named destination was incomplete");
+            h.assertBlockPresent(Blocks.SPRUCE_SAPLING, stump);
+            h.assertTrue(ItemStack.matches(inventory.getItem(2), named) && inventory.getItem(0).getDamageValue() >= 16,
+                "harvest spent named stock or credited cuts without tool wear");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[1]
+                return r.actor=='%s' and r.recipient=='%s' and r.exactWood.count==16
+                  and r.wood.stored.spruce_log==16 and not memory.get('forestry_cut') and not memory.get('__transfer')
+                """.formatted(ownerId, ownerId))), "the accepted private goal or its receipts changed");
+            finished[0] = true;
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+}

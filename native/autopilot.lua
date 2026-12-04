@@ -305,7 +305,7 @@ local function inspectTreeColumns(x,y,z,item,origin)
     return seen and seen.block
   end)
   if not cells then return nil,why end
-  local tree={x=x,y=y,z=z,block=item,logs=0,cells=cells,top=y}
+  local tree={x=x,y=y,z=z,block=item,cells=cells}
   local footprint={}
   for _,root in ipairs(cells) do footprint[root.x..','..root.z]=true end
   for _,root in ipairs(cells) do
@@ -318,8 +318,6 @@ local function inspectTreeColumns(x,y,z,item,origin)
       if seen.block~=item or seen.axis~='y' then root.top=cy-1;break end
     end
     if not root.top or root.top<y or #cells>1 and root.top==y then return nil,'I could not verify the whole rooted trunk.' end
-    tree.logs=tree.logs+root.top-y+1
-    tree.top=math.max(tree.top,root.top)
     for dx=-1,1 do for dz=-1,1 do
       local cx,cz=root.x+dx,root.z+dz
       if not footprint[cx..','..cz] then
@@ -330,6 +328,8 @@ local function inspectTreeColumns(x,y,z,item,origin)
       end
     end end
   end
+  local profile=nativeTreeProfile(tree)
+  tree.top,tree.logs=profile.top,profile.logCount
   return tree
 end
 
@@ -497,14 +497,10 @@ local function gather(r,step)
       -- Recheck the received blocks of this already recorded natural column;
       -- an empty visible list is not evidence that the trunk is gone.
       local elevated=(target.lift or 0)>0
-      for _,root in ipairs(columns) do
-        local top=root.top or target.top or target.y+(target.logs or 6)-1
-        for y=(elevated and top or target.y),(elevated and target.y or top),(elevated and -1 or 1) do
-          local seen=inspectBlock(root.x,y,root.z)
-          if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
-          if seen.block==step.item and seen.axis=='y' then chosen={x=root.x,y=y,z=root.z};break end
-        end
-        if chosen then break end
+      for _,cell in ipairs(nativeTrunkCells(target,elevated)) do
+        local seen=inspectBlock(cell.x,cell.y,cell.z)
+        if not seen then return block(r,'The remaining trunk could not be observed; its unfinished receipt is saved.') end
+        if seen.block==step.item and seen.axis=='y' then chosen=cell;break end
       end
       if chosen then
         chosen={x=chosen.x,y=chosen.y,z=chosen.z,item=step.item,before=carried[step.item] or 0,stage='mining'}

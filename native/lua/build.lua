@@ -4420,16 +4420,16 @@ function forestry.inspect(x, y, z, pass)
       end
     end
   end
-  local height = 0
-  while site:get(x, y + height, z) == name do height = height + 1 end
-  if height < 3 then return nil, "trunk is too short" end
+  if site:get(x, y + 2, z) ~= name then return nil, "trunk is too short" end
+  local profile = nativeTreeProfile({x=x,y=y,z=z,cells=cells},site.bounds,site.cells,name)
+  if not profile then return nil, "the top of a trunk column is outside the surveyed blocks" end
   local leaves = 0
   for _, block in pairs(site.cells) do
     if treeLeaves(species, block) then leaves = leaves + 1 end
   end
   coroutine.yield()
   if leaves < 4 then return nil, "no living canopy" end
-  return {x = x, y = y, z = z, species = species, cells = cells, height = height}
+  return {x=x,y=y,z=z,species=species,cells=profile.cells,height=profile.height,top=profile.top,logCount=profile.logCount}
 end
 
 local function occupiedByPlayer(cell)
@@ -4514,21 +4514,9 @@ end
 -- Yielding: whether the recorded trunk cells still hold the tree's logs:
 -- "clear", "standing" (untouched) or "partial"; nil if unobservable.
 local function trunkState(cut)
-  local x0, z0, x1, z1 = cut.x, cut.z, cut.x, cut.z
-  local trunk = {}
-  for _, c in ipairs(cut.cells) do
-    x0, z0, x1, z1 = math.min(x0, c.x), math.min(z0, c.z), math.max(x1, c.x), math.max(z1, c.z)
-    trunk[c.x .. "," .. c.z] = true
-  end
-  local found = regionBlocks(x0, cut.y, z0, x1, cut.y + cut.height - 1, z1)
+  local found = treeHarvest.trunkLogs(cut)
   if not found then return nil end
-  local name = cut.species .. "_log"
-  local left = 0
-  for _, b in ipairs(found) do
-    if b.block == name and trunk[b.x .. "," .. b.z] then
-      left = left + 1
-    end
-  end
+  local left = #found
   if left == 0 then return "clear", left end
   if cut.trunkLogs and left == cut.trunkLogs then return "standing", left end
   return "partial", left
@@ -4576,7 +4564,8 @@ function forestry.fell(tree, pass, hand)
     return 0, "need " .. need .. " " .. item .. " carried to replant before felling", true, false, false
   end
   local cut = {x = tree.x, y = tree.y, z = tree.z, species = tree.species, cells = tree.cells,
-    height = tree.height, pass = pass, logs = countItem("_log$"), saplings = carriedSaplings(), phase = "cutting", hand = hand}
+    height = tree.height, top = tree.top, pass = pass, logs = countItem("_log$"),
+    saplings = carriedSaplings(), phase = "cutting", hand = hand}
   local state, expected = trunkState(cut)
   if not state or state == "clear" then return 0, "the inspected trunk is unavailable or already gone", false, false, false end
   cut.trunkLogs = expected

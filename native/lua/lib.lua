@@ -858,6 +858,12 @@ end
 
 treeHarvest.nearRoots=nativeTreeNearRoots
 
+function treeHarvest.trunkLogs(tree)
+  local site=Site.new()
+  if not site:scan(nativeTrunkBounds(tree)) then return nil end
+  return nativeRemainingTrunk(tree,site.bounds,site.cells,tree.species.."_log")
+end
+
 function treeHarvest.aim(target, accepts)
   for _, height in ipairs({.5,.15,.85}) do
     local point = {x=target.x+.5,y=target.y+height,z=target.z+.5}
@@ -2800,7 +2806,7 @@ local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
       if tree then
         local logItem=tree.species..'_log'
         local probe={};for name,n in pairs(available) do probe[name]=n end
-        local potential=visibleOnly and math.min(8,tree.height*#tree.cells) or 8
+        local potential=visibleOnly and math.min(8,tree.logCount or tree.height*#tree.cells) or 8
         probe[logItem]=(probe[logItem] or 0)+potential
         local chain=goalSkills.recipePlan(item,needed,probe)
         local logs=0

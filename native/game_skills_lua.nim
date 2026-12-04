@@ -6,7 +6,7 @@ import
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
   crafting_skills/[chain_planner, lua_wire], food_storage/lua_guards, mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua],
-  observations/queries, storage_skills/physical_chests, terrain_skills/lua_box
+  observations/queries, storage_skills/physical_chests, terrain_skills/lua_box, tree_skills/lua_crown
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -52,34 +52,6 @@ proc luaReadyRequest(L: PState): cint {.cdecl.} =
   if selected.isSome: discard L.geti(1, selected.get() + 1)
   else: L.pushnil()
   1
-
-proc cellAt(L: PState, idx: cint): TreeCell =
-  ## Read the coordinates of a game block observation.
-  TreeCell(x: L.intField(idx, "x").get, y: L.intField(idx, "y").get, z: L.intField(idx, "z").get)
-
-proc pushCell(L: PState, cell: TreeCell) =
-  ## Return a selected block cell to the Lua action adapter.
-  L.createtable(0, 3)
-  L.pushinteger(cell.x)
-  L.setfield(-2, "x")
-  L.pushinteger(cell.y)
-  L.setfield(-2, "y")
-  L.pushinteger(cell.z)
-  L.setfield(-2, "z")
-
-proc readCrown(L: PState, idx: cint): TreeCrown =
-  ## Restore the selected footprint and top from either actor's tree state.
-  let idx = L.absIndex(idx)
-  result.base = L.cellAt(idx)
-  let height = L.intField(idx, "height").get(L.intField(idx, "logs").get(1))
-  result.top = L.intField(idx, "top").get(result.base.y + height - 1)
-  if L.getfield(idx, "cells") == TTABLE:
-    let columns = L.absIndex(-1)
-    L.pushnil()
-    while L.next(columns) != 0:
-      result.columns.add TrunkColumn(base: L.cellAt(-1), top: L.intField(-1, "top"))
-      L.pop()
-  L.pop()
 
 proc luaTreeRoots(L: PState): cint {.cdecl.} =
   ## Identify the tree footprint using the adjacent blocks supplied by the actor.
@@ -897,6 +869,7 @@ proc registerGameSkills*(L: PState) =
   L.registerPhysicalChests()
   L.registerFoodGuards()
   L.register("nativeTreeRoots", luaTreeRoots)
+  L.registerCrown()
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
   L.register("nativeTreeLift", luaTreeLift)

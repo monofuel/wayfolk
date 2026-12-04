@@ -845,7 +845,13 @@ function chopTree(x, y, z, tree)
   local pits = {}
   local blocker
   for _ = 1, 40 do
-    local logs = columnLogs(x, y, z, placed)
+    local logs
+    if tree then
+      logs = treeHarvest.trunkLogs(tree)
+      if not logs then blocker="the remaining trunk could not be observed";break end
+    else
+      logs = columnLogs(x, y, z, placed)
+    end
     if #logs == 0 then break end
     local broke, above = 0, 0
     for _, b in ipairs(logs) do

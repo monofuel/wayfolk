@@ -12,6 +12,20 @@ local roots, why = nativeTreeRoots(9, 64, 9, 'spruce_log', {
 assert(roots and #roots == 4, why)
 assert(roots[1].x == 8 and roots[1].z == 8 and roots[4].x == 9 and roots[4].z == 9)
 local tree = {x=9,y=64,z=9,top=70,cells=roots}
+local observed = {}
+for index, root in ipairs(roots) do
+  for y=64,64+index do observed[root.x..','..y..','..root.z]='spruce_log' end
+end
+local profile = nativeTreeProfile(tree,{8,64,8,9,69,9},observed,'spruce_log')
+assert(profile.logCount==14 and profile.top==68 and profile.height==5)
+assert(profile.cells[1].top==65 and profile.cells[4].top==68)
+assert(nativeTreeProfile(tree,{8,64,8,9,68,9},observed,'spruce_log')==nil)
+local selected = {x=9,y=64,z=9,top=profile.top,cells=profile.cells}
+assert(#nativeTrunkCells(selected,false)==14 and nativeTrunkCells(selected,true)[1].y==65)
+observed['8,67,8']='spruce_log'
+observed['8,64,8']=nil
+local remaining=nativeRemainingTrunk(selected,{8,64,8,9,69,9},observed,'spruce_log')
+assert(#remaining==13 and remaining[1].y==64 and remaining[13].y==68)
 assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=67,z=9,block='spruce_log'}) == 1)
 assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=67,z=10,block='spruce_log'}) == 0)
 assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=67,z=10,block='spruce_leaves'}) == 2)
