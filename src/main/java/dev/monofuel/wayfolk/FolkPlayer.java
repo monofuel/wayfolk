@@ -518,6 +518,7 @@ public class FolkPlayer extends ServerPlayer {
             }
             result.addProperty("ok", true);
             result.addProperty("block", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+            if (kind.equals("inspect")) CropObservations.addCaneSupport(result, level, pos, state);
             if (state.hasProperty(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING)) {
                 result.addProperty("facing", state.getValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.HORIZONTAL_FACING).getSerializedName());
             }

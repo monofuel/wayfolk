@@ -28,7 +28,7 @@ local INTENTS = {
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "craft the requested items and quantities using their actual Minecraft recipes; put the output in the specified chest by setting name to its label, or leave name empty for a suitable chest",
   place_chests = "Physically place existing ordinary chests at the requested location. Set items to chest with the total number of individual chest blocks. One double chest uses a chest count of two. Keep the requested location.",
-  plant_sugar_cane = "plant supplied sugar cane beside existing nearby water on suitable dirt or sand; this only plants cane already in shared supplies, and cannot find or gather wild cane",
+  plant_sugar_cane = "Plant existing sugar cane on suitable ground beside water. For a stated quantity, set items to sugar_cane with the exact number of plants.",
 
   unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding wild sugar cane or tunneling and exploring underground for ore; do not substitute a different chore or item",
 }
@@ -2737,51 +2737,20 @@ local function requestJob(payload)
     return true
   end
   if request.kind=="sugar_cane" then
-    local plan,reason=request.canePlan,nil
-    if not plan then
-      plan,reason=planSugarCane()
-      if plan then request.canePlan=plan; saveRequest(request) end
-    end
-    local ok=plan~=nil
-    if ok then
-      local missing=0
-      for i=1,request.count or #plan.cells do
-        local c=plan.cells[i]
-        local seen=inspectBlock(c.x,c.y,c.z)
-        if not seen then ok,reason=false,"cannot inspect the sugar-cane patch"; break end
-        if seen.block~="sugar_cane" then missing=missing+1 end
-      end
-      if ok and missing>countItem("^sugar_cane$") then
-        storage.fetch("food","^sugar_cane$",missing-countItem("^sugar_cane$"))
-        if missing>countItem("^sugar_cane$") then storage.fetch("inbox","^sugar_cane$",missing-countItem("^sugar_cane$")) end
-      end
-      if ok and not request.count then
-        request.count=math.min(#plan.cells,#plan.cells-missing+countItem("^sugar_cane$"))
-        if request.count==0 then request.count=nil; ok,reason=false,"need sugar cane in shared storage" end
-        saveRequest(request)
-      end
-      if ok then
-        local planted
-        ok,reason,planted=plantSugarCane(plan,request.count)
-        if ok then request.planted=planted end
-      end
-    end
+    local ok,reason=runCanePlanting(request,saveRequest)
     if ok then
       request.status,request.error="done",nil
-      local c=plan.cells[1]
-      say(request.sender..", the sugar cane is planted by the water at "..c.x..", "..c.y..", "..c.z..".")
+      local root=request.canePlan.cells[1]
+      saveRequest(request)
+      notifyRequester(request.id,"Planted "..request.planted.." sugar cane beside the water at "..root.x..", "..root.y..", "..root.z..".")
     else
       request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+6000,tick
-      log("sugar-cane request blocked: "..tostring(reason))
-      if reason and reason:find("need sugar cane",1,true) then
-        say(request.sender..", I need sugar cane in a shared chest before I can plant it.")
-      elseif reason and (reason:find("water",1,true) or reason:find("ground",1,true)) then
-        say(request.sender..", I need a clear patch of dirt or sand next to water.")
-      else
-        say(request.sender..", I haven't managed to plant the sugar cane yet. I'll try again shortly.")
-      end
+      local notice="The sugar-cane planting is unfinished. "..(reason or "I could not confirm the planting.")
+      local changed=request.notice~=notice
+      request.notice=notice
+      saveRequest(request)
+      if changed then notifyRequester(request.id,notice) end
     end
-    saveRequest(request)
     return true
   end
   if request.kind=="iron_pickaxe" then
@@ -3676,8 +3645,19 @@ function on_agent_action(key,choice,details)
     say("I'll craft "..crafting.join(names)..(destination and " and put the result in "..destination or "")..".")
     return
   end
-  if choice == "craft_torches" or choice=="smelt_iron" or choice=="craft_iron_pickaxe" or choice=="plant_sugar_cane" then
-    local kind=choice=="smelt_iron" and "smelt_iron" or choice=="craft_iron_pickaxe" and "iron_pickaxe" or choice=="plant_sugar_cane" and "sugar_cane" or "torches"
+  if choice=="plant_sugar_cane" then
+    local items,unknown,excessive=crafting.requested(details)
+    if #unknown>0 or #excessive>0 or #items>1 or items[1] and items[1].item~="sugar_cane" then
+      askClarification(chat,"How much sugar cane should I plant?")
+      return
+    end
+    if enqueueRequest(chat,{kind="sugar_cane",source=requestSource(chat),count=items[1] and items[1].count}) then
+      say("I'll plant the sugar cane beside the water.",chat.key)
+    end
+    return
+  end
+  if choice == "craft_torches" or choice=="smelt_iron" or choice=="craft_iron_pickaxe" then
+    local kind=choice=="smelt_iron" and "smelt_iron" or choice=="craft_iron_pickaxe" and "iron_pickaxe" or "torches"
     if not enqueueRequest(chat,{kind = kind,source=requestSource(chat),
         count = kind=="iron_pickaxe" and 1 or kind=="torches" and math.max(1, math.min(64, torchCount or tonumber(chat and chat.text:match("(%d+)") or "16") or 16)) or nil}) then
       return
@@ -3686,8 +3666,6 @@ function on_agent_action(key,choice,details)
       say("I'll smelt the supplied iron and put the ingots in the Metals & Fuel chest.")
     elseif choice=="craft_iron_pickaxe" then
       say("I'll make you an iron pickaxe and put it in the Tools chest.")
-    elseif choice=="plant_sugar_cane" then
-      say("I'll plant a small sugar-cane patch beside the water.")
     else
       say("I'll make more torches and put them in the Stone & Building chest.")
     end

@@ -1,0 +1,120 @@
+package dev.monofuel.wayfolk.test;
+
+import com.mojang.authlib.GameProfile;
+import dev.monofuel.wayfolk.FolkConnection;
+import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_ordinary_cane_planting")
+@PrefixGameTestTemplate(false)
+public final class OrdinaryCanePlantingTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 6000)
+    public static void plantsTwoFromLoadedUnlabeledStock(GameTestHelper h) {
+        boolean realModel = "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
+        if (realModel) h.onEachTick(() -> java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L));
+        WayfolkTests.floor(h);
+        for (int x = 16; x <= 34; x++) for (int z = 3; z <= 9; z++) {
+            h.setBlock(x, 0, z, Blocks.STONE);
+            h.setBlock(x, 9, z, Blocks.BEDROCK);
+            for (int y = 1; y <= 8; y++) h.setBlock(x, y, z, Blocks.AIR);
+        }
+        var water = new BlockPos(9, 0, 6);
+        h.setBlock(water.below(), Blocks.STONE);
+        h.setBlock(water, Blocks.WATER);
+        h.setBlock(water.east().below(), Blocks.STONE);
+        h.setBlock(water.east(), Blocks.SAND);
+        h.setBlock(water.south(), Blocks.GRASS_BLOCK);
+        h.setBlock(water.north(), Blocks.DIRT);
+        h.setBlock(water.west(), Blocks.STONE);
+        var source = new BlockPos(32, 1, 6);
+        h.setBlock(source, Blocks.CHEST);
+        var supplies = (Container) h.getBlockEntity(source);
+        var namedCane = new ItemStack(Items.SUGAR_CANE, 2);
+        namedCane.setHoverName(Component.literal("Keep this named cane"));
+        supplies.setItem(0, namedCane.copy());
+        supplies.setItem(1, new ItemStack(Items.SUGAR_CANE, 3));
+        var dry = water.south().south();
+        h.setBlock(dry, Blocks.SAND);
+        h.setBlock(dry.below(), Blocks.STONE);
+        String policy = WayfolkTests.normalPolicy("wait");
+        if (!realModel) policy += """
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.plant_sugar_cane)
+              pending=key
+              return true
+            end
+            function update()
+              if pending then
+                local key=pending;pending=nil
+                on_agent_action(key,'plant_sugar_cane',{items={{item='sugar_cane',count=2}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
+            end
+            """;
+        String name = WayfolkTests.spawn(h, new BlockPos(3, 1, 6), policy);
+        var folk = Folks.get(name);
+        var server = h.getLevel().getServer();
+        var owner = new ServerPlayer(server, h.getLevel(), new GameProfile(UUID.randomUUID(), "CanePlanting"));
+        server.getPlayerList().placeNewPlayer(new FolkConnection(), owner);
+        var position = h.absoluteVec(new Vec3(5.5, 1, 3.5));
+        owner.teleportTo(h.getLevel(), position.x, position.y, position.z, 0, 0);
+        var road = h.absolutePos(water.north());
+        h.runAfterDelay(3, () -> {
+            WayfolkTests.lua(name, "local v=settlement.get(); v.roads.fixture={id='fixture',route='"
+                + road.getX() + "," + road.getY() + "," + road.getZ() + ",dirt_path',block='dirt_path',state='planned'};"
+                + "memory.set('settlement',v)");
+            server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(),
+                "tell " + name + " Please plant two sugar cane beside the water using the cane already in storage.");
+        });
+        int generation = ReloadCoordinator.generation();
+        boolean[] reloaded = {false};
+        h.onEachTick(() -> {
+            if (reloaded[0] || !h.getBlockState(water.east().above()).is(Blocks.SUGAR_CANE)) return;
+            server.saveEverything(true, false, true);
+            h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "native reload did not start");
+            reloaded[0] = true;
+        });
+        h.succeedWhen(() -> {
+            String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
+            if (state.equals("blocked")) {
+                String error = WayfolkTests.lua(name, "return memory.get('requests')[1].error");
+                throw new IllegalStateException("accepted planting request blocked: " + error);
+            }
+            h.assertTrue(state.equals("done"), "planting request is still working");
+            h.assertTrue(reloaded[0] && WayfolkTests.reloaded(h, folk, generation), "planting reload did not finish");
+            h.assertBlockPresent(Blocks.SUGAR_CANE, water.east().above());
+            h.assertBlockPresent(Blocks.SUGAR_CANE, water.south().above());
+            h.assertBlockPresent(Blocks.WATER, water);
+            h.assertBlockPresent(Blocks.DIRT, water.north());
+            h.assertBlockPresent(Blocks.AIR, water.north().above());
+            h.assertBlockPresent(Blocks.AIR, dry.above());
+            h.assertTrue(ItemStack.matches(supplies.getItem(0), namedCane)
+                && supplies.getItem(1).is(Items.SUGAR_CANE) && supplies.getItem(1).getCount() == 1
+                && WayfolkTests.count(name, Items.SUGAR_CANE) == 0, "planting did not conserve the two exact physical debits");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests');return #r==1 and r[1].actor=='"
+                + owner.getUUID() + "' and r[1].recipient=='" + owner.getUUID()
+                + "' and r[1].count==2 and r[1].planted==2 and memory.get('__transfer')==nil")),
+                "the accepted count, requester or receipt changed");
+            org.slf4j.LoggerFactory.getLogger("WayfolkCanePlanting").info(
+                "actual cane roots=2, ordinary debits=2, named stock conserved after reload; realModel={}", realModel);
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+        });
+    }
+}

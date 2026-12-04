@@ -2996,7 +2996,7 @@ function storage.placeFixture(site,cell)
   return placed
 end
 
-local function buildingReserve(item)
+function storage.materialReserve(item)
   return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
 end
 
@@ -3008,7 +3008,7 @@ function storage.shellPlacement(supply)
   if not slot then return false end
   return {slot=slot,verify=function()
     local fresh=inspectInventory()
-    if not fresh or not fresh.items or buildingReserve(supply.item)>supply.reserved then return false end
+    if not fresh or not fresh.items or storage.materialReserve(supply.item)>supply.reserved then return false end
     local ordinary,matched=0,false
     for _,stack in ipairs(fresh.items) do
       if stack.item==supply.item and stack.custom==false then
@@ -3399,20 +3399,20 @@ local function rememberBuildingSupply(entry,field,item,saveBuilding)
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local carried=crafting.plainCount(item)
   if carried==nil then return nil,'ordinary building inventory is unavailable' end
-  local supply=nativeBuildingSupply(item,carried,buildingReserve(item),entry[field])
+  local supply=nativeMaterialSupply(item,carried,storage.materialReserve(item),entry[field])
   entry[field]=supply
   saveBuilding(entry)
   return supply
 end
 
 -- Only an actual inventory receipt can reduce the outstanding material count.
-function storage.buildingSupply(supply,wanted)
+function storage.acquireMaterials(supply,wanted)
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local item=supply.item
   local carried=crafting.plainCount(item)
   if carried==nil or carried<supply.held then return nil,'the retained building supplies changed' end
   local function reservationStillHolds()
-    return buildingReserve(item)<=supply.reserved
+    return storage.materialReserve(item)<=supply.reserved
   end
   local function move(source,take,verify)
     local ok,why=verify()
@@ -3450,9 +3450,9 @@ local function craftBuildingMaterial(observation,output,count,supply,required,ot
   if not plan or plan.incomplete or #plan.missing>0 then return false,why or 'the building recipe is incomplete' end
   local function floor(ingredient)
     if ingredient==item then
-      return supply.held+otherUse+math.max(0,buildingReserve(item)-supply.reserved)
+      return supply.held+otherUse+math.max(0,storage.materialReserve(item)-supply.reserved)
     end
-    return buildingReserve(ingredient)
+    return storage.materialReserve(ingredient)
   end
   local target=countItem('^'..output..'$')+count
   return crafting.make(output,target,plan,{},nil,nil,floor,true)
@@ -3466,7 +3466,7 @@ function settlement.buildingMaterials(site,entry,saveBuilding)
   local timber=shell:match('_planks$')~=nil
   local supply,why=rememberBuildingSupply(entry,'shellSupply',shell,saveBuilding)
   if not supply then return false,why end
-  local remaining;remaining,why=storage.buildingSupply(supply,needed)
+  local remaining;remaining,why=storage.acquireMaterials(supply,needed)
   if remaining==nil then return false,why end
   if remaining>0 and not timber then
     return false,why or ('need '..remaining..' more ordinary '..crafting.label(shell)..' for the building')
@@ -3478,7 +3478,7 @@ function settlement.buildingMaterials(site,entry,saveBuilding)
   if not (door and door:match('_door$')) then
     doorSupply,why=rememberBuildingSupply(entry,'doorSupply',plan.door,saveBuilding)
     if not doorSupply then return false,why end
-    local missing;missing,why=storage.buildingSupply(doorSupply,1)
+    local missing;missing,why=storage.acquireMaterials(doorSupply,1)
     if missing==nil then return false,why end
     if missing>0 then
       doorRecipe,doorUnits,why=buildingRecipe(plan.door,material,1)
@@ -3493,7 +3493,7 @@ function settlement.buildingMaterials(site,entry,saveBuilding)
     local source,why=current,nil
     if not source then source,why=rememberBuildingSupply(entry,field,planks,saveBuilding) end
     if not source then return false,why end
-    local missing;missing,why=storage.buildingSupply(source,wanted)
+    local missing;missing,why=storage.acquireMaterials(source,wanted)
     if missing==nil then return false,why end
     if missing==0 then return true end
     local ingredient=planks==material and plan.log or planks:gsub('_planks$','_log')
@@ -3501,7 +3501,7 @@ function settlement.buildingMaterials(site,entry,saveBuilding)
     if not recipe then return false,why end
     local logSupply;logSupply,why=rememberBuildingSupply(entry,logField,ingredient,saveBuilding)
     if not logSupply then return false,why end
-    local short;short,why=storage.buildingSupply(logSupply,logs)
+    local short;short,why=storage.acquireMaterials(logSupply,logs)
     if short==nil then return false,why end
     if short>0 then return false,why or ('need '..short..' more ordinary '..crafting.label(ingredient)..' for the building') end
     return craftBuildingMaterial(recipe,planks,missing,logSupply,logs,0)

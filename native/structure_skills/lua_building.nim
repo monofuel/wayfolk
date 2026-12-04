@@ -194,15 +194,6 @@ proc luaBestShellStand(L: PState): cint {.cdecl.} =
   L.pushinteger(bestScore)
   2
 
-proc luaBuildingSupply(L: PState): cint {.cdecl.} =
-  ## Read the retained reserve from an existing building record when present.
-  var previous: BuildingSupply
-  if L.kind(4) == TTABLE:
-    previous = BuildingSupply(item: L.textField(4, "item"),
-      reserved: L.intField(4, "reserved").get(0), held: L.intField(4, "held").get(0))
-  L.pushRecord(buildingSupply(L.toString(1), L.toInt(2).int, L.toInt(3).int, previous))
-  1
-
 proc registerBuilding*(L: PState) =
   ## Expose building geometry without moving or placing from the native planner.
   L.register("nativeHousePlan", luaHousePlan)
@@ -212,7 +203,6 @@ proc registerBuilding*(L: PState) =
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)
-  L.register("nativeBuildingSupply", luaBuildingSupply)
   L.register("nativeNaturalBuildingFloor", luaNaturalFloor)
   L.register("nativeHouseComplete", luaShellComplete)
   L.register("nativeReplaceableBuildingSite", luaReplaceableSite)

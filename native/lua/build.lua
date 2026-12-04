@@ -2532,6 +2532,8 @@ local function roadOccupied(value)
   for _,endpoint in pairs(settlement.endpoints()) do occupied[endpoint.x..","..endpoint.z]=true end
   return occupied
 end
+settlement.roadOccupied=roadOccupied
+settlement.roadProtected=roadProtected
 
 -- Walking and aiming can yield after selecting a post component. Check its actual
 -- slot and the retained floor again at the existing placement boundary.
@@ -3607,88 +3609,6 @@ function maintainSugarCane()
     return false,"stored "..batch.stored.." cane with "..missing.." recorded cane root"..(missing==1 and "" or "s").." missing"
   end
   return true
-end
-
-local function caneSoil(name)
-  return name=="grass_block" or name=="dirt" or name=="coarse_dirt" or name=="podzol" or
-    name=="rooted_dirt" or name=="mud" or name=="sand" or name=="red_sand"
-end
-
-function planSugarCane()
-  local existing=memory.get("sugar_cane_patch")
-  if existing then return existing end
-  local waters=findBlocks("water",16)
-  if not waters then return nil,"cannot survey nearby water" end
-  local occupied=roadOccupied(settlement.get())
-  local home=memory.get("house")
-  for _,water in ipairs(waters) do
-    if not home or math.abs(water.y-home.floorY)<=1 then
-      local site=Site.new()
-      if not site:scan(water.x-2,water.y-1,water.z-2,water.x+2,water.y+3,water.z+2) then
-        return nil,"cannot inspect the waterside planting site"
-      end
-      local cells={}
-      for _,d in ipairs({{1,0},{0,1},{0,-1},{-1,0}}) do
-        local x,z=water.x+d[1],water.z+d[2]
-        if not occupied[x..","..z] and not roadProtected(x,z) and
-            caneSoil(site:get(x,water.y,z)) and replaceableSite(site:get(x,water.y+1,z)) and
-            replaceableSite(site:get(x,water.y+2,z)) and replaceableSite(site:get(x,water.y+3,z)) then
-          cells[#cells+1]={x=x,y=water.y+1,z=z}
-        end
-      end
-      if #cells>0 then
-        local plan={water=water,cells=cells,state="planned"}
-        memory.set("sugar_cane_patch",plan)
-        jobs.checkpoint({phase="planning sugar cane"})
-        return plan
-      end
-    end
-  end
-  return nil,"need clear dirt or sand beside nearby water"
-end
-
-function plantSugarCane(plan,count)
-  jobs.plan({sugarCane=true})
-  local planted=0
-  for i=1,count do
-    local cell=plan.cells[i]
-    local seen,reason=inspectBlock(cell.x,cell.y,cell.z)
-    if not seen then return false,reason end
-    if seen.block~="sugar_cane" then
-      if not replaceableSite(seen.block) then return false,"sugar-cane planting cell is occupied" end
-      local ground=inspectBlock(cell.x,cell.y-1,cell.z)
-      local water=inspectBlock(plan.water.x,plan.water.y,plan.water.z)
-      if not ground or not caneSoil(ground.block) or not water or water.block~="water" then
-        return false,"the sugar cane needs suitable ground beside water"
-      end
-      if countItem("^sugar_cane$")==0 then return false,"need sugar cane to plant" end
-      local site=Site.new()
-      if not site:scan(cell.x-2,cell.y-2,cell.z-2,cell.x+2,cell.y+2,cell.z+2) then
-        return false,"cannot inspect sugar-cane planting ground"
-      end
-      local spots={{cell.x+1,cell.z},{cell.x-1,cell.z},{cell.x,cell.z+1},{cell.x,cell.z-1}}
-      table.sort(spots,function(a,b) return distanceTo(a[1]+0.5,a[2]+0.5)<distanceTo(b[1]+0.5,b[2]+0.5) end)
-      local placed=false
-      for _,spot in ipairs(spots) do
-        if not roadProtected(spot[1],spot[2]) and site:solid(spot[1],cell.y-1,spot[2]) and
-            replaceableSite(site:get(spot[1],cell.y,spot[2])) and
-            replaceableSite(site:get(spot[1],cell.y+1,spot[2])) and
-            goTo(spot[1]+0.5,spot[2]+0.5,0.2) then
-          if placeAt(site,cell.x,cell.y,cell.z,"^sugar_cane$",{belowOnly=true,crouch=false}) then
-            placed=true
-            break
-          end
-        end
-      end
-      local actual=inspectBlock(cell.x,cell.y,cell.z)
-      if not placed or not actual or actual.block~="sugar_cane" then return false,"sugar-cane planting was not confirmed" end
-    end
-    planted=planted+1
-    jobs.checkpoint({phase="planting sugar cane",planted=planted})
-  end
-  plan.state="planted"
-  memory.set("sugar_cane_patch",plan)
-  return true,nil,planted
 end
 
 -- Farm enlargement. The remembered farm stays one rectangle so every reader

@@ -25,6 +25,7 @@ const
     ("storage_consolidation.lua", staticRead("lua/storage_consolidation.lua")),
     ("storage_turns.lua", staticRead("lua/storage_turns.lua"))
   ]
+  CaneModule = ("cane_planting.lua", staticRead("lua/cane_planting.lua"))
 
 var
   luaDir: string
@@ -319,6 +320,8 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
         # These bounded built-in chunks add capabilities without changing the
         # four-file live bundle or its existing per-chunk sandbox limits.
         sources.add StorageModules
+      elif file == lfBuild:
+        sources.add CaneModule
     L.openSandbox()
     L.registerApi()
     if world != nil and folk.slot > 0:
