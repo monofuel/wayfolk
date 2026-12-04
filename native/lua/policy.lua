@@ -835,19 +835,7 @@ upkeep = {
 
 local storageTurns
 local function readyRequest()
-  local requests=memory.get("requests") or {}
-  local recovery=storageTurns.readyRecovery(requests)
-  if recovery then return recovery end
-  local function ready(request)
-    return request.status=="queued" or request.status=="working" or
-      (request.status=="blocked" and (request.retryAt or 0)<=tick)
-  end
-  for _,request in ipairs(requests) do
-    if (request.kind=="iron_pickaxe" or request.kind=="sugar_cane" or request.kind=="craft") and ready(request) then return request end
-  end
-  for _,request in ipairs(requests) do
-    if ready(request) then return request end
-  end
+  return nativeReadyRequest(memory.get("requests") or {},memory.get("__transfer"),tick)
 end
 
 -- A short description of what a remembered request asked for.
@@ -869,7 +857,7 @@ end
 local MAX_ACTIVE_REQUESTS=8
 
 local function requestActive(request)
-  return request.status=="queued" or request.status=="working" or request.status=="blocked"
+  return nativeRequestActive(request.status)
 end
 
 -- A parked request that started or delivered anything is unfinished history:

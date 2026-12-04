@@ -3,7 +3,7 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills,
+  craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, work_requests,
   observations/queries
 
@@ -29,6 +29,51 @@ proc numberField(L: PState, idx: cint, name: cstring): float =
   discard L.getfield(idx, name)
   result = L.toNumber(-1)
   L.pop()
+
+proc numericId(L: PState, idx: cint): Option[float64] =
+  ## Read the request identity using the Lua memory number representation.
+  if L.getfield(idx, "id") == TNUMBER: result = some(L.toNumber(-1))
+  L.pop()
+
+proc schedule(L: PState, index: cint): RequestSchedule =
+  ## Read only the saved fields that determine a request's readiness.
+  result = RequestSchedule(id: L.numericId(index), kind: L.textField(index, "kind"),
+    status: L.textField(index, "status"), retryAt: L.numberField(index, "retryAt"))
+  if L.getfield(index, "consolidation") == TTABLE:
+    result.carriesFoodBatch = L.getfield(-1, "batch") == TTABLE
+    L.pop()
+  L.pop()
+
+proc foodTransferOwner(L: PState, transfer: cint): Option[float64] =
+  ## Find the request owning a pending exact food transfer.
+  if L.kind(transfer) != TTABLE or L.textField(transfer, "handler") != "food_consolidation": return
+  if L.getfield(transfer, "payload") == TTABLE:
+    result = L.numericId(-1)
+  L.pop()
+
+proc luaRequestActive(L: PState): cint {.cdecl.} =
+  ## Classify saved request states consistently across admission and cancellation.
+  L.pushbool(requestActive(L.toString(1)))
+  1
+
+proc luaRecoveringFood(L: PState): cint {.cdecl.} =
+  ## Identify the parked request that owns food currently in transit.
+  L.pushbool(L.schedule(1).recoveringFood(L.foodTransferOwner(2)))
+  1
+
+proc luaReadyRequest(L: PState): cint {.cdecl.} =
+  ## Return the original request row selected by the native scheduler.
+  var requests: seq[RequestSchedule]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    requests.add L.schedule(L.absIndex(-1))
+    L.pop()
+    inc index
+  L.pop()
+  let selected = readyRequestIndex(requests, L.foodTransferOwner(2), L.toNumber(3))
+  if selected.isSome: discard L.geti(1, selected.get() + 1)
+  else: L.pushnil()
+  1
 
 proc boolField(L: PState, idx: cint, name: cstring): bool =
   ## Only the actual Lua boolean true confirms a fact.
@@ -796,6 +841,9 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeIngredientCensus", luaIngredientCensus)
   L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
   L.register("nativeFinishFoodTurn", luaFinishFoodTurn)
+  L.register("nativeRequestActive", luaRequestActive)
+  L.register("nativeRecoveringFood", luaRecoveringFood)
+  L.register("nativeReadyRequest", luaReadyRequest)
   L.register("nativeToolCondition", luaToolCondition)
   L.register("nativeToolTier", luaToolTier)
   L.register("nativeBestCarriedTool", luaBestCarriedTool)

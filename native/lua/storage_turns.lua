@@ -16,18 +16,10 @@ function makeStorageTurns(api)
     return true
   end
   local function active(request)
-    return request.kind=="consolidate_food" and (request.status=="queued" or request.status=="working" or request.status=="blocked")
+    return request.kind=="consolidate_food" and nativeRequestActive(request.status)
   end
   function turns.recovering(request)
-    if request.kind~="consolidate_food" or request.status~="parked" then return false end
-    if request.consolidation and request.consolidation.batch then return true end
-    local t=memory.get("__transfer")
-    return t and t.handler=="food_consolidation" and t.payload and t.payload.id==request.id
-  end
-  function turns.readyRecovery(requests)
-    for _,request in ipairs(requests) do
-      if turns.recovering(request) and (request.retryAt or 0)<=tick then return request end
-    end
+    return nativeRecoveringFood(request,memory.get("__transfer"))
   end
   function turns.interrupt(chat,action)
     local stop,cancel=action=="stop",action=="cancel"

@@ -1,6 +1,6 @@
 ## Ordinary private craft -> real missing-material block -> checkpoint/restore.
 ## Reads/crafting are isolated fixtures; no physical gameplay/model claim.
-import std/[json, os, osproc, strutils], bridge, policy, fixture_action
+import std/[os, osproc, strutils], bridge, policy, fixture_action
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -39,7 +39,9 @@ chests={metals={x=1,y=64,z=1,items={}},tools={x=3,y=64,z=1,items={}}}
 """)
   discard lua(Fixture)
   discard lua("local old=memory.get('cooldown_fixture_stock');if old then inventory,chests,crafts=old.inventory,old.chests,old.crafts end")
-  discard lua("wallClock=function() return " & $clock & " end;decide=function(key) captured=key;return true end;censusCalls=0;local census=storage.census;storage.census=function(...) censusCalls=censusCalls+1;return census(...) end")
+  discard lua("wallClock=function() return " & $clock & " end;agentTurn=function() return false end;" &
+    "censusCalls=0;local census=storage.loadedIngredients;" &
+    "storage.loadedIngredients=function(...) censusCalls=censusCalls+1;return census(...) end")
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0)
@@ -55,9 +57,10 @@ const Started=2_000_000_000'i64
 setup(Started)
 heardPrivate("Probe",42,"Alice","[Isolated cooldown rehearsal] Please craft two clocks.",Alice)
 step()
-let key=lua("memory.get('pending_chats')[1].key")
-deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
-step()
+let key = lua("local chats=memory.get('pending_chats');return chats and chats[1] and chats[1].key")
+if not key.startsWith("intent:"):
+  while policy.pendingLogs() > 0: echo policy.takeLog()
+  doAssert false, "private cooldown request was not recorded"
 deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"craft_items",payload:fixtureArguments("""{"items":[{"item":"clock","count":2}],"name":""}""")))
 for _ in 0..<800:
   step()

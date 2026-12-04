@@ -110,6 +110,19 @@ assert(state=='parked' and notice:find('the slot changed',1,true) and blocked==8
 state,notice,blocked,retry = nativeFinishFoodTurn(true,false,true,'nil',3,1,820)
 assert(state=='cancelled' and notice:find('1 chest slot.',1,true) and notice:find('cancelled',1,true))
 assert(blocked==nil and retry==nil)
+local orders={
+  {id=1,kind='road',status='queued'},
+  {id=2,kind='craft',status='blocked',retryAt=31000001},
+  {id=3,kind='consolidate_food',status='parked',retryAt=31000002},
+  {id=4,kind='wood',status='parked',retryAt=0}
+}
+local interrupted={handler='food_consolidation',payload={id=3}}
+assert(nativeReadyRequest(orders,interrupted,31000000)==orders[1])
+assert(nativeReadyRequest(orders,interrupted,31000001)==orders[2])
+assert(nativeReadyRequest(orders,interrupted,31000002)==orders[3])
+assert(nativeReadyRequest(orders,{handler='other',payload={id=3}},31000002)==orders[2])
+assert(nativeRecoveringFood(orders[3],interrupted) and not nativeRecoveringFood(orders[4],interrupted))
+assert(nativeReadyRequest({{id=4,kind='wood',status='parked'}},nil,10)==nil)
 local function food(slot, item, count, custom)
   return {slot=slot,item=item,count=count,maxCount=64,custom=custom,food=true}
 end

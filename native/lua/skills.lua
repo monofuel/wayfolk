@@ -2075,7 +2075,7 @@ end
 
 function tools.requestsPending()
   for _, request in ipairs(memory.get("requests") or {}) do
-    if request.status == "queued" or request.status == "working" or request.status == "blocked" then return true end
+    if nativeRequestActive(request.status) then return true end
   end
   return false
 end
