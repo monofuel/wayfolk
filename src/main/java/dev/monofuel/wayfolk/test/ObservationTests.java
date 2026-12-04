@@ -133,6 +133,11 @@ public final class ObservationTests {
                   "destination":{"x":%d,"y":%d,"z":%d}}]
                 """.formatted(target.getX(), target.getY(), target.getZ()))),
                 "the public observation did not preserve the partial delivery or exposed the private plan");
+            var developer = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
+            var savedRequests = developer.getAsJsonArray("requests");
+            h.assertTrue(savedRequests.size() == 2 && savedRequests.get(0).equals(self.getAsJsonArray("requests").get(0))
+                && savedRequests.get(1).getAsJsonObject().getAsJsonObject("canePlan").getAsJsonArray("cells").size() == 1,
+                "the local developer signal lost a saved request or its actual recorded planting plan");
             h.assertTrue(self.getAsJsonArray("pending_interpretations").isEmpty()
                 && self.getAsJsonArray("crafting_routines").isEmpty(), "empty Lua lists changed the observation");
             Folks.despawn(server, name);

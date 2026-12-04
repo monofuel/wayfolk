@@ -4,6 +4,7 @@ import
   std/[json, locks, monotimes, options, sequtils, tables],
   jsony,
   ../[chattools, game_actions, observations, ownership, policy_state],
+  ../observations/developer_signals,
   ./[actors, exact_transfer_reply, game_view, logging, world_queries]
 
 var
@@ -62,22 +63,10 @@ proc devInspectCancel*(id: int) =
 
 proc devSignals*(): string =
   ## Expose the policy's current job and blocker evidence to the developer adapter.
-  var value = newJObject()
+  var signals: OrderedTable[string, ActorSignals]
   for name, folk in folkByName:
-    var node = newJObject()
-    for key in ["requests", "capability_requests", "request_report", "cleanup_blocked"]:
-      if folk.memory.hasKey(key): node[key] = folk.memory[key].copy()
-    if folk.memory.hasKey("homestead_blocked") and folk.memory["homestead_blocked"].kind == JObject:
-      var blockers = newJObject()
-      for choice, blocked in folk.memory["homestead_blocked"]:
-        if blocked.kind == JObject:
-          var detail = newJObject()
-          if blocked.hasKey("reason"): detail["reason"] = blocked["reason"].copy()
-          blockers[choice] = detail
-      node["homestead_blocked"] = blockers
-    if folk.lastError != "": node["runtime_failure"] = %folk.lastError
-    value[name] = node
-  $value
+    signals[name] = snapshotSignals(folk.memory, folk.lastError)
+  toJson(signals)
 
 proc observationReply(request: ToolRequest, value: string) =
   ## Deliver the same encoded observation to the developer or conversation.

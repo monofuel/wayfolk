@@ -111,6 +111,32 @@ proc dumpHook*(wire: var string, request: VisibleRequest) =
   of rfWood: wire.writeSavedRequest(request.wood, request.explicitNullRecipient)
   of rfLegacy: wire.dumpHook(request.legacy)
 
+proc savedRequest*(row: JsonNode): VisibleRequest =
+  ## Decode existing request families at the saved Lua memory boundary.
+  let owner = row{"recipient"}
+  if owner != nil and owner.kind notin {JNull, JString}:
+    return VisibleRequest(family: rfLegacy, legacy: row)
+  let nullRecipient = owner != nil and owner.kind == JNull
+  case row{"kind"}.getStr()
+  of "consolidate_food":
+    VisibleRequest(family: rfFood, food: fromJson($row, FoodRequest), explicitNullRecipient: nullRecipient)
+  of "road", "name", "survival", "house_building", "farm_building", "storage_building", "place_chests":
+    VisibleRequest(family: rfSite, site: fromJson($row, SiteRequest), explicitNullRecipient: nullRecipient)
+  of "sugar_cane", "torches", "iron_pickaxe", "smelt_iron":
+    VisibleRequest(family: rfProduction, production: fromJson($row, ProductionRequest),
+      explicitNullRecipient: nullRecipient)
+  of "wood":
+    VisibleRequest(family: rfWood, wood: fromJson($row, WoodRequest), explicitNullRecipient: nullRecipient)
+  else:
+    VisibleRequest(family: rfLegacy, legacy: row)
+
+proc developerRequest*(row: JsonNode): VisibleRequest =
+  ## Keep a malformed historical row visible to the local developer journal.
+  try:
+    result = savedRequest(row)
+  except ValueError:
+    result = VisibleRequest(family: rfLegacy, legacy: row)
+
 proc visibleRequests*(requests: JsonNode, recipient: string): seq[VisibleRequest] =
   ## Keep private records and malformed recipient fields out of other conversations.
   if requests == nil or requests.kind != JArray: return
@@ -118,19 +144,4 @@ proc visibleRequests*(requests: JsonNode, recipient: string): seq[VisibleRequest
     let owner = row{"recipient"}
     if owner != nil and owner.kind != JNull and
         (owner.kind != JString or owner.getStr() notin ["", recipient]): continue
-    let nullRecipient = owner != nil and owner.kind == JNull
-    case row{"kind"}.getStr()
-    of "consolidate_food":
-      result.add VisibleRequest(family: rfFood, food: fromJson($row, FoodRequest),
-        explicitNullRecipient: nullRecipient)
-    of "road", "name", "survival", "house_building", "farm_building", "storage_building", "place_chests":
-      result.add VisibleRequest(family: rfSite, site: fromJson($row, SiteRequest),
-        explicitNullRecipient: nullRecipient)
-    of "sugar_cane", "torches", "iron_pickaxe", "smelt_iron":
-      result.add VisibleRequest(family: rfProduction, production: fromJson($row, ProductionRequest),
-        explicitNullRecipient: nullRecipient)
-    of "wood":
-      result.add VisibleRequest(family: rfWood, wood: fromJson($row, WoodRequest),
-        explicitNullRecipient: nullRecipient)
-    else:
-      result.add VisibleRequest(family: rfLegacy, legacy: row)
+    result.add savedRequest(row)

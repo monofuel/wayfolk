@@ -1,7 +1,7 @@
 import
   std/[json, strutils],
   jsony,
-  chattools, minecraftfacts, observations, fixture_observation
+  chattools, minecraftfacts, observations, observations/developer_signals, fixture_observation
 
 let
   memory= %*{"job":"homestead","__job":{"phase":"working"},
@@ -160,6 +160,21 @@ let publicStatus = finishObservation(beginFixtureObservation(
 doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement, caneOrder, torches,
   pendingWood, deliveredWood], $privateStatus["requests"]
 doAssert publicStatus["requests"] == %*[another, road, torches], $publicStatus["requests"]
+
+let capability = %*{"id": "intent:19", "sender": "Alice", "text": "Please store the boards",
+  "status": "queued", "tick": 140, "requestId": 15, "recipient": "alice",
+  "continues": {"text": "Which chest?", "messageKeys": ["18", "19"]}}
+let localSignals = %*{"requests": [pendingWood, deliveredWood, malformedOwner],
+  "capability_requests": [capability], "cleanup_blocked": true,
+  "homestead_blocked": {"wood": {"reason": "the route changed", "tick": 150},
+    "farm": {"tick": 150}, "legacy": "blocked", "empty": {"reason": nil}}}
+let signalWire = parseJson(toJson(snapshotSignals(localSignals, "last failure")))
+doAssert signalWire == %*{"requests": [pendingWood, deliveredWood, malformedOwner],
+  "capability_requests": [capability], "cleanup_blocked": true,
+  "homestead_blocked": {"wood": {"reason": "the route changed"}, "farm": {}, "empty": {"reason": nil}},
+  "runtime_failure": "last failure"}, $signalWire
+let emptySignals = %*{"requests": {}, "capability_requests": []}
+doAssert parseJson(toJson(snapshotSignals(emptySignals, ""))) == emptySignals
 
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}

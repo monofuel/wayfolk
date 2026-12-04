@@ -22,7 +22,7 @@ type
     name: Option[string]
     look: Option[RequestLook]
 
-  SourceContinuation = object
+  SourceContinuation* = object
     key, messageKey, text, question: Option[string]
     messageKeys: Option[seq[string]]
 
