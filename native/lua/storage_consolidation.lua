@@ -72,37 +72,32 @@ do
   end
 
   local function move(id,b,leg)
-    local deposit=leg~="take"
-    local toSource=leg~="merge"
-    local p,slot,block,expected
-    if toSource then
-      p,slot,block=b.source,b.sourceSlot,b.sourceBlock
-      expected=b.sourceCount-(deposit and b.count or 0)
-    else p,slot,block,expected=b.target,b.targetSlot,b.targetBlock,b.targetCount end
+    local selected=nativeFoodMove(b,leg)
+    local p=selected.chest
     local _,identities=selectedChests(findRequest(id) or {})
     if not identities or identities[key(p)]~=p.storageId then
       return 0,"the move does not match the food chest recorded at "..key(p)
     end
     local fromSlot,why
-    if deposit then
+    if selected.deposit then
       fromSlot,why=carried(b.item,b.count)
       if not fromSlot then return 0,why end
     end
-    local payload={id=id,sequence=b.sequence,leg=leg,beforeHave=deposit and b.count or 0}
-    return jobs.transfer(HANDLER,p,b.item,deposit and "deposit" or "withdraw",b.count,slot,payload,fromSlot,true,function()
-        if not deposit then
+    local payload={id=id,sequence=b.sequence,leg=leg,beforeHave=selected.beforeHave}
+    return jobs.transfer(HANDLER,p,b.item,selected.direction,b.count,selected.slot,payload,fromSlot,true,function()
+        if not selected.deposit then
           local room,why=carried(b.item,0)
           if not room then return false,why end
         end
         local slots,actual=chestSlots(p)
         if not slots then return false,actual end
-        if actual~=block or not matches(slots[slot],b.item,expected,b.maxCount) then
+        if actual~=selected.blockName or not matches(slots[selected.slot],b.item,selected.expected,b.maxCount) then
           return false,"the recorded food slot changed at "..key(p)
         end
         local live=findRequest(id)
         local _,identities=selectedChests(live or {})
         if not identities or identities[key(p)]~=p.storageId then return false,"the requested food chest changed" end
-        if leg~="return" then
+        if not selected.restore then
           if live.cancelRequested then return false,"food consolidation was cancelled" end
           if identities[key(b.source)]~=b.source.storageId or identities[key(b.target)]~=b.target.storageId or
               not unreserved(b.item,id) then
@@ -111,7 +106,7 @@ do
         end
         -- Java repeats these preconditions atomically with mutation. A normal
         -- deposit must never create a stack; only an exact source return can.
-        payload.exactStack={block=block,storageId=p.storageId,count=expected,maxCount=b.maxCount,restore=leg=="return"}
+        payload.exactStack={block=selected.blockName,storageId=p.storageId,count=selected.expected,maxCount=b.maxCount,restore=selected.restore}
         return true
       end)
   end

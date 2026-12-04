@@ -15,43 +15,31 @@ function makeStorageTurns(api)
     say("I'll wait right here.",chat.key)
     return true
   end
-  local function active(request)
-    return request.kind=="consolidate_food" and nativeRequestActive(request.status)
-  end
   function turns.recovering(request)
     return nativeRecoveringFood(request,memory.get("__transfer"))
   end
   function turns.interrupt(chat,action)
     local stop,cancel=action=="stop",action=="cancel"
-    if stop or cancel then
-      local proposals=memory.get("storage_proposals") or {}
-      local requests=memory.get("requests") or {}
-      local function controls(record) return api.sameScope(record,chat) end
-      do
-        if stop and not stopWork(chat) then return true end
-        for i=#proposals,1,-1 do if controls(proposals[i]) then table.remove(proposals,i) end end
-        memory.set("storage_proposals",proposals)
-
-        if cancel then
-          local job=memory.get("__job")
-          local custody=false
-          for _,request in ipairs(requests) do
-            if active(request) and controls(request) then
-              request.cancelRequested=true
-              if tasks.current()=="request" and job and job.payload and job.payload.id==request.id then tasks.cancel() end
-              if request.consolidation and request.consolidation.batch then
-                request.status="queued"
-                custody=true
-              else request.status,request.finishedAt="cancelled",tick end
-            end
-          end
-          memory.set("requests",requests)
-          say(custody and "I stopped consolidating. I'll try to return any borrowed food to its original slot when I can work again."
-            or "Food consolidation is cancelled.",chat.key)
-        end
-        return true
+    if not stop and not cancel then return end
+    local proposals=memory.get("storage_proposals") or {}
+    local requests=memory.get("requests") or {}
+    local job=memory.get("__job")
+    local activeId=tasks.current()=="request" and job and job.payload and job.payload.id
+    local plan=nativeInterruptFood(proposals,requests,chat,cancel,activeId,tick)
+    if stop then stopWork(chat) end
+    for _,index in ipairs(plan.discardProposals) do table.remove(proposals,index) end
+    memory.set("storage_proposals",proposals)
+    if cancel then
+      if plan.stopActive then tasks.cancel() end
+      for _,change in ipairs(plan.requests) do
+        local request=requests[change.index]
+        request.cancelRequested,request.status=true,change.status
+        if change.finishedAt then request.finishedAt=change.finishedAt end
       end
+      memory.set("requests",requests)
+      say(plan.notice,chat.key)
     end
+    return true
   end
   function turns.run(request,load,save,recovery)
     local ok,why,progress

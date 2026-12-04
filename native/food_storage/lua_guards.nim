@@ -203,6 +203,25 @@ proc readProgress(L: PState, index: cint): FoodProgress =
       result.last = some(FoodTransfer(sequence: sequence.get(), leg: L.textField(last, "leg")))
   L.pop()
 
+proc luaFoodMove(L: PState): cint {.cdecl.} =
+  ## Decode only the physical chest and slot needed for this transfer leg.
+  let leg = L.toString(2)
+  let at = L.chestField(1, if leg == "merge": "target" else: "source")
+  if at.isNone: raise newException(ValueError, "the food loan has no recorded chest")
+  var loan = FoodLoan(count: L.requiredInteger(1, "count"))
+  if leg == "merge":
+    loan.target = at.get()
+    loan.targetBlock = L.textField(1, "targetBlock")
+    loan.targetSlot = L.requiredInteger(1, "targetSlot")
+    loan.targetCount = L.requiredInteger(1, "targetCount")
+  else:
+    loan.source = at.get()
+    loan.sourceBlock = L.textField(1, "sourceBlock")
+    loan.sourceSlot = L.requiredInteger(1, "sourceSlot")
+    loan.sourceCount = L.requiredInteger(1, "sourceCount")
+  L.pushRecord(foodMove(loan, leg))
+  1
+
 proc pushTransfer(L: PState, last: FoodTransfer) =
   ## Record the exact source, destination and confirmed number of items.
   L.createtable(0, 8)
@@ -253,4 +272,5 @@ proc registerFoodGuards*(L: PState) =
   L.register("nativeFoodSlots", luaFoodSlots)
   L.register("nativeFoodSlotMatches", luaFoodSlotMatches)
   L.register("nativeFoodCarry", luaFoodCarry)
+  L.register("nativeFoodMove", luaFoodMove)
   L.register("nativeSettleFoodReceipt", luaSettleFoodReceipt)

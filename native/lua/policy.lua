@@ -2974,11 +2974,7 @@ local MAX_CLARIFICATIONS = 4
 
 -- Whether two chat records share one authoritative speaker and channel. The
 -- server-supplied UUID is authoritative; names only identify legacy records.
-local function sameScope(a,b)
-  if (a.recipient or "")~=(b.recipient or "") then return false end
-  if (a.actor or "")~="" or (b.actor or "")~="" then return (a.actor or "")==(b.actor or "") end
-  return a.sender==b.sender
-end
+local sameScope=nativeSameScope
 
 -- Conversation, status, memory and movement leave an open question open.
 local CONTINUING_EXEMPT={idle=true,status=true,activity=true,remember_fact=true,forget_fact=true,recall_memory=true,
@@ -3374,8 +3370,7 @@ local function enqueueRequest(chat,request)
   return true
 end
 
-storageTurns=makeStorageTurns({sameScope=sameScope,setMode=setMode,
-  sequence=messageSequence})
+storageTurns=makeStorageTurns({setMode=setMode,sequence=messageSequence})
 
 local function pendingChat(key)
   local chats=memory.get("pending_chats") or {}

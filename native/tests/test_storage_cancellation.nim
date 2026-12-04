@@ -76,6 +76,24 @@ interactBlock=function(action,x,y,z,args)
 end
 """ % [SourceChest, MergeChest])
 let actor = "'" & Player & "'"
+verify("""
+  (function()
+    local owner={actor='$1',recipient='$1',sender='Bob'}
+    local other={actor='$2',recipient='$2',sender='Bob'}
+    local public={actor='$1',sender='Bob'}
+    local plan=nativeInterruptFood({owner,other,public},{
+      {id=1,actor=owner.actor,recipient=owner.recipient,kind='consolidate_food',status='working',
+        consolidation={batch={}}},
+      {id=2,actor=other.actor,recipient=other.recipient,kind='consolidate_food',status='working'},
+      {id=3,actor=owner.actor,recipient=owner.recipient,kind='consolidate_food',status='queued'}
+    },owner,true,1,tick)
+    return #plan.discardProposals==1 and plan.discardProposals[1]==1 and plan.stopActive
+      and #plan.requests==2 and plan.requests[1].index==1 and plan.requests[1].status=='queued'
+      and plan.requests[1].finishedAt==nil and plan.requests[2].index==3
+      and plan.requests[2].status=='cancelled' and plan.requests[2].finishedAt==tick
+      and nativeSameScope({sender='Legacy'},{sender='Legacy'}) and not nativeSameScope(public,owner)
+  end)()
+""" % [Player, SourceChest], "food controls must preserve the other speaker and public conversation")
 proc selectAction(choice: string) =
   ## Dispatch through the same handler as a model-selected action.
   discard lua("on_chat(42,'Bob','Fixture request','fixture'," & actor & "," & actor & "); " &

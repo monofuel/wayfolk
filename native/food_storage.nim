@@ -38,8 +38,10 @@ type
 
   FoodLoan* = object
     source*, target*: FoodChest
-    item*, sourceBlock, targetBlock, stage*: string
-    count*, sourceSlot*, sourceCount*, targetSlot, targetCount, maxCount, sequence*: int
+    item*, sourceBlock*, targetBlock*, stage*: string
+    count*, sourceSlot*, sourceCount*, targetSlot*, targetCount*: int
+    maxCount: int
+    sequence*: int
     fromSlot: Option[int]
 
   FoodTransfer* = object
@@ -60,6 +62,12 @@ type
     exact*: bool
     count*, sequence*, slot*: int
     target*: Option[FoodChest]
+
+  FoodMove* = object
+    chest*: FoodChest
+    blockName*, direction*: string
+    slot*, expected*, beforeHave*: int
+    deposit*, restore*: bool
 
   FoodRequest* = object of SavedWorkRequest
     cancelRequested, autoDiscover, exact: Option[bool]
@@ -153,6 +161,21 @@ proc foodCarry*(inventory: openArray[FoodSlotObservation], item: string, count: 
     if not result.room: result.failure = "no free carried inventory slot for the food transfer"
   elif result.slot.isNone:
     result.failure = "cannot find the recorded ordinary food in inventory"
+
+proc foodMove*(loan: FoodLoan, leg: string): FoodMove =
+  ## Bind each transfer to its selected slot and the exact expected ordinary count.
+  case leg
+  of "take":
+    FoodMove(chest: loan.source, blockName: loan.sourceBlock, slot: loan.sourceSlot,
+      expected: loan.sourceCount, direction: "withdraw")
+  of "merge":
+    FoodMove(chest: loan.target, blockName: loan.targetBlock, slot: loan.targetSlot,
+      expected: loan.targetCount, direction: "deposit", deposit: true, beforeHave: loan.count)
+  of "return":
+    FoodMove(chest: loan.source, blockName: loan.sourceBlock, slot: loan.sourceSlot,
+      expected: loan.sourceCount - loan.count, direction: "deposit", deposit: true,
+      restore: true, beforeHave: loan.count)
+  else: raise newException(ValueError, "unknown food transfer leg")
 
 proc dumpHook*(wire: var string, loan: FoodLoan) =
   ## Encode a loan and its available exact slot evidence.
