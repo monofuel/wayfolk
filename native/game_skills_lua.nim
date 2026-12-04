@@ -207,6 +207,14 @@ proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   L.pushIngredients(grouped)
   1
 
+proc luaTorchBatches(L: PState): cint {.cdecl.} =
+  L.pushinteger(torchBatches(L.toInt(1).int, L.toInt(2).int))
+  1
+
+proc luaTorchFuelPlan(L: PState): cint {.cdecl.} =
+  L.pushRecord(torchFuelPlan(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc luaItemLabel(L: PState): cint {.cdecl.} =
   ## Display a short Minecraft item ID in player chat.
   L.pushstring(itemLabel(L.toString(1)))
@@ -881,6 +889,8 @@ proc registerGameSkills*(L: PState) =
   L.registerChestPlaces()
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
+  L.register("nativeTorchBatches", luaTorchBatches)
+  L.register("nativeTorchFuelPlan", luaTorchFuelPlan)
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeTreeStands", luaTreeStands)
   L.register("nativeWholeTrunkReach", luaWholeTrunkReach)

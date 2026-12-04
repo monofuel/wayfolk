@@ -211,6 +211,11 @@ assert(not nativeRecoveryContainer({},{block='locked_chest'}))
 assert(nativeRequiredFuel(3, 200, 300) == 2)
 assert(nativeRequiredFuel(3, 201, 300) == 3)
 assert(nativeRequiredFuel(3, 200, 0) == nil)
+assert(nativeTorchBatches(9,4)==2 and nativeTorchBatches(3,4)==0)
+local torch=nativeTorchFuelPlan(3,1,1)
+assert(torch.missing==1 and #torch.fuels==2
+  and torch.fuels[1].item=='coal' and torch.fuels[1].batches==1
+  and torch.fuels[2].item=='charcoal' and torch.fuels[2].batches==1)
 assert(nativeRemainingHeat(3, 200, 37, 11, 300) == 252)
 assert(nativeRemainingHeat(3, 200, 37, 800, 0) == 0)
 

@@ -584,17 +584,7 @@ local function runChore(choice, logs, timber)
     local species = memory.get("house").wood or "oak"
     ok,reason=storage.restockPlanks(species,targets.planks or 32)
   elseif choice == "torches" then
-    local target=targets.torches or 32
-    local stored,why=storage.stock("stone","^torch$",target,true)
-    if stored==nil then return false,why end
-    if stored>=target then return true end
-    ok,reason=makeTorches(target-stored+storage.workshopReserve("torch"))
-    if ok then
-      local spare,why=storage.workshopAvailable("torch")
-      if spare==nil then return false,why end
-      ok,reason=storage.put("stone","^torch$",spare,true)
-    end
-    if not ok and not reason then reason = "cannot store surplus torches" end
+    ok,reason=storage.restockTorches(targets.torches or 32)
   elseif choice == "wood" then
     -- One trip toward the whole bounded deficit, then one deposit.
     local deficit = math.min(64, (targets.logs or 64) - logs)

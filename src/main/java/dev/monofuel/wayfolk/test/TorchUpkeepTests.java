@@ -36,14 +36,28 @@ public class TorchUpkeepTests {
 
     @GameTest(template = "empty16", timeoutTicks = 3600)
     public static void torchUpkeepPreservesNamedAndReservedStock(GameTestHelper h) {
+        torchUpkeep(h, false);
+    }
+
+    static void torchUpkeep(GameTestHelper h, boolean distant) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         WayfolkTests.floor(h);
         var wood = new BlockPos(3, 1, 5);
-        var metals = new BlockPos(8, 1, 5);
+        var metals = new BlockPos(distant ? 34 : 8, 1, 5);
         var stone = new BlockPos(11, 1, 7);
+        if (distant) {
+            for (int x = 1; x < 39; x++) for (int z = 2; z < 12; z++) {
+                h.setBlock(x, 0, z, Blocks.STONE);
+                for (int y = 1; y <= 4; y++) {
+                    boolean edge = x == 1 || x == 38 || z == 2 || z == 11 || y == 4;
+                    h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
+                }
+            }
+        }
         for (var position : new BlockPos[] {wood, metals, stone}) h.setBlock(position, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, stone, "Stone & Building");
         var woodStock = (Container) h.getBlockEntity(wood);
         var metalsStock = (Container) h.getBlockEntity(metals);
         var stoneStock = (Container) h.getBlockEntity(stone);
@@ -73,6 +87,9 @@ public class TorchUpkeepTests {
             end
             """);
         var bot = Folks.get(name);
+        if (distant) h.assertTrue(bot.blockPosition().distSqr(h.absolutePos(metals)) > 24 * 24
+                && h.getLevel().hasChunkAt(h.absolutePos(metals)),
+            "ordinary fuel must start loaded outside the block inspection radius");
         var items = bot.getInventory();
         var carriedCoal = named(Items.COAL, 1);
         var carriedSticks = named(Items.STICK, 4);
@@ -85,9 +102,9 @@ public class TorchUpkeepTests {
         items.setItem(5, new ItemStack(Items.CHARCOAL));
 
         h.runAfterDelay(3, () -> {
-            var setup = WayfolkTests.chestRegistration(h, "wood", wood)
+            var setup = (distant ? "" : WayfolkTests.chestRegistration(h, "wood", wood)
                 + WayfolkTests.chestRegistration(h, "metals", metals)
-                + WayfolkTests.chestRegistration(h, "stone", stone) + """
+                + WayfolkTests.chestRegistration(h, "stone", stone)) + """
                 memory.set('stock_targets',{torches=8})
                 local due=tick+20000
                 local deadline=wallClock()+1000
@@ -135,6 +152,10 @@ public class TorchUpkeepTests {
                   and out.ingredientReserve.stick==2 and out.ingredientReserve.charcoal==1
                   and memory.get('__transfer')==nil
                 """)), "accepted request or transfer custody changed");
+            if (distant) h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                return #storage.chests('metals')==0 and #storage.chests('wood')==0
+                  and #storage.chests('stone')==0 and #(memory.get('shared_storage') or {})==0
+                """)), "torch upkeep depended on registered storage");
             System.out.println("PASS eight ordinary torches stocked with both fuels across native reload; named stock, reserves and four working torches retained");
             WayfolkTests.despawn(h, name);
             h.succeed();
