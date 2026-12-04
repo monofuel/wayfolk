@@ -635,38 +635,22 @@ function remoteRuntime(runRequest, loadRequest)
   jobs.register("remote", function(payload)
     local batch = assert(memory.get(key))
     assert(batch.id==payload.id)
-    if batch.cancel then return true end
-    -- Keep older admitted plans resumable across a policy reload.
-    while batch.steps and batch.next<=#batch.steps do
-      local receipt=batch.results[batch.next] or execute(batch.steps[batch.next],batch)
-      batch.results[batch.next]=receipt
-      if not receipt.ok then batch.blocked=receipt.reason or "the requested outcome was not confirmed";save(batch);return true end
-      batch.next=batch.next+1
-      batch.request,batch.speaking=nil,nil
-      save(batch)
-      memory.set("requests", nil)
-    end
-    while batch.code do
-      local pending=batch.pending or remoteNext(batch.code,batch.history)
-      if pending.done then
-        batch.blocked=pending.reason~="" and pending.reason or nil
+    while true do
+      local leg=nativeRemoteLeg(batch)
+      if leg.kind=="finished" then save(batch);return true end
+      if leg.kind=="interpret" then
+        batch.pending=remoteNext(batch.code,batch.history)
         save(batch)
-        return true
-      end
-      batch.pending=pending;save(batch)
-      local receipt=execute(pending.step,batch)
-      batch.history[#batch.history+1]={call=pending.call,receipt=receipt}
-      batch.pending,batch.speaking=nil,nil
-      if batch.keepRequest or jobRecord().pending or memory.get("__transfer") or forestry.pendingCut() then
-        batch.blocked=receipt.reason or "retained physical custody must be settled before continuing"
+      else
+        local receipt=leg.recorded or execute(leg.step,batch)
+        local advance=nativeRecordRemoteLeg(batch,receipt,
+          jobRecord().pending,memory.get("__transfer"),forestry.pendingCut())
         save(batch)
-        return true
+        if advance.clearRequest then memory.set("requests",nil) end
+        if advance.stop then return true end
+        if advance.yieldAfter then coroutine.yield() end
       end
-      batch.request=nil;save(batch)
-      memory.set("requests",nil)
-      coroutine.yield()
     end
-    return true
   end)
 
   function remoteFinished(ok, result, payload)
@@ -690,8 +674,7 @@ function remoteRuntime(runRequest, loadRequest)
     local batch = memory.get(key)
     if not batch or batch.lease~=lease or batch.state~="running" then return end
     survival.poll()
-    local cancel = batch.cancel or tick>=batch.deadline
-    if cancel and not batch.cleaning then
+    if nativeRemoteTimeToClean(batch,tick) then
       tasks.cancel()
       batch.cancel, batch.cleaning = true, true
       save(batch)

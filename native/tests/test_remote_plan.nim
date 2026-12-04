@@ -1,7 +1,7 @@
 import
   std/[json, options, unittest],
   jsony, lua53, lua_values, remote_lua_wire, remote_runtime, remote_wire, remoteplan, storage_skills,
-  observations/queries
+  observations/queries, remote_runtime/lua_control
 
 proc nextRemote(code: string, history: JsonNode): JsonNode =
   ## Observe JSON only where the serialized round crosses the Lua adapter.
@@ -34,6 +34,44 @@ suite "Wayfolk remote Lua":
       "results":[{"skill":"walk_to","ok":false,"reason":"path obstructed"}]})
     check parseJson(toJson(lua.readHostReply(-1))) == %*{"id":"job","state":"running","version":1,
       "results":[{"skill":"observe","ok":true},{"skill":"walk_to","ok":false,"reason":"path obstructed"}]}
+
+  test "retained legacy and adaptive skills advance only after confirmed receipts":
+    let lua = newstate()
+    require lua != nil
+    defer: lua.close()
+    lua.openlibs()
+    lua.registerRemoteRuntime()
+    require lua.compile("""
+      local original = {skill='walk_to',ok=true}
+      local legacy = {steps={{skill='walk_to'},{skill='say'}}, results={original}, next=1, speaking=true}
+      local first = nativeRemoteLeg(legacy)
+      assert(first.kind=='legacy' and first.step.skill=='walk_to' and first.recorded==original)
+      assert(nativeRecordRemoteLeg(legacy,first.recorded).clearRequest and legacy.next==2 and legacy.speaking==nil)
+      assert(legacy.results[1]==original and nativeRemoteLeg(legacy).recorded==nil)
+      assert(nativeRecordRemoteLeg(legacy,{skill='say',ok=false,reason='no delivery'}).stop)
+      assert(legacy.blocked=='no delivery' and legacy.next==2)
+
+      local batch = {code='return observe().ok', history={}, deadline=500, request=42}
+      assert(nativeRemoteLeg(batch).kind=='interpret' and not nativeRemoteTimeToClean(batch,499))
+      local call = {'observe'}
+      batch.pending={call=call,step={skill='observe'}}
+      assert(nativeRemoteLeg(batch).step.skill=='observe')
+      local received = {skill='observe',ok=false,reason='temporarily unavailable'}
+      local next = nativeRecordRemoteLeg(batch,received)
+      assert(next.yieldAfter and next.clearRequest and not next.stop and batch.request==nil and batch.pending==nil)
+      assert(#batch.history==1 and batch.history[1].call==call and batch.history[1].receipt==received)
+
+      batch.request=42
+      batch.pending={call={'gather_wood','oak',1},step={skill='gather_wood'}}
+      local problem = nativeRecordRemoteLeg(batch,{skill='gather_wood',ok=false,reason='pickup pending'},false,true,false)
+      assert(problem.stop and not problem.clearRequest and batch.request==42 and batch.blocked=='pickup pending')
+      assert(#batch.history==2 and nativeRemoteTimeToClean(batch,500))
+      batch.cancel=true
+      assert(nativeRemoteLeg(batch).kind=='finished')
+      batch.cleaning=true
+      assert(not nativeRemoteTimeToClean(batch,501))
+      """, "remote receipt checkpoint") == ""
+    check lua.call(0, 0) == ""
 
   test "runtime observations and skill receipts choose the next call":
     let program = """

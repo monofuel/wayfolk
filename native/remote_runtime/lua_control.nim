@@ -2,7 +2,8 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, remote_runtime, remote_wire]
+  ../[lua53, lua_fields, remote_lua_wire, remote_runtime, remote_wire],
+  ./turns
 
 proc position(L: PState, index: cint): RemotePosition =
   RemotePosition(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
@@ -28,7 +29,108 @@ proc luaRemoteWalkResult(L: PState): cint {.cdecl.} =
   L.pushRecord(remoteWalkResult(L.position(1), L.position(2), L.toBool(3), L.boolField(2, "onGround"), failure))
   1
 
+proc setNote(L: PState, note: Option[string]) =
+  L.pushRecord(note)
+  L.setfield(1, "blocked")
+
+proc savedLeg(L: PState): RemoteLeg =
+  var legacyCount = 0
+  if L.getfield(1, "steps") == TTABLE:
+    legacyCount = L.remoteListSize(-1, 4096)
+  L.pop()
+  let hasPending = L.getfield(1, "pending") == TTABLE
+  let pendingDone = hasPending and L.boolField(-1, "done")
+  L.pop()
+  let hasScript = L.getfield(1, "code") == TSTRING
+  L.pop()
+  nextRemoteLeg(L.boolField(1, "cancel"), L.intField(1, "next").get(1),
+    legacyCount, hasScript, hasPending, pendingDone)
+
+proc luaRemoteLeg(L: PState): cint {.cdecl.} =
+  ## Return the original trusted action and any receipt; no action has run yet.
+  let leg = L.savedLeg()
+  L.pushRecord(leg)
+  let answer = L.gettop()
+  case leg.kind
+  of legacy:
+    discard L.getfield(1, "steps")
+    discard L.geti(-1, leg.index)
+    L.setfield(answer, "step")
+    L.pop()
+    discard L.getfield(1, "results")
+    discard L.geti(-1, leg.index)
+    L.setfield(answer, "recorded")
+    L.pop()
+  of adaptive:
+    discard L.getfield(1, "pending")
+    discard L.getfield(-1, "step")
+    L.setfield(answer, "step")
+    L.pop()
+  of finished:
+    if not L.boolField(1, "cancel"):
+      if L.getfield(1, "pending") == TTABLE and L.boolField(-1, "done"):
+        let reason = L.textField(-1, "reason")
+        L.setNote(if reason == "": none(string) else: some(reason))
+      L.pop()
+  of interpret: discard
+  1
+
+proc clearBatchField(L: PState, key: cstring) =
+  L.pushnil()
+  L.setfield(1, key)
+
+proc appendAdaptiveReceipt(L: PState) =
+  discard L.getfield(1, "history")
+  let history = L.gettop()
+  let next = L.remoteListSize(history, 4096) + 1
+  discard L.getfield(1, "pending")
+  let pending = L.gettop()
+  L.createtable(0, 2)
+  discard L.getfield(pending, "call")
+  L.setfield(-2, "call")
+  L.pushvalue(2)
+  L.setfield(-2, "receipt")
+  L.seti(history, next)
+  L.pop(2)
+
+proc luaRecordRemoteLeg(L: PState): cint {.cdecl.} =
+  ## Save a typed result exactly once against the original pending call.
+  let
+    leg = L.savedLeg()
+    receipt = L.readRemoteResult(2)
+    custody = RemoteCustody(retainRequest: L.boolField(1, "keepRequest"),
+      pendingAction: L.toBool(3), pendingTransfer: L.toBool(4), pendingTree: L.toBool(5))
+    advance = advanceRemoteLeg(leg.kind, receipt, custody)
+  case leg.kind
+  of legacy:
+    discard L.getfield(1, "results")
+    L.pushvalue(2)
+    L.seti(-2, leg.index)
+    L.pop()
+    if not advance.stop:
+      L.pushinteger(leg.index + 1)
+      L.setfield(1, "next")
+      L.clearBatchField("speaking")
+  of adaptive:
+    L.appendAdaptiveReceipt()
+    L.clearBatchField("pending")
+    L.clearBatchField("speaking")
+  of finished, interpret: discard
+  if advance.stop: L.setNote(advance.blocked)
+  if advance.clearRequest: L.clearBatchField("request")
+  L.pushRecord(advance)
+  1
+
+proc luaRemoteTimeToClean(L: PState): cint {.cdecl.} =
+  let deadline = L.numberField(1, "deadline").int64
+  L.pushbool(remoteTimeToClean(L.boolField(1, "cancel"), L.boolField(1, "cleaning"),
+    L.toNumber(2).int64, deadline))
+  1
+
 proc registerRemoteRuntime*(L: PState) =
   L.register("nativeRemoteDecision", luaRemoteDecision)
   L.register("nativeRemoteCompletion", luaRemoteCompletion)
   L.register("nativeRemoteWalkResult", luaRemoteWalkResult)
+  L.register("nativeRemoteLeg", luaRemoteLeg)
+  L.register("nativeRecordRemoteLeg", luaRecordRemoteLeg)
+  L.register("nativeRemoteTimeToClean", luaRemoteTimeToClean)
