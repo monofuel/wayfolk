@@ -4185,8 +4185,12 @@ function mining.standable(site,x,y,z)
 end
 
 function mining.reachable(site,domain)
+  -- A completed block scan can already have spent most of this tick's budget.
+  -- Give the native connected-floor pass its own tick before ranking its result.
+  local yielding=coroutine.isyieldable()
+  if yielding then coroutine.yield() end
   local reached,yieldTick=nativeReachablePassages(site.bounds,site.cells,me,domain,mining.explore.range,mining.explore.depth)
-  if yieldTick then coroutine.yield() end
+  if yielding and yieldTick then coroutine.yield() end
   return reached
 end
 

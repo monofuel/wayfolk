@@ -53,7 +53,16 @@ task('frontier_regression',function()
  local target={x=0,y=70,z=0}
  local empty={buildings={},roads={}}
  local explore={visited={target},blocked={}}
+ local previousReach=nativeReachablePassages
+ local entered=tick
+ local searched
+ nativeReachablePassages=function(...)
+   searched=tick
+   return previousReach(...)
+ end
  local reach=mining.reachable(site)
+ nativeReachablePassages=previousReach
+ results.freshTick=searched and searched>entered
  assert(reach['3,67,1'],'connected descending stair was not reachable')
  local list=mining.frontiers(site,reach,explore,target,empty)
  local top=first(list)
@@ -108,7 +117,7 @@ for _ in 0..3000:
 doAssert lua("return results.done") == "true", "frontier checks did not finish within normal ticks"
 doAssert lua("return results.tight") == "true",
   "tight descending frontier was rejected/ranked behind surface: " & lua("return results.first")
-for name in ["visited", "history", "blocked", "protected", "fluid", "disconnected", "unknown", "range", "depth", "limits"]:
+for name in ["freshTick", "visited", "history", "blocked", "protected", "fluid", "disconnected", "unknown", "range", "depth", "limits"]:
   doAssert lua("return results." & name) == "true", "frontier constraint failed: " & name
 echo "Tight descending frontier selected; visited, blocked, protected, fluid, disconnected, unknown and existing limits preserved."
 policy.shutdown()

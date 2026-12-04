@@ -1,7 +1,7 @@
 ## Read the sparse block observations shared by the survival Lua adapters.
 
 import
-  std/[strutils, tables],
+  std/[parseutils, tables],
   ../[lua53, terrain_skills]
 
 proc readBounds*(L: PState, bounds: cint): ObservedBox =
@@ -14,14 +14,26 @@ proc readBounds*(L: PState, bounds: cint): ObservedBox =
   result.low = (corners[0], corners[1], corners[2])
   result.high = (corners[3], corners[4], corners[5])
 
+proc readCellKey(key: string): TerrainCell =
+  ## Read the existing coordinate key without allocating a substring for each axis.
+  var cursor = parseutils.parseInt(key, result.x)
+  if cursor == 0 or cursor >= key.len or key[cursor] != ',':
+    raise newException(ValueError, "invalid observed block coordinate")
+  inc cursor
+  let ySize = parseutils.parseInt(key, result.y, cursor)
+  cursor += ySize
+  if ySize == 0 or cursor >= key.len or key[cursor] != ',':
+    raise newException(ValueError, "invalid observed block coordinate")
+  inc cursor
+  let zSize = parseutils.parseInt(key, result.z, cursor)
+  if zSize == 0 or cursor + zSize != key.len:
+    raise newException(ValueError, "invalid observed block coordinate")
+
 proc readSparseCells*(L: PState, blocks: cint): Table[TerrainCell, string] =
   ## Decode the positions present in a site's sparse observation.
   L.pushnil()
   while L.next(blocks) != 0:
-    let key = L.toString(-2).split(',')
-    if key.len != 3: raise newException(ValueError, "invalid observed block coordinate")
-    let cell: TerrainCell = (parseInt(key[0]), parseInt(key[1]), parseInt(key[2]))
-    result[cell] = L.toString(-1)
+    result[readCellKey(L.toString(-2))] = L.toString(-1)
     L.pop()
 
 proc readBox*(L: PState, bounds, blocks: cint): ObservedBox =
