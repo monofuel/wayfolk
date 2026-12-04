@@ -107,6 +107,8 @@ local unknown = nativeAvailableUpkeep({logs=64,logTarget=64,seedTarget=8,farmExp
 assert(not unknown.farm and not unknown.expand_farm and not unknown.planks and not unknown.smelt_metals)
 assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true})==4)
 assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true,metalPending=true})==0)
+assert(nativeFoodReserveMet(130,128,2) and not nativeFoodReserveMet(128,128,2))
+assert(not nativeFoodReserveMet(nil,128,0) and nativeFoodReserveMet(nil,0,0))
 assert(not nativeCaneWorkReady(100,1100) and nativeCaneWorkReady(100,2000) and nativeCaneWorkReady(100))
 local oldKey='snapshot:30:dda12af67f862ad1'
 assert(nativeUpkeepResourceKey('Shared logs: 64; storage check')==oldKey and nativeUpkeepResourceKey(oldKey)==oldKey)

@@ -31,6 +31,7 @@ redundantStockChecks=0
 decide=function() return true end;say=function() end
 reply=function() error('no model reply permitted') end
 inspectInventory=function() return {items={}} end
+storage.loadedIngredients=function() return {} end
 survival.poll=function() end;survival.guard=function() end
 survival.needsCare=function() return false end;survival.threat=function() return nil end
 memory.set('house',{x0=-3,x1=3,z0=-3,z1=3,floorY=63,wood='oak'})

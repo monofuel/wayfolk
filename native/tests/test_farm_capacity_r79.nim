@@ -141,6 +141,18 @@ if scenario.startsWith("menu-"):
     end
     return pattern=='_log$' and 64 or 32
   end
+  storage.loadedIngredients=function()
+    local observed,unknown={},{}
+    for _,row in ipairs(stockRows or {}) do
+      local entry=observed[row.item] or {count=0}
+      observed[row.item]=entry
+      if row.custom==false then entry.count=entry.count+row.count
+      elseif row.custom==nil then unknown[row.item]=true end
+    end
+    for item in pairs(unknown) do observed[item]=nil end
+    wheatSeen=observed.wheat and observed.wheat.count
+    return observed
+  end
   tools.upkeepNeeds=function() return {},'healthy fixture' end
   bestTool=function() return nil end
   farmExpansionDue=function() return true end

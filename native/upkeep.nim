@@ -32,6 +32,10 @@ proc charcoalShortfall*(o: UpkeepObservations): int =
   if not (o.furnaceKnown or o.workshopComplete): return
   clamp(o.fuelTarget - o.fuel.get() - o.charcoal.get(), 0, 8)
 
+proc foodReserveMet*(ordinary: Option[int], target, reserve: float64): bool =
+  ## A loaded ordinary stack committed to another request cannot fill the upkeep reserve.
+  target <= 0 or (ordinary.isSome and ordinary.get().float64 >= target + reserve)
+
 proc availableChores*(o: UpkeepObservations): Table[string, bool] =
   ## Offer work that matches the current observations and existing owned batches.
   let seeds = o.storedSeeds.get(0) + o.carriedSeeds

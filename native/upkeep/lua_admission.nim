@@ -18,6 +18,11 @@ proc luaCharcoalShortfall(L: PState): cint {.cdecl.} =
   L.pushinteger(charcoalShortfall(L.observed()))
   1
 
+proc luaFoodReserveMet(L: PState): cint {.cdecl.} =
+  let ordinary = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+  L.pushbool(foodReserveMet(ordinary, L.toNumber(2), L.toNumber(3)))
+  1
+
 proc luaAvailableUpkeep(L: PState): cint {.cdecl.} =
   L.pushRecord(availableChores(L.observed()))
   1
@@ -49,6 +54,7 @@ proc luaResourceKey(L: PState): cint {.cdecl.} =
 proc registerUpkeepAdmission*(L: PState) =
   L.register("nativeCaneWorkReady", luaCaneWorkReady)
   L.register("nativeCharcoalShortfall", luaCharcoalShortfall)
+  L.register("nativeFoodReserveMet", luaFoodReserveMet)
   L.register("nativeAvailableUpkeep", luaAvailableUpkeep)
   L.register("chooseHomesteadChore", luaRoutineChore)
   L.register("nativeUrgentChore", luaUrgentChore)

@@ -395,8 +395,9 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   local expansion = memory.get("farm_expansion")
   local expanding = farm ~= nil and expansion ~= nil and expansion.state == "reserved"
   local cane=observedCane or inspectSugarCane(memory.get("sugar_cane_patch"))
-  local wheatMet=storage.foodReserveMet("wheat")
-  local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane") or false
+  local loadedSupplies=storage.loadedIngredients() or false
+  local wheatMet=storage.foodReserveMet("wheat",loadedSupplies)
+  local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane",loadedSupplies) or false
   -- An incomplete wheat survey only rules out work that depends on it.
   if mature==nil then mature,empty=observeWheat() end
   -- Retain the crop observations before walking for seeds. When the field is
@@ -420,7 +421,7 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   local _,blockedStumps,blockedReason=forestry.debt()
   local plantingDebt=forestry.owed()
   for _,owed in pairs(plantingDebt) do owedSaplings=owedSaplings+owed end
-  local replantSupplies=forestry.canFetchOwed(plantingDebt)
+  local replantSupplies=forestry.canFetchOwed(plantingDebt,loadedSupplies)
   local fuelNeed=fuelWanted(fuel,charcoal,logs)
   local upkeepDue=settlement.maintenanceDue()
   local stonePressure=(memory.get("storage_capacity_sources") or {}).stone
@@ -697,8 +698,6 @@ local function observeBaseWork()
     storage.stock("stone","^torch$",targets.torches or 32,true,true)
     storage.stock("metals","coal$",targets.fuel or 8,true,true)
     storage.stock("food","^wheat_seeds$",targets.seeds or 8,nil,true)
-    if mature and mature>0 then storage.foodReserveMet("wheat",true) end
-    if cane and cane.upper>0 then storage.foodReserveMet("sugar_cane",true) end
     if logs==nil then logs,reason=storage.stock("wood","_log$",logTarget) end
   end
   local choice,timber

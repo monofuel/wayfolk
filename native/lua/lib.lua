@@ -5373,13 +5373,14 @@ function storage.metalDelivery()
   end
 end
 
-function storage.foodReserveMet(item,nearOnly)
+function storage.foodReserveMet(item,observed)
   local target=tonumber((memory.get("stock_targets") or {})[item]) or 128
   if target<=0 then return true end
   local reserved=math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
-  local needed=target+reserved
-  local stock=storage.stock("food","^"..item.."$",needed,true,nearOnly)
-  return stock~=nil and stock>=needed
+  if observed==nil then observed=storage.loadedIngredients() end
+  local ordinary
+  if observed then ordinary=observed[item] and observed[item].count or 0 end
+  return nativeFoodReserveMet(ordinary,target,reserved)
 end
 
 -- Keep sapling custody consistent across procurement, felling, planting and storage.
@@ -5433,14 +5434,13 @@ local function replantSupply(item,wanted,pass)
   return nativePlantingSupply(plain,wanted,reserve),reserve
 end
 
-function forestry.canFetchOwed(owed)
-  local supplies
+function forestry.canFetchOwed(owed,supplies)
   for item in pairs(owed) do
     local plan=replantSupply(item,1)
     if plan then
       if plan.missing==0 then return true end
-      if not supplies then supplies=storage.loadedIngredients() or {} end
-      if supplies[item] and supplies[item].count>=plan.missing+plan.keepStored then return true end
+      if supplies==nil then supplies=storage.loadedIngredients() or false end
+      if supplies and supplies[item] and supplies[item].count>=plan.missing+plan.keepStored then return true end
     end
   end
   return false
