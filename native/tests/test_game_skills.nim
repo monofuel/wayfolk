@@ -82,6 +82,11 @@ local supplies = nativeIngredientCensus({{x=35,y=64,z=0,items={iron_ingot=7}},
 assert(supplies.iron_ingot.count==9 and supplies.iron_ingot.chests[1].x==1)
 assert(supplies.iron_ingot.chests[2].x==35 and supplies.iron_ingot.chests[2].count==7)
 assert(supplies.oak_planks.count==4 and #supplies.oak_planks.chests==1)
+local state,notice,blocked,retry = nativeFinishFoodTurn(false,true,true,'the slot changed',3,1,820)
+assert(state=='parked' and notice:find('the slot changed',1,true) and blocked==820 and retry==1420)
+state,notice,blocked,retry = nativeFinishFoodTurn(true,false,true,'nil',3,1,820)
+assert(state=='cancelled' and notice:find('1 chest slot.',1,true) and notice:find('cancelled',1,true))
+assert(blocked==nil and retry==nil)
 local function food(slot, item, count, custom)
   return {slot=slot,item=item,count=count,maxCount=64,custom=custom,food=true}
 end

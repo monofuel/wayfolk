@@ -15,17 +15,6 @@ function makeStorageTurns(api)
     say("I'll wait right here.",chat.key)
     return true
   end
-  function turns.designatedChest(chat)
-    local chest=chat and chat.observed and chat.observed.look
-    local text=(chat and chat.text or ""):lower():gsub("^%s+",""):gsub("^please%s+",""):gsub("[%s.!]+$","")
-    local label=text:gsub("^use%s+that%s+","use this "):match("^use%s+this%s+chest%s+for%s+(.+)$")
-    local kind=chat and chat.category
-    if chest and chest.storageId and kind and
-        (label==kind or label==kind.." storage" or label==storage.labels[kind]:lower()) then return chest end
-    say("To designate shared storage, point at an unlocked Overworld chest and say 'Use this chest for food' (or name another category).")
-  end
-
-
   local function active(request)
     return request.kind=="consolidate_food" and (request.status=="queued" or request.status=="working" or request.status=="blocked")
   end
@@ -78,18 +67,11 @@ function makeStorageTurns(api)
     else ok,why,progress=storage.consolidateFood(request) end
     request=load(request.id)
     progress=progress or request.consolidation or {}
-    request.status=recovery and "parked" or (ok and (request.cancelRequested and "cancelled" or "done") or "blocked")
+    local status,notice,blockedAt,retryAt=nativeFinishFoodTurn(ok,recovery,request.cancelRequested,tostring(why),
+      progress.moved,progress.freedSlots,tick)
+    request.status=status
     request.error=why
-    if not ok then request.retryAt,request.blockedAt=tick+600,tick end
-    local moved,freed=progress.moved or 0,progress.freedSlots or 0
-    local notice="I moved "..moved.." food items and freed "..freed.." chest "..(freed==1 and "slot." or "slots.")
-    if recovery and ok then
-      request.retryAt,request.blockedAt=nil,nil
-      notice="That storage job stays stopped. I'm no longer holding any food from it."
-    elseif recovery then notice="That storage job stays stopped. Its food return is blocked because "..tostring(why).."."
-    elseif request.cancelRequested and ok then notice=notice.." The job is cancelled and I'm not holding any of its food."
-    elseif not ok then notice=notice.." I stopped because "..tostring(why).."."
-    elseif moved==0 then notice="I didn't find ordinary partial food stacks I could combine." end
+    if blockedAt or recovery then request.retryAt,request.blockedAt=retryAt,blockedAt end
     local changed=notice~=request.notice
     request.notice=notice
     save(request)

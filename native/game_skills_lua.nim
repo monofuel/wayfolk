@@ -3,7 +3,7 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, furnace_skills, lua53, lua_values, placement_skills, storage_skills, structure_skills,
+  crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, storage_skills, structure_skills,
   terrain_skills, tool_skills, tree_skills,
   observations/queries
 
@@ -376,6 +376,16 @@ proc luaIngredientCensus(L: PState): cint {.cdecl.} =
     L.setfield(-2, item.cstring)
   1
 
+proc luaFinishFoodTurn(L: PState): cint {.cdecl.} =
+  ## Return the final observed food status, notice and any retry times.
+  let outcome = finishFoodTurn(L.toBool(1), L.toBool(2), L.toBool(3), L.toString(4),
+    L.toInt(5).int, L.toInt(6).int, L.toInt(7))
+  L.pushstring($outcome.status)
+  L.pushstring(outcome.notice)
+  if outcome.blockedAt.isSome: L.pushinteger(outcome.blockedAt.get()) else: L.pushnil()
+  if outcome.retryAt.isSome: L.pushinteger(outcome.retryAt.get()) else: L.pushnil()
+  4
+
 proc luaRequiredFuel(L: PState): cint {.cdecl.} =
   ## Size fuel from reported game ticks rather than an item-name estimate.
   let need = requiredFuel(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -682,6 +692,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
   L.register("nativeIngredientCensus", luaIngredientCensus)
+  L.register("nativeFinishFoodTurn", luaFinishFoodTurn)
   L.register("nativeToolCondition", luaToolCondition)
   L.register("nativeToolTier", luaToolTier)
   L.register("nativeBestCarriedTool", luaBestCarriedTool)

@@ -29,9 +29,6 @@ local INTENTS = {
   craft_items = "craft the requested items and quantities using their actual Minecraft recipes; put the output in the specified chest by setting name to its label, or leave name empty for a suitable chest",
   place_chests = "physically place existing plain chests at the captured requested location, joining adjacent pairs into double chests; use shared existing supplies, not a crafting-only delivery or a storage building",
   plant_sugar_cane = "plant supplied sugar cane beside existing nearby water on suitable dirt or sand; this only plants cane already in shared supplies, and cannot find or gather wild cane",
-  use_chest = "the speaker is pointing out or naming a chest to use, " ..
-    "like 'this chest is for wood' or 'put it in this chest'",
-  designate_storage = "assign a named storage purpose to an EXISTING container identified by the speaker; this neither creates nor supplies items",
 
   unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding wild sugar cane or tunneling and exploring underground for ore; do not substitute a different chore or item",
 }
@@ -3076,7 +3073,7 @@ local function askClarification(chat,question,silent,reinterpret)
       askedClock=type(wallClock)=="function" and wallClock() or nil,at=origin.at or chat.at,
       sender=chat.sender,senderId=chat.senderId,actor=chat.actor,recipient=chat.recipient,
       observed=origin.observed or chat.observed,target=chat.target or origin.target,
-      targetError=chat.target==nil and (chat.targetError or origin.targetError) or nil,category=chat.category or origin.category,
+      targetError=chat.target==nil and (chat.targetError or origin.targetError) or nil,
       choice=chat.choice,reinterpret=reinterpret or nil}
     memory.set("clarifications",list)
   end
@@ -3131,7 +3128,6 @@ local function continueClarification(chat,choice)
     chat.observed=origin.observed or chat.observed
     chat.target,chat.targetError=origin.target,origin.targetError
   end
-  chat.category=chat.category or origin.category
   chat.continues={key=origin.key,messageKey=origin.messageKey,messageKeys=origin.messageKeys,text=origin.text,question=origin.question}
 end
 
@@ -3187,7 +3183,7 @@ end
 local function queueChatAgent(chat)
   local actions={}
   for key,description in pairs(INTENTS) do
-    if key~="use_chest" and key~="designate_storage" and key~="craft_torches" and key~="craft_iron_pickaxe" then
+    if key~="craft_torches" and key~="craft_iron_pickaxe" then
       actions[key]=description
     end
   end
@@ -3276,7 +3272,6 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   spokeAt = tick
   memory.set("speaker", speaker)
   memory.set("spoke_at", spokeAt)
-  memory.set("storage_designation", storage.categoryFromText(text))
   local chats = memory.get("pending_chats") or {}
   if messageKey and messageKey ~= "" then
     for _, chat in ipairs(chats) do
@@ -3314,11 +3309,11 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   local insertAt=#chats+1
   for i,chat in ipairs(chats) do if chat.suspended then insertAt=i; break end end
   local record={key = key, senderId = senderId, sender = senderName, text = text, at = tick,receivedAt=tick,
-    category = storage.categoryFromText(text), messageKey = messageKey,recipient=recipient,actor=actor,observed=observed,target=target,targetError=targetError}
+    messageKey = messageKey,recipient=recipient,actor=actor,observed=observed,target=target,targetError=targetError}
   local open=openClarification(record)
   if open then
     record.followUp={key=open.key,messageKey=open.messageKey,messageKeys=open.messageKeys,text=open.text,question=open.question,
-      observed=open.observed,target=open.target,targetError=open.targetError,category=open.category,at=open.at,
+      observed=open.observed,target=open.target,targetError=open.targetError,at=open.at,
       choice=open.choice,reinterpret=open.reinterpret}
   end
   table.insert(chats,insertAt,record)
@@ -3418,7 +3413,6 @@ function on_agent_action(key,choice,details)
     say("I'm staying put. Ask again when you want me to resume work."); return
   end
   speaker=chat.senderId
-  memory.set("storage_designation",chat.category)
   if choice=="stay" or choice=="cancel_food_consolidation" then
     storageTurns.interrupt(chat,choice=="stay" and "stop" or "cancel")
     return
@@ -3719,13 +3713,7 @@ function on_agent_action(key,choice,details)
   local p = requestedBy and findPlayer(requestedBy)
   speaker = requestedBy
   memory.set("speaker", speaker)
-  if choice == "use_chest" then
-    local c=storageTurns.designatedChest(chat)
-    if not c then return end
-    storage.register(chat.category,c)
-    if chat.category=="wood" then memory.set("chest",{x=c.x,y=c.y,z=c.z}) end
-    say("I'll use that chest for "..storage.labels[chat.category]..".")
-  elseif choice == "maintain_base" then
+  if choice == "maintain_base" then
     memory.set("job", "homestead")
     if heldByStop(chat) then say("I've kept base upkeep paused while I wait here.");return end
     setMode("idle", "maintaining shared storage and supplies")

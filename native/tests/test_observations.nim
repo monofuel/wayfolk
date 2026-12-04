@@ -114,6 +114,27 @@ let failedProvider=finishObservation(beginFixtureObservation(ToolRequest(name:"i
 doAssert failedProvider["pending_interpretations"][0]["phase"].getStr=="model request failed; retained without starting work"
 doAssert not failedProvider["pending_interpretations"][0]["automatic_retry"].getBool
 
+let foodRequest = parseJson("""{
+  "id":7,"kind":"consolidate_food","status":"parked","recipient":"alice","retryAt":900,
+  "retryClock":1234.25,"locations":[{"x":3,"y":64,"z":7,"storageId":"saved-chest"}],
+  "source":{"text":"Combine the bread","continues":{"text":"Which bread?","messageKeys":["4","5"]}},
+  "consolidation":{"schema":1,"sequence":3,"moved":12,"freedSlots":1,"phase":"returning food",
+    "batch":{"source":{"x":3,"y":64,"z":7,"storageId":"saved-chest"},"target":{"x":4,"y":64,"z":7},
+      "item":"bread","sourceBlock":"chest","targetBlock":"chest","stage":"carried","count":2,
+      "sourceSlot":1,"sourceCount":2,"targetSlot":5,"targetCount":12,"maxCount":64,"sequence":3},
+    "last":{"source":{"x":3,"y":64,"z":7},"target":{"x":4,"y":64,"z":7},"leg":"merge",
+      "item":"bread","count":12,"sourceSlot":0,"targetSlot":4,"sequence":2}}}
+""")
+let another = %*{"id": 8, "kind": "craft", "recipient": "", "outputs": [{"item": "stick", "count": 4}]}
+let malformedOwner = %*{"id": 9, "kind": "consolidate_food", "recipient": 71, "notice": "private"}
+let foodMemory = %*{"requests": [foodRequest, another, malformedOwner]}
+let privateStatus = finishObservation(beginFixtureObservation(
+  ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), foodMemory, inventory, position, 100), 100)
+let publicStatus = finishObservation(beginFixtureObservation(
+  ToolRequest(name: "inspect_self", arguments: "{}"), foodMemory, inventory, position, 100), 100)
+doAssert privateStatus["requests"] == %*[foodRequest, another], $privateStatus["requests"]
+doAssert publicStatus["requests"] == %*[another], $publicStatus["requests"]
+
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}
 let mixed=beginFixtureObservation(ToolRequest(name:"inspect_farm",arguments:"{}"),caneMemory,inventory,position,200)

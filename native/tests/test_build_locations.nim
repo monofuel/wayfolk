@@ -22,7 +22,7 @@ proc lua(code:string):string =
   result=policy.evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 
-proc request(text,choice:string,moveAfterCapture=false) =
+proc request(text,choice:string,moveAfterCapture=false, arguments = """{"name":"","items":[]}""") =
   ## Exercise ordinary chat, routing and the production request dispatcher.
   policy.heard(42,"monofuel",text,"42608fe9-04b1-4a05-a918-dcf0f792ae1a")
   step()
@@ -33,7 +33,7 @@ proc request(text,choice:string,moveAfterCapture=false) =
     world.write(playerSlot(0)+PlayerLookStorageHi,0x123456789abc4000'u64)
   deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments("""{"name":"","items":[]}""")))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(arguments)))
   step()
 
 proc main() =
@@ -47,7 +47,7 @@ proc main() =
   policy.start("")
   policy.addFolk("Probe",7)
   step()
-  discard lua("update=function() end; decide=function() return true end; say=function(message) said=message end")
+  discard lua("update=function() end; say=function(message) if message~='' then said=message end end")
   request("[Mayor delegated test] Build a house at -12.5, 71, -8.5","build_house")
   doAssert lua("local r=memory.get('requests')[1]; return r.status=='queued' and r.target.x==-12.5 and r.target.y==71 and r.target.z==-8.5 and r.locationSource=='explicit coordinates'")=="true"
   requestCheckpoint()
@@ -57,7 +57,7 @@ proc main() =
   policy.importState(snapshot)
   while not policy.restoreStep(): discard
   doAssert lua("local r=memory.get('requests')[1]; return r.target.x==-12.5 and r.source.text:find('Mayor delegated test',1,true)~=nil")=="true"
-  discard lua("update=function() end; decide=function() return true end; say=function(message) said=message end")
+  discard lua("update=function() end; say=function(message) if message~='' then said=message end end")
   request("Build a storage building here","build_storage")
   doAssert lua("#memory.get('requests')")=="1","offline HERE invented a speaker position"
   doAssert "location" in lua("said")
@@ -76,10 +76,11 @@ proc main() =
     doAssert lua("local r=memory.get('requests')[" & $(i+3) & "]; return r.target.x==" & $(-32-i*10) & " and r.target.y==72 and r.locationSource=='explicit coordinates'")=="true",form
   request("Build a house near -70 72","build_house")
   doAssert lua("#memory.get('requests')")=="6","partial explicit coordinates fell back to the live speaker"
-  request("Please craft two chests for the farm and put them in shared storage","build_storage")
-  doAssert lua("#memory.get('requests')")=="6","a delivery destination became a construction request"
-  doAssert lua("memory.get('pending_chats')[1].validationError~=nil")=="true"
-  discard lua("memory.set('pending_chats',nil)")
+  request("Please craft two chests for the farm and put them in shared storage", "craft_items",
+    arguments = """{"items":[{"item":"chest","count":2}]}""")
+  doAssert lua("local r=memory.get('requests')[7];return r.kind=='craft' and r.outputs[1].item=='chest' and r.outputs[1].count==2") ==
+    "true", "the selected craft action did not keep the two-chest delivery"
+  discard lua("local r=memory.get('requests'); table.remove(r); memory.set('requests',r)")
   request("Please make a cozy house here","build_house")
   doAssert lua("#memory.get('requests')")=="7","an ordinary construction paraphrase was rejected"
   doAssert lua("storage.categoryFromText('catalogue')==nil and storage.categoryFromText('for the farm')==nil and storage.categoryFromText('wood chest')=='wood'")=="true"
@@ -91,9 +92,9 @@ proc main() =
   world.write(playerSlot(0)+PlayerLookStorageHi,0x1122334455664788'u64)
   world.write(playerSlot(0)+PlayerLookStorageLo,0x8899aabbccddeeff'u64)
   discard lua("memory.set('__job',{kind='request',payload={id=1}})")
-  request("Use this chest for wood","designate_storage",true)
-  doAssert lua("local c=storage.chests('wood'); return #c==1 and c[1].x==8 and c[1].z==8 and c[1].storageId=='11223344-5566-4788-8899-aabbccddeeff'")=="true","storage designation followed the speaker's later look or did not retain its identity"
-  doAssert lua("memory.get('__job').payload.id")=="1","storage designation replaced the active building job"
+  request("Use this chest for wood","use_chest",true)
+  doAssert lua("#storage.chests('wood')")=="0","a retired action registered a chest"
+  doAssert lua("memory.get('__job').payload.id")=="1","a retired action replaced the active building job"
   request("Is this food chest full?","designate_storage")
   doAssert lua("#storage.chests('food')")=="0","a stock question silently authorized a chest"
   for text in ["Build me a house here","Build us a farm here","Make me a cozy cabin here"]:
