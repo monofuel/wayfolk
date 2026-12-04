@@ -2,7 +2,7 @@ import
   std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
   curly, jsony, mummy,
   mcport/mcp_core,
-  reply_wire, request_wire, status_wire
+  event_wire, reply_wire, request_wire, status_wire
 
 when not defined(useMalloc):
   {.error: "Dev MCP retains buffers after worker threads exit; build with useMalloc.".}
@@ -21,22 +21,6 @@ type
     of journalProgress: work: WorkRecord
     of journalGap: dropped: int
     of journalStop: discard
-
-  JournalFrame[T] = object
-    id, time: int64
-    kind: string
-    worldId: Option[string]
-    generation: Option[int]
-    data: T
-
-  JournalEvent = JournalFrame[JsonNode]
-
-  JournalGap = object
-    dropped: int
-    refresh_required: bool
-
-  ReplayedEvent = object
-    sourceEventId: int64
 
   EventWait = object
     cursor: int64
@@ -82,11 +66,10 @@ proc copyString(value: string): string =
   result = newString(value.len)
   if value.len > 0: copyMem(addr result[0], unsafeAddr value[0], value.len)
 
-proc recordReplay(event: JournalEvent) =
+proc recordReplay(kind, input: string) =
   ## Restore replay bookkeeping from the data of this specific event kind.
-  if event.kind == "message_replayed":
-    let source = fromJson($event.data, ReplayedEvent)
-    replayed.incl(source.sourceEventId)
+  if kind == "message_replayed":
+    replayed.incl(replaySource(input))
 
 proc atomicFile(path, contents: string) =
   ## Flush a complete work record before replacing its previous durable copy.
@@ -112,13 +95,11 @@ proc writeJournal() =
       withLock stateLock:
         id = eventSequence + 1
       let now = getTime().toUnix
-      var event: JournalEvent
+      var kind: string
       let line = case item.kind
         of journalEvent:
-          event = fromJson(item.payload, JournalEvent)
-          event.id = id
-          event.time = now
-          toJson(event)
+          kind = fromJson(item.payload, JournalHeader).kind
+          stampEvent(item.payload, kind, id, now)
         of journalProgress:
           atomicFile(directory / "progress.json", toJson(item.work))
           let kind = if item.work.state == "working": "work_started" else: "work_completed"
@@ -138,7 +119,7 @@ proc writeJournal() =
       finally: file.close()
       withLock stateLock:
         eventSequence = id
-        if item.kind == journalEvent: event.recordReplay()
+        if item.kind == journalEvent: recordReplay(kind, line)
         events.add line
         if events.len > MaxEvents: events.delete(0)
     except CatchableError as e:
@@ -157,7 +138,7 @@ proc waitEvents(input: EventWait): string =
   let deadline = nowNs() + seconds.int64 * 1_000_000_000
   while true:
     withLock stateLock:
-      let first = if events.len > 0: fromJson(events[0], JournalEvent).id else: eventSequence + 1
+      let first = if events.len > 0: fromJson(events[0], JournalHeader).id else: eventSequence + 1
       if cursor > eventSequence or cursor < first - 1:
         return toJson(ToolFailure(error: "cursor_gap",
           refresh_required: some(true), cursor: some(eventSequence), first_available: some(first)))
@@ -165,7 +146,7 @@ proc waitEvents(input: EventWait): string =
         var found: seq[RawJson]
         var next = cursor
         for line in events:
-          let event = fromJson(line, JournalEvent)
+          let event = fromJson(line, JournalHeader)
           if event.id > cursor:
             if event.kind == "event_gap":
               return toJson(ToolFailure(error: "cursor_gap",
@@ -416,11 +397,11 @@ proc initializeService(path: string, port: int) =
             let offset = file.getFilePos()
             let line = file.readLine()
             try:
-              let event = fromJson(line, JournalEvent)
+              let event = fromJson(line, JournalHeader)
               if event.id <= 0 or event.kind == "":
                 raise newException(ValueError, "invalid journal event")
               eventSequence = max(eventSequence, event.id)
-              event.recordReplay()
+              recordReplay(event.kind, line)
               events.add line
               if events.len > MaxEvents: events.delete(0)
             except CatchableError:
@@ -474,7 +455,7 @@ proc updateCache*(text: string) =
 
 proc publishEvent*(text: string) =
   ## Queue a framed game event with a kind-specific payload.
-  if fromJson(text, JournalEvent).kind == "":
+  if fromJson(text, JournalHeader).kind == "":
     raise newException(ValueError, "event kind is required")
   withLock stateLock:
     if stopping: return
@@ -501,10 +482,8 @@ proc eventById*(id: int): string =
   ## Read an extant journal event with its replay state.
   withLock stateLock:
     for line in events:
-      if fromJson(line, JournalEvent).id == id:
-        let node = fromJson(line, JsonNode)
-        node["replayed"] = %(id.int64 in replayed)
-        return $node
+      if fromJson(line, JournalHeader).id == id:
+        return withReplayState(line, id.int64 in replayed)
   ""
 
 proc workRecord*(): string =

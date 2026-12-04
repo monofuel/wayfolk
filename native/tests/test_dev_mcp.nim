@@ -75,6 +75,7 @@ let wake = parseJson(curl.waitForResponse().response.body)
 let wakeResult = parseJson(wake["result"]["content"][0]["text"].getStr)
 doAssert wakeResult["events"].len == 1
 doAssert wakeResult["cursor"].getInt == 1
+doAssert wakeResult["events"][0]["data"] == %*{"text":"please plant cane"}
 doAssert call("wait_for_events", %*{"cursor":10,"timeout_seconds":0}) == %*{
   "ok": false, "error": "cursor_gap", "refresh_required": true, "cursor": 1, "first_available": 1}
 doAssert call("wait_for_events", %*{"cursor":1,"timeout_seconds":0})["events"].len == 0
@@ -112,6 +113,19 @@ doAssert timedOut["outcome"].getStr == "not dispatched"
 doAssert takeRequest() == "", "expired mutation must never execute when game resumes"
 doAssert call("finish_work", %*{"owner":"test","cursor":1,"verified":false,"evidence":"reload"})["error"].getStr == "verification_required"
 doAssert call("finish_work", %*{"owner":"test","cursor":1,"verified":true,"evidence":"three planted roots verified"})["ok"].getBool
+let replyEvent = %*{"kind":"bot_reply","worldId":"world-one","generation":1,
+  "data":{"folk":"Wayfarer","text":"Three cane plants.","trace":"chat-fixture.md"}}
+let actorFailure = %*{"kind":"runtime_failure","data":{"folk":"Wayfarer","value":"the route changed"}}
+let hostFailure = %*{"kind":"runtime_failure","data":{"source":"observation","detail":"snapshot unavailable"}}
+let extension = %*{"kind":"request_transition","data":{"folk":"Wayfarer","value":[{"id":7,"status":"done"}]}}
+for event in [replyEvent, actorFailure, hostFailure, extension, %*{"kind":"message_replayed","data":{"sourceEventId":1}}]:
+  publishEvent($event)
+let journalDeadline = getMonoTime() + initDuration(seconds = 2)
+while eventById(8) == "" and getMonoTime() < journalDeadline: sleep(2)
+for index, original in [replyEvent, actorFailure, hostFailure, extension]:
+  let saved = parseJson(eventById(index + 4))
+  doAssert saved["kind"] == original["kind"] and saved["data"] == original["data"], $saved
+doAssert parseJson(eventById(1))["replayed"].getBool
 stopService()
 let started = parseJson(eventById(2))
 let completed = parseJson(eventById(3))
@@ -124,7 +138,7 @@ damaged.close()
 startService(directory, port)
 doAssert call("status", %*{})["progress"] == completed["data"]
 doAssert call("status", %*{})["journal_error"].getStr.contains("recovered")
-doAssert eventById(1).contains("human_chat")
+doAssert parseJson(eventById(1))["replayed"].getBool
 stopService()
 let occupied = newSocket()
 occupied.setSockOpt(OptReuseAddr, true)

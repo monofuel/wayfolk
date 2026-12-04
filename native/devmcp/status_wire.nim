@@ -27,7 +27,7 @@ type
     id: int
     x, y, z, health: float64
 
-  ReloadStatus = object
+  ReloadStatus* = object
     requestId, phase, kind, buildId, luaBuildId, reason, watcherError: string
     queuedRequestId: Option[string]
     generation, nativeGeneration, luaGeneration: int
