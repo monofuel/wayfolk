@@ -1,7 +1,7 @@
 ## Choose actual observed cane root sites and reachable placement stances.
 
 import
-  std/[algorithm, tables],
+  std/[algorithm, options, sets, tables],
   ../terrain_skills
 
 type
@@ -17,6 +17,20 @@ type
 
   CaneProgress* = enum rootMissing, rootPresent, rootPlaced, rootChanged
 
+  CaneShore* = object
+    water*: CaneCell
+    roots*: seq[CaneCell]
+
+  CaneRootRead* = object
+    observed*: string
+    planted*: bool
+    before*: int
+
+  CaneSupplyRead* = object
+    confirmed*: seq[int]
+    missing*: int
+    changed*: bool
+
 proc caneProgress*(observed: string, exact, placed: bool, before, ordinary: int): CaneProgress =
   ## A new root earns credit only alongside its exact ordinary inventory debit.
   if observed != "sugar_cane":
@@ -29,6 +43,33 @@ proc caneNeighbors*(root: CaneCell): array[4, CaneCell] =
   ## Sugar cane uses the horizontally adjacent blocks at its root level.
   for index, (dx, dz) in [(1, 0), (0, 1), (0, -1), (-1, 0)]:
     result[index] = CaneCell(x: root.x + dx, y: root.y, z: root.z + dz)
+
+proc caneShores*(water, frostedIce: openArray[CaneCell]): seq[CaneShore] =
+  ## Survey each possible root once, retaining the actual observed adjacent water or ice.
+  var seen: HashSet[CaneCell]
+  for edge in @water & @frostedIce:
+    var shore = CaneShore(water: edge)
+    for cell in caneNeighbors(CaneCell(x: edge.x, y: edge.y + 1, z: edge.z)):
+      if cell in seen: continue
+      seen.incl cell
+      shore.roots.add cell
+    if shore.roots.len > 0: result.add shore
+
+proc caneSupplyRead*(observations: openArray[CaneRootRead]; exact: bool; ordinary: int): CaneSupplyRead =
+  ## Reconcile completed roots in their saved order before requesting more inventory.
+  for index, root in observations:
+    case caneProgress(root.observed, exact, root.planted, root.before, ordinary)
+    of rootChanged:
+      result.changed = true
+      return
+    of rootMissing: inc result.missing
+    of rootPlaced: result.confirmed.add index + 1
+    of rootPresent: discard
+
+proc canePlantingCount*(requested: Option[int]; planned, shortage: int): Option[int] =
+  ## Only an order without a stated quantity can use a smaller available batch.
+  if shortage <= 0: return some(planned)
+  if requested.isNone and shortage < planned: return some(planned - shortage)
 
 proc availableCaneSites*(observations: openArray[CaneObservation]): seq[CaneCell] =
   ## The Minecraft adapter supplies crop survival; a guarded footprint stays untouched.

@@ -1907,7 +1907,7 @@ public class WayfolkTests {
     }
 
     @GameTest(template = "empty16", timeoutTicks = 4000, batch = "requested_cane")
-    public static void requestedSugarCanePlantsSharedSuppliesAcrossReload(GameTestHelper h) {
+    public static void requestedSugarCanePlantsLoadedSuppliesAcrossReload(GameTestHelper h) {
         floor(h); h.setBlock(5,1,3,Blocks.CHEST);
         var supplies=(net.minecraft.world.level.block.entity.ChestBlockEntity)h.getBlockEntity(new BlockPos(5,1,3));
         supplies.setItem(0,new ItemStack(Items.SUGAR_CANE,3));
@@ -1924,17 +1924,41 @@ public class WayfolkTests {
         h.setBlock(9,1,7,Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,5));
         h.setBlock(13,1,6,Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS,8));
         BlockPos o=h.absolutePos(new BlockPos(0,0,0));
-        String name=spawn(h,new BlockPos(5,1,4),"");
+        String name=spawn(h,new BlockPos(5,1,4),normalPolicy("wait") + """
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.plant_sugar_cane)
+              pending=key
+              return true
+            end
+            function update()
+              if pending then
+                local key=pending;pending=nil
+                on_agent_action(key,'plant_sugar_cane',{})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
+            end
+            """);
+        var server = h.getLevel().getServer();
+        var owner = new net.minecraft.server.level.ServerPlayer(server, h.getLevel(),
+            new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "CaneBudget"));
+        server.getPlayerList().placeNewPlayer(new dev.monofuel.wayfolk.FolkConnection(), owner);
+        var ownerPosition = h.absoluteVec(new Vec3(5.5, 1, 4.5));
+        owner.teleportTo(h.getLevel(), ownerPosition.x, ownerPosition.y, ownerPosition.z, 0, 0);
         boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
         h.startSequence()
             .thenWaitUntil(()->h.assertTrue(h.getLevel().getRawBrightness(h.absolutePos(new BlockPos(8,1,6)),0)>=8,"farm lighting is not ready"))
             .thenExecute(()->h.setBlock(8,1,6,Blocks.WHEAT.defaultBlockState().setValue(net.minecraft.world.level.block.CropBlock.AGE,4)))
-            .thenExecuteAfter(2,()->lua(name,
-            "storage.registerShared({x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"},'monofuel supplies'); "
-            +"memory.set('farm',{x0="+(o.getX()+8)+",x1="+(o.getX()+8)+",z0="+(o.getZ()+6)+",z1="+(o.getZ()+6)+",floorY="+o.getY()+"}); "
-            +"local v=settlement.get(); v.roads.protected={id='protected',route='"+(o.getX()+9)+","+o.getY()+","+(o.getZ()+5)+",dirt_path',block='dirt_path',state='planned'}; memory.set('settlement',v); "
-            +"memory.set('capability_requests',{{sender='monofuel',text='could we plant the sugar cane?',status='missing'}}); "
-            +"decide=function(key) captured=key; return true end; on_chat(42,'monofuel','could we plant the sugar cane?'); on_decision(captured,'task'); on_decision(captured,'plant_sugar_cane')"))
+            .thenExecuteAfter(2,()->{
+                lua(name,
+                    "memory.set('farm',{x0="+(o.getX()+8)+",x1="+(o.getX()+8)+",z0="+(o.getZ()+6)+",z1="+(o.getZ()+6)+",floorY="+o.getY()+"}); "
+                    +"local v=settlement.get(); v.roads.protected={id='protected',route='"+(o.getX()+9)+","+o.getY()+","+(o.getZ()+5)+",dirt_path',block='dirt_path',state='planned'}; memory.set('settlement',v); "
+                    +"memory.set('capability_requests',{{sender='CaneBudget',text='could we plant the sugar cane?',status='missing'}})");
+                server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(),
+                    "tell " + name + " could we plant the sugar cane?");
+            })
             .thenWaitUntil(()->{
                 if(!requested[0] && (h.getBlockState(new BlockPos(10,1,6)).is(Blocks.SUGAR_CANE) || h.getBlockState(new BlockPos(9,1,7)).is(Blocks.SUGAR_CANE))) {
                     requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("native");
@@ -1954,10 +1978,11 @@ public class WayfolkTests {
                 h.assertTrue(h.getBlockState(new BlockPos(13,1,6)).getValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS)==8,"cleared unrelated snow");
                 h.assertTrue(stored(h,new BlockPos(5,1,3),Items.SUGAR_CANE)+count(name,Items.SUGAR_CANE)==1,"planting lost or duplicated cane");
                 h.assertTrue(stored(h,new BlockPos(5,1,3),Items.BUCKET)==1 && stored(h,new BlockPos(5,1,3),Items.SAND)==20,"planting spent unnecessary bucket or sand");
-                h.assertTrue(supplies.getName().getString().equals("monofuel's stuff"),"planting renamed the shared chest");
+                h.assertTrue(supplies.getName().getString().equals("monofuel's stuff"),"planting renamed the source chest");
                 h.assertTrue("2".equals(lua(name,"memory.get('requests')[1].planted")),"planting receipt is incorrect");
                 h.assertTrue("done".equals(lua(name,"memory.get('capability_requests')[1].status")),"planting capability gap was not resolved");
                 h.assertTrue("true".equals(lua(name,"local p=memory.get('sugar_cane_patch'); assert(p.state=='planted'); local c=p.cells[1]; return settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z})")),"new crop patch is not protected");
+                server.getPlayerList().remove(owner);
                 despawn(h,name);
             }).thenSucceed();
     }
