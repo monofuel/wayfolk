@@ -4,8 +4,8 @@ import
   std/options,
   jsony
 
-proc dumpPresent*(text: var string, fields: auto) =
-  ## Preserve the established omission of absent protocol fields.
+proc dumpPresent*(text: var string, fields: auto, nullable: openArray[string] = []) =
+  ## Omit absent protocol fields unless their contract uses explicit null.
   mixin dumpHook
   var comma = false
   text.add '{'
@@ -18,6 +18,7 @@ proc dumpPresent*(text: var string, fields: auto) =
   for key, value in fields.fieldPairs:
     when value is Option:
       if value.isSome: field(key, value.get())
+      elif key in nullable: field(key, value)
     elif value is ref:
       if value != nil: field(key, value)
     else:

@@ -83,12 +83,15 @@ proc poll*(): seq[ToolRequest] =
     if not item.dataAvailable: break
     result.add item.msg
 
-proc respond*(request: ToolRequest, value: JsonNode) =
-  ## Return a bounded observation without retaining game or Lua handles.
+proc respond*(request: ToolRequest, text: string) =
+  ## Deliver a serialized observation within the existing result size bound.
   if not opened: return
-  let text= $value
   results.send(ToolResult(id:request.id,generation:request.generation,
     text:if text.len<=MaxToolResultBytes:text else: $(%*{"ok":false,"error":"observation exceeds result size limit"})))
+
+proc respond*(request: ToolRequest, value: JsonNode) =
+  ## Deliver the value supplied by a dynamic tool.
+  respond(request, $value)
 
 proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
     recipient = "", turnKey = ""): JsonNode =

@@ -9,7 +9,7 @@ proc settlementRead(memory: JsonNode, recipient: string): JsonNode =
   let request = ToolRequest(id: 1, folk: "Wayfarer", name: "inspect_settlement", arguments: "{}", recipient: recipient)
   let observation = beginObservation(request, memory, newJArray(), newJNull(), 766558)
   doAssert observation.queries.len == 0
-  result = finishObservation(observation, 766558)
+  result = parseJson(finishObservation(observation, 766558))
   doAssert ($result).len <= MaxToolResultBytes
 
 proc entry(list: JsonNode, key: string, value: JsonNode): JsonNode =

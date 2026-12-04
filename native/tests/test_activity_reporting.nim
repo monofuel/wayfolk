@@ -28,7 +28,7 @@ proc receipt(recipient = ""): JsonNode =
   ## Read the same recipient-filtered work evidence sent to the companion agent.
   let memory = policy.exportState()["folks"][0]["memory"]
   let call = ToolRequest(folk: "Probe", name: "inspect_self", arguments: "{}", recipient: recipient)
-  finishObservation(beginObservation(call, memory, newJArray(), newJObject(), ticks), ticks)
+  parseJson(finishObservation(beginObservation(call, memory, newJArray(), newJObject(), ticks), ticks))
 
 world.write(HeaderFolkCount, 1'i32)
 world.write(folkSlot(0) + FolkEntityId, 7'i32)

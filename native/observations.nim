@@ -1,27 +1,23 @@
 import
   std/[json, options, sequtils, sets, strutils, tables],
   jsony,
-  chattools
+  chattools,
+  observations/[arguments, farms, loaded_chests, queries]
+
+export queries
 
 type
   Observation* = ref object
     request*: ToolRequest
     queryKind*: string
     context*: JsonNode
-    queries*, answers*, locations*: seq[JsonNode]
+    queries*: seq[ObservationQuery]
+    answers*, locations*: seq[JsonNode]
     cursor*, waiting*: int
     itemValidation*: bool
     includeLayout: bool
-
-  LoadedChestSnapshot = object
-    ok: bool
-    complete: Option[bool]
-    observed_containers: Option[int]
-    items: Option[OrderedTable[string, int64]]
-
-  ReadArguments = object
-    category, item: Option[string]
-    include_layout: Option[bool]
+    loaded: Option[LoadedChestRead]
+    farm: Option[FarmRead]
 
 const Categories = ["wood","stone","food","tools","metals","inbox"]
 const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
@@ -58,55 +54,51 @@ proc addLocation(observation: Observation, location: JsonNode) =
   ## Schedule one bounded block read and retain its source metadata.
   for axis in ["x","y","z"]:
     if location.field(axis).kind!=JInt: raise newException(ValueError,"remembered location has no integer " & axis)
-  let query = %*{"x":location["x"].getInt,"y":location["y"].getInt,"z":location["z"].getInt}
-  if query["x"].getInt notin -30_000_000..30_000_000 or query["z"].getInt notin -30_000_000..30_000_000 or
-      query["y"].getInt notin -64..319:
+  let cell = InspectBlock(x: location["x"].getInt, y: location["y"].getInt, z: location["z"].getInt)
+  if cell.x notin -30_000_000..30_000_000 or cell.z notin -30_000_000..30_000_000 or cell.y notin -64..319:
     raise newException(ValueError,"remembered location is outside the Minecraft world")
-  observation.queries.add query
+  observation.queries.add ObservationQuery(kind: oqBlock, cell: cell)
   observation.answers.add newJNull()
   observation.locations.add location
 
 proc addStorageLocation(observation: Observation, location, recordedSigns: JsonNode) =
+  ## Attach saved label and identity metadata for a developer storage read.
   if observation.queries.len>=32: raise newException(ValueError,"too many remembered storage anchors")
   observation.addLocation(location)
-  let chest=observation.queries[^1]
-  let id=storageIdentity(location)
-  if id!="": chest["storageId"]= %id
-  let sign=recordedSigns.field(positionKey(chest))
-  if ["x","y","z"].allIt(sign.field(it).kind==JInt) and sign["y"]==chest["y"]:
-    for (side,dx,dz) in ChestSides:
-      if sign["x"].getBiggestInt==chest["x"].getInt+dx and sign["z"].getBiggestInt==chest["z"].getInt+dz:
-        chest["labelSide"]= %side
+  template chest: untyped = observation.queries[^1].cell
+  let id = storageIdentity(location)
+  if id != "": chest.storageId = some(id)
+  let sign = recordedSigns.field(chest.position.positionKey)
+  if ["x","y","z"].allIt(sign.field(it).kind==JInt) and sign["y"].getInt == chest.y:
+    for (side, dx, dz) in ChestSides:
+      if sign["x"].getBiggestInt == chest.x + dx and sign["z"].getBiggestInt == chest.z + dz:
+        chest.labelSide = some(side)
         break
 
 proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNode, tick: int64): Observation =
   ## Build a read plan from remembered anchors and the current game snapshot.
-  let fields = fromJson(request.arguments, Table[string, RawJson])
-  for key in fields.keys:
-    if not ((request.name in StorageReads and key in ["category","item"]) or
-        (request.name=="lookup_recipe" and key in ["item","include_layout"])):
-      raise newException(ValueError,"unsupported read tool argument: " & key)
-  let arguments = fromJson(request.arguments, ReadArguments)
+  if request.name notin StorageReads and request.name != "lookup_recipe":
+    discard fromJson(request.arguments, NoReadArguments)
   result=Observation(request:request,queryKind:"inspect",context: %*{"ok":true,"observed_at_tick":tick,"minecraft_version":"1.20.1"})
   case request.name
   of "lookup_recipe":
-    if fields.hasKey("include_layout") and arguments.include_layout.isNone:
-      raise newException(ValueError,"include_layout must be a boolean")
+    let arguments = fromJson(request.arguments, RecipeReadArguments)
     # Existing direct callers retain their complete recipe observation.
-    result.includeLayout = arguments.include_layout.get(true)
+    result.includeLayout = Option[bool](arguments.include_layout).get(true)
     if arguments.item.isNone: raise newException(ValueError,"recipe lookup requires an exact item string")
     var item = arguments.item.get
     if item.startsWith("minecraft:"): item=item[10..^1]
     if item.len notin 1..128 or item.anyIt(it notin {'a'..'z','0'..'9','_'}):
       raise newException(ValueError,"item must be an exact vanilla Minecraft item identifier")
     result.queryKind="recipe"
-    result.queries.add %*{"item":item}
+    result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
     result.answers.add newJNull()
   of "inspect_storage","inspect_shared_storage",ChestReadTool:
     result.queryKind="inspectSharedStorage"
-    if (fields.hasKey("category") and arguments.category.isNone) or arguments.item.isNone:
-      raise newException(ValueError,"storage requires an exact item string and an optional category string")
-    let category = arguments.category.get("all")
+    let arguments = fromJson(request.arguments, StorageReadArguments)
+    if arguments.item.isNone:
+      raise newException(ValueError,"storage requires an exact item string")
+    let category = Option[string](arguments.category).get("all")
     if category!="all" and category notin Categories: raise newException(ValueError,"unknown storage category")
     var item = arguments.item.get.strip.toLowerAscii
     if item.startsWith("minecraft:"): item=item[10..^1]
@@ -120,12 +112,11 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     if request.name==ChestReadTool:
       if category!="all": raise newException(ValueError,"inspect_chests counts all loaded chests; omit category")
       result.queryKind="inspectLoadedChests"
-      result.queries.add %*{"item":item}
-      result.answers.add newJNull()
+      result.loaded = some(LoadedChestRead(item: item))
+      result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
       if item notin ["","pickaxes","seeds"]:
         result.itemValidation=true
-        result.queries.add %*{"item":item}
-        result.answers.add newJNull()
+        result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
       return
     var seen=initHashSet[string]()
     let registry=memory.field("storage")
@@ -170,54 +161,29 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
         for location in locations: addIdentity(location)
     if shared.kind==JArray:
       for location in shared: addIdentity(location)
-    for query in result.queries:
-      if query.hasKey("storageId") and positionKey(query) in conflicts: query.delete("storageId")
-      let x=query["x"].getInt
-      let y=query["y"].getInt
-      let z=query["z"].getInt
-      let allowed=newJObject()
+    for query in result.queries.mitems:
+      if query.cell.position.positionKey in conflicts: query.cell.storageId = none(string)
+      let cell = query.cell
+      var allowed: Table[string, string]
       for (side,dx,dz) in ChestSides:
-        let key = $(x+dx) & "," & $y & "," & $(z+dz)
-        if key in authorized and key notin conflicts: allowed[side]= %authorized[key]
-      if allowed.len>0: query["sharedPeerIds"]=allowed
+        let key = BlockPosition(x: cell.x + dx, y: cell.y, z: cell.z + dz).positionKey
+        if key in authorized and key notin conflicts: allowed[side] = authorized[key]
+      if allowed.len > 0: query.cell.sharedPeerIds = some(allowed)
     if result.queries.len==0: result.context= %*{"ok":false,"complete":false,"error":"no shared storage locations are remembered"}
     elif item!="" and not (groupRead and item=="pickaxes"):
       # Reuse the live recipe query's registry check, including non-craftable
       # items. A syntactically valid unknown name must never become zero stock.
       result.itemValidation=true
-      result.queries.add %*{"item":item}
+      result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
       result.answers.add newJNull()
   of "inspect_farm":
-    var farms:seq[JsonNode]
-    if memory.field("farm").kind==JObject: farms.add memory["farm"]
-    let extras=memory.field("farm_plots")
-    if extras.kind==JArray:
-      if extras.len>2: raise newException(ValueError,"too many remembered farm plots")
-      for plot in extras: farms.add plot
-    result.context["wheat_remembered"]= %(farms.len>0)
-    result.context["wheat_plots"]= %farms.len
-    for farm in farms:
-      let x0=farm["x0"].getInt; let x1=farm["x1"].getInt
-      let z0=farm["z0"].getInt; let z1=farm["z1"].getInt
-      if x1<x0 or z1<z0 or x1-x0>=8 or z1-z0>=8: raise newException(ValueError,"farm exceeds the bounded observation area")
-      for x in x0..x1:
-        for z in z0..z1: result.addLocation(%*{"x":x,"y":farm["floorY"].getInt+1,"z":z})
-    let patch=memory.field("sugar_cane_patch").field("cells")
-    result.context["cane_remembered"]= %(patch.kind==JArray and patch.len>0)
-    if patch.kind==JArray:
-      if patch.len>16: raise newException(ValueError,"cane patch exceeds the bounded observation area")
-      for root in patch:
-        for height in 0..2:
-          let location=root.copy()
-          location["y"]= %(root["y"].getInt+height)
-          location["crop"]= %"sugar_cane"
-          location["height"]= %height
-          result.addLocation(location)
-    if result.queries.len==0:
-      result.context= %*{"ok":false,"complete":false,"error":"no farm or cane patch is remembered"}
+    let farm = farmRead(fromJson($memory, FarmMemory))
+    for p in farm.positions:
+      result.queries.add ObservationQuery(kind: oqBlock, cell: InspectBlock(x: p.x, y: p.y, z: p.z))
+    result.farm = some(farm)
   of "inspect_villagers":
     result.queryKind="villagers"
-    result.queries.add newJObject()
+    result.queries.add ObservationQuery(kind: oqVillagers)
     result.answers.add newJNull()
   of "inspect_self":
     let job=memory.field("__job")
@@ -385,7 +351,7 @@ proc nameMatches(wanted, item: string): bool =
     if not itemForms.anyIt(it.anyIt(it in forms)): return false
   result=words>0
 
-proc finishObservation*(observation: Observation, tick: int64): JsonNode =
+proc finishLegacyObservation(observation: Observation, tick: int64): JsonNode =
   ## Distinguish verified quantities from incomplete observations.
   result=observation.context.copy()
   result["observed_at_tick"]= %tick
@@ -471,45 +437,6 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
       if not checked.field("ok").getBool or checked.field("registered_item").kind!=JBool:
         return %*{"ok":false,"complete":false,"item":wanted,"counts":nil,"error":"item registry validation is unavailable"}
       registered=checked["registered_item"].getBool
-    if observation.queryKind=="inspectLoadedChests":
-      let snapshot = try: fromJson($observation.answers[0],LoadedChestSnapshot)
-        except CatchableError: LoadedChestSnapshot()
-      if not snapshot.ok or snapshot.items.isNone or snapshot.observed_containers.get(-1)<0 or
-          snapshot.complete.isNone:
-        return %*{"ok":false,"complete":false,"error":"the server did not return the loaded chest inventories"}
-      let items = snapshot.items.get()
-      for _,qty in items:
-        if qty<0:
-          return %*{"ok":false,"complete":false,"error":"the server returned an invalid chest quantity"}
-      if not registered:
-        return %*{"ok":false,"complete":false,"invalid_query":true,"error":"ask for a specific item or pickaxes"}
-      let checked=snapshot.observed_containers.get()
-      let complete=snapshot.complete.get()
-      var totals: OrderedTable[string,int64]
-      if checked>0 or complete:
-        if pickaxeGroup:
-          var count=0.int64
-          var breakdown: OrderedTable[string,int64]
-          for id,qty in items:
-            if qty>0:
-              if qty>int64.high-count:
-                return %*{"ok":false,"complete":false,"error":"the server returned an invalid chest quantity"}
-              count+=qty
-              breakdown[id]=qty
-          totals["pickaxes"]=count
-          result["item_breakdown"]=parseJson(toJson(breakdown))
-        elif wanted=="seeds":
-          for id,count in items:
-            if id.endsWith("_seeds") and count>0: totals[id]=count
-        elif wanted!="": totals[wanted]=items.getOrDefault(wanted)
-        else: totals=items
-      result["observed_containers"]= %checked
-      result["complete"]= %complete
-      let counts = parseJson(toJson(totals))
-      result["known_counts"]=counts
-      result["counts"]=if complete:counts else:newJNull()
-      result["known_counts_scope"]= %"all loaded server chests"
-      return
     # Unregistered names still read every container, so stacks whose real
     # registry IDs contain the requested words can be offered as candidates.
     var totals=newJObject()
@@ -520,7 +447,7 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
     var answersByPosition=initTable[string,JsonNode]()
     for i in 0..<observation.locations.len:
       if observedChest(observation.answers[i]):
-        answersByPosition[positionKey(observation.queries[i])]=observation.answers[i]
+        answersByPosition[observation.queries[i].cell.position.positionKey]=observation.answers[i]
     var changedConnections=initHashSet[string]()
     for key,answer in answersByPosition:
       let peer=positionKey(answer.field("chestPeer"))
@@ -531,12 +458,12 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
     for i in 0..<observation.locations.len:
       let answer=observation.answers[i]
       let location=observation.locations[i]
-      let query=observation.queries[i]
-      var container= %*{"position":{"x":query["x"],"y":query["y"],"z":query["z"]},"storage_category":location.field("category"),
+      let query = observation.queries[i].cell
+      var container= %*{"position":{"x":query.x,"y":query.y,"z":query.z},"storage_category":location.field("category"),
         "purpose":location.field("purpose"),"label":location.field("label")}
-      let key=positionKey(query)
+      let key = query.position.positionKey
       let chestObserved=observedChest(answer)
-      if query.hasKey("labelSide"):
+      if query.labelSide.isSome:
         let label=answer.field("chestLabel")
         let known=chestObserved and answer.field("chestLabelObserved").getBool and label.kind in {JNull,JString}
         container["label_observed"]= %known
@@ -581,7 +508,7 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
           container["included_in_totals"]= %counted
         container["observed"]= %true
         container["block"]=answer["block"]
-        let id=storageIdentity(query)
+        let id = query.storageId.get("")
         if id!="" and id==storageIdentity(answer): container["storageId"]= %id
         container["used_slots"]= %answer["items"].len
         container["total_slots"]=answer.field("containerSlots")
@@ -624,47 +551,23 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
     result["known_counts_scope"]= %(if complete: "all remembered shared chests" else: "observed chests only; unobserved chests are unknown")
     if observedCount>0 and wanted!="" and not totals.hasKey(wanted): totals[wanted]= %0
     result["counts"]=if complete:totals.copy() else:newJNull()
+
+proc recordAnswer*(observation: Observation, index: int, encoded: string) =
+  ## Decode the world reply when it crosses from Minecraft into the observation.
+  if observation.loaded.isSome:
+    if index == 0:
+      observation.loaded.get().inventories = fromJson(encoded, LoadedChestSnapshot)
+    else:
+      observation.loaded.get().registry = fromJson(encoded, ItemRegistrySnapshot)
+  elif observation.farm.isSome:
+    observation.farm.get().answers[index] = fromJson(encoded, CropBlock)
   else:
-    var planted,mature,unknown=0
-    var ages=newJObject()
-    var caneRoots,caneUpper,caneHarvestable,caneUnknown=0
-    for i,answer in observation.answers:
-      if observation.locations[i].field("crop").getStr=="sugar_cane":
-        if observation.locations[i]["height"].getInt!=0: continue
-        var readable=true
-        for level in 0..2:
-          if not observation.answers[i+level].field("ok").getBool: readable=false
-        if not readable: inc caneUnknown; continue
-        if answer.field("block").getStr=="sugar_cane":
-          inc caneRoots
-          if observation.answers[i+1].field("block").getStr=="sugar_cane":
-            inc caneHarvestable
-            inc caneUpper
-            if observation.answers[i+2].field("block").getStr=="sugar_cane": inc caneUpper
-        continue
-      if not answer.field("ok").getBool:
-        complete=false; inc unknown
-      elif answer.field("block").getStr=="wheat":
-        inc planted
-        if answer.field("age").kind!=JInt or answer.field("maxAge").kind!=JInt:
-          complete=false; inc unknown
-        else:
-          let age=answer["age"].getInt
-          if age==answer["maxAge"].getInt: inc mature
-          ages[$age]= %(ages.field($age).getInt+1)
-    result["complete"]= %complete
-    result["planted_wheat"]=if complete: %planted else: newJNull()
-    result["mature_wheat"]=if complete: %mature else: newJNull()
-    result["known_planted_wheat"]= %planted
-    result["known_mature_wheat"]= %mature
-    result["unknown_cells"]= %unknown
-    result["age_histogram"]=ages
-    if not result.field("wheat_remembered").getBool:
-      result["planted_wheat"]=newJNull()
-      result["mature_wheat"]=newJNull()
-    let caneComplete=caneUnknown==0 and result.field("cane_remembered").getBool
-    result["sugar_cane"]= %*{"complete":caneComplete,"unknown_stalks":caneUnknown,
-      "known_planted_roots":caneRoots,"known_upper_blocks":caneUpper,
-      "planted_roots":(if caneComplete: %caneRoots else:newJNull()),
-      "upper_blocks":(if caneComplete: %caneUpper else:newJNull()),
-      "harvestable_stalks":(if caneComplete: %caneHarvestable else:newJNull())}
+    observation.answers[index] = fromJson(encoded, JsonNode)
+
+proc finishObservation*(observation: Observation, tick: int64): string =
+  ## Return a completed observation in the consumer's wire format.
+  if observation.loaded.isSome:
+    return loadedStockWire(observation.loaded.get(), observation.itemValidation, tick)
+  if observation.farm.isSome:
+    return farmWire(observation.farm.get(), tick)
+  $finishLegacyObservation(observation, tick)

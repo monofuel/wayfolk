@@ -1464,7 +1464,7 @@ proc devInspect*(folkName, name, arguments: string): int =
   let request = ToolRequest(id:devSequence, folk:folkName, name:name, arguments:arguments,
     generation:generation, deadline:getMonoTime().ticks+10_000_000_000)
   let observation = beginObservation(request, folk.memory, inventory, position, tickNow)
-  if observation.queries.len == 0: devResults[request.id] = $finishObservation(observation, tickNow)
+  if observation.queries.len == 0: devResults[request.id] = finishObservation(observation, tickNow)
   else: chatObservations.add observation
   request.id
 
@@ -1502,8 +1502,9 @@ proc devSignals*(): string =
     value[name] = node
   $value
 
-proc observationReply(request: ToolRequest, value: JsonNode) =
-  if request.id < 0: devResults[request.id] = $value
+proc observationReply(request: ToolRequest, value: string) =
+  ## Deliver the same encoded observation to the developer or conversation.
+  if request.id < 0: devResults[request.id] = value
   else: chattools.respond(request, value)
 
 proc processChatTools() =
@@ -1552,7 +1553,7 @@ proc processChatTools() =
       try: observationReply(observation.request,finishObservation(observation,tickNow))
       except CatchableError as error:
         log("chat observation failed: " & error.msg & "\n" & error.getStackTrace())
-        observationReply(observation.request,%*{"ok":false,"complete":false,"error":error.msg})
+        observationReply(observation.request,$(%*{"ok":false,"complete":false,"error":error.msg}))
       continue
     while observation.cursor<observation.queries.len and dispatched<4 and queries.len<64:
       let id=nextQueryId
@@ -1560,7 +1561,7 @@ proc processChatTools() =
       let index=observation.cursor
       withLock eventLock:
         let kind=if observation.itemValidation and index==observation.queries.high: "recipe" else: observation.queryKind
-        queries.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: $observation.queries[index])
+        queries.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: toJson(observation.queries[index]))
         outstanding[id]=observation.request.folk
       chatQueryIds[id]=(observation,index)
       inc observation.cursor
@@ -1599,10 +1600,10 @@ proc queryResult*(id: int, folkName, results: string) =
   if id in chatQueryIds:
     let item=chatQueryIds[id]
     chatQueryIds.del(id)
-    try: item.observation.answers[item.index]=fromJson(results, JsonNode)
+    try: item.observation.recordAnswer(item.index, results)
     except CatchableError as error:
       log("invalid chat observation: " & error.msg)
-      item.observation.answers[item.index]= %*{"ok":false,"error":"invalid world observation"}
+      item.observation.recordAnswer(item.index, """{"ok":false,"error":"invalid world observation"}""")
     dec item.observation.waiting
     return
   withLock eventLock:

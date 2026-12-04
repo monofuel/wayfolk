@@ -1,5 +1,6 @@
 import
   std/[json, strutils],
+  jsony,
   chattools, observations
 
 let
@@ -14,6 +15,10 @@ let
 proc observation(name, arguments: string): Observation =
   ## Build one read-only observation against remembered test anchors.
   beginObservation(ToolRequest(name:name,arguments:arguments),memory,inventory,position,100)
+
+proc finishObservation(observation: Observation, tick: int64): JsonNode =
+  ## Assert the returned wire contract without adapting the production result.
+  parseJson(observations.finishObservation(observation, tick))
 
 let stock=observation("inspect_storage","{\"category\":\"all\",\"item\":\"wheat\"}")
 doAssert stock.queries.len==3 and stock.itemValidation
@@ -37,8 +42,8 @@ doAssert finishObservation(stock,104)["counts"]["wheat"].getInt==0
 block ordinaryChestStock:
   let read=observation("inspect_chests", "{\"item\":\"pickaxes\"}")
   doAssert read.queryKind=="inspectLoadedChests" and read.queries.len==1
-  read.answers[0]= %*{"ok":true,"observed_containers":2,"complete":true,
-    "items":{"stone_pickaxe":2,"iron_pickaxe":1}}
+  read.recordAnswer(0, """{"ok":true,"observed_containers":2,"complete":true,
+    "items":{"stone_pickaxe":2,"iron_pickaxe":1}}""")
   let stock=finishObservation(read,105)
   doAssert stock["known_counts"] == %*{"pickaxes":3}
   doAssert not stock.hasKey("unobserved_containers")
@@ -48,8 +53,23 @@ block ordinaryChestStock:
     %*{"ok":true,"observed_containers":2,"complete":"true","items":{}},
     %*{"ok":true,"observed_containers":2,"complete":true,"items":{"wooden_pickaxe":1,"iron_pickaxe":"5"}},
     %*{"ok":true,"observed_containers":2,"complete":true,"items":{"wooden_pickaxe":1,"iron_pickaxe": -1}}]:
-    read.answers[0]=malformed
+    try: read.recordAnswer(0, $malformed)
+    except CatchableError: read.recordAnswer(0, """{"ok":false}""")
     doAssert not finishObservation(read,106)["ok"].getBool, $malformed
+
+  read.recordAnswer(0, """{"ok":true,"observed_containers":1,"complete":false,"items":{"stone_pickaxe":2}}""")
+  let partial = finishObservation(read, 107)
+  doAssert partial["counts"].kind == JNull
+  doAssert partial["known_counts"] == %*{"pickaxes": 2}
+  doAssert partial["item_breakdown"] == %*{"stone_pickaxe": 2}
+
+  let wheat = observation("inspect_chests", """{"item":"wheat"}""")
+  doAssert wheat.itemValidation and wheat.queries.len == 2
+  doAssert toJson(wheat.queries[1]) == """{"item":"wheat"}"""
+  wheat.recordAnswer(0, """{"ok":true,"observed_containers":2,"complete":true,"items":{}}""")
+  doAssert finishObservation(wheat, 108)["counts"].kind == JNull
+  wheat.recordAnswer(1, """{"ok":true,"registered_item":true}""")
+  doAssert finishObservation(wheat, 109)["counts"] == %*{"wheat": 0}
 
 block pickaxeStock:
   let read=observation("inspect_shared_storage", "{\"category\":\"all\",\"item\":\"pickaxes\"}")
@@ -77,10 +97,10 @@ block loadedSharedStorage:
     registered,inventory,position,120)
   doAssert read.queryKind=="inspectSharedStorage" and stock.queryKind=="inspectSharedStorage"
   doAssert read.queries.len==6 and read.itemValidation
-  doAssert read.queries[0] == %*{"x":44,"y":71,"z":0,"storageId":leftId,"labelSide":"north","sharedPeerIds":{"east":rightId}}
-  doAssert read.queries[1]["sharedPeerIds"] == %*{"west":leftId}
-  doAssert not read.queries[3].hasKey("sharedPeerIds") # the adjacent private chest is not authorized
-  doAssert not read.queries[3].hasKey("storageId") # coordinate-only registrations stay unresolved
+  doAssert parseJson(toJson(read.queries[0])) == %*{"x":44,"y":71,"z":0,"storageId":leftId,"labelSide":"north","sharedPeerIds":{"east":rightId}}
+  doAssert parseJson(toJson(read.queries[1]))["sharedPeerIds"] == %*{"west":leftId}
+  doAssert not parseJson(toJson(read.queries[3])).hasKey("sharedPeerIds") # the adjacent private chest is not authorized
+  doAssert not parseJson(toJson(read.queries[3])).hasKey("storageId") # coordinate-only registrations stay unresolved
   read.answers[0]= %*{"ok":true,"block":"chest","chestPeer":{"x":45,"y":71,"z":0},
     "containerSlots":54,"storageId":leftId,"items":[{"item":"wheat","count":16}],"chestLabelObserved":true,"chestLabel":"Bulk wheat"}
   read.answers[1]= %*{"ok":true,"block":"chest","chestPeer":{"x":44,"y":71,"z":0},
@@ -100,10 +120,10 @@ block loadedSharedStorage:
   let filtered=beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"category\":\"food\",\"item\":\"\"}"),
     %*{"storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId}],"wood":[{"x":45,"y":71,"z":0,"storageId":rightId}]}},inventory,position,120)
   doAssert filtered.queries.len==1 and filtered.locations[0]["category"].getStr=="food"
-  doAssert filtered.queries[0]["sharedPeerIds"] == %*{"east":rightId}
+  doAssert parseJson(toJson(filtered.queries[0]))["sharedPeerIds"] == %*{"east":rightId}
   let legacy=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"wheat\"}"),
     %*{"storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId}],"wood":[{"x":45,"y":71,"z":0}]}},inventory,position,120)
-  doAssert legacy.queryKind=="inspectSharedStorage" and legacy.queries[0] == %*{"x":44,"y":71,"z":0,"storageId":leftId}
+  doAssert legacy.queryKind=="inspectSharedStorage" and parseJson(toJson(legacy.queries[0])) == %*{"x":44,"y":71,"z":0,"storageId":leftId}
   var invalid=false
   try: discard observation("inspect_shared_storage","{\"item\":\"wheat\",\"x\":44}")
   except ValueError: invalid=true
@@ -118,13 +138,13 @@ block loadedSharedStorage:
   doAssert invalid
 
 let farm=observation("inspect_farm","{}")
-for i in 0..<farm.answers.len:
-  farm.answers[i]=if i==4: %*{"ok":true,"block":"water"}
-    else: %*{"ok":true,"block":"wheat","age":3,"maxAge":7}
+for i in 0..<farm.queries.len:
+  farm.recordAnswer(i, if i == 4: """{"ok":true,"block":"water"}"""
+    else: """{"ok":true,"block":"wheat","age":3,"maxAge":7}""")
 let growing=finishObservation(farm,105)
 doAssert growing["planted_wheat"].getInt==8
 doAssert growing["mature_wheat"].getInt==0
-farm.answers[0]= %*{"ok":false}
+farm.recordAnswer(0, """{"ok":false}""")
 doAssert finishObservation(farm,106)["mature_wheat"].kind==JNull
 doAssert finishObservation(farm,106)["known_mature_wheat"].getInt==0
 doAssert finishObservation(observation("inspect_self","{}"),107)["inventory"]==inventory
@@ -160,16 +180,16 @@ doAssert not finishObservation(unknown,200)["complete"].getBool
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}
 let mixed=beginObservation(ToolRequest(name:"inspect_farm",arguments:"{}"),caneMemory,inventory,position,200)
-for i in 0..<9: mixed.answers[i]= %*{"ok":true,"block":"wheat","age":2,"maxAge":7}
+for i in 0..<9: mixed.recordAnswer(i, """{"ok":true,"block":"wheat","age":2,"maxAge":7}""")
 for stalk in 0..2:
   for height in 0..2:
-    mixed.answers[9+stalk*3+height]= %*{"ok":true,"block":(if height<=stalk:"sugar_cane" else:"air")}
+    mixed.recordAnswer(9 + stalk * 3 + height, $(%*{"ok":true,"block":(if height<=stalk:"sugar_cane" else:"air")}))
 let patch=finishObservation(mixed,201)
 doAssert patch["planted_wheat"].getInt==9
 doAssert patch["sugar_cane"]["planted_roots"].getInt==3
 doAssert patch["sugar_cane"]["upper_blocks"].getInt==3
 doAssert patch["sugar_cane"]["harvestable_stalks"].getInt==2
-mixed.answers[10]= %*{"ok":false}
+mixed.recordAnswer(10, """{"ok":false}""")
 doAssert finishObservation(mixed,202)["sugar_cane"]["upper_blocks"].kind==JNull
 doAssert not growing["sugar_cane"]["complete"].getBool
 let active=finishObservation(observation("inspect_self","{}"),203)
@@ -209,7 +229,7 @@ doAssert not finishObservation(absent,108)["ok"].getBool
 doAssert not finishObservation(absent,108)["complete"].getBool
 
 let recipe=observation("lookup_recipe","{\"item\":\"minecraft:iron_pickaxe\"}")
-doAssert recipe.queryKind=="recipe" and recipe.queries[0]["item"].getStr=="iron_pickaxe"
+doAssert recipe.queryKind=="recipe" and parseJson(toJson(recipe.queries[0]))["item"].getStr=="iron_pickaxe"
 let iron= %*{"constraint":{"item":"minecraft:iron_ingot"},"example_items":["minecraft:iron_ingot"],"examples_only":true}
 let stick= %*{"constraint":{"item":"minecraft:stick"},"example_items":["minecraft:stick"],"examples_only":true}
 recipe.answers[0]= %*{"ok":true,"complete":true,"source":"Minecraft RecipeManager","recipes":[{
@@ -282,7 +302,7 @@ let twoChests= %*{"storage":{"wood":[{"x":7,"y":71,"z": -2}],"stone":[{"x":40,"y
 let labelMemory=twoChests.copy()
 labelMemory["storage_signs"]= %*{"7,71,-2":{"x":8,"y":71,"z": -2},"40,71,0":{"x":43,"y":71,"z":0}}
 let labels=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"\"}"),labelMemory,inventory,position,300)
-doAssert labels.queries.len==2 and labels.queries[0]["labelSide"].getStr=="east" and not labels.queries[1].hasKey("labelSide")
+doAssert labels.queries.len==2 and parseJson(toJson(labels.queries[0]))["labelSide"].getStr=="east" and not parseJson(toJson(labels.queries[1])).hasKey("labelSide")
 labels.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"oak_log","count":11}]}
 labels.answers[1]= %*{"ok":false,"error":"outside observation range"}
 let unknownLabel=finishObservation(labels,300)["containers"][0]
