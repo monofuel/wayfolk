@@ -46,19 +46,6 @@ local function setMode(m, text)
   status(text)
 end
 
--- Yielding: the chest the speaker means: the one they're looking at, or the
--- nearest chest within 8 blocks of them.
-local function findChest(p)
-  if p.look and p.look.block:find("chest") then return p.look end
-  local best, bestDist = nil, 8
-  for _, c in ipairs(findBlocks("chest", 24) or {}) do
-    local dx, dz = c.x + 0.5 - p.x, c.z + 0.5 - p.z
-    local d = math.sqrt(dx * dx + dz * dz)
-    if d <= bestDist then best, bestDist = c, d end
-  end
-  return best
-end
-
 local WOOD_PER_TRIP = 64
 local SKIP_TICKS = 20 * 60 * 5
 
@@ -72,26 +59,12 @@ local regrowth = {}
 -- most six unskipped columns per call. Returns forestry.inspect's tree.
 -- Columns in `unsupplied` lacked carried saplings earlier this round.
 local function pickTree(logs, pass, unsupplied)
-  local columns, order = {}, {}
-  for _, b in ipairs(logs) do
-    local key = b.x .. "," .. b.z
-    local c = columns[key]
-    if not c then
-      columns[key] = {x = b.x, y = b.y, z = b.z}
-      order[#order + 1] = key
-    elseif b.y < c.y then c.y = b.y end
-  end
-  local checked = 0
-  for _, key in ipairs(order) do
-    if (skipped[key] or 0) < tick and (not pass or regrowth[key] ~= pass) and not (unsupplied and unsupplied[key]) then
-      if checked >= 6 then return nil end
-      checked = checked + 1
-      local c = columns[key]
-      local tree, reason, grown = forestry.inspect(c.x, c.y, c.z, pass)
-      if tree then return tree end
-      if grown then regrowth[key] = pass else skipped[key] = tick + SKIP_TICKS end
-      log("skipping logs at " .. c.x .. " " .. c.y .. " " .. c.z .. ": " .. tostring(reason))
-    end
+  for _,candidate in ipairs(nativeWoodSearchColumns(logs,skipped,regrowth,unsupplied,pass,tick)) do
+    local c,key=candidate.cell,candidate.key
+    local tree,reason,grown=forestry.inspect(c.x,c.y,c.z,pass)
+    if tree then return tree end
+    if grown then regrowth[key]=pass else skipped[key]=tick+SKIP_TICKS end
+    log("skipping logs at "..c.x.." "..c.y.." "..c.z..": "..tostring(reason))
   end
   return nil
 end
@@ -100,17 +73,10 @@ end
 -- cut again on the same trip, including after a reload. A pending cut keeps
 -- its original pass, even across a clock reset.
 local function beginWoodPass()
-  local pass = memory.get("wood_pass")
-  local cut = forestry.pendingCut()
-  if cut then
-    if not pass or pass.id ~= cut.pass or pass.at > tick then
-      pass = {id = cut.pass, at = tick}
-      memory.set("wood_pass", pass)
-    end
-  elseif not pass or pass.at > tick or tick - pass.at > 12000 then
-    pass = {id = me.name .. ":" .. tick, at = tick}
-    memory.set("wood_pass", pass)
-  end
+  local retained=memory.get("wood_pass")
+  local cut=forestry.pendingCut()
+  local pass=nativeWoodPass(retained,cut and cut.pass,me.name,tick)
+  if not retained or retained.id~=pass.id or retained.at~=pass.at then memory.set("wood_pass",pass) end
   return pass.id
 end
 
@@ -137,24 +103,11 @@ local function chopRound(goal, pass, anchor, item)
       -- Protected building logs can dominate a short result too. A sparse
       -- result is local evidence, so try the same bounded nearby vantages
       -- instead of treating it as proof there are no reachable trees.
-      if moves >= 2 then break end
-      moves = moves + 1
-      local cx, cz = 0, 0
-      for _, b in ipairs(logs) do cx, cz = cx + b.x / #logs, cz + b.z / #logs end
-      local dx, dz = me.x - cx, me.z - cz
-      local d = math.max(0.001, math.sqrt(dx * dx + dz * dz))
-      local tx, tz = me.x + dx / d * 12, me.z + dz / d * 12
-      if #logs == 0 or d <= 0.001 then
-        local origin = anchor or me
-        tx, tz = origin.x + (moves == 1 and -16 or 0), origin.z + (moves == 2 and -16 or 0)
-      end
-      if anchor then
-        local ax, az = tx - anchor.x, tz - anchor.z
-        local ad = math.sqrt(ax * ax + az * az)
-        if ad > 20 then tx, tz = anchor.x + ax / ad * 20, anchor.z + az / ad * 20 end
-      end
+      moves=moves+1
+      local view=nativeWoodSearchViewpoint(logs,me,anchor,moves)
+      if not view then break end
       log("looking past built or protected logs for trees")
-      if not goTo(tx, tz, 2, 400) then
+      if not goTo(view.x,view.z,2,400) then
         log("the next bounded wood-search vantage is not reachable")
         break
       end
@@ -197,68 +150,6 @@ local function chopRound(goal, pass, anchor, item)
       ", planted " .. (ledger.planted or 0) .. ", replaced " .. (ledger.replaced or 0))
   end
   return gained or countItem(pattern) >= goal, supply
-end
-
-local function storeLogs(chest)
-  local held = countItem("_log$")
-  if held == 0 then return 0 end
-  depositInto(chest.x, chest.y, chest.z, "_log$")
-  local stored = held - countItem("_log$")
-  memory.set("logs_stored", (memory.get("logs_stored") or 0) + stored)
-  log("stored " .. stored .. " logs (" .. memory.get("logs_stored") .. " total)")
-  return stored
-end
-
--- Yielding: the wood job. Runs until cancelled: chop a load, store it, and
--- wander off to find more trees when the area is cleared.
-local function woodJob(p,requested)
-  local chest = memory.get("chest") or storage.chests("wood")[1]
-  if not chest or #storage.chests("tools")==0 then
-    storage.discoverLabels()
-    chest=chest or storage.chests("wood")[1]
-  end
-  if not chest and p and not requested then
-    local c = findChest(p)
-    if c then
-      chest = {x = c.x, y = c.y, z = c.z}
-      memory.set("chest", chest)
-    end
-  end
-  if not chest then
-    if not requested then memory.set("job", nil) end
-    return false,"I couldn't find usable shared Wood storage nearby"
-  end
-  memory.set("chest",chest)
-  jobs.plan({chest = chest})
-  local misses = 0
-  while true do
-    if not ensureAxe(chest) then return false,"I need a usable axe from shared supplies before felling trees" end
-    local pass = beginWoodPass()
-    forestry.finishCut()
-    if not forestry.pendingCut() then forestry.prepare(nil,pass) end
-    local found,supply = chopRound(countItem("_log$") + WOOD_PER_TRIP, pass, chest)
-    local held=countItem("_log$")
-    local stored=storeLogs(chest)
-    if requested and held>0 and stored==0 then return false,"I couldn't store the collected logs in Wood storage" end
-    forestry.stow()
-    memory.set("wood_pass", nil)
-    if found then
-      misses = 0
-    else
-      if requested then return false,supply or "I couldn't find another safe reachable tree to harvest" end
-      misses = misses + 1
-      if misses > 3 then
-        log("no reachable trees left nearby, resting")
-        waitTicks(20 * 60)
-        misses = 0
-      else
-        local angle = math.random() * 2 * math.pi
-        log("looking for trees further out")
-        goTo(chest.x + math.cos(angle) * 20, chest.z + math.sin(angle) * 20, 2, 400)
-      end
-    end
-    waitTicks(5)
-  end
 end
 
 -- The house plan: remembered, else a 7x7 plank house centred on the
@@ -534,7 +425,7 @@ local function tendTimber(target,logs)
   end
   local ok,why,stored=storage.stowWood(logItem)
   if not ok then return false,why end
-  local deficit=math.min(64,target-logs-stored)
+  local deficit=nativeWoodTripDeficit(target,logs,stored)
   if deficit>0 then
     local chests,reason=storage.destinations("wood")
     if not chests then return false,reason end
@@ -555,6 +446,21 @@ local function tendTimber(target,logs)
   ok,why=forestry.stow()
   if ok then memory.set("wood_pass",nil) end
   return ok,why
+end
+
+-- Older checkpoints keep their continuous forestry job, using the same
+-- observed supply, replanting and guarded deposit as normal timber upkeep.
+local function woodJob()
+  while memory.get("job")=="wood" do
+    local ok,reason=tendTimber(WOOD_PER_TRIP,0)
+    if not ok then
+      jobs.checkpoint({phase="resting",status=reason})
+      waitTicks(20*60)
+    else
+      waitTicks(5)
+    end
+  end
+  return true
 end
 
 local function runChore(choice, logs, timber)
@@ -2755,7 +2661,7 @@ jobs.shouldInterrupt = function(kind)
 end
 
 jobs.register("house", houseJob)
-jobs.register("wood", function(payload) return woodJob(payload.x and payload or nil) end)
+jobs.register("wood", woodJob)
 jobs.register("farm", farmJob)
 jobs.register("cleanup", function() return true end)
 jobs.register("homestead", homesteadJob)

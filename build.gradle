@@ -320,6 +320,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_ordinary_wood_upkeep/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_continuous_forestry/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_loaded_food_reserve/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {

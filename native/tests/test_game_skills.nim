@@ -29,6 +29,18 @@ assert(held.missing==2 and held.keepStored==0)
 local stored = nativePlantingSupply(0,2,2)
 assert(stored.missing==4 and stored.keepStored==2)
 assert(nativePlantingSupply(4,2,2).missing==0)
+local observedLogs={{x=4,y=70,z=8},{x=4,y=67,z=8},{x=5,y=67,z=8},
+  {x=6,y=67,z=8},{x=7,y=67,z=8},{x=8,y=67,z=8}}
+local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'},{['7,8']=true},'pass',100)
+assert(#columns==2 and columns[1].cell.y==67 and columns[2].key=='8,8')
+local view=nativeWoodSearchViewpoint({}, {x=9,z=9}, {x=10,z=11}, 2)
+assert(view.x==10 and view.z==-5 and nativeWoodSearchViewpoint({}, {x=9,z=9}, nil, 3)==nil)
+local towardOrigin=nativeWoodSearchViewpoint({{x=24,y=64,z=0}}, {x=12,z=0}, nil, 1)
+assert(towardOrigin.x==0 and towardOrigin.z==0)
+assert(nativeWoodTripDeficit(100,0,0)==64 and nativeWoodTripDeficit(64,26,8)==30 and nativeWoodTripDeficit(8,12,0)==0)
+assert(nativeWoodPass({id='old',at=50},nil,'Actor',100).id=='old')
+assert(nativeWoodPass({id='old',at=50},nil,'Actor',20).id=='Actor:20')
+assert(nativeWoodPass({id='old',at=50},'cut','Actor',20).id=='cut')
 local furnace = {input='raw_iron',output='iron_ingot',fuel='coal',remaining=3,inputRemaining=2,fuelCount=1,fuelRemaining=0,collected=1}
 local slots = {{slot=0,item='raw_iron',count=2,custom=false},{slot=2,item='iron_ingot',count=1,custom=false}}
 assert(nativeReadFieldFurnace(furnace,slots).problem=='')
