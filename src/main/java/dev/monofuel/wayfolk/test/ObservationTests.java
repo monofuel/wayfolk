@@ -4,11 +4,16 @@ import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.nim.Wayfolk;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -16,6 +21,45 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_villager_observation")
 @PrefixGameTestTemplate(false)
 public final class ObservationTests {
+    @GameTest(template = "empty16", batch = "loaded_count_aliases", timeoutTicks = 160)
+    public static void allStockToolsReadTheLoadedInventories(GameTestHelper h) {
+        String name = WayfolkTests.spawn(h, new BlockPos(3, 1, 3), "function update() end");
+        BlockPos left = new BlockPos(6, 1, 7);
+        BlockPos right = left.east();
+        var chest = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
+        h.setBlock(left, chest.setValue(ChestBlock.TYPE, ChestType.LEFT));
+        h.setBlock(right, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
+        var first = (ChestBlockEntity) h.getBlockEntity(left);
+        var second = (ChestBlockEntity) h.getBlockEntity(right);
+        first.setItem(0, new ItemStack(Items.DIAMOND, 11));
+        second.setItem(0, new ItemStack(Items.DIAMOND, 19));
+        var firstBefore = first.saveWithFullMetadata();
+        var secondBefore = second.saveWithFullMetadata();
+        String[] names = {"inspect_chests", "inspect_storage", "inspect_shared_storage"};
+        long[] tokens = new long[names.length];
+        String[] receipts = {"", "", ""};
+        h.runAfterDelay(10, () -> {
+            for (int i = 0; i < names.length; i++) {
+                String args = i == 0 ? "{\"item\":\"diamond\"}" : "{\"item\":\"diamond\",\"category\":\"food\"}";
+                tokens[i] = Wayfolk.devInspect(name, names[i], args);
+            }
+        });
+        h.succeedWhen(() -> {
+            for (int i = 0; i < tokens.length; i++) {
+                h.assertTrue(tokens[i] != 0, "stock probe has not started");
+                if (receipts[i].isEmpty()) receipts[i] = Wayfolk.devInspectResult(tokens[i]);
+                h.assertTrue(!receipts[i].isEmpty(), "waiting for stock probe " + names[i]);
+                var view = JsonParser.parseString(receipts[i]).getAsJsonObject();
+                h.assertTrue(view.get("ok").getAsBoolean() && view.get("complete").getAsBoolean()
+                    && view.getAsJsonObject("counts").get("diamond").getAsInt() == 30,
+                    names[i] + " did not count each physical inventory once: " + view);
+            }
+            h.assertTrue(firstBefore.equals(first.saveWithFullMetadata()) && secondBefore.equals(second.saveWithFullMetadata()),
+                "stock reads changed an ordinary chest");
+            Folks.despawn(h.getLevel().getServer(), name);
+        });
+    }
+
     @GameTest(template = "empty16", batch = "observation_reads", timeoutTicks = 240)
     public static void readsActualRecipeAndVisibleVillager(GameTestHelper h) {
         String name = "ObservationProbe";

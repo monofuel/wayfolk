@@ -46,7 +46,7 @@ proc definitions*(): seq[FunctionTool] =
       "Read nearby loaded villagers, their positions, professions and busy state. This observation does not open trading or generate offers.",
       [], []),
     functionTool("inspect_settlement",
-      "Read known buildings and their materials, entrances, road progress, storage labels and player-requested buildings. Registered labels describe organization. Distinguish requested materials and unfinished work from actual buildings.",
+      "Read known buildings and their materials, entrances, road progress, storage labels and player-requested buildings. Labels describe organization. Distinguish requested materials and unfinished work from actual buildings.",
       [], []),
     functionTool("lookup_recipe",
       "Answer a question about how an item is crafted or what ingredients it needs. Use the active recipe manager's layout and report the observed shape. Ingredient and output counts refer to one craft. A requested crafting action handles its own recipe and materials.",
@@ -96,43 +96,15 @@ proc respond*(request: ToolRequest, value: JsonNode) =
 proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
     recipient = "", turnKey = ""): JsonNode =
   ## Wait off the game thread for a tool receipt, with a fixed deadline.
-  ## `include_containers` selects the model's storage view; the game's complete
-  ## observation and developer inspection format are unchanged.
   if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
-  var queryArguments=arguments
-  var quantitiesOnly=false
-  if name in ["inspect_storage", ChestReadTool]:
-    let input=fromJson(arguments, JsonNode)
-    if input.kind==JObject:
-      let details=input{"include_containers"}
-      if details!=nil and details.kind!=JBool:
-        return %*{"ok":false,"complete":false,"error":"include_containers must be a boolean"}
-      quantitiesOnly=input{"item"}.getStr.len>0 and not details.getBool
-      if details!=nil: input.delete("include_containers")
-      queryArguments= $input
   inc sequence
   let deadline=getMonoTime().ticks+MaxToolWaitMs.int64*1_000_000
-  let request=ToolRequest(id:sequence,folk:folk,name:name,arguments:queryArguments,generation:generation,recipient:recipient,turnKey:turnKey,
+  let request=ToolRequest(id:sequence,folk:folk,name:name,arguments:arguments,generation:generation,recipient:recipient,turnKey:turnKey,
     deadline:if exchangeDeadline>0:min(deadline,exchangeDeadline) else:deadline)
   requests.send(request)
   while getMonoTime().ticks<request.deadline:
     let item=results.tryRecv()
     if item.dataAvailable and item.msg.id==request.id and item.msg.generation==generation:
-      result=fromJson(item.msg.text, JsonNode)
-      if quantitiesOnly and result.kind==JObject:
-        var limits=newJObject()
-        let containers=result{"containers"}
-        if not containers.isNil and containers.kind==JArray:
-          for container in containers:
-            let observed=container{"observed"}
-            if not observed.isNil and observed.kind==JBool and not observed.getBool:
-              let reason=container{"reason"}.getStr("the game did not return this container's contents")
-              limits[reason]= %(limits{reason}.getInt+1)
-        if limits.len>0: result["observation_limits"]=limits
-        # The complete developer observation stays unchanged on the game side.
-        # A quantity answer does not need container roles, labels or geometry.
-        for field in ["containers","unobserved_by_storage_category","storage_category_note"]:
-          if result.hasKey(field): result.delete(field)
-      return
+      return fromJson(item.msg.text, JsonNode)
     sleep(2)
   %*{"ok":false,"error":"the game did not return an observation in time","complete":false}

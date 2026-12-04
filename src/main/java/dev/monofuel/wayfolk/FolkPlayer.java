@@ -411,7 +411,6 @@ public class FolkPlayer extends ServerPlayer {
             if (kind.equals("inspectLoadedChests")) return LoadedChests.counts(this, request.get("item").getAsString()).toString();
             if (kind.equals("chestDestinations")) return LoadedChests.destinations(this).toString();
             BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
-            if (kind.equals("inspectSharedStorage")) return inspectSharedStorage(level, pos, request).toString();
             if (Math.abs((long)pos.getX()) > 30000000 || Math.abs((long)pos.getZ()) > 30000000
                     || level.isOutsideBuildHeight(pos) || pos.distSqr(blockPosition()) > 24 * 24 || !level.hasChunkAt(pos)) {
                 throw new IllegalArgumentException("block unavailable or outside observation range");
@@ -617,13 +616,6 @@ public class FolkPlayer extends ServerPlayer {
         return level.hasChunkAt(pos) ? level.getChunkSource().getChunkNow(pos.getX() >> 4, pos.getZ() >> 4) : null;
     }
 
-    private static JsonObject storageUnavailable(String status) {
-        JsonObject result = new JsonObject();
-        result.addProperty("ok", false);
-        result.addProperty("status", status);
-        return result;
-    }
-
     private static boolean protectedStorage(BaseContainerBlockEntity chest) {
         // getItem() would generate unopened loot. Read the saved markers first,
         // without opening a menu, emitting a lock error, or disclosing any NBT.
@@ -658,73 +650,6 @@ public class FolkPlayer extends ServerPlayer {
             || !expected.getAsJsonPrimitive().isString()) return false;
         var data = chest.getPersistentData();
         return data.hasUUID(STORAGE_ID) && data.getUUID(STORAGE_ID).toString().equals(expected.getAsString());
-    }
-
-    /** Read registered storage anchors supplied by Nim's observation queue, never by Lua or a model. */
-    private JsonObject inspectSharedStorage(ServerLevel level, BlockPos pos, JsonObject request) {
-        // Homestead registrations are only issued in the Overworld.
-        if (!level.dimension().equals(Level.OVERWORLD)) return storageUnavailable("unsupported_dimension");
-        if (!Level.isInSpawnableBounds(pos) || level.isOutsideBuildHeight(pos)) return storageUnavailable("invalid_position");
-        LevelChunk chunk = loadedChunk(level, pos);
-        if (chunk == null) return storageUnavailable("unloaded");
-        BlockState state = chunk.getBlockState(pos);
-        JsonObject result = new JsonObject();
-        result.addProperty("ok", true);
-        result.addProperty("block", BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
-        if (!isSharedChest(state)) return result;
-
-        if (!(chunk.getBlockEntity(pos) instanceof ChestBlockEntity first))
-            return storageUnavailable("missing_inventory");
-        if (!request.has("storageId")) return storageUnavailable("unverified_registration");
-        if (!matchesStorageId(first, request.get("storageId"))) return storageUnavailable("changed_registration");
-        if (protectedStorage(first)) return storageUnavailable("protected");
-        Container inventory = first;
-        ChestType type = state.getValue(ChestBlock.TYPE);
-        if (type != ChestType.SINGLE) {
-            Direction side = ChestBlock.getConnectedDirection(state);
-            var allowed = request.get("sharedPeerIds");
-            var peerId = allowed != null && allowed.isJsonObject() && allowed.getAsJsonObject().size() <= 4
-                ? allowed.getAsJsonObject().get(side.getName()) : null;
-            // A chest may have been joined to private storage after registration.
-            // Don't read any contents or label until both halves are authorized.
-            if (peerId == null) return storageUnavailable("unshared_peer");
-            BlockPos peer = pos.relative(side);
-            if (!Level.isInSpawnableBounds(peer)) return storageUnavailable("changed_peer");
-            LevelChunk peerChunk = loadedChunk(level, peer);
-            if (peerChunk == null) return storageUnavailable("unloaded");
-            BlockState other = peerChunk.getBlockState(peer);
-            if (!other.is(state.getBlock()) || other.getValue(ChestBlock.TYPE) == ChestType.SINGLE
-                || other.getValue(ChestBlock.TYPE) == type || other.getValue(ChestBlock.FACING) != state.getValue(ChestBlock.FACING)
-                || ChestBlock.getConnectedDirection(other) != side.getOpposite()) return storageUnavailable("changed_peer");
-            if (!(peerChunk.getBlockEntity(peer) instanceof ChestBlockEntity second))
-                return storageUnavailable("missing_inventory");
-            if (!matchesStorageId(second, peerId)) return storageUnavailable("changed_peer");
-            if (protectedStorage(second)) return storageUnavailable("protected");
-            inventory = type == ChestType.RIGHT ? new CompoundContainer(first, second) : new CompoundContainer(second, first);
-            JsonObject otherHalf = new JsonObject();
-            otherHalf.addProperty("x", peer.getX());
-            otherHalf.addProperty("y", peer.getY());
-            otherHalf.addProperty("z", peer.getZ());
-            result.add("chestPeer", otherHalf);
-        }
-        int size = inventory.getContainerSize();
-        if (size > Bridge.MAX_CONTAINER_SLOTS) return storageUnavailable("missing_inventory");
-        result.addProperty("containerSlots", size);
-        JsonArray items = new JsonArray();
-        for (int i = 0; i < size; i++) {
-            ItemStack stack = inventory.getItem(i);
-            if (stack.isEmpty()) continue;
-            JsonObject entry = new JsonObject();
-            entry.addProperty("item", BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath());
-            entry.addProperty("count", stack.getCount());
-            items.add(entry);
-        }
-        result.add("items", items);
-        result.addProperty("storageId", request.get("storageId").getAsString());
-        var labelSide = request.get("labelSide");
-        if (labelSide != null && labelSide.isJsonPrimitive() && labelSide.getAsJsonPrimitive().isString())
-            LoadedChests.addLabel(result, level, pos, Direction.byName(labelSide.getAsString()));
-        return result;
     }
 
     /** Vanilla digging tools, lowest tier first, checked against an observed block. */

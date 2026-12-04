@@ -21,10 +21,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.ChestBlock;
-import net.minecraft.world.level.block.WallSignBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntity;
-import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -33,18 +31,6 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_loaded_storage")
 @PrefixGameTestTemplate(false)
 public class LoadedSharedStorageTests {
-    @GameTest(template = "empty64x16")
-    public static void coordinateOnlyTagsDoNotExposeChestContents(GameTestHelper h) {
-        var level = h.getLevel();
-        var folk = new FolkPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "LegacyProbe"));
-        BlockPos at = new BlockPos(3, 1, 4);
-        h.setBlock(at, Blocks.CHEST);
-        ((Container) h.getBlockEntity(at)).setItem(0, new ItemStack(Items.DIAMOND, 17));
-        var shared = read(folk, "inspectSharedStorage", h.absolutePos(at), "");
-        h.assertTrue(!shared.has("items"), "a coordinate-only registration exposed an unidentified chest: " + shared);
-        h.succeed();
-    }
-
     @GameTest(template = "empty64x16")
     public static void passiveViewCannotOpenUnopenedLoot(GameTestHelper h) {
         var level = h.getLevel();
@@ -89,9 +75,6 @@ public class LoadedSharedStorageTests {
         var replacement = (ChestBlockEntity) h.getBlockEntity(at);
         replacement.setItem(0, new ItemStack(Items.BREAD, 17));
         h.assertTrue(!id.equals(FolkPlayer.observeStorageId(level, p)), "replacement inherited the original ID");
-        var refused = read(folk, "inspectSharedStorage", p, binding);
-        h.assertTrue(!refused.has("items") && "changed_registration".equals(refused.get("status").getAsString()),
-            "replacement leaked through the registered stock read: " + refused);
         h.assertTrue(!read(folk, "inspect", p, binding).has("items"), "replacement leaked through exact slot inspection");
         var transfer = read(folk, "interact", p, """
             ,"action":"transfer","direction":"withdraw","item":"bread","slot":0,"count":17,
@@ -101,120 +84,6 @@ public class LoadedSharedStorageTests {
                     && replacement.getItem(0).getCount() == 17 && folk.getInventory().isEmpty(),
             "the exact operation did not refuse the reachable replacement: " + transfer);
         h.succeed();
-    }
-
-    @GameTest(template = "empty64x16")
-    public static void distantReadChecksLoadedChestsAndRegisteredPeers(GameTestHelper h) {
-        if (!(h.getLevel().getServer() instanceof GameTestServer))
-            throw new IllegalStateException("isolated world only");
-        var level = h.getLevel();
-        var folk = new FolkPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "StorageProbe"));
-        BlockPos start = h.absolutePos(new BlockPos(4, 1, 5));
-        folk.setPos(start.getX() + 0.5, start.getY(), start.getZ() + 0.5);
-        BlockPos left = new BlockPos(40, 1, 5), right = left.east(), barrel = new BlockPos(44, 1, 5);
-        var chest = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
-        h.setBlock(left, chest.setValue(ChestBlock.TYPE, ChestType.LEFT));
-        h.setBlock(right, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
-        h.setBlock(barrel, Blocks.BARREL);
-        var leftItems = (Container) h.getBlockEntity(left);
-        var rightItems = (Container) h.getBlockEntity(right);
-        leftItems.setItem(0, new ItemStack(Items.WHEAT, 7));
-        rightItems.setItem(0, new ItemStack(Items.WHEAT, 9));
-        ((Container) h.getBlockEntity(barrel)).setItem(0, new ItemStack(Items.WHEAT, 64));
-        h.setBlock(left.north(), Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(WallSignBlock.FACING, Direction.NORTH));
-        var sign = (SignBlockEntity) h.getBlockEntity(left.north());
-        sign.setText(sign.getFrontText().setMessage(0, Component.literal("Bulk wheat")), true);
-        sign.setText(sign.getBackText().setMessage(0, Component.literal("Private note")), false);
-
-        BlockPos a = h.absolutePos(left), b = h.absolutePos(right), unloaded = a.offset(1_000_000, 0, 0);
-        h.assertTrue(a.distSqr(start) > 24 * 24 && level.hasChunkAt(a) && !level.hasChunkAt(unloaded),
-            "fixture needs a loaded chest outside observation range and a genuinely unloaded chunk");
-        var aId = FolkPlayer.observeStorageId(level, a);
-        var bId = FolkPlayer.observeStorageId(level, b);
-        String pairGuard = binding(aId) + ",\"sharedPeerIds\":{\"east\":\"" + bId + "\"},\"labelSide\":\"north\"";
-        JsonObject shared = read(folk, "inspectSharedStorage", a, pairGuard);
-        h.assertTrue(shared.has("items") && shared.getAsJsonArray("items").size() == 2
-            && shared.get("containerSlots").getAsInt() == 54 && shared.has("chestPeer"), "distant shared pair was not read: " + shared);
-        h.assertTrue(shared.get("chestLabel").getAsString().equals("Bulk wheat") && !shared.toString().contains("Private note"),
-            "distant attached front label was not isolated: " + shared);
-        JsonObject peer = read(folk, "inspectSharedStorage", b, binding(bId) + ",\"sharedPeerIds\":{\"west\":\"" + aId + "\"}");
-        h.assertTrue(shared.get("items").equals(peer.get("items")), "paired inventory differed depending on the queried lid");
-
-        JsonObject unshared = read(folk, "inspectSharedStorage", a, binding(aId));
-        h.assertTrue("unshared_peer".equals(unshared.get("status").getAsString()) && !unshared.has("items") && !unshared.has("chestPeer"),
-            "reading one registered half returned unregistered peer evidence: " + unshared);
-        var rightChest = (ChestBlockEntity) rightItems;
-        rightChest.setLootTable(ResourceLocation.tryParse("minecraft:chests/simple_dungeon"), 42L);
-        var protectedPeer = read(folk, "inspectSharedStorage", a, pairGuard);
-        h.assertTrue("protected".equals(protectedPeer.get("status").getAsString()) && !protectedPeer.has("items")
-            && !protectedPeer.has("chestLabel") && FolkPlayer.containerAt(level, a) == null
-            && rightChest.saveWithoutMetadata().contains("LootTable"), "registered pairing bypassed unopened loot: " + protectedPeer);
-        rightChest.setLootTable(null, 0L);
-        JsonObject replaced = read(folk, "inspectSharedStorage", h.absolutePos(barrel), "");
-        h.assertTrue("barrel".equals(replaced.get("block").getAsString()) && !replaced.has("items"),
-            "replacement container leaked inventory: " + replaced);
-        JsonObject absent = read(folk, "inspectSharedStorage", unloaded, "");
-        h.assertTrue("unloaded".equals(absent.get("status").getAsString()) && !level.hasChunkAt(unloaded),
-            "unloaded remembered chest was not rejected without loading: " + absent);
-        h.assertTrue(!read(folk, "inspect", a, "").get("ok").getAsBoolean(), "generic inspect bypassed 24-block guard");
-        h.assertTrue(!read(folk, "interact", a, ",\"action\":\"transfer\"").get("ok").getAsBoolean(),
-            "a distant gameplay interaction bypassed reach");
-        h.assertTrue(leftItems.getItem(0).getCount() == 7 && rightItems.getItem(0).getCount() == 9,
-            "the read changed either chest inventory");
-        h.setBlock(right, Blocks.AIR);
-        h.setBlock(right, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
-        h.setBlock(left, chest.setValue(ChestBlock.TYPE, ChestType.LEFT));
-        ((Container) h.getBlockEntity(right)).setItem(0, new ItemStack(Items.DIAMOND, 19));
-        var changedPeer = read(folk, "inspectSharedStorage", a, pairGuard);
-        h.assertTrue("changed_peer".equals(changedPeer.get("status").getAsString()) && !changedPeer.has("items")
-            && !changedPeer.has("chestPeer") && !changedPeer.has("chestLabel"), "a replacement peer leaked data: " + changedPeer);
-        h.succeed();
-    }
-
-    @GameTest(template = "empty64x16")
-    public static void legacyStockReadDoesNotDiscloseAnUnverifiedHalf(GameTestHelper h) {
-        if (!(h.getLevel().getServer() instanceof GameTestServer)) throw new IllegalStateException("isolated world only");
-        BlockPos left = new BlockPos(3, 1, 4), right = left.east();
-        var chest = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
-        h.setBlock(left, chest.setValue(ChestBlock.TYPE, ChestType.LEFT));
-        h.setBlock(right, chest.setValue(ChestBlock.TYPE, ChestType.RIGHT));
-        ((Container) h.getBlockEntity(right)).setItem(0, new ItemStack(Items.DIAMOND, 19));
-        String name = "Pair" + Long.toString(System.nanoTime(), 36);
-        h.assertTrue(Folks.spawn(h.getLevel().getServer(), name), "could not spawn the stock fixture");
-        Vec3 start = Vec3.atBottomCenterOf(h.absolutePos(left.south(2)));
-        Folks.get(name).setPos(start.x, start.y, start.z);
-        String registered = luaPos(h, left);
-        BlockPos unverified = h.absolutePos(right);
-        var readTokens = new long[2];
-        h.runAfterDelay(3, () -> {
-            String result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
-                storage.register('food',%s)
-                storage.register('wood',{x=%d,y=%d,z=%d})
-                return true
-                """.formatted(registered, unverified.getX(), unverified.getY(), unverified.getZ()));
-            h.assertTrue("true".equals(result), "failed to set up storage registry: " + result);
-            for (int i = 0; i < readTokens.length; i++) {
-                readTokens[i] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name,
-                    i == 0 ? "inspect_storage" : "inspect_shared_storage", "{\"category\":\"food\",\"item\":\"diamond\"}");
-            }
-        });
-        var seen = new JsonObject[2];
-        h.succeedWhen(() -> {
-            for (int i = 0; i < readTokens.length; i++) {
-                if (seen[i] == null && readTokens[i] != 0) {
-                    String raw = dev.monofuel.wayfolk.nim.Wayfolk.devInspectResult(readTokens[i]);
-                    if (!raw.isEmpty()) seen[i] = JsonParser.parseString(raw).getAsJsonObject();
-                }
-            }
-            for (var evidence : seen) {
-                h.assertTrue(evidence != null, "waiting on the stock observation");
-                h.assertTrue(!evidence.get("complete").getAsBoolean() && evidence.get("counts").isJsonNull()
-                    && !evidence.getAsJsonObject("known_counts").has("diamond")
-                    && evidence.getAsJsonArray("containers").get(0).getAsJsonObject().get("reason").getAsString().contains("not registered"),
-                    "an unverified peer was disclosed or treated as empty: " + evidence);
-            }
-            Folks.despawn(h.getLevel().getServer(), name);
-        });
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 200, batch = "ordinary_chest_count")
@@ -301,7 +170,7 @@ public class LoadedSharedStorageTests {
         });
     }
 
-    @GameTest(template = "empty64x16", timeoutTicks = 1200)
+    @GameTest(template = "empty64x16", timeoutTicks = 1200, batch = "requested_food_merge")
     public static void acceptedFoodJobWalksAndVerifiesAnExactMerge(GameTestHelper h) {
         if (!(h.getLevel().getServer() instanceof GameTestServer))
             throw new IllegalStateException("isolated world only");
@@ -343,9 +212,9 @@ public class LoadedSharedStorageTests {
             String raw = dev.monofuel.wayfolk.nim.Wayfolk.devInspectResult(readToken[0]);
             if (raw.isEmpty()) return;
             JsonObject observed = JsonParser.parseString(raw).getAsJsonObject();
-            h.assertTrue(observed.get("complete").getAsBoolean() && observed.get("observed_containers").getAsInt() == 3
-                && observed.getAsJsonObject("counts").get("bread").getAsInt() == 62,
-                "Nim/Forge observation missed the distant chest or counted private bread: " + observed);
+            h.assertTrue(observed.get("complete").getAsBoolean()
+                && observed.getAsJsonObject("counts").get("bread").getAsInt() == 67,
+                "the loaded count omitted bread outside the job: " + observed);
             var result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
                 local a,b=%s,%s
                 memory.set('requests',{{id=1,kind='consolidate_food',status='queued',sender='Alice',locations={a,b}}})

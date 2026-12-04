@@ -93,30 +93,19 @@ public class StorageDiscoveryTests {
             var result = JsonParser.parseString(raw).getAsJsonObject();
             h.assertTrue(result.get("ok").getAsBoolean() && result.get("complete").getAsBoolean(),
                 "storage inspection did not complete");
-            var containers = result.getAsJsonArray("containers");
-            h.assertTrue(containers.size() == 3
-                && containers.get(0).getAsJsonObject().get("total_slots").getAsInt() == 54
-                && containers.get(1).getAsJsonObject().get("total_slots").getAsInt() == 54
-                && containers.get(2).getAsJsonObject().get("total_slots").getAsInt() == 27,
-                "fixture must observe both physical lids plus a distinct single chest");
             int total = result.getAsJsonObject("counts").get("wheat").getAsInt();
-            h.assertTrue(total == 32, "double-chest lids inflated shared wheat to " + total);
-            h.assertTrue(result.get("observed_containers").getAsInt() == 2,
-                "the two lids did not resolve to one observed container");
-            h.assertTrue(containers.get(0).getAsJsonObject().get("label").getAsString().equals("Food East")
-                && containers.get(1).getAsJsonObject().get("label").getAsString().equals("Food West"),
-                "both registered front labels must remain visible");
+            h.assertTrue(total == 96, "the loaded read did not count four ordinary inventories exactly: " + total);
             h.assertTrue(leftItems.getItem(0).getCount() == 7 && rightItems.getItem(0).getCount() == 9
                 && singleItems.getItem(0).getCount() == 16 && privateItems.getItem(0).getCount() == 64,
                 "the read changed contents or private stock");
-            System.out.println("PASS one double chest plus one distinct single counted once, 32 wheat, private64 unchanged");
+            System.out.println("PASS 96 wheat from both halves and both singles, all slots unchanged");
             token[0] = 0;
             checkedRead[0] = true;
         });
     }
 
     @GameTest(template="empty16",batch="storage_label_observation",timeoutTicks=160)
-    public static void sharedStorageReadsCurrentAttachedLabel(GameTestHelper h) {
+    public static void readsCurrentAttachedLabelWithoutRegistration(GameTestHelper h) {
         BlockPos chest = new BlockPos(3, 1, 3);
         BlockPos other = new BlockPos(7, 1, 3);
         h.setBlock(chest, Blocks.CHEST);
@@ -132,48 +121,51 @@ public class StorageDiscoveryTests {
         unrelated.setText(unrelated.getFrontText().setMessage(0, Component.literal("Notice board")), true);
         BlockPos a = h.absolutePos(chest), b = h.absolutePos(other);
         String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 2), "function update() end");
-        String memory = """
-            memory.set('storage',{food={{x=%d,y=%d,z=%d},{x=%d,y=%d,z=%d}}})
-            memory.set('storage_signs',{['%d,%d,%d']={x=%d,y=%d,z=%d},['%d,%d,%d']={x=%d,y=%d,z=%d}})
-            """.formatted(a.getX(),a.getY(),a.getZ(),b.getX(),b.getY(),b.getZ(),
-                a.getX(),a.getY(),a.getZ(),a.getX(),a.getY(),a.getZ()-1,
-                b.getX(),b.getY(),b.getZ(),b.getX()+1,b.getY(),b.getZ());
-        long[] token = {0};
+        String request = """
+            memory.set('fixture_labels',nil)
+            local pending = query.chestDestinations()
+            function on_query(id,reply)
+              if id == pending then memory.set('fixture_labels', reply) end
+            end
+            """;
+        String labels = """
+            local food, neighbor
+            local reply = memory.get('fixture_labels')
+            if not reply or not reply.ok then return 'pending' end
+            for _,chest in ipairs(reply.chests) do
+              if chest.x == %d and chest.y == %d and chest.z == %d then
+                food = chest.labels[1] or ''
+              elseif chest.x == %d and chest.y == %d and chest.z == %d then
+                neighbor = chest.labels[1] or ''
+              end
+            end
+            return tostring(food)..'|'..tostring(neighbor)
+            """.formatted(a.getX(), a.getY(), a.getZ(), b.getX(), b.getY(), b.getZ());
         int[] phase = {0};
-        String args = "{\"category\":\"food\",\"item\":\"\"}";
+        boolean[] sent = {false};
         h.runAfterDelay(3, () -> {
-            h.assertTrue("true".equals(WayfolkTests.lua(name,memory + "\nreturn true")),
-                "the fixture could not register both shared chests");
-            token[0] = Wayfolk.devInspect(name, "inspect_storage", args);
+            WayfolkTests.lua(name, request);
+            sent[0] = true;
         });
         h.onEachTick(() -> {
-            if (token[0] == 0) return;
-            String observed = Wayfolk.devInspectResult(token[0]);
-            if (observed.isEmpty()) return;
-            var read = JsonParser.parseString(observed).getAsJsonObject();
-            h.assertTrue(read.get("ok").getAsBoolean() && read.has("containers"), "storage read did not complete: " + observed);
-            var containers = read.getAsJsonArray("containers");
-            var food = containers.get(0).getAsJsonObject();
-            var neighbor = containers.get(1).getAsJsonObject();
-            if (phase[0] < 2) {
-                String expected = phase[0] == 0 ? "Food & Seeds" : "Dry grain";
-                h.assertTrue(food.has("label_observed") && food.get("label_observed").getAsBoolean()
-                        && !food.get("label").isJsonNull() && food.get("label").getAsString().equals(expected),
-                    "storage observation did not return the complete attached front label: " + food.get("label"));
-            } else {
-                h.assertTrue(!food.get("label_observed").getAsBoolean() && food.get("label").isJsonNull(),
-                    "an oversized front label was returned as an observed title");
-            }
-            h.assertTrue(neighbor.get("label_observed").getAsBoolean() && neighbor.get("label").isJsonNull(),
-                "a wall sign mounted elsewhere was treated as a chest label");
-            h.assertTrue(food.getAsJsonObject("items").get("wheat").getAsInt() == 11,
-                "observing the label changed ordinary storage evidence");
+            if (!sent[0] || phase[0] == 3) return;
+            String observed = WayfolkTests.lua(name, labels);
+            if (observed.equals("pending")) return;
+            String expected = switch (phase[0]) {
+                case 0 -> "Food & Seeds";
+                case 1 -> "Dry grain";
+                default -> "";
+            };
+            h.assertTrue(observed.equals(expected + "|"),
+                "attached front or unrelated sign was observed incorrectly: " + observed);
+            h.assertTrue(((Container) h.getBlockEntity(chest)).getItem(0).getCount() == 11,
+                "observing the label changed the actual chest inventory");
             if (phase[0] == 2) {
                 h.assertTrue(label.getBackText().getMessage(0, false).getString().equals("Back note")
                     && unrelated.getFrontText().getMessage(0, false).getString().equals("Notice board"),
                     "reading storage labels changed a player sign");
                 System.out.println("PASS complete multiline chest front labels, cross-chest attachment, back isolation and whole-label limit");
-                token[0] = 0;
+                phase[0] = 3;
                 Folks.despawn(h.getLevel().getServer(),name);
                 h.succeed();
             } else {
@@ -187,7 +179,7 @@ public class StorageDiscoveryTests {
                 label.setText(text, true);
                 label.setChanged();
                 phase[0]++;
-                token[0] = Wayfolk.devInspect(name, "inspect_storage", args);
+                WayfolkTests.lua(name, request);
             }
         });
     }

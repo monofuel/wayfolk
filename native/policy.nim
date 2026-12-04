@@ -1559,7 +1559,7 @@ proc processChatTools() =
       inc nextQueryId
       let index=observation.cursor
       withLock eventLock:
-        let kind=if observation.itemValidation and index==observation.queries.high: "recipe" else: observation.queryKind
+        let kind = observation.queryKind(index)
         queries.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: toJson(observation.queries[index]))
         outstanding[id]=observation.request.folk
       chatQueryIds[id]=(observation,index)

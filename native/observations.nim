@@ -1,441 +1,119 @@
+## Dispatch typed read-only observations to Minecraft and encode their replies.
+
 import
-  std/[json, options, sequtils, sets, strutils, tables],
+  std/[json, options, strutils],
   jsony,
   chattools,
-  observations/[actor_status, arguments, farms, loaded_chests, queries, recipes, villagers]
+  observations/[actor_status, arguments, farms, loaded_chests, queries, recipes, settlement, villagers]
 
 export actor_status, queries
 
 type
+  ObservationKind = enum
+    obStock, obFarm, obRecipe, obVillagers, obSelf, obSettlement
+
   Observation* = ref object
     request*: ToolRequest
-    queryKind*: string
-    context*: JsonNode
     queries*: seq[ObservationQuery]
-    answers*, locations*: seq[JsonNode]
     cursor*, waiting*: int
-    itemValidation*: bool
-    includeLayout: bool
-    loaded: Option[LoadedChestRead]
-    farm: Option[FarmRead]
-    recipe: RecipeRead
-    villagers: VillagerRead
-    self: ActorStatus
+    case kind: ObservationKind
+    of obStock:
+      itemValidation*: bool
+      stock: LoadedChestRead
+    of obFarm: farm: FarmRead
+    of obRecipe:
+      includeLayout: bool
+      recipe: RecipeRead
+    of obVillagers: villagers: VillagerRead
+    of obSelf: self: ActorStatus
+    of obSettlement: settlement: SettlementRead
 
-const Categories = ["wood","stone","food","tools","metals","inbox"]
-const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
-const PickaxeIds = ["wooden_pickaxe","stone_pickaxe","iron_pickaxe","golden_pickaxe","diamond_pickaxe","netherite_pickaxe"]
+proc selectItem(name: string): ObservationQuery =
+  ## Use the same item field in the inventory and recipe adapters.
+  ObservationQuery(kind: oqItem, item: InspectItem(item: name))
 
-const ChestSides = [("east",1,0),("west",-1,0),("south",0,1),("north",0,-1)]
-
-proc field(node: JsonNode, key: string): JsonNode =
-  ## Read optional remembered data without converting absence into zero.
-  if node!=nil and node.kind==JObject and node.hasKey(key): node[key]
-  else: newJNull()
-
-proc storageIdentity(node: JsonNode): string =
-  ## Validate the identity format in older saved custody observations.
-  let id=node{"storageId"}.getStr
-  if id.len!=36: return ""
-  for i,c in id:
-    if i in [8,13,18,23]:
-      if c!='-': return ""
-    elif c notin {'0'..'9','a'..'f'}: return ""
-  id
-
-proc positionKey(node: JsonNode): string =
-  for axis in ["x","y","z"]:
-    if node.field(axis).kind!=JInt: return ""
-  $node["x"].getInt & "," & $node["y"].getInt & "," & $node["z"].getInt
-
-
-proc observedChest(answer: JsonNode): bool =
-  answer.field("ok").getBool and answer.field("block").getStr in ["chest","trapped_chest"] and
-    answer.field("items").kind==JArray
-
-proc addLocation(observation: Observation, location: JsonNode) =
-  ## Schedule one bounded block read and retain its source metadata.
-  for axis in ["x","y","z"]:
-    if location.field(axis).kind!=JInt: raise newException(ValueError,"remembered location has no integer " & axis)
-  let cell = InspectBlock(x: location["x"].getInt, y: location["y"].getInt, z: location["z"].getInt)
-  if cell.x notin -30_000_000..30_000_000 or cell.z notin -30_000_000..30_000_000 or cell.y notin -64..319:
-    raise newException(ValueError,"remembered location is outside the Minecraft world")
-  observation.queries.add ObservationQuery(kind: oqBlock, cell: cell)
-  observation.answers.add newJNull()
-  observation.locations.add location
-
-proc addStorageLocation(observation: Observation, location, recordedSigns: JsonNode) =
-  ## Attach saved label and identity metadata for a developer storage read.
-  if observation.queries.len>=32: raise newException(ValueError,"too many remembered storage anchors")
-  observation.addLocation(location)
-  template chest: untyped = observation.queries[^1].cell
-  let id = storageIdentity(location)
-  if id != "": chest.storageId = some(id)
-  let sign = recordedSigns.field(chest.position.positionKey)
-  if ["x","y","z"].allIt(sign.field(it).kind==JInt) and sign["y"].getInt == chest.y:
-    for (side, dx, dz) in ChestSides:
-      if sign["x"].getBiggestInt == chest.x + dx and sign["z"].getBiggestInt == chest.z + dz:
-        chest.labelSide = some(side)
-        break
+proc storageItem(arguments: StorageReadArguments): string =
+  ## Normalize ordinary spellings while checking Minecraft item IDs exactly.
+  if arguments.item.isNone:
+    raise newException(ValueError, "storage requires an exact item string")
+  result = arguments.item.get().strip().toLowerAscii().replace(" ", "_")
+  result.removePrefix("minecraft:")
+  case result
+  of "sugarcane": result = "sugar_cane"
+  of "pickaxe": result = "pickaxes"
+  of "seed": result = "seeds"
+  else: discard
+  if result.len > 128 or not result.allCharsInSet({'a'..'z','0'..'9','_'}):
+    raise newException(ValueError, "item must be an exact Minecraft item identifier")
 
 proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSnapshot, tick: int64): Observation =
-  ## Build a read plan from remembered anchors and the current game snapshot.
-  if request.name notin StorageReads and request.name != "lookup_recipe":
-    discard fromJson(request.arguments, NoReadArguments)
-  result = Observation(request: request, queryKind: "inspect")
-  if request.name in ["inspect_storage", "inspect_shared_storage", "inspect_settlement"]:
-    result.context = %*{"ok":true,"observed_at_tick":tick,"minecraft_version":"1.20.1"}
+  ## Plan a read using the current snapshot and, where relevant, remembered sites.
   case request.name
+  of "inspect_storage", "inspect_shared_storage", ChestReadTool:
+    let item = storageItem(fromJson(request.arguments, StorageReadArguments))
+    let validate = item notin ["", "pickaxes", "seeds"]
+    result = Observation(kind: obStock, request: request, stock: LoadedChestRead(item: item),
+      itemValidation: validate, queries: @[selectItem(item)])
+    if validate: result.queries.add selectItem(item)
   of "lookup_recipe":
     let arguments = fromJson(request.arguments, RecipeReadArguments)
-    # Existing direct callers retain their complete recipe observation.
-    result.includeLayout = Option[bool](arguments.include_layout).get(true)
-    if arguments.item.isNone: raise newException(ValueError,"recipe lookup requires an exact item string")
-    var item = arguments.item.get
-    if item.startsWith("minecraft:"): item=item[10..^1]
-    if item.len notin 1..128 or item.anyIt(it notin {'a'..'z','0'..'9','_'}):
-      raise newException(ValueError,"item must be an exact vanilla Minecraft item identifier")
-    result.queryKind="recipe"
-    result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
-  of "inspect_storage","inspect_shared_storage",ChestReadTool:
-    result.queryKind="inspectSharedStorage"
-    let arguments = fromJson(request.arguments, StorageReadArguments)
-    if arguments.item.isNone:
-      raise newException(ValueError,"storage requires an exact item string")
-    let category = Option[string](arguments.category).get("all")
-    if category!="all" and category notin Categories: raise newException(ValueError,"unknown storage category")
-    var item = arguments.item.get.strip.toLowerAscii
-    if item.startsWith("minecraft:"): item=item[10..^1]
-    item=item.replace(" ","_")
-    if item=="sugarcane": item="sugar_cane"
-    let groupRead=request.name in [ChestReadTool,"inspect_shared_storage"]
-    if groupRead and item=="pickaxe": item="pickaxes"
-    if item.len>128 or (item!="" and item.anyIt(it notin {'a'..'z','0'..'9','_'})):
-      raise newException(ValueError,"item must be an exact Minecraft item identifier")
-    if request.name==ChestReadTool:
-      if category!="all": raise newException(ValueError,"inspect_chests counts all loaded chests; omit category")
-      result.queryKind="inspectLoadedChests"
-      result.loaded = some(LoadedChestRead(item: item))
-      result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
-      if item notin ["","pickaxes","seeds"]:
-        result.itemValidation=true
-        result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
-      return
-    result.context["item"] = %item
-    var seen=initHashSet[string]()
-    let registry=memory.field("storage")
-    let shared=memory.field("shared_storage")
-    let recordedSigns=memory.field("storage_signs")
-    for current in Categories:
-      if category!="all" and current!=category: continue
-      let locations=registry.field(current)
-      if locations.kind==JArray:
-        for location in locations:
-          let key=positionKey(location)
-          if key notin seen:
-            seen.incl key
-            let tagged=location.copy()
-            tagged["category"]= %current
-            let dropOff=memory.field("drop_off")
-            if dropOff.field("state").getStr=="complete" and
-                ["x","y","z"].allIt(dropOff.field(it).kind==JInt and dropOff[it]==tagged.field(it)):
-              tagged["purpose"]= %"Drop Off"
-            result.addStorageLocation(tagged,recordedSigns)
-    if shared.kind==JArray:
-      for location in shared:
-        let key=positionKey(location)
-        if key notin seen:
-          seen.incl key
-          let tagged=location.copy()
-          tagged["category"]= %"shared"
-          result.addStorageLocation(tagged,recordedSigns)
-    # The selected category limits visits, not authorization of a joined half.
-    # A coordinate-only neighbor (or any conflicting identity) isn't authorization.
-    var authorized=initTable[string,string]()
-    var conflicts=initHashSet[string]()
-    proc addIdentity(location: JsonNode) =
-      let key=positionKey(location)
-      let id=storageIdentity(location)
-      if key=="" or id=="": return
-      if authorized.hasKey(key) and authorized[key]!=id: conflicts.incl key
-      else: authorized[key]=id
-    for current in Categories:
-      let locations=registry.field(current)
-      if locations.kind==JArray:
-        for location in locations: addIdentity(location)
-    if shared.kind==JArray:
-      for location in shared: addIdentity(location)
-    for query in result.queries.mitems:
-      if query.cell.position.positionKey in conflicts: query.cell.storageId = none(string)
-      let cell = query.cell
-      var allowed: Table[string, string]
-      for (side,dx,dz) in ChestSides:
-        let key = BlockPosition(x: cell.x + dx, y: cell.y, z: cell.z + dz).positionKey
-        if key in authorized and key notin conflicts: allowed[side] = authorized[key]
-      if allowed.len > 0: query.cell.sharedPeerIds = some(allowed)
-    if result.queries.len==0: result.context= %*{"ok":false,"complete":false,"error":"no shared storage locations are remembered"}
-    elif item!="" and not (groupRead and item=="pickaxes"):
-      # Reuse the live recipe query's registry check, including non-craftable
-      # items. A syntactically valid unknown name must never become zero stock.
-      result.itemValidation=true
-      result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
-      result.answers.add newJNull()
+    if arguments.item.isNone: raise newException(ValueError, "recipe lookup requires an exact item string")
+    var item = arguments.item.get()
+    item.removePrefix("minecraft:")
+    if item.len notin 1..128 or not item.allCharsInSet({'a'..'z','0'..'9','_'}):
+      raise newException(ValueError, "item must be an exact vanilla Minecraft item identifier")
+    result = Observation(kind: obRecipe, request: request, queries: @[selectItem(item)],
+      includeLayout: Option[bool](arguments.include_layout).get(true))
   of "inspect_farm":
+    discard fromJson(request.arguments, NoReadArguments)
     let farm = farmRead(fromJson($memory, FarmMemory))
+    result = Observation(kind: obFarm, request: request, farm: farm)
     for p in farm.positions:
-      result.queries.add ObservationQuery(kind: oqBlock, cell: InspectBlock(x: p.x, y: p.y, z: p.z))
-    result.farm = some(farm)
+      result.queries.add ObservationQuery(kind: oqBlock, cell: p)
   of "inspect_villagers":
-    result.queryKind="villagers"
-    result.queries.add ObservationQuery(kind: oqVillagers)
+    discard fromJson(request.arguments, NoReadArguments)
+    result = Observation(kind: obVillagers, request: request, queries: @[ObservationQuery(kind: oqVillagers)])
   of "inspect_self":
-    result.self = actorStatus(memory, snapshot, request.folk, request.recipient, tick)
+    discard fromJson(request.arguments, NoReadArguments)
+    result = Observation(kind: obSelf, request: request,
+      self: actorStatus(memory, snapshot, request.folk, request.recipient, tick))
   of "inspect_settlement":
-    let settlement=memory.field("settlement")
-    var buildings=newJArray()
-    let remembered=settlement.field("buildings")
-    if remembered.kind==JObject:
-      for id,building in remembered:
-        # A built shell uses the plan's explicit material, else its planks. An
-        # adopted existing building's plan is not evidence of its blocks: null.
-        let plan=if building.field("state").getStr in ["shell","complete"]: building.field("plan") else: newJNull()
-        let shell=if plan.field("material").kind==JString: plan["material"]
-          elif plan.field("planks").kind==JString: plan["planks"] else: newJNull()
-        buildings.add %*{"id":id,"purpose":building.field("purpose"),"state":building.field("state"),
-          "shell_material":shell,"entrance":building.field("entrance")}
-    result.context["buildings"]=buildings
-    # Newest human request receipts visible on this channel: a requested material is
-    # not a built one, and placed chests are not registry buildings.
-    var requested=newJArray()
-    var placed=newJArray()
-    let requests=memory.field("requests")
-    if requests.kind==JArray:
-      for i in countdown(requests.len-1,0):
-        let order=requests[i]
-        let recipient=order.field("recipient").getStr
-        if recipient!="" and recipient!=request.recipient: continue
-        let kind=order.field("kind").getStr
-        let text=order.field("source").field("text").getStr
-        let source=if text.len>160: %(text[^160..^1]) else: %text
-        if kind in ["house_building","storage_building","farm_building"] and requested.len<8:
-          let id=order.field("buildingId")
-          let registered=if id.kind==JString: remembered.field(id.getStr).field("state") else: newJNull()
-          requested.add %*{"request_id":order.field("id"),"kind":kind,"building_id":id,
-            "requested_material":order.field("material"),"status":order.field("status"),
-            "finished":order.field("status").getStr=="done","registered_state":registered,
-            "blocker":order.field("error"),"requested_text":source}
-        elif kind=="place_chests" and placed.len<8:
-          let cells=order.field("chestPlan").field("cells")
-          var blocks=newJNull()
-          if cells.kind==JArray:
-            blocks=newJArray()
-            for cell in cells:
-              if cell.field("placed").getBool:
-                blocks.add %*{"x":cell.field("x"),"y":cell.field("y"),"z":cell.field("z")}
-          let count=order.field("count").getInt
-          # Completion requires each pair observed as one 54-slot container
-          # (27 for an odd final chest) and checked access.
-          var slots=newJNull()
-          if order.field("status").getStr=="done" and count>0:
-            slots=newJArray()
-            for i in countup(1,count,2): slots.add %(if i==count:27 else:54)
-          placed.add %*{"request_id":order.field("id"),"status":order.field("status"),
-            "requested_chests":order.field("count"),"placed_chest_blocks":blocks,
-            "verified_container_slots":slots,"blocker":order.field("error"),"requested_text":source}
-    result.context["requested_buildings"]=requested
-    result.context["requested_chest_placements"]=placed
-    var roads=newJArray()
-    let rememberedRoads=settlement.field("roads")
-    if rememberedRoads.kind==JObject:
-      for id,road in rememberedRoads:
-        roads.add %*{"id":id,"destination":road.field("destination"),"state":road.field("state"),"width":road.field("width")}
-    result.context["roads"]=roads
-    result.context["storage"]=memory.field("storage")
-    result.context["shared_storage"]=memory.field("shared_storage")
-    result.context["drop_off"]=memory.field("drop_off")
-    result.context["farm"]=memory.field("farm")
-  else: raise newException(ValueError,"unknown read tool")
+    discard fromJson(request.arguments, NoReadArguments)
+    result = Observation(kind: obSettlement, request: request, settlement: settlementRead(memory, request.recipient))
+  else:
+    raise newException(ValueError, "unknown read tool")
 
-proc wordForms(word: string): seq[string] =
-  ## Possible singular and plural stems of one ID word. Both "axes" -> "axe"
-  ## and "torches" -> "torch" are kept, because English plurals cannot be
-  ## undone without knowing which stem is a real word.
-  result.add word
-  if word.len>3 and word.endsWith("ies"): result.add word[0..^4] & "y"
-  if word.len>3 and word.endsWith("es"): result.add word[0..^3]
-  if word.len>2 and word.endsWith("s") and not word.endsWith("ss"): result.add word[0..^2]
+proc queryKind*(observation: Observation): string =
+  ## Name the server adapter for this read.
+  case observation.kind
+  of obStock: "inspectLoadedChests"
+  of obFarm: "inspect"
+  of obRecipe: "recipe"
+  of obVillagers: "villagers"
+  of obSelf, obSettlement: ""
 
-proc nameMatches(wanted, item: string): bool =
-  ## True when every word of a requested name shares a singular or plural
-  ## stem with some word of a registered item ID, so "axes" matches iron_axe
-  ## and "seed" matches wheat_seeds.
-  var itemForms: seq[seq[string]]
-  for word in item.split('_'):
-    if word.len>0: itemForms.add word.wordForms
-  var words=0
-  for word in wanted.toLowerAscii.split({'_', ' '}):
-    if word.len==0: continue
-    inc words
-    let forms=word.wordForms
-    if not itemForms.anyIt(it.anyIt(it in forms)): return false
-  result=words>0
-
-proc finishLegacyObservation(observation: Observation, tick: int64): JsonNode =
-  ## Distinguish verified quantities from incomplete observations.
-  result=observation.context.copy()
-  result["observed_at_tick"]= %tick
-  if not result.field("ok").getBool or observation.queries.len==0: return
-  var complete=true
-  if observation.request.name in StorageReads:
-    let wanted=result["item"].getStr
-    let pickaxeGroup=observation.request.name in [ChestReadTool,"inspect_shared_storage"] and wanted=="pickaxes"
-    var registered=true
-    if observation.itemValidation:
-      let checked=observation.answers[^1]
-      if not checked.field("ok").getBool or checked.field("registered_item").kind!=JBool:
-        return %*{"ok":false,"complete":false,"item":wanted,"counts":nil,"error":"item registry validation is unavailable"}
-      registered=checked["registered_item"].getBool
-    # Unregistered names still read every container, so stacks whose real
-    # registry IDs contain the requested words can be offered as candidates.
-    var totals=newJObject()
-    var matches=newJObject()
-    var containers=newJArray()
-    var observedCount,unobservedCount=0
-    var unobservedByCategory=newJObject()
-    var answersByPosition=initTable[string,JsonNode]()
-    for i in 0..<observation.locations.len:
-      if observedChest(observation.answers[i]):
-        answersByPosition[observation.queries[i].cell.position.positionKey]=observation.answers[i]
-    var changedConnections=initHashSet[string]()
-    for key,answer in answersByPosition:
-      let peer=positionKey(answer.field("chestPeer"))
-      if answersByPosition.hasKey(peer) and positionKey(answersByPosition[peer].field("chestPeer"))!=key:
-        changedConnections.incl key
-        changedConnections.incl peer
-    var countedInventories=initHashSet[string]()
-    for i in 0..<observation.locations.len:
-      let answer=observation.answers[i]
-      let location=observation.locations[i]
-      let query = observation.queries[i].cell
-      var container= %*{"position":{"x":query.x,"y":query.y,"z":query.z},"storage_category":location.field("category"),
-        "purpose":location.field("purpose"),"label":location.field("label")}
-      let key = query.position.positionKey
-      let chestObserved=observedChest(answer)
-      if query.labelSide.isSome:
-        let label=answer.field("chestLabel")
-        let known=chestObserved and answer.field("chestLabelObserved").getBool and label.kind in {JNull,JString}
-        container["label_observed"]= %known
-        container["label"]=if known:label else:newJNull()
-      if not chestObserved or key in changedConnections:
-        complete=false
-        inc unobservedCount
-        let category=location.field("category").getStr("unknown")
-        unobservedByCategory[category]= %(unobservedByCategory.field(category).getInt+1)
-        container["observed"]= %false
-        container["contents"]= %"unknown"
-        container["reason"]=if key in changedConnections:
-            %"the chest connection changed while it was being checked"
-          elif answer.field("status").getStr=="unloaded":
-            %"the remembered chest or its registered other half is in an unloaded chunk"
-          elif answer.field("status").getStr=="unshared_peer":
-            %"the other half of this chest is not registered as shared"
-          elif answer.field("status").getStr=="changed_peer":
-            %"the other half of this chest no longer matches its registered identity or connection"
-          elif answer.field("status").getStr=="unverified_registration":
-            %"the remembered chest must be explicitly re-registered to verify its identity"
-          elif answer.field("status").getStr=="changed_registration":
-            %"the chest no longer matches its registered identity; re-register it if it is still shared"
-          elif answer.field("status").getStr=="protected":
-            %"the chest is locked or its loot has not been opened"
-          elif answer.field("status").getStr=="unsupported_dimension":
-            %"these storage registrations do not identify a dimension outside the Overworld"
-          elif not answer.field("ok").getBool and "observation range" in answer.field("error").getStr:
-            %"not observed: more than 24 blocks from the bot or in an unloaded chunk. This is not a pathfinding or reachability result."
-          elif answer.field("ok").getBool and answer.field("block").getStr notin ["chest","trapped_chest"]:
-            % ("no chest was observed at this remembered position; the block there is " & answer.field("block").getStr("unknown"))
-          else: %"the game did not return this container's contents"
-      else:
-        let peer=positionKey(answer.field("chestPeer"))
-        let inventoryKey=if peer=="": key else: min(key,peer)
-        let counted=inventoryKey notin countedInventories
-        if counted:
-          countedInventories.incl inventoryKey
-          inc observedCount
-        if peer!="":
-          container["other_half"]=answer["chestPeer"]
-          container["included_in_totals"]= %counted
-        container["observed"]= %true
-        container["block"]=answer["block"]
-        let id = query.storageId.get("")
-        if id!="" and id==storageIdentity(answer): container["storageId"]= %id
-        container["used_slots"]= %answer["items"].len
-        container["total_slots"]=answer.field("containerSlots")
-        if answer.field("containerSlots").kind==JInt:
-          container["free_slots"]= %(answer["containerSlots"].getInt-answer["items"].len)
-        var items=newJObject()
-        for stack in answer["items"]:
-          let item=stack["item"].getStr
-          let count=stack["count"].getInt
-          if count notin 1..64: raise newException(ValueError,"invalid observed stack quantity")
-          if not registered:
-            if wanted.nameMatches(item):
-              items[item]= %(items.field(item).getInt+count)
-              if counted: matches[item]= %(matches.field(item).getInt+count)
-          elif wanted=="" or item==wanted or (pickaxeGroup and item in PickaxeIds):
-            let key=if pickaxeGroup: wanted else: item
-            items[key]= %(items.field(key).getInt+count)
-            if counted: totals[key]= %(totals.field(key).getInt+count)
-        if registered and wanted!="" and not items.hasKey(wanted): items[wanted]= %0
-        container["items"]=items
-      containers.add container
-    result["complete"]= %complete
-    result["observed_containers"]= %observedCount
-    result["unobserved_containers"]= %unobservedCount
-    result["unobserved_by_storage_category"]=unobservedByCategory
-    result["storage_category_note"]= %"storage_category is the organizational role of a chest, not its block material; every container here is a chest unless block says otherwise."
-    result["containers"]=containers
-    if not registered:
-      result["ok"]= %false
-      result["invalid_query"]= %true
-      result["error"]= %"unknown Minecraft item identifier"
-      result["counts"]=newJNull()
-      result["matching_observed_items"]=matches
-      result["matching_scope"]= %("registered IDs of stacks observed in readable shared chests whose names contain '" &
-        wanted & "'. Not a registry or tag search: other matching items may exist elsewhere" &
-        (if complete: "." else: ", and unobserved chests are unknown."))
-      result["recovery"]= %("Retry " & observation.request.name & " with one exact registry ID, or report each matching ID and count separately. Never merge them into one total or treat a missing match as zero.")
-      return
-    result["known_counts"]=totals
-    result["known_counts_scope"]= %(if complete: "all remembered shared chests" else: "observed chests only; unobserved chests are unknown")
-    if observedCount>0 and wanted!="" and not totals.hasKey(wanted): totals[wanted]= %0
-    result["counts"]=if complete:totals.copy() else:newJNull()
+proc queryKind*(observation: Observation, index: int): string =
+  ## Use the game registry to validate the exact item, after counting loaded stock.
+  if observation.kind == obStock and index > 0: "recipe"
+  else: observation.queryKind()
 
 proc recordAnswer*(observation: Observation, index: int, encoded: string) =
-  ## Decode the world reply when it crosses from Minecraft into the observation.
-  if observation.loaded.isSome:
-    if index == 0:
-      observation.loaded.get().inventories = fromJson(encoded, LoadedChestSnapshot)
-    else:
-      observation.loaded.get().registry = fromJson(encoded, ItemRegistrySnapshot)
-  elif observation.farm.isSome:
-    observation.farm.get().answers[index] = fromJson(encoded, CropBlock)
-  elif observation.queryKind == "recipe":
-    observation.recipe = decodeRecipeRead(encoded)
-  elif observation.queryKind == "villagers":
-    observation.villagers = fromJson(encoded, VillagerRead)
-  else:
-    observation.answers[index] = fromJson(encoded, JsonNode)
+  ## Decode the reply directly into its read type at the Minecraft boundary.
+  case observation.kind
+  of obStock:
+    if index == 0: observation.stock.inventories = fromJson(encoded, LoadedChestSnapshot)
+    else: observation.stock.registry = fromJson(encoded, ItemRegistrySnapshot)
+  of obFarm: observation.farm.answers[index] = fromJson(encoded, CropBlock)
+  of obRecipe: observation.recipe = decodeRecipeRead(encoded)
+  of obVillagers: observation.villagers = fromJson(encoded, VillagerRead)
+  of obSelf, obSettlement: discard
 
 proc finishObservation*(observation: Observation, tick: int64): string =
-  ## Return a completed observation in the consumer's wire format.
-  if observation.loaded.isSome:
-    return loadedStockWire(observation.loaded.get(), observation.itemValidation, tick)
-  if observation.farm.isSome:
-    return farmWire(observation.farm.get(), tick)
-  if observation.queryKind == "recipe":
-    return recipeWire(observation.recipe, observation.includeLayout, tick)
-  if observation.queryKind == "villagers":
-    return villagerWire(observation.villagers, tick)
-  if observation.request.name == "inspect_self":
-    return actorStatusWire(observation.self, tick)
-  $finishLegacyObservation(observation, tick)
+  ## Return the completed observation to the model or developer interface.
+  case observation.kind
+  of obStock: loadedStockWire(observation.stock, observation.itemValidation, tick)
+  of obFarm: farmWire(observation.farm, tick)
+  of obRecipe: recipeWire(observation.recipe, observation.includeLayout, tick)
+  of obVillagers: villagerWire(observation.villagers, tick)
+  of obSelf: actorStatusWire(observation.self, tick)
+  of obSettlement: settlementWire(observation.settlement, tick)
