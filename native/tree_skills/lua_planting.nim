@@ -16,6 +16,14 @@ proc luaSaplingFor(L: PState): cint {.cdecl.} =
   L.pushstring(L.toString(1).saplingFor)
   1
 
+proc luaPlantingNeed(L: PState): cint {.cdecl.} =
+  ## Return the actual planting item and the chosen crown's required number.
+  let species = L.textField(1, "species")
+  let columns = L.readCrown(1).columns.len
+  L.pushinteger(plantingNeed(species, columns))
+  L.pushstring(species.saplingFor)
+  2
+
 proc luaRootSoil(L: PState): cint {.cdecl.} =
   ## Reuse the same ground check before planting and observing a rooted tree.
   L.pushbool(L.toString(1).rootSoil)
@@ -66,6 +74,7 @@ proc registerPlanting*(L: PState) =
   ## Expose planting operations to the existing actor policies.
   L.register("nativeSaplingItem", luaSaplingItem)
   L.register("nativeSaplingFor", luaSaplingFor)
+  L.register("nativePlantingNeed", luaPlantingNeed)
   L.register("nativeTreeRootSoil", luaRootSoil)
   L.register("nativePlantingWork", luaPlantingWork)
   L.register("nativePlantingRetry", luaPlantingRetry)

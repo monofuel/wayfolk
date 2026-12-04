@@ -162,6 +162,13 @@ local function chopRound(goal, pass, anchor, item)
       local key = tree.x .. "," .. tree.z
       local need, item = forestry.need(tree)
       wanted[item] = math.max(wanted[item] or 0, need)
+      local afterSupply,why,cannotReturn=forestry.supplyTree(tree,pass)
+      if not afterSupply then
+        if cannotReturn then return false,why end
+        unsupplied[key],supply=true,why
+        goto nextTree
+      end
+      tree=afterSupply
       local _, reason, short, pending, felled = forestry.fell(tree, pass)
       if short then
         unsupplied[key], supply = true, reason
@@ -178,6 +185,7 @@ local function chopRound(goal, pass, anchor, item)
         if reason then log("replanting owed at " .. tree.x .. " " .. tree.z .. ": " .. tostring(reason)) end
       end
     end
+    ::nextTree::
     jobs.checkpoint({phase = "gathering wood", logs = countItem("_log$")})
   end
   forestry.audit(pass)
@@ -2400,29 +2408,7 @@ local function mineRequestJob(request)
   return true
 end
 
--- One bounded useful harvest. The original carried plain logs and custom
--- stacks remain separate; transfers commit absolute stored counts so a reload
--- or interrupted delivery cannot cut another batch or claim the same logs twice.
-local function prepareWoodSaplings(chests)
-  local count=countItem("_sapling$")+countItem("^mangrove_propagule$")
-  for _,chest in ipairs(chests) do
-    if count>=12 then break end
-    local seen=inspectBlock(chest.x,chest.y,chest.z)
-    for _,stack in ipairs(seen and seen.items or {}) do
-      if stack.custom==false and type(stack.slot)=="number" and
-          (stack.item:match("_sapling$") or stack.item=="mangrove_propagule") then
-        local have=countItem("^"..stack.item.."$")
-        local want=math.min(4-have,12-count,stack.count)
-        if want>0 then storage.transfer(chest,stack.item,"withdraw",want,stack.slot) end
-        count=countItem("_sapling$")+countItem("^mangrove_propagule$")
-        if count>=12 then break end
-      end
-    end
-    if count>=12 then break end
-  end
-  return countItem("_sapling$")+countItem("^mangrove_propagule$")
-end
-
+-- Retain ordinary source counts and the destination across interrupted delivery.
 local function woodRequestJob(request)
   local function blocked(reason)
     request=loadRequest(request.id)
@@ -2441,7 +2427,7 @@ local function woodRequestJob(request)
   local species=exact and exact.item~="logs" and exact.item or nil
   local pattern=species and "^"..species.."$" or "_log$"
   if work.phase=="preparing" then
-    jobs.checkpoint({phase="checking an axe, saplings and wood storage"})
+    jobs.checkpoint({phase="checking the axe and requested log destination"})
     local destinations,why=storage.destinations("wood",destinationName)
     if not destinations then return blocked(why or "I couldn't inspect loaded chests") end
     if #destinations==0 then
@@ -2450,18 +2436,6 @@ local function woodRequestJob(request)
     if #storage.chests("tools")==0 then storage.discoverLabels() end
     storage.discoverFarms()
     if not ensureAxe(destinations[1]) then return blocked("I couldn't find or craft a usable axe") end
-    if not tools.observe() then return blocked("I couldn't inspect my carried supplies") end
-    for _,s in ipairs(inventory) do
-      if s.item:match("_sapling$") or s.item=="mangrove_propagule" then
-        local meta=tools.carried(s)
-        if not meta or meta.custom~=false then return blocked("I need to keep the protected or unreadable carried saplings untouched") end
-      end
-    end
-    local prepared=countItem("_sapling$")+countItem("^mangrove_propagule$")
-    if prepared==0 and not forestry.pendingCut() then
-      prepared=prepareWoodSaplings(storage.destinations("wood") or {})
-      if prepared==0 then return blocked("I couldn't find saplings to replant the trees") end
-    end
     local destination
     for _,chest in ipairs(destinations) do
       local seen=inspectBlock(chest.x,chest.y,chest.z)

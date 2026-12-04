@@ -8,6 +8,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -22,17 +23,43 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class UnevenCrownTests {
     @GameTest(template = "empty64x16", timeoutTicks = 3500)
     public static void completesAllColumnsBeforeDeliveringTheHarvest(GameTestHelper h) {
+        completeCrown(h, false);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_loaded_wood_saplings", template = "empty64x16", timeoutTicks = 3500)
+    public static void gathersTheSelectedTreesSaplingFromAnUnlabeledChest(GameTestHelper h) {
+        completeCrown(h, true);
+    }
+
+    private static void completeCrown(GameTestHelper h, boolean fetchSapling) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
-        WayfolkTests.floor(h);
+        if (fetchSapling) {
+            for (int x = 1; x < 39; x++) for (int z = 2; z < 14; z++) {
+                h.setBlock(x, 0, z, Blocks.STONE);
+                for (int y = 1; y <= 8; y++) {
+                    boolean edge = x == 1 || x == 38 || z == 2 || z == 13 || y == 8;
+                    h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
+                }
+            }
+        } else WayfolkTests.floor(h);
         var stump = new BlockPos(12, 1, 7);
         var destination = new BlockPos(5, 1, 10);
         var otherChest = new BlockPos(4, 1, 8);
         h.setBlock(destination, Blocks.CHEST);
         NewOwnerWoodTests.label(h, destination, "Log Order");
         h.setBlock(otherChest, Blocks.CHEST);
+        var supply = new BlockPos(36, 1, 8);
+        var namedSupply = new ItemStack(Items.SPRUCE_SAPLING, 2);
+        namedSupply.setHoverName(Component.literal("Display saplings"));
+        if (fetchSapling) {
+            h.setBlock(supply, Blocks.CHEST);
+            var inventory = (Container) h.getBlockEntity(supply);
+            inventory.setItem(0, namedSupply.copy());
+            inventory.setItem(1, new ItemStack(Items.SPRUCE_SAPLING, 3));
+        }
         var leaves = Blocks.SPRUCE_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true);
         var logs = new ArrayList<BlockPos>();
         for (int dx = 0; dx <= 1; dx++) for (int dz = 0; dz <= 1; dz++) {
@@ -55,7 +82,9 @@ public class UnevenCrownTests {
         var named = new ItemStack(Items.SPRUCE_LOG, 2);
         named.setHoverName(Component.literal("Keep these named logs"));
         inventory.setItem(0, new ItemStack(Items.IRON_AXE));
-        inventory.setItem(1, new ItemStack(Items.SPRUCE_SAPLING));
+        var sapling = new ItemStack(Items.SPRUCE_SAPLING);
+        if (fetchSapling) sapling.setHoverName(Component.literal("Keepsake sapling"));
+        inventory.setItem(1, sapling.copy());
         inventory.setItem(2, named.copy());
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
@@ -77,13 +106,23 @@ public class UnevenCrownTests {
                 return;
             }
             int stored = WayfolkTests.stored(h, destination, Items.SPRUCE_LOG);
-            if (status.equals("blocked")) h.fail("uneven tree blocked with " + standing + " logs still standing and " + stored + " delivered");
+            if (status.equals("blocked")) {
+                String reason = WayfolkTests.lua(name, "memory.get('requests')[1].error");
+                h.fail("uneven tree blocked with " + standing + " logs still standing and " + stored + " delivered: " + reason);
+            }
             if (!status.equals("done")) return;
             h.assertTrue(reload[0] >= 0 && ReloadCoordinator.generation() > reload[0],
                 "tree completion did not cross the actual native reload");
             h.assertTrue(standing == 0 && stored == 16 && WayfolkTests.stored(h, otherChest, Items.SPRUCE_LOG) == 0,
                 "the original crown or named destination was incomplete");
             h.assertBlockPresent(Blocks.SPRUCE_SAPLING, stump);
+            if (fetchSapling) {
+                var source = (Container) h.getBlockEntity(supply);
+                h.assertTrue(ItemStack.matches(source.getItem(0), namedSupply)
+                        && source.getItem(1).is(Items.SPRUCE_SAPLING) && source.getItem(1).getCount() == 2
+                        && ItemStack.matches(inventory.getItem(1), sapling),
+                    "exactly one ordinary sapling should leave the original chest; named copies stay");
+            }
             h.assertTrue(ItemStack.matches(inventory.getItem(2), named) && inventory.getItem(0).getDamageValue() >= 16,
                 "harvest spent named stock or credited cuts without tool wear");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """

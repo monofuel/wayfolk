@@ -5429,12 +5429,12 @@ end
 -- placement changes the separate planting ledger.
 jobs.registerTransfer("sapling_supply",function() end)
 
-local function replantSupply(item,wanted)
+local function replantSupply(item,wanted,pass)
   local observed,why=tools.observe()
   if not observed then return nil,why or "cannot verify the carried saplings" end
   local plain=crafting.plainCount(item)
   if plain==nil then return nil,"cannot verify the carried saplings" end
-  local reserve=forestry.saplingReserve(item)
+  local reserve=forestry.saplingReserve(item,pass)
   return nativePlantingSupply(plain,wanted,reserve),reserve
 end
 
@@ -5451,13 +5451,13 @@ function forestry.canFetchOwed(owed)
   return false
 end
 
-local function fetchSaplings(item,wanted)
-  local plan,reserve=replantSupply(item,wanted)
+function forestry.fetchSaplings(item,wanted,pass)
+  local plan,reserve=replantSupply(item,wanted,pass)
   if not plan then return false,reserve end
   if plan.missing==0 then return true end
   local remaining=plan.missing
   local function keepsReserve()
-    return forestry.saplingReserve(item)<=reserve
+    return forestry.saplingReserve(item,pass)<=reserve
   end
   local function transfer(source,slot,verify)
     local moved,why=jobs.transfer("sapling_supply",source,item,"withdraw",slot.count,slot.slot,nil,nil,true,verify)
@@ -5476,7 +5476,7 @@ end
 function forestry.fetchOwed(owed)
   local shortfall
   for item,debt in pairs(owed) do
-    local ok,why=fetchSaplings(item,debt)
+    local ok,why=forestry.fetchSaplings(item,debt)
     if not ok then return false,why end
     shortfall=shortfall or why
   end

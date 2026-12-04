@@ -37,6 +37,10 @@ proc saplingFor*(species: string): string =
   ## Match the original species when replanting.
   if species == "mangrove": "mangrove_propagule" else: species & "_sapling"
 
+proc plantingNeed*(species: string, columns: int): int =
+  ## Dark oak regrows from all four roots. Other crowns use one stump.
+  if species == "dark_oak": columns else: 1
+
 proc rootSoil*(name: string): bool =
   ## The existing forest skill recognizes these natural root soils.
   name in ["grass_block", "dirt", "podzol", "coarse_dirt", "rooted_dirt", "mycelium", "mud", "moss_block"]

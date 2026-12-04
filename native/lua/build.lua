@@ -4100,9 +4100,7 @@ end
 
 -- Saplings an inspected tree's stump needs: dark oak replants its whole
 -- 2x2, other species one corner.
-function forestry.need(tree)
-  return tree.species == "dark_oak" and #tree.cells or 1, forestry.sapling(tree.species)
-end
+forestry.need=nativePlantingNeed
 
 -- Yielding: verify the log column at (x, y, z) is a rooted natural tree that
 -- may be cut. Returns {x, y, z, species, cells, height} or nil and a reason.
@@ -4293,6 +4291,24 @@ function forestry.fell(tree, pass, hand)
   memory.set("forestry_cut", cut)
   local gained, reason, pending, felled = forestry.finishCut()
   return gained, reason, false, pending, felled
+end
+
+-- Keep the selected tree and refresh it after a trip for its replant supply.
+function forestry.supplyTree(tree,pass)
+  local count,item=forestry.need(tree)
+  local available=forestry.availableSaplings(item,pass)
+  if available and available>=count then return tree end
+  local from={x=me.x,y=me.y,z=me.z}
+  local ok,why=forestry.fetchSaplings(item,count,pass)
+  if distanceTo(from.x,from.z)>.35 or math.abs(me.y-from.y)>.2 then
+    local returned,reason=goTo(from.x,from.z,.35,900,nil,from.y)
+    if not returned then return nil,reason or "cannot return to the selected tree from the sapling chest",true end
+  end
+  if not ok or why then return nil,why end
+  local refreshed,reason=forestry.inspect(tree.x,tree.y,tree.z,pass)
+  if not refreshed then return nil,reason end
+  if refreshed.species~=tree.species then return nil,"the selected tree changed during the sapling trip" end
+  return refreshed
 end
 
 -- Yielding: turn this pass's missing saplings back into debt (another chop
