@@ -4,6 +4,7 @@ import
   std/[json, options],
   jsony,
   ../wire_fields,
+  ../observations/[developer_signals, request_wire],
   status_wire
 
 type
@@ -43,6 +44,9 @@ type
   ReplayedEvent = object
     sourceEventId: int64
 
+  SignalSource = object
+    signal: string
+
 proc dumpHook*[T](wire: var string, event: JournalFrame[T]) =
   ## Keep historical null address fields and omit unset replay metadata.
   wire.dumpPresent(event, ["worldId", "generation", "data"])
@@ -75,6 +79,12 @@ proc stampEvent*(input, kind: string, id, time: int64): string =
   of "dev_control": eventLine[ControlChange](input, id, time)
   of "reload_outcome": eventLine[ReloadStatus](input, id, time)
   of "message_replayed": eventLine[ReplayedEvent](input, id, time)
+  of "request_transition":
+    # Untagged legacy events and reports from Lua keep their original payload.
+    if fromJson(input, JournalFrame[SignalSource]).data.signal == "requests":
+      eventLine[SignalNotice[SignalRows[VisibleRequest]]](input, id, time)
+    else: eventLine[JsonNode](input, id, time)
+  of "capability_gap": eventLine[SignalNotice[SignalRows[CapabilityGap]]](input, id, time)
   of "world_opened", "world_closed": eventLine[EmptyEvent](input, id, time)
   else: eventLine[JsonNode](input, id, time)
 

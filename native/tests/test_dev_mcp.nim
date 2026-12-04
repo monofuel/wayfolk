@@ -143,12 +143,23 @@ let replyEvent = %*{"kind":"bot_reply","worldId":"world-one","generation":1,
   "data":{"folk":"Wayfarer","text":"Three cane plants.","trace":"chat-fixture.md"}}
 let actorFailure = %*{"kind":"runtime_failure","data":{"folk":"Wayfarer","value":"the route changed"}}
 let hostFailure = %*{"kind":"runtime_failure","data":{"source":"observation","detail":"snapshot unavailable"}}
-let extension = %*{"kind":"request_transition","data":{"folk":"Wayfarer","value":[{"id":7,"status":"done"}]}}
-for event in [replyEvent, actorFailure, hostFailure, extension, %*{"kind":"message_replayed","data":{"sourceEventId":1}}]:
+let extension = %*{"kind":"request_transition","data":{"folk":"Wayfarer","value":[
+  {"id":7,"kind":"wood","status":"done","script_field":{"custom":true}}]}}
+let wood = %*{"id":8,"kind":"wood","status":"done","recipient":nil,
+  "destination":{"x":22,"y": -59,"z":9},
+  "wood":{"yield":{"oak_log":4},"stored":{"oak_log":4}}}
+let savedRequest = %*{"kind":"request_transition","data":{"folk":"Wayfarer","value":[wood]}}
+let capability = %*{"kind":"capability_gap","data":{"folk":"RemoteWayfarer","value":[
+  {"id":"intent:19","sender":"Alice","text":"Store the boards","status":"queued","tick":140,
+   "requestId":15,"recipient":"alice","continues":{"text":"Which chest?","messageKeys":["18","19"]}}]}}
+let requestsInput = savedRequest.copy()
+requestsInput["data"]["signal"] = %"requests"
+for event in [replyEvent, actorFailure, hostFailure, extension, requestsInput, capability,
+    %*{"kind":"message_replayed","data":{"sourceEventId":1}}]:
   publishEvent($event)
 let journalDeadline = getMonoTime() + initDuration(seconds = 2)
-while eventById(8) == "" and getMonoTime() < journalDeadline: sleep(2)
-for index, original in [replyEvent, actorFailure, hostFailure, extension]:
+while eventById(10) == "" and getMonoTime() < journalDeadline: sleep(2)
+for index, original in [replyEvent, actorFailure, hostFailure, extension, savedRequest, capability]:
   let saved = parseJson(eventById(index + 4))
   doAssert saved["kind"] == original["kind"] and saved["data"] == original["data"], $saved
 doAssert parseJson(eventById(1))["replayed"].getBool
@@ -165,6 +176,8 @@ startService(directory, port)
 doAssert call("status", %*{})["progress"] == completed["data"]
 doAssert call("status", %*{})["journal_error"].getStr.contains("recovered")
 doAssert parseJson(eventById(1))["replayed"].getBool
+doAssert parseJson(eventById(8))["data"] == savedRequest["data"]
+doAssert parseJson(eventById(9))["data"] == capability["data"]
 stopService()
 let occupied = newSocket()
 occupied.setSockOpt(OptReuseAddr, true)

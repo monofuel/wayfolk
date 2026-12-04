@@ -7,12 +7,12 @@ import
   request_wire
 
 type
-  SignalRows[T] = object
+  SignalRows*[T] = object
     rows: seq[T]
     ## Empty Lua tables and older extension records retain their original shape.
-    legacy: JsonNode
+    legacy: RawJson
 
-  CapabilityGap = object
+  CapabilityGap* = object
     id, sender, text, item, status, actor, recipient: Option[string]
     tick: Option[int64]
     requestId: Option[int]
@@ -22,20 +22,41 @@ type
     reason: Option[string]
     nullReason: bool
 
+  SignalNotice*[T] = object
+    folk*: Option[string]
+    value*: T
+
   ActorSignals* = object
     requests: Option[SignalRows[VisibleRequest]]
     capability_requests: Option[SignalRows[CapabilityGap]]
-    request_report: Option[JsonNode]
+    ## The legacy report key is open to Lua and has no fixed current producer.
+    request_report: Option[RawJson]
     cleanup_blocked: Option[bool]
     homestead_blocked: Option[OrderedTable[string, ChoreBlocker]]
     runtime_failure: Option[string]
 
-proc dumpHook[T](wire: var string, signal: SignalRows[T]) =
+proc dumpHook*[T](wire: var string, signal: SignalRows[T]) =
   ## Preserve either the known records or an older script value.
-  if signal.legacy != nil: wire.dumpHook(signal.legacy)
+  if string(signal.legacy) != "": wire.dumpHook(signal.legacy)
   else: wire.dumpHook(signal.rows)
 
-proc dumpHook(wire: var string, gap: CapabilityGap) =
+proc parseHook*[T](input: string, offset: var int, signal: var SignalRows[T]) =
+  ## Decode fixed rows directly and retain old empty tables or script reports.
+  input.eatSpace(offset)
+  let start = offset
+  if offset < input.len and input[offset] == '[':
+    try:
+      input.parseHook(offset, signal.rows)
+      return
+    except ValueError:
+      offset = start
+  input.parseHook(offset, signal.legacy)
+
+proc dumpHook*[T](wire: var string, notice: SignalNotice[T]) =
+  ## Keep the observed value under the original folk's event envelope.
+  wire.dumpPresent(notice)
+
+proc dumpHook*(wire: var string, gap: CapabilityGap) =
   ## Report saved capability fields without supplying absent observations.
   wire.dumpPresent(gap)
 
@@ -58,19 +79,13 @@ proc snapshotSignals*(memory: JsonNode, runtimeFailure: string): ActorSignals =
       for row in requests:
         signal.rows.add developerRequest(row)
     else:
-      signal.legacy = requests
+      signal.legacy = RawJson($requests)
     result.requests = some(signal)
   let gaps = memory{"capability_requests"}
   if gaps != nil:
-    var signal: SignalRows[CapabilityGap]
-    if gaps.kind == JArray:
-      try: signal.rows = fromJson($gaps, seq[CapabilityGap])
-      except ValueError: signal.legacy = gaps
-    else:
-      signal.legacy = gaps
-    result.capability_requests = some(signal)
+    result.capability_requests = some(fromJson($gaps, SignalRows[CapabilityGap]))
   if memory.hasKey("request_report"):
-    result.request_report = some(memory["request_report"])
+    result.request_report = some(RawJson($memory["request_report"]))
   let cleanup = memory{"cleanup_blocked"}
   if cleanup != nil and cleanup.kind == JBool:
     result.cleanup_blocked = some(cleanup.getBool())

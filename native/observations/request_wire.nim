@@ -66,7 +66,33 @@ type
     of rfMining: mining: MiningRequest
     of rfPasture: pasture: PastureRequest
     of rfPortal: portal: PortalRequest
-    of rfLegacy: legacy: JsonNode
+    of rfLegacy: legacy: RawJson
+
+  RecipientShape = enum
+    recipientAbsent, recipientNull, recipientLabel, recipientLegacy
+
+  RequestHeader = object
+    kind: string
+    recipient: RecipientShape
+
+proc parseHook(input: string, offset: var int, recipient: var RecipientShape) =
+  ## Preserve the distinct absent, null and private-recipient encodings.
+  input.eatSpace(offset)
+  if offset >= input.len:
+    raise newException(ValueError, "missing saved recipient")
+  case input[offset]
+  of '"':
+    var label: string
+    input.parseHook(offset, label)
+    recipient = recipientLabel
+  of 'n':
+    var value: RawJson
+    input.parseHook(offset, value)
+    recipient = recipientNull
+  else:
+    var legacy: RawJson
+    input.parseHook(offset, legacy)
+    recipient = recipientLegacy
 
 proc dumpHook*(wire: var string, cell: PlacedChest) =
   ## Preserve the actual placement stance and pending or completed slot evidence.
@@ -115,41 +141,53 @@ proc dumpHook*(wire: var string, request: VisibleRequest) =
   of rfPortal: wire.writeSavedRequest(request.portal, request.explicitNullRecipient)
   of rfLegacy: wire.dumpHook(request.legacy)
 
-proc savedRequest*(row: JsonNode): VisibleRequest =
-  ## Decode existing request families at the saved Lua memory boundary.
-  let owner = row{"recipient"}
-  if owner != nil and owner.kind notin {JNull, JString}:
-    return VisibleRequest(family: rfLegacy, legacy: row)
-  let nullRecipient = owner != nil and owner.kind == JNull
-  case row{"kind"}.getStr()
+proc readRequest(wire: string): VisibleRequest =
+  ## Decode each known request directly while retaining open historical records.
+  var header: RequestHeader
+  try: header = fromJson(wire, RequestHeader)
+  except ValueError: return VisibleRequest(family: rfLegacy, legacy: RawJson(wire))
+  let nullRecipient = header.recipient == recipientNull
+  if header.recipient == recipientLegacy:
+    return VisibleRequest(family: rfLegacy, legacy: RawJson(wire))
+  case header.kind
   of "consolidate_food":
-    VisibleRequest(family: rfFood, food: fromJson($row, FoodRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfFood, food: fromJson(wire, FoodRequest), explicitNullRecipient: nullRecipient)
   of "road", "name", "survival", "house_building", "farm_building", "storage_building", "place_chests":
-    VisibleRequest(family: rfSite, site: fromJson($row, SiteRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfSite, site: fromJson(wire, SiteRequest), explicitNullRecipient: nullRecipient)
   of "sugar_cane", "torches", "iron_pickaxe", "smelt_iron":
-    VisibleRequest(family: rfProduction, production: fromJson($row, ProductionRequest),
+    VisibleRequest(family: rfProduction, production: fromJson(wire, ProductionRequest),
       explicitNullRecipient: nullRecipient)
   of "wood":
-    VisibleRequest(family: rfWood, wood: fromJson($row, WoodRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfWood, wood: fromJson(wire, WoodRequest), explicitNullRecipient: nullRecipient)
   of "craft":
-    VisibleRequest(family: rfCraft, craft: fromJson($row, CraftRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfCraft, craft: fromJson(wire, CraftRequest), explicitNullRecipient: nullRecipient)
   of "structure":
-    VisibleRequest(family: rfStructure, construction: fromJson($row, StructureRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfStructure, construction: fromJson(wire, StructureRequest), explicitNullRecipient: nullRecipient)
   of "mine_ore":
-    VisibleRequest(family: rfMining, mining: fromJson($row, MiningRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfMining, mining: fromJson(wire, MiningRequest), explicitNullRecipient: nullRecipient)
   of "pasture":
-    VisibleRequest(family: rfPasture, pasture: fromJson($row, PastureRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfPasture, pasture: fromJson(wire, PastureRequest), explicitNullRecipient: nullRecipient)
   of "portal":
-    VisibleRequest(family: rfPortal, portal: fromJson($row, PortalRequest), explicitNullRecipient: nullRecipient)
+    VisibleRequest(family: rfPortal, portal: fromJson(wire, PortalRequest), explicitNullRecipient: nullRecipient)
   else:
-    VisibleRequest(family: rfLegacy, legacy: row)
+    VisibleRequest(family: rfLegacy, legacy: RawJson(wire))
+
+proc savedRequest*(row: JsonNode): VisibleRequest =
+  ## The actor memory map also accepts arbitrary keys and values from Lua.
+  readRequest($row)
 
 proc developerRequest*(row: JsonNode): VisibleRequest =
   ## Keep a malformed historical row visible to the local developer journal.
-  try:
-    result = savedRequest(row)
+  try: result = readRequest($row)
   except ValueError:
-    result = VisibleRequest(family: rfLegacy, legacy: row)
+    result = VisibleRequest(family: rfLegacy, legacy: RawJson($row))
+
+proc parseHook*(input: string, offset: var int, request: var VisibleRequest) =
+  ## Read the tagged row at the journal boundary, retaining unsupported shapes.
+  var wire: RawJson
+  input.parseHook(offset, wire)
+  try: request = readRequest(string(wire))
+  except ValueError: request = VisibleRequest(family: rfLegacy, legacy: wire)
 
 proc visibleRequests*(requests: JsonNode, recipient: string): seq[VisibleRequest] =
   ## Keep private records and malformed recipient fields out of other conversations.

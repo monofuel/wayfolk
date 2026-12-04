@@ -408,10 +408,7 @@ tasks.named('check') { dependsOn 'testVoice' }
 
 def buildMcp = tasks.register('buildMcp', Exec) {
     inputs.file 'config.nims'
-    inputs.dir 'native/devmcp'
-    inputs.file 'native/observations/arguments.nim'
-    inputs.file 'native/tool_schema.nim'
-    inputs.file 'native/wire_fields.nim'
+    inputs.files fileTree('native') { include '**/*.nim'; exclude 'tests/**' }
     inputs.file 'nimby.lock'
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_mcp.so'

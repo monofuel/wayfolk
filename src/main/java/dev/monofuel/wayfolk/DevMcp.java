@@ -221,6 +221,7 @@ public final class DevMcp {
             for (var signal : current.entrySet()) {
                 if (signal.getValue().equals(previous.get(signal.getKey()))) continue;
                 JsonObject data = new JsonObject(); data.addProperty("folk", folk.getKey()); data.add("value", signal.getValue());
+                if (signal.getKey().equals("requests")) data.addProperty("signal", "requests");
                 String kind = switch (signal.getKey()) {
                     case "capability_requests" -> "capability_gap";
                     case "runtime_failure" -> "runtime_failure";
