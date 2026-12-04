@@ -18,6 +18,53 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_loaded_upkeep_stock")
 @PrefixGameTestTemplate(false)
 public class LoadedUpkeepStockTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 2400, batch = "loaded_stone_execution")
+    public static void stoneUpkeepSkipsQuarryWhenAnUnlabeledLoadedChestHasEnough(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated world");
+        var source = new BlockPos(36, 1, 8);
+        var marker = new BlockPos(8, 0, 8);
+        h.setBlock(5, 0, 8, Blocks.STONE);
+        h.setBlock(source.below(), Blocks.STONE);
+        h.setBlock(source, Blocks.CHEST);
+        h.setBlock(marker, Blocks.STONE);
+        var named = new ItemStack(Items.COBBLESTONE, 4);
+        named.setHoverName(Component.literal("Keep this named stone"));
+        var stock = (Container) h.getBlockEntity(source);
+        stock.setItem(0, named.copy());
+        stock.setItem(1, new ItemStack(Items.COBBLESTONE, 8));
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            jobs.register('loaded_stone_fixture',function()
+              local ok,why=upkeep.run('stone')
+              memory.set('loaded_stone_fixture',ok and 'done' or why)
+              return ok
+            end)
+            function update() tasks.step() end
+            """);
+        var bot = Folks.get(name);
+        var initial = bot.position();
+        var target = h.absolutePos(source);
+        h.assertTrue(h.getLevel().hasChunkAt(target) && bot.blockPosition().distSqr(target) > 24 * 24,
+            "the source must start loaded beyond the old block inspection radius");
+        h.runAfterDelay(3, () -> WayfolkTests.lua(name, "jobs.start('loaded_stone_fixture')"));
+        h.succeedWhen(() -> {
+            var result = WayfolkTests.lua(name, "memory.get('loaded_stone_fixture')");
+            if (!result.equals("nil") && !result.equals("done") && !result.startsWith("error:")) {
+                h.fail("stone upkeep ignored loaded cobblestone: " + result);
+            }
+            h.assertTrue(result.equals("done"), "stone upkeep has not completed");
+            h.assertBlockPresent(Blocks.STONE, marker);
+            h.assertTrue(bot.position().distanceTo(initial) < 0.5 && ItemStack.matches(stock.getItem(0), named)
+                && stock.getItem(1).is(Items.COBBLESTONE) && stock.getItem(1).getCount() == 8
+                && WayfolkTests.count(name, Items.COBBLESTONE) == 0, "stocked stone prompted travel, withdrawal or mining");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                return #storage.chests('stone')==0 and #(memory.get('shared_storage') or {})==0
+                  and memory.get('surface_stone_batch')==nil and memory.get('surface_stone_mined')==nil
+                """)), "the stocked chore registered a chest or committed a quarry");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 3500)
     public static void upkeepCountsUnlabeledStockWithoutWalkingOrMovingIt(GameTestHelper h) {
         var server = h.getLevel().getServer();

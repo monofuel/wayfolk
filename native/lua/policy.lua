@@ -567,14 +567,7 @@ local function runChore(choice, logs, timber)
     if not forestry.stow() and ok then ok, reason = false, "cannot store spare saplings" end
     memory.set("wood_pass", nil)
   elseif choice == "stone" then
-    local stored = storage.stock("stone", "^cobblestone$")
-    if stored == nil then ok, reason = false, "cannot inspect building material storage"
-    else
-      ok, reason = gatherCobblestone(math.max(0,8-stored))
-      if ok and countItem("^cobblestone$") > 0 and not storage.put("stone","^cobblestone$") then
-        ok, reason = false, "cannot store gathered cobblestone"
-      end
-    end
+    ok,reason=storage.restockCobblestone(targets.cobblestone or 8)
   elseif choice == "planks" then
     local species = memory.get("house").wood or "oak"
     ok,reason=storage.restockPlanks(species,targets.planks or 32)
@@ -699,10 +692,10 @@ end
 -- development tools to exercise the same code the planner runs.
 upkeep = {
   run = function(choice)
-    if choice=="fuel" or choice=="finish_charcoal" then return runChore(choice) end
-    local logs, reason = storage.stock("wood", "_log$")
-    if logs == nil then return false, reason end
-    return runChore(choice, logs)
+    if choice~="wood" then return runChore(choice) end
+    local supplies,why=storage.loadedIngredients()
+    if not supplies then return false,why end
+    return runChore(choice,nativeUpkeepStock(supplies).logs)
   end,
   chopRound = chopRound,
   fuelWanted = function()

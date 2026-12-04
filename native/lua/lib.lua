@@ -5119,6 +5119,32 @@ function storage.restockPlanks(species,target)
   return storeOrdinaryOutput(destinations,item,plan.deliver,available)
 end
 
+function storage.restockCobblestone(target)
+  local settled,why=jobs.resolveTransfer()
+  if not settled then return false,why end
+  local batch=memory.get("surface_stone_batch")
+  if batch then
+    local recovered,why=gatherCobblestone(batch.goal)
+    if not recovered then return false,why end
+  end
+  local supplies,why=storage.loadedIngredients()
+  if not supplies then return false,why end
+  local stored=(supplies.cobblestone or {}).count or 0
+  if stored>=target then return true end
+  local function available() return storage.workshopAvailable("cobblestone") end
+  local have,why=available()
+  if not have then return false,why end
+  local plan=nativeStockRestock(target,stored,have)
+  local destinations,why=storage.destinations("stone")
+  if not destinations then return false,why end
+  if #destinations==0 then return false,"there is no loaded chest for cobblestone" end
+  if plan.produce>0 then
+    local gathered,why=gatherCobblestone(countItem("^cobblestone$")+plan.produce)
+    if not gathered then return false,why end
+  end
+  return storeOrdinaryOutput(destinations,"cobblestone",plan.deliver,available)
+end
+
 function storage.prepareWorkshopSticks(wanted,input,inputCount)
   return prepareWorkshopWood("stick",wanted,input,inputCount)
 end
