@@ -51,6 +51,12 @@ proc clearSupport*(name: string): bool =
     not name.endsWith("_fence") and not name.endsWith("_wall") and not name.endsWith("_fence_gate") and
     not name.endsWith("_bed") and "chest" notin name and "barrel" notin name and "shulker" notin name
 
+proc roadSurface*(existing: string, soil, usableSlabs, estimatedCells: int, hasShovel: bool): string =
+  ## Preserve a committed surface during repairs and prefer an attainable material for new roads.
+  if existing in ["boardwalk", "dirt_path"]: return existing
+  if soil > 0 and hasShovel and usableSlabs < estimatedCells: return "dirt_path"
+  "boardwalk"
+
 proc standable(survey: ObservedBox, cell: TerrainCell): bool =
   ## Keep the support, feet and head inside the observation and away from hazards.
   let (x, y, z) = cell

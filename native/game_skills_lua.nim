@@ -253,6 +253,12 @@ proc luaRecipeCandidates(L: PState): cint {.cdecl.} =
     L.seti(-2, index + 1)
   1
 
+proc luaRoadSurface(L: PState): cint {.cdecl.} =
+  ## Select a surface from this route's observations without calling a model.
+  L.pushstring(roadSurface(L.toString(1), L.toInt(2).int, L.toInt(3).int,
+    L.toInt(4).int, L.toBool(5)))
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -268,3 +274,4 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeCraftPlan", luaCraftPlan)
   L.register("nativeChooseRecipe", luaChooseRecipe)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
+  L.register("nativeRoadSurface", luaRoadSurface)

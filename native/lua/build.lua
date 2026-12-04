@@ -2925,46 +2925,18 @@ local function relocateRoadLights(road)
   return true
 end
 
-function settlement.roadDecision(key, choice)
-  if not key:match("^road_surface:") then return false end
-  local plan = memory.get("road_surface_plan")
-  if plan and plan.key == key then
-    if choice ~= "" and plan.options[choice] then plan.choice = choice
-    else plan.error = "road surface model request failed" end
-    memory.set("road_surface_plan", plan)
+local function chooseRoadSurface(source, target, wood, soil, previous)
+  local shovel=bestTool("shovel")~=nil
+  if previous or soil==0 or not shovel then return nativeRoadSurface(previous or "",soil,0,0,shovel) end
+  local estimate=2*math.max(1,math.abs(source.x-target.x),math.abs(source.z-target.z))
+  local inventoryKnown=tools.observe()
+  local function available(suffix)
+    local item=wood..suffix
+    local carried=inventoryKnown and crafting.plainCount(item) or 0
+    return carried+(storage.stock("wood","^"..item.."$",nil,true) or 0)
   end
-  return true
-end
-
-local function chooseRoadSurface(id, label, observations)
-  local previous = memory.get("road_surface_plan")
-  if previous and previous.id == id and previous.choice and observations.options[previous.choice] then return previous.choice end
-  local sequence = (memory.get("road_surface_sequence") or 0) + 1
-  local key = "road_surface:" .. sequence
-  memory.set("road_surface_sequence", sequence)
-  memory.set("road_surface_plan", {id = id, key = key, options = observations.options})
-  status("choosing the path surface to " .. label)
-  local logs, error = storage.stock("wood", "_log$")
-  if logs == nil then return nil, error end
-  local planks
-  planks, error = storage.stock("wood", "_planks$")
-  if planks == nil then return nil, error end
-  local state = "Connection to " .. label .. "; surveyed usable soil cells: " .. observations.soil ..
-    "; snowy cells: " .. observations.snow .. "; other natural surface cells: " .. observations.other ..
-    "; shared logs: " .. logs .. "; shared planks: " .. planks .. "; carried planks: " .. countItem("_planks$") ..
-    "; shovel: " .. tostring(bestTool("shovel") ~= nil) .. "; existing routes: " .. settlement.summary()
-  if not decide(key, "",
-      observations.options, state) then return nil, "road surface planner is unavailable" end
-  while true do
-    local plan = memory.get("road_surface_plan")
-    if plan and plan.key == key then
-      if plan.choice then return plan.choice end
-      if plan.error then return nil, plan.error end
-    end
-    if not decisionPending(key) then return nil, "road surface planner did not return a decision" end
-    jobs.checkpoint({phase = "choosing road surface", road = id})
-    waitTicks(20)
-  end
+  local slabs=available("_slab")+2*(available("_planks")+4*available("_log"))
+  return nativeRoadSurface("",soil,slabs,estimate,shovel)
 end
 
 function settlement.planRoad(destination, repair)
@@ -3023,25 +2995,24 @@ function settlement.planRoad(destination, repair)
   end
   local protection = {buildings = value.buildings, farm = memory.get("farm")}
   local label = value.buildings[destination] and value.buildings[destination].purpose or "the wheat farm"
-  local observations = {soil = 0, snow = 0, other = 0, options = {boardwalk = "replace the ground with recessed bottom-half wooden slabs, avoiding raised walls and snow accumulation"}}
+  local soil = 0
   for x = x0, x1 do
     for z = z0, z1 do
       if not roadProtected(x, z, protection) then
         for y = y0 + 1, y1 - 2 do
           local support = site:get(x, y - 1, z)
-          if naturalFloor(support) and replaceableSite(site:get(x, y, z)) and replaceableSite(site:get(x, y + 1, z)) then
-            if pathSoil(support) then observations.soil = observations.soil + 1 else observations.other = observations.other + 1 end
-            if site:get(x, y, z) == "snow" then observations.snow = observations.snow + 1 end
+          if pathSoil(support) and replaceableSite(site:get(x, y, z)) and replaceableSite(site:get(x, y + 1, z)) then
+            soil = soil + 1
           end
         end
       end
     end
     coroutine.yield()
   end
-  if observations.soil > 0 then observations.options.dirt_path = "flatten soil with a shovel into a dirt path, preserving existing roads and natural stone/gravel sections" end
-  local surface, reason = chooseRoadSurface(id, label, observations)
-  if not surface then return nil, reason end
-  local block = surface == "boardwalk" and (memory.get("house").wood or "oak") .. "_slab" or "dirt_path"
+  local wood = memory.get("house").wood or "oak"
+  local surface = chooseRoadSurface(source,target,wood,soil,repair and repair.surface)
+  local slab = repair and repair.block and repair.block:match("_slab$") and repair.block or wood .. "_slab"
+  local block = surface == "boardwalk" and slab or "dirt_path"
   for x = x0, x1 do
     for z = z0, z1 do
       if roadProtected(x, z, protection) then

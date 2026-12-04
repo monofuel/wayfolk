@@ -199,11 +199,28 @@ public final class RoadNetworkTests {
         h.setBlock(10, 1, 8, Blocks.CRAFTING_TABLE);
         Vec3 target = h.absoluteVec(new Vec3(30.5, 1, 14.5));
         visitor.teleportTo(h.getLevel(), target.x, target.y, target.z, 0, 0);
-        String policy = WayfolkTests.normalPolicy("wait") + "\ndecide=function(key,instructions,options) "
-            + "if key:match('^chat_route:') then on_decision(key,'task') "
-            + "elseif key:match('^intent:') then on_decision(key,'build_storage',{name='',items={}}) "
-            + "elseif key:match('^road_surface:') then on_decision(key,'boardwalk') "
-            + "elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end; return true end\n";
+        String policy = WayfolkTests.normalPolicy("wait") + """
+            local normalUpdate, chores = update, decide
+            local nextTurn
+            agentTurn=function(key,_,_,actions)
+              assert(actions.build_storage)
+              nextTurn=key
+              return true
+            end
+            function update()
+              if nextTurn then
+                local key=nextTurn
+                nextTurn=nil
+                on_agent_action(key,'build_storage',{name='',items={{item='cobblestone',count=1}}})
+                on_decision(key,'',{text=''})
+              end
+              return normalUpdate()
+            end
+            decide=function(key,...)
+              assert(not key:match('^road_surface:'),'road surfaces do not require a model')
+              return chores(key,...)
+            end
+            """;
         String name = WayfolkTests.spawn(h, new BlockPos(22, 1, 10), policy);
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.STONE_AXE));

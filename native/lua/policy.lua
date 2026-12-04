@@ -3415,7 +3415,6 @@ function on_decision(key,choice,details)
     memory.set("pending_chats",chats)
     return
   end
-  if settlement.roadDecision(key,choice) then return end
   if key:match("^homestead_plan:") then
     local plan=memory.get("homestead_plan")
     if plan and plan.key==key then
