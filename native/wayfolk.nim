@@ -1,5 +1,5 @@
 import
-  std/[json, options, os, strutils, tables],
+  std/[options, os, strutils, tables],
   jsony,
   genny,
   bridge, policy_state
@@ -98,7 +98,7 @@ proc devSignals(): string {.raises: [WayfolkError].} =
 
 proc devFact(query: string): string {.raises: [WayfolkError].} =
   ## Look up a bundled game reference without reading or changing the world.
-  guard: result = $minecraftfacts.lookupMinecraftFact(query)
+  guard: result = toJson(minecraftfacts.lookupMinecraftFact(query))
 
 proc start(luaDir: string) {.raises: [WayfolkError].} =
   ## Start the policy runtime and model workers using directories beside the active Lua bundle.
@@ -545,7 +545,7 @@ exportProcs:
   onBuildingEdit
 
 when defined(wayfolkAutopilot):
-  import std/[math, options, tables], navigation
+  import std/[json, math, options, tables], navigation
 
   type
     PilotCell = object

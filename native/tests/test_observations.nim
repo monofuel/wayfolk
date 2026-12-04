@@ -1,7 +1,7 @@
 import
   std/[json, strutils],
   jsony,
-  chattools, observations, fixture_observation
+  chattools, minecraftfacts, observations, fixture_observation
 
 let
   memory= %*{"job":"homestead","__job":{"phase":"working"},
@@ -19,6 +19,23 @@ proc observation(name, arguments: string): Observation =
 proc finishObservation(observation: Observation, tick: int64): JsonNode =
   ## Assert the returned wire contract without adapting the production result.
   parseJson(observations.finishObservation(observation, tick))
+
+block referenceResponseWire:
+  let found = parseJson(toJson(lookupArguments("""{"query":"How do I make a Nether portal?"}""")))
+  doAssert found["known"].getBool and found["minecraft_version"].getStr == "1.20.1"
+  let portal = found["facts"][0]
+  doAssert portal["topic"].getStr == "Nether portal construction" and portal.hasKey("ignition_source")
+  doAssert not found.hasKey("sourced_note") and not found.hasKey("error")
+  let absent = parseJson(toJson(lookupArguments("""{"query":"zzzzzzzzzz"}""")))
+  doAssert not absent["known"].getBool and absent["facts"].len == 0 and absent["general_knowledge_allowed"].getBool
+  doAssert parseJson(toJson(lookupMinecraftFact(repeat('z', 257)))) ==
+    %*{"ok":false,"error":"reference query exceeds 256 bytes"}
+  for invalid in ["{}", """{"query":null}""", """{"query":"ore","path":"a"}"""]:
+    try:
+      discard lookupArguments(invalid)
+      doAssert false, invalid
+    except ValueError:
+      discard
 
 block ordinaryChestStock:
   let read=observation("inspect_chests", "{\"item\":\"pickaxes\"}")

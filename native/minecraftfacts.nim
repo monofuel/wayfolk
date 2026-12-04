@@ -1,7 +1,7 @@
 import
-  std/[algorithm, json, os, staticos, strutils, tables],
+  std/[algorithm, options, os, staticos, strutils],
   jsony,
-  modelwire
+  modelwire, wire_fields
 
 const
   OreSource = "https://www.minecraft.net/en-us/article/caves---cliffs--part-ii-out-today-java"
@@ -14,6 +14,47 @@ const
   MaxSectionBytes = 2048
   MaxMatches = 2
   WordSeparators = {'\0'..'\255'} - {'a'..'z', '0'..'9'}
+
+type
+  ReferenceFact = object
+    topic, fact, source: string
+    kind, shape_source, ignition_source: Option[string]
+
+  MinecraftReference* = object
+    case ok*: bool
+    of true:
+      minecraft_version, kind: string
+      known: bool
+      facts: seq[ReferenceFact]
+      sourced_note, guidance: Option[string]
+      general_knowledge_allowed: Option[bool]
+    of false: error: string
+
+  ReferenceQuery = distinct Option[string]
+
+  ReferenceArguments = object
+    query: ReferenceQuery
+
+proc dumpHook(text: var string, fact: ReferenceFact) =
+  ## Include supplemental references only when the fact supplied them.
+  text.dumpPresent(fact)
+
+proc dumpHook*(text: var string, reference: MinecraftReference) =
+  ## Preserve the existing success, missing-topic and refusal response shapes.
+  text.dumpPresent(reference)
+
+proc parseHook(input: string, offset: var int, query: var ReferenceQuery) =
+  ## Require the topic to be a string and preserve an explicitly empty search.
+  input.eatSpace(offset)
+  if offset >= input.len or input[offset] != '"':
+    raise newException(ValueError, "reference lookup expects one string query")
+  var text: string
+  input.parseHook(offset, text)
+  query = ReferenceQuery(some(text))
+
+proc renameHook(value: var ReferenceArguments, key: var string) =
+  ## Reference lookups accept a topic and never accept a caller's path.
+  if key != "query": raise newException(ValueError, "reference lookup expects one string query")
 
 type Section = object
   heading, source, body: string
@@ -68,7 +109,7 @@ proc bundledSections(): seq[Section] {.compileTime.} =
 
 const Sections = bundledSections()
 
-proc appendSections(facts: JsonNode, query: string) =
+proc appendSections(facts: var seq[ReferenceFact], query: string) =
   ## Rank headings above incidental text and return only the best short excerpts.
   let queryTerms = query.terms
   var matches: seq[tuple[score, index: int]]
@@ -83,38 +124,39 @@ proc appendSections(facts: JsonNode, query: string) =
     if result == 0: result = cmp(a.index, b.index))
   for i in 0..<min(matches.len, MaxMatches):
     let note = Sections[matches[i].index]
-    facts.add %*{"topic": note.heading, "fact": note.body, "source": note.source}
+    facts.add ReferenceFact(topic: note.heading, fact: note.body, source: note.source)
 
-proc lookupMinecraftFact*(query: string): JsonNode =
+proc lookupMinecraftFact*(query: string): MinecraftReference =
   ## Retrieve version-scoped reference notes with their primary sources.
   if query.len > MaxQueryBytes:
-    return %*{"ok":false,"error":"reference query exceeds 256 bytes"}
+    return MinecraftReference(ok: false, error: "reference query exceeds 256 bytes")
   let plain=query.toLowerAscii
-  var facts=newJArray()
+  var facts: seq[ReferenceFact]
   if "portal" in plain and ("nether" in plain or "obsidian" in plain):
-    facts.add %*{"topic":"Nether portal construction","kind":"world construction, not an inventory crafting recipe",
-      "fact":"Build a vertical regular-obsidian frame around an empty opening 2 blocks wide and 3 blocks high. The outside footprint is 4 blocks wide and 5 high. The four corner blocks are optional: use 10 obsidian without corners or 14 with corners. Place two obsidian along the bottom, three up each side, and two across the top. Use flint and steel on the inside bottom to ignite it. Stand in the purple opening to travel. This is construction information, not evidence of materials, an existing portal, or a bot job.",
-      "source":PortalSource,"shape_source":PortalShapeSource,"ignition_source":PortalIgnitionSource}
+    facts.add ReferenceFact(topic: "Nether portal construction",kind: some("world construction, not an inventory crafting recipe"),
+      fact: "Build a vertical regular-obsidian frame around an empty opening 2 blocks wide and 3 blocks high. The outside footprint is 4 blocks wide and 5 high. The four corner blocks are optional: use 10 obsidian without corners or 14 with corners. Place two obsidian along the bottom, three up each side, and two across the top. Use flint and steel on the inside bottom to ignite it. Stand in the purple opening to travel. This is construction information, not evidence of materials, an existing portal, or a bot job.",
+      source: PortalSource,shape_source: some(PortalShapeSource),ignition_source: some(PortalIgnitionSource))
   if "iron" in plain:
-    facts.add %*{"topic":"iron ore","fact":"For this world's Java generation, underground iron is concentrated around Y=16, below Y=72. Iron also occurs above Y=80 in mountains. Large iron veins mixed with tuff occur between Y=-60 and Y=-8.",
-      "source":OreSource}
+    facts.add ReferenceFact(topic: "iron ore",fact: "For this world's Java generation, underground iron is concentrated around Y=16, below Y=72. Iron also occurs above Y=80 in mountains. Large iron veins mixed with tuff occur between Y=-60 and Y=-8.",
+      source: OreSource)
   if "diamond" in plain:
-    facts.add %*{"topic":"diamond ore","fact":"Diamonds generate below Y=16 and become more common deeper down. Reduced air exposure makes buried or underwater ore more common than exposed cave-wall ore. The world has bedrock at its Y=-64 bottom.",
-      "source":OreSource}
+    facts.add ReferenceFact(topic: "diamond ore",fact: "Diamonds generate below Y=16 and become more common deeper down. Reduced air exposure makes buried or underwater ore more common than exposed cave-wall ore. The world has bedrock at its Y=-64 bottom.",
+      source: OreSource)
   if "copper" in plain:
-    facts.add %*{"topic":"copper ore","fact":"Copper is found from Y=0 to Y=96, concentrated around Y=48. Dripstone caves contain more copper.",
-      "source":OreSource}
+    facts.add ReferenceFact(topic: "copper ore",fact: "Copper is found from Y=0 to Y=96, concentrated around Y=48. Dripstone caves contain more copper.",
+      source: OreSource)
   if "polar" in plain or "bear" in plain:
-    facts.add %*{"topic":"polar bears","fact":"Polar bears arrived in the Frostburn update in mid-2016. In Java they occur in snowy plains, ice spikes and frozen oceans.",
-      "source":BearSource}
+    facts.add ReferenceFact(topic: "polar bears",fact: "Polar bears arrived in the Frostburn update in mid-2016. In Java they occur in snowy plains, ice spikes and frozen oceans.",
+      source: BearSource)
   facts.appendSections(query)
-  result= %*{"ok":true,"minecraft_version":"1.20.1","kind":"sourced reference lookup","known":facts.len>0,"facts":facts}
+  result = MinecraftReference(ok: true, minecraft_version: "1.20.1", kind: "sourced reference lookup",
+    known: facts.len > 0, facts: facts)
   if facts.len==0:
     # An empty reference is a successful lookup with no note, not a failed
     # observation: general game knowledge may still answer the question.
-    result["sourced_note"]= %"none for this question"
-    result["general_knowledge_allowed"]= %true
-    result["guidance"]= %("No local sourced note. Answer general Minecraft knowledge directly from what you know, without a disclaimer about its origin; " &
+    result.sourced_note = some("none for this question")
+    result.general_knowledge_allowed = some(true)
+    result.guidance = some("No local sourced note. Answer general Minecraft knowledge directly from what you know, without a disclaimer about its origin; " &
       "note uncertainty briefly only for a requested detail you are actually unsure of, and add no unrequested details. " &
       "Never use this for this world's supplies, crops, buildings, locations, jobs, players, memories or recipes; those need their read tools.")
 
@@ -125,9 +167,9 @@ proc lookupTool*(): FunctionTool =
     [("query", RawJson("""{"type":"string","description":"A specific Minecraft mechanics topic."}"""))],
     ["query"])
 
-proc lookupArguments*(arguments: string): JsonNode =
-  ## Reject anything other than a bounded topic string; no caller controls paths.
-  let args = fromJson(arguments, Table[string, RawJson])
-  if args.len != 1 or not args.hasKey("query") or not string(args["query"]).startsWith("\""):
-    raise newException(ValueError, "reference lookup expects one string query")
-  lookupMinecraftFact(fromJson(string(args["query"]), string))
+proc lookupArguments*(arguments: string): MinecraftReference =
+  ## Decode the single topic accepted by the reference lookup.
+  let request = fromJson(arguments, ReferenceArguments)
+  let query = Option[string](request.query)
+  if query.isNone: raise newException(ValueError, "reference lookup expects one string query")
+  lookupMinecraftFact(query.get())

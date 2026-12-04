@@ -1,4 +1,4 @@
-import std/[json, monotimes, os, sequtils, strutils, times], bridge, policy, folks, minecraftfacts
+import std/[json, monotimes, os, sequtils, strutils, times], jsony, bridge, policy, folks, minecraftfacts
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -13,11 +13,11 @@ proc step() =
     let q=policy.takeQuery()
     doAssert q.kind=="recipe","unexpected physical query: " & q.kind
     policy.queryResult(q.id,q.folk,$(%*{"ok":true,"complete":true,"registered_item":false,"recipes":[]}))
-let reference=lookupMinecraftFact("How do I make a Nether portal?")
+let reference=parseJson(toJson(lookupMinecraftFact("How do I make a Nether portal?")))
 doAssert reference["known"].getBool
 for fact in reference["facts"]:
   doAssert fact["source"].getStr.startsWith("https://www.minecraft.net/")
-doAssert not lookupMinecraftFact("End portal")["known"].getBool
+doAssert not parseJson(toJson(lookupMinecraftFact("End portal")))["known"].getBool
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,71.0)
