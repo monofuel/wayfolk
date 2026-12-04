@@ -142,6 +142,11 @@ assert(nativeUrgentChore({wood=true,storage_capacity=true},true,false)=='wood')
 local unknown = nativeAvailableUpkeep({logs=64,logTarget=64,seedTarget=8,farmExpansionDue=true,
   hasAxe=true,hasHoe=true,workshopComplete=true,storageShedComplete=true,hasDropOff=true})
 assert(not unknown.farm and not unknown.expand_farm and not unknown.planks and not unknown.smelt_metals)
+local oreSupply={raw_iron={count=8},raw_gold={count=2}}
+local carriedOre,reservedOre={raw_iron=4,raw_gold=1},{raw_iron=4,raw_gold=3}
+assert(nativeUpkeepMetalStock(oreSupply,carriedOre,reservedOre)==8)
+assert(nativeUpkeepMetalStock(oreSupply,carriedOre,reservedOre,{item='raw_gold',count=2,custom=true})==8)
+assert(nativeUpkeepMetalStock(oreSupply,carriedOre,reservedOre,{item='raw_gold',count=2,custom=false})==10)
 assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true})==4)
 assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true,metalPending=true})==0)
 assert(nativeFoodReserveMet(130,128,2) and not nativeFoodReserveMet(128,128,2))

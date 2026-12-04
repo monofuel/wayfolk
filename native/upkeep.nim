@@ -12,7 +12,7 @@ type
     replantSupplies*, maintenanceDue*, pendingTimber*, pendingQuarry*, furnaceNeeded*, furnaceKnown*: bool
     fuelShortfall*, smeltFurnaceKnown*: bool
     workshopStarted*, workshopComplete*, storageShedStarted*, storageShedComplete*, bulkStoreStarted*: bool
-    bulkStoreComplete*, stoneStorageFull*, charcoalPending*, metalPending*, smeltProbe*, smeltable*: bool
+    bulkStoreComplete*, stoneStorageFull*, charcoalPending*, metalPending*, smeltable*: bool
     finishedMetal*, sortableDropOff*, hasDropOff*, roadPending*, recessRoad*, lightingDue*, capacityNeeded*: bool
 
 const
@@ -66,7 +66,7 @@ proc availableChores*(o: UpkeepObservations): Table[string, bool] =
   offer("bulk_store", (o.bulkStoreStarted and not o.bulkStoreComplete) or
     (o.stoneStorageFull and not o.bulkStoreStarted and boards >= 120))
   offer("finish_charcoal", o.charcoalPending)
-  offer("smelt_metals", o.metalPending or (o.smeltFurnaceKnown and (o.finishedMetal or o.smeltable or o.smeltProbe)))
+  offer("smelt_metals", o.metalPending or (o.smeltFurnaceKnown and (o.finishedMetal or o.smeltable)))
   offer("sort_drop_off", o.sortableDropOff)
   offer("drop_off", o.storageShedComplete and not o.hasDropOff)
   offer("stone", o.pendingQuarry or (o.furnaceNeeded and o.cobblestone.get(0) + o.carriedStone < 8 and o.carriedDirt > 0))

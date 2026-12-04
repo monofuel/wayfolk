@@ -4707,7 +4707,8 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
     local available,why=carriedMetal(batch.input,key)
     if available==nil then return false,why end
     if not key and available==0 then
-      storage.fetch("metals","^"..batch.input.."$",math.min(8,batch.inputRemaining))
+      local _,_,reason=storage.fetchSmeltInput({batch.input},batch.inputRemaining)
+      if reason then return false,reason end
     end
     local moved,error=metalDeposit("load",furnace,batch.input,math.min(8,batch.inputRemaining),0,key)
     batch=storage.metalBatch(key)
@@ -4903,89 +4904,30 @@ function storage.worksiteTimberBatch(pattern,targetCount,supplies)
   end
 end
 
--- A positive lower bound can offer useful work even when a remote chest is
--- unknown. Count only observed ordinary inputs after other-request custody;
--- this observation does not walk, withdraw or replace the full census.
-local function availableSmeltStock(enough)
-  local totals,unknown,unseen,inventoryKnown={},false,{},true
-  local connections={}
-  local function add(stack,meta,carried)
-    if storage.metalRecipes[stack.item] and type(stack.count)=="number" and stack.count>0 then
-      if not meta or type(meta.custom)~="boolean" or type(stack.slot)~="number" then
-        unknown=true;if carried then inventoryKnown=false end
-      elseif not meta.custom then totals[stack.item]=(totals[stack.item] or 0)+stack.count end
-    end
-  end
-  local function available()
-    local reserves={}
-    for item in pairs(totals) do reserves[item]=storage.requestedOutstanding(item,true) end
-    return nativeAvailableStock(totals,reserves)
-  end
-  if tools.observe() then
-    for _,stack in ipairs(inventory) do add(stack,tools.carried(stack),true) end
-  else unknown=true;inventoryKnown=false end
-  if available()>=enough then return available() end
-  local sources=storage.sources("metals")
-  local survey=ownedSurvey()
-  if #sources==0 then unknown=true end
-  for _,chest in ipairs(sources) do
-    local key=stockKey(chest)
-    local seen=survey and survey.views[key] or inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or type(seen.items)~="table" then
-      unknown=true;unseen[#unseen+1]=key
-    else
-      local first,why=firstStockRead(connections,key,seen)
-      if first==nil then return nil,why end
-      if first then for _,stack in ipairs(seen.items) do add(stack,stack) end end
-    end
-    if available()>=enough then return available() end
+function storage.smeltableStock(supplies)
+  if not tools.observe() then return nil end
+  local carried,reserves={},{}
+  for item in pairs(storage.metalRecipes) do
+    local count=crafting.plainCount(item)
+    if count==nil then return nil end
+    carried[item],reserves[item]=count,storage.metalRetained(item)
   end
   local furnace=memory.get("furnace")
-  local finished
+  local input,finished,known
   if furnace then
     local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not seen or type(seen.items)~="table" then unknown=true else
+    known=seen and seen.block=="furnace" and type(seen.items)=="table"
+    if known then
       for _,stack in ipairs(seen.items) do
-        if stack.slot==0 then add(stack,stack)
-        elseif stack.slot==2 and seen.block=="furnace" and inventoryKnown and
-            not memory.get("charcoal_batch") and storage.ordinaryMetalOutput(stack) then
+        if stack.slot==0 then input=stack
+        elseif stack.slot==2 and not memory.get("charcoal_batch") and storage.ordinaryMetalOutput(stack) then
           finished=stack
         end
       end
     end
   end
-  local n=available()
-  if n>=enough or not unknown then return n,nil,nil,finished end
-  table.sort(unseen)
-  -- This is a current incomplete-observation identity, never an inventory
-  -- total or a claim that a remote chest exists/is reachable. Reuse the
-  -- ordinary smelting executor to inspect it only when inventory is known.
-  return nil,"some smelting supplies are unobserved",inventoryKnown and #unseen>0 and table.concat(unseen,";") or nil,finished
-end
-
-function storage.smeltableStock(enough)
-  if enough then return availableSmeltStock(enough) end
-  local total=0
-  local connections={}
-  for _,stack in ipairs(inventory) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
-  for _,chest in ipairs(storage.sources("metals")) do
-    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or not seen.items then return nil,reason or "metal storage is unavailable" end
-    local first,why=firstStockRead(connections,stockKey(chest),seen)
-    if first==nil then return nil,why end
-    if first then
-      for _,stack in ipairs(seen.items) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
-    end
-  end
-  local furnace=memory.get("furnace")
-  if furnace then
-    local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not seen then return nil,reason end
-    for _,stack in ipairs(seen.items or {}) do
-      if stack.slot==0 and storage.metalRecipes[stack.item] then total=total+stack.count end
-    end
-  end
-  return total
+  local count=nativeUpkeepMetalStock(supplies,carried,reserves,input)
+  if count>0 or not furnace or known then return count,finished end
 end
 
 local function sameStorageCell(a,b)

@@ -417,10 +417,9 @@ local function chooseHomestead(stock,loadedSupplies)
   local upkeepDue=settlement.maintenanceDue()
   local stonePressure=(memory.get("storage_capacity_sources") or {}).stone
   local inbox=storage.inboxState()
-  local smeltable,_,unseenMetal,finishedMetal=storage.smeltableStock(1)
+  local smeltable,finishedMetal=storage.smeltableStock(loadedSupplies)
   local metalPending=not not memory.get("metal_batch")
   local smeltFurnaceKnown=not not memory.get("furnace")
-  local smeltProbe=not finishedMetal and not metalPending and smeltable==nil and smeltFurnaceKnown and unseenMetal or nil
   local dropOff=memory.get("drop_off")
   if dropOff and dropOff.state=="complete" and dropOff.x and dropOff.y and dropOff.z then
     memory.set("base_facts",memory.get("base_facts").." The labeled double Drop Off chest is inside the storage shed at "..
@@ -446,7 +445,7 @@ local function chooseHomestead(stock,loadedSupplies)
     storageShedStarted=buildings.storage_shed~=nil,storageShedComplete=buildings.storage_shed and buildings.storage_shed.state=="complete",
     bulkStoreStarted=buildings.bulk_store~=nil,bulkStoreComplete=buildings.bulk_store and buildings.bulk_store.state=="complete",
     stoneStorageFull=not not stonePressure,charcoalPending=not not memory.get("charcoal_batch"),metalPending=metalPending,
-    fuelShortfall=fuelNeed>0,smeltProbe=not not smeltProbe,smeltable=smeltable and smeltable>0,
+    fuelShortfall=fuelNeed>0,smeltable=smeltable and smeltable>0,
     finishedMetal=not not finishedMetal,sortableDropOff=inbox and inbox.known>0,hasDropOff=dropOff and dropOff.state=="complete",
     roadPending=not not road,recessRoad=not not recessRoad,lightingDue=not not lighting,capacityNeeded=not not storage.pendingCategory(),
   })
@@ -467,7 +466,7 @@ local function chooseHomestead(stock,loadedSupplies)
     "; axe: " .. tostring(hasAxe) .. "; hoe: " .. tostring(hasHoe) ..
     "; tools: " .. toolSummary .. "; managed storage containers: " .. table.concat(storageCounts,",") ..
     "; carried supplies: " .. table.concat(carried, ",") .. "; drop-off sortable items: "..tostring(inbox and inbox.known)..
-    "; drop-off unrecognized items: "..tostring(inbox and inbox.unknown).."; observed usable metal input lower bound: "..tostring(smeltable)..
+    "; drop-off unrecognized items: "..tostring(inbox and inbox.unknown).."; ordinary smelting input: "..tostring(smeltable)..
     "; pending metal batch: "..tostring(memory.get("metal_batch")~=nil)..
     "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
     "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
@@ -477,10 +476,8 @@ local function chooseHomestead(stock,loadedSupplies)
   local cooling = false
   local delivery=storage.metalDelivery() or finishedMetal and ("furnace output "..finishedMetal.count.." "..finishedMetal.item)
   for choice, blocked in pairs(blockers) do
-    -- An empty/failed exploratory input scan is retried on its own observed
-    -- source set, not because an unrelated crop or plank count changed.
     local same=blocked.delivery and blocked.delivery==delivery or not blocked.delivery and
-      (blocked.smeltProbe and blocked.smeltProbe==smeltProbe or not blocked.smeltProbe and storage.resourceKey(blocked.state)==resources)
+      storage.resourceKey(blocked.state)==resources
     if options[choice] and same then
       if blocked.tick > tick then blocked.tick = tick; memory.set("homestead_blocked", blockers) end
       if tick - blocked.tick < 6000 then options[choice] = nil; cooling = true end
@@ -503,7 +500,7 @@ local function chooseHomestead(stock,loadedSupplies)
   end
   local previous = memory.get("homestead_plan")
   if options.wait and previous and storage.resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
-  local plan = {resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
+  local plan = {resources = resources, cooling = cooling,delivery=delivery}
   local choice = nativeUrgentChore(options,pendingTimber,expanding) or chooseHomesteadChore(options)
   if not choice or not options[choice] then return nil, "no available base chore could be selected" end
   plan.choice = choice
@@ -568,7 +565,7 @@ local function runChore(choice, logs, timber)
   elseif choice=="smelt_metals" then
     local completed,code
     ok,reason,completed,code=smeltSuppliedMetals()
-    if ok and completed==0 then ok,reason=false,"no ordinary supplied metal was found in the shared storage I inspected" end
+    if ok and completed==0 then ok,reason=false,"the loaded inventories no longer contain ordinary usable smelting input" end
     return ok,reason,code
   elseif choice=="storage_capacity" then ok,reason=storage.expand(storage.pendingCategory())
   elseif choice=="stage_timber" then ok,reason=storage.stageWorksiteTimber(timber)
@@ -718,7 +715,6 @@ local function homesteadJob()
           local blockers = blockedChores()
           local plan=memory.get("homestead_plan") or {}
           blockers[choice] = {choice = choice, state = plan.resources, tick = tick, reason = reason,
-            smeltProbe=outcome=="input_unavailable" and plan.smeltProbe or nil,
             delivery=choice=="smelt_metals" and plan.delivery or nil}
           memory.set("homestead_blocked", blockers)
         end

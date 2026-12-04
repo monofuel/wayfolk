@@ -1,8 +1,8 @@
-## Ordinary upkeep with one genuinely unobserved registered supply source.
+## Ordinary upkeep from actual loaded stock observations supplied to the fixture.
 ## Controlled scene: no actual main-world stock or human acceptance claim.
-import std/[json,os,osproc,strutils], bridge, policy, fixture_action
+import std/[json,os,osproc,strutils], bridge, chattools, observations, policy, fixture_action, fixture_observation
 if paramCount()==0:
-  for name in ["probe","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity",
+  for name in ["loaded","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity",
       "surveyed-empty","surveyed-stock","legacy-plan"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
@@ -65,15 +65,15 @@ if scenario=="legacy-plan":
   quit(0)
 discard lua("scenario='"&scenario&"';"&"""
 tasks.cancel();visits={};reads={};travel=0
-decide=function() return true end;say=function(text) lastSpeech=text end
+decide=function() return true end
+say=function() end
+agentTurn=function() return true end
+agentPending=function() return true end
 reply=function() error('no model reply permitted') end
 inspectInventory=function() if scenario=='inventory-unknown' then return nil,'fixture unavailable inventory' end;return {items={}} end
 survival.poll=function() end;survival.guard=function() end
 survival.needsCare=function() return false end;survival.threat=function() return nil end
 memory.set('house',{x0=-3,x1=3,z0=-3,z1=3,floorY=63,wood='oak'})
-memory.set('storage',{wood={{x=2,y=64,z=0}},food={{x=4,y=64,z=0}},
- tools={{x=6,y=64,z=0}},stone={{x=8,y=64,z=0}},metals={{x=10,y=64,z=0},{x=40,y=64,z=0}}})
-memory.set('shared_storage',{{x=12,y=64,z=0,label='authorized mixed supplies'}})
 memory.set('storage_labeled',true);memory.set('storage_label_style','wall')
 memory.set('drop_off',{state='complete'})
 memory.set('furnace',{x=11,y=64,z=-10})
@@ -87,12 +87,23 @@ settlement.maintenanceDue=function() return nil end
 settlement.pendingRoad=function() return nil end;settlement.pendingLighting=function() return nil end
 settlement.needsRecessing=function() return false end
 storage.inboxState=function() return nil end
+setupStorage=function() return true end
 fixtureContents={
  ['2,64,0']={{item='oak_log',count=64},{item='oak_planks',count=32}},
  ['4,64,0']={{item='wheat_seeds',count=8}},['6,64,0']={},
  ['8,64,0']={{item='torch',count=32},{item='cobblestone',count=8}},
  ['10,64,0']={{item='coal',count=8}},['12,64,0']={},
  ['40,64,0']={{item='raw_iron',count=8}}}
+storage.loadedIngredients=function()
+ local observed={}
+ for key,rows in pairs(fixtureContents) do
+  local x,y,z=key:match('^(-?%d+),(-?%d+),(-?%d+)$')
+  local chest={x=tonumber(x),y=tonumber(y),z=tonumber(z),items={}}
+  for _,stack in ipairs(rows) do chest.items[stack.item]=stack.count end
+  observed[#observed+1]=chest
+ end
+ return nativeIngredientCensus(observed,me)
+end
 approachContainer=function(x,y,z)
  local k=x..','..y..','..z;visits[#visits+1]=k
  travel=travel+distanceTo(x,z);me.x,me.y,me.z=x,y,z;return true
@@ -114,7 +125,7 @@ smeltSuppliedMetals=function()
  return true,nil,0,'input_unavailable'
 end
 if scenario=='complete' then
- local registry=memory.get('storage');table.remove(registry.metals,2);memory.set('storage',registry)
+ fixtureContents['40,64,0']={}
 elseif scenario=='known' then fixtureContents['10,64,0'][2]={item='raw_iron',count=8} end
 if scenario=='empty-cooldown' or scenario=='new-known' then fixtureContents['40,64,0']={} end
 if scenario=='surveyed-empty' or scenario=='surveyed-stock' then
@@ -125,32 +136,26 @@ end
 """)
 heard(42,"Alice","Please maintain the shared base.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
-deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"maintain_base",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 for unused in 0..<40:
   if lua("local p=memory.get('homestead_plan');return p and p.resources~=nil")=="true":break
   step()
-doAssert lua("memory.get('homestead_plan').state==nil")=="true","planner persisted its unused duplicate prompt"
-if scenario in ["surveyed-empty","surveyed-stock"]:
-  let survey = lua("return tostring(reads['40,64,0'])..'|'..table.concat(visits,';')")
-  doAssert survey=="1|40,64,0;4,64,0",
-    "the fuel and food checks did not observe the remote chest and move back: " & survey
-  doAssert lua("memory.get('homestead_plan').smeltProbe==nil")=="true",
-    "the previously inspected metal chest was offered as a speculative trip"
-if scenario in ["complete","inventory-unknown","surveyed-empty"]:
-  doAssert lua("smeltCalls==0 and memory.get('homestead_plan').choice=='wait' and memory.get('homestead_plan').smeltProbe==nil")=="true",
+if lua("memory.get('homestead_plan')==nil")=="true":
+  while policy.pendingLogs()>0: echo policy.takeLog()
+doAssert lua("local plan=memory.get('homestead_plan');return plan and plan.state==nil")=="true",
+  "planner did not produce a compact observation"
+doAssert lua("#visits==0 and reads['40,64,0']==nil")=="true","the plan walked to count loaded stock"
+if scenario in ["complete","inventory-unknown","empty-cooldown","new-known","surveyed-empty"]:
+  doAssert lua("smeltCalls==0 and memory.get('homestead_plan').choice=='wait'")=="true",
     "supply observations incorrectly caused speculative work"
 else:
   doAssert lua("smeltCalls==1 and memory.get('homestead_plan').choice=='smelt_metals'")=="true","normal upkeep did not admit the existing supply-check executor"
-  if scenario in ["known","surveyed-stock"]:
-    doAssert lua("memory.get('homestead_plan').smeltProbe==nil")=="true","known stock became an unknown-source probe"
-  else:
-    doAssert lua("memory.get('homestead_plan').smeltProbe=='40,64,0'")=="true","probe was not bound to the actual unobserved registered source"
 if scenario=="activity":
-  heard(42,"Alice","What are you doing?","11111111-1111-1111-1111-111111111111");step()
-  let statusKey=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
-  deliverFixtureAction(FixtureAction(folk:"Probe",key:statusKey.replace("intent:","chat_route:"),choice:"activity"));step()
-  doAssert lua("lastSpeech").contains("checking shared metal supplies"),"activity claimed smelting before a batch existed"
+  let memory=policy.memorySnapshot("Probe")
+  let call=ToolRequest(folk:"Probe",read:readCall("inspect_self","{}"),recipient:"11111111-1111-1111-1111-111111111111")
+  let activity=parseJson(finishObservation(beginFixtureObservation(call,memory,newJArray(),newJObject(),ticks),ticks))
+  doAssert activity["chore"].getStr=="smelt_metals" and activity["phase"].getStr=="checking supplied smelting inputs",$activity
+  doAssert lua("memory.get('metal_batch')==nil")=="true","the activity marked an unstarted furnace as cooking"
   discard lua("resumeSpy=true")
   step()
 if scenario=="empty-cooldown":
@@ -161,11 +166,11 @@ elif scenario=="fuel-change":
   discard lua("fixtureContents['10,64,0'][1].count=9")
 if scenario in ["empty-cooldown","new-known","fuel-change"]:
   for unused in 0..<220:step()
-  let expected=if scenario=="empty-cooldown":1 else:2
-  doAssert lua("smeltCalls")== $expected,"probe cooldown masked relevant new supply/fuel or retried on unrelated stock"
+  let expected=if scenario=="empty-cooldown":0 elif scenario=="new-known":1 else:2
+  doAssert lua("smeltCalls")== $expected,"the scheduler missed a relevant input/fuel change or acted on unrelated stock"
 if scenario notin ["complete","inventory-unknown"]:
   doAssert lua("(memory.get('upkeep_metrics') or {}).completed==0")=="true","an empty scan was counted as productive smelting"
 doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.outputs[1].delivered==0 and memory.get('__transfer')==nil")=="true","planning changed other request/custody"
-echo scenario,": ",lua("local p=memory.get('homestead_plan');return 'executorCalls='..smeltCalls..';choice='..tostring(p and p.choice)..';probe='..tostring(p and p.smeltProbe)..';blocked='..tostring((memory.get('upkeep_metrics') or {}).blocked)..';completed='..tostring((memory.get('upkeep_metrics') or {}).completed)")
+echo scenario,": ",lua("local p=memory.get('homestead_plan');return 'executorCalls='..smeltCalls..';choice='..tostring(p and p.choice)..';blocked='..tostring((memory.get('upkeep_metrics') or {}).blocked)..';completed='..tostring((memory.get('upkeep_metrics') or {}).completed)")
 echo "PASS normal public supply-check admission/outcome/cooldown/privacy; controlled executor spy, no physical smelting or main stock claim."
 policy.shutdown()

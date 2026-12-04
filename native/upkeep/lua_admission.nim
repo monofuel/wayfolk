@@ -41,6 +41,24 @@ proc luaUpkeepStock(L: PState): cint {.cdecl.} =
   L.pushRecord(upkeepStock(counts))
   1
 
+proc luaUpkeepMetalStock(L: PState): cint {.cdecl.} =
+  var stock: seq[MetalStock]
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
+      let item = L.toString(-2)
+      var row = MetalStock(item: item, carried: L.toInt(-1).int,
+        reserved: L.intField(3, item.cstring).get(0))
+      if L.getfield(1, item.cstring) == TTABLE: row.stored = L.intField(L.gettop(), "count").get(0)
+      L.pop()
+      stock.add row
+    L.pop()
+  var input: LoadedItemCount
+  if L.kind(4) == TTABLE and L.provenFalse(4, "custom"):
+    input = LoadedItemCount(item: L.textField(4, "item"), count: L.intField(4, "count").get(0))
+  L.pushinteger(usableMetalStock(stock, input))
+  1
+
 proc offeredChores(L: PState): Table[string, bool] =
   if L.kind(1) != TTABLE:
     raise newException(ValueError, "the available chores must be a table")
@@ -71,6 +89,7 @@ proc registerUpkeepAdmission*(L: PState) =
   L.register("nativeFoodReserveMet", luaFoodReserveMet)
   L.register("nativeAvailableUpkeep", luaAvailableUpkeep)
   L.register("nativeUpkeepStock", luaUpkeepStock)
+  L.register("nativeUpkeepMetalStock", luaUpkeepMetalStock)
   L.register("chooseHomesteadChore", luaRoutineChore)
   L.register("nativeUrgentChore", luaUrgentChore)
   L.register("nativeUpkeepResourceKey", luaResourceKey)

@@ -24,12 +24,12 @@ public class FurnaceStockTests {
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 1800, batch = "furnace_stock_missing")
-    public static void missingFurnaceStillChecksSharedStone(GameTestHelper h) throws Exception {
+    public static void missingFurnaceCountsLoadedStoneWithoutWalking(GameTestHelper h) throws Exception {
         planUpkeep(h, false, false);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 1800, batch = "furnace_stock_outbound")
-    public static void readsNearbySuppliesBeforeLeavingForTimber(GameTestHelper h) throws Exception {
+    public static void countsDistantTimberWithoutWalking(GameTestHelper h) throws Exception {
         planUpkeep(h, true, true);
     }
 
@@ -87,18 +87,19 @@ public class FurnaceStockTests {
         h.succeedWhen(() -> {
             String result = WayfolkTests.lua(name, "memory.get('stock_test_result')");
             h.assertTrue("64,wait,nil".equals(result), "upkeep plan: " + result);
-            if (distantWood) {
-                h.assertTrue(bot.onGround() && furthest[0] > 20 && bot.position().distanceTo(start) > 20,
-                    "planning retraced the timber route to read supplies that were in range at departure");
-            } else {
-                h.assertTrue(hasFurnace ? furthest[0] < 0.3 : furthest[0] > 20 && bot.onGround(),
-                    "incorrect travel for furnace present=" + hasFurnace + ": " + furthest[0]);
+            h.assertTrue(bot.onGround() && furthest[0] < 0.3,
+                "planning walked to count loaded supplies: " + furthest[0]);
+            if (!distantWood) {
                 h.assertTrue(WayfolkTests.stored(h, distant, Items.COBBLESTONE) == 8, "planning moved stone");
             }
             h.assertTrue(WayfolkTests.stored(h, distantWood ? distant : near, Items.OAK_LOG) == 64
                 && WayfolkTests.stored(h, near, Items.COAL) == 8, "upkeep planning moved supplies");
             System.out.println("PASS upkeep stock planning: furnace=" + hasFurnace + ", distantWood=" + distantWood
                 + ", furthest=" + furthest[0] + ", final=" + bot.position().distanceTo(start));
+            // Later batches share the disposable level and can count these
+            // chests while their chunks remain loaded.
+            supplies.clearContent();
+            remoteSupplies.clearContent();
             WayfolkTests.despawn(h, name);
         });
     }

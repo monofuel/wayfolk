@@ -1764,10 +1764,14 @@ function storage.fetchSmeltInput(names,limit,supplies,key)
     local stock=supplies[item]
     if stock and stock.count>0 then
       local retained=storage.metalRetained(item,key)
+      if not tools.observe() then return nil,nil,"cannot inspect carried smelting supplies","input_unavailable" end
+      local plain=crafting.plainCount(item)
+      if type(plain)~="number" then return nil,nil,"cannot count carried smelting supplies","input_unavailable" end
+      local keep=math.max(0,retained-plain)
       local function keepsReserve()
         return storage.metalRetained(item,key)<=retained
       end
-      local left,why=storage.transferOrdinaryStock(item,limit,0,keepsReserve,"smelt_supply",supplies)
+      local left,why=storage.transferOrdinaryStock(item,limit,keep,keepsReserve,"smelt_supply",supplies)
       if left==nil then return nil,nil,why,"input_unavailable" end
       if left<limit then return item,limit-left end
       reason=why or reason or ("could not withdraw ordinary "..crafting.label(item).." from the observed chest stock")

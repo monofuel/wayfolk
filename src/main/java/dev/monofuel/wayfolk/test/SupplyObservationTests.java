@@ -52,9 +52,6 @@ public class SupplyObservationTests {
         chest(h,food).setItem(0,new ItemStack(Items.WHEAT_SEEDS,8));
         BlockPos remote=h.absolutePos(far);
         String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+"\n"+
-            "local realInspect=inspectBlock;function inspectBlock(x,y,z) local v,why=realInspect(x,y,z);"+
-            "if x=="+remote.getX()+" and y=="+remote.getY()+" and z=="+remote.getZ()+" and not memory.get('r85_offered') then "+
-            "memory.set('r85_unknown',v==nil or v.items==nil) end;return v,why end\n"+
             """
             local normalUpdate, pending = update, nil
             agentTurn=function(key,_,_,actions)
@@ -75,7 +72,7 @@ public class SupplyObservationTests {
             """+
             "decide=function() error('upkeep must not request model inference') end\n"+
             "local realSmelt=smeltSuppliedMetals;function smeltSuppliedMetals(...) if not memory.get('r85_offered') then "+
-            "memory.set('r85_offered',true);memory.set('r85_probe',(memory.get('homestead_plan') or {}).smeltProbe) end;return realSmelt(...) end\n";
+            "memory.set('r85_offered',true);memory.set('r85_start_x',me.x) end;return realSmelt(...) end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
         var bot=Folks.get(name);
         bot.getInventory().setItem(0,named(Items.RAW_IRON,2,"Keep personal ore"));
@@ -88,7 +85,7 @@ public class SupplyObservationTests {
         server.getPlayerList().placeNewPlayer(new FolkConnection(),visitor);
         Vec3 at=h.absoluteVec(new Vec3(4.5,1,5.5));visitor.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
         BlockPos o=h.absolutePos(BlockPos.ZERO),f=h.absolutePos(oven);
-        String setup=WayfolkTests.chestRegistration(h,"metals",near)+WayfolkTests.chestRegistration(h,"metals",far)+
+        String setup=WayfolkTests.chestRegistration(h,"metals",near)+
             WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",stone)+
             WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+
             "memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
@@ -104,9 +101,12 @@ public class SupplyObservationTests {
             if(requested[0]&&!WayfolkTests.reloaded(h,bot,before)) return;
             if(WayfolkTests.lua(name,"tick").startsWith("error:")) return;
             if(!configured[0]) {
+                h.assertTrue(h.getLevel().hasChunkAt(remote),"fixture ordinary ore chest is not loaded");
                 h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"supply setup failed");
                 configured[0]=true;server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" please maintain the shared base");return;
             }
+            if(h.getTick()>280 && "false".equals(WayfolkTests.lua(name,"return not not memory.get('r85_offered')")))
+                h.fail("upkeep did not schedule smelting despite eight ordinary loaded ore in the unlabeled chest");
             if(!requested[0]&&WayfolkTests.stored(h,oven,Items.RAW_IRON)>0&&
                 WayfolkTests.lua(name,"memory.get('metal_batch')~=nil").equals("true")) {
                 requested[0]=true;ReloadCoordinator.request("native");return;
@@ -114,8 +114,11 @@ public class SupplyObservationTests {
             if(WayfolkTests.stored(h,near,Items.IRON_INGOT)!=8) return;
             if(!WayfolkTests.lua(name,"memory.get('last_chore')=='smelt_metals' and memory.get('metal_batch')==nil and memory.get('__transfer')==nil").equals("true")) return;
             h.assertTrue(requested[0]&&ReloadCoordinator.generation()>before,"owned batch did not resume across reload");
-            h.assertTrue(WayfolkTests.lua(name,"memory.get('r85_offered')==true and memory.get('r85_probe')==nil").equals("true"),"loaded source was not offered as known ordinary supply");
-            h.assertTrue(WayfolkTests.lua(name,"memory.get('r85_unknown')").equals("false"),"loaded distant chest should have an inventory observation");
+            h.assertTrue(WayfolkTests.lua(name,"return memory.get('r85_offered')==true and #storage.chests('metals')==1").equals("true"),
+                "unlabeled ore needed a storage registration");
+            double startX=h.absoluteVec(new Vec3(5.5,1,5.5)).x;
+            h.assertTrue(Math.abs(Double.parseDouble(WayfolkTests.lua(name,"memory.get('r85_start_x')"))-startX)<1,
+                "planning walked to count ore before starting the real smelting chore");
             h.assertTrue(bot.onGround()&&walked[0]>60&&maxX[0]>=remote.getX()-6,"no actual source walk and return");
             h.assertTrue(WayfolkTests.stored(h,far,Items.RAW_IRON)==3&&chest(h,far).getItem(0).hasCustomHoverName(),"shared named ore changed or plain input not consumed");
             h.assertTrue(plain(name,Items.RAW_IRON)==4&&custom(name,Items.RAW_IRON)==2,"reserved or named carried ore consumed");
