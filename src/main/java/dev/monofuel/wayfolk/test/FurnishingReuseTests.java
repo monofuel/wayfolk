@@ -63,11 +63,8 @@ public final class FurnishingReuseTests {
         server.getPlayerList().placeNewPlayer(new dev.monofuel.wayfolk.FolkConnection(), visitor);
         Vec3 target = h.absoluteVec(new Vec3(11.5, 1, 11.5));
         visitor.teleportTo(h.getLevel(), target.x, target.y, target.z, 0, 0);
-        String policy = WayfolkTests.normalPolicy("wait") + "\ndecide=function(key,instructions,options) "
-            + "if key:match('^chat_route:') then on_decision(key,'task') "
-            + "elseif key:match('^intent:') then on_decision(key,'build_storage',{name='',items={}}) "
-            + "elseif key:match('^road_surface:') then on_decision(key,'boardwalk') "
-            + "elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end; return true end\n";
+        String policy = OrdinaryCraftSupplyTests.requestPolicy(
+            "build_storage", "{items={{item='cobblestone',count=1}}}");
         String name = WayfolkTests.spawn(h, new BlockPos(8, 1, 4), policy);
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.STONE_AXE));

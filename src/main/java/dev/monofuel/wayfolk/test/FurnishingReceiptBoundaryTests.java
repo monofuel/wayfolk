@@ -13,6 +13,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -32,6 +33,14 @@ public final class FurnishingReceiptBoundaryTests {
     private static final BlockPos WOOD = new BlockPos(3, 1, 8), TABLE = new BlockPos(3, 1, 10), STONE = new BlockPos(3, 1, 12),
         MISSING = new BlockPos(5, 1, 10), CELL_A = new BlockPos(9, 1, 9), CELL_B = new BlockPos(11, 1, 9);
     private static final String ID = "receipt_shed";
+
+    static void labelDelivery(GameTestHelper h, BlockPos chest) {
+        BlockPos sign = chest.east();
+        h.setBlock(sign, Blocks.OAK_WALL_SIGN.defaultBlockState()
+            .setValue(net.minecraft.world.level.block.WallSignBlock.FACING, Direction.EAST));
+        var label = (SignBlockEntity) h.getBlockEntity(sign);
+        label.setText(label.getFrontText().setMessage(0, Component.literal("Receipt Order")), true);
+    }
 
     /** Default policy plus a resumable job running `body` while `go` is set. */
     private static String policy(String body) {
@@ -72,6 +81,7 @@ public final class FurnishingReceiptBoundaryTests {
         h.setBlock(12, 2, 10, lower.setValue(DoorBlock.HALF, DoubleBlockHalf.UPPER));
         h.setBlock(WOOD, Blocks.CHEST);
         h.setBlock(STONE, Blocks.CHEST);
+        labelDelivery(h, STONE);
         h.setBlock(TABLE, Blocks.CRAFTING_TABLE);
         Container wood = (Container) h.getBlockEntity(WOOD), stone = (Container) h.getBlockEntity(STONE);
         wood.setItem(0, new ItemStack(Items.OAK_LOG, 16));
@@ -103,7 +113,8 @@ public final class FurnishingReceiptBoundaryTests {
 
     private static String receipt(int id, String fields) {
         return "{id=" + id + ",kind='craft',status='blocked',retryAt=900000000,sender='ReceiptFixture',"
-            + "message='saved receipt fixture: craft two chests',outputs={{item='chest',count=2,delivered=0" + fields + "}}}";
+            + "message='saved receipt fixture: craft two chests',destination='Receipt Order',"
+            + "outputs={{item='chest',count=2,delivered=0" + fields + "}}}";
     }
 
     private static int[] chests(GameTestHelper h, String name) {

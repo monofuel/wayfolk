@@ -48,6 +48,7 @@ public final class FurnishingReuseCustomCarriedTests {
             tools = new BlockPos(7, 1, 8), metals = new BlockPos(7, 1, 10), table = new BlockPos(6, 1, 2);
         BlockPos[] storageChests = {wood, stone, food, tools, metals};
         for (BlockPos p : storageChests) h.setBlock(p, Blocks.CHEST);
+        FurnishingReceiptBoundaryTests.labelDelivery(h, stone);
         h.setBlock(table, Blocks.CRAFTING_TABLE);
         Container woodChest = (Container) h.getBlockEntity(wood), stoneChest = (Container) h.getBlockEntity(stone);
         woodChest.setItem(0, new ItemStack(Items.OAK_LOG, 16));
@@ -72,12 +73,27 @@ public final class FurnishingReuseCustomCarriedTests {
         server.getPlayerList().placeNewPlayer(new dev.monofuel.wayfolk.FolkConnection(), visitor);
         Vec3 target = h.absoluteVec(new Vec3(11.5, 1, 11.5));
         visitor.teleportTo(h.getLevel(), target.x, target.y, target.z, 0, 0);
-        String policy = WayfolkTests.normalPolicy("wait") + "\ndecide=function(key,instructions,options) "
-            + "if key:match('^chat_route:') then on_decision(key,'task') "
-            + "elseif key:match('^intent') then if memory.get('test_intent')=='craft' then on_decision(key,'craft_items',{items={{item='chest',count=2}}}) "
-            + "else on_decision(key,'build_storage',{name='',items={}}) end "
-            + "elseif key:match('^road_surface:') then on_decision(key,'boardwalk') "
-            + "elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end; return true end\n";
+        String policy = WayfolkTests.normalPolicy("wait") + """
+            survival.poll=function() end
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              local craft=memory.get('test_intent')=='craft'
+              local action=craft and 'craft_items' or 'build_storage'
+              assert(actions[action])
+              pending={key=key,action=action,details=craft and
+                {name='Receipt Order',items={{item='chest',count=2}}} or {items={{item='cobblestone',count=1}}}}
+              return true
+            end
+            function update()
+              if pending then
+                local turn=pending;pending=nil
+                on_agent_action(turn.key,turn.action,turn.details)
+                on_agent_reply(turn.key,{text=''})
+              end
+              return normalUpdate()
+            end
+            """;
         String name = WayfolkTests.spawn(h, new BlockPos(8, 1, 4), policy);
         var bot = Folks.get(name);
         ItemStack carried = new ItemStack(Items.CHEST, 1);
@@ -114,7 +130,8 @@ public final class FurnishingReuseCustomCarriedTests {
                 Vec3 away = h.absoluteVec(new Vec3(3.5, 1, 13.5));
                 visitor.teleportTo(h.getLevel(), away.x, away.y, away.z, 0, 0);
                 WayfolkTests.lua(name, "memory.set('test_intent','craft')");
-                server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(), "tell " + name + " please craft two chests");
+                server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),
+                    "tell " + name + " please craft two chests and deliver them to Receipt Order");
             })
             // The ordinary order is accepted while the shed is still unfinished.
             .thenWaitUntil(() -> h.assertTrue("true".equals(WayfolkTests.lua(name, crafted
