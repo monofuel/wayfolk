@@ -1812,11 +1812,23 @@ function settlement.buildShell(entry)
   saveBuilding(entry)
   jobs.plan({building = entry.id})
   status("building " .. entry.purpose)
-  if not buildBlueprint(site, houseCells(entry.plan), houseSpots(site, entry.plan), entry.plan.floorY, entry.shellSupply) or
-      not placeDoor(site, entry.plan) then return false, "building shell is unfinished" end
+  if not buildBlueprint(site, houseCells(entry.plan), houseSpots(site, entry.plan), entry.plan.floorY, entry.shellSupply) then
+    return false, "building shell is unfinished"
+  end
+  local doorOptions
+  local currentDoor=site:get(entry.plan.doorX,entry.plan.floorY+1,entry.plan.doorZ)
+  if entry.doorSupply and not (currentDoor and currentDoor:match('_door$')) then
+    doorOptions=storage.shellPlacement(entry.doorSupply)
+    if not doorOptions then return false,"no ordinary door is available to place" end
+  end
+  if not placeDoor(site, entry.plan, doorOptions) then return false, "building door is unfinished" end
   if not verifyBuilding(site, entry.plan) then return false, "building shell could not be verified" end
   entry.state = "shell"
   entry.shellSupply=nil
+  entry.doorSupply=nil
+  entry.logSupply=nil
+  entry.joineryLogSupply=nil
+  entry.joinerySupply=nil
   saveBuilding(entry)
   jobs.checkpoint({phase = "building shell finished", building = entry.id})
   return true

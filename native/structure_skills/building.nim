@@ -24,6 +24,16 @@ type
   HorizontalBounds* = object
     x0*, z0*, x1*, z1*: float64
 
+  BuildingSupply* = object
+    item*: string
+    reserved*, held*: int
+
+proc buildingSupply*(item: string, carried, reserved: int, previous: BuildingSupply): BuildingSupply =
+  ## Keep the prior carried reserve when new construction stock is withdrawn.
+  result = BuildingSupply(item: item, reserved: reserved, held: min(carried, reserved))
+  if previous.item == item:
+    result.held = min(result.held, previous.held + max(0, reserved - previous.reserved))
+
 proc housePlan*(area: Footprint, floorY: int, wood, entrance: string): BuildingPlan =
   ## Lay out the original floor, three wall layers and a centered door.
   Footprint(result) = area

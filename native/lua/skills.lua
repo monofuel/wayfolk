@@ -3395,61 +3395,131 @@ function settlement.gradeBlocker(road,floor)
   return nil,kept
 end
 
--- Structural blocks are separate from wood used for doors, furniture and scaffolds.
+local function rememberBuildingSupply(entry,field,item,saveBuilding)
+  if not tools.observe() then return nil,'cannot inspect the carried building materials' end
+  local carried=crafting.plainCount(item)
+  if carried==nil then return nil,'ordinary building inventory is unavailable' end
+  local supply=nativeBuildingSupply(item,carried,buildingReserve(item),entry[field])
+  entry[field]=supply
+  saveBuilding(entry)
+  return supply
+end
+
+-- Only an actual inventory receipt can reduce the outstanding material count.
+function storage.buildingSupply(supply,wanted)
+  if not tools.observe() then return nil,'cannot inspect the carried building materials' end
+  local item=supply.item
+  local carried=crafting.plainCount(item)
+  if carried==nil or carried<supply.held then return nil,'the retained building supplies changed' end
+  local function reservationStillHolds()
+    return buildingReserve(item)<=supply.reserved
+  end
+  local function move(source,take,verify)
+    local ok,why=verify()
+    if not ok then return nil,why end
+    local _,error=storage.transfer(source,item,'withdraw',take.count,take.slot,nil,true)
+    if error then return nil,error end
+    if not tools.observe() then return nil,'cannot confirm the withdrawn building materials' end
+    local now=crafting.plainCount(item)
+    if not now or now<supply.held then return nil,'the retained building supplies changed' end
+    return math.max(0,wanted-(now-supply.held))
+  end
+  local missing=math.max(0,wanted-(carried-supply.held))
+  if missing==0 then return 0 end
+  return storage.withdrawLoadedOrdinary(item,missing,supply.reserved-supply.held,reservationStillHolds,move)
+end
+
+local function buildingRecipe(output,ingredient,count)
+  local observation,why=lookupRecipe(output,{ingredient})
+  if not observation or observation.complete==false or observation.remainders_reported~=true then
+    return nil,nil,why or 'cannot inspect the building recipe for '..crafting.label(output)
+  end
+  local plan,reason=crafting.choose(observation,count,{},output,true)
+  if not plan or plan.incomplete then return nil,nil,reason or 'cannot plan '..crafting.label(output) end
+  local units=0
+  for _,missing in ipairs(plan.missing) do
+    if not missing.accepted[ingredient] then return nil,nil,'the recipe uses different ingredients' end
+    units=units+missing.count
+  end
+  return observation,units
+end
+
+local function craftBuildingMaterial(observation,output,count,supply,required,otherUse)
+  local item=supply.item
+  local plan,why=crafting.choose(observation,count,{[item]=required},output,true)
+  if not plan or plan.incomplete or #plan.missing>0 then return false,why or 'the building recipe is incomplete' end
+  local function floor(ingredient)
+    if ingredient==item then
+      return supply.held+otherUse+math.max(0,buildingReserve(item)-supply.reserved)
+    end
+    return buildingReserve(ingredient)
+  end
+  local target=countItem('^'..output..'$')+count
+  return crafting.make(output,target,plan,{},nil,nil,floor,true)
+end
+
+-- Reuse the observed recipes and ordinary loaded stock for the accepted shell.
 function settlement.buildingMaterials(site,entry,saveBuilding)
   local plan=entry.plan
   local needed=nativeMissingShellBlocks(plan,site.cells)
   local shell=plan.material or plan.planks
-  if shell~=plan.planks then
-    if not tools.observe() then return false,'cannot inspect the carried building materials' end
-    local carried=crafting.plainCount(shell)
-    if not carried then return false,'ordinary building inventory is unavailable' end
-    local reserved=buildingReserve(shell)
-    local previous=entry.shellSupply
-    local held=math.min(carried,reserved)
-    if previous and previous.item==shell then
-      held=math.min(carried,reserved,previous.held+math.max(0,reserved-previous.reserved))
-    end
-    local supply={item=shell,reserved=reserved,held=held}
-    entry.shellSupply=supply
-    saveBuilding(entry)
-    local missing=math.max(0,needed-(carried-held))
-    if missing>0 then
-      local function reservationStillHolds()
-        return buildingReserve(shell)<=reserved
-      end
-      local function move(source,take,verify)
-        local ok,why=verify()
-        if not ok then return nil,why end
-        local _,error=storage.transfer(source,shell,'withdraw',take.count,take.slot,nil,true)
-        if error then return nil,error end
-        if not tools.observe() then return nil,'cannot confirm the withdrawn building materials' end
-        local now=crafting.plainCount(shell)
-        if not now or now<held then return nil,'the retained building supplies changed' end
-        return math.max(0,needed-(now-held))
-      end
-      local why
-      missing,why=storage.withdrawLoadedOrdinary(shell,missing,reserved-held,reservationStillHolds,move)
-      if missing==nil then return false,why end
-      if missing>0 then return false,why or ('need '..missing..' more ordinary '..shell..' for the building') end
-    end
+  local timber=shell:match('_planks$')~=nil
+  local supply,why=rememberBuildingSupply(entry,'shellSupply',shell,saveBuilding)
+  if not supply then return false,why end
+  local remaining;remaining,why=storage.buildingSupply(supply,needed)
+  if remaining==nil then return false,why end
+  if remaining>0 and not timber then
+    return false,why or ('need '..remaining..' more ordinary '..crafting.label(shell)..' for the building')
   end
+
+  local material,doorUnits=plan.planks,0
   local door=site:get(plan.doorX,plan.floorY+1,plan.doorZ)
-  if not (door and door:match('_door$')) and countItem('^'..plan.door..'$')==0 then storage.fetch('wood','^'..plan.door..'$',1) end
-  local makeDoor=not (door and door:match('_door$')) and countItem('^'..plan.door..'$')==0
-  local planks=(shell==plan.planks and needed or 0)+(makeDoor and 6 or 0)+(countItem('^dirt$')<3 and 3 or 0)
-  local missing=math.max(0,planks-countItem('^'..plan.planks..'$'))
-  if missing>0 then storage.fetch('wood','^'..plan.planks..'$',missing) end
-  missing=math.max(0,planks-countItem('^'..plan.planks..'$'))
-  if missing>0 then
-    storage.fetch('wood','^'..plan.log..'$',math.max(0,math.ceil(missing/4)-countItem('^'..plan.log..'$')))
-    while countItem('^'..plan.planks..'$')<planks do
-      local before=countItem('^'..plan.planks..'$')
-      craftItem(plan.planks,planks)
-      if countItem('^'..plan.planks..'$')<=before then return false,'need shared wood for the door and scaffolds' end
+  local doorRecipe,doorSupply
+  if not (door and door:match('_door$')) then
+    doorSupply,why=rememberBuildingSupply(entry,'doorSupply',plan.door,saveBuilding)
+    if not doorSupply then return false,why end
+    local missing;missing,why=storage.buildingSupply(doorSupply,1)
+    if missing==nil then return false,why end
+    if missing>0 then
+      doorRecipe,doorUnits,why=buildingRecipe(plan.door,material,1)
+      if not doorRecipe then return false,why end
+      -- Record the observed station before walking to a distant supply chest.
+      findCraftingTable()
     end
   end
-  if makeDoor and not craftItem(plan.door,1) then return false,'cannot craft the building door' end
+
+  local function preparePlanks(planks,field,logField,wanted,current)
+    if wanted==0 then return true end
+    local source,why=current,nil
+    if not source then source,why=rememberBuildingSupply(entry,field,planks,saveBuilding) end
+    if not source then return false,why end
+    local missing;missing,why=storage.buildingSupply(source,wanted)
+    if missing==nil then return false,why end
+    if missing==0 then return true end
+    local ingredient=planks==material and plan.log or planks:gsub('_planks$','_log')
+    local recipe,logs,why=buildingRecipe(planks,ingredient,missing)
+    if not recipe then return false,why end
+    local logSupply;logSupply,why=rememberBuildingSupply(entry,logField,ingredient,saveBuilding)
+    if not logSupply then return false,why end
+    local short;short,why=storage.buildingSupply(logSupply,logs)
+    if short==nil then return false,why end
+    if short>0 then return false,why or ('need '..short..' more ordinary '..crafting.label(ingredient)..' for the building') end
+    return craftBuildingMaterial(recipe,planks,missing,logSupply,logs,0)
+  end
+
+  local plankScaffold=countItem('^dirt$')<3 and 3 or 0
+  if timber and shell~=material then
+    local ready,reason=preparePlanks(shell,'shellSupply','logSupply',needed,supply)
+    if not ready then return false,reason end
+  end
+  local retained=shell==material and needed or 0
+  local ready,reason=preparePlanks(material,'joinerySupply','joineryLogSupply',retained+doorUnits+plankScaffold,
+    shell==material and supply or nil)
+  if not ready then return false,reason end
+  if doorRecipe then
+    local woodSupply=shell==material and supply or entry.joinerySupply
+    return craftBuildingMaterial(doorRecipe,plan.door,1,woodSupply,doorUnits,retained+plankScaffold)
+  end
   return true
 end
 
