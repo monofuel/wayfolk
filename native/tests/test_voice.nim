@@ -5,7 +5,7 @@
 ## stands in for the LFM speech service.
 
 import
-  std/[base64, json, locks, nativesockets, net, os, strutils, times],
+  std/[base64, json, locks, nativesockets, net, options, os, strutils, times],
   curly, mummy,
   voice/service
 
@@ -213,31 +213,31 @@ proc main() =
   doAssert nextTurn() == "", "an unpaired browser must not reach any bot"
 
   # Wrong, malformed and reused codes are refused.
-  doAssert not pairCode("ABCD-EFGH", Owner, "monofuel", "Wayfarer", "Wayfarer")["ok"].getBool
-  doAssert not pairCode(first.codeOf, "monofuel", "monofuel", "Wayfarer", "Wayfarer")["ok"].getBool,
+  doAssert not pairCode("ABCD-EFGH", Owner, "monofuel", "Wayfarer", "Wayfarer").ok
+  doAssert not pairCode(first.codeOf, "monofuel", "monofuel", "Wayfarer", "Wayfarer").ok,
     "a name is not an authenticated UUID"
   let accepted = pairCode(first.codeOf.toLowerAscii, Owner, "monofuel", "Wayfarer", "Wayfarer")
-  doAssert accepted["ok"].getBool and accepted["pending"].getBool and "saving" in accepted["message"].getStr
+  doAssert accepted.ok and accepted.pending.get(false) and "saving" in accepted.message
   let paired = ws1.expectPaired()
   doAssert paired["bot"].getStr == "Wayfarer" and "token" notin paired
   doAssert parseJson(takeNotice()) == %*{"player": Owner, "message": "Voice paired with Wayfarer."}
   doAssert takeNotice() == ""
   doAssert parseJson(readFile(dir / "sessions.json"))["sessions"].len == 1, "the pairing is durable before it is reported"
-  doAssert not pairCode(first.codeOf, Friend, "treeform", "Treebot", "Treebot")["ok"].getBool, "codes are single use"
+  doAssert not pairCode(first.codeOf, Friend, "treeform", "Treebot", "Treebot").ok, "codes are single use"
 
   # Expired codes are refused.
   pairingSeconds = 1
   let stale = createSession(port)
   pairingSeconds = 300
   sleep(2100)
-  doAssert not pairCode(stale.codeOf, Friend, "treeform", "Treebot", "Treebot")["ok"].getBool, "expired codes fail"
+  doAssert not pairCode(stale.codeOf, Friend, "treeform", "Treebot", "Treebot").ok, "expired codes fail"
 
   # A pairing whose durable write fails is cancelled and reported, never paired.
   let unsaved = createSession(port)
   let wsUnsaved = connectWs(port)
   discard wsUnsaved.auth(unsaved["token"].getStr)
   createDir(dir / "sessions.json.tmp")
-  doAssert pairCode(unsaved.codeOf, Friend, "treeform", "Treebot", "Treebot")["ok"].getBool
+  doAssert pairCode(unsaved.codeOf, Friend, "treeform", "Treebot", "Treebot").ok
   doAssert wsUnsaved.expectType("state")["state"].getStr == "pairing"
   doAssert "couldn't save" in wsUnsaved.expectType("error")["error"].getStr
   doAssert wsUnsaved.expectType("state")["state"].getStr == "expired"
@@ -252,7 +252,7 @@ proc main() =
   let second = createSession(port)
   let ws2 = connectWs(port)
   discard ws2.auth(second["token"].getStr)
-  doAssert pairCode(second.codeOf, Friend, "treeform", "Treebot", "Treebot")["ok"].getBool
+  doAssert pairCode(second.codeOf, Friend, "treeform", "Treebot", "Treebot").ok
   discard ws2.expectPaired()
   discard takeNotice()
 
@@ -261,7 +261,7 @@ proc main() =
   let delegated = createSession(port)
   let wsDelegated = connectWs(port)
   discard wsDelegated.auth(delegated["token"].getStr)
-  doAssert pairCode(delegated.codeOf, Friend, "treeform", "Wayfarer", "Wayfarer")["ok"].getBool
+  doAssert pairCode(delegated.codeOf, Friend, "treeform", "Wayfarer", "Wayfarer").ok
   doAssert wsDelegated.expectPaired()["bot"].getStr == "Wayfarer"
   discard takeNotice()
   wsDelegated.sendJson(%*{"type": "text", "text": "fetch logs"})
@@ -449,7 +449,7 @@ proc main() =
   doAssert ws4.auth(waiting["token"].getStr)["state"].getStr == "expired"
   let ws5 = connectWs(port)
   doAssert ws5.auth("not-a-token")["state"].getStr == "expired"
-  doAssert not pairCode(waiting.codeOf, Owner, "monofuel", "Wayfarer", "Wayfarer")["ok"].getBool
+  doAssert not pairCode(waiting.codeOf, Owner, "monofuel", "Wayfarer", "Wayfarer").ok
 
   # Unpairing from the game ends the player's sessions.
   doAssert unpairPlayer(Owner) == 1

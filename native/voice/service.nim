@@ -10,11 +10,11 @@
 ## WebSocket frames (Mummy sends them on its own thread) and wake workers.
 
 import
-  std/[base64, json, locks, monotimes, options, os, posix, strutils, sysrand, tables, times, unicode],
+  std/[base64, locks, monotimes, options, os, posix, strutils, sysrand, tables, times, unicode],
   crunchy, curly, jsony, mummy, openai_leap,
-  ./speech
+  ./[speech, wire]
 
-export speech
+export speech, wire
 
 when not defined(useMalloc):
   {.error: "The voice service hands buffers between threads that can exit; build with useMalloc.".}
@@ -72,10 +72,6 @@ type
     schema: int
     sessions: Option[seq[SavedVoiceSession]]
 
-  BrowserMessage = object
-    `type`, token, text: string
-    held_ms: Option[int]
-
 const
   PairingSeconds = 300
   SessionSeconds = 30 * 24 * 60 * 60
@@ -106,11 +102,10 @@ var
   sessions: OrderedTable[string, Session]
   tokens: Table[string, string]
   sockets: Table[WebSocket, string]
-  turns, notices: seq[string]
-  ## Session and timing ID of each queued turn, parallel to `turns`.
-  turnTimings: seq[tuple[session: string, timing: int]]
+  turns: seq[tuple[turn: VoiceTurn, timing: int]]
+  notices: seq[VoiceNotice]
   ## Finished timing records kept for developer inspection.
-  timingRecords: seq[string]
+  timingRecords: seq[VoiceTiming]
   directory, listenerError: string
   listenerReady, running: bool
   ## Set under the state lock while stopping; workers then skip queued
@@ -227,19 +222,22 @@ proc loadSessions() =
       tokens[session.tokenHash] = session.id
     else: inc revision
 
-proc stateJson(session: Session): JsonNode =
-  ## Describe a session for its own browser; never includes the token.
+proc waitingState(session: Session): BrowserWaiting =
+  let code = displayCode(session.code)
+  BrowserWaiting(`type`: "state", state: "waiting", code: code, command: "/wayfolk pair " & code,
+    expiresIn: session.codeExpires - now(), epoch: session.epoch)
+
+proc stateJson(session: Session): string =
+  ## Encode a session for its own browser.
   if session.paired:
-    %*{"type": "state", "state": "paired", "player": session.playerName, "bot": session.botName,
-      "epoch": session.epoch}
+    toJson BrowserPaired(`type`: "state", state: "paired", player: session.playerName,
+      bot: session.botName, epoch: session.epoch)
   elif session.playerUuid != "":
-    %*{"type": "state", "state": "pairing", "bot": session.botName, "epoch": session.epoch}
+    toJson BrowserPairing(`type`: "state", state: "pairing", bot: session.botName, epoch: session.epoch)
   elif session.codeExpires > now():
-    %*{"type": "state", "state": "waiting", "code": displayCode(session.code),
-      "command": "/wayfolk pair " & displayCode(session.code), "expiresIn": session.codeExpires - now(),
-      "epoch": session.epoch}
+    toJson session.waitingState()
   else:
-    %*{"type": "state", "state": "expired"}
+    toJson expiredState
 
 proc prune(changed: var bool) =
   ## Remove expired sessions; the caller holds the state lock.
@@ -260,9 +258,9 @@ proc sendSession(id: string, message: string, kind = TextMessage) =
   for socket, owner in sockets:
     if owner == id: socket.send(copyString(message), kind)
 
-proc elapsedMs(fromNs, toNs: int64): JsonNode =
+proc elapsedMs(fromNs, toNs: int64): Option[int64] =
   ## Milliseconds between two observed stages, or null if either is missing.
-  if fromNs > 0 and toNs >= fromNs: %((toNs - fromNs) div 1_000_000) else: newJNull()
+  if fromNs > 0 and toNs >= fromNs: some((toNs - fromNs) div 1_000_000) else: none(int64)
 
 proc openTiming(id: string, commit: int, heldMs = -1): int =
   ## Start timing one turn; the caller holds the lock. The oldest open record
@@ -270,8 +268,8 @@ proc openTiming(id: string, commit: int, heldMs = -1): int =
   if sessions[id].timings.len >= MaxOpenTimings:
     let oldest = sessions[id].timings[0]
     sessions[id].timings.delete(0)
-    let record = %*{"session": id[0 ..< 6], "turn": oldest.id, "outcome": "no reply observed"}
-    stderr.writeLine("Wayfolk voice timing " & $record)
+    let record = UnansweredTiming(session: id[0 ..< 6], turn: oldest.id, outcome: "no reply observed")
+    stderr.writeLine("Wayfolk voice timing " & toJson(record))
   result = sessions[id].nextTiming
   inc sessions[id].nextTiming
   sessions[id].timings.add TurnTiming(id: result, commit: commit, heldMs: heldMs,
@@ -291,20 +289,16 @@ proc closeTiming(id: string, timing: int, outcome: string, audioAt: int64 = 0) =
   let t = sessions[id].timings[index]
   sessions[id].timings.delete(index)
   let start = if t.commitAt > 0: t.commitAt else: t.queuedAt
-  let record = %*{"session": id[0 ..< 6], "turn": t.id, "input": (if t.commit >= 0: "speech" else: "typed"),
-    "outcome": outcome,
-    "browser_silence_hold_ms": (if t.heldMs >= 0: %t.heldMs else: newJNull()),
-    "stages_ms": {"recognition": elapsedMs(t.commitAt, t.recognizedAt),
-      "commit_order_wait": elapsedMs(t.recognizedAt, t.queuedAt),
-      "server_pickup": elapsedMs(t.queuedAt, t.takenAt),
-      "first_private_message": elapsedMs(t.takenAt, t.replyAt),
-      "first_message_audio": elapsedMs(t.replyAt, audioAt)},
-    "first_message_after_input_ms": elapsedMs(start, t.replyAt),
-    "first_message_audio_after_input_ms": elapsedMs(start, audioAt),
-    "reply_matching": ReplyMatching,
-    "monotonic_ns": {"taken": t.takenAt, "reply": t.replyAt}}
-  stderr.writeLine("Wayfolk voice timing " & $record)
-  timingRecords.add $record
+  let record = VoiceTiming(session: id[0 ..< 6], turn: t.id, input: (if t.commit >= 0: "speech" else: "typed"),
+    outcome: outcome, browser_silence_hold_ms: (if t.heldMs >= 0: some(t.heldMs) else: none(int)),
+    stages_ms: TimingStages(recognition: elapsedMs(t.commitAt, t.recognizedAt),
+      commit_order_wait: elapsedMs(t.recognizedAt, t.queuedAt), server_pickup: elapsedMs(t.queuedAt, t.takenAt),
+      first_private_message: elapsedMs(t.takenAt, t.replyAt), first_message_audio: elapsedMs(t.replyAt, audioAt)),
+    first_message_after_input_ms: elapsedMs(start, t.replyAt),
+    first_message_audio_after_input_ms: elapsedMs(start, audioAt), reply_matching: ReplyMatching,
+    monotonic_ns: TimingCounters(taken: t.takenAt, reply: t.replyAt))
+  stderr.writeLine("Wayfolk voice timing " & toJson(record))
+  timingRecords.add record
   if timingRecords.len > MaxTimingRecords: timingRecords.delete(0)
 
 proc dropSpeech(id: string, outcome: string) =
@@ -321,7 +315,7 @@ proc sessionFor(token: string): string =
   prune(changed)
   tokens.getOrDefault(tokenHash(token))
 
-proc createSession(): JsonNode =
+proc createSession(): BrowserSessionCreated =
   ## Start a browser session that waits for an in-game pairing command.
   let token = newToken()
   var session = Session(id: hex(randomBytes(16)), tokenHash: tokenHash(token),
@@ -339,8 +333,9 @@ proc createSession(): JsonNode =
     if sessions.len >= MaxSessions: raise newException(ValueError, "too many voice sessions")
     sessions[session.id] = session
     tokens[session.tokenHash] = session.id
-    result = session.stateJson()
-  result["token"] = %token
+    let waiting = session.waitingState()
+    result = BrowserSessionCreated(`type`: waiting.`type`, state: waiting.state, code: waiting.code,
+      command: waiting.command, expiresIn: waiting.expiresIn, epoch: waiting.epoch, token: token)
 
 proc bearer(request: Request): string =
   ## Extract a bearer token from the Authorization header.
@@ -378,11 +373,11 @@ proc originAllowed(request: Request): bool =
   let host = request.header("Host")
   host.found and host.value.loopbackHost and origin.value == "http://" & host.value
 
-proc respondJson(request: Request, code: int, body: JsonNode) =
+proc respondJson(request: Request, code: int, body: string) =
   var headers: HttpHeaders
   headers["Content-Type"] = "application/json"
   headers["Cache-Control"] = "no-store"
-  request.respond(code, headers, $body)
+  request.respond(code, headers, body)
 
 proc respondAsset(request: Request, contentType, body: string) =
   var headers: HttpHeaders
@@ -406,14 +401,14 @@ proc handleHttp(request: Request) {.gcsafe.} =
           (path == "/api/sessions" and request.httpMethod == "POST") or
           (path == "/api/session" and request.httpMethod == "DELETE"):
         if not request.originAllowed:
-          request.respondJson(403, %*{"error": "origin not allowed"})
+          request.respondJson(403, toJson(HttpError(error: "origin not allowed")))
           return
         if path == "/ws":
           var accepted: bool
           withLock stateLock: accepted = sockets.len < MaxSockets
           if accepted: discard request.upgradeToWebSocket()
           else: request.respond(503)
-        elif path == "/api/sessions": request.respondJson(200, createSession())
+        elif path == "/api/sessions": request.respondJson(200, toJson(createSession()))
         else:
           withLock stateLock:
             let id = sessionFor(request.bearer)
@@ -422,17 +417,17 @@ proc handleHttp(request: Request) {.gcsafe.} =
               tokens.del(sessions[id].tokenHash)
               sessions.del(id)
               if saved: markDirty()
-          request.respondJson(200, %*{"type": "state", "state": "expired"})
+          request.respondJson(200, toJson(expiredState))
       elif path == "/api/session" and request.httpMethod == "GET":
-        var body: JsonNode
+        var body: string
         withLock stateLock:
           let id = sessionFor(request.bearer)
-          body = if id == "": %*{"type": "state", "state": "expired"} else: sessions[id].stateJson()
+          body = if id == "": toJson(expiredState) else: sessions[id].stateJson()
         request.respondJson(200, body)
       else: request.respond(404)
     except CatchableError as error:
       stderr.writeLine("Wayfolk voice HTTP failure: " & error.msg)
-      request.respondJson(500, %*{"error": "voice service error"})
+      request.respondJson(500, toJson(HttpError(error: "voice service error")))
 
 proc commitTiming(id: string, commit: int): int =
   ## Open timing ID of a committed audio turn, or -1; the caller holds the lock.
@@ -445,14 +440,13 @@ proc queueTurn(id, text: string, timing: int) =
   let session = sessions[id]
   if turns.len >= MaxQueuedTurns:
     closeTiming(id, timing, "server busy")
-    sendSession(id, $(%*{"type": "error", "error": "The server is busy; try again in a moment."}))
+    sendSession(id, errorFrame("The server is busy; try again in a moment."))
     return
-  turns.add $(%*{"session": id, "player": session.playerUuid, "name": session.playerName,
-    "bot": session.bot, "text": text})
-  turnTimings.add (session: id, timing: timing)
+  turns.add (VoiceTurn(session: id, player: session.playerUuid, name: session.playerName,
+    bot: session.bot, text: text), timing)
   let index = timingIndex(id, timing)
   if index >= 0: sessions[id].timings[index].queuedAt = getMonoTime().ticks
-  sendSession(id, $(%*{"type": "heard", "text": text}))
+  sendSession(id, heardFrame(text))
 
 proc interrupt(id: string) =
   ## Stop pending speech and discard audio not yet spoken; caller holds the lock.
@@ -477,10 +471,10 @@ proc deliverRecognized(id: string, result: Recognized) =
         let timing = commitTiming(id, waiting.turn)
         if waiting.failed:
           closeTiming(id, timing, "recognition failed")
-          sendSession(id, $(%*{"type": "error", "error": "I couldn't hear that clearly; please try again."}))
+          sendSession(id, errorFrame("I couldn't hear that clearly; please try again."))
         elif waiting.text == "":
           closeTiming(id, timing, "nothing recognized")
-          sendSession(id, $(%*{"type": "heard", "text": ""}))
+          sendSession(id, heardFrame(""))
         else: queueTurn(id, waiting.text, timing)
         found = true
         break
@@ -505,14 +499,14 @@ proc handleMessage(socket: WebSocket, message: mummy.Message) =
   if kind == "auth":
     id = sessionFor(input.token)
     if id == "":
-      socket.send($(%*{"type": "state", "state": "expired"}))
+      socket.send(toJson(expiredState))
       socket.close()
       return
     sockets[socket] = id
-    socket.send($sessions[id].stateJson())
+    socket.send(sessions[id].stateJson())
     return
   if id == "" or not sessions[id].paired:
-    socket.send($(%*{"type": "error", "error": "This browser is not paired yet."}))
+    socket.send(errorFrame("This browser is not paired yet."))
     return
   # The browser advances its speech epoch before sending start, cancel and
   # text, so the server does the same for every one of them, valid or not.
@@ -532,26 +526,25 @@ proc handleMessage(socket: WebSocket, message: mummy.Message) =
     swap(audio, sessions[id].turn)
     sessions[id].turnOpen = false
     if audio.len < MinTurnBytes:
-      socket.send($(%*{"type": "heard", "text": ""}))
+      socket.send(heardFrame(""))
     elif stopping or not jobs.trySend(Job(kind: jkTranscribe, session: id, turn: sessions[id].nextCommit, audio: audio)):
-      socket.send($(%*{"type": "error", "error": "Speech recognition is busy; try again in a moment."}))
+      socket.send(errorFrame("Speech recognition is busy; try again in a moment."))
     else:
       # Optional browser-reported pause before the commit, for timing only.
       let held = input.held_ms.get(-1)
       discard openTiming(id, sessions[id].nextCommit,
         if held in 0..60_000: held else: -1)
       inc sessions[id].nextCommit
-      socket.send($(%*{"type": "status", "status": "transcribing"}))
+      socket.send(toJson(BrowserStatus(`type`: "status", status: "transcribing")))
   of "text":
     let text = input.text.strip
     interrupt(id)
     if text.validText: queueTurn(id, text, openTiming(id, -1))
     else:
-      socket.send($(%*{"type": "error", "error": "That message wasn't sent: typed messages must be 1 to " &
-        $MaxTextLen & " bytes of text."}))
-      socket.send($sessions[id].stateJson())
+      socket.send(errorFrame("That message wasn't sent: typed messages must be 1 to " & $MaxTextLen & " bytes of text."))
+      socket.send(sessions[id].stateJson())
   else:
-    socket.send($(%*{"type": "error", "error": "unknown message"}))
+    socket.send(errorFrame("unknown message"))
 
 proc handleSocket(socket: WebSocket, event: WebSocketEvent, message: mummy.Message) {.gcsafe.} =
   {.cast(gcsafe).}:
@@ -604,12 +597,12 @@ proc speakSession(id: string) =
         withLock stateLock:
           if sessions.hasKey(id):
             if timing >= 0: closeTiming(id, timing, "speech failed")
-            sendSession(id, $(%*{"type": "error", "error": "I couldn't speak that reply."}))
+            sendSession(id, errorFrame("I couldn't speak that reply."))
         timing = -1
         break
       withLock stateLock:
         if not sessions.hasKey(id) or sessions[id].epoch != epoch: break
-        sendSession(id, $(%*{"type": "audio", "epoch": epoch, "format": "wav"}))
+        sendSession(id, toJson(BrowserAudio(`type`: "audio", epoch: epoch, format: "wav")))
         sendSession(id, audio, BinaryMessage)
         if timing >= 0: closeTiming(id, timing, "spoken", getMonoTime().ticks)
         timing = -1
@@ -650,13 +643,14 @@ proc confirmWrite(written: int, error: string) =
     let session = sessions[id]
     if error == "":
       sessions[id].pairRevision = 0
-      sendSession(id, $sessions[id].stateJson())
-      notices.add $(%*{"player": session.playerUuid, "message": "Voice paired with " & session.botName & "."})
+      sendSession(id, sessions[id].stateJson())
+      notices.add VoiceNotice(player: session.playerUuid,
+        message: "Voice paired with " & session.botName & ".")
     else:
-      sendSession(id, $(%*{"type": "error", "error": "The server couldn't save this pairing. Get a new code and try again."}))
-      sendSession(id, $(%*{"type": "state", "state": "expired"}))
-      notices.add $(%*{"player": session.playerUuid,
-        "message": "Voice pairing with " & session.botName & " couldn't be saved. Get a new code and try again."})
+      sendSession(id, errorFrame("The server couldn't save this pairing. Get a new code and try again."))
+      sendSession(id, toJson(expiredState))
+      notices.add VoiceNotice(player: session.playerUuid,
+        message: "Voice pairing with " & session.botName & " couldn't be saved. Get a new code and try again.")
       tokens.del(session.tokenHash)
       sessions.del(id)
   if error == "": durableRevision = max(durableRevision, written)
@@ -748,7 +742,6 @@ proc stopService*() =
       tokens.clear()
       sockets.clear()
       turns.setLen(0)
-      turnTimings.setLen(0)
       timingRecords.setLen(0)
       notices.setLen(0)
     running = false
@@ -798,14 +791,14 @@ proc startService*(path, address: string, port: int, config: SpeechConfig) =
   stopService()
   raise newException(IOError, "voice listener startup deadline exceeded")
 
-proc pairCode*(code, playerUuid, playerName, bot, botName: string): JsonNode =
+proc pairCode*(code, playerUuid, playerName, bot, botName: string): PairingResult =
   ## Bind the waiting browser session holding `code` to an authenticated player
   ## and bot. Codes are single use and expire after five minutes. The pairing
   ## becomes active, and the browser and player are told, only after the
   ## session store is durably written; `takeNotice` carries the outcome.
   let wanted = normalizeCode(code)
   if playerUuid.len != 36 or bot.len notin 1..64:
-    return %*{"ok": false, "message": "That player or bot identity is invalid."}
+    return PairingResult(message: "That player or bot identity is invalid.")
   withLock stateLock:
     var changed = false
     prune(changed)
@@ -813,13 +806,13 @@ proc pairCode*(code, playerUuid, playerName, bot, botName: string): JsonNode =
     for id, session in sessions:
       if session.playerUuid == "" and session.code == wanted and wanted.len == CodeLength: found = id
     if found == "" or sessions[found].codeExpires <= now():
-      return %*{"ok": false, "message": "That code isn't valid. Codes work once and expire after five minutes."}
+      return PairingResult(message: "That code isn't valid. Codes work once and expire after five minutes.")
     var owned: seq[string]
     for id, session in sessions:
       if session.playerUuid == playerUuid: owned.add id
     while owned.len >= MaxSessionsPerPlayer:
       tokens.del(sessions[owned[0]].tokenHash)
-      sendSession(owned[0], $(%*{"type": "state", "state": "expired"}))
+      sendSession(owned[0], toJson(expiredState))
       sessions.del(owned[0])
       owned.delete(0)
     sessions[found].code = ""
@@ -833,8 +826,9 @@ proc pairCode*(code, playerUuid, playerName, bot, botName: string): JsonNode =
     markDirty()
     sessions[found].pairRevision = revision
     if directory == "": confirmWrite(revision, "")
-    else: sendSession(found, $sessions[found].stateJson())
-  %*{"ok": true, "pending": directory != "", "message": "Code accepted; saving the voice pairing with " & botName & "."}
+    else: sendSession(found, sessions[found].stateJson())
+  PairingResult(ok: true, pending: some(directory != ""),
+    message: "Code accepted; saving the voice pairing with " & botName & ".")
 
 proc unpairPlayer*(playerUuid: string): int =
   ## Remove every voice session paired to a player. Returns how many ended.
@@ -843,7 +837,7 @@ proc unpairPlayer*(playerUuid: string): int =
     for id, session in sessions:
       if session.playerUuid == playerUuid: dead.add id
     for id in dead:
-      sendSession(id, $(%*{"type": "state", "state": "expired"}))
+      sendSession(id, toJson(expiredState))
       tokens.del(sessions[id].tokenHash)
       sessions.del(id)
     if dead.len > 0: markDirty()
@@ -854,8 +848,8 @@ proc endSession*(sessionId, text: string) =
   ## paired bot, showing `text` in its browser first.
   withLock stateLock:
     if not sessions.hasKey(sessionId): return
-    sendSession(sessionId, $(%*{"type": "error", "error": text}))
-    sendSession(sessionId, $(%*{"type": "state", "state": "expired"}))
+    sendSession(sessionId, errorFrame(text))
+    sendSession(sessionId, toJson(expiredState))
     tokens.del(sessions[sessionId].tokenHash)
     sessions.del(sessionId)
     markDirty()
@@ -868,8 +862,8 @@ proc endBotSessions*(bot, text: string): int =
     for id, session in sessions:
       if session.bot == bot and session.playerUuid != "": dead.add id
     for id in dead:
-      sendSession(id, $(%*{"type": "error", "error": text}))
-      sendSession(id, $(%*{"type": "state", "state": "expired"}))
+      sendSession(id, errorFrame(text))
+      sendSession(id, toJson(expiredState))
       tokens.del(sessions[id].tokenHash)
       sessions.del(id)
     if dead.len > 0: markDirty()
@@ -879,17 +873,17 @@ proc takeNotice*(): string =
   ## Next in-game message for a player as `{"player","message"}`, or empty.
   withLock stateLock:
     if notices.len > 0:
-      result = copyString(notices[0])
+      result = toJson(notices[0])
       notices.delete(0)
 
 proc nextTurn*(): string =
   ## Next recognized player turn as JSON, or an empty string.
   withLock stateLock:
     if turns.len > 0:
-      result = copyString(turns[0])
+      let (turn, timing) = turns[0]
       turns.delete(0)
-      let (id, timing) = turnTimings[0]
-      turnTimings.delete(0)
+      result = toJson(turn)
+      let id = turn.session
       if sessions.hasKey(id):
         let index = timingIndex(id, timing)
         if index >= 0: sessions[id].timings[index].takenAt = getMonoTime().ticks
@@ -897,7 +891,7 @@ proc nextTurn*(): string =
 proc takeTimings*(): seq[string] =
   ## Finished per-turn timing records as JSON, oldest first, for developers.
   withLock stateLock:
-    for record in timingRecords: result.add copyString(record)
+    for record in timingRecords: result.add toJson(record)
     timingRecords.setLen(0)
 
 proc queueReply*(bot, playerUuid, text: string) =
@@ -907,7 +901,7 @@ proc queueReply*(bot, playerUuid, text: string) =
     if stopping: return
     for id, session in sessions.mpairs:
       if session.bot != bot or session.playerUuid != playerUuid or not session.paired: continue
-      sendSession(id, $(%*{"type": "reply", "bot": session.botName, "text": text}))
+      sendSession(id, toJson(BrowserReply(`type`: "reply", bot: session.botName, text: text)))
       # Replies carry no turn ID: the first private message after the server
       # took a turn closes that turn's text stage, whatever the message is.
       var timing = -1
@@ -930,4 +924,4 @@ proc queueReply*(bot, playerUuid, text: string) =
 proc showNotice*(sessionId, text: string) =
   ## Show a short service notice in one session's browser.
   withLock stateLock:
-    if sessions.hasKey(sessionId): sendSession(sessionId, $(%*{"type": "error", "error": text}))
+    if sessions.hasKey(sessionId): sendSession(sessionId, errorFrame(text))

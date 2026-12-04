@@ -2,8 +2,8 @@
 ## it stays running across native and Lua hot reloads of the main library.
 
 import
-  std/[base64, json, os, strutils],
-  genny,
+  std/[base64, os, strutils],
+  genny, jsony,
   ./service
 
 type WayfolkVoiceError = object of ValueError
@@ -48,7 +48,7 @@ proc stop() {.raises: [WayfolkVoiceError].} =
 
 proc pair(code, player, playerName, bot, botName: string): string {.raises: [WayfolkVoiceError].} =
   ## Bind a waiting browser to an authenticated player and bot; JSON result.
-  guard: result = $pairCode(code, player, playerName, bot, botName)
+  guard: result = toJson(pairCode(code, player, playerName, bot, botName))
 
 proc unpair(player: string): int {.raises: [WayfolkVoiceError].} =
   ## End every voice session paired to a player.

@@ -88,7 +88,7 @@ proc main() =
   let ws = connectWs(port)
   defer: ws.socket.close()
   discard ws.auth(session["token"].getStr)
-  doAssert pairCode(session.codeOf, Player, "monofuel", "Wayfarer", "Wayfarer")["ok"].getBool
+  doAssert pairCode(session.codeOf, Player, "monofuel", "Wayfarer", "Wayfarer").ok
   doAssert ws.expectType("state")["state"].getStr == "paired"
   ws.sendJson(%*{"type": "start"})
   var offset = 0
