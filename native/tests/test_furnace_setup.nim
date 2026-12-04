@@ -9,11 +9,13 @@ let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
   ## Advance one deterministic tick using the fixture's current world snapshot.
- inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
+  inc ticks
+  w.write(HeaderTick, ticks)
+  policy.tick(w, a)
 proc lua(code:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
- result=evalLua("Probe",code)
- doAssert not result.startsWith("error:"),result
+  result = evalLua("Probe", code)
+  doAssert not result.startsWith("error:"), result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");addFolk("Probe",7);step()
@@ -51,9 +53,9 @@ inspectBlock=function(x)
  if x==2 then return {block='chest',items={{slot=0,item='furnace',count=3,custom=true},{slot=5,item='furnace',count=sourceLeft,custom=false}}} end
  return {block=fixtureBlock,items={}}
 end
-storage.census=function()
- if setupMode=='shared' or setupMode=='shared_reserved' then return {furnace={count=sourceLeft,chests={{x=2,y=64,z=0,count=sourceLeft}}}},{} end
- return {},{}
+storage.loadedIngredients=function()
+ if setupMode=='shared' or setupMode=='shared_reserved' then return {furnace={count=sourceLeft,chests={{x=2,y=64,z=0,count=sourceLeft}}}} end
+ return {}
 end
 interactBlock=function(action,x,_,_,r)
  assert(action=='transfer' and x==2 and r.item=='furnace' and r.direction=='withdraw' and r.count==1 and r.slot==5 and r.requirePlain==true)
@@ -88,8 +90,8 @@ update=function() refresh();tasks.step() end
 jobs.start('furnace_setup_fixture',{})
 """)
 for _ in 0..<80:
- step()
- if lua("memory.get('fixture_result')~=nil")=="true":break
+  step()
+  if lua("memory.get('fixture_result')~=nil") == "true": break
 echo lua("local r=memory.get('fixture_result');return tostring(r and r.ok)..':'..tostring(r and r.why)..':placed='..placements")
 if mode=="entry":echo lua("memory.get('fixture_setup_point')")
 doAssert lua("""

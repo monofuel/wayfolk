@@ -4059,37 +4059,32 @@ function goalSkills.ensureFurnace(house,approach)
     cell=chosen
   end
   furnace={x=cell.x,y=cell.y,z=cell.z}
-  local seen,why=inspectBlock(furnace.x,furnace.y,furnace.z)
+  local function inspectSite()
+    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
+    if seen then return seen end
+    if not approachBuilding(furnace.x,furnace.z) or not goTo(furnace.x+.5,furnace.z+.5,2,900,nil,furnace.y) then
+      return nil,'cannot walk back to the retained workshop furnace site'
+    end
+    return inspectBlock(furnace.x,furnace.y,furnace.z)
+  end
+  local seen,why=inspectSite()
   if not seen then return nil,why end
   if seen.block~='air' then return nil,'furnace site is occupied' end
-  local function retained(item) return math.max(storage.reserved(item),storage.requestedOutstanding(item,true)) end
-  local function ordinary()
-    if not tools.observe() then return nil,'cannot inspect ordinary furnace materials' end
-    local n=crafting.plainCount('furnace')
-    return n and n-retained('furnace'),n==nil and 'ordinary furnace metadata is unavailable' or nil
-  end
+  local retained=storage.workshopReserve
+  local function ordinary() return storage.workshopAvailable('furnace') end
   local free;free,why=ordinary()
   if free==nil then return nil,why end
   if free<1 then
-    local supplies,unavailable=storage.census(true)
-    local entry=supplies.furnace
-    local keep=math.max(0,retained('furnace')-(crafting.plainCount('furnace') or 0))
-    for _,chest in ipairs(entry and entry.chests or {}) do
-      if free>=1 then break end
-      if approachContainer(chest.x,chest.y,chest.z) then
-        local view=inspectBlock(chest.x,chest.y,chest.z)
-        for _,stack in ipairs(view and view.items or {}) do
-          if stack.item=='furnace' and stack.custom==false then
-            local held=math.min(keep,stack.count);keep=keep-held
-            if stack.count>held then
-              local _,error=storage.transfer(chest,'furnace','withdraw',1,stack.slot,nil,true)
-              if error then return nil,error end
-              free,why=ordinary();if free==nil then return nil,why end
-              if free>=1 then break end
-            end
-          end
-        end
-      end
+    local supplies,why=storage.loadedIngredients()
+    if not supplies then return nil,why end
+    if supplies.furnace then
+      local reserve=retained('furnace')
+      local keep=math.max(0,reserve-(crafting.plainCount('furnace') or 0))
+      local function keepsReserve() return retained('furnace')<=reserve end
+      local left;left,why=storage.transferOrdinaryStock('furnace',1,keep,keepsReserve,"ordinary_supply",supplies)
+      if left==nil then return nil,why end
+      free,why=ordinary()
+      if free==nil then return nil,why end
     end
     if free<1 then
       if not tools.observe() then return nil,'cannot inspect ordinary furnace ingredients' end
@@ -4107,23 +4102,20 @@ function goalSkills.ensureFurnace(house,approach)
       if not observation or observation.complete==false or observation.remainders_reported~=true then return nil,why or 'the furnace recipe observation is incomplete' end
       local recipe;recipe,why=crafting.choose(observation,1,available,'furnace',true)
       if not recipe or recipe.incomplete or #recipe.missing>0 then
-        return nil,#unavailable>0 and 'some shared furnace ingredients are unobserved' or why or 'need ordinary unreserved materials for a furnace'
+        return nil,why or 'need ordinary unreserved materials for a furnace'
       end
       local ok;ok,why=crafting.make('furnace',countItem('^furnace$')+recipe.batches*recipe.output_count,recipe,supplies,nil,true)
       if not ok then return nil,why end
     end
   end
   free,why=ordinary();if not free or free<1 then return nil,why or 'the prepared ordinary furnace is reserved or unavailable' end
+  seen,why=inspectSite()
+  if not seen then return nil,why end
+  if seen.block~='air' then return nil,'furnace site is occupied' end
   local slot;slot,why=goalSkills.plainSlot('furnace');if not slot then return nil,why end
   local function verify(selected)
-    local n=ordinary();if not n or n<1 then return false end
-    for _,stack in ipairs(inventory) do
-      if stack.slot==selected then
-        local meta=tools.carried(stack)
-        return stack.item=='furnace' and meta and meta.custom==false and stack.count>0
-      end
-    end
-    return false
+    local observed=inspectInventory()
+    return observed and nativeMaterialSlotReady(observed.items,{item='furnace',held=retained('furnace')},selected)
   end
   local site=Site.new()
   if not site:scan(furnace.x-2,plan.floorY,furnace.z-2,furnace.x+2,furnace.y+1,furnace.z+2) or
