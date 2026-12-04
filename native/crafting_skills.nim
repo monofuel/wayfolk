@@ -1,7 +1,8 @@
 ## Plan ordinary ingredient use from observed Minecraft crafting recipes.
 
 import
-  std/[algorithm, options, strutils, tables]
+  std/[algorithm, options, strutils, tables],
+  game_actions
 
 type
   IngredientConstraint* = ref object
@@ -45,6 +46,10 @@ type
     reason*: string
     permanent*: bool
 
+  RequestedOutputs* = object
+    items*: seq[RequestedItem]
+    unknown*, excessive*: seq[string]
+
 proc shortId(id: string): string =
   ## Remove only the vanilla namespace, as the Lua observation adapters do.
   if id.startsWith("minecraft:"): id[10..^1] else: id
@@ -52,6 +57,50 @@ proc shortId(id: string): string =
 proc itemLabel(id: string): string =
   ## Use the item path in player-facing recipe ingredient descriptions.
   id.shortId.replace('_', ' ')
+
+proc canonicalCraftItem*(name: string, registry: Table[string, int32]): string =
+  ## Prefer the exact item ID, accepting a plural only when its stem is unambiguous.
+  let id = name.shortId
+  if id == "double_chest" or id in registry: return id
+  var stems: seq[string]
+  if id.endsWith("s"): stems.add id[0..^2]
+  if id.endsWith("es"): stems.add id[0..^3]
+  if id.endsWith("ies"): stems.add id[0..^4] & "y"
+  if id.endsWith("ves"): stems.add id[0..^4] & "f"
+  for stem in stems:
+    if stem == "double_chest" or stem in registry:
+      if result != "" and result != stem: return ""
+      result = stem
+
+proc requestedCraftOutputs*(entries: openArray[RequestedItem], malformed: bool,
+    registry: Table[string, int32], maximumOutputs: int): RequestedOutputs =
+  ## Validate real item IDs and combine repeated outputs while preserving their order.
+  if malformed: result.unknown.add "an unreadable item"
+  var positions: Table[string, int]
+  for entry in entries:
+    var
+      item = canonicalCraftItem(entry.item, registry)
+      count = entry.count
+    if item == "": item = entry.item.shortId
+    if item == "double_chest" and count > 0:
+      # Two normal chests form a double chest in Minecraft.
+      item = "chest"
+      count = if count <= MaxRequestedCount div 2: count * 2 else: MaxRequestedCount + 1
+    if item.len == 0 or not item.allCharsInSet({'a'..'z', '0'..'9', '_'}) or
+        item == "air" or item notin registry or count < 1:
+      result.unknown.add(if item == "": "an unreadable item" else: item.itemLabel)
+    elif count > MaxRequestedCount:
+      result.excessive.add item.itemLabel
+    elif item in positions:
+      let index = positions[item]
+      result.items[index].count += count
+      if result.items[index].count > MaxRequestedCount:
+        result.excessive.add item.itemLabel
+    elif result.items.len < maximumOutputs:
+      positions[item] = result.items.len
+      result.items.add RequestedItem(item: item, count: count)
+    else:
+      result.unknown.add item.itemLabel
 
 proc tagLabel(tag: string): string =
   ## Keep the tag family distinction between items such as ingots and raw materials.

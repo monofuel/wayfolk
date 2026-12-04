@@ -2,7 +2,7 @@
 
 import
   std/[hashes, json, options, strutils, tables],
-  ../[bridge, lua53],
+  ../[bridge, crafting_skills, game_actions, lua53],
   ../observations/actor_status,
   ./actors
 
@@ -263,6 +263,59 @@ proc luaItemId(L: PState): cint {.cdecl.} =
   if id < 0: L.pushnil() else: L.pushinteger(id)
   1
 
+proc luaCanonicalCraftItem(L: PState): cint {.cdecl.} =
+  ## Resolve the shared crafting item name against the live registry.
+  let item = canonicalCraftItem(L.toString(1), itemIds)
+  if item == "": L.pushnil() else: L.pushstring(item)
+  1
+
+proc readCraftOutputs(L: PState): tuple[items: seq[RequestedItem], malformed: bool] =
+  ## Decode the existing typed action fields without interpreting player prose.
+  if L.kind(1) != TTABLE: return
+  let top = L.gettop()
+  defer: L.settop(top)
+  if L.getfield(1, "items") != TTABLE: return
+  let items = L.gettop()
+  discard L.getfield(1, "malformed")
+  result.malformed = L.kind(-1) == TNUMBER and L.toNumber(-1) > 0
+  L.pop()
+  var index = 1
+  while L.geti(items, index) != TNIL:
+    var entry: RequestedItem
+    if L.kind(-1) == TTABLE:
+      let row = L.gettop()
+      if L.getfield(row, "item") == TSTRING: entry.item = L.toString(-1)
+      L.pop()
+      discard L.getfield(row, "count")
+      entry.count = L.toInt(-1).int
+      L.pop()
+    result.items.add entry
+    L.pop()
+    inc index
+
+proc pushNames(L: PState, names: openArray[string]) =
+  ## Return the specific rejected items in their original order.
+  L.createtable(names.len.cint, 0)
+  for index, name in names:
+    L.pushstring(name)
+    L.seti(-2, index + 1)
+
+proc luaRequestedCraftOutputs(L: PState): cint {.cdecl.} =
+  ## Validate and combine crafting outputs for the shared request executor.
+  let args = L.readCraftOutputs()
+  let outputs = requestedCraftOutputs(args.items, args.malformed, itemIds, L.toInt(2).int)
+  L.createtable(outputs.items.len.cint, 0)
+  for index, item in outputs.items:
+    L.createtable(0, 3)
+    L.pushstring(item.item)
+    L.setfield(-2, "item")
+    L.setInt("count", item.count)
+    L.setInt("delivered", 0)
+    L.seti(-2, index + 1)
+  L.pushNames(outputs.unknown)
+  L.pushNames(outputs.excessive)
+  3
+
 proc gridIndex(L: PState): int =
   ## Map a relative coordinate to the actor's received block grid, or return -1.
   if world == nil or cur.slot <= 0:
@@ -305,7 +358,8 @@ proc luaBlockNameAt(L: PState): cint {.cdecl.} =
 
 proc snapshotCallback*(fn: CFunction): bool =
   ## Allow only these side-effect-free snapshot functions during Lua bootstrap.
-  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaBlockAt, luaBlockSolid, luaBlockNameAt]
+  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaCanonicalCraftItem,
+    luaRequestedCraftOutputs, luaBlockAt, luaBlockSolid, luaBlockNameAt]
 
 proc registerBlockSnapshot*(L: PState) =
   ## Expose the current block grid and item registry to Lua.
@@ -313,6 +367,8 @@ proc registerBlockSnapshot*(L: PState) =
   L.register("itemName", luaItemName)
   L.register("blockId", luaBlockId)
   L.register("itemId", luaItemId)
+  L.register("nativeCanonicalCraftItem", luaCanonicalCraftItem)
+  L.register("nativeRequestedCraftOutputs", luaRequestedCraftOutputs)
   L.createtable(0, 3)
   L.setFn("at", luaBlockAt)
   L.setFn("solid", luaBlockSolid)

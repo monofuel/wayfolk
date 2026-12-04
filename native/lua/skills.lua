@@ -2412,23 +2412,7 @@ local function shortId(id)
   return (tostring(id):gsub("^minecraft:",""))
 end
 
--- Structured outputs occasionally contain a plural registry spelling. Accept
--- it only when ordinary plural stems identify exactly one real item. Preserve
--- exact IDs first (glass, shears, oak_leaves); unknown/ambiguous names clarify.
-function crafting.canonical(item)
-  local id=shortId(item)
-  local function valid(value) return type(value)=="string" and (value=="double_chest" or itemId(value)~=nil) end
-  if valid(id) then return id end
-  local found
-  for _,candidate in ipairs({(id:gsub("s$","")),(id:gsub("es$","")),
-      (id:gsub("ies$","y")),(id:gsub("ves$","f"))}) do
-    if valid(candidate) then
-      if found and found~=candidate then return nil end
-      found=candidate
-    end
-  end
-  return found
-end
+crafting.canonical=nativeCanonicalCraftItem
 
 function crafting.label(item)
   return (shortId(item):gsub("_"," "))
@@ -2447,35 +2431,8 @@ function crafting.join(parts)
   return table.concat(parts,", ",1,#parts-1).." and "..parts[#parts]
 end
 
--- Validates model-extracted outputs against this server's item registry.
--- Returns outputs plus unrecognized names and outputs whose merged counts
--- exceed a single request.
 function crafting.requested(details)
-  local outputs,unknown,excessive,index={},{},{},{}
-  local items=type(details)=="table" and details.items
-  if type(items)~="table" then return outputs,unknown,excessive end
-  if type(details.malformed)=="number" and details.malformed>0 then unknown[#unknown+1]="an unreadable item" end
-  for _,entry in ipairs(items) do
-    local item=type(entry)=="table" and type(entry.item)=="string" and (crafting.canonical(entry.item) or shortId(entry.item)) or nil
-    local count=type(entry)=="table" and math.tointeger(entry.count) or nil
-    -- A joined container is an assembly of ordinary chest items, not a
-    -- fictitious registry item or a new crafting recipe.
-    if item=="double_chest" and count then item,count="chest",count*2 end
-    if not item or not item:match("^[a-z0-9_]+$") or item=="air" or not itemId(item) or not count or count<1 then
-      unknown[#unknown+1]=item and crafting.label(item) or "an unreadable item"
-    elseif count>64 then
-      excessive[#excessive+1]=crafting.label(item)
-    elseif index[item] then
-      index[item].count=index[item].count+count
-      if index[item].count>64 then excessive[#excessive+1]=crafting.label(item) end
-    elseif #outputs<crafting.maxOutputs then
-      outputs[#outputs+1]={item=item,count=count,delivered=0}
-      index[item]=outputs[#outputs]
-    else
-      unknown[#unknown+1]=crafting.label(item)
-    end
-  end
-  return outputs,unknown,excessive
+  return nativeRequestedCraftOutputs(details,crafting.maxOutputs)
 end
 
 crafting.maxSkills=16

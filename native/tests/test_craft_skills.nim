@@ -22,6 +22,11 @@ proc step() =
   inc ticks
   world.write(HeaderTick,ticks)
   policy.tick(world,actions)
+  while policy.pendingQueries() > 0:
+    let query = policy.takeQuery()
+    if query.kind == "chestDestinations":
+      policy.queryResult(query.id, query.folk,
+        """{"ok":true,"chests":[{"x":3,"y":64,"z":1,"labels":["Tools"]}]}""")
 
 proc lua(code:string):string =
   ## Evaluate fixture setup and fail on a protected Lua error.
@@ -34,13 +39,11 @@ proc check(code,expected:string) =
   doAssert actual==expected,code & " => " & actual
 
 proc intent(choice,details:string) =
-  ## Deliver a classified owned request through the actual event callbacks.
+  ## Deliver the selected tool through the actual event callbacks.
   let text=if choice=="learn_craft_skill":"learn a named routine" elif choice=="run_craft_skill":"repeat a routine" else:"list your learned routines"
   heard(42,"Alice",text,Alice)
   step()
   let key=lua("memory.get('pending_chats')[1].key")
-  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
-  step()
   deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(details)))
   step()
 
@@ -60,7 +63,7 @@ setNames(1,"minecraft:air\nminecraft:compass\nminecraft:clock\nminecraft:iron_in
 policy.start("")
 addFolk("Probe",7)
 step()
-discard lua("productionUpdate=update; update=function() end; decide=function() return true end")
+discard lua("productionUpdate=update; update=function() end; agentTurn=function() return true end")
 discard lua(Recipes)
 discard lua("inventory={{slot=0,item='torch',count=4}}; chests={metals={x=1,y=64,z=1,items={iron_ingot=3,gold_ingot=4,redstone=2}},tools={x=3,y=64,z=1,items={}}}")
 discard lua(Fixture)
@@ -83,7 +86,7 @@ policy.shutdown()
 policy.importState(snapshot)
 while not restoreStep(): discard
 check("memory.get('craft_skills')[1].name","Travel Kit")
-discard lua("productionUpdate=update; update=function() end; decide=function() return true end")
+discard lua("productionUpdate=update; update=function() end; agentTurn=function() return true end")
 discard lua(Recipes)
 discard lua("inventory={{slot=0,item='torch',count=4}}; chests={metals={x=1,y=64,z=1,items={iron_ingot=4,gold_ingot=4,redstone=2}},tools={x=3,y=64,z=1,items={compass=1,clock=1}}}")
 discard lua(Fixture)
