@@ -791,15 +791,16 @@ local CRAFT_NOTICES={
 
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
-local function planCraft(request,output,needed,supplies)
+local function planCraft(request,output,needed,supplies,attempt)
   if not supplies then
     local why
     supplies,why=storage.loadedIngredients()
     if not supplies then output.blocked=why;return nil end
   end
+  for _,source in pairs(attempt and attempt.unavailable or {}) do nativeExcludeIngredientSource(supplies,source) end
   if output.metalPreparation and output.metalPreparation.field then
     local ok,why=goalSkills.fieldMetalInputs(request,output,supplies,saveRequest)
-    if ok then return planCraft(request,output,needed) end
+    if ok then return planCraft(request,output,needed,nil,attempt) end
     output.blocked=why
     return nil
   end
@@ -831,7 +832,7 @@ local function planCraft(request,output,needed,supplies)
     end
     local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest)
     if not ok then output.blocked=why;output.preparationBlocker=why;return nil end
-    return planCraft(request,output,needed)
+    return planCraft(request,output,needed,nil,attempt)
   end
   if not plan then
     if permanent then output.unsupported=unsupported else output.blocked=unsupported end
@@ -840,8 +841,8 @@ local function planCraft(request,output,needed,supplies)
     output.notice="I couldn't confirm which materials the recipe accepts"
   elseif (output.fieldStation and not output.fieldStation.position) or plan.table and not findCraftingTable() then
     plan.item=output.item
-    local ok,why=goalSkills.prepareRequestStation(request,output,plan,supplies,available,saveRequest)
-    if ok then return planCraft(request,output,needed) end
+    local ok,why=goalSkills.prepareRequestStation(request,output,plan,supplies,available,saveRequest,nil,nil,attempt and attempt.unavailable)
+    if ok then return planCraft(request,output,needed,nil,attempt) end
     output.blocked=why or "need a crafting table"
     output.notice=CRAFT_NOTICES[output.blocked] or output.blocked
     return nil
@@ -866,11 +867,11 @@ local function planCraft(request,output,needed,supplies)
       return nil
     end
     if not chain and request.kind=="craft" and goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest) then
-      return planCraft(request,output,needed)
+      return planCraft(request,output,needed,nil,attempt)
     end
     if not chain and request.kind=="craft" and not output.preparationBlocker then
       local ok,why=goalSkills.craftTimber(request,output,saveRequest,needed,available)
-      if ok then return planCraft(request,output,needed) end
+      if ok then return planCraft(request,output,needed,nil,attempt) end
       output.preparationBlocker=why
     end
     if chain and #chain>1 then
@@ -879,7 +880,7 @@ local function planCraft(request,output,needed,supplies)
         -- Intermediates can yield to eating/defense before the final recipe.
         -- Keep its other planned ingredients held throughout the whole chain.
         local future=goalSkills.futureInputs(chain,index)
-        local ok,why
+        local ok,why,reconsider
         if step.gather then
           reserveCraftInputs(request,output,{},future)
           ok,why=gatherCobblestone(countItem("^cobblestone$")+step.gather)
@@ -887,12 +888,18 @@ local function planCraft(request,output,needed,supplies)
           local target=countItem("^"..step.item.."$")+step.batches*step.output_count
           local function reserve(remaining) reserveCraftInputs(request,output,remaining,future) end
           if request.kind=="craft" then
-            ok,why=goalSkills.makeRequestRecipe(request,output,step.item,target,step,supplies,reserve,saveRequest)
+            ok,why,reconsider=goalSkills.makeRequestRecipe(request,output,step.item,target,step,supplies,
+              reserve,saveRequest,nil,nil,attempt and attempt.unavailable)
           else ok,why=crafting.make(step.item,target,step,supplies,reserve,request.id) end
+        end
+        if reconsider then
+          local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
+          if restored then return planCraft(request,output,needed,supplies,attempt) end
+          why=reason
         end
         if not ok then output.blocked=why; output.notice=CRAFT_NOTICES[why]; return nil end
       end
-      return planCraft(request,output,needed,supplies)
+      return planCraft(request,output,needed,supplies,attempt)
     end
     output.missing=plan.missing
     output.blocked=output.metalPreparation and output.metalPreparation.field and output.preparationBlocker or "missing ingredients"
@@ -976,6 +983,7 @@ local function craftRequestJob(request)
     return true
   end
   local supplies
+  local attempt={origin={x=me.x,y=me.y,z=me.z},unavailable={}}
   for index=1,#request.outputs do
     local output=request.outputs[index]
     output.missing,output.notice,output.blocked,output.preparationBlocker=nil,nil,nil,nil
@@ -999,11 +1007,12 @@ local function craftRequestJob(request)
       end
       local own=output.craftTarget-output.count+output.planDelivered
       for _=1,output.count+1 do
+        ::replanOutputRecipe::
         local target=output.craftTarget-(output.delivered-output.planDelivered)
         local before,delivered=countItem(pattern),output.delivered
         local needed=target-before
         if needed>0 then
-          local plan,available,refreshed=planCraft(request,output,needed,supplies)
+          local plan,available,refreshed=planCraft(request,output,needed,supplies,attempt)
           supplies=refreshed or supplies
           if plan then
             -- Prerequisite gathering can equip this tool again. Protect the
@@ -1023,7 +1032,13 @@ local function craftRequestJob(request)
             output.recipe=plan.recipe
             saveRequest(request)
             local function reserve(remaining) reserveCraftInputs(request,output,remaining) end
-            local ok,why=goalSkills.makeRequestRecipe(request,output,output.item,before+round,plan,supplies,reserve,saveRequest)
+            local ok,why,reconsider=goalSkills.makeRequestRecipe(request,output,output.item,before+round,
+              plan,supplies,reserve,saveRequest,nil,nil,attempt.unavailable)
+            if reconsider then
+              local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
+              if restored then goto replanOutputRecipe end
+              why=reason
+            end
             if not ok then
               output.blocked=why
               output.notice=CRAFT_NOTICES[why]

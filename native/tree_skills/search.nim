@@ -2,7 +2,8 @@
 
 import
   std/[math, options, sets, tables],
-  ../tree_skills
+  ../[terrain_skills, tree_skills],
+  ../navigation/resource_search
 
 type
   WoodSearchColumn* = object
@@ -25,21 +26,43 @@ proc woodPass*(retained: WoodPass; pending, name: string; tick: int): WoodPass =
     return retained
   WoodPass(id: name & ":" & $tick, at: tick)
 
+proc woodColumnKey(cell: TreeCell): string =
+  $cell.x & "," & $cell.z
+
+proc woodColumns(logs: openArray[TreeCell]; lowest: bool): OrderedTable[string, TreeCell] =
+  ## Keep source order while coalescing observations of the same vertical trunk.
+  for cell in logs:
+    let key = cell.woodColumnKey()
+    if key notin result or (lowest and cell.y < result[key].y):
+      result[key] = cell
+
 proc woodSearchColumns*(logs: openArray[TreeCell]; skipped: Table[string, int];
     regrowth: Table[string, string]; unsupplied: HashSet[string]; pass: string;
     tick: int): seq[WoodSearchColumn] =
-  ## Keep the order of actual observations and inspect each eligible column once.
-  var columns: OrderedTable[string, TreeCell]
-  for cell in logs:
-    let key = $cell.x & "," & $cell.z
-    if key notin columns or cell.y < columns[key].y:
-      columns[key] = cell
+  ## Start from the lowest observed log in each eligible companion column.
+  let columns = woodColumns(logs, lowest = true)
   for key, cell in columns.pairs:
     if skipped.getOrDefault(key) >= tick or key in unsupplied or
         (pass != "" and regrowth.getOrDefault(key) == pass):
       continue
     result.add WoodSearchColumn(key: key, cell: cell)
     if result.len == 6: break
+
+proc clientTreeColumns*(logs: openArray[TreeCell]; avoided: HashSet[string]; origin: Feet;
+    radius, depth: float): seq[WoodSearchColumn] =
+  ## Start from the first observed client log within the retained resource area.
+  var localLogs: seq[TreeCell]
+  for log in logs:
+    if resourceInside(Feet(x: log.x.float, y: log.y.float, z: log.z.float), origin, radius, depth):
+      localLogs.add log
+  for key, cell in woodColumns(localLogs, lowest = false):
+    if key notin avoided: result.add WoodSearchColumn(key: key, cell: cell)
+
+proc nearbyTreeFoliage*(base: TreeCell; leaves: openArray[TreeCell]): bool =
+  ## Use only already observed foliage in the accepted canopy around this trunk.
+  for leaf in leaves:
+    if abs(leaf.x - base.x) <= 3 and abs(leaf.z - base.z) <= 3 and leaf.y in base.y + 2 .. base.y + 8:
+      return true
 
 proc woodSearchViewpoint*(logs: openArray[TreeCell]; actor: WoodViewpoint;
     anchor: Option[WoodViewpoint]; attempt: int): Option[WoodViewpoint] =

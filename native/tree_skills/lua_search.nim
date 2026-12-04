@@ -2,12 +2,12 @@
 
 import
   std/[options, sets, tables],
-  ../[lua53, lua_fields, tree_skills],
+  ../[lua53, lua_fields, terrain_skills, tree_skills],
   ./[lua_crown, search]
 
-proc observedLogs(L: PState): seq[TreeCell] =
+proc observedLogs(L: PState, rows: cint): seq[TreeCell] =
   var index = 1
-  while L.geti(1, index) == TTABLE:
+  while L.geti(rows, index) == TTABLE:
     result.add L.cellAt(-1)
     L.pop()
     inc index
@@ -30,7 +30,7 @@ proc luaWoodSearchColumns(L: PState): cint {.cdecl.} =
   while L.next(4) != 0:
     if L.toBool(-1): unsupplied.incl L.toString(-2)
     L.pop()
-  L.pushRecord(woodSearchColumns(L.observedLogs(), skipped, grown, unsupplied,
+  L.pushRecord(woodSearchColumns(L.observedLogs(1), skipped, grown, unsupplied,
     L.toString(5), L.toInt(6).int))
   1
 
@@ -38,7 +38,7 @@ proc luaWoodSearchViewpoint(L: PState): cint {.cdecl.} =
   proc position(index: cint): WoodViewpoint =
     WoodViewpoint(x: L.numberField(index, "x"), z: L.numberField(index, "z"))
   let anchor = if L.kind(3) == TTABLE: some(position(3)) else: none(WoodViewpoint)
-  L.pushRecord(woodSearchViewpoint(L.observedLogs(), position(2), anchor, L.toInt(4).int))
+  L.pushRecord(woodSearchViewpoint(L.observedLogs(1), position(2), anchor, L.toInt(4).int))
   1
 
 proc luaWoodTripDeficit(L: PState): cint {.cdecl.} =
@@ -52,9 +52,25 @@ proc luaWoodPass(L: PState): cint {.cdecl.} =
   L.pushRecord(woodPass(retained, L.toString(2), L.toString(3), L.toInt(4).int))
   1
 
+proc luaClientTreeColumns(L: PState): cint {.cdecl.} =
+  var avoided: HashSet[string]
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.toBool(-1): avoided.incl L.toString(-2)
+    L.pop()
+  let origin = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+  L.pushRecord(clientTreeColumns(L.observedLogs(1), avoided, origin, L.toNumber(4), L.toNumber(5)))
+  1
+
+proc luaNearbyTreeFoliage(L: PState): cint {.cdecl.} =
+  L.pushbool(nearbyTreeFoliage(L.cellAt(1), L.observedLogs(2)))
+  1
+
 proc registerWoodSearch*(L: PState) =
   ## Use live route and collection adapters for the returned actions.
   L.register("nativeWoodSearchColumns", luaWoodSearchColumns)
   L.register("nativeWoodSearchViewpoint", luaWoodSearchViewpoint)
   L.register("nativeWoodTripDeficit", luaWoodTripDeficit)
   L.register("nativeWoodPass", luaWoodPass)
+  L.register("nativeClientTreeColumns", luaClientTreeColumns)
+  L.register("nativeNearbyTreeFoliage", luaNearbyTreeFoliage)

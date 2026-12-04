@@ -283,10 +283,12 @@ local function findTree(r,item,discover)
   phase(r,'working','Looking for a natural tree and a safe walking route.')
   local checked,leaves={},{}
   local rejection
-  for _,p in ipairs(findBlocks(item=='logs' and '*_log' or item,12) or {}) do
-    local column=p.x..','..p.z
-    local origin=r.origin or me
-    if not checked[column] and not (r.avoidedTrees or {})[column] and goalSkills.searchInside(origin,p) then
+  local origin=r.origin or me
+  local logs=findBlocks(item=='logs' and '*_log' or item,12) or {}
+  local columns=nativeClientTreeColumns(logs,r.avoidedTrees or {},origin,goalSkills.searchRange,goalSkills.searchDepth)
+  for _,candidate in ipairs(columns) do
+    local p,column=candidate.cell,candidate.key
+    if not checked[column] then
       checked[column]=true
       local base,seen=p.y,inspectBlock(p.x,p.y,p.z)
       local log=seen and seen.block
@@ -305,11 +307,7 @@ local function findTree(r,item,discover)
               for _, leaf in ipairs(findBlocks(foliage,12) or {}) do table.insert(leaves[species],leaf) end
             end
           end
-          local natural=false
-          for _,leaf in ipairs(leaves[species]) do
-            if math.abs(leaf.x-p.x)<=3 and math.abs(leaf.z-p.z)<=3 and leaf.y>=base+2 and leaf.y<=base+8 then natural=true;break end
-          end
-          if natural then
+          if nativeNearbyTreeFoliage({x=p.x,y=base,z=p.z},leaves[species]) then
             local tree,why=inspectTreeColumns(p.x,base,p.z,log,origin)
             if tree then
               for _,root in ipairs(tree.cells) do checked[root.x..','..root.z]=true end

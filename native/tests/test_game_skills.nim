@@ -43,6 +43,12 @@ local observedLogs={{x=4,y=70,z=8},{x=4,y=67,z=8},{x=5,y=67,z=8},
   {x=6,y=67,z=8},{x=7,y=67,z=8},{x=8,y=67,z=8}}
 local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'},{['7,8']=true},'pass',100)
 assert(#columns==2 and columns[1].cell.y==67 and columns[2].key=='8,8')
+local clientColumns=nativeClientTreeColumns(observedLogs,{['5,8']=true},{x=4,y=64,z=8},3,8)
+assert(#clientColumns==3 and clientColumns[1].cell.y==70 and clientColumns[2].key=='6,8')
+clientColumns=nativeClientTreeColumns(observedLogs,{},{x=4,y=64,z=8},1,4)
+assert(#clientColumns==2 and clientColumns[1].cell.y==67)
+assert(nativeNearbyTreeFoliage({x=4,y=67,z=8},{{x=6,y=71,z=5}}))
+assert(not nativeNearbyTreeFoliage({x=4,y=67,z=8},{{x=4,y=68,z=8},{x=4,y=72,z=12}}))
 local view=nativeWoodSearchViewpoint({}, {x=9,z=9}, {x=10,z=11}, 2)
 assert(view.x==10 and view.z==-5 and nativeWoodSearchViewpoint({}, {x=9,z=9}, nil, 3)==nil)
 local towardOrigin=nativeWoodSearchViewpoint({{x=24,y=64,z=0}}, {x=12,z=0}, nil, 1)

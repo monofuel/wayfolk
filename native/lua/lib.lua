@@ -2693,23 +2693,23 @@ end
 
 -- A recipe prerequisite uses the existing natural-tree/replant receipt. Never
 -- treat a recipe probe as stock or discard a cut when the enclosing task yields.
-local function reachRecipeTimberOrigin(t)
-  local p=t.origin
-  if not p then return false,'the tool timber has no retained return origin' end
+function goalSkills.reachRecipeOrigin(p,work)
+  work=work or 'tool timber'
+  if not p then return false,'the '..work..' has no retained return origin' end
   if not nativeGroundedResourcePoint(p,me,.3) then
     local ok,why=goTo(p.x,p.z,.3,900,nil,p.y)
     if not ok and not nativeGroundedResourcePoint(p,me,.3) then
-      return false,why or 'the tool timber return path is blocked'
+      return false,why or ('the '..work..' return path is blocked')
     end
   end
   if not nativeGroundedResourcePoint(p,me,.35) then
-    return false,'the tool timber return was not actually reached'
+    return false,'the '..work..' return was not actually reached'
   end
   return true
 end
 
 local function returnRecipeTimber(work,persist)
-  local ok,why=reachRecipeTimberOrigin(work.timber)
+  local ok,why=goalSkills.reachRecipeOrigin(work.timber.origin)
   if not ok then return false,why end
   work.timber.returned=true;persist(work);return true
 end
@@ -2750,7 +2750,7 @@ end
 local function inspectRecipeTimber(t)
   local tree,why=forestry.inspect(t.x,t.y,t.z,t.pass)
   if tree or why~='tree survey is unavailable' then return tree,why end
-  local reached,reason=reachRecipeTimberOrigin(t)
+  local reached,reason=goalSkills.reachRecipeOrigin(t.origin)
   if not reached then return nil,reason end
   return forestry.inspect(t.x,t.y,t.z,t.pass)
 end
@@ -3208,7 +3208,7 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
     local chain,after=goalSkills.recipePlan(item,1,budget)
     if not chain then
       if next(unavailableSources) then
-        local reached,why=reachRecipeTimberOrigin({origin=work.stand})
+        local reached,why=goalSkills.reachRecipeOrigin(work.stand)
         if not reached then return false,why end
       end
       local ok,why=goalSkills.craftTimber(request,bench,saveTimber,1,budget)

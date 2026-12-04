@@ -2639,13 +2639,13 @@ function goalSkills.prepareRequestStation(request,output,plan,supplies,available
   return goalSkills.fieldStation(request,output,supplies,available,plan,persist,toolFloor,unavailableSources)
 end
 
-function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor,toolFloor)
+function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor,toolFloor,unavailableSources)
   plan.item=item
   local function recoverStation()
     -- An ordinary craft can use a safe field table after actually trying the
     -- observed alternatives. Keep this attempt within the same recipe and
     -- reservation instead of queuing or reinterpreting another request.
-    local unavailableSources={}
+    local unavailableSources=unavailableSources or {}
     for _=1,2 do
       local fresh,why=storage.loadedIngredients()
       if not fresh then return false,why end
@@ -2666,7 +2666,7 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
     local ok,why=recoverStation()
     if not ok then return false,why end
   end
-  return crafting.make(item,target,plan,supplies,reserve,request.id,floor,true,recoverStation)
+  return crafting.make(item,target,plan,supplies,reserve,request.id,floor,true,recoverStation,unavailableSources)
 end
 
 function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly,recoverStation,unavailableSources)

@@ -54,9 +54,10 @@ public final class OrdinaryWoodUpkeepTests {
         var ownerId = owner.getUUID().toString();
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7),
             OrdinaryCraftSupplyTests.requestPolicy("maintain_base", "{}") + """
+            local chooseRoutine=chooseHomesteadChore
             chooseHomesteadChore=function(options)
               if options.wood then return 'wood' end
-              return nativeRoutineChore(options)
+              return chooseRoutine(options)
             end
             """);
         var bot = Folks.get(name);

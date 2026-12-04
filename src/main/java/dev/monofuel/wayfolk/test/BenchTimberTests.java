@@ -8,6 +8,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -119,6 +120,25 @@ public class BenchTimberTests {
         var delivery = new BlockPos(3, 1, 9);
         h.setBlock(delivery, Blocks.CHEST);
         NewOwnerWoodTests.label(h, delivery, "Drop Off");
+        var sealed = new BlockPos(13, 1, 12);
+        Container unreachable = null;
+        String watchSource = "";
+        if (scenario == Scenario.AXE) {
+            h.setBlock(sealed, Blocks.CHEST);
+            for (var face : net.minecraft.core.Direction.values()) h.setBlock(sealed.relative(face), Blocks.BEDROCK);
+            unreachable = (Container) h.getBlockEntity(sealed);
+            unreachable.setItem(0, new ItemStack(Items.OAK_LOG, 7));
+            var actual = h.absolutePos(sealed);
+            watchSource = """
+                local observedApproach=approachContainer
+                approachContainer=function(x,y,z,...)
+                  local ok=observedApproach(x,y,z,...)
+                  if x==%d and y==%d and z==%d then memory.set('fixture_unreachable_oak',ok==false) end
+                  return ok
+                end
+                """.formatted(actual.getX(), actual.getY(), actual.getZ());
+        }
+        final Container sealedStock = unreachable;
         var named = new ItemStack(Items.OAK_LOG, 2);
         named.setHoverName(Component.literal("Keep these logs"));
         var owner = NewOwnerWoodTests.player(h, switch (scenario) {
@@ -171,7 +191,7 @@ public class BenchTimberTests {
               end
               return normalUpdate()
             end
-            """ + reloadBarrier);
+            """ + reloadBarrier + watchSource);
         var folk = Folks.get(name);
         if (elevated) {
             Vec3 top = Vec3.atCenterOf(h.absolutePos(root.above(2)));
@@ -336,6 +356,9 @@ public class BenchTimberTests {
             h.assertTrue(generation[0] >= 0 && (!withAxe || inventory.getItem(0).getDamageValue() == 4),
                 "one four-log cut was required across reload");
             if (scenario == Scenario.AXE) {
+                h.assertTrue(sealedStock.getItem(0).is(Items.OAK_LOG) && sealedStock.getItem(0).getCount() == 7 &&
+                    "true".equals(WayfolkTests.lua(name, "return memory.get('fixture_unreachable_oak')")),
+                    "the observed unreachable source was not actually tried or its stock changed");
                 h.assertTrue(reloadVisitor[0] != null && "true".equals(WayfolkTests.lua(name, """
                     for _, p in ipairs(players) do
                       if p.id == %d and p.name == 'ReloadVisitor' then return true end
@@ -388,6 +411,7 @@ public class BenchTimberTests {
             }
             org.slf4j.LoggerFactory.getLogger("WayfolkBenchTimber").info(
                 "PASS private bench delivered from fresh oak after a cut reload and replant; scenario={}", scenario);
+            if (sealedStock != null) sealedStock.clearContent();
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
             h.succeed();
