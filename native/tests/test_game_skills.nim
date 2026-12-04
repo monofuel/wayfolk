@@ -29,6 +29,16 @@ local stands = nativeTreeStands(tree, {x=9.5,y=64,z=11.5}, {6,59,6,12,69,12}, {
 assert(#stands == 2 and stands[1].x == 9.5 and stands[1].y == 64 and stands[1].score == 0)
 assert(stands[2].x == 8.5 and stands[2].y == 65 and stands[2].score == 2)
 assert(math.type(stands[1].y) == 'integer')
+local short = {x=9,y=64,z=9,top=67,cells=roots}
+assert(nativeWholeTrunkReach(short,{x=9.5,y=64,z=11.5},1.62,4.3))
+assert(not nativeWholeTrunkReach(tree,{x=9.5,y=64,z=11.5},1.62,4.3))
+local lifts = nativeScaffoldStands(tree,stands,1.62,4.3,4)
+assert(#lifts == 2 and lifts[1].lift < lifts[2].lift and lifts[1].stand.score == 2)
+local shaft = {8,64,10,10,68,12}
+assert(nativeScaffoldSoil('rooted_dirt') and not nativeScaffoldSoil('stone'))
+assert(nativeClearScaffoldShaft(9,64,11,4,shaft,{['9,66,10']='spruce_log'},'spruce_log'))
+assert(not nativeClearScaffoldShaft(9,64,11,4,shaft,{['9,66,10']='flowing_water'},'spruce_log'))
+assert(not nativeClearScaffoldShaft(9,64,11,4,shaft,{['9,66,11']='dirt'},'spruce_log'))
 
 assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')

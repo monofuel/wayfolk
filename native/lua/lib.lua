@@ -925,14 +925,7 @@ end
 -- or emergency scaffolding partway through.
 function treeHarvest.approachByHand(tree)
   local function reaches(feet)
-    for _,root in ipairs(tree.cells) do
-      local horizontal=(root.x+.5-feet.x)^2+(root.z+.5-feet.z)^2
-      for _,dy in ipairs({0,tree.height-1}) do
-        local vertical=tree.y+dy+.5-feet.y-EYE_HEIGHT
-        if horizontal+vertical^2>(REACH-.2)^2 then return false end
-      end
-    end
-    return true
+    return nativeWholeTrunkReach(tree,feet,EYE_HEIGHT,REACH-.2)
   end
   for _,spot in ipairs(treeHarvest.stands(tree,me)) do
     if reaches(spot) then
@@ -948,7 +941,6 @@ function treeHarvest.lift(tree,feet,top,maxLift)
 end
 
 treeHarvest.maxLift=4
-local SCAFFOLD_SOIL={dirt=true,grass_block=true,coarse_dirt=true,rooted_dirt=true,podzol=true,mycelium=true}
 
 local function scaffoldCellAllowed(x,y,z)
   if settlement.protected({x0=x,x1=x,z0=z,z1=z}) then return false end
@@ -1003,21 +995,14 @@ end
 local function clearScaffoldShaft(x,y,z,height,log)
   local site=Site.new()
   if not site:scan(x-1,y,z-1,x+1,y+height,z+1) then return false end
-  for dy=0,height do
-    if site:get(x,y+dy,z) then return false end
-    for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-      local block=site:get(x+d[1],y+dy,z+d[2])
-      if block and not SCAFFOLD_SOIL[block] and block~='stone' and block~='deepslate' and block~=log then return false end
-    end
-  end
-  return true
+  return nativeClearScaffoldShaft(x,y,z,height,site.bounds,site.cells,log)
 end
 
 local function scaffoldStand(stand,lift,log)
   local x,y,z=math.floor(stand.x),stand.y,math.floor(stand.z)
   if not scaffoldCellAllowed(x,y,z) then return false end
   local support=inspectBlock(x,y-1,z)
-  if not support or not SCAFFOLD_SOIL[support.block] or support.fluidAdjacent~=false or support.fallingAbove then return false end
+  if not support or not nativeScaffoldSoil(support.block) or support.fluidAdjacent~=false or support.fallingAbove then return false end
   return clearScaffoldShaft(x,y,z,lift+2,log) and support.block
 end
 
@@ -1029,7 +1014,7 @@ local function soilMound(tree,p)
   local support=inspectBlock(p.x,p.y-1,p.z)
   return seen and seen.block=='dirt' and seen.visible==true and seen.requiresTool==false and not mining.hazard(seen) and
     top and top.block=='air' and support and support.fluidAdjacent==false and
-    (SCAFFOLD_SOIL[support.block] or support.block=='stone' or support.block=='deepslate')
+    (nativeScaffoldSoil(support.block) or support.block=='stone' or support.block=='deepslate')
 end
 
 local function borrowScaffoldSoil(tree,work)
@@ -1082,21 +1067,7 @@ function treeHarvest.prepareScaffold(tree)
   local deadline=tick+600
   -- Prefer a short walk and the least lift. Every candidate keeps the crown
   -- within the same bound as the client adapter.
-  local candidates={}
-  for _,stand in ipairs(treeHarvest.stands(tree,me)) do
-    local lift=0
-    for _,root in ipairs(tree.cells) do
-      local need=treeHarvest.lift(root,stand,tree.y+tree.height-1,treeHarvest.maxLift)
-      if not need then lift=nil;break end
-      lift=math.max(lift,need)
-    end
-    if lift and lift>0 and math.abs(stand.y-tree.y)<=1 then
-      candidates[#candidates+1]={stand=stand,lift=lift}
-    end
-  end
-  table.sort(candidates,function(a,b)
-    return a.lift<b.lift or (a.lift==b.lift and a.stand.score<b.stand.score)
-  end)
+  local candidates=nativeScaffoldStands(tree,treeHarvest.stands(tree,me),EYE_HEIGHT,REACH-.2,treeHarvest.maxLift)
   for _,candidate in ipairs(candidates) do
     local p,lift=candidate.stand,candidate.lift
     local log=tree.species..'_log'

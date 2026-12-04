@@ -120,11 +120,26 @@ proc readBox(L: PState, bounds, blocks: cint): ObservedBox =
     result.blocks[cell] = L.toString(-1)
     L.pop()
 
+proc pushStand(L: PState, stand: TreeStand) =
+  ## Return a compatible standing cell, preserving Minecraft's integral Y coordinate.
+  L.createtable(0, 4)
+  L.pushnumber(stand.x)
+  L.setfield(-2, "x")
+  L.pushinteger(stand.y)
+  L.setfield(-2, "y")
+  L.pushnumber(stand.z)
+  L.setfield(-2, "z")
+  L.pushnumber(stand.score)
+  L.setfield(-2, "score")
+
 proc luaTreeStands(L: PState): cint {.cdecl.} =
   ## Return safe standing positions from the visible block survey.
   let feet = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
   let candidates = treeStands(L.readBox(3, 4), L.readCrown(1), feet)
-  L.pushJson(fromJson(toJson(candidates), JsonNode))
+  L.createtable(candidates.len.cint, 0)
+  for index, candidate in candidates:
+    L.pushStand(candidate)
+    L.seti(-2, index + 1)
   1
 
 proc luaPassableBody(L: PState): cint {.cdecl.} =
@@ -470,6 +485,49 @@ proc luaClosestStorageGroup(L: PState): cint {.cdecl.} =
       L.pop()
   L.pushCategory(closestGroup(distances))
 
+proc feetAt(L: PState, index: cint): Feet =
+  ## Read the actual observed feet position from the actor or a candidate stance.
+  Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
+
+proc luaWholeTrunkReach(L: PState): cint {.cdecl.} =
+  ## Test ground reach before the hand-cut executor commits to this tree.
+  L.pushbool(wholeTrunkReach(L.readCrown(1), L.feetAt(2), L.toNumber(3), L.toNumber(4)))
+  1
+
+proc luaScaffoldStands(L: PState): cint {.cdecl.} =
+  ## Rank only the previously observed standing positions for this tree.
+  var stands: seq[TreeStand]
+  var index = 1
+  while L.geti(2, index) != TNIL:
+    let table = L.absIndex(-1)
+    let feet = L.feetAt(table)
+    stands.add TreeStand(x: feet.x, y: feet.y.int, z: feet.z, score: L.numberField(table, "score"))
+    L.pop()
+    inc index
+  L.pop()
+  let choices = scaffoldStands(L.readCrown(1), stands, L.toNumber(3), L.toNumber(4), L.toInt(5).int)
+  L.createtable(choices.len.cint, 0)
+  for index, choice in choices:
+    L.createtable(0, 2)
+    L.pushStand(choice.stand)
+    L.setfield(-2, "stand")
+    L.pushinteger(choice.lift)
+    L.setfield(-2, "lift")
+    L.seti(-2, index + 1)
+  1
+
+proc luaScaffoldSoil(L: PState): cint {.cdecl.} =
+  ## Recognize soil from the exact observed block registry ID.
+  L.pushbool(scaffoldSoil(L.toString(1)))
+  1
+
+proc luaClearScaffoldShaft(L: PState): cint {.cdecl.} =
+  ## Check the whole successful region observation before scheduling a pillar edit.
+  let site = L.readBox(5, 6)
+  let origin = TreeCell(x: L.toInt(1).int, y: L.toInt(2).int, z: L.toInt(3).int)
+  L.pushbool(clearScaffoldShaft(site, origin, L.toInt(4).int, L.toString(7)))
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -477,6 +535,10 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeRay", luaTreeRay)
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeTreeStands", luaTreeStands)
+  L.register("nativeWholeTrunkReach", luaWholeTrunkReach)
+  L.register("nativeScaffoldStands", luaScaffoldStands)
+  L.register("nativeScaffoldSoil", luaScaffoldSoil)
+  L.register("nativeClearScaffoldShaft", luaClearScaffoldShaft)
   L.register("nativePassableBody", luaPassableBody)
   L.register("nativeTerrainHazard", luaHazardous)
   L.register("nativeClearBody", luaClearBody)
