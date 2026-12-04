@@ -12,6 +12,10 @@ type
   ObservationKind = enum
     obStock, obFarm, obRecipe, obVillagers, obSelf, obSettlement
 
+  ObservationFailure = object
+    ok, complete: bool
+    error: string
+
   Observation* = ref object
     request*: ToolRequest
     queries*: seq[ObservationQuery]
@@ -107,6 +111,21 @@ proc recordAnswer*(observation: Observation, index: int, encoded: string) =
   of obRecipe: observation.recipe = decodeRecipeRead(encoded)
   of obVillagers: observation.villagers = fromJson(encoded, VillagerRead)
   of obSelf, obSettlement: discard
+
+proc recordInvalidAnswer*(observation: Observation, index: int) =
+  ## Keep a malformed host reply unavailable instead of treating it as observed empty data.
+  case observation.kind
+  of obStock:
+    if index == 0: observation.stock.inventories = LoadedChestSnapshot()
+    else: observation.stock.registry = ItemRegistrySnapshot()
+  of obFarm: observation.farm.answers[index] = CropBlock()
+  of obRecipe: observation.recipe = RecipeRead()
+  of obVillagers: observation.villagers = VillagerRead()
+  of obSelf, obSettlement: discard
+
+proc observationFailureWire*(detail: string): string =
+  ## Encode a failed observation consistently for conversations and developer tools.
+  toJson(ObservationFailure(error: detail))
 
 proc finishObservation*(observation: Observation, tick: int64): string =
   ## Return the completed observation to the model or developer interface.

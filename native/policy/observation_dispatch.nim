@@ -104,13 +104,13 @@ proc processChatTools*() =
       else: chatObservations.add observation
     except CatchableError as error:
       log("chat tool failed: " & error.msg & "\n" & error.getStackTrace())
-      chattools.respond(request,%*{"ok":false,"complete":false,"error":error.msg})
+      chattools.respond(request, observationFailureWire(error.msg))
   var dispatched=0
   var remaining: seq[Observation]
   for observation in chatObservations:
     if observation.request.generation!=generation or getMonoTime().ticks>=observation.request.deadline:
       if observation.request.id < 0:
-        devResults[observation.request.id] = $(%*{"ok":false,"error":"observation expired or generation changed","complete":false})
+        devResults[observation.request.id] = observationFailureWire("observation expired or generation changed")
       var discardIds: seq[int]
       for id,item in chatQueryIds:
         if item.observation==observation: discardIds.add id
@@ -124,7 +124,7 @@ proc processChatTools*() =
       try: observationReply(observation.request,finishObservation(observation,tickNow))
       except CatchableError as error:
         log("chat observation failed: " & error.msg & "\n" & error.getStackTrace())
-        observationReply(observation.request,$(%*{"ok":false,"complete":false,"error":error.msg}))
+        observationReply(observation.request, observationFailureWire(error.msg))
       continue
     while observation.cursor<observation.queries.len and dispatched<4 and worldRequests.len<64:
       let id=nextQueryId
@@ -164,7 +164,7 @@ proc queryResult*(id: int, folkName, results: string) =
     try: item.observation.recordAnswer(item.index, results)
     except CatchableError as error:
       log("invalid chat observation: " & error.msg)
-      item.observation.recordAnswer(item.index, """{"ok":false,"error":"invalid world observation"}""")
+      item.observation.recordInvalidAnswer(item.index)
     dec item.observation.waiting
     return
   withLock eventLock:

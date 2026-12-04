@@ -222,6 +222,10 @@ recipe.recordAnswer(0, """{"ok":true,"complete":true,"recipes":[],"scope":"fixed
 doAssert finishObservation(recipe,111)["recipes"].len==0
 recipe.recordAnswer(0, """{"ok":false,"error":"unavailable"}""")
 doAssert not finishObservation(recipe,112)["ok"].getBool
+recipe.recordInvalidAnswer(0)
+doAssert finishObservation(recipe, 113)["error"].getStr == "recipe data is unavailable"
+doAssert fromJson(observationFailureWire("expired"), JsonNode) ==
+  %*{"ok":false,"complete":false,"error":"expired"}
 for args in ["{}","{\"item\":\"\"}","{\"item\":\"iron*\"}","{\"item\":\"other:iron\"}","{\"item\":\"minecraft:minecraft:iron\"}","{\"item\":\"torch\",\"craft\":true}","{\"item\":\"torch\",\"include_layout\":\"false\"}"]:
   var rejected=false
   try: discard observation("lookup_recipe",args)
@@ -239,7 +243,7 @@ doAssert not emptyTraders["offers_known"].getBool and emptyTraders["offers"].kin
 traderView["truncated"]= %true
 traders.recordAnswer(0, $traderView)
 doAssert not finishObservation(traders,301)["complete"].getBool
-traders.recordAnswer(0, """{"ok":false,"error":"unavailable"}""")
+traders.recordInvalidAnswer(0)
 let unknownTraders=finishObservation(traders,302)
 doAssert not unknownTraders["ok"].getBool and unknownTraders["villagers"].kind==JNull
 doAssert not unknownTraders["offers_known"].getBool and unknownTraders["offers"].kind==JNull
