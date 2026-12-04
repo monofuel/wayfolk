@@ -27,6 +27,8 @@ type
     recipient: string
     actor, memoryAccess, source, message: string
     canEditMemory: bool
+    captureAction: bool
+    actionSlots: int
     speakerAt: string
     storageKey: string
     agentActions: string
@@ -48,6 +50,7 @@ type
     folk*, key*, details*, evidence*: string
     queuedAt*: int64
     generation*: int
+    selectedAction*: Option[GameAction]
 
   ToolExchangeMessages = object
     entries: seq[ConversationItem]
@@ -83,6 +86,7 @@ const
 proc newHook(job: var Job) =
   # Snapshots written before the question budget allowed questions by default.
   job.allowQuestions = true
+  job.actionSlots = 16
 
 proc dumpHook(text: var string, messages: ToolExchangeMessages) =
   ## Keep the checkpoint's original JSON string field for older runtimes.
@@ -248,7 +252,7 @@ proc workState(observation: JsonNode): JsonNode =
       pending.add entry
   result["pending_interpretations"]=pending
 
-proc gameActionTool(actions: OrderedTable[string, string]): FunctionTool =
+proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): FunctionTool =
   ## Advertise only actions the current game adapter can execute.
   var names, descriptions: seq[string]
   for name, description in actions:
@@ -258,15 +262,15 @@ proc gameActionTool(actions: OrderedTable[string, string]): FunctionTool =
     "Carry out the player's requested gameplay outcome, including work asked for politely as a question. For crafting, gathering and building, submit the original output, quantity and any specified destination directly. The game looks up recipes and acquires needed materials during the work. Send one action on its own. The receipt reports acceptance, completion, a clarification or a game blocker. " & descriptions.join(". "),
     [("action", RawJson("""{"type":"string","enum":""" & toJson(names) & "}")),
      ("name", RawJson("""{"type":"string","maxLength":64,"description":"Name explicitly supplied for the action, such as a named place."}""")),
-     ("items", RawJson("""{"type":"array","maxItems":16,"items":{"type":"object","additionalProperties":false,"required":["item","count"],"properties":{"item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":""" & $MaxRequestedCount & "}}}}")),
+     ("items", RawJson("""{"type":"array","maxItems":""" & $itemSlots & ""","items":{"type":"object","additionalProperties":false,"required":["item","count"],"properties":{"item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":""" & $MaxRequestedCount & "}}}}")),
      ("structure", RawJson("""{"type":"object","additionalProperties":false,"required":["shape","width","height","depth"],"properties":{"shape":{"type":"string","enum":["pyramid","platform","wall"]},"width":{"type":"integer","minimum":1,"maximum":9},"height":{"type":"integer","minimum":1,"maximum":5},"depth":{"type":"integer","minimum":1,"maximum":9}}}"""))],
     ["action"])
 
-proc gameActionOutcome(actions: OrderedTable[string, string], arguments: string): GameAction =
+proc gameActionOutcome(actions: OrderedTable[string, string], arguments: string, itemSlots: int): GameAction =
   let supplied=fromJson(arguments, Table[string,RawJson])
   for key in supplied.keys:
     if key notin ["action","name","items","structure"]: raise newException(ValueError,"unknown action argument")
-  var contract=DecisionJob(itemSlots:16,nameField:true,structureField:true)
+  var contract=DecisionJob(itemSlots:itemSlots,nameField:true,structureField:true)
   for key,desc in actions: contract.options.add (key,desc)
   let normalized = DecisionInput(choice:supplied.getOrDefault("action"),
     items:supplied.getOrDefault("items", RawJson("[]")),
@@ -276,11 +280,12 @@ proc gameActionOutcome(actions: OrderedTable[string, string], arguments: string)
   if args.malformed > 0: raise newException(ValueError,"invalid item or quantity")
   GameAction(choice:choice, arguments:args)
 
-proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string): string =
+proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string,
+    selectedAction: var Option[GameAction]): string =
   ## Request a chat reply and retain its complete context and raw response.
   let
-    companion = job.agentActions != ""
-    agentActions = if companion:
+    companion = job.agentActions != "" and not job.captureAction
+    agentActions = if job.agentActions != "":
       fromJson(job.agentActions, OrderedTable[string, string])
       else: initOrderedTable[string, string]()
   var tools = if companion: chattools.definitions()
@@ -288,7 +293,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
     elif job.referenceOnly: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
-  if companion and agentActions.len > 0: tools.add gameActionTool(agentActions)
+  if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots)
   if (job.requireObservation or companion) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
@@ -298,7 +303,8 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
     stream: some(true),
     temperature: some(0.35'f32),
     tools: some(tools),
-    tool_choice: some(%(if companion or job.referenceOnly: "auto" elif job.requireObservation: "required" else: "none")),
+    tool_choice: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
+      elif job.requireObservation: "required" else: "none")),
     input: some(@[message("system", ChatPrompt)]))
   body.input.get().add message("user", "Game-supplied conversation context: " & toJson(job.context))
   if job.transcript.startsWith("["):
@@ -458,12 +464,16 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
           observation= %*{"ok":false,"error":"chat tool call limit reached"}
         elif not tools.anyIt(it.name == call.name):
           observation= %*{"ok":false,"error":"this tool was not offered"}
-        elif companion and call.name=="game_action":
+        elif call.name=="game_action" and agentActions.len > 0:
           if gameActionSubmitted or toolCalls.len!=1:
             observation= %*{"ok":false,"error":"one game action per turn; send it on its own"}
           else:
             gameActionSubmitted=true
-            let action=gameActionOutcome(agentActions,call.arguments)
+            let action=gameActionOutcome(agentActions,call.arguments,job.actionSlots)
+            if job.captureAction:
+              selectedAction = some(action)
+              writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
+              return
             observation=chattools.observe(job.folk,"game_action",toJson(action),job.generation,
               recipient=job.recipient,turnKey=job.storageKey)
             gameReply=cleanReply(observation{"policy_reply"}.getStr)
@@ -528,12 +538,15 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
       if not received:
         sleep(5)
         continue
-      var trace, toolEvidence: string
+      var
+        trace, toolEvidence: string
+        selectedAction: Option[GameAction]
       try:
-        let text = api.ask(cfg, job, trace, toolEvidence)
+        let text = api.ask(cfg, job, trace, toolEvidence, selectedAction)
         if job.storageKey != "":
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:text,
-            generation:job.generation,evidence:toolEvidence,queuedAt:job.queuedAt))
+            generation:job.generation,evidence:toolEvidence,queuedAt:job.queuedAt,
+            selectedAction:selectedAction))
         else:
           let reply = cleanReply(text)
           if reply.len > 0:
@@ -678,11 +691,13 @@ proc restoreConversation*(folk, recipient: string, lines: seq[string]) =
 
 proc reply*(name, hint: string, message = "", includeStatus = true, requireObservation = false,
     recipient = "", actor = "", memoryAccess = "", speaker = "", displayName = "", speakerAt = "",
-    memoryOnly = false, referenceOnly = false, storageKey = "", agentActions = "", canEditMemory = false) =
+    memoryOnly = false, referenceOnly = false, storageKey = "", agentActions = "", canEditMemory = false,
+    captureAction = false, actionSlots = 16) =
   ## Answer a specific human message with optional verified activity context.
   ## `memoryOnly` offers only the memory tools to callers without world access.
   ## `referenceOnly` offers the generic Minecraft reference, not world or memory tools.
   ## `speakerAt` is the server-captured speaker snapshot used by memory tools.
+  ## `captureAction` returns the validated tool call for another actor adapter to execute.
   if not running:
     return
   if jobs.peek() >= 64: raise newException(ValueError, "chat queue is full")
@@ -737,6 +752,7 @@ proc reply*(name, hint: string, message = "", includeStatus = true, requireObser
       referenceOnly:referenceOnly,
       storageKey:storageKey,
       agentActions:agentActions,
+      captureAction:captureAction, actionSlots:actionSlots,
       canEditMemory:canEditMemory,
       allowQuestions:includeStatus or not recentQuestion, requireObservation:requireObservation,queuedAt:getMonoTime().ticks,
       transcript: toJson(input))

@@ -426,6 +426,29 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
     break
   1
 
+proc luaPilotGoal(L: PState): cint {.cdecl.} =
+  ## Submit one Autopilot goal to the common chat agent with the client's offered actions.
+  let
+    key = L.toString(1)
+    goal = L.toString(2)
+    context = L.toString(3)
+  L.pushbool(false)
+  if not folks.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool() or
+      not key.startsWith("agent:pilot:") or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
+      goal.len notin 1..1000 or context.len > 16384 or L.kind(4) != TTABLE:
+    return 1
+  let actions = $L.toJson(4)
+  if actions.len > 16384: return 1
+  try:
+    folks.reply(cur.name, context, goal, includeStatus = false, storageKey = key,
+      agentActions = actions, captureAction = true, actionSlots = 8)
+  except CatchableError:
+    return 1
+  cur.pending.add key
+  L.pop()
+  L.pushbool(true)
+  1
+
 proc luaDecisionPending(L: PState): cint {.cdecl.} =
   L.pushbool(L.toString(1) in cur.pending)
   1
@@ -990,6 +1013,7 @@ proc registerApi(L: PState) =
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("agentTurn", luaAgentTurn)
+  L.register("pilotGoal", luaPilotGoal)
   L.register("agentPending", luaDecisionPending)
   L.register("decisionPending", luaDecisionPending)
   L.register("recallLocation", luaRecallLocation)
@@ -1106,7 +1130,7 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
       let err = L.call(0)
       if err != "":
         raise newException(LuaError, name & ": " & err)
-    for name in ["update", "on_chat", "on_decision", "on_query", "on_task_done"]:
+    for name in ["update", "on_chat", "on_decision", "on_goal", "on_query", "on_task_done"]:
       let kind = L.getglobal(name.cstring)
       L.pop()
       if kind != TFUNCTION and (name == "update" or kind != TNIL):
@@ -1478,8 +1502,16 @@ proc deliverAgentTurn(turn: folks.StorageTurn) =
   if index<0: return
   folk.pending.delete(index)
   withLock eventLock:
-    folk.events.add Event(kind:ekDecision,key:turn.key,results:turn.details,
-      agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
+    if turn.key.startsWith("agent:pilot:"):
+      if turn.selectedAction.isSome:
+        let action = turn.selectedAction.get()
+        folk.events.add Event(kind: ekGoal, key: turn.key, choice: action.choice,
+          results: toJson(action.arguments))
+      else:
+        folk.events.add Event(kind: ekGoal, key: turn.key)
+    else:
+      folk.events.add Event(kind:ekDecision,key:turn.key,results:turn.details,
+        agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
 
 proc pendingQueries*(): int =
   withLock eventLock:
@@ -1739,7 +1771,7 @@ proc commitLua*() =
     folk.dropsHash = 0
     folk.playersHash = 0
     folk.lastError = ""
-    folk.events.keepItIf(it.kind != ekQuery and it.kind != ekDecision)
+    folk.events.keepItIf(it.kind notin [ekQuery, ekDecision, ekGoal])
     for event in folk.decisionChats.values:
       folk.events.insert(event, 0)
     folk.decisionChats.clear()
@@ -2185,6 +2217,13 @@ proc runFolk(folk: Folk, playerCount: int) =
         L.pushinteger(e.queryId)
         L.pushResults(e.results)
         discard folk.callGlobal("on_query", 2)
+    of ekGoal:
+      if L.prepare("on_goal"):
+        L.pushstring(e.key)
+        L.pushstring(e.choice)
+        if e.results == "": L.pushnil()
+        else: L.pushJson(fromJson(e.results, JsonNode))
+        discard folk.callGlobal("on_goal", 3)
   for request in move(folk.actionCalls):
     if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
     let action=fromJson(request.arguments, GameAction)

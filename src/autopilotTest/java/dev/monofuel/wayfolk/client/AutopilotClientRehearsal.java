@@ -209,7 +209,7 @@ public final class AutopilotClientRehearsal {
                     }
                     goal("Make an iron pickaxe","craft_items","{items={{item='iron_pickaxe',count=1}},malformed=0}");stage=70;return;
                 }
-                if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");
+                if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"pilotGoal=function() return true end;return true");
                 pilot.remember("Private demo note: leave the stone marker and custom cobblestone untouched.");
                 photo("autopilot-task.png");
                 pilot.submit(CORRECTIONS?"Make one crafting bench":"Gather 3 oak logs and make one crafting table");
@@ -225,8 +225,8 @@ public final class AutopilotClientRehearsal {
                     MC.screen.onClose();
                 }
                 if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,CORRECTIONS?
-                    "local r=memory.get('autopilot');on_decision(r.key,'craft_items',{items={{item='crafting_table',count=1}},malformed=0});return true":
-                    "local r=memory.get('autopilot');on_decision(r.key,'gather_and_craft',{items={{item='oak_log',count=3},{item='crafting_table',count=1}},malformed=0});return true");
+                    "local r=memory.get('autopilot');on_goal(r.key,'craft_items',{items={{item='crafting_table',count=1}},malformed=0});return true":
+                    "local r=memory.get('autopilot');on_goal(r.key,'gather_and_craft',{items={{item='oak_log',count=3},{item='crafting_table',count=1}},malformed=0});return true");
                 stage=3;started=ticks;
             } else if(stage==3) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("gather/craft: "+pilot.detail());
@@ -740,14 +740,14 @@ public final class AutopilotClientRehearsal {
         MC.clearLevel(new TitleScreen());stage=79;started=ticks;
     }
     private static void goal(String text,String action,String details) {
-        if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"decide=function() return true end;return true");
+        if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"pilotGoal=function() return true end;return true");
         Autopilot.INSTANCE.submit(text);
-        if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"local r=memory.get('autopilot');on_decision(r.key,'"+action+"',"+details+");return true");
+        if(!Boolean.getBoolean("wayfolk.autopilot.testModel")) Wayfolk.evalLua(actor,"local r=memory.get('autopilot');on_goal(r.key,'"+action+"',"+details+");return true");
     }
     private static void tool() {
-        Wayfolk.evalLua(actor,"decide=function() return true end;return true");
+        Wayfolk.evalLua(actor,"pilotGoal=function() return true end;return true");
         Autopilot.INSTANCE.submit("Make one wooden pickaxe from my carried supplies");
-        Wayfolk.evalLua(actor,"local r=memory.get('autopilot');on_decision(r.key,'craft_items',{items={{item='wooden_pickaxe',count=1}},malformed=0});return true");
+        Wayfolk.evalLua(actor,"local r=memory.get('autopilot');on_goal(r.key,'craft_items',{items={{item='wooden_pickaxe',count=1}},malformed=0});return true");
         stage=61;
     }
     private static void finish() throws Exception {

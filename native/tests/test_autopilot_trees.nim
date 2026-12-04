@@ -44,7 +44,7 @@ for kind in ["raised", "finish", "too_tall", "occluded", "wide"]:
   discard lua("""
 cutCount=nil;approachCount=nil
 fixture_ray=fixture_kind=='occluded'
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 local base=fixture_kind=='raised' and 65 or 64
 local height=fixture_kind=='finish' and 6 or fixture_kind=='too_tall' and 12 or fixture_kind=='wide' and 3 or 4
 local have,cut=10,{}
@@ -83,7 +83,7 @@ mineAt=function(x,y,z)
 end
 collectDrops=function() have=10+(cutCount or 0);return true end
 autopilotControl('goal',fixture_kind=='finish' and 'Collect two logs' or 'Collect four logs')
-on_decision(captured,'gather_wood',{items={{item='oak_log',count=fixture_kind=='finish' and 2 or 4}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='oak_log',count=fixture_kind=='finish' and 2 or 4}},malformed=0})
 """)
   for _ in 0..260: step()
   let state = lua("local r=memory.get('autopilot');return r.phase..': '..r.detail")
@@ -112,14 +112,14 @@ local cells=treeHarvest.dropFootprint(7.95,1.91)
 return #cells==4 and cells[1].x==7 and cells[1].z==1 and cells[4].x==8 and cells[4].z==2
 """) == "true", "log collision box must include bordering support columns"
   discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 inspectBlock=function() return {block='stone'} end
 inspectInventory=function() return {items={{slot=0,item='dirt',count=12,custom=false}}} end
 function mineAt() error('must not mine a foreign cell') end
 function pillarDown() error('must not remove an unconfirmed pillar') end
 function goTo() error('must not move until ownership is settled') end
 autopilotControl('goal','Collect one log')
-on_decision(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
 memory.set('autopilot_pillar',{origin={x=0.5,y=64,z=0.5},owned={},pending={x=0,y=64,z=0,block='dirt',before=13}})
 autopilotControl('cancel','')
 """)
@@ -127,7 +127,7 @@ autopilotControl('cancel','')
   doAssert lua("return memory.get('autopilot').phase=='cancelled' and memory.get('autopilot_pillar').pending.before==13") == "true"
   discard lua("""
 autopilotControl('goal','Collect two logs')
-on_decision(captured,'gather_wood',{items={{item='oak_log',count=2}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='oak_log',count=2}},malformed=0})
 """)
   for _ in 0..10: step()
   doAssert lua("""

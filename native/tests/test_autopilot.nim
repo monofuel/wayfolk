@@ -38,10 +38,11 @@ w.write(folkSlot(0)+FolkPosY,64.0)
 addFolk("Pilot",7)
 doAssert setPolicy("Pilot",PilotPolicy)==""
 step()
-discard lua("decide=function(key) captured=key;return true end")
+discard lua("pilotGoal=function(key) captured=key;return true end; agentPending=function(key) return key==captured end")
 discard lua("autopilotControl('goal','Make one crafting table')")
+step()
 check("memory.get('autopilot').phase=='planning' and tasks.current()==nil")
-discard lua("autopilotControl('pause','Manual input'); on_decision(captured,'craft_items',{items={{item='crafting_table',count=1}},malformed=0})")
+discard lua("autopilotControl('pause','Manual input'); on_goal(captured,'craft_items',{items={{item='crafting_table',count=1}},malformed=0})")
 for _ in 0..3: step()
 check("memory.get('autopilot').phase=='paused' and tasks.current()==nil")
 discard lua("autopilotControl('resume','')")
@@ -63,7 +64,7 @@ for _ in 0..20:
 for _ in 0..3: step()
 doAssert recipeSeen
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').detail:find('recipe')~=nil")
-discard lua("autopilotControl('cancel',''); on_decision(captured,'gather_wood',{items={{item='oak_log',count=4}},malformed=0})")
+discard lua("autopilotControl('cancel',''); on_goal(captured,'gather_wood',{items={{item='oak_log',count=4}},malformed=0})")
 check("memory.get('autopilot').phase=='cancelled' and tasks.current()==nil")
 
 # Reload never resumes physical control; old working goals and actual targets
@@ -74,15 +75,15 @@ for _ in 0..2:step()
 check("tasks.current()==nil and memory.get('autopilot').plan[1].target==7")
 discard lua("autopilotControl('pause','Reconnected');autopilotControl('remember','Use the west workshop');autopilotControl('forget','1')")
 check("#memory.get('autopilot_notes')==0 and memory.get('autopilot').phase=='paused'")
-discard lua("decide=function(key,instructions,options) captured=key;offered=options;return true end;autopilotControl('goal','Craft planks from carried logs')")
-discard lua("on_decision(captured,'craft_items',{items={{item='oak_log',count=4}},malformed=0})")
+discard lua("pilotGoal=function(key,goal,context,options) captured=key;offered=options;return true end;autopilotControl('goal','Craft planks from carried logs')")
+discard lua("on_goal(captured,'craft_items',{items={{item='oak_log',count=4}},malformed=0})")
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').detail:find('outputs')~=nil and tasks.current()==nil")
 
 for (goal, action, item, reason) in [
     ("Make one herb", "craft_items", "herb", "unambiguous item"),
     ("Mine one torch", "mine_resource", "torch", "cannot mine"),
     ("Mine one iron ore block and keep the block", "mine_resource", "iron_ore", "Silk Touch")]:
-  discard lua("autopilotControl('goal'," & $newJString(goal) & "); on_decision(captured,'" & action &
+  discard lua("autopilotControl('goal'," & $newJString(goal) & "); on_goal(captured,'" & action &
     "',{items={{item='" & item & "',count=1}},malformed=0})")
   check("local r=memory.get('autopilot'); return r.goal==" & $newJString(goal) &
     " and r.phase=='blocked' and r.detail:find('" & reason & "',1,true)~=nil and tasks.current()==nil")
@@ -99,9 +100,9 @@ check("local r=memory.get('autopilot'); return r.phase=='blocked' and r.plan[1].
 
 # An interrupted pickup is settled before any additional tree block is cut.
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 autopilotControl('goal','Gather one log')
-on_decision(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
 local r=memory.get('autopilot')
 r.pointed={x=0,y=64,z=5,block='oak_log'};r.treeVerified=true
 r.plan[1].target=3;r.workBlock={x=0,y=64,z=5,item='oak_log',before=2,stage='pickup'}
@@ -119,7 +120,7 @@ for _ in 0..2:step()
 check("memory.get('autopilot').phase=='done' and pickupCalls==1 and memory.get('autopilot').workBlock==nil and memory.get('autopilot').plan[1].confirmed==3")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 local have=0
 inspectInventory=function()
  local rows={}
@@ -145,7 +146,7 @@ end
 mineAt=function(x,y,z) assert(x==5 and y==64 and z==1);harvested=true;return true end
 collectDrops=function() have=1;return true end
 autopilotControl('goal','Gather one log')
-on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
 """)
 simulatedMotion=true
 for _ in 0..20:
@@ -177,7 +178,7 @@ local selected,input=goalSkills.cooking({recipes={recipe('iron_ore'),recipe('raw
 return selected.id=='raw_iron' and input=='raw_iron'
 """)
 const BuildStubs="""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 lookupRecipe=function() return {building_block=true} end
 inspectInventory=function() return {items={{slot=0,item='cobblestone',count=2,custom=true},
  {slot=1,item='cobblestone',count=memory.get('fixture_stock'),custom=false}}} end
@@ -201,7 +202,7 @@ end
 """
 discard lua("memory.set('fixture_stock',35);memory.set('fixture_cells',{})")
 discard lua(BuildStubs)
-discard lua("autopilotControl('goal','Make a pyramid of cobblestone');on_decision(captured,'build_structure',{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0})")
+discard lua("autopilotControl('goal','Make a pyramid of cobblestone');on_goal(captured,'build_structure',{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0})")
 for _ in 0..8:
   step()
   if lua("memory.get('fixture_stock')")=="34":break
@@ -214,27 +215,27 @@ for _ in 0..300:step()
 check("memory.get('autopilot').phase=='done' and memory.get('autopilot').goal=='Make a pyramid of cobblestone' and memory.get('fixture_stock')==0 and memory.get('autopilot').structurePlan.placed==35")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 inspectInventory=function() return {items={{slot=0,item='diamond',count=1,custom=false}}} end
 findBlocks=function() return {} end
 regionBlocks=function() return nil end
 autopilotControl('goal','Mine one diamond')
-on_decision(captured,'mine_resource',{items={{item='diamond',count=1}},malformed=0})
+on_goal(captured,'mine_resource',{items={{item='diamond',count=1}},malformed=0})
 local r=memory.get('autopilot');r.plan[1].target=1;memory.set('autopilot',r)
 """)
 for _ in 0..4:step()
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').goal=='Mine one diamond' and memory.get('autopilot').plan[1].extractOnly and memory.get('autopilot').plan[1].harvested==0")
-discard lua("autopilotControl('goal','Mine some diamonds');on_decision(captured,'mine_resource',{items={{item='diamonds',count=8}},malformed=0})")
+discard lua("autopilotControl('goal','Mine some diamonds');on_goal(captured,'mine_resource',{items={{item='diamonds',count=8}},malformed=0})")
 check("memory.get('autopilot').plan[1].item=='diamond' and memory.get('autopilot').plan[1].count==8")
 discard lua("autopilotControl('pause','retained old spelling');local r=memory.get('autopilot');r.plan[1].item='diamonds';r.plan[1].target=8;memory.set('autopilot',r)")
 doAssert setPolicy("Pilot",PilotPolicy)==""
-discard lua("inspectInventory=function() return {items={}} end;findBlocks=function() return {} end;regionBlocks=function() return nil end;decide=function() error('must not reinterpret accepted goal') end;autopilotControl('resume','')")
+discard lua("inspectInventory=function() return {items={}} end;findBlocks=function() return {} end;regionBlocks=function() return nil end;pilotGoal=function() error('must not reinterpret accepted goal') end;autopilotControl('resume','')")
 for _ in 0..4:step()
 check("memory.get('autopilot').phase=='blocked' and memory.get('autopilot').plan[1].item=='diamond' and memory.get('autopilot').plan[1].count==8 and memory.get('autopilot').plan[1].target==8 and memory.get('autopilot').goal=='Mine some diamonds'")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 simulatedMotion=true
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 sim_x,sim_y,sim_z=0,64,0
 local have,cut=0,false
 inspectInventory=function() return {items={{slot=0,item='oak_log',count=have,custom=false,damage=0,maxDamage=0}}} end
@@ -260,7 +261,7 @@ end
 mineAt=function(x,y,z) assert(x==20 and y==64 and z==0);cut=true;return true end
 collectDrops=function() have=1;return true end
 autopilotControl('goal','Gather one log without me finding the tree')
-on_decision(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
 """)
 for _ in 0..600:
   step()
@@ -459,13 +460,13 @@ doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua("sim_x,sim_y,sim_z=.5,64,.5")
 step()
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 inspectInventory=function() return {items={}} end
 findBlocks=function(pattern) return {{x=5,y=pattern:find('leaves',1,true) and 67 or 64,z=0}} end
 inspectBlock=function(x,y,z) return {block=y==63 and 'dirt' or x==5 and y==64 and z==0 and 'oak_log' or 'air',axis='y'} end
 minecraftPath=function() coroutine.yield();coroutine.yield();return nil,'controlled path wait' end
 autopilotControl('goal','Gather one log')
-on_decision(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
+on_goal(captured,'gather_wood',{items={{item='oak_log',count=1}},malformed=0})
 """)
 step()
 discard lua("sim_x=2.5")
@@ -476,7 +477,7 @@ step()
 check("memory.get('autopilot').phase=='paused' and memory.get('autopilot').walkedSupports['3,63,0']==nil")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 fixtureObsidian,fixtureResourceCalls=0,0
 inspectInventory=function()
  return {items=fixtureObsidian>0 and {{slot=0,item='obsidian',count=fixtureObsidian,custom=false,damage=0,maxDamage=0}} or {}}
@@ -488,13 +489,13 @@ goalSkills.extract=function(_,step,_,matches)
  fixtureResourceCalls=fixtureResourceCalls+1;fixtureObsidian=1;step.harvested=1;return true
 end
 autopilotControl('goal','Mine one obsidian')
-on_decision(captured,'mine_resource',{items={{item='obsidian',count=1}},malformed=0})
+on_goal(captured,'mine_resource',{items={{item='obsidian',count=1}},malformed=0})
 """)
 for _ in 0..<8:step()
 check("local r=memory.get('autopilot');return r.phase=='done' and r.goal=='Mine one obsidian' and r.plan[1].item=='obsidian' and r.plan[1].count==1 and r.plan[1].target==1 and fixtureResourceCalls==1")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua("""
-decide=function(key) captured=key;return true end
+pilotGoal=function(key) captured=key;return true end
 dirtHave,dirtBreaks,dirtRecipes,dirtMoves,dug=13,0,0,0,{}
 inspectInventory=function() return {items={{slot=0,item='dirt',count=dirtHave,damage=0,maxDamage=0,custom=false},{slot=1,item='dirt',count=2,custom=true,damage=0,maxDamage=0}}} end
 findBlocks=function(pattern) local found={};if pattern=='grass_block' then for x=4,9 do if not dug[x] then found[#found+1]={x=x,y=63,z=0} end end end;return found end
@@ -510,7 +511,7 @@ collectDrops=function(_,_,wanted) assert(wanted.dirt);dirtHave=13+dirtBreaks;ret
 lookupRecipe=function() dirtRecipes=dirtRecipes+1;return {recipes={}} end
 selectSlot=function() end
 autopilotControl('goal','Harvest three dirt')
-on_decision(captured,'mine_resource',{items={{item='dirt',count=3}},malformed=0})
+on_goal(captured,'mine_resource',{items={{item='dirt',count=3}},malformed=0})
 """)
 for _ in 0..<100:
   step()
@@ -521,7 +522,7 @@ dirtHave,dirtBreaks,dirtMoves,dug=13,0,0,{}
 goTo=function() dirtMoves=dirtMoves+1;dirtHave=14;return true end
 collectDrops=function() return false end
 autopilotControl('goal','Harvest one fresh dirt')
-on_decision(captured,'mine_resource',{items={{item='dirt',count=1}},malformed=0})
+on_goal(captured,'mine_resource',{items={{item='dirt',count=1}},malformed=0})
 """)
 for _ in 0..<100:
   step()

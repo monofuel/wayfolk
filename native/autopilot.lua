@@ -1,7 +1,7 @@
 -- The client supplies observations and ordinary player controls. Shared lib,
 -- navigation, mining and recipe skills are loaded unchanged before this policy.
 local active=false
-local decisionKey=nil
+local goalTurn=nil
 local executing,walkingTask
 local function current() return memory.get('autopilot') end
 local function save(r) memory.set('autopilot',r) end
@@ -35,6 +35,23 @@ local function block(r,why)
   return false
 end
 
+local function submitGoal(r)
+  local context='Carried items: '
+  for _,s in ipairs(inventory) do context=context..s.count..' '..s.item..'; ' end
+  context=context..'\nPersonal notes: '..table.concat(memory.get('autopilot_notes') or {},'; ')
+  r.key='agent:pilot:'..r.id
+  phase(r,'planning','Waiting for the configured model to interpret your goal.')
+  if pilotGoal(r.key,r.goal,context,
+      {craft_items='List the requested crafted outputs. The executor finds missing materials, tools and stations.',
+        gather_wood='Harvest natural trees without human aiming. Use logs for unspecified species and an exact log item ID for a requested species. Default to 4 logs only when the count is unspecified.',
+        gather_and_craft='For an explicit request to harvest logs and craft outputs, list the requested logs before the crafted outputs.',
+        mine_resource='Gather natural terrain such as dirt, or mine the requested fresh drops. Use 8 only for an unspecified count. Preserve an ore block ID if specifically requested.',
+        build_structure='Use one structural material with count=1. Preserve explicit dimensions. Defaults: pyramid 5x3x5, platform 3x1x3, wall 5x3x1.',
+        walk='Walk near the pointed block with no output items.',
+        unsupported='The request needs an unavailable action. Leave items empty.'}) then goalTurn=r.key
+  else block(r,'The model queue could not accept this goal. Resume to try again.') end
+end
+
 function autopilotControl(command,payload)
   local r=current()
   if command=='pause' then
@@ -43,31 +60,18 @@ function autopilotControl(command,payload)
       r.previous=r.phase; phase(r,'paused',payload~='' and payload or 'You have control. Resume when ready.')
     end
   elseif command=='cancel' then
-    active=false;executing=nil; decisionKey=nil; tasks.cancel()
+    active=false;executing=nil; goalTurn=nil; tasks.cancel()
     if r then phase(r,'cancelled','Task cancelled. You have control.') end
   elseif command=='goal' then
     if #payload==0 or #payload>1000 then return 'Enter a goal of at most 1000 characters.' end
     tasks.cancel(); active=true
     local sequence=(memory.get('autopilot_sequence') or 0)+1
     memory.set('autopilot_sequence',sequence)
-    decisionKey='intent:autopilot:'..sequence
-    r={id=sequence,goal=payload,phase='planning',detail='Waiting for the configured model to interpret your goal.',
-      key=decisionKey,index=1,started=wallClock(),origin={x=me.x,y=me.y,z=me.z},
+    goalTurn=nil
+    r={id=sequence,goal=payload,index=1,started=wallClock(),origin={x=me.x,y=me.y,z=me.z},
       travel=memory.get('autopilot_routes') or {nodes={},edges={}},
       pointed=me.look and {x=me.look.x,y=me.look.y,z=me.look.z,block=me.look.block} or nil}
-    save(r)
-    local state='Goal: '..payload..'\nCarried items: '
-    for _,s in ipairs(inventory) do state=state..s.count..' '..s.item..'; ' end
-    state=state..'\nPersonal notes: '..table.concat(memory.get('autopilot_notes') or {},'; ')
-    if not decide(decisionKey, '',
-      {craft_items='List the requested crafted outputs, not supplied ingredients or prerequisites. The executor obtains missing materials, tools and stations.',
-        gather_wood='Harvest natural trees without human aiming. Use logs for unspecified species and an exact log item ID for a requested species. Default to 4 logs only when the count is unspecified.',
-        gather_and_craft='Use only for an explicit request to harvest logs and craft outputs. List the requested logs before the crafted outputs.',
-        mine_resource='Gather natural terrain such as dirt, or mine the requested fresh drops. Use 8 only for an unspecified count. Preserve an ore block ID if the player specifically asked for the block.',
-        build_structure='Use one structural material with count=1. Give explicit dimensions unchanged. Defaults are pyramid 5x3x5, platform 3x1x3, wall 5x3x1.',
-        walk='Walk near the pointed block with no output items.',
-        unsupported='The request needs an unavailable action. Leave items empty.'},
-      state,{items=8,structure=true}) then block(r,'The model queue could not accept this goal. Resume to try again.') end
+    submitGoal(r)
   elseif command=='resume' then
     if not r or r.phase=='done' or r.phase=='cancelled' then return 'Enter a new goal.' end
     active=true
@@ -75,8 +79,8 @@ function autopilotControl(command,payload)
     if not r.plan then
       -- Pending interpretations remain bound to their original request. A
       -- restart discards that pending key and asks again only on explicit resume.
-      if decisionKey then phase(r,'planning','Waiting for the original interpretation.')
-      else return autopilotControl('goal',r.goal) end
+      if goalTurn==r.key then phase(r,'planning','Waiting for the original interpretation.')
+      else submitGoal(r) end
     else phase(r,'working','Rechecking the world and your inventory before continuing.') end
   elseif command=='remember' then
     local notes=memory.get('autopilot_notes') or {}
@@ -109,11 +113,11 @@ local function extractionIssue(item)
   end
 end
 
-function on_decision(key,choice,details)
+function on_goal(key,choice,details)
   local r=current()
-  if not r or key~=r.key or key~=decisionKey or r.phase=='cancelled' then return end
-  decisionKey=nil
-  if choice=='error' or not details or (details.malformed or 0)>0 then
+  if not r or key~=r.key or key~=goalTurn or r.phase=='cancelled' then return end
+  goalTurn=nil
+  if not details or (details.malformed or 0)>0 then
     block(r,'The model did not return a valid action plan. Your inventory is unchanged.'); return
   end
   if choice=='unsupported' then block(r,'The goal needs an action this executor cannot perform. Your original request is retained; no substitute task was started.'); return end
@@ -1228,8 +1232,8 @@ function update()
     executing.walkedSupports=executing.walkedSupports or {}
     if not executing.walkedSupports[key] then executing.walkedSupports[key]=true;save(executing) end
   end
-  if r and r.phase=='planning' and (not decisionKey or not decisionPending(decisionKey)) then
-    decisionKey=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
+  if r and r.phase=='planning' and (not goalTurn or not agentPending(goalTurn)) then
+    goalTurn=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
   end
   if r and r.phase=='working' and not tasks.current() then task('autopilot',run) end
   if r and r.phase=='working' then tasks.step() end

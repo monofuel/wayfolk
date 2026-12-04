@@ -5,7 +5,7 @@ import
 
 type
   EventKind* = enum
-    ekChat, ekDecision, ekQuery
+    ekChat, ekDecision, ekQuery, ekGoal
 
   Event* = object
     kind*: EventKind
