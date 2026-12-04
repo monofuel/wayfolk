@@ -203,6 +203,18 @@ proc luaRoadSoil(L: PState): cint {.cdecl.} =
   L.pushbool(pathSoil(L.toString(1)))
   1
 
+proc roadStock(L: PState, index: cint): RoadStock =
+  if L.kind(index) != TTABLE: return
+  RoadStock(carried: L.intField(index, "carried").get(0), stored: L.intField(index, "stored").get(0),
+    reserved: L.intField(index, "reserved").get(0))
+
+proc luaRoadSurface(L: PState): cint {.cdecl.} =
+  ## Match route coordinates and typed stock without inspecting or moving the actor.
+  L.pushstring(roadSurface(L.toString(1), L.toInt(2).int, L.toBool(3),
+    L.intField(4, "x").get(0), L.intField(4, "z").get(0), L.intField(5, "x").get(0), L.intField(5, "z").get(0),
+    L.roadStock(6), L.roadStock(7), L.roadStock(8)))
+  1
+
 proc luaRoadNeed(L: PState): cint {.cdecl.} =
   let read = RoadSurface(material: L.textField(1, "block"), actual: L.textField(2, "block"),
     slabType: L.textField(2, "slabType"), double: L.boolField(1, "double"),
@@ -224,6 +236,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeReplaceableBuildingSite", luaReplaceableSite)
   L.register("nativeSurveyBuilding", luaSurveyBuilding)
   L.register("nativeRoadSoil", luaRoadSoil)
+  L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeRoadNeed", luaRoadNeed)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)

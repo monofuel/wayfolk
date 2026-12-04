@@ -2746,17 +2746,16 @@ local function relocateRoadLights(road)
 end
 
 local function chooseRoadSurface(source, target, wood, soil, previous)
-  local shovel=bestTool("shovel")~=nil
-  if previous or soil==0 or not shovel then return nativeRoadSurface(previous or "",soil,0,0,shovel) end
-  local estimate=2*math.max(1,math.abs(source.x-target.x),math.abs(source.z-target.z))
   local inventoryKnown=tools.observe()
-  local function available(suffix)
+  local shovel=bestTool("shovel")~=nil
+  if previous or soil==0 or not shovel then return nativeRoadSurface(previous or "",soil,shovel,source,target) end
+  local supplies=storage.loadedIngredients() or {}
+  local function stock(suffix)
     local item=wood..suffix
-    local carried=inventoryKnown and crafting.plainCount(item) or 0
-    return carried+(storage.stock("wood","^"..item.."$",nil,true) or 0)
+    return {carried=inventoryKnown and crafting.plainCount(item) or 0,stored=(supplies[item] or {}).count or 0,
+      reserved=storage.materialReserve(item)}
   end
-  local slabs=available("_slab")+2*(available("_planks")+4*available("_log"))
-  return nativeRoadSurface("",soil,slabs,estimate,shovel)
+  return nativeRoadSurface("",soil,shovel,source,target,stock("_slab"),stock("_planks"),stock("_log"))
 end
 
 function settlement.planRoad(destination, repair)
@@ -2829,7 +2828,7 @@ function settlement.planRoad(destination, repair)
     end
     coroutine.yield()
   end
-  local wood = memory.get("house").wood or "oak"
+  local wood = (memory.get("house") or {}).wood or "oak"
   local surface = chooseRoadSurface(source,target,wood,soil,repair and repair.surface)
   local slab = repair and repair.block and repair.block:match("_slab$") and repair.block or wood .. "_slab"
   local block = surface == "boardwalk" and slab or "dirt_path"

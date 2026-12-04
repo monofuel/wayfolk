@@ -16,10 +16,15 @@ world.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("")
 addFolk("Probe",7)
 policy.tick(world,actions)
-doAssert evalLua("Probe", "nativeRoadSurface('', 12, 64, 24, true)") == "boardwalk"
-doAssert evalLua("Probe", "nativeRoadSurface('', 12, 0, 24, true)") == "dirt_path"
-doAssert evalLua("Probe", "nativeRoadSurface('', 0, 0, 24, true)") == "boardwalk"
-doAssert evalLua("Probe", "nativeRoadSurface('dirt_path', 12, 64, 24, true)") == "dirt_path"
+doAssert evalLua("Probe", """
+local source,target={x=1,z=2},{x=6,z=7}
+assert(nativeRoadSurface('',12,true,source,target,{stored=14,reserved=4})=='boardwalk')
+assert(nativeRoadSurface('',12,true,source,target,{stored=14,reserved=5})=='dirt_path')
+assert(nativeRoadSurface('',12,true,source,target,nil,{stored=5})=='dirt_path')
+assert(nativeRoadSurface('',12,true,source,target,nil,{stored=2},{stored=1})=='boardwalk')
+assert(nativeRoadSurface('',0,true,source,target)=='boardwalk')
+return nativeRoadSurface('dirt_path',12,true,source,target,{stored=64})=='dirt_path'
+""") == "true"
 discard evalLua("Probe","""
 memory.set("house",{x0=3,x1=7,z0=2,z1=6,floorY=64,wood="oak",door="west"})
 memory.set("farm",{x0=9,x1=11,z0=3,z1=5,floorY=64})

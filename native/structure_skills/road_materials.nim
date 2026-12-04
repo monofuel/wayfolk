@@ -14,6 +14,23 @@ type
     shovel*: bool
     reason*: string
 
+  RoadStock* = object
+    carried*, stored*, reserved*: int
+
+proc available(stock: RoadStock): int =
+  max(0, stock.carried + stock.stored - stock.reserved)
+
+proc roadSurface*(existing: string, soil: int, hasShovel: bool, fromX, fromZ, toX, toZ: int,
+    slabs, planks, logs: RoadStock): string =
+  ## Compare usable ordinary materials with the estimated two-lane route length.
+  if existing in ["boardwalk", "dirt_path"]: return existing
+  if soil == 0 or not hasShovel: return "boardwalk"
+  let
+    estimatedCells = 2 * max(1, max(abs(fromX - toX), abs(fromZ - toZ)))
+    plankCount = planks.available + 4 * logs.available
+    slabCount = slabs.available + plankCount div 3 * 6
+  if slabCount < estimatedCells: "dirt_path" else: "boardwalk"
+
 proc pathSoil*(blockName: string): bool =
   ## Match the soils an ordinary shovel can flatten along the existing plan.
   blockName in ["grass_block", "dirt", "podzol"]

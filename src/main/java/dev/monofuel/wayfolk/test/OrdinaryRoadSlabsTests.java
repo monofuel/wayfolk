@@ -25,7 +25,10 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class OrdinaryRoadSlabsTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void finishesTheRetainedRoadFromLoadedOrdinarySlabs(GameTestHelper h) {
-        boolean craft = "logs".equals(System.getenv("WAYFOLK_TEST_ROAD_STOCK"));
+        verifyRoad(h, "logs".equals(System.getenv("WAYFOLK_TEST_ROAD_STOCK")), false);
+    }
+
+    static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh) {
         WayfolkTests.floor(h);
         for (int x = 2; x <= 12; x++) for (int z = 4; z <= 9; z++) {
             h.setBlock(x, -1, z, Blocks.STONE);
@@ -36,7 +39,7 @@ public final class OrdinaryRoadSlabsTests {
             h.setBlock(x, 9, z, Blocks.BEDROCK);
             for (int y = 1; y <= 8; y++) h.setBlock(x, y, z, Blocks.AIR);
         }
-        h.setBlock(7, 0, 6, Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE));
+        if (!fresh) h.setBlock(7, 0, 6, Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE));
         var source = new BlockPos(32, 1, 6);
         h.setBlock(source, Blocks.CHEST);
         var supplied = (Container) h.getBlockEntity(source);
@@ -90,21 +93,22 @@ public final class OrdinaryRoadSlabsTests {
                 local v=settlement.get()
                 v.buildings.home={id='home',purpose='home',state='existing',entrance=%s,footprint=%s}
                 v.buildings.workshop={id='workshop',purpose='Workshop',state='existing',entrance=%s,footprint=%s}
-                v.roads.fixture={id='fixture',destination='workshop',source=%s,target=%s,block='oak_slab',
+                if not %s then v.roads.fixture={id='fixture',destination='workshop',source=%s,target=%s,block='oak_slab',
                   surface='boardwalk',route='%s',shoulder='%s',retained='',offset={x=1,z=1},recessed=true,
-                  widthPlan=2,stepsPlanned=true,steps={['%d,%d,%d']=true},endpointPaved=true,levelled=true,networkRouting=2}
+                  widthPlan=2,stepsPlanned=true,steps={['%d,%d,%d']=true},endpointPaved=true,levelled=true,networkRouting=2} end
                 memory.set('settlement',v)
                 memory.set('requests',{{id=1,kind='craft',actor='other',recipient='other',status='blocked',
                   retryAt=tick+90000,outputs={{item='oak_slab',count=6,delivered=0}}}})
                 memory.set('request_sequence',1)
                 """.formatted(point(h, 2, 1, 6), fixtureFootprint(h, 0, 1), point(h, 7, 1, 6), fixtureFootprint(h, 8, 12),
-                    point(h, 2, 1, 6), point(h, 7, 1, 6), road, shoulder, endpoint.getX(), endpoint.getY(), endpoint.getZ()));
+                    fresh, point(h, 2, 1, 6), point(h, 7, 1, 6), road, shoulder, endpoint.getX(), endpoint.getY(), endpoint.getZ()));
             server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "tell " + name + " Please finish the road to the Workshop.");
         });
         int previous = ReloadCoordinator.generation();
         boolean[] reloaded = {false};
         h.onEachTick(() -> {
-            if (reloaded[0] || !h.getBlockState(new BlockPos(3, 0, 6)).is(Blocks.OAK_SLAB)) return;
+            if (reloaded[0] || (!fresh && !h.getBlockState(new BlockPos(3, 0, 6)).is(Blocks.OAK_SLAB))) return;
+            if (fresh && freshSlabs(h) == 0) return;
             server.saveEverything(true, false, true);
             h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "native reload did not start");
             reloaded[0] = true;
@@ -113,27 +117,50 @@ public final class OrdinaryRoadSlabsTests {
             String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
             if (state.equals("blocked")) throw new IllegalStateException("accepted road blocked: "
                 + WayfolkTests.lua(name, "return memory.get('requests')[2].error"));
+            if (fresh) {
+                String surface = WayfolkTests.lua(name, "for _,r in pairs(settlement.get().roads) do return r.surface end");
+                if (surface.equals("dirt_path")) h.fail("new road ignored ordinary loaded oak slabs and planned a dirt path");
+            }
             h.assertTrue(state.equals("done"), "the road is still working");
             h.assertTrue(reloaded[0] && WayfolkTests.reloaded(h, folk, previous), "road reload did not commit");
-            for (int x = 3; x <= 7; x++) for (int z = 6; z <= 7; z++) {
+            if (fresh) {
+                h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(7, 0, 6));
+                int blocks = freshSlabs(h);
+                int remaining = supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB);
+                h.assertTrue(blocks >= 8 && remaining >= 10 && blocks + remaining == 22,
+                    "fresh road slab placement did not conserve stock or protect the six ordinary reserved slabs");
+                h.assertTrue(ItemStack.matches(supplied.getItem(0), namedSource)
+                    && ItemStack.matches(folk.getInventory().getItem(0), namedCarried), "fresh road spent named slabs");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, "return memory.get('house')==nil")),
+                    "fresh boardwalk required making a house record");
+            } else for (int x = 3; x <= 7; x++) for (int z = 6; z <= 7; z++) {
                 var tile = h.getBlockState(new BlockPos(x, 0, z));
                 h.assertTrue(tile.is(Blocks.OAK_SLAB) && tile.getValue(SlabBlock.TYPE) ==
                     (x == 7 && z == 6 ? SlabType.DOUBLE : SlabType.BOTTOM), "wrong physical road at " + x + ", " + z);
             }
-            h.assertTrue(ItemStack.matches(supplied.getItem(0), namedSource)
+            if (!fresh) h.assertTrue(ItemStack.matches(supplied.getItem(0), namedSource)
                 && supplied.getItem(1).getCount() == (craft ? 1 : 9) && ItemStack.matches(folk.getInventory().getItem(0), namedCarried)
                 && WayfolkTests.count(name, Items.OAK_SLAB) == (craft ? 7 : 4), "road used named or reserved stock or had the wrong debit");
             if (craft) h.assertTrue(ItemStack.matches(supplied.getItem(2), namedLogs)
                 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2,
                 "the physical log-to-plank-and-slab conversion lost its material remainder");
-            h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests');local p=settlement.get().roads.fixture;"
+            h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests');local _,p=next(settlement.get().roads);"
                 + "return #r==2 and r[1].outputs[1].count==6 and r[1].outputs[1].delivered==0 and r[2].actor=='"
                 + owner.getUUID() + "' and r[2].recipient=='" + owner.getUUID()
-                + "' and r[2].destination=='workshop' and p.state=='complete' and p.width==2")),
+                + "' and r[2].destination=='workshop' and p.state=='complete' and p.width==2 and #storage.chests('wood')==0")),
                 "road or separate reservation lost its original identity");
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
         });
+    }
+
+    private static int freshSlabs(GameTestHelper h) {
+        int total = 0;
+        for (int x = 0; x <= 14; x++) for (int z = 1; z <= 12; z++) {
+            var state = h.getBlockState(new BlockPos(x, 0, z));
+            if (state.is(Blocks.OAK_SLAB)) total += state.getValue(SlabBlock.TYPE) == SlabType.DOUBLE ? 2 : 1;
+        }
+        return total;
     }
 
     private static String cell(GameTestHelper h, int x, int y, int z) {

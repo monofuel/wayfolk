@@ -422,12 +422,6 @@ proc luaCraftChain(L: PState): cint {.cdecl.} =
     L.pushnil()
   5
 
-proc luaRoadSurface(L: PState): cint {.cdecl.} =
-  ## Select a surface from this route's observations without calling a model.
-  L.pushstring(roadSurface(L.toString(1), L.toInt(2).int, L.toInt(3).int,
-    L.toInt(4).int, L.toBool(5)))
-  1
-
 proc luaStructureGeometry(L: PState): cint {.cdecl.} =
   ## Return the canonical block order or a concrete geometry error to Lua.
   if L.kind(1) != TTABLE:
@@ -911,7 +905,6 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeChooseRecipe", luaChooseRecipe)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeCraftChain", luaCraftChain)
-  L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeStructureSupply", luaStructureSupply)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
