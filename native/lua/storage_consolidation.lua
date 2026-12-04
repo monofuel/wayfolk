@@ -203,43 +203,20 @@ do
   end
 
   local function proposal(views,id)
-    local names,groups={},{}
-    for _,v in ipairs(views) do
-      for slot=0,26 do
-        local s=v.slots[slot]
-        if plainFood(s) and s.count<s.maxCount then
-          if not groups[s.item] then groups[s.item]={};names[#names+1]=s.item end
-          local group=groups[s.item]
-          group[#group+1]={view=v,stack=s,order=#group+1}
-        end
-      end
-    end
-    table.sort(names)
     local observed=goalSkills.reservationSnapshot()
-    local protected=false
-    for _,item in ipairs(names) do
-      local rows=groups[item]
-      local allowed=countItem("^"..item.."$")==0 and unreserved(item,id,observed)
-      table.sort(rows,function(a,b)
-        return a.stack.count<b.stack.count or (a.stack.count==b.stack.count and a.order<b.order)
-      end)
-      for i,a in ipairs(rows) do
-        -- Drain the smallest stack into a fuller one in a *different* chest.
-        for j=#rows,i+1,-1 do
-          local b=rows[j]
-          if a.view~=b.view and a.stack.maxCount==b.stack.maxCount then
-            if allowed then
-              return {item=item,source=a.view.point,sourceSlot=a.stack.slot,sourceBlock=a.view.block,sourceCount=a.stack.count,
-                target=b.view.point,targetSlot=b.stack.slot,targetBlock=b.view.block,targetCount=b.stack.count,
-                maxCount=b.stack.maxCount,count=math.min(a.stack.count,b.stack.maxCount-b.stack.count),stage="planned"},a.view,b.view
-            end
-            protected=true
-            break
-          end
-        end
+    local reserved=false
+    for _,choice in ipairs(nativeFoodMergeCandidates(views)) do
+      local item=choice.item
+      if countItem("^"..item.."$")==0 and unreserved(item,id,observed) then
+        local source,target=views[choice.sourceView],views[choice.targetView]
+        local a,b=source.slots[choice.sourceSlot],target.slots[choice.targetSlot]
+        return {item=item,count=choice.count,source=source.point,sourceSlot=choice.sourceSlot,
+          sourceBlock=source.block,sourceCount=a.count,target=target.point,targetSlot=choice.targetSlot,
+          targetBlock=target.block,targetCount=b.count,maxCount=b.maxCount,stage="planned"},source,target
       end
+      reserved=true
     end
-    return nil,nil,nil,protected
+    return nil,nil,nil,reserved
   end
 
   -- Cancellation can happen with the write intent saved but the response

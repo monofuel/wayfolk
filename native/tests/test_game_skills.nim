@@ -77,6 +77,18 @@ assert(not nativeDropOffCategory({item='bread',slot=9,custom=true}))
 assert(not nativeDropOffCategory({item='bread',slot=9}))
 assert(nativeClosestStorageGroup({wood=false, food=3, stone=3}) == 'food')
 assert(nativeClosestStorageGroup({wood=false, food=false}) == 'food')
+local function food(slot, item, count, custom)
+  return {slot=slot,item=item,count=count,maxCount=64,custom=custom,food=true}
+end
+local merges = nativeFoodMergeCandidates({
+  {slots={[0]=food(0,'bread',12,false),[1]=food(1,'bread',13,false),[2]=food(2,'apple',1,true)}},
+  {slots={[5]=food(5,'bread',54,false),[6]=food(6,'apple',8,false)}}
+})
+assert(#merges == 1 and merges[1].item == 'bread' and merges[1].count == 10)
+assert(merges[1].sourceView == 1 and merges[1].sourceSlot == 0)
+assert(merges[1].targetView == 2 and merges[1].targetSlot == 5)
+assert(#nativeFoodMergeCandidates({{slots={[0]=food(0,'bread',12,false),
+  [1]=food(1,'bread',54,false)}}}) == 0)
 
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}

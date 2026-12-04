@@ -99,3 +99,38 @@ proc closestGroup*(distances: openArray[tuple[category: string, distance: float6
     if result == "" or distance < best or (distance == best and category < result):
       result = category
       best = distance
+
+type
+  FoodSlot* = object
+    view*, slot*, count*, maximum*: int
+    item*: string
+
+  FoodMerge* = object
+    item*: string
+    count*: int
+    source*, destination*: FoodSlot
+
+proc foodMergeCandidates*(recorded: openArray[FoodSlot]): seq[FoodMerge] =
+  ## Pick one exact cross-container merge per item before checking current custody.
+  var byItem: Table[string, seq[FoodSlot]]
+  for stack in recorded:
+    if stack.count > 0 and stack.count < stack.maximum:
+      byItem.mgetOrPut(stack.item, @[]).add stack
+  var names: seq[string]
+  for item in byItem.keys: names.add item
+  names.sort()
+  for item in names:
+    var rows = byItem[item]
+    rows.sort(proc(a, b: FoodSlot): int =
+      ## Start with the smallest stack and preserve the observed slot order at equal counts.
+      result = cmp(a.count, b.count)
+      if result == 0: result = cmp(a.view, b.view)
+      if result == 0: result = cmp(a.slot, b.slot))
+    block selected:
+      for i, source in rows:
+        for j in countdown(rows.high, i + 1):
+          let target = rows[j]
+          if source.view == target.view or source.maximum != target.maximum: continue
+          result.add FoodMerge(item: item, count: min(source.count, target.maximum - target.count),
+            source: source, destination: target)
+          break selected

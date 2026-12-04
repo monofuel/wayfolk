@@ -528,6 +528,43 @@ proc luaClearScaffoldShaft(L: PState): cint {.cdecl.} =
   L.pushbool(clearScaffoldShaft(site, origin, L.toInt(4).int, L.toString(7)))
   1
 
+proc luaFoodMergeCandidates(L: PState): cint {.cdecl.} =
+  ## Plan from already inspected ordinary food slots without opening or moving anything.
+  var slots: seq[FoodSlot]
+  var view = 1
+  while L.geti(1, view) == TTABLE:
+    let row = L.absIndex(-1)
+    if L.getfield(row, "slots") == TTABLE:
+      let container = L.absIndex(-1)
+      for i in 0..26:
+        if L.geti(container, i) == TTABLE:
+          let entry = L.absIndex(-1)
+          let item = L.textField(entry, "item")
+          let slot = L.intField(entry, "slot")
+          let count = L.intField(entry, "count")
+          let maximum = L.intField(entry, "maxCount")
+          if slot == some(i) and count.isSome and maximum.isSome and L.provenFalse(entry, "custom") and
+              L.boolField(entry, "food") and item.len > 0 and
+              item.allCharsInSet({'a'..'z', '0'..'9', '_'}):
+            slots.add FoodSlot(view: view, slot: i, count: count.get(), maximum: maximum.get(), item: item)
+        L.pop()
+    L.pop(2)
+    inc view
+  L.pop()
+  let candidates = foodMergeCandidates(slots)
+  L.createtable(candidates.len.cint, 0)
+  for i, candidate in candidates:
+    L.createtable(0, 6)
+    L.pushstring(candidate.item)
+    L.setfield(-2, "item")
+    for (key, value) in [("count", candidate.count), ("sourceView", candidate.source.view),
+        ("sourceSlot", candidate.source.slot), ("targetView", candidate.destination.view),
+        ("targetSlot", candidate.destination.slot)]:
+      L.pushinteger(value)
+      L.setfield(-2, key.cstring)
+    L.seti(-2, i + 1)
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -562,4 +599,5 @@ proc registerGameSkills*(L: PState) =
   L.register("nativePreparedMeals", luaPreparedMeals)
   L.register("nativeStorageGroups", luaStorageGroups)
   L.register("nativeClosestStorageGroup", luaClosestStorageGroup)
+  L.register("nativeFoodMergeCandidates", luaFoodMergeCandidates)
   L.register("chooseHomesteadChore", luaHomesteadChore)
