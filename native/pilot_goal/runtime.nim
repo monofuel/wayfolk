@@ -1,0 +1,70 @@
+## Keep the active Autopilot goal and its receipts across explicit handovers.
+
+import
+  std/options
+
+type
+  PilotControlState* = object
+    exists*, planned*, pending*, retainsCut*: bool
+    phase*, previous*: string
+
+  PilotControlDecision* = object
+    active*: Option[bool]
+    phase*, detail*, previous*: string
+    cancelTask*, clearActor*, clearInterpretation*, restartDiscovery*, submit*, newGoal*: bool
+    error*: string
+
+  PilotStepReceipt* = object
+    requested*, harvested*: int
+    target*: Option[int]
+    treeStarted*, cutPending*, furnacePending*, extracting*: bool
+
+  PilotOutputProgress* = object
+    target*: int
+    needsBaseline*, needsWork*: bool
+
+const MaxGoalLength = 1000
+
+proc pilotControlDecision*(command, payload: string, state: PilotControlState): PilotControlDecision =
+  ## Translate an explicit control into a state transition and adapter calls.
+  let terminal = state.phase in ["done", "cancelled"]
+  case command
+  of "pause":
+    result = PilotControlDecision(active: some(false), cancelTask: true, clearActor: true)
+    if state.exists and not terminal:
+      result.phase = "paused"
+      result.previous = state.phase
+      result.detail = if payload == "": "You have control. Resume when ready." else: payload
+  of "cancel":
+    result = PilotControlDecision(active: some(false), cancelTask: true, clearActor: true, clearInterpretation: true)
+    if state.exists:
+      result.phase = "cancelled"
+      result.detail = "Task cancelled. You have control."
+  of "goal":
+    if payload.len notin 1 .. MaxGoalLength:
+      result.error = "Enter a goal of at most 1000 characters."
+    else:
+      result = PilotControlDecision(active: some(true), cancelTask: true,
+        clearInterpretation: true, submit: true, newGoal: true)
+  of "resume":
+    if not state.exists or terminal:
+      result.error = "Enter a new goal."
+    else:
+      result.active = some(true)
+      result.restartDiscovery = not state.retainsCut and (state.phase == "blocked" or state.previous == "blocked")
+      if state.planned:
+        result.phase = "working"
+        result.detail = "Rechecking the world and your inventory before continuing."
+      elif state.pending:
+        result.phase = "planning"
+        result.detail = "Waiting for the original interpretation."
+      else:
+        result.submit = true
+  else: discard
+
+proc pilotOutputProgress*(receipt: PilotStepReceipt, carried: int): PilotOutputProgress =
+  ## A saved target counts once. In-flight world effects still need settlement.
+  result.needsBaseline = receipt.target.isNone()
+  result.target = receipt.target.get(carried + receipt.requested)
+  result.needsWork = carried < result.target or receipt.treeStarted or receipt.cutPending or receipt.furnacePending or
+    (receipt.extracting and receipt.harvested < receipt.requested)

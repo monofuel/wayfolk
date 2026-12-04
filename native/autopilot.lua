@@ -53,36 +53,7 @@ local function submitGoal(r)
 end
 
 function autopilotControl(command,payload)
-  local r=current()
-  if command=='pause' then
-    active=false;executing=nil; tasks.cancel()
-    if r and r.phase~='done' and r.phase~='cancelled' then
-      r.previous=r.phase; phase(r,'paused',payload~='' and payload or 'You have control. Resume when ready.')
-    end
-  elseif command=='cancel' then
-    active=false;executing=nil; goalTurn=nil; tasks.cancel()
-    if r then phase(r,'cancelled','Task cancelled. You have control.') end
-  elseif command=='goal' then
-    if #payload==0 or #payload>1000 then return 'Enter a goal of at most 1000 characters.' end
-    tasks.cancel(); active=true
-    local sequence=(memory.get('autopilot_sequence') or 0)+1
-    memory.set('autopilot_sequence',sequence)
-    goalTurn=nil
-    r={id=sequence,goal=payload,index=1,started=wallClock(),origin={x=me.x,y=me.y,z=me.z},
-      travel=memory.get('autopilot_routes') or {nodes={},edges={}},
-      pointed=me.look and {x=me.look.x,y=me.look.y,z=me.look.z,block=me.look.block} or nil}
-    submitGoal(r)
-  elseif command=='resume' then
-    if not r or r.phase=='done' or r.phase=='cancelled' then return 'Enter a new goal.' end
-    active=true
-    if (r.phase=='blocked' or r.previous=='blocked') and not r.workBlock then r.avoidedTrees={};r.treeTries=0;save(r) end
-    if not r.plan then
-      -- Pending interpretations remain bound to their original request. A
-      -- restart discards that pending key and asks again only on explicit resume.
-      if goalTurn==r.key then phase(r,'planning','Waiting for the original interpretation.')
-      else submitGoal(r) end
-    else phase(r,'working','Rechecking the world and your inventory before continuing.') end
-  elseif command=='remember' then
+  if command=='remember' then
     local notes=memory.get('autopilot_notes') or {}
     if #payload==0 or #payload>300 or #notes>=20 then return 'Use up to 20 notes of 300 characters each.' end
     notes[#notes+1]=payload; memory.set('autopilot_notes',notes)
@@ -96,6 +67,27 @@ function autopilotControl(command,payload)
     index=tonumber(index)
     if not index or not notes[index] or #text>300 then return 'Select a note and enter up to 300 characters.' end
     notes[index]=text;memory.set('autopilot_notes',notes)
+  else
+    local r=current()
+    local decision=nativePilotControlDecision(command,payload,r,goalTurn)
+    if decision.error~='' then return decision.error end
+    if decision.active~=nil then active=decision.active end
+    if decision.clearActor then executing=nil end
+    if decision.clearInterpretation then goalTurn=nil end
+    if decision.cancelTask then tasks.cancel() end
+    if decision.newGoal then
+      local sequence=(memory.get('autopilot_sequence') or 0)+1
+      memory.set('autopilot_sequence',sequence)
+      r={id=sequence,goal=payload,index=1,started=wallClock(),origin={x=me.x,y=me.y,z=me.z},
+        travel=memory.get('autopilot_routes') or {nodes={},edges={}},
+        pointed=me.look and {x=me.look.x,y=me.look.y,z=me.look.z,block=me.look.block} or nil}
+    end
+    if decision.restartDiscovery then r.avoidedTrees={};r.treeTries=0;save(r) end
+    if decision.submit then submitGoal(r)
+    elseif decision.phase~='' then
+      if decision.previous~='' then r.previous=decision.previous end
+      phase(r,decision.phase,decision.detail)
+    end
   end
   return 'ok'
 end
@@ -1137,11 +1129,9 @@ local function run()
       end
       local available,why=plainInventory()
       if not available then return block(r,why) end
-      -- Persist the target before issuing actions. Pause/resume cannot turn
-      -- an already confirmed batch into a second request for the same quantity.
-      if not step.target then step.target=(available[step.item] or 0)+step.count; save(r) end
-      if (available[step.item] or 0)<step.target or r.workBlock or (r.tree and r.tree.started and not r.tree.finished) or step.cut or step.smelt and step.smelt.pending or
-          r.action=='mine_resource' and (step.harvested or 0)<step.count then
+      local progress=nativePilotOutputProgress(step,r,available[step.item] or 0)
+      if progress.needsBaseline then step.target=progress.target;save(r) end
+      if progress.needsWork then
         local ok,why=obtain(r,step,0)
         if not ok then if why=='segment' then return nil end;return block(r,why or current().detail) end
       end

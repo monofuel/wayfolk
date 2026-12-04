@@ -1,6 +1,7 @@
 import
   std/[options, tables],
-  game_actions, pilot_goal, structure_skills
+  game_actions, pilot_goal, structure_skills,
+  pilot_goal/runtime
 
 let offered = {"craft_items": "original items", "build_structure": "original dimensions"}.toOrderedTable
 let table = validateAction("""{"action":"craft_items","items":[{"item":"minecraft:crafting_table","count":1}],"name":" Drop Off "}""", offered, 8)
@@ -28,6 +29,19 @@ doAssert build.structure == pyramid.arguments.structure and build.material == so
 let invalid = pilotGoalPlan("gather_wood", [RequestedItem(item: "crafting_table", count: 1)],
   false, false, none(StructureSpec), registry)
 doAssert invalid.blocked != "" and invalid.steps.len == 0
+let paused = pilotControlDecision("pause", "", PilotControlState(exists: true, phase: "working"))
+doAssert paused.active == some(false) and paused.cancelTask and paused.previous == "working"
+let pending = pilotControlDecision("resume", "", PilotControlState(exists: true, pending: true, phase: "paused"))
+doAssert pending.phase == "planning" and not pending.submit
+let retained = pilotControlDecision("resume", "", PilotControlState(exists: true,
+  planned: true, phase: "paused", previous: "blocked", retainsCut: true))
+doAssert retained.phase == "working" and not retained.restartDiscovery and not retained.submit
+let firstOutput = pilotOutputProgress(PilotStepReceipt(requested: 4), 13)
+doAssert firstOutput.target == 17 and firstOutput.needsBaseline
+let interrupted = pilotOutputProgress(PilotStepReceipt(requested: 4, target: some(17), treeStarted: true), 17)
+doAssert interrupted.target == 17 and not interrupted.needsBaseline and interrupted.needsWork
+let unmined = pilotOutputProgress(PilotStepReceipt(requested: 4, target: some(17), extracting: true, harvested: 3), 17)
+doAssert unmined.needsWork
 for bad in [
     """{"action":"use_command"}""",
     """{"action":"craft_items","name":null}""",
