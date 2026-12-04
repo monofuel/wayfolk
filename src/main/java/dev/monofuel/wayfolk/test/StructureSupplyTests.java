@@ -1,9 +1,11 @@
 package dev.monofuel.wayfolk.test;
 
+import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
 import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
+import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.util.ArrayList;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -184,6 +186,14 @@ public class StructureSupplyTests {
                   and r.structurePlan.placed==10 and m.needed==10 and m.used==10 and m.fetched==%d and m.mined==%d
                   and r.actor=='%s' and r.recipient=='%s' and r.source.text=='%s' and memory.get('__transfer')==nil
                 """.formatted(reserve, fetched, mined, owner.getUUID(), owner.getUUID(), message))), "original private request or custody receipt changed");
+            var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
+            var saved = signals.getAsJsonArray("requests").get(1).getAsJsonObject();
+            var observed = saved.getAsJsonObject("materials").getAsJsonObject("cobblestone");
+            h.assertTrue(saved.get("recipient").getAsString().equals(owner.getStringUUID())
+                && saved.getAsJsonObject("structurePlan").get("placed").getAsInt() == 10
+                && observed.get("fetched").getAsInt() == fetched && observed.get("mined").getAsInt() == mined
+                && observed.getAsJsonObject("structureAcquisition").get("returned").getAsBoolean(),
+                "typed observation lost the actual structure receipt");
             org.slf4j.LoggerFactory.getLogger("WayfolkStructureSupply").info(
                 "PASS private pyramid mined {}, fetched {}, placed ten; prior and named stock preserved after reload", mined, fetched);
             server.getPlayerList().remove(owner);

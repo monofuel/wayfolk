@@ -6,6 +6,7 @@ import dev.monofuel.wayfolk.FolkPlayer;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.Queries;
 import dev.monofuel.wayfolk.ReloadCoordinator;
+import dev.monofuel.wayfolk.nim.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -36,14 +37,7 @@ public class MiningApproachTests {
         var chest=(Container)h.getBlockEntity(chestAt);
         chest.setItem(0,new ItemStack(Items.OAK_PLANKS,8));
         var owner=NewOwnerWoodTests.player(h,"Mr"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,9));
-        String policy=WayfolkTests.normalPolicy("wait")+"""
-            survival.poll=function() end
-            decide=function(key)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'mine_ore',{items={{item='raw_iron',count=1}}}) end
-              return true
-            end
-            """;
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore", "{items={{item='raw_iron',count=1}}}");
         String name=WayfolkTests.spawn(h,new BlockPos(4,1,6),policy);
         var folk=Folks.get(name);
         var personal=new ItemStack(Items.RAW_IRON,2);personal.setHoverName(Component.literal("Keep personal raw iron"));
@@ -109,6 +103,15 @@ public class MiningApproachTests {
                   and other.retryClock==memory.get('fixture_clock') and other.outputs[1].delivered==0
                 """).equals("true"),"goal, custody or other request clock changed");
             h.assertTrue(WayfolkTests.lua(name,"return memory.get('requests')[2].recipient").equals(actor),"private recipient changed");
+            var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
+            var saved = signals.getAsJsonArray("requests").get(1).getAsJsonObject();
+            var discovery = saved.getAsJsonObject("discovery");
+            h.assertTrue(saved.get("recipient").getAsString().equals(actor)
+                && saved.getAsJsonObject("stored").get("raw_iron").getAsInt() == 1
+                && discovery.get("returned").getAsBoolean()
+                && discovery.getAsJsonObject("step").get("breaks").getAsInt() == 1
+                && discovery.getAsJsonObject("travel").getAsJsonObject("edges").size() > 0,
+                "typed observation lost the actual mined receipt or confirmed route");
             System.out.println("PASS companion private iron detour, actual reload, exact fresh break and storage, protected floor and old stock retained");
             Folks.despawn(h.getLevel().getServer(),name);
         });

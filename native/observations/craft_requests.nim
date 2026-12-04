@@ -58,14 +58,32 @@ type
     baseVersion, version, successes, lastRequest: Option[int]
     outputs: Option[SavedSequence[RequestedItem]]
 
+  ToolMetalGoal = object
+    item: string
+    count, target: int
+
+  SavedToolPreparation* = object
+    item: string
+    target, plainTarget: int
+    upgrade: Option[bool]
+    reserve, ingredientReserve: Option[Table[string, int]]
+    materialOrigin: Option[ReachedPoint]
+    metal: Option[ToolMetalGoal]
+    metalPreparation: Option[MetalPreparation]
+    toolAcquisition: Option[ResourceProgress]
+    fieldStation, fieldFurnace: Option[FieldStation]
+    timber: Option[TimberProgress]
+    preparationBlocker: Option[string]
+
   CraftRequest* = object of SavedWorkRequest
     outputs: Option[SavedSequence[CraftOutput]]
     destination, skillNotice: Option[string]
     materialOrigin: Option[RequestTarget]
     skill: Option[CraftRoutine]
     learnSkill, skillRecorded: Option[bool]
+    toolPreparation: Option[SavedToolPreparation]
 
 proc dumpHook*(wire: var string, value: TimberProgress | BenchIngredients | FieldStation |
-    MetalPreparation | CraftOutput | CraftRoutine) =
+    MetalPreparation | CraftOutput | CraftRoutine | SavedToolPreparation) =
   ## Emit only the fields present on the actual saved recipe or receipt.
   wire.dumpPresent(value)

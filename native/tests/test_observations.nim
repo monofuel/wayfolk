@@ -180,6 +180,28 @@ block retainedCraftPrerequisites:
   doAssert owner["requests"] == %*[craft], $owner["requests"]
   doAssert visitor["requests"].len == 0
 
+block retainedStructureAndMining:
+  let rows = parseJson("""[
+    {"id":21,"kind":"structure","status":"working","recipient":"alice","material":"cobblestone",
+      "structure":{"shape":"pyramid","width":3,"height":2,"depth":3},"target":{"x":3.5,"y":64,"z":8.5,"at":70},
+      "materials":{"cobblestone":{"baseline":2,"fetched":3,"mined":7,"used":1,"needed":10}},
+      "structurePlan":{"placed":1,"bounds":[7,63,8,11,67,12],"spots":[{"x":7.5,"y":64,"z":8.5}],
+        "cells":[{"x":8,"y":64,"z":9,"placed":true},{"x":9,"y":64,"z":9,"before":9}]}},
+    {"id":22,"kind":"mine_ore","status":"blocked","recipient":null,"item":"diamond","count":1,"failures":2,
+      "retryClock":1796373323,"unit":"items","target":{"x":4,"y":62,"z":7},
+      "original":{"diamond":7},"stored":{},"yield":{},"lastOreObservation":{"at":79,"clock":1796373300,"candidates":2},
+      "explore":{"visited":[{"x":4,"y":62,"z":7},{"x":4,"y":59,"z":8}],"route":[1,2],"pathSchema":1,
+        "workHops":1,"backtrack":{"from":2,"parent":1,"countWork":true},"blocked":{}},
+      "active":{"x":5,"y":59,"z":8,"block":"diamond_ore","broken":true,"tool":"iron_pickaxe",
+        "items":["diamond"],"baseline":{"diamond":7}}}]""")
+  let saved = %*{"requests": rows}
+  let owner = finishObservation(beginFixtureObservation(
+    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), saved, inventory, position, 100), 100)
+  let visitor = finishObservation(beginFixtureObservation(
+    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "bob"), saved, inventory, position, 100), 100)
+  doAssert owner["requests"] == rows, $owner["requests"]
+  doAssert visitor["requests"] == %*[rows[1]], $visitor["requests"]
+
 let capability = %*{"id": "intent:19", "sender": "Alice", "text": "Please store the boards",
   "status": "queued", "tick": 140, "requestId": 15, "recipient": "alice",
   "continues": {"text": "Which chest?", "messageKeys": ["18", "19"]}}

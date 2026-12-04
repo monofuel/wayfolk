@@ -4,7 +4,7 @@ import
   std/[json, options, tables],
   jsony,
   ../[food_storage, wire_fields, work_requests],
-  ./[craft_requests, farms, lua_lists, resource_progress]
+  ./[construction_requests, craft_requests, farms, lua_lists, mining_requests, resource_progress]
 
 type
   PlacedChest* = object
@@ -51,7 +51,7 @@ type
     wood: Option[WoodProgress]
 
   RequestFamily = enum
-    rfFood, rfSite, rfProduction, rfWood, rfCraft, rfLegacy
+    rfFood, rfSite, rfProduction, rfWood, rfCraft, rfStructure, rfMining, rfLegacy
 
   VisibleRequest* = object
     explicitNullRecipient: bool
@@ -61,6 +61,8 @@ type
     of rfProduction: production: ProductionRequest
     of rfWood: wood: WoodRequest
     of rfCraft: craft: CraftRequest
+    of rfStructure: construction: StructureRequest
+    of rfMining: mining: MiningRequest
     of rfLegacy: legacy: JsonNode
 
 proc dumpHook*(wire: var string, cell: PlacedChest) =
@@ -104,6 +106,8 @@ proc dumpHook*(wire: var string, request: VisibleRequest) =
   of rfProduction: wire.writeSavedRequest(request.production, request.explicitNullRecipient)
   of rfWood: wire.writeSavedRequest(request.wood, request.explicitNullRecipient)
   of rfCraft: wire.writeSavedRequest(request.craft, request.explicitNullRecipient)
+  of rfStructure: wire.writeSavedRequest(request.construction, request.explicitNullRecipient)
+  of rfMining: wire.writeSavedRequest(request.mining, request.explicitNullRecipient)
   of rfLegacy: wire.dumpHook(request.legacy)
 
 proc savedRequest*(row: JsonNode): VisibleRequest =
@@ -124,6 +128,10 @@ proc savedRequest*(row: JsonNode): VisibleRequest =
     VisibleRequest(family: rfWood, wood: fromJson($row, WoodRequest), explicitNullRecipient: nullRecipient)
   of "craft":
     VisibleRequest(family: rfCraft, craft: fromJson($row, CraftRequest), explicitNullRecipient: nullRecipient)
+  of "structure":
+    VisibleRequest(family: rfStructure, construction: fromJson($row, StructureRequest), explicitNullRecipient: nullRecipient)
+  of "mine_ore":
+    VisibleRequest(family: rfMining, mining: fromJson($row, MiningRequest), explicitNullRecipient: nullRecipient)
   else:
     VisibleRequest(family: rfLegacy, legacy: row)
 

@@ -7,7 +7,7 @@ import
 
 type
   RequestCoordinate* = distinct float64
-  SavedWallClock = distinct float64
+  SavedWallClock* = distinct float64
 
   RequestTarget* = object
     x*, y*, z*: RequestCoordinate
@@ -34,7 +34,7 @@ type
     observed: Option[RequestObservation]
 
   SavedWorkRequest* = object of RootObj
-    id, delivered, count, completionOrder*: Option[int]
+    id, delivered, count, completionOrder, failures*: Option[int]
     blockedAt, retryAt, retryClockTick, finishedAt*: Option[int64]
     retryClock*: Option[SavedWallClock]
     kind, actor, recipient, sender, status, phase, error, notice, parkedFrom*: Option[string]
