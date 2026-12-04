@@ -2,16 +2,8 @@
 -- block by aiming at a visible face of a neighbour (like a player), and
 -- building a blueprint ({x, y, z, item} cells) from a set of standing spots.
 
-local FACE_NORMAL = {
-  [0] = {0, -1, 0}, [1] = {0, 1, 0}, [2] = {0, 0, -1},
-  [3] = {0, 0, 1}, [4] = {-1, 0, 0}, [5] = {1, 0, 0},
-}
-
--- Neighbour offsets, with the face of that neighbour pointing back at the
--- target cell.
-local SUPPORTS = {
-  {0, -1, 0, 1}, {0, 1, 0, 0}, {0, 0, -1, 3},
-  {0, 0, 1, 2}, {-1, 0, 0, 5}, {1, 0, 0, 4},
+local NEIGHBOURS = {
+  {0, -1, 0}, {0, 1, 0}, {0, 0, -1}, {0, 0, 1}, {-1, 0, 0}, {1, 0, 0},
 }
 
 local PLACE_EYE_HEIGHT = 1.27
@@ -95,53 +87,10 @@ local function eyeAt(feetX, feetY, feetZ)
   return feetX, feetY + PLACE_EYE_HEIGHT, feetZ
 end
 
-local function visibleSupport(site, ex, ey, ez, px, py, pz, nx, ny, nz)
-  local p = {math.floor(ex), math.floor(ey), math.floor(ez)}
-  local origin, delta = {ex, ey, ez}, {px - ex, py - ey, pz - ez}
-  local step, nextT, stride = {}, {}, {}
-  for i = 1, 3 do
-    step[i] = delta[i] > 0 and 1 or -1
-    stride[i] = delta[i] == 0 and math.huge or math.abs(1 / delta[i])
-    nextT[i] = delta[i] == 0 and math.huge or
-      (p[i] + (step[i] > 0 and 1 or 0) - origin[i]) / delta[i]
-  end
-  while true do
-    if p[1] == nx and p[2] == ny and p[3] == nz then return true end
-    if site:solid(p[1], p[2], p[3]) then return false end
-    local t = math.min(nextT[1], nextT[2], nextT[3])
-    if t >= 1 - 0.00001 then return true end
-    for i = 1, 3 do
-      if nextT[i] <= t + 0.00001 then
-        p[i] = p[i] + step[i]
-        nextT[i] = nextT[i] + stride[i]
-      end
-    end
-  end
-end
-
 -- The support and aim point for placing at (x, y, z) from an eye position,
 -- or nil when no visible face of a solid neighbour is in reach.
 function placementFrom(site, ex, ey, ez, x, y, z, after, visible, belowOnly)
-  for i, s in ipairs(SUPPORTS) do
-    local nx, ny, nz, face = x + s[1], y + s[2], z + s[3], s[4]
-    if i > (after or 0) and (not belowOnly or i==1) and site:solid(nx, ny, nz) then
-      local px, py, pz = x + 0.5 + s[1] * 0.5, y + 0.5 + s[2] * 0.5, z + 0.5 + s[3] * 0.5
-      local n = FACE_NORMAL[face]
-      local dx, dy, dz = ex - px, ey - py, ez - pz
-      if dx * n[1] + dy * n[2] + dz * n[3] > 0.05 and
-          math.sqrt(dx * dx + dy * dy + dz * dz) <= REACH - 0.25 and
-          (not visible or visibleSupport(site, ex, ey, ez, px, py, pz, nx, ny, nz)) then
-        return nx, ny, nz, face, px, py, pz, i
-      end
-    end
-  end
-  return nil
-end
-
--- Would a folk standing with feet at (fx, fy, fz) overlap block (x, y, z)?
-function bodyOverlaps(fx, fy, fz, x, y, z)
-  return x < fx + 0.3 and x + 1 > fx - 0.3 and z < fz + 0.3 and z + 1 > fz - 0.3 and
-    y < fy + 1.8 and y + 1 > fy
+  return nativePlacementFrom(site.cells, ex, ey, ez, x, y, z, REACH, after, visible, belowOnly)
 end
 
 -- Yielding: place an item matching pattern at (x, y, z) from where we
@@ -212,7 +161,7 @@ function placeAt(site, x, y, z, pattern, options)
       else
         az, ay = pz + offset[1], py + offset[2]
       end
-      if visibleSupport(site, ex, ey, ez, ax, ay, az, nx, ny, nz) then
+      if nativePlacementRayClear(site.cells, ex, ey, ez, ax, ay, az, nx, ny, nz, REACH) then
         sneak(crouch)
         selectSlot(slot)
         lookAt(ax, ay, az, eyeHeight)
@@ -1738,7 +1687,7 @@ local function quarryCellSafe(site, x, y, z, registry)
   if site:get(x,y,z) ~= "stone" or not naturalFloor(site:get(x,y-1,z)) or
       not replaceableSite(site:get(x,y+1,z)) or not replaceableSite(site:get(x,y+2,z)) or
       settlement.protected({x0=x,x1=x,z0=z,z1=z}, nil, registry) then return false end
-  for _, d in ipairs(SUPPORTS) do
+  for _, d in ipairs(NEIGHBOURS) do
     local block = site:get(x+d[1],y+d[2],z+d[3])
     if block == "water" or block == "lava" or block == "sand" or block == "gravel" then return false end
   end

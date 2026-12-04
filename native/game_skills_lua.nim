@@ -3,7 +3,8 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, furnace_skills, lua53, lua_values, storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills,
+  crafting_skills, furnace_skills, lua53, lua_values, placement_skills, storage_skills, structure_skills,
+  terrain_skills, tool_skills, tree_skills,
   observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
@@ -565,6 +566,44 @@ proc luaFoodMergeCandidates(L: PState): cint {.cdecl.} =
     L.seti(-2, i + 1)
   1
 
+proc placementPoint(L: PState, start: cint): PlacementPoint =
+  ## Read the three numeric axes of an eye, aim or feet position.
+  [L.toNumber(start), L.toNumber(start + 1), L.toNumber(start + 2)]
+
+proc placementCell(L: PState, start: cint): TerrainCell =
+  ## Read the integral axes of an observed block.
+  (L.toInt(start).int, L.toInt(start + 1).int, L.toInt(start + 2).int)
+
+proc observedSolidCells(L: PState): SolidCell =
+  ## Look up one relevant cell in the existing sparse site without copying the survey.
+  result = proc(cell: TerrainCell): bool =
+    let key = $cell.x & "," & $cell.y & "," & $cell.z
+    if L.getfield(1, key.cstring) == TSTRING:
+      result = not L.toString(-1).passableBody()
+    L.pop()
+
+proc luaPlacementFrom(L: PState): cint {.cdecl.} =
+  ## Return a supported face and aim point from either actor's survey.
+  let chosen = placementFace(L.observedSolidCells(), L.placementPoint(2), L.placementCell(5),
+    L.toNumber(8), L.toInt(9).int, L.toBool(10), L.toBool(11))
+  if chosen.isNone: return 0
+  let face = chosen.get()
+  for axis in [face.cell.x, face.cell.y, face.cell.z, face.face]: L.pushinteger(axis)
+  for axis in face.aim: L.pushnumber(axis)
+  L.pushinteger(face.order)
+  8
+
+proc luaPlacementRayClear(L: PState): cint {.cdecl.} =
+  ## Check a fine aim adjustment before asking Minecraft to confirm its hit.
+  L.pushbool(rayClear(L.observedSolidCells(), L.placementPoint(2), L.placementPoint(5),
+    L.placementCell(8), L.toNumber(11)))
+  1
+
+proc luaBodyOverlaps(L: PState): cint {.cdecl.} =
+  ## Keep an attempted block placement out of the standing actor's body.
+  L.pushbool(bodyOverlaps(L.placementPoint(1), L.placementCell(4)))
+  1
+
 proc luaWorkstationPlacement(L: PState): cint {.cdecl.} =
   ## Distinguish a confirmed edit, an unchanged site, and an uncertain receipt.
   case workstationPlacement(L.toString(1), L.toString(2), L.toInt(3, -1), L.toInt(4, -1))
@@ -621,6 +660,9 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeClosestStorageGroup", luaClosestStorageGroup)
   L.register("nativeFoodMergeCandidates", luaFoodMergeCandidates)
   L.register("nativeWorkstationPlacement", luaWorkstationPlacement)
+  L.register("nativePlacementFrom", luaPlacementFrom)
+  L.register("nativePlacementRayClear", luaPlacementRayClear)
+  L.register("bodyOverlaps", luaBodyOverlaps)
   L.register("nativeNaturalFieldGround", luaNaturalFieldGround)
   L.register("nativeFieldStationFloor", luaFieldStationFloor)
   L.register("chooseHomesteadChore", luaHomesteadChore)

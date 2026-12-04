@@ -1,0 +1,66 @@
+## Plan survival placements from the blocks observed by either actor.
+
+import
+  std/[math, options],
+  terrain_skills
+
+type
+  PlacementPoint* = array[3, float64]
+  SolidCell* = proc(cell: TerrainCell): bool {.closure.}
+  PlacementFace* = object
+    cell*: TerrainCell
+    aim*: PlacementPoint
+    face*, order*: int
+
+proc rayClear*(solid: SolidCell, eye, aim: PlacementPoint, support: TerrainCell, reach: float): bool =
+  ## Follow the voxel crossings up to the selected block face or first obstruction.
+  let delta = [aim[0] - eye[0], aim[1] - eye[1], aim[2] - eye[2]]
+  if not (delta[0]^2 + delta[1]^2 + delta[2]^2 <= reach^2): return false
+  var current: array[3, int]
+  var step: array[3, int]
+  var stride, crossing: PlacementPoint
+  for axis in 0..2:
+    current[axis] = floor(eye[axis]).int
+    step[axis] = if delta[axis] > 0: 1 else: -1
+    if delta[axis] == 0:
+      stride[axis] = Inf
+      crossing[axis] = Inf
+    else:
+      stride[axis] = abs(1 / delta[axis])
+      let boundary = current[axis].float + (if step[axis] > 0: 1.0 else: 0.0)
+      crossing[axis] = (boundary - eye[axis]) / delta[axis]
+  const Epsilon = 0.00001
+  while true:
+    let cell: TerrainCell = (current[0], current[1], current[2])
+    if cell == support: return true
+    if solid(cell): return false
+    let next = min(crossing[0], min(crossing[1], crossing[2]))
+    if next >= 1 - Epsilon: return true
+    for axis in 0..2:
+      if crossing[axis] <= next + Epsilon:
+        current[axis] += step[axis]
+        crossing[axis] += stride[axis]
+
+proc placementFace*(solid: SolidCell, eye: PlacementPoint, target: TerrainCell, reach: float,
+    after: int, visible, belowOnly: bool): Option[PlacementFace] =
+  ## Prefer the support below the cell, then try alternate faces in their existing order.
+  for index, offset in Neighbours:
+    if index < after or (belowOnly and index != 0): continue
+    let (x, y, z) = offset
+    let support: TerrainCell = (target.x + x, target.y + y, target.z + z)
+    if not solid(support): continue
+    let aim = [target.x.float + 0.5 + x.float * 0.5, target.y.float + 0.5 + y.float * 0.5,
+      target.z.float + 0.5 + z.float * 0.5]
+    let dx = eye[0] - aim[0]
+    let dy = eye[1] - aim[1]
+    let dz = eye[2] - aim[2]
+    if -(dx * x.float + dy * y.float + dz * z.float) > 0.05 and
+        sqrt(dx^2 + dy^2 + dz^2) <= reach - 0.25 and
+        (not visible or solid.rayClear(eye, aim, support, reach)):
+      return some(PlacementFace(cell: support, aim: aim, face: index xor 1, order: index + 1))
+
+proc bodyOverlaps*(feet: PlacementPoint, cell: TerrainCell): bool =
+  ## Test the standing actor's collision box against a full block.
+  cell.x.float < feet[0] + 0.3 and cell.x.float + 1 > feet[0] - 0.3 and
+    cell.y.float < feet[1] + 1.8 and cell.y.float + 1 > feet[1] and
+    cell.z.float < feet[2] + 0.3 and cell.z.float + 1 > feet[2] - 0.3

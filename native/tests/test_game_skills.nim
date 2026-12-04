@@ -97,6 +97,18 @@ assert(nativeFieldStationFloor('air','air','air','stone',true,false) == 'stone')
 assert(nativeFieldStationFloor('air','air','air','stone',false,false) == nil)
 assert(nativeFieldStationFloor('air','water','air','dirt',true,false) == nil)
 
+local site = {['2,63,0']='dirt', ['3,64,0']='stone', ['1,64,0']='snow'}
+local x,y,z,face,ax,ay,az,order = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true)
+assert(x==2 and y==63 and z==0 and face==1 and ax==2.5 and ay==64 and az==.5 and order==1)
+local nextX,_,_,nextFace,_,_,_,nextOrder = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,order,true,false)
+assert(nextX==3 and nextFace==4 and nextOrder==6)
+assert(nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
+site['1,64,0']='oak_leaves'
+assert(not nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
+assert(not nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true))
+assert(not nativePlacementFrom(site,-5.5,65.27,.5,2,64,0,4.5,nil,false,true))
+assert(bodyOverlaps(.5,64,.5,0,65,0) and not bodyOverlaps(.5,64,.5,1,64,0))
+
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}
 local recipe = {id='minecraft:clock',type='minecraft:crafting',ingredients_complete=true,
