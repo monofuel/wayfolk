@@ -2622,7 +2622,7 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
     if carried==nil then return nil end
     local stored=(supplies[item] or {}).count or 0
     if toolFloor then available[item]=math.max(0,carried+stored-toolFloor(item))
-    elseif request.kind=='pasture' or request.kind=='craft' then
+    elseif request.kind=='pasture' or request.kind=='craft' or request.kind=='portal' then
       local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
       available[item]=math.max(0,carried+stored-reserve)
     else available[item]=math.max(0,carried-storage.reserved(item))+stored end
@@ -5138,6 +5138,9 @@ function portal.build(r)
   end
   p.framed=true;portal.save(r);return true
 end
+function portal.usableIgnition(stack)
+  return type(stack.damage)=='number' and type(stack.maxDamage)=='number' and stack.maxDamage-stack.damage>=2
+end
 function portal.light(r)
   if portal.verify(r) then r.portal.lit=true;portal.save(r);return true end
   local p=r.portal
@@ -5147,11 +5150,11 @@ function portal.light(r)
   end end
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
   if not goTo(p.x+1.5,p.z-1.5,.15,600,nil,p.y) then return false,'cannot reach the safe portal approach' end
-  local seen=inspectInventory();local slot=seen and plainSlot(seen,'flint_and_steel',function(s) return type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2 end)
+  local seen=inspectInventory();local slot=seen and plainSlot(seen,'flint_and_steel',portal.usableIgnition)
   if not slot then return false,'need an ordinary usable flint and steel' end
   seen=inspectInventory();local tool
   for _,s in ipairs(seen and seen.items or {}) do if s.slot==slot then tool=s end end
-  if not tool or tool.item~='flint_and_steel' or tool.custom~=false or not tool.maxDamage or not tool.damage or tool.maxDamage-tool.damage<2 then return false,'need a usable ordinary ignition tool; preserving custom or exhausted tools' end
+  if not tool or tool.item~='flint_and_steel' or tool.custom~=false or not portal.usableIgnition(tool) then return false,'need a usable ordinary ignition tool; preserving custom or exhausted tools' end
   jobs.checkpoint({phase='lighting the requested portal'})
   if not waitUntil(function()
     selectSlot(slot);lookAt(p.x+1.5,p.y+.99,p.z+.5)

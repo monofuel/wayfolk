@@ -56,7 +56,14 @@ public class PortalRequestTests {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
-        if(remote) for(int x=16;x<=36;x++) for(int z=0;z<16;z++) {h.setBlock(x,0,z,Blocks.STONE);for(int y=1;y<=8;y++) h.setBlock(x,y,z,Blocks.AIR);}
+        if(remote) {
+            for(int x=16;x<=36;x++) for(int z=0;z<16;z++) {
+                h.setBlock(x,0,z,Blocks.STONE);
+                h.setBlock(x,9,z,Blocks.BEDROCK);
+                boolean edge=x==36||z==0||z==15;
+                for(int y=1;y<=8;y++) h.setBlock(x,y,z,edge?Blocks.BEDROCK:Blocks.AIR);
+            }
+        }
         if(covered) {snowCover(h);h.setBlock(13,1,14,Blocks.TORCH);}
         if(mineSupplies)for(int x=1;x<=14;x++) {
             h.setBlock(x,2,13,Blocks.OBSIDIAN);h.setBlock(x,3,13,Blocks.STONE);h.setBlock(x,2,14,Blocks.STONE);
@@ -81,7 +88,8 @@ public class PortalRequestTests {
         }
         var stock=(Container)h.getBlockEntity(source);
         if(!mineSupplies)stock.setItem(0,new ItemStack(Items.OBSIDIAN,restocked ? 14 : 16));
-        stock.setItem(1,new ItemStack(Items.FLINT_AND_STEEL));
+        int usableIgnition = remote&&!restocked ? 7 : 1;
+        stock.setItem(usableIgnition,new ItemStack(Items.FLINT_AND_STEEL));
         var named=new ItemStack(Items.OBSIDIAN,3);
         named.setHoverName(net.minecraft.network.chat.Component.literal("Keep original portal stock"));
         stock.setItem(2,named.copy());stock.setItem(3,new ItemStack(Items.DIRT,11));
@@ -94,6 +102,7 @@ public class PortalRequestTests {
         customTool.setHoverName(net.minecraft.network.chat.Component.literal("Keep custom ignition tool"));
         customTool.setDamageValue(60);
         var worn=new ItemStack(Items.FLINT_AND_STEEL);worn.setDamageValue(63);
+        if(remote&&!restocked) stock.setItem(1,worn.copy());
         String policy=OrdinaryCraftSupplyTests.requestPolicy(trip?"visit_nether":"build_portal", "{items={},name=''}");
         if(restocked) {
             policy += """
@@ -142,10 +151,12 @@ public class PortalRequestTests {
         String owner="11111111-1111-1111-1111-111111111111";
         Runnable dispatch=()->{
             BlockPos s=h.absolutePos(source),t=h.absolutePos(target);
+            if(remote) h.assertTrue(h.getLevel().hasChunkAt(s),"fixture source chest is not loaded");
             String origin = chestPosition(s);
             String stone = origin;
             if (restocked) stone += "," + chestPosition(h.absolutePos(source.east())) + "," + chestPosition(h.absolutePos(available));
-            WayfolkTests.lua(name,"memory.set('storage',{stone={"+stone+"},tools={"+origin+"}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count="+(restocked ? 4 : 1)+",delivered=0,ingredientReserve={obsidian="+reservedObsidian+"}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
+            if(!remote||restocked) WayfolkTests.lua(name,"memory.set('storage',{stone={"+stone+"},tools={"+origin+"}})");
+            WayfolkTests.lua(name,"memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='enchanting_table',count="+(restocked ? 4 : 1)+",delivered=0,ingredientReserve={obsidian="+reservedObsidian+"}}}}});memory.set('portal_other_clock',memory.get('requests')[1].retryClock)");
             if(craftDiamond) {
                 var b=h.absolutePos(table);
                 WayfolkTests.lua(name,"memory.set('crafting_table',{x="+b.getX()+",y="+b.getY()+",z="+b.getZ()+"});local q=memory.get('requests');q[1].outputs[1].ingredientReserve.diamond=2;q[1].outputs[2]={item='stone_shovel',count=1,delivered=0,ingredientReserve={stick=2,cobblestone=1}};memory.set('requests',q)");
@@ -223,9 +234,14 @@ public class PortalRequestTests {
                 h.assertTrue(reserved==14 && unused==0,
                     "aliased portal source broke the reserve: original=" + reserved + " available=" + unused);
             }
-            h.assertTrue((mineSupplies?stock.getItem(0).isEmpty():stock.getItem(0).is(Items.OBSIDIAN)&&stock.getItem(0).getCount()==(restocked ? 14 : 2))&&stock.getItem(1).isEmpty(),"exact ordinary shared supply debit changed");
+            h.assertTrue((mineSupplies?stock.getItem(0).isEmpty():stock.getItem(0).is(Items.OBSIDIAN)&&stock.getItem(0).getCount()==(restocked ? 14 : 2))&&stock.getItem(usableIgnition).isEmpty(),"exact ordinary supply debit changed");
             h.assertTrue(ItemStack.matches(stock.getItem(2),named)&&ItemStack.matches(folk.getInventory().getItem(0),named),"custom source/carried obsidian changed");
             h.assertTrue(ItemStack.matches(folk.getInventory().getItem(1),customDirt)&&ItemStack.matches(folk.getInventory().getItem(3),customTool)&&ItemStack.matches(folk.getInventory().getItem(4),worn),"custom or last-use ignition spare changed");
+            if(remote&&!restocked) {
+                h.assertTrue(ItemStack.matches(stock.getItem(1),worn),"last-use ignition tool was withdrawn");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #storage.chests('stone')==0 and #storage.chests('tools')==0")),
+                    "the unlabeled supplies depended on chest registration");
+            }
             int ordinaryObsidian=0,usableTool=0;
             for(var s:folk.getInventory().items) {
                 if(s.is(Items.OBSIDIAN)&&!s.hasTag()) ordinaryObsidian+=s.getCount();

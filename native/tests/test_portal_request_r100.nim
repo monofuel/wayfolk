@@ -39,16 +39,17 @@ end
 
 local production=update
 update=function() inventory=fixtureCarried or {};production() end
-decide=function(key,instructions,actions)
- if key:find('intent:',1,true)==1 then
+agentPending=function() return true end
+agentTurn=function(key,_,_,actions)
+ if key:find('agent:',1,true)==1 then
   local portalAction=scenario=='tool_notice_visit' and 'visit_nether' or 'build_portal'
   memory.set('portal_test_offered',actions[portalAction]~=nil)
  end
  return true
 end
 local restock=scenario:match('^restock')~=nil
+storage.loadedIngredients=function() return {} end
 if scenario:match('^tool_notice') then
- storage.sources=function() return {} end
  mining.prepareTool=function(harvest,mayCraft)
   assert(mayCraft and harvest[1]=='diamond_pickaxe' and harvest[2]=='netherite_pickaxe')
   if scenario=='tool_notice_unknown' then return false,'ordinary tool ingredient metadata is unavailable' end
@@ -62,8 +63,13 @@ if scenario=='remote' or scenario=='remote_unreachable' or scenario=='remote_fal
  sourceItems={{slot=0,item='obsidian',count=16,custom=false,maxDamage=0,damage=0},
    {slot=1,item='dirt',count=11,custom=false,maxDamage=0,damage=0},
    {slot=2,item='flint_and_steel',count=1,custom=false,maxDamage=64,damage=0}}
- memory.set('storage',{stone={{x=30,y=64,z=0}},tools={{x=30,y=64,z=0}}})
- if scenario=='remote_fallback' then memory.set('storage',{stone={{x=30,y=64,z=0},{x=35,y=64,z=0}},tools={{x=30,y=64,z=0},{x=35,y=64,z=0}}}) end
+ storage.loadedIngredients=function()
+   local counts={}
+   for _,stack in ipairs(sourceItems) do counts[stack.item]=(counts[stack.item] or 0)+stack.count end
+   local loaded={{x=30,y=64,z=0,items=counts}}
+   if scenario=='remote_fallback' then loaded[2]={x=35,y=64,z=0,items=counts} end
+   return nativeIngredientCensus(loaded,me)
+ end
  inspectInventory=function() return {items=fixtureCarried} end
  approachContainer=function(x) prepVisits=prepVisits+1;if scenario=='remote_unreachable' or scenario=='restock_unknown' or scenario=='remote_fallback' and x==30 then return false end;sourceVisible=true;return true end
  inspectBlock=function(x)
@@ -110,7 +116,6 @@ if scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
   {slot=3,item='flint_and_steel',count=1,custom=false,damage=0,maxDamage=64},
   {slot=4,item='diamond_pickaxe',count=1,custom=false,damage=0,maxDamage=1561}}
  inspectInventory=function() return {items=fixtureCarried} end
- storage.sources=function() return {} end
  if scenario=='mine_tool' then
   fixtureCarried[5]=nil
   mining.prepareTool=function(harvest,mayCraft)
@@ -167,7 +172,6 @@ let requestText=
   else: "Please build and light a Nether portal at 8, 64, 8."
 heardPrivate("Probe",42,"Alice",requestText,"11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 echo "ordinary portal action offered=",lua("tostring(memory.get('portal_test_offered'))")
 doAssert lua("tostring(memory.get('portal_test_offered'))")=="true","normal dispatcher has no supported portal construction action"
 let action=if scenario=="tool_notice_visit": "visit_nether" else: "build_portal"
@@ -191,7 +195,8 @@ local r=memory.get('requests')[2]
 assert(r and r.kind=='portal' and r.target.x==8 and r.target.y==64 and r.target.z==8)
 assert(r.status=='blocked' and type(r.error)=='string')
 if scenario=='remote_unreachable' then
- assert(not remotePrepared and prepVisits>0 and r.materials.obsidian.fetched==0 and r.error:find('known shared',1,true),'unreachable supplies became missing stock or started work')
+ assert(not remotePrepared and prepVisits>0 and r.materials.obsidian.fetched==0
+   and r.error:find('cannot reach a chest containing obsidian',1,true),'unreachable supplies became missing stock or started work')
  assert(sourceItems[1].count==16 and sourceItems[2].count==11 and sourceItems[3].count==1)
 elseif scenario=='mine' or scenario=='mine_tool' or scenario=='mine_resume' then
  assert(prepared and miningCalls==2 and r.materials.obsidian.mined==14 and r.materials.obsidian.used==0 and r.materials.obsidian.fetched==0,'the same portal request never acquired its missing obsidian')
@@ -204,7 +209,8 @@ elseif scenario=='restock_short' then
  assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==4 and sourceItems[1].count==2 and r.error:find('finite resource search is exhausted',1,true))
  assert(not r.notice:find('pickaxe',1,true),'an actual obsidian search was mislabeled as tool preparation')
 elseif scenario=='restock_unknown' then
- assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==0 and sourceItems[1].count==16 and r.error:find('not reachable or readable',1,true))
+ assert(not remotePrepared and restockReturns==0 and r.materials.obsidian.fetched==0 and sourceItems[1].count==16
+   and r.error:find('cannot reach a chest containing obsidian',1,true))
 elseif scenario=='restock_cut' or scenario=='restock_return' or scenario=='restock_dig' then
  assert(not remotePrepared and restockReturns==1 and prepVisits==0 and sourceItems[1].count==16 and r.error:find('owned obsidian work still needs recovery',1,true))
 elseif scenario=='cover' or scenario=='cover_survey' then

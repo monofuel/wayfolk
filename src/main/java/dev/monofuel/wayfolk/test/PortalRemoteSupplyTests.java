@@ -9,7 +9,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class PortalRemoteSupplyTests {
     @GameTest(template="empty16",timeoutTicks=14000)
-    public static void actualDistantSharedSuppliesAreReachedBeforePortalConstruction(GameTestHelper h) {
+    public static void actualDistantUnlabeledSuppliesAreReachedBeforePortalConstruction(GameTestHelper h) {
         PortalRequestTests.run(h,true);
     }
 }

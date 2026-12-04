@@ -3925,7 +3925,7 @@ local function portalHave(item)
   local v=inspectInventory();if not v or not v.items then return nil end
   local n=0
   for _,s in ipairs(v.items) do
-    if s.item==item and s.custom==false and type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2 then n=n+s.count end
+    if s.item==item and s.custom==false and portal.usableIgnition(s) then n=n+s.count end
   end
   return n
 end
@@ -3933,7 +3933,7 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
   if not tools.observe() then return false,'cannot inspect the portal supplies' end
   local miningWork=r.portalMining
   local dig=miningWork and miningWork.search and miningWork.search.dig
-  -- A verified, exhausted return can use new shared supplies without
+  -- A verified, exhausted return can use newly available supplies without
   -- renewing the mine search or claiming its shortfall as mined output.
   local returnedExhausted=miningWork and not miningWork.returned and miningWork.trip and
     miningWork.trip.exhausted and miningWork.trip.returned and not miningWork.returning and
@@ -3948,45 +3948,35 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
   for _,item in ipairs({'obsidian','dirt','flint_and_steel'}) do
     local need=item=='obsidian' and 14 or item=='dirt' and 3 or 1
+    local function retained()
+      return math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id))
+    end
+    local reserve=retained()
     local have=portalHave(item)
     if have==nil then return false,'ordinary portal supply metadata is unavailable' end
     local m=r.materials[item]
     if not m then
-      m={needed=need,used=0,fetched=0,baseline=math.min(have,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id)))}
+      m={needed=need,used=0,fetched=0,baseline=math.min(have,reserve)}
       r.materials[item]=m;saveRequest(r)
     end
     if item=='flint_and_steel' and portal.verify(r) then r.portal.lit=true;saveRequest(r);return true end
     local target=m.baseline+m.needed-m.used
-    local keep=math.max(0,math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id))-have)
-    local observed,connections=true,{}
-    for _,chest in ipairs(storage.sources(item=='flint_and_steel' and 'tools' or 'stone')) do
-      if have>=target then break end
-      local reached=eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z)
-      local v=reached and inspectBlock(chest.x,chest.y,chest.z)
-      local first,why
-      if v and type(v.items)=='table' then
-        first,why=firstStockRead(connections,stockKey(chest),v)
-        if first==nil then return false,why end
-      else
-        observed=false
+    if have<target then
+      local function move(source,take,verify)
+        local _,why=jobs.transfer('portal_material',source,item,'withdraw',take.count,take.slot,
+          {id=r.id,fetched=m.fetched},nil,true,verify)
+        if why or memory.get('__transfer') then return nil,why or 'the portal supply transfer is still pending' end
+        r=loadRequest(r.id);m=r.materials[item]
+        have=tools.observe() and portalHave(item)
+        if type(have)~='number' then return nil,'cannot verify the ordinary portal supplies' end
+        return target-have
       end
-      for _,s in ipairs(first and v.items or {}) do
-        if s.item==item and s.custom==false and (item~='flint_and_steel' or type(s.damage)=='number' and type(s.maxDamage)=='number' and s.maxDamage-s.damage>=2) then
-          local retained=math.min(keep,s.count);keep=keep-retained
-          local take=math.min(target-have,s.count-retained)
-          if take>0 then
-            local moved,why=jobs.transfer('portal_material',chest,item,'withdraw',take,s.slot,{id=r.id,fetched=m.fetched},nil,true)
-            if why or memory.get('__transfer') then return false,why or 'the portal supply transfer is still pending' end
-            r=loadRequest(r.id);m=r.materials[item]
-            if not tools.observe() then return false,'cannot verify the portal supply withdrawal' end
-            have=portalHave(item)
-            if have==nil then return false,'ordinary portal supply metadata is unavailable' end
-          end
-        elseif s.item==item and type(s.custom)~='boolean' then observed=false end
-      end
+      local eligible=item=='flint_and_steel' and portal.usableIgnition or nil
+      local remaining,why=storage.withdrawLoadedOrdinary(item,target-have,math.max(0,reserve-have),
+        function() return retained()<=reserve end,move,nil,eligible)
+      if remaining==nil or remaining>0 and why then return false,why end
     end
     if have<target then
-      if not observed then return false,'some known shared portal supplies are not reachable or readable right now' end
       if item=='obsidian' then
         if returnedExhausted then return false,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
         for _=1,2 do
@@ -4001,10 +3991,10 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
           if have<=before then return false,'the acquired obsidian is not confirmed in ordinary inventory' end
         end
         if have<target then return false,'the bounded obsidian work has not supplied the full portal yet' end
-      elseif item=='dirt' then return false,'need '..(target-have)..' more ordinary unreserved '..item..' from reachable shared supplies'
+      elseif item=='dirt' then return false,'need '..(target-have)..' more ordinary dirt for the portal scaffold'
       else
-      local supplies,unavailable=storage.census(true)
-      r.unavailable=#unavailable>0 and crafting.join(unavailable) or nil
+      local supplies,why=storage.loadedIngredients()
+      if not supplies then return false,why end
       r.materialCraft={item=item,count=target-have,delivered=0};saveRequest(r)
       local output=r.materialCraft
       local plan=planCraft(r,output,target-have,supplies)
@@ -4279,7 +4269,7 @@ end
 
 -- Yielding: acquire ordinary material from actual loaded inventories. The
 -- task owns its transfer and determines the remaining quantity from receipt.
-function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies)
+function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies,eligible)
   local reason
   if not supplies then supplies,reason=storage.loadedIngredients() end
   if not supplies then return nil,reason end
@@ -4287,16 +4277,23 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
   for _,source in ipairs((supplies[item] or {}).chests or {}) do
     if deficit<=0 and keep<=0 then break end
     local view
-    if approachContainer(source.x,source.y,source.z) then view,reason=inspectBlock(source.x,source.y,source.z)
-    else reason='cannot reach a chest containing '..crafting.label(item) end
+    if approachContainer(source.x,source.y,source.z) then
+      local why
+      view,why=inspectBlock(source.x,source.y,source.z)
+      if not view or not view.items then reason=reason or why or 'cannot inspect a chest containing '..crafting.label(item) end
+    else reason=reason or 'cannot reach a chest containing '..crafting.label(item) end
     if view and view.items then
       local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
       if first==nil then return nil,why end
       if first then
+        local slots={}
         for _,s in ipairs(view.items) do
-          if s.item==item and type(s.custom)~='boolean' then return nil,'supply stack metadata is unavailable' end
+          if s.item==item then
+            if type(s.custom)~='boolean' then return nil,'supply stack metadata is unavailable' end
+            if not eligible or eligible(s) then slots[#slots+1]=s end
+          end
         end
-        local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(view.items,item,deficit,keep)
+        local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(slots,item,deficit,keep)
         for _,take in ipairs(withdrawals) do
           local function verify()
             local current,why=inspectBlock(source.x,source.y,source.z)
@@ -4307,7 +4304,8 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
             end
             if not reservationStillHolds() then return false,'another accepted material reservation changed' end
             for _,stack in ipairs(current.items) do
-              if stack.slot==take.slot and stack.item==item and stack.custom==false and stack.count>=(take.held or 0)+take.count then
+              if stack.slot==take.slot and stack.item==item and stack.custom==false and
+                  stack.count>=(take.held or 0)+take.count and (not eligible or eligible(stack)) then
                 return true
               end
             end
