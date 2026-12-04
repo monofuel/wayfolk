@@ -1,6 +1,6 @@
 import
   std/[json, os, strutils],
-  bridge, policy, decide, folks
+  bridge, policy, fixture_action, folks
 
 const Alice="11111111-1111-1111-1111-111111111111"
 
@@ -24,9 +24,9 @@ proc intent(name:string,choice="choose_name") =
   policy.heardPrivate("Probe",42,"Alice","please choose a name",Alice)
   step()
   let key=evalLua("Probe","memory.get('pending_chats')[1].key")
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson($(%*{"name":name,"items":[]}))))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments($(%*{"name":name,"items":[]}))))
   step()
 
 proc answerName(expected,response:string) =
@@ -50,15 +50,10 @@ proc main() =
   folks.start()
   folks.requestQuiescence()
   while not folks.quiescent(): sleep(1)
-  decide.start()
-  decide.requestQuiescence()
-  while not decide.quiescent(): sleep(1)
   defer:
     folks.requestStop()
-    decide.requestStop()
-    while not folks.stopped() or not decide.stopped(): sleep(1)
+    while not folks.stopped(): sleep(1)
     folks.shutdown()
-    decide.shutdown()
   folks.addFolk("Probe")
   world.write(HeaderFolkCount,1'i32)
   world.write(folkSlot(0)+FolkEntityId,7'i32)
@@ -95,7 +90,7 @@ proc main() =
   policy.heardPrivate("Probe",42,"Alice","hello Alder",Alice)
   step()
   let chatKey=evalLua("Probe","memory.get('pending_chats')[1].key")
-  deliverDecision(Decision(folk:"Probe",key:chatKey.replace("intent:","chat_route:"),choice:"chat"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:chatKey.replace("intent:","chat_route:"),choice:"chat"))
   step()
   let replyJob=folks.exportState()["jobs"][^1]
   doAssert "You are Alder," in replyJob["systemPrompt"].getStr

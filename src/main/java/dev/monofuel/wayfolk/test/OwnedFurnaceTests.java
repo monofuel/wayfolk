@@ -59,7 +59,7 @@ public class OwnedFurnaceTests {
         BlockPos o=h.absolutePos(BlockPos.ZERO),f=h.absolutePos(oven);
         String setup=WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"wood",wood)+
             WayfolkTests.chestRegistration(h,"stone",stone)+WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+
-            "on_decision('intent','stay');memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
+            "memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
             "memory.set('furnace',"+point(f)+");memory.set('metal_batch',{furnace="+point(f)+",input='raw_iron',output='iron_ingot',remaining=0,inputRemaining=0,fuelRemaining=0,collected=8});"+
             "local due=tick+100000;memory.set('requests',{{id=900,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wallClock()+5000,recipient='00000000-0000-0000-0000-000000000043',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('r86_ready',true)";
         boolean[] configured={false},routed={false},interpreted={false},requested={false},finished={false};

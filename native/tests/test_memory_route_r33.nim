@@ -1,7 +1,7 @@
 ## A memory command gets a memory tool in the same agent turn as other chat.
 import
   std/strutils,
-  bridge, policy, decide
+  bridge, policy, fixture_action
 
 var wb = newSeq[byte](WorldBufferSize)
 var ab = newSeq[byte](ActionBufferSize)
@@ -28,7 +28,7 @@ proc hear(message: string) =
   doAssert parseInt(lua("turns")) == before + 1
   let key = lua("lastAgentKey")
   doAssert key.startsWith("agent:"), key
-  deliverDecision(Decision(folk: "Probe", key: key,
+  deliverFixtureAction(FixtureAction(folk: "Probe", key: key,
     details: """{"action":"reply","text":"Fixture reply."}"""))
   step()
   doAssert lua("#(memory.get('requests') or {})") == "0"

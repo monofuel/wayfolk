@@ -1,6 +1,6 @@
 ## Ordinary private route/action admission for the real portal-supply resource.
 ## Controlled interpretation, synthetic snapshot; no provider or main-world claim.
-import std/[strutils,os], bridge, policy, decide
+import std/[strutils,os], bridge, policy, fixture_action
 const Actor="11111111-1111-1111-1111-111111111111"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -29,9 +29,9 @@ otherClock=memory.get('requests')[1].retryClock
 """)
 heardPrivate("Probe",42,"Alice","Please mine four obsidian at 4, 64, 4 and store what you actually collect.",Actor);step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 doAssert lua("offered.mine_ore~=nil")=="true","normal extraction action missing"
-deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",payload:payloadFromJson("""{"items":[{"item":"obsidian","count":4}],"name":""}""")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"mine_ore",payload:fixtureArguments("""{"items":[{"item":"obsidian","count":4}],"name":""}""")));step()
 echo lua("local r=(memory.get('requests') or {})[2];local c=(memory.get('pending_chats') or {})[1];return r and ('accepted '..r.kind..' '..r.item..' '..r.count) or ('not accepted: '..tostring(c and c.validationError))")
 doAssert lua("""
 local rows=memory.get('requests') or {};local r=rows[2];local other=rows[1]

@@ -1,1 +1,0 @@
-Plan useful work from observed stocks at the base. Organize carried supplies before gathering and finish owned furnace batches before unrelated construction. Gather below the stock target. Prioritize full worksite storage, bulk storage when needed, mature cane and productive farm growth. Wait when there is no useful available work.

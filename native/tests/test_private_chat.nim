@@ -1,6 +1,6 @@
 import
   std/[json, os, strutils],
-  bridge, policy, folks, decide, observations, chattools
+  bridge, policy, folks, fixture_action, observations, chattools
 
 const
   Alice = "00000000-0000-0000-0000-000000000001"
@@ -17,15 +17,10 @@ proc main() =
   folks.start()
   folks.requestQuiescence()
   while not folks.quiescent(): sleep(1)
-  decide.start()
-  decide.requestQuiescence()
-  while not decide.quiescent(): sleep(1)
   defer:
     folks.requestStop()
-    decide.requestStop()
-    while not folks.stopped() or not decide.stopped(): sleep(1)
+    while not folks.stopped(): sleep(1)
     folks.shutdown()
-    decide.shutdown()
   folks.addFolk("Probe")
   folks.onChat("Alice","PUBLIC_GREETING")
   folks.onPrivateChat("Probe",Alice,"Alice","ALICE_PRIVATE_SECRET")
@@ -89,7 +84,7 @@ proc main() =
   # the worker mailbox and actual tool results in the model conversation.
   discard evalLua("Probe", "local emit=say; say=function() end; on_agent_action('" & key &
     "','craft_items',{items={{item='compass',count=1}}}); say=emit")
-  policy.deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","agent:"),
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","agent:"),
     details:"""{"text":"I'll craft one compass."}"""))
   step()
   doAssert folks.pendingReplies()>0
@@ -120,7 +115,7 @@ proc main() =
   let captured = parseJson(queued["speakerAt"].getStr)
   doAssert captured["x"].getFloat == 17.5 and captured["y"].getFloat == 64.0 and captured["z"].getFloat == -3.5
   let memoryKey=evalLua("Probe","memory.get('pending_chats')[1].key")
-  policy.deliverDecision(Decision(folk:"Probe",key:memoryKey.replace("intent:","agent:"),
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:memoryKey.replace("intent:","agent:"),
     details:"""{"action":"reply","text":"I remembered this location."}"""))
   step()
   let memory= %*{"requests":[{"id":1,"recipient":Alice,"source":{"text":"ALICE_PRIVATE_SECRET"}},
@@ -139,7 +134,7 @@ proc main() =
     else: policy.heard(42,"Alice","What are you working on?",Alice)
     step()
     let activityKey=evalLua("Probe","memory.get('pending_chats')[1].key")
-    policy.deliverDecision(Decision(folk:"Probe",key:activityKey.replace("intent:","agent:"),
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:activityKey.replace("intent:","agent:"),
       details:"""{"action":"reply","text":"I'm working on your request."}"""))
     step()
     doAssert folks.pendingReplies()==1,"normal activity route lost its native chat delivery: count=" & $folks.pendingReplies() &

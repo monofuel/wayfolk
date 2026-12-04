@@ -34,7 +34,7 @@ Hold **V** to dictate a goal, then review the transcript before handing over.
 Autopilot uses normal client movement, survival mining and crafting-menu
 packets. **The server does not need Wayfolk installed.** The companion feature
 still requires the mod on its server and continues to work independently.
-Both modes share the Nim/Lua decision engine, navigation, mining and recipe
+Both modes share the tool-calling agent, navigation, mining and recipe
 skills, with separate runtime state. Model services must be configured on the
 client process too; defaults use `local`.
 
@@ -98,7 +98,7 @@ Nether expedition or a guarantee of survival in hostile terrain.
 ## Try it
 
 Wayfolk runs on Forge without requiring other Minecraft mods. Conversation
-and decisions also require configured model services; models are not bundled
+and natural-language goals require configured model services. Models are not bundled
 with the mod. The current build environment targets Linux x86-64.
 
 1. Build the mod as described below.

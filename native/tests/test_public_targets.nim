@@ -1,7 +1,7 @@
 ## Isolated native ingress/queue/reply regression, not a human login, language
 ## benchmark or physical crafting demonstration. Model workers are paused;
 ## scripted agent replies then traverse the existing event dispatcher.
-import std/[json, os, strutils], bridge, policy, folks, decide, ownership, memories
+import std/[json, os, strutils], bridge, policy, folks, fixture_action, ownership, memories
 
 const
   Alice="11111111-1111-4111-8111-111111111111"
@@ -23,15 +23,10 @@ proc main() =
   folks.start()
   folks.requestQuiescence()
   while not folks.quiescent(): sleep(1)
-  decide.start()
-  decide.requestQuiescence()
-  while not decide.quiescent(): sleep(1)
   defer:
     folks.requestStop()
-    decide.requestStop()
-    while not folks.stopped() or not decide.stopped(): sleep(1)
+    while not folks.stopped(): sleep(1)
     folks.shutdown()
-    decide.shutdown()
   let world=cast[Buffer](worldBytes[0].addr)
   let actions=cast[Buffer](actionBytes[0].addr)
   world.write(HeaderFolkCount,2'i32)
@@ -67,7 +62,7 @@ proc main() =
         "wrong public audience for '" & text & "': " & name & " pending=" & $pending(name)
       if name in expected:
         let key=policy.evalLua(name,"return memory.get('pending_chats')[1].key")
-        policy.deliverDecision(Decision(folk:name,key:key.replace("intent:","agent:"),
+        deliverFixtureAction(FixtureAction(folk:name,key:key.replace("intent:","agent:"),
           details:"""{"action":"reply","text":"I'm looking after the base."}"""))
     step()
     var replied:seq[string]
@@ -127,7 +122,7 @@ proc main() =
   step()
   doAssert pending("Alpha")==1 and pending("Beta")==0
   let key=policy.evalLua("Alpha","return memory.get('pending_chats')[1].key")
-  policy.deliverDecision(Decision(folk:"Alpha",key:key.replace("intent:","agent:"),
+  deliverFixtureAction(FixtureAction(folk:"Alpha",key:key.replace("intent:","agent:"),
     details:"""{"action":"reply","text":"I'm looking after the base."}"""))
   step()
   doAssert folks.pendingReplies()==1

@@ -1,6 +1,6 @@
 ## The ordinary implicit-site obsidian request must retain the actual non-ore
 ## resource identity. World actions are controlled here; vanilla is separate.
-import std/[strutils,os], bridge, policy, decide
+import std/[strutils,os], bridge, policy, fixture_action
 const Owner="00000000-0000-0000-0000-000000000042"
 let restored=paramCount()>0 and paramStr(1)=="restore"
 var wb=newSeq[byte](WorldBufferSize)
@@ -45,8 +45,8 @@ end
 """)
 heardPrivate("Probe",42,"FixtureOwner","Mine one obsidian",Owner);step()
 let key=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",payload:payloadFromJson("""{"items":[{"item":"obsidian","count":1}],"malformed":0}""")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"mine_ore",payload:fixtureArguments("""{"items":[{"item":"obsidian","count":1}],"malformed":0}""")));step()
 if restored:
   discard lua("""
 local list=memory.get('requests');local r=list[1]

@@ -4,7 +4,7 @@
 ## native snapshot, and no Minecraft world or main chat.
 import
   std/[json, monotimes, os, strutils, times],
-  bridge, policy, folks, decide, modelconfig
+  bridge, policy, folks, fixture_action, modelconfig
 
 const
   Folk = "Wayfarer"
@@ -168,18 +168,14 @@ proc main() =
   setNames(1, "minecraft:air\nminecraft:chest\nminecraft:crafting_table\nminecraft:raw_iron\nminecraft:iron_ingot\nminecraft:iron_ore\nminecraft:lantern\nminecraft:iron_nugget\nminecraft:torch")
   folks.start(root / "chat-dumps", factsDir)
   folks.addFolk(Folk)
-  decide.start()
   policy.start(scratch)
   defer:
     folks.requestQuiescence()
-    decide.requestQuiescence()
-    while not folks.quiescent() or not decide.quiescent(): sleep(10)
+    while not folks.quiescent(): sleep(10)
     folks.requestStop()
-    decide.requestStop()
-    while not folks.stopped() or not decide.stopped(): sleep(10)
+    while not folks.stopped(): sleep(10)
     policy.shutdown()
     folks.shutdown()
-    decide.shutdown()
   policy.addFolk(Folk, 7)
   step()
   discard lua("productionUpdate=update; update=function() end")

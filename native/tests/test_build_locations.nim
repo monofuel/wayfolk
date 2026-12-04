@@ -1,6 +1,6 @@
 import
   std/[strutils],
-  bridge, policy, decide
+  bridge, policy, fixture_action
 
 var
   worldBytes=newSeq[byte](WorldBufferSize)
@@ -31,9 +31,9 @@ proc request(text,choice:string,moveAfterCapture=false) =
   if moveAfterCapture:
     world.write(playerSlot(0)+PlayerLookX,15'i32)
     world.write(playerSlot(0)+PlayerLookStorageHi,0x123456789abc4000'u64)
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson("""{"name":"","items":[]}""")))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments("""{"name":"","items":[]}""")))
   step()
 
 proc main() =

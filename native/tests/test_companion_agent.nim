@@ -1,15 +1,11 @@
 import
-  std/[json, monotimes, net, os, strutils, times],
-  bridge, decide, folks, modelconfig, modelgate, policy
+  std/[json, monotimes, net, os, strutils, tables, times],
+  bridge, folks, game_actions, modelconfig, modelgate, policy
 
 block:
-  let contract = decide.DecisionJob(nameField: true, itemSlots: 16, structureField: true,
-    options: @[("craft_items", "Craft the requested item.")])
-  let parsed = decide.parseDecision(contract, """{"choice":"craft_items","name":"","structure":null,"items":[{"item": "crafting_table", "count": 1}]}""")
-  let details = parseJson(parsed.details)
-  doAssert details["malformed"].getInt == 0
-  doAssert details["items"][0]["item"].getStr == "crafting_table"
-  doAssert details["items"][0]["count"].getInt == 1
+  let offered = {"craft_items": "Craft the requested item."}.toOrderedTable()
+  let parsed = validateAction("""{"action":"craft_items","name":"","structure":null,"items":[{"item": "crafting_table", "count": 1}]}""", offered, 16)
+  doAssert parsed.arguments.items == @[RequestedItem(item: "crafting_table", count: 1)]
 
 const ChatPrompt = staticRead("../prompts/conversation.md")
 const Actor = "11111111-1111-4111-8111-111111111111"
@@ -27,7 +23,7 @@ proc fixture() {.thread.} =
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
-  for round in 0..<18:
+  for round in 0..<20:
     var client: Socket
     listener.accept(client)
     doAssert client.recvLine().startsWith("POST /v1/responses ")
@@ -136,9 +132,17 @@ proc fixture() {.thread.} =
       doAssert req["tool_choice"].getStr == "none"
       doAssert "which item should I craft?" in parseJson(last["output"].getStr)["policy_reply"].getStr
       output = %*[{"type":"message","content":[{"type":"output_text","text":"Which item should I craft?"}]}]
-    else:
+    of 17:
       doAssert last["content"][0]["text"].getStr == "Can you remember the place I meant?"
       output = %*[{"type":"message","content":[{"type":"output_text","text":"Which place should I remember?"}]}]
+    of 18:
+      doAssert last["content"][0]["text"].getStr == "Make 65 chests."
+      output = %*[{"type":"function_call","name":"game_action","call_id":"invalid",
+        "arguments":"{\"action\":\"craft_items\",\"items\":[{\"item\":\"chest\",\"count\":65}]}"}]
+    else:
+      doAssert req["tool_choice"].getStr == "none"
+      doAssert parseJson(last["output"].getStr)["error"].getStr == "invalid item or quantity"
+      output = %*[{"type":"message","content":[{"type":"output_text","text":"I couldn't accept that quantity."}]}]
     let response = $(%*{"output":output})
     client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " & $response.len & "\r\n\r\n" & response)
     client.close()
@@ -220,6 +224,7 @@ if not live:
   doAssert fact["owner"].getStr==Actor and fact["value"].getStr=="west workshop door"
   doAssert turn("Could you make one of those?") == "Which item should I craft?"
   doAssert turn("Can you remember the place I meant?") == "Which place should I remember?"
+  doAssert turn("Make 65 chests.") == "I couldn't accept that quantity."
   doAssert policy.evalLua("Probe", "#(memory.get('requests') or {})") == "0"
   joinThread(server)
   ports.close()

@@ -340,7 +340,6 @@ public final class RemoteInboxTests {
         command.environment().put("WAYFOLK_LLM_BASE_URL", modelUrl);
         command.environment().put("WAYFOLK_LLM_API_KEY", "none");
         command.environment().put("WAYFOLK_LLM_MODEL", "local");
-        command.environment().put("WAYFOLK_DECIDE_TRACE", "0");
         command.environment().put("WAYFOLK_CHAT_DUMP_DIR", "");
         return command.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
     }

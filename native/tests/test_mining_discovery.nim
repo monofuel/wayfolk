@@ -1,7 +1,7 @@
 ## A fresh ordinary resource goal must not require the owner to choose a mine.
 ## Interpretation is controlled; actual movement/mining/delivery is qualified
 ## separately in an isolated Minecraft world.
-import std/strutils, bridge, policy, decide
+import std/strutils, bridge, policy, fixture_action
 const Owner="00000000-0000-0000-0000-000000000042"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -21,8 +21,8 @@ addFolk("Probe",7);step()
 discard lua("update=function() end;decide=function(key) captured=key;return true end")
 heardPrivate("Probe",42,"FixtureOwner","Mine one diamond",Owner);step()
 let key=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"mine_ore",payload:payloadFromJson("""{"items":[{"item":"diamond","count":1}],"malformed":0}""")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"mine_ore",payload:fixtureArguments("""{"items":[{"item":"diamond","count":1}],"malformed":0}""")));step()
 let accepted=lua("""
 local list=memory.get('requests') or {};local r=list[1]
 return r and r.kind=='mine_ore' and r.item=='diamond' and r.count==1 and r.autoDiscover==true and

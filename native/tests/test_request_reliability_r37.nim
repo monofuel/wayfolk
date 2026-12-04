@@ -2,7 +2,7 @@
 ## request is never run under another request's checkpoint, and a queued craft
 ## pauses a wood request only at a safe checkpoint. Normal heard chat, scripted
 ## interpretation, real dispatcher; no model calls.
-import std/strutils, bridge, policy, decide
+import std/strutils, bridge, policy, fixture_action
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -44,8 +44,8 @@ proc hear(text:string):string =
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
 proc ask(text,choice,details:string) =
   let key=hear(text)
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson(details)));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(details)));step()
 proc fresh() =
   setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_sapling\nminecraft:iron_axe\nminecraft:stick\nminecraft:oak_planks")
   policy.start("");addFolk("Probe",7);step()
@@ -71,7 +71,7 @@ doAssert lua("""local r=memory.get('requests');return #r==1 and r[1].status=='bl
  r[1].source~=nil and r[1].wood~=nil and memory.get('__job')==nil and tasks.current()==nil""")=="true",lua("return memory.get('requests')[1].status")
 doAssert lua("local n=memory.get('test_notes');return #n==1 and n[1]:find('paused it with its progress kept',1,true)~=nil and not n[1]:find('fixture',1,true)")=="true"
 var status=hear("What are you doing right now?")
-deliverDecision(Decision(folk:"Probe",key:status.replace("intent:","chat_route:"),choice:"activity"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:status.replace("intent:","chat_route:"),choice:"activity"));step()
 doAssert lua("local t=memory.get('test_speech');local s=t[#t];return s:find('not working on anything',1,true)~=nil and s:find('paused it',1,true)~=nil and not s:find('checking an axe',1,true)")=="true",lua("local t=memory.get('test_speech');return t[#t]")
 let snapshot=policy.exportState();policy.shutdown();policy.start("");policy.importState(snapshot)
 while not restoreStep(): discard

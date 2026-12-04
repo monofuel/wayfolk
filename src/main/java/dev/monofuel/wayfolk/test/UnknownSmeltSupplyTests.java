@@ -41,7 +41,7 @@ public class UnknownSmeltSupplyTests {
         owner.server.getPlayerList().placeNewPlayer(new FolkConnection(),owner);
         Vec3 at=h.absoluteVec(new Vec3(3.5,1,5.5));owner.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
         BlockPos f=h.absolutePos(oven);
-        String setup="on_decision('intent','stay');memory.set('house',{wood='oak'});memory.set('furnace',{x="+f.getX()+",y="+f.getY()+",z="+f.getZ()+"});"+
+        String setup="memory.set('house',{wood='oak'});memory.set('furnace',{x="+f.getX()+",y="+f.getY()+",z="+f.getZ()+"});"+
             "memory.set('storage',{});memory.set('shared_storage',nil);memory.set('request_sequence',0);local due=tick+100000;"+
             "memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wallClock()+5000,"+
             "recipient='00000000-0000-0000-0000-000000000043',sender='Bob',item='raw_iron',family='iron',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={}}});memory.set('fixture_ready',true)";

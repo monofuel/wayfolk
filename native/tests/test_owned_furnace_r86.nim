@@ -1,6 +1,6 @@
 ## Ordinary public dispatcher and real smelting/storage receipt executor over
 ## controlled containers. Physical navigation is a separate GameTest.
-import std/[strutils,os,osproc], bridge, policy, decide
+import std/[strutils,os,osproc], bridge, policy, fixture_action
 if paramCount()==0:
   for name in ["delivery","partial","request-owned","unknown-inventory","missing-ordinary","blocked-destination","malformed-furnace","storage-balance","stop"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
@@ -80,11 +80,11 @@ end
 """)
 heard(42,"Alice","Please maintain the shared base.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 if scenario=="stop":
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"stay"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"stay"));step()
 else:
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"maintain_base",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 for unused in 0..<220:step()
 let observed=lua("local b=memory.get('metal_batch');return 'smeltCalls='..smeltCalls..';stored='..stored..';woodReads='..woodReads..';woodApproaches='..woodApproaches..';collected='..tostring(b and b.collected)..';status='..tostring(memory.get('homestead_status'))")
 echo scenario,": ",observed

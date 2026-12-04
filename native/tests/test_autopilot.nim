@@ -1,6 +1,6 @@
 ## Ordinary shared Lua skill execution with controlled interpretation and real
 ## buffer/query boundaries. Physical Minecraft confirmation is tested separately.
-import std/[json, os, strutils], bridge, policy, decide
+import std/[json, options, os, strutils, tables], bridge, game_actions, policy
 const DefaultPilotPolicy=staticRead("../autopilot.lua")
 let PilotPolicy=if getEnv("WAYFOLK_AUTOPILOT_POLICY")=="":DefaultPilotPolicy else:readFile(getEnv("WAYFOLK_AUTOPILOT_POLICY"))
 
@@ -155,15 +155,13 @@ for _ in 0..20:
 check("memory.get('autopilot').phase=='done' and memory.get('autopilot').pointed==nil and approached and harvested and memory.get('autopilot').goal=='Gather one log' and memory.get('autopilot').tree.x==5 and memory.get('autopilot').plan[1].confirmed==1")
 simulatedMotion=false
 w.write(folkSlot(0)+FolkPosX,0.0);w.write(folkSlot(0)+FolkPosZ,0.0)
-let structureJob=DecisionJob(key:"intent:structure",itemSlots:1,structureField:true,
-  options: @[("build_structure","build"),("craft_items","craft")])
-doAssert parseJson(requestBody("local-max","none",structureJob))["response_format"]["json_schema"]["schema"]["properties"].hasKey("structure")
-let geometry=structureJob.parseDecision("""{"choice":"build_structure","items":[{"item":"cobblestone","count":1}],"structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}""")
-doAssert parseJson(geometry.details)["structure"]["width"].getInt==5
-for bad in ["""{"choice":"build_structure","items":[],"structure":{"shape":"pyramid","width":10,"height":3,"depth":5}}""",
-    """{"choice":"build_structure","items":[],"structure":{"shape":"sphere","width":5,"height":3,"depth":5}}"""]:
+let offered = {"build_structure": "build", "craft_items": "craft"}.toOrderedTable()
+let geometry = validateAction("""{"action":"build_structure","items":[{"item":"cobblestone","count":1}],"structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}""", offered, 8)
+doAssert geometry.arguments.structure.get().width == 5
+for bad in ["""{"action":"build_structure","items":[],"structure":{"shape":"pyramid","width":10,"height":3,"depth":5}}""",
+    """{"action":"build_structure","items":[],"structure":{"shape":"sphere","width":5,"height":3,"depth":5}}"""]:
   var refused=false
-  try: discard structureJob.parseDecision(bad)
+  try: discard validateAction(bad, offered, 8)
   except ValueError: refused=true
   doAssert refused
 doAssert setPolicy("Pilot",PilotPolicy)==""

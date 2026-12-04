@@ -64,7 +64,7 @@ public class SmeltAvailabilityTests {
         String setup=WayfolkTests.chestRegistration(h,"metals",near)+WayfolkTests.chestRegistration(h,"metals",far)+
             WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",stone)+
             WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+
-            "on_decision('intent','stay');memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
+            "memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
             "memory.set('furnace',"+point(f)+");local due=tick+100000;local wall=wallClock()+5000;"+
             "memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='other-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={},original={}},"+
             "{id=901,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='other-owner',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});"+

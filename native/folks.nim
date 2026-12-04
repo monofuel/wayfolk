@@ -1,7 +1,7 @@
 import
   std/[json, locks, monotimes, options, os, sequtils, strutils, tables],
   jsony, openai_leap, openai_leap/tokenstreams,
-  chattools, decide, memories, minecraftfacts, modelconfig, modelgate, modelwire
+  chattools, game_actions, memories, minecraftfacts, modelconfig, modelgate, modelwire
 
 type
   ChatContext = object
@@ -267,20 +267,6 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): Func
      ("structure", RawJson("""{"type":"object","additionalProperties":false,"required":["shape","width","height","depth"],"properties":{"shape":{"type":"string","enum":["pyramid","platform","wall"]},"width":{"type":"integer","minimum":1,"maximum":9},"height":{"type":"integer","minimum":1,"maximum":5},"depth":{"type":"integer","minimum":1,"maximum":9}}}"""))],
     ["action"])
 
-proc gameActionOutcome(actions: OrderedTable[string, string], arguments: string, itemSlots: int): GameAction =
-  let supplied=fromJson(arguments, Table[string,RawJson])
-  for key in supplied.keys:
-    if key notin ["action","name","items","structure"]: raise newException(ValueError,"unknown action argument")
-  var contract=DecisionJob(itemSlots:itemSlots,nameField:true,structureField:true)
-  for key,desc in actions: contract.options.add (key,desc)
-  let normalized = DecisionInput(choice:supplied.getOrDefault("action"),
-    items:supplied.getOrDefault("items", RawJson("[]")),
-    name:supplied.getOrDefault("name", RawJson("\"\"")),
-    structure:supplied.getOrDefault("structure", RawJson("null")))
-  let (choice, args) = contract.decisionArguments(normalized)
-  if args.malformed > 0: raise newException(ValueError,"invalid item or quantity")
-  GameAction(choice:choice, arguments:args)
-
 proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string,
     selectedAction: var Option[GameAction], memoryWriteAttempted: var bool): string =
   ## Request a chat reply and retain its complete context and raw response.
@@ -471,7 +457,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
             observation= %*{"ok":false,"error":"one game action per turn; send it on its own"}
           else:
             gameActionSubmitted=true
-            let action=gameActionOutcome(agentActions,call.arguments,job.actionSlots)
+            let action=validateAction(call.arguments, agentActions, job.actionSlots)
             if job.captureAction:
               selectedAction = some(action)
               writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")

@@ -1,5 +1,5 @@
 ## Ordinary private route: a communal survey anchor is not a guessed named site.
-import std/[os, strutils], bridge, policy, decide
+import std/[os, strutils], bridge, policy, fixture_action
 var wb = newSeq[byte](WorldBufferSize)
 var ab = newSeq[byte](ActionBufferSize)
 let w = cast[Buffer](wb[0].addr)
@@ -19,8 +19,8 @@ proc runCase(name, text, target, setup: string, accepted = true, exact = false) 
   heardPrivate("Probe",42,"Alice",text,"11111111-1111-1111-1111-111111111111")
   step()
   let key=lua("local c=memory.get('pending_chats'); return c[#c].key")
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task")); step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"" & name & "\"}"))); step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task")); step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_pasture",payload:fixtureArguments("{\"items\":[],\"name\":\"" & name & "\"}"))); step()
   for i in 0..<12: step()
   if accepted:
     doAssert lua("local r=(memory.get('requests') or {})[1]; return r~=nil and r.kind=='pasture' and " &

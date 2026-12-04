@@ -1,6 +1,6 @@
 ## Same ordinary private dispatcher as R95; controlled paths/observations.
 ## Counts repeated finite searches, not physical acquisition or natural absence.
-import std/[os,strutils],bridge,policy,decide
+import std/[os,strutils],bridge,policy,fixture_action
 let scenario=if paramCount()>0:paramStr(1) else:"empty"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -64,8 +64,8 @@ otherClock=memory.get('requests')[1].retryClock
 let expectedOtherClock=lua("otherClock")
 heardPrivate("Probe",42,"Alice","Please build a pasture at 0, 64, 0.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_pasture",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 if scenario=="mid_reload":
   for _ in 0..<100:
     if lua("walks>=4")=="true":break
@@ -110,8 +110,8 @@ doAssert lua("receipt().retryClock")==clock,"cold restore changed canonical retr
 doAssert lua("walks==0 and paths==0 and approaches==0")=="true","cold restore replayed the finite search"
 heardPrivate("Probe",42,"Alice","Stay here.","11111111-1111-1111-1111-111111111111");step()
 let stopKey=lua("local c=memory.get('pending_chats');return c[#c].key")
-deliverDecision(Decision(folk:"Probe",key:stopKey.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:stopKey,choice:"stay"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey,choice:"stay"));step()
 for _ in 0..<5:step()
 doAssert lua("memory.get('mode')=='stay' and walks==0 and baits==0 and memory.get('pasture_luring')==nil")=="true"
 policy.shutdown()

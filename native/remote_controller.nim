@@ -3,7 +3,7 @@
 import
   std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tables, tempfiles, times, uri],
   jsony,
-  decide, folks, remote_inbox, remote_wire, wire_fields
+  folks, game_actions, remote_inbox, remote_wire, wire_fields
 
 type
   Controller = object

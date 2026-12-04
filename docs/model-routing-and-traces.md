@@ -8,12 +8,13 @@ one in ordinary chat. Game tools validate their arguments and return the
 actual result to the same conversation before the agent replies. Facts taught
 in a whisper stay with that player. Stock replies use the inventories of
 chests in loaded server chunks. The read leaves inventories untouched.
-Background planning such as homestead and road choices does not route chat.
+Homestead upkeep and road materials are selected from game observations
+without model calls.
 Slow reasoning is acceptable during testing; preserve its debug traces rather
 than changing models or reasoning settings solely to shorten the wait.
 
-Nim types represent the chat replies, game-action arguments, decision and chat
-checkpoints, and remembered facts. Jsony handles their wire and saved formats.
+Nim types represent chat replies, game-action arguments, conversation
+checkpoints and remembered facts. Jsony handles their wire and saved formats.
 Open-ended Lua values and tool schemas are passed through as JSON at their
 boundaries.
 
@@ -37,14 +38,13 @@ export WAYFOLK_LLM_BASE_URL=https://switchyard.mle.monofuel.dev/v1
 export WAYFOLK_LLM_MODEL=local
 ```
 
-`WAYFOLK_LLM_MODEL` selects the same model for conversation and all structured
-decisions. For example, set it to `local-max` to use that Switchyard alias for
-both.
+`WAYFOLK_LLM_MODEL` selects the model for conversation and tool use. For
+example, set it to `local-max` to use that Switchyard alias.
 
 The model defaults to `local` for every endpoint. For an isolated fixture or
 custom endpoint that exposes a different model ID, set `WAYFOLK_LLM_MODEL`
-explicitly. Conversations use the Responses API and structured decisions use
-Chat Completions.
+explicitly. Companion chat, Autopilot goals and the reference remote
+controller all use the Responses API.
 
 ## Budgets and reasoning
 
@@ -55,10 +55,8 @@ for longer than the limit while it produces tokens. Direct routes default to
 30 seconds of inactivity.
 
 `WAYFOLK_LLM_MAX_OUTPUT_TOKENS` and `WAYFOLK_LLM_TIMEOUT_SECONDS` explicitly
-override those allowances. Casual replies and typed choices retain their
-existing reasoning settings. `WAYFOLK_DECIDE_REASONING` and
-`WAYFOLK_INTENT_REASONING` control decision reasoning; factual tool exchanges
-leave reasoning unspecified by default. The router may apply its own policy.
+override those allowances. `WAYFOLK_LLM_REASONING` sets the reasoning effort
+for the tool-calling agent. The router may apply its own policy.
 
 ## Applying configuration and inspecting replies
 
@@ -66,6 +64,10 @@ Settings are read when native workers start. A supported compatible native
 reload recreates those workers; process environment changes require the usual
 server startup workflow. Follow [the development workflow](dev-mcp.md) and
 preserve current human use, voice sessions and accepted work.
+
+Install this release's native and Lua code together when upgrading from the old
+decision worker. The complete package can reopen the existing world and its
+saved work.
 
 Chat traces live in `<gameDir>/wayfolk/chat-dumps/` unless
 `WAYFOLK_CHAT_DUMP_DIR` overrides it. They include requests, responses and

@@ -18,19 +18,17 @@ Two clocks, as in decompbound:
   `ByteBuffer` (folk state, 9×5×9 block grid, human players), Nim runs each
   folk's sandboxed Lua `update()`, and Lua sets the folk's inputs. Costs about
   15 µs fill + 21 µs Nim/Lua per tick.
-- **Slow clock, on events:** Switchyard's `local` model answers chat and typed
-  `decide()` questions on worker threads. Results
-  arrive as Lua events (`on_decision`) a few ticks later; the tick never
-  waits on a model.
+- **Slow clock, on events:** Switchyard's `local` model answers conversation
+  and issues tool calls off the game thread. The actor executes the requested
+  action against the current world and reports its receipt.
 - Lua API: `me`, `players`, `blocks.at/solid`, `tick`; `move`, `look`,
-  `lookAt`, `jump`, `sprint`, `sneak`, `say`, `log`, `decide`. Events
-  `on_chat`, `on_decision`. 200k-instruction budget per call; errors idle
+  `lookAt`, `jump`, `sprint`, `sneak`, `say`, `log`. Conversation callbacks
+  include `on_chat`, `on_agent_action` and `on_agent_reply`. 200k-instruction budget per call; errors idle
   the folk.
 - Cloud-written `skills.lua` and `policy.lua` live in `<gameDir>/wayfolk/lua/`
   and hot reload on save.
 
-Today the LLM only chats and picks from menus. Everything below is about
-letting it write Lua.
+The sections below explore letting the model write Lua.
 
 ## How the LLM should write Lua
 
@@ -84,7 +82,6 @@ the LLM.
 | Job | Effort |
 |---|---|
 | Chat replies | `none` |
-| Quick structured decisions | `none` by default |
 | Writing / repairing Lua, planning | on |
 
 ### Lessons from decompbound

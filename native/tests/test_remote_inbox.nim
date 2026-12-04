@@ -1,7 +1,7 @@
 import
   std/[json, options, strutils, unittest],
   jsony,
-  ../[decide, remote_inbox, remote_wire]
+  ../[game_actions, remote_inbox, remote_wire]
 
 proc msg(id: int64, actor = "a-uuid", authority = "owner", text = "hi", recipient = ""): InboxMessage =
   ## Construct one addressed chat event in the fixture.
@@ -49,14 +49,14 @@ suite "remote inbox":
 
   test "craft plan refuses an invalid sibling output without spending on the others":
     let plan = craftPlan(fromJson("""{"items":[{"item":"stick","count":4},{"item":"stick","count":2},
-      {"item":"minecraft:bad","count":1},{"item":"chest","count":0},{"item":"torch","count":8}]}""", DecisionArguments))
+      {"item":"minecraft:bad","count":1},{"item":"chest","count":0},{"item":"torch","count":8}]}""", ActionArguments))
     check plan.accepted == @["stick", "torch"]
     check plan.rejected.len == 3
     check plan.lua == ""
-    let valid = craftPlan(fromJson("""{"items":[{"item":"stick","count":4},{"item":"torch","count":8}]}""", DecisionArguments))
+    let valid = craftPlan(fromJson("""{"items":[{"item":"stick","count":4},{"item":"torch","count":8}]}""", ActionArguments))
     check valid.lua == "craft(\"stick\", 4)\ncraft(\"torch\", 8)\n"
     let named = craftPlan(fromJson("""{"name":"Drop Off","items":[{"item":"crafting_table","count":1}]}""",
-      DecisionArguments))
+      ActionArguments))
     check named.lua == "craft(\"crafting_table\", 1, \"Drop Off\")\n"
 
   test "old receipts round trip with exact Minecraft outcomes and omitted fields":
@@ -76,8 +76,8 @@ suite "remote inbox":
 
   test "legacy wood adapter and say":
     check woodPlan(fromJson("""{"items":[{"item":"spruce_log","count":8}],"malformed":0}""",
-      DecisionArguments)) == "gather_wood(\"spruce\", 8, \"wood\")"
-    check woodPlan(fromJson("""{"items":[{"item":"stone","count":8}],"malformed":0}""", DecisionArguments)) == ""
+      ActionArguments)) == "gather_wood(\"spruce\", 8, \"wood\")"
+    check woodPlan(fromJson("""{"items":[{"item":"stone","count":8}],"malformed":0}""", ActionArguments)) == ""
     check sayPlan("hi\n\"there\"") == "say(\"hi \\\"there\\\"\")"
     check sayPlan(repeat('x', 400)).len < 220
 

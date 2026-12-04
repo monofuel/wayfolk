@@ -1,7 +1,7 @@
 ## Actual private dispatcher: completed pasture structure vs missing livestock,
 ## and default building jobs which really do include their own road.
 ## World observations are controlled; this is not physical road delivery.
-import std/[os,strutils],bridge,policy,decide
+import std/[os,strutils],bridge,policy,fixture_action
 let scenario=if paramCount()>0:paramStr(1) else:"publish"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -17,8 +17,8 @@ const Actor="11111111-1111-1111-1111-111111111111"
 proc send(text,choice,details:string):string =
   heardPrivate("Probe",42,"Alice",text,Actor);step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
-  deliverDecision(Decision(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:result,choice:choice,payload:payloadFromJson(details)));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:result,choice:choice,payload:fixtureArguments(details)));step()
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");addFolk("Probe",7);step()

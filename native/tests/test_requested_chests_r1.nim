@@ -1,4 +1,4 @@
-import std/[json, strutils], bridge, policy, decide
+import std/[json, strutils], bridge, policy, fixture_action
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -29,10 +29,10 @@ doAssert lua("local o,u=crafting.requested({items={{item='double_chest',count=2}
 policy.heard(42,"Alice","Please place a double chest here by the crafting table.","11111111-1111-1111-1111-111111111111")
 step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
 w.write(playerSlot(0)+PlayerPosX,99.0)
-deliverDecision(Decision(folk:"Probe",key:key,choice:"place_chests",payload:payloadFromJson("""{"items":[{"item":"chest","count":2}],"name":""}""")))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"place_chests",payload:fixtureArguments("""{"items":[{"item":"chest","count":2}],"name":""}""")))
 step()
 doAssert lua("local r=memory.get('requests'); return #r==1 and r[1].kind=='place_chests' and r[1].count==2 and r[1].target.x==11.5 and r[1].target.y==69 and r[1].nearTable")=="true"
 doAssert lua("storage.requestedOutstanding('chest')")=="2"

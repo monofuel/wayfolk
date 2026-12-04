@@ -1,11 +1,12 @@
 ## Checkpoint and event formats shared by the policy engine and its JNI adapter.
 
 import
-  std/[json, options, tables]
+  std/[json, options, strutils, tables],
+  jsony
 
 type
   EventKind* = enum
-    ekChat, ekDecision, ekQuery, ekGoal
+    ekChat, ekAgentReply, ekQuery, ekGoal
 
   Event* = object
     kind*: EventKind
@@ -24,7 +25,7 @@ type
     override*: string
     events*: seq[Event]
     pending*: seq[string]
-    decisionChats*: Table[string, Event]
+    agentChats*: Table[string, Event]
     remoteLease*: string
 
   SavedPlayer* = object
@@ -55,3 +56,13 @@ type
     id*: int64
     actor*, recipient*, sender*, authority*, text*, lua*: string
     position*: Option[RemotePlayerPosition]
+
+proc parseHook*(input: string, offset: var int, value: var EventKind) =
+  ## Read the older tag shared by completed conversation replies and retired planner outputs.
+  var key: string
+  parseHook(input, offset, key)
+  value = if key == "ekDecision": ekAgentReply else: parseEnum[EventKind](key)
+
+proc renameHook*(folk: var SavedFolk, key: var string) =
+  ## Read the previous field for pending player conversation context.
+  if key == "decisionChats": key = "agentChats"

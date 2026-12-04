@@ -5,7 +5,7 @@
 ## lives in an owned temporary store; no Minecraft world or main chat is used.
 import
   std/[json, monotimes, os, strutils, times],
-  bridge, policy, folks, decide, ownership, memories, modelconfig
+  bridge, policy, folks, fixture_action, ownership, memories, modelconfig
 
 const
   Folk = "Wayfarer"
@@ -167,18 +167,14 @@ proc main() =
   setNames(1, "minecraft:air\nminecraft:chest\nminecraft:crafting_table\nminecraft:lantern\nminecraft:iron_nugget\nminecraft:torch\nminecraft:stick\nminecraft:oak_planks")
   folks.start(root / "chat-dumps", factsDir)
   folks.addFolk(Folk)
-  decide.start()
   policy.start(scratch)
   defer:
     folks.requestQuiescence()
-    decide.requestQuiescence()
-    while not folks.quiescent() or not decide.quiescent(): sleep(10)
+    while not folks.quiescent(): sleep(10)
     folks.requestStop()
-    decide.requestStop()
-    while not folks.stopped() or not decide.stopped(): sleep(10)
+    while not folks.stopped(): sleep(10)
     policy.shutdown()
     folks.shutdown()
-    decide.shutdown()
   policy.addFolk(Folk, 7)
   doAssert ownership.assign(Folk, BotUuid, Owner, "monofuel").pending
   saveOwnership()

@@ -275,7 +275,6 @@ public class RemoteBotTests {
         env.put("WAYFOLK_LLM_BASE_URL", modelUrl);
         env.put("WAYFOLK_LLM_API_KEY", "none");
         env.put("WAYFOLK_LLM_MODEL", "local");
-        env.put("WAYFOLK_DECIDE_TRACE", "0");
         return builder.redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.appendTo(log.toFile())).start();
     }
 

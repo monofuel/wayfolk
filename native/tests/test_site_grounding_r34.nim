@@ -1,6 +1,6 @@
 ## Normal heard -> route -> action validation preserves named-site references
 ## and retries contradictory arguments without making the human repeat a task.
-import std/strutils, bridge, policy, decide
+import std/strutils, bridge, policy, fixture_action
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -17,10 +17,10 @@ proc hear(message:string):string =
   heard(42,"Alice",message,"11111111-1111-1111-1111-111111111111")
   step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
-  deliverDecision(Decision(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"))
   step()
 proc act(key,choice,details:string) =
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson(details)))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(details)))
   step()
 
 w.write(HeaderFolkCount,1'i32)

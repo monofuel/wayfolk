@@ -1,6 +1,6 @@
 import
   std/[json, os, strutils],
-  bridge, policy, decide, observations, chattools
+  bridge, policy, fixture_action, observations, chattools
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -39,9 +39,9 @@ proc intent(choice,details:string) =
   heard(42,"Alice",text,Alice)
   step()
   let key=lua("memory.get('pending_chats')[1].key")
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson(details)))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(details)))
   step()
 
 proc until(code:string) =
@@ -51,18 +51,7 @@ proc until(code:string) =
     step()
   doAssert false,code & ": " & lua("local r=memory.get('requests')[1]; return tostring(r.status)..':'..tostring(r.error)")
 
-let schemaJob=DecisionJob(folk:"Probe",itemSlots:4,nameField:true,options: @[("learn_craft_skill","learn")])
-let schema=parseJson(requestBody("local","none",schemaJob))["response_format"]["json_schema"]["schema"]
-doAssert schema["required"]== %*["choice","items","name"]
-doAssert parseJson(schemaJob.parseDecision("""{"choice":"learn_craft_skill","items":[],"name":"Travel Kit"}""").details)["name"].getStr=="Travel Kit"
-try:
-  discard schemaJob.parseDecision("""{"choice":"learn_craft_skill","items":[]}""")
-  doAssert false,"missing routine name was accepted"
-except ValueError: discard
 putEnv("WAYFOLK_LLM_BASE_URL","http://127.0.0.1:9/v1")
-decide.start()
-decide.requestQuiescence()
-while not decide.quiescent(): sleep(1)
 world.write(HeaderFolkCount,1'i32)
 world.write(folkSlot(0)+FolkEntityId,7'i32)
 world.write(folkSlot(0)+FolkPosY,64.0)
@@ -126,6 +115,3 @@ doAssert "PRIVATE" notin $publicRead.context
 let privateRead=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:Alice),memory,%*[],%*{},0)
 doAssert "ALICE_PRIVATE" in $privateRead.context and "BOB_PRIVATE" notin $privateRead.context
 policy.shutdown()
-decide.requestStop()
-while not decide.stopped(): sleep(1)
-decide.shutdown()

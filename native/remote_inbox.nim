@@ -3,7 +3,7 @@
 import
   std/[options, sets, strutils],
   jsony,
-  decide
+  game_actions
 
 type
   InboxMessage* = object
@@ -89,7 +89,7 @@ proc ordinaryItem*(item: string): bool =
   item.len in 1..64 and item.allCharsInSet({'a'..'z', '0'..'9', '_'}) and
     not item.startsWith('_') and not item.endsWith('_')
 
-proc itemPlan(details: DecisionArguments, skill: string): tuple[lua: string, accepted, rejected: seq[string]] =
+proc itemPlan(details: ActionArguments, skill: string): tuple[lua: string, accepted, rejected: seq[string]] =
   ## Do not submit a subset when any requested output is invalid.
   var seen: HashSet[string]
   if details.malformed != 0: return
@@ -107,14 +107,14 @@ proc itemPlan(details: DecisionArguments, skill: string): tuple[lua: string, acc
   if result.rejected.len > 0:
     result.lua = ""
 
-proc craftPlan*(details: DecisionArguments): tuple[lua: string, accepted, rejected: seq[string]] =
+proc craftPlan*(details: ActionArguments): tuple[lua: string, accepted, rejected: seq[string]] =
   itemPlan(details, "craft")
 
-proc minePlan*(details: DecisionArguments): string =
+proc minePlan*(details: ActionArguments): string =
   if details.name != "": return ""
   itemPlan(details, "mine").lua
 
-proc structurePlan*(details: DecisionArguments): string =
+proc structurePlan*(details: ActionArguments): string =
   if details.structure.isNone or details.items.len != 1 or details.malformed != 0 or details.name != "":
     return ""
   let spec = details.structure.get
@@ -124,7 +124,7 @@ proc structurePlan*(details: DecisionArguments): string =
   if not material.ordinaryItem or width notin 1..9 or height notin 1..5 or depth notin 1..9: return ""
   "build_structure(" & toJson(shape) & ", " & $width & ", " & $height & ", " & $depth & ", " & toJson(material) & ")"
 
-proc woodPlan*(details: DecisionArguments): string =
+proc woodPlan*(details: ActionArguments): string =
   ## Legacy exact wood adapter.
   if details.items.len != 1 or details.malformed != 0: return ""
   let item = details.items[0].item

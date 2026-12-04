@@ -1,5 +1,5 @@
 ## Dispatch/retry smoke check for the existing storage builder; no live server.
-import std/[os, strutils], bridge, policy, decide
+import std/[os, strutils], bridge, policy, fixture_action
 
 var worldBytes=newSeq[byte](WorldBufferSize)
 var actionBytes=newSeq[byte](ActionBufferSize)
@@ -17,9 +17,9 @@ proc ask():string =
   heard(42,"treeform","would you kindly make a new storage building here?","b295befa-6919-4161-a29f-f3baf7b7cb77")
   step()
   result=lua("memory.get('pending_chats')[1].key")
-  deliverDecision(Decision(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"))
   step()
-  deliverDecision(Decision(folk:"Probe",key:result,choice:"build_storage"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:result,choice:"build_storage"))
   step()
 world.write(HeaderFolkCount,1'i32)
 world.write(folkSlot(0)+FolkEntityId,7'i32)

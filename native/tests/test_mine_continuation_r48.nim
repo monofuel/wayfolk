@@ -1,7 +1,7 @@
 ## A retained accepted mining request resumes through actual saved legs.
 ## Movement/observations here are synthetic; the physical controller rehearsal
 ## remains separate and is required before live adoption.
-import std/[os, osproc, strutils], bridge, policy, decide
+import std/[os, osproc, strutils], bridge, policy, fixture_action
 const
   Cases=["continue","at_center","blocked","priority","reload","stop","history"]
   Alice="11111111-1111-1111-1111-111111111111"
@@ -146,9 +146,9 @@ for _ in 0..<5000:
     heardPrivate("Probe",42,"Alice","Please stop here.",Alice)
     step()
     let key=lua("memory.get('pending_chats')[1].key")
-    deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
     step()
-    deliverDecision(Decision(folk:"Probe",key:key,choice:"stay"))
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"stay"))
     step()
     stopped=true
     break

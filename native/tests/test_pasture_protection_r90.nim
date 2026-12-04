@@ -1,5 +1,5 @@
 ## Actual Lua reservation defaults and ordinary-dispatch protected-animal refusal.
-import std/[os,strutils], bridge, policy, decide
+import std/[os,strutils], bridge, policy, fixture_action
 let scenario=if paramCount()>0:paramStr(1) else:"idless"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -47,8 +47,8 @@ minecraftPath=function() return nil,'bounded control stops after bait selection'
 """)
   heardPrivate("Probe",42,"Alice","Please build a pasture at 0, 64, 0.","11111111-1111-1111-1111-111111111111");step()
   let key=lua("memory.get('pending_chats')[1].key")
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_pasture",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
   for _ in 0..<20:step()
   let actual=lua("local r=memory.get('requests')[1];return tostring(foodSelections)..':'..r.status..':'..tostring(r.error)")
   echo "named-inside ordinary pasture dispatcher: ",actual

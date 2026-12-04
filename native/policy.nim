@@ -4,7 +4,7 @@
 import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
-  bridge, chattools, decide, game_skills_lua, lua53, lua_values, memories, navigation,
+  bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
   observations, ownership, policy_state, remoteplan
 from folks import nil
 
@@ -61,7 +61,7 @@ type
     actionCalls: seq[ToolRequest]
     actionMessages: seq[string]
     handlingAction: bool
-    decisionChats: Table[string, Event]
+    agentChats: Table[string, Event]
     remoteLease: string
     invHash, dropsHash, playersHash: Hash
     snapshotAt: uint64
@@ -418,7 +418,7 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
     except CatchableError:
       return 1
     cur.pending.add key
-    cur.decisionChats[key] = Event(kind: ekChat, senderId: chat{"senderId"}.getInt.int32,
+    cur.agentChats[key] = Event(kind: ekChat, senderId: chat{"senderId"}.getInt.int32,
       sender: chat{"sender"}.getStr, text: message, key: chat{"messageKey"}.getStr,
       recipient: chat{"recipient"}.getStr, actor: chat{"actor"}.getStr)
     L.pop()
@@ -449,7 +449,8 @@ proc luaPilotGoal(L: PState): cint {.cdecl.} =
   L.pushbool(true)
   1
 
-proc luaDecisionPending(L: PState): cint {.cdecl.} =
+proc luaAgentPending(L: PState): cint {.cdecl.} =
+  ## Report whether the original tool-calling turn is queued or running.
   L.pushbool(L.toString(1) in cur.pending)
   1
 
@@ -487,71 +488,6 @@ proc luaStatus(L: PState): cint {.cdecl.} =
     folks.setStatus(cur.name, L.toString(1))
   except CatchableError:
     discard
-
-proc luaDecide(L: PState): cint {.cdecl.} =
-  ## decide(key, instructions, options, state, extract?) -> true if a request was sent.
-  ## `extract.items` asks for at most that many typed item IDs and counts.
-  ## `extract.name` requests a bounded name, validated by the consuming skill.
-  ## `extract.requiredItems` keeps a validated action's argument retry nonempty.
-  let key = L.toString(1)
-  if key.len notin 1 .. 128 or cur.pending.len >= 16:
-    raise newException(ValueError, "invalid decision key or too many pending decisions")
-  if key in cur.pending or L.kind(3) != TTABLE:
-    L.pushbool(false)
-    return 1
-  var job = DecisionJob(folk: cur.name, key: key,
-    instructions: L.toString(2), state: L.toString(4))
-  if job.instructions.len > 16_384 or job.state.len > 16_384:
-    raise newException(ValueError, "decision input exceeds size limit")
-  var optionBytes: int
-  L.pushnil()
-  while L.next(3) != 0:
-    if job.options.len >= 128:
-      raise newException(ValueError, "decision options exceed 128 entries")
-    job.options.add((L.toString(-2), L.toString(-1)))
-    optionBytes += job.options[^1][0].len + job.options[^1][1].len
-    if optionBytes > 32_768: raise newException(ValueError, "decision options exceed size limit")
-    L.pop()
-  if job.options.len == 0:
-    L.pushbool(false)
-    return 1
-  if L.kind(5) == TTABLE:
-    discard L.getfield(5, "items")
-    let slots = L.toInt(-1)
-    L.pop()
-    discard L.getfield(5,"name")
-    job.nameField=L.toBool(-1)
-    L.pop()
-    discard L.getfield(5,"structure")
-    job.structureField=L.toBool(-1)
-    L.pop()
-    if (slots==0 and not job.nameField and not job.structureField) or slots<0 or slots>decide.MaxRequestedItems.int64:
-      raise newException(ValueError, "decision item extraction must request between one and " &
-        $decide.MaxRequestedItems & " items")
-    job.itemSlots = slots.int
-    discard L.getfield(5,"requiredItems")
-    job.requiredItems=L.toBool(-1)
-    L.pop()
-    if job.requiredItems and job.itemSlots==0:
-      raise newException(ValueError,"required item extraction needs item slots")
-  try:
-    decide.ask(job)
-    cur.pending.add key
-    if cur.inChat: cur.decisionChats[key] = cur.activeChat
-    else:
-      let chats=cur.memory{"pending_chats"}
-      if chats!=nil and chats.kind==JArray:
-        for chat in chats:
-          let intent=chat{"key"}.getStr
-          if key==intent or key==intent.replace("intent:","chat_verify:") or key==intent.replace("intent:","intent_args:"):
-            cur.decisionChats[key]=Event(kind:ekChat,senderId:chat{"senderId"}.getInt.int32,
-              sender:chat{"sender"}.getStr,text:chat{"text"}.getStr,key:chat{"messageKey"}.getStr,
-              recipient:chat{"recipient"}.getStr,actor:chat{"actor"}.getStr)
-            break
-    L.pushbool(true)
-  except CatchableError:
-    L.pushbool(false)
-  1
 
 proc luaWallClock(L: PState): cint {.cdecl.} =
   ## wallClock() -> Unix seconds. Unlike `tick`, it does not restart with
@@ -1014,12 +950,10 @@ proc registerApi(L: PState) =
   L.register("reply", luaReply)
   L.register("agentTurn", luaAgentTurn)
   L.register("pilotGoal", luaPilotGoal)
-  L.register("agentPending", luaDecisionPending)
-  L.register("decisionPending", luaDecisionPending)
+  L.register("agentPending", luaAgentPending)
   L.register("recallLocation", luaRecallLocation)
   L.register("log", luaLog)
   L.register("status", luaStatus)
-  L.register("decide", luaDecide)
   L.register("wallClock", luaWallClock)
   L.register("resetBudget", luaResetBudget)
   L.register("blockName", luaBlockName)
@@ -1130,7 +1064,7 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
       let err = L.call(0)
       if err != "":
         raise newException(LuaError, name & ": " & err)
-    for name in ["update", "on_chat", "on_decision", "on_goal", "on_query", "on_task_done"]:
+    for name in ["update", "on_chat", "on_agent_reply", "on_goal", "on_query", "on_task_done"]:
       let kind = L.getglobal(name.cstring)
       L.pop()
       if kind != TFUNCTION and (name == "update" or kind != TNIL):
@@ -1478,23 +1412,6 @@ proc recordBuildingEdit*(folkName, actor: string, x, y, z: int32, action: string
       writes.add $(%*{"path": memoryPath(folkName), "contents": $accepted})
   log(folkName & ": recorded human " & action & " in " & ids.join(", ") & " at " & $x & "," & $y & "," & $z)
 
-proc deliverDecision*(d: Decision) =
-  if d.generation != 0 and d.generation != generation:
-    return
-  if d.folk notin folkByName:
-    return
-  let folk = folkByName[d.folk]
-  let i = folk.pending.find(d.key)
-  if i >= 0:
-    folk.pending.delete(i)
-  if d.error != "":
-    log(d.folk & ": decide(" & d.key & ") failed: " & d.error)
-  let details = d.details()
-  withLock eventLock:
-    folk.events.add Event(kind: ekDecision, key: d.key, choice: (if d.error == "": d.choice else: ""),
-      results: (if d.error == "" or details.len > 0: details
-        else: $(%*{"provider_error":d.error[0..<min(d.error.len,1024)]})))
-
 proc deliverAgentTurn(turn: folks.StorageTurn) =
   if turn.folk notin folkByName or not turn.key.startsWith("agent:"): return
   let folk=folkByName[turn.folk]
@@ -1510,7 +1427,7 @@ proc deliverAgentTurn(turn: folks.StorageTurn) =
       else:
         folk.events.add Event(kind: ekGoal, key: turn.key)
     else:
-      folk.events.add Event(kind:ekDecision,key:turn.key,results:turn.details,
+      folk.events.add Event(kind:ekAgentReply,key:turn.key,results:turn.details,
         agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
 
 proc pendingQueries*(): int =
@@ -1597,9 +1514,9 @@ proc processChatTools() =
       if request.folk notin folkByName: raise newException(ValueError,"the bot is no longer in this world")
       let folk=folkByName[request.folk]
       if request.name=="game_action":
-        if request.turnKey notin folk.pending or not folk.decisionChats.hasKey(request.turnKey):
+        if request.turnKey notin folk.pending or not folk.agentChats.hasKey(request.turnKey):
           raise newException(ValueError,"the original request is no longer pending")
-        if not ownership.validUuid(folk.decisionChats[request.turnKey].actor):
+        if not ownership.validUuid(folk.agentChats[request.turnKey].actor):
           raise newException(ValueError,"the requesting player could not be identified")
         folk.actionCalls.add request
         continue
@@ -1758,7 +1675,6 @@ proc commitLua*() =
   if staged.len != folkByName.len or candidateBundle.isNone or not checkpointsReady():
     raise newException(ValueError, "Lua reload has not reached a safe checkpoint")
   inc generation
-  decide.setGeneration(generation)
   folks.setGeneration(generation)
   discardChatObservations()
   outstanding.clear()
@@ -1771,10 +1687,10 @@ proc commitLua*() =
     folk.dropsHash = 0
     folk.playersHash = 0
     folk.lastError = ""
-    folk.events.keepItIf(it.kind notin [ekQuery, ekDecision, ekGoal])
-    for event in folk.decisionChats.values:
+    folk.events.keepItIf(it.kind notin [ekQuery, ekAgentReply, ekGoal])
+    for event in folk.agentChats.values:
       folk.events.insert(event, 0)
-    folk.decisionChats.clear()
+    folk.agentChats.clear()
     folk.pending.setLen(0)
   activeBundle = candidateBundle
   candidateBundle = none(LuaBundle)
@@ -1800,7 +1716,7 @@ proc checkpoint*(): PolicySnapshot =
   for folk in folkByName.values:
     result.folks.add SavedFolk(name: folk.name, entityId: folk.entityId, memory: folk.memory,
       override: folk.policyOverride, events: folk.events, pending: folk.pending,
-      decisionChats: folk.decisionChats, remoteLease: folk.remoteLease)
+      agentChats: folk.agentChats, remoteLease: folk.remoteLease)
   for id, name in playerNames:
     result.players.add SavedPlayer(id: id, name: name)
 
@@ -1851,8 +1767,12 @@ proc restoreStep*(): bool =
     if name == "" or value.memory.isNil or value.memory.kind != JObject:
       raise newException(ValueError, "invalid bot checkpoint")
     let folk = Folk(name: name, entityId: value.entityId, memory: value.memory.copy(),
-      memoryDirty: true, policyOverride: value.override, pending: value.pending,
-      events: value.events, decisionChats: value.decisionChats, remoteLease: value.remoteLease)
+      memoryDirty: true, policyOverride: value.override,
+      pending: value.pending.filterIt(it.startsWith("agent:")),
+      events: value.events.filterIt(it.kind != ekAgentReply or it.key.startsWith("agent:")),
+      remoteLease: value.remoteLease)
+    for key, event in value.agentChats:
+      if key.startsWith("agent:"): folk.agentChats[key] = event
     if world != nil:
       for i in 0 ..< clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks):
         if world.read[:int32](folkSlot(i) + FolkEntityId) == folk.entityId:
@@ -2197,21 +2117,20 @@ proc runFolk(folk: Folk, playerCount: int) =
         L.pushstring(e.actor)
         discard folk.callGlobal("on_chat", 6)
         folk.inChat = false
-    of ekDecision:
-      if folk.decisionChats.hasKey(e.key):
-        folk.activeChat=folk.decisionChats[e.key]
+    of ekAgentReply:
+      if folk.agentChats.hasKey(e.key):
+        folk.activeChat=folk.agentChats[e.key]
         folk.inChat=true
         folk.agentEvidence=e.agentEvidence
         folk.agentQueuedAt=e.agentQueuedAt
-      if L.prepare("on_decision"):
+      if L.prepare("on_agent_reply"):
         L.pushstring(e.key)
-        L.pushstring(e.choice)
         if e.results.startsWith("{"): L.pushJson(fromJson(e.results, JsonNode))
         else: L.pushnil()
-        discard folk.callGlobal("on_decision", 3)
+        discard folk.callGlobal("on_agent_reply", 2)
       folk.inChat=false
       folk.agentEvidence.setLen(0)
-      folk.decisionChats.del(e.key)
+      folk.agentChats.del(e.key)
     of ekQuery:
       if L.prepare("on_query"):
         L.pushinteger(e.queryId)
@@ -2227,11 +2146,11 @@ proc runFolk(folk: Folk, playerCount: int) =
   for request in move(folk.actionCalls):
     if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
     let action=fromJson(request.arguments, GameAction)
-    if request.turnKey notin folk.pending or not folk.decisionChats.hasKey(request.turnKey) or
+    if request.turnKey notin folk.pending or not folk.agentChats.hasKey(request.turnKey) or
         not L.prepare("on_agent_action"):
       chattools.respond(request,%*{"ok":false,"error":"the original request is no longer pending"})
       continue
-    folk.activeChat=folk.decisionChats[request.turnKey]
+    folk.activeChat=folk.agentChats[request.turnKey]
     folk.inChat=true
     folk.handlingAction=true
     folk.actionMessages.setLen(0)
@@ -2321,8 +2240,6 @@ proc tick*(worldBuf, actions: Buffer) =
   tickNow = world.read[:int64](HeaderTick)
   inc snapshotSerial
   timed(0):
-    for d in decide.poll():
-      deliverDecision(d)
     for turn in folks.pollStorageTurns(): deliverAgentTurn(turn)
   memories.poll()
   inc profileTicks

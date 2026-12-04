@@ -24,11 +24,11 @@ proc model() {.thread.} =
   server.bindAddr(Port(0), "127.0.0.1")
   server.listen()
   ports.send(server.getLocalAddr()[1].int)
-  for round in 0..<4:
+  for round in 0..<3:
     var client: Socket
     server.accept(client)
     let path = client.request()
-    doAssert (if round == 3: "/chat/completions" else: "/responses") in path
+    doAssert "/responses" in path
     client.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-MLE-Request-Id: stream-case\r\n\r\n")
     case round
     of 0:
@@ -46,11 +46,8 @@ proc model() {.thread.} =
           sleep(130)
       except OSError:
         discard
-    of 2:
-      client.send("event: response.failed\ndata: {\"response\":{\"status\":\"failed\"}}\n\n")
     else:
-      client.send("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"mapping\",\"content\":\"{\\\"choice\\\":\"},\"finish_reason\":null}]}\n\n")
-      client.send("data: {\"choices\":[{\"delta\":{\"content\":\"\\\"walk\\\"}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+      client.send("event: response.failed\ndata: {\"response\":{\"status\":\"failed\"}}\n\n")
     client.close()
   server.close()
 
@@ -92,9 +89,6 @@ try:
   doAssert false, "the provider failure became a completed response"
 except IOError as error:
   doAssert "response.failed" in error.msg
-let decision = api.postModel("/chat/completions", """{"stream":true}""", 3)
-doAssert decision.reasoning == "mapping"
-doAssert parseJson(decision.body)["choices"][0]["message"]["content"].getStr == """{"choice":"walk"}"""
 api.close()
 joinThread(thread)
 ports.close()

@@ -15,7 +15,7 @@ mode="${1:-}"; shift || true
 # offline from fixtures; *_live* and model-routing tests belong to `model`.
 unit_tests=(
   test_ownership test_memories test_remote_inbox test_remote_plan test_transfer_receipts
-  test_healthy_tool_custody test_autopilot test_companion_agent test_llm_stream test_game_skills
+  test_healthy_tool_custody test_autopilot test_companion_agent test_llm_stream test_game_skills test_game_actions
 )
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }
@@ -248,7 +248,6 @@ run_unit() {
   fi
   # No model or network: drop configured routes so nothing can reach a provider.
   export WAYFOLK_LLM_BASE_URL=http://127.0.0.1:9/v1 WAYFOLK_LLM_API_KEY=none
-  export WAYFOLK_DECIDE_TRACE=0
   unset WAYFOLK_CHAT_DUMP_DIR
   local limit="${WAYFOLK_TEST_TIMEOUT:-300}" failed=0
   for t in "${list[@]}"; do

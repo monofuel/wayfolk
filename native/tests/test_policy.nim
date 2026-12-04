@@ -1,5 +1,5 @@
 import std/[json, math, os, strutils], bridge, policy
-from decide import Decision
+import fixture_action
 
 var
   worldBuf = newSeq[byte](WorldBufferSize)
@@ -88,7 +88,7 @@ doAssert action[float32](ActionYaw) == 12
 # "follow me" -> the policy asks for a decision; feed it the answer.
 heard(42, "monofuel", "follow me")
 step()
-deliverDecision(Decision(folk: "Wayfarer", key: "intent", choice: "follow"))
+deliverFixtureAction(FixtureAction(folk: "Wayfarer", key: "intent", choice: "follow"))
 step()
 doAssert action[float32](ActionForward) == 1
 doAssert action[uint8](ActionSprint) == 1
@@ -112,7 +112,7 @@ world.write(gridCell(0, 0, 1), 0'i32)
 # "stay": face them but don't walk, even when far.
 heard(42, "monofuel", "wait here")
 step()
-deliverDecision(Decision(folk: "Wayfarer", key: "intent", choice: "stay"))
+deliverFixtureAction(FixtureAction(folk: "Wayfarer", key: "intent", choice: "stay"))
 setup(10, 0)
 step()
 doAssert action[float32](ActionForward) == 0
@@ -121,7 +121,7 @@ doAssert abs(action[float32](ActionYaw) - -90) < 0.01
 # A cliff ahead: no ground in the next column, so don't walk off it.
 heard(42, "monofuel", "follow me")
 step()
-deliverDecision(Decision(folk: "Wayfarer", key: "intent", choice: "follow"))
+deliverFixtureAction(FixtureAction(folk: "Wayfarer", key: "intent", choice: "follow"))
 setup(0, 10)
 for dy in -2 .. -1:
   world.write(gridCell(0, dy, 1), 0'i32)

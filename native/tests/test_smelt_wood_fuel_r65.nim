@@ -1,6 +1,6 @@
 ## Normal private smelt executor with named wood fuel beside usable plain stock.
 ## Not a real model/human trial; real furnace evidence is a separate GameTest.
-import std/[strutils,os,osproc,json], bridge, policy, decide
+import std/[strutils,os,osproc,json], bridge, policy, fixture_action
 if paramCount()>0 and paramStr(1)=="all":
   for name in ["named-plank-source","unhoused-wood","deferred-plank-floor","carried-custom-planks","split-planks","reserved-carried-planks","protected-wood-reason","unknown-wood-reason","changed-wood-reason"]:
     let code=execCmd(quoteShell(getAppFilename())&" "&quoteShell(name))
@@ -36,8 +36,8 @@ discard lua("update=function() end;decide=function() return true end;say=functio
 const Owner="00000000-0000-0000-0000-000000000042"
 heardPrivate("Probe",42,"Alice","please smelt the iron",Owner);step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"smelt_iron"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"smelt_iron"));step()
 doAssert lua("local r=memory.get('requests')[1];return r.kind=='smelt_iron' and r.status=='queued' and r.recipient=='"&Owner&"'")=="true","normal private smelt request was not accepted"
 discard lua("""
 initialRequest=memory.get('requests')[1]

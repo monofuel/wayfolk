@@ -79,7 +79,7 @@ public class SmeltWoodFuelTests {
         String recipient=owner.getUUID().toString();
         BlockPos origin=h.absolutePos(BlockPos.ZERO),f=h.absolutePos(oven);
         String setup=WayfolkTests.chestRegistration(h,"metals",near)+WayfolkTests.chestRegistration(h,"metals",far)+WayfolkTests.chestRegistration(h,"wood",wood)+
-            "on_decision('intent','stay');memory.set('house',{wood='oak'});memory.set('furnace',"+point(f)+");"+
+            "memory.set('house',{wood='oak'});memory.set('furnace',"+point(f)+");"+
             "local due=tick+100000;local wall=wallClock()+5000;memory.set('request_sequence',0);memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',item='raw_iron',family='iron',unit='items',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={},target={x="+(origin.getX()+5.5)+",y="+(origin.getY()+1)+",z="+(origin.getZ()+5.5)+"}},"+
             "{id=901,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('fixture_ready',true)";
         boolean[] configured={false},routed={false},interpreted={false},finished={false};

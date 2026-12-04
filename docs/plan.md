@@ -17,7 +17,7 @@ Harness design, self-improvement ideas and testing notes: [harness.md](harness.m
 | Mod logic | Nim, compiled to `libwayfolk.so` (Linux x86_64 first). |
 | Java ↔ Nim | In-process JNI. No sockets or second process. |
 | Bindings | genny, new `java` backend on the `java-jni` branch. |
-| AI | Shared conversation and decision model via `openai_leap`. |
+| AI | A tool-calling conversation via `openai_leap`. |
 | Scripting | Lua embedded in the Nim library, as in decompbound. |
 | Not used | Mineflayer, JNA, FFM (final only in Java 22+; MC runs 17/21). |
 | Test env | `wayfolk` Prism instance, peaceful world, no other mods. |
@@ -31,8 +31,8 @@ changes to the bridge.
 
 ## LLM providers
 
-All LLM requests go through `openai_leap`. Conversation and structured
-decisions share the configured endpoint and model. See
+Gameplay conversations use the same configured Responses endpoint and model
+through `openai_leap`. See
 [model configuration](model-routing-and-traces.md) for defaults and overrides.
 
 ## Repos
@@ -120,18 +120,17 @@ act in the world.
   in the snapshot but unused by v0.
 - `/wayfolk stats` reports average snapshot fill and Nim tick time.
 
-### Lua policy layer (done, foundation + decide)
+### Lua policy layer
 
 - Lua 5.3 (`native/vendor/lua` submodule, decompbound's commit) is compiled
   straight into `libwayfolk.so`; `native/lua53.nim` is a small FFI.
 - `native/policy.nim` runs one sandboxed Lua state per folk each tick: reads
   `me`, `players`, `blocks.at/solid`, `tick`; writes inputs via `move`,
   `look`, `lookAt`, `jump`, `sprint`, `sneak`; plus `say` and `log`. Events:
-  `on_chat`, `on_decision`. 200k-instruction budget per call; errors idle
+  `on_chat`, `on_agent_action`, `on_agent_reply`. 200k-instruction budget per call; errors idle
   the folk and are logged once.
-- `decide(key, instructions, options, state)` asks the configured LLM on
-  an asynchronous worker (`native/decide.nim`, Chat Completions structured
-  output) and answers through `on_decision`.
+- The game exposes tools for the player's requested action and returns game
+  observations and action receipts to the conversation.
 - Cloud-written `native/lua/skills.lua` + `policy.lua` are copied to
   `<gameDir>/wayfolk/lua/` on first start, never overwritten, and hot
   reload within a second of being saved.

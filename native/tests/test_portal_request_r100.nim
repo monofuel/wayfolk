@@ -1,5 +1,5 @@
 ## Ordinary private heard/route/action contract. Controlled decisions, no provider.
-import std/[strutils,os], bridge, policy, decide
+import std/[strutils,os], bridge, policy, fixture_action
 let scenario=if paramCount()>0: paramStr(1) else: "missing"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -165,11 +165,11 @@ let requestText=
   else: "Please build and light a Nether portal at 8, 64, 8."
 heardPrivate("Probe",42,"Alice",requestText,"11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 echo "ordinary portal action offered=",lua("tostring(memory.get('portal_test_offered'))")
 doAssert lua("tostring(memory.get('portal_test_offered'))")=="true","normal dispatcher has no supported portal construction action"
 let action=if scenario=="tool_notice_visit": "visit_nether" else: "build_portal"
-deliverDecision(Decision(folk:"Probe",key:key,choice:action,payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:action,payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 if scenario=="cover_survey":
   # Existing radius14 means <=841 candidate windows plus29row/9tile/8path
   # yields. Observe actual receipt completion within that unchanged bound;

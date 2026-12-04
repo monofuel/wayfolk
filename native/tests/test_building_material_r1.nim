@@ -1,4 +1,4 @@
-import std/strutils, bridge, policy, decide
+import std/strutils, bridge, policy, fixture_action
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -34,9 +34,9 @@ doAssert lua("local r={locationSource='captured speaker position',target={x=1,y=
 policy.heard(42,"Alice","Please build a storage building out of cobblestone here.","11111111-1111-1111-1111-111111111111")
 step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"build_storage",payload:payloadFromJson("""{"items":[{"item":"cobblestone","count":1}],"name":""}""")))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_storage",payload:fixtureArguments("""{"items":[{"item":"cobblestone","count":1}],"name":""}""")))
 step()
 doAssert lua("local r=memory.get('requests'); return #r==1 and r[1].kind=='storage_building' and r[1].material=='cobblestone' and r[1].siteStrict and r[1].target.x==11.5")=="true"
 doAssert lua("local p=housePlan(1,1,5,5,70,'oak','east'); p.material='cobblestone'; for _,c in ipairs(houseCells(p)) do if c.item~='^cobblestone$' then return false end end; return p.planks=='oak_planks' and p.door=='oak_door'")=="true"

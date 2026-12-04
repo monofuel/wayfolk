@@ -1,180 +1,131 @@
 import
-  std/[json, monotimes, nativesockets, net, os, strutils, times],
-  decide
+  std/[json, monotimes, net, os, strutils, tempfiles, times],
+  folks
+from policy import nil
 
 const
-  FixtureModel = "fixture-reload"
-  HeldPrompt = "held background decision"
-  ChatPrompt = "chat classification"
-  FailedPrompt = "restored background decision"
-  SlowPrompt = "decision over its deadline"
+  Before = "Reply to the first request."
+  After = "Reply to the queued follow-up."
 
 var
   ports: Channel[int]
-  held: Channel[bool]
-  release: Channel[bool]
-  received: seq[Decision]
+  admitted, release: Channel[bool]
 
-proc acceptRequest(listener: Socket): tuple[client: Socket, prompt: string] =
-  ## Validate the same endpoint and model on both worker connections.
-  var ready = @[listener.getFd()]
-  doAssert selectRead(ready, 12000) > 0, "fixture did not receive the expected request"
-  listener.accept(result.client)
-  doAssert result.client.recvLine(timeout = 3000).startsWith("POST /v1/chat/completions ")
-  var size = 0
-  while true:
-    let line = result.client.recvLine(timeout = 3000)
-    if line.strip().len == 0: break
-    if line.toLowerAscii().startsWith("content-length:"):
-      size = parseInt(line.split(':')[1].strip())
-  doAssert size > 0
-  let request = parseJson(result.client.recv(size, timeout = 3000))
-  doAssert request["model"].getStr == FixtureModel, "worker ignored the shared model"
-  result.prompt = request["messages"][^1]["content"].getStr
-
-proc sendResponse(client: Socket, fail = false) =
-  let response = if fail: "{\"error\":\"fixture failure\"}"
-    else: $(%*{"choices": [{"message": {"content": "{\"choice\":\"stay\"}"}}]})
-  client.send("HTTP/1.1 " & (if fail: "500 Error" else: "200 OK") &
-    "\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " &
-    $response.len & "\r\n\r\n" & response)
-  client.close()
-
-proc fakeModel() {.thread.} =
+proc serveFixture() {.thread.} =
+  ## Hold the first real model call until the checkpoint has been requested.
   let listener = newSocket()
+  defer: listener.close()
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
+  for prompt in [Before, After]:
+    var client: Socket
+    listener.accept(client)
+    doAssert client.recvLine(timeout = 3000).startsWith("POST /v1/responses ")
+    var size = 0
+    while true:
+      let line = client.recvLine(timeout = 3000).strip()
+      if line == "": break
+      if line.toLowerAscii.startsWith("content-length:"):
+        size = parseInt(line.split(':')[1].strip())
+    let request = parseJson(client.recv(size, timeout = 3000))
+    let input = request["input"]
+    doAssert input[^1]["content"][0]["text"].getStr == prompt
+    let response = if prompt == Before:
+      admitted.send(true)
+      discard release.recv()
+      "First answer"
+    else: "Second answer"
+    let payload = $(%*{"output":[{"type":"message","content":[{"type":"output_text","text":response}]}]})
+    client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " &
+      $payload.len & "\r\n\r\n" & payload)
+    client.close()
 
-  let background = listener.acceptRequest()
-  doAssert background.prompt == HeldPrompt
-  held.send(true)
-  # Keep this socket unanswered until the other worker has completed a real
-  # request on the same listener and the caller has requested quiescence.
-  let chat = listener.acceptRequest()
-  doAssert chat.prompt == ChatPrompt
-  chat.client.sendResponse()
-  discard release.recv()
-  background.client.sendResponse()
-
-  # Both restored jobs run independently; either connection can arrive first.
-  var sawChat, sawFailure: bool
-  for _ in 0 ..< 2:
-    let request = listener.acceptRequest()
-    case request.prompt
-    of ChatPrompt:
-      sawChat = true
-      request.client.sendResponse()
-    of FailedPrompt:
-      sawFailure = true
-      request.client.sendResponse(fail = true)
-    else:
-      doAssert false, "unexpected restored request: " & request.prompt
-  doAssert sawChat and sawFailure
-
-  let slow = listener.acceptRequest()
-  doAssert slow.prompt == SlowPrompt
-  sleep(2000)
-  slow.client.close()
-  listener.close()
-
-proc waitUntil(test: proc(): bool, failure: string, seconds = 12) =
-  let deadline = getMonoTime() + initDuration(seconds = seconds)
-  while not test():
-    doAssert getMonoTime() < deadline, failure
-    sleep(1)
+proc waitFor(predicate: proc(): bool) =
+  ## Bound checkpoint transitions and model receipt waits.
+  let deadline = getMonoTime() + initDuration(seconds = 8)
+  while not predicate():
+    doAssert getMonoTime() < deadline, "chat reload fixture timed out"
+    sleep(2)
 
 proc stopWorker() =
-  requestQuiescence()
-  waitUntil(quiescent, "decision workers did not quiesce")
+  ## Dispose only a quiescent worker.
   requestStop()
-  waitUntil(stopped, "decision workers did not stop")
+  waitFor(proc(): bool = stopped())
   shutdown()
 
-proc nextDecision(seconds = 12): Decision =
-  waitUntil(proc(): bool =
-    received.add poll()
-    received.len > 0, "fake model produced no result", seconds)
-  result = received[0]
-  received.delete(0)
+proc main() =
+  ## Verify that an in-flight answer and a queued follow-up survive the same checkpoint.
+  ports.open()
+  admitted.open()
+  release.open()
+  var fixture: Thread[void]
+  createThread(fixture, serveFixture)
+  putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $ports.recv() & "/v1")
+  putEnv("WAYFOLK_LLM_MODEL", "fixture-reload")
+  putEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "5")
+  let scratch = createTempDir("wayfolk-model-reload-", "")
+  defer: removeDir(scratch)
+  start(dumpDir = scratch)
+  addFolk("Probe")
+  reply("Probe", "", Before, includeStatus = false)
+  waitFor(proc(): bool = admitted.tryRecv().dataAvailable)
+  requestQuiescence()
+  doAssert not quiescent()
+  reply("Probe", "", After, includeStatus = false)
+  release.send(true)
+  waitFor(proc(): bool = quiescent())
+  let saved = checkpoint()
+  let receipt = exportState()
+  doAssert receipt["jobs"].len == 1 and receipt["results"].len == 1
+  stopWorker()
 
-ports.open()
-held.open()
-release.open()
-var fixture: Thread[void]
-createThread(fixture, fakeModel)
-putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $ports.recv() & "/v1")
-putEnv("WAYFOLK_LLM_API_KEY", "none")
-putEnv("WAYFOLK_LLM_MODEL", FixtureModel)
-putEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "10")
-start()
-let job = DecisionJob(folk: "Probe", key: "homestead_plan:fixture", instructions: "fixture",
-  state: HeldPrompt, options: @[("stay", "stay here")])
-ask(job)
-waitUntil(proc(): bool = held.tryRecv().dataAvailable, "background request did not reach the fixture")
-var chatJob = job
-chatJob.key = "intent:fixture"
-chatJob.state = ChatPrompt
-ask(chatJob)
-let classified = nextDecision(seconds = 3)
-doAssert classified.key == chatJob.key and classified.choice == "stay" and classified.error == "",
-  "foreground decision waited behind background planning or failed: " & classified.error
+  setGeneration(2)
+  start(dumpDir = scratch)
+  requestQuiescence()
+  waitFor(proc(): bool = quiescent())
+  restore(saved)
+  let first = takeReply()
+  doAssert first.text == "First answer" and first.generation == 2
+  resume()
+  waitFor(proc(): bool = pendingReplies() > 0)
+  let second = takeReply()
+  doAssert second.text == "Second answer" and second.generation == 2
+  requestQuiescence()
+  waitFor(proc(): bool = quiescent())
+  doAssert exportState()["jobs"].len == 0 and pendingReplies() == 0
+  stopWorker()
+  joinThread(fixture)
+  ports.close()
+  admitted.close()
+  release.close()
 
-requestQuiescence()
-doAssert not quiescent(), "the background request was not held"
-var failingJob = job
-failingJob.state = FailedPrompt
-ask(failingJob)
-ask(chatJob)
-release.send(true)
-let first = nextDecision()
-doAssert first.key == job.key and first.choice == "stay" and first.error == ""
-waitUntil(quiescent, "released request did not quiesce")
-let queued = exportState()
-doAssert queued["jobs"].len == 2 and queued["results"].len == 0
-doAssert queued["jobs"][0]["key"].getStr == job.key
-doAssert queued["jobs"][1]["key"].getStr == chatJob.key
-doAssert queued["jobs"][0]["options"][0] == %*{"key":"stay","description":"stay here"},
-  "the saved option must retain the existing checkpoint format"
-stopWorker()
+proc restorePreviousPolicy() =
+  ## Retain an accepted game request and a completed chat reply without reviving retired work.
+  policy.start("")
+  policy.addFolk("Probe", 7)
+  let saved = policy.exportState()
+  policy.shutdown()
+  let folk = saved["folks"][0]
+  let accepted = %*{"id":17, "kind":"craft", "status":"queued", "outputs":[{"item":"crafting_table", "count":1}]}
+  folk["memory"]["requests"] = %*[accepted]
+  folk["pending"] = %*["homestead_plan:4", "agent:16"]
+  folk["events"] = %*[
+    {"kind":"ekDecision","key":"road_surface:3","choice":"boardwalk"},
+    {"kind":"ekDecision","key":"agent:16","results":"{\"text\":\"Keep this receipt.\"}"}]
+  folk.delete("agentChats")
+  folk["decisionChats"] = %*{
+    "homestead_plan:4":{"kind":"ekChat","text":"Do not restart this plan"},
+    "agent:16":{"kind":"ekChat","text":"Keep this reply route"}}
+  policy.importState(saved)
+  defer: policy.shutdown()
+  while not policy.restoreStep(): discard
+  let restored = policy.exportState()["folks"][0]
+  doAssert restored["memory"]["requests"] == %*[accepted]
+  doAssert restored["pending"] == %*["agent:16"]
+  doAssert restored["events"].len == 1 and restored["events"][0]["kind"].getStr == "ekAgentReply"
+  doAssert restored["agentChats"].len == 1 and restored["agentChats"]["agent:16"]["text"].getStr == "Keep this reply route"
 
-setGeneration(2)
-start()
-requestQuiescence()
-waitUntil(quiescent, "restarted worker did not quiesce")
-importState(queued)
-let restored = exportState()
-let expected = queued.copy()
-for pending in expected["jobs"]: pending["generation"] = %2
-doAssert restored == expected
-resume()
-var sawChat, sawFailure: bool
-for _ in 0 ..< 2:
-  let second = nextDecision()
-  doAssert second.generation == 2
-  if second.key == chatJob.key:
-    doAssert second.choice == "stay" and second.error == ""
-    sawChat = true
-  else:
-    doAssert second.key == job.key and second.error != ""
-    sawFailure = true
-doAssert sawChat and sawFailure
-requestQuiescence()
-waitUntil(quiescent, "restored requests did not quiesce")
-let saved = exportState()
-doAssert saved["jobs"].len == 0 and saved["results"].len == 0
-stopWorker()
-
-putEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", "1")
-start()
-var slowJob = job
-slowJob.state = SlowPrompt
-ask(slowJob)
-let timeout = nextDecision()
-let message = timeout.error.toLowerAscii
-doAssert timeout.key == slowJob.key and ("timeout" in message or "timed out" in message), timeout.error
-stopWorker()
-joinThread(fixture)
-ports.close()
-held.close()
-release.close()
+when isMainModule:
+  main()
+  restorePreviousPolicy()

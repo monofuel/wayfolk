@@ -156,7 +156,7 @@ public class BenchTimberTests {
                 nextAction=nil
                 local args=turn.action=='stay' and {} or {items={{item='crafting_table',count=1}}}
                 on_agent_action(turn.key,turn.action,args)
-                on_decision(turn.key,'reply',{text=''})
+                on_agent_reply(turn.key,{text=''})
               end
               return normalUpdate()
             end

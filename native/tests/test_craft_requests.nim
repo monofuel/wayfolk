@@ -1,6 +1,6 @@
 import
-  std/[json, os, strutils],
-  bridge, policy, decide
+  std/strutils,
+  bridge, policy, fixture_action
 
 const
   Items = "minecraft:air\nminecraft:compass\nminecraft:clock\nminecraft:iron_ingot\nminecraft:gold_ingot\n" &
@@ -40,13 +40,10 @@ proc lua(code: string) =
   doAssert not result.startsWith("error:"), result
 
 proc intentKey(text: string): string =
-  ## Route a human message to the action stage and return its decision key.
+  ## Feed a chat message and return the pending turn for the fixture action.
   heard(42, "monofuel", text)
   step()
-  let key = evalLua("Probe", "memory.get('pending_chats')[#memory.get('pending_chats')].key")
-  deliverDecision(Decision(folk: "Probe", key: key.replace("intent:", "chat_route:"), choice: "task"))
-  step()
-  key
+  evalLua("Probe", "memory.get('pending_chats')[#memory.get('pending_chats')].key")
 
 proc runUntil(code: string, limit = 4000) =
   ## Step the production update until a Lua condition holds.
@@ -56,60 +53,6 @@ proc runUntil(code: string, limit = 4000) =
   doAssert false, "condition not reached: " & code & " / " &
     evalLua("Probe", "local r=memory.get('requests')[1]; return tostring(r and r.status)..' '..tostring(r and r.error)")
 
-# Typed decision payloads are validated without trusting the model.
-let job = DecisionJob(folk: "Probe", key: "intent:1", instructions: "fixture", state: "fixture",
-  options: @[("craft_items", "craft"), ("idle", "chat")], itemSlots: 4)
-let body = parseJson(requestBody("local", "low", job))
-doAssert body["reasoning_effort"].getStr == "low"
-doAssert body["max_tokens"].getInt >= 32768
-doAssert body["response_format"]["json_schema"]["schema"]["required"] == %*["choice", "items", "reference_query"]
-doAssert body["response_format"]["json_schema"]["schema"]["properties"]["items"]["maxItems"].getInt == 4
-doAssert not body["response_format"]["json_schema"]["schema"]["properties"]["choice"].hasKey("enum")
-doAssert body["response_format"]["json_schema"]["schema"]["properties"]["choice"]["maxLength"].getInt == 64
-doAssert not parseJson(requestBody("local", "none", DecisionJob(options: @[("a", "b")])))["response_format"]["json_schema"]["schema"]["properties"].hasKey("items")
-let parsed = job.parseDecision("""{"choice":"craft_items","items":[{"item":"minecraft:compass","count":1},{"item":"Clock!","count":1},{"item":"clock","count":99}]}""")
-doAssert parsed.choice == "craft_items"
-doAssert parseJson(parsed.details) == %*{"items": [{"item": "compass", "count": 1}], "malformed": 2}
-try:
-  discard job.parseDecision("""{"choice":"craft_items","items":[{"item":"compass","count":1}],"reference_query":"crafting"}""")
-  doAssert false, "a provisional reference request was accepted as an action"
-except ValueError: discard
-var rejected = false
-try: discard job.parseDecision("""{"choice":"craft_items"}""")
-except ValueError: rejected = true
-doAssert rejected, "missing items were accepted"
-rejected=false
-try: discard job.parseDecision("""{"choice":"list_craft_skills","items":[]}""")
-except ValueError: rejected=true
-doAssert rejected,"an action outside the offered menu was accepted"
-delEnv("WAYFOLK_INTENT_REASONING")
-delEnv("WAYFOLK_DECIDE_REASONING")
-doAssert intentReasoning() == "none"
-putEnv("WAYFOLK_INTENT_REASONING", "low")
-doAssert intentReasoning() == "low"
-delEnv("WAYFOLK_INTENT_REASONING")
-putEnv("WAYFOLK_DECIDE_REASONING", "low")
-doAssert intentReasoning() == "low"
-putEnv("WAYFOLK_INTENT_REASONING", "medium")
-doAssert intentReasoning() == "medium"
-delEnv("WAYFOLK_INTENT_REASONING")
-delEnv("WAYFOLK_DECIDE_REASONING")
-
-putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:9/v1")
-decide.start()
-requestQuiescence()
-while not decide.quiescent(): sleep(1)
-decide.importState(%*{"jobs": [{"stop": false, "folk": "Probe", "key": "intent:old", "instructions": "",
-  "state": "", "options": [], "generation": 1}], "results": [{"folk": "Probe", "key": "intent:old",
-  "choice": "idle", "error": "", "generation": 1}]})
-let restored = decide.exportState()
-doAssert restored["jobs"][0]["itemSlots"].getInt == 0
-doAssert not restored["jobs"][0]["structureField"].getBool
-doAssert restored["results"][0]["details"].getStr == ""
-decide.requestStop()
-while not decide.stopped(): sleep(1)
-decide.shutdown()
-
 world.write(HeaderFolkCount, 1'i32)
 world.write(folkSlot(0) + FolkEntityId, 7'i32)
 world.write(folkSlot(0) + FolkPosY, 64.0)
@@ -118,60 +61,7 @@ setNames(1, Items)
 policy.start("")
 addFolk("Probe", 7)
 step()
-lua("productionUpdate=update; update=function() end; said={}; say=function(m) said[#said+1]=m end; decide=function() return true end")
-
-# Quantity-bearing ordinary crafts never require a learned routine. A
-# contradictory routine decision retains the message rather than answering it.
-heard(42,"monofuel","Can you meet me here?")
-step()
-let meet=evalLua("Probe","memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:meet.replace("intent:","chat_route:"),choice:"task"))
-step()
-check("memory.get('pending_chats')[1].stage","action")
-check("memory.get('pending_chats')[1].text","Can you meet me here?")
-lua("memory.set('pending_chats',nil); memory.set('mode','idle'); said={}")
-lua("decide=function(key,instructions,options) offered=options; return true end")
-let hoes=intentKey("can you please craft 2 iron hoes?")
-check("offered.craft_items~=nil and offered.list_craft_skills==nil and offered.run_craft_skill==nil and offered.learn_craft_skill==nil","true")
-deliverDecision(Decision(folk:"Probe",key:hoes,choice:"list_craft_skills",payload:payloadFromJson("""{"items":[],"name":""}""")))
-step()
-check("#memory.get('pending_chats')","1")
-check("(not memory.get('requests') or #memory.get('requests')==0) and (not said[#said] or not said[#said]:find('named crafting routine',1,true))","true")
-check("memory.get('pending_chats')[1].invalidAnswers","1")
-check("memory.get('pending_chats')[1].validationError:find('ordinary item production',1,true)~=nil","true")
-deliverDecision(Decision(folk:"Probe",key:hoes,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"iron_hoe","count":2}],"name":""}""")))
-step()
-check("local r=memory.get('requests')[1]; return r.kind..':'..r.outputs[1].item..':'..r.outputs[1].count","craft:iron_hoe:2")
-check("memory.get('craft_skills')==nil","true")
-lua("memory.set('requests',nil); memory.set('pending_chats',nil); said={}; decide=function() return true end")
-lua("decide=function(key,instructions,options,state) retryInstructions=instructions; retryState=state; return true end")
-let malformedKit=intentKey("Please make a kit with two chests and a furnace.")
-check("retryInstructions:find('learn_craft_skill',1,true)==nil","true")
-deliverDecision(Decision(folk:"Probe",key:malformedKit,choice:"craft_items",payload:payloadFromJson("""{"items":[],"name":"two chests and a furnace"}""")))
-step()
-check("memory.get('pending_chats')[1].text","Please make a kit with two chests and a furnace.")
-check("memory.get('requests')==nil","true")
-for _ in 0..<25: step()
-lua("productionUpdate()")
-check("retryState:find('Previous answer rejected',1,true)~=nil and retryState:find('two chests and a furnace',1,true)~=nil","true")
-deliverDecision(Decision(folk:"Probe",key:malformedKit,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"chest","count":2},{"item":"furnace","count":1}],"name":""}""")))
-step()
-check("local r=memory.get('requests'); return #r==1 and r[1].outputs[1].count==2 and r[1].outputs[2].count==1 and r[1].source.key=='"&malformedKit&"'","true")
-lua("tasks.cancel(); memory.set('__job',nil); memory.set('requests',nil); memory.set('pending_chats',nil); said={}")
-let invalidKit=intentKey("craft two chests")
-for _ in 0..<3:
-  deliverDecision(Decision(folk:"Probe",key:invalidKit,error:"unoffered action",payload:payloadFromJson("""{"validation_error":"decision model selected an action that was not offered: learn_craft_skill"}""")))
-  step()
-check("memory.get('pending_chats')[1].suspended and memory.get('pending_chats')[1].text=='craft two chests'","true")
-check("memory.get('requests')==nil and #said==1 and not said[1]:find('learn_craft_skill',1,true)","true")
-lua("memory.set('pending_chats',nil); said={}; decide=function() return true end")
-lua("decide=function(key,instructions,options) offered=options; return true end")
-let kit=intentKey("please craft a kit with 3 chests")
-check("offered.craft_items~=nil and offered.list_craft_skills==nil and offered.learn_craft_skill==nil","true")
-deliverDecision(Decision(folk:"Probe",key:kit,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"chest","count":3}],"name":""}""")))
-step()
-check("memory.get('requests')[1].outputs[1].count","3")
-lua("memory.set('requests',nil); memory.set('pending_chats',nil); said={}; decide=function() return true end")
+lua("productionUpdate=update; update=function() end; said={}; say=function(m) said[#said+1]=m end; agentTurn=function() return true end")
 
 # Several requested outputs become one request tied to the original message.
 check("local d={items={{item='chest',count=1},{item='furnace',count=1}}}; crafting.correctQuantities(d,'Learn a routine named Shed Kit: two chests and one furnace.'); return d.items[1].count..':'..d.items[2].count","2:1")
@@ -186,54 +76,14 @@ check("local out,unknown=crafting.requested({items={{item='bookshelves',count=2}
 check("return crafting.canonical('minecraft:glass')..':'..crafting.canonical('oak_leaves')..':'..crafting.canonical('shears')","glass:oak_leaves:shears")
 check("local d={items={{item='chests',count=1},{item='chest',count=1}}}; crafting.correctQuantities(d,'two chests'); return #d.items..':'..d.items[1].item..':'..d.items[1].count","1:chest:2")
 check("local out,unknown=crafting.requested({items={{item='invented_gearboxes',count=2},{item='axes',count=1}}}); return #out..':'..#unknown","0:2")
-lua("decide=function(key,instructions,options) offered=options; return true end")
-let tend=intentKey("can you please tend the farm?")
-check("offered.maintain_base~=nil and offered.remember_fact==nil and offered.come==nil","true")
-deliverDecision(Decision(folk:"Probe",key:tend,choice:"remember_fact"))
-step()
-check("#memory.get('pending_chats')","1")
-deliverDecision(Decision(folk:"Probe",key:tend,choice:"come"))
-step()
-check("#memory.get('pending_chats')","1")
-deliverDecision(Decision(folk:"Probe",key:tend,choice:"maintain_base"))
-step()
-check("memory.get('job')","homestead")
-check("said[#said]","I'll tend the existing farms and keep our shared base supplied.")
-lua("tasks.cancel(); memory.set('__job',nil); memory.set('job',nil); memory.set('pending_chats',nil); said={}; decide=function() return true end")
-
 let both = intentKey("could you make me a compass and a clock?")
-deliverDecision(Decision(folk: "Probe", key: both, choice: "craft_items",
-  payload: payloadFromJson("""{"items":[{"item":"compass","count":1},{"item":"clock","count":1}],"malformed":0}""")))
+deliverFixtureAction(FixtureAction(folk: "Probe", key: both, choice: "craft_items",
+  payload: fixtureArguments("""{"items":[{"item":"compass","count":1},{"item":"clock","count":1}],"malformed":0}""")))
 step()
 check("#memory.get('requests')", "1")
 check("local r=memory.get('requests')[1]; return r.kind..':'..r.outputs[1].item..r.outputs[1].count..':'..r.outputs[2].item..r.outputs[2].count", "craft:compass1:clock1")
 check("memory.get('requests')[1].source.text", "could you make me a compass and a clock?")
 check("memory.get('requests')[1].source.key", both)
-check("said[#said]", "I'll craft a compass and a clock from our shared supplies and put them in the Tools chest.")
-
-# Unregistered names, missing payloads, oversized merges and retired actions never queue work.
-let watch = intentKey("make me a watch")
-deliverDecision(Decision(folk: "Probe", key: watch, choice: "craft_items",
-  payload: payloadFromJson("""{"items":[{"item":"watch","count":1}],"malformed":0}""")))
-step()
-check("said[#said]:find('watch',1,true)~=nil and said[#said]:find('Which item',1,true)~=nil", "true")
-let empty = intentKey("craft something")
-for _ in 0..<3:
-  deliverDecision(Decision(folk:"Probe",key:empty,choice:"craft_items",payload:payloadFromJson("""{"items":[]}""")))
-  step()
-check("said[#said]", "monofuel, I couldn't reliably plan that task. I haven't started it; please rephrase it.")
-check("memory.get('pending_chats')[1].suspended", "true")
-lua("memory.set('pending_chats',nil)")
-let many = intentKey("make 40 compasses and 40 more compasses")
-deliverDecision(Decision(folk: "Probe", key: many, choice: "craft_items",
-  payload: payloadFromJson("""{"items":[{"item":"compass","count":40},{"item":"compass","count":40}],"malformed":0}""")))
-step()
-check("said[#said]:find('at most 64',1,true)~=nil", "true")
-let retired = intentKey("make me a clock")
-deliverDecision(Decision(folk: "Probe", key: retired, choice: "craft_compass_and_clock"))
-step()
-check("#memory.get('requests')", "1")
-check("#memory.get('pending_chats')", "1")
 
 # Recipe planning uses server-confirmed candidates, tags, output counts and remainders.
 lua(Recipes)
@@ -314,13 +164,13 @@ check("tostring(madeTorches)", "nil")
 # Typed items take precedence over a mismatched specialized action.
 lua("update=function() end; memory.set('requests',{})")
 let mismatched = intentKey("make me a compass")
-deliverDecision(Decision(folk: "Probe", key: mismatched, choice: "craft_torches",
-  payload: payloadFromJson("""{"items":[{"item":"compass","count":1}],"malformed":0}""")))
+deliverFixtureAction(FixtureAction(folk: "Probe", key: mismatched, choice: "craft_torches",
+  payload: fixtureArguments("""{"items":[{"item":"compass","count":1}],"malformed":0}""")))
 step()
 check("local r=memory.get('requests')[1]; return r.kind..':'..r.outputs[1].item", "craft:compass")
 let eight = intentKey("make me eight torches")
-deliverDecision(Decision(folk: "Probe", key: eight, choice: "craft_torches",
-  payload: payloadFromJson("""{"items":[{"item":"torch","count":8}],"malformed":0}""")))
+deliverFixtureAction(FixtureAction(folk: "Probe", key: eight, choice: "craft_torches",
+  payload: fixtureArguments("""{"items":[{"item":"torch","count":8}],"malformed":0}""")))
 step()
 check("local r=memory.get('requests')[2]; return r.kind..':'..r.count", "torches:8")
 policy.shutdown()

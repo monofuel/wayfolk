@@ -1,5 +1,5 @@
 ## Actual native heard/decision/request execution, specific blocked status and restore.
-import std/[strutils,os,json], bridge, policy, decide
+import std/[strutils,os,json], bridge, policy, fixture_action
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)
@@ -146,8 +146,8 @@ discard lua(CrowdedObservation)
 discard lua("assert(not scanLabels() and labelReads==16 and #storage.chests('wood')==0 and #storage.chests('tools')==0);assert(scanLabels(),'repeated bounded discovery never reached the later shared signs');assert(labelReads==32 and #storage.chests('wood')==1 and storage.chests('wood')[1].x==18 and #storage.chests('tools')==1 and storage.chests('tools')[1].x==20,'continuation chose private/incorrect support or exceeded16 sign reads per call');scanLabels();assert(labelReads==48 and #storage.chests('wood')==1 and #storage.chests('tools')==1,'continuation duplicated a registration');memory.set('storage',nil);memory.set('chest',nil)")
 discard lua("decide=function() return true end; say=function(s) memory.set('test_speech',s) end; reply=function() error('failed wood must not generate fictional chatter') end; findBlocks=function() return {} end")
 let key=hear("Please gather some trees.")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"gather_wood",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"gather_wood",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 for _ in 0..<8:step()
 doAssert lua("local r=memory.get('requests');return #r==1 and r[1].kind=='wood' and r[1].status=='blocked' and r[1].source.key=='"&key&"' and r[1].actor=='11111111-1111-1111-1111-111111111111'")=="true"
 doAssert lua("memory.get('test_speech'):find('Wood storage',1,true)~=nil")=="true"
@@ -156,7 +156,7 @@ while not restoreStep(): discard
 discard lua("decide=function() return true end; say=function(s) memory.set('test_speech',s) end; reply=function() error('no model reply permitted') end; findBlocks=function() return {} end")
 step()
 let status=hear("What are you doing right now?")
-deliverDecision(Decision(folk:"Probe",key:status.replace("intent:","chat_route:"),choice:"activity"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:status.replace("intent:","chat_route:"),choice:"activity"));step()
 doAssert lua("memory.get('requests')[1].status")=="blocked"
 doAssert lua("memory.get('test_speech'):find('Wood storage',1,true)~=nil and not memory.get('test_speech'):find(\"I'm gathering\",1,true)")=="true"
 policy.shutdown()

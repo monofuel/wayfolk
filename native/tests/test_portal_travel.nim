@@ -1,6 +1,6 @@
 ## Normal authenticated private route: explicit visit-and-return remains the
 ## same durable goal, separate from a build-only request. No provider calls.
-import std/[strutils,os], bridge, policy, decide
+import std/[strutils,os], bridge, policy, fixture_action
 let mode=if paramCount()>0:paramStr(1) else:"complete"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -71,9 +71,9 @@ end
 let text=if mode=="reuse":"Please visit the Nether and return." else:"Please visit the Nether and return to our base at 8, 64, 8."
 heardPrivate("Probe",42,"Alice",text,"11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
 doAssert lua("memory.get('trip_offered') or false")=="true","ordinary dispatcher offers no actual visit-and-return goal, only construction"
-deliverDecision(Decision(folk:"Probe",key:key,choice:"visit_nether",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"visit_nether",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 var restored=false
 var stopped=false
 for _ in 0..<800:
@@ -81,16 +81,16 @@ for _ in 0..<800:
  if mode=="stop" and not stopped and lua("local r=tripRequest();return r and r.trip and r.trip.stage=='cooldown' and r.trip.remaining<250 or false")=="true":
   heardPrivate("Probe",42,"Alice","Stop and wait here.","11111111-1111-1111-1111-111111111111");step()
   let stopKey=lua("local c=memory.get('pending_chats');return c[#c].key")
-  deliverDecision(Decision(folk:"Probe",key:stopKey.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:stopKey,choice:"stay",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey,choice:"stay",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
   let held=lua("tostring(tripRequest().trip.remaining)")
   for _ in 0..<20:step()
   doAssert lua("memory.get('mode')=='stay' and memory.get('fixture_crossings')==1 and tasks.current()==nil")=="true","owner stop continued the trip"
   doAssert lua("tostring(tripRequest().trip.remaining)")==held,"stopped work mutated its retained cooldown"
   heardPrivate("Probe",42,"Alice","Please resume the Nether visit and return to base at 8, 64, 8.","11111111-1111-1111-1111-111111111111");step()
   let resumeKey=lua("local c=memory.get('pending_chats');return c[#c].key")
-  deliverDecision(Decision(folk:"Probe",key:resumeKey.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:resumeKey,choice:"visit_nether",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:resumeKey.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:resumeKey,choice:"visit_nether",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
   doAssert lua("#memory.get('requests')==2 and memory.get('mode')=='idle'")=="true","resume duplicated or failed to release the same receipt"
   stopped=true
  if mode=="cold" and not restored and lua("local r=tripRequest();return r and r.trip and r.trip.stage=='cooldown' and r.trip.remaining<250 or false")=="true":

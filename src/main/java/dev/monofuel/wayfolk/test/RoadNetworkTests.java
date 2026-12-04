@@ -212,7 +212,7 @@ public final class RoadNetworkTests {
                 local key=nextTurn
                 nextTurn=nil
                 on_agent_action(key,'build_storage',{name='',items={{item='cobblestone',count=1}}})
-                on_decision(key,'',{text=''})
+                on_agent_reply(key,{text=''})
               end
               return normalUpdate()
             end

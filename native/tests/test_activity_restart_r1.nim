@@ -1,6 +1,6 @@
 import
   std/[os, strutils, tempfiles],
-  bridge, policy, decide
+  bridge, policy, fixture_action
 
 const Alice="11111111-1111-1111-1111-111111111111"
 
@@ -35,7 +35,7 @@ proc ask(privateReply=false):string =
   else: policy.heard(42,"Bob","What are you working on?","bob")
   step()
   let key=lua("captured")
-  deliverDecision(Decision(folk:"Probe",key:key,choice:"activity"))
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"activity"))
   step()
   result=lua("said")
 
@@ -125,7 +125,7 @@ discard lua("update=function() end; memory.set('__job',{kind='homestead',phase='
 policy.heard(42,"Bob","Stop and wait here, please.","bob")
 step()
 let stopKey=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:stopKey,choice:"stay"))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey,choice:"stay"))
 step()
 let stopped=ask()
 doAssert "I'm waiting here." in stopped and "tending" notin stopped,stopped

@@ -1,6 +1,6 @@
 ## Ordinary private craft -> real missing-material block -> checkpoint/restore.
 ## Reads/crafting are isolated fixtures; no physical gameplay/model claim.
-import std/[json, os, osproc, strutils], bridge, policy, decide
+import std/[json, os, osproc, strutils], bridge, policy, fixture_action
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -53,9 +53,9 @@ setup(Started)
 heardPrivate("Probe",42,"Alice","[Isolated cooldown rehearsal] Please craft two clocks.",Alice)
 step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"clock","count":2}],"name":""}""")))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"craft_items",payload:fixtureArguments("""{"items":[{"item":"clock","count":2}],"name":""}""")))
 for _ in 0..<800:
   step()
   if lua("local r=memory.get('requests');return r and r[1] and r[1].status=='blocked'")=="true":break

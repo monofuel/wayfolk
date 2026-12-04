@@ -3382,15 +3382,12 @@ local function pendingChat(key)
   end
 end
 
-function on_decision(key,choice,details)
-  if key:match("^agent:") then
-    local chat,chats,i=pendingChat((key:gsub("^agent:","intent:")))
-    if not chat then return end
-    say(type(details)=="table" and details.text or "I couldn't answer just now. Try me again in a moment.",chat.key)
-    table.remove(chats,i)
-    memory.set("pending_chats",chats)
-    return
-  end
+function on_agent_reply(key,details)
+  local chat,chats,i=pendingChat((key:gsub("^agent:","intent:")))
+  if not chat then return end
+  say(type(details)=="table" and details.text or "I couldn't answer just now. Try me again in a moment.",chat.key)
+  table.remove(chats,i)
+  memory.set("pending_chats",chats)
 end
 
 function on_agent_action(key,choice,details)
@@ -3404,7 +3401,6 @@ function on_agent_action(key,choice,details)
     say("I'm staying put. Ask again when you want me to resume work."); return
   end
   speaker=chat.senderId
-  memory.set("decision_speaker",speaker)
   memory.set("storage_designation",chat.category)
   if choice=="stay" or choice=="cancel_food_consolidation" then
     storageTurns.interrupt(chat,choice=="stay" and "stop" or "cancel")
@@ -3708,7 +3704,7 @@ function on_agent_action(key,choice,details)
     return
   end
   log("intent: " .. choice)
-  local requestedBy = memory.get("decision_speaker") or speaker
+  local requestedBy = chat.senderId
   local p = requestedBy and findPlayer(requestedBy)
   speaker = requestedBy
   memory.set("speaker", speaker)

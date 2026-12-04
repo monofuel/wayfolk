@@ -1,6 +1,6 @@
 ## Ordinary maintain-base dispatch and actual stock/planning helpers.
 ## Controlled container reads/travel count, not real native walking proof.
-import std/[os, strutils], bridge, policy, decide
+import std/[os, strutils], bridge, policy, fixture_action
 let scenario = if paramCount()==0: "ordinary" else: paramStr(1)
 doAssert scenario in ["ordinary", "furnace-ready", "furnace-missing", "outbound-local"]
 var wb=newSeq[byte](WorldBufferSize)
@@ -96,8 +96,8 @@ interactBlock=function() error('planning must not transfer or edit the world') e
 """)
 heard(42,"Alice","Please maintain the shared base.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"maintain_base",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 for unused in 0..<40:
   if lua("local p=memory.get('homestead_plan');return p and p.resources~=nil")=="true":break
   step()

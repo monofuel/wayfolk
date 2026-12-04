@@ -57,7 +57,7 @@ public class CraftAlternateTableTests {
                 local key=nextAction
                 nextAction=nil
                 on_agent_action(key,'craft_items',{name='Building',items={{item='chest',count=1}}})
-                on_decision(key,'reply',{text=''})
+                on_agent_reply(key,{text=''})
               end
               return normalUpdate()
             end

@@ -1,6 +1,6 @@
 ## Normal heard/decision dispatcher, then actual native export/import/firstUpdate.
 ## No physical movement or real-human acceptance is claimed by this fixture.
-import std/[os, osproc, strutils], bridge, policy, decide
+import std/[os, osproc, strutils], bridge, policy, fixture_action
 if paramCount()==0:
   for name in ["stay","come","follow","idle","legacy"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
@@ -40,8 +40,8 @@ proc lua(code:string):string =
 proc ask(text,choice:string) =
   heard(42,"Alice",text,Actor);step()
   let key=lua("local c=memory.get('pending_chats');return c[#c].key")
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-  deliverDecision(Decision(folk:"Probe",key:key,choice:choice,payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,71.0)

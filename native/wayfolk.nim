@@ -1,5 +1,5 @@
 import
-  std/[json, options, os, strutils],
+  std/[json, options, os, strutils, tables],
   jsony,
   genny,
   bridge, policy_state
@@ -7,7 +7,6 @@ import
 # Genny resolves unqualified JNI names such as devInspect. Keep the internal
 # implementations qualified so they cannot compete with the matching JNI names.
 from brain import nil
-from decide import nil
 from folks import nil
 from minecraftfacts import nil
 from ownership import nil
@@ -32,7 +31,6 @@ type
     schema, layout: int
     policy: PolicySnapshot
     chat: Option[folks.ChatState]
-    decide: Option[decide.DecisionState]
 
 const SnapshotSchema = 2
 
@@ -75,45 +73,39 @@ proc devFact(query: string): string {.raises: [WayfolkError].} =
 proc start(luaDir: string) {.raises: [WayfolkError].} =
   guard:
     folks.start(luaDir.parentDir / "chat-dumps",luaDir.parentDir / "facts")
-    decide.start()
     policy.start(luaDir)
 
 proc shutdown() {.raises: [WayfolkError].} =
   guard:
-    if not folks.stopped() or not decide.stopped():
+    if not folks.stopped():
       raise newException(ValueError, "native disposal is still pending")
-    decide.shutdown()
     folks.shutdown()
     policy.shutdown()
     brain.reset()
 
 proc requestQuiescence() {.raises: [WayfolkError].} =
-  guard:
-    folks.requestQuiescence()
-    decide.requestQuiescence()
+  guard: folks.requestQuiescence()
 
-proc quiescent(): bool = folks.quiescent() and decide.quiescent() and ownership.quiescent()
+proc quiescent(): bool = folks.quiescent() and ownership.quiescent()
 
 proc workersReady(): bool {.raises: [WayfolkError].} =
   guard:
-    let fault = folks.workerFault() & decide.workerFault()
+    let fault = folks.workerFault()
     if fault != "": raise newException(ValueError, fault)
-    result = folks.workerReady() and decide.workerReady()
+    result = folks.workerReady()
 
 proc requestDispose() {.raises: [WayfolkError].} =
   guard:
     if not quiescent():
       raise newException(ValueError, "native workers are busy")
     folks.requestStop()
-    decide.requestStop()
 
-proc disposed(): bool = folks.stopped() and decide.stopped()
+proc disposed(): bool = folks.stopped()
 
 proc resumeReload() {.raises: [WayfolkError].} =
   guard:
     policy.resumeReload()
     folks.resume()
-    decide.resume()
 
 proc requestCheckpoint() {.raises: [WayfolkError].} =
   guard: policy.requestCheckpoint()
@@ -122,27 +114,28 @@ proc checkpointsReady(): bool {.raises: [WayfolkError].} =
   guard: result = policy.checkpointsReady()
 
 proc exportState(): string {.raises: [WayfolkError].} =
-  ## Serialize the committed engine and both model worker checkpoints.
+  ## Serialize the committed engine and conversation checkpoint.
   guard:
     result = toJson(RuntimeSnapshot(schema: SnapshotSchema, layout: LayoutHash,
-      policy: policy.checkpoint(), chat: some(folks.checkpoint()), decide: some(decide.checkpoint())))
+      policy: policy.checkpoint(), chat: some(folks.checkpoint())))
 
 proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} =
   ## Start workers for compatible prior state, preserving queued work.
   guard:
     let state = fromJson(snapshot, RuntimeSnapshot)
-    if state.schema != SnapshotSchema or state.layout != LayoutHash or state.chat.isNone or state.decide.isNone:
+    if state.schema != SnapshotSchema or state.layout != LayoutHash or state.chat.isNone:
       raise newException(ValueError, "incompatible runtime snapshot")
+    if state.policy.bundle.isSome:
+      let activePolicy = state.policy.bundle.get().getOrDefault("policy.lua")
+      if "function on_decision(" in activePolicy and "function on_agent_reply(" notin activePolicy:
+        raise newException(ValueError, "active Lua still uses the retired reply callback; update the full Wayfolk package")
     policy.generation = generation
     folks.setGeneration(generation)
-    decide.setGeneration(generation)
     let stateDir = state.policy.directory.parentDir
     folks.start(stateDir / "chat-dumps",stateDir / "facts")
-    decide.start()
     requestQuiescence()
     policy.restore(state.policy)
     folks.restore(state.chat.get())
-    decide.restore(state.decide.get())
 
 proc restoreStep(): bool {.raises: [WayfolkError].} =
   guard: result = policy.restoreStep()

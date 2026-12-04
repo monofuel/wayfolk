@@ -2,7 +2,7 @@
 ## to survey an unvisited branch inside the ORIGINAL domain.
 ## Movement/observations here are synthetic; the physical controller rehearsal
 ## remains separate and is required before live adoption.
-import std/[os, osproc, strutils], bridge, policy, decide
+import std/[os, osproc, strutils], bridge, policy, fixture_action
 const
   Cases=["branch","blocked_backtrack","blocked_frontier","reload_backtrack","stop_backtrack","priority_backtrack","return_route","legacy_truncated","lost_route","leaf_backtrack","base_backtrack","displaced_backtrack","full_history_backtrack","full_history_blocked","full_history_reload","full_history_stop","full_history_budget"]
   Alice="11111111-1111-1111-1111-111111111111"
@@ -219,9 +219,9 @@ for _ in 0..<5000:
     heardPrivate("Probe",42,"Alice","Please stop here.",Alice)
     step()
     let key=lua("memory.get('pending_chats')[1].key")
-    deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
     step()
-    deliverDecision(Decision(folk:"Probe",key:key,choice:"stay"))
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"stay"))
     step()
     stopped=true
     break

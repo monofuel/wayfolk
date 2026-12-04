@@ -591,13 +591,10 @@ tasks.register('testCraftRequests', Exec) {
 }
 tasks.named('check') { dependsOn 'testCraftRequests' }
 
-tasks.register('testForegroundDecisions', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_foreground_decisions.nim'
-}
 tasks.register('testModelReload', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_model_reload.nim'
 }
-tasks.named('check') { dependsOn 'testForegroundDecisions', 'testModelReload' }
+tasks.named('check') { dependsOn 'testModelReload' }
 
 tasks.register('testCraftPrerequisites', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_craft_prerequisites.nim'
@@ -849,10 +846,10 @@ tasks.register('testRequestReliability', Exec) {
 }
 tasks.named('check') { dependsOn 'testRequestReliability' }
 
-tasks.register('testArgumentRecovery', Exec) {
-    commandLine 'nim', 'r', 'native/tests/test_argument_recovery_r38.nim'
+tasks.register('testGameActionValidation', Exec) {
+    commandLine 'nim', 'r', 'native/tests/test_game_actions.nim'
 }
-tasks.named('check') { dependsOn 'testArgumentRecovery' }
+tasks.named('check') { dependsOn 'testGameActionValidation' }
 
 tasks.register('testCraftSkills', Exec) {
     commandLine 'nim', 'r', 'native/tests/test_craft_skills.nim'

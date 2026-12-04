@@ -1,6 +1,6 @@
 ## Actual heard/decision/private request dispatcher with controlled observations.
 ## These are sequencing/custody controls, not physical animal acquisition.
-import std/[os,strutils],bridge,policy,decide
+import std/[os,strutils],bridge,policy,fixture_action
 let scenario=if paramCount()>0:paramStr(1) else:"sheep"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
@@ -65,8 +65,8 @@ otherClock=memory.get('requests')[1].retryClock
 """)
 heardPrivate("Probe",42,"Alice","Please build a pasture at 0, 64, 0.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("memory.get('pending_chats')[1].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"build_pasture",payload:payloadFromJson("{\"items\":[],\"name\":\"\"}")));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_pasture",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
 for _ in 0..<100:step()
 echo "actual dispatcher ",scenario,": ",lua("local r=pastureReceipt();return r.status..'; '..tostring(r.error)..'; approaches='..approachCalls..'; paths='..pathQueries")
 discard lua("""
@@ -104,8 +104,8 @@ doAssert lua("pastureReceipt().retryClock")==clock,"ordinary restore changed can
 doAssert lua("approachCalls==0 and pathQueries==0 and pastureReceipt().pasture.search.cow.next==9")=="true","cold restore replayed blocked search"
 heardPrivate("Probe",42,"Alice","Stay here.","11111111-1111-1111-1111-111111111111");step()
 let stopKey=lua("local c=memory.get('pending_chats');return c[#c].key")
-deliverDecision(Decision(folk:"Probe",key:stopKey.replace("intent:","chat_route:"),choice:"task"));step()
-deliverDecision(Decision(folk:"Probe",key:stopKey,choice:"stay"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey.replace("intent:","chat_route:"),choice:"task"));step()
+deliverFixtureAction(FixtureAction(folk:"Probe",key:stopKey,choice:"stay"));step()
 for _ in 0..<5:step()
 doAssert lua("memory.get('mode')=='stay' and approachCalls==0 and foodSelections==0 and pastureReceipt().pasture.search.cow.next==9 and memory.get('pasture_luring')==nil")=="true"
 policy.shutdown()

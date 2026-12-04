@@ -1,7 +1,7 @@
 ## Ordinary private craft admission must use an existing material-preparation
 ## skill before giving up on a missing metal ingredient. Smelting is controlled
 ## here; the actual furnace and its custody are verified in physical tests.
-import std/[strutils], bridge, policy, decide
+import std/[strutils], bridge, policy, fixture_action
 
 const Recipes=staticRead("craft_recipes.lua")
 const Fixture=staticRead("craft_fixture.lua")
@@ -57,9 +57,9 @@ decide=function(key) captured=key;return true end
 heardPrivate("Probe",42,"FixtureOwner","Make one clock",Owner)
 step()
 let key=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
-deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"clock","count":1}],"malformed":0}""")))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"craft_items",payload:fixtureArguments("""{"items":[{"item":"clock","count":1}],"malformed":0}""")))
 step()
 discard lua("update=productionUpdate")
 for _ in 0..<500:
@@ -86,9 +86,9 @@ end
 heardPrivate("Probe",42,"FixtureOwner","Make another clock",Owner)
 step()
 let blockedKey=lua("memory.get('pending_chats')[#memory.get('pending_chats')].key")
-deliverDecision(Decision(folk:"Probe",key:blockedKey.replace("intent:","chat_route:"),choice:"task"))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:blockedKey.replace("intent:","chat_route:"),choice:"task"))
 step()
-deliverDecision(Decision(folk:"Probe",key:blockedKey,choice:"craft_items",payload:payloadFromJson("""{"items":[{"item":"clock","count":1}],"malformed":0}""")))
+deliverFixtureAction(FixtureAction(folk:"Probe",key:blockedKey,choice:"craft_items",payload:fixtureArguments("""{"items":[{"item":"clock","count":1}],"malformed":0}""")))
 for _ in 0..<500:
   step()
   if lua("local r=(memory.get('requests') or {})[3];return r and r.status=='blocked' or false")=="true":break

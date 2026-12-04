@@ -1,6 +1,6 @@
 ## Normal chat/event/action/receipt controls; interpretation is controlled.
 ## Actual production interpretation/world delivery is separately retained.
-import std/[os,osproc,strutils], bridge, policy, decide
+import std/[os,osproc,strutils], bridge, policy, fixture_action
 if paramCount()==0:
   for name in ["public-complete","private-complete","public-coordinate","private-coordinate","invalid-model-coordinate","unknown-coordinate","ambiguous-coordinate","coordinate-error","multi-coordinate","multi-labeled","repeated-coordinate","typed-multi-coordinate","unknown-target","information","general-upkeep"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
@@ -53,17 +53,17 @@ else:heard(42,"Alice",text,Actor)
 step()
 let key=lua("local p=memory.get('pending_chats');return p[#p].key")
 if scenario=="information":
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"status"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"status"));step()
   doAssert lua("#memory.get('requests')==1 and replies==1 and tasks.current()==nil")=="true","information question started physical road work"
 else:
-  deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
+  deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
   doAssert lua("captures['"&key&"'].options.build_road~=nil")=="true","complete recorded connection hid the existing physical road action"
   if scenario=="general-upkeep":
-    deliverDecision(Decision(folk:"Probe",key:key,choice:"maintain_base"));step()
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"maintain_base"));step()
     doAssert lua("#memory.get('requests')==1 and memory.get('job')=='homestead'")=="true","generic farm upkeep was turned into a named road order"
   else:
     let dest=if scenario in ["unknown-target","invalid-model-coordinate"]:"unknown_building" elif scenario in ["public-coordinate","private-coordinate","unknown-coordinate","ambiguous-coordinate","multi-coordinate","multi-labeled","repeated-coordinate"]:"" else:"requested_store_7"
-    deliverDecision(Decision(folk:"Probe",key:key,choice:"build_road",payload:payloadFromJson("{\"name\":\""&dest&"\",\"items\":[]}")));step()
+    deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_road",payload:fixtureArguments("{\"name\":\""&dest&"\",\"items\":[]}")));step()
     if scenario in ["unknown-target","unknown-coordinate","ambiguous-coordinate","coordinate-error","multi-coordinate","multi-labeled"]:
       doAssert lua("#memory.get('requests')==1 and memory.get('request_sequence')==34 and lastSpeech~=nil")=="true","unknown destination was invented or another construction started"
     else:
