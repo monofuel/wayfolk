@@ -91,6 +91,16 @@ proc searchText(value:string):string =
   ## Match natural phrases against human keys and model-generated underscore keys.
   value.toLowerAscii.replace('_',' ').replace('-',' ').splitWhitespace.join(" ")
 
+proc matchesQuery(fact: Fact, query: string, terms: openArray[string]): bool =
+  ## A fact remains searchable when the query names parts of both its key and value.
+  let key = fact.key.searchText
+  let value = fact.value.searchText
+  if query in key or query in value: return true
+  let words = (" " & key & " " & value & " ")
+  for term in terms:
+    if " " & term & " " notin words: return false
+  true
+
 proc numberToken(token: string): (bool, float) =
   ## Parse one numeric coordinate token.
   try:
@@ -380,11 +390,12 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     var store=loadStore(path)
     if tool=="recall_memory":
       let query=checkedText(input.query,"query",256,true).searchText
+      let terms = query.splitWhitespace()
       var found=newJArray()
       var complete=true
       for fact in store.facts:
         if not fact.visible(actor,privateChannel): continue
-        if query!="" and query notin fact.key.searchText and query notin fact.value.searchText: continue
+        if query != "" and not fact.matchesQuery(query, terms): continue
         if found.len>=16: complete=false; continue
         let entry= %*{"key":fact.key,"value":fact.value,"scope":fact.scope,"source":fact.source}
         let location=factLocation(fact)

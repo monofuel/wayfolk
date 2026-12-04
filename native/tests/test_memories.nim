@@ -50,6 +50,10 @@ discard run(Alice,"remember_fact",privateFact, true)
 doAssert recall().len==1
 doAssert recall(Bob,true).len==1
 doAssert recall(Alice,true).len==2
+let partialPrivateQuery = %*{"query":"secret chest"}
+doAssert run(Alice,"recall_memory",partialPrivateQuery,true)["facts"].len == 1
+doAssert run(Alice,"recall_memory",partialPrivateQuery,false)["facts"].len == 0
+doAssert run(Bob,"recall_memory",partialPrivateQuery,true)["facts"].len == 0
 # A model proposing shared scope in private chat still persists a private fact
 # owned by the authenticated sender; the response reports what was stored.
 let beforePrivate=readFile(directory/"Wayfarer.json")

@@ -64,17 +64,13 @@ wayfolk-remote@RemoteForester.service`. Use the same unit name with
 `status` or `stop`. The systemd journal reports connection, job outcome
 and retry state. Keep the state directory and model traces private.
 
-The service answers addressed public chat and private Minecraft whispers
-through the shared chat worker. Recent conversation lives in its state
-directory, with private replies keyed to their recipient. Chat and decisions
-use the same [model settings](model-routing-and-traces.md) as Wayfarer.
-The initial controller accepts ordinary crafting and the V1 wood delivery
-request. Crafting uses the shared recipe planner and ordinary storage
-delivery. Say `stop`, `stay` or `cancel` to cancel an active job you
+Addressed public chat and private whispers use the same tool-calling agent
+and [model settings](model-routing-and-traces.md) as Wayfarer. The controller
+keeps recent conversation and taught facts in its own state directory. Private
+replies and facts stay with their recipient. Gameplay requests arrive as typed
+actions and run through the remote actor's available skills, including crafting
+and wood delivery. Say `stop`, `stay` or `cancel` to cancel an active job you
 requested. The server retains unresolved physical custody for recovery.
-Dedicated public actors are supported by the current configuration. Owner
-assignment, delegation, explicitly taught facts, additional skills and
-routine upkeep are tracked under the RemoteWayfarer parity work.
 
 ## One-shot controller
 
@@ -83,11 +79,8 @@ nix develop -c build/wayfolk-remote goal forester.json \
   "Gather eight spruce logs and put them in Wood storage"
 ```
 
-The controller uses the same structured decision client and
-[model configuration](model-routing-and-traces.md) as local Wayfolk.
-Its V1 natural-language example supports one named vanilla log species,
-quantity and Wood delivery. A different goal needs a supported Lua plan or
-additional skills. `observe` reads the bot's position and recent
+The one-shot command offers the controller's supported actions through the
+same tool-calling agent. `observe` reads the bot's position and recent
 `@RemoteForester ...` public messages. `message STATE MESSAGE_ID` interprets
 one of those messages. `script STATE PLAN.lua` submits your own Lua.
 

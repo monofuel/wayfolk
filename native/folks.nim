@@ -51,6 +51,7 @@ type
     queuedAt*: int64
     generation*: int
     selectedAction*: Option[GameAction]
+    failed*, memoryWriteAttempted*: bool
 
   ToolExchangeMessages = object
     entries: seq[ConversationItem]
@@ -281,7 +282,7 @@ proc gameActionOutcome(actions: OrderedTable[string, string], arguments: string,
   GameAction(choice:choice, arguments:args)
 
 proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string,
-    selectedAction: var Option[GameAction]): string =
+    selectedAction: var Option[GameAction], memoryWriteAttempted: var bool): string =
   ## Request a chat reply and retain its complete context and raw response.
   let
     companion = job.agentActions != "" and not job.captureAction
@@ -290,11 +291,11 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
       else: initOrderedTable[string, string]()
   var tools = if companion: chattools.definitions()
     elif job.memoryOnly: @[]
-    elif job.referenceOnly: @[chattools.referenceDefinition()]
+    elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
     elif job.requireObservation: chattools.definitions()
     else: @[]
   if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots)
-  if (job.requireObservation or companion) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
+  if (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
   let body = CreateResponseReq(
@@ -448,6 +449,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
           continue
         result="Fair enough."
       writeChatDump(path,transcript & "\n## Chat text\n\n" & cleanReply(result) & "\n")
+      if job.captureAction: toolEvidence = toJson(evidence)
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
     for call in toolCalls:
@@ -484,6 +486,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
         elif call.name==LookupToolName:
           observation=lookupArguments(call.arguments)
         elif call.name in ["recall_memory","remember_fact","forget_fact"]:
+          if call.name != "recall_memory": memoryWriteAttempted = true
           observation=memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
             job.recipient!="",call.name,call.arguments,job.message,job.speakerAt)
         else:
@@ -541,12 +544,13 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
       var
         trace, toolEvidence: string
         selectedAction: Option[GameAction]
+        memoryWriteAttempted: bool
       try:
-        let text = api.ask(cfg, job, trace, toolEvidence, selectedAction)
+        let text = api.ask(cfg, job, trace, toolEvidence, selectedAction, memoryWriteAttempted)
         if job.storageKey != "":
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:text,
             generation:job.generation,evidence:toolEvidence,queuedAt:job.queuedAt,
-            selectedAction:selectedAction))
+            selectedAction:selectedAction,memoryWriteAttempted:memoryWriteAttempted))
         else:
           let reply = cleanReply(text)
           if reply.len > 0:
@@ -555,7 +559,8 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
         if job.storageKey != "":
           let detail = if e of ModelIdleError: $(%*{"action":"reply","text":
             "The model stopped responding for " & $cfg.timeout & " seconds. Please try again."}) else: ""
-          storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:detail,generation:job.generation))
+          storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:detail,generation:job.generation,
+            failed:true,memoryWriteAttempted:memoryWriteAttempted))
           continue
         publishReply(FolkReply(folk: job.folk, text: e.msg, trace:trace, isError: true, generation: job.generation, recipient:job.recipient))
         let fallback="I couldn't answer just now. Try me again in a moment."

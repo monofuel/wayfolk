@@ -143,20 +143,16 @@ public class RemoteBotTests {
         Path log = root.resolve("reference-task.log").toAbsolutePath();
         var calls = new AtomicInteger();
         var model = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 4);
-        model.createContext("/v1/chat/completions", exchange -> {
+        model.createContext("/v1/responses", exchange -> {
             try (exchange) {
                 String prompt = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
                 require(prompt.contains(GOAL), "reference did not submit the original natural goal");
                 calls.incrementAndGet();
-                var message = new JsonObject();
-                message.addProperty("content", "{\"choice\":\"gather_wood\",\"items\":[{\"item\":\"spruce_log\",\"count\":8}]}");
-                var choice = new JsonObject();
-                choice.add("message", message);
-                var choices = new com.google.gson.JsonArray();
-                choices.add(choice);
-                var response = new JsonObject();
-                response.add("choices", choices);
-                byte[] answer = response.toString().getBytes(StandardCharsets.UTF_8);
+                require(prompt.contains("game_action"), "reference did not offer the shared game action tool");
+                byte[] answer = """
+                    {"output":[{"type":"function_call","call_id":"wood-turn","name":"game_action",
+                    "arguments":"{\\"action\\":\\"gather_wood\\",\\"items\\":[{\\"item\\":\\"spruce_log\\",\\"count\\":8}]}"}]}
+                    """.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, answer.length);
                 exchange.getResponseBody().write(answer);

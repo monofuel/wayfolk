@@ -1,7 +1,7 @@
 ## Off-server reference controller. Its local checkpoint owns the natural goal
 ## and the exact Lua that was submitted, including across HTTP interruptions.
 import
-  std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tempfiles, times, uri],
+  std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tables, tempfiles, times, uri],
   jsony,
   decide, folks, remote_inbox, remote_wire, wire_fields
 
@@ -49,6 +49,11 @@ wayfolk-remote resume STATE
 wayfolk-remote cancel STATE
 wayfolk-remote serve STATE
 """
+  RemoteActions = [
+    ("craft_items", "Craft the exact item IDs and quantities. If the player names a destination chest, use its exact label as the name."),
+    ("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage."),
+    ("mine_ore", "Mine fresh requested drops such as diamond or raw_iron and store them. Default to eight only if the player omitted the count."),
+    ("build_structure", "Build the requested shape at the original site, using its dimensions and one material. An unspecified pyramid has a 5 by 5 base and height 3.")]
 
 proc dumpHook(text: var string, job: RemoteJob) =
   ## Keep absent outcome, memory and cancel keys absent on disk.
@@ -118,24 +123,55 @@ proc save(path: string, state: ControllerState) =
   finally:
     if fileExists(temp): removeFile(temp)
 
-proc interpret(bot, goal: string): string =
-  decide.start()
-  defer:
-    decide.requestStop()
-    while not decide.stopped(): sleep(5)
-    decide.shutdown()
-  decide.ask DecisionJob(folk: bot, key: "intent:remote", state: goal, itemSlots: 1,
-    options: @[("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage. Use the vanilla log item ID."), ("unsupported", "A different outcome or missing species, quantity or Wood destination. Return an empty items list.")])
-  while true:
-    if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
-    for answer in decide.poll():
-      if answer.error != "": raise newException(ValueError, answer.error)
-      if answer.choice != "gather_wood":
-        raise newException(ValueError, "the reference controller needs a log species, quantity and Wood delivery goal")
-      let plan = woodPlan(answer.arguments())
-      if plan == "": raise newException(ValueError, "the model did not return one exact log species and quantity")
-      return plan
+var stopRequested {.volatile.} = false
+
+proc agentTurn(bot, goal, key: string, m = InboxMessage()): folks.StorageTurn =
+  ## Use the existing tool-calling agent with the remote actor's supported actions.
+  let turnKey = "agent:remote:" & key
+  folks.reply(bot, "", goal, includeStatus = false, storageKey = turnKey,
+    recipient = m.recipient, actor = m.actor, speaker = m.sender, canEditMemory = m.mayCommand,
+    agentActions = toJson(RemoteActions.toOrderedTable()), captureAction = true, actionSlots = MaxCraftOutputs)
+  while not stopRequested:
+    if folks.workerFault() != "": raise newException(IOError, "the model worker stopped")
+    for turn in folks.pollStorageTurns():
+      if turn.key == turnKey: return turn
     sleep(50)
+  raise newException(IOError, "the controller stopped while waiting for the conversation")
+
+proc actionPlan(action: GameAction): tuple[lua, scope: string] =
+  ## Compose the requested action with the controller's ordinary skill bindings.
+  let details = action.arguments
+  case action.choice
+  of "craft_items":
+    let plan = craftPlan(details)
+    (plan.lua, if plan.lua == "": "could not confirm all requested craft outputs" else: "craft")
+  of "gather_wood":
+    let lua = woodPlan(details)
+    (lua, if lua == "": "wood request needs one log type and quantity" else: "gather_wood")
+  of "mine_ore":
+    let lua = minePlan(details)
+    (lua, if lua == "": "could not confirm the requested resource, quantity and mining site" else: "mine_ore")
+  of "build_structure":
+    let lua = structurePlan(details)
+    (lua, if lua == "": "could not confirm the original building dimensions, material and site" else: "build_structure")
+  else:
+    ("", "this request needs a skill the controller does not yet offer")
+
+proc interpret(bot, goal, id, path: string): string =
+  ## Plan an interactive CLI goal using the same tool call as the persistent controller.
+  folks.start(dumpDir = path.absolutePath.parentDir / "remote-chat")
+  folks.addFolk(bot)
+  defer:
+    folks.requestStop()
+    while not folks.stopped(): sleep(5)
+    folks.shutdown()
+  let turn = agentTurn(bot, goal, id)
+  if turn.failed: raise newException(IOError, "the configured model did not finish the turn")
+  if turn.selectedAction.isNone:
+    raise newException(ValueError, if turn.details == "": "the model did not request a game action" else: turn.details)
+  let (lua, reason) = actionPlan(turn.selectedAction.get())
+  if lua == "": raise newException(ValueError, reason)
+  result = lua
 
 proc follow(controller: Controller, path: string, state: var ControllerState, cancellation: bool) =
   ## Resume or cancel the original job using its prior ID and exact Lua.
@@ -150,7 +186,7 @@ proc follow(controller: Controller, path: string, state: var ControllerState, ca
       save(path, state)
       echo toJson(RemoteReceipt(outcome))
       return
-    state.lua = some(interpret(controller.bot, state.goal.get))
+    state.lua = some(interpret(controller.bot, state.goal.get, id, path))
     save(path, state)
   var outcome = controller.call(if cancellation: HttpDelete else: HttpPut, id,
     if cancellation: "" else: state.lua.get)
@@ -167,7 +203,6 @@ proc follow(controller: Controller, path: string, state: var ControllerState, ca
     save(path, state)
   echo toJson(RemoteReceipt(outcome))
 
-var stopRequested {.volatile.} = false
 proc onTerm(sig: cint) {.noconv.} = stopRequested = true
 
 proc report(state: ControllerState, status: string, retry = 0, detail = "") =
@@ -182,66 +217,6 @@ proc report(state: ControllerState, status: string, retry = 0, detail = "") =
   echo toJson(line)
 
 proc backoff(attempt: int): int = min(60_000, 1000 shl min(attempt, 6))
-
-proc classify(bot: string, m: InboxMessage, state: ControllerState): tuple[lua, scope, reply: string] =
-  ## Structured capability selection. Returns empty lua with a scope reason when
-  ## nothing safe can be issued; never reinterprets as a different goal.
-  decide.ask DecisionJob(folk: bot, key: "intent:serve", state: m.text, itemSlots: MaxCraftOutputs,
-    nameField: true, structureField: true,
-    options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the exact Minecraft item IDs and quantities requested. Set name to the exact chest label if specified, otherwise leave name empty."),
-      ("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage."), ("mine_ore", "Mine fresh requested drops, such as diamond or raw_iron, and store them. Default to 8 only when the player gave no count."),
-      ("build_structure", "Build at the original site with the named shape, dimensions and one material. An unspecified pyramid has a 5 by 5 base and height 3."),
-      ("unsupported", "A different or underspecified outcome")])
-  while not stopRequested:
-    if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
-    for answer in decide.poll():
-      if answer.error != "": raise newException(IOError, "configured decision service did not return a usable decision")
-      let details = answer.arguments()
-      case answer.choice
-      of "chat":
-        folks.restoreConversation(bot, m.recipient, state.history.conversation(m.recipient))
-        folks.reply(bot, "", message = m.text, includeStatus = false, recipient = m.recipient,
-          actor = m.actor, speaker = m.sender, referenceOnly = true)
-        while not stopRequested:
-          if folks.workerFault() != "": raise newException(IOError, "the chat worker stopped")
-          if folks.pendingReplies() > 0:
-            let r = folks.takeReply()
-            if r.isError: raise newException(IOError, "chat reply failed")
-            return (sayPlan(r.text), "chat", r.text)
-          sleep(50)
-        raise newException(IOError, "the controller stopped while waiting for chat")
-      of "craft_items":
-        let plan = craftPlan(details)
-        if plan.lua == "": return ("", "could not confirm all requested craft outputs", "")
-        return (plan.lua, "craft", "")
-      of "gather_wood":
-        let lua = woodPlan(details)
-        return (lua, if lua == "": "wood request needs one log type and quantity" else: "gather_wood", "")
-      of "mine_ore":
-        let lua = minePlan(details)
-        return (lua, if lua == "": "could not confirm the requested resource, quantity and mining site" else: "mine_ore", "")
-      of "build_structure":
-        let lua = structurePlan(details)
-        return (lua, if lua == "": "could not confirm the original building dimensions, material and site" else: "build_structure", "")
-      else: return ("", "this request needs a capability the controller does not yet offer", "")
-    sleep(50)
-  raise newException(IOError, "the controller stopped while waiting for a decision")
-
-proc memoryReply(bot: string, m: InboxMessage, state: ControllerState, intent: string): string =
-  ## One bounded memory-only turn through the shared chat loop. Mutation is
-  ## confirmed only by a tool result inside folks; text alone changes nothing.
-  folks.restoreConversation(bot, m.recipient, state.history.conversation(m.recipient))
-  folks.reply(bot, "", message = m.text, includeStatus = false, requireObservation = true,
-    recipient = m.recipient, actor = m.actor, memoryAccess = memoryAccess(intent), speaker = m.sender,
-    memoryOnly = true)
-  while not stopRequested:
-    if folks.workerFault() != "": raise newException(IOError, "the chat worker stopped")
-    if folks.pendingReplies() > 0:
-      let r = folks.takeReply()
-      if r.isError: raise newException(IOError, "memory reply failed")
-      return r.text
-    sleep(50)
-  raise newException(IOError, "the controller stopped while waiting for memory")
 
 proc settle(state: var ControllerState, outcome: RemoteReply) =
   ## Save the result and only record a spoken reply after its actual receipt.
@@ -278,17 +253,14 @@ proc serve(controller: Controller, path: string, state: var ControllerState) =
   ## durable submit-before-PUT and GET reconciliation before any reissue.
   signal(SIGTERM, onTerm)
   signal(SIGINT, onTerm)
-  decide.start()
   let memoryDir = path.absolutePath.parentDir / "remote-memory"
   createDir(memoryDir)
   setFilePermissions(memoryDir, {fpUserRead, fpUserWrite, fpUserExec})
   folks.start(dumpDir = path.absolutePath.parentDir / "remote-chat", memoryDir = memoryDir)
   folks.addFolk(controller.bot)
   defer:
-    decide.requestStop()
     folks.requestStop()
-    while not decide.stopped() or not folks.stopped(): sleep(5)
-    decide.shutdown()
+    while not folks.stopped(): sleep(5)
     folks.shutdown()
   var attempt = 0
   var connected = false
@@ -326,11 +298,38 @@ proc serve(controller: Controller, path: string, state: var ControllerState) =
         connected = true
         report(state, "connected")
       let job = state.job
-      if job != nil and not job.settled and job.memory.isSome and job.lua == "":
-        # A crash after the durable marker never re-runs the mutation.
-        settle(state, localReceipt(job.id, "unknown", "memory turn was interrupted; recall to check it"))
+      if job != nil and not job.settled and job.lua == "":
+        if job.memory.isSome:
+          # The previous process may have already changed off-server memory.
+          settle(state, localReceipt(job.id, "unknown", "conversation was interrupted; check its result before retrying"))
+        elif job.cancel.isSome:
+          settle(state, localReceipt(job.id, "cancelled", "cancelled before submission"))
+        elif job.session != session:
+          settle(state, localReceipt(job.id, "not_admitted", "the original player message belongs to a previous server session"))
+        else:
+          let m = job.message
+          job.memory = some("conversation")
+          save(path, state)
+          folks.restoreConversation(controller.bot, m.recipient, state.history.conversation(m.recipient))
+          let turn = agentTurn(controller.bot, m.text, job.id, m)
+          if turn.failed:
+            if turn.memoryWriteAttempted:
+              settle(state, localReceipt(job.id, "unknown", "the model stopped after attempting a memory write"))
+            else:
+              job.memory = none(string)
+              save(path, state)
+              raise newException(IOError, "the configured model did not finish the turn")
+          elif turn.selectedAction.isSome:
+            (job.lua, job.scope) = actionPlan(turn.selectedAction.get())
+          else:
+            job.reply = turn.details
+            job.lua = sayPlan(job.reply)
+            job.scope = "chat"
+          if not job.settled and job.lua == "":
+            settle(state, localReceipt(job.id, "not_admitted",
+              if turn.selectedAction.isSome: job.scope else: "the model produced no usable reply"))
         save(path, state)
-        report(state, "settled")
+        report(state, if job.settled: "settled" else: "accepted")
       elif job != nil and not job.settled:
         let outcome = controller.restoreOrRead(path, state, job, session)
         if outcome.settled:
@@ -341,33 +340,10 @@ proc serve(controller: Controller, path: string, state: var ControllerState) =
           raise newException(IOError, "receipt persistence failed; this job requires reconciliation")
       elif state.pending.len > 0:
         let m = state.pending[0]
-        let intent = if m.session == session: memoryIntent(m) else: ""
-        if intent != "":
-          state.pending.delete(0)
-          state.job = RemoteJob(id: newId(), session: m.session, message: m, scope: "memory",
-            memory: some(intent), created: epochTime().int64)
-          save(path, state)
-          let reply = memoryReply(controller.bot, m, state, intent)
-          let job = state.job
-          job.reply = reply
-          job.lua = sayPlan(reply)
-          if job.lua == "":
-            settle(state, localReceipt(job.id, "not_admitted", "memory reply could not be spoken"))
-          save(path, state)
-          report(state, "accepted")
-          attempt = 0
-          sleep(1000)
-          continue
-        let (lua, scope, reply) =
-          if m.session == session: classify(controller.bot, m, state)
-          else: ("", "the original player message belongs to a previous server session", "")
         state.pending.delete(0)
-        state.job = RemoteJob(id: newId(), session: m.session, message: m, lua: lua, reply: reply,
-          scope: scope, created: epochTime().int64)
-        if lua == "":
-          settle(state, localReceipt(state.job.id, "not_admitted", scope))
+        state.job = RemoteJob(id: newId(), session: m.session, message: m,
+          scope: "conversation", created: epochTime().int64)
         save(path, state)
-        report(state, "accepted")
       attempt = 0
       sleep(1000)
     except IOError, OSError, ValueError, KeyError, HttpRequestError, TimeoutError:

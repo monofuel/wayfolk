@@ -140,24 +140,4 @@ proc sayPlan*(text: string): string =
   if line == "": return ""
   "say(" & toJson(line) & ")"
 
-proc memoryIntent*(m: InboxMessage): string =
-  ## Explicit memory command from the message's leading verb: "remember"
-  ## (also correct/update), "forget" or "recall"; else "". Mutation needs
-  ## command authority; ordinary chat never reaches a memory write.
-  let words = m.text.strip.toLowerAscii.split({' ', ',', ':', '!', '.', '?'})
-  if words.len == 0 or m.authority == "none" or m.actor.len != 36: return ""
-  let lead = words[0]
-  let mutation = lead in ["remember", "correct", "forget"] or
-    (lead == "update" and words.len > 1 and words[1] in ["memory", "your"])
-  if mutation and not m.mayCommand: return ""
-  if lead in ["remember", "correct", "update"] and mutation: return "remember"
-  if lead == "forget": return "forget"
-  if lead == "recall" or (words.len > 3 and words[0..2] == @["what", "do", "you"] and words[3] == "remember"):
-    return "recall"
-  ""
-
-proc memoryAccess*(intent: string): string =
-  ## The single mutation exposed to the model for an explicit intent.
-  if intent in ["remember", "forget"]: intent else: ""
-
 proc eventHeader*(session, id: string): string = session & ":" & id

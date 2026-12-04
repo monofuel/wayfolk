@@ -168,38 +168,32 @@ public final class RemoteInboxTests {
         var outageResponses = new AtomicInteger();
         var serviceRestored = new AtomicBoolean();
         var model = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 4);
-        model.createContext("/v1/chat/completions", exchange -> {
-            try (exchange) {
-                String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-                if (body.contains("stale request")) failure.set("cold start interpreted old inbox traffic");
-                if (body.contains(GOAL) && !serviceRestored.get()) {
-                    outageResponses.incrementAndGet();
-                    exchange.sendResponseHeaders(503, -1);
-                    return;
-                }
-                if (body.contains(GOAL)) craftDecisions.incrementAndGet();
-                var decision = JsonParser.parseString(body.contains(GOAL)
-                    ? "{\"choice\":\"craft_items\",\"items\":[{\"item\":\"crafting_table\",\"count\":1}]}"
-                    : "{\"choice\":\"chat\",\"items\":[]}").getAsJsonObject();
-                var fields = JsonParser.parseString(body).getAsJsonObject().getAsJsonObject("response_format")
-                    .getAsJsonObject("json_schema").getAsJsonObject("schema").getAsJsonObject("properties");
-                if (fields.has("name")) decision.addProperty("name", "");
-                if (fields.has("structure")) decision.add("structure", com.google.gson.JsonNull.INSTANCE);
-                var message = new JsonObject();
-                message.addProperty("content", decision.toString());
-                respond(exchange, "{\"choices\":[{\"message\":" + message + "}]}");
-            }
-        });
         model.createContext("/v1/responses", exchange -> {
             try (exchange) {
                 String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                if (body.contains("stale request")) failure.set("cold start interpreted old inbox traffic");
+                if (body.contains(GOAL)) {
+                    if (!serviceRestored.get()) {
+                        outageResponses.incrementAndGet();
+                        exchange.sendResponseHeaders(503, -1);
+                        return;
+                    }
+                    craftDecisions.incrementAndGet();
+                    respond(exchange, """
+                        {"output":[{"type":"function_call","name":"game_action","call_id":"craft-turn",
+                        "arguments":"{\\"action\\":\\"craft_items\\",\\"items\\":[{\\"item\\":\\"crafting_table\\",\\"count\\":1}]}"}]}
+                        """);
+                    return;
+                }
                 String line = PUBLIC;
                 if (body.contains(REFERENCE_QUESTION)) {
                     var request = JsonParser.parseString(body).getAsJsonObject();
                     var tools = request.getAsJsonArray("tools");
-                    if (tools == null || tools.size() != 1
-                            || !tools.get(0).getAsJsonObject().get("name").getAsString().equals("lookup_minecraft_fact")) {
-                        failure.set("remote chat must see the Minecraft reference, not server world tools");
+                    var names = new java.util.HashSet<String>();
+                    if (tools != null) for (var tool : tools) names.add(tool.getAsJsonObject().get("name").getAsString());
+                    if (!names.containsAll(java.util.Set.of("lookup_minecraft_fact", "game_action"))
+                            || !java.util.Set.of("lookup_minecraft_fact", "game_action", "recall_memory", "remember_fact", "forget_fact").containsAll(names)) {
+                        failure.set("remote chat offered a tool outside the reference, supported actions or remote memory");
                     } else {
                         var input = request.getAsJsonArray("input");
                         var last = input.get(input.size() - 1).getAsJsonObject();
