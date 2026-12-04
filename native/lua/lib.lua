@@ -311,10 +311,10 @@ function jobs.confirmTemporary(x, y, z, block)
   memory.set("__job", record)
 end
 
-function jobs.confirmExcavation(x, y, z, replacement)
+function jobs.confirmExcavation(x, y, z, replacement, supply)
   if not current or not current.job then return end
   local record = jobRecord()
-  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z, replacement = replacement}
+  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z, replacement = replacement, supply = supply}
   record.pending = nil
   memory.set("__job", record)
 end

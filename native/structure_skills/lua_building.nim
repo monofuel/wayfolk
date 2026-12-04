@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
-  ./[blueprint, building, survey]
+  ./[blueprint, building, road_materials, survey]
 
 proc footprint(L: PState, index: cint): Footprint =
   ## Decode the four world-coordinate edges used by the existing site records.
@@ -194,6 +194,17 @@ proc luaBestShellStand(L: PState): cint {.cdecl.} =
   L.pushinteger(bestScore)
   2
 
+proc luaRoadSoil(L: PState): cint {.cdecl.} =
+  L.pushbool(pathSoil(L.toString(1)))
+  1
+
+proc luaRoadNeed(L: PState): cint {.cdecl.} =
+  let read = RoadSurface(material: L.textField(1, "block"), actual: L.textField(2, "block"),
+    slabType: L.textField(2, "slabType"), double: L.boolField(1, "double"),
+    sharedStep: L.toBool(4), waterlogged: L.boolField(2, "waterlogged"))
+  L.pushRecord(roadNeed(read, L.toString(3)))
+  1
+
 proc registerBuilding*(L: PState) =
   ## Expose building geometry without moving or placing from the native planner.
   L.register("nativeHousePlan", luaHousePlan)
@@ -207,6 +218,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeHouseComplete", luaShellComplete)
   L.register("nativeReplaceableBuildingSite", luaReplaceableSite)
   L.register("nativeSurveyBuilding", luaSurveyBuilding)
+  L.register("nativeRoadSoil", luaRoadSoil)
+  L.register("nativeRoadNeed", luaRoadNeed)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)

@@ -793,10 +793,15 @@ function refillPits(pits)
       local site=Site.new()
       if not site:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+3,p.z+2) then return false end
       jobs.intent({kind="restore excavated surface",x=p.x,y=p.y,z=p.z})
-      local placed=placeAt(site,p.x,p.y,p.z,"^"..replacement.."$")
+      local options
+      if p.supply then
+        options=storage.materialPlacement(p.supply)
+        if not options then jobs.intent(nil);return false end
+      end
+      local placed=placeAt(site,p.x,p.y,p.z,"^"..replacement.."$",options)
       if not placed then
         for feet=p.y,p.y+2 do
-          if placeFurniture(site,p.x,p.y,p.z,"^"..replacement.."$",feet) then placed=true; break end
+          if placeFurniture(site,p.x,p.y,p.z,"^"..replacement.."$",feet,nil,options) then placed=true; break end
         end
       end
       jobs.intent(nil)
@@ -3001,7 +3006,8 @@ function storage.materialReserve(item)
 end
 
 -- Inspect the exact ordinary slot again after walking and aiming.
-function storage.shellPlacement(supply)
+function storage.materialPlacement(supply)
+  if not supply then return false end
   local seen=inspectInventory()
   if not seen or not seen.items then return false end
   local slot=plainSlot(seen,supply.item)
@@ -3009,14 +3015,7 @@ function storage.shellPlacement(supply)
   return {slot=slot,verify=function()
     local fresh=inspectInventory()
     if not fresh or not fresh.items or storage.materialReserve(supply.item)>supply.reserved then return false end
-    local ordinary,matched=0,false
-    for _,stack in ipairs(fresh.items) do
-      if stack.item==supply.item and stack.custom==false then
-        ordinary=ordinary+stack.count
-        if stack.slot==slot then matched=true end
-      end
-    end
-    return matched and ordinary>supply.held
+    return nativeMaterialSlotReady(fresh.items,supply,slot)
   end}
 end
 
@@ -3395,7 +3394,7 @@ function settlement.gradeBlocker(road,floor)
   return nil,kept
 end
 
-local function rememberBuildingSupply(entry,field,item,saveBuilding)
+function storage.rememberMaterials(entry,field,item,saveBuilding)
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local carried=crafting.plainCount(item)
   if carried==nil then return nil,'ordinary building inventory is unavailable' end
@@ -3429,7 +3428,7 @@ function storage.acquireMaterials(supply,wanted)
   return storage.withdrawLoadedOrdinary(item,missing,supply.reserved-supply.held,reservationStillHolds,move)
 end
 
-local function buildingRecipe(output,ingredient,count)
+function crafting.materialRecipe(output,ingredient,count)
   local observation,why=lookupRecipe(output,{ingredient})
   if not observation or observation.complete==false or observation.remainders_reported~=true then
     return nil,nil,why or 'cannot inspect the building recipe for '..crafting.label(output)
@@ -3444,7 +3443,7 @@ local function buildingRecipe(output,ingredient,count)
   return observation,units
 end
 
-local function craftBuildingMaterial(observation,output,count,supply,required,otherUse)
+function crafting.makeMaterials(observation,output,count,supply,required,otherUse)
   local item=supply.item
   local plan,why=crafting.choose(observation,count,{[item]=required},output,true)
   if not plan or plan.incomplete or #plan.missing>0 then return false,why or 'the building recipe is incomplete' end
@@ -3458,13 +3457,32 @@ local function craftBuildingMaterial(observation,output,count,supply,required,ot
   return crafting.make(output,target,plan,{},nil,nil,floor,true)
 end
 
+function crafting.preparePlanks(entry,plan,wanted,save,current)
+  local source,why=current,nil
+  if not source then source,why=storage.rememberMaterials(entry,plan.field,plan.planks,save) end
+  if not source then return nil,why end
+  local missing;missing,why=storage.acquireMaterials(source,wanted)
+  if missing==nil then return nil,why end
+  if missing==0 then return source end
+  local recipe,logs,why=crafting.materialRecipe(plan.planks,plan.ingredient,missing)
+  if not recipe then return nil,why end
+  local input;input,why=storage.rememberMaterials(entry,plan.logField,plan.ingredient,save)
+  if not input then return nil,why end
+  local short;short,why=storage.acquireMaterials(input,logs)
+  if short==nil then return nil,why end
+  if short>0 then return nil,why or ('need '..short..' more ordinary '..crafting.label(plan.ingredient)) end
+  local made;made,why=crafting.makeMaterials(recipe,plan.planks,missing,input,logs,0)
+  if not made then return nil,why end
+  return source
+end
+
 -- Reuse the observed recipes and ordinary loaded stock for the accepted shell.
 function settlement.buildingMaterials(site,entry,saveBuilding)
   local plan=entry.plan
   local needed=nativeMissingShellBlocks(plan,site.cells)
   local shell=plan.material or plan.planks
   local timber=shell:match('_planks$')~=nil
-  local supply,why=rememberBuildingSupply(entry,'shellSupply',shell,saveBuilding)
+  local supply,why=storage.rememberMaterials(entry,'shellSupply',shell,saveBuilding)
   if not supply then return false,why end
   local remaining;remaining,why=storage.acquireMaterials(supply,needed)
   if remaining==nil then return false,why end
@@ -3476,49 +3494,33 @@ function settlement.buildingMaterials(site,entry,saveBuilding)
   local door=site:get(plan.doorX,plan.floorY+1,plan.doorZ)
   local doorRecipe,doorSupply
   if not (door and door:match('_door$')) then
-    doorSupply,why=rememberBuildingSupply(entry,'doorSupply',plan.door,saveBuilding)
+    doorSupply,why=storage.rememberMaterials(entry,'doorSupply',plan.door,saveBuilding)
     if not doorSupply then return false,why end
     local missing;missing,why=storage.acquireMaterials(doorSupply,1)
     if missing==nil then return false,why end
     if missing>0 then
-      doorRecipe,doorUnits,why=buildingRecipe(plan.door,material,1)
+      doorRecipe,doorUnits,why=crafting.materialRecipe(plan.door,material,1)
       if not doorRecipe then return false,why end
       -- Record the observed station before walking to a distant supply chest.
       findCraftingTable()
     end
   end
 
-  local function preparePlanks(planks,field,logField,wanted,current)
-    if wanted==0 then return true end
-    local source,why=current,nil
-    if not source then source,why=rememberBuildingSupply(entry,field,planks,saveBuilding) end
-    if not source then return false,why end
-    local missing;missing,why=storage.acquireMaterials(source,wanted)
-    if missing==nil then return false,why end
-    if missing==0 then return true end
-    local ingredient=planks==material and plan.log or planks:gsub('_planks$','_log')
-    local recipe,logs,why=buildingRecipe(planks,ingredient,missing)
-    if not recipe then return false,why end
-    local logSupply;logSupply,why=rememberBuildingSupply(entry,logField,ingredient,saveBuilding)
-    if not logSupply then return false,why end
-    local short;short,why=storage.acquireMaterials(logSupply,logs)
-    if short==nil then return false,why end
-    if short>0 then return false,why or ('need '..short..' more ordinary '..crafting.label(ingredient)..' for the building') end
-    return craftBuildingMaterial(recipe,planks,missing,logSupply,logs,0)
-  end
-
   local plankScaffold=countItem('^dirt$')<3 and 3 or 0
-  if timber and shell~=material then
-    local ready,reason=preparePlanks(shell,'shellSupply','logSupply',needed,supply)
-    if not ready then return false,reason end
+  if timber and shell~=material and needed>0 then
+    local shellPlan={planks=shell,ingredient=shell:gsub('_planks$','_log'),field='shellSupply',logField='logSupply'}
+    local ready,why=crafting.preparePlanks(entry,shellPlan,needed,saveBuilding,supply)
+    if not ready then return false,why end
   end
   local retained=shell==material and needed or 0
-  local ready,reason=preparePlanks(material,'joinerySupply','joineryLogSupply',retained+doorUnits+plankScaffold,
-    shell==material and supply or nil)
-  if not ready then return false,reason end
+  local woodSupply
+  if retained+doorUnits+plankScaffold>0 then
+    local joinery={planks=material,ingredient=plan.log,field='joinerySupply',logField='joineryLogSupply'}
+    woodSupply,why=crafting.preparePlanks(entry,joinery,retained+doorUnits+plankScaffold,saveBuilding,shell==material and supply or nil)
+    if not woodSupply then return false,why end
+  end
   if doorRecipe then
-    local woodSupply=shell==material and supply or entry.joinerySupply
-    return craftBuildingMaterial(doorRecipe,plan.door,1,woodSupply,doorUnits,retained+plankScaffold)
+    return crafting.makeMaterials(doorRecipe,plan.door,1,woodSupply,doorUnits,retained+plankScaffold)
   end
   return true
 end

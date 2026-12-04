@@ -263,7 +263,7 @@ function buildBlueprint(site, cells, spots, floorY, supply)
               placementFrom(site, ex, ey, ez, c.x, c.y, c.z) then
             local options
             if supply then
-              options=storage.shellPlacement(supply)
+              options=storage.materialPlacement(supply)
               if not options then comeDown(site,pillar);return false end
             end
             if placeAt(site, c.x, c.y, c.z, c.item, options) then
@@ -1818,7 +1818,7 @@ function settlement.buildShell(entry)
   local doorOptions
   local currentDoor=site:get(entry.plan.doorX,entry.plan.floorY+1,entry.plan.doorZ)
   if entry.doorSupply and not (currentDoor and currentDoor:match('_door$')) then
-    doorOptions=storage.shellPlacement(entry.doorSupply)
+    doorOptions=storage.materialPlacement(entry.doorSupply)
     if not doorOptions then return false,"no ordinary door is available to place" end
   end
   if not placeDoor(site, entry.plan, doorOptions) then return false, "building door is unfinished" end
@@ -2311,9 +2311,7 @@ function settlement.needsRecessing()
   return false
 end
 
-local function pathSoil(block)
-  return block == "grass_block" or block == "dirt" or block == "podzol"
-end
+local pathSoil=nativeRoadSoil
 
 local function roadClearance(block)
   return replaceableSite(block) or block=="wall_torch" or block and block:match("_wall_sign$")~=nil
@@ -2872,7 +2870,7 @@ function settlement.planRoad(destination, repair)
   return road
 end
 
-local function recessRoadTile(site,node,raised)
+local function recessRoadTile(site,node,raised,supply)
   local above=site:get(node.x,node.y+1,node.z) or "air"
   local old=node.block:gsub("_slab$","_planks")
   if site:get(node.x,node.y,node.z)==node.block and roadClearance(above) and above~="snow" then return true end
@@ -2930,6 +2928,8 @@ local function recessRoadTile(site,node,raised)
   local ground,reason=inspectBlock(node.x,node.y,node.z)
   if not ground then return false,reason end
   if ground.block~=node.block then
+    local options=storage.materialPlacement(supply)
+    if not options or not options.verify(options.slot) then return false,"need an ordinary slab to restore the road surface" end
     if ground.block~="air" and ground.block~="snow" then
       if not naturalFloor(ground.block) and ground.block~="dirt_path" then return false,"road replacement would remove an unexpected block" end
       local tool=(pathSoil(ground.block) or ground.block=="dirt_path" or ground.block=="gravel" or ground.block=="sand" or ground.block=="snow_block") and "shovel" or "pickaxe"
@@ -2942,13 +2942,13 @@ local function recessRoadTile(site,node,raised)
       local opened=inspectBlock(node.x,node.y,node.z)
       if not opened or opened.block~="air" then jobs.intent(nil); return false,"road floor opening was not confirmed" end
     end
-    jobs.confirmExcavation(node.x,node.y,node.z,node.block)
+    jobs.confirmExcavation(node.x,node.y,node.z,node.block,supply)
     jobs.intent({kind="restore road surface",x=node.x,y=node.y,z=node.z})
     site:set(node.x,node.y,node.z,nil)
     site:set(node.x,node.y+1,node.z,above~="air" and above or nil)
-    if not placeAt(site,node.x,node.y,node.z,"^"..node.block.."$") then
+    if not placeAt(site,node.x,node.y,node.z,"^"..node.block.."$",options) then
       jobs.intent(nil)
-      if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block}}) then return false,"cannot restore the owned road opening" end
+      if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block,supply=supply}}) then return false,"cannot restore the owned road opening" end
     end
     jobs.forgetExcavation(node.x..","..node.y..","..node.z)
     jobs.intent(nil)
@@ -3092,7 +3092,7 @@ end
 -- Complete a persisted full slab between the lower and upper half-height
 -- walking surfaces. A confirmed double slab survives retries without spending
 -- another item; only the actual top-face survival click performs placement.
-local function completeRoadStep(node)
+local function completeRoadStep(node,supply)
   if distanceTo(node.x,node.z)>20 and not goTo(node.x+0.5,node.z+0.5,3,1200) then
     return false,"cannot approach the road half-step"
   end
@@ -3107,19 +3107,22 @@ local function completeRoadStep(node)
         not bodyOverlaps(me.x,me.y,me.z,node.x,node.y,node.z) then reached=true; break end
   end
   if not reached then return false,"cannot stand beside the road half-step" end
-  local slot=toHotbar("^"..node.block.."$")
-  if slot==nil then return false,"need another slab for the road half-step" end
+  local options=storage.materialPlacement(supply)
+  if not options then return false,"need another ordinary slab for the road half-step" end
+  local slot=options.slot
   sneak(true)
   coroutine.yield()
-  if not waitUntil(function()
+  local function aim()
     selectSlot(slot)
     lookAt(node.x+0.5,node.y+0.49,node.z+0.5,PLACE_EYE_HEIGHT)
     return lookingAt(node.x,node.y,node.z) and me.look.face==1
-  end,30) then sneak(false); return false,"cannot reach the top of the road half-step" end
+  end
+  if not waitUntil(aim,30) then sneak(false); return false,"cannot reach the top of the road half-step" end
   seen,reason=inspectBlock(node.x,node.y,node.z)
   if not seen then sneak(false); return false,reason end
   if seen.block==node.block and seen.slabType=="double" then sneak(false); return true end
   if seen.block~=node.block or seen.slabType~="bottom" or seen.waterlogged then sneak(false); return false,"the road half-step changed before placement" end
+  if not options.verify(slot) or not waitUntil(aim,5) then sneak(false);return false,"the ordinary road slab changed before placement" end
   jobs.intent({kind="complete road half-step",x=node.x,y=node.y,z=node.z})
   use()
   waitTicks(2)
@@ -3129,6 +3132,22 @@ local function completeRoadStep(node)
   if not seen or seen.block~=node.block or seen.slabType~="double" then return false,reason or "the road half-step was not confirmed" end
   jobs.checkpoint({phase="finishing road half-steps"})
   return true
+end
+
+local function prepareRoadSlabs(road,needed,save)
+  local supply,why=storage.rememberMaterials(road,"slabSupply",road.block,save)
+  if not supply then return false,why end
+  local missing;missing,why=storage.acquireMaterials(supply,needed)
+  if missing==nil then return false,why end
+  if missing==0 then return true end
+  local planks=road.block:gsub("_slab$","_planks")
+  local recipe,plankCount,why=crafting.materialRecipe(road.block,planks,missing)
+  if not recipe then return false,why end
+  findCraftingTable()
+  local inputs={planks=planks,ingredient=planks:gsub("_planks$","_log"),field="slabPlanks",logField="slabLogs"}
+  local wood;wood,why=crafting.preparePlanks(road,inputs,plankCount,save)
+  if not wood then return false,why end
+  return crafting.makeMaterials(recipe,road.block,missing,wood,plankCount,0)
 end
 
 function settlement.buildRoad(destination,repairNetwork)
@@ -3208,37 +3227,23 @@ function settlement.buildRoad(destination,repairNetwork)
     if not observed then return false,"road terrain is unavailable" end
     local seen={block=observed[1] and observed[1].block or "air"}
     if node.double and seen.block==node.block then
-      local state,reason=inspectBlock(node.x,node.y,node.z)
-      if not state then return false,reason end
-      if state.slabType=="bottom" and protectedSteps[node.x..","..node.y..","..node.z] then return false,"a shared road step changed; preserving its surface"
-      elseif state.slabType=="bottom" then needed=needed+1
-      elseif state.slabType~="double" or state.waterlogged then return false,"a planned half-step has changed" end
-    elseif seen.block ~= node.block then
-      if node.block == "dirt_path" then
-        if not pathSoil(seen.block) then return false, "planned path soil has changed" end
-        needsShovel = true
-      elseif node.block == road.block and node.block:match("_slab$") then
-        if not replaceableSite(seen.block) and not naturalFloor(seen.block) and seen.block~="dirt_path" then return false, "planned road cell is occupied" end
-        needed = needed + (node.double and 2 or 1)
-      else return false, "existing road or natural support has changed" end
+      seen,reason=inspectBlock(node.x,node.y,node.z)
+      if not seen then return false,reason end
     end
+    local demand=nativeRoadNeed(node,seen,road.block,protectedSteps[node.x..","..node.y..","..node.z]==true)
+    if demand.reason~="" then return false,demand.reason end
+    needed=needed+demand.slabs
+    needsShovel=needsShovel or demand.shovel
   end
   if needsShovel then
     local ok
     ok, reason = ensureTool("shovel")
     if not ok then return false, reason end
   end
-  if needed > countItem("^" .. road.block .. "$") then storage.fetch("wood", "^" .. road.block .. "$", needed - countItem("^" .. road.block .. "$")) end
-  if needed > countItem("^" .. road.block .. "$") then
-    log("road supply batch: "..#nodes.." cells, "..needed.." missing slabs, "..countItem("^"..road.block.."$").." carried")
-    local planks=road.block:gsub("_slab$","_planks")
-    local plankCount=3*math.ceil((needed-countItem("^"..road.block.."$"))/6)
-    storage.fetch("wood","^"..planks.."$",math.max(0,plankCount-countItem("^"..planks.."$")))
-    if countItem("^"..planks.."$")<plankCount then
-      storage.fetch("wood","^"..planks:gsub("_planks$","_log").."$",math.ceil((plankCount-countItem("^"..planks.."$"))/4))
-      if not craftUpTo(planks,plankCount) then return false,"need more wood for road slabs" end
-    end
-    if not craftUpTo(road.block, needed) then return false, "need more wood for the road" end
+  if needed>0 then
+    local ok
+    ok,reason=prepareRoadSlabs(road,needed,saveRoad)
+    if not ok then return false,reason end
   end
   road.state = "building"
   saveRoad(road)
@@ -3250,10 +3255,10 @@ function settlement.buildRoad(destination,repairNetwork)
     local seen = site:get(node.x, node.y, node.z)
     if node.block:match("_slab$") then
       local ok
-      ok,reason=recessRoadTile(site,node,road.raised)
+      ok,reason=recessRoadTile(site,node,road.raised,road.slabSupply)
       if not ok then return false,reason end
       if node.double and not protectedSteps[node.x..","..node.y..","..node.z] then
-        ok,reason=completeRoadStep(node)
+        ok,reason=completeRoadStep(node,road.slabSupply)
         if not ok then return false,reason end
       end
     elseif seen ~= node.block then
@@ -3305,6 +3310,7 @@ function settlement.buildRoad(destination,repairNetwork)
   road.state = "complete"
   road.width=2
   road.raised=nil
+  road.slabSupply,road.slabPlanks,road.slabLogs=nil,nil,nil
   saveRoad(road)
   log("road complete: "..road.id..", both lanes walked")
   return true
