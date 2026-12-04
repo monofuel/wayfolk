@@ -1,7 +1,7 @@
 ## Stable conversation jobs and checkpoint records.
 
 import
-  std/[options, tables],
+  std/[options, strutils, tables],
   jsony,
   ../[game_actions, modelwire]
 
@@ -9,6 +9,14 @@ type
   ChatContext* = object
     player*, activity*, recipient*, detail*: string
     referenceOnly*, memoryOnly*: bool
+
+  ChatTranscript* = object
+    messages*: seq[ConversationItem]
+    legacyText*: Option[string]
+
+  OfferedActions* = object
+    available*: bool
+    descriptions*: OrderedTable[string, string]
 
   JobKind* = enum
     jkChat, jkStop
@@ -18,7 +26,7 @@ type
     folk*: string
     systemPrompt*: string
     context*: ChatContext
-    transcript*: string
+    transcript*: ChatTranscript
     allowQuestions*: bool
     requireObservation*: bool
     ## Only memory tools are offered and executed; no world observation exists.
@@ -33,7 +41,7 @@ type
     actionSlots*: int
     speakerAt*: string
     storageKey*: string
-    agentActions*: string
+    agentActions*: OfferedActions
     ## Monotonic nanoseconds when the reply was queued; zero when unknown.
     queuedAt*: int64
 
@@ -74,9 +82,10 @@ type
     storageTurns*: seq[StorageTurn]
 
 proc newHook*(job: var Job) =
-  ## Preserve the defaults from checkpoints predating the question budget.
+  ## Preserve defaults for fields absent from older chat checkpoints.
   job.allowQuestions = true
   job.actionSlots = 16
+  job.transcript.legacyText = some("")
 
 proc dumpHook*(text: var string, messages: ToolExchangeMessages) =
   ## Keep the checkpoint's original JSON string field for older runtimes.
@@ -87,3 +96,28 @@ proc parseHook*(text: string, offset: var int, messages: var ToolExchangeMessage
   var encoded: string
   parseHook(text, offset, encoded)
   messages.entries = fromJson(encoded, seq[ConversationItem])
+
+proc parseHook*(input: string, offset: var int, transcript: var ChatTranscript) =
+  ## Read older checkpoint messages while retaining the supported plain-text form.
+  var body: string
+  input.parseHook(offset, body)
+  if body.startsWith("["):
+    transcript = ChatTranscript(messages: fromJson(body, seq[ConversationItem]))
+  else:
+    transcript = ChatTranscript(legacyText: some(body))
+
+proc dumpHook*(output: var string, transcript: ChatTranscript) =
+  ## Preserve the existing checkpoint field while keeping messages typed in memory.
+  if transcript.legacyText.isSome: output.dumpHook(transcript.legacyText.get())
+  else: output.dumpHook(toJson(transcript.messages))
+
+proc parseHook*(input: string, offset: var int, actions: var OfferedActions) =
+  ## Read the action map from an older checkpoint only when it was offered.
+  var body: string
+  input.parseHook(offset, body)
+  actions = if body == "": OfferedActions()
+    else: OfferedActions(available: true, descriptions: fromJson(body, OrderedTable[string, string]))
+
+proc dumpHook*(output: var string, actions: OfferedActions) =
+  ## Keep the established distinction between no action tool and an empty map.
+  output.dumpHook(if actions.available: toJson(actions.descriptions) else: "")

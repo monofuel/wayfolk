@@ -130,7 +130,7 @@ proc agentTurn(bot, goal, key: string, m = InboxMessage()): folks.StorageTurn =
   let turnKey = "agent:remote:" & key
   folks.reply(bot, "", goal, includeStatus = false, storageKey = turnKey,
     recipient = m.recipient, actor = m.actor, speaker = m.sender, canEditMemory = m.mayCommand,
-    agentActions = toJson(RemoteActions.toOrderedTable()), captureAction = true, actionSlots = MaxCraftOutputs)
+    agentActions = folks.OfferedActions(available: true, descriptions: RemoteActions.toOrderedTable()), captureAction = true, actionSlots = MaxCraftOutputs)
   while not stopRequested:
     if folks.workerFault() != "": raise newException(IOError, "the model worker stopped")
     for turn in folks.pollStorageTurns():

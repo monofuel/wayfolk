@@ -90,10 +90,8 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     selectedAction: var Option[GameAction], memoryWriteAttempted: var bool): string =
   ## Request a chat reply and retain its complete context and raw response.
   let
-    companion = job.agentActions != "" and not job.captureAction
-    agentActions = if job.agentActions != "":
-      fromJson(job.agentActions, OrderedTable[string, string])
-      else: initOrderedTable[string, string]()
+    companion = job.agentActions.available and not job.captureAction
+    agentActions = job.agentActions.descriptions
   var tools = if companion: chattools.definitions()
     elif job.memoryOnly: @[]
     elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
@@ -113,10 +111,10 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
       elif job.requireObservation: "required" else: "none")),
     input: some(@[message("system", ChatPrompt)]))
   body.input.get().add message("user", "Game-supplied conversation context: " & toJson(job.context))
-  if job.transcript.startsWith("["):
-    body.input.get().add replyInput(job)
+  if job.transcript.legacyText.isSome:
+    body.input.get().add message("user", job.transcript.legacyText.get())
   else:
-    body.input.get().add message("user", job.transcript)
+    body.input.get().add replyInput(job)
   let reasoning = if cfg.reasoning != "": cfg.reasoning
     elif not job.requireObservation: "none"
     else: ""

@@ -1,6 +1,7 @@
 import
-  std/[json, monotimes, net, os, strutils, tempfiles, times],
-  folks
+  std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
+  jsony,
+  folks, folks/state
 from policy import nil
 
 const
@@ -126,6 +127,24 @@ proc restorePreviousPolicy() =
   doAssert restored["events"].len == 1 and restored["events"][0]["kind"].getStr == "ekAgentReply"
   doAssert restored["agentChats"].len == 1 and restored["agentChats"]["agent:16"]["text"].getStr == "Keep this reply route"
 
+proc restorePreviousChatJobs() =
+  ## Decode older prompt/action strings once and emit the same checkpoint fields.
+  let legacy = fromJson("""{"transcript":"An older prompt","agentActions":""}""", Job)
+  doAssert legacy.transcript.legacyText == some("An older prompt")
+  doAssert not legacy.agentActions.available
+  doAssert parseJson(toJson(legacy))["transcript"].getStr == "An older prompt"
+  let empty = fromJson("""{"transcript":"[]","agentActions":"{}"}""", Job)
+  doAssert empty.transcript.legacyText.isNone and empty.transcript.messages.len == 0
+  doAssert empty.agentActions.available and empty.agentActions.descriptions.len == 0
+  let record = """{"transcript":"[{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":\"Take a walk\"}]}]","agentActions":"{\"walk\":\"Walk to a block\"}"}"""
+  let restored = fromJson(record, Job)
+  doAssert restored.transcript.messages.len == 1
+  doAssert restored.agentActions.descriptions["walk"] == "Walk to a block"
+  let roundTrip = parseJson(toJson(restored))
+  for key in ["transcript", "agentActions"]:
+    doAssert parseJson(roundTrip[key].getStr) == parseJson(parseJson(record)[key].getStr)
+
 when isMainModule:
   main()
   restorePreviousPolicy()
+  restorePreviousChatJobs()

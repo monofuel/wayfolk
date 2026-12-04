@@ -6,7 +6,7 @@ import
   chattools, game_actions, memories, modelconfig, modelgate, modelwire,
   folks/[exchange, state]
 
-export FolkReply, StorageTurn, ChatState, newHook, dumpHook, parseHook
+export FolkReply, OfferedActions, StorageTurn, ChatState, newHook, dumpHook, parseHook
 
 const
   DefaultReasoning = ""
@@ -55,7 +55,7 @@ proc publishReply(reply: FolkReply) =
 
 proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
   ## Add completed replies to queued context without pulling in future human messages.
-  let original = fromJson(job.transcript, seq[ConversationItem])
+  let original = job.transcript.messages
   let prior = original.len - (if job.message != "" and original.len > 0: 1 else: 0)
   result = original[0..<prior]
   {.cast(gcsafe).}:
@@ -73,7 +73,7 @@ proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
   result.add original[prior..<original.len]
   if result.len > HistoryLines + 1:
     result = result[result.len-HistoryLines-1..^1]
-  if job.agentActions != "":
+  if job.agentActions.available:
     var history: seq[ToolExchange]
     {.cast(gcsafe).}:
       withLock stateLock:
@@ -324,7 +324,7 @@ proc restoreConversation*(folk, recipient: string, lines: seq[string]) =
 
 proc reply*(name, hint: string, message = "", includeStatus = true, requireObservation = false,
     recipient = "", actor = "", memoryAccess = "", speaker = "", displayName = "", speakerAt = "",
-    memoryOnly = false, referenceOnly = false, storageKey = "", agentActions = "", canEditMemory = false,
+    memoryOnly = false, referenceOnly = false, storageKey = "", agentActions = OfferedActions(), canEditMemory = false,
     captureAction = false, actionSlots = 16) =
   ## Answer a specific human message with optional verified activity context.
   ## `memoryOnly` offers only the memory tools to callers without world access.
@@ -388,7 +388,7 @@ proc reply*(name, hint: string, message = "", includeStatus = true, requireObser
       captureAction:captureAction, actionSlots:actionSlots,
       canEditMemory:canEditMemory,
       allowQuestions:includeStatus or not recentQuestion, requireObservation:requireObservation,queuedAt:getMonoTime().ticks,
-      transcript: toJson(input))
+      transcript: ChatTranscript(messages: input))
   jobs.send(job)
 
 proc storagePlannerRunning*(): bool =

@@ -249,6 +249,19 @@ proc luaReply(L: PState): cint {.cdecl.} =
   except CatchableError:
     discard
 
+proc readOfferedActions(L: PState, index: cint): folks.OfferedActions =
+  ## Read the game's action descriptions directly from its Lua table.
+  let index = L.absIndex(index)
+  let top = L.gettop()
+  defer: L.settop(top)
+  result.available = true
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) != TSTRING or L.kind(-1) != TSTRING:
+      raise newException(ValueError, "action names and descriptions must be strings")
+    result.descriptions[L.toString(-2)] = L.toString(-1)
+    L.pop()
+
 proc luaAgentTurn(L: PState): cint {.cdecl.} =
   ## Enqueue one agent turn bound to the authenticated pending chat.
   if not folks.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool(): return 0
@@ -260,8 +273,8 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
       key.len > 128 or hint.len > 4096 or key in cur.pending or cur.pending.len >= 16 or
       L.kind(4)!=TTABLE:
     return 1
-  let offered = $L.toJson(4)
-  if offered.len>16_384: return 1
+  let offered = L.readOfferedActions(4)
+  if toJson(offered.descriptions).len > 16_384: return 1
   let chats = cur.memory{"pending_chats"}
   if chats == nil or chats.kind != JArray: return 1
   for chat in chats:
@@ -276,7 +289,7 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
         canEditMemory = ownership.validUuid(actor),
         speakerAt = (if observed.isNil or observed.kind!=JObject: "" else: $observed),
         speaker = chat{"sender"}.getStr, displayName = cur.memory{"display_name"}.getStr,
-        storageKey = key, agentActions = (if offered == "[]": "{}" else: offered))
+        storageKey = key, agentActions = offered)
     except CatchableError:
       return 1
     cur.pending.add key
@@ -299,8 +312,8 @@ proc luaPilotGoal(L: PState): cint {.cdecl.} =
       not key.startsWith("agent:pilot:") or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
       goal.len notin 1..1000 or context.len > 16384 or L.kind(4) != TTABLE:
     return 1
-  let actions = $L.toJson(4)
-  if actions.len > 16384: return 1
+  let actions = L.readOfferedActions(4)
+  if toJson(actions.descriptions).len > 16_384: return 1
   try:
     folks.reply(cur.name, context, goal, includeStatus = false, storageKey = key,
       agentActions = actions, captureAction = true, actionSlots = 8)
