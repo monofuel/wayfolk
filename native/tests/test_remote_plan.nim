@@ -1,7 +1,10 @@
-import std/[json, unittest]
-import remoteplan
+import
+  std/[json, unittest],
+  remoteplan, storage_skills,
+  observations/queries
 
 proc remember(history, boundary, receipt: JsonNode) =
+  ## Preserve the actual call and result at the continuation boundary.
   history.add %*{"call": boundary["call"], "receipt": receipt}
 
 suite "Wayfolk remote Lua":
@@ -26,7 +29,7 @@ suite "Wayfolk remote Lua":
       {"item":"spruce_log","count":3,"custom":false},
       {"item":"spruce_log","count":20,"custom":true}]})
     let gather = nextRemote(program, history)
-    check gather["step"] == %*{"skill":"gather_wood","item":"spruce_log","count":5}
+    check gather["step"] == %*{"skill":"gather_wood","item":"spruce_log","count":5,"destination":"wood"}
     history.remember(gather, %*{"ok":false, "reason":"the chest is full"})
     check nextRemote(program, history) == %*{"done":true,"reason":"the chest is full"}
     history[1]["receipt"] = %*{"ok":true,"count":5}
@@ -48,7 +51,7 @@ suite "Wayfolk remote Lua":
 
   test "runaway scripts and invalid calls fail before the next action":
     for source in ["while true do end", "gather_wood('oak',0,'wood')",
-        "gather_wood('spruce',8,'personal')", "observe('someone else')",
+        "gather_wood('spruce',8,' ')", "observe('someone else')",
         "walk_to(0/0,64,0)", "say('/op player')", "error({})", ""]:
       expect ValueError: discard nextRemote(source, newJArray())
     let bounded = "for i=1,9 do observe() end"
@@ -56,6 +59,19 @@ suite "Wayfolk remote Lua":
     for i in 1..8:
       history.remember(nextRemote(bounded, history), %*{"ok":true})
     expect ValueError: discard nextRemote(bounded, history)
+
+  test "craft and wood preserve an explicit loaded chest title":
+    let ordinary = nextRemote("gather_wood('spruce', 8)", newJArray())
+    check not ordinary["step"].hasKey("destination")
+    for source in ["gather_wood('spruce', 8, 'Timber Drop')", "craft('chest', 1, 'Timber Drop')"]:
+      check nextRemote(source, newJArray())["step"]["destination"].getStr() == "Timber Drop"
+    let
+      ordinaryChest = BlockPosition(x: 2, y: 64)
+      namedChest = BlockPosition(x: 26, y: 64)
+      chests = @[ObservedChest(cell: ordinaryChest), ObservedChest(cell: namedChest, labels: @["Timber Drop"])]
+    check chestDestinations(chests, 0.5, 64, 0.5, "Wood", "") == @[ordinaryChest, namedChest]
+    check chestDestinations(chests, 0.5, 64, 0.5, "Wood", "Timber Drop chest") == @[namedChest]
+    check chestDestinations(chests, 0.5, 64, 0.5, "Wood", "Other").len == 0
 
   test "mining and structure calls carry exact validated arguments":
     let mined = nextRemote("mine('diamond', 3)", newJArray())

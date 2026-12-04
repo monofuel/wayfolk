@@ -3,7 +3,8 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, lua53, lua_values, structure_skills, terrain_skills, tree_skills
+  crafting_skills, lua53, lua_values, storage_skills, structure_skills, terrain_skills, tree_skills,
+  observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -298,6 +299,34 @@ proc luaStructureGeometry(L: PState): cint {.cdecl.} =
     L.pushstring(error.msg)
     return 2
 
+proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
+  ## Rank actual loaded chests without requiring registration or a remembered inventory.
+  let
+    position = L.absIndex(2)
+    x = L.numberField(position, "x")
+    y = L.numberField(position, "y")
+    z = L.numberField(position, "z")
+  var observed: seq[ObservedChest]
+  L.pushnil()
+  while L.next(1) != 0:
+    let chest = L.absIndex(-1)
+    let cell = L.cellAt(chest)
+    var entry = ObservedChest(cell: BlockPosition(x: cell.x, y: cell.y, z: cell.z))
+    if L.getfield(chest, "labels") == TTABLE:
+      let labels = L.absIndex(-1)
+      L.pushnil()
+      while L.next(labels) != 0:
+        if L.kind(-1) == TSTRING: entry.labels.add L.toString(-1)
+        L.pop()
+    L.pop(2)
+    observed.add entry
+  let ordered = chestDestinations(observed, x, y, z, L.toString(3), L.toString(4))
+  L.createtable(ordered.len.cint, 0)
+  for i, cell in ordered:
+    L.pushCell(TreeCell(x: cell.x, y: cell.y, z: cell.z))
+    L.seti(-2, i + 1)
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -315,4 +344,5 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeStructureGeometry", luaStructureGeometry)
+  L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
   L.register("chooseHomesteadChore", luaHomesteadChore)

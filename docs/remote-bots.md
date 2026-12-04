@@ -141,9 +141,10 @@ end
 return deliver("spruce", 8)
 ```
 
-- `gather_wood(species, count, "wood")` delivers 1–64 collected logs of a
-  supported species to known shared Wood storage. It preserves pre-existing
-  carried stock and may retain extra logs from completing a whole tree.
+- `gather_wood(species, count[, chestLabel])` delivers 1–64 collected logs of a
+  supported species. With a label it delivers to that chest. With no label it
+  prefers Wood and can use an ordinary chest with space. It preserves carried
+  stock and may retain extra logs from completing a whole tree.
 - `craft(item, count)` makes the exact quantity of an ordinary item and
   reports how many reached the shared destination for that item category.
 - `walk_to(x, y, z)` uses the companion's bounded Minecraft pathfinding and

@@ -2421,9 +2421,10 @@ end
 -- One bounded useful harvest. The original carried plain logs and custom
 -- stacks remain separate; transfers commit absolute stored counts so a reload
 -- or interrupted delivery cannot cut another batch or claim the same logs twice.
-local function prepareWoodSaplings()
-  local count=0
-  for _,chest in ipairs(storage.chests("wood")) do
+local function prepareWoodSaplings(chests)
+  local count=countItem("_sapling$")+countItem("^mangrove_propagule$")
+  for _,chest in ipairs(chests) do
+    if count>=12 then break end
     local seen=inspectBlock(chest.x,chest.y,chest.z)
     for _,stack in ipairs(seen and seen.items or {}) do
       if stack.custom==false and type(stack.slot)=="number" and
@@ -2452,12 +2453,17 @@ local function woodRequestJob(request)
   request.wood=request.wood or {phase="preparing",original={},yield={},stored={}}
   saveRequest(request)
   local work=request.wood
+  local destinationName=request.destination or (request.exactWood and request.exactWood.destination)
   if work.phase=="preparing" then
     jobs.checkpoint({phase="checking an axe, saplings and wood storage"})
-    if #storage.chests("wood")==0 or #storage.chests("tools")==0 then storage.discoverLabels() end
+    local destinations,why=storage.destinations("wood",destinationName)
+    if not destinations then return blocked(why or "I couldn't inspect loaded chests") end
+    if #destinations==0 then
+      return blocked(destinationName and "I couldn't find a loaded chest labeled "..destinationName or "there is no loaded chest for the logs")
+    end
+    if #storage.chests("tools")==0 then storage.discoverLabels() end
     storage.discoverFarms()
-    if #storage.chests("wood")==0 then return blocked("I couldn't find usable shared Wood storage nearby") end
-    if not ensureAxe(storage.chests("wood")[1]) then return blocked("I need a usable axe from shared supplies") end
+    if not ensureAxe(destinations[1]) then return blocked("I couldn't find or craft a usable axe") end
     if not tools.observe() then return blocked("I couldn't inspect my carried supplies") end
     for _,s in ipairs(inventory) do
       if s.item:match("_sapling$") or s.item=="mangrove_propagule" then
@@ -2465,11 +2471,13 @@ local function woodRequestJob(request)
         if not meta or meta.custom~=false then return blocked("I need to keep the protected or unreadable carried saplings untouched") end
       end
     end
-    local prepared=prepareWoodSaplings()
-    local why
-    if prepared==0 and not forestry.pendingCut() then return blocked(why or "I need plain saplings from shared supplies to replant the trees") end
+    local prepared=countItem("_sapling$")+countItem("^mangrove_propagule$")
+    if prepared==0 and not forestry.pendingCut() then
+      prepared=prepareWoodSaplings(storage.destinations("wood") or {})
+      if prepared==0 then return blocked("I couldn't find saplings to replant the trees") end
+    end
     local destination
-    for _,chest in ipairs(storage.chests("wood")) do
+    for _,chest in ipairs(destinations) do
       local seen=inspectBlock(chest.x,chest.y,chest.z)
       local space=seen and seen.items and type(seen.containerSlots)=="number" and #seen.items<seen.containerSlots
       for _,s in ipairs(seen and seen.items or {}) do
@@ -2477,7 +2485,7 @@ local function woodRequestJob(request)
       end
       if space and approachContainer(chest.x,chest.y,chest.z,600) then destination=chest;break end
     end
-    if not destination then return blocked("the known Wood chests are full, unreadable or unreachable") end
+    if not destination then return blocked("I couldn't reach a destination chest with room for logs") end
     if not tools.observe() then return blocked("I couldn't inspect carried logs before harvesting") end
     for _,s in ipairs(inventory) do
       if s.item:match("_log$") then
@@ -2507,9 +2515,13 @@ local function woodRequestJob(request)
     if not found and next(work.yield)==nil then return blocked(why or "I couldn't find a safe reachable tree to harvest") end
   end
   jobs.checkpoint({phase="storing harvested logs"})
+  local destinations,why
+  if destinationName and work.anchor then destinations={work.anchor}
+  else destinations,why=storage.destinations("wood",destinationName) end
+  if not destinations then return blocked(why or "I couldn't inspect the destination chest") end
   for _,item in ipairs(sortedKeys(work.yield)) do
     local need=work.yield[item]-(work.stored[item] or 0)
-    for _,chest in ipairs(storage.chests("wood")) do
+    for _,chest in ipairs(destinations) do
       if need<=0 then break end
       local seen=inspectBlock(chest.x,chest.y,chest.z)
       local space=seen and seen.items and type(seen.containerSlots)=="number" and #seen.items<seen.containerSlots
@@ -2532,7 +2544,7 @@ local function woodRequestJob(request)
         end
       end
     end
-    if need>0 then return blocked("I couldn't store all harvested logs in the known Wood chests") end
+    if need>0 then return blocked("I couldn't store all harvested logs in the destination chest") end
   end
   forestry.settle(work.pass,4)
   local due,waiting,why=forestry.debt()
@@ -2540,14 +2552,14 @@ local function woodRequestJob(request)
   local delivered=0
   for _,count in pairs(work.stored) do delivered=delivered+count end
   if request.exactWood and delivered<request.exactWood.count then
-    return blocked("I confirmed "..delivered.." of "..request.exactWood.count.." collected "..request.exactWood.item.." in Wood storage")
+    return blocked("I confirmed "..delivered.." of "..request.exactWood.count.." collected "..request.exactWood.item.." stored in the destination chest")
   end
-  if delivered==0 then work.phase="harvesting";saveRequest(request);return blocked("no harvested logs were confirmed in shared storage") end
+  if delivered==0 then work.phase="harvesting";saveRequest(request);return blocked("no harvested logs were confirmed in the destination chest") end
   if (((memory.get("forestry_ledger") or {}).total or {}).felled or 0)<=work.felledBefore then
     work.phase="harvesting";saveRequest(request);return blocked("I haven't verified felling a new tree yet")
   end
   request.status,request.delivered,request.error,request.retryAt,request.blockedAt="done",delivered,nil,nil,nil
-  local notice="I stored "..delivered.." logs in shared Wood storage and finished replanting."
+  local notice="I stored "..delivered.." logs in "..(destinationName or "the destination").." chest and finished replanting."
   work.phase="complete";saveRequest(request);say(notice)
   return true
 end

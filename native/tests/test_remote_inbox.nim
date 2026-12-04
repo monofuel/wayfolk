@@ -76,7 +76,9 @@ suite "remote inbox":
 
   test "legacy wood adapter and say":
     check woodPlan(fromJson("""{"items":[{"item":"spruce_log","count":8}],"malformed":0}""",
-      ActionArguments)) == "gather_wood(\"spruce\", 8, \"wood\")"
+      ActionArguments)) == "gather_wood(\"spruce\", 8)"
+    check woodPlan(fromJson("""{"name":"Timber Drop","items":[{"item":"spruce_log","count":8}]}""",
+      ActionArguments)) == "gather_wood(\"spruce\", 8, \"Timber Drop\")"
     check woodPlan(fromJson("""{"items":[{"item":"stone","count":8}],"malformed":0}""", ActionArguments)) == ""
     check sayPlan("hi\n\"there\"") == "say(\"hi \\\"there\\\"\")"
     check sayPlan(repeat('x', 400)).len < 220

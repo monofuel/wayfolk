@@ -51,7 +51,7 @@ wayfolk-remote serve STATE
 """
   RemoteActions = [
     ("craft_items", "Craft the exact item IDs and quantities. If the player names a destination chest, use its exact label as the name."),
-    ("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage."),
+    ("gather_wood", "Collect the exact log species and quantity. Use the actual chest label when the player names a destination."),
     ("mine_ore", "Mine fresh requested drops such as diamond or raw_iron and store them. Default to eight only if the player omitted the count."),
     ("build_structure", "Build the requested shape at the original site, using its dimensions and one material. An unspecified pyramid has a 5 by 5 base and height 3.")]
 

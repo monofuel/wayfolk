@@ -5595,5 +5595,5 @@ function goalSkills.remotePartial(step,request)
     local output=request.outputs[1]
     return {skill=step.skill,item=step.item,count=output.delivered,destination=step.destination or storage.category(step.item) or "inbox",ok=false}
   end
-  return {skill=step.skill,item=step.item,count=((request.wood or {}).stored or {})[step.item] or 0,destination="wood",ok=false}
+  return {skill=step.skill,item=step.item,count=((request.wood or {}).stored or {})[step.item] or 0,destination=step.destination or "wood",ok=false}
 end

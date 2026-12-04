@@ -118,29 +118,31 @@ proc coordinate(value: JsonNode): float64 =
     raise newException(ValueError, "walk_to needs numeric Minecraft coordinates")
   value.getFloat()
 
+proc chestLabel(value: JsonNode): string =
+  ## Read an optional destination when the caller explicitly supplies one.
+  let label = value.requireText("the destination must be a chest label", 160)
+  result = label.strip()
+  if result.len == 0 or label.find({'\x00'..'\x1f', '\x7f'}) >= 0:
+    raise newException(ValueError, "the chest label is empty or invalid")
+
 proc decodeCall(skill: RemoteSkill, values: JsonNode): SkillCall =
   ## Decode a previously unseen call using the shared gameplay shape checks.
   let argc = values.len - 1
   result = SkillCall(skill: skill, arguments: values)
   case skill
   of rsWood, rsCraft, rsMine:
-    if (skill == rsWood and argc != 3) or (skill == rsCraft and argc notin [2, 3]) or
+    if (skill in {rsWood, rsCraft} and argc notin [2, 3]) or
         (skill == rsMine and argc != 2):
       raise newException(ValueError, "expected item or species, integer count and any supported destination")
     result.count = values[2].integer(1..64, "skill count must be an integer from 1 to 64")
     if skill == rsWood:
       let species = values[1].requireText("expected a vanilla tree species", 12)
-      let destination = values[3].requireText("expected Wood storage", 5)
-      if species notin WoodSpecies or destination.toLowerAscii() != "wood":
-        raise newException(ValueError, "expected a vanilla tree species and Wood storage")
+      if species notin WoodSpecies:
+        raise newException(ValueError, "expected a vanilla tree species")
       result.item = species & "_log"
     else:
       result.item = values[1].requireItem()
-      if argc == 3:
-        let destination = values[3].requireText("the destination must be a chest label", 160)
-        if destination.strip().len == 0 or destination.find( {'\x00'..'\x1f', '\x7f'} ) >= 0:
-          raise newException(ValueError, "the chest label is empty or invalid")
-        result.destination = some(destination)
+    if argc == 3: result.destination = some(values[3].chestLabel())
   of rsBuild:
     if argc notin [5, 8]:
       raise newException(ValueError, "build_structure needs shape, width, height, depth and material, optionally with x, y, z")

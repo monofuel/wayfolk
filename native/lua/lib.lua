@@ -586,14 +586,14 @@ function remoteRuntime(runRequest, loadRequest)
     if not batch.request then
       local id = (memory.get("request_sequence") or 0) + 1
       memory.set("request_sequence", id)
-      memory.set("requests", {{id=id, kind="wood", status="queued", exactWood=step}})
+      memory.set("requests", {{id=id, kind="wood", status="queued", exactWood=step, destination=step.destination}})
       batch.request = id
       save(batch)
     end
     runRequest({id=batch.request})
     local request = assert(loadRequest(batch.request))
     local count = ((request.wood or {}).stored or {})[step.item] or 0
-    return {skill=step.skill, item=step.item, count=count, destination="wood",
+    return {skill=step.skill, item=step.item, count=count, destination=step.destination or "wood",
       ok=request.status=="done" and count==step.count, reason=request.error}
   end
 
@@ -2188,38 +2188,7 @@ function goalSkills.portalObsidian(request,needed)
   return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')
 end
 
--- Both request formats use the same confirmed, guarded storage action. Read
--- the saved absolute delivery count after each receipt, including a partial.
-local function craftDestinations(category,name)
-  local view,why=worldResult(query.chestDestinations())
-  if not view then return nil,why end
-  local title=(name or storage.labels[category]):lower()
-  local shortName=name and title:match("^(.+) chest$")
-  local ranked={}
-  for _,chest in ipairs(view.chests) do
-    local rank=2
-    for _,label in ipairs(chest.labels) do
-      local actual=label:lower()
-      if actual==title then rank=0;break end
-      if actual==shortName then rank=1 end
-    end
-    if not name or rank<2 then
-      ranked[#ranked+1]={cell={x=chest.x,y=chest.y,z=chest.z},rank=rank,
-        distance=(chest.x+0.5-me.x)^2+(chest.y-me.y)^2+(chest.z+0.5-me.z)^2}
-    end
-  end
-  table.sort(ranked,function(a,b)
-    if a.rank~=b.rank then return a.rank<b.rank end
-    return a.distance<b.distance
-  end)
-  if name and #ranked>0 and ranked[1].rank==0 then
-    while ranked[#ranked].rank~=0 do ranked[#ranked]=nil end
-  end
-  local chests={}
-  for _,candidate in ipairs(ranked) do chests[#chests+1]=candidate.cell end
-  return chests
-end
-
+-- Read the saved absolute delivery count after each guarded transfer receipt.
 local function deliverOrdinary(request,index,item,limit,available,loadRequest)
   local function deliveredOutput(value) return index and value.outputs[index] or value end
   local output=deliveredOutput(request)
@@ -2228,7 +2197,7 @@ local function deliverOrdinary(request,index,item,limit,available,loadRequest)
   local goal=(output.delivered or 0)+limit
   local destinations
   if index then
-    destinations,reason=craftDestinations(category,request.destination)
+    destinations,reason=storage.destinations(category,request.destination)
     if not destinations then return request,reason end
     if #destinations==0 then
       return request,request.destination and "I couldn't find a loaded chest labeled "..request.destination
@@ -4397,6 +4366,12 @@ end
 
 -- Shared stock observations and staged workshop supplies.
 storage = {}
+
+function storage.destinations(category,name)
+  local view,why=worldResult(query.chestDestinations())
+  if not view then return nil,why end
+  return nativeChestDestinationOrder(view.chests,me,storage.labels[category],name or "")
+end
 
 function storage.furnaceFuelUnits(item)
   local units=({coal=8,charcoal=8,stick=0.5,lava_bucket=100,blaze_rod=12})[item]

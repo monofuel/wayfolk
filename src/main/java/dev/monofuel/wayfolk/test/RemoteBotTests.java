@@ -38,7 +38,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class RemoteBotTests {
     private static final String BOT = "RemoteForester";
-    private static final String GOAL = "Gather eight spruce logs and put them in Wood storage";
+    private static final String GOAL = "Gather eight spruce logs and put them in the Timber Drop chest";
 
     @GameTest(template="empty16", timeoutTicks=4500, batch="remote")
     public static void remoteControllerDeliversEightSpruceLogsAcrossReconnect(GameTestHelper helper) throws Exception {
@@ -46,14 +46,17 @@ public class RemoteBotTests {
         extendDryArena(helper);
         var server = helper.getLevel().getServer();
         var wood = new BlockPos(3, 1, 7);
+        var other = new BlockPos(3, 1, 5);
         var tools = new BlockPos(5, 1, 7);
         helper.setBlock(wood, Blocks.CHEST);
+        helper.setBlock(other, Blocks.CHEST);
         helper.setBlock(tools, Blocks.CHEST);
-        NewOwnerWoodTests.label(helper, wood, "Wood");
+        NewOwnerWoodTests.label(helper, wood, "Timber Drop");
+        NewOwnerWoodTests.label(helper, other, "Wood");
         NewOwnerWoodTests.label(helper, tools, "Tools");
         var woodChest = (Container) helper.getBlockEntity(wood);
-        woodChest.setItem(0, new ItemStack(Items.SPRUCE_SAPLING, 6));
         woodChest.setItem(1, new ItemStack(Items.SPRUCE_LOG, 3));
+        ((Container) helper.getBlockEntity(other)).setItem(0, new ItemStack(Items.SPRUCE_LOG, 2));
         ((Container) helper.getBlockEntity(tools)).setItem(0, new ItemStack(Items.IRON_AXE));
         spruce(helper, 12, 3);
         spruce(helper, 12, 11);
@@ -71,6 +74,8 @@ public class RemoteBotTests {
         helper.assertTrue(folk != null, "dedicated remote bot was not spawned");
         var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 4)));
         folk.teleportTo(helper.getLevel(), start.x, start.y, start.z, 0, 0);
+        folk.getInventory().setItem(0, new ItemStack(Items.IRON_AXE));
+        folk.getInventory().setItem(1, new ItemStack(Items.SPRUCE_SAPLING, 6));
         folk.getInventory().setItem(4, new ItemStack(Items.SPRUCE_LOG, 5));
         var named = new ItemStack(Items.SPRUCE_LOG, 2);
         named.setHoverName(Component.literal("Keep these logs"));
@@ -92,9 +97,13 @@ public class RemoteBotTests {
                 var reply = result.join();
                 helper.assertTrue("done".equals(reply.get("state").getAsString()), reply.toString());
                 var transfer = reply.getAsJsonArray("results").get(0).getAsJsonObject();
+                int timberCount = WayfolkTests.stored(helper, wood, Items.SPRUCE_LOG);
+                int otherCount = WayfolkTests.stored(helper, other, Items.SPRUCE_LOG);
                 helper.assertTrue(transfer.get("count").getAsInt() == 8 && "spruce_log".equals(transfer.get("item").getAsString())
-                    && "wood".equals(transfer.get("destination").getAsString()), "delivery receipt disagrees with the goal");
-                helper.assertTrue(WayfolkTests.stored(helper, wood, Items.SPRUCE_LOG) == 11, "Wood chest must contain its original 3 plus exactly 8");
+                    && "Timber Drop".equals(transfer.get("destination").getAsString()),
+                    "delivery disagrees with the goal: " + transfer + "; Timber Drop=" + timberCount + ", Wood=" + otherCount);
+                helper.assertTrue(timberCount == 11, "Timber Drop must contain its original 3 plus exactly 8");
+                helper.assertTrue(otherCount == 2, "the adjacent Wood chest changed");
                 helper.assertTrue(WayfolkTests.count(BOT, Items.SPRUCE_LOG) == 7
                     && folk.getInventory().items.stream().anyMatch(item -> item.is(Items.SPRUCE_LOG)
                     && item.hasCustomHoverName() && item.getCount() == 2), "pre-existing carried stock changed");
@@ -167,7 +176,7 @@ public class RemoteBotTests {
                 require(prompt.contains("game_action"), "reference did not offer the shared game action tool");
                 byte[] answer = """
                     {"output":[{"type":"function_call","call_id":"wood-turn","name":"game_action",
-                    "arguments":"{\\"action\\":\\"gather_wood\\",\\"items\\":[{\\"item\\":\\"spruce_log\\",\\"count\\":8}]}"}]}
+                    "arguments":"{\\"action\\":\\"gather_wood\\",\\"name\\":\\"Timber Drop\\",\\"items\\":[{\\"item\\":\\"spruce_log\\",\\"count\\":8}]}"}]}
                     """.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, answer.length);

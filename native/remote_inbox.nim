@@ -125,12 +125,13 @@ proc structurePlan*(details: ActionArguments): string =
   "build_structure(" & toJson(shape) & ", " & $width & ", " & $height & ", " & $depth & ", " & toJson(material) & ")"
 
 proc woodPlan*(details: ActionArguments): string =
-  ## Legacy exact wood adapter.
+  ## Compose the exact wood request and preserve its optional chest label.
   if details.items.len != 1 or details.malformed != 0: return ""
   let item = details.items[0].item
   let count = details.items[0].count
   if item notin WoodLogs or count notin 1..MaxCraftCount: return ""
-  "gather_wood(" & toJson(item[0..^5]) & ", " & $count & ", \"wood\")"
+  let destination = if details.name == "": "" else: ", " & toJson(details.name)
+  "gather_wood(" & toJson(item[0..^5]) & ", " & $count & destination & ")"
 
 proc sayPlan*(text: string): string =
   ## Quote one short Minecraft chat line. The server chooses the route.
