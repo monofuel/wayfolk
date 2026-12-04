@@ -3,7 +3,7 @@
 import
   std/[options, sets, strutils],
   jsony,
-  game_actions
+  game_actions, structure_skills, tree_skills
 
 type
   InboxMessage* = object
@@ -33,11 +33,8 @@ const
   MaxLine* = 256
   MaxSay* = 200
   MaxCraftOutputs* = 4
-  MaxCraftCount* = 64
   Authorities* = ["unowned", "owner", "delegate", "none"]
   ControlWords = ["stop", "stay", "cancel"]
-  WoodLogs* = ["oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
-    "dark_oak_log", "mangrove_log", "cherry_log"]
 
 proc absorb*(inbox: var InboxCursor, session: string, entries: openArray[InboxWireEntry]): Absorbed =
   ## Advance the durable cursor without replaying chat from a new session.
@@ -85,11 +82,6 @@ proc remember*(history: var seq[ConversationLine], recipient, line: string) =
   history.add ConversationLine(recipient: recipient, line: line[0 ..< min(line.len, MaxLine)])
   while history.len > MaxHistory: history.delete(0)
 
-proc ordinaryItem*(item: string): bool =
-  ## Check the short registry spelling used by the remote controller's skill calls.
-  item.len in 1..64 and item.allCharsInSet({'a'..'z', '0'..'9', '_'}) and
-    not item.startsWith('_') and not item.endsWith('_')
-
 proc itemPlan(details: ActionArguments, skill: string): tuple[lua: string, accepted, rejected: seq[string]] =
   ## Do not submit a subset when any requested output is invalid.
   var seen: HashSet[string]
@@ -97,7 +89,7 @@ proc itemPlan(details: ActionArguments, skill: string): tuple[lua: string, accep
   for entry in details.items:
     let item = entry.item.toLowerAscii
     let count = entry.count
-    if not item.ordinaryItem or count notin 1..MaxCraftCount or item in seen or
+    if not item.shortItemId or count notin 1..MaxRequestedCount or item in seen or
         result.accepted.len >= MaxCraftOutputs:
       result.rejected.add item
       continue
@@ -123,19 +115,18 @@ proc structurePlan*(details: ActionArguments): string =
     return ""
   let spec = details.structure.get
   let (shape, width, height, depth) = (spec.shape, spec.width, spec.height, spec.depth)
-  if shape notin ["pyramid", "wall", "platform"]: return ""
   let material = details.items[0].item
-  if not material.ordinaryItem or width notin 1..9 or height notin 1..5 or depth notin 1..9: return ""
+  if not material.shortItemId or spec.structureProblem != "": return ""
   "build_structure(" & toJson(shape) & ", " & $width & ", " & $height & ", " & $depth & ", " & toJson(material) & ")"
 
 proc woodPlan*(details: ActionArguments): string =
   ## Compose the exact wood request and preserve its optional chest label.
   if details.items.len != 1 or details.malformed != 0: return ""
-  let item = details.items[0].item
+  let species = logSpecies(details.items[0].item)
   let count = details.items[0].count
-  if item notin WoodLogs or count notin 1..MaxCraftCount: return ""
+  if species == "" or count notin 1..MaxRequestedCount: return ""
   let destination = if details.name == "": "" else: ", " & toJson(details.name)
-  "gather_wood(" & toJson(item[0..^5]) & ", " & $count & destination & ")"
+  "gather_wood(" & toJson(species) & ", " & $count & destination & ")"
 
 proc sayPlan*(text: string): string =
   ## Quote one short Minecraft chat line. The server chooses the route.

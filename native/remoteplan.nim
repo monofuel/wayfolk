@@ -3,12 +3,11 @@
 import
   std/[json, options, strutils],
   jsony,
-  lua53, remote_wire, structure_skills, wire_fields
+  game_actions, lua53, remote_wire, structure_skills, tree_skills, wire_fields
 
 const
   MaxRemoteScript* = 8_192
   MaxRemoteCalls = 8
-  WoodSpecies = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry"]
   Boundary = "Wayfolk skill boundary"
 
 type
@@ -174,14 +173,18 @@ proc requireText(value: RemoteArgument, label: string, maxLength: int): string =
 proc requireItem(value: RemoteArgument): string =
   ## Recognize an exact plain Minecraft item ID passed by a controller.
   result = value.requireText("expected an ordinary item ID", 96)
-  if result == "air" or not result.allCharsInSet({'a'..'z', '0'..'9', '_'}):
+  if result == "air" or not result.shortItemId(96):
     raise newException(ValueError, "expected an ordinary item ID")
 
-proc integer(value: RemoteArgument, allowed: Slice[int], label: string): int =
-  ## Require an integer with the supported bounds of the shared skill.
-  if value.kind != integerArgument or value.whole notin allowed:
-    raise newException(ValueError, label)
+proc integer(value: RemoteArgument, label: string): int =
+  ## Read the integral representation before the shared skill checks its domain bounds.
+  if value.kind != integerArgument: raise newException(ValueError, label)
   value.whole
+
+proc integer(value: RemoteArgument, allowed: Slice[int], label: string): int =
+  ## Require the bounded value needed by a coordinate or item-count argument.
+  result = value.integer(label)
+  if result notin allowed: raise newException(ValueError, label)
 
 proc coordinate(value: RemoteArgument): float64 =
   ## Retain a fractional walk target within the finite game coordinate range.
@@ -208,12 +211,12 @@ proc decodeCall(skill: RemoteSkill, values: seq[RemoteArgument]): SkillCall =
     if (skill in {rsWood, rsCraft} and argc notin [2, 3]) or
         (skill == rsMine and argc != 2):
       raise newException(ValueError, "expected item or species, integer count and any supported destination")
-    result.count = values[2].integer(1..64, "skill count must be an integer from 1 to 64")
+    result.count = values[2].integer(1..MaxRequestedCount, "skill count must be an integer from 1 to " & $MaxRequestedCount)
     if skill == rsWood:
       let species = values[1].requireText("expected a vanilla tree species", 12)
-      if species notin WoodSpecies:
-        raise newException(ValueError, "expected a vanilla tree species")
       result.item = species & "_log"
+      if result.item.logSpecies == "":
+        raise newException(ValueError, "expected a vanilla tree species")
     else:
       result.item = values[1].requireItem()
     if argc == 3: result.destination = some(values[3].chestLabel())
@@ -222,8 +225,8 @@ proc decodeCall(skill: RemoteSkill, values: seq[RemoteArgument]): SkillCall =
       raise newException(ValueError, "build_structure needs shape, width, height, depth and material, optionally with x, y, z")
     let dimensions = "build_structure needs integer width, height and depth"
     result.shape = StructureSpec(shape: values[1].requireText("expected a structure shape", 9),
-      width: values[2].integer(1..9, dimensions), height: values[3].integer(1..9, dimensions),
-      depth: values[4].integer(1..9, dimensions))
+      width: values[2].integer(dimensions), height: values[3].integer(dimensions),
+      depth: values[4].integer(dimensions))
     let problem = structureProblem(result.shape)
     if problem != "": raise newException(ValueError, problem)
     result.material = values[5].requireItem()

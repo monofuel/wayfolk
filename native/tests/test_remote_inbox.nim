@@ -89,3 +89,11 @@ suite "remote inbox":
     check history.len == MaxHistory
     check history[^1].recipient == "p-uuid"
     check eventHeader("s1", "42") == "s1:42"
+
+  test "controller uses the shared structure geometry":
+    let details = fromJson("""{"items":[{"item":"cobblestone","count":1}],
+      "structure":{"shape":"pyramid","width":5,"depth":5,"height":3}}""", ActionArguments)
+    check structurePlan(details) == "build_structure(\"pyramid\", 5, 3, 5, \"cobblestone\")"
+    var invalid = details
+    invalid.structure.get().depth = 4
+    check structurePlan(invalid) == ""

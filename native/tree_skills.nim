@@ -28,8 +28,15 @@ type
     reason*: string
 
 const
+  NaturalTreeSpecies = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry"]
   UnknownNeighbour = "The neighbouring trunk cells could not be observed."
   NearbyConstruction = "neighbouring logs look built"
+
+proc logSpecies*(item: string): string =
+  ## Return the vanilla natural tree species for a matching full log ID.
+  if item.endsWith("_log"):
+    let species = item[0..^5]
+    if species in NaturalTreeSpecies: return species
 
 proc trunkFootprint*(base: TreeCell, log: string, neighbours: array[8, string]): TreeFootprint =
   ## Recognize one rooted column or a complete two-by-two from eight block observations.

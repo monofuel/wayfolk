@@ -32,6 +32,10 @@ type
 
 const MaxRequestedCount* = 64
 
+proc shortItemId*(item: string, maximum = 64): bool =
+  ## Validate the short form of a Minecraft item key before using the game registry.
+  item.len in 1..maximum and item.allCharsInSet({'a'..'z', '0'..'9', '_'})
+
 proc parseHook(input: string, offset: var int, name: var OptionalName) =
   ## An explicitly supplied name must be a string; absence means no named destination.
   eatSpace(input, offset)
@@ -63,6 +67,6 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   for entry in input.items:
     var item = entry.item.strip()
     if item.startsWith("minecraft:"): item = item[10..^1]
-    if item.len notin 1..64 or not item.allCharsInSet({'a'..'z', '0'..'9', '_'}) or entry.count notin 1..MaxRequestedCount:
+    if not item.shortItemId or entry.count notin 1..MaxRequestedCount:
       raise newException(ValueError, "invalid item or quantity")
     result.arguments.items.add RequestedItem(item: item, count: entry.count)
