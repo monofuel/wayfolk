@@ -1,7 +1,8 @@
 import
   std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
   curly, jsony, mummy,
-  mcport/mcp_core
+  mcport/mcp_core,
+  status_wire
 
 when not defined(useMalloc):
   {.error: "Dev MCP retains buffers after worker threads exit; build with useMalloc.".}
@@ -11,15 +12,28 @@ type
     request: string
     deadline: int64
     dispatched: bool
-  JournalItem = object
-    kind, payload: string
+  JournalKind = enum
+    journalEvent, journalProgress, journalGap, journalStop
 
-  JournalEvent = object
+  JournalItem = object
+    case kind: JournalKind
+    of journalEvent: payload: string
+    of journalProgress: work: WorkRecord
+    of journalGap: dropped: int
+    of journalStop: discard
+
+  JournalFrame[T] = object
     id, time: int64
     kind: string
     worldId: Option[string]
     generation: Option[int]
-    data: JsonNode
+    data: T
+
+  JournalEvent = JournalFrame[JsonNode]
+
+  JournalGap = object
+    dropped: int
+    refresh_required: bool
 
   ReplayedEvent = object
     sourceEventId: int64
@@ -28,22 +42,9 @@ type
     id, tool: string
     arguments: JsonNode
 
-  RuntimeIdentity = object
-    worldId: string
-    generation: Option[int]
-    devPaused: bool
-
   EventWait = object
     cursor: int64
     timeout_seconds: Option[int]
-
-  WorkRecord = object
-    owner, state, worldId: string
-    generation: int
-    expires: int64
-    issue, evidence: Option[string]
-    cursor, eventId: Option[int64]
-    verified: Option[bool]
 
   ToolArguments = object
     owner, worldId, trace, code: string
@@ -62,8 +63,8 @@ var
   pending: OrderedTable[string, Pending]
   responses: Table[string, string]
   events: seq[string]
-  cache = "{}"
-  progress = "{}"
+  cache: RuntimeStatus
+  progress: WorkStatus
   directory, journalError, listenerError: string
   sequence, eventSequence: int64
   waiters, listenerPort: int
@@ -117,39 +118,41 @@ proc writeJournal() =
     withLock stateLock:
       lost = droppedEvents
       droppedEvents = 0
-    let item = if lost > 0:
-      JournalItem(kind:"event", payload: $(%*{"kind":"event_gap","data":{"dropped":lost,"refresh_required":true}}))
-    else: journal.recv()
-    if item.kind == "stop": break
+    let item = if lost > 0: JournalItem(kind: journalGap, dropped: lost) else: journal.recv()
     try:
-      var payload = item.payload
-      if item.kind == "progress":
-        atomicFile(directory / "progress.json", item.payload)
-        let work = fromJson(item.payload, WorkRecord)
-        payload = $(%*{"kind":(if work.state == "working": "work_started" else: "work_completed"),
-          "data": fromJson(item.payload, JsonNode)})
-      block:
-        var id: int64
-        withLock stateLock:
-          id = eventSequence + 1
-        var event = fromJson(payload, JournalEvent)
-        event.id = id
-        event.time = getTime().toUnix
-        let line = toJson(event)
-        let path = directory / "events.jsonl"
-        if fileExists(path) and getFileSize(path) >= MaxJournalBytes:
-          moveFile(path, directory / "events.previous.jsonl")
-        var file = open(path, fmAppend)
-        try:
-          file.writeLine(line)
-          file.flushFile()
-          if fsync(file.getFileHandle()) != 0: raiseOSError(osLastError())
-        finally: file.close()
-        withLock stateLock:
-          eventSequence = id
-          event.recordReplay()
-          events.add line
-          if events.len > MaxEvents: events.delete(0)
+      var id: int64
+      withLock stateLock:
+        id = eventSequence + 1
+      let now = getTime().toUnix
+      var event: JournalEvent
+      let line = case item.kind
+        of journalEvent:
+          event = fromJson(item.payload, JournalEvent)
+          event.id = id
+          event.time = now
+          toJson(event)
+        of journalProgress:
+          atomicFile(directory / "progress.json", toJson(item.work))
+          let kind = if item.work.state == "working": "work_started" else: "work_completed"
+          toJson(JournalFrame[WorkRecord](id: id, time: now, kind: kind, data: item.work))
+        of journalGap:
+          let gap = JournalGap(dropped: item.dropped, refresh_required: true)
+          toJson(JournalFrame[JournalGap](id: id, time: now, kind: "event_gap", data: gap))
+        of journalStop: break
+      let path = directory / "events.jsonl"
+      if fileExists(path) and getFileSize(path) >= MaxJournalBytes:
+        moveFile(path, directory / "events.previous.jsonl")
+      var file = open(path, fmAppend)
+      try:
+        file.writeLine(line)
+        file.flushFile()
+        if fsync(file.getFileHandle()) != 0: raiseOSError(osLastError())
+      finally: file.close()
+      withLock stateLock:
+        eventSequence = id
+        if item.kind == journalEvent: event.recordReplay()
+        events.add line
+        if events.len > MaxEvents: events.delete(0)
     except CatchableError as e:
       withLock stateLock: journalError = e.msg
 
@@ -181,7 +184,8 @@ proc waitEvents(arguments: JsonNode): JsonNode =
             found.add fromJson(line, JsonNode)
             next = event.id
             if found.len >= 64: break
-        return %*{"ok":true,"cursor":next,"events":found,"stopping":stopping,"progress":parseJson(progress),"journal_error":copyString(journalError)}
+        return %*{"ok":true,"cursor":next,"events":found,"stopping":stopping,
+          "progress":fromJson(toJson(progress), JsonNode),"journal_error":copyString(journalError)}
     sleep(10)
 
 proc gameRequest(name: string, arguments: JsonNode): JsonNode =
@@ -212,13 +216,14 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
   case name
   of "status", "reload_status":
     withLock stateLock:
-      result = parseJson(cache)
-      result["listener_error"] = %copyString(listenerError)
-      result["journal_error"] = %copyString(journalError)
-      result["cursor"] = %eventSequence
-      result["pending"] = %pending.len
-      result["progress"] = parseJson(progress)
-      result["cacheAgeMs"] = %max(0'i64, (getTime().toUnixFloat * 1000).int64-result.getOrDefault("sampledAt").getBiggestInt)
+      var status = cache
+      status.listener_error = some(copyString(listenerError))
+      status.journal_error = some(copyString(journalError))
+      status.cursor = some(eventSequence)
+      status.pending = some(pending.len)
+      status.progress = some(progress)
+      status.cacheAgeMs = some(max(0'i64, (getTime().toUnixFloat * 1000).int64 - status.sampledAt.get(0)))
+      result = fromJson(toJson(status), JsonNode)
   of "wait_for_events": result = waitEvents(arguments)
   of "claim_work", "finish_work":
     var work = fromJson($arguments, WorkRecord)
@@ -228,10 +233,8 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
       if owner.len notin 1..128: return error("invalid_arguments", "owner required")
       if name == "claim_work" and work.issue.get("").len notin 1..4096:
         return error("invalid_arguments", "issue must contain 1..4096 characters")
-      let
-        previous = fromJson(progress, WorkRecord)
-        current = fromJson(cache, RuntimeIdentity)
-      if name == "claim_work" and current.devPaused:
+      let previous = progress.record.get(WorkRecord())
+      if name == "claim_work" and cache.devPaused.get(false):
         return error("paused", "player paused development")
       if previous.owner != "" and previous.owner != owner and previous.expires > getTime().toUnix:
         return error("writer_busy", previous.owner)
@@ -241,26 +244,24 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
         if work.evidence.get("").len notin 1..4096 or work.cursor.get(-1) notin 0..eventSequence:
           return error("invalid_arguments", "completion requires bounded evidence and a valid consumer cursor")
         work.issue = previous.issue
-      work.worldId = current.worldId
-      work.generation = current.generation.get(0)
+      work.worldId = cache.worldId.get("")
+      work.generation = cache.generation.get(0)
       work.owner = if name == "claim_work": owner else: ""
       work.expires = getTime().toUnix + 300
       work.state = if name == "claim_work": "working" else: "complete"
-      let saved = toJson(work)
-      if not journal.trySend(JournalItem(kind: "progress", payload: saved)):
+      if not journal.trySend(JournalItem(kind: journalProgress, work: work)):
         return error("journal_busy", "work record queue full")
-      progress = saved
-      result = %*{"ok":true,"progress":fromJson(saved, JsonNode)}
+      progress.record = some(work)
+      result = fromJson(toJson(WorkAccepted(ok: true, progress: work)), JsonNode)
   else:
     let input = fromJson($arguments, ToolArguments)
     withLock stateLock:
-      let current = fromJson(cache, RuntimeIdentity)
-      if current.worldId == "": return error("unavailable", "no active world")
-      if current.worldId != input.worldId or current.generation != input.generation:
+      if cache.worldId.get("") == "": return error("unavailable", "no active world")
+      if cache.worldId.get("") != input.worldId or cache.generation != input.generation:
         return error("stale_runtime", "refresh status")
       if name in ["eval_lua", "replay_message", "deploy_lua", "request_reload"]:
-        let lease = fromJson(progress, WorkRecord)
-        if current.devPaused: return error("paused", "player paused development")
+        let lease = progress.record.get(WorkRecord())
+        if cache.devPaused.get(false): return error("paused", "player paused development")
         if lease.owner == "" or lease.owner != input.owner or lease.expires <= getTime().toUnix:
           return error("writer_required", "claim or renew work before changing the world/runtime")
     if name == "read_chat_trace":
@@ -386,12 +387,13 @@ proc initializeService(path: string, port: int) =
     events.setLen(0)
     replayed.clear()
     droppedEvents = 0
-    progress = "{}"
-    cache = "{}"
+    progress = WorkStatus()
+    cache = RuntimeStatus()
     pending.clear()
     responses.clear()
     createDir(directory)
-    if fileExists(directory / "progress.json"): progress = readFile(directory / "progress.json")
+    if fileExists(directory / "progress.json"):
+      progress = readWorkStatus(readFile(directory / "progress.json"))
     for name in ["events.previous.jsonl", "events.jsonl"]:
       let path = directory / name
       if fileExists(path):
@@ -448,16 +450,16 @@ proc stopService*() =
     withLock stateLock:
       if listenerError == "": listener.close()
     joinThread(listenerThread)
-    journal.send(JournalItem(kind:"stop"))
+    journal.send(JournalItem(kind: journalStop))
     joinThread(journalThread)
     journal.close()
     journal = default(Channel[JournalItem])
     running = false
 
 proc updateCache*(text: string) =
-  ## Validate the fixed identity fields while preserving the full game status.
-  discard fromJson(text, RuntimeIdentity)
-  withLock stateLock: cache = text
+  ## Decode the game status once when the host publishes a new snapshot.
+  let status = fromJson(text, RuntimeStatus)
+  withLock stateLock: cache = status
 
 proc publishEvent*(text: string) =
   ## Queue a framed game event with a kind-specific payload.
@@ -465,7 +467,7 @@ proc publishEvent*(text: string) =
     raise newException(ValueError, "event kind is required")
   withLock stateLock:
     if stopping: return
-    if not journal.trySend(JournalItem(kind:"event", payload:text)):
+    if not journal.trySend(JournalItem(kind: journalEvent, payload: text)):
       inc droppedEvents
       journalError = "event journal queue full; refresh status"
 
@@ -496,4 +498,4 @@ proc eventById*(id: int): string =
 
 proc workRecord*(): string =
   ## Return a snapshot of the current work record without changing its lease.
-  withLock stateLock: result = copyString(progress)
+  withLock stateLock: result = toJson(progress)

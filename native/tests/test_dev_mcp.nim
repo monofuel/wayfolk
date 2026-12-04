@@ -32,7 +32,16 @@ proc call(name: string, args: JsonNode): JsonNode =
   parseJson(resultNode["content"][0]["text"].getStr)
 
 startService(directory, port)
-updateCache("{\"worldId\":\"world-one\",\"generation\":1,\"devPaused\":false}")
+let gameStatus = %*{
+  "worldId": "world-one", "generation": 1, "devPaused": false, "worldAvailable": true,
+  "tick": 120, "statusAgeMs": 50, "sampledAt": 1_790_000_000_000'i64,
+  "bridge": "headless fixture", "nativeReload": true, "nativeGeneration": 1,
+  "folks": [{"name": "Wayfarer", "identity": "Wayfarer", "id": 7, "x": 1.5, "y": 65.0, "z": -2.5, "health": 20.0}],
+  "players": [{"name": "Alice", "id": 8, "x": -1.5, "y": 65.0, "z": 4.5, "health": 19.0}],
+  "reload": {"requestId": "reload-1", "kind": "native", "phase": "committed", "generation": 1,
+    "nativeGeneration": 1, "luaGeneration": 2, "buildId": "native", "luaBuildId": "lua",
+    "reason": "", "elapsedMs": 17, "queuedRequestId": nil, "watcherError": ""}}
+updateCache($gameStatus)
 let initialized = rpc("initialize", %*{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}})
 doAssert initialized["id"].getStr.startsWith("test-")
 doAssert initialized["result"]["capabilities"].len == 1
@@ -42,7 +51,10 @@ doAssert curl.get(url, timeout = 1).code == 405
 doAssert curl.post(url, headers = @[("Origin","http://evil.example")], body = "{}", timeout = 1).code == 403
 curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
   body = rpcBody("tools/call", %*{"name":"wait_for_events","arguments":{"cursor":0,"timeout_seconds":5}}), timeout = 10)
-doAssert call("status", %*{})["worldId"].getStr == "world-one"
+let snapshot = call("status", %*{})
+for key, value in gameStatus:
+  doAssert snapshot[key] == value, "changed game status field: " & key
+doAssert snapshot["progress"] == %*{}
 publishEvent("{\"kind\":\"human_chat\",\"worldId\":\"world-one\",\"data\":{\"text\":\"please plant cane\"}}")
 let wake = parseJson(curl.waitForResponse().response.body)
 let wakeResult = parseJson(wake["result"]["content"][0]["text"].getStr)
@@ -78,11 +90,16 @@ doAssert takeRequest() == "", "expired mutation must never execute when game res
 doAssert call("finish_work", %*{"owner":"test","cursor":1,"verified":false,"evidence":"reload"})["error"].getStr == "verification_required"
 doAssert call("finish_work", %*{"owner":"test","cursor":1,"verified":true,"evidence":"three planted roots verified"})["ok"].getBool
 stopService()
+let started = parseJson(eventById(2))
+let completed = parseJson(eventById(3))
+doAssert started["kind"].getStr == "work_started" and started["data"]["owner"].getStr == "test"
+doAssert completed["kind"].getStr == "work_completed" and completed["data"]["verified"].getBool
+doAssert parseJson(readFile(directory / "progress.json")) == completed["data"]
 var damaged = open(directory / "events.jsonl", fmAppend)
 damaged.write("{\"partial\":")
 damaged.close()
 startService(directory, port)
-doAssert call("status", %*{})["progress"]["cursor"].getInt == 1
+doAssert call("status", %*{})["progress"] == completed["data"]
 doAssert call("status", %*{})["journal_error"].getStr.contains("recovered")
 doAssert eventById(1).contains("human_chat")
 stopService()
