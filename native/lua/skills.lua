@@ -1866,79 +1866,6 @@ function storage.fieldWoodFuel(amount,supplies,key,cookingTicks,output)
   return nil,nil,why or "need ordinary unreserved fuel for the field furnace"
 end
 
-function storage.census(ordinaryOnly)
-  local supplies,unavailable,seen,sources,connections={},{},{},{},{}
-  local reachedStorage,changed
-  for _,category in ipairs(storage.categories) do
-    for _,chest in ipairs(storage.sources(category)) do
-      local key=chest.x..","..chest.y..","..chest.z
-      if not seen[key] then
-        seen[key]=true
-        sources[#sources+1]={chest=chest,key=key,label=chest.label or storage.labels[category]}
-      end
-    end
-  end
-  local function distance(source)
-    local c=source.chest
-    return eyeDistance(c.x+.5,c.y+.5,c.z+.5)
-  end
-  local function observe(source,readable,reached)
-    local c=source.chest
-    local view=readable and inspectBlock(c.x,c.y,c.z)
-    source.checked=true
-    local byItem={}
-    if view and view.items then
-      if reached and me.onGround then reachedStorage={x=me.x,y=me.y,z=me.z} end
-      local first,why=storage.firstStockRead(connections,source.key,view)
-      changed=changed or why
-      for _,stack in ipairs(first and view.items or {}) do
-        if ordinaryOnly and type(stack.custom)~='boolean' then
-          unavailable[#unavailable+1]=source.label
-        end
-        if not ordinaryOnly or stack.custom==false then
-          byItem[stack.item]=(byItem[stack.item] or 0)+stack.count
-        end
-      end
-    else
-      unavailable[#unavailable+1]=source.label
-    end
-    source.items=byItem
-    jobs.checkpoint({phase="checking shared supplies"})
-  end
-
-  -- Each stop reads every authorized chest in range before another walk.
-  -- The observations live only in this census. Transfers still inspect
-  -- their source afresh, and a missed or unreadable chest stays unknown.
-  while true do
-    local nearest,nearestDistance
-    for _,source in ipairs(sources) do
-      if not source.checked then
-        local d=distance(source)
-        if d<=23 then observe(source,true)
-        elseif not nearest or d<nearestDistance then nearest,nearestDistance=source,d end
-      end
-    end
-    if not nearest then break end
-    local c=nearest.chest
-    local nearby=distance(nearest)<=23
-    local reached=not nearby and approachContainer(c.x,c.y,c.z)
-    observe(nearest,nearby or reached,reached)
-  end
-
-  if changed then return {},{"shared chests whose connection changed"} end
-  -- Keep the source listing in the normal category order for withdrawals.
-  for _,source in ipairs(sources) do
-    local c=source.chest
-    for item,count in pairs(source.items) do
-      local entry=supplies[item] or {count=0,chests={}}
-      supplies[item]=entry
-      entry.count=entry.count+count
-      entry.chests[#entry.chests+1]={key=source.key,x=c.x,y=c.y,z=c.z,count=count}
-    end
-  end
-  return supplies,unavailable,reachedStorage
-end
-
 function storage.sortInventory(ordinary)
   local stacks=inventory
   if ordinary then
@@ -2630,11 +2557,6 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
   return available,names
 end
 
-function crafting.requestSupplies(request)
-  if request and (request.kind=='craft' or request.kind=='structure') then return storage.loadedIngredients() end
-  return storage.census(true)
-end
-
 function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor,unavailableSources)
   if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id,walkFailed) then return true end
   if request.kind~='craft' and not toolFloor then return false end
@@ -2652,7 +2574,7 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
     -- reservation instead of queuing or reinterpreting another request.
     local unavailableSources={}
     for _=1,2 do
-      local fresh,why=crafting.requestSupplies(request)
+      local fresh,why=storage.loadedIngredients()
       if not fresh then return false,why end
       for _,source in pairs(unavailableSources) do nativeExcludeIngredientSource(fresh,source) end
       local available=crafting.requestBudget(request,output,fresh,toolFloor)
@@ -4174,13 +4096,15 @@ function mining.standable(site,x,y,z)
 end
 
 function mining.reachable(site,domain)
-  -- A completed block scan can already have spent most of this tick's budget.
-  -- Give the native connected-floor pass its own tick before ranking its result.
+  -- Start on a fresh tick and resume the same bounded native search.
   local yielding=coroutine.isyieldable()
   if yielding then coroutine.yield() end
-  local reached,yieldTick=nativeReachablePassages(site.bounds,site.cells,me,domain,mining.explore.range,mining.explore.depth)
-  if yielding and yieldTick then coroutine.yield() end
-  return reached
+  local cursor,complete
+  repeat
+    cursor,complete=nativePassageWalkStep(site.bounds,site.cells,me,domain,mining.explore.range,mining.explore.depth,cursor)
+    if yielding and (not complete or cursor.tail>=11) then coroutine.yield() end
+  until complete
+  return cursor.reached
 end
 
 -- Excavation frontage retains settlement protections. The same connected

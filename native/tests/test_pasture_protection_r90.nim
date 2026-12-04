@@ -27,10 +27,6 @@ memory.set('requests',{{id=1,kind='pasture',status='working',materials={},materi
  {id=2,kind='craft',status='blocked',outputs={{item='chest',count=1,delivered=0,ingredientReserve={oak_planks=4}}}}})
 assert(storage.requestedOutstanding('oak_planks',true,1)==4)
 assert(storage.requestedOutstanding('oak_planks',true)==6)
-memory.set('storage',nil);memory.set('shared_storage',{{x=0,y=64,z=0,label='shared test supply'}})
-inspectBlock=function() return {items={{slot=0,item='oak_planks',count=2,custom=true},{slot=1,item='oak_planks',count=3,custom=false},{slot=2,item='oak_planks',count=1}}} end
-local plain,unknown=storage.census(true);assert(plain.oak_planks.count==3 and #unknown>0,'unknown/named ingredients counted as ordinary')
-local legacy,unavailable=storage.census();assert(legacy.oak_planks.count==6 and #unavailable==0,'default census behavior changed')
 """)
 else:
   discard lua("""

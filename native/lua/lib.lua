@@ -2898,8 +2898,8 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   local function retained(name,observed)
     return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
   end
-  local supplies,unavailable,reachedStorage=crafting.requestSupplies(request)
-  if not supplies then return false,unavailable end
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
   if not tools.observe() then return false,'ordinary tool ingredient metadata is unavailable' end
   local plain=crafting.plainCount(item)
   if plain==nil then return false,'ordinary tool metadata is unavailable' end
@@ -2959,13 +2959,13 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   if work.toolAcquisition and not work.toolAcquisition.returned then
     local acquisition=work.toolAcquisition
     local trip=acquisition.trip
-    -- An Overworld portal's later supply scan can finish at a different
-    -- authorized chest from an already completed, exhausted prospecting trip.
-    -- Only a grounded, freshly reached storage position can settle that case.
-    local safeStorage=request and request.kind=='portal' and not request.portalMining and
-      not memory.get('mine_exit') and reachedStorage and me.onGround and
-      math.abs(me.y-reachedStorage.y)<=.2 and distanceTo(reachedStorage.x,reachedStorage.z)<=.3
-    if trip and trip.exhausted and trip.returned and safeStorage and not acquisition.returning and
+    -- A new stock observation can satisfy a recipe after an exhausted search.
+    -- The saved return is still required; reading a chest does not establish it.
+    local p=acquisition.returnTo
+    local atReturn=request and request.kind=='portal' and not request.portalMining and
+      not memory.get('mine_exit') and p and me.onGround and
+      math.abs(me.y-p.y)<=.2 and distanceTo(p.x,p.z)<=.3
+    if trip and trip.exhausted and trip.returned and atReturn and not acquisition.returning and
         acquisition.step and not acquisition.step.cut and not acquisition.step.sourceApproach then
       if not chain then return false,RESOURCE_SEARCH_EXHAUSTED end
       acquisition.returned=true
@@ -3290,7 +3290,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
       if work.stationStone and not work.stationStone.returned then
         local ok,why=quarry(0)
         if not ok then return fail(why) end
-        supplies,why=crafting.requestSupplies(request)
+        supplies,why=storage.loadedIngredients()
         if not supplies then return fail(why) end
       end
       if fieldStationGround(c)~=station.floor then return fail('the retained field furnace site changed') end
@@ -3314,7 +3314,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
           reserve({cobblestone=(plan.use.cobblestone or 0)+gap.count})
           local ok,why=quarry(gap.count)
           if not ok then return fail(why) end
-          supplies,why=crafting.requestSupplies(request)
+          supplies,why=storage.loadedIngredients()
           if not supplies then return fail(why) end
           return goalSkills.fieldMetalInputs(request,output,supplies,persist)
         end

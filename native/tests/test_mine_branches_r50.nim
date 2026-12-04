@@ -91,7 +91,7 @@ regionBlocks=function(x0,y0,z0,x1,y1,z1)
  return rows
 end
 inspectBlock=function(x,y,z) return {block=blockAt(x,y,z)} end
-storage.census=function() return {},{} end
+storage.loadedIngredients=function() return {} end
 lookupRecipe=function(item) return item=='clock' and clock or {complete=true,recipes={}} end
 findCraftingTable=function() return {x=21,y=69,z=1} end
 goTo=function(x,z,dist,timeout,groundY,targetY)

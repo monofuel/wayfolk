@@ -40,10 +40,6 @@ if surveyCase and caseMode~='survey_supplied' then meta[1].count=2 end
 local function refresh() inventory={};for _,s in ipairs(meta) do if s.count>0 then inventory[#inventory+1]={slot=s.slot,item=s.item,count=s.count} end end end
 inspectInventory=function() return {items=meta} end
 storage.loadedIngredients=function() return {} end
-storage.census=function()
- if surveyCase then return {},{},{x=me.x+(caseMode=='survey_displaced' and 4 or 0),y=me.y,z=me.z} end
- return {},{}
-end
 findCraftingTable=function() return {x=1,y=64,z=0} end
 approachCraftingTable=function() return true end
 lookupRecipe=function(item)
@@ -80,6 +76,7 @@ jobs.register('request',function()
  if surveyCase then
   jobs.toolPreparation({item='diamond_pickaxe',target=1,plainTarget=1,reserve={diamond=3,stick=2},
     toolAcquisition={trip={exhausted=true,returned=caseMode~='survey_unreturned'},step={item='diamond',harvested=0},
+      returnTo={x=me.x+(caseMode=='survey_displaced' and 4 or 0),y=me.y,z=me.z},
       search={workHops=5,visited={{x=0,y=64,z=0}}}}},true)
  end
  if caseMode=='save' then
@@ -104,7 +101,7 @@ if mode=="save":doAssert lua("storage.requestedOutstanding('diamond',true)==5 an
 if mode=="survey_exhausted":
  doAssert lua("""local r=memory.get('diamond_result');local w=memory.get('requests')[1].toolPreparation.toolAcquisition
  return toolReturns==0 and r.why:find('finite resource search is exhausted',1,true)~=nil and w.trip.returned
-   and w.search.workHops==5 and #w.search.visited==1 and w.step.harvested==0""")=="true","a completed return was reconsidered after the new storage survey"
+   and w.search.workHops==5 and #w.search.visited==1 and w.step.harvested==0""")=="true","a completed return was reconsidered after observing stock"
 if mode=="survey_supplied":doAssert lua("toolReturns==0 and meta[1].count==2 and meta[3].count==2")=="true"
 if mode in ["survey_displaced","survey_unreturned"]:doAssert lua("toolReturns==1")=="true","an outstanding return was skipped"
 echo "PASS required diamond tool ",mode,": scoped plain recipe/private goal and future input custody; controlled acquisition, no physical/main claim"

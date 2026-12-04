@@ -41,7 +41,7 @@ public class MiningDiscoveryTests {
         if(smeltTool)oven.setItem(1,new ItemStack(Items.COAL));
         var chest=(Container)h.getBlockEntity(chestPos);chest.setItem(0,new ItemStack(Items.OAK_PLANKS,8));
         var owner=NewOwnerWoodTests.player(h,"Dm"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,9));
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'mine_ore',{items={{item='diamond',count=1}}}) end return true end\n";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore","{items={{item='diamond',count=1}}}");
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         var personal=new ItemStack(Items.DIAMOND,2);personal.setHoverName(Component.literal("Keep personal diamonds"));
         folk.getInventory().setItem(0,new ItemStack(Items.DIAMOND,2));folk.getInventory().setItem(1,personal.copy());

@@ -23,7 +23,7 @@ for i=1,120 do registry.streetlights[i]={x=i,y=64,z=2,fence='oak_fence',relocati
 memory.set('settlement',registry)
 supplies={}
 for _,item in ipairs({'diamond','stick','coal','charcoal','raw_iron','raw_gold','raw_copper','iron_ingot','gold_ingot','copper_ingot','oak_log','spruce_log','birch_log','oak_planks','spruce_planks','birch_planks','cobblestone','cobbled_deepslate','dirt','torch','wheat','wheat_seeds','sugar_cane','redstone','lapis_lazuli','flint','sand','gravel','stone','obsidian'}) do supplies[item]={count=64} end
-storage.census=function() return supplies,{} end
+storage.loadedIngredients=function() return supplies end
 tools.observe=function() return true end
 fixtureInventory={};crafted=0
 crafting.plainCount=function(item)

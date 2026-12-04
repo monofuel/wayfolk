@@ -927,7 +927,7 @@ local CRAFT_NOTICES={
 local function planCraft(request,output,needed,supplies)
   if not supplies then
     local why
-    supplies,why=crafting.requestSupplies(request)
+    supplies,why=storage.loadedIngredients()
     if not supplies then output.blocked=why;return nil end
   end
   if output.metalPreparation and output.metalPreparation.field then

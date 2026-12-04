@@ -161,6 +161,20 @@ for x=edge.x0,edge.x1 do for z=edge.z0,edge.z1 do penBlocks[x..',63,'..z]='grass
 assert(nativePastureTerrain(penBlocks,penSite))
 penBlocks['-8,64,10']='water'
 assert(not nativePastureTerrain(penBlocks,penSite) and not nativePastureBlueprint(penSite,{stick=10}))
+local floorCells={}
+for x=-6,6 do for z=-6,6 do floorCells[x..',63,'..z]='stone' end end
+local floorBounds={-6,63,-6,6,65,6}
+local feet={x=.5,y=64,z=.5}
+local reference=nativeReachablePassages(floorBounds,floorCells,feet)
+local walk,complete,slices=nil,false,0
+repeat
+  local previous=walk and walk.head or 1
+  walk,complete=nativePassageWalkStep(floorBounds,floorCells,feet,nil,nil,nil,walk)
+  assert(walk.head-previous<=24)
+  slices=slices+1
+until complete
+assert(slices>5 and walk.tail==169)
+for key,node in pairs(reference) do assert(walk.reached[key] and walk.reached[key].steps==node.steps) end
 local oldKey='snapshot:30:dda12af67f862ad1'
 assert(nativeUpkeepResourceKey('Shared logs: 64; storage check')==oldKey and nativeUpkeepResourceKey(oldKey)==oldKey)
 local pending={direction='deposit',count=4,beforeHave=5}

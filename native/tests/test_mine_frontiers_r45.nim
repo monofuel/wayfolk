@@ -53,15 +53,15 @@ task('frontier_regression',function()
  local target={x=0,y=70,z=0}
  local empty={buildings={},roads={}}
  local explore={visited={target},blocked={}}
- local previousReach=nativeReachablePassages
+ local previousReach=nativePassageWalkStep
  local entered=tick
  local searched
- nativeReachablePassages=function(...)
+ nativePassageWalkStep=function(...)
    searched=tick
    return previousReach(...)
  end
  local reach=mining.reachable(site)
- nativeReachablePassages=previousReach
+ nativePassageWalkStep=previousReach
  results.freshTick=searched and searched>entered
  assert(reach['3,67,1'],'connected descending stair was not reachable')
  local list=mining.frontiers(site,reach,explore,target,empty)

@@ -71,6 +71,64 @@ proc luaReachablePassages(L: PState): cint {.cdecl.} =
   L.pushbool(reached.len >= 11)
   2
 
+proc luaPassageWalkStep(L: PState): cint {.cdecl.} =
+  ## Bound observation, expansion and Lua output together so a large open
+  ## floor cannot overrun the actor's tick budget. This cursor is task-local.
+  let bounds = L.readBounds(1)
+  let domain = if L.kind(4) == TTABLE:
+      some(PassageDomain(center: L.feetAt(4), radius: L.toNumber(5), depth: L.toNumber(6)))
+    else: none(PassageDomain)
+  let resumed = L.kind(7) == TTABLE
+  if resumed: L.pushvalue(7)
+  else: L.createtable(0, 4)
+  let state = L.absIndex(-1)
+  if resumed: discard L.getfield(state, "reached")
+  else:
+    L.createtable(0, 0)
+    L.pushvalue(-1)
+    L.setfield(state, "reached")
+  let reached = L.absIndex(-1)
+  if resumed: discard L.getfield(state, "queue")
+  else:
+    L.createtable(0, 0)
+    L.pushvalue(-1)
+    L.setfield(state, "queue")
+  let queue = L.absIndex(-1)
+  var tail = if resumed: L.numberAt(state, "tail").int else: 0
+  var head = if resumed: L.numberAt(state, "head").int else: 1
+  proc blockAt(cell: TerrainCell): string =
+    let key = passageKey(cell)
+    discard L.getfield(2, key.cstring)
+    result = L.toString(-1)
+    L.pop()
+  proc append(passage: PassageCell) =
+    if not domain.withinPassages(passage.cell): return
+    let key = passageKey(passage.cell)
+    let seen = L.getfield(reached, key.cstring) != TNIL
+    L.pop()
+    if seen: return
+    inc tail
+    L.pushPassage(passage)
+    L.pushvalue(-1)
+    L.seti(queue, tail)
+    L.setfield(reached, key.cstring)
+  if not resumed:
+    for passage in passageSeeds(bounds, L.feetAt(3), blockAt): append(passage)
+  for _ in 0..<24:
+    if head > tail: break
+    discard L.geti(queue, head)
+    let index = L.absIndex(-1)
+    let pos = L.feetAt(index)
+    let passage = PassageCell(cell: (pos.x.int, pos.y.int, pos.z.int), steps: L.numberAt(index, "steps").int)
+    L.pop()
+    inc head
+    for neighbor in passageNeighbors(bounds, passage, blockAt): append(neighbor)
+  L.pop(2)
+  L.keyNumber("head", head)
+  L.keyNumber("tail", tail)
+  L.pushbool(head > tail)
+  2
+
 proc luaPassageFrontiers(L: PState): cint {.cdecl.} =
   ## Rank the connected passage edges with the same saved survey history.
   let bounds = L.readBounds(1)
@@ -101,4 +159,5 @@ proc registerPassages*(L: PState) =
   ## Share observation and search rules between companion and client mining.
   L.register("nativePassageStand", luaPassageStand)
   L.register("nativeReachablePassages", luaReachablePassages)
+  L.register("nativePassageWalkStep", luaPassageWalkStep)
   L.register("nativePassageFrontiers", luaPassageFrontiers)

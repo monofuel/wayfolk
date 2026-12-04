@@ -33,7 +33,6 @@ local function refresh()
 end
 inspectInventory=function() return {items=memory.get('timber_stock')} end
 local sourceMode=caseMode=='stored_saplings' or caseMode=='cold_saplings' or caseMode=='changed_saplings'
-storage.census=function() return sourceMode and {oak_sapling={count=2,chests={{x=2,y=64,z=0,count=2}}}} or {},{} end
 storage.loadedIngredients=function()
  if not sourceMode then return {} end
  return nativeIngredientCensus({{x=2,y=64,z=0,items={oak_sapling=memory.get('timber_shared_saplings')}}},me)

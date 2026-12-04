@@ -39,15 +39,6 @@ function carry(item,delta,own)
 end
 local function chestAt(x,y,z) for _,c in pairs(chests) do if c.x==x and c.y==y and c.z==z then return c end end end
 storage.chests=function(category) local c=chests[category]; return c and {c} or {} end
-storage.census=function()
-  local supplies={}
-  for _,c in pairs(chests) do
-    for item,count in pairs(c.items) do
-      if count>0 then supplies[item]={count=count,chests={{x=c.x,y=c.y,z=c.z,count=count}}} end
-    end
-  end
-  return supplies,{}
-end
 storage.loadedIngredients=function()
   local observed={}
   for _,chest in pairs(chests) do observed[#observed+1]=chest end

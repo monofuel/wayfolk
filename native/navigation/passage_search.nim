@@ -59,38 +59,53 @@ proc contains*(domain: PassageDomain, point: Feet): bool =
   dx * dx + dz * dz <= domain.radius * domain.radius and
     abs(point.y - floor(domain.center.y + 0.5)) <= domain.depth
 
+proc passageSeeds*(bounds: ObservedBox, feet: Feet, blockAt: auto): seq[PassageCell] =
+  ## Start at the actor's supported cell or a directly adjacent support.
+  let start: TerrainCell = (floor(feet.x).int, floor(feet.y + 0.5).int, floor(feet.z).int)
+  if observedStanding(bounds, start, blockAt): return @[PassageCell(cell: start)]
+  for dy in [0, -1, 1]:
+    for dx in -1..1:
+      for dz in -1..1:
+        let cell: TerrainCell = (start.x + dx, start.y + dy, start.z + dz)
+        if observedStanding(bounds, cell, blockAt): result.add PassageCell(cell: cell, steps: 1)
+
+proc passageNeighbors*(bounds: ObservedBox, reached: PassageCell, blockAt: auto): seq[PassageCell] =
+  ## The same safe level, ascent and descent rules apply to both actors.
+  let (x, y, z) = reached.cell
+  proc clearAt(cell: TerrainCell): bool =
+    cell.x in bounds.low.x..bounds.high.x and cell.y in bounds.low.y..bounds.high.y and
+      cell.z in bounds.low.z..bounds.high.z and blockAt(cell).clearBody()
+  for (dx, dz) in Directions:
+    let
+      next: TerrainCell = (x + dx, y, z + dz)
+      above: TerrainCell = (next.x, y + 1, next.z)
+      below: TerrainCell = (next.x, y - 1, next.z)
+      steps = reached.steps + 1
+    if observedStanding(bounds, next, blockAt): result.add PassageCell(cell: next, steps: steps)
+    elif observedStanding(bounds, above, blockAt) and clearAt((x, y + 2, z)):
+      result.add PassageCell(cell: above, steps: steps)
+    elif observedStanding(bounds, below, blockAt) and clearAt(above):
+      result.add PassageCell(cell: below, steps: steps)
+
+proc withinPassages*(domain: Option[PassageDomain], cell: TerrainCell): bool =
+  ## Filter both initial and subsequent cells against the same retained domain.
+  domain.isNone or domain.get().contains(Feet(x: cell.x.float + 0.5, y: cell.y.float, z: cell.z.float + 0.5))
+
 proc reachablePassages*(survey: ObservedBox, feet: Feet,
     domain: Option[PassageDomain]): seq[PassageCell] =
   ## Map actual dry supported standing cells connected by ordinary walking.
   var seen: HashSet[TerrainCell]
   var head = 0
-  template add(point: TerrainCell, length: int) =
-    if point notin seen and (domain.isNone or domain.get().contains(
-        Feet(x: point.x.float + 0.5, y: point.y.float, z: point.z.float + 0.5))):
-      seen.incl point
-      result.add PassageCell(cell: point, steps: length)
-  let start: TerrainCell = (floor(feet.x).int, floor(feet.y + 0.5).int, floor(feet.z).int)
-  if survey.standable(start): add(start, 0)
-  else:
-    for dy in [0, -1, 1]:
-      for dx in -1..1:
-        for dz in -1..1:
-          let candidate: TerrainCell = (start.x + dx, start.y + dy, start.z + dz)
-          if survey.standable(candidate): add(candidate, 1)
+  proc blockAt(cell: TerrainCell): string = survey.blocks.getOrDefault(cell)
+  template add(passage: PassageCell) =
+    if passage.cell notin seen and domain.withinPassages(passage.cell):
+      seen.incl passage.cell
+      result.add passage
+  for passage in passageSeeds(survey, feet, blockAt): add(passage)
   while head < result.len:
     let reached = result[head]
-    let (x, y, z) = reached.cell
     inc head
-    for (dx, dz) in Directions:
-      let
-        next: TerrainCell = (x + dx, y, z + dz)
-        above: TerrainCell = (next.x, y + 1, next.z)
-        below: TerrainCell = (next.x, y - 1, next.z)
-      if survey.standable(next): add(next, reached.steps + 1)
-      elif survey.standable(above) and survey.clearBodyAt((x, y + 2, z)):
-        add(above, reached.steps + 1)
-      elif survey.standable(below) and survey.clearBodyAt(above):
-        add(below, reached.steps + 1)
+    for passage in passageNeighbors(survey, reached, blockAt): add(passage)
 
 proc distance(cell: TerrainCell, other: Feet): float =
   ## Compare against the real position, including fractional prior arrivals.

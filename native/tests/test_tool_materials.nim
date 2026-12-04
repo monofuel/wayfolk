@@ -32,7 +32,7 @@ function refreshToolStock()
  for _,s in ipairs(memory.get('tool_meta')) do if s.count>0 then inventory[#inventory+1]={slot=s.slot,item=s.item,count=s.count} end end
 end
 inspectInventory=function() return {items=memory.get('tool_meta')} end
-storage.census=function() return {},{} end
+storage.loadedIngredients=function() return {} end
 findCraftingTable=function() return {x=1,y=64,z=0} end
 approachCraftingTable=function() return true end
 local function ingredient(item,n)
