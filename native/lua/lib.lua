@@ -3124,7 +3124,7 @@ end
 -- An ordinary field table is one prerequisite of this accepted output. The
 -- selected cell and inventory delta survive reload. It is neither a furniture
 -- repair nor a claim on somebody else's table.
-function goalSkills.fieldStation(request,output,supplies,available,following,persist,toolFloor)
+function goalSkills.fieldStation(request,output,supplies,available,following,persist,toolFloor,unavailableSources)
   local work=output.fieldStation
   local holdKey=toolFloor and 'reserve' or 'ingredientReserve'
   if not work then
@@ -3171,11 +3171,16 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
   if fieldStationGround(c)~=work.floor then return false,'the retained field table site changed' end
   local have=tools.observe() and crafting.plainCount(item)
   if type(have)~='number' then return false,'ordinary field table inventory is unavailable' end
-  if have<=retained(item) then
+  unavailableSources=unavailableSources or {}
+  while have<=retained(item) do
     local budget={}
     for name,n in pairs(available) do budget[name]=math.max(0,n-(work.prior[name] or 0)) end
     local chain,after=goalSkills.recipePlan(item,1,budget)
     if not chain then
+      if next(unavailableSources) then
+        local reached,why=reachRecipeTimberOrigin({origin=work.stand})
+        if not reached then return false,why end
+      end
       local ok,why=goalSkills.craftTimber(request,bench,saveTimber,1,budget)
       if ok then return true end
       return false,why or 'the field table needs four ordinary unreserved planks'
@@ -3190,17 +3195,27 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
     for _,step in ipairs(chain) do
       if step.table or step.gather then return false,'the field table needs a table-free ordinary recipe' end
     end
+    local replan
     for index,step in ipairs(chain) do
       local future=goalSkills.futureInputs(chain,index)
       local target=countItem('^'..step.item..'$')+step.batches*step.output_count
-      local ok,why=crafting.make(step.item,target,step,supplies,function(remaining)
+      local ok,why,removed=crafting.make(step.item,target,step,supplies,function(remaining)
         local need={}
         for name,n in pairs(future) do need[name]=n end
         for name,n in pairs(remaining) do need[name]=(need[name] or 0)+n end
         reserve(need)
-      end,true,function(name) return retained(name)+(future[name] or 0) end,true)
-      if not ok then return false,why end
+      end,true,function(name) return retained(name)+(future[name] or 0) end,true,nil,unavailableSources)
+      if not ok then
+        if not removed then return false,why end
+        replan=true
+        break
+      end
     end
+    if not replan then break end
+    -- Retry only after the actual approach removed at least one source from
+    -- this observation. A confirmed partial withdrawal is now carried stock.
+    available=crafting.requestBudget(request,output,supplies,toolFloor)
+    if not available then return false,'carried ingredient metadata is unavailable after the supply check' end
   end
   return placeFieldStation(work,item,'table',retained,reserve,confirm)
 end

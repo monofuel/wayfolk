@@ -2627,13 +2627,13 @@ function crafting.requestSupplies(request)
   return storage.census(true)
 end
 
-function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor)
+function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor,unavailableSources)
   if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id,walkFailed) then return true end
   if request.kind~='craft' and not toolFloor then return false end
   if walkFailed and output.fieldStation and output.fieldStation.position then
     return false,'the retained field table has no supported walking route'
   end
-  return goalSkills.fieldStation(request,output,supplies,available,plan,persist,toolFloor)
+  return goalSkills.fieldStation(request,output,supplies,available,plan,persist,toolFloor,unavailableSources)
 end
 
 function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor,toolFloor)
@@ -2642,12 +2642,14 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
     -- An ordinary craft can use a safe field table after actually trying the
     -- observed alternatives. Keep this attempt within the same recipe and
     -- reservation instead of queuing or reinterpreting another request.
+    local unavailableSources={}
     for _=1,2 do
       local fresh,why=crafting.requestSupplies(request)
       if not fresh then return false,why end
+      for _,source in pairs(unavailableSources) do nativeExcludeIngredientSource(fresh,source) end
       local available=crafting.requestBudget(request,output,fresh,toolFloor)
       if not available then return false,'carried ingredient metadata is unavailable' end
-      local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true,toolFloor)
+      local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true,toolFloor,unavailableSources)
       if not ok then return false,why end
       if not output.fieldStation or output.fieldStation.position then
         return approachCraftingTable(findCraftingTable()),'the prepared crafting table has no supported walking route'
@@ -2664,7 +2666,7 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
   return crafting.make(item,target,plan,supplies,reserve,request.id,floor,true,recoverStation)
 end
 
-function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly,recoverStation)
+function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly,recoverStation,unavailableSources)
   local pattern="^"..item.."$"
   local function retained(ingredient)
     if reserveFloor then return reserveFloor(ingredient) end
@@ -2683,7 +2685,7 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     if plain==nil then return false,"carried ingredient metadata is unavailable" end
     local short=retained(ingredient)+n-plain
     local entry=supplies[ingredient]
-    local sourceBlocker
+    local sourceBlocker,replan
     for _,chest in ipairs(entry and entry.chests or {}) do
       if short<=0 then break end
       if chest.count>0 then
@@ -2696,6 +2698,11 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
           end
           if not view or not view.items then
             sourceBlocker=why or 'cannot inspect the chest containing '..crafting.label(ingredient)
+            if unavailableSources and nativeExcludeIngredientSource(supplies,chest) then
+              local key=chest.x..','..chest.y..','..chest.z
+              unavailableSources[key]=chest
+              replan=true
+            end
           end
           for _,take in ipairs(nativeOrdinaryWithdrawals(view and view.items or {},ingredient,math.min(short,chest.count))) do
             local moved,why=storage.transfer(chest,ingredient,'withdraw',take.count,take.slot,nil,true)
@@ -2708,7 +2715,9 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
         end
       end
     end
-    if short>0 then return false,sourceBlocker or "cannot collect "..crafting.label(ingredient).." from the available chests" end
+    if short>0 then
+      return false,sourceBlocker or "cannot collect "..crafting.label(ingredient).." from the available chests",replan
+    end
   end
   -- Resolve the worktable after fetching ingredients. A reported position
   -- only guides the walk. The request can recover before any recipe action.

@@ -71,6 +71,7 @@ public class FieldStationTests {
         WayfolkTests.floor(h);
         var delivery = new BlockPos(5, 1, 10);
         var root = new BlockPos(11, 1, 7);
+        var unreachableWood = new BlockPos(17, 1, 8);
         var metals = new BlockPos(4, 1, 5);
         h.setBlock(delivery, Blocks.CHEST);
         if (sharedMetal) {
@@ -81,6 +82,14 @@ public class FieldStationTests {
             stock.setItem(1, new ItemStack(Items.COAL));
         }
         if (timber) {
+            NewOwnerWoodTests.label(h, delivery, "Tool Order");
+            h.setBlock(unreachableWood, Blocks.CHEST);
+            var stored = (net.minecraft.world.Container) h.getBlockEntity(unreachableWood);
+            stored.setItem(0, new ItemStack(Items.SPRUCE_LOG, 16));
+            // Real geometry prevents the bot from opening or reaching either slot.
+            for (var side : net.minecraft.core.Direction.Plane.HORIZONTAL)
+                h.setBlock(unreachableWood.relative(side), Blocks.BEDROCK);
+            h.setBlock(unreachableWood.above(), Blocks.BEDROCK);
             h.setBlock(root.below(), Blocks.GRASS_BLOCK);
             for (int y = 0; y < 4; y++) h.setBlock(root.above(y), Blocks.OAK_LOG);
             h.setBlock(root.above(4), Blocks.OAK_LEAVES);
@@ -100,7 +109,8 @@ public class FieldStationTests {
         };
         var owner = NewOwnerWoodTests.player(h, ownerName, new BlockPos(4, 1, 11));
         var actor = owner.getUUID().toString();
-        String message = twoBatches ? "Make three iron pickaxes and put them in shared storage."
+        String message = timber ? "Make one iron pickaxe and put it in Tool Order."
+            : twoBatches ? "Make three iron pickaxes and put them in shared storage."
             : "Make one iron pickaxe and put it in shared storage.";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
@@ -114,12 +124,12 @@ public class FieldStationTests {
             function update()
               if nextTurn then
                 local key=nextTurn;nextTurn=nil
-                on_agent_action(key,'craft_items',{items={{item='iron_pickaxe',count=%d}}})
+                on_agent_action(key,'craft_items',{items={{item='iron_pickaxe',count=%d}},name='%s'})
                 on_agent_reply(key,{text=''})
               end
               return normalUpdate()
             end
-            """.formatted(goal));
+            """.formatted(goal,timber ? "Tool Order" : ""));
         var folk = Folks.get(name);
         var inventory = folk.getInventory();
         var personalTable = new ItemStack(Items.CRAFTING_TABLE);
@@ -257,6 +267,9 @@ public class FieldStationTests {
                 h.assertBlockPresent(Blocks.OAK_SAPLING, root);
                 h.assertTrue(inventory.getItem(4).getDamageValue() == 4 && WayfolkTests.count(name, Items.OAK_LOG) == 3,
                     "fresh timber and tool wear were not conserved");
+                h.assertTrue(WayfolkTests.stored(h, unreachableWood, Items.SPRUCE_LOG) == 16
+                    && WayfolkTests.count(name, Items.SPRUCE_LOG) == 0,
+                    "the unreachable chest supplied speculative stock");
             }
             if (smelting) {
                 h.assertTrue(h.getLevel().getBlockEntity(furnace[0]) instanceof FurnaceBlockEntity block

@@ -103,6 +103,10 @@ local supplies = nativeIngredientCensus({{x=35,y=64,z=0,items={iron_ingot=7}},
 assert(supplies.iron_ingot.count==9 and supplies.iron_ingot.chests[1].x==1)
 assert(supplies.iron_ingot.chests[2].x==35 and supplies.iron_ingot.chests[2].count==7)
 assert(supplies.oak_planks.count==4 and #supplies.oak_planks.chests==1)
+local unreachable={x=35,y=64,z=0}
+assert(nativeExcludeIngredientSource(supplies,unreachable))
+assert(supplies.iron_ingot.count==2 and supplies.iron_ingot.chests[2].count==0)
+assert(supplies.oak_planks.count==4 and not nativeExcludeIngredientSource(supplies,unreachable))
 local withdrawal = nativeOrdinaryWithdrawals({{item='chest',slot=0,count=5,custom=true},
   {item='chest',slot=1,count=1,custom=false},{item='chest',slot=2,count=3,custom=false},
   {item='chest',slot=3,count=10}},'chest',3)

@@ -2,7 +2,8 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, storage_skills]
+  ../[lua53, lua_fields, lua_values, storage_skills],
+  ../observations/queries
 
 proc luaFirstStockRead(L: PState): cint {.cdecl.} =
   ## Keep the caller's per-pass connection map and identify newly seen inventories.
@@ -44,7 +45,49 @@ proc luaAvailableStock(L: PState): cint {.cdecl.} =
   L.pushinteger(availableStock(L.counts(1), L.counts(2)))
   1
 
+proc position(L: PState, index: cint): BlockPosition =
+  ## Read a source's exact physical coordinates without using a label as identity.
+  BlockPosition(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(), z: L.intField(index, "z").get())
+
+proc quantity(L: PState, index: cint): int64 =
+  ## Read the current physical source or aggregate count, which may exceed a block coordinate.
+  if L.getfield(index, "count") == TNUMBER: result = L.toNumber(-1).int64
+  L.pop()
+
+proc removeObservedSource(L: PState, entry: cint, rejected: BlockPosition): bool =
+  ## Remove only this observed source from the transient ingredient totals.
+  if L.getfield(entry, "chests") == TTABLE:
+    let sources = L.absIndex(-1)
+    var index = 1
+    while L.geti(sources, index) == TTABLE:
+      let source = L.absIndex(-1)
+      if L.position(source) == rejected:
+        let count = L.quantity(source)
+        if count > 0:
+          L.pushinteger(max(0'i64, L.quantity(entry) - count))
+          L.setfield(entry, "count")
+          L.pushinteger(0)
+          L.setfield(source, "count")
+          result = true
+      L.pop()
+      inc index
+    L.pop()
+  L.pop()
+
+proc luaExcludeIngredientSource(L: PState): cint {.cdecl.} =
+  ## Invalidate a failed reachable-source assumption for this plan before reconsidering a recipe.
+  let rejected = L.position(2)
+  var changed = false
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-1) == TTABLE:
+      changed = L.removeObservedSource(L.absIndex(-1), rejected) or changed
+    L.pop()
+  L.pushbool(changed)
+  1
+
 proc registerPhysicalChests*(L: PState) =
   ## Share physical stock accounting with crafting, mining and workshop policy.
   L.register("nativeFirstStockRead", luaFirstStockRead)
   L.register("nativeAvailableStock", luaAvailableStock)
+  L.register("nativeExcludeIngredientSource", luaExcludeIngredientSource)
