@@ -45,8 +45,17 @@ type
   ObserveStep = object
     skill: RemoteSkill
 
+  ArgumentKind = enum
+    textArgument, integerArgument, numberArgument
+
+  RemoteArgument = object
+    case kind: ArgumentKind
+    of textArgument: text: string
+    of integerArgument: whole: int
+    of numberArgument: number: float64
+
   SkillCall = object
-    arguments: JsonNode
+    arguments: seq[RemoteArgument]
     case skill: RemoteSkill
     of rsWood, rsCraft, rsMine:
       item: string
@@ -68,64 +77,80 @@ type
 
 var runningProgram {.threadvar.}: ptr Program
 
-proc callArguments(L: PState, skill: RemoteSkill): JsonNode =
-  ## Capture bounded primitive arguments for comparison with the stored invocation.
-  result = %*[$skill]
+proc dumpHook(text: var string, argument: RemoteArgument) =
+  ## Emit the original primitive argument representation for durable replays.
+  case argument.kind
+  of textArgument: text.dumpHook(argument.text)
+  of integerArgument: text.dumpHook(argument.whole)
+  of numberArgument: text.dumpHook(argument.number)
+
+proc callArguments(L: PState, skill: RemoteSkill): seq[RemoteArgument] =
+  ## Capture bounded Lua primitive values before an action can be submitted.
+  result = @[RemoteArgument(kind: textArgument, text: $skill)]
   if L.gettop() > 8: raise newException(ValueError, "too many skill arguments")
   for index in 1..L.gettop():
     case L.kind(index)
-    of TSTRING: result.add %L.toString(index, 241)
+    of TSTRING:
+      result.add RemoteArgument(kind: textArgument, text: L.toString(index, 241))
     of TNUMBER:
       let number = L.toNumber(index)
-      if number >= -30_000_000 and number <= 30_000_000 and number == number.int.float64:
-        result.add %number.int
+      if number in -30_000_000.0..30_000_000.0 and number == number.int.float64:
+        result.add RemoteArgument(kind: integerArgument, whole: number.int)
       else:
-        result.add %number
+        result.add RemoteArgument(kind: numberArgument, number: number)
     else: raise newException(ValueError, "skills require plain string or number arguments")
 
-proc sameArguments(a, b: JsonNode): bool =
-  ## Compare exactly, allowing older integral positions serialized as numbers.
-  if b == nil or b.kind != JArray or a.len != b.len: return false
-  for index, expected in a.elems:
-    let actual = b[index]
-    if expected.kind in {JInt, JFloat} and actual.kind in {JInt, JFloat}:
-      if expected.getFloat() != actual.getFloat(): return false
-    elif expected != actual:
-      return false
+proc numeric(value: RemoteArgument): float64 =
+  ## Compare integral and fractional encodings of the same Lua number.
+  if value.kind == integerArgument: value.whole.float64 else: value.number
+
+proc sameArguments(arguments: openArray[RemoteArgument], saved: JsonNode): bool =
+  ## Compare exact previous values at the existing Lua checkpoint boundary.
+  if saved == nil or saved.kind != JArray or arguments.len != saved.len: return false
+  for index, expected in arguments:
+    let actual = saved[index]
+    case expected.kind
+    of textArgument:
+      if actual.kind != JString or expected.text != actual.getStr(): return false
+    of integerArgument, numberArgument:
+      if actual.kind notin {JInt, JFloat} or expected.numeric() != actual.getFloat(): return false
   true
 
-proc requireText(value: JsonNode, label: string, maxLength: int): string =
+proc requireText(value: RemoteArgument, label: string, maxLength: int): string =
   ## Reject missing, oversized or non-string arguments at the skill boundary.
-  result = value.getStr()
-  if value.kind != JString or result.len notin 1..maxLength:
+  if value.kind != textArgument or value.text.len notin 1..maxLength:
     raise newException(ValueError, label)
+  value.text
 
-proc requireItem(value: JsonNode): string =
+proc requireItem(value: RemoteArgument): string =
   ## Recognize an exact plain Minecraft item ID passed by a controller.
   result = value.requireText("expected an ordinary item ID", 96)
   if result == "air" or not result.allCharsInSet({'a'..'z', '0'..'9', '_'}):
     raise newException(ValueError, "expected an ordinary item ID")
 
-proc integer(value: JsonNode, allowed: Slice[int], label: string): int =
+proc integer(value: RemoteArgument, allowed: Slice[int], label: string): int =
   ## Require an integer with the supported bounds of the shared skill.
-  if value.kind != JInt or value.getBiggestInt() notin allowed.a.int64..allowed.b.int64:
+  if value.kind != integerArgument or value.whole notin allowed:
     raise newException(ValueError, label)
-  value.getInt()
+  value.whole
 
-proc coordinate(value: JsonNode): float64 =
-  ## Retain a fractional walk target within the game coordinate range.
-  if value.kind notin {JFloat, JInt} or abs(value.getFloat()) > 30_000_000:
+proc coordinate(value: RemoteArgument): float64 =
+  ## Retain a fractional walk target within the finite game coordinate range.
+  if value.kind == textArgument:
     raise newException(ValueError, "walk_to needs numeric Minecraft coordinates")
-  value.getFloat()
+  let number = value.numeric()
+  if number notin -30_000_000.0..30_000_000.0:
+    raise newException(ValueError, "walk_to needs numeric Minecraft coordinates")
+  number
 
-proc chestLabel(value: JsonNode): string =
+proc chestLabel(value: RemoteArgument): string =
   ## Read an optional destination when the caller explicitly supplies one.
   let label = value.requireText("the destination must be a chest label", 160)
   result = label.strip()
   if result.len == 0 or label.find({'\x00'..'\x1f', '\x7f'}) >= 0:
     raise newException(ValueError, "the chest label is empty or invalid")
 
-proc decodeCall(skill: RemoteSkill, values: JsonNode): SkillCall =
+proc decodeCall(skill: RemoteSkill, values: seq[RemoteArgument]): SkillCall =
   ## Decode a previously unseen call using the shared gameplay shape checks.
   let argc = values.len - 1
   result = SkillCall(skill: skill, arguments: values)
@@ -263,7 +288,7 @@ proc nextRemote*(code: string, history: JsonNode): JsonNode =
   # can suspend execution, regardless of what error text a program generates.
   if failure != "" and program.pending.isSome:
     let pending = program.pending.get()
-    return %*{"step":pending.encodeStep(),"call":pending.arguments}
+    return %*{"step": pending.encodeStep(), "call": fromJson(toJson(pending.arguments), JsonNode)}
   if failure != "": raise newException(ValueError, failure)
   if program.index != history.len:
     raise newException(ValueError, "the script did not replay its recorded skills")

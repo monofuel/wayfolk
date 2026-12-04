@@ -44,6 +44,11 @@ suite "Wayfolk remote Lua":
     expect ValueError: discard nextRemote("return true", history)
     expect ValueError: discard nextRemote("observe(); error('Wayfolk skill boundary', 0)", history)
 
+  test "older numeric encodings keep exact saved walk coordinates":
+    let history = %*[{"call":["walk_to",4.0,64,5.25],"receipt":{"ok":true}}]
+    check nextRemote("return walk_to(4, 64.0, 5.25).ok", history) == %*{"done":true,"reason":""}
+    expect ValueError: discard nextRemote("return walk_to(4, 64.0, 5.5).ok", history)
+
   test "the controller has neither host capabilities nor policy globals":
     for name in ["debug", "os", "io", "load", "loadfile", "require", "package",
         "coroutine", "pcall", "xpcall", "memory", "me", "mineAt"]:
