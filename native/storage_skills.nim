@@ -1,7 +1,7 @@
 ## Choose destinations from the observed chests in the actor's current level.
 
 import
-  std/[algorithm, strutils],
+  std/[algorithm, strutils, tables],
   observations/queries
 
 type
@@ -44,3 +44,58 @@ proc chestDestinations*(chests: openArray[ObservedChest], x, y, z: float64,
   for chest in ranked:
     if requestedLabel != "" and chest.rank != ranked[0].rank: break
     result.add chest.cell
+
+const
+  PreparedMeals* = ["cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
+    "bread", "baked_potato", "carrot"]
+
+  BuildingStock = ["granite", "diorite", "andesite", "tuff", "calcite", "moss_block",
+    "moss_carpet", "clay_ball", "flint", "snowball", "chest", "furnace", "obsidian", "bookshelf"]
+
+  WoodTypes = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak",
+    "mangrove", "cherry", "bamboo", "crimson", "warped"]
+
+proc matchesEnding(item: string, endings: openArray[string]): bool =
+  ## Check the suffixes that describe a family of Minecraft item IDs.
+  for ending in endings:
+    if item.endsWith(ending): return true
+
+proc containsPart(item: string, parts: openArray[string]): bool =
+  ## Recognize the same material or product words in compound item IDs.
+  for part in parts:
+    if part in item: return true
+
+proc stockCategory*(item: string): string =
+  ## Suggest a storage label for an observed item. Unknown items can remain unsorted.
+  if item in PreparedMeals: return "food"
+  if item in BuildingStock: return "stone"
+  if item in ["shears", "bow", "fishing_rod", "compass", "clock"] or
+      item.matchesEnding(["_axe", "_pickaxe", "_hoe", "_shovel", "_sword"]): return "tools"
+  if item in ["coal", "charcoal", "diamond", "emerald", "redstone", "lapis_lazuli"] or
+      item.startsWith("raw_") or item.matchesEnding(["_ingot", "_nugget", "_ore"]): return "metals"
+  if item in ["wheat", "sugar_cane"] or
+      item.containsPart(["seed", "carrot", "potato", "beetroot", "apple", "berries"]): return "food"
+  for suffix in ["_slab", "_fence", "_fence_gate", "_stairs"]:
+    if item.endsWith(suffix) and item[0 ..< item.len - suffix.len] in WoodTypes: return "wood"
+  if item == "stick" or item.matchesEnding(["_log", "_wood", "_planks", "_sapling", "_door", "_sign"]):
+    return "wood"
+  if item in ["dirt", "gravel", "torch"] or
+      item.containsPart(["stone", "deepslate", "brick", "sand", "glass"]): return "stone"
+
+proc storageGroups*(items: openArray[string]): OrderedTable[string, seq[string]] =
+  ## Group distinct observed item IDs by destination label in deterministic item order.
+  for item in items:
+    let category = stockCategory(item)
+    if category != "" and item notin result.mgetOrPut(category, @[]):
+      result[category].add item
+  for names in result.mvalues:
+    names.sort()
+
+proc closestGroup*(distances: openArray[tuple[category: string, distance: float64]]): string =
+  ## Choose the nearest observed category, breaking equal distances by label key.
+  var best = Inf
+  for candidate in distances:
+    let (category, distance) = candidate
+    if result == "" or distance < best or (distance == best and category < result):
+      result = category
+      best = distance

@@ -57,6 +57,17 @@ assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,cus
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)
 assert(nativeEmptyHotbarSlot({{item='oak_log'}}) == nil)
 
+local categories = nativeStorageGroups({{item='wheat'}, {item='cooked_beef'},
+  {item='wheat'}, {item='redstone'}, {item='spruce_fence_gate'}, {item='nautilus_shell'}})
+assert(table.concat(categories.food,' ') == 'cooked_beef wheat')
+assert(table.concat(categories.metals,' ') == 'redstone' and categories.wood[1] == 'spruce_fence_gate')
+assert(not nativeStockCategory('nautilus_shell') and nativeStockCategory('stone_pickaxe') == 'tools')
+assert(nativeDropOffCategory({item='bread',slot=9,custom=false}) == 'food')
+assert(not nativeDropOffCategory({item='bread',slot=9,custom=true}))
+assert(not nativeDropOffCategory({item='bread',slot=9}))
+assert(nativeClosestStorageGroup({wood=false, food=3, stone=3}) == 'food')
+assert(nativeClosestStorageGroup({wood=false, food=false}) == 'food')
+
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}
 local recipe = {id='minecraft:clock',type='minecraft:crafting',ingredients_complete=true,

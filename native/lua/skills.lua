@@ -1149,39 +1149,8 @@ storage.labels = {wood = "Wood", stone = "Stone & Building", food = "Food & Seed
 storage.metalRecipes={raw_iron="iron_ingot",raw_copper="copper_ingot",raw_gold="gold_ingot",
   iron_ore="iron_ingot",copper_ore="copper_ingot",gold_ore="gold_ingot",
   deepslate_iron_ore="iron_ingot",deepslate_copper_ore="copper_ingot",deepslate_gold_ore="gold_ingot"}
-local woodKinds={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,
-  mangrove=true,cherry=true,bamboo=true,crimson=true,warped=true}
-local SURVIVAL_FOOD={"cooked_beef","cooked_porkchop","cooked_mutton","cooked_chicken","bread","baked_potato","carrot"}
-
-function storage.category(item)
-  for _,meal in ipairs(SURVIVAL_FOOD) do if item==meal then return "food" end end
-  if ({granite=true,diorite=true,andesite=true,tuff=true,calcite=true,moss_block=true,moss_carpet=true,
-      clay_ball=true,flint=true,snowball=true,chest=true,furnace=true,obsidian=true,bookshelf=true})[item] then return "stone" end
-  if item:match("_axe$") or item:match("_pickaxe$") or item:match("_hoe$") or
-      item:match("_shovel$") or item:match("_sword$") or item == "shears" or
-      item == "bow" or item == "fishing_rod" or item == "compass" or item == "clock" then return "tools" end
-  if item:match("_ingot$") or item:match("_nugget$") or item:match("_ore$") or
-      item:match("^raw_") or item == "coal" or item == "charcoal" or
-      item == "diamond" or item == "emerald" or item == "redstone" or item == "lapis_lazuli" then return "metals" end
-  if item == "wheat" or item=="sugar_cane" or item:find("seed", 1, true) or item == "bread" or
-      item:find("carrot", 1, true) or item:find("potato", 1, true) or
-      item:find("beetroot", 1, true) or item:find("apple", 1, true) or
-      item:find("berries", 1, true) then return "food" end
-  local woodPart=item:match("^(.-)_slab$") or item:match("^(.-)_fence$") or item:match("^(.-)_fence_gate$") or item:match("^(.-)_stairs$")
-  if woodPart and woodKinds[woodPart] then return "wood" end
-  if item:match("_log$") or item:match("_wood$") or item:match("_planks$") or
-      item:match("_sapling$") or item:match("_door$") or item:match("_sign$") or
-      item == "stick" then return "wood" end
-  if item:find("stone", 1, true) or item:find("deepslate", 1, true) or
-      item:find("brick", 1, true) or item:find("sand", 1, true) or
-      item:find("glass", 1, true) or item == "dirt" or item == "gravel" or
-      item == "torch" then return "stone" end
-end
-
--- Only a confirmed ordinary stack can be sorted out of communal Drop Off.
-function storage.dropOffCategory(stack)
-  if stack.custom==false and type(stack.slot)=="number" then return storage.category(stack.item) end
-end
+storage.category=nativeStockCategory
+storage.dropOffCategory=nativeDropOffCategory
 
 function storage.categoryFromText(text)
   text = text:lower()
@@ -1971,24 +1940,15 @@ function storage.sortInventory(ordinary)
     stacks,why=ordinaryItems(".")
     if not stacks then return false,why end
   end
-  local groups = {}
-  for _, stack in ipairs(stacks) do
-    local category = storage.category(stack.item)
-    if category then
-      groups[category]=groups[category] or {}
-      groups[category][stack.item]=true
-    end
-  end
+  local groups=nativeStorageGroups(stacks)
   while next(groups) do
-    local category,nearest
-    for candidate in pairs(groups) do
-      local chest=storage.chests(candidate)[1]
-      local distance=chest and distanceTo(chest.x,chest.z) or math.huge
-      if not category or distance<nearest or distance==nearest and candidate<category then category,nearest=candidate,distance end
+    local distances={}
+    for category in pairs(groups) do
+      local chest=storage.chests(category)[1]
+      distances[category]=chest and distanceTo(chest.x,chest.z) or false
     end
-    local names={}
-    for item in pairs(groups[category]) do names[#names+1]=item end
-    table.sort(names)
+    local category=nativeClosestStorageGroup(distances)
+    local names=groups[category]
     for _,item in ipairs(names) do
       if not ordinary and category=="tools" and tools and tools.parse then
         local _,kind=tools.parse(item)
@@ -3746,7 +3706,7 @@ end
 
 local function carriedFood(deficit,healing)
   local chosen,score,total,counts=nil,nil,0,{}
-  for _,item in ipairs(SURVIVAL_FOOD) do
+  for _,item in ipairs(nativePreparedMeals()) do
     for _,stack in ipairs(inventory) do
       local meta=tools.carried(stack)
       if stack.item==item and meta and not meta.custom and storage.requestedOutstanding(item,true)==0 and (meta.nutrition or 0)>0 then
@@ -3898,7 +3858,7 @@ function survival.prepare()
   tools.observe()
   local food,total,meals=carriedFood()
   if total<8 then
-    for _,item in ipairs(SURVIVAL_FOOD) do
+    for _,item in ipairs(nativePreparedMeals()) do
       if storage.requestedOutstanding(item,true)==0 then
         storage.fetch("food","^"..item.."$",8-total)
         tools.observe()
@@ -3909,7 +3869,7 @@ function survival.prepare()
   end
   if total<8 then return false,"need eight meals in shared Food storage" end
   local reserved,remaining={},8
-  for _,item in ipairs(SURVIVAL_FOOD) do
+  for _,item in ipairs(nativePreparedMeals()) do
     local count=math.min(meals[item] or 0,remaining)
     if count>0 then reserved[item]=count; remaining=remaining-count end
   end

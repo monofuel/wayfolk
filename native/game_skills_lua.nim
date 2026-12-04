@@ -412,6 +412,64 @@ proc luaHarvestSlot(L: PState): cint {.cdecl.} =
   if inventory.isNone: return L.pushSlot(none(int))
   L.pushSlot(harvestSlot(inventory.get(), L.toString(2)))
 
+proc pushCategory(L: PState, category: string): cint =
+  ## Return nil for a stack without a suggested category.
+  if category == "": L.pushnil() else: L.pushstring(category)
+  1
+
+proc luaStockCategory(L: PState): cint {.cdecl.} =
+  ## Suggest a storage label for an observed registry item ID.
+  L.pushCategory(stockCategory(L.toString(1)))
+
+proc luaDropOffCategory(L: PState): cint {.cdecl.} =
+  ## Offer an item for automatic sorting only when the observed stack is ordinary.
+  let category = if L.kind(1) == TTABLE and L.provenFalse(1, "custom") and L.intField(1, "slot").isSome:
+      stockCategory(L.textField(1, "item"))
+    else: ""
+  L.pushCategory(category)
+
+proc luaPreparedMeals(L: PState): cint {.cdecl.} =
+  ## Share the ordinary prepared-meal list with the companion survival checks.
+  L.createtable(PreparedMeals.len.cint, 0)
+  for index, item in PreparedMeals:
+    L.pushstring(item)
+    L.seti(-2, index + 1)
+  1
+
+proc luaStorageGroups(L: PState): cint {.cdecl.} =
+  ## Sort distinct inventory item IDs into the usual storage categories.
+  var items: seq[string]
+  if L.kind(1) == TTABLE:
+    var index = 1
+    while L.geti(1, index) != TNIL:
+      if L.kind(-1) == TTABLE:
+        items.add L.textField(L.absIndex(-1), "item")
+      L.pop()
+      inc index
+    L.pop()
+  let groups = storageGroups(items)
+  L.createtable(0, groups.len.cint)
+  for category, names in groups:
+    L.createtable(names.len.cint, 0)
+    for index, item in names:
+      L.pushstring(item)
+      L.seti(-2, index + 1)
+    L.setfield(-2, category.cstring)
+  1
+
+proc luaClosestStorageGroup(L: PState): cint {.cdecl.} =
+  ## Compare the current route hints so movement between categories can update the choice.
+  var distances: seq[tuple[category: string, distance: float64]]
+  if L.kind(1) == TTABLE:
+    L.pushnil()
+    while L.next(1) != 0:
+      if L.kind(-2) == TSTRING:
+        let category = L.toString(-2)
+        let distance = if L.kind(-1) == TNUMBER: L.toNumber(-1) else: Inf
+        distances.add (category, distance)
+      L.pop()
+  L.pushCategory(closestGroup(distances))
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -437,4 +495,9 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeBestCarriedTool", luaBestCarriedTool)
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
   L.register("nativeHarvestSlot", luaHarvestSlot)
+  L.register("nativeStockCategory", luaStockCategory)
+  L.register("nativeDropOffCategory", luaDropOffCategory)
+  L.register("nativePreparedMeals", luaPreparedMeals)
+  L.register("nativeStorageGroups", luaStorageGroups)
+  L.register("nativeClosestStorageGroup", luaClosestStorageGroup)
   L.register("chooseHomesteadChore", luaHomesteadChore)
