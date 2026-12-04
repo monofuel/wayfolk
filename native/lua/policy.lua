@@ -2284,6 +2284,11 @@ local function mineRequestJob(request)
 end
 
 -- Retain ordinary source counts and the destination across interrupted delivery.
+local function approachLogDestination(chest,item)
+  if not approachContainer(chest.x,chest.y,chest.z,600) then return false end
+  return nativeOrdinaryChestRoom(inspectBlock(chest.x,chest.y,chest.z),item)==true
+end
+
 local function woodRequestJob(request)
   local function blocked(reason)
     request=loadRequest(request.id)
@@ -2313,12 +2318,7 @@ local function woodRequestJob(request)
     if not ensureAxe(destinations[1]) then return blocked("I couldn't find or craft a usable axe") end
     local destination
     for _,chest in ipairs(destinations) do
-      local seen=inspectBlock(chest.x,chest.y,chest.z)
-      local space=seen and seen.items and type(seen.containerSlots)=="number" and #seen.items<seen.containerSlots
-      for _,s in ipairs(seen and seen.items or {}) do
-        if s.item:match("_log$") and s.custom==false and s.count<(s.maxCount or s.count) then space=true end
-      end
-      if space and approachContainer(chest.x,chest.y,chest.z,600) then destination=chest;break end
+      if approachLogDestination(chest,species or "") then destination=chest;break end
     end
     if not destination then return blocked("I couldn't reach a destination chest with room for logs") end
     if not tools.observe() then return blocked("I couldn't inspect carried logs before harvesting") end
@@ -2359,12 +2359,7 @@ local function woodRequestJob(request)
     local need=work.yield[item]-(work.stored[item] or 0)
     for _,chest in ipairs(destinations) do
       if need<=0 then break end
-      local seen=inspectBlock(chest.x,chest.y,chest.z)
-      local space=seen and seen.items and type(seen.containerSlots)=="number" and #seen.items<seen.containerSlots
-      for _,s in ipairs(seen and seen.items or {}) do
-        if s.item==item and s.custom==false and s.count<(s.maxCount or s.count) then space=true end
-      end
-      if space and approachContainer(chest.x,chest.y,chest.z,600) then
+      if approachLogDestination(chest,item) then
         if not tools.observe() then return blocked("I couldn't inspect the log stack for delivery") end
         local have=mining.plainCount(item)
         if have==nil or have-(work.original[item] or 0)<need then return blocked("the carried logs do not match the retained harvest") end

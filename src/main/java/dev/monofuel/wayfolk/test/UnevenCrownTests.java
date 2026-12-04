@@ -23,20 +23,20 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class UnevenCrownTests {
     @GameTest(template = "empty64x16", timeoutTicks = 3500)
     public static void completesAllColumnsBeforeDeliveringTheHarvest(GameTestHelper h) {
-        completeCrown(h, false);
+        completeCrown(h, false, false);
     }
 
     @GameTest(templateNamespace = "wayfolk_loaded_wood_saplings", template = "empty64x16", timeoutTicks = 3500)
     public static void gathersTheSelectedTreesSaplingFromAnUnlabeledChest(GameTestHelper h) {
-        completeCrown(h, true);
+        completeCrown(h, true, false);
     }
 
-    private static void completeCrown(GameTestHelper h, boolean fetchSapling) {
+    static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
-        if (fetchSapling) {
+        if (fetchSapling || distantDelivery) {
             for (int x = 1; x < 39; x++) for (int z = 2; z < 14; z++) {
                 h.setBlock(x, 0, z, Blocks.STONE);
                 for (int y = 1; y <= 8; y++) {
@@ -45,8 +45,8 @@ public class UnevenCrownTests {
                 }
             }
         } else WayfolkTests.floor(h);
-        var stump = new BlockPos(12, 1, 7);
-        var destination = new BlockPos(5, 1, 10);
+        var stump = new BlockPos(distantDelivery ? 22 : 12, 1, 7);
+        var destination = new BlockPos(distantDelivery ? 36 : 5, 1, 10);
         var otherChest = new BlockPos(4, 1, 8);
         h.setBlock(destination, Blocks.CHEST);
         NewOwnerWoodTests.label(h, destination, "Log Order");
@@ -78,6 +78,11 @@ public class UnevenCrownTests {
         String ownerId = owner.getUUID().toString();
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), OrdinaryCraftSupplyTests.requestPolicy("gather_wood",
             "{name='Log Order',items={{item='spruce_log',count=16}}}"));
+        if (distantDelivery) {
+            var target = h.absolutePos(destination);
+            h.assertTrue(h.getLevel().hasChunkAt(target) && Folks.get(name).blockPosition().distSqr(target) > 24 * 24,
+                "the exact named destination must be loaded beyond the old observation radius");
+        }
         var inventory = Folks.get(name).getInventory();
         var named = new ItemStack(Items.SPRUCE_LOG, 2);
         named.setHoverName(Component.literal("Keep these named logs"));
@@ -130,6 +135,11 @@ public class UnevenCrownTests {
                 return r.actor=='%s' and r.recipient=='%s' and r.exactWood.count==16
                   and r.wood.stored.spruce_log==16 and not memory.get('forestry_cut') and not memory.get('__transfer')
                 """.formatted(ownerId, ownerId))), "the accepted private goal or its receipts changed");
+            if (distantDelivery) h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[1]
+                return r.requestedDestination=='Log Order' and #storage.chests('wood')==0
+                  and #(memory.get('shared_storage') or {})==0
+                """)), "the requested destination or absence of chest registration changed");
             finished[0] = true;
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);

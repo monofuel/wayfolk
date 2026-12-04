@@ -33,6 +33,30 @@ proc luaFirstStockRead(L: PState): cint {.cdecl.} =
   L.pushbool(read == first)
   1
 
+proc luaOrdinaryChestRoom(L: PState): cint {.cdecl.} =
+  if L.kind(1) != TTABLE or L.textField(1, "block") notin ["chest", "trapped_chest"]:
+    L.pushnil()
+    return 1
+  if L.getfield(1, "items") != TTABLE:
+    L.pop()
+    L.pushnil()
+    return 1
+  let items = L.absIndex(-1)
+  var stacks: seq[ChestStackRoom]
+  var index = 1
+  while L.geti(items, index) == TTABLE:
+    let row = L.absIndex(-1)
+    var custom: Option[bool]
+    if L.getfield(row, "custom") == TBOOLEAN: custom = some(L.toBool(-1))
+    L.pop()
+    stacks.add ChestStackRoom(item: L.textField(row, "item"), count: L.intField(row, "count").get(0),
+      maximum: L.intField(row, "maxCount"), custom: custom)
+    L.pop()
+    inc index
+  L.pop(2)
+  L.pushRecord(ordinaryChestRoom(L.intField(1, "containerSlots").get(0), stacks, L.toString(2)))
+  1
+
 proc counts(L: PState, index: cint): Table[string, int64] =
   ## Read exact item names and quantities from a transient stock or reserve table.
   L.pushnil()
@@ -118,6 +142,7 @@ proc luaExcludeIngredientSource(L: PState): cint {.cdecl.} =
 proc registerPhysicalChests*(L: PState) =
   ## Share physical stock accounting with crafting, mining and workshop policy.
   L.register("nativeFirstStockRead", luaFirstStockRead)
+  L.register("nativeOrdinaryChestRoom", luaOrdinaryChestRoom)
   L.register("nativeAvailableStock", luaAvailableStock)
   L.register("nativeIngredientOrder", luaIngredientOrder)
   L.register("nativeExcludeIngredientSource", luaExcludeIngredientSource)

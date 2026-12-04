@@ -2,7 +2,8 @@
 
 import
   std/[algorithm, options, strutils, tables],
-  observations/queries
+  observations/queries,
+  tree_skills
 
 type
   ChestRead* = enum first, alreadyCounted, connectionChanged
@@ -38,6 +39,31 @@ type
 
   OrdinaryWithdrawal* = object
     slot*, count*, held*: int
+
+  ChestStackRoom* = object
+    item*: string
+    count*: int
+    maximum*: Option[int]
+    custom*: Option[bool]
+
+proc ordinaryChestRoom*(slots: int, stacks: openArray[ChestStackRoom], item: string): Option[bool] =
+  ## Report known capacity for an exact item or for a still-unspecified natural log.
+  if slots <= 0 or stacks.len > slots: return none(bool)
+  if stacks.len < slots: return some(true)
+  var unknown = false
+  for stack in stacks:
+    if stack.item == "":
+      unknown = true
+      continue
+    if (item != "" and stack.item != item) or (item == "" and stack.item.logSpecies == ""):
+      continue
+    if stack.custom.get(false): continue
+    if stack.maximum.isSome and stack.count >= stack.maximum.get(): continue
+    if stack.custom.isNone or stack.maximum.isNone or stack.count <= 0:
+      unknown = true
+    else:
+      return some(true)
+  if unknown: none(bool) else: some(false)
 
 proc inventoryRead*(key, peer: string, previous, previousPeer: Option[string]): ChestRead =
   ## Compare both recorded directions before counting the same inventory again.

@@ -1393,13 +1393,7 @@ local function noOrdinaryDepositRoom(chest,item)
   local distance=eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)
   if distance<=4 or distance>23 then return false end
   local seen=inspectBlock(chest.x,chest.y,chest.z)
-  if not seen or (seen.block~="chest" and seen.block~="trapped_chest") or
-      not seen.items or not seen.containerSlots or #seen.items~=seen.containerSlots then return false end
-  for _,stack in ipairs(seen.items) do
-    if stack.item==item and stack.custom~=true and
-        (not stack.maxCount or not stack.count or stack.count<stack.maxCount) then return false end
-  end
-  return true
+  return nativeOrdinaryChestRoom(seen,item)==false
 end
 
 -- Deposits into the category's registered chests first, including a newly

@@ -1,0 +1,15 @@
+package dev.monofuel.wayfolk.test;
+
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("wayfolk_distant_wood_delivery")
+@PrefixGameTestTemplate(false)
+public class DistantWoodDeliveryTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 3500)
+    public static void harvestsAndDeliversSixteenLogsToTheDistantNamedChest(GameTestHelper h) {
+        UnevenCrownTests.completeCrown(h, false, true);
+    }
+}

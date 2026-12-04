@@ -224,6 +224,15 @@ assert(#nativeFarmStockOutputs(0,8,0,0)==0)
 assert(nativeWheatState({block='wheat',age=7,maxAge=7})=='wheatMature')
 assert(nativeWheatState({block='wheat',age=3,maxAge=7})=='wheatGrowing')
 assert(nativeWheatState({block='wheat'})=='wheatUnknown' and nativeWheatState({block='snow'})=='wheatEmpty')
+local logChest={block='chest',containerSlots=2,items={
+  {item='spruce_log',count=1,maxCount=64,custom=true},
+  {item='birch_log',count=62,maxCount=64,custom=false}}}
+assert(nativeOrdinaryChestRoom(logChest,'spruce_log')==false)
+assert(nativeOrdinaryChestRoom(logChest,'')==true and nativeOrdinaryChestRoom(logChest,'birch_log')==true)
+logChest.items[2].custom=nil
+assert(nativeOrdinaryChestRoom(logChest,'birch_log')==nil)
+logChest.items[2]=nil
+assert(nativeOrdinaryChestRoom(logChest,'spruce_log')==true)
 local farm={x0=4,x1=6,z0=4,z1=6,floorY=64}
 local extent=nativeWheatGrowthScope(farm)
 assert(extent.minSeeds==3 and extent.x0==-2 and extent.x1==12)
