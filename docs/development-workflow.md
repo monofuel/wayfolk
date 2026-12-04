@@ -20,10 +20,12 @@ git ls-remote github refs/heads/master
 Do not use `--mirror` or push preserved WIP/recovery branches to the public
 remote. Repository publication does not include ignored private runtime data.
 
-Source integration does not deploy a running server. Native/Java/Lua activation
-still follows the existing server workflow and then-current gameplay, human,
-voice, ownership and durable-job safeguards. Never overwrite a loaded jar or
-use a repository update to replay accepted world orders.
+Deploy the qualified build through the workflow in the private test server's
+README. Use reload when it can activate the whole candidate. When an authorized
+update needs a restart, stop the server cleanly even if players are online,
+keep the previous code artifacts for recovery, and verify the active build and
+server health after startup. Never overwrite a loaded jar or use a repository
+update to replay accepted world orders.
 
 ## Automated bot tests
 

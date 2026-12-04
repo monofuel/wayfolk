@@ -48,7 +48,9 @@ Minecraft, and every turn rechecks the player's owner or delegate authority.
 The new jar changes Java and JNI, so it needs one clean stop, a new jar and
 one start. Never replace the jar while the server runs.
 
-1. Confirm no human is connected (`./control status` in `wayfolk-server/`).
+1. Read the running build and health with `./control status` in
+   `wayfolk-server/`. An authorized private test update can restart with
+   players online.
 2. Stop the server once, cleanly: `systemctl --user stop wayfolk-server`.
    Confirm it has exited: `systemctl --user is-active wayfolk-server` reports
    `inactive` and no server Java process remains.
@@ -64,8 +66,8 @@ one start. Never replace the jar while the server runs.
 6. For the local preview, set `WAYFOLK_VOICE_PORT=25597` and
    `WAYFOLK_VOICE_ADDRESS=127.0.0.1`. To enable the remote HTTPS/WSS route,
    also set `WAYFOLK_VOICE_ORIGINS=<exact assigned origin>` in the server
-   environment. Apply a later environment change only at a clean server
-   boundary after checking for connected players; it needs no new jar.
+   environment. Apply later environment changes with a clean stop and start.
+   They use the same jar.
 7. Start the server once and check the log for the native generation, the
    default Wayfarer (UUID `a44001ee-6471-32c4-b628-70325d0bc0b6`) spawned once
    and, with voice on, `voice: listening on http://127.0.0.1:25597/`.
