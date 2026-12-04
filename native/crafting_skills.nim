@@ -16,7 +16,7 @@ type
 
   CraftRecipe* = object
     id*, kind*: string
-    outputCount*: int
+    outputCount*, cookingTicks*: int
     ingredientsComplete*, requiresTable*: bool
     slots*: seq[RecipeSlot]
 

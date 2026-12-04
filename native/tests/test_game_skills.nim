@@ -305,6 +305,32 @@ assert(not nativeRecoveryContainer({},{block='locked_chest'}))
 assert(nativeRequiredFuel(3, 200, 300) == 2)
 assert(nativeRequiredFuel(3, 201, 300) == 3)
 assert(nativeRequiredFuel(3, 200, 0) == nil)
+local fuel = nativeChooseFurnaceFuel({'coal','charcoal','oak_planks'},
+  {coal=1600,charcoal=1600,oak_planks=300},{charcoal=1,oak_planks=2},3,200)
+assert(fuel.item=='charcoal' and fuel.count==1)
+fuel = nativeChooseFurnaceFuel({'coal','oak_planks'},{oak_planks=300},{},3,201)
+assert(fuel.item=='oak_planks' and fuel.count==3)
+assert(nativeChooseFurnaceFuel({'coal'},nil,{},3,200)==nil)
+local raw = {type='minecraft:smelting',id='raw',ingredients_complete=true,output_count=1,
+  cooking_ticks=200,slots={{constraint={item='raw_iron'},candidates={'raw_iron'}}}}
+local ore = {type='minecraft:smelting',id='ore',ingredients_complete=true,output_count=1,
+  cooking_ticks=200,slots={{constraint={item='iron_ore'},candidates={'iron_ore'}}}}
+local recipes = {recipes={{type='minecraft:blasting'},ore,raw}}
+local cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=2})
+assert(cooked==raw and input=='raw_iron','prefer actual raw ore when supplies are tied')
+cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=3})
+assert(cooked==ore and input=='iron_ore')
+assert(nativeChooseSmelting({recipes={raw}},{})==raw)
+raw.slots[1].candidates=nil
+assert(nativeChooseSmelting({recipes={raw}},{raw_iron=9})==nil)
+assert(nativeChooseSmelting({recipes={{type='minecraft:blasting'}}},{})==nil)
+local future = nativeFutureInputs({
+  {item='crafting_table',batches=1,output_count=1,use={oak_planks=4}},
+  {item='cobblestone',gather=8},
+  {item='oak_planks',batches=1,output_count=4,use={oak_log=1}},
+  {item='furnace',batches=1,output_count=1,use={cobblestone=8}},
+  {item='chest',batches=1,output_count=1,use={oak_planks=8}}},1)
+assert(future.cobblestone==0 and future.oak_planks==4 and future.oak_log==1 and future.crafting_table==nil)
 assert(nativeTorchBatches(9,4)==2 and nativeTorchBatches(3,4)==0)
 local torch=nativeTorchFuelPlan(3,1,1)
 assert(torch.missing==1 and #torch.fuels==2

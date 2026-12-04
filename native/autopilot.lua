@@ -854,18 +854,9 @@ local function smelt(r,step,depth)
     if not ok then return false,why end
     available,why=plainInventory()
     if not available then return false,why end
-    local fuel,burn
-    for _,item in ipairs(fuels) do
-      local ticks=observed.fuels and observed.fuels[item]
-      local count=nativeRequiredFuel(n,recipe.cooking_ticks,ticks)
-      if count and (available[item] or 0)>=count then fuel,burn=item,ticks;break end
-    end
-    if not fuel then
-      local preferred=fuels[#fuels]:match('_planks$') and fuels[#fuels] or 'coal'
-      if observed.fuels and observed.fuels[preferred] then fuel,burn=preferred,observed.fuels[preferred] end
-    end
-    local fuelCount=nativeRequiredFuel(n,recipe.cooking_ticks,burn)
-    if not fuel or not fuelCount then return false,'no observed usable furnace fuel for this batch' end
+    local chosen=nativeChooseFurnaceFuel(fuels,observed.fuels,available,n,recipe.cooking_ticks)
+    if not chosen then return false,'no observed usable furnace fuel for this batch' end
+    local fuel,fuelCount=chosen.item,chosen.count
     step.fuel=step.fuel or {item=fuel,target=fuelCount,count=math.max(0,fuelCount-(available[fuel] or 0))};save(r)
     ok,why=obtain(r,step.fuel,depth+1)
     if not ok then return false,why end

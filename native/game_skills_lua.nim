@@ -193,6 +193,7 @@ proc readRecipe(L: PState, idx: cint): CraftRecipe =
   ## Read the game recipe shape, allowing holes in its grid without losing occupied cells.
   result = CraftRecipe(id: L.textField(idx, "id"), kind: L.textField(idx, "type"),
     outputCount: L.intField(idx, "output_count").get(0),
+    cookingTicks: L.intField(idx, "cooking_ticks").get(0),
     ingredientsComplete: L.boolField(idx, "ingredients_complete"),
     requiresTable: L.boolField(idx, "requires_crafting_table"))
   if L.getfield(idx, "slots") == TTABLE:
@@ -267,11 +268,55 @@ proc luaCraftOutcome(L: PState): cint {.cdecl.} =
 
 proc itemCounts(L: PState, idx: cint): Table[string, int] =
   ## Read observed only item counts from a Lua ledger.
+  if L.kind(idx) != TTABLE: return
   L.pushnil()
   while L.next(idx) != 0:
     if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
       result[L.toString(-2)] = L.toInt(-1).int
     L.pop()
+
+proc luaChooseSmelting(L: PState): cint {.cdecl.} =
+  ## Return the original observed recipe, keeping adapter metadata intact.
+  var recipes: seq[CraftRecipe]
+  if L.getfield(1, "recipes") != TTABLE:
+    L.pop()
+    return 0
+  let rows = L.absIndex(-1)
+  var index = 1
+  while L.geti(rows, index) == TTABLE:
+    recipes.add L.readRecipe(-1)
+    L.pop()
+    inc index
+  L.pop()
+  let selected = chooseSmelting(recipes, L.itemCounts(2))
+  if selected.isNone: return 0
+  let choice = selected.get()
+  discard L.geti(rows, choice.index + 1)
+  L.pushstring(choice.input)
+  2
+
+proc luaFutureInputs(L: PState): cint {.cdecl.} =
+  ## Plan only the entries after the current yielding action.
+  var
+    steps: seq[CraftStep]
+    index = L.toInt(2).int + 1
+  while L.geti(1, index) == TTABLE:
+    let row = L.absIndex(-1)
+    var step = CraftStep(item: L.textField(row, "item"))
+    let gather = L.intField(row, "gather")
+    if gather.isSome:
+      step.gather = gather.get()
+    else:
+      discard L.getfield(row, "use")
+      step.plan = some(CraftPlan(batches: L.intField(row, "batches").get(0),
+        output_count: L.intField(row, "output_count").get(0), use: L.itemCounts(L.absIndex(-1))))
+      L.pop()
+    steps.add step
+    L.pop()
+    inc index
+  L.pop()
+  L.pushItemMap(futureInputs(steps))
+  1
 
 proc luaHarvestDelivery(L: PState): cint {.cdecl.} =
   ## Calculate the ordinary logs still attributable to this harvest.
@@ -333,6 +378,12 @@ proc readProbeItems(L: PState, index: cint): seq[string] =
     L.pop()
     inc slot
   L.pop()
+
+proc luaChooseFurnaceFuel(L: PState): cint {.cdecl.} =
+  ## Size the complete fuel stack using the observed registry burn times.
+  L.pushRecord(chooseFuel(L.readProbeItems(1), L.itemCounts(2), L.itemCounts(3),
+    L.toInt(4).int, L.toInt(5).int))
+  1
 
 proc readRecipeObservation(L: PState, index: cint): RecipeObservation =
   ## Treat a failed or incomplete recipe lookup as unusable.
@@ -914,6 +965,9 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeClearBody", luaClearBody)
   L.register("nativeClearSupport", luaClearSupport)
   L.register("nativeCraftIngredients", luaCraftIngredients)
+  L.register("nativeChooseSmelting", luaChooseSmelting)
+  L.register("nativeChooseFurnaceFuel", luaChooseFurnaceFuel)
+  L.register("nativeFutureInputs", luaFutureInputs)
   L.register("nativeItemLabel", luaItemLabel)
   L.register("nativeQuantityLabel", luaQuantityLabel)
   L.register("nativeCraftOutcome", luaCraftOutcome)

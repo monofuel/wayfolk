@@ -34,6 +34,18 @@ const
   MaxIngredientRounds = 8
   MaxIntermediateSteps = 16
 
+proc futureInputs*(steps: openArray[CraftStep]): Table[string, int] =
+  ## Later confirmed outputs supply their next consumer without also reserving old stock.
+  for index in countdown(steps.high, 0):
+    let step = steps[index]
+    if step.plan.isSome:
+      let plan = step.plan.get()
+      result[step.item] = max(0, result.getOrDefault(step.item) - plan.batches * plan.output_count)
+      for item, count in plan.use:
+        result.mgetOrPut(item, 0) += count
+    else:
+      result[step.item] = max(0, result.getOrDefault(step.item) - step.gather)
+
 proc ingredientProbes(candidates: seq[string], accepted: Table[string, bool],
     maximum: int): Option[seq[string]] =
   ## Keep supplied probe order and add only missing recipe-compatible items.

@@ -2650,35 +2650,8 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
   return true
 end
 
-function goalSkills.cooking(observed,available)
-  local selected,input,best
-  for _,recipe in ipairs(observed.recipes or {}) do
-    if recipe.type=='minecraft:smelting' and recipe.ingredients_complete and recipe.output_count==1 and
-        type(recipe.cooking_ticks)=='number' and recipe.cooking_ticks>0 then
-      local parts=crafting.ingredients(recipe,true)
-      if #parts==1 and not parts[1].unknown then
-        for item in pairs(parts[1].accepted) do
-          local score=(available[item] or 0)*10+(item:match('^raw_') and 1 or 0)
-          if not best or score>best or score==best and item<input then selected,input,best=recipe,item,score end
-        end
-      end
-    end
-  end
-  return selected,input
-end
-
--- Minimum inputs held before the future sequence begins. A later confirmed
--- recipe supplies its own output; it must not also be reserved as old stock.
-function goalSkills.futureInputs(chain,index)
-  local future={}
-  for later=#chain,index+1,-1 do
-    local step=chain[later]
-    local produced=step.gather or step.batches*step.output_count
-    future[step.item]=math.max(0,(future[step.item] or 0)-produced)
-    for name,n in pairs(step.use or {}) do future[name]=(future[name] or 0)+n end
-  end
-  return future
-end
+goalSkills.cooking=nativeChooseSmelting
+goalSkills.futureInputs=nativeFutureInputs
 
 function goalSkills.recipePlan(item,needed,available)
   local candidates=crafting.candidates(available)
