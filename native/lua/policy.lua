@@ -27,7 +27,7 @@ local INTENTS = {
   mine_ore = "mine the requested fresh ore drops with real tools and store them; preserve a stated mine, coordinates or HERE and its existing bounded site; without a stated place, discover safe resources through bounded observed passages/access from the bot's current area, without asking the human to find them; never choose destinations from buried ore, substitute smelting/crafting or change the requested resource/count",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "craft the requested items and quantities using their actual Minecraft recipes; put the output in the specified chest by setting name to its label, or leave name empty for a suitable chest",
-  place_chests = "physically place existing plain chests at the captured requested location, joining adjacent pairs into double chests; use shared existing supplies, not a crafting-only delivery or a storage building",
+  place_chests = "Physically place existing ordinary chests at the requested location. Set items to chest with the total number of individual chest blocks. One double chest uses a chest count of two. Keep the requested location.",
   plant_sugar_cane = "plant supplied sugar cane beside existing nearby water on suitable dirt or sand; this only plants cane already in shared supplies, and cannot find or gather wild cane",
 
   unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding wild sugar cane or tunneling and exploring underground for ore; do not substitute a different chore or item",

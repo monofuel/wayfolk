@@ -58,4 +58,31 @@ for _ in 0..5:
   discard lua("tasks.step()")
   step()
 doAssert lua("local j=memory.get('__job'); return memory.get('independent_progress')==true and (not j or j.pending==nil) and memory.get('requests')[1].chestPlan.cells[1].beforeHave==3")=="true"
+doAssert lua("""
+  local room={}
+  for x=-6,6 do for z=-6,6 do room[x..',63,'..z]='stone' end end
+  local anchor={x=0.5,y=64,z=0.5}
+  local roads={{x=3,y=63,z=2}}
+  local entrances={{x=2,y=64,z=-2}}
+  local farms={{x0=-3,x1=-2,z0=2,z1=3,floorY=63}}
+  local missing,reason=nativeChestSites(room,anchor,2,true,roads,entrances,farms,1.62,4.5)
+  assert(not missing and reason:find('crafting table',1,true))
+  room['-1,64,-2']='crafting_table'
+  room['-3,65,-2']='cobblestone'
+  room['3,64,4']='chest'
+  local candidates=nativeChestSites(room,anchor,2,true,roads,entrances,farms,1.62,4.5)
+  assert(#candidates>0)
+  for _,candidate in ipairs(candidates) do
+    local a,b=candidate.cells[1],candidate.cells[2]
+    assert(#candidate.cells==2 and math.abs(a.x-b.x)+math.abs(a.z-b.z)==1)
+    for _,cell in ipairs(candidate.cells) do
+      assert(not (cell.x==3 and cell.z==2))
+      assert(not (math.abs(cell.x-2)<=1 and math.abs(cell.z+2)<=1))
+      assert(not (cell.x>=-3 and cell.x<=-2 and cell.z>=2 and cell.z<=3))
+      assert(not (cell.x==-3 and cell.z==-2))
+      assert(math.abs(cell.x-3)+math.abs(cell.z-4)>1)
+    end
+  end
+  return true
+""")=="true"
 policy.shutdown()

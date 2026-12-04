@@ -3072,67 +3072,20 @@ local function requestedChestSite(request)
   local x0,z0,y=math.floor(anchor.x),math.floor(anchor.z),math.floor(anchor.y)
   local site=Site.new()
   if not site:scan(x0-6,y-1,z0-6,x0+6,y+2,z0+6) then return nil,"cannot inspect the requested room" end
-  local reference={x=anchor.x,z=anchor.z}
-  if request.nearTable then
-    local found
-    for x=x0-4,x0+4 do for z=z0-4,z0+4 do
-      if site:get(x,y,z)=="crafting_table" then
-        local score=(x+0.5-anchor.x)^2+(z+0.5-anchor.z)^2
-        if not found or score<found.score then found={x=x+0.5,z=z+0.5,score=score} end
-      end
-    end end
-    if not found then return nil,"cannot find the crafting table in the requested room" end
-    reference=found
-  end
-  local protected={}
-  local function key(x,z) return x..","..z end
-  local function empty(x,y,z)
-    -- A successful Site scan stores air sparsely as nil.
-    local block=site:get(x,y,z)
-    return block==nil or block=="air"
-  end
+  local roads,entrances,farms={},{},{}
   for _,road in pairs(settlement.get().roads) do
-    for _,node in ipairs(settlement.recordedRoadNodes(road)) do if math.abs(node.y+1-y)<=1 then protected[key(node.x,node.z)]=true end end
+    for _,node in ipairs(settlement.recordedRoadNodes(road)) do roads[#roads+1]=node end
   end
   for _,entry in pairs(settlement.get().buildings) do
-    local door=entry.entrance
-    if door and math.abs(door.y-y)<=1 then
-      for dx=-1,1 do for dz=-1,1 do protected[key(door.x+dx,door.z+dz)]=true end end
-    end
+    if entry.entrance then entrances[#entrances+1]=entry.entrance end
   end
-  local farms={memory.get("farm")}
-  for _,farm in ipairs(memory.get("farm_plots") or {}) do farms[#farms+1]=farm end
-  local function safe(x,z)
-    if protected[key(x,z)] or not empty(x,y,z) or not empty(x,y+1,z) then return false end
-    if (x+0.5-anchor.x)^2+(z+0.5-anchor.z)^2<2.25 then return false end
-    for _,farm in ipairs(farms) do if farm and farm.floorY+1==y and x>=farm.x0 and x<=farm.x1 and z>=farm.z0 and z<=farm.z1 then return false end end
-    local below=site:get(x,y-1,z)
-    if not below or passableName(below) or below:match("_slab$") or below:match("_stairs$") then return false end
-    for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-      local neighbor=site:get(x+d[1],y,z+d[2])
-      if neighbor=="chest" or neighbor=="trapped_chest" or neighbor=="water" or neighbor=="lava" then return false end
-    end
-    return true
-  end
-  local candidates={}
-  for x=x0-4,x0+4 do for z=z0-4,z0+4 do for _,d in ipairs({{1,0},{0,1}}) do
-    if safe(x,z) and (request.count==1 or safe(x+d[1],z+d[2])) then
-      for _,front in ipairs({1,-1}) do
-        local sx=x+0.5+(request.count>1 and d[1]*0.5 or 0)-d[2]*front*2
-        local sz=z+0.5+(request.count>1 and d[2]*0.5 or 0)+d[1]*front*2
-        local fx,fz=math.floor(sx),math.floor(sz)
-        local floor=site:get(fx,y-1,fz)
-        local firstSupport=placementFrom(site,sx,y+EYE_HEIGHT,sz,x,y,z,nil,true,true)
-        local secondSupport=request.count==1 or placementFrom(site,sx,y+EYE_HEIGHT,sz,x+d[1],y,z+d[2],nil,true,true)
-        if floor and not passableName(floor) and not floor:match("_slab$") and not floor:match("_stairs$") and
-            empty(fx,y,fz) and empty(fx,y+1,fz) and firstSupport and secondSupport then
-          candidates[#candidates+1]={cells={{x=x,y=y,z=z}},stand={x=sx,y=y,z=sz},score=(x+0.5-reference.x)^2+(z+0.5-reference.z)^2}
-          if request.count>1 then candidates[#candidates].cells[2]={x=x+d[1],y=y,z=z+d[2]} end
-        end
-      end
-    end
-  end end; coroutine.yield() end
-  table.sort(candidates,function(a,b) return a.score<b.score end)
+  local farm=memory.get("farm")
+  if farm then farms[#farms+1]=farm end
+  for _,plot in ipairs(memory.get("farm_plots") or {}) do farms[#farms+1]=plot end
+  local candidates,why=nativeChestSites(site.cells,anchor,request.count,request.nearTable,
+    roads,entrances,farms,EYE_HEIGHT,REACH)
+  if not candidates then return nil,why end
+  local function key(x,z) return x..","..z end
   local plan={cells={}}
   local used,stands={},{}
   local failedApproaches={}

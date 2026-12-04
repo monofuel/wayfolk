@@ -6,7 +6,7 @@ import
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
   crafting_skills/[chain_planner, lua_wire], food_storage/[lua_controls, lua_guards], mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua], structure_skills/lua_building,
-  observations/queries, storage_skills/physical_chests, terrain_skills/lua_box, tree_skills/[lua_crown, lua_planting]
+  observations/queries, storage_skills/[lua_chest_places, physical_chests], terrain_skills/lua_box, tree_skills/[lua_crown, lua_planting]
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -885,6 +885,7 @@ proc registerGameSkills*(L: PState) =
   L.registerPlanting()
   L.registerFoodControls()
   L.registerBuilding()
+  L.registerChestPlaces()
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
   L.register("nativeTreeLift", luaTreeLift)

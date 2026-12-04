@@ -1,0 +1,104 @@
+## Rank usable vanilla chest placements around an already observed room.
+
+import
+  std/[algorithm, math, options, sets, strutils, tables],
+  ../[placement_skills, terrain_skills]
+
+type
+  ChestCell* = object
+    x*, y*, z*: int
+
+  ChestCandidate* = object
+    cells*: seq[ChestCell]
+    stand*: Feet
+    score: float64
+
+  FarmBed* = object
+    x0*, x1*, z0*, z1*, floorY*: int
+
+  ChestRoom* = object
+    blocks*: Table[TerrainCell, string]
+    anchor*: Feet
+    roads*, entrances*: seq[TerrainCell]
+    farms*: seq[FarmBed]
+
+  ChestSurvey* = object
+    candidates*: seq[ChestCandidate]
+    missingTable*: bool
+
+const Directions = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+
+proc usableFloor(name: string): bool =
+  ## The existing layout requires a full block under chest and player cells.
+  name.len > 0 and not name.passableBody and not name.endsWith("_slab") and not name.endsWith("_stairs")
+
+proc squaredDistance(x, z: int, point: Feet): float64 =
+  ## Keep the accepted position, including where in its cell the player stood.
+  let dx = x.float + 0.5 - point.x
+  let dz = z.float + 0.5 - point.z
+  dx * dx + dz * dz
+
+proc chestSites*(room: ChestRoom, count: int, nearTable: bool, eyeHeight, reach: float64): ChestSurvey =
+  ## Plan chest groups with headroom, conserved access and actual placement rays.
+  let (x0, y, z0) = (floor(room.anchor.x).int, floor(room.anchor.y).int, floor(room.anchor.z).int)
+  var reference = room.anchor
+  if nearTable:
+    var best = Inf
+    for x in x0 - 4..x0 + 4:
+      for z in z0 - 4..z0 + 4:
+        let score = squaredDistance(x, z, room.anchor)
+        if score < best and room.blocks.getOrDefault((x, y, z)) == "crafting_table":
+          best = score
+          reference = Feet(x: x.float + 0.5, y: y.float, z: z.float + 0.5)
+    if best == Inf: return ChestSurvey(missingTable: true)
+  var protected: HashSet[(int, int)]
+  for (x, floorY, z) in room.roads:
+    if abs(floorY + 1 - y) <= 1: protected.incl (x, z)
+  for (x, doorY, z) in room.entrances:
+    if abs(doorY - y) <= 1:
+      for dx in -1..1:
+        for dz in -1..1:
+          protected.incl (x + dx, z + dz)
+  for farm in room.farms:
+    if farm.floorY + 1 != y: continue
+    for x in max(farm.x0, x0 - 4)..min(farm.x1, x0 + 5):
+      for z in max(farm.z0, z0 - 4)..min(farm.z1, z0 + 5):
+        protected.incl (x, z)
+  proc empty(x, height, z: int): bool =
+    ## Air is sparse inside the successfully scanned room.
+    room.blocks.getOrDefault((x, height, z)) in ["", "air"]
+  proc safe(x, z: int): bool =
+    ## Check the chest cell, lid and vanilla neighbours before planning.
+    if (x, z) in protected or not empty(x, y, z) or not empty(x, y + 1, z) or
+        squaredDistance(x, z, room.anchor) < 2.25 or
+        not room.blocks.getOrDefault((x, y - 1, z)).usableFloor: return false
+    for (dx, dz) in Directions:
+      if room.blocks.getOrDefault((x + dx, y, z + dz)) in ["chest", "trapped_chest", "water", "lava"]:
+        return false
+    true
+  proc solid(cell: TerrainCell): bool =
+    ## Match the shared placement ray's sparse site solidity.
+    let name = room.blocks.getOrDefault(cell)
+    name != "" and not name.passableBody
+  for x in x0 - 4..x0 + 4:
+    for z in z0 - 4..z0 + 4:
+      for i in 0..1:
+        let (dx, dz) = Directions[i]
+        if not safe(x, z) or (count > 1 and not safe(x + dx, z + dz)): continue
+        for face in [1, -1]:
+          let
+            sx = x.float + 0.5 + (if count > 1: dx.float * 0.5 else: 0.0) - (dz * face * 2).float
+            sz = z.float + 0.5 + (if count > 1: dz.float * 0.5 else: 0.0) + (dx * face * 2).float
+            fx = floor(sx).int
+            fz = floor(sz).int
+            eye = [sx, y.float + eyeHeight, sz]
+          if not room.blocks.getOrDefault((fx, y - 1, fz)).usableFloor or
+              not empty(fx, y, fz) or not empty(fx, y + 1, fz) or
+              placementFace(solid, eye, (x, y, z), reach, 0, visible = true, belowOnly = true).isNone or
+              (count > 1 and placementFace(solid, eye, (x + dx, y, z + dz), reach, 0,
+                visible = true, belowOnly = true).isNone): continue
+          var candidate = ChestCandidate(cells: @[ChestCell(x: x, y: y, z: z)],
+            stand: Feet(x: sx, y: y.float, z: sz), score: squaredDistance(x, z, reference))
+          if count > 1: candidate.cells.add ChestCell(x: x + dx, y: y, z: z + dz)
+          result.candidates.add candidate
+  result.candidates.sort(proc(a, b: ChestCandidate): int = cmp(a.score, b.score))

@@ -46,15 +46,15 @@ public final class RequestedChestTests {
         int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
         boolean[] requested={false},walkedAway={false};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"stone",source));
             WayfolkTests.lua(name,"local original=jobs.checkpoint; jobs.checkpoint=function(p) if p and p.phase=='placing requested chests' and p.placed==1 then while not reloadRequested do coroutine.yield() end end return original(p) end");
-            WayfolkTests.lua(name,"local original=on_decision; on_decision=function(key,choice,details) if key:match('^intent:') then local d=type(details)=='table' and details or {}; local i=type(d.items)=='table' and d.items[1]; log('CHEST_DECISION '..key..' choice='..choice..' items='..tostring(type(d.items)=='table' and #d.items)..' malformed='..tostring(d.malformed)..' first='..tostring(i and i.item)..' count='..tostring(i and i.count)) end return original(key,choice,details) end");
-            server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" [Isolated chest rehearsal] Please place a double chest here by the crafting table using our existing chests.");
+            server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" [Isolated chest rehearsal] Please use two of our existing ordinary chests to place one double chest here by the crafting table.");
         });
         h.succeedWhen(()->{
             String rejected=WayfolkTests.lua(name,"for _,c in ipairs(memory.get('pending_chats') or {}) do if c.suspended then return c.validationError or 'interpretation failed' end end return 'none'");
             h.assertTrue(!rejected.startsWith("error:"),"waiting for the first bot snapshot");
             if(!rejected.equals("none")) throw new IllegalStateException("terminal normal interpretation failure: "+rejected);
+            String clarification=WayfolkTests.lua(name,"for _,c in pairs(memory.get('clarifications') or {}) do if c.choice=='place_chests' then return c.question end end return 'none'");
+            if(!clarification.equals("none")) throw new IllegalStateException("terminal clarification for the explicit count: "+clarification);
             String kind=WayfolkTests.lua(name,"local r=memory.get('requests'); return r and r[1] and r[1].kind or 'none'");
             if(!kind.equals("none")) {
                 h.assertTrue(kind.equals("place_chests"),"normal request was substituted with "+kind);
@@ -87,7 +87,7 @@ public final class RequestedChestTests {
                 var block=(net.minecraft.world.level.block.ChestBlock)net.minecraft.world.level.block.Blocks.CHEST;
                 h.assertTrue(net.minecraft.world.level.block.ChestBlock.getContainer(block,h.getLevel().getBlockState(pos),h.getLevel(),pos,false).getContainerSize()==54,"physical joined chest is not usable54slots");
             }
-            h.assertTrue(supply.getItem(0).is(Items.CHEST)&&supply.getItem(0).getCount()==4,"shared chest count changed incorrectly");
+            h.assertTrue(supply.getItem(0).is(Items.CHEST)&&supply.getItem(0).getCount()==4,"source chest count changed incorrectly");
             h.assertTrue(ItemStack.isSameItemSameTags(supply.getItem(1),named)&&supply.getItem(1).getCount()==1,"stored named chest changed");
             h.assertTrue(ItemStack.isSameItemSameTags(Folks.get(name).getInventory().getItem(0),carried),"carried named chest was consumed or changed");
             h.assertTrue(supply.getItem(2).getCount()==16,"placement crafted extra chests");
