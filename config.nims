@@ -46,3 +46,4 @@ elif name == "remote_controller":
   switch("out", thisDir() / "build/wayfolk-remote")
 elif name.startsWith("test_"):
   switch("path", thisDir() / "native")
+  switch("define", "wayfolkFixtures")

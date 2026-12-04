@@ -124,7 +124,8 @@ proc processChatTools*() =
       let index=observation.cursor
       withLock eventLock:
         let kind = observation.queryKind(index)
-        worldRequests.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: toJson(observation.queries[index]))
+        worldRequests.add QueryReq(id: id, folk: observation.request.folk, kind: kind,
+          payload: QueryPayload(shape: observationRead, observation: observation.queries[index]))
         outstanding[id] = AwaitedQuery(folk: observation.request.folk)
       chatQueryIds[id]=(observation,index)
       inc observation.cursor

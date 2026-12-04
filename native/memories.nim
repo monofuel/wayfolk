@@ -1,8 +1,11 @@
 import
-  std/[json, locks, math, options, os, posix, sets, strutils, tables, times],
+  std/[locks, math, options, os, posix, sets, strutils, tables, times],
   jsony,
   memory_tool_wire, modelwire,
   memories/store_wire
+
+when defined(wayfolkFixtures):
+  import std/json
 
 type
   StoreUpdate = object
@@ -321,9 +324,10 @@ proc persist(path, contents: string) =
   moveFile(temporary,path)
   syncDirectory(path.parentDir)
 
-proc persist*(path: string, store: JsonNode) =
-  ## Compatibility entrypoint for callers holding a dynamic document.
-  persist(path, $store)
+when defined(wayfolkFixtures):
+  proc persist*(path: string, store: JsonNode) =
+    ## Save an established JSON fixture while testing the legacy file boundary.
+    persist(path, $store)
 
 proc tools*(canRemember, canForget: bool): seq[FunctionTool] =
   ## Expose retrieval and the memory changes supported by the caller.

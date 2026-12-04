@@ -2,17 +2,13 @@
 
 import
   std/[json, locks, options, strutils, tables],
-  jsony,
   ../lua53,
   ../observations/queries,
-  ./[actors, block_interaction, exact_transfer_reply, query_answers, query_payloads]
+  ./[actors, block_interaction, exact_transfer_reply, query_answers, query_payloads, query_wire]
+
+export query_wire
 
 type
-  QueryReq* = object
-    id*: int
-    folk*, kind*, name*: string
-    radius*: int
-
   AwaitedQuery* = object
     folk*: string
     response*: WorldReplyKind
@@ -32,7 +28,7 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
   ## `after` is a previously observed "x,y,z" cursor, not a query centre.
   if L.kind(1) != TSTRING or L.toString(1).len > 256 or worldRequests.len >= 64:
     raise newException(ValueError, "invalid block query or too many queued queries")
-  var name=L.toString(1)
+  var payload=QueryPayload(shape: plainName, text: L.toString(1))
   if L.gettop()>=3 and L.kind(3)!=TNIL:
     if L.kind(3)!=TSTRING:raise newException(ValueError,"invalid observed block cursor")
     let after=L.toString(3)
@@ -41,13 +37,14 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
     for part in parts:
       let coordinate=parseBiggestInt(part)
       if coordinate<low(int32) or coordinate>high(int32):raise newException(ValueError,"invalid observed block cursor")
-    name=toJson(BlockSearchPage(pattern: name, after: after))
-    if name.len>256:raise newException(ValueError,"block query exceeds payload limit")
+    let page=BlockSearchPage(pattern: payload.text, after: after)
+    payload=QueryPayload(shape: searchPage, page: page)
+    if payload.encoded.len>256:raise newException(ValueError,"block query exceeds payload limit")
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
     worldRequests.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
-      name: name, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
+      payload: payload, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
     outstanding[id] = AwaitedQuery(folk: cur.name, response: wrBlockScan)
   L.pushinteger(id)
   1
@@ -61,21 +58,20 @@ proc luaRegion(L: PState): cint {.cdecl.} =
   inc nextQueryId
   let box = RegionBox(low: BlockPosition(x: L.toInt(1).int, y: L.toInt(2).int, z: L.toInt(3).int),
     high: BlockPosition(x: L.toInt(4).int, y: L.toInt(5).int, z: L.toInt(6).int))
-  let arguments = regionArguments(box)
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "region", name: arguments)
+    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "region", payload: QueryPayload(shape: regionBox, region: box))
     outstanding[id] = AwaitedQuery(folk: cur.name, response: wrBlockScan)
   L.pushinteger(id)
   1
 
-proc enqueueInteraction(L: PState, kind, payload: string): cint =
+proc enqueueInteraction(L: PState, kind: string, payload: QueryPayload): cint =
   ## Queue a bounded world request without waiting for Java on the game tick.
-  if worldRequests.len >= 64 or payload.len > 4096:
+  if worldRequests.len >= 64 or payload.encoded.len > 4096:
     raise newException(ValueError, "world interaction exceeds queue or payload limit")
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: cur.name, kind: kind, name: payload)
+    worldRequests.add QueryReq(id: id, folk: cur.name, kind: kind, payload: payload)
     outstanding[id] = AwaitedQuery(folk: cur.name, response: answerKind(kind))
   L.pushinteger(id)
   1
@@ -85,31 +81,31 @@ proc luaInspect(L: PState): cint {.cdecl.} =
   var read = BlockRead(x: L.toInt(1), y: L.toInt(2), z: L.toInt(3))
   if L.gettop() >= 4 and L.kind(4) != TNIL:
     read.storageId = some(L.toString(4))
-  L.enqueueInteraction("inspect", toJson(read))
+  L.enqueueInteraction("inspect", QueryPayload(shape: blockRead, blockLocation: read))
 
 proc luaInspectInventory(L: PState): cint {.cdecl.} =
   ## Request current carried stack metadata without changing the snapshot ABI.
-  L.enqueueInteraction("inventory", "")
+  L.enqueueInteraction("inventory", QueryPayload(shape: noPayload))
 
 proc luaChestDestinations(L: PState): cint {.cdecl.} =
   ## Request loaded chest coordinates and any titles from Minecraft.
-  L.enqueueInteraction("chestDestinations", "{}")
+  L.enqueueInteraction("chestDestinations", QueryPayload(shape: emptyPayload))
 
 proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   ## Request read-only ordinary ingredient stock from loaded chests in this level.
-  L.enqueueInteraction("craftIngredients", "{}")
+  L.enqueueInteraction("craftIngredients", QueryPayload(shape: emptyPayload))
 
 proc luaSurvival(L:PState):cint {.cdecl.} =
   ## Observe actual equipment, food, health and nearby hostile mobs.
-  L.enqueueInteraction("survival", "")
+  L.enqueueInteraction("survival", QueryPayload(shape: noPayload))
 
 proc luaLivestock(L:PState):cint {.cdecl.} =
   ## Observe bounded loaded cows, sheep and chickens without claiming ownership.
-  L.enqueueInteraction("livestock", "")
+  L.enqueueInteraction("livestock", QueryPayload(shape: noPayload))
 
 proc luaVillagers(L:PState):cint {.cdecl.} =
   ## Observe visible loaded villagers without opening or generating trades.
-  L.enqueueInteraction("villagers", "")
+  L.enqueueInteraction("villagers", QueryPayload(shape: noPayload))
 
 proc luaVillagerOffers(L:PState):cint {.cdecl.} =
   ## Explicit ordinary menu interaction, not a passive or remote observation.
@@ -117,24 +113,24 @@ proc luaVillagerOffers(L:PState):cint {.cdecl.} =
   let uuid=L.toString(2)
   if id<1 or id>float64(int32.high) or float64(int64(id))!=id or uuid.len!=36:
     raise newException(ValueError,"a reached trader's observed integer id and UUID are required")
-  L.enqueueInteraction("villagerOffers", toJson(EntityRead(id: int64(id), uuid: some(uuid))))
+  L.enqueueInteraction("villagerOffers", QueryPayload(shape: entityRead, entity: EntityRead(id: int64(id), uuid: some(uuid))))
 
 proc luaVillagerTrade(L:PState):cint {.cdecl.} =
   ## One owned slot-specific purchase; Java revalidates the actual vanilla menu.
-  L.enqueueInteraction("villagerTrade", toJson(L.readMerchantTrade()))
+  L.enqueueInteraction("villagerTrade", QueryPayload(shape: merchantTrade, trade: L.readMerchantTrade()))
 
 proc luaVillagerTradeResolve(L:PState):cint {.cdecl.} =
   ## Ordered receipt recovery/cancellation; never opens or buys from a shop.
   let recovery = MerchantRecovery(plan: L.readMerchantTrade(), cancel: L.toBool(2))
-  L.enqueueInteraction("villagerTradeResolve", toJson(recovery))
+  L.enqueueInteraction("villagerTradeResolve", QueryPayload(shape: merchantRecovery, recovery: recovery))
 
 proc luaVillagerTradeLatest(L:PState):cint {.cdecl.} =
   ## Read the own player's terminal predecessor; unknown outcomes refuse.
-  L.enqueueInteraction("villagerTradeResolve", toJson(LatestMerchantReceipt(latest: true)))
+  L.enqueueInteraction("villagerTradeResolve", QueryPayload(shape: latestMerchantReceipt, latest: LatestMerchantReceipt(latest: true)))
 
 proc luaUseHeld(L:PState):cint {.cdecl.} =
   ## Use a selected held armor or food item through normal Minecraft mechanics.
-  L.enqueueInteraction("useHeld", toJson(L.readHeldUse()))
+  L.enqueueInteraction("useHeld", QueryPayload(shape: heldUse, use: L.readHeldUse()))
 
 proc luaAttackEntity(L:PState):cint {.cdecl.} =
   ## Request a normal charged melee swing against a visible nearby hostile.
@@ -142,19 +138,19 @@ proc luaAttackEntity(L:PState):cint {.cdecl.} =
   if number<1 or number>float64(int32.high): raise newException(ValueError,"invalid hostile entity id")
   let id=int64(number)
   if float64(id)!=number: raise newException(ValueError,"hostile entity id must be an integer")
-  L.enqueueInteraction("attackEntity", toJson(EntityRead(id: id)))
+  L.enqueueInteraction("attackEntity", QueryPayload(shape: entityRead, entity: EntityRead(id: id)))
 
 proc luaMinecraftPath(L: PState): cint {.cdecl.} =
   ## Ask Minecraft's server-thread pathfinder for collision-aware walking nodes.
-  L.enqueueInteraction("path", toJson(L.readPath()))
+  L.enqueueInteraction("path", QueryPayload(shape: pathRead, path: L.readPath()))
 
 proc luaRecipe(L: PState): cint {.cdecl.} =
   ## Request fixed recipes for an exact item from the server's active recipe manager.
-  L.enqueueInteraction("recipe", toJson(L.readRecipe()))
+  L.enqueueInteraction("recipe", QueryPayload(shape: recipeRead, recipe: L.readRecipe()))
 
 proc luaCraftRecipe(L: PState): cint {.cdecl.} =
   ## Request one batch of an exact crafting recipe using only listed carried items.
-  L.enqueueInteraction("craft", toJson(L.readCraft()))
+  L.enqueueInteraction("craft", QueryPayload(shape: recipeCraft, craft: L.readCraft()))
 
 proc waitingExact*(folk: Folk): bool =
   ## Java drains after the current world snapshot. Neither dequeuing nor
@@ -179,7 +175,7 @@ proc luaInteract(L: PState): cint {.cdecl.} =
     if not L.toBool(2) or cur.memory{"__remote"}.getBool() or cur.waitingExact() or receipt == nil:
       raise newException(ValueError, "exact food transfers require a compatible pending custody receipt")
     action.checkExactCustody($receipt)
-  result = L.enqueueInteraction("interact", toJson(action))
+  result = L.enqueueInteraction("interact", QueryPayload(shape: blockAction, interaction: action))
   if exact:
     cur.exactQuery = L.toInt(-1).int
     cur.exactReply = nil
@@ -189,7 +185,7 @@ proc luaChooseName(L: PState): cint {.cdecl.} =
   let name=L.toString(1)
   if name.len notin 1..16 or not name.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
     raise newException(ValueError,"name must be 1-16 letters, numbers or underscores")
-  L.enqueueInteraction("chooseName",name)
+  L.enqueueInteraction("chooseName", QueryPayload(shape: plainName, text: name))
 
 proc pendingQueries*(): int =
   ## Count server reads and actions still waiting for the host to take them.

@@ -1,10 +1,13 @@
 ## Own the chat worker, saved conversation state and game-thread queues.
 
 import
-  std/[json, locks, monotimes, options, os, sequtils, strutils, tables],
+  std/[locks, monotimes, options, os, sequtils, strutils, tables],
   jsony, openai_leap, openai_leap/tokenstreams,
   chattools, game_actions, memories, modelconfig, modelgate, modelwire,
   folks/[exchange, state]
+
+when defined(wayfolkFixtures):
+  import std/json
 
 export FolkReply, OfferedActions, StorageTurn, ChatState, newHook, dumpHook, parseHook
 
@@ -449,9 +452,10 @@ proc checkpoint*(): ChatState =
   for item in state.storageTurns: storageTurns.send(item)
   state
 
-proc exportState*(): JsonNode =
-  ## Development and compatibility view of the typed checkpoint.
-  fromJson(toJson(checkpoint()), JsonNode)
+when defined(wayfolkFixtures):
+  proc exportState*(): JsonNode =
+    ## Provide standalone fixtures with a JSON view of their saved checkpoint.
+    fromJson(toJson(checkpoint()), JsonNode)
 
 proc restore*(state: ChatState) =
   ## Restore conversation history and rebind queued work to this generation.
@@ -479,10 +483,11 @@ proc restore*(state: ChatState) =
     turn.generation = generation
     storageTurns.send(turn)
 
-proc importState*(node: JsonNode) =
-  ## Restore the checkpoint supplied by development or compatibility callers.
-  if node{"history"}.isNil or node["history"].kind!=JObject or node{"statuses"}.isNil or
-      node["statuses"].kind!=JObject or node{"jobs"}.isNil or node["jobs"].kind!=JArray or
-      node{"results"}.isNil or node["results"].kind!=JArray:
-    raise newException(ValueError,"invalid chat checkpoint")
-  restore(fromJson($node, ChatState))
+when defined(wayfolkFixtures):
+  proc importState*(node: JsonNode) =
+    ## Restore the legacy JSON fixture through the production typed checkpoint.
+    if node{"history"}.isNil or node["history"].kind!=JObject or node{"statuses"}.isNil or
+        node["statuses"].kind!=JObject or node{"jobs"}.isNil or node["jobs"].kind!=JArray or
+        node{"results"}.isNil or node["results"].kind!=JArray:
+      raise newException(ValueError,"invalid chat checkpoint")
+    restore(fromJson($node, ChatState))

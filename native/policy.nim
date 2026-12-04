@@ -10,7 +10,7 @@ import
     observation_dispatch, query_answer_lua, world_queries]
 from folks import nil
 
-export QueryReq, devInspect, devInspectCancel, devInspectResult, devSignals, generation, heard, heardPrivate,
+export QueryReq, name, devInspect, devInspectCancel, devInspectResult, devSignals, generation, heard, heardPrivate,
   log, pendingLogs, pendingQueries, queryResult, setNames, takeLog, takeQuery
 
 const
@@ -619,9 +619,10 @@ proc checkpoint*(): PolicySnapshot =
   for id, name in playerNames:
     result.players.add SavedPlayer(id: id, name: name)
 
-proc exportState*(): JsonNode =
-  ## Inspect the saved policy as JSON for development and tests.
-  fromJson(toJson(checkpoint()), JsonNode)
+when defined(wayfolkFixtures):
+  proc exportState*(): JsonNode =
+    ## Inspect a fixture actor's Lua memory with the existing JSON assertions.
+    fromJson(toJson(checkpoint()), JsonNode)
 
 proc restore*(snapshot: PolicySnapshot) =
   ## Restore typed world and roster state; Lua memory remains script-defined.
@@ -653,9 +654,10 @@ proc restore*(snapshot: PolicySnapshot) =
     world = cast[Buffer](restoredWorld[0].addr)
     lastPlayerCount = clamp(world.read[:int32](HeaderPlayerCount).int, 0, MaxPlayers)
 
-proc importState*(node: JsonNode) =
-  ## Restore a policy checkpoint received through the developer test interface.
-  restore(fromJson($node, PolicySnapshot))
+when defined(wayfolkFixtures):
+  proc importState*(node: JsonNode) =
+    ## Restore a fixture checkpoint submitted as its legacy JSON wire.
+    restore(fromJson($node, PolicySnapshot))
 
 proc restoreStep*(): bool =
   ## Restore one checkpointed actor per call before declaring readiness.

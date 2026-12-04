@@ -356,7 +356,7 @@ proc takeQuery(): Query {.raises: [WayfolkError].} =
   ## Give the game thread the next world request and its reply correlation ID.
   guard:
     let q = policy.takeQuery()
-    result = Query(id: q.id, folk: q.folk, kind: q.kind, name: q.name, radius: q.radius)
+    result = Query(id: q.id, folk: q.folk, kind: q.kind, name: policy.name(q), radius: q.radius)
 
 proc queryResult(id: int, folk, results: string) {.raises: [WayfolkError].} =
   ## Return the host result to the exact actor and query that issued it.

@@ -185,9 +185,8 @@ proc gameRequest[T](name: string, arguments: T): string =
           requestId: some(id), outcome: some(outcome)))
     sleep(2)
 
-proc toolCall(name: string, arguments: JsonNode): string =
+proc toolCall(name, encoded: string): string =
   ## Dispatch a developer tool using the current runtime identity and work lease.
-  if arguments.kind != JObject: return error("invalid_arguments", "expected an object")
   case name
   of "status", "reload_status":
     withLock stateLock:
@@ -199,9 +198,9 @@ proc toolCall(name: string, arguments: JsonNode): string =
       status.progress = some(progress)
       status.cacheAgeMs = some(max(0'i64, (getTime().toUnixFloat * 1000).int64 - status.sampledAt.get(0)))
       result = toJson(status)
-  of "wait_for_events": result = waitEvents(fromJson($arguments, EventWait))
+  of "wait_for_events": result = waitEvents(fromJson(encoded, EventWait))
   of "claim_work", "finish_work":
-    var work = fromJson($arguments, WorkRecord)
+    var work = fromJson(encoded, WorkRecord)
     withLock stateLock:
       if stopping: return error("unavailable", "MCP service stopping")
       let owner = work.owner
@@ -229,7 +228,6 @@ proc toolCall(name: string, arguments: JsonNode): string =
       progress.record = some(work)
       result = toJson(WorkAccepted(ok: true, progress: work))
   else:
-    let encoded = $arguments
     let target = fromJson(encoded, RuntimeTarget)
     withLock stateLock:
       if cache.worldId.get("") == "": return error("unavailable", "no active world")
@@ -291,7 +289,7 @@ proc makeHandler(name: string, inputSchema: ArgumentSchema): RichToolHandler =
             raise newException(ValueError, "wrong type for " & key)
           if definition.`enum`.isSome and node.getStr notin definition.`enum`.get():
             raise newException(ValueError, "unsupported " & key)
-        wire = toolCall(name, arguments)
+        wire = toolCall(name, toJson(arguments))
       except CatchableError as e: wire = error("invalid_arguments", e.msg)
       let value = fromJson(wire, JsonNode)
       result = ToolResult(content: @[ToolContent(kind:tctText, textContent:TextContent(`type`:"text", text: wire))],
