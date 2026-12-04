@@ -1,7 +1,9 @@
 package dev.monofuel.wayfolk.test;
 
+import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
+import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import net.minecraft.core.BlockPos;
@@ -146,7 +148,7 @@ public class PastureRequestTests {
             isolatedCow.moveTo(at.x,at.y,at.z);
             h.getLevel().addFreshEntity(isolatedCow);
         } else isolatedCow=null;
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'build_pasture',{items={},name='"+(outlying?"our shared base":"")+"'}) end return true end\n";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("build_pasture", "{items={},name='"+(outlying?"our shared base":"")+"'}");
         // Controlled empty taught-place lookup, matching the native location
         // fixture; the physical test does not start a memory-provider service.
         if(outlying) policy+="\nrecallLocation=function() return nil,'unknown' end\n";
@@ -318,6 +320,13 @@ public class PastureRequestTests {
                             +" and not r.pasture.animals['"+isolatedCow.getUUID()+"']";
                         h.assertTrue("true".equals(WayfolkTests.lua(name,kept)),
                             "nearest cow failure, unchanged search or correct acquired cow was not confirmed");
+                        var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
+                        var pasture = signals.getAsJsonArray("requests").get(0).getAsJsonObject().getAsJsonObject("pasture");
+                        var recorded = pasture.getAsJsonObject("animals");
+                        h.assertTrue(pasture.get("enclosed").getAsBoolean() && pasture.getAsJsonArray("cells").size() == 38
+                            && recorded.getAsJsonObject(animals.get(0).getStringUUID()).get("type").getAsString().equals("cow")
+                            && !recorded.has(isolatedCow.getStringUUID()),
+                            "typed observation lost the actual enclosure or animal receipt");
                     }
                 }
             } else h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status=='blocked' and r.pasture and r.pasture.enclosed and r.error:find('no safely reachable free',1,true)~=nil and not r.pasture.complete and r.source and r.materials[r.pasture.wood..'_fence'].used==31")),"no durable truthful missing-animal state after real construction");

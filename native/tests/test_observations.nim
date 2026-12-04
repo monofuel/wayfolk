@@ -202,6 +202,28 @@ block retainedStructureAndMining:
   doAssert owner["requests"] == rows, $owner["requests"]
   doAssert visitor["requests"] == %*[rows[1]], $visitor["requests"]
 
+block retainedPastureAndPortal:
+  let rows = parseJson("""[
+    {"id":23,"kind":"pasture","status":"blocked","recipient":"alice","exact":true,
+      "siteSurvey":[{"x":5,"y":63,"z":8,"candidateWindows":1}],
+      "pasture":{"x":5,"y":64,"z":8,"wood":"oak","enclosed":true,
+        "footprint":{"x0":1,"x1":11,"y0":63,"y1":66,"z0":0,"z1":12},
+        "cells":[{"x":5,"y":64,"z":5,"item":"oak_fence_gate","barrier":"inner","placed":true}],
+        "innerGroup":[1],"search":{"cow":{"next":3,"observed":{}}},"feed":{"wheat":10},
+        "animals":{"00000000-0000-0000-0000-000000000012":{"type":"sheep"}}}},
+    {"id":24,"kind":"portal","status":"working","tripRequested":true,
+      "materials":{"obsidian":{"baseline":2,"fetched":4,"mined":10,"needed":14,"used":14}},
+      "trip":{"stage":"cooldown","home":{"x":7.5,"y":64,"z":-3.25,"grounded":true},
+        "entry":{"axis":"x","x":8,"y":65,"z":-4},"arrival":{"axis":"z","x":1,"y":70,"z":0},
+        "entered":true,"remaining":110}}]""")
+  let saved = %*{"requests": rows}
+  let owner = finishObservation(beginFixtureObservation(
+    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), saved, inventory, position, 100), 100)
+  let visitor = finishObservation(beginFixtureObservation(
+    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "bob"), saved, inventory, position, 100), 100)
+  doAssert owner["requests"] == rows, $owner["requests"]
+  doAssert visitor["requests"] == %*[rows[1]], $visitor["requests"]
+
 let capability = %*{"id": "intent:19", "sender": "Alice", "text": "Please store the boards",
   "status": "queued", "tick": 140, "requestId": 15, "recipient": "alice",
   "continues": {"text": "Which chest?", "messageKeys": ["18", "19"]}}

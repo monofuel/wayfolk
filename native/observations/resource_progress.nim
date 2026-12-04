@@ -49,8 +49,16 @@ type
     index: int
     point: ReachedPoint
 
+  RefusedFrontier = object
+    x, y, z: RequestCoordinate
+    grounded: Option[bool]
+    key: Option[string]
+    steps, lower: Option[int]
+    score: Option[RequestCoordinate]
+
   SearchProgress = object
-    visited, blocked: Option[SavedSequence[ReachedPoint]]
+    visited: Option[SavedSequence[ReachedPoint]]
+    blocked: Option[SavedSequence[RefusedFrontier]]
     workHops, flatHops: Option[int]
     followLevel: Option[bool]
     mineDomain: Option[ReachedPoint]
@@ -116,7 +124,7 @@ proc dumpHook*(wire: var string, point: ReachedPoint) =
   ## Preserve fractional positions and the presence of grounded evidence.
   wire.dumpPresent(point)
 
-proc dumpHook*(wire: var string, value: ReachedRoute | AccessProgress | SearchProgress |
+proc dumpHook*(wire: var string, value: ReachedRoute | AccessProgress | SearchProgress | RefusedFrontier |
     ExtractionCut | ExtractionProgress | ResourceTrip | ResourceProgress) =
   ## Write saved action evidence without adding fields absent from older records.
   wire.dumpPresent(value)

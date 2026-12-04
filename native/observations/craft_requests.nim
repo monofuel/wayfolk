@@ -39,7 +39,7 @@ type
     stationStone: Option[ResourceProgress]
     finished: Option[int]
 
-  CraftOutput = object
+  CraftOutput* = object
     item: string
     count: int
     delivered, plainBaseline, craftTarget, planDelivered: Option[int]

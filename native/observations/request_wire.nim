@@ -4,7 +4,8 @@ import
   std/[json, options, tables],
   jsony,
   ../[food_storage, wire_fields, work_requests],
-  ./[construction_requests, craft_requests, farms, lua_lists, mining_requests, resource_progress]
+  ./[construction_requests, craft_requests, farms, lua_lists, mining_requests, resource_progress,
+    settlement_requests]
 
 type
   PlacedChest* = object
@@ -51,7 +52,7 @@ type
     wood: Option[WoodProgress]
 
   RequestFamily = enum
-    rfFood, rfSite, rfProduction, rfWood, rfCraft, rfStructure, rfMining, rfLegacy
+    rfFood, rfSite, rfProduction, rfWood, rfCraft, rfStructure, rfMining, rfPasture, rfPortal, rfLegacy
 
   VisibleRequest* = object
     explicitNullRecipient: bool
@@ -63,6 +64,8 @@ type
     of rfCraft: craft: CraftRequest
     of rfStructure: construction: StructureRequest
     of rfMining: mining: MiningRequest
+    of rfPasture: pasture: PastureRequest
+    of rfPortal: portal: PortalRequest
     of rfLegacy: legacy: JsonNode
 
 proc dumpHook*(wire: var string, cell: PlacedChest) =
@@ -108,6 +111,8 @@ proc dumpHook*(wire: var string, request: VisibleRequest) =
   of rfCraft: wire.writeSavedRequest(request.craft, request.explicitNullRecipient)
   of rfStructure: wire.writeSavedRequest(request.construction, request.explicitNullRecipient)
   of rfMining: wire.writeSavedRequest(request.mining, request.explicitNullRecipient)
+  of rfPasture: wire.writeSavedRequest(request.pasture, request.explicitNullRecipient)
+  of rfPortal: wire.writeSavedRequest(request.portal, request.explicitNullRecipient)
   of rfLegacy: wire.dumpHook(request.legacy)
 
 proc savedRequest*(row: JsonNode): VisibleRequest =
@@ -132,6 +137,10 @@ proc savedRequest*(row: JsonNode): VisibleRequest =
     VisibleRequest(family: rfStructure, construction: fromJson($row, StructureRequest), explicitNullRecipient: nullRecipient)
   of "mine_ore":
     VisibleRequest(family: rfMining, mining: fromJson($row, MiningRequest), explicitNullRecipient: nullRecipient)
+  of "pasture":
+    VisibleRequest(family: rfPasture, pasture: fromJson($row, PastureRequest), explicitNullRecipient: nullRecipient)
+  of "portal":
+    VisibleRequest(family: rfPortal, portal: fromJson($row, PortalRequest), explicitNullRecipient: nullRecipient)
   else:
     VisibleRequest(family: rfLegacy, legacy: row)
 

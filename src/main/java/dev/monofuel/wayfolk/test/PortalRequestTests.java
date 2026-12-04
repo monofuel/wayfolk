@@ -1,7 +1,9 @@
 package dev.monofuel.wayfolk.test;
 
+import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
+import dev.monofuel.wayfolk.nim.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
@@ -92,7 +94,7 @@ public class PortalRequestTests {
         customTool.setHoverName(net.minecraft.network.chat.Component.literal("Keep custom ignition tool"));
         customTool.setDamageValue(60);
         var worn=new ItemStack(Items.FLINT_AND_STEEL);worn.setDamageValue(63);
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'"+(trip?"visit_nether":"build_portal")+"',{items={},name=''}) end return true end\n";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy(trip?"visit_nether":"build_portal", "{items={},name=''}");
         if(restocked) {
             policy += """
                 local preparePortal=portal.prepare
@@ -201,6 +203,19 @@ public class PortalRequestTests {
                 else {h.assertTrue(b.is(Blocks.NETHER_PORTAL),"actual opening is not lit");opening++;}
             }
             h.assertTrue(frame==14&&opening==6,"independent frame/opening count changed");
+            var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
+            var saved = signals.getAsJsonArray("requests").get(1).getAsJsonObject();
+            h.assertTrue(saved.get("recipient").getAsString().equals(owner)
+                && saved.getAsJsonObject("portal").getAsJsonArray("cells").size() == frame
+                && saved.getAsJsonObject("portal").get("lit").getAsBoolean()
+                && saved.getAsJsonObject("materials").getAsJsonObject("obsidian").get("used").getAsInt() == frame,
+                "typed observation lost the actual portal construction receipt");
+            if (trip) {
+                var journey = saved.getAsJsonObject("trip");
+                h.assertTrue(journey.get("returned").getAsBoolean() && journey.get("remaining").getAsInt() == 0
+                    && journey.getAsJsonObject("entry").has("axis") && journey.getAsJsonObject("arrival").has("axis"),
+                    "typed observation lost the confirmed round trip");
+            }
             h.assertTrue(mid[0]&&ReloadCoordinator.generation()>generation[0],"mid-build and terminal reload not committed");
             if (restocked) {
                 int reserved = stock.getItem(0).getCount();

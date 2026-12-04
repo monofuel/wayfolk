@@ -17,7 +17,7 @@ type
     spots: Option[SavedSequence[ReachedPoint]]
     placed: int
 
-  StructureMaterial = object
+  MaterialReceipt* = object
     baseline, fetched, used, needed: int
     mined: Option[int]
     supplyAt: Option[ReachedPoint]
@@ -28,10 +28,10 @@ type
     structurePlan: Option[StructurePlan]
     material: Option[string]
     materialOrigin: Option[ReachedPoint]
-    materials: Option[Table[string, StructureMaterial]]
+    materials: Option[Table[string, MaterialReceipt]]
     target: Option[RequestObservation]
     toolPreparation: Option[SavedToolPreparation]
 
-proc dumpHook*(wire: var string, value: StructureCell | StructurePlan | StructureMaterial) =
-  ## Preserve unconfirmed placements and separate bought or mined quantities.
+proc dumpHook*(wire: var string, value: StructureCell | StructurePlan | MaterialReceipt) =
+  ## Preserve pending placements and distinct withdrawn and mined quantities.
   wire.dumpPresent(value)
