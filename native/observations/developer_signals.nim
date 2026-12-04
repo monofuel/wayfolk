@@ -18,9 +18,14 @@ type
     requestId: Option[int]
     continues: Option[SourceContinuation]
 
+  BlockerReason = object
+    text: Option[string]
+    explicitNull: bool
+
   ChoreBlocker = object
-    reason: Option[string]
-    nullReason: bool
+    reason: BlockerReason
+
+  ChoreBlockers* = OrderedTable[string, ChoreBlocker]
 
   SignalNotice*[T] = object
     folk*: Option[string]
@@ -32,7 +37,7 @@ type
     ## The legacy report key is open to Lua and has no fixed current producer.
     request_report: Option[RawJson]
     cleanup_blocked: Option[bool]
-    homestead_blocked: Option[OrderedTable[string, ChoreBlocker]]
+    homestead_blocked: Option[ChoreBlockers]
     runtime_failure: Option[string]
 
 proc dumpHook*[T](wire: var string, signal: SignalRows[T]) =
@@ -60,11 +65,25 @@ proc dumpHook*(wire: var string, gap: CapabilityGap) =
   ## Report saved capability fields without supplying absent observations.
   wire.dumpPresent(gap)
 
-proc dumpHook(wire: var string, blocker: ChoreBlocker) =
-  ## Only the reason was published for each chore.
-  var record: OrderedTable[string, Option[string]]
-  if blocker.reason.isSome or blocker.nullReason: record["reason"] = blocker.reason
-  wire.dumpHook(record)
+proc parseHook(input: string, offset: var int, reason: var BlockerReason) =
+  ## Distinguish omitted, null and string reasons from unrelated stored values.
+  input.eatSpace(offset)
+  if offset >= input.len: raise newException(ValueError, "missing blocker reason")
+  if input[offset] == '"':
+    var text: string
+    input.parseHook(offset, text)
+    reason.text = some(text)
+  else:
+    reason.explicitNull = input[offset] == 'n'
+    input.skipValue(offset)
+
+proc dumpHook*(wire: var string, blocker: ChoreBlocker) =
+  ## Preserve the single published reason and its exact null/absence distinction.
+  type Reason = object
+    reason: Option[string]
+  let observation = Reason(reason: blocker.reason.text)
+  if blocker.reason.explicitNull: wire.dumpPresent(observation, ["reason"])
+  else: wire.dumpPresent(observation)
 
 proc dumpHook*(wire: var string, signals: ActorSignals) =
   ## Match the established actor-to-journal signal keys.
@@ -91,15 +110,10 @@ proc snapshotSignals*(memory: JsonNode, runtimeFailure: string): ActorSignals =
     result.cleanup_blocked = some(cleanup.getBool())
   let chores = memory{"homestead_blocked"}
   if chores != nil and chores.kind == JObject:
-    var blockers: OrderedTable[string, ChoreBlocker]
+    var blockers: ChoreBlockers
     for choice, saved in chores:
       if saved.kind != JObject: continue
-      let reason = saved{"reason"}
-      var blocker: ChoreBlocker
-      if reason != nil:
-        blocker.nullReason = reason.kind == JNull
-        if reason.kind == JString: blocker.reason = some(reason.getStr())
-      blockers[choice] = blocker
+      blockers[choice] = fromJson($saved, ChoreBlocker)
     result.homestead_blocked = some(blockers)
   if runtimeFailure != "":
     result.runtime_failure = some(runtimeFailure)

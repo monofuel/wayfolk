@@ -57,6 +57,9 @@ type
     plan*: MerchantTrade
     cancel*: bool
 
+  LatestMerchantReceipt* = object
+    latest*: bool
+
   HeldUse* = object
     release: Option[bool]
     slot: Option[int64]

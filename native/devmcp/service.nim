@@ -360,7 +360,7 @@ proc httpHandler(request: Request) {.gcsafe.} =
         if parsed.`method` == "initialize": node["result"]["instructions"] = %Instructions
         request.respond(200, headers, $node)
     except CatchableError:
-      request.respond(400, headers, "{\"error\":\"invalid request\"}")
+      request.respond(400, headers, toJson(MalformedRequest(error: "invalid request")))
 
 proc serveListener(port: int) =
   ## Serve the loopback development endpoint and report bind failures.

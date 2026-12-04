@@ -154,12 +154,19 @@ let capability = %*{"kind":"capability_gap","data":{"folk":"RemoteWayfarer","val
    "requestId":15,"recipient":"alice","continues":{"text":"Which chest?","messageKeys":["18","19"]}}]}}
 let requestsInput = savedRequest.copy()
 requestsInput["data"]["signal"] = %"requests"
-for event in [replyEvent, actorFailure, hostFailure, extension, requestsInput, capability,
+let cleanup = %*{"kind":"significant_blocker","data":{"folk":"Wayfarer","value":true}}
+let chores = %*{"kind":"significant_blocker","data":{"folk":"Wayfarer","value":{
+  "wood":{"reason":"the tree changed"},"farm":{},"storage":{"reason":nil}}}}
+let cleanupInput = cleanup.copy()
+cleanupInput["data"]["signal"] = %"cleanup_blocked"
+let choresInput = chores.copy()
+choresInput["data"]["signal"] = %"homestead_blocked"
+for event in [replyEvent, actorFailure, hostFailure, extension, requestsInput, capability, cleanupInput, choresInput,
     %*{"kind":"message_replayed","data":{"sourceEventId":1}}]:
   publishEvent($event)
 let journalDeadline = getMonoTime() + initDuration(seconds = 2)
-while eventById(10) == "" and getMonoTime() < journalDeadline: sleep(2)
-for index, original in [replyEvent, actorFailure, hostFailure, extension, savedRequest, capability]:
+while eventById(12) == "" and getMonoTime() < journalDeadline: sleep(2)
+for index, original in [replyEvent, actorFailure, hostFailure, extension, savedRequest, capability, cleanup, chores]:
   let saved = parseJson(eventById(index + 4))
   doAssert saved["kind"] == original["kind"] and saved["data"] == original["data"], $saved
 doAssert parseJson(eventById(1))["replayed"].getBool
@@ -178,6 +185,8 @@ doAssert call("status", %*{})["journal_error"].getStr.contains("recovered")
 doAssert parseJson(eventById(1))["replayed"].getBool
 doAssert parseJson(eventById(8))["data"] == savedRequest["data"]
 doAssert parseJson(eventById(9))["data"] == capability["data"]
+doAssert parseJson(eventById(10))["data"] == cleanup["data"]
+doAssert parseJson(eventById(11))["data"] == chores["data"]
 stopService()
 let occupied = newSocket()
 occupied.setSockOpt(OptReuseAddr, true)

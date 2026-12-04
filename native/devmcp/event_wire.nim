@@ -85,6 +85,11 @@ proc stampEvent*(input, kind: string, id, time: int64): string =
       eventLine[SignalNotice[SignalRows[VisibleRequest]]](input, id, time)
     else: eventLine[JsonNode](input, id, time)
   of "capability_gap": eventLine[SignalNotice[SignalRows[CapabilityGap]]](input, id, time)
+  of "significant_blocker":
+    case fromJson(input, JournalFrame[SignalSource]).data.signal
+    of "homestead_blocked": eventLine[SignalNotice[ChoreBlockers]](input, id, time)
+    of "cleanup_blocked": eventLine[SignalNotice[bool]](input, id, time)
+    else: eventLine[JsonNode](input, id, time)
   of "world_opened", "world_closed": eventLine[EmptyEvent](input, id, time)
   else: eventLine[JsonNode](input, id, time)
 

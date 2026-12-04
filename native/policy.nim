@@ -703,6 +703,9 @@ proc prepare(L: PState, fn: string): bool =
   true
 
 type
+  RemoteControlAck = object
+    ok: bool
+
   RemoteControlRequest = object
     id: string
     event: Option[RemotePlayerEvent]
@@ -730,7 +733,7 @@ proc remoteControl*(name, lease, op, id, code: string): string =
   let folk = folkByName.getOrDefault(name)
   if op == "suspend":
     if folk != nil and folk.remoteLease == lease: folk.remoteLease = ""
-    return "{\"ok\":true}"
+    return toJson(RemoteControlAck(ok: true))
   if folk == nil or folk.L == nil or ownership.owned(name):
     raise newException(ValueError, "remote bot is offline or has a local owner")
   let L = folk.L
@@ -751,7 +754,7 @@ proc remoteControl*(name, lease, op, id, code: string): string =
       folk.memoryDirty = true
       folk.saveMemory()
     folk.remoteLease = lease
-    return "{\"ok\":true}"
+    return toJson(RemoteControlAck(ok: true))
   if lease == "" or folk.remoteLease != lease or op notin ["submit", "submit_event", "status", "cancel"]:
     raise newException(ValueError, "remote controller is unavailable")
   var payload = RemoteControlRequest(id: id)

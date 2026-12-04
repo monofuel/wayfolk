@@ -14,6 +14,9 @@ type
     refresh_required*: Option[bool]
     cursor*, first_available*: Option[int64]
 
+  MalformedRequest* = object
+    error*: string
+
   EventWindow* = object
     ok*: bool
     cursor*: int64

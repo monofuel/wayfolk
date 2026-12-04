@@ -130,7 +130,7 @@ proc luaVillagerTradeResolve(L:PState):cint {.cdecl.} =
 
 proc luaVillagerTradeLatest(L:PState):cint {.cdecl.} =
   ## Read the own player's terminal predecessor; unknown outcomes refuse.
-  L.enqueueInteraction("villagerTradeResolve","{\"latest\":true}")
+  L.enqueueInteraction("villagerTradeResolve", toJson(LatestMerchantReceipt(latest: true)))
 
 proc luaUseHeld(L:PState):cint {.cdecl.} =
   ## Use a selected held armor or food item through normal Minecraft mechanics.
