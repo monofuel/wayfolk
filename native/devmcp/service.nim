@@ -2,7 +2,7 @@ import
   std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
   curly, jsony, mummy,
   mcport/mcp_core,
-  reply_wire, status_wire
+  reply_wire, request_wire, status_wire
 
 when not defined(useMalloc):
   {.error: "Dev MCP retains buffers after worker threads exit; build with useMalloc.".}
@@ -38,17 +38,9 @@ type
   ReplayedEvent = object
     sourceEventId: int64
 
-  GameRequestWire = object
-    id, tool: string
-    arguments: JsonNode
-
   EventWait = object
     cursor: int64
     timeout_seconds: Option[int]
-
-  ToolArguments = object
-    owner, worldId, trace, code: string
-    generation: Option[int]
 
 const
   MaxPending = 64
@@ -185,7 +177,7 @@ proc waitEvents(input: EventWait): string =
           stopping: stopping, progress: progress, journal_error: copyString(journalError)))
     sleep(10)
 
-proc gameRequest(name: string, arguments: JsonNode): string =
+proc gameRequest[T](name: string, arguments: T): string =
   ## Enqueue a game-thread call and distinguish an uncertain write from an undispatched call.
   var id: string
   withLock stateLock:
@@ -193,7 +185,7 @@ proc gameRequest(name: string, arguments: JsonNode): string =
     if pending.len >= MaxPending: return error("queue_full", "64 game requests pending")
     inc sequence
     id = $sequence
-    pending[id] = Pending(request: toJson(GameRequestWire(id: id, tool: name, arguments: arguments)),
+    pending[id] = Pending(request: toJson(GameRequestWire[T](id: id, tool: name, arguments: arguments)),
       deadline: nowNs() + DeadlineNs)
   defer:
     withLock stateLock:
@@ -255,18 +247,20 @@ proc toolCall(name: string, arguments: JsonNode): string =
       progress.record = some(work)
       result = toJson(WorkAccepted(ok: true, progress: work))
   else:
-    let input = fromJson($arguments, ToolArguments)
+    let encoded = $arguments
+    let target = fromJson(encoded, RuntimeTarget)
     withLock stateLock:
       if cache.worldId.get("") == "": return error("unavailable", "no active world")
-      if cache.worldId.get("") != input.worldId or cache.generation != input.generation:
+      if cache.worldId.get("") != target.worldId or cache.generation != target.generation:
         return error("stale_runtime", "refresh status")
       if name in ["eval_lua", "replay_message", "deploy_lua", "request_reload"]:
+        let writer = fromJson(encoded, WriterTarget)
         let lease = progress.record.get(WorkRecord())
         if cache.devPaused.get(false): return error("paused", "player paused development")
-        if lease.owner == "" or lease.owner != input.owner or lease.expires <= getTime().toUnix:
+        if lease.owner == "" or lease.owner != writer.owner or lease.expires <= getTime().toUnix:
           return error("writer_required", "claim or renew work before changing the world/runtime")
     if name == "read_chat_trace":
-      let trace = input.trace
+      let trace = fromJson(encoded, TraceCommand).trace
       if not trace.startsWith("chat-") or not trace.endsWith(".md") or trace.anyIt(it notin {'a'..'z','A'..'Z','0'..'9','_','-','.'}):
         return error("invalid_trace", "use a trace filename from bot_reply")
       let path = getEnv("WAYFOLK_CHAT_DUMP_DIR", directory.parentDir / "chat-dumps") / trace
@@ -277,9 +271,24 @@ proc toolCall(name: string, arguments: JsonNode): string =
       if size > 1_048_576: return error("trace_too_large", "read local dump directly")
       text.setLen(size)
       return toJson(ChatTrace(ok: true, markdown: text))
-    if name == "eval_lua" and input.code.len > 16_384:
-      return error("invalid_arguments", "Lua eval exceeds 16 KiB")
-    result = gameRequest(name, arguments)
+    case name
+    of "inspect":
+      result = gameRequest(name, fromJson(encoded, InspectCommand))
+    of "eval_lua":
+      let command = fromJson(encoded, EvalCommand)
+      if command.code.len > 16_384: return error("invalid_arguments", "Lua eval exceeds 16 KiB")
+      result = gameRequest(name, command)
+    of "replay_message":
+      result = gameRequest(name, fromJson(encoded, ReplayCommand))
+    of "deploy_lua":
+      var command: DeployCommand
+      try: command = fromJson(encoded, DeployCommand)
+      except ValueError as failure: return error("request_failed", failure.msg)
+      result = gameRequest(name, command)
+    of "request_reload":
+      result = gameRequest(name, fromJson(encoded, ReloadCommand))
+    else:
+      result = error("unknown_tool", name)
 
 proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
   ## Validate tool arguments against the published schema before dispatch.

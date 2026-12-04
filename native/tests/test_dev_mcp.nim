@@ -31,6 +31,21 @@ proc call(name: string, args: JsonNode): JsonNode =
   let resultNode = response["result"]
   parseJson(resultNode["content"][0]["text"].getStr)
 
+proc acceptGameCall(name: string, arguments, reply: JsonNode): JsonNode =
+  ## Round-trip MCP input through the real game mailbox without performing a mutation.
+  curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
+    body = rpcBody("tools/call", %*{"name":name,"arguments":arguments}), timeout = 15)
+  let deadline = getMonoTime() + initDuration(seconds = 2)
+  while getMonoTime() < deadline:
+    let text = takeRequest()
+    if text != "":
+      let submitted = parseJson(text)
+      doAssert submitted["tool"].getStr == name and submitted["arguments"] == arguments, $submitted
+      answerRequest(submitted["id"].getStr, $reply)
+      return parseJson(curl.waitForResponse().response.body)["result"]
+    sleep(2)
+  doAssert false, "game mailbox did not accept " & name
+
 startService(directory, port)
 let gameStatus = %*{
   "worldId": "world-one", "generation": 1, "devPaused": false, "worldAvailable": true,
@@ -71,19 +86,24 @@ updateCache("{\"worldId\":\"world-one\",\"generation\":1,\"devPaused\":true}")
 doAssert call("claim_work", %*{"owner":"test","issue":"cane"})["error"].getStr == "paused"
 doAssert call("eval_lua", %*{"worldId":"world-one","generation":1,"folk":"Wayfarer","owner":"test","code":"42"})["error"].getStr == "paused"
 updateCache("{\"worldId\":\"world-one\",\"generation\":1,\"devPaused\":false}")
-curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
-  body = rpcBody("tools/call", %*{"name":"eval_lua","arguments":{"worldId":"world-one","generation":1,"owner":"test","folk":"Wayfarer","code":"return 42"}}), timeout = 15)
-var submitted: JsonNode
-let deadline = getMonoTime() + initDuration(seconds=2)
-while getMonoTime() < deadline:
-  let text = takeRequest()
-  if text != "": submitted = parseJson(text); break
-  sleep(2)
-doAssert submitted != nil
-answerRequest(submitted["id"].getStr, "{\"ok\":true,\"result\":\"42\"}")
-let answered = parseJson(curl.waitForResponse().response.body)["result"]
+let answered = acceptGameCall("eval_lua", %*{"worldId":"world-one","generation":1,
+  "owner":"test","folk":"Wayfarer","code":"return 42"}, %*{"ok":true,"result":"42"})
 doAssert parseJson(answered["content"][0]["text"].getStr) == %*{"ok": true, "result": "42"}
 doAssert answered["structuredContent"] == %*{"ok": true, "result": "42"}
+let inspection = acceptGameCall("inspect", %*{"worldId":"world-one","generation":1,"folk":"Wayfarer",
+  "read_tool":"inspect_chests","read_arguments":{"item":"wheat"}}, %*{"ok":true,"counts":{"wheat":523}})
+doAssert inspection["structuredContent"]["counts"] == %*{"wheat":523}
+let deployment = %*{"worldId":"world-one","generation":1,"owner":"test",
+  "bundle":{"lib.lua":"-- lib\n","skills.lua":"-- skills\n","build.lua":"-- build\n","policy.lua":"-- policy\n"}}
+let accepted = acceptGameCall("deploy_lua", deployment, %*{"ok":true,"request":"reload-2"})
+doAssert accepted["structuredContent"]["request"].getStr == "reload-2"
+deployment["bundle"].delete("build.lua")
+doAssert call("deploy_lua", deployment)["error"].getStr == "request_failed"
+doAssert takeRequest() == "", "an incomplete typed bundle reached the game"
+discard acceptGameCall("request_reload", %*{"worldId":"world-one","generation":1,"owner":"test","kind":"native"},
+  %*{"ok":true,"request":"reload-3"})
+discard acceptGameCall("replay_message", %*{"worldId":"world-one","generation":1,"owner":"test","eventId":1},
+  %*{"ok":true,"eventId":1})
 curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
   body = rpcBody("tools/call", %*{"name":"eval_lua","arguments":{"worldId":"world-one","generation":1,"owner":"test","folk":"Wayfarer","code":"42"}}), timeout = 15)
 let timedOut = parseJson(parseJson(curl.waitForResponse().response.body)["result"]["content"][0]["text"].getStr)
