@@ -2,12 +2,15 @@ import
   std/[monotimes, options, os],
   jsony,
   game_actions, minecraftfacts, modelwire,
-  observations/outcomes
+  observations/[arguments, outcomes]
+
+export arguments
 
 type
   ToolRequest* = object
     id*, generation*: int
-    folk*, name*, arguments*: string
+    folk*: string
+    read*: ReadCall
     deadline*: int64
     recipient*: string
     turnKey*: string
@@ -20,7 +23,6 @@ type
 const
   MaxToolWaitMs* = 10_000
   MaxToolResultBytes* = 32_768
-  ChestReadTool* = "inspect_chests"
 
 var
   requests: Channel[ToolRequest]
@@ -114,7 +116,10 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
     recipient = ""): ReadOutcome =
   ## Read the typed observation supplied by the original world tool.
   if arguments.len > 4096: return failedRead("tool arguments exceed size limit", none(bool))
-  let receipt = waitForTool(ToolRequest(folk: folk, name: name, arguments: arguments,
+  var read: ReadCall
+  try: read = readCall(name, arguments)
+  except ValueError as error: return failedRead(error.msg)
+  let receipt = waitForTool(ToolRequest(folk: folk, read: read,
     generation: generation, recipient: recipient), exchangeDeadline)
   receipt.observation.get(failedRead("the game did not return an observation in time"))
 
@@ -130,7 +135,7 @@ proc perform*(folk: string, action: GameAction, generation: int,
   ## Run the already validated action for the original pending conversation.
   if toJson(action).len > 4096:
     return ActionReceipt(error: some("tool arguments exceed size limit"))
-  let receipt = waitForTool(ToolRequest(folk: folk, name: "game_action", action: some(action),
+  let receipt = waitForTool(ToolRequest(folk: folk, action: some(action),
     generation: generation, recipient: recipient, turnKey: turnKey), 0)
   if receipt.action.isNone:
     return ActionReceipt(error: some("the game did not return an observation in time"), complete: some(false))

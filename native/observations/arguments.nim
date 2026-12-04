@@ -19,6 +19,18 @@ type
 
   NoReadArguments* = object
 
+  ReadToolKind* = enum
+    readStockTool, readRecipeTool, readFarmTool, readVillagersTool, readSelfTool, readSettlementTool
+
+  ReadCall* = object
+    case kind*: ReadToolKind
+    of readStockTool: stock*: StorageReadArguments
+    of readRecipeTool: recipe*: RecipeReadArguments
+    of readFarmTool, readVillagersTool, readSelfTool, readSettlementTool: discard
+
+const
+  ChestReadTool* = "inspect_chests"
+
 proc parseHook*(input: string, offset: var int, item: var OptionalItem) =
   ## Distinguish a missing item from an invalid value without exposing parser internals.
   input.eatSpace(offset)
@@ -53,3 +65,20 @@ proc renameHook*(args: var RecipeReadArguments, key: var string) =
 proc renameHook*(args: var NoReadArguments, key: var string) =
   ## This read takes its entire context from the current game state.
   raise newException(ValueError, "unsupported read tool argument: " & key)
+
+proc readCall*(name, wire: string): ReadCall =
+  ## Decode the supplied arguments at the external tool boundary.
+  case name
+  of "inspect_storage", "inspect_shared_storage", ChestReadTool:
+    return ReadCall(kind: readStockTool, stock: fromJson(wire, StorageReadArguments))
+  of "lookup_recipe":
+    return ReadCall(kind: readRecipeTool, recipe: fromJson(wire, RecipeReadArguments))
+  else: discard
+  let kind = case name
+    of "inspect_farm": readFarmTool
+    of "inspect_villagers": readVillagersTool
+    of "inspect_self": readSelfTool
+    of "inspect_settlement": readSettlementTool
+    else: raise newException(ValueError, "unknown read tool")
+  discard fromJson(wire, NoReadArguments)
+  ReadCall(kind: kind)

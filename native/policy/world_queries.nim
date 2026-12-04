@@ -4,6 +4,7 @@ import
   std/[json, locks, options, strutils, tables],
   jsony,
   ../lua53,
+  ../observations/queries,
   ./[actors, block_interaction, exact_transfer_reply, query_answers, query_payloads]
 
 type
@@ -47,7 +48,7 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
   withLock eventLock:
     worldRequests.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
       name: name, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
-    outstanding[id] = AwaitedQuery(folk: cur.name)
+    outstanding[id] = AwaitedQuery(folk: cur.name, response: wrBlockScan)
   L.pushinteger(id)
   1
 
@@ -58,15 +59,12 @@ proc luaRegion(L: PState): cint {.cdecl.} =
     raise newException(ValueError, "too many queued region queries")
   let id = nextQueryId
   inc nextQueryId
-  var box: seq[string]
-  for i in 1 .. 6:
-    box.add $L.toInt(cint(i))
-  for i in 1 .. 3:
-    if abs(parseBiggestInt(box[i - 1]) - parseBiggestInt(box[i + 2])) >= 16:
-      raise newException(ValueError, "region sides must be at most 16 blocks")
+  let box = RegionBox(low: BlockPosition(x: L.toInt(1).int, y: L.toInt(2).int, z: L.toInt(3).int),
+    high: BlockPosition(x: L.toInt(4).int, y: L.toInt(5).int, z: L.toInt(6).int))
+  let arguments = regionArguments(box)
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "region", name: box.join(","))
-    outstanding[id] = AwaitedQuery(folk: cur.name)
+    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "region", name: arguments)
+    outstanding[id] = AwaitedQuery(folk: cur.name, response: wrBlockScan)
   L.pushinteger(id)
   1
 

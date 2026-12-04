@@ -49,15 +49,15 @@ proc storageItem(arguments: StorageReadArguments): string =
 
 proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSnapshot, tick: int64): Observation =
   ## Plan a read using the current snapshot and, where relevant, remembered sites.
-  case request.name
-  of "inspect_storage", "inspect_shared_storage", ChestReadTool:
-    let item = storageItem(fromJson(request.arguments, StorageReadArguments))
+  case request.read.kind
+  of readStockTool:
+    let item = storageItem(request.read.stock)
     let validate = item notin ["", "pickaxes", "seeds"]
     result = Observation(kind: obStock, request: request, stock: LoadedChestRead(item: item),
       itemValidation: validate, queries: @[selectItem(item)])
     if validate: result.queries.add selectItem(item)
-  of "lookup_recipe":
-    let arguments = fromJson(request.arguments, RecipeReadArguments)
+  of readRecipeTool:
+    let arguments = request.read.recipe
     let named = Option[string](arguments.item)
     if named.isNone: raise newException(ValueError, "recipe lookup requires an exact item string")
     var item = named.get()
@@ -66,24 +66,18 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
       raise newException(ValueError, "item must be an exact vanilla Minecraft item identifier")
     result = Observation(kind: obRecipe, request: request, queries: @[selectItem(item)],
       includeLayout: Option[bool](arguments.include_layout).get(true))
-  of "inspect_farm":
-    discard fromJson(request.arguments, NoReadArguments)
+  of readFarmTool:
     let farm = farmRead(fromJson($memory, FarmMemory))
     result = Observation(kind: obFarm, request: request, farm: farm)
     for p in farm.positions:
       result.queries.add ObservationQuery(kind: oqBlock, cell: p)
-  of "inspect_villagers":
-    discard fromJson(request.arguments, NoReadArguments)
+  of readVillagersTool:
     result = Observation(kind: obVillagers, request: request, queries: @[ObservationQuery(kind: oqVillagers)])
-  of "inspect_self":
-    discard fromJson(request.arguments, NoReadArguments)
+  of readSelfTool:
     result = Observation(kind: obSelf, request: request,
       self: actorStatus(memory, snapshot, request.folk, request.recipient, tick))
-  of "inspect_settlement":
-    discard fromJson(request.arguments, NoReadArguments)
+  of readSettlementTool:
     result = Observation(kind: obSettlement, request: request, settlement: settlementRead(memory, request.recipient))
-  else:
-    raise newException(ValueError, "unknown read tool")
 
 proc queryKind*(observation: Observation): string =
   ## Name the server adapter for this read.

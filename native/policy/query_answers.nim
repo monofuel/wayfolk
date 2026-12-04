@@ -5,12 +5,14 @@ import
   jsony,
   ../wire_fields,
   ../observations/[entities, recipes, villagers],
-  block_answers
+  ./[block_answers, spatial_wire]
+
+export spatial_wire
 
 type
   WorldReplyKind* = enum
     wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe,
-    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName
+    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName, wrBlockScan
 
   PathNode = object
     x, y, z: Option[float64]
@@ -63,6 +65,7 @@ type
     of wrHeldUse: heldUse*: HeldUse
     of wrAttack: attack*: AttackRead
     of wrName: name*: NameRead
+    of wrBlockScan: scan*: BlockScan
 
 proc answerKind*(query: string): WorldReplyKind =
   ## Identify observations with fixed server and client reply fields.
@@ -82,13 +85,16 @@ proc answerKind*(query: string): WorldReplyKind =
   of "useHeld": wrHeldUse
   of "attackEntity": wrAttack
   of "chooseName": wrName
+  of "findBlocks", "region": wrBlockScan
   else: wrLegacy
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   ## Decode an observed reply by its original query, preserving legacy sentinels.
+  if expected == wrBlockScan and not encoded.startsWith("{"):
+    return WorldReply(kind: wrBlockScan, scan: readBlockScan(encoded))
   if not encoded.startsWith("{"): return WorldReply(kind: wrLegacy, legacy: encoded)
   case expected
-  of wrLegacy: WorldReply(kind: wrLegacy, legacy: encoded)
+  of wrLegacy, wrBlockScan: WorldReply(kind: wrLegacy, legacy: encoded)
   of wrPath: WorldReply(kind: wrPath, path: fromJson(encoded, PathAnswer))
   of wrInventory: WorldReply(kind: wrInventory, inventory: fromJson(encoded, InventoryAnswer))
   of wrIngredients: WorldReply(kind: wrIngredients, ingredients: fromJson(encoded, IngredientAnswer))
@@ -152,3 +158,4 @@ proc worldReplyWire*(reply: WorldReply): string =
   of wrHeldUse: toJson(reply.heldUse)
   of wrAttack: toJson(reply.attack)
   of wrName: toJson(reply.name)
+  of wrBlockScan: blockScanWire(reply.scan)

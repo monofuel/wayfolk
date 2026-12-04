@@ -10,7 +10,7 @@ import
 var
   chatObservations: seq[Observation]
   chatQueryIds: Table[int, tuple[observation: Observation, index: int]]
-  devResults: Table[int, string]
+  devResults: Table[int, ReadOutcome]
   devSequence: int
 
 proc resetObservations*() =
@@ -36,17 +36,17 @@ proc devInspect*(folkName, name, arguments: string): int =
   let folk = folkByName[folkName]
   if folk.slot == 0: raise newException(ValueError, "no current folk snapshot")
   dec devSequence
-  let request = ToolRequest(id:devSequence, folk:folkName, name:name, arguments:arguments,
+  let request = ToolRequest(id:devSequence, folk:folkName, read:readCall(name, arguments),
     generation:generation, deadline:getMonoTime().ticks+10_000_000_000)
   let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
-  if observation.queries.len == 0: devResults[request.id] = finishObservation(observation, tickNow)
+  if observation.queries.len == 0: devResults[request.id] = completeObservation(observation, tickNow)
   else: chatObservations.add observation
   request.id
 
 proc devInspectResult*(id: int): string =
   ## Consume the completed developer observation when available.
   if devResults.hasKey(id):
-    result = devResults[id]
+    result = toJson(devResults[id])
     devResults.del(id)
 
 proc devInspectCancel*(id: int) =
@@ -70,7 +70,7 @@ proc devSignals*(): string =
 
 proc observationReply(request: ToolRequest, value: ReadOutcome) =
   ## Encode at the developer boundary or keep the observation typed for chat.
-  if request.id < 0: devResults[request.id] = toJson(value)
+  if request.id < 0: devResults[request.id] = value
   else: chattools.respond(request, value)
 
 proc processChatTools*() =
@@ -102,7 +102,7 @@ proc processChatTools*() =
   for observation in chatObservations:
     if observation.request.generation!=generation or getMonoTime().ticks>=observation.request.deadline:
       if observation.request.id < 0:
-        devResults[observation.request.id] = observationFailureWire("observation expired or generation changed")
+        devResults[observation.request.id] = failedRead("observation expired or generation changed")
       var discardIds: seq[int]
       for id,item in chatQueryIds:
         if item.observation==observation: discardIds.add id

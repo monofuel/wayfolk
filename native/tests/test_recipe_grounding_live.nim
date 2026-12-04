@@ -10,6 +10,7 @@ var
   ticks:int64
   recipeReads:int
   changedRecipe=false
+  starting=true
 let
   world=cast[Buffer](worldBytes[0].addr)
   actions=cast[Buffer](actionBytes[0].addr)
@@ -22,6 +23,9 @@ proc step() =
   policy.tick(world,actions)
   while policy.pendingQueries()>0:
     let query=policy.takeQuery()
+    if starting and query.kind == "survival":
+      policy.queryResult(query.id,query.folk,"""{"ok":true,"health":20,"maxHealth":20,"food":20,"hostiles":[],"hostiles_truncated":false}""")
+      continue
     doAssert query.kind=="recipe","unexpected factual query: " & query.kind
     inc recipeReads
     let item=parseJson(query.name)["item"].getStr
@@ -86,7 +90,8 @@ world.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("")
 policy.addFolk("RecipeProbe",7)
 step()
-discard policy.evalLua("RecipeProbe","update=function() end")
+doAssert policy.evalLua("RecipeProbe","update=function() end; return 'ready'") == "ready"
+starting = false
 folks.start(dumpDir)
 folks.addFolk("RecipeProbe")
 

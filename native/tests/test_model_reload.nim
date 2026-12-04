@@ -228,9 +228,31 @@ proc restoreObservedResults() =
     let outcome = vm.eval("assert(" & expected & "); return 'passed'")
     doAssert outcome == "passed", outcome
 
+proc restoreBlockScans() =
+  ## Preserve exact packed host results and their Lua shape through the checkpoint.
+  let vm = newstate()
+  defer: vm.close()
+  vm.openSandbox()
+  for (query, wire, predicate) in [
+    ("region", "-13,64,8,oak_log;-12,65,8,air",
+      "#reply == 2 and reply[1].x == -13 and reply[1].block == 'oak_log' and reply[2].y == 65"),
+    ("findBlocks", "7,-59,5;6,-58,5", "#reply == 2 and reply[1].y == -59 and reply[1].block == nil"),
+    ("region", "", "type(reply) == 'table' and #reply == 0"),
+    ("region", "error: chunk unavailable", "reply == false")]:
+    let original = Event(kind: ekQuery, queryId: 301, queryResult: decodeWorldReply(wire, answerKind(query)))
+    let saved = toJson(original)
+    let restored = fromJson(saved, Event)
+    doAssert restored.queryId == 301 and restored.queryResult.kind == wrBlockScan
+    doAssert parseJson(saved)["results"].getStr == wire
+    vm.pushWorldReply(restored.queryResult)
+    vm.setglobal("reply")
+    let outcome = vm.eval("assert(" & predicate & "); return 'passed'")
+    doAssert outcome == "passed", outcome
+
 when isMainModule:
   main()
   restorePreviousPolicy()
   restorePreviousChatJobs()
   restoreAgentResults()
   restoreObservedResults()
+  restoreBlockScans()

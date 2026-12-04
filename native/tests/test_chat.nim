@@ -19,7 +19,7 @@ proc answer(message, hint: string, includeStatus=false, requireObservation=false
   let started=getMonoTime()
   while getMonoTime()-started<initDuration(seconds=60):
     for request in chattools.poll():
-      chattools.respond(request,if request.name=="inspect_farm":
+      chattools.respond(request,if request.read.kind==readFarmTool:
           observedWheat()
         else: failedRead("fixture observation is unavailable"))
     if folks.pendingReplies()>0:

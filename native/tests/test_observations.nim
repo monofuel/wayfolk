@@ -14,7 +14,7 @@ let
 
 proc observation(name, arguments: string): Observation =
   ## Build one read-only observation against remembered test anchors.
-  beginFixtureObservation(ToolRequest(name:name,arguments:arguments),memory,inventory,position,100)
+  beginFixtureObservation(ToolRequest(read: readCall(name, arguments)),memory,inventory,position,100)
 
 proc finishObservation(observation: Observation, tick: int64): JsonNode =
   ## Assert the returned wire contract without adapting the production result.
@@ -111,15 +111,15 @@ doAssert $memory==original
 let pendingMemory= %*{"mode":"idle","pending_chats":[
   {"key":"intent:1","sender":"Alice","recipient":"alice","receivedAt":10,"stage":"action"},
   {"key":"intent:2","sender":"Bob","recipient":"","receivedAt":20}]}
-let publicPending=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pendingMemory,inventory,position,100),100)
+let publicPending=finishObservation(beginFixtureObservation(ToolRequest(read: readCall("inspect_self", "{}")),pendingMemory,inventory,position,100),100)
 doAssert publicPending["mode"].getStr=="thinking"
 doAssert publicPending["pending_interpretations"].len==1 and publicPending["pending_interpretations"][0]["sender"].getStr=="Bob"
-let privatePending=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:"alice"),pendingMemory,inventory,position,100),100)
+let privatePending=finishObservation(beginFixtureObservation(ToolRequest(read: readCall("inspect_self", "{}"),recipient:"alice"),pendingMemory,inventory,position,100),100)
 doAssert privatePending["pending_interpretations"].len==2 and privatePending["pending_interpretations"][0]["waiting_ticks"].getInt==90
 doAssert not privatePending["pending_interpretations"][0]["accepted"].getBool
 pendingMemory["pending_chats"][1]["suspended"]= %true
 pendingMemory["pending_chats"][1]["providerFailures"]= %3
-let failedProvider=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pendingMemory,inventory,position,100),100)
+let failedProvider=finishObservation(beginFixtureObservation(ToolRequest(read: readCall("inspect_self", "{}")),pendingMemory,inventory,position,100),100)
 doAssert failedProvider["pending_interpretations"][0]["phase"].getStr=="model request failed; retained without starting work"
 doAssert not failedProvider["pending_interpretations"][0]["automatic_retry"].getBool
 
@@ -163,9 +163,9 @@ let deliveredWood = %*{"id": 16, "kind": "wood", "status": "done", "recipient": 
 let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house, placement, caneOrder, torches,
   pendingWood, deliveredWood]}
 let privateStatus = finishObservation(beginFixtureObservation(
-  ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), foodMemory, inventory, position, 100), 100)
+  ToolRequest(read: readCall("inspect_self", "{}"), recipient: "alice"), foodMemory, inventory, position, 100), 100)
 let publicStatus = finishObservation(beginFixtureObservation(
-  ToolRequest(name: "inspect_self", arguments: "{}"), foodMemory, inventory, position, 100), 100)
+  ToolRequest(read: readCall("inspect_self", "{}")), foodMemory, inventory, position, 100), 100)
 doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement, caneOrder, torches,
   pendingWood, deliveredWood], $privateStatus["requests"]
 doAssert publicStatus["requests"] == %*[another, road, torches], $publicStatus["requests"]
@@ -183,9 +183,9 @@ block retainedCraftPrerequisites:
         "step":{"item":"raw_iron","count":3,"patterns":["*iron_ore"],"harvested":1,"breaks":1}}}]}""")
   let saved = %*{"requests": [craft]}
   let owner = finishObservation(beginFixtureObservation(
-    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), saved, inventory, position, 100), 100)
+    ToolRequest(read: readCall("inspect_self", "{}"), recipient: "alice"), saved, inventory, position, 100), 100)
   let visitor = finishObservation(beginFixtureObservation(
-    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "bob"), saved, inventory, position, 100), 100)
+    ToolRequest(read: readCall("inspect_self", "{}"), recipient: "bob"), saved, inventory, position, 100), 100)
   doAssert owner["requests"] == %*[craft], $owner["requests"]
   doAssert visitor["requests"].len == 0
 
@@ -205,9 +205,9 @@ block retainedStructureAndMining:
         "items":["diamond"],"baseline":{"diamond":7}}}]""")
   let saved = %*{"requests": rows}
   let owner = finishObservation(beginFixtureObservation(
-    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), saved, inventory, position, 100), 100)
+    ToolRequest(read: readCall("inspect_self", "{}"), recipient: "alice"), saved, inventory, position, 100), 100)
   let visitor = finishObservation(beginFixtureObservation(
-    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "bob"), saved, inventory, position, 100), 100)
+    ToolRequest(read: readCall("inspect_self", "{}"), recipient: "bob"), saved, inventory, position, 100), 100)
   doAssert owner["requests"] == rows, $owner["requests"]
   doAssert visitor["requests"] == %*[rows[1]], $visitor["requests"]
 
@@ -227,9 +227,9 @@ block retainedPastureAndPortal:
         "entered":true,"remaining":110}}]""")
   let saved = %*{"requests": rows}
   let owner = finishObservation(beginFixtureObservation(
-    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), saved, inventory, position, 100), 100)
+    ToolRequest(read: readCall("inspect_self", "{}"), recipient: "alice"), saved, inventory, position, 100), 100)
   let visitor = finishObservation(beginFixtureObservation(
-    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "bob"), saved, inventory, position, 100), 100)
+    ToolRequest(read: readCall("inspect_self", "{}"), recipient: "bob"), saved, inventory, position, 100), 100)
   doAssert owner["requests"] == rows, $owner["requests"]
   doAssert visitor["requests"] == %*[rows[1]], $visitor["requests"]
 
@@ -250,7 +250,7 @@ doAssert parseJson(toJson(snapshotSignals(emptySignals, ""))) == emptySignals
 
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}
-let mixed=beginFixtureObservation(ToolRequest(name:"inspect_farm",arguments:"{}"),caneMemory,inventory,position,200)
+let mixed=beginFixtureObservation(ToolRequest(read: readCall("inspect_farm", "{}")),caneMemory,inventory,position,200)
 for i in 0..<9: mixed.recordAnswer(i, """{"ok":true,"block":"wheat","age":2,"maxAge":7}""")
 for stalk in 0..2:
   for height in 0..2:
@@ -268,7 +268,7 @@ doAssert active["mode"].getStr=="working"
 doAssert active["phase"].getStr=="working"
 let waitingMemory=memory.copy()
 waitingMemory["__job"]["phase"]= %"resting"
-let resting=beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),waitingMemory,inventory,position,204)
+let resting=beginFixtureObservation(ToolRequest(read: readCall("inspect_self", "{}")),waitingMemory,inventory,position,204)
 doAssert finishObservation(resting,204)["mode"].getStr=="waiting"
 
 # Retained checkpoints are not evidence that a stopped chore is still running.
@@ -278,13 +278,13 @@ for mode in ["stay","come","follow"]:
   pausedMemory["__job"]= %*{"kind":"homestead","phase":"moving"}
   pausedMemory["active_chore"]= %"farm"
   let before= $pausedMemory
-  let paused=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pausedMemory,inventory,position,205),205)
+  let paused=finishObservation(beginFixtureObservation(ToolRequest(read: readCall("inspect_self", "{}")),pausedMemory,inventory,position,205),205)
   doAssert paused["mode"].getStr==mode
   doAssert paused["work_paused"].getBool
   doAssert "running farm" notin paused["upkeep_status"].getStr
   doAssert $pausedMemory==before,"status inspection changed the resumable checkpoint"
   pausedMemory["__job"]= %*{"kind":"approach_player","phase":"moving"}
-  let approaching=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pausedMemory,inventory,position,205),205)
+  let approaching=finishObservation(beginFixtureObservation(ToolRequest(read: readCall("inspect_self", "{}")),pausedMemory,inventory,position,205),205)
   doAssert approaching["work_paused"].getBool==(mode=="stay")
 
 for (name,args) in [("inspect_farm","{\"clear\":true}"),("inspect_storage","{\"category\":\"food\",\"item\":\"wheat.*\"}"),
@@ -350,7 +350,7 @@ doAssert composed["layout_rows"] == %*[[alternatives]]
 let dropMemory= %*{"storage":{"inbox":[{"x":22,"y":71,"z":1}]},
   "drop_off":{"state":"complete","x":22,"y":71,"z":1},
   "shared_storage":[{"x":13,"y":71,"z":16,"label":"monofuel's stuff"}]}
-let places=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_settlement",arguments:"{}"),dropMemory,inventory,position,110),110)
+let places=finishObservation(beginFixtureObservation(ToolRequest(read: readCall("inspect_settlement", "{}")),dropMemory,inventory,position,110),110)
 doAssert places["drop_off"]==dropMemory["drop_off"]
 recipe.recordAnswer(0, """{"ok":true,"complete":true,"recipes":[],"scope":"fixed recipes only"}""")
 doAssert finishObservation(recipe,111)["recipes"].len==0
