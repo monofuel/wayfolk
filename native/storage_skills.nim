@@ -1,10 +1,12 @@
 ## Choose destinations from the observed chests in the actor's current level.
 
 import
-  std/[algorithm, strutils, tables],
+  std/[algorithm, options, strutils, tables],
   observations/queries
 
 type
+  ChestRead* = enum first, alreadyCounted, connectionChanged
+
   ObservedChest* = object
     cell*: BlockPosition
     labels*: seq[string]
@@ -32,6 +34,16 @@ type
 
   OrdinaryWithdrawal* = object
     slot*, count*, held*: int
+
+proc inventoryRead*(key, peer: string, previous, previousPeer: Option[string]): ChestRead =
+  ## Compare both recorded directions before counting the same inventory again.
+  if previous.get(peer) != peer or previousPeer.get(key) != key: return connectionChanged
+  if previous.isSome: alreadyCounted else: first
+
+proc availableStock*(stock, held: Table[string, int64]): int64 =
+  ## Deduct each accepted reserve from the independently observed item count.
+  for item, count in stock:
+    result += max(0'i64, count - held.getOrDefault(item))
 
 proc squaredDistance(cell: BlockPosition, x, y, z: float64): float64 =
   ## Compare chest candidates in the current level using the actor's position.

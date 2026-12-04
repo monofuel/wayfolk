@@ -3919,16 +3919,9 @@ end
 local function stockKey(c) return c.x..","..c.y..","..c.z end
 
 -- One live inventory can be observed through either lid of a joined chest.
--- Keep reading registered anchors to detect a connection changed mid-scan.
+-- Read both observed anchors to detect a changed connection during the scan.
 local function firstStockRead(connections,key,seen)
-  local peer=seen.chestPeer and stockKey(seen.chestPeer) or key
-  if (connections[key] and connections[key]~=peer) or
-      (connections[peer] and connections[peer]~=key) then
-    return nil,"shared chest connection changed during stock check"
-  end
-  local first=connections[key]==nil
-  connections[key],connections[peer]=peer,key
-  return first
+  return nativeFirstStockRead(connections,key,seen.chestPeer)
 end
 
 local function portalHave(item)
@@ -4904,6 +4897,7 @@ end
 -- this observation does not walk, withdraw or replace the full census.
 local function availableSmeltStock(enough)
   local totals,unknown,unseen,inventoryKnown={},false,{},true
+  local connections={}
   local function add(stack,meta,carried)
     if storage.metalRecipes[stack.item] and type(stack.count)=="number" and stack.count>0 then
       if not meta or type(meta.custom)~="boolean" or type(stack.slot)~="number" then
@@ -4912,9 +4906,9 @@ local function availableSmeltStock(enough)
     end
   end
   local function available()
-    local n=0
-    for item,count in pairs(totals) do n=n+math.max(0,count-storage.requestedOutstanding(item,true)) end
-    return n
+    local reserves={}
+    for item in pairs(totals) do reserves[item]=storage.requestedOutstanding(item,true) end
+    return nativeAvailableStock(totals,reserves)
   end
   if tools.observe() then
     for _,stack in ipairs(inventory) do add(stack,tools.carried(stack),true) end
@@ -4928,7 +4922,11 @@ local function availableSmeltStock(enough)
     local seen=survey and survey.views[key] or inspectBlock(chest.x,chest.y,chest.z)
     if not seen or type(seen.items)~="table" then
       unknown=true;unseen[#unseen+1]=key
-    else for _,stack in ipairs(seen.items) do add(stack,stack) end end
+    else
+      local first,why=firstStockRead(connections,key,seen)
+      if first==nil then return nil,why end
+      if first then for _,stack in ipairs(seen.items) do add(stack,stack) end end
+    end
     if available()>=enough then return available() end
   end
   local furnace=memory.get("furnace")
@@ -4957,11 +4955,16 @@ end
 function storage.smeltableStock(enough)
   if enough then return availableSmeltStock(enough) end
   local total=0
+  local connections={}
   for _,stack in ipairs(inventory) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
   for _,chest in ipairs(storage.sources("metals")) do
     local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
     if not seen or not seen.items then return nil,reason or "metal storage is unavailable" end
-    for _,stack in ipairs(seen.items) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
+    local first,why=firstStockRead(connections,stockKey(chest),seen)
+    if first==nil then return nil,why end
+    if first then
+      for _,stack in ipairs(seen.items) do if storage.metalRecipes[stack.item] then total=total+stack.count end end
+    end
   end
   local furnace=memory.get("furnace")
   if furnace then

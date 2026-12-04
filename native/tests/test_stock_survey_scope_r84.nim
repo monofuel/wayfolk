@@ -103,7 +103,7 @@ jobs.register('survey_scope',function()
    return view
   end
   local stock,why=storage.stock('wood','_log$',48,true)
-  local expected=scenario=='pair-unreadable' and 'unobserved fixture container' or 'shared chest connection changed during stock check'
+  local expected=scenario=='pair-unreadable' and 'unobserved fixture container' or 'the chest connection changed during the inventory check'
   assert(stock==nil and why==expected and reads==2,'the incomplete or changed pair fabricated a stock total')
   local supplies,unavailable,stood=storage.census(true)
   assert(reads==4 and #unavailable==1 and stood==nil,'the census did not report the incomplete or changed pair')
