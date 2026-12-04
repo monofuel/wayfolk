@@ -2,6 +2,7 @@ import
   std/[json, monotimes, net, os, strutils, times],
   bridge, folks, modelconfig, modelgate, policy
 
+const ChatPrompt = staticRead("../prompts/conversation.md")
 const Actor = "11111111-1111-4111-8111-111111111111"
 var ports: Channel[int]
 var wb = newSeq[byte](WorldBufferSize)
@@ -35,6 +36,13 @@ proc fixture() {.thread.} =
     doAssert "game_action" in offered
     doAssert "remember_fact" in offered and "forget_fact" in offered
     let input = req["input"]
+    let prompt = input[0]["content"][0]["text"].getStr
+    doAssert input[0]["role"].getStr == "system"
+    doAssert prompt == ChatPrompt
+    for name in offered:
+      doAssert name notin prompt
+    doAssert input[1]["role"].getStr == "user"
+    doAssert input[1]["content"][0]["text"].getStr.startsWith("Game-supplied conversation context: ")
     let last = input[^1]
     var output: JsonNode
     case round

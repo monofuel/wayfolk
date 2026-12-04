@@ -30,7 +30,7 @@ proc acceptRequest(listener: Socket): tuple[client: Socket, prompt: string] =
   doAssert size > 0
   let request = parseJson(result.client.recv(size, timeout = 3000))
   doAssert request["model"].getStr == FixtureModel, "worker ignored the shared model"
-  result.prompt = request["messages"][1]["content"].getStr
+  result.prompt = request["messages"][^1]["content"].getStr
 
 proc sendResponse(client: Socket, fail = false) =
   let response = if fail: "{\"error\":\"fixture failure\"}"

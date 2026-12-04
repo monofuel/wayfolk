@@ -2,6 +2,8 @@ import
   std/[json, monotimes, net, os, strutils, times],
   decide, modelconfig
 
+const DecisionPrompt = staticRead("../prompts/decision.md") & staticRead("../prompts/directed-goal.md")
+
 var ports: Channel[int]
 
 proc fakeModel() {.thread.} =
@@ -36,9 +38,11 @@ proc fakeModel() {.thread.} =
       doAssert schema.hasKey("reference_query"), "the planner was not offered its read-only reference lookup"
     elif index in 4..9:
       doAssert not schema.hasKey("reference_query"), "another lookup was offered after using the budget"
-      doAssert request["messages"][^1]["content"].getStr == "Harvest an oak tree"
-      let receipt = request["messages"][0]["content"].getStr.split("\nMinecraft reference result (not world state):\n")[^1]
-      let fact = parseJson(receipt)["facts"][0]
+      doAssert request["messages"][2]["content"].getStr == "Harvest an oak tree"
+      let prompt = request["messages"][0]["content"].getStr
+      doAssert prompt == DecisionPrompt
+      let context = request["messages"][1]["content"].getStr
+      let fact = parseJson(context["Decision context: ".len..^1])["reference"]["facts"][0]
       doAssert fact["source"].getStr == "knowledge/playing-minecraft.md#harvesting-trees"
       doAssert "Dismantle the temporary pillar" in fact["fact"].getStr
     let message = %*{"content": if lookup: "{\"choice\":\"provisional\",\"reference_query\":\"harvesting trees\"}" else: choice}

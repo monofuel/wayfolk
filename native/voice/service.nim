@@ -41,7 +41,7 @@ const
   WriteRetryMs = 2_000
   CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
   CodeLength = 8
-  AsrPrompt = "Perform ASR in English."
+  AsrPrompt = staticRead("../prompts/transcription.md")
   IndexHtml = staticRead("web/index.html")
   AppJs = staticRead("web/app.js")
 

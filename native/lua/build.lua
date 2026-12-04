@@ -2953,9 +2953,7 @@ local function chooseRoadSurface(id, label, observations)
     "; snowy cells: " .. observations.snow .. "; other natural surface cells: " .. observations.other ..
     "; shared logs: " .. logs .. "; shared planks: " .. planks .. "; carried planks: " .. countItem("_planks$") ..
     "; shovel: " .. tostring(bestTool("shovel") ~= nil) .. "; existing routes: " .. settlement.summary()
-  if not decide(key, "Choose a practical surface for this connecting path using terrain, snow and available supplies. " ..
-      "Preserve usable existing connections. Wooden paths replace ground with bottom-half slabs so snow cannot collect on them; dirt paths use a shovel on soil " ..
-      "and need snow cleared at each tile. Other natural ground can remain as walking sections. Choose only an offered surface.",
+  if not decide(key, "",
       observations.options, state) then return nil, "road surface planner is unavailable" end
   while true do
     local plan = memory.get("road_surface_plan")

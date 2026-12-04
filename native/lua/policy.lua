@@ -582,11 +582,7 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
     return only
   end
   memory.set("homestead_plan", plan)
-  if not decide(key, "Plan the next useful job around the shared Minecraft base. " ..
-      "Use the observed stocks and available skills. Organize carried supplies before gathering; " ..
-      "Finish an owned furnace batch before starting unrelated construction. "..
-      "gather only when below the target. Prioritize full worksite storage, its needed bulk-store construction, mature cane and productive farm growth when offered. " ..
-      "Choose wait when there is no useful work.", options, state) then
+  if not decide(key, "", options, state) then
     return nil, "could not request a background plan"
   end
   while true do

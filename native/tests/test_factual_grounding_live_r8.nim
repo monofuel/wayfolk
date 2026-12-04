@@ -102,7 +102,7 @@ proc ask(message:string):string =
   let transcript=readFile(getEnv("WAYFOLK_CHAT_DUMP_DIR",dumpDir)/reply.trace)
   var readTools=0
   for tool in chattools.definitions():
-    readTools+=transcript.count("### Tool result: " & tool["name"].getStr)
+    readTools+=transcript.count("### Tool result: " & tool.name)
   result=reply.text
   echo $(%*{"input":message,"reply":result,"elapsed_ms":(getMonoTime()-started).inMilliseconds,
     "world_queries":recipeReads+storageReads-readsBefore,"read_tool_results":readTools,

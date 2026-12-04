@@ -70,10 +70,7 @@ proc interpret(bot, goal: string): string =
     while not decide.stopped(): sleep(5)
     decide.shutdown()
   decide.ask DecisionJob(folk: bot, key: "intent:remote", state: goal, itemSlots: 1,
-    instructions: "Use gather_wood only for a request to collect one specified vanilla type and exact quantity of logs and deliver it to shared Wood storage. " &
-      "Use the vanilla log item ID and requested quantity. Do not convert another goal to this task, invent a quantity or substitute an output. " &
-      "If a required detail is missing or the outcome needs anything else, use unsupported with items=[].",
-    options: @[("gather_wood", "Collect and deliver the specified logs to Wood storage"), ("unsupported", "Missing details or a different outcome")])
+    options: @[("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage. Use the vanilla log item ID."), ("unsupported", "A different outcome or missing species, quantity or Wood destination. Return an empty items list.")])
   while true:
     if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
     for answer in decide.poll():
@@ -137,15 +134,9 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
   ## nothing safe can be issued; never reinterprets as a different goal.
   decide.ask DecisionJob(folk: bot, key: "intent:serve", state: m.text, itemSlots: MaxCraftOutputs,
     nameField: true, structureField: true,
-    instructions: "Choose the capability that matches the player's whole request. chat: conversation or a question with no world action. " &
-      "craft_items: craft exact ordinary vanilla item IDs and quantities the player named. gather_wood: collect one vanilla log type and exact quantity for shared Wood storage. " &
-      "mine_ore: mine the named fresh drops, such as diamond or raw_iron, in the bot's area and store the actual drops. Use 8 only if no quantity was requested. " &
-      "build_structure: build the requested shape with the exact stated dimensions and one material item; a pyramid without dimensions uses a 5 by 5 base and height 3. " &
-      "Use structure=null for other actions. Use name only for a separately named site or destination; otherwise name is empty and the server handles the player's observed position or typed coordinates. " &
-      "Never invent items or quantities, never substitute an output. If the request needs anything else, use unsupported with items=[].",
-    options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the named items"),
-      ("gather_wood", "Collect and deliver logs to Wood storage"), ("mine_ore", "Mine fresh drops and store them"),
-      ("build_structure", "Build a pyramid, platform or wall at the original site"),
+    options: @[("chat", "Reply in chat only"), ("craft_items", "Craft the exact Minecraft item IDs and quantities requested."),
+      ("gather_wood", "Collect one requested vanilla log species and exact quantity for Wood storage."), ("mine_ore", "Mine fresh requested drops, such as diamond or raw_iron, and store them. Default to 8 only when the player gave no count."),
+      ("build_structure", "Build at the original site with the named shape, dimensions and one material. An unspecified pyramid has a 5 by 5 base and height 3."),
       ("unsupported", "A different or underspecified outcome")])
   while not stopRequested:
     if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
@@ -182,15 +173,11 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
     sleep(50)
   raise newException(IOError, "the controller stopped while waiting for a decision")
 
-const MemoryHint = "Only memory tools exist in this conversation; you cannot observe the world, positions or inventories. " &
-  "This controller has no server-authenticated speaker coordinates, so a place-relative memory (here, this spot) is unsupported; " &
-  "say so instead of guessing. Use only the memory tool results to state what changed."
-
 proc memoryReply(bot: string, m: InboxMessage, state: JsonNode, intent: string): string =
   ## One bounded memory-only turn through the shared chat loop. Mutation is
   ## confirmed only by a tool result inside folks; text alone changes nothing.
   folks.restoreConversation(bot, m.recipient, state.conversation(m.recipient))
-  folks.reply(bot, MemoryHint, message = m.text, includeStatus = false, requireObservation = true,
+  folks.reply(bot, "", message = m.text, includeStatus = false, requireObservation = true,
     recipient = m.recipient, actor = m.actor, memoryAccess = memoryAccess(intent), speaker = m.sender,
     memoryOnly = true)
   while not stopRequested:

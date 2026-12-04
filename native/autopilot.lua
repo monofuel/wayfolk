@@ -59,24 +59,14 @@ function autopilotControl(command,payload)
     local state='Goal: '..payload..'\nCarried items: '
     for _,s in ipairs(inventory) do state=state..s.count..' '..s.item..'; ' end
     state=state..'\nPersonal notes: '..table.concat(memory.get('autopilot_notes') or {},'; ')
-    if not decide(decisionKey,
-      'Interpret this local player goal as a supported action and an ordered list of exact Minecraft OUTPUT item IDs and quantities. '..
-      'Find and harvest natural trees autonomously; the human does not have to point at resources. Craft requested outputs using real recipes and gather missing wood prerequisites when needed. '..
-      'and walk to the pointed block. Do not claim execution. Output items are what the human asks to OBTAIN, never the ingredients they offer. '..
-      'Crafting from carried logs requests the crafted output, NOT more logs. Preserve the distinction between inputs and outputs. '..
-      'Select craft_items for crafting requested outputs; gather_wood for gathering logs; '..
-      'gather_and_craft only when the human explicitly requests BOTH harvesting and crafting. List requested logs before crafted outputs in that combined case. '..
-      'Preserve exact quantities; unquantified logs use 4. Use item="logs" for generic wood/logs with unspecified species; the executor finds a suitable real tree. Use an exact species ID only when requested. '..
-      'Crafting prerequisites need not be listed; the recipe planner makes intermediates and obtains missing wood itself. '..
-      'Use mine_resource for gathering natural terrain such as dirt, or extracting ore drops, diamonds or cobblestone. Keep the requested resource and count; use a batch of 8 only when mining quantity is unspecified. '..
-      'Ordinary ore mining yields drops such as raw iron. If the player explicitly asks to keep the ore block itself, preserve that requested block ID. '..
-      'Use build_structure for geometric construction. Its items contains exactly the structural material with count=1, not loose delivered items. '..
-      'For build_structure, structure contains shape pyramid/platform/wall and exact width,height,depth. An unspecified stepped pyramid defaults to width=5,depth=5,height=3; an unspecified platform to 3,1,3; a wall to 5,3,1. Preserve explicitly requested dimensions. For all other actions structure=null. '..
-      'Use unsupported for combat, storage transfer or questions. '..
-      'Return items=[] for walk/unsupported. Never add unrelated tasks or turn existing ingredients into gathering orders.',
-      {craft_items='Craft requested outputs, obtaining their missing materials, tools and workstations as needed',gather_wood='Find natural trees and harvest the requested logs',
-        gather_and_craft='Explicit request to harvest logs AND craft requested outputs',mine_resource='Find safely reachable resources and mine the requested fresh drops',
-        build_structure='Build the requested geometric structure from ordinary materials',walk='Walk near the block the player pointed at',unsupported='No offered action can do the requested goal'},
+    if not decide(decisionKey, '',
+      {craft_items='List the requested crafted outputs, not supplied ingredients or prerequisites. The executor obtains missing materials, tools and stations.',
+        gather_wood='Harvest natural trees without human aiming. Use logs for unspecified species and an exact log item ID for a requested species. Default to 4 logs only when the count is unspecified.',
+        gather_and_craft='Use only for an explicit request to harvest logs and craft outputs. List the requested logs before the crafted outputs.',
+        mine_resource='Gather natural terrain such as dirt, or mine the requested fresh drops. Use 8 only for an unspecified count. Preserve an ore block ID if the player specifically asked for the block.',
+        build_structure='Use one structural material with count=1. Give explicit dimensions unchanged. Defaults are pyramid 5x3x5, platform 3x1x3, wall 5x3x1.',
+        walk='Walk near the pointed block with no output items.',
+        unsupported='The request needs an unavailable action. Leave items empty.'},
       state,{items=8,structure=true}) then block(r,'The model queue could not accept this goal. Resume to try again.') end
   elseif command=='resume' then
     if not r or r.phase=='done' or r.phase=='cancelled' then return 'Enter a new goal.' end

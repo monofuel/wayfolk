@@ -350,6 +350,7 @@ tasks.withType(Exec).configureEach {
 // sessions survive native/Lua hot reloads of libwayfolk.
 def buildVoice = tasks.register('buildVoice', Exec) {
     inputs.dir 'native/voice'
+    inputs.file 'native/prompts/transcription.md'
     inputs.file 'native/boundedjson.nim'
     inputs.file 'nimby.lock'
     inputs.dir '../genny/src'

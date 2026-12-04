@@ -2,6 +2,8 @@ import
   std/[json, monotimes, net, os, strutils, times],
   folks
 
+const ChatPrompt = staticRead("../prompts/conversation.md")
+
 var ports: Channel[int]
 var queued: Channel[bool]
 const StockAnswer = "At least 1,088 sugar cane in the nearby shared chests."
@@ -28,23 +30,25 @@ proc fakeModel() {.thread.} =
       request=parseJson(body)
       input=request["input"]
       instructions=input[0]["content"][0]["text"].getStr
+      context=input[1]["content"][0]["text"].getStr
       message=input[^1]["content"][0]["text"].getStr
     doAssert input[0]["role"].getStr=="system"
+    doAssert instructions==ChatPrompt
+    doAssert input[1]["role"].getStr=="user"
     doAssert input[^1]["role"].getStr=="user"
     doAssert request["model"].getStr=="local-max"
     doAssert request["max_output_tokens"].getInt>=4096
     doAssert request["reasoning"]["effort"].getStr=="none"
     doAssert "cannot aim at mature wheat" notin $input
     if i==0:
-      doAssert "PRIVATE_ACTIVITY" notin instructions
+      doAssert "PRIVATE_ACTIVITY" notin context
       doAssert message=="diggy diggy hole!"
       doAssert "later message" notin $input
     elif i==1:
-      doAssert "PRIVATE_ACTIVITY" in instructions
-      doAssert "eight planted crops" in instructions
+      doAssert "PRIVATE_ACTIVITY" in context
+      doAssert "eight planted crops" in context
       doAssert message=="how is the farm?"
     elif i==2:
-      doAssert "You have recently asked a question" in instructions
       doAssert message=="Peaceful mode is relaxing."
     elif i==3:
       doAssert "Replace that question" in message

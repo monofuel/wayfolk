@@ -1,6 +1,7 @@
 import
   std/[json, locks, math, options, os, posix, sets, strutils, tables, times],
-  boundedjson, jsony
+  jsony,
+  boundedjson, modelwire
 
 type
   StoreText = object
@@ -334,20 +335,25 @@ proc persist*(path: string, store: JsonNode) =
   ## Compatibility entrypoint for callers holding a dynamic document.
   persist(path, $store)
 
-proc tools*(canRemember, canForget: bool): JsonNode =
-  ## Expose retrieval and the mutations granted by the caller.
-  result= %*[{"type":"function","name":"recall_memory",
-    "description":"Read player-taught memories relevant to a query. Empty query lists memories. Private facts are visible only to their owner in a private conversation. These are remembered statements, not a fresh world observation.",
-    "parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"}},"required":["query"]}}]
+proc tools*(canRemember, canForget: bool): seq[FunctionTool] =
+  ## Expose retrieval and the memory changes supported by the caller.
+  let
+    key = RawJson("""{"type":"string","description":"Short, stable name for the fact."}""")
+    scope = RawJson("""{"type":"string","enum":["shared","private"],"description":"Private facts stay in private chat. Facts taught in private chat are saved privately."}""")
+  result.add functionTool("recall_memory",
+    "Read player-taught facts and named places, including meeting points. Use for questions about where a named place is or what a player told you, even when they do not say remember. This reads remembered facts; it does not observe the current world. Private facts are visible only in their owner's private conversation.",
+    [("query", RawJson("""{"type":"string","description":"A short search for the named fact or place. Empty lists visible memories."}"""))],
+    ["query"])
   if canRemember:
-    result.add %*{"type":"function","name":"remember_fact",
-      "description":"Save or correct an explicitly requested memory. Use a short stable key and the fact's content. Private scope requires private chat, and facts taught in private chat are always saved privately; the result reports the saved scope. Remember locations only from supplied coordinates or observed speaker context; inspect_self is the bot's own position. Success confirms a durable write.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"},"scope":{"type":"string","enum":["shared","private"]},
-        "here":{"type":"boolean","description":"True when the fact names the speaker's current position (here, this place, this is our X). The server attaches the captured speaker coordinates; never type coordinates that were not supplied."}},"required":["key","value","scope"]}}
+    result.add functionTool("remember_fact",
+      "Save or correct a fact when the player asks you to remember it, including requests phrased as questions. Confirm the change only after this tool reports a durable write. When the player teaches a location at their current position, use the server's captured speaker position.",
+      [("key", key), ("value", RawJson("""{"type":"string","description":"The fact supplied by the player."}""")),
+       ("scope", scope), ("here", RawJson("""{"type":"boolean","description":"True when the player identifies their current location as the named place. The server supplies the actual speaker coordinates."}"""))],
+      ["key", "value", "scope"])
   if canForget:
-    result.add %*{"type":"function","name":"forget_fact",
-      "description":"Forget the requesting player's explicitly named memory by its exact key and scope. Recall first if the key is uncertain. Other players' memories cannot be deleted.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"scope":{"type":"string","enum":["shared","private"]}},"required":["key","scope"]}}
+    result.add functionTool("forget_fact",
+      "Delete the requesting player's explicitly named memory. Look up the exact key if uncertain. Report the actual deletion result.",
+      [("key", key), ("scope", scope)], ["key", "scope"])
 
 proc visible(fact: Fact, actor: string, privateChannel: bool): bool =
   fact.scope!="private" or (privateChannel and fact.owner==actor)

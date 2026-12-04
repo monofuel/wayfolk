@@ -1,0 +1,1 @@
+Interpret the player's whole request. The item list contains requested outcomes and quantities. Keep supplied ingredients separate. Include a structure only when the request calls for one, and use a name only for a place or destination the player specified. Execution and confirmation happen in the game.

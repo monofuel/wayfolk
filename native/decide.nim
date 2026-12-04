@@ -1,15 +1,9 @@
 ## Typed decisions for Lua policies, answered off the game thread.
 
 import
-  std/[json, locks, options, os, strutils, tables], jsony,
-  modelgate, modelconfig, boundedjson, minecraftfacts, llmstream
-
-const
-  DefaultReasoning = "none"
-  DefaultIntentReasoning = "none"
-  MaxRequestedItems* = 8
-  MaxRequestedCount* = 64
-  ChoiceOutputTokens = 256
+  std/[json, locks, options, os, strutils, tables],
+  jsony,
+  boundedjson, llmstream, minecraftfacts, modelconfig, modelgate, modelwire
 
 type
   DecisionOption = tuple[key, description: string]
@@ -59,6 +53,31 @@ type
   StructureInput = object
     shape, width, height, depth: RawJson
 
+  DecisionContext = object
+    actor, guidance: string
+    options: seq[DecisionOptionWire]
+    reference: Option[RawJson]
+
+  DecisionMessage = object
+    role, content: string
+
+  DecisionFormatSchema = object
+    name: string
+    strict: bool
+    schema: ToolParameters
+
+  DecisionFormat = object
+    `type`: string
+    json_schema: DecisionFormatSchema
+
+  DecisionRequest = object
+    model: string
+    max_tokens: int
+    temperature: float
+    messages: seq[DecisionMessage]
+    response_format: DecisionFormat
+    stream: bool
+
   CompletionMessage = object
     content: string
 
@@ -73,6 +92,17 @@ type
     results: seq[Decision]
 
   Config = tuple[baseUrl, apiKey, model, reasoning, intentReasoning: string, timeout: int, chatWorker: bool]
+
+const
+  DecisionPrompt = staticRead("prompts/decision.md")
+  HomesteadPrompt = staticRead("prompts/homestead.md")
+  RoadSurfacePrompt = staticRead("prompts/road-surface.md")
+  DirectedGoalPrompt = staticRead("prompts/directed-goal.md")
+  DefaultReasoning = "none"
+  DefaultIntentReasoning = "none"
+  MaxRequestedItems* = 8
+  MaxRequestedCount* = 64
+  ChoiceOutputTokens = 256
 
 proc dumpHook(text: var string, choice: DecisionOption) =
   ## Existing reload checkpoints represent an offered option as an object.
@@ -95,92 +125,61 @@ var
 gate.initialize()
 chatGate.initialize()
 
-proc decisionBody(model, reasoning: string, job: DecisionJob, reference: JsonNode = nil): JsonNode =
-  ## Build the typed choice and optionally offer or supply a generic reference lookup.
-  if job.requiredItems and job.itemSlots<=0:
-    raise newException(ValueError,"required item extraction needs item slots")
-  # Keep offered-key validation in parseDecision: local enum-constrained decoding
-  # selected the first option for unrelated requests in the permutation check.
-  var described = ""
-  var keys = newJArray()
-  for (key, desc) in job.options:
-    keys.add %key
-    described.add "- " & key & ": " & desc & "\n"
-  var body = %*{
-    "model": model,
-    "max_tokens": model.outputTokens(if reasoning == "none": ChoiceOutputTokens else: RoutedOutputTokens),
-    "temperature": 0.0,
-    "messages": [
-      {"role": "system", "content": "You make decisions for " & job.folk &
-        ", a player in a Minecraft world. " & job.instructions &
-        "\nChoose the exact key of the option matching this decision.\nOptions:\n" & described},
-      {"role": "user", "content": job.state}
-    ],
-    "response_format": {
-      "type": "json_schema",
-      "json_schema": {
-        "name": "decision",
-        "strict": true,
-        "schema": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["choice"],
-          "properties": {"choice": {"type": "string", "maxLength": 64}}
-        }
-      }
-    }
-  }
-  if not (job.key.startsWith("intent:") or job.key.startsWith("intent_args:") or job.key.startsWith("chat_verify:")):
-    body["response_format"]["json_schema"]["schema"]["properties"]["choice"]["enum"] = keys
+proc supportsReference(key: string): bool =
+  key.startsWith("intent:") or key.startsWith("intent_args:")
+
+proc decisionBody(model, reasoning: string, job: DecisionJob,
+    reference = none(RawJson), stream = false): string =
+  ## Build the structured choice with static instructions and separate game data.
+  if job.requiredItems and job.itemSlots <= 0:
+    raise newException(ValueError, "required item extraction needs item slots")
+  let prompt = if job.key.startsWith("homestead_plan:"): HomesteadPrompt
+    elif job.key.startsWith("road_surface:"): RoadSurfacePrompt
+    elif job.key.supportsReference: DirectedGoalPrompt
+    else: ""
+  var
+    context = DecisionContext(actor: job.folk, guidance: job.instructions, reference: reference)
+    schema = ToolParameters(`type`: "object", required: @["choice"])
+    keys: seq[string]
+  for (key, description) in job.options:
+    context.options.add DecisionOptionWire(key: key, description: description)
+    keys.add key
+  # Local enum-constrained intent decoding selected the first option for unrelated requests.
+  schema.properties["choice"] = if job.key.supportsReference or job.key.startsWith("chat_verify:"):
+    RawJson("""{"type":"string","maxLength":64}""")
+    else: RawJson("""{"type":"string","maxLength":64,"enum":""" & toJson(keys) & "}")
   if job.itemSlots > 0:
-    let schema = body["response_format"]["json_schema"]["schema"]
-    schema["required"].add %"items"
-    schema["properties"]["items"] = %*{
-      "type": "array", "maxItems": job.itemSlots,
-      "items": {
-        "type": "object",
-        "additionalProperties": false,
-        "required": ["item", "count"],
-        "properties": {
-          "item": {"type": "string"},
-          "count": {"type": "integer", "minimum": 1, "maximum": MaxRequestedCount}
-        }
-      }
-    }
-    if job.requiredItems:
-      schema["properties"]["items"]["minItems"] = %1
+    schema.required.add "items"
+    let minimum = if job.requiredItems: ""","minItems":1""" else: ""
+    schema.properties["items"] = RawJson("""{"type":"array","maxItems":""" & $job.itemSlots & minimum &
+      ""","items":{"type":"object","additionalProperties":false,"required":["item","count"],"properties":{"item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":""" &
+      $MaxRequestedCount & "}}}}")
   if job.nameField:
-    let schema=body["response_format"]["json_schema"]["schema"]
-    schema["required"].add %"name"
-    schema["properties"]["name"]= %*{"type":"string","maxLength":64}
+    schema.required.add "name"
+    schema.properties["name"] = RawJson("""{"type":"string","maxLength":64,"description":"A separately named place or destination. Use an empty string if none was specified."}""")
   if job.structureField:
-    let schema=body["response_format"]["json_schema"]["schema"]
-    schema["required"].add %"structure"
-    schema["properties"]["structure"] = %*{
-      "anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
-        "required":["shape","width","height","depth"],"properties":{
-          "shape":{"type":"string","enum":["pyramid","platform","wall"]},
-          "width":{"type":"integer","minimum":1,"maximum":9},
-          "height":{"type":"integer","minimum":1,"maximum":5},
-          "depth":{"type":"integer","minimum":1,"maximum":9}}}]}
-  if not reference.isNil:
-    body["messages"][0]["content"] = %(body["messages"][0]["content"].getStr &
-      "\nMinecraft reference result (not world state):\n" & $reference)
-  elif job.key.startsWith("intent:") or job.key.startsWith("intent_args:"):
-    let schema = body["response_format"]["json_schema"]["schema"]
-    schema["required"].add %"reference_query"
-    schema["properties"]["reference_query"] = %*{"anyOf":[{"type":"null"},{"type":"string","maxLength":256}]}
-    body["messages"][0]["content"] = %(body["messages"][0]["content"].getStr &
-      "\nTo look up a generic Minecraft mechanic before deciding, set reference_query to a short topic. " &
-      "When reference_query is set, the choice is provisional and the engine only reads the reference. " &
-      "Use null when no lookup is needed. The reference cannot establish world state or add an action.")
-  if reasoning != "":
-    body["reasoning_effort"] = %reasoning
-  body
+    schema.required.add "structure"
+    schema.properties["structure"] = RawJson("""{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,"required":["shape","width","height","depth"],"properties":{"shape":{"type":"string","enum":["pyramid","platform","wall"]},"width":{"type":"integer","minimum":1,"maximum":9},"height":{"type":"integer","minimum":1,"maximum":5},"depth":{"type":"integer","minimum":1,"maximum":9}}}]}""")
+  if reference.isNone and job.key.supportsReference:
+    schema.required.add "reference_query"
+    schema.properties["reference_query"] = RawJson("""{"description":"A short topic if a general Minecraft mechanics reference is needed before deciding. This makes the choice provisional. Use null if no lookup is needed. A reference is not world state.","anyOf":[{"type":"null"},{"type":"string","maxLength":256}]}""")
+  let body = DecisionRequest(
+    model: model,
+    max_tokens: model.outputTokens(if reasoning == "none": ChoiceOutputTokens else: RoutedOutputTokens),
+    messages: @[
+      DecisionMessage(role: "system", content: DecisionPrompt & prompt),
+      DecisionMessage(role: "user", content: "Decision context: " & toJson(context)),
+      DecisionMessage(role: "user", content: job.state)
+    ],
+    response_format: DecisionFormat(`type`: "json_schema",
+      json_schema: DecisionFormatSchema(name: "decision", strict: true, schema: schema)),
+    stream: stream)
+  if reasoning == "": toJson(body)
+  else: toJson(body)[0..^2] & ",\"reasoning_effort\":" & toJson(reasoning) & "}"
 
 proc requestBody*(model, reasoning: string, job: DecisionJob): string =
-  ## Serialize the initial typed request for diagnostics and tests.
-  $decisionBody(model, reasoning, job)
+  ## Serialize the initial structured request for diagnostics and tests.
+  decisionBody(model, reasoning, job)
 
 proc intentReasoning*(): string =
   ## Reasoning for human action requests; explicit overrides win over the default.
@@ -264,9 +263,8 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
     fields["malformed"] = RawJson(toJson(args.malformed))
   result.details = toJson(fields)
 
-proc completionMessage(api: ModelConnection, cfg: Config, key: string, body: JsonNode): CompletionMessage =
-  body["stream"] = %true
-  let resp = api.postModel("/chat/completions", $body, cfg.timeout)
+proc completionMessage(api: ModelConnection, cfg: Config, key, body: string): CompletionMessage =
+  let resp = api.postModel("/chat/completions", body, cfg.timeout)
   if getEnv("WAYFOLK_DECIDE_TRACE") == "1":
     var headers = newJObject()
     for (key, value) in resp.headers:
@@ -287,14 +285,14 @@ proc referenceQuery(message: CompletionMessage): RawJson =
 proc structuredMessage(api: ModelConnection, cfg: Config, job: DecisionJob): CompletionMessage =
   ## Obtain a structured decision, allowing one bounded knowledge lookup first.
   let reasoning = cfg.decisionReasoning(job)
-  let body = decisionBody(cfg.model, reasoning, job)
+  let body = decisionBody(cfg.model, reasoning, job, stream = true)
   result = api.completionMessage(cfg, job.key, body)
   let query = result.referenceQuery()
   if string(query) notin ["", "null"]:
-    if not string(query).startsWith("\"") or not body["response_format"]["json_schema"]["schema"]["properties"].hasKey("reference_query"):
+    if not string(query).startsWith("\"") or not job.key.supportsReference:
       raise newException(ValueError, "invalid decision reference query")
     let lookup = lookupMinecraftFact(wireString(query))
-    result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup))
+    result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, some(RawJson($lookup)), stream = true))
 
 proc answer(api: ModelConnection, cfg: Config, job: DecisionJob): Decision =
   ## Return one offered typed decision or a bounded validation failure.

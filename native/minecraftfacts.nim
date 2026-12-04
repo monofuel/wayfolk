@@ -1,6 +1,7 @@
 import
   std/[algorithm, json, os, staticos, strutils],
-  boundedjson
+  jsony,
+  boundedjson, modelwire
 
 const
   OreSource = "https://www.minecraft.net/en-us/article/caves---cliffs--part-ii-out-today-java"
@@ -117,13 +118,12 @@ proc lookupMinecraftFact*(query: string): JsonNode =
       "note uncertainty briefly only for a requested detail you are actually unsure of, and add no unrequested details. " &
       "Never use this for this world's supplies, crops, buildings, locations, jobs, players, memories or recipes; those need their read tools.")
 
-proc lookupTool*(): JsonNode =
-  ## Describe the same reference function for Responses and Chat Completions.
-  %*{"name":LookupToolName,
-    "description":"Read short, committed Minecraft Java 1.20.1 game mechanics and play advice (for example slabs, harvesting trees, mining, portals). This is not a world observation, an inventory recipe lookup, or an action.",
-    "parameters":{"type":"object","additionalProperties":false,"properties":{
-      "query":{"type":"string","description":"Specific Minecraft topic, such as bottom slab torch support."}},
-      "required":["query"]}}
+proc lookupTool*(): FunctionTool =
+  ## Describe the bundled reference used for general mechanics questions.
+  functionTool(LookupToolName,
+    "Read the bundled Minecraft Java 1.20.1 reference for general mechanics and play advice, such as slabs, harvesting trees, mining and portals. Use the active game recipe lookup for inventory recipes. This reference cannot establish world facts or perform an action.",
+    [("query", RawJson("""{"type":"string","description":"A specific Minecraft mechanics topic."}"""))],
+    ["query"])
 
 proc lookupArguments*(arguments: string): JsonNode =
   ## Reject anything other than a bounded topic string; no caller controls paths.

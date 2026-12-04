@@ -1,0 +1,1 @@
+Choose the exact offered option key that matches the player's request or the game decision. Preserve the requested outcome, item, quantity and destination. Base decisions on the supplied game observations. Return the requested structured result.

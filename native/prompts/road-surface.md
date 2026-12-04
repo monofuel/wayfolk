@@ -1,0 +1,1 @@
+Choose a practical connecting surface based on existing routes, terrain, snow and supplies. Preserve usable connections. Wooden paths replace ground with lower slabs so snow cannot collect on them. Dirt paths require a shovel and snow clearance on soil. Other natural surfaces can remain as walking sections.

@@ -1,6 +1,7 @@
 import
   std/[json, monotimes, os],
-  boundedjson, minecraftfacts
+  jsony,
+  boundedjson, minecraftfacts, modelwire
 
 type
   ToolRequest* = object
@@ -24,30 +25,36 @@ var
   opened: bool
   sequence: int
 
-proc referenceDefinition*(): JsonNode =
+proc referenceDefinition*(): FunctionTool =
   ## Describe the bundled reference without exposing any game-thread reads.
-  result = lookupTool()
-  result["type"] = %"function"
+  lookupTool()
 
-proc definitions*(): JsonNode =
-  ## Describe focused read tools without attaching world state to the prompt.
-  result = %*[
-    {"type":"function","name":ChestReadTool,
-      "description":"Count items in every loaded chest on the server. For pickaxes this returns the total and counts by type. For seeds it returns counts by type. Read again for a stock follow-up. Empty item lists the inventory totals. This tool does not open chests or move items.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{
-        "item":{"type":"string","description":"A Minecraft item ID, pickaxes, seeds, or an empty string for all items."}},"required":["item"]}},
-    {"type":"function","name":"inspect_farm","description":"Observe planted wheat and mature crops, plus sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
-    {"type":"function","name":"inspect_self","description":"Read your current task, mode, position, carried inventory and queued human requests.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
-    {"type":"function","name":"inspect_villagers","description":"Read visible loaded villagers within 24 blocks, their positions, professions and busy state. This limited observation neither opens trading nor generates offers. Unknown offers and unobserved villagers are not zero stock or proof of world absence.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
-    {"type":"function","name":"inspect_settlement","description":"Look up remembered buildings with their shell material, entrances, road progress, labeled shared storage locations, human-requested buildings (requested material and status; unfinished ones are not built) and chests placed for human requests. A record missing from these lists is unknown, not proof it does not exist.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
-    {"type":"function","name":"lookup_recipe","description":"Read fixed recipes from this game's active recipe manager. Ingredient counts are spent per ONE crafting operation; output_count is the quantity received from that operation. Information only; does not check supplies or grant skills. Special/dynamic recipes may be absent.",
-      "parameters":{"type":"object","additionalProperties":false,"properties":{"item":{"type":"string","description":"Exact vanilla Minecraft output item ID, such as iron_pickaxe or iron_ingot."},"include_layout":{"type":"boolean","description":"True for how-to crafting instructions, placement, recipe shape or rows. False for ingredient-only counts or output quantities."}},"required":["item","include_layout"]}}
+proc definitions*(): seq[FunctionTool] =
+  ## Describe the tools available to server companions.
+  @[
+    functionTool(ChestReadTool,
+      "Count items directly in all loaded server chest inventories. Use for stock questions and stock follow-ups, including questions about what kinds are available. For pickaxes or seeds, include the observed breakdown by type when answering. An empty item lists inventory totals. A complete count answers a stock question without chest labels or extra commentary.",
+      [("item", RawJson("""{"type":"string","description":"A Minecraft item ID, pickaxes, seeds, or an empty string for all items."}"""))],
+      ["item"]),
+    functionTool("inspect_farm",
+      "Observe planted wheat and mature crops, and sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",
+      [], []),
+    functionTool("inspect_self",
+      "Read your current task, mode, position, carried inventory and queued player requests. Distinguish active work, paused work, requests in the queue, pending interpretations and completed work. Your position is the bot's position.",
+      [], []),
+    functionTool("inspect_villagers",
+      "Read nearby loaded villagers, their positions, professions and busy state. This observation does not open trading or generate offers.",
+      [], []),
+    functionTool("inspect_settlement",
+      "Read known buildings and their materials, entrances, road progress, storage labels and player-requested buildings. Registered labels describe organization. Distinguish requested materials and unfinished work from actual buildings.",
+      [], []),
+    functionTool("lookup_recipe",
+      "Read fixed recipes from the active game recipe manager. Use the returned layout for crafting instructions and report the observed shape, including empty cells. Ingredients and output count refer to one craft. This read does not check supplies.",
+      [("item", RawJson("""{"type":"string","description":"Exact Minecraft output item ID."}""")),
+       ("include_layout", RawJson("""{"type":"boolean","description":"True for how to craft, including the arrangement and empty cells. False for ingredient or output counts alone."}"""))],
+      ["item", "include_layout"]),
+    referenceDefinition()
   ]
-  result.add referenceDefinition()
 
 proc start*() =
   ## Open the worker-to-game observation mailbox.
