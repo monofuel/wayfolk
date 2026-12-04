@@ -1,7 +1,32 @@
 ## Pure inbox, authority and capability rules for the persistent remote
-## controller. No IO: every proc takes and returns JSON state so the serve loop
-## can persist it atomically before acting.
-import std/[json, strutils, sets]
+## controller. The serve loop persists typed state atomically before acting.
+import
+  std/[options, sets, strutils],
+  jsony,
+  decide
+
+type
+  InboxMessage* = object
+    id*: int64
+    sender*, actor*, authority*, text*, recipient*, session*: string
+
+  Absorbed* = object
+    fresh*: seq[InboxMessage]
+    established*: bool   ## this GET only set the high water mark
+    overflow*: bool      ## messages after the cursor were lost by the server
+
+  InboxWireEntry* = object
+    id*: int64
+    actor*, authority*, recipient*: string
+    sender*, text*: Option[string]
+
+  InboxCursor* = object
+    session*: string
+    cursor*: int64
+    established*: bool
+
+  ConversationLine* = object
+    recipient*, line*: string
 
 const
   MaxHistory* = 32          ## bounded conversation lines kept off-server
@@ -14,137 +39,99 @@ const
   WoodLogs* = ["oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
     "dark_oak_log", "mangrove_log", "cherry_log"]
 
-type
-  InboxMessage* = object
-    id*: int64
-    sender*, actor*, authority*, text*, recipient*, session*: string
-
-  Absorbed* = object
-    fresh*: seq[InboxMessage]
-    established*: bool   ## this GET only set the high water mark
-    overflow*: bool      ## messages after the cursor were lost by the server
-
-proc structured*(node: JsonNode): bool =
-  ## New-format messages carry a positive id, actor UUID and known authority.
-  node.kind == JObject and node{"id"}.getBiggestInt(0) > 0 and
-    node{"actor"}.getStr != "" and node{"authority"}.getStr in Authorities and
-    node.hasKey("text") and node["text"].kind == JString and node.hasKey("sender") and node["sender"].kind == JString
-
-proc toMessage*(node: JsonNode): InboxMessage =
-  InboxMessage(id: node["id"].getBiggestInt, sender: node["sender"].getStr,
-    actor: node["actor"].getStr, authority: node["authority"].getStr,
-    text: node["text"].getStr, recipient: node{"recipient"}.getStr, session: node{"session"}.getStr)
-
-proc `%`*(m: InboxMessage): JsonNode =
-  %*{"id": m.id, "sender": m.sender, "actor": m.actor, "authority": m.authority,
-    "text": m.text, "recipient": m.recipient, "session": m.session}
-
-proc absorb*(state, view: JsonNode): Absorbed =
-  ## Advance the durable cursor from one GET. A cold boot or a changed server
-  ## session without a cursor for it never replays retained older chat.
-  ## Legacy (unstructured) messages are ignored.
-  let session = view{"session"}.getStr
-  if not state.hasKey("inbox") or state["inbox"].kind != JObject:
-    state["inbox"] = %*{"session": "", "cursor": 0, "established": false}
-  let inbox = state["inbox"]
-  var highest = 0'i64
-  var lowest = int64.high
-  var messages: seq[InboxMessage]
-  if view.hasKey("messages") and view["messages"].kind == JArray:
-    for node in view["messages"]:
-      if node.structured:
-        var m = node.toMessage
-        m.session = session
-        messages.add m
-        highest = max(highest, m.id)
-        lowest = min(lowest, m.id)
-  if inbox["session"].getStr != session or not inbox["established"].getBool:
-    inbox["session"] = %session
-    inbox["cursor"] = %highest
-    inbox["established"] = %true
+proc absorb*(inbox: var InboxCursor, session: string, entries: openArray[RawJson]): Absorbed =
+  ## Advance the durable cursor without replaying chat from a new session.
+  var
+    highest = 0'i64
+    lowest = int64.high
+    messages: seq[InboxMessage]
+  for raw in entries:
+    let entry = try: fromJson(string(raw), InboxWireEntry)
+      except JsonError: continue
+    if entry.id <= 0 or entry.actor == "" or entry.authority notin Authorities or
+        entry.text.isNone or entry.sender.isNone: continue
+    messages.add InboxMessage(id: entry.id, sender: entry.sender.get, actor: entry.actor,
+      authority: entry.authority, text: entry.text.get, recipient: entry.recipient, session: session)
+    highest = max(highest, entry.id)
+    lowest = min(lowest, entry.id)
+  if inbox.session != session or not inbox.established:
+    inbox = InboxCursor(session: session, cursor: highest, established: true)
     result.established = true
     return
-  let cursor = inbox["cursor"].getBiggestInt
-  if messages.len > 0 and lowest > cursor + 1: result.overflow = true
+  let cursor = inbox.cursor
+  result.overflow = messages.len > 0 and lowest > cursor + 1
   for m in messages:
     if m.id > cursor: result.fresh.add m
-  if highest > cursor: inbox["cursor"] = %highest
+  if highest > cursor: inbox.cursor = highest
 
 proc control*(text: string): string =
   ## Exact stop/stay/cancel request, else "".
   let word = text.strip.toLowerAscii.strip(chars = {'!', '.', ' '})
   if word in ControlWords: word else: ""
 
-proc mayStop*(job: JsonNode, m: InboxMessage): bool =
+proc mayStop*(jobActor: string, m: InboxMessage): bool =
   ## Only the job's own actor or the current owner may stop it.
-  m.authority != "none" and not job.isNil and job.kind == JObject and
-    (m.actor == job{"message"}{"actor"}.getStr or m.authority == "owner")
+  m.authority != "none" and (m.actor == jobActor or m.authority == "owner")
 
 proc mayCommand*(m: InboxMessage): bool =
   ## Authority to start new physical work.
   m.authority in ["unowned", "owner", "delegate"]
 
-proc conversation*(state: JsonNode, recipient: string): seq[string] =
-  for entry in state["history"]:
-    if entry{"recipient"}.getStr == recipient: result.add entry["line"].getStr
+proc conversation*(history: seq[ConversationLine], recipient: string): seq[string] =
+  ## Return only conversation lines belonging to this exact reply route.
+  for entry in history:
+    if entry.recipient == recipient: result.add entry.line
 
-proc remember*(state: JsonNode, recipient, line: string) =
-  ## Bounded history keyed by recipient (empty = public) so private lines are
-  ## never mixed into public context.
-  if not state.hasKey("history"): state["history"] = newJArray()
-  state["history"].add %*{"recipient": recipient, "line": line[0 ..< min(line.len, MaxLine)]}
-  while state["history"].len > MaxHistory: state["history"].elems.delete(0)
+proc remember*(history: var seq[ConversationLine], recipient, line: string) =
+  ## Keep bounded history without mixing private and public reply routes.
+  history.add ConversationLine(recipient: recipient, line: line[0 ..< min(line.len, MaxLine)])
+  while history.len > MaxHistory: history.delete(0)
 
 proc ordinaryItem*(item: string): bool =
   item.len in 1..64 and item.allCharsInSet({'a'..'z', '0'..'9', '_'}) and
     not item.startsWith('_') and not item.endsWith('_')
 
-proc itemPlan(details: JsonNode, skill: string): tuple[lua: string, accepted, rejected: seq[string]] =
+proc itemPlan(details: DecisionArguments, skill: string): tuple[lua: string, accepted, rejected: seq[string]] =
   ## Do not submit a subset when any requested output is invalid.
   var seen: HashSet[string]
-  if details{"malformed"}.getInt != 0 or details{"items"}.isNil or details["items"].kind != JArray: return
-  for entry in details["items"]:
-    let item = entry{"item"}.getStr.toLowerAscii
-    let count = entry{"count"}.getInt
+  if details.malformed != 0: return
+  for entry in details.items:
+    let item = entry.item.toLowerAscii
+    let count = entry.count
     if not item.ordinaryItem or count notin 1..MaxCraftCount or item in seen or
         result.accepted.len >= MaxCraftOutputs:
       result.rejected.add item
       continue
     seen.incl item
     result.accepted.add item
-    result.lua.add skill & "(" & $(%item) & ", " & $count & ")\n"
+    result.lua.add skill & "(" & toJson(item) & ", " & $count & ")\n"
   if result.rejected.len > 0:
     result.lua = ""
 
-proc craftPlan*(details: JsonNode): tuple[lua: string, accepted, rejected: seq[string]] =
+proc craftPlan*(details: DecisionArguments): tuple[lua: string, accepted, rejected: seq[string]] =
   itemPlan(details, "craft")
 
-proc minePlan*(details: JsonNode): string =
-  if details{"name"}.getStr != "": return ""
+proc minePlan*(details: DecisionArguments): string =
+  if details.name != "": return ""
   itemPlan(details, "mine").lua
 
-proc structurePlan*(details: JsonNode): string =
-  let spec = details{"structure"}
-  let shape = spec{"shape"}.getStr
-  let items = details{"items"}
-  if shape notin ["pyramid", "wall", "platform"] or items.isNil or items.kind != JArray or
-      items.len != 1 or details{"malformed"}.getInt != 0 or details{"name"}.getStr != "":
+proc structurePlan*(details: DecisionArguments): string =
+  if details.structure.isNone or details.items.len != 1 or details.malformed != 0 or details.name != "":
     return ""
-  let material = items[0]{"item"}.getStr
-  let width = spec{"width"}.getInt
-  let height = spec{"height"}.getInt
-  let depth = spec{"depth"}.getInt
+  let spec = details.structure.get
+  let (shape, width, height, depth) = (spec.shape, spec.width, spec.height, spec.depth)
+  if shape notin ["pyramid", "wall", "platform"]: return ""
+  let material = details.items[0].item
   if not material.ordinaryItem or width notin 1..9 or height notin 1..5 or depth notin 1..9: return ""
-  "build_structure(" & $(%shape) & ", " & $width & ", " & $height & ", " & $depth & ", " & $(%material) & ")"
+  "build_structure(" & toJson(shape) & ", " & $width & ", " & $height & ", " & $depth & ", " & toJson(material) & ")"
 
-proc woodPlan*(details: JsonNode): string =
+proc woodPlan*(details: DecisionArguments): string =
   ## Legacy exact wood adapter.
-  if details{"items"}.isNil or details["items"].kind != JArray or details["items"].len != 1 or details{"malformed"}.getInt != 0:
-    return ""
-  let item = details["items"][0]{"item"}.getStr
-  let count = details["items"][0]{"count"}.getInt
+  if details.items.len != 1 or details.malformed != 0: return ""
+  let item = details.items[0].item
+  let count = details.items[0].count
   if item notin WoodLogs or count notin 1..MaxCraftCount: return ""
-  "gather_wood(" & $(%item[0..^5]) & ", " & $count & ", \"wood\")"
+  "gather_wood(" & toJson(item[0..^5]) & ", " & $count & ", \"wood\")"
 
 proc sayPlan*(text: string): string =
   ## Quote one short Minecraft chat line. The server chooses the route.
@@ -152,7 +139,7 @@ proc sayPlan*(text: string): string =
   if line.find({'\x00'..'\x1f', '\x7f'}) >= 0 or line.startsWith("/"): return ""
   if line.len > MaxSay: line = line[0 ..< MaxSay]
   if line == "": return ""
-  "say(" & $(%line) & ")"
+  "say(" & toJson(line) & ")"
 
 proc memoryIntent*(m: InboxMessage): string =
   ## Explicit memory command from the message's leading verb: "remember"

@@ -199,7 +199,7 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_remote/structures'
     }
-    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_remote_model/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
@@ -342,7 +342,6 @@ def buildVoice = tasks.register('buildVoice', Exec) {
     inputs.file 'config.nims'
     inputs.dir 'native/voice'
     inputs.file 'native/prompts/transcription.md'
-    inputs.file 'native/boundedjson.nim'
     inputs.file 'nimby.lock'
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_voice.so'
@@ -380,7 +379,6 @@ tasks.named('check') { dependsOn 'testVoice' }
 def buildMcp = tasks.register('buildMcp', Exec) {
     inputs.file 'config.nims'
     inputs.dir 'native/devmcp'
-    inputs.file 'native/boundedjson.nim'
     inputs.file 'nimby.lock'
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_mcp.so'

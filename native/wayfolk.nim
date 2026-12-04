@@ -1,7 +1,8 @@
 import
   std/[json, os, strutils],
+  jsony,
   genny,
-  boundedjson, bridge
+  bridge, policy_state
 
 # Genny resolves unqualified JNI names such as devInspect. Keep the internal
 # implementations qualified so they cannot compete with the matching JNI names.
@@ -26,6 +27,11 @@ type
     radius*: int
 
   WayfolkError = object of ValueError
+
+  RuntimeSnapshot = object
+    schema, layout: int
+    policy: PolicySnapshot
+    chat, decide: JsonNode
 
 const SnapshotSchema = 2
 
@@ -115,25 +121,27 @@ proc checkpointsReady(): bool {.raises: [WayfolkError].} =
   guard: result = policy.checkpointsReady()
 
 proc exportState(): string {.raises: [WayfolkError].} =
+  ## Serialize the committed engine and both model worker checkpoints.
   guard:
-    result = $(%*{"schema": SnapshotSchema, "layout": LayoutHash,
-      "policy": policy.exportState(), "chat": folks.exportState(), "decide": decide.exportState()})
+    result = toJson(RuntimeSnapshot(schema: SnapshotSchema, layout: LayoutHash,
+      policy: policy.checkpoint(), chat: folks.exportState(), decide: decide.exportState()))
 
 proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} =
+  ## Start workers for compatible prior state, preserving queued work.
   guard:
-    let node = parseBoundedJson(snapshot, 16_777_216, 32, 131_072)
-    if node["schema"].getInt() != SnapshotSchema or node["layout"].getInt() != LayoutHash:
+    let state = fromJson(snapshot, RuntimeSnapshot)
+    if state.schema != SnapshotSchema or state.layout != LayoutHash:
       raise newException(ValueError, "incompatible runtime snapshot")
     policy.generation = generation
     folks.setGeneration(generation)
     decide.setGeneration(generation)
-    let stateDir=node["policy"]["directory"].getStr().parentDir
+    let stateDir = state.policy.directory.parentDir
     folks.start(stateDir / "chat-dumps",stateDir / "facts")
     decide.start()
     requestQuiescence()
-    policy.importState(node["policy"])
-    folks.importState(node["chat"])
-    decide.importState(node["decide"])
+    policy.restore(state.policy)
+    folks.importState(state.chat)
+    decide.importState(state.decide)
 
 proc restoreStep(): bool {.raises: [WayfolkError].} =
   guard: result = policy.restoreStep()
@@ -477,49 +485,72 @@ exportProcs:
 when defined(wayfolkAutopilot):
   import std/[math, options, tables], navigation
 
+  type
+    PilotCell = object
+      x, y, z: int
+
+    PilotSurvey = object
+      low, high, start: Option[array[3, int]]
+      cells: seq[string]
+      x, z, radius: Option[float]
+      avoidSupport: Option[PilotCell]
+      targetY: Option[float]
+
+    PilotRouteNode = object
+      x, z: float
+      y: int
+
+    PilotRoute = object
+      ok, reached: bool
+      nodes: seq[PilotRouteNode]
+      error: string
+
   proc pilotPath(observation: string): string {.raises: [WayfolkError].} =
     ## Reuse supported-walking navigation over a bounded client-observed volume.
     guard:
-      let data = parseBoundedJson(observation, 524288, 8, 65536)
-      let low = data["low"].to(array[3,int])
-      let high = data["high"].to(array[3,int])
-      let origin = data["start"].to(array[3,int])
+      let data = fromJson(observation, PilotSurvey)
+      if data.low.isNone or data.high.isNone or data.start.isNone or data.x.isNone or data.z.isNone or data.radius.isNone:
+        raise newException(ValueError, "client walking survey omits its bounds or destination")
+      let
+        low = data.low.get
+        high = data.high.get
+        origin = data.start.get
       var terrain = Terrain(low:(low[0],low[1],low[2]),high:(high[0],high[1],high[2]))
-      if data.hasKey("avoidSupport"):
-        let support = data["avoidSupport"]
-        let cell: RouteCell = (support["x"].getInt, support["y"].getInt, support["z"].getInt)
+      if data.avoidSupport.isSome:
+        let support = data.avoidSupport.get
+        let cell: RouteCell = (support.x, support.y, support.z)
         terrain.avoidSupport = some(cell)
       if high[0]-low[0] notin 0..24 or high[1]-low[1] notin 0..8 or high[2]-low[2] notin 0..24:
         raise newException(ValueError,"client walking survey exceeds bounds")
-      let cells=data["cells"]
+      let cells = data.cells
       if cells.len != (high[0]-low[0]+1)*(high[1]-low[1]+1)*(high[2]-low[2]+1):
         raise newException(ValueError,"incomplete client walking survey")
       var index=0
       for y in low[1]..high[1]:
         for z in low[2]..high[2]:
           for x in low[0]..high[0]:
-            terrain.blocks[(x,y,z)]=cells[index].getStr
+            terrain.blocks[(x,y,z)] = cells[index]
             inc index
-      let x=data["x"].getFloat
-      let z=data["z"].getFloat
-      let radius=clamp(data["radius"].getFloat,0.2,3.0)
+      let x = data.x.get
+      let z = data.z.get
+      let radius = clamp(data.radius.get, 0.2, 3.0)
       # Match Queries.walkingPath's cell-centre tolerance. The shared goTo
       # still checks the original fractional destination on its final leg.
       let cellRadius=max(radius,sqrt(0.5))
-      let targetY=if data.hasKey("targetY"):data["targetY"].getFloat else:NaN
+      let targetY = data.targetY.get(NaN)
       let route=planRoute(terrain,(origin[0],origin[1],origin[2]),x,z,cellRadius,0,targetY)
-      var nodes=newJArray()
+      var nodes: seq[PilotRouteNode]
       for step in route.steps:
-        nodes.add %*{"x":step.cell.x.float+0.5,"y":step.cell.y,"z":step.cell.z.float+0.5}
+        nodes.add PilotRouteNode(x: step.cell.x.float + 0.5, y: step.cell.y, z: step.cell.z.float + 0.5)
       let close=hypot(origin[0].float+0.5-x,origin[2].float+0.5-z)<=cellRadius and
         (targetY.isNaN or abs(origin[1].float-targetY)<=0.2)
       let originSupport: RouteCell = (origin[0], origin[1]-1, origin[2])
       var reached=nodes.len>0 or (close and terrain.avoidSupport != some(originSupport))
-      if data.hasKey("targetY"):
-        let y=if nodes.len>0:nodes[^1]["y"].getFloat else:origin[1].float
+      if data.targetY.isSome:
+        let y = if nodes.len > 0: nodes[^1].y.float else: origin[1].float
         reached=reached and abs(y-targetY)<=0.2
-      result= $(%*{"ok":true,"reached":reached,"nodes":nodes,
-        "error":if reached:"" else:"no supported walking route in the loaded nearby terrain"})
+      result = toJson(PilotRoute(ok: true, reached: reached, nodes: nodes,
+        error: if reached: "" else: "no supported walking route in the loaded nearby terrain"))
 
   proc pilotControl(folk, command, payload: string): string {.raises: [WayfolkError].} =
     ## Send a bounded local control event without interpreting text as Lua code.

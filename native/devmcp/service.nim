@@ -1,7 +1,7 @@
 import
   std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
-  mummy, curly, mcport/mcp_core,
-  ../boundedjson
+  curly, jsony, mummy,
+  mcport/mcp_core
 
 when not defined(useMalloc):
   {.error: "Dev MCP retains buffers after worker threads exit; build with useMalloc.".}
@@ -13,6 +13,41 @@ type
     dispatched: bool
   JournalItem = object
     kind, payload: string
+
+  JournalEvent = object
+    id, time: int64
+    kind: string
+    worldId: Option[string]
+    generation: Option[int]
+    data: JsonNode
+
+  ReplayedEvent = object
+    sourceEventId: int64
+
+  GameRequestWire = object
+    id, tool: string
+    arguments: JsonNode
+
+  RuntimeIdentity = object
+    worldId: string
+    generation: Option[int]
+    devPaused: bool
+
+  EventWait = object
+    cursor: int64
+    timeout_seconds: Option[int]
+
+  WorkRecord = object
+    owner, state, worldId: string
+    generation: int
+    expires: int64
+    issue, evidence: Option[string]
+    cursor, eventId: Option[int64]
+    verified: Option[bool]
+
+  ToolArguments = object
+    owner, worldId, trace, code: string
+    generation: Option[int]
 
 const
   MaxPending = 64
@@ -54,6 +89,12 @@ proc copyString(value: string): string =
   result = newString(value.len)
   if value.len > 0: copyMem(addr result[0], unsafeAddr value[0], value.len)
 
+proc recordReplay(event: JournalEvent) =
+  ## Restore replay bookkeeping from the data of this specific event kind.
+  if event.kind == "message_replayed":
+    let source = fromJson($event.data, ReplayedEvent)
+    replayed.incl(source.sourceEventId)
+
 proc atomicFile(path, contents: string) =
   let temporary = path & ".tmp"
   var file = open(temporary, fmWrite)
@@ -78,16 +119,17 @@ proc writeJournal() =
       var payload = item.payload
       if item.kind == "progress":
         atomicFile(directory / "progress.json", item.payload)
-        let work = parseJson(item.payload)
-        payload = $(%*{"kind":(if work["state"].getStr == "working":"work_started" else:"work_completed"),"data":work})
+        let work = fromJson(item.payload, WorkRecord)
+        payload = $(%*{"kind":(if work.state == "working": "work_started" else: "work_completed"),
+          "data": fromJson(item.payload, JsonNode)})
       block:
         var id: int64
         withLock stateLock:
           id = eventSequence + 1
-        let event = parseBoundedJson(payload, 65_536, 16, 4096)
-        event["id"] = %id
-        event["time"] = %getTime().toUnix
-        let line = $event
+        var event = fromJson(payload, JournalEvent)
+        event.id = id
+        event.time = getTime().toUnix
+        let line = toJson(event)
         let path = directory / "events.jsonl"
         if fileExists(path) and getFileSize(path) >= MaxJournalBytes:
           moveFile(path, directory / "events.previous.jsonl")
@@ -99,16 +141,16 @@ proc writeJournal() =
         finally: file.close()
         withLock stateLock:
           eventSequence = id
-          if event.getOrDefault("kind").getStr == "message_replayed":
-            replayed.incl(event["data"]["sourceEventId"].getBiggestInt)
+          event.recordReplay()
           events.add line
           if events.len > MaxEvents: events.delete(0)
     except CatchableError as e:
       withLock stateLock: journalError = e.msg
 
 proc waitEvents(arguments: JsonNode): JsonNode =
-  let cursor = arguments.getOrDefault("cursor").getBiggestInt
-  let seconds = arguments.getOrDefault("timeout_seconds").getInt(25)
+  let input = fromJson($arguments, EventWait)
+  let cursor = input.cursor
+  let seconds = input.timeout_seconds.get(25)
   if cursor < 0 or seconds notin 0..45: return error("invalid_arguments", "cursor >= 0; timeout_seconds 0..45")
   withLock stateLock:
     if waiters >= 2: return error("busy", "two event waits already active")
@@ -118,19 +160,19 @@ proc waitEvents(arguments: JsonNode): JsonNode =
   let deadline = nowNs() + seconds.int64 * 1_000_000_000
   while true:
     withLock stateLock:
-      let first = if events.len > 0: parseJson(events[0])["id"].getBiggestInt else: eventSequence + 1
+      let first = if events.len > 0: fromJson(events[0], JournalEvent).id else: eventSequence + 1
       if cursor > eventSequence or cursor < first - 1:
         return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":eventSequence,"first_available":first}
       if stopping or eventSequence > cursor or nowNs() >= deadline:
         var found = newJArray()
         var next = cursor
         for line in events:
-          let event = parseJson(line)
-          if event["id"].getBiggestInt > cursor:
-            if event.getOrDefault("kind").getStr == "event_gap":
-              return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":event["id"],"detail":"events were lost; inspect fresh state"}
-            found.add event
-            next = event["id"].getBiggestInt
+          let event = fromJson(line, JournalEvent)
+          if event.id > cursor:
+            if event.kind == "event_gap":
+              return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":event.id,"detail":"events were lost; inspect fresh state"}
+            found.add fromJson(line, JsonNode)
+            next = event.id
             if found.len >= 64: break
         return %*{"ok":true,"cursor":next,"events":found,"stopping":stopping,"progress":parseJson(progress),"journal_error":copyString(journalError)}
     sleep(10)
@@ -142,14 +184,15 @@ proc gameRequest(name: string, arguments: JsonNode): JsonNode =
     if pending.len >= MaxPending: return error("queue_full", "64 game requests pending")
     inc sequence
     id = $sequence
-    pending[id] = Pending(request: $(%*{"id":id,"tool":name,"arguments":arguments}), deadline: nowNs() + DeadlineNs)
+    pending[id] = Pending(request: toJson(GameRequestWire(id: id, tool: name, arguments: arguments)),
+      deadline: nowNs() + DeadlineNs)
   defer:
     withLock stateLock:
       pending.del(id)
       responses.del(id)
   while true:
     withLock stateLock:
-      if responses.hasKey(id): return parseBoundedJson(responses[id], MaxBody, 32, 65_536)
+      if responses.hasKey(id): return fromJson(responses[id], JsonNode)
       if stopping: return error("unavailable", "MCP service stopping")
       if nowNs() >= pending[id].deadline:
         return %*{"ok":false,"error":"timeout","requestId":id,"outcome":(if pending[id].dispatched:"unknown; inspect before retrying" else:"not dispatched")}
@@ -169,50 +212,50 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
       result["cacheAgeMs"] = %max(0'i64, (getTime().toUnixFloat * 1000).int64-result.getOrDefault("sampledAt").getBiggestInt)
   of "wait_for_events": result = waitEvents(arguments)
   of "claim_work", "finish_work":
+    var work = fromJson($arguments, WorkRecord)
     withLock stateLock:
       if stopping: return error("unavailable", "MCP service stopping")
-      let owner = arguments.getOrDefault("owner").getStr
+      let owner = work.owner
       if owner.len notin 1..128: return error("invalid_arguments", "owner required")
-      if name == "claim_work" and arguments["issue"].getStr.len notin 1..4096:
+      if name == "claim_work" and work.issue.get("").len notin 1..4096:
         return error("invalid_arguments", "issue must contain 1..4096 characters")
-      let previous = parseJson(progress)
-      if name == "claim_work" and parseJson(cache).getOrDefault("devPaused").getBool:
+      let
+        previous = fromJson(progress, WorkRecord)
+        current = fromJson(cache, RuntimeIdentity)
+      if name == "claim_work" and current.devPaused:
         return error("paused", "player paused development")
-      let held = previous.getOrDefault("owner").getStr
-      let expires = previous.getOrDefault("expires").getBiggestInt
-      if held != "" and held != owner and expires > getTime().toUnix: return error("writer_busy", held)
-      if name == "finish_work" and (held != owner or arguments.getOrDefault("verified").getBool != true):
-        return error("verification_required", "claim and verify the original requested result before finishing")
-      if name == "finish_work" and (arguments["evidence"].getStr.len notin 1..4096 or arguments["cursor"].getBiggestInt notin 0..eventSequence):
-        return error("invalid_arguments", "completion requires bounded evidence and a valid consumer cursor")
-      let value = arguments.copy()
-      if name == "finish_work" and previous.hasKey("issue"): value["issue"] = previous["issue"].copy()
-      let current = parseJson(cache)
-      value["worldId"] = %current.getOrDefault("worldId").getStr
-      value["generation"] = %current.getOrDefault("generation").getInt
-      value["owner"] = %(if name == "claim_work":owner else:"")
-      value["expires"] = %(getTime().toUnix + 300)
-      value["state"] = %(if name == "claim_work":"working" else:"complete")
-      let saved = $value
-      if not journal.trySend(JournalItem(kind:"progress", payload:saved)):
+      if previous.owner != "" and previous.owner != owner and previous.expires > getTime().toUnix:
+        return error("writer_busy", previous.owner)
+      if name == "finish_work":
+        if previous.owner != owner or not work.verified.get(false):
+          return error("verification_required", "claim and verify the original requested result before finishing")
+        if work.evidence.get("").len notin 1..4096 or work.cursor.get(-1) notin 0..eventSequence:
+          return error("invalid_arguments", "completion requires bounded evidence and a valid consumer cursor")
+        work.issue = previous.issue
+      work.worldId = current.worldId
+      work.generation = current.generation.get(0)
+      work.owner = if name == "claim_work": owner else: ""
+      work.expires = getTime().toUnix + 300
+      work.state = if name == "claim_work": "working" else: "complete"
+      let saved = toJson(work)
+      if not journal.trySend(JournalItem(kind: "progress", payload: saved)):
         return error("journal_busy", "work record queue full")
       progress = saved
-      result = %*{"ok":true,"progress":value}
+      result = %*{"ok":true,"progress":fromJson(saved, JsonNode)}
   else:
+    let input = fromJson($arguments, ToolArguments)
     withLock stateLock:
-      let current = parseJson(cache)
-      if current.getOrDefault("worldId").getStr == "": return error("unavailable", "no active world")
-      if current.getOrDefault("worldId") != arguments.getOrDefault("worldId") or
-          current.getOrDefault("generation") != arguments.getOrDefault("generation"):
+      let current = fromJson(cache, RuntimeIdentity)
+      if current.worldId == "": return error("unavailable", "no active world")
+      if current.worldId != input.worldId or current.generation != input.generation:
         return error("stale_runtime", "refresh status")
       if name in ["eval_lua", "replay_message", "deploy_lua", "request_reload"]:
-        let lease = parseJson(progress)
-        if current.getOrDefault("devPaused").getBool: return error("paused", "player paused development")
-        if lease.getOrDefault("owner").getStr == "" or lease.getOrDefault("owner") != arguments.getOrDefault("owner") or
-            lease.getOrDefault("expires").getBiggestInt <= getTime().toUnix:
+        let lease = fromJson(progress, WorkRecord)
+        if current.devPaused: return error("paused", "player paused development")
+        if lease.owner == "" or lease.owner != input.owner or lease.expires <= getTime().toUnix:
           return error("writer_required", "claim or renew work before changing the world/runtime")
     if name == "read_chat_trace":
-      let trace = arguments.getOrDefault("trace").getStr
+      let trace = input.trace
       if not trace.startsWith("chat-") or not trace.endsWith(".md") or trace.anyIt(it notin {'a'..'z','A'..'Z','0'..'9','_','-','.'}):
         return error("invalid_trace", "use a trace filename from bot_reply")
       let path = getEnv("WAYFOLK_CHAT_DUMP_DIR", directory.parentDir / "chat-dumps") / trace
@@ -223,7 +266,7 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
       if size > 1_048_576: return error("trace_too_large", "read local dump directly")
       text.setLen(size)
       return %*{"ok":true,"markdown":text}
-    if name == "eval_lua" and arguments["code"].getStr.len > 16_384:
+    if name == "eval_lua" and input.code.len > 16_384:
       return error("invalid_arguments", "Lua eval exceeds 16 KiB")
     result = gameRequest(name, arguments)
 
@@ -286,14 +329,14 @@ proc httpHandler(request: Request) {.gcsafe.} =
       if key.toLowerAscii == "origin" or (key.toLowerAscii == "host" and value notin ["127.0.0.1:" & $listenerPort, "localhost:" & $listenerPort]):
         request.respond(403); return
     try:
-      let parsed = parseBoundedJson(request.body, MaxBody, 32, 65_536)
+      let parsed = fromJson(request.body, RpcRequest)
       let server = mcpServer()
       let response = server.handleRequest(request.body)
       if response.isError: request.respond(200, headers, $(%response.error))
-      elif not parsed.hasKey("id"): request.respond(204)
+      elif parsed.id.isNil: request.respond(204)
       else:
         var node = %response.response
-        if parsed.getOrDefault("method").getStr == "initialize": node["result"]["instructions"] = %Instructions
+        if parsed.`method` == "initialize": node["result"]["instructions"] = %Instructions
         request.respond(200, headers, $node)
     except CatchableError:
       request.respond(400, headers, "{\"error\":\"invalid request\"}")
@@ -344,9 +387,11 @@ proc initializeService(path: string, port: int) =
             let offset = file.getFilePos()
             let line = file.readLine()
             try:
-              let node = parseBoundedJson(line, 65_536, 16, 4096)
-              eventSequence = max(eventSequence, node["id"].getBiggestInt)
-              if node.getOrDefault("kind").getStr == "message_replayed": replayed.incl(node["data"]["sourceEventId"].getBiggestInt)
+              let event = fromJson(line, JournalEvent)
+              if event.id <= 0 or event.kind == "":
+                raise newException(ValueError, "invalid journal event")
+              eventSequence = max(eventSequence, event.id)
+              event.recordReplay()
               events.add line
               if events.len > MaxEvents: events.delete(0)
             except CatchableError:
@@ -394,11 +439,14 @@ proc stopService*() =
     running = false
 
 proc updateCache*(text: string) =
-  discard parseBoundedJson(text, 262_144, 24, 16_384)
+  ## Validate the fixed identity fields while preserving the full game status.
+  discard fromJson(text, RuntimeIdentity)
   withLock stateLock: cache = text
 
 proc publishEvent*(text: string) =
-  discard parseBoundedJson(text, 65_536, 16, 4096)
+  ## Queue a framed game event with a kind-specific payload.
+  if fromJson(text, JournalEvent).kind == "":
+    raise newException(ValueError, "event kind is required")
   withLock stateLock:
     if stopping: return
     if not journal.trySend(JournalItem(kind:"event", payload:text)):
@@ -414,15 +462,15 @@ proc takeRequest*(): string =
   ""
 
 proc answerRequest*(id, text: string) =
-  discard parseBoundedJson(text, MaxBody, 32, 65_536)
+  discard fromJson(text, JsonNode)
   withLock stateLock:
     if pending.hasKey(id) and nowNs() < pending[id].deadline: responses[id] = text
 
 proc eventById*(id: int): string =
   withLock stateLock:
     for line in events:
-      let node = parseJson(line)
-      if node["id"].getBiggestInt == id:
+      if fromJson(line, JournalEvent).id == id:
+        let node = fromJson(line, JsonNode)
         node["replayed"] = %(id.int64 in replayed)
         return $node
   ""

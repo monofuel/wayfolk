@@ -1,7 +1,7 @@
 import
-  std/[algorithm, json, os, staticos, strutils],
+  std/[algorithm, json, os, staticos, strutils, tables],
   jsony,
-  boundedjson, modelwire
+  modelwire
 
 const
   OreSource = "https://www.minecraft.net/en-us/article/caves---cliffs--part-ii-out-today-java"
@@ -127,7 +127,7 @@ proc lookupTool*(): FunctionTool =
 
 proc lookupArguments*(arguments: string): JsonNode =
   ## Reject anything other than a bounded topic string; no caller controls paths.
-  let args = parseBoundedJson(arguments, 4096, 8, 128)
-  if args.kind != JObject or args.len != 1 or args{"query"}.isNil or args["query"].kind != JString:
+  let args = fromJson(arguments, Table[string, RawJson])
+  if args.len != 1 or not args.hasKey("query") or not string(args["query"]).startsWith("\""):
     raise newException(ValueError, "reference lookup expects one string query")
-  lookupMinecraftFact(args["query"].getStr)
+  lookupMinecraftFact(fromJson(string(args["query"]), string))

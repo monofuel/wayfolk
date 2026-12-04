@@ -13,8 +13,8 @@
 ## revocations apply at once while grants wait for the confirmed write.
 
 import
-  std/[json, os, sequtils, strutils, tables, times],
-  boundedjson
+  std/[json, options, os, sequtils, strutils, tables, times],
+  jsony
 
 const
   Schema = 1
@@ -86,6 +86,21 @@ type
     message, failure: string
     route: ReplyRoute
 
+  OwnershipDocument = object
+    schema: int
+    bots: Option[seq[BotOwner]]
+
+  KnownPlayer = object
+    uuid, name: string
+
+  OwnershipSnapshot = object
+    path: string
+    store: OwnershipDocument
+    players: seq[KnownPlayer]
+
+  StoreWrite = object
+    path, contents, ack: string
+
 var
   storePath: string
   durable, projected: OrderedTable[string, BotOwner]
@@ -103,22 +118,19 @@ proc validUuid*(value: string): bool =
     elif c notin HexDigits: return false
   true
 
-proc documentOf(records: OrderedTable[string, BotOwner]): JsonNode =
+proc documentOf(records: OrderedTable[string, BotOwner]): OwnershipDocument =
   ## Serialize ownership records as the durable store document.
-  result = %*{"schema": Schema, "bots": []}
-  for record in records.values: result["bots"].add %record
+  OwnershipDocument(schema: Schema, bots: some(toSeq(records.values)))
 
 proc document*(): JsonNode =
   ## The durable store document as last confirmed written.
-  documentOf(durable)
+  fromJson(toJson(documentOf(durable)), JsonNode)
 
-proc parseRecords(node: JsonNode): OrderedTable[string, BotOwner] =
+proc parseRecords(document: OwnershipDocument): OrderedTable[string, BotOwner] =
   ## Validate a complete store; any malformed record rejects the whole document.
-  if node.kind != JObject or node{"schema"}.getInt != Schema or node{"bots"}.isNil or
-      node["bots"].kind != JArray or node["bots"].len > MaxBots:
+  if document.schema != Schema or document.bots.isNone or document.bots.get.len > MaxBots:
     raise newException(ValueError, "ownership store is unreadable")
-  for item in node["bots"]:
-    let record = item.to(BotOwner)
+  for record in document.bots.get:
     if record.identity.len notin 1..64 or not validUuid(record.ownerUuid) or
         (record.botUuid != "" and not validUuid(record.botUuid)) or record.delegates.len > MaxDelegates:
       raise newException(ValueError, "ownership record is unreadable")
@@ -145,7 +157,7 @@ proc load*(directory: string) =
   storePath = if directory == "": "" else: directory / "ownership.json"
   if storePath == "" or not fileExists(storePath): return
   if getFileSize(storePath) > MaxStoreBytes: raise newException(ValueError, "ownership store exceeds its size limit")
-  durable = parseRecords(parseBoundedJson(readFile(storePath), MaxStoreBytes, 8, 4096))
+  durable = parseRecords(fromJson(readFile(storePath), OwnershipDocument))
   projected = durable
 
 proc quiescent*(): bool =
@@ -156,20 +168,23 @@ proc exportState*(): JsonNode =
   ## Snapshot ownership and known player identities for native reload. Reload
   ## waits for `quiescent`, so only durable records are carried across.
   if pending.len > 0: raise newException(ValueError, "an ownership change is still being saved")
-  result = %*{"path": storePath, "store": document(), "players": []}
-  for player in knownPlayers.values: result["players"].add %*{"uuid": player.uuid, "name": player.name}
+  var snapshot = OwnershipSnapshot(path: storePath, store: documentOf(durable))
+  for player in knownPlayers.values:
+    snapshot.players.add KnownPlayer(uuid: player.uuid, name: player.name)
+  fromJson(toJson(snapshot), JsonNode)
 
 proc importState*(node: JsonNode) =
   ## Restore a snapshot taken by `exportState`.
-  storePath = node{"path"}.getStr
-  durable = parseRecords(node["store"])
+  let snapshot = fromJson($node, OwnershipSnapshot)
+  storePath = snapshot.path
+  durable = parseRecords(snapshot.store)
   projected = durable
   pending.setLen(0)
   outbox.setLen(0)
   inflight = 0
   knownPlayers.clear()
-  for player in node{"players"}.getElems:
-    knownPlayers[player["name"].getStr.toLowerAscii] = (player["uuid"].getStr, player["name"].getStr)
+  for player in snapshot.players:
+    knownPlayers[player.name.toLowerAscii] = (player.uuid, player.name)
 
 proc reset*() =
   ## Forget in-memory state; durable records stay on disk.
@@ -242,7 +257,7 @@ proc dispatch() =
   var next = durable
   next.apply(pending[0])
   inflight = pending[0].ticket
-  outbox.add $(%*{"path": storePath, "contents": $documentOf(next), "ack": "ownership:" & $inflight})
+  outbox.add toJson(StoreWrite(path: storePath, contents: toJson(documentOf(next)), ack: "ownership:" & $inflight))
 
 proc enqueue(change: var PendingChange): ChangeResult =
   ## Record a validated change. Memory-only stores commit at once.
@@ -255,7 +270,7 @@ proc enqueue(change: var PendingChange): ChangeResult =
   var next = durable
   for queued in pending: next.apply(queued)
   next.apply(change)
-  if ($documentOf(next)).len > MaxStoreBytes: return ChangeResult(message: "The ownership store is full.")
+  if toJson(documentOf(next)).len > MaxStoreBytes: return ChangeResult(message: "The ownership store is full.")
   projected = next
   pending.add change
   dispatch()

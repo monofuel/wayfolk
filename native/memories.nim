@@ -1,7 +1,7 @@
 import
   std/[json, locks, math, options, os, posix, sets, strutils, tables, times],
   jsony,
-  boundedjson, modelwire
+  modelwire
 
 type
   StoreText = object
@@ -189,7 +189,7 @@ proc groundedLocation(claimed: Position, message, speakerAt: string): Option[Loc
     if sameTriple(candidate, claimed, StatedTolerance):
       return some(capturedLocation(claimed,"stated coordinates"))
   if speakerAt.len == 0: return none(Location)
-  let observed = decodeBoundedJson(speakerAt,SpeakerObservation,4096,4,64)
+  let observed = fromJson(speakerAt, SpeakerObservation)
   if mentionsSpeakerPlace(message):
     let speaker = observedTriple(observed.x,observed.y,observed.z)
     if speaker.isSome and sameTriple(speaker.get(), claimed, ObservedTolerance):
@@ -224,7 +224,7 @@ proc parseFact(encoded: RawJson): Fact =
 
 proc parseStore(text: string): FactStore =
   ## Parse and validate a complete store document without changing its schema.
-  result.document = decodeBoundedJson(text, OrderedTable[string,RawJson], MaxStoreBytes, 8, 4096)
+  result.document = fromJson(text, OrderedTable[string,RawJson])
   let records = string(result.document.getOrDefault("facts"))
   if string(result.document.getOrDefault("schema"))!="1" or not records.startsWith("["):
     raise newException(ValueError,"memory store is unreadable")
@@ -368,7 +368,7 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
   if tool notin ["recall_memory", "remember_fact", "forget_fact"]:
     raise newException(ValueError,"unknown memory tool")
   if not encoded.strip().startsWith("{"): raise newException(ValueError,"memory arguments must be an object")
-  let arguments = decodeBoundedJson(encoded,Table[string,RawJson],4096,8,128)
+  let arguments = fromJson(encoded, Table[string,RawJson])
   for field in arguments.keys:
     if not ((tool=="recall_memory" and field=="query") or
         (tool=="remember_fact" and field in ["key","value","scope","here"]) or
@@ -425,7 +425,7 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
           "save the fact without here, or ask where the place is")
       if speakerAt=="":
         raise newException(UngroundedLocation,"the speaker's position was not captured with this message; ask for coordinates")
-      let observed = decodeBoundedJson(speakerAt,SpeakerObservation,4096,4,64)
+      let observed = fromJson(speakerAt, SpeakerObservation)
       if observed.x.isNone or observed.y.isNone or observed.z.isNone:
         raise newException(UngroundedLocation,"the speaker's position was not captured with this message; ask for coordinates")
       let point=observedTriple(observed.x,observed.y,observed.z)

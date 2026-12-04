@@ -3,7 +3,7 @@
 import
   std/[json, locks, options, os, strutils, tables],
   jsony, openai_leap/tokenstreams,
-  boundedjson, minecraftfacts, modelconfig, modelgate, modelwire
+  minecraftfacts, modelconfig, modelgate, modelwire
 
 type
   DecisionOption = tuple[key, description: string]
@@ -251,7 +251,7 @@ proc decisionArguments*(job: DecisionJob, input: DecisionInput): tuple[choice: s
 
 proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: string] =
   ## Marshal the typed action into the existing Lua and remote reply contract.
-  let input = decodeBoundedJson(content, DecisionInput, 16_384, 16, 256)
+  let input = fromJson(content, DecisionInput)
   let (choice, args) = decisionArguments(job, input)
   result.choice = choice
   if not (job.structureField or job.nameField or job.itemSlots > 0): return
@@ -271,14 +271,14 @@ proc completionMessage(api: ModelConnection, cfg: Config, key, body: string): Co
       if key.toLowerAscii in ["x-mle-request-id", "x-model-router-selected-model"]: headers[key] = %value
     stderr.writeLine($(%*{"event":"decision_wire","key":key,"endpoint":cfg.baseUrl,"model":cfg.model,
       "headers":headers,"response":resp.body,"streamed":resp.streamed,"streamed_reasoning":resp.reasoning}))
-  let wire = decodeBoundedJson(resp.body, CompletionResponse, 1_048_576, 32, 65_536)
+  let wire = fromJson(resp.body, CompletionResponse)
   if wire.choices.len == 0: raise newException(ValueError, "decision model returned no choice")
   wire.choices[0].message
 
 proc referenceQuery(message: CompletionMessage): RawJson =
   ## Leave malformed final output to the normal decision validator.
   try:
-    result = decodeBoundedJson(message.content, DecisionInput, 16_384, 16, 256).reference_query
+    result = fromJson(message.content, DecisionInput).reference_query
   except CatchableError:
     discard
 

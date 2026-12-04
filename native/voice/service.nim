@@ -10,9 +10,11 @@
 ## WebSocket frames (Mummy sends them on its own thread) and wake workers.
 
 import
-  std/[base64, json, locks, monotimes, os, posix, strutils, sysrand, tables, times, unicode],
+  std/[base64, json, locks, monotimes, options, os, posix, strutils, sysrand, tables, times, unicode],
   crunchy, curly, jsony, mummy, openai_leap,
-  ../boundedjson
+  ./speech
+
+export speech
 
 when not defined(useMalloc):
   {.error: "The voice service hands buffers between threads that can exit; build with useMalloc.".}
@@ -62,38 +64,17 @@ type
     turn: int
     audio: string
 
-  SpeechConfig* = object
-    baseUrl*, model*, voice*: string
-    ## Exact browser origins (scheme://host[:port]) allowed to create, end
-    ## or open sessions. Empty allows only loopback same-origin pages.
-    origins*: seq[string]
+  SavedVoiceSession = object
+    id, tokenHash, playerUuid, playerName, bot, botName: string
+    pairedAt, expiresAt: int64
 
-  AudioInput = object
-    data, format: string
+  VoiceStore = object
+    schema: int
+    sessions: Option[seq[SavedVoiceSession]]
 
-  AudioPart = object
-    `type`: string
-    input_audio: AudioInput
-
-  TranscriptionMessage = object
-    role, content: string
-
-  TranscriptionAudio = object
-    role: string
-    content: seq[AudioPart]
-
-  TranscriptionRequest = object
-    model: string
-    messages: (TranscriptionMessage, TranscriptionAudio)
-
-  TranscriptionChoice = object
-    message: TranscriptionMessage
-
-  TranscriptionResponse = object
-    choices: seq[TranscriptionChoice]
-
-  SpeechRequest = object
-    model, input, voice, response_format: string
+  BrowserMessage = object
+    `type`, token, text: string
+    held_ms: Option[int]
 
 const
   PairingSeconds = 300
@@ -101,10 +82,8 @@ const
   MaxSessions = 256
   MaxSessionsPerPlayer = 4
   MaxSockets = 128
-  SampleRate = 16_000
   MinTurnBytes = SampleRate * 2 div 4
   MaxTurnBytes = SampleRate * 2 * 30
-  MaxTextLen = 500
   MaxQueuedTurns = 64
   MaxQueuedSpeech = 8
   MaxOpenTimings = 8
@@ -114,12 +93,10 @@ const
   ReplyMatching = "approximate: first private message to this player after the server took the turn; " &
     "it may be a progress notice or another turn's reply rather than this turn's answer"
   WorkerCount = 3
-  SpeechTimeout = 60
   StoreLimit = 1_048_576
   WriteRetryMs = 2_000
   CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
   CodeLength = 8
-  AsrPrompt = staticRead("../prompts/transcription.md")
   IndexHtml = staticRead("web/index.html")
   AppJs = staticRead("web/app.js")
 
@@ -146,7 +123,7 @@ var
   writer: Thread[void]
   jobs: Channel[Job]
   wakeWriter: Channel[bool]
-  speech: SpeechConfig
+  speechConfig: SpeechConfig
   speechApi: OpenAiApi
 
 initLock(stateLock)
@@ -196,13 +173,13 @@ proc paired(session: Session): bool =
 proc document(): string =
   ## Paired sessions, including pairings waiting to be saved; pending pairing
   ## codes are deliberately short-lived. The caller holds the state lock.
-  var store = %*{"schema": 1, "sessions": []}
+  var saved: seq[SavedVoiceSession]
   for session in sessions.values:
     if session.playerUuid != "":
-      store["sessions"].add %*{"id": session.id, "tokenHash": session.tokenHash,
-        "playerUuid": session.playerUuid, "playerName": session.playerName, "bot": session.bot,
-        "botName": session.botName, "pairedAt": session.pairedAt, "expiresAt": session.expiresAt}
-  $store
+      saved.add SavedVoiceSession(id: session.id, tokenHash: session.tokenHash,
+        playerUuid: session.playerUuid, playerName: session.playerName, bot: session.bot,
+        botName: session.botName, pairedAt: session.pairedAt, expiresAt: session.expiresAt)
+  toJson(VoiceStore(schema: 1, sessions: some(saved)))
 
 proc markDirty() =
   ## Schedule the session store for writing; the caller holds the state lock.
@@ -236,14 +213,13 @@ proc loadSessions() =
   let path = directory / "sessions.json"
   if directory == "" or not fileExists(path): return
   if getFileSize(path) > StoreLimit: raise newException(ValueError, "voice session store exceeds its size limit")
-  let store = parseBoundedJson(readFile(path), StoreLimit, 8, 4096)
-  if store{"schema"}.getInt != 1 or store{"sessions"}.isNil or store["sessions"].kind != JArray:
+  let store = fromJson(readFile(path), VoiceStore)
+  if store.schema != 1 or store.sessions.isNone:
     raise newException(ValueError, "voice session store is unreadable")
-  for item in store["sessions"]:
-    var session = Session(id: item["id"].getStr, tokenHash: item["tokenHash"].getStr,
-      playerUuid: item["playerUuid"].getStr, playerName: item["playerName"].getStr,
-      bot: item["bot"].getStr, botName: item["botName"].getStr,
-      pairedAt: item["pairedAt"].getBiggestInt, expiresAt: item["expiresAt"].getBiggestInt)
+  for item in store.sessions.get:
+    var session = Session(id: item.id, tokenHash: item.tokenHash, playerUuid: item.playerUuid,
+      playerName: item.playerName, bot: item.bot, botName: item.botName, pairedAt: item.pairedAt,
+      expiresAt: item.expiresAt)
     if session.id.len != 32 or session.tokenHash.len != 64 or session.playerUuid.len != 36 or session.bot == "":
       raise newException(ValueError, "voice session record is unreadable")
     if session.expiresAt > now():
@@ -398,7 +374,7 @@ proc originAllowed(request: Request): bool =
   ## are refused.
   let origin = request.header("Origin")
   if not origin.found or origin.value == "" or origin.value == "null": return false
-  if speech.origins.len > 0: return origin.value in speech.origins
+  if speechConfig.origins.len > 0: return origin.value in speechConfig.origins
   let host = request.header("Host")
   host.found and host.value.loopbackHost and origin.value == "http://" & host.value
 
@@ -524,10 +500,10 @@ proc handleMessage(socket: WebSocket, message: mummy.Message) =
     if sessions[id].turn.len + message.data.len <= MaxTurnBytes: sessions[id].turn.add message.data
     return
   if message.kind != TextMessage: return
-  let node = parseBoundedJson(message.data, 4096, 4, 16)
-  let kind = node{"type"}.getStr
+  let input = fromJson(message.data, BrowserMessage)
+  let kind = input.`type`
   if kind == "auth":
-    id = sessionFor(node{"token"}.getStr)
+    id = sessionFor(input.token)
     if id == "":
       socket.send($(%*{"type": "state", "state": "expired"}))
       socket.close()
@@ -561,13 +537,13 @@ proc handleMessage(socket: WebSocket, message: mummy.Message) =
       socket.send($(%*{"type": "error", "error": "Speech recognition is busy; try again in a moment."}))
     else:
       # Optional browser-reported pause before the commit, for timing only.
-      let held = node{"held_ms"}
+      let held = input.held_ms.get(-1)
       discard openTiming(id, sessions[id].nextCommit,
-        if held != nil and held.kind == JInt and held.getInt in 0..60_000: held.getInt else: -1)
+        if held in 0..60_000: held else: -1)
       inc sessions[id].nextCommit
       socket.send($(%*{"type": "status", "status": "transcribing"}))
   of "text":
-    let text = node{"text"}.getStr.strip
+    let text = input.text.strip
     interrupt(id)
     if text.validText: queueTurn(id, text, openTiming(id, -1))
     else:
@@ -588,52 +564,6 @@ proc handleSocket(socket: WebSocket, event: WebSocketEvent, message: mummy.Messa
     except CatchableError as error:
       stderr.writeLine("Wayfolk voice socket failure: " & error.msg)
       socket.close()
-
-proc wav(pcm: string): string =
-  ## Wrap mono 16-bit PCM in a minimal RIFF/WAVE header.
-  proc le32(v: int): string =
-    result = newString(4)
-    for i in 0..3: result[i] = char((v shr (8 * i)) and 0xff)
-  proc le16(v: int): string = le32(v)[0..1]
-  "RIFF" & le32(36 + pcm.len) & "WAVEfmt " & le32(16) & le16(1) & le16(1) & le32(SampleRate) &
-    le32(SampleRate * 2) & le16(2) & le16(16) & "data" & le32(pcm.len) & pcm
-
-proc openSpeechApi(config: SpeechConfig, capacity = 1): OpenAiApi =
-  ## Reuse the configured local service without inheriting cloud credentials.
-  newOpenAiApi(baseUrl = config.baseUrl, apiKey = "unused", maxInFlight = capacity,
-    curlTimeout = SpeechTimeout)
-
-proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): string =
-  ## Recognize English speech from 16 kHz mono PCM16 using the chat-completions
-  ## audio input of the configured speech service.
-  let client = if api == nil: openSpeechApi(config) else: api
-  defer:
-    if api == nil: client.close()
-  let
-    instructions = TranscriptionMessage(role: "system", content: AsrPrompt)
-    audio = TranscriptionAudio(role: "user", content: @[
-      AudioPart(`type`: "input_audio", input_audio: AudioInput(data: encode(wav(pcm)), format: "wav"))])
-    request = TranscriptionRequest(model: config.model, messages: (instructions, audio))
-    reply = client.post("/chat/completions", toJson(request))
-    transcript = fromJson(reply.body, TranscriptionResponse)
-  if transcript.choices.len == 0:
-    raise newException(ValueError, "speech recognition returned no choice")
-  result = transcript.choices[0].message.content.strip
-  if result.len > MaxTextLen:
-    # Cut at a UTF-8 character boundary.
-    var cut = MaxTextLen
-    while cut > 0 and (result[cut].uint8 and 0xC0) == 0x80: dec cut
-    result.setLen(cut)
-
-proc synthesize*(config: SpeechConfig, text: string, api: OpenAiApi = nil): string =
-  ## Speak text as a WAV file using the configured speech service.
-  let client = if api == nil: openSpeechApi(config) else: api
-  defer:
-    if api == nil: client.close()
-  let request = SpeechRequest(model: config.model, input: text, voice: config.voice, response_format: "wav")
-  let response = client.post("/audio/speech", toJson(request))
-  if not response.body.startsWith("RIFF"): raise newException(IOError, "speech synthesis did not return WAV audio")
-  response.body
 
 proc sentences*(text: string): seq[string] =
   ## Split a reply into sentences so playback can start before all audio exists.
@@ -668,7 +598,7 @@ proc speakSession(id: string) =
       withLock stateLock: live = not stopping and sessions.hasKey(id) and sessions[id].epoch == epoch
       if not live: break
       var audio: string
-      try: audio = synthesize(speech, sentence, speechApi)
+      try: audio = synthesize(speechConfig, sentence, speechApi)
       except CatchableError as error:
         stderr.writeLine("Wayfolk voice synthesis failed: " & error.msg)
         withLock stateLock:
@@ -700,7 +630,7 @@ proc workerLoop() {.thread.} =
         if skip: continue
         var text: string
         var failed = false
-        try: text = transcribe(speech, job.audio, speechApi)
+        try: text = transcribe(speechConfig, job.audio, speechApi)
         except CatchableError as error:
           stderr.writeLine("Wayfolk voice recognition failed: " & error.msg)
           failed = true
@@ -830,7 +760,7 @@ proc startService*(path, address: string, port: int, config: SpeechConfig) =
     if running: raise newException(ValueError, "voice service already running")
     if port notin 0..65535: raise newException(ValueError, "invalid voice port")
     directory = path
-    speech = config
+    speechConfig = config
     listenerReady = false
     listenerError = ""
     withLock stateLock:

@@ -37,7 +37,10 @@ proc main() =
   doAssert "ALICE_PRIVATE_SECRET" in chat["jobs"][0]["transcript"].getStr
   doAssert "BOB_PRIVATE_SECRET" notin chat["jobs"][0]["transcript"].getStr
   doAssert "PUBLIC_GREETING" notin chat["jobs"][0]["transcript"].getStr
-  doAssert "private reply to Alice" in chat["jobs"][0]["systemPrompt"].getStr
+  doAssert chat["jobs"][0]["context"]["recipient"].getStr == "Alice"
+  doAssert "Alice" notin chat["jobs"][0]["systemPrompt"].getStr
+  doAssert chat["jobs"][1]["context"]["recipient"].getStr == "Bob"
+  doAssert chat["jobs"][2]["context"]["recipient"].getStr == ""
   doAssert "BOB_PRIVATE_SECRET" in chat["jobs"][1]["transcript"].getStr
   doAssert "PRIVATE_SECRET" notin chat["jobs"][2]["transcript"].getStr
   doAssert "PRIVATE_SECRET" notin $chat["history"]

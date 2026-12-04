@@ -2,8 +2,9 @@
 ## buffers. Lua can read the snapshot and set the folk's inputs, nothing else.
 
 import
-  std/[base64, hashes, json, locks, math, monotimes, os, sequtils, sets, strutils, tables, times],
-  bridge, lua53, decide, navigation, boundedjson, chattools, observations, ownership, memories, remoteplan, jsony
+  std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
+  jsony,
+  bridge, chattools, decide, lua53, memories, navigation, observations, ownership, policy_state, remoteplan
 from folks import nil
 
 const
@@ -28,17 +29,6 @@ const
   ]
 
 type
-  EventKind = enum
-    ekChat, ekDecision, ekQuery
-
-  Event = object
-    kind: EventKind
-    senderId: int32
-    sender, text, key, choice, recipient, actor: string
-    queryId: int
-    results, agentEvidence: string
-    agentQueuedAt: int64
-
   Action = object
     forward, strafe, yaw, pitch: float32
     jump, sprint, sneak, mine, use, deposit, withdraw, craft: bool
@@ -98,13 +88,13 @@ var
   lastPlayerCount: int
   profile: array[5, int64]
   profileTicks: int
-  activeBundle, candidateBundle: JsonNode
+  activeBundle, candidateBundle: Option[LuaBundle]
   staged: OrderedTable[string, PState]
   generation* = 1
   checkpointRequested: bool
   outstanding: Table[int, string]
   writes: seq[string]
-  importQueue: seq[JsonNode]
+  importQueue: seq[SavedFolk]
   restoredWorld: seq[byte]
   logsOpen: bool
   chatObservations: seq[Observation]
@@ -232,7 +222,7 @@ proc memoryPath(name: string): string =
   luaDir.parentDir / "memory" / (name & ".json")
 
 proc memoryDocument(text: string): JsonNode =
-  result = parseBoundedJson(text, 65_536, 16, 4096)
+  result = fromJson(text, JsonNode)
   if result.kind != JObject:
     raise newException(ValueError, "persistent memory must be an object")
 
@@ -1114,7 +1104,7 @@ proc filePath(name: string): string =
 
 proc pushWorld(L: PState, playerCount: int)
 
-proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
+proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
   ## Prepare and compile source in the empty VM before starting the unchanged
   ## Lua execution budget.
   let L = newstate()
@@ -1131,10 +1121,10 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
       var code = fallback
       if name == "policy.lua" and folk.policyOverride != "":
         code = folk.policyOverride
-      elif bundle != nil:
-        code = bundle[name].getStr()
-      elif activeBundle != nil:
-        code = activeBundle[name].getStr()
+      elif bundle.isSome:
+        code = bundle.get[name]
+      elif activeBundle.isSome:
+        code = activeBundle.get[name]
       elif luaDir != "":
         try:
           code = readFile(filePath(name))
@@ -1179,7 +1169,7 @@ proc newState(folk: Folk, bundle: JsonNode = nil): (PState, string) =
         let kind = L.getglobal(name.cstring)
         L.pop()
         if kind != TFUNCTION: raise newException(LuaError, "the remote bot needs " & name)
-    if bundle!=nil and folk.memory.hasKey("__transfer"):
+    if bundle.isSome and folk.memory.hasKey("__transfer"):
       if L.eval("reload_validate()")!="true":
         raise newException(LuaError,"pending container transfer validation failed")
       if folk.memory{"__transfer"}{"payload"}{"exactStack"} != nil and
@@ -1231,9 +1221,10 @@ proc start*(dir: string) =
       writeFile(path, code)
       record[name] = newJString($hash(code))
   writeFile(recordPath, record.pretty)
-  activeBundle = newJObject()
+  var bundle: LuaBundle
   for (name, fallback) in DefaultFiles:
-    activeBundle[name] = %(if fileExists(filePath(name)): readFile(filePath(name)) else: fallback)
+    bundle[name] = if fileExists(filePath(name)): readFile(filePath(name)) else: fallback
+  activeBundle = some(bundle)
 
 proc shutdown*() =
   chatObservations.setLen(0)
@@ -1251,8 +1242,8 @@ proc shutdown*() =
     outstanding = default(Table[int, string])
   for L in staged.values: L.close()
   staged = default(OrderedTable[string, PState])
-  candidateBundle = nil
-  activeBundle = nil
+  candidateBundle = none(LuaBundle)
+  activeBundle = none(LuaBundle)
   world = nil
   cur = nil
   checkpointRequested = false
@@ -1695,7 +1686,7 @@ proc queryResult*(id: int, folkName, results: string) =
     var moved = -1
     var reason = "invalid exact food transfer receipt"
     try:
-      let reply = parseBoundedJson(results, 32_768, 8, 512)
+      let reply = fromJson(results, JsonNode)
       if reply{"ok"} == %false and reply{"moved"} == nil:
         moved = 0
         reason = reply{"error"}.getStr("the exact food transfer was refused")
@@ -1711,7 +1702,7 @@ proc queryResult*(id: int, folkName, results: string) =
   if id in chatQueryIds:
     let item=chatQueryIds[id]
     chatQueryIds.del(id)
-    try: item.observation.answers[item.index]=parseBoundedJson(results,65_536,16,8192)
+    try: item.observation.answers[item.index]=fromJson(results, JsonNode)
     except CatchableError as error:
       log("invalid chat observation: " & error.msg)
       item.observation.answers[item.index]= %*{"ok":false,"error":"invalid world observation"}
@@ -1723,20 +1714,20 @@ proc queryResult*(id: int, folkName, results: string) =
 proc cancelLua*() =
   for L in staged.values: L.close()
   staged.clear()
-  candidateBundle = nil
+  candidateBundle = none(LuaBundle)
 
 proc prepareLua*(bundle: string) =
   cancelLua()
-  let candidate = parseBoundedJson(bundle, 4_194_304, 4, 16)
-  if candidate.kind != JObject or candidate.len != DefaultFiles.len:
+  let candidate = fromJson(bundle, LuaBundle)
+  if candidate.len != DefaultFiles.len:
     raise newException(ValueError, "reload requires the complete four-file Lua bundle")
   for (name, _) in DefaultFiles:
-    if not candidate.hasKey(name) or candidate[name].kind != JString or candidate[name].getStr().len > 262_144:
+    if not candidate.hasKey(name) or candidate[name].len > 262_144:
       raise newException(ValueError, "invalid or oversized Lua bundle: " & name)
-  candidateBundle = candidate
+  candidateBundle = some(candidate)
 
 proc stageLua*(): bool =
-  if candidateBundle == nil:
+  if candidateBundle.isNone:
     raise newException(ValueError, "no Lua bundle prepared")
   for folk in folkByName.values:
     if folk.name notin staged:
@@ -1784,7 +1775,7 @@ proc resumeReload*() =
         cur = nil
 
 proc commitLua*() =
-  if staged.len != folkByName.len or candidateBundle == nil or not checkpointsReady():
+  if staged.len != folkByName.len or candidateBundle.isNone or not checkpointsReady():
     raise newException(ValueError, "Lua reload has not reached a safe checkpoint")
   inc generation
   decide.setGeneration(generation)
@@ -1806,7 +1797,7 @@ proc commitLua*() =
     folk.decisionChats.clear()
     folk.pending.setLen(0)
   activeBundle = candidateBundle
-  candidateBundle = nil
+  candidateBundle = none(LuaBundle)
   staged.clear()
   checkpointRequested = false
 
@@ -1814,54 +1805,54 @@ proc reloadLua*(): string =
   ## Rebuilds every folk's Lua state now. Returns the errors, if any.
   result = "Lua reload requires the reload coordinator"
 
-proc exportState*(): JsonNode =
+proc checkpoint*(): PolicySnapshot =
+  ## Capture game and Lua policy state after all bots reach their checkpoints.
   if not checkpointsReady():
     raise newException(ValueError, "bots have not reached checkpoints")
   discardChatObservations()
-  result = %*{"bundle": activeBundle, "folks": [], "players": [],
-    "blocks": blockNames, "items": itemNames, "nextQueryId": nextQueryId,
-    "directory": luaDir, "writes": writes, "despawnedMemory":despawnedMemory,"world": "",
-    "publicRecipients":publicRecipients}
+  result = PolicySnapshot(bundle: activeBundle, blocks: blockNames, items: itemNames,
+    nextQueryId: nextQueryId, directory: luaDir, writes: writes, despawnedMemory: despawnedMemory,
+    publicRecipients: publicRecipients, ownership: some(ownership.exportState()))
   if world != nil:
     var bytes = newSeq[byte](WorldBufferSize)
     copyMem(bytes[0].addr, world, bytes.len)
-    result["world"] = %encode(bytes)
+    result.world = encode(bytes)
   for folk in folkByName.values:
-    result["folks"].add %*{"name": folk.name, "entityId": folk.entityId,
-      "memory": folk.memory, "override": folk.policyOverride, "events": folk.events,
-      "pending": folk.pending, "decisionChats": folk.decisionChats, "remoteLease": folk.remoteLease}
+    result.folks.add SavedFolk(name: folk.name, entityId: folk.entityId, memory: folk.memory,
+      override: folk.policyOverride, events: folk.events, pending: folk.pending,
+      decisionChats: folk.decisionChats, remoteLease: folk.remoteLease)
   for id, name in playerNames:
-    result["players"].add %*{"id": id, "name": name}
-  result["ownership"] = ownership.exportState()
+    result.players.add SavedPlayer(id: id, name: name)
 
-proc importState*(node: JsonNode) =
+proc exportState*(): JsonNode =
+  ## Inspect the saved policy as JSON for development and tests.
+  fromJson(toJson(checkpoint()), JsonNode)
+
+proc restore*(snapshot: PolicySnapshot) =
+  ## Restore typed world and roster state; Lua memory remains script-defined.
   if not logsOpen:
     logs.open()
     logsOpen = true
-  activeBundle = node["bundle"]
-  if activeBundle == nil or activeBundle.kind == JNull:
-    activeBundle = newJObject()
-    for (name, code) in DefaultFiles: activeBundle[name] = %code
-  luaDir = node["directory"].getStr()
-  despawnedMemory=if node.hasKey("despawnedMemory"):node["despawnedMemory"].to(Table[string,JsonNode]) else:default(Table[string,JsonNode])
-  setNames(0, node["blocks"].to(seq[string]).join("\n"))
-  setNames(1, node["items"].to(seq[string]).join("\n"))
-  for value in node["players"]:
-    playerNames[value["id"].getInt().int32] = value["name"].getStr()
-  nextQueryId = node["nextQueryId"].getInt()
-  writes = node["writes"].to(seq[string])
+  activeBundle = snapshot.bundle
+  if activeBundle.isNone:
+    activeBundle = some(DefaultFiles.toOrderedTable())
+  luaDir = snapshot.directory
+  despawnedMemory = snapshot.despawnedMemory
+  setNames(0, snapshot.blocks.join("\n"))
+  setNames(1, snapshot.items.join("\n"))
+  for player in snapshot.players:
+    playerNames[player.id] = player.name
+  nextQueryId = snapshot.nextQueryId
+  writes = snapshot.writes
   publicRecipients.clear()
-  let recipients=node{"publicRecipients"}
-  if recipients!=nil and recipients.kind==JObject:
-    for actor,name in recipients:
-      if ownership.validUuid(actor) and name.kind==JArray:
-        for identity in name:
-          if identity.kind==JString: publicRecipients.mgetOrPut(actor,@[]).add identity.getStr
-  if node.hasKey("ownership"): ownership.importState(node["ownership"])
+  for actor, names in snapshot.publicRecipients:
+    if ownership.validUuid(actor):
+      publicRecipients[actor] = names
+  if snapshot.ownership.isSome: ownership.importState(snapshot.ownership.get)
   else: ownership.load(if luaDir == "": "" else: luaDir.parentDir)
-  importQueue = node["folks"].elems
-  if node["world"].getStr() != "":
-    let decoded = decode(node["world"].getStr())
+  importQueue = snapshot.folks
+  if snapshot.world != "":
+    let decoded = decode(snapshot.world)
     if decoded.len != WorldBufferSize:
       raise newException(ValueError, "invalid world snapshot length")
     restoredWorld = newSeq[byte](WorldBufferSize)
@@ -1869,22 +1860,19 @@ proc importState*(node: JsonNode) =
     world = cast[Buffer](restoredWorld[0].addr)
     lastPlayerCount = clamp(world.read[:int32](HeaderPlayerCount).int, 0, MaxPlayers)
 
-proc restoreEvent(node: JsonNode): Event =
-  ## Older checkpoints have no agent tool evidence on saved events.
-  if not node.hasKey("agentEvidence"): node["agentEvidence"] = %""
-  if not node.hasKey("agentQueuedAt"): node["agentQueuedAt"] = %0
-  node.to(Event)
+proc importState*(node: JsonNode) =
+  ## Restore a policy checkpoint received through the developer test interface.
+  restore(fromJson($node, PolicySnapshot))
 
 proc restoreStep*(): bool =
   if importQueue.len > 0:
     let value = importQueue[0]
-    let name = value["name"].getStr()
-    let folk = Folk(name: name, entityId: value["entityId"].getInt().int32,
-      memory: value["memory"].copy(), memoryDirty: true,
-      policyOverride: value["override"].getStr(), pending: value["pending"].to(seq[string]))
-    for event in value["events"]: folk.events.add restoreEvent(event)
-    for key, event in value["decisionChats"]: folk.decisionChats[key] = restoreEvent(event)
-    folk.remoteLease = value{"remoteLease"}.getStr()
+    let name = value.name
+    if name == "" or value.memory.isNil or value.memory.kind != JObject:
+      raise newException(ValueError, "invalid bot checkpoint")
+    let folk = Folk(name: name, entityId: value.entityId, memory: value.memory.copy(),
+      memoryDirty: true, policyOverride: value.override, pending: value.pending,
+      events: value.events, decisionChats: value.decisionChats, remoteLease: value.remoteLease)
     if world != nil:
       for i in 0 ..< clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks):
         if world.read[:int32](folkSlot(i) + FolkEntityId) == folk.entityId:
@@ -2141,13 +2129,13 @@ proc remoteControl*(name, lease, op, id, code: string): string =
   if op in ["submit", "submit_event"]:
     var program = code
     if op == "submit_event":
-      let event = parseBoundedJson(code, 32_768, 8, 64)
-      if not ownership.validUuid(event{"actor"}.getStr) or
-          event{"recipient"}.getStr notin ["", event{"actor"}.getStr]:
+      let event = fromJson(code, RemoteSubmission)
+      if not ownership.validUuid(event.actor) or event.recipient notin ["", event.actor]:
         raise newException(ValueError, "remote player context is unavailable")
-      payload["event"] = event
-      program = event["lua"].getStr
-      event.delete("lua")
+      let context = RemotePlayerEvent(id: event.id, actor: event.actor, recipient: event.recipient,
+        sender: event.sender, authority: event.authority, text: event.text, position: event.position)
+      payload["event"] = fromJson(toJson(context), JsonNode)
+      program = event.lua
     payload["pending"] = nextRemote(program, newJArray())
     payload["code"] = %program
   L.budget(20_000, 5)
@@ -2170,7 +2158,7 @@ proc remoteControl*(name, lease, op, id, code: string): string =
 
 proc pushResults(L: PState, results: string) =
   if results.startsWith("{"):
-    L.pushJson(parseBoundedJson(results, 131_072, 8, 2048))
+    L.pushJson(fromJson(results, JsonNode))
     return
   if results.startsWith("error:"):
     L.pushbool(false)
@@ -2238,7 +2226,7 @@ proc runFolk(folk: Folk, playerCount: int) =
       if L.prepare("on_decision"):
         L.pushstring(e.key)
         L.pushstring(e.choice)
-        if e.results.startsWith("{"): L.pushJson(parseBoundedJson(e.results, 16_384, 8, 512))
+        if e.results.startsWith("{"): L.pushJson(fromJson(e.results, JsonNode))
         else: L.pushnil()
         discard folk.callGlobal("on_decision", 3)
       folk.inChat=false
@@ -2251,7 +2239,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         discard folk.callGlobal("on_query", 2)
   for request in move(folk.actionCalls):
     if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
-    let action=decodeBoundedJson(request.arguments,GameAction,4096,8,512)
+    let action=fromJson(request.arguments, GameAction)
     if request.turnKey notin folk.pending or not folk.decisionChats.hasKey(request.turnKey) or
         not L.prepare("on_agent_action"):
       chattools.respond(request,%*{"ok":false,"error":"the original request is no longer pending"})

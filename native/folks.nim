@@ -1,7 +1,7 @@
 import
   std/[json, locks, monotimes, options, os, sequtils, strutils, tables],
   jsony, openai_leap, openai_leap/tokenstreams,
-  boundedjson, chattools, decide, memories, minecraftfacts, modelconfig, modelgate, modelwire
+  chattools, decide, memories, minecraftfacts, modelconfig, modelgate, modelwire
 
 type
   ChatContext = object
@@ -125,7 +125,7 @@ proc publishReply(reply: FolkReply) =
 
 proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
   ## Add completed replies to queued context without pulling in future human messages.
-  let original = decodeBoundedJson(job.transcript, seq[ConversationItem], 131_072, 16, 2048)
+  let original = fromJson(job.transcript, seq[ConversationItem])
   let prior = original.len - (if job.message != "" and original.len > 0: 1 else: 0)
   result = original[0..<prior]
   {.cast(gcsafe).}:
@@ -156,7 +156,7 @@ proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
         for j in evidenceAt..<history.len:
           let exchange = history[j]
           if exchange.priorAt < job.queuedAt and exchange.reply == text:
-            for pair in decodeBoundedJson(exchange.pairs, seq[ConversationItem], 24_000, 6, 512):
+            for pair in fromJson(exchange.pairs, seq[ConversationItem]):
               var historical = pair
               if pair.`type` == "function_call_output":
                 historical.output = toJson(HistoricalResult(historical: true, result: RawJson(pair.output)))
@@ -186,7 +186,7 @@ proc cleanReply(text: string): string =
 proc rememberAgentTools*(folk, recipient, encoded, answer: string, queuedAt: int64) =
   ## Keep a bounded and complete group alongside the actual game-thread reply.
   if encoded.len==0 or encoded.len>24_000: return
-  let pairs = decodeBoundedJson(encoded, seq[ConversationItem], 24_000, 6, 512)
+  let pairs = fromJson(encoded, seq[ConversationItem])
   if pairs.len == 0 or pairs[^1].`type` != "function_call_output": return
   let
     line = cleanReply(answer)
@@ -252,7 +252,7 @@ proc gameActionTool(actions: OrderedTable[string, string]): FunctionTool =
     ["action"])
 
 proc gameActionOutcome(actions: OrderedTable[string, string], arguments: string): GameAction =
-  let supplied=decodeBoundedJson(arguments,Table[string,RawJson],4096,8,256)
+  let supplied=fromJson(arguments, Table[string,RawJson])
   for key in supplied.keys:
     if key notin ["action","name","items","structure"]: raise newException(ValueError,"unknown action argument")
   var contract=DecisionJob(itemSlots:16,nameField:true,structureField:true)
@@ -270,7 +270,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
   let
     companion = job.agentActions != ""
     agentActions = if companion:
-      decodeBoundedJson(job.agentActions, OrderedTable[string, string], 16_384, 4, 256)
+      fromJson(job.agentActions, OrderedTable[string, string])
       else: initOrderedTable[string, string]()
   var tools = if companion: chattools.definitions()
     elif job.memoryOnly: @[]
@@ -347,7 +347,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
     let exactResponse="\n## Exact response JSON\n\n```json\n" & rawResponse & "\n```\n"
     transcript.add responseMetadata & exactResponse
     writeChatDump(path,transcript)
-    let response=decodeBoundedJson(rawResponse,ResponseEnvelope,1_048_576,32,65_536)
+    let response=fromJson(rawResponse, ResponseEnvelope)
     if response.output.isNone: raise newException(ValueError,"invalid model response")
     let rendered=OpenAiResponse(model:cfg.model,output: @[])
     var toolCalls: seq[ChatToolCall]

@@ -1,7 +1,7 @@
 import
   std/[json, monotimes, os],
   jsony,
-  boundedjson, minecraftfacts, modelwire
+  minecraftfacts, modelwire
 
 type
   ToolRequest* = object
@@ -33,7 +33,7 @@ proc definitions*(): seq[FunctionTool] =
   ## Describe the tools available to server companions.
   @[
     functionTool(ChestReadTool,
-      "Count items directly in all loaded server chest inventories. Use for stock questions and stock follow-ups, including questions about what kinds are available. For pickaxes or seeds, include the observed breakdown by type when answering. An empty item lists inventory totals. A complete count answers a stock question without chest labels or extra commentary.",
+      "Count items directly in every loaded chest inventory. Report the observed quantity and any requested types, including the returned breakdown for pickaxes or seeds. If naming the source, say the chests. Shared, private, registered and tracked are not categories of this count. Use a fresh result for stock follow-ups. An empty item lists inventory totals.",
       [("item", RawJson("""{"type":"string","description":"A Minecraft item ID, pickaxes, seeds, or an empty string for all items."}"""))],
       ["item"]),
     functionTool("inspect_farm",
@@ -99,7 +99,7 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
   var queryArguments=arguments
   var quantitiesOnly=false
   if name in ["inspect_storage", ChestReadTool]:
-    let input=parseBoundedJson(arguments,4096,8,128)
+    let input=fromJson(arguments, JsonNode)
     if input.kind==JObject:
       let details=input{"include_containers"}
       if details!=nil and details.kind!=JBool:
@@ -115,7 +115,7 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
   while getMonoTime().ticks<request.deadline:
     let item=results.tryRecv()
     if item.dataAvailable and item.msg.id==request.id and item.msg.generation==generation:
-      result=parseBoundedJson(item.msg.text,MaxToolResultBytes,16,4096)
+      result=fromJson(item.msg.text, JsonNode)
       if quantitiesOnly and result.kind==JObject:
         var limits=newJObject()
         let containers=result{"containers"}

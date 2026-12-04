@@ -1,6 +1,7 @@
 import
   std/[json, options, sequtils, sets, strutils, tables],
-  chattools, boundedjson, jsony
+  jsony,
+  chattools
 
 type
   Observation* = ref object
@@ -17,6 +18,10 @@ type
     complete: Option[bool]
     observed_containers: Option[int]
     items: Option[OrderedTable[string, int64]]
+
+  ReadArguments = object
+    category, item: Option[string]
+    include_layout: Option[bool]
 
 const Categories = ["wood","stone","food","tools","metals","inbox"]
 const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
@@ -76,21 +81,21 @@ proc addStorageLocation(observation: Observation, location, recordedSigns: JsonN
 
 proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNode, tick: int64): Observation =
   ## Build a read plan from remembered anchors and the current game snapshot.
-  let arguments=parseBoundedJson(request.arguments,4096,8,128)
-  if arguments.kind!=JObject: raise newException(ValueError,"tool arguments must be an object")
-  for key in arguments.keys:
+  let fields = fromJson(request.arguments, Table[string, RawJson])
+  for key in fields.keys:
     if not ((request.name in StorageReads and key in ["category","item"]) or
         (request.name=="lookup_recipe" and key in ["item","include_layout"])):
       raise newException(ValueError,"unsupported read tool argument: " & key)
+  let arguments = fromJson(request.arguments, ReadArguments)
   result=Observation(request:request,queryKind:"inspect",context: %*{"ok":true,"observed_at_tick":tick,"minecraft_version":"1.20.1"})
   case request.name
   of "lookup_recipe":
-    if arguments.hasKey("include_layout") and arguments["include_layout"].kind!=JBool:
+    if fields.hasKey("include_layout") and arguments.include_layout.isNone:
       raise newException(ValueError,"include_layout must be a boolean")
     # Existing direct callers retain their complete recipe observation.
-    result.includeLayout=not arguments.hasKey("include_layout") or arguments["include_layout"].getBool
-    if arguments.field("item").kind!=JString: raise newException(ValueError,"recipe lookup requires an exact item string")
-    var item=arguments["item"].getStr
+    result.includeLayout = arguments.include_layout.get(true)
+    if arguments.item.isNone: raise newException(ValueError,"recipe lookup requires an exact item string")
+    var item = arguments.item.get
     if item.startsWith("minecraft:"): item=item[10..^1]
     if item.len notin 1..128 or item.anyIt(it notin {'a'..'z','0'..'9','_'}):
       raise newException(ValueError,"item must be an exact vanilla Minecraft item identifier")
@@ -99,11 +104,11 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     result.answers.add newJNull()
   of "inspect_storage","inspect_shared_storage",ChestReadTool:
     result.queryKind="inspectSharedStorage"
-    if (arguments.hasKey("category") and arguments["category"].kind!=JString) or arguments.field("item").kind!=JString:
+    if (fields.hasKey("category") and arguments.category.isNone) or arguments.item.isNone:
       raise newException(ValueError,"storage requires an exact item string and an optional category string")
-    let category=arguments.field("category").getStr("all")
+    let category = arguments.category.get("all")
     if category!="all" and category notin Categories: raise newException(ValueError,"unknown storage category")
-    var item=arguments.field("item").getStr("").strip.toLowerAscii
+    var item = arguments.item.get.strip.toLowerAscii
     if item.startsWith("minecraft:"): item=item[10..^1]
     item=item.replace(" ","_")
     if item=="sugarcane": item="sugar_cane"
