@@ -2,6 +2,7 @@
 ## message or the server's snapshot, never from model-written arguments.
 import
   std/[json, monotimes, net, os, strutils, times],
+  jsony,
   folks, memories
 
 const
@@ -20,8 +21,9 @@ let
 
 proc remember(directory, actor, message: string, arguments: JsonNode, private = false, at = speakerAt): JsonNode =
   ## Run the worker's remember tool for one human message.
-  memories.execute(directory, "Probe", actor, if actor == Alice: "Alice" else: "Bob", private, "remember",
-    "remember_fact", arguments, message, at)
+  let reply = memories.execute(directory, "Probe", actor, if actor == Alice: "Alice" else: "Bob", private,
+    "remember_fact", $arguments, message, at)
+  fromJson(toJson(reply), JsonNode)
 
 proc rejected(directory, actor, message: string, arguments: JsonNode, expected: string, private = false,
     at = speakerAt) =

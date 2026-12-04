@@ -1,7 +1,7 @@
 import
   std/[json, locks, math, options, os, posix, sets, strutils, tables, times],
   jsony,
-  modelwire
+  memory_tool_wire, modelwire
 
 type
   StoreText = object
@@ -10,21 +10,12 @@ type
   UngroundedLocation* = object of ValueError
     ## A fact's location lacks evidence from the player's message and the
     ## server snapshot; nothing was written and the model may correct it.
-  Position = object
-    x, y, z: float
-  Location = object
-    x, y, z: float
-    source: string
-    observedTick: Option[int64]
   PositionInput = object
     x, y, z: Option[float]
   SpeakerObservation = object
     x, y, z: Option[float]
     at: RawJson
     look: RawJson
-  MemoryInput = object
-    key, value, scope, query: Option[string]
-    here: Option[bool]
   StoredFact = object
     key, value, owner, source, scope: Option[string]
     location: RawJson
@@ -383,60 +374,52 @@ proc visible(fact: Fact, actor: string, privateChannel: bool): bool =
   fact.scope!="private" or (privateChannel and fact.owner==actor)
 
 proc execute*(directory, folk, actor, source: string, privateChannel: bool,
-    tool, encoded: string, message="", speakerAt=""): JsonNode =
+    tool, encoded: string, message="", speakerAt=""): MemoryReply =
   ## Run memory IO off the game thread with player ownership and channel isolation.
   if directory.len==0: raise newException(ValueError,"persistent memories are unavailable")
   if folk.len notin 1..64 or not folk.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
     raise newException(ValueError,"invalid bot identity")
   if actor.len!=36: raise newException(ValueError,"the requesting player could not be identified")
-  if tool notin ["recall_memory", "remember_fact", "forget_fact"]:
-    raise newException(ValueError,"unknown memory tool")
-  if not encoded.strip().startsWith("{"): raise newException(ValueError,"memory arguments must be an object")
-  let arguments = fromJson(encoded, Table[string,RawJson])
-  for field in arguments.keys:
-    if not ((tool=="recall_memory" and field=="query") or
-        (tool=="remember_fact" and field in ["key","value","scope","here"]) or
-        (tool=="forget_fact" and field in ["key","scope"])):
-      raise newException(ValueError,"unsupported memory argument")
-  let input = fromJson(encoded,MemoryInput)
+  let input = decodeMemoryRequest(tool, encoded)
   withLock storeLock:
     let path=directory / (folk & ".json")
     var store=loadStore(path)
-    if tool=="recall_memory":
+    if input.operation == recallMemory:
       let query=checkedText(input.query,"query",256,true).searchText
       let terms = query.splitWhitespace()
-      var found=newJArray()
+      var found: seq[RecalledFact]
       var complete=true
       for fact in store.facts:
         if not fact.visible(actor,privateChannel): continue
         if query != "" and not fact.matchesQuery(query, terms): continue
         if found.len>=16: complete=false; continue
-        let entry= %*{"key":fact.key,"value":fact.value,"scope":fact.scope,"source":fact.source}
-        let location=factLocation(fact)
-        if location.isSome: entry["location"] = %location.get()
-        found.add entry
+        found.add RecalledFact(key: fact.key, value: fact.value, scope: fact.scope, source: fact.source,
+          location: factLocation(fact))
       publish(path,encodeStore(store))
-      return %*{"ok":true,"complete":complete,"facts":found,"source":"player-taught memories; not a fresh world observation"}
+      return MemoryReply(operation: recallMemory, recalled: RecalledFacts(ok: true, complete: complete,
+        facts: found, source: "player-taught memories; not a fresh world observation"))
     let key=checkedText(input.key,"key",128)
     let requested=checkedText(input.scope,"scope",16)
     if requested notin ["shared","private"]: raise newException(ValueError,"invalid memory scope")
     if requested=="private" and not privateChannel: raise newException(ValueError,"ask privately to change private memories")
-    let scope=if tool=="remember_fact" and privateChannel: "private" else: requested
+    let scope=if input.operation == rememberFact and privateChannel: "private" else: requested
     let normalizedKey = memoryKey(key)
     var matches: seq[int]
     for index,fact in store.facts:
       if fact.owner==actor and fact.scope==scope and memoryKey(fact.key)==normalizedKey:
         matches.add index
-    if tool=="forget_fact":
-      if matches.len == 0: return %*{"ok":true,"deleted":false,"key":key,"scope":scope}
-      for i in countdown(matches.high, 0): store.facts.delete(matches[i])
-      let contents=encodeStore(store)
-      persist(path,contents)
-      publish(path,contents)
-      return %*{"ok":true,"deleted":true,"durable":true,"key":key,"scope":scope}
+    if input.operation == forgetFact:
+      var forgotten = ForgottenFact(ok: true, key: key, scope: scope)
+      if matches.len > 0:
+        for i in countdown(matches.high, 0): store.facts.delete(matches[i])
+        let contents=encodeStore(store)
+        persist(path,contents)
+        publish(path,contents)
+        forgotten.deleted = true
+        forgotten.durable = some(true)
+      return MemoryReply(operation: forgetFact, forgotten: forgotten)
     let value=checkedText(input.value,"value",2048)
     if matches.len == 0 and store.facts.len>=MaxFacts: raise newException(ValueError,"memory is full; forget an old fact first")
-    if arguments.hasKey("here") and input.here.isNone: raise newException(ValueError,"invalid memory field: here")
     var location: Option[Location]
     let claimed=statedLocation(value)
     if claimed.isSome:
@@ -468,15 +451,10 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     let contents=encodeStore(store)
     persist(path,contents)
     publish(path,contents)
-    result= %*{"ok":true,"saved":true,"durable":true,"key":storedKey,"value":value,"scope":scope}
-    if scope!=requested: result["note"]= %"taught in private chat, so saved privately for this player only"
-    if location.isSome: result["location"] = %location.get()
-
-proc execute*(directory, folk, actor, source: string, privateChannel: bool,
-    tool: string, arguments: JsonNode, message="", speakerAt=""): JsonNode =
-  ## The developer and fixture entrypoints already carry dynamic JSON.
-  if arguments.isNil: raise newException(ValueError,"memory arguments must be an object")
-  execute(directory,folk,actor,source,privateChannel,tool,$arguments,message,speakerAt)
+    var saved = SavedFact(ok: true, saved: true, durable: true, key: storedKey, value: value,
+      scope: scope, location: location)
+    if scope != requested: saved.note = some("taught in private chat, so saved privately for this player only")
+    result = MemoryReply(operation: rememberFact, saved: saved)
 
 proc locate*(directory, folk, actor: string, privateChannel: bool, name: string): JsonNode =
   ## Resolve a named place from taught facts visible in this channel, using

@@ -1,5 +1,6 @@
 import
   std/[json, monotimes, net, os, strutils, times],
+  jsony,
   folks, memories
 
 const
@@ -203,5 +204,27 @@ proc main() =
   folks.shutdown()
   joinThread(server)
   ports.close()
+
+  let facts = directory / "facts"
+  let prior = readFile(facts / "Wayfarer.json")
+  let missing = memories.execute(facts, "Wayfarer", Bob, "Bob", true, "forget_fact",
+    """{"key":"hidden stash","scope":"private"}""")
+  doAssert fromJson(toJson(missing), JsonNode) == %*{
+    "ok": true, "deleted": false, "key": "hidden stash", "scope": "private"}
+  doAssert readFile(facts / "Wayfarer.json") == prior
+
+  try:
+    discard memories.execute(facts, "Wayfarer", Alice, "Alice", true, "remember_fact",
+      """{"key":"hidden stash","value":"the cave","scope":"private","here":null}""")
+    doAssert false, "an explicitly null location hint was accepted"
+  except ValueError as error:
+    doAssert "invalid memory field: here" in error.msg
+  doAssert readFile(facts / "Wayfarer.json") == prior
+
+  let deleted = memories.execute(facts, "Wayfarer", Alice, "Alice", true, "forget_fact",
+    """{"key":"hidden stash","scope":"private"}""")
+  doAssert fromJson(toJson(deleted), JsonNode) == %*{
+    "ok": true, "deleted": true, "durable": true, "key": "hidden stash", "scope": "private"}
+  doAssert storedFacts().len == 1 and storedFacts()[0]["key"].getStr == "supplies"
 
 when isMainModule: main()
