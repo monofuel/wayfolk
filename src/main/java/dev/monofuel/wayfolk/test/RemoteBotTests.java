@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
 import dev.monofuel.wayfolk.RemoteBots;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -118,6 +119,123 @@ public class RemoteBotTests {
                 Folks.despawn(server, BOT);
             }
         });
+    }
+
+    @GameTest(templateNamespace = "wayfolk_remote_mine_site", template = "empty16",
+        timeoutTicks = 3000, batch = "remote_mine_site")
+    public static void boundMiningUsesTheRequestedSite(GameTestHelper helper) throws Exception {
+        WayfolkTests.floor(helper);
+        extendDryArena(helper);
+        var server = helper.getLevel().getServer();
+        var nearerOre = new BlockPos(7, 1, 9);
+        var requestedOre = new BlockPos(28, 1, 9);
+        var storage = new BlockPos(4, 1, 6);
+        helper.setBlock(nearerOre, Blocks.IRON_ORE);
+        helper.setBlock(requestedOre, Blocks.IRON_ORE);
+        helper.setBlock(storage, Blocks.CHEST);
+        NewOwnerWoodTests.label(helper, storage, "Ores & Metals");
+        var chest = (Container) helper.getBlockEntity(storage);
+        chest.setItem(0, new ItemStack(Items.RAW_IRON, 4));
+        String miner = "RemoteSiteMiner";
+        Path root = server.getWorldPath(LevelResource.ROOT);
+        Files.createDirectories(root);
+        String token = UUID.randomUUID().toString();
+        int port;
+        try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = socket.getLocalPort();
+        }
+        Files.writeString(root.resolve("wayfolk-remote.json"),
+            "{\"port\":" + port + ",\"bots\":{\"" + miner + "\":\"" + token + "\"}}");
+        RemoteBots.start(server);
+        var folk = Folks.get(miner);
+        helper.assertTrue(folk != null, "remote miner did not spawn");
+        var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 9)));
+        folk.teleportTo(helper.getLevel(), start.x, start.y, start.z, 0, 0);
+        folk.getInventory().setItem(0, new ItemStack(Items.IRON_PICKAXE));
+        folk.getInventory().setItem(4, new ItemStack(Items.RAW_IRON, 3));
+        var named = new ItemStack(Items.RAW_IRON, 2);
+        named.setHoverName(Component.literal("Original raw iron"));
+        folk.getInventory().setItem(5, named);
+        var witness = new RemoteInboxTests.Witness();
+        var player = RemoteInboxTests.human(server, "SiteMiner", witness);
+        player.setPos(start.x, start.y, start.z - 2);
+        var position = helper.absolutePos(requestedOre);
+        String goal = "Mine one raw iron at %d %d %d".formatted(position.getX(), position.getY(), position.getZ());
+        helper.runAfterDelay(6, () -> ReloadCoordinator.privateChat(miner, player.getId(),
+            player.getGameProfile().getName(), goal, player.getUUID().toString()));
+        var result = CompletableFuture.supplyAsync(() -> {
+            try {
+                return mineAtBoundSite(miner, goal, port, token);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        helper.onEachTick(() -> {
+            if (!result.isDone()) {
+                try {
+                    Thread.sleep(12);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return;
+            }
+            try {
+                var reply = result.join();
+                helper.assertTrue("done".equals(reply.get("state").getAsString()), reply.toString());
+                var mined = reply.getAsJsonArray("results").get(0).getAsJsonObject();
+                helper.assertTrue("mine".equals(mined.get("skill").getAsString())
+                    && "raw_iron".equals(mined.get("item").getAsString()) && mined.get("count").getAsInt() == 1,
+                    "wrong mined item or quantity: " + mined);
+                helper.assertBlockPresent(Blocks.AIR, requestedOre);
+                helper.assertBlockPresent(Blocks.IRON_ORE, nearerOre);
+                helper.assertTrue(chest.countItem(Items.RAW_IRON) == 5,
+                    "the source cut did not deliver one new raw iron to storage");
+                helper.assertTrue(WayfolkTests.count(miner, Items.RAW_IRON) == 5
+                    && ItemStack.matches(folk.getInventory().getItem(5), named)
+                    && folk.getInventory().getItem(0).getDamageValue() == 1,
+                    "the original carried stock or exact tool wear changed");
+                helper.succeed();
+            } finally {
+                server.getPlayerList().remove(player);
+                RemoteBots.stop();
+                Folks.despawn(server, miner);
+            }
+        });
+    }
+
+    private static JsonObject mineAtBoundSite(String miner, String goal, int port, String token) throws Exception {
+        var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+        URI endpoint = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port
+            + "/v1/bots/" + miner);
+        URI inbox = URI.create(endpoint + "?inbox=1");
+        String event = null;
+        for (int i = 0; i < 250 && event == null; i++) {
+            var snapshot = JsonParser.parseString(request(client, inbox, "GET", token, "").body()).getAsJsonObject();
+            if (snapshot.has("messages")) {
+                for (var message : snapshot.getAsJsonArray("messages")) {
+                    var candidate = message.getAsJsonObject();
+                    if (goal.equals(candidate.get("text").getAsString())) {
+                        event = snapshot.get("session").getAsString() + ":" + candidate.get("id").getAsString();
+                        break;
+                    }
+                }
+            }
+            if (event == null) Thread.sleep(20);
+        }
+        require(event != null, "the authenticated controller did not receive the original mine goal");
+        URI job = URI.create(endpoint + "/jobs/00000000000000000000000000000017");
+        String script = "local result = mine('raw_iron', 1); return result.ok, result.reason";
+        var submission = HttpRequest.newBuilder(job).timeout(Duration.ofSeconds(5))
+            .header("Authorization", "Bearer " + token).header("X-Wayfolk-Event", event)
+            .PUT(HttpRequest.BodyPublishers.ofString(script)).build();
+        var admitted = client.send(submission, HttpResponse.BodyHandlers.ofString());
+        require(admitted.statusCode() == 202, "mine was not admitted: " + admitted.body());
+        var completed = terminal(client, job, token);
+        var retry = client.send(submission, HttpResponse.BodyHandlers.ofString());
+        require(retry.statusCode() == 200 && completed.equals(JsonParser.parseString(retry.body())),
+            "reconnect changed the original mine receipt");
+        return completed;
     }
 
     private static void extendDryArena(GameTestHelper helper) {

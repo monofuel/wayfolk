@@ -3253,17 +3253,23 @@ function goalSkills.remoteBuildTarget(event)
   return exact or event.position, "no grounded speaker position was observed for the building"
 end
 
-function goalSkills.remoteMiningCheck(event,step)
-  if not event then return nil end
-  local chat={text=event.text or ""}
-  local target,why=explicitBuildTarget(chat.text)
-  if target or why or deictic(chat.text) then return "this mining call needs an implicit discovery goal" end
-  local details={items={{item=step.item,count=step.count}}}
-  crafting.correctQuantities(details,chat.text)
-  if details.quantityRefusals or #details.items~=1 or details.items[1].count~=step.count then
-    return "the original mining quantity could not be confirmed"
+function goalSkills.remoteMiningTarget(event,step)
+  if not event then return nil,nil,nil end
+  local text=event.text or ""
+  local target,why=explicitBuildTarget(text)
+  if why then return nil,nil,why end
+  local locationSource=target and "explicit coordinates" or nil
+  if not target and deictic(text) then
+    target=event.position
+    if not target then return nil,nil,"I couldn't capture the requested mine location; please give its coordinates." end
+    locationSource="captured speaker position"
   end
-  return miningArguments(details)
+  local details={items={{item=step.item,count=step.count}}}
+  crafting.correctQuantities(details,text)
+  if details.quantityRefusals or #details.items~=1 or details.items[1].count~=step.count then
+    return nil,nil,"the original mining quantity could not be confirmed"
+  end
+  return target,locationSource,miningArguments(details)
 end
 
 function on_chat(senderId, senderName, text, messageKey, recipient, actor)
