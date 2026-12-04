@@ -4050,15 +4050,7 @@ mining = mining or {}
 mining.radius, mining.below, mining.above = 8, 4, 5
 mining.defaultBatch = 8
 mining.maxInspections = 12
-mining.kinds = {raw_iron="iron",iron_ore="iron",deepslate_iron_ore="iron",
-  raw_copper="copper",copper_ore="copper",deepslate_copper_ore="copper",
-  raw_gold="gold",gold_ore="gold",deepslate_gold_ore="gold",nether_gold_ore="gold",gold_nugget="gold",
-  coal="coal",coal_ore="coal",deepslate_coal_ore="coal",
-  diamond="diamond",diamond_ore="diamond",deepslate_diamond_ore="diamond",
-  emerald="emerald",emerald_ore="emerald",deepslate_emerald_ore="emerald",
-  lapis_lazuli="lapis",lapis_ore="lapis",deepslate_lapis_ore="lapis",
-  redstone="redstone",redstone_ore="redstone",deepslate_redstone_ore="redstone",
-  quartz="quartz",nether_quartz_ore="quartz",ancient_debris="netherite_scrap",netherite_scrap="netherite_scrap",obsidian="obsidian"}
+mining.kinds = nativeMiningKinds
 
 -- An ore block item counts mined blocks; a drop item counts collected items.
 function mining.unit(item)

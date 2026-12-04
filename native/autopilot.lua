@@ -100,58 +100,16 @@ function autopilotControl(command,payload)
   return 'ok'
 end
 
-local function extractionIssue(item)
-  local label=crafting.label(item)
-  if item:match('_ore$') then
-    return 'Collecting '..label..' blocks needs Silk Touch. This task uses ordinary tools. Your original goal is retained.'
-  end
-  if item=='netherite_scrap' then
-    return 'Netherite scrap comes from smelting ancient debris. Autopilot cannot mine the scrap itself. Your original goal is retained.'
-  end
-  if item~='dirt' and item~='cobblestone' and item~='logs' and not item:match('_log$') and not mining.kinds[item] then
-    return 'Autopilot cannot mine '..label..' with its terrain extraction skills. Your original goal is retained.'
-  end
-end
+local extractionIssue=nativePilotExtractionIssue
 
 function on_goal(key,choice,details)
   local r=current()
   if not r or key~=r.key or key~=goalTurn or r.phase=='cancelled' then return end
   goalTurn=nil
-  if not details or (details.malformed or 0)>0 then
-    block(r,'The model did not return a valid action plan. Your inventory is unchanged.'); return
-  end
-  if choice=='unsupported' then block(r,'The goal needs an action this executor cannot perform. Your original request is retained; no substitute task was started.'); return end
-  if choice~='craft_items' and choice~='gather_wood' and choice~='gather_and_craft' and choice~='walk' and choice~='mine_resource' and choice~='build_structure' then block(r,'The model did not select a supported action.'); return end
-  if choice~='walk' and #details.items==0 then block(r,'The model omitted the requested items and quantities.'); return end
-  if choice=='walk' and #details.items>0 then block(r,'Walking alone cannot fulfill the requested item outputs. Your goal is retained.');return end
-  local outputs,index={},{}
-  for _,item in ipairs(details.items) do
-    local canonical=item.item=='logs' and 'logs' or crafting.canonical(item.item)
-    if not canonical then block(r,'I could not match '..tostring(item.item)..' to an unambiguous item in this world. Your goal is retained.');return end
-    local entry=index[canonical]
-    if entry then entry.count=entry.count+item.count
-    else entry={item=canonical,count=item.count};index[canonical]=entry;outputs[#outputs+1]=entry end
-    if entry.count>64 then block(r,'The combined requested quantity exceeds 64 per output; the original goal is retained.');return end
-  end
-  details.items=outputs
-  if details.structure and choice~='build_structure' then block(r,'The interpretation mixed construction with a different action. Your original goal is retained.');return end
-  for _,item in ipairs(details.items) do
-    local wood=item.item=='logs' or item.item:match('_log$')
-    if choice=='craft_items' and wood or choice=='gather_wood' and not wood then
-      block(r,'The model mixed up requested outputs and ingredients. Your goal is retained; no work was started.'); return
-    end
-    if choice=='mine_resource' then
-      local issue=extractionIssue(item.item)
-      if issue then block(r,issue);return end
-      item.extractOnly=true
-    end
-  end
-  if choice=='build_structure' then
-    local geometry,why=goalSkills.geometry(details.structure)
-    if not geometry or #details.items~=1 then block(r,why or 'The structure needs one exact material.');return end
-    r.structure,r.material=details.structure,details.items[1].item
-  end
-  r.plan,r.action,r.index=details.items,choice,1
+  local plan=nativePilotGoalPlan(choice,details)
+  if plan.blocked~='' then block(r,plan.blocked);return end
+  if plan.structure then r.structure,r.material=plan.structure,plan.material end
+  r.plan,r.action,r.index=plan.steps,choice,1
   if active then phase(r,'working','Plan ready. Checking prerequisites before acting.')
   else phase(r,'paused','Plan ready. You have control; Resume to use it.') end
 end

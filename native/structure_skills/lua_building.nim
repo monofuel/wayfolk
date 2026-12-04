@@ -2,10 +2,15 @@
 
 import
   std/[options, sets, tables],
-  ../[lua53, lua_fields, terrain_skills],
+  ../[lua53, lua_fields, structure_skills, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
   ./[blueprint, building, road_materials, survey]
+
+proc readStructureSpec*(L: PState, index: cint): StructureSpec =
+  ## Decode the same requested shape and dimensions for preview and construction.
+  StructureSpec(shape: L.textField(index, "shape"), width: L.intField(index, "width").get(0),
+    height: L.intField(index, "height").get(0), depth: L.intField(index, "depth").get(0))
 
 proc footprint(L: PState, index: cint): Footprint =
   ## Decode the four world-coordinate edges used by the existing site records.

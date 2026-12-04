@@ -4,7 +4,8 @@ import
   std/options,
   ../[lua53, lua_fields, mining_skills, terrain_skills],
   ../navigation/passage_search,
-  ../terrain_skills/lua_box
+  ../terrain_skills/lua_box,
+  ./ore_kinds
 
 proc cellAt(L: PState, index: cint): TerrainCell =
   ## Read the requested ore's integral observed position.
@@ -47,8 +48,17 @@ proc luaPickupApproaches(L: PState): cint {.cdecl.} =
   L.pushinteger(approach.pauseTicks)
   2
 
+proc registerMiningKinds(L: PState) =
+  ## Present the same ore family names used by the typed action planner.
+  L.createtable(0, MiningKinds.len.cint)
+  for (item, family) in MiningKinds:
+    L.pushstring(family)
+    L.setfield(-2, item.cstring)
+  L.setglobal("nativeMiningKinds")
+
 proc registerMiningSkills*(L: PState) =
   ## Bind the same prospect aim, normal mining and projected pickup decisions for each actor.
   L.register("nativeMiningSight", luaMiningSight)
   L.register("nativeMiningApproaches", luaMiningApproaches)
   L.register("nativePickupApproaches", luaPickupApproaches)
+  L.registerMiningKinds()

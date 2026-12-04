@@ -427,9 +427,7 @@ proc luaStructureGeometry(L: PState): cint {.cdecl.} =
     return 2
   let top = L.gettop()
   try:
-    let spec = StructureSpec(shape: L.textField(1, "shape"),
-      width: L.intField(1, "width").get(0), height: L.intField(1, "height").get(0),
-      depth: L.intField(1, "depth").get(0))
+    let spec = L.readStructureSpec(1)
     let cells = structureCells(spec)
     L.createtable(cells.len.cint, 0)
     for i, cell in cells:

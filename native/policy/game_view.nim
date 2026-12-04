@@ -2,8 +2,9 @@
 
 import
   std/[hashes, json, options, strutils, tables],
-  ../[bridge, crafting_skills, game_actions, lua53, wood_goals],
+  ../[bridge, crafting_skills, game_actions, lua53, lua_fields, pilot_goal, wood_goals],
   ../observations/actor_status,
+  ../structure_skills/lua_building,
   ./actors
 
 var
@@ -269,18 +270,18 @@ proc luaCanonicalCraftItem(L: PState): cint {.cdecl.} =
   if item == "": L.pushnil() else: L.pushstring(item)
   1
 
-proc readCraftOutputs(L: PState): tuple[items: seq[RequestedItem], malformed: bool] =
+proc readCraftOutputs(L: PState, index = 1.cint): tuple[items: seq[RequestedItem], malformed: bool] =
   ## Decode the existing typed action fields without interpreting player prose.
-  if L.kind(1) != TTABLE: return
+  if L.kind(index) != TTABLE: return
   let top = L.gettop()
   defer: L.settop(top)
-  if L.getfield(1, "items") != TTABLE: return
+  if L.getfield(index, "items") != TTABLE: return
   let items = L.gettop()
-  discard L.getfield(1, "malformed")
+  discard L.getfield(index, "malformed")
   result.malformed = L.kind(-1) == TNUMBER and L.toNumber(-1) > 0
   L.pop()
-  var index = 1
-  while L.geti(items, index) != TNIL:
+  var position = 1
+  while L.geti(items, position) != TNIL:
     var entry: RequestedItem
     if L.kind(-1) == TTABLE:
       let row = L.gettop()
@@ -291,7 +292,26 @@ proc readCraftOutputs(L: PState): tuple[items: seq[RequestedItem], malformed: bo
       L.pop()
     result.items.add entry
     L.pop()
-    inc index
+    inc position
+
+proc luaPilotGoalPlan(L: PState): cint {.cdecl.} =
+  ## Resolve the model's selected action against the same live item registry.
+  let args = L.readCraftOutputs(2)
+  var geometry: Option[StructureSpec]
+  var hasStructure = false
+  if L.kind(2) == TTABLE:
+    let kind = L.getfield(2, "structure")
+    hasStructure = L.toBool(-1)
+    if kind == TTABLE: geometry = some(L.readStructureSpec(L.gettop()))
+    L.pop()
+  L.pushRecord(pilotGoalPlan(L.toString(1), args.items, args.malformed or L.kind(2) != TTABLE, hasStructure, geometry, itemIds))
+  1
+
+proc luaPilotExtractionIssue(L: PState): cint {.cdecl.} =
+  ## Apply the same terrain capability check when a previously saved plan resumes.
+  let problem = extractionIssue(L.toString(1))
+  if problem == "": L.pushnil() else: L.pushstring(problem)
+  1
 
 proc pushNames(L: PState, names: openArray[string]) =
   ## Return the specific rejected items in their original order.
@@ -372,7 +392,7 @@ proc luaBlockNameAt(L: PState): cint {.cdecl.} =
 
 proc snapshotCallback*(fn: CFunction): bool =
   ## Allow only these side-effect-free snapshot functions during Lua bootstrap.
-  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaCanonicalCraftItem,
+  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaCanonicalCraftItem, luaPilotGoalPlan, luaPilotExtractionIssue,
     luaRequestedCraftOutputs, luaHarvestGoal, luaBlockAt, luaBlockSolid, luaBlockNameAt]
 
 proc registerBlockSnapshot*(L: PState) =
@@ -382,6 +402,8 @@ proc registerBlockSnapshot*(L: PState) =
   L.register("blockId", luaBlockId)
   L.register("itemId", luaItemId)
   L.register("nativeCanonicalCraftItem", luaCanonicalCraftItem)
+  L.register("nativePilotGoalPlan", luaPilotGoalPlan)
+  L.register("nativePilotExtractionIssue", luaPilotExtractionIssue)
   L.register("nativeRequestedCraftOutputs", luaRequestedCraftOutputs)
   L.register("nativeHarvestGoal", luaHarvestGoal)
   L.createtable(0, 3)
