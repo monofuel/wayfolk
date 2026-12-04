@@ -1759,20 +1759,13 @@ function storage.fetchSmeltInput(names,limit,supplies,key)
   for _,item in ipairs(names) do
     local stock=supplies[item]
     if stock and stock.count>0 then
-      local remaining=limit
       local retained=storage.metalRetained(item,key)
       local function keepsReserve()
         return storage.metalRetained(item,key)<=retained
       end
-      local function move(source,take,verify)
-        local moved,why=jobs.transfer("smelt_supply",source,item,"withdraw",take.count,take.slot,nil,nil,true,verify)
-        remaining=remaining-moved
-        if why then return nil,why end
-        return remaining
-      end
-      local left,why=storage.withdrawLoadedOrdinary(item,remaining,0,keepsReserve,move,supplies)
+      local left,why=storage.transferOrdinaryStock(item,limit,0,keepsReserve,"smelt_supply",supplies)
       if left==nil then return nil,nil,why,"input_unavailable" end
-      if remaining<limit then return item,limit-remaining end
+      if left<limit then return item,limit-left end
       reason=why or reason or ("could not withdraw ordinary "..crafting.label(item).." from the observed chest stock")
     end
   end

@@ -529,8 +529,39 @@ function buildHouse(plan, chest)
   return true
 end
 
-local function useOnTop(x, y, z, item, resultY, expected)
-  local slot = toHotbar(item)
+local WheatSeeds="wheat_seeds"
+
+local function farmSeedReserve()
+  return storage.requestedOutstanding(WheatSeeds,true)
+end
+
+local function farmSeedStock()
+  if countItem("^wheat_seeds$")==0 then return 0 end
+  if not tools.observe() then return nil end
+  return crafting.plainCount(WheatSeeds)
+end
+
+jobs.registerTransfer("farm_seed_supply",function() end)
+
+local function prepareFarmSeeds(wanted)
+  local carried=farmSeedStock()
+  if carried==nil then return false,"cannot verify ordinary carried wheat seeds" end
+  local reserve=farmSeedReserve()
+  local plan=nativePlantingSupply(carried,wanted,reserve)
+  if plan.missing==0 then return true end
+  local function staysReserved() return farmSeedReserve()<=reserve end
+  local left,why=storage.transferOrdinaryStock(WheatSeeds,plan.missing,plan.keepStored,staysReserved,"farm_seed_supply")
+  if left==nil then return false,why end
+  carried=farmSeedStock()
+  if carried==nil then return false,"cannot verify the seed withdrawal" end
+  if carried-farmSeedReserve()>=wanted then return true end
+  return false,why or ("need %d more ordinary wheat seeds to plant the requested farm"):format(wanted-math.max(0,carried-farmSeedReserve()))
+end
+
+local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed)
+  local slot
+  if ordinarySeed then slot=goalSkills.plainSlot(WheatSeeds)
+  else slot=toHotbar(item) end
   if not slot then return false end
   if not waitUntil(function()
     selectSlot(slot)
@@ -541,6 +572,15 @@ local function useOnTop(x, y, z, item, resultY, expected)
     log("planting aim failed: target " .. x .. "," .. y .. "," .. z .. " feet " .. me.x .. "," .. me.y .. "," .. me.z ..
       " hit " .. (hit and (hit.x .. "," .. hit.y .. "," .. hit.z .. " " .. hit.block .. " face " .. hit.face) or "none"))
     return false
+  end
+  if ordinarySeed then
+    local current=farmSeedStock()
+    local meta
+    for _,stack in ipairs(inventory) do
+      if stack.slot==slot then meta=tools.carried(stack);break end
+    end
+    if not current or current<=farmSeedReserve() or not meta or meta.item~=WheatSeeds or meta.custom~=false
+        or not lookingAt(x,y,z) or me.look.face~=1 then return false end
   end
   use()
   coroutine.yield()
@@ -567,13 +607,13 @@ function beginFarm(plan)
       if not (x == torchX and z == torchZ) then
         if site:get(x, y + 1, z) == "wheat" then
           planted = planted + 1
-        elseif countItem("^wheat_seeds$") > 0 then
+        elseif (farmSeedStock() or 0)>farmSeedReserve() then
           local ground = site:get(x, y, z)
           if ground == "grass_block" or ground == "dirt" or ground == "farmland" then
             if not goTo(x + 0.5, z + 0.5, 2, 300) then return false end
             if site:get(x, y + 1, z) == "snow" and not mineAt(x, y + 1, z, 100, "snow") then return false end
             if ground ~= "farmland" and not useOnTop(x, y, z, "_hoe$", y, "farmland") then return false end
-            if not useOnTop(x, y, z, "^wheat_seeds$", y + 1, "wheat") then return false end
+            if not useOnTop(x, y, z, "^wheat_seeds$", y + 1, "wheat", true) then return false end
             site:set(x, y, z, "farmland")
             site:set(x, y + 1, z, "wheat")
             planted = planted + 1
@@ -2045,10 +2085,8 @@ function settlement.requestedFarm(id,anchor)
   if missing>0 then
     local ready,reason=ensureTool("hoe")
     if not ready then return false,reason end
-    storage.fetch("food","^wheat_seeds$",math.max(0,missing-countItem("^wheat_seeds$")))
-    if countItem("^wheat_seeds$")<missing then
-      return false,"need "..missing.." wheat seeds to plant the requested farm"
-    end
+    local supplied,why=prepareFarmSeeds(missing)
+    if not supplied then return false,why end
   end
   if not lit and not makeTorches(1) then return false,"need a torch to light the requested farm" end
   if not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then return false,"cannot return to the requested field" end

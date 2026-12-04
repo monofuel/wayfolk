@@ -4324,6 +4324,17 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
   return deficit,reason,keep
 end
 
+function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies)
+  local remaining=count
+  local function move(source,take,verify)
+    local moved,why=jobs.transfer(handler,source,item,"withdraw",take.count,take.slot,nil,nil,true,verify)
+    if why then return nil,why end
+    remaining=remaining-moved
+    return remaining
+  end
+  return storage.withdrawLoadedOrdinary(item,remaining,keep,retained,move,supplies)
+end
+
 function storage.furnaceFuelUnits(item)
   local units=({coal=8,charcoal=8,stick=0.5,lava_bucket=100,blaze_rod=12})[item]
   if item:match("_planks$") or item:match("_log$") or item:match("_wood$") then return 1.5 end
@@ -5501,17 +5512,10 @@ function forestry.fetchSaplings(item,wanted,pass)
   local plan,reserve=replantSupply(item,wanted,pass)
   if not plan then return false,reserve end
   if plan.missing==0 then return true end
-  local remaining=plan.missing
   local function keepsReserve()
     return forestry.saplingReserve(item,pass)<=reserve
   end
-  local function transfer(source,slot,verify)
-    local moved,why=jobs.transfer("sapling_supply",source,item,"withdraw",slot.count,slot.slot,nil,nil,true,verify)
-    if why then return nil,why end
-    remaining=remaining-moved
-    return remaining
-  end
-  local left,why=storage.withdrawLoadedOrdinary(item,remaining,plan.keepStored,keepsReserve,transfer)
+  local left,why=storage.transferOrdinaryStock(item,plan.missing,plan.keepStored,keepsReserve,"sapling_supply")
   if left==nil then return false,why end
   if left>0 then return true,why or "need more ordinary "..crafting.label(item).." to replant" end
   return true

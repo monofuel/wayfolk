@@ -39,7 +39,11 @@ public class RequestedFarFarmTests {
         h.setBlock(25, 1, 3, Blocks.CRAFTING_TABLE);
         ((Container) h.getBlockEntity(wood)).setItem(0, new ItemStack(Items.OAK_PLANKS, 64));
         ((Container) h.getBlockEntity(stone)).setItem(0, new ItemStack(Items.TORCH, 24));
-        ((Container) h.getBlockEntity(food)).setItem(0, new ItemStack(Items.WHEAT_SEEDS, 12));
+        var namedSeeds = new ItemStack(Items.WHEAT_SEEDS, 3);
+        namedSeeds.setHoverName(Component.literal("Keep the named seeds"));
+        var seedChest = (Container) h.getBlockEntity(food);
+        seedChest.setItem(0, namedSeeds.copy());
+        seedChest.setItem(1, new ItemStack(Items.WHEAT_SEEDS, 12));
         ((Container) h.getBlockEntity(tools)).setItem(0, new ItemStack(Items.WOODEN_HOE));
         var named = new ItemStack(Items.DIAMOND, 2);
         named.setHoverName(Component.literal("Keep the owner's diamonds"));
@@ -47,22 +51,19 @@ public class RequestedFarFarmTests {
 
         var owner = NewOwnerWoodTests.player(h, "FarFarmOwner", field);
         var actor = owner.getUUID().toString();
-        var name = WayfolkTests.spawn(h, new BlockPos(26, 1, 6), WayfolkTests.normalPolicy("wait") + """
-            function decide(key)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'build_farm',{name='',items={}})
-              elseif key:match('^road_surface:') then on_decision(key,'boardwalk')
-              elseif key:match('^homestead_plan:') then on_decision(key,'wait') end
-              return true
-            end
-            """);
+        var name = WayfolkTests.spawn(h, new BlockPos(26, 1, 6),
+            OrdinaryCraftSupplyTests.requestPolicy("build_farm", "{name='',items={}}"));
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.STONE_AXE));
         bot.getInventory().add(new ItemStack(Items.STONE_SHOVEL));
         bot.getInventory().add(new ItemStack(Items.TORCH, 4));
+        var carriedNamed = new ItemStack(Items.WHEAT_SEEDS);
+        carriedNamed.setHoverName(Component.literal("Keep this carried seed"));
+        bot.getInventory().add(carriedNamed.copy());
+        bot.getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 2));
         var home = h.absolutePos(new BlockPos(19, 0, 3));
         var target = h.absolutePos(field);
-        String first = "local r=(memory.get('requests') or {})[1]; ";
+        String first = "local rows=memory.get('requests') or {};local r=rows[2]; ";
         String contract = """
             r and r.kind=='farm_building' and r.id==1 and r.actor=='%s' and r.recipient=='%s'
               and math.abs(r.target.x-(%s))<.01 and math.abs(r.target.y-(%d))<.01 and math.abs(r.target.z-(%s))<.01
@@ -77,17 +78,28 @@ public class RequestedFarFarmTests {
                 .formatted(home.getX(), home.getX() + 6, home.getZ(), home.getZ() + 6, home.getY())
                 + WayfolkTests.chestRegistration(h, "wood", wood)
                 + WayfolkTests.chestRegistration(h, "stone", stone)
-                + WayfolkTests.chestRegistration(h, "food", food)
                 + WayfolkTests.chestRegistration(h, "tools", tools)
-                + "memory.set('storage_labeled',true);memory.set('storage_label_style','wall');return true";
+                + """
+                memory.set('storage_labeled',true);memory.set('storage_label_style','wall')
+                local due=wallClock()+1800
+                memory.set('fixture_seed_deadline',due)
+                memory.set('requests',{{id=71,kind='pasture',status='blocked',actor='other',recipient='other',
+                  blockedAt=tick,retryClock=due,retryAt=tick+36000,retryClockTick=tick+36000,
+                  materials={wheat_seeds={needed=2,used=0,baseline=0}}}})
+                return true
+                """;
             h.assertTrue("true".equals(WayfolkTests.lua(name, setup)), "fixture storage setup failed");
             ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
                 "Please build a farm here", actor);
         });
         h.onEachTick(() -> {
+            h.assertTrue(ItemStack.matches(seedChest.getItem(0), namedSeeds)
+                && bot.getInventory().items.stream().anyMatch(s -> ItemStack.matches(s, carriedNamed)),
+                "named seed stock moved or was planted");
             String state = WayfolkTests.lua(name, first + "return r and r.status");
-            if ("blocked".equals(state)) h.fail("far farm blocked: " + WayfolkTests.lua(name, first + "return r.error"));
-            if (generation[0] == -1 && WayfolkTests.count(name, Items.WHEAT_SEEDS) == 8
+            if ("blocked".equals(state)) h.fail("far farm blocked: " + WayfolkTests.lua(name, first + "return r.error")
+                + "; ordinary source stock=" + seedChest.getItem(1).getCount());
+            if (generation[0] == -1 && WayfolkTests.count(name, Items.WHEAT_SEEDS) == 11
                 && WayfolkTests.count(name, Items.WOODEN_HOE) == 1
                 && Math.abs(bot.getX() - target.getX() - 0.5) > 24) {
                 h.assertTrue("true".equals(WayfolkTests.lua(name, first + "return " + contract
@@ -106,18 +118,22 @@ public class RequestedFarFarmTests {
             }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(restored[0] && "true".equals(WayfolkTests.lua(name, first + "return " + contract
-                + "and r.status=='done' and r.error==nil and not memory.get('__transfer')"
-                + "and #memory.get('requests')==1 and #memory.get('farm_plots')==1")),
-                "same requested farm and road did not finish after reload");
+            h.assertTrue(restored[0], "the original job did not restore after the seed withdrawal");
+            String receipt = WayfolkTests.lua(name, first + "return " + contract + """
+                and r.status=='done' and r.error==nil and not memory.get('__transfer')
+                and #rows==2 and #memory.get('farm_plots')==1 and #storage.chests('food')==0
+                and rows[1].retryClock==memory.get('fixture_seed_deadline')
+                and rows[1].materials.wheat_seeds.needed==2 and rows[1].materials.wheat_seeds.used==0
+                """);
+            h.assertTrue("true".equals(receipt), "the requested farm receipt did not reconcile: " + receipt);
             for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
                 var cell = field.offset(dx, 0, dz);
                 h.assertBlockPresent(dx == 0 && dz == 0 ? Blocks.TORCH : Blocks.WHEAT, cell);
                 if (dx != 0 || dz != 0) h.assertBlockPresent(Blocks.FARMLAND, cell.below());
             }
             h.assertBlockPresent(Blocks.WATER, water);
-            h.assertTrue(WayfolkTests.stored(h, food, Items.WHEAT_SEEDS) == 4
-                && WayfolkTests.count(name, Items.WHEAT_SEEDS) == 0, "eight seeds were not conserved across reload");
+            h.assertTrue(seedChest.getItem(1).getCount() == 4
+                && WayfolkTests.count(name, Items.WHEAT_SEEDS) == 3, "eight ordinary seeds were not conserved across reload");
             h.assertTrue(WayfolkTests.stored(h, tools, Items.WOODEN_HOE) == 0
                 && bot.getInventory().items.stream().anyMatch(stack -> stack.is(Items.WOODEN_HOE) && stack.getDamageValue() == 8),
                 "the single stored hoe did not till the eight crop cells");
