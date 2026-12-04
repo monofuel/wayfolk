@@ -4,7 +4,7 @@ import
   std/[options, sets, strutils, tables],
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/lua_wire, navigation/recorded_route_lua, observations/queries
+  crafting_skills/[chain_planner, lua_wire], navigation/recorded_route_lua, observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -376,6 +376,107 @@ proc luaRecipeCandidates(L: PState): cint {.cdecl.} =
     L.pushstring(item)
     L.seti(-2, index + 1)
   1
+
+proc readProbeItems(L: PState, index: cint): seq[string] =
+  ## Keep the supplied sequence of recipe candidates.
+  let list = L.absIndex(index)
+  if L.kind(list) != TTABLE: return
+  var slot = 1
+  while L.geti(list, slot) == TSTRING:
+    result.add L.toString(-1)
+    L.pop()
+    inc slot
+  L.pop()
+
+proc readRecipeObservation(L: PState, index: cint): RecipeObservation =
+  ## Treat a failed or incomplete recipe lookup as unusable.
+  let row = L.absIndex(index)
+  if L.kind(row) != TTABLE or L.provenFalse(row, "complete") or
+      not L.boolField(row, "remainders_reported"): return
+  result.usable = true
+  if L.getfield(row, "recipes") == TTABLE:
+    let recipes = L.absIndex(-1)
+    var slot = 1
+    while L.geti(recipes, slot) == TTABLE:
+      result.recipes.add L.readRecipe(-1)
+      L.pop()
+      inc slot
+    L.pop()
+  L.pop()
+
+proc luaCraftChain(L: PState): cint {.cdecl.} =
+  ## Run the typed planner with observations collected by the yielding adapter.
+  var
+    catalog: Table[RecipeProbe, RecipeObservation]
+    ordinals: Table[RecipeProbe, int]
+    visiting: HashSet[string]
+    index = 1
+  while L.geti(7, index) == TTABLE:
+    let row = L.absIndex(-1)
+    let item = L.textField(row, "item")
+    discard L.getfield(row, "candidates")
+    let key: RecipeProbe = (item, L.readProbeItems(-1))
+    L.pop()
+    discard L.getfield(row, "observed")
+    catalog[key] = L.readRecipeObservation(-1)
+    ordinals[key] = index
+    L.pop(2)
+    inc index
+  L.pop()
+  if L.kind(9) == TTABLE:
+    L.pushnil()
+    while L.next(9) != 0:
+      if L.kind(-2) == TSTRING and L.toBool(-1): visiting.incl L.toString(-2)
+      L.pop()
+  discard L.getfield(1, "source")
+  let recipe = L.readRecipe(-1)
+  L.pop()
+  let budget = L.toInt(10).int
+  let decision = if L.boolField(1, "incomplete"):
+    ChainPass(remaining: max(0, budget - 1))
+  else:
+    let needed = L.intField(1, "batches").get(0) * L.intField(1, "output_count").get(0)
+    planChain(recipe, needed, L.toString(4), L.readProbeItems(3), L.itemCounts(2), catalog,
+      L.toBool(5), L.toInt(6).int, budget, L.toInt(8).int, visiting)
+  if decision.chain.isSome:
+    let chain = decision.chain.get()
+    L.createtable(chain.steps.len.cint, 0)
+    for stepIndex, step in chain.steps:
+      if step.plan.isSome:
+        L.pushCraftPlan(step.plan.get())
+        if step.source.item == "":
+          discard L.getfield(1, "source")
+          L.setfield(-2, "source")
+        else:
+          discard L.geti(7, ordinals[step.source])
+          discard L.getfield(-1, "observed")
+          discard L.getfield(-1, "recipes")
+          discard L.geti(-1, step.recipeIndex + 1)
+          L.setfield(-5, "source")
+          L.pop(3)
+      else:
+        L.createtable(0, 2)
+        L.pushinteger(step.gather)
+        L.setfield(-2, "gather")
+      L.pushstring(step.item)
+      L.setfield(-2, "item")
+      L.seti(-2, stepIndex + 1)
+    L.pushItemMap(chain.inventory)
+  else:
+    L.pushnil()
+    L.pushnil()
+  L.pushinteger(decision.remaining)
+  if decision.nextObservation.isSome:
+    let probe = decision.nextObservation.get()
+    L.pushstring(probe.item)
+    L.createtable(probe.candidates.len.cint, 0)
+    for index, item in probe.candidates:
+      L.pushstring(item)
+      L.seti(-2, index + 1)
+  else:
+    L.pushnil()
+    L.pushnil()
+  5
 
 proc luaRoadSurface(L: PState): cint {.cdecl.} =
   ## Select a surface from this route's observations without calling a model.
@@ -845,6 +946,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeRemainingHeat", luaRemainingHeat)
   L.register("nativeChooseRecipe", luaChooseRecipe)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
+  L.register("nativeCraftChain", luaCraftChain)
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)

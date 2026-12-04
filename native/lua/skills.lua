@@ -2534,69 +2534,18 @@ end
 -- Yielding, read-only planning of bounded prerequisites. Each candidate
 -- branch owns its supply ledger; no material is spent unless the whole chain fits.
 function crafting.chain(plan,available,candidates,item,depth,visiting,search)
-  depth,visiting=depth or 0,visiting or {}
   search=search or {remaining=crafting.maxPlanBranches}
-  if search.remaining<=0 then return nil end
-  search.remaining=search.remaining-1
-  if depth>=4 or visiting[item] or plan.incomplete then return nil end
-  visiting[item]=true
-  local ledger,steps={},{}
-  for name,n in pairs(available) do ledger[name]=n end
-  for _=1,8 do
-    local current=crafting.plan(plan.source,plan.batches*plan.output_count,ledger,true,item)
-    if not current or current.incomplete then break end
-    if #current.missing==0 then
-      for name,n in pairs(current.use) do ledger[name]=(ledger[name] or 0)-n end
-      ledger[item]=(ledger[item] or 0)+current.batches*current.output_count
-      current.item=item
-      steps[#steps+1]=current
-      visiting[item]=nil
-      return steps,ledger
+  local observations={}
+  while true do
+    local gather=not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house"))
+    local steps,remainingStock,remaining,itemQuery,probes=nativeCraftChain(plan,available,candidates,item,
+      gather,crafting.maxCandidates,observations,depth or 0,visiting,search.remaining)
+    if not itemQuery then
+      search.remaining=remaining
+      return steps,remainingStock
     end
-    local missing=current.missing[1]
-    local probes,known={},{}
-    for _,name in ipairs(candidates) do probes[#probes+1]=name; known[name]=true end
-    for name in pairs(missing.accepted) do
-      if not known[name] then
-        if #probes>=crafting.maxCandidates then visiting[item]=nil; return nil end
-        probes[#probes+1]=name; known[name]=true
-      end
-    end
-    local advanced=false
-    if missing.accepted.cobblestone and missing.count<=8 and gatherCobblestone and bestTool("pickaxe") and memory.get("house") then
-      steps[#steps+1]={item="cobblestone",gather=missing.count}
-      ledger.cobblestone=(ledger.cobblestone or 0)+missing.count
-      advanced=true
-    end
-    for _,ingredient in ipairs(advanced and {} or probes) do
-      if missing.accepted[ingredient] and not visiting[ingredient] then
-        local observed=lookupRecipe(ingredient,probes)
-        if observed and observed.complete~=false and observed.remainders_reported==true then
-          local preferred=crafting.choose(observed,missing.count,ledger,ingredient,true)
-          local children={}
-          if preferred then children[#children+1]=preferred end
-          for _,recipe in ipairs(observed.recipes or {}) do
-            if not preferred or recipe.id~=preferred.recipe then
-              local child=crafting.plan(recipe,missing.count,ledger,true,ingredient)
-              if child then children[#children+1]=child end
-            end
-          end
-          for _,child in ipairs(children) do
-            local additions,after=crafting.chain(child,ledger,probes,ingredient,depth+1,visiting,search)
-            if additions and #steps+#additions<=16 then
-              for _,step in ipairs(additions) do steps[#steps+1]=step end
-              ledger,advanced=after,true
-              break
-            end
-          end
-          if advanced then break end
-        end
-      end
-    end
-    if not advanced then break end
+    observations[#observations+1]={item=itemQuery,candidates=probes,observed=lookupRecipe(itemQuery,probes)}
   end
-  visiting[item]=nil
-  return nil
 end
 
 -- Inventory slots needed before fetching: new ingredient stacks, the output

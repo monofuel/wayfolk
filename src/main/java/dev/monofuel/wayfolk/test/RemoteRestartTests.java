@@ -64,7 +64,7 @@ public final class RemoteRestartTests {
             helper.assertTrue(actor != null, "missing restart-test actor");
             var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 23)));
             actor.teleportTo(helper.getLevel(), start.x, start.y, start.z, 0, 0);
-            actor.getInventory().setItem(4, new ItemStack(Items.OAK_PLANKS, 4));
+            actor.getInventory().setItem(4, new ItemStack(Items.OAK_LOG));
         } else {
             expected = JsonParser.parseString(Files.readString(proof)).getAsJsonObject();
             destination = new BlockPos(expected.get("x").getAsInt(), expected.get("y").getAsInt(), expected.get("z").getAsInt());
@@ -92,6 +92,10 @@ public final class RemoteRestartTests {
             JsonObject actual = work.join();
             helper.assertTrue("done".equals(actual.getAsJsonObject("receipt").get("state").getAsString()), "original request did not complete");
             helper.assertTrue(benches(helper, destination) == 1, "delivery was missing or repeated");
+            var crafter = Folks.get(BOT);
+            helper.assertTrue(crafter != null && crafter.getInventory().countItem(Items.OAK_LOG) == 0
+                && crafter.getInventory().countItem(Items.OAK_PLANKS) == 0,
+                "the remote recipe must use exactly one oak log and all four of its crafted planks");
             if (phase.equals("submit")) {
                 actual.addProperty("x", destination.getX());
                 actual.addProperty("y", destination.getY());
