@@ -6,19 +6,21 @@ import
   ../wire_fields
 
 type
-  ConstraintKind = enum
+  ConstraintKind* = enum
     ckItem, ckTag, ckAlternatives, ckSerializer
 
-  Constraint = ref object
-    case kind: ConstraintKind
-    of ckItem, ckTag: identifier: string
-    of ckAlternatives: alternatives: seq[Constraint]
-    of ckSerializer: data: RawJson
+  # JSON ingredient alternatives form a tree. Grouping may share leaves without a back-reference.
+  Constraint* {.acyclic.} = ref object
+    case kind*: ConstraintKind
+    of ckItem, ckTag: identifier*: string
+    of ckAlternatives: alternatives*: seq[Constraint]
+    of ckSerializer: data*: RawJson
 
   ConstraintHeader = object
     item, tag, `type`: Option[string]
+    extension: bool
 
-  RecipeIngredient = ref object
+  RecipeIngredient {.acyclic.} = ref object
     constraint: Constraint
     example_items, candidates: Option[seq[string]]
     examples_only, examples_truncated: Option[bool]
@@ -44,6 +46,12 @@ type
     observed_at_tick: Option[int64]
     layout_requested, ingredient_counts_per_operation: Option[bool]
 
+proc renameHook(header: var ConstraintHeader, key: var string) =
+  ## Preserve unknown serializer fields even when they accompany an item or tag.
+  if key notin ["item", "tag", "type"]:
+    header.extension = true
+    key = ""
+
 proc parseHook(input: string, offset: var int, value: var Constraint) =
   ## Decode vanilla constraints and retain an opaque Forge serializer payload.
   input.eatSpace(offset)
@@ -56,9 +64,9 @@ proc parseHook(input: string, offset: var int, value: var Constraint) =
     let beginning = offset
     var header: ConstraintHeader
     input.parseHook(offset, header)
-    if header.`type`.isNone and header.item.isSome:
+    if not header.extension and header.`type`.isNone and header.item.isSome and header.tag.isNone:
       value = Constraint(kind: ckItem, identifier: header.item.get())
-    elif header.`type`.isNone and header.tag.isSome:
+    elif not header.extension and header.`type`.isNone and header.tag.isSome and header.item.isNone:
       value = Constraint(kind: ckTag, identifier: header.tag.get())
     else:
       offset = beginning
@@ -66,11 +74,13 @@ proc parseHook(input: string, offset: var int, value: var Constraint) =
       input.parseHook(offset, payload)
       value = Constraint(kind: ckSerializer, data: payload)
   else:
-    raise newException(ValueError, "invalid ingredient constraint")
+    var payload: RawJson
+    input.parseHook(offset, payload)
+    if string(payload) != "null": value = Constraint(kind: ckSerializer, data: payload)
 
 proc dumpHook(text: var string, header: ConstraintHeader) =
   ## Emit just the named item or tag field.
-  text.dumpPresent(header)
+  text.dumpPresent((item: header.item, tag: header.tag))
 
 proc dumpHook(text: var string, constraint: Constraint) {.gcsafe.} =
   ## Keep empty cells null and serialize each constraint in Minecraft's vocabulary.
@@ -85,7 +95,8 @@ proc dumpHook(text: var string, constraint: Constraint) {.gcsafe.} =
 
 proc dumpHook(text: var string, ingredient: RecipeIngredient) =
   ## Keep the slot details Minecraft supplied and any count and symbol derived here.
-  text.dumpPresent(ingredient[])
+  if ingredient == nil: text.add "null"
+  else: text.dumpPresent(ingredient[])
 
 proc dumpHook(text: var string, recipe: RecipeDetail) =
   ## Omit the internal slots and layout fields that were not requested.

@@ -4,6 +4,7 @@ import
   std/[json, strutils],
   jsony,
   ../[lua53, lua_fields],
+  ../observations/recipe_lua,
   ./[game_view, query_answers]
 
 proc pushLegacy(L: PState, results: string) =
@@ -42,3 +43,4 @@ proc pushWorldReply*(L: PState, reply: WorldReply) =
   of wrDestinations: L.pushRecord(reply.destinations)
   of wrBlock: L.pushRecord(reply.blockAnswer)
   of wrCraft: L.pushRecord(reply.craft)
+  of wrRecipe: L.pushRecipeRead(reply.recipe)

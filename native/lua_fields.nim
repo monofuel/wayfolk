@@ -41,7 +41,10 @@ proc provenFalse*(L: PState, idx: cint, name: cstring): bool =
 
 proc pushRecord*(L: PState, value: auto) =
   ## Present typed fields through the Lua adapter without an intermediate JSON tree.
-  when value is string or value is enum:
+  mixin pushLuaValue
+  when compiles(L.pushLuaValue(value)):
+    L.pushLuaValue(value)
+  elif value is string or value is enum:
     L.pushstring($value)
   elif value is bool:
     L.pushbool(value)
@@ -49,6 +52,12 @@ proc pushRecord*(L: PState, value: auto) =
     L.pushinteger(value.int64)
   elif value is SomeFloat:
     L.pushnumber(value.float64)
+  elif value is Option:
+    if value.isSome: L.pushRecord(value.get())
+    else: L.pushnil()
+  elif value is ref:
+    if value == nil: L.pushnil()
+    else: L.pushRecord(value[])
   elif value is seq:
     L.createtable(value.len.cint, 0)
     for index, entry in value:

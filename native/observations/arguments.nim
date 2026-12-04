@@ -5,18 +5,28 @@ import
   jsony
 
 type
+  OptionalItem* = distinct Option[string]
   OptionalCategory* = distinct Option[string]
   OptionalLayout* = distinct Option[bool]
 
   StorageReadArguments* = object
-    item*: Option[string]
+    item*: OptionalItem
     category*: OptionalCategory
 
   RecipeReadArguments* = object
-    item*: Option[string]
+    item*: OptionalItem
     include_layout*: OptionalLayout
 
   NoReadArguments* = object
+
+proc parseHook*(input: string, offset: var int, item: var OptionalItem) =
+  ## Distinguish a missing item from an invalid value without exposing parser internals.
+  input.eatSpace(offset)
+  if offset >= input.len or input[offset] != '"':
+    raise newException(ValueError, "this read requires an exact item string")
+  var value: string
+  input.parseHook(offset, value)
+  item = OptionalItem(some(value))
 
 proc parseHook*(input: string, offset: var int, category: var OptionalCategory) =
   ## A category field can be omitted, or it must contain a string.

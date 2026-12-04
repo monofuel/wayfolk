@@ -34,9 +34,10 @@ proc selectItem(name: string): ObservationQuery =
 
 proc storageItem(arguments: StorageReadArguments): string =
   ## Normalize ordinary spellings while checking Minecraft item IDs exactly.
-  if arguments.item.isNone:
+  let item = Option[string](arguments.item)
+  if item.isNone:
     raise newException(ValueError, "storage requires an exact item string")
-  result = arguments.item.get().strip().toLowerAscii().replace(" ", "_")
+  result = item.get().strip().toLowerAscii().replace(" ", "_")
   result.removePrefix("minecraft:")
   case result
   of "sugarcane": result = "sugar_cane"
@@ -57,8 +58,9 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
     if validate: result.queries.add selectItem(item)
   of "lookup_recipe":
     let arguments = fromJson(request.arguments, RecipeReadArguments)
-    if arguments.item.isNone: raise newException(ValueError, "recipe lookup requires an exact item string")
-    var item = arguments.item.get()
+    let named = Option[string](arguments.item)
+    if named.isNone: raise newException(ValueError, "recipe lookup requires an exact item string")
+    var item = named.get()
     item.removePrefix("minecraft:")
     if item.len notin 1..128 or not item.allCharsInSet({'a'..'z','0'..'9','_'}):
       raise newException(ValueError, "item must be an exact vanilla Minecraft item identifier")

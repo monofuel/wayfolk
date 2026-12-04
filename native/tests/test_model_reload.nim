@@ -193,7 +193,9 @@ proc restoreObservedResults() =
     ("craft", """{"ok":true,"item":"minecraft:iron_pickaxe","crafted":1}""",
       "reply.item == 'minecraft:iron_pickaxe' and reply.crafted == 1 and reply.count == nil"),
     ("craft", """{"ok":true,"count":4}""",
-      "reply.count == 4 and reply.crafted == nil")]:
+      "reply.count == 4 and reply.crafted == nil"),
+    ("recipe", """{"ok":true,"complete":true,"fuels":{"oak_planks":300},"recipes":[{"id":"minecraft:clock","type":"minecraft:crafting","output_count":1,"width":3,"height":3,"slots":[null,{"constraint":[{"item":"minecraft:gold_ingot"},{"tag":"forge:ingots/gold"}],"candidates":["minecraft:gold_ingot"],"remainders":{}},{"constraint":{"type":"forge:custom_fixture","filter":{"fixture_value":true}}}]}]}""",
+      "reply.fuels.oak_planks == 300 and reply.recipes[1].slots[1] == nil and reply.recipes[1].slots[2].constraint[2].tag == 'forge:ingots/gold' and reply.recipes[1].slots[3].constraint.filter.fixture_value")]:
     let decoded = Event(kind: ekQuery, queryId: 42, queryResult: decodeWorldReply(answer, answerKind(query)))
     let saved = toJson(decoded)
     doAssert parseJson(parseJson(saved)["results"].getStr) == parseJson(answer)

@@ -4,11 +4,12 @@ import
   std/[options, strutils, tables],
   jsony,
   ../wire_fields,
+  ../observations/recipes,
   block_answers
 
 type
   WorldReplyKind* = enum
-    wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft
+    wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe
 
   PathNode = object
     x, y, z: Option[float64]
@@ -52,6 +53,7 @@ type
     of wrDestinations: destinations*: DestinationAnswer
     of wrBlock: blockAnswer*: BlockAnswer
     of wrCraft: craft*: CraftAnswer
+    of wrRecipe: recipe*: RecipeRead
 
 proc answerKind*(query: string): WorldReplyKind =
   ## Identify observations with fixed server and client reply fields.
@@ -62,6 +64,7 @@ proc answerKind*(query: string): WorldReplyKind =
   of "chestDestinations": wrDestinations
   of "inspect", "interact": wrBlock
   of "craft": wrCraft
+  of "recipe": wrRecipe
   else: wrLegacy
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
@@ -75,6 +78,7 @@ proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   of wrDestinations: WorldReply(kind: wrDestinations, destinations: fromJson(encoded, DestinationAnswer))
   of wrBlock: WorldReply(kind: wrBlock, blockAnswer: fromJson(encoded, BlockAnswer))
   of wrCraft: WorldReply(kind: wrCraft, craft: fromJson(encoded, CraftAnswer))
+  of wrRecipe: WorldReply(kind: wrRecipe, recipe: decodeRecipeRead(encoded))
 
 proc dumpHook(wire: var string, node: PathNode) =
   ## Only include support and surface metadata when the host observed it.
@@ -114,3 +118,4 @@ proc worldReplyWire*(reply: WorldReply): string =
   of wrDestinations: toJson(reply.destinations)
   of wrBlock: toJson(reply.blockAnswer)
   of wrCraft: toJson(reply.craft)
+  of wrRecipe: toJson(reply.recipe)
