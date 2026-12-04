@@ -16,10 +16,7 @@ function Site.new()
   return setmetatable({cells = {}}, Site)
 end
 
-local function replaceableSite(name)
-  return not name or name == "air" or name == "snow" or name == "grass" or
-    name == "tall_grass" or name == "fern" or name == "large_fern" or name == "dead_bush"
-end
+local replaceableSite=nativeReplaceableBuildingSite
 
 function Site:get(x, y, z)
   return self.cells[x .. "," .. y .. "," .. z]
@@ -1705,7 +1702,6 @@ function settlement.survey(plan, entry)
   if settlement.protected(plan, entry and entry.id) then return nil, "building footprint overlaps a protected home or farm" end
   local site = Site.new()
   if not scanSite(site, plan) then return nil, "building site is unloaded or unavailable" end
-  local expected = {}
   local borderingRoads = {}
   if entry then
     for _, road in pairs(settlement.get().roads) do
@@ -1714,43 +1710,18 @@ function settlement.survey(plan, entry)
       end
     end
   end
-  for _, cell in ipairs(houseCells(plan)) do
-    if not cell.floor then expected[cell.x .. "," .. cell.y .. "," .. cell.z] = cell.item end
-  end
-  expected[plan.doorX .. "," .. (plan.floorY + 1) .. "," .. plan.doorZ] = "^" .. plan.door .. "$"
-  expected[plan.doorX .. "," .. (plan.floorY + 2) .. "," .. plan.doorZ] = "^" .. plan.door .. "$"
-  for _, cell in ipairs(entry and entry.furniture or {}) do
-    expected[cell.x .. "," .. cell.y .. "," .. cell.z] = "^" .. cell.item .. "$"
-    if cell.category then expected[cell.x .. "," .. (cell.y + 1) .. "," .. cell.z] = "_sign$" end
-  end
+  local labels,slabs={},{}
   for _,sign in pairs(memory.get("storage_signs") or {}) do
-    if sign.x and sign.y and sign.z then expected[sign.x..","..sign.y..","..sign.z]="_wall_sign$" end
+    if sign.x and sign.y and sign.z then labels[#labels+1]=sign end
   end
-  for x = plan.x0 - 1, plan.x1 + 1 do
-    for z = plan.z0 - 1, plan.z1 + 1 do
-      local outside = x < plan.x0 or x > plan.x1 or z < plan.z0 or z > plan.z1
-      local floor = site:get(x, plan.floorY, z)
-      local bordering=outside and borderingRoads[x .. "," .. plan.floorY .. "," .. z] == floor
-      if outside and floor=="dirt_path" then bordering=true end
-      if outside and floor and floor:match("_slab$") then
-        local seen=inspectBlock(x,plan.floorY,z)
-        bordering=seen and seen.slabType=="bottom" and seen.waterlogged==false
-      end
-      if not naturalFloor(floor) and not bordering then
-        return nil, "building needs level, supported natural ground"
-      end
-      for y = plan.floorY + 1, plan.floorY + plan.height + 2 do
-        local name = site:get(x, y, z)
-        local key = x .. "," .. y .. "," .. z
-        local pattern = entry and entry.state ~= "planned" and expected[key]
-        if not replaceableSite(name) and not (pattern and name:match(pattern)) and not (outside and borderingRoads[key] == name) then
-          return nil, "building site contains an existing block (" .. name .. ") at " .. x .. ", " .. y .. ", " .. z
-        end
-      end
-      coroutine.yield()
-    end
+  while true do
+    local reason,x,y,z=nativeSurveyBuilding(plan,site.cells,borderingRoads,slabs,
+      entry and entry.furniture or {},labels,entry~=nil and entry.state~="planned")
+    if not reason then return site end
+    if not x then return nil,reason end
+    local seen=inspectBlock(x,y,z)
+    slabs[#slabs+1]={x=x,y=y,z=z,slabType=seen and seen.slabType,waterlogged=seen and seen.waterlogged}
   end
-  return site
 end
 
 function settlement.reserve(id, purpose, plan)

@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
-  ./[blueprint, building]
+  ./[blueprint, building, survey]
 
 proc footprint(L: PState, index: cint): Footprint =
   ## Decode the four world-coordinate edges used by the existing site records.
@@ -75,6 +75,58 @@ proc luaNaturalFloor(L: PState): cint {.cdecl.} =
 proc luaShellComplete(L: PState): cint {.cdecl.} =
   ## Read back the original shell and both door halves after physical actions.
   L.pushbool(shellComplete(ObservedBox(blocks: L.readSparseCells(2)), L.plan(1)))
+  1
+
+proc luaReplaceableSite(L: PState): cint {.cdecl.} =
+  ## Keep site checks and the real placement ray on the same replacement rule.
+  let name = if L.kind(1) == TSTRING: L.toString(1) else: ""
+  L.pushbool(name.replaceableSite)
+  1
+
+proc surveyedCell(L: PState, index: cint): TerrainCell =
+  ## Decode a single observed coordinate from the placement or sign record.
+  (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc luaSurveyBuilding(L: PState): cint {.cdecl.} =
+  ## Keep slab shape observations and world scanning in the host adapter.
+  var
+    furniture: seq[FurnishedCell]
+    labels: seq[TerrainCell]
+    slabs: Table[TerrainCell, bool]
+    row = 1
+  while L.geti(5, row) == TTABLE:
+    let (x,y,z) = L.surveyedCell(-1)
+    furniture.add FurnishedCell(x: x, y: y, z: z, item: L.textField(-1, "item"),
+      hasLabel: L.optionalTextField(-1, "category").isSome)
+    L.pop()
+    inc row
+  L.pop()
+  row = 1
+  while L.geti(6, row) == TTABLE:
+    labels.add L.surveyedCell(-1)
+    L.pop()
+    inc row
+  L.pop()
+  row = 1
+  while L.geti(4, row) == TTABLE:
+    slabs[L.surveyedCell(-1)] = L.textField(-1, "slabType") == "bottom" and L.provenFalse(-1, "waterlogged")
+    L.pop()
+    inc row
+  L.pop()
+  let found = surveyBuilding(L.plan(1), L.readSparseCells(2), L.readSparseCells(3),
+    slabs, furniture, labels, L.toBool(7))
+  let (x,y,z) = found.position
+  case found.state
+  of siteClear: L.pushnil()
+  of needsSlabObservation:
+    L.pushstring("inspect bordering slab")
+    L.pushinteger(x)
+    L.pushinteger(y)
+    L.pushinteger(z)
+    return 4
+  of unsupportedFloor: L.pushstring("building needs level, supported natural ground")
+  of occupiedSpace: L.pushstring("building site contains an existing block (" & found.blockName &
+    ") at " & $x & ", " & $y & ", " & $z)
   1
 
 proc cells(L: PState, index: cint): seq[TerrainCell] =
@@ -153,6 +205,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)
   L.register("nativeNaturalBuildingFloor", luaNaturalFloor)
   L.register("nativeHouseComplete", luaShellComplete)
+  L.register("nativeReplaceableBuildingSite", luaReplaceableSite)
+  L.register("nativeSurveyBuilding", luaSurveyBuilding)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)

@@ -73,4 +73,21 @@ doAssert lua("""
   return not nativeBuildingFloorPath(site,-1,0,1,0,64)
     and not nativeBuildingFloorPath(site,-1,0,2,0,64)
 """)=="true"
+doAssert lua("""
+  local plan=housePlan(0,0,4,4,64,'oak','west')
+  local site={}
+  for x=-1,5 do for z=-1,5 do site[x..',64,'..z]='dirt' end end
+  site['-1,64,0']='oak_slab'
+  local reason,x,y,z=nativeSurveyBuilding(plan,site,{},{},{},{},false)
+  assert(reason and x==-1 and y==64 and z==0)
+  local seen={{x=x,y=y,z=z,slabType='bottom',waterlogged=true}}
+  assert(nativeSurveyBuilding(plan,site,{},seen,{},{},false) == 'building needs level, supported natural ground')
+  seen[1].waterlogged=false
+  assert(not nativeSurveyBuilding(plan,site,{},seen,{},{},false))
+  site['0,65,0']='oak_planks'
+  assert(nativeSurveyBuilding(plan,site,{},seen,{},{},false):find('oak_planks',1,true))
+  assert(not nativeSurveyBuilding(plan,site,{},seen,{},{},true))
+  site['0,65,0']='gravel'
+  return nativeSurveyBuilding(plan,site,{},seen,{},{},true):find('gravel',1,true) ~= nil
+""")=="true"
 policy.shutdown()
