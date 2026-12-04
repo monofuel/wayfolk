@@ -132,12 +132,19 @@ let road = %*{"id": 10, "kind": "road", "status": "working", "destination": "mil
 let house = %*{"id": 11, "kind": "house_building", "status": "queued", "recipient": "alice",
   "source": {"text": "Make me a house here"}, "siteStrict": true, "buildingId": "requested_house_11",
   "locationSource": "captured speaker position", "target": {"x": -12.5, "y": 71, "z": 8.25}}
-let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house]}
+let placement = %*{"id": 12, "kind": "place_chests", "status": "working", "recipient": "alice",
+  "count": 2, "chestBaseline": 1, "chestPlainBaseline": 0, "chestFetched": 2, "chestConsumed": 1,
+  "target": {"x": 4.5, "y": 64, "z": -3.5}, "nearTable": true,
+  "source": {"text": "Place a double chest here", "observed": {"x": 4.5, "y": 64, "z": -3.5, "at": 95,
+    "look": {"x": 5, "y": 64, "z": -3, "block": "crafting_table"}}},
+  "chestPlan": {"cells": [{"x": 5, "y": 64, "z": -2, "placed": true, "stand": {"x": 5.5, "y": 64, "z": -4}},
+    {"x": 6, "y": 64, "z": -2, "beforeHave": 2, "stand": {"x": 5.5, "y": 64, "z": -4}}]}}
+let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house, placement]}
 let privateStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), foodMemory, inventory, position, 100), 100)
 let publicStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}"), foodMemory, inventory, position, 100), 100)
-doAssert privateStatus["requests"] == %*[foodRequest, another, road, house], $privateStatus["requests"]
+doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement], $privateStatus["requests"]
 doAssert publicStatus["requests"] == %*[another, road], $publicStatus["requests"]
 
 let caneMemory=memory.copy()

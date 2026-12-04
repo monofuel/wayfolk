@@ -3,18 +3,28 @@
 import
   std/[json, options],
   jsony,
-  ../[food_storage, work_requests]
+  ../[food_storage, wire_fields, work_requests],
+  ./lua_lists
 
 type
-  RequestCoordinate = distinct float64
-
   RequestTarget = object
     x, y, z: RequestCoordinate
 
+  PlacedChest* = object
+    x*, y*, z*: Option[int]
+    placed*: Option[bool]
+    beforeHave: Option[int]
+    stand: Option[RequestTarget]
+
+  ChestPlan* = object
+    cells*: Option[LuaList[PlacedChest]]
+
   SiteRequest = object of SavedWorkRequest
     name, chosenName, buildingId, material, locationSource, destination: Option[string]
-    siteStrict, repairNetwork: Option[bool]
+    siteStrict, repairNetwork, nearTable: Option[bool]
     target: Option[RequestTarget]
+    chestPlan: Option[ChestPlan]
+    chestBaseline, chestPlainBaseline, chestFetched, chestConsumed: Option[int]
 
   RequestFamily = enum
     rfFood, rfSite, rfLegacy
@@ -26,11 +36,13 @@ type
     of rfSite: site: SiteRequest
     of rfLegacy: legacy: JsonNode
 
-proc dumpHook*(wire: var string, coordinate: RequestCoordinate) =
-  ## Match the Lua memory format for integral coordinates and retain fractions.
-  let value = float64(coordinate)
-  if abs(value) < 1e15 and float64(int64(value)) == value: wire.dumpHook(int64(value))
-  else: wire.dumpHook(value)
+proc dumpHook*(wire: var string, cell: PlacedChest) =
+  ## Preserve the actual placement stance and pending or completed slot evidence.
+  wire.dumpPresent(cell)
+
+proc dumpHook*(wire: var string, plan: ChestPlan) =
+  ## Encode the selected cells when an existing request has reached placement.
+  wire.dumpPresent(plan)
 
 proc dumpHook*(wire: var string, request: VisibleRequest) =
   ## Preserve the established actor status response shape for each kind of work.
@@ -51,7 +63,7 @@ proc visibleRequests*(requests: JsonNode, recipient: string): seq[VisibleRequest
     of "consolidate_food":
       result.add VisibleRequest(family: rfFood, food: fromJson($row, FoodRequest),
         explicitNullRecipient: nullRecipient)
-    of "road", "name", "survival", "house_building", "farm_building", "storage_building":
+    of "road", "name", "survival", "house_building", "farm_building", "storage_building", "place_chests":
       result.add VisibleRequest(family: rfSite, site: fromJson($row, SiteRequest),
         explicitNullRecipient: nullRecipient)
     else:

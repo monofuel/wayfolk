@@ -376,6 +376,30 @@ proc luaIngredientCensus(L: PState): cint {.cdecl.} =
     L.setfield(-2, item.cstring)
   1
 
+proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
+  ## Plan exact transfers from freshly observed, explicitly ordinary slots.
+  var stock: seq[OrdinaryStockSlot]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    let row = L.absIndex(-1)
+    let slot = L.intField(row, "slot")
+    let count = L.intField(row, "count")
+    if slot.isSome and count.isSome and L.provenFalse(row, "custom"):
+      stock.add OrdinaryStockSlot(item: L.textField(row, "item"), slot: slot.get(), count: count.get())
+    L.pop()
+    inc index
+  L.pop()
+  let choices = ordinaryWithdrawals(stock, L.toString(2), L.toInt(3).int)
+  L.createtable(choices.len.cint, 0)
+  for i, choice in choices:
+    L.createtable(0, 2)
+    L.pushinteger(choice.slot)
+    L.setfield(-2, "slot")
+    L.pushinteger(choice.count)
+    L.setfield(-2, "count")
+    L.seti(-2, i + 1)
+  1
+
 proc luaFinishFoodTurn(L: PState): cint {.cdecl.} =
   ## Return the final observed food status, notice and any retry times.
   let outcome = finishFoodTurn(L.toBool(1), L.toBool(2), L.toBool(3), L.toString(4),
@@ -692,6 +716,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
   L.register("nativeIngredientCensus", luaIngredientCensus)
+  L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
   L.register("nativeFinishFoodTurn", luaFinishFoodTurn)
   L.register("nativeToolCondition", luaToolCondition)
   L.register("nativeToolTier", luaToolTier)

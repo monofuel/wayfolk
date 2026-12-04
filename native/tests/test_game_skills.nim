@@ -82,6 +82,11 @@ local supplies = nativeIngredientCensus({{x=35,y=64,z=0,items={iron_ingot=7}},
 assert(supplies.iron_ingot.count==9 and supplies.iron_ingot.chests[1].x==1)
 assert(supplies.iron_ingot.chests[2].x==35 and supplies.iron_ingot.chests[2].count==7)
 assert(supplies.oak_planks.count==4 and #supplies.oak_planks.chests==1)
+local withdrawal = nativeOrdinaryWithdrawals({{item='chest',slot=0,count=5,custom=true},
+  {item='chest',slot=1,count=1,custom=false},{item='chest',slot=2,count=3,custom=false},
+  {item='chest',slot=3,count=10}},'chest',3)
+assert(#withdrawal==2 and withdrawal[1].slot==1 and withdrawal[1].count==1)
+assert(withdrawal[2].slot==2 and withdrawal[2].count==2)
 local state,notice,blocked,retry = nativeFinishFoodTurn(false,true,true,'the slot changed',3,1,820)
 assert(state=='parked' and notice:find('the slot changed',1,true) and blocked==820 and retry==1420)
 state,notice,blocked,retry = nativeFinishFoodTurn(true,false,true,'nil',3,1,820)

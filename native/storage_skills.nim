@@ -26,6 +26,13 @@ type
     count*: int
     sources*: seq[IngredientSource]
 
+  OrdinaryStockSlot* = object
+    item*: string
+    slot*, count*: int
+
+  OrdinaryWithdrawal* = object
+    slot*, count*: int
+
 proc squaredDistance(cell: BlockPosition, x, y, z: float64): float64 =
   ## Compare chest candidates in the current level using the actor's position.
   let
@@ -47,6 +54,17 @@ proc ingredientCensus*(chests: openArray[IngredientChest], x, y, z: float64): Ta
       ## Ties use the positions so two loaded sweeps retain the same order.
       result = cmp(a.cell.squaredDistance(x, y, z), b.cell.squaredDistance(x, y, z))
       if result == 0: result = cmp((a.cell.x, a.cell.y, a.cell.z), (b.cell.x, b.cell.y, b.cell.z)))
+
+proc ordinaryWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
+    requested: int): seq[OrdinaryWithdrawal] =
+  ## Select ordinary slots in observed order up to the remaining requested quantity.
+  var remaining = requested
+  for entry in stock:
+    if remaining <= 0: break
+    if entry.item != item or entry.count <= 0: continue
+    let count = min(remaining, entry.count)
+    result.add OrdinaryWithdrawal(slot: entry.slot, count: count)
+    remaining -= count
 
 proc labelRank(chest: ObservedChest, full, short: string): int =
   ## Prefer exact titles and then a title without an explicit " chest" suffix.

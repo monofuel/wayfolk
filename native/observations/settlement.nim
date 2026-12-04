@@ -4,7 +4,7 @@ import
   std/[json, options, tables],
   jsony,
   ../[wire_fields, work_requests],
-  lua_lists
+  ./[lua_lists, request_wire]
 
 type
   ObservedPoint = object
@@ -36,13 +36,6 @@ type
   Settlement = object
     buildings: OrderedTable[string, SavedBuilding]
     roads: OrderedTable[string, SavedRoad]
-
-  PlacedChest = object
-    x, y, z: Option[int]
-    placed: bool
-
-  ChestPlan = object
-    cells: Option[LuaList[PlacedChest]]
 
   SavedRequest = object
     id, count: Option[int]
@@ -147,7 +140,7 @@ proc settlementRead*(memory: JsonNode, recipient: string): SettlementRead =
       if cells.isSome:
         var placed: seq[ObservedPoint]
         for chest in seq[PlacedChest](cells.get()):
-          if chest.placed: placed.add ObservedPoint(x: chest.x, y: chest.y, z: chest.z)
+          if chest.placed.get(false): placed.add ObservedPoint(x: chest.x, y: chest.y, z: chest.z)
         blocks = some(placed)
       let count = order.count.get(0)
       if finished and count > 0:

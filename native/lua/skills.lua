@@ -2753,14 +2753,10 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
           if not view or not view.items then
             sourceBlocker=why or 'cannot inspect the chest containing '..crafting.label(ingredient)
           end
-          for _,stack in ipairs(view and view.items or {}) do
-            if short<=0 or chest.count<=0 then break end
-            if stack.item==ingredient and stack.custom==false then
-              local take=math.min(short,stack.count,chest.count)
-              local moved,why=storage.transfer(chest,ingredient,'withdraw',take,stack.slot,nil,true)
-              chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
-              if why then return false,why end
-            end
+          for _,take in ipairs(nativeOrdinaryWithdrawals(view and view.items or {},ingredient,math.min(short,chest.count))) do
+            local moved,why=storage.transfer(chest,ingredient,'withdraw',take.count,take.slot,nil,true)
+            chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
+            if why then return false,why end
           end
         else
         local moved=storage.transfer(chest,ingredient,"withdraw",math.min(short,chest.count))
@@ -3065,7 +3061,7 @@ end
 local function plainChestSlot(request)
   local seen,reason,total=plainChestInventory()
   if not seen then return nil,reason end
-  if total<=request.chestPlainBaseline then return nil,"shared supplies did not provide a new ordinary chest; preserving carried custom and reserved items" end
+  if total<=request.chestPlainBaseline then return nil,"no additional ordinary chest was acquired" end
   return plainSlot(seen,"chest")
 end
 
@@ -3073,26 +3069,25 @@ local function fetchRequestedChests(request)
   local remaining=request.count-(request.chestConsumed or 0)
   local needed=remaining-math.max(0,countItem("^chest$")-request.chestBaseline)
   if needed<=0 then return true end
-  local sources=storage.sources("stone")
-  table.sort(sources,function(a,b) return (a.x-me.x)^2+(a.z-me.z)^2<(b.x-me.x)^2+(b.z-me.z)^2 end)
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
+  local sources=(supplies.chest or {}).chests or {}
+  local blocker
   for _,source in ipairs(sources) do
     if needed<=0 then break end
-    if eyeDistance(source.x+0.5,source.y+0.5,source.z+0.5)>23 and not approachContainer(source.x,source.y,source.z) then return false,"cannot reach shared chest supplies" end
-    local view,reason=inspectBlock(source.x,source.y,source.z)
-    if not view or not view.items then return false,reason or "shared chest supplies are unreadable" end
-    for _,stack in ipairs(view.items) do
-      if stack.item=="chest" and needed>0 then
-        if type(stack.custom)~="boolean" then return false,"shared chest item metadata is unavailable" end
-        if not stack.custom then
-          local moved,error=jobs.transfer("requested_chest_supply",source,"chest","withdraw",math.min(needed,stack.count),stack.slot,{id=request.id,before=request.chestFetched})
-          syncRequestedChests(request)
-          needed=needed-moved
-          if error then return false,error end
-        end
-      end
+    local view,why
+    if approachContainer(source.x,source.y,source.z) then view,why=inspectBlock(source.x,source.y,source.z)
+    else why="cannot reach a supply chest containing ordinary chests" end
+    if not view or not view.items then blocker=why or "the supply chest could not be inspected" end
+    for _,take in ipairs(nativeOrdinaryWithdrawals(view and view.items or {},"chest",math.min(needed,source.count))) do
+      local moved,error=jobs.transfer("requested_chest_supply",source,"chest","withdraw",take.count,take.slot,
+        {id=request.id,before=request.chestFetched},nil,true)
+      syncRequestedChests(request)
+      needed=needed-moved
+      if error then return false,error end
     end
   end
-  if needed>0 then return false,"need "..needed.." more existing plain chests in shared storage; no extra chests were crafted" end
+  if needed>0 then return false,blocker or "need "..needed.." more ordinary chests to place" end
   return true
 end
 
@@ -3208,7 +3203,7 @@ function storage.placeRequestedChests(request)
     saveRequestedChests(request)
   end
   if not request.chestPlan then
-    -- Prepare the whole small fixture before leaving shared storage.
+    -- Obtain the existing chests before planning their placement.
     local supplied,reason=fetchRequestedChests(request)
     if not supplied then return false,reason end
     local plan,reason=requestedChestSite(request)

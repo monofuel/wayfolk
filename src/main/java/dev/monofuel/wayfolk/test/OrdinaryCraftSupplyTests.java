@@ -2,6 +2,8 @@ package dev.monofuel.wayfolk.test;
 
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
+import dev.monofuel.wayfolk.nim.Wayfolk;
+import com.google.gson.JsonParser;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -15,10 +17,31 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Exercises a real craft and delivery from ordinary loaded stock. */
+/** Exercises real gameplay using ordinary loaded stock. */
 @GameTestHolder("wayfolk_ordinary_craft_supply")
 @PrefixGameTestTemplate(false)
 public class OrdinaryCraftSupplyTests {
+    private static String requestPolicy(String action, String arguments) {
+        return WayfolkTests.normalPolicy("wait") + """
+            survival.poll=function() end
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions['%s'])
+              pending=key
+              return true
+            end
+            function update()
+              if pending then
+                local key=pending;pending=nil
+                on_agent_action(key,'%s',%s)
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
+            end
+            """.formatted(action, action, arguments);
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 2800, batch = "ordinary_craft_supply")
     public static void craftFromDistantUnlabeledStockAndDeliverToNamedChest(GameTestHelper h) {
         var server = h.getLevel().getServer();
@@ -46,24 +69,8 @@ public class OrdinaryCraftSupplyTests {
         var recipient = owner.getUUID().toString();
         String message = "Make two shears and put them in Tool Order.";
         var start = new BlockPos(3, 1, 7);
-        var name = WayfolkTests.spawn(h, start, WayfolkTests.normalPolicy("wait") + """
-            survival.poll=function() end
-            local normalUpdate=update
-            local pending
-            agentTurn=function(key,_,_,actions)
-              assert(actions.craft_items)
-              pending=key
-              return true
-            end
-            function update()
-              if pending then
-                local key=pending;pending=nil
-                on_agent_action(key,'craft_items',{items={{item='shears',count=2}},name='Tool Order'})
-                on_agent_reply(key,{text=''})
-              end
-              return normalUpdate()
-            end
-            """);
+        var name = WayfolkTests.spawn(h, start,
+            requestPolicy("craft_items", "{items={{item='shears',count=2}},name='Tool Order'}"));
         var bot = Folks.get(name);
         h.assertTrue(bot.blockPosition().distSqr(h.absolutePos(source)) > 24 * 24,
             "the loaded supply must start outside the general block inspection radius");
@@ -99,5 +106,82 @@ public class OrdinaryCraftSupplyTests {
             server.getPlayerList().remove(owner);
             h.succeed();
         });
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "ordinary_chest_placement")
+    public static void placeExistingDoubleChestFromUnlabeledStockAcrossReload(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        WayfolkTests.floor(h);
+        var source = new BlockPos(4, 1, 4);
+        var table = new BlockPos(11, 1, 10);
+        h.setBlock(source, Blocks.CHEST);
+        h.setBlock(table, Blocks.CRAFTING_TABLE);
+        var supplies = (Container) h.getBlockEntity(source);
+        var named = new ItemStack(Items.CHEST);
+        named.setHoverName(Component.literal("Keep this chest"));
+        supplies.setItem(0, named.copy());
+        supplies.setItem(1, new ItemStack(Items.CHEST, 6));
+        supplies.setItem(2, new ItemStack(Items.OAK_PLANKS, 16));
+        var owner = NewOwnerWoodTests.player(h, "OrdinaryChest", new BlockPos(9, 1, 10));
+        var recipient = owner.getUUID().toString();
+        var at = owner.position();
+        String message = "Place a double chest here by the crafting table using our existing chests.";
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 6),
+            requestPolicy("place_chests", "{items={{item='chest',count=2}}}"));
+        var bot = Folks.get(name);
+        bot.getInventory().setItem(0, named.copy());
+        h.runAfterDelay(3, () -> {
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, recipient);
+        });
+        int[] generation = {-1};
+        h.onEachTick(() -> {
+            h.assertTrue(ItemStack.matches(supplies.getItem(0), named) && ItemStack.matches(bot.getInventory().getItem(0), named),
+                "named chest moved or was consumed");
+            if (generation[0] >= 0 && !WayfolkTests.reloaded(h, bot, generation[0])) return;
+            String status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
+            if (status.equals("blocked")) h.fail("ordinary placement blocked: " + WayfolkTests.lua(name,
+                "return memory.get('requests')[1].error") + "; ordinary chests left=" + supplies.getItem(1).getCount());
+            if (generation[0] < 0 && WayfolkTests.lua(name,
+                "local r=(memory.get('requests') or {})[1];return r and r.chestConsumed").equals("1")) {
+                generation[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "placement reload did not start");
+                return;
+            }
+            if (!status.equals("done")) return;
+            h.assertTrue(generation[0] >= 0 && supplies.getItem(1).getCount() == 4 && supplies.getItem(2).getCount() == 16
+                && WayfolkTests.count(name, Items.CHEST) == 1, "two ordinary chests were not acquired and spent exactly once");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[1];local c=r.chestPlan.cells
+                return r.recipient=='%s' and r.count==2 and r.target.x==%s and r.target.z==%s
+                  and r.chestConsumed==2 and r.chestFetched==2 and #c==2 and c[1].placed and c[2].placed
+                  and #storage.chests('stone')==0 and memory.get('__transfer')==nil
+                """.formatted(recipient, at.x, at.z))), "placement quantity, original position or recipient changed");
+            var a = chestPosition(name, 1);
+            var b = chestPosition(name, 2);
+            h.assertTrue(a.distManhattan(b) == 1 && h.getLevel().isEmptyBlock(a.above()) && h.getLevel().isEmptyBlock(b.above()),
+                "chest halves were not adjacent with clear lids");
+            var state = h.getLevel().getBlockState(a);
+            var chest = net.minecraft.world.level.block.ChestBlock.getContainer(
+                (net.minecraft.world.level.block.ChestBlock) Blocks.CHEST, state, h.getLevel(), a, false);
+            h.assertTrue(chest != null && chest.getContainerSize() == 54, "the joined double chest did not physically exist");
+            long observation = Wayfolk.devInspect(name, "inspect_self", "{}");
+            var publicStatus = JsonParser.parseString(Wayfolk.devInspectResult(observation)).getAsJsonObject();
+            h.assertTrue(publicStatus.get("ok").getAsBoolean() && publicStatus.getAsJsonArray("requests").isEmpty(),
+                "public observation exposed the private placement receipt");
+            WayfolkTests.despawn(h, name);
+            server.getPlayerList().remove(owner);
+            h.succeed();
+        });
+    }
+
+    private static BlockPos chestPosition(String name, int i) {
+        String cell = WayfolkTests.lua(name, "local c=memory.get('requests')[1].chestPlan.cells[" + i
+            + "];return c.x..','..c.y..','..c.z");
+        String[] axis = cell.split(",");
+        return new BlockPos(Integer.parseInt(axis[0]), Integer.parseInt(axis[1]), Integer.parseInt(axis[2]));
     }
 }

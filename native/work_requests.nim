@@ -6,21 +6,48 @@ import
   wire_fields
 
 type
+  RequestCoordinate* = distinct float64
+
+  RequestLook = object
+    x, y, z: Option[int]
+    `block`, storageId: Option[string]
+
+  RequestObservation = object
+    x, y, z: Option[RequestCoordinate]
+    at: Option[int64]
+    look: Option[RequestLook]
+
   SourceContinuation = object
     key, messageKey, text, question: Option[string]
     messageKeys: Option[seq[string]]
 
   RequestSource* = object
-    key, messageKey, text*: Option[string]
+    key, messageKey, text*, recoveredFrom: Option[string]
     at*: Option[int64]
     continues: Option[SourceContinuation]
+    observed: Option[RequestObservation]
 
   SavedWorkRequest* = object of RootObj
     id, delivered, count, completionOrder*: Option[int]
     blockedAt, retryAt, retryClockTick, finishedAt*: Option[int64]
     retryClock*: Option[float64]
     kind, actor, recipient, sender, status, phase, error, notice, parkedFrom*: Option[string]
+    message*: Option[string]
     source*: Option[RequestSource]
+
+proc dumpHook*(wire: var string, coordinate: RequestCoordinate) =
+  ## Match the Lua memory format for integral coordinates and retain fractions.
+  let value = float64(coordinate)
+  if abs(value) < 1e15 and float64(int64(value)) == value: wire.dumpHook(int64(value))
+  else: wire.dumpHook(value)
+
+proc dumpHook*(wire: var string, target: RequestLook) =
+  ## Keep the identifiable block that was actually captured with the request.
+  wire.dumpPresent(target)
+
+proc dumpHook*(wire: var string, observation: RequestObservation) =
+  ## Keep the speaker's observation at the time of the request.
+  wire.dumpPresent(observation)
 
 proc dumpHook*(wire: var string, context: SourceContinuation) =
   ## Preserve optional clarification fields in a resumed request.
