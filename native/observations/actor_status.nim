@@ -3,8 +3,8 @@
 import
   std/[json, options, tables],
   jsony,
-  ../[food_storage, game_actions, wire_fields],
-  lua_lists
+  ../[game_actions, wire_fields],
+  ./[lua_lists, request_wire]
 
 type
   ActorPosition* = object
@@ -75,14 +75,6 @@ type
   Transfer = object
     error: Option[string]
 
-  VisibleRequest = object
-    case typedFood: bool
-    of true:
-      food: FoodRequest
-      explicitNullRecipient: bool
-    of false:
-      otherRequest: JsonNode
-
   StatusMemory = object
     display_name, mode, job, active_chore, last_chore, homestead_status: Option[string]
     checkpoint: Option[Job]
@@ -141,11 +133,6 @@ proc dumpHook(text: var string, survival: Survival) =
   ## Preserve only the supplied survival readings.
   text.dumpPresent(survival)
 
-proc dumpHook(text: var string, request: VisibleRequest) =
-  ## Serialize the recipient-visible request in its established shape.
-  if request.typedFood: text.writeFoodRequest(request.food, request.explicitNullRecipient)
-  else: text.dumpHook(request.otherRequest)
-
 proc dumpHook(text: var string, status: ActorStatus) =
   ## Keep the existing nulls for unsupported or unavailable status fields.
   text.dumpPresent(status, ["position", "survival_blocker", "mode", "job", "phase", "chore",
@@ -200,17 +187,7 @@ proc actorStatus*(memory: JsonNode, snapshot: ActorSnapshot, folk, recipient: st
   if result.survival_blocker.isSome:
     let at = result.survival_blocker.get().at.get(0)
     result.survival_blocker.get().fresh = some(at <= tick and tick - at <= 600)
-  let requests = memory{"requests"}
-  if requests != nil and requests.kind == JArray:
-    for queued in requests:
-      let owner = queued{"recipient"}
-      if owner == nil or owner.kind == JNull or
-          (owner.kind == JString and owner.getStr() in ["", recipient]):
-        if queued{"kind"}.getStr() == "consolidate_food":
-          result.requests.add VisibleRequest(typedFood: true, food: fromJson($queued, FoodRequest),
-            explicitNullRecipient: owner != nil and owner.kind == JNull)
-        else:
-          result.requests.add VisibleRequest(typedFood: false, otherRequest: queued)
+  result.requests = visibleRequests(memory{"requests"}, recipient)
   var retrying = false
   for chat in seq[PendingChat](memo.pending_chats):
     if result.pending_interpretations.len >= 8: break

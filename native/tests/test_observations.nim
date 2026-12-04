@@ -127,13 +127,18 @@ let foodRequest = parseJson("""{
 """)
 let another = %*{"id": 8, "kind": "craft", "recipient": "", "outputs": [{"item": "stick", "count": 4}]}
 let malformedOwner = %*{"id": 9, "kind": "consolidate_food", "recipient": 71, "notice": "private"}
-let foodMemory = %*{"requests": [foodRequest, another, malformedOwner]}
+let road = %*{"id": 10, "kind": "road", "status": "working", "destination": "mill", "repairNetwork": true,
+  "recipient": nil, "source": {"key": "intent:10", "text": "Repair the mill road", "at": 140}}
+let house = %*{"id": 11, "kind": "house_building", "status": "queued", "recipient": "alice",
+  "source": {"text": "Make me a house here"}, "siteStrict": true, "buildingId": "requested_house_11",
+  "locationSource": "captured speaker position", "target": {"x": -12.5, "y": 71, "z": 8.25}}
+let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house]}
 let privateStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), foodMemory, inventory, position, 100), 100)
 let publicStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}"), foodMemory, inventory, position, 100), 100)
-doAssert privateStatus["requests"] == %*[foodRequest, another], $privateStatus["requests"]
-doAssert publicStatus["requests"] == %*[another], $publicStatus["requests"]
+doAssert privateStatus["requests"] == %*[foodRequest, another, road, house], $privateStatus["requests"]
+doAssert publicStatus["requests"] == %*[another, road], $publicStatus["requests"]
 
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}

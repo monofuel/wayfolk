@@ -3,7 +3,7 @@
 import
   std/options,
   jsony,
-  wire_fields
+  wire_fields, work_requests
 
 type
   FoodChest = object
@@ -27,23 +27,9 @@ type
     batch: Option[FoodLoan]
     last: Option[FoodTransfer]
 
-  SourceContinuation = object
-    key, messageKey, text, question: Option[string]
-    messageKeys: Option[seq[string]]
-
-  FoodRequestSource = object
-    key, messageKey, text: Option[string]
-    at: Option[int64]
-    continues: Option[SourceContinuation]
-
-  FoodRequest* = object
-    id, delivered, count, completionOrder: Option[int]
-    blockedAt, retryAt, retryClockTick, finishedAt: Option[int64]
-    retryClock: Option[float64]
-    kind, actor, recipient, sender, status, phase, error, notice, parkedFrom: Option[string]
+  FoodRequest* = object of SavedWorkRequest
     cancelRequested, autoDiscover, exact: Option[bool]
     locations: Option[seq[FoodChest]]
-    source: Option[FoodRequestSource]
     consolidation: Option[FoodProgress]
 
   FoodTurnStatus = enum
@@ -68,19 +54,6 @@ proc dumpHook*(wire: var string, loan: FoodLoan) =
 proc dumpHook*(wire: var string, progress: FoodProgress) =
   ## Keep pending and completed transfer records in their original fields.
   wire.dumpPresent(progress)
-
-proc dumpHook*(wire: var string, context: SourceContinuation) =
-  ## Preserve the known clarification fields in a resumed request.
-  wire.dumpPresent(context)
-
-proc dumpHook*(wire: var string, source: FoodRequestSource) =
-  ## Omit details older request sources did not record.
-  wire.dumpPresent(source)
-
-proc writeFoodRequest*(wire: var string, request: FoodRequest, explicitNullRecipient: bool) =
-  ## Preserve the old public request's explicit null when it was present.
-  if explicitNullRecipient: wire.dumpPresent(request, ["recipient"])
-  else: wire.dumpPresent(request)
 
 proc finishFoodTurn*(ok, recovering, cancelled: bool, reason: string, moved, freedSlots: int,
     tick: int64): FoodTurnOutcome =

@@ -3,7 +3,7 @@
 import
   std/[json, options, tables],
   jsony,
-  ../wire_fields,
+  ../[wire_fields, work_requests],
   lua_lists
 
 type
@@ -36,9 +36,6 @@ type
   Settlement = object
     buildings: OrderedTable[string, SavedBuilding]
     roads: OrderedTable[string, SavedRoad]
-
-  RequestSource = object
-    text: string
 
   PlacedChest = object
     x, y, z: Option[int]
@@ -134,7 +131,7 @@ proc settlementRead*(memory: JsonNode, recipient: string): SettlementRead =
   for i in countdown(orders.high, 0):
     let order = orders[i]
     if order.recipient != "" and order.recipient != recipient: continue
-    let text = order.source.get(RequestSource()).text
+    let text = order.source.get(RequestSource()).text.get("")
     let description = if text.len > 160: text[^160..^1] else: text
     let finished = order.status.get("") == "done"
     if order.kind in ["house_building", "storage_building", "farm_building"] and result.requested_buildings.len < 8:
