@@ -124,6 +124,49 @@ proc worldRequestWire() =
   let invalid = vm.eval("query.path({x=1,z=2,radius=.5,avoidSupport={x=1,z=2}})")
   doAssert invalid.contains("missing numeric field") and pendingQueries() == 0
 
+proc worldActionWire() =
+  ## Verify exact trade receipt identity and the two ordinary held-item operations.
+  initLock(eventLock)
+  defer: deinitLock(eventLock)
+  cur = Folk(name: "Probe")
+  defer: cur = nil
+  let vm = newstate()
+  defer: vm.close()
+  vm.openSandbox()
+  vm.registerQueries()
+  let result = vm.eval("""
+    local plan = {operation='next-trade',previous_operation='',id=52,
+      uuid='00000000-0000-0000-0000-000000000052',offer=2,output_slot=7,
+      cost={item='minecraft:emerald',count=3,custom=false},
+      cost_b={item='minecraft:stick',count=1,custom=false},
+      result={item='minecraft:iron_axe',count=1,custom=false,damage=0,maxDamage=250},
+      sources={{slot=31,count_before=9},{slot=30,count_before=4}}}
+    query.villagerTrade(plan)
+    query.villagerTradeResolve(plan, true)
+    query.useHeld({slot=0,item='bread'})
+    query.useHeld({release=true})
+    return 'passed'
+    """)
+  doAssert result == "passed", result
+  let trade = takeQuery()
+  doAssert trade.kind == "villagerTrade"
+  let plan = parseJson(trade.name)
+  doAssert plan == %*{"operation":"next-trade", "previous_operation":"", "id":52,
+    "uuid":"00000000-0000-0000-0000-000000000052", "offer":2, "output_slot":7,
+    "cost":{"item":"minecraft:emerald","count":3,"custom":false},
+    "cost_b":{"item":"minecraft:stick","count":1,"custom":false},
+    "result":{"item":"minecraft:iron_axe","count":1,"custom":false,"damage":0,"maxDamage":250},
+    "sources":[{"slot":31,"count_before":9},{"slot":30,"count_before":4}]}
+  let recovery = takeQuery()
+  doAssert recovery.kind == "villagerTradeResolve" and parseJson(recovery.name) == %*{"plan":plan,"cancel":true}
+  let held = takeQuery()
+  doAssert held.kind == "useHeld" and parseJson(held.name) == %*{"slot":0,"item":"bread"}
+  let release = takeQuery()
+  doAssert release.kind == "useHeld" and parseJson(release.name) == %*{"release":true}
+  doAssert vm.eval("query.useHeld({slot=0.5,item='bread'})").contains("expected an integer field")
+  doAssert pendingQueries() == 0
+
 when isMainModule:
   main()
   worldRequestWire()
+  worldActionWire()

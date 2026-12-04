@@ -115,15 +115,12 @@ proc luaVillagerOffers(L:PState):cint {.cdecl.} =
 
 proc luaVillagerTrade(L:PState):cint {.cdecl.} =
   ## One owned slot-specific purchase; Java revalidates the actual vanilla menu.
-  let payload=L.toJson(1)
-  if payload.kind!=JObject: raise newException(ValueError,"trade plan must be an object")
-  L.enqueueInteraction("villagerTrade",$payload)
+  L.enqueueInteraction("villagerTrade", toJson(L.readMerchantTrade()))
 
 proc luaVillagerTradeResolve(L:PState):cint {.cdecl.} =
   ## Ordered receipt recovery/cancellation; never opens or buys from a shop.
-  let plan=L.toJson(1)
-  if plan.kind!=JObject: raise newException(ValueError,"retained trade plan must be an object")
-  L.enqueueInteraction("villagerTradeResolve",$(%*{"plan":plan,"cancel":L.toBool(2)}))
+  let recovery = MerchantRecovery(plan: L.readMerchantTrade(), cancel: L.toBool(2))
+  L.enqueueInteraction("villagerTradeResolve", toJson(recovery))
 
 proc luaVillagerTradeLatest(L:PState):cint {.cdecl.} =
   ## Read the own player's terminal predecessor; unknown outcomes refuse.
@@ -131,9 +128,7 @@ proc luaVillagerTradeLatest(L:PState):cint {.cdecl.} =
 
 proc luaUseHeld(L:PState):cint {.cdecl.} =
   ## Use a selected held armor or food item through normal Minecraft mechanics.
-  let payload=L.toJson(1)
-  if payload.kind!=JObject: raise newException(ValueError,"held item use must be an object")
-  L.enqueueInteraction("useHeld",$payload)
+  L.enqueueInteraction("useHeld", toJson(L.readHeldUse()))
 
 proc luaAttackEntity(L:PState):cint {.cdecl.} =
   ## Request a normal charged melee swing against a visible nearby hostile.
