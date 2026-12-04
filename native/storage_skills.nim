@@ -73,7 +73,7 @@ proc plannedWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
   var remaining = requested
   result.keep = keep
   for entry in stock:
-    if remaining <= 0: break
+    if remaining <= 0 and result.keep <= 0: break
     if entry.item != item or entry.count <= 0: continue
     let held = min(result.keep, entry.count)
     result.keep -= held

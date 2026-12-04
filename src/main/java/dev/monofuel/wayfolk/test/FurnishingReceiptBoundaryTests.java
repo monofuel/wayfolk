@@ -267,10 +267,17 @@ public final class FurnishingReceiptBoundaryTests {
      */
     @GameTest(template = "empty16", timeoutTicks = 8000, batch = "furnish_receipt_unreadable")
     public static void unreadableReservationSourceFallsBackToDeficit(GameTestHelper h) {
+        reservedFurnitureCase(h, true);
+    }
+
+    static void reservedFurnitureCase(GameTestHelper h, boolean registered) {
         site(h, 3);
+        if (!registered) h.setBlock(STONE.east(), Blocks.AIR);
         String name = WayfolkTests.spawn(h, new BlockPos(6, 1, 10), policy(FURNISH));
+        String stock = registered ? "" : "local stock=memory.get('storage');stock.stone=nil;memory.set('storage',stock);";
         h.startSequence()
-            .thenExecuteAfter(3, () -> WayfolkTests.lua(name, setup(h, true, receipt(904, "")) + "memory.set('go',true)"))
+            .thenExecuteAfter(3, () -> WayfolkTests.lua(name,
+                setup(h, registered, receipt(904, "")) + stock + "memory.set('go',true)"))
             .thenWaitUntil(() -> { failIfFailed(h, name); h.assertTrue("true".equals(WayfolkTests.lua(name, "memory.get('done')")), "furnishing unfinished"); })
             .thenExecute(() -> {
                 int[] c = chests(h, name);

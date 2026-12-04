@@ -2823,10 +2823,9 @@ local function plainChestInventory(item)
   return seen,nil,total,all
 end
 
--- Yielding: withdraws ordinary finished `item` fixtures (default chests) from
--- the item's managed storage category before raw furnishing demand is
--- computed. Only plain stacks move, by exact container slot; custom items and
--- the human's mixed chests stay in place. Reservations stay in storage first.
+-- Yielding: reuse ordinary finished fixtures from the actual loaded chests
+-- before computing raw furnishing demand. Only exact ordinary slots move.
+-- Reservations stay in storage first.
 -- Every active request receipt keeps its absolute carried target: its baseline
 -- copies and any output made so far, plus a placement order's plain baseline.
 -- `remaining[item]` grows by what furnishing cannot spend, so count-based
@@ -2879,43 +2878,35 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
     owned=owned+math.max(0,math.min(m[2],s.all-m[1]))
   end
   local held=math.min(plain,owned)
-  local reserved=storage.reserved(item)
-  local expansion=memory.get("storage_expansion")
-  if ownedExpansion and item=="chest" and expansion and key==storage.capacityFixtureKey(expansion) then
-    -- The expansion's own one-chest floor is available to this batch. Other
-    -- requests/ingredients and workshop output keep their existing floors.
-    reserved=math.max(0,reserved-1,storage.requestedOutstanding(item,true),storage.workshopReserved(item))
-    local balance=memory.get("storage_balance")
-    if balance and balance.item==item then reserved=math.max(reserved,balance.collected-balance.stored) end
+  local function requiredReserve()
+    local reserved=storage.reserved(item)
+    local expansion=memory.get("storage_expansion")
+    if ownedExpansion and item=="chest" and expansion and key==storage.capacityFixtureKey(expansion) then
+      reserved=math.max(0,reserved-1,storage.requestedOutstanding(item,true),storage.workshopReserved(item))
+      local balance=memory.get("storage_balance")
+      if balance and balance.item==item then reserved=math.max(reserved,balance.collected-balance.stored) end
+    end
+    return reserved
   end
+  local reserved=requiredReserve()
   local hold=math.max(0,reserved-held)
-  local usable,moved,skipped=math.max(0,math.min(all-floor,plain-math.max(plainFloor,held))),0,0
-  local category=storage.category(item)
-  for _,chest in ipairs(category and (usable<want or hold>0) and storage.chests(category) or {}) do
-    if usable+moved>=want and hold<=0 then break end
-    local view
-    if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)<=23 or approachContainer(chest.x,chest.y,chest.z) then
-      view=inspectBlock(chest.x,chest.y,chest.z)
+  local usable,moved=math.max(0,math.min(all-floor,plain-math.max(plainFloor,held))),0
+  if usable<want or hold>0 then
+    local function reservationStillHolds()
+      return requiredReserve()<=reserved
     end
-    if not view or not view.items then
-      skipped=skipped+1
-    else
-      for _,stack in ipairs(view.items) do
-        if stack.item==item then
-          if type(stack.custom)~="boolean" then return false,"stored "..item.." metadata is unavailable" end
-          local take=0
-          if not stack.custom then
-            local keep=math.min(hold,stack.count)
-            hold,take=hold-keep,math.max(0,math.min(want-usable-moved,stack.count-keep))
-          end
-          if take>0 then
-            local got,error=storage.transfer(chest,item,"withdraw",take,stack.slot)
-            moved=moved+got
-            if error then return false,error end
-          end
-        end
-      end
+    local function move(source,take,verify)
+      local ok,why=verify()
+      if not ok then return nil,why end
+      local got,error=storage.transfer(source,item,"withdraw",take.count,take.slot,nil,true)
+      if error then return nil,error end
+      moved=moved+got
+      return math.max(0,want-usable-moved)
     end
+    local remaining,why,uncovered=storage.withdrawLoadedOrdinary(item,math.max(0,want-usable),
+      hold,reservationStillHolds,move)
+    if remaining==nil then return false,why end
+    hold=uncovered
   end
   local before=plain
   seen,reason,plain,all=plainChestInventory(item)
@@ -2926,7 +2917,7 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
   usable=math.max(0,usable+moved-hold)
   remaining[item]=want+all-usable
   log("furnishing reuses "..moved.." stored "..item.."; usable "..usable.."/"..want..", reserved "..reserved..", held "..held..
-    ", receipt floor "..floor.."/plain "..plainFloor.." from "..s.all.."/"..s.plain..", kept carried "..(all-usable)..", unavailable sources "..skipped)
+    ", receipt floor "..floor.."/plain "..plainFloor.." from "..s.all.."/"..s.plain..", kept carried "..(all-usable))
   return true
 end
 

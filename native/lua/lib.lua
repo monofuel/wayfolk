@@ -4277,7 +4277,7 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
   if not supplies then return nil,reason end
   local connections={}
   for _,source in ipairs((supplies[item] or {}).chests or {}) do
-    if deficit<=0 then break end
+    if deficit<=0 and keep<=0 then break end
     local view
     if approachContainer(source.x,source.y,source.z) then view,reason=inspectBlock(source.x,source.y,source.z)
     else reason='cannot reach a chest containing '..crafting.label(item) end
@@ -4313,7 +4313,7 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
       end
     end
   end
-  return deficit,reason
+  return deficit,reason,keep
 end
 
 function storage.furnaceFuelUnits(item)
