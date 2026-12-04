@@ -25,7 +25,8 @@ local r={id=36,kind='pasture',status='working',target={x=0,y=64,z=0},exact=scena
 memory.set('requests',{{id=34,kind='mine_ore',status='blocked',count=4,retryClock=999999,target={x=-37,y=69,z=9}},r})
 memory.set('settlement',{schema=1,buildings={},roads={}})
 if scenario=='protected' then memory.set('settlement',{schema=1,buildings={human={state='built',footprint={x0=18,x1=38,z0=-15,z1=15}}},roads={}}) end
-storage.census=function(ordinary) assert(ordinary);return {oak_log={count=64}} end
+storage.loadedIngredients=function() return {oak_log={count=64}} end
+inspectInventory=function() return {items={}} end
 queries=0;regions=0;mutations=0
 regionBlocks=function(x0,y0,z0,x1,y1,z1)
  regions=regions+1

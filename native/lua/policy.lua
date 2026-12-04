@@ -1041,42 +1041,45 @@ end
 -- ordinary-slot withdrawals and its own durable material/delivery receipts.
 function pasture.prepare(request)
   if not tools.observe() then return false,"cannot inspect the carried pasture materials" end
-  for item,needed in pairs(pasture.remaining(request)) do
+  local materials=nativePastureMaterials(request.pasture)
+  local function retained(item)
+    return math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
+  end
+  for _,material in ipairs(materials) do
+    local item=material.item
     if not request.materials[item] then
       local plain=crafting.plainCount(item)
       if plain==nil then return false,"ordinary pasture material metadata is unavailable" end
-      request.materials[item]={needed=needed,used=0,baseline=math.min(plain,math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))),fetched=0}
+      request.materials[item]={needed=material.count,used=0,baseline=math.min(plain,retained(item)),fetched=0}
       saveRequest(request)
     end
   end
-  local supplies
-  for _,item in ipairs({request.pasture.wood.."_fence",request.pasture.wood.."_fence_gate","chest","wheat","wheat_seeds"}) do
+  for _,material in ipairs(materials) do
+    local item=material.item
     local m=request.materials[item]
     if not tools.observe() then return false,"cannot recheck the pasture materials" end
     local target=m.baseline+m.needed-m.used
     local have=crafting.plainCount(item)
     if have==nil then return false,"ordinary pasture material metadata is unavailable" end
-    local keep=math.max(0,math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))-have)
-    for _,chest in ipairs(storage.sources(storage.category(item) or 'inbox')) do
-      if have>=target then break end
-      local view=inspectBlock(chest.x,chest.y,chest.z)
-      if view and view.items then for _,stack in ipairs(view.items) do
-        if stack.item==item and stack.custom==false then
-          local retained=math.min(keep,stack.count);keep=keep-retained
-          local take=math.min(target-have,stack.count-retained)
-          if take>0 then
-            local moved,why=jobs.transfer('pasture_material',chest,item,'withdraw',take,stack.slot,{id=request.id,fetched=m.fetched or 0},nil,true)
-            if why or memory.get('__transfer') then return false,why or 'pasture material withdrawal is still pending' end
-            request=loadRequest(request.id);m=request.materials[item]
-            if not tools.observe() then return false,'cannot verify the pasture material withdrawal' end
-            have=crafting.plainCount(item)
-          end
-        elseif stack.item==item and type(stack.custom)~='boolean' then return false,'stored pasture material metadata is unavailable' end
-      end end
+    if have<target then
+      local reserve=retained(item)
+      local function move(source,take,verify)
+        local _,why=jobs.transfer('pasture_material',source,item,'withdraw',take.count,take.slot,
+          {id=request.id,fetched=m.fetched or 0},nil,true,verify)
+        if why or memory.get('__transfer') then return nil,why or 'pasture material withdrawal is still pending' end
+        request=loadRequest(request.id);m=request.materials[item]
+        have=tools.observe() and crafting.plainCount(item)
+        if type(have)~='number' then return nil,'cannot verify the pasture material withdrawal' end
+        return target-have
+      end
+      local remaining,why=storage.withdrawLoadedOrdinary(item,target-have,math.max(0,reserve-have),
+        function() return retained(item)<=reserve end,move)
+      if remaining==nil or remaining>0 and why then return false,why end
     end
     if have<target then
-      if item=='wheat' or item=='wheat_seeds' then return false,'need more ordinary shared '..crafting.label(item)..' for the pasture feed chest' end
-      if not supplies then supplies=storage.census(true) end
+      if item=='wheat' or item=='wheat_seeds' then return false,'need more ordinary '..crafting.label(item)..' for the pasture feed chest' end
+      local supplies,why=storage.loadedIngredients()
+      if not supplies then return false,why end
       request.materialCraft={item=item,count=target-have,delivered=0}
       saveRequest(request)
       local output=request.materialCraft
@@ -1086,7 +1089,7 @@ function pasture.prepare(request)
         function(remaining) reserveCraftInputs(request,output,remaining) end,request.id)
       if not ok then return false,why end
       if not tools.observe() or (crafting.plainCount(item) or 0)<target then return false,'the ordinary pasture fixture output is not confirmed' end
-      request.materialCraft=nil;saveRequest(request);supplies=nil
+      request.materialCraft=nil;saveRequest(request)
     end
     jobs.checkpoint({phase='preparing the pasture materials',item=item})
   end

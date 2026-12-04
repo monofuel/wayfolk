@@ -2616,7 +2616,7 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
   local names,available={},{}
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for item in pairs(supplies) do names[item]=true end
-  names[output.item]=nil
+  if output then names[output.item]=nil end
   for item in pairs(names) do
     local carried=crafting.plainCount(item)
     if carried==nil then return nil end
@@ -4515,15 +4515,7 @@ local function pastureOrder(id)
 end
 pasture.order=pastureOrder
 local function pastureSave(r) pasture.save(r) end
-local function pastureAir(n)
-  return n==nil or n=='air' or n=='snow' or n=='grass' or n=='fern' or n=='tall_grass' or n=='large_fern'
-end
-local function pastureGround(n) return n=='grass_block' or n=='dirt' or n=='podzol' end
-local function pastureInside(p,a,airlock)
-  if math.abs(a.y-p.y)>1.2 then return false end
-  if a.x>p.x-2.7 and a.x<p.x+3.7 and a.z>p.z-2.7 and a.z<p.z+3.7 then return true end
-  return airlock and a.x>p.x-1.7 and a.x<p.x+2.7 and a.z>p.z-7.7 and a.z<p.z-2.7
-end
+local pastureAir,pastureGround,pastureInside=nativePastureAir,nativePastureGround,nativePastureInside
 pasture.inside=pastureInside
 function pasture.stopHolding()
   local held=memory.get('pasture_luring')
@@ -4566,62 +4558,30 @@ function pasture.plan(r)
   r.siteSurvey[#r.siteSurvey+1]={x=center.x,y=math.floor(anchor.y)-1,z=center.z,candidateWindows=#sites}
   pastureSave(r)
   for _,s in ipairs(sites) do
-    local footprint={x0=s.x-4,x1=s.x+6,z0=s.z-9,z1=s.z+4,y0=s.y,y1=s.y+3}
+    local footprint=nativePastureFootprint(s)
     if not settlement.protected(footprint) then
       local site=Site.new()
-      if site:scan(footprint.x0,s.y,footprint.z0,footprint.x1,s.y+3,footprint.z1) then
-        local safe=true
-        for x=footprint.x0,footprint.x1 do for z=footprint.z0,footprint.z1 do
-          if not pastureGround(site:get(x,s.y,z)) then safe=false end
-          for y=s.y+1,s.y+3 do if not pastureAir(site:get(x,y,z)) then safe=false end end
-        end end
-        if safe then
-          local p={x=s.x,z=s.z,y=s.y+1,footprint=footprint,cells={},animals={},feed={wheat=0,wheat_seeds=0},innerGroup={},outerGroup={}}
-          local supplies=storage.census(true)
-          local species,score
-          for item,stock in pairs(supplies or {}) do
-            local wood=item:match('^(.-)_planks$') or item:match('^(.-)_log$')
-            if wood and ({oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,mangrove=true,cherry=true})[wood] then
-              local n=stock.count*(item:match('_log$') and 4 or 1)
-              if not score or n>score then species,score=wood,n end
-            end
-          end
-          if not species then return false,'need ordinary shared wood for the pasture fences and gates' end
-          p.wood=species
-          local function cell(x,z,item) p.cells[#p.cells+1]={x=x,y=p.y,z=z,item=item} end
-          for x=p.x-3,p.x+3 do for z=p.z-3,p.z+3 do
-            if (x==p.x-3 or x==p.x+3 or z==p.z-3 or z==p.z+3) and not (math.abs(x-p.x)<=1 and z==p.z-3) then cell(x,z,species..'_fence') end
-          end end
-          for z=p.z-8,p.z-4 do cell(p.x-2,z,species..'_fence');cell(p.x+2,z,species..'_fence') end
-          cell(p.x+5,p.z-4,'chest');p.chest=#p.cells
-          for _,barrier in ipairs({'inner','outer'}) do
-            local list=p[barrier..'Group']
-            for dx=-1,1 do
-              cell(p.x+dx,p.z-(barrier=='inner' and 3 or 8),species..'_fence_gate')
-              p.cells[#p.cells].barrier=barrier;list[#list+1]=#p.cells
-              if dx==0 then p[barrier]=#p.cells end
-            end
-          end
-          r.pasture=p;r.materials={}
-          local occupied={x0=p.x-3,x1=p.x+5,z0=p.z-8,z1=p.z+3,y0=s.y,y1=s.y+3}
-          local entry={id='pasture_'..r.id,purpose='shared cow, sheep and chicken pasture',state='planned',footprint=footprint,
-            entrance={x=p.x,y=p.y,z=p.z-9},pastureRequest=r.id}
-          entry.footprint=occupied
-          local registry=settlement.get();registry.buildings[entry.id]=entry;memory.set('settlement',registry)
-          r.buildingId=entry.id;pastureSave(r)
-          return true
-        end
+      if site:scan(footprint.x0,s.y,footprint.z0,footprint.x1,s.y+3,footprint.z1) and nativePastureTerrain(site.cells,s) then
+        local supplies,why=storage.loadedIngredients()
+        if not supplies then return false,why end
+        local available=crafting.requestBudget(r,nil,supplies)
+        if not available then return false,'cannot inspect the carried pasture materials' end
+        local p=nativePastureBlueprint(s,available)
+        if not p then return false,'need ordinary wood for the pasture fences and gates' end
+        local entry={id='pasture_'..r.id,purpose='shared cow, sheep and chicken pasture',state='planned',footprint=p.occupied,
+          entrance=p.entrance,pastureRequest=r.id}
+        p.occupied,p.entrance=nil,nil
+        p.animals,p.feed={},{wheat=0,wheat_seeds=0}
+        r.pasture,r.materials=p,{}
+        local registry=settlement.get();registry.buildings[entry.id]=entry;memory.set('settlement',registry)
+        r.buildingId=entry.id;pastureSave(r)
+        return true
       end
     end
     coroutine.yield()
   end
   end
   return false,'need a reachable level grassy site with room for the pen, safe airlock and feed chest, clear of existing builds and crops'
-end
-function pasture.remaining(r)
-  local wants={wheat=10,wheat_seeds=10}
-  for _,c in ipairs(r.pasture.cells) do wants[c.item]=(wants[c.item] or 0)+1 end
-  return wants
 end
 function pasture.resolvePlacement(pending)
   local r=pastureOrder(pending.id)

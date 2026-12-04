@@ -147,6 +147,20 @@ assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKno
 assert(nativeFoodReserveMet(130,128,2) and not nativeFoodReserveMet(128,128,2))
 assert(not nativeFoodReserveMet(nil,128,0) and nativeFoodReserveMet(nil,0,0))
 assert(not nativeCaneWorkReady(100,1100) and nativeCaneWorkReady(100,2000) and nativeCaneWorkReady(100))
+local penSite={x=-8,y=63,z=13}
+local pen=nativePastureBlueprint(penSite,{oak_fence=31,oak_fence_gate=6,spruce_planks=10})
+assert(pen.wood=='oak' and #pen.cells==38 and pen.cells[pen.chest].item=='chest')
+assert(pen.entrance.z==4 and pen.cells[pen.inner].z==10 and pen.cells[pen.outer].z==5)
+local penNeeds=nativePastureMaterials(pen)
+assert(penNeeds[1].count==31 and penNeeds[2].count==6 and penNeeds[3].count==1
+  and penNeeds[4].count==10 and penNeeds[5].count==10)
+assert(nativePastureInside(pen,{x=-8,y=64,z=6},true)
+  and not nativePastureInside(pen,{x=-8,y=64,z=6},false))
+local penBlocks,edge={},nativePastureFootprint(penSite)
+for x=edge.x0,edge.x1 do for z=edge.z0,edge.z1 do penBlocks[x..',63,'..z]='grass_block' end end
+assert(nativePastureTerrain(penBlocks,penSite))
+penBlocks['-8,64,10']='water'
+assert(not nativePastureTerrain(penBlocks,penSite) and not nativePastureBlueprint(penSite,{stick=10}))
 local oldKey='snapshot:30:dda12af67f862ad1'
 assert(nativeUpkeepResourceKey('Shared logs: 64; storage check')==oldKey and nativeUpkeepResourceKey(oldKey)==oldKey)
 local pending={direction='deposit',count=4,beforeHave=5}
