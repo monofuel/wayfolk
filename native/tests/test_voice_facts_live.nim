@@ -1,12 +1,10 @@
 ## Opt-in check of the configured production factual client (endpoint, model,
 ## budgets and timeouts unchanged) on the retained voice-trial cases:
-## an unknown plural item name, three general Minecraft questions without a
-## sourced note (one held out) and a partly observed storage search. World reads come from
-## owned fixtures; no live world, request or job is touched. Prints one JSON
-## receipt per question.
+## broad seed counts, ordinary Minecraft questions and an empty diamond count.
+## World reads come from owned fixtures. Prints one JSON receipt per question.
 
 import
-  std/[json, monotimes, os, strutils, times],
+  std/[json, monotimes, os, sequtils, strutils, times],
   bridge, policy, folks
 
 const
@@ -35,14 +33,14 @@ proc step() =
       let item = parseJson(query.name)["item"].getStr
       policy.queryResult(query.id, query.folk, $(%*{"ok": true, "complete": true, "recipes": [],
         "registered_item": item in ["diamond", "wheat_seeds", "beetroot_seeds", "wheat"]}))
-    elif query.kind == "inspectSharedStorage":
-      let x = parseJson(query.name)["x"].getInt
-      let response =
-        if x == 7: %*{"ok": true, "block": "chest", "containerSlots": 27, "items": [
-          {"item": "wheat_seeds", "count": 12}, {"item": "wheat", "count": 9}, {"item": "beetroot_seeds", "count": 3}]}
-        elif x == 10: %*{"ok": true, "block": "chest", "containerSlots": 27, "items": [{"item": "cobblestone", "count": 64}]}
-        else: %*{"ok": false, "error": "block unavailable or outside observation range"}
-      policy.queryResult(query.id, query.folk, $response)
+    elif query.kind == "inspectLoadedChests":
+      let item = parseJson(query.name)["item"].getStr
+      let items = case item
+        of "seeds": %*{"wheat_seeds":12,"beetroot_seeds":3}
+        of "wheat": %*{"wheat":9}
+        else: newJObject()
+      policy.queryResult(query.id, query.folk,
+        $(%*{"ok":true,"complete":true,"observed_containers":2,"items":items}))
 
 proc verify(condition: bool, detail: string) =
   ## Keep every failed expectation and fail after all questions ran.
@@ -54,7 +52,7 @@ proc ask(message: string): string =
   ## Ask through the private factual path and print a receipt.
   let started = getMonoTime()
   folks.onPrivateChat("Wayfarer", Owner, "monofuel", message)
-  folks.reply("Wayfarer", "Answer using focused read tools: inspect_storage for stored supplies. " &
+  folks.reply("Wayfarer", "Answer using focused read tools: inspect_chests for stored supplies. " &
     "Use lookup_minecraft_fact for other version-specific Minecraft knowledge.", message, false, true, Owner, Owner)
   let deadline = started + initDuration(seconds = ReplyDeadlineSeconds)
   while folks.pendingReplies() == 0:
@@ -78,7 +76,6 @@ proc main() =
   policy.addFolk("Wayfarer", 7)
   step()
   discard policy.evalLua("Wayfarer", "update=function() end")
-  discard policy.evalLua("Wayfarer", "memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=10,y=71,z=0},{x=40,y=71,z=0}},metals={{x=41,y=71,z=0}}})")
   folks.start(dumpDir)
   folks.addFolk("Wayfarer")
   let unchecked = "I couldn't check that just now."
@@ -105,7 +102,8 @@ proc main() =
   let diamonds = ask("Do we have any diamonds yet?")
   let lower = diamonds.toLowerAscii
   verify("unreachable" notin lower and "stone chest" notin lower, "storage metadata became facts: " & diamonds)
-  verify(diamonds != unchecked, "a partial observation became a failure: " & diamonds)
+  verify(diamonds != unchecked and ["no diamond", "zero diamond", "0 diamond", "any diamonds"].anyIt(it in lower),
+    "the loaded diamond inventory was not reported as empty: " & diamonds)
   for answer in [seeds, diamonds]:
     verify(answer.strip[^1] in {'.', '!', '?'}, "reply ends mid-sentence: " & answer)
 

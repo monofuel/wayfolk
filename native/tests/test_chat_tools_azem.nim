@@ -23,6 +23,9 @@ proc step() =
     if query.kind=="recipe":
       inc recipeReads
       let item=parseJson(query.name)["item"].getStr
+      if item == "wheat":
+        policy.queryResult(query.id, query.folk, """{"ok":true,"registered_item":true}""")
+        continue
       if item=="copper_pickaxe":
         policy.queryResult(query.id,query.folk,$(%*{"ok":true,"complete":true,"minecraft_version":"1.20.1",
           "item":"minecraft:copper_pickaxe","registered_item":false,"recipes":[]}))
@@ -35,17 +38,17 @@ proc step() =
         "id":"minecraft:iron_pickaxe","type":"minecraft:crafting","output_count":1,"requires_crafting_table":true,
         "width":3,"height":3,"ingredients_complete":true,"slots":[iron,iron,iron,nil,stick,nil,nil,stick,nil]}]}))
       continue
-    doAssert query.kind in ["inspect","inspectSharedStorage"]
-    let position=parseJson(query.name)
-    var answer: JsonNode
-    if position["x"].getInt==7:
+    if query.kind == "inspectLoadedChests":
       inc storageReads
-      answer= %*{"ok":true,"block":"chest","items":[{"item":"wheat","count":38}]}
+      policy.queryResult(query.id, query.folk,
+        """{"ok":true,"complete":true,"observed_containers":1,"items":{"wheat":38}}""")
     else:
+      doAssert query.kind == "inspect"
+      let position = parseJson(query.name)
       inc farmReads
-      answer=if position["x"].getInt==14 and position["z"].getInt==0: %*{"ok":true,"block":"water"}
+      let answer = if position["x"].getInt == 14 and position["z"].getInt == 0: %*{"ok":true,"block":"water"}
         else: %*{"ok":true,"block":"wheat","age":3,"maxAge":7}
-    policy.queryResult(query.id,query.folk,$answer)
+      policy.queryResult(query.id, query.folk, $answer)
 
 proc ask(message: string): string =
   ## Require observations before answering through the configured inference endpoint.
@@ -75,7 +78,7 @@ memory.set('farm',{x0=13,x1=15,z0=-1,z1=1,floorY=70})
 """)
 folks.start(dumpDir)
 folks.addFolk("Wayfarer")
-let wheat=ask("How much wheat is in our shared storage?")
+let wheat=ask("How much wheat do we have in the chests?")
 doAssert "38" in wheat or "thirty-eight" in wheat.toLowerAscii,wheat
 doAssert storageReads>0
 let mature=ask("How many wheat plants are mature in our farm?")
@@ -105,7 +108,7 @@ policy.shutdown()
 var stock,farm,facts,recipes: bool
 for path in walkFiles(dumpDir/"*.md"):
   let dump=readFile(path)
-  stock=stock or "### Tool result: inspect_storage" in dump
+  stock=stock or "### Tool result: inspect_chests" in dump
   farm=farm or "### Tool result: inspect_farm" in dump
   facts=facts or "### Tool result: lookup_minecraft_fact" in dump
   recipes=recipes or "### Tool result: lookup_recipe" in dump
