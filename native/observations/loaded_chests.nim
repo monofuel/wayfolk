@@ -42,6 +42,15 @@ type
     item, error: string
     counts: Option[ItemCounts]
 
+  LoadedStockKind = enum
+    successfulStock, stockFailure, registryFailure
+
+  LoadedStockAnswer* = object
+    case kind: LoadedStockKind
+    of successfulStock: stock: ChestStock
+    of stockFailure: failure: ChestStockFailure
+    of registryFailure: registry: ChestRegistryFailure
+
 proc dumpHook(text: var string, stock: ChestStock) =
   ## Keep absent breakdowns out of count replies and emit null for a partial total.
   text.dumpPresent(stock, ["counts"])
@@ -93,9 +102,22 @@ proc loadedStock(snapshot: LoadedChestSnapshot, wanted: string, tick: int64, reg
     item: wanted, minecraft_version: "1.20.1", known_counts_scope: "all loaded server chests",
     known_counts: totals, item_breakdown: breakdown, counts: (if complete: some(totals) else: none(ItemCounts)))
 
-proc loadedStockWire*(read: LoadedChestRead, validateItem: bool, tick: int64): string =
-  ## Serialize the exact observation for chat and developer MCP callers.
+proc loadedStockAnswer*(read: LoadedChestRead, validateItem: bool, tick: int64): LoadedStockAnswer =
+  ## Preserve actual totals or the precise source of an unavailable stock read.
   if validateItem and (not read.registry.ok or read.registry.registered_item.isNone):
-    return toJson(ChestRegistryFailure(item: read.item, error: "item registry validation is unavailable"))
+    return LoadedStockAnswer(kind: registryFailure,
+      registry: ChestRegistryFailure(item: read.item, error: "item registry validation is unavailable"))
   let response = loadedStock(read.inventories, read.item, tick, read.registry.registered_item.get(not validateItem))
-  if response.stock.ok: toJson(response.stock) else: toJson(response.failure)
+  if response.stock.ok: LoadedStockAnswer(kind: successfulStock, stock: response.stock)
+  else: LoadedStockAnswer(kind: stockFailure, failure: response.failure)
+
+proc usable*(answer: LoadedStockAnswer): bool =
+  ## A count or a definitive invalid item is usable as evidence.
+  answer.kind == successfulStock or (answer.kind == stockFailure and answer.failure.invalid_query.get(false))
+
+proc dumpHook*(wire: var string, answer: LoadedStockAnswer) =
+  ## Emit the established response shape for each answer kind.
+  case answer.kind
+  of successfulStock: wire.dumpHook(answer.stock)
+  of stockFailure: wire.dumpHook(answer.failure)
+  of registryFailure: wire.dumpHook(answer.registry)

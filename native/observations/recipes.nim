@@ -36,7 +36,7 @@ type
     layout_symbols: Option[seq[string]]
 
   RecipeRead* = object
-    ok: bool
+    ok*: bool
     complete, remainders_reported, registered_item, building_block: Option[bool]
     item, source, scope, minecraft_version, error: Option[string]
     fuels: Option[Table[string, int]]
@@ -72,7 +72,7 @@ proc dumpHook(text: var string, header: ConstraintHeader) =
   ## Emit just the named item or tag field.
   text.dumpPresent(header)
 
-proc dumpHook(text: var string, constraint: Constraint) =
+proc dumpHook(text: var string, constraint: Constraint) {.gcsafe.} =
   ## Keep empty cells null and serialize each constraint in Minecraft's vocabulary.
   if constraint == nil:
     text.add "null"
@@ -91,7 +91,7 @@ proc dumpHook(text: var string, recipe: RecipeDetail) =
   ## Omit the internal slots and layout fields that were not requested.
   text.dumpPresent(recipe)
 
-proc dumpHook(text: var string, read: RecipeRead) =
+proc dumpHook*(text: var string, read: RecipeRead) =
   ## Preserve absent optional adapter fields on the way to the consumer.
   text.dumpPresent(read)
 
@@ -177,17 +177,17 @@ proc displayRecipe(recipe: var RecipeDetail, includeLayout: bool) =
   recipe.layout_rows = some(rows)
   if '?' notin used: recipe.layout_symbols = some(symbols)
 
-proc recipeWire*(read: RecipeRead, includeLayout: bool, tick: int64): string =
+proc recipeAnswer*(read: RecipeRead, includeLayout: bool, tick: int64): RecipeRead =
   ## Return the explicit ingredient counts and any requested table layout.
   if not read.ok:
-    return toJson(RecipeRead(complete: some(false), error: some("recipe data is unavailable")))
+    return RecipeRead(complete: some(false), error: some("recipe data is unavailable"))
   if read.recipes.isNone: raise newException(ValueError, "invalid recipe observation")
   var view = read
   view.observed_at_tick = some(tick)
   view.layout_requested = some(includeLayout)
   view.ingredient_counts_per_operation = some(true)
   for recipe in view.recipes.get().mitems: recipe.displayRecipe(includeLayout)
-  toJson(view)
+  view
 
 proc decodeRecipeRead*(encoded: string): RecipeRead =
   ## Decode a recipe reply when it arrives from Minecraft.

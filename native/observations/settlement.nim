@@ -106,6 +106,10 @@ proc dumpHook(text: var string, farm: FarmFootprint) =
   ## A recorded torch position is optional for an existing farm.
   text.dumpPresent(farm)
 
+proc dumpHook*(text: var string, read: SettlementRead) =
+  ## Keep the nulls and optional fields from the established settlement response.
+  text.dumpPresent(read, ["storage", "shared_storage", "drop_off", "farm"])
+
 proc settlementRead*(memory: JsonNode, recipient: string): SettlementRead =
   ## Decode fixed saved fields and keep unfinished requests separate from completed places.
   let memo = fromJson($memory, SettlementMemory)
@@ -152,8 +156,7 @@ proc settlementRead*(memory: JsonNode, recipient: string): SettlementRead =
         status: order.status, requested_chests: order.count, placed_chest_blocks: blocks,
         verified_container_slots: capacities, blocker: order.error, requested_text: description)
 
-proc settlementWire*(read: SettlementRead, tick: int64): string =
-  ## Encode the recorded settlement state at the observed tick.
-  var read = read
-  read.observed_at_tick = tick
-  toJson(read)
+proc settlementAnswer*(read: SettlementRead, tick: int64): SettlementRead =
+  ## Set the observed tick on the recorded settlement state.
+  result = read
+  result.observed_at_tick = tick

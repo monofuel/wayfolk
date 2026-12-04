@@ -1,7 +1,8 @@
 import
-  std/[json, monotimes, options, os],
+  std/[monotimes, options, os],
   jsony,
-  game_actions, minecraftfacts, modelwire
+  game_actions, minecraftfacts, modelwire,
+  observations/outcomes
 
 type
   ToolRequest* = object
@@ -13,7 +14,7 @@ type
     action*: Option[GameAction]
   ToolResult = object
     id, generation: int
-    text: string
+    observation: Option[ReadOutcome]
     action: Option[ActionReceipt]
 
 const
@@ -86,15 +87,10 @@ proc poll*(): seq[ToolRequest] =
     if not item.dataAvailable: break
     result.add item.msg
 
-proc respond*(request: ToolRequest, text: string) =
-  ## Deliver a serialized observation within the existing result size bound.
+proc respond*(request: ToolRequest, observation: ReadOutcome) =
+  ## Deliver the game observation without serializing it through the worker mailbox.
   if not opened: return
-  results.send(ToolResult(id:request.id,generation:request.generation,
-    text:if text.len<=MaxToolResultBytes:text else: $(%*{"ok":false,"error":"observation exceeds result size limit"})))
-
-proc respond*(request: ToolRequest, value: JsonNode) =
-  ## Deliver the value supplied by a dynamic tool.
-  respond(request, $value)
+  results.send(ToolResult(id: request.id, generation: request.generation, observation: some(observation)))
 
 proc respond*(request: ToolRequest, action: ActionReceipt) =
   ## Return an action receipt across the worker mailbox as a typed value.
@@ -115,13 +111,19 @@ proc waitForTool(request: sink ToolRequest, exchangeDeadline: int64): ToolResult
     sleep(2)
 
 proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
-    recipient = ""): JsonNode =
-  ## Read a dynamic observation supplied by one of the world tools.
-  if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
+    recipient = ""): ReadOutcome =
+  ## Read the typed observation supplied by the original world tool.
+  if arguments.len > 4096: return failedRead("tool arguments exceed size limit", none(bool))
   let receipt = waitForTool(ToolRequest(folk: folk, name: name, arguments: arguments,
     generation: generation, recipient: recipient), exchangeDeadline)
-  if receipt.text != "": return fromJson(receipt.text, JsonNode)
-  %*{"ok":false,"error":"the game did not return an observation in time","complete":false}
+  receipt.observation.get(failedRead("the game did not return an observation in time"))
+
+proc observationWire*(observation: var ReadOutcome): string =
+  ## Serialize for the model and retain the established bound on the outgoing result.
+  result = toJson(observation)
+  if result.len > MaxToolResultBytes:
+    observation = failedRead("observation exceeds result size limit", none(bool))
+    result = toJson(observation)
 
 proc perform*(folk: string, action: GameAction, generation: int,
     recipient, turnKey: string): ActionReceipt =

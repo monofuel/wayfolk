@@ -4,7 +4,7 @@ import
   std/[json, locks, monotimes, options, sequtils, tables],
   jsony,
   ../[chattools, game_actions, observations, ownership, policy_state],
-  ../observations/developer_signals,
+  ../observations/[developer_signals, outcomes],
   ./[actors, exact_transfer_reply, game_view, logging, world_queries]
 
 var
@@ -68,9 +68,9 @@ proc devSignals*(): string =
     signals[name] = snapshotSignals(folk.memory, folk.lastError)
   toJson(signals)
 
-proc observationReply(request: ToolRequest, value: string) =
-  ## Deliver the same encoded observation to the developer or conversation.
-  if request.id < 0: devResults[request.id] = value
+proc observationReply(request: ToolRequest, value: ReadOutcome) =
+  ## Encode at the developer boundary or keep the observation typed for chat.
+  if request.id < 0: devResults[request.id] = toJson(value)
   else: chattools.respond(request, value)
 
 proc processChatTools*() =
@@ -89,14 +89,14 @@ proc processChatTools*() =
         continue
       if world==nil or folk.slot==0: raise newException(ValueError,"a current world snapshot is unavailable")
       let observation=beginObservation(request,folk.memory,observedActor(folk),tickNow)
-      if observation.queries.len==0: chattools.respond(request,finishObservation(observation,tickNow))
+      if observation.queries.len==0: observationReply(request, completeObservation(observation, tickNow))
       else: chatObservations.add observation
     except CatchableError as error:
       log("chat tool failed: " & error.msg & "\n" & error.getStackTrace())
       if request.action.isSome:
         chattools.respond(request, ActionReceipt(error: some(error.msg), complete: some(false)))
       else:
-        chattools.respond(request, observationFailureWire(error.msg))
+        observationReply(request, failedRead(error.msg))
   var dispatched=0
   var remaining: seq[Observation]
   for observation in chatObservations:
@@ -113,10 +113,10 @@ proc processChatTools*() =
         worldRequests.keepItIf(it.id notin discardIds)
       continue
     if observation.cursor==observation.queries.len and observation.waiting==0:
-      try: observationReply(observation.request,finishObservation(observation,tickNow))
+      try: observationReply(observation.request, completeObservation(observation, tickNow))
       except CatchableError as error:
         log("chat observation failed: " & error.msg & "\n" & error.getStackTrace())
-        observationReply(observation.request, observationFailureWire(error.msg))
+        observationReply(observation.request, failedRead(error.msg))
       continue
     while observation.cursor<observation.queries.len and dispatched<4 and worldRequests.len<64:
       let id=nextQueryId

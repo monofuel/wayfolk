@@ -86,7 +86,7 @@ type
     transfer: Option[Transfer]
 
   ActorStatus* = object
-    ok: bool
+    ok*: bool
     observed_at_tick: int64
     minecraft_version, name, identity: string
     position: Option[ActorPosition]
@@ -133,7 +133,7 @@ proc dumpHook(text: var string, survival: Survival) =
   ## Preserve only the supplied survival readings.
   text.dumpPresent(survival)
 
-proc dumpHook(text: var string, status: ActorStatus) =
+proc dumpHook*(text: var string, status: ActorStatus) =
   ## Keep the existing nulls for unsupported or unavailable status fields.
   text.dumpPresent(status, ["position", "survival_blocker", "mode", "job", "phase", "chore",
     "last_chore", "upkeep_status", "last_chore_result", "navigation_blocker"])
@@ -201,8 +201,19 @@ proc actorStatus*(memory: JsonNode, snapshot: ActorSnapshot, folk, recipient: st
       result.crafting_routines.add Routine(name: skill.name, scope: skill.scope, source: skill.source,
         outputs: skill.outputs, successful_runs: skill.successes)
 
-proc actorStatusWire*(status: ActorStatus, tick: int64): string =
-  ## Encode the status for both the model and the developer interface.
-  var status = status
-  status.observed_at_tick = tick
-  toJson(status)
+proc actorStatusAnswer*(status: ActorStatus, tick: int64): ActorStatus =
+  ## Carry the observed tick along with the same typed inventory and work view.
+  result = status
+  result.observed_at_tick = tick
+
+proc sameWork*(before, after: ActorStatus): bool =
+  ## Compare task receipts and chat progress, ignoring position and waiting ticks.
+  if before.mode != after.mode or before.job != after.job or before.chore != after.chore or
+      before.pending_interpretations.len != after.pending_interpretations.len:
+    return false
+  for index, older in before.pending_interpretations:
+    let newer = after.pending_interpretations[index]
+    if (older.key, older.phase, older.accepted, older.automatic_retry) !=
+        (newer.key, newer.phase, newer.accepted, newer.automatic_retry):
+      return false
+  toJson(before.requests) == toJson(after.requests)

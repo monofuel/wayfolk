@@ -4,7 +4,7 @@
 import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
-  agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
+  agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, memories, navigation,
   ownership, policy_state, remote_lua_wire, remote_wire, remoteplan,
   policy/[actor_actions, actors, building_history, conversation_api, game_view, logging, lua_memory, memory_store,
     observation_dispatch, world_queries]

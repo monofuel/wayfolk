@@ -4,6 +4,7 @@ import
   std/[json, monotimes, options, os, sequtils, strutils, tables],
   jsony, openai_leap, openai_leap/tokenstreams,
   ../[chattools, game_actions, memories, memory_tool_wire, minecraftfacts, modelconfig, modelwire],
+  ../observations/[actor_status, outcomes],
   state
 
 type
@@ -56,20 +57,6 @@ proc writeChatDump*(path, content: string) =
     moveFile(path & ".tmp",path)
   except CatchableError as error:
     stderr.writeLine("Wayfolk chat dump failed: " & error.msg & "\n" & error.getStackTrace())
-
-proc workState(observation: JsonNode): JsonNode =
-  ## Compare work identity and receipts without treating walking ticks as new work.
-  result=newJObject()
-  for key in ["mode","job","chore","requests"]:
-    if observation.hasKey(key): result[key]=observation[key].copy()
-  let pending=newJArray()
-  if observation.hasKey("pending_interpretations"):
-    for chat in observation["pending_interpretations"]:
-      let entry=newJObject()
-      for key in ["key","phase","accepted","automatic_retry"]:
-        if chat.hasKey(key): entry[key]=chat[key].copy()
-      pending.add entry
-  result["pending_interpretations"]=pending
 
 proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): FunctionTool =
   ## Advertise only actions the current game adapter can execute.
@@ -144,7 +131,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var gameActionSubmitted=false
   var gameReply=""
   var emptyRetried=false
-  var selfObservation: JsonNode
+  var selfObservation: ActorStatus
 
   var selfOutputIndex= -1
   for round in 0..<MaxToolRounds:
@@ -219,16 +206,17 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         result="I couldn't check that just now."
         writeChatDump(path,transcript & "\n## Chat text\n\n" & result & "\n")
         return
-      if not selfObservation.isNil:
-        let fresh=chattools.observe(job.folk,"inspect_self","{}",job.generation,recipient=job.recipient)
-        if not fresh{"ok"}.getBool:
+      if selfOutputIndex >= 0:
+        var fresh = chattools.observe(job.folk, "inspect_self", "{}", job.generation, recipient=job.recipient)
+        let freshWire = observationWire(fresh)
+        if fresh.kind != readSelf or not fresh.usable():
           result="I couldn't refresh that information just now."
-          writeChatDump(path,transcript & "\n## Activity refresh failed\n\n```json\n" & fresh.pretty & "\n```\n\n## Chat text\n\n" & result & "\n")
+          writeChatDump(path,transcript & "\n## Activity refresh failed\n\n```json\n" & freshWire & "\n```\n\n## Chat text\n\n" & result & "\n")
           return
-        if workState(fresh)!=workState(selfObservation):
-          selfObservation=fresh
-          body.input.get()[selfOutputIndex].output = some($fresh)
-          transcript.add "\n## Activity changed while answering\n\n```json\n" & fresh.pretty & "\n```\n"
+        if not sameWork(selfObservation, fresh.self):
+          selfObservation = fresh.self
+          body.input.get()[selfOutputIndex].output = some(freshWire)
+          transcript.add "\n## Activity changed while answering\n\n```json\n" & freshWire & "\n```\n"
           if round<MaxToolRounds-1:
             writeChatDump(path,transcript)
             continue
@@ -271,18 +259,18 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     for call in toolCalls:
       inc calls
       let toolStarted=getMonoTime().ticks
-      var observation: JsonNode
+      var observation: ReadOutcome
       var reference: Option[MinecraftReference]
       var memoryReply: Option[MemoryReply]
       var actionReply: Option[ActionReceipt]
       try:
         if calls>MaxToolCalls:
-          observation= %*{"ok":false,"error":"chat tool call limit reached"}
+          observation = failedRead("chat tool call limit reached", none(bool))
         elif not tools.anyIt(it.name == call.name):
-          observation= %*{"ok":false,"error":"this tool was not offered"}
+          observation = failedRead("this tool was not offered", none(bool))
         elif call.name=="game_action" and agentActions.len > 0:
           if gameActionSubmitted or toolCalls.len!=1:
-            observation= %*{"ok":false,"error":"one game action per turn; send it on its own"}
+            observation = failedRead("one game action per turn; send it on its own", none(bool))
           else:
             gameActionSubmitted=true
             let action=validateAction(call.arguments, agentActions, job.actionSlots)
@@ -294,9 +282,9 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
             gameReply = cleanReply(receipt.policy_reply.get(""))
             actionReply = some(receipt)
         elif job.memoryOnly and call.name notin ["recall_memory","remember_fact","forget_fact"]:
-          observation= %*{"ok":false,"error":"world tools are unavailable here; only memory tools exist"}
+          observation = failedRead("world tools are unavailable here; only memory tools exist", none(bool))
         elif job.referenceOnly and call.name!=LookupToolName:
-          observation= %*{"ok":false,"error":"only the bundled Minecraft reference is available here"}
+          observation = failedRead("only the bundled Minecraft reference is available here", none(bool))
         elif call.name==LookupToolName:
           reference = some(lookupArguments(call.arguments))
         elif call.name in ["recall_memory","remember_fact","forget_fact"]:
@@ -307,28 +295,28 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
             recipient=job.recipient)
       except CatchableError as error:
-        observation= %*{"ok":false,"complete":false,"error":error.msg}
+        observation = failedRead(error.msg)
       let encoded =
         if reference.isSome: toJson(reference.get())
         elif memoryReply.isSome: toJson(memoryReply.get())
         elif actionReply.isSome: toJson(actionReply.get())
-        else: $observation
+        else: observationWire(observation)
       let output = ConversationItem(`type`: "function_call_output", call_id: some(call.callId), output: some(encoded))
       body.input.get().add output
       evidence.add output
-      if call.name=="inspect_self" and observation{"ok"}.getBool:
-        selfObservation=observation
+      if observation.kind == readSelf and observation.usable():
+        selfObservation = observation.self
         selfOutputIndex = body.input.get().high
       let usable =
         if reference.isSome: reference.get().ok
         elif memoryReply.isSome: true
         elif actionReply.isSome: actionReply.get().ok
-        else: observation{"ok"}.getBool or observation{"invalid_query"}.getBool
+        else: observation.usable()
       if usable: answered=true
       if call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
         worldAttempted=true
         if usable: worldAnswered=true
-      let display = if reference.isSome or memoryReply.isSome or actionReply.isSome: encoded else: observation.pretty
+      let display = if reference.isSome or memoryReply.isSome or actionReply.isSome: encoded else: parseJson(encoded).pretty
       transcript.add "\n### Tool result: " & call.name & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & display & "\n```\n"
     body.tool_choice = some(%"auto")
     writeChatDump(path,transcript)

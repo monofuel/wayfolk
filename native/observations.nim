@@ -4,17 +4,13 @@ import
   std/[json, options, strutils],
   jsony,
   chattools,
-  observations/[actor_status, arguments, farms, loaded_chests, queries, recipes, settlement, villagers]
+  observations/[actor_status, arguments, farms, loaded_chests, outcomes, queries, recipes, settlement, villagers]
 
 export actor_status, queries
 
 type
   ObservationKind = enum
     obStock, obFarm, obRecipe, obVillagers, obSelf, obSettlement
-
-  ObservationFailure = object
-    ok, complete: bool
-    error: string
 
   Observation* = ref object
     request*: ToolRequest
@@ -125,14 +121,20 @@ proc recordInvalidAnswer*(observation: Observation, index: int) =
 
 proc observationFailureWire*(detail: string): string =
   ## Encode a failed observation consistently for conversations and developer tools.
-  toJson(ObservationFailure(error: detail))
+  toJson(failedRead(detail))
+
+proc completeObservation*(observation: Observation, tick: int64): ReadOutcome =
+  ## Capture the completed game answer as the type selected by the original tool.
+  case observation.kind
+  of obStock:
+    ReadOutcome(kind: readStock, stock: loadedStockAnswer(observation.stock, observation.itemValidation, tick))
+  of obFarm: ReadOutcome(kind: readFarm, farm: farmAnswer(observation.farm, tick))
+  of obRecipe:
+    ReadOutcome(kind: readRecipe, recipe: recipeAnswer(observation.recipe, observation.includeLayout, tick))
+  of obVillagers: ReadOutcome(kind: readVillagers, villagers: villagerAnswer(observation.villagers, tick))
+  of obSelf: ReadOutcome(kind: readSelf, self: actorStatusAnswer(observation.self, tick))
+  of obSettlement: ReadOutcome(kind: readSettlement, settlement: settlementAnswer(observation.settlement, tick))
 
 proc finishObservation*(observation: Observation, tick: int64): string =
-  ## Return the completed observation to the model or developer interface.
-  case observation.kind
-  of obStock: loadedStockWire(observation.stock, observation.itemValidation, tick)
-  of obFarm: farmWire(observation.farm, tick)
-  of obRecipe: recipeWire(observation.recipe, observation.includeLayout, tick)
-  of obVillagers: villagerWire(observation.villagers, tick)
-  of obSelf: actorStatusWire(observation.self, tick)
-  of obSettlement: settlementWire(observation.settlement, tick)
+  ## Serialize the completed observation at the developer boundary.
+  toJson(completeObservation(observation, tick))

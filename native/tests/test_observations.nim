@@ -20,6 +20,15 @@ proc finishObservation(observation: Observation, tick: int64): JsonNode =
   ## Assert the returned wire contract without adapting the production result.
   parseJson(observations.finishObservation(observation, tick))
 
+block workRefresh:
+  let saved = %*{"mode":"stay","requests":[{"id":4,"kind":"wood","status":"working"}],
+    "pending_chats":[{"key":"turn","at":90,"stage":"action"}]}
+  let older = actorStatus(saved, ActorSnapshot(), "Wayfarer", "", 100)
+  let moved = fromJson("""{"position":{"x":18,"y":64,"z":-7}}""", ActorSnapshot)
+  doAssert sameWork(older, actorStatus(saved, moved, "Wayfarer", "", 110))
+  saved["requests"][0]["status"] = %"done"
+  doAssert not sameWork(older, actorStatus(saved, moved, "Wayfarer", "", 110))
+
 block referenceResponseWire:
   let found = parseJson(toJson(lookupArguments("""{"query":"How do I make a Nether portal?"}""")))
   doAssert found["known"].getBool and found["minecraft_version"].getStr == "1.20.1"

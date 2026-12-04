@@ -53,6 +53,11 @@ type
     observed_at_tick: int64
     error: string
 
+  FarmAnswer* = object
+    case usable*: bool
+    of true: stock: FarmStock
+    of false: missing: MissingFarm
+
 proc dumpHook*(wire: var string, root: CaneRoot) =
   ## Preserve the coordinates actually recorded for the cane or its water.
   wire.dumpPresent(root)
@@ -116,10 +121,11 @@ proc readCane(read: FarmRead): CaneStock =
     result.upper_blocks = some(result.known_upper_blocks)
     result.harvestable_stalks = some(harvestable)
 
-proc farmWire*(read: FarmRead, tick: int64): string =
+proc farmAnswer*(read: FarmRead, tick: int64): FarmAnswer =
   ## Distinguish known crop counts from incomplete observations.
   if read.answers.len == 0:
-    return toJson(MissingFarm(observed_at_tick: tick, error: "no farm or cane patch is remembered"))
+    return FarmAnswer(usable: false,
+      missing: MissingFarm(observed_at_tick: tick, error: "no farm or cane patch is remembered"))
   var stock = FarmStock(ok: true, complete: true, observed_at_tick: tick, minecraft_version: "1.20.1",
     wheat_remembered: read.wheatPlots > 0, wheat_plots: read.wheatPlots,
     cane_remembered: read.wheatCells < read.answers.len, sugar_cane: read.readCane())
@@ -139,4 +145,9 @@ proc farmWire*(read: FarmRead, tick: int64): string =
   if stock.complete and stock.wheat_remembered:
     stock.planted_wheat = some(stock.known_planted_wheat)
     stock.mature_wheat = some(stock.known_mature_wheat)
-  toJson(stock)
+  FarmAnswer(usable: true, stock: stock)
+
+proc dumpHook*(wire: var string, answer: FarmAnswer) =
+  ## Publish the farm at the time of the read without adding unavailable counts.
+  if answer.usable: wire.dumpHook(answer.stock)
+  else: wire.dumpHook(answer.missing)

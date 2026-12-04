@@ -26,7 +26,7 @@ type
     out_of_stock: bool
 
   VillagerRead* = object
-    ok: bool
+    ok*: bool
     complete, truncated, offers_known: Option[bool]
     radius: Option[int]
     scope, dimension, offers_reason, error: Option[string]
@@ -42,16 +42,16 @@ proc dumpHook(text: var string, stack: TradeStack) =
   ## Emit wear only when supplied for a damageable item.
   text.dumpPresent(stack)
 
-proc dumpHook(text: var string, read: VillagerRead) =
+proc dumpHook*(text: var string, read: VillagerRead) =
   ## An unavailable population or shop remains explicitly unknown.
   text.dumpPresent(read, ["villagers", "offers"])
 
-proc villagerWire*(read: VillagerRead, tick: int64): string =
+proc villagerAnswer*(read: VillagerRead, tick: int64): VillagerRead =
   ## Distinguish a complete visible group from a failed or truncated query.
   if not read.ok or read.villagers.isNone or read.truncated.isNone or read.offers_known.isNone:
-    return toJson(VillagerRead(complete: some(false), offers_known: some(false),
-      error: some("villager observations are unavailable")))
+    return VillagerRead(complete: some(false), offers_known: some(false),
+      error: some("villager observations are unavailable"))
   var observed = read
   observed.complete = some(not read.truncated.get())
   observed.observed_at_tick = some(tick)
-  toJson(observed)
+  observed

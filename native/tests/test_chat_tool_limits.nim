@@ -1,11 +1,12 @@
 import
   std/[json, monotimes, net, os, strutils, times],
-  folks, chattools
+  folks, chattools,
+  observations/[actor_status, outcomes]
 
 var ports: Channel[int]
 
 proc fakeModel(mode: int) {.thread.} =
-  ## Serve a delayed first round or an endlessly tool-calling provider.
+  ## Simulate model inactivity or an endlessly tool-calling provider.
   let listener=newSocket()
   listener.bindAddr(Port(0),"127.0.0.1"); listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
@@ -22,7 +23,10 @@ proc fakeModel(mode: int) {.thread.} =
     while body.len<size: body.add client.recv(size-body.len)
     let request=parseJson(body)
     if round==3: doAssert request["tool_choice"].getStr=="none"
-    if mode==0: sleep(750)
+    if mode == 0:
+      sleep(3000)
+      client.close()
+      break
     let response=if mode==2:
         $(%*{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"What are you doing?"}]}]})
       else: $(%*{"output":[{"type":"function_call","name":"inspect_self","call_id":"self" & $round,"arguments":"{}"}]})
@@ -45,9 +49,11 @@ for mode in 0..2:
   let start=getMonoTime()
   folks.reply("Wayfarer","Use read tools.","What are you doing?",false,mode!=2)
   while folks.pendingReplies()==0:
-    doAssert getMonoTime()-start<initDuration(seconds=4),"tool exchange escaped its overall deadline"
+    doAssert getMonoTime()-start<initDuration(seconds=4),"the idle or tool-round limit did not stop the fixture"
     for request in chattools.poll():
-      if mode!=0: chattools.respond(request,%*{"ok":true,"job":"homestead"})
+      if mode != 0:
+        let self = actorStatus(%*{"job":"homestead"}, ActorSnapshot(), request.folk, request.recipient, 100)
+        chattools.respond(request, ReadOutcome(kind: readSelf, self: self))
     sleep(1)
   let reply=folks.takeReply()
   if mode==2:
@@ -55,7 +61,7 @@ for mode in 0..2:
     doAssert reply.text=="Fair enough.",reply.text
   else:
     doAssert reply.isError,reply.text
-    doAssert (if mode==0:"deadline" else:"round limit") in reply.text,reply.text
+    doAssert (if mode==0:"model inactivity timeout" else:"round limit") in reply.text,reply.text
     while folks.pendingReplies()==0:
       doAssert getMonoTime()-start<initDuration(seconds=4),"failure acknowledgement was lost"
       sleep(1)

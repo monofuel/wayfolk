@@ -1,6 +1,16 @@
 import
-  std/[json, monotimes, os, strutils, times],
-  folks, chattools
+  std/[monotimes, os, strutils, times],
+  jsony,
+  folks, chattools,
+  observations/[farms, outcomes]
+
+proc observedWheat(): ReadOutcome =
+  ## Eight observed wheat blocks are still growing in the test plot.
+  let memory = fromJson("""{"farm":{"x0":0,"x1":7,"z0":0,"z1":0,"floorY":63}}""", FarmMemory)
+  let crop = fromJson("""{"ok":true,"block":"wheat","age":2,"maxAge":7}""", CropBlock)
+  var read = farmRead(memory)
+  for answer in read.answers.mitems: answer = crop
+  ReadOutcome(kind: readFarm, farm: farmAnswer(read, 100))
 
 proc answer(message, hint: string, includeStatus=false, requireObservation=false): string =
   ## Exercise the real chat worker through Azem with a specific human message.
@@ -10,8 +20,8 @@ proc answer(message, hint: string, includeStatus=false, requireObservation=false
   while getMonoTime()-started<initDuration(seconds=60):
     for request in chattools.poll():
       chattools.respond(request,if request.name=="inspect_farm":
-          %*{"ok":true,"complete":true,"planted_wheat":8,"mature_wheat":0,"observed_at_tick":100}
-        else: %*{"ok":false,"complete":false,"error":"fixture observation is unavailable"})
+          observedWheat()
+        else: failedRead("fixture observation is unavailable"))
     if folks.pendingReplies()>0:
       let response=folks.takeReply()
       doAssert not response.isError,response.text
