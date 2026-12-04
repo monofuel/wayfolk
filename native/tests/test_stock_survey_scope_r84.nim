@@ -1,168 +1,98 @@
-## Real Lua jobs/interaction boundary, controlled world data. No physical proof.
-import std/[os,osproc,strutils], bridge, policy
-if paramCount()==0:
-  for name in ["end","transfer","cancel","error","unknown","capacity","isolation","enough","short",
-      "unreadable-enough","unreadable-short","pair-unreadable","pair-split","pair-joined"]:
-    let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
-    let code=child.waitForExit();child.close()
-    if code!=0:quit(code)
-  quit(0)
-let scenario=paramStr(1)
-var wb=newSeq[byte](WorldBufferSize)
-var ab=newSeq[byte](ActionBufferSize)
-let w=cast[Buffer](wb[0].addr)
-let a=cast[Buffer](ab[0].addr)
-var ticks=0'i64
-proc step() =
-  ## Advance one deterministic tick using the fixture's current world snapshot.
-  inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
-proc lua(code:string,folk="Probe"):string =
-  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
-  result=evalLua(folk,code)
-  doAssert not result.startsWith("error:"),result
-w.write(HeaderFolkCount,(if scenario=="isolation":2 else:1).int32)
-for i in 0..<(if scenario=="isolation":2 else:1):
-  w.write(folkSlot(i)+FolkEntityId,(7+i).int32)
-  w.write(folkSlot(i)+FolkPosY,64.0)
-  w.write(folkSlot(i)+FolkOnGround,1'u8)
-policy.start("");addFolk("Probe",7)
-if scenario=="isolation":addFolk("Other",8)
-step()
-const Setup="""
-tasks.cancel();qtyA,qtyB=32,32;reads=0;unknown=false;full=false
-inv={{slot=0,item='raw_iron',count=4,custom=false},{slot=1,item='iron_ingot',count=2,custom=true}}
-inventory=inv
-update=function() inventory=inv;tasks.step() end
-survival.guard=function() end
-memory.set('storage',{wood={{x=2,y=64,z=0},{x=4,y=64,z=0}}})
-memory.set('requests',{{id=77,kind='mine_ore',status='parked',actor='private-owner',recipient='private-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={}}})
-approachContainer=function() return true end
-inspectInventory=function() return {items=inv} end
-inspectBlock=function(x,y,z)
- reads=reads+1
- if unknown and x==2 then return nil,'unobserved fixture container' end
- assert((x==2 or x==4) and y==64 and z==0,'unexpected fixture location')
- local items={}
- if full then for i=1,27 do items[i]={slot=i-1,item='oak_log',count=64,custom=false} end
- else
-  local count=x==2 and qtyA or qtyB
-  if count>0 then items[1]={slot=0,item='oak_log',count=count,custom=false} end
- end
- return {block='chest',containerSlots=27,items=items}
-end
-query.interact=function(r)
- assert(r.action=='transfer' and r.direction=='withdraw' and r.item=='oak_log' and r.x==2 and r.slot==0 and r.count==1)
- qtyA=qtyA-1;inv[#inv+1]={slot=2,item='oak_log',count=1,custom=false}
- on_query(901,{ok=true,moved=1});return 901
-end
-jobs.register('survey_scope',function()
- storage.beginStockSurvey()
- if scenario=='enough' or scenario=='short' then
-  memory.set('storage',{wood={{x=2,y=64,z=0},{x=38,y=64,z=0},{x=63,y=64,z=0}}})
-  me.x=2
-  local visited={}
-  approachContainer=function(x) visited[#visited+1]=x;me.x=x;return true end
-  inspectBlock=function(x)
-   reads=reads+1
-   local items=x==63 and {} or {{item='oak_log',count=32,custom=false}}
-   if x==2 then items[#items+1]={item='oak_planks',count=32,custom=false} end
-   if x==63 then items[1]={item='oak_planks',count=16,custom=false} end
-   return {block='chest',containerSlots=27,items=items}
-  end
-  assert(storage.stock('wood','_log$',64)==64)
-  local total=storage.stock('wood','_planks$',scenario=='enough' and 32 or 48,true)
-  local route=table.concat(visited,',')
-  memory.set('scope_observation','stock '..tostring(total)..'; approached '..route)
-  if scenario=='enough' then
-   assert(total==32 and route=='38','an extra survey walk came before a sufficient earlier observation: '..route)
-  else
-   assert(total==48 and route=='38,63','a genuine shortfall must still reach the next supply')
-  end
- elseif scenario=='unreadable-enough' or scenario=='unreadable-short' then
-  memory.set('storage',{wood={{x=2,y=64,z=0},{x=4,y=64,z=0},{x=40,y=64,z=0}}})
-  unknown=true
-  qtyB=scenario=='unreadable-enough' and 64 or 32
-  local approaches=0
-  approachContainer=function() approaches=approaches+1;return false end
-  local n,why=storage.stock('wood','_log$',64,true)
-  memory.set('scope_observation','stock '..tostring(n)..'; '..tostring(why)..'; reads '..reads..'; approaches '..approaches)
-  if scenario=='unreadable-enough' then
-   assert(n==64,'an unreadable source hid sufficient observed stock')
-  else
-   assert(n==nil and why=='unobserved fixture container','the observed shortfall replaced unknown stock with zero')
-  end
-  assert(reads==2 and approaches==0,'fallback must try the other local source without starting a remote walk')
- elseif scenario=='pair-unreadable' or scenario=='pair-split' or scenario=='pair-joined' then
-  memory.set('storage',{wood={{x=2,y=64,z=0},{x=3,y=64,z=0}}})
-  inspectBlock=function(x)
-   reads=reads+1
-   if scenario=='pair-unreadable' and x==3 then return nil,'unobserved fixture container' end
-   local joined=scenario=='pair-unreadable' or (scenario=='pair-split' and x==2) or (scenario=='pair-joined' and x==3)
-   local view={block='chest',containerSlots=27,items={{item='oak_log',count=32,custom=false}}}
-   if joined then view.chestPeer={x=x==2 and 3 or 2,y=64,z=0};view.containerSlots=54 end
-   return view
-  end
-  local stock,why=storage.stock('wood','_log$',48,true)
-  local expected=scenario=='pair-unreadable' and 'unobserved fixture container' or 'the chest connection changed during the inventory check'
-  assert(stock==nil and why==expected and reads==2,'the incomplete or changed pair fabricated a stock total')
- elseif scenario=='unknown' then
-  unknown=true
-  local n,why=storage.stock('wood','_log$');assert(n==nil and why=='unobserved fixture container','unknown became zero/available stock')
-  unknown=false;assert(storage.stock('wood','_log$')==64,'unknown result became a retained observation')
- elseif scenario=='transfer' then
-  assert(storage.stock('wood','_log$')==64)
-  assert(storage.transfer({x=2,y=64,z=0},'oak_log','withdraw',1,0)==1)
-  assert(storage.stock('wood','_log$')==63 and countItem('^oak_log$')==1,'interaction kept an old view or lost stock')
- elseif scenario=='capacity' then
-  assert(storage.stock('wood','_log$')==64)
-  memory.set('storage_capacity_needed',{wood=true});memory.set('storage_capacity_sources',{wood={x=2,y=64,z=0}})
-  full=true
-  assert(storage.stock('wood','_log$')==64,'same-pass observation changed without a new read')
-  assert(memory.get('storage_capacity_needed').wood,'cached spare view became a fresh capacity confirmation')
-  storage.endStockSurvey()
-  assert(storage.stock('wood','_log$')==3456 and memory.get('storage_capacity_needed').wood,'fresh full stock/capacity lost')
- elseif scenario=='cancel' or scenario=='error' or scenario=='isolation' then
-  assert(storage.stock('wood','_log$')==64);memory.set('ready',true)
-  if scenario=='error' then error('controlled fixture failure after observed stock') end
-  while not resumeFixture do coroutine.yield() end
-  assert(storage.stock('wood','_log$')==64,'another bot changed the owning coroutine observation')
- else
-  assert(storage.stock('wood','_log$')==64);qtyA,qtyB=0,0
-  assert(storage.stock('wood','_log$')==64,'read-only pass lost its actual earlier observation')
-  storage.endStockSurvey()
-  assert(storage.stock('wood','_log$')==0,'execution inherited a finished planning observation')
- end
- storage.endStockSurvey();memory.set('done',true);return true
-end)
-jobs.register('fresh_scope',function()
- assert(storage.stock('wood','_log$')==0,'cancelled/failed/other coroutine lent stale stock to new work')
- memory.set('done',true);return true
-end)
-"""
-discard lua("scenario='"&scenario&"';"&Setup)
-if scenario=="isolation":discard lua("scenario='other';"&Setup,"Other")
-discard lua("jobs.start('survey_scope')")
-for unused in 0..<20:
-  step()
-  if lua("memory.get('ready') or memory.get('done')")=="true":break
-if scenario in ["cancel","error"]:
-  if scenario=="cancel":discard lua("tasks.cancel()")
+## The ordinary planner reads current loaded inventories without taking an action.
+
+import
+  std/strutils,
+  bridge, policy
+
+var
+  worldBytes = newSeq[byte](WorldBufferSize)
+  actionBytes = newSeq[byte](ActionBufferSize)
+  tick: int64
+
+let
+  world = cast[Buffer](worldBytes[0].addr)
+  actions = cast[Buffer](actionBytes[0].addr)
+
+proc advance() =
+  ## Run the actual Lua policy with the fixture's current snapshot.
+  inc tick
+  world.write(HeaderTick, tick)
+  policy.tick(world, actions)
+
+proc eval(folk, code: string): string =
+  ## Keep accidental native or Lua errors visible.
+  result = policy.evalLua(folk, code)
+  doAssert not result.startsWith("error:"), result
+
+world.write(HeaderFolkCount, 2'i32)
+for idx in 0..1:
+  world.write(folkSlot(idx) + FolkEntityId, (idx + 7).int32)
+  world.write(folkSlot(idx) + FolkPosY, 64.0)
+  world.write(folkSlot(idx) + FolkOnGround, 1'u8)
+
+policy.start("")
+for idx, folk in ["Probe", "Other"]:
+  policy.addFolk(folk, (idx + 7).int32)
+advance()
+while policy.pendingQueries() > 0: discard policy.takeQuery()
+
+for folk in ["Probe", "Other"]:
+  discard eval(folk, """
+    tasks.cancel()
+    update=function() tasks.step() end
+    approachContainer=function() error('a loaded stock census tried to walk') end
+    memory.set('requests',{{id=77,kind='mine_ore',status='parked',recipient='owner',yield={raw_iron=4}}})
+    function readStock()
+      task('loaded stock',function()
+        local stock,why=storage.loadedIngredients()
+        local logs=stock and stock.oak_log
+        local sources={}
+        for _,c in ipairs(logs and logs.chests or {}) do sources[#sources+1]=c.x..':'..c.count end
+        memory.set('seen_stock',logs and logs.count..'|'..table.concat(sources,',') or why)
+      end)
+    end
+    """)
+  discard eval(folk, "readStock()")
+advance()
+var answered = 0
+while policy.pendingQueries() > 0:
+  let call = policy.takeQuery()
+  doAssert call.kind == "craftIngredients", call.kind
+  let reply = if call.folk == "Probe":
+    """{"ok":true,"chests":[{"x":2,"y":64,"z":0,"items":{"oak_log":32}},{"x":38,"y":64,"z":0,"items":{"oak_log":32}}]}"""
   else:
-    # Existing R43 bookkeeping deliberately runs on the next normal tick.
-    for unused in 0..<5:
-      if lua("tasks.current()==nil")=="true":break
-      step()
-    doAssert lua("tasks.current()==nil")=="true","controlled failed job remained active after its normal completion ticks"
-  discard lua("qtyA,qtyB=0,0;jobs.start('fresh_scope')")
-elif scenario=="isolation":
-  discard lua("qtyA,qtyB=0,0;jobs.start('fresh_scope')","Other")
-  step()
-  doAssert lua("memory.get('done')","Other")=="true","second bot inherited the first bot's observation"
-  discard lua("resumeFixture=true")
-for unused in 0..<20:
-  if lua("memory.get('done')")=="true":break
-  step()
-doAssert lua("memory.get('done')")=="true",scenario&": registered scope case did not complete: "&lua("memory.get('scope_observation')")
-doAssert lua("local r=memory.get('requests')[1];return countItem('^raw_iron$')==4 and countItem('^iron_ingot$')==2 and inv[2].custom and r.id==77 and r.status=='parked' and r.yield.raw_iron==4 and (r.stored.raw_iron or 0)==0 and r.recipient=='private-owner' and memory.get('__transfer')==nil")=="true","private/plain/named custody changed"
-echo "PASS stock survey scope ",scenario,": reads=",lua("reads"),"; private/plain/named custody retained"
+    """{"ok":true,"chests":[{"x":4,"y":64,"z":0,"items":{"oak_log":3}}]}"""
+  policy.queryResult(call.id, call.folk, reply)
+  inc answered
+doAssert answered == 2
+advance()
+doAssert eval("Probe", "memory.get('seen_stock')") == "64|2:32,38:32"
+doAssert eval("Other", "memory.get('seen_stock')") == "3|4:3"
+
+for reply, expected in [
+  ("""{"ok":false,"error":"the loaded census is unavailable"}""", "the loaded census is unavailable"),
+  ("""{"ok":true,"chests":[{"x":2,"y":64,"z":0,"items":{"oak_log":31}},{"x":38,"y":64,"z":0,"items":{"oak_log":32}},{"x":55,"y":64,"z":0,"items":{"oak_log":1}}]}""",
+    "64|2:31,38:32,55:1")
+].items:
+  discard eval("Probe", "readStock()")
+  advance()
+  doAssert policy.pendingQueries() == 1
+  let call = policy.takeQuery()
+  doAssert call.kind == "craftIngredients" and call.folk == "Probe"
+  policy.queryResult(call.id, call.folk, reply)
+  advance()
+  doAssert eval("Probe", "memory.get('seen_stock')") == expected
+
+doAssert eval("Probe", """
+  local pair={}
+  local a,b={x=2,y=64,z=0},{x=3,y=64,z=0}
+  assert(storage.firstStockRead(pair,'2,64,0',{chestPeer=b})==true)
+  assert(storage.firstStockRead(pair,'3,64,0',{chestPeer=a})==false)
+  local result,reason=storage.firstStockRead(pair,'3,64,0',{})
+  local r=memory.get('requests')[1]
+  return result==nil and reason=='the chest connection changed during the inventory check'
+    and r.id==77 and r.status=='parked' and r.yield.raw_iron==4 and r.recipient=='owner'
+    and memory.get('__transfer')==nil
+  """) == "true"
+
 policy.shutdown()

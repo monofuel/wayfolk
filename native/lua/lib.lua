@@ -1419,14 +1419,14 @@ local function applyTrade(record,s,result)
     for i,cost in ipairs({result.paid,result.paid_b}) do
       if cost.count>0 then
         local item=cost.item:sub(11);s.paid[item]=(s.paid[item] or 0)+cost.count
-        local used=math.min((s.funds or {})[item] or 0,cost.count)
+        local slots=s.fundSlots and s.fundSlots[item]
+        local source=tostring(p.sources[i].slot)
+        local used=slots and math.min(slots[source] or 0,cost.count) or 0
         if used>0 then
+          assert(s.funds[item]>=used,'the owned currency balance changed')
           s.funds[item]=s.funds[item]-used
-          local slots=s.fundSlots[item];local source=tostring(p.sources[i].slot)
-          local n=math.min(slots[source] or 0,used)
-          slots[source]=math.max(0,(slots[source] or 0)-n);used=used-n
-          for slot,owned in pairs(slots) do local spent=math.min(owned,used);slots[slot]=owned-spent;used=used-spent end
-          assert(used==0,'the owned currency shares changed')
+          slots[source]=slots[source]-used
+          if s.fundOrigins then s.fundOrigins=assert(nativeSpendTradeFunds(s.fundOrigins,used),'the currency source changed') end
         end
       end
     end
@@ -1493,6 +1493,9 @@ jobs.registerTransfer('trade_funds',function(receipt,moved)
   else
     assert(p.before>=moved and (s.funds.emerald==p.before or s.funds.emerald==p.before-moved),'the returned currency changed')
     s.funds.emerald=p.before-moved;s.fundSlots.emerald[tostring(receipt.fromSlot)]=p.slotBefore-moved
+    if p.origin then
+      s.fundOrigins=assert(nativeConfirmTradeRefund(s.fundOrigins,p.origin,p.originBefore,moved),'the currency source changed')
+    end
   end
   saveTrade(record,s)
 end)
@@ -1510,60 +1513,114 @@ function trading.finishFunding(record,s)
   if total~=funding.moved then return false,'the withdrawn currency needs inventory reconciliation' end
   s.fundSlots=s.fundSlots or {};s.fundSlots.emerald=s.fundSlots.emerald or {}
   for slot,n in pairs(gained) do s.fundSlots.emerald[slot]=(s.fundSlots.emerald[slot] or 0)+n end
+  if total>0 and (s.fundOrigins or s.funds.emerald==total) then
+    s.fundOrigins=s.fundOrigins or {}
+    s.fundOrigins[#s.fundOrigins+1]={target=funding.target,peer=funding.peer,count=total}
+  end
   s.funding=nil;saveTrade(record,s);return true
 end
 
-function trading.fetchCurrency(record,s,needed)
-  for i,chest in ipairs(storage.chests('metals')) do
-    if i>4 then break end
-    if not s.funding then
-      local seen,why=inspectInventory();if not seen then return false,why end
-      local slots={};for _,stack in ipairs(seen.items or {}) do if stack.item=='emerald' and stack.custom==false then slots[tostring(stack.slot)]=stack.count end end
-      if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)>23 and not approachContainer(chest.x,chest.y,chest.z) then return false,'cannot reach shared Metals currency storage' end
-      local stock;stock,why=inspectBlock(chest.x,chest.y,chest.z)
-      if not stock then return false,why end
-      local source;for _,stack in ipairs(stock.items or {}) do if stack.item=='emerald' and stack.custom==false then source=stack;break end end
-      if source then
-        s.fundSequence=(s.fundSequence or 0)+1
-        s.funding={id=record.id..':fund:'..s.fundSequence,target=chest,slot=source.slot,count=math.min(needed,source.count),slots=slots}
-        saveTrade(record,s)
-      end
-    end
-    if s.funding then
-      local f=s.funding
-      if f.moved==nil then
-        local _,why=jobs.transfer('trade_funds',f.target,'emerald','withdraw',f.count,f.slot,
-          {job=record.id,operation=f.id,before=(s.funds or {}).emerald or 0},nil,true)
-        s=assert(jobRecord().plan.trade)
-        if s.funding.moved==nil then return false,why or 'shared currency withdrawal is unsettled' end
-      end
-      local moved=s.funding.moved
-      local ok,why=trading.finishFunding(record,s);if not ok then return false,why end
-      needed=needed-moved;if needed<=0 then return true end
-    end
+local function tradeCurrencySource(target,peer)
+  local seen,why=inspectBlock(target.x,target.y,target.z)
+  if not seen or not seen.items or (seen.block~='chest' and seen.block~='trapped_chest') then
+    return nil,why or 'the currency source chest is unavailable'
   end
-  return false,'need more ordinary unreserved emeralds in reachable shared Metals storage'
+  local live=seen.chestPeer
+  if (live==nil)~=(peer==nil) or live and (live.x~=peer.x or live.y~=peer.y or live.z~=peer.z) then
+    return nil,'the currency source chest connection changed'
+  end
+  return seen
+end
+
+local function tradeFundsReserve(record)
+  local owner='job:'..record.id
+  return math.max(storage.reserved('emerald',nil,owner),storage.requestedOutstanding('emerald',true,nil,owner))
+end
+
+function trading.fetchCurrency(record,s,needed)
+  local reserve=tradeFundsReserve(record)
+  local function stillReserved() return tradeFundsReserve(record)<=reserve end
+  local function withdraw()
+    local f=s.funding
+    local function verify()
+      if not stillReserved() then return nil,'another emerald reservation changed' end
+      local stock,why=tradeCurrencySource(f.target,f.peer)
+      if not stock then return nil,why end
+      for _,row in ipairs(stock.items) do
+        if row.slot==f.slot and row.item=='emerald' and row.custom==false and row.count>=f.count+(f.held or 0) then return true end
+      end
+      return nil,'the ordinary emerald stack changed before payment'
+    end
+    if f.moved==nil then
+      local _,why=jobs.transfer('trade_funds',f.target,'emerald','withdraw',f.count,f.slot,
+        {job=record.id,operation=f.id,before=(s.funds or {}).emerald or 0},nil,true,verify)
+      s=assert(jobRecord().plan.trade)
+      if s.funding.moved==nil then
+        if not memory.get('__transfer') then s.funding=nil;saveTrade(record,s) end
+        return nil,why or 'the currency withdrawal is unsettled'
+      end
+    end
+    local moved=s.funding.moved
+    local ok,why=trading.finishFunding(record,s)
+    if not ok then return nil,why end
+    return moved
+  end
+  if s.funding then
+    local moved,why=withdraw()
+    if not moved then return false,why end
+    needed=needed-moved
+    if needed<=0 then return true end
+  end
+  if ((s.funds or {}).emerald or 0)>0 and not s.fundOrigins then return false,'the earlier withdrawal has no recorded currency source' end
+  if not tools.observe() then return false,'cannot inspect carried emeralds' end
+  local plain=crafting.plainCount('emerald')
+  if plain==nil then return false,'ordinary carried emeralds are unverified' end
+  local function move(source,take,verify)
+    local stock,why=inspectBlock(source.x,source.y,source.z)
+    if not stock then return nil,why end
+    local seen;seen,why=inspectInventory();if not seen then return nil,why end
+    local slots={}
+    for _,row in ipairs(seen.items or {}) do
+      if row.item=='emerald' and row.custom==false then slots[tostring(row.slot)]=row.count end
+    end
+    local ready;ready,why=verify();if not ready then return nil,why end
+    s=assert(jobRecord().plan.trade)
+    s.fundSequence=(s.fundSequence or 0)+1
+    s.funding={id=record.id..':fund:'..s.fundSequence,target=source,peer=stock.chestPeer,slot=take.slot,
+      count=take.count,held=take.held,slots=slots}
+    saveTrade(record,s)
+    local moved
+    moved,why=withdraw()
+    if not moved then return nil,why end
+    needed=needed-moved
+    return needed
+  end
+  local left,why=storage.withdrawLoadedOrdinary('emerald',needed,math.max(0,reserve-plain),stillReserved,move)
+  if left==0 then return true end
+  return false,why or 'need more ordinary emeralds in reachable loaded chests'
 end
 
 function trading.returnFunds(record,s)
   if ((s.funds or {}).emerald or 0)==0 then return true end
-  for i,chest in ipairs(storage.chests('metals')) do
-    if i>4 then break end
+  if not s.fundOrigins then return false,'the earlier withdrawal has no recorded source chest; unspent emeralds are retained' end
+  for i=1,#s.fundOrigins do
+    local origin=s.fundOrigins[i]
     for slot,owned in pairs(s.fundSlots.emerald) do
-      if owned>0 and s.funds.emerald>0 then
+      if owned>0 and origin.count>0 then
         local seen,why=inspectInventory();if not seen then return false,why end
         local source;for _,stack in ipairs(seen.items or {}) do if stack.slot==tonumber(slot) then source=stack end end
-        if not source or source.item~='emerald' or source.custom~=false or source.count<owned then return false,'the unspent shared currency needs reconciliation' end
-        local _,why=jobs.transfer('trade_funds',chest,'emerald','deposit',math.min(owned,s.funds.emerald),nil,
-          {job=record.id,before=s.funds.emerald,slotBefore=owned},tonumber(slot),true)
+        if not source or source.item~='emerald' or source.custom~=false or source.count<owned then return false,'the unspent emeralds need reconciliation' end
+        local function verify() return tradeCurrencySource(origin.target,origin.peer) end
+        local _,why=jobs.transfer('trade_funds',origin.target,'emerald','deposit',math.min(owned,origin.count),nil,
+          {job=record.id,before=s.funds.emerald,slotBefore=owned,origin=i,originBefore=origin.count},tonumber(slot),true,verify)
         s=assert(jobRecord().plan.trade)
+        origin=s.fundOrigins[i]
         if why then return false,why end
       end
     end
     if s.funds.emerald==0 then return true end
-    storage.requestCapacity(chest)
   end
-  return false,'need reachable Metals storage for the unspent shared currency'
+  return false,'the original currency chests could not accept all unspent emeralds'
 end
 
 jobs.registerTransfer('villager_trade',function(receipt,moved)
@@ -1583,23 +1640,23 @@ function trading.deliver(record,s)
   local settled,why=jobs.resolveTransfer();if not settled then return false,why end
   s=assert((jobRecord().plan or {}).trade)
   if not s.holding or s.holding.count==0 then return true end
-  local targets=storage.chests(s.goal.category or storage.category(s.holding.item) or 'inbox')
-  for i=1,math.min(4,#targets) do
-    local chest=targets[i]
+  local targets;targets,why=storage.destinations(s.goal.category or storage.category(s.holding.item) or 'inbox')
+  if not targets then return false,why end
+  for _,chest in ipairs(targets) do
     local seen;seen,why=inspectInventory();if not seen then return false,why end
     local source
     for _,stack in ipairs(seen.items or {}) do if stack.slot==s.holding.slot then source=stack end end
     if not source or source.custom~=false or source.item~=s.holding.item or source.count<s.holding.count then
-      return false,'the purchased output changed before shared storage'
+      return false,'the purchased output changed before it could be stored'
     end
-    local moved;moved,why=jobs.transfer('villager_trade',chest,s.holding.item,'deposit',s.holding.count,nil,
+    local _,reason=jobs.transfer('villager_trade',chest,s.holding.item,'deposit',s.holding.count,nil,
       {job=record.id,operation=s.operation.plan.operation,storedBefore=s.stored},s.holding.slot,true)
     s=assert((jobRecord().plan or {}).trade)
     if s.holding.count==0 then return true end
-    if moved==0 then storage.requestCapacity(chest) end
-    if why and why~='cannot reach storage' then return false,why end
+    if reason and reason~='cannot reach storage' then return false,reason end
+    why=reason or why
   end
-  return false,why or 'need reachable shared storage with room for the purchased output'
+  return false,why or 'no reachable loaded chest has room for the purchased output'
 end
 
 local function emptyTradeHand()
@@ -1723,7 +1780,9 @@ local function tradeWork(goal)
     end
     if not s.goal.item then s.goal.item=selected.result.item:sub(11);s.goal.tools=nil end
     s.goal.category=s.goal.category or storage.category(s.goal.item) or 'inbox'
-    if #storage.chests(s.goal.category)==0 then return false,'need registered shared storage before buying these supplies' end
+    local destinations;destinations,why=storage.destinations(s.goal.category)
+    if not destinations then return false,why end
+    if #destinations==0 then return false,'there is no loaded chest to store the purchased supplies' end
     s.sequence=s.sequence+1
     if not query.villagerTradeLatest then return false,'trade receipts need the updated server' end
     local latest;latest,why=worldResult(query.villagerTradeLatest());if not latest then return false,why end
@@ -1762,9 +1821,8 @@ function trading.run(goal)
   return ok,why
 end
 
--- Offer upkeep a real, bounded alternative for a missing healthy shared spare.
--- Missing currency is not guessed; the normal job can withdraw only observed
--- plain shared emeralds and returns any unspent change.
+-- Offer upkeep an observed alternative for a missing tool. Exact payment and
+-- the original source of any unspent emeralds are tracked by the trade job.
 function trading.upkeepGoal(needs)
   local record=jobRecord();local s=record and (record.plan or {}).trade
   if not record then return nil end
@@ -1772,7 +1830,7 @@ function trading.upkeepGoal(needs)
     if not s.retryClock or s.retryClock<=wallClock() then return s.goal end
     return nil
   end
-  if not query.villagerTradeResolve or #storage.chests('tools')==0 then return nil end
+  if not query.villagerTradeResolve then return nil end
   local wanted={}
   for kind,reason in pairs(needs or {}) do
     if reason=='spare' or reason=='replace missing' or reason=='replace worn' then wanted[kind]=reason end
@@ -1780,8 +1838,9 @@ function trading.upkeepGoal(needs)
   if not next(wanted) then return nil end
   local seen=inspectInventory();if not seen then return nil end
   local cash=0;for _,stack in ipairs(seen.items or {}) do if stack.item=='emerald' and stack.custom==false then cash=cash+stack.count end end
-  cash=cash+(storage.stock('metals','^emerald$',3,true) or 0)
-  if cash<=math.max(storage.reserved('emerald'),storage.requestedOutstanding('emerald',true)) then return nil end
+  local supplies=storage.loadedIngredients()
+  cash=cash+(((supplies or {}).emerald or {}).count or 0)
+  if cash<=tradeFundsReserve(record) then return nil end
   local view=inspectVillagers();if not view then return nil end
   for _,v in ipairs(view.villagers or {}) do
     if not v.named and not v.baby and not v.busy then
@@ -1822,7 +1881,6 @@ end
 
 function interactBlock(action, x, y, z, details)
   if not query.interact then return nil, "block interaction needs the updated native runtime" end
-  if action=="transfer" and storage and storage.invalidateStockSurvey then storage.invalidateStockSurvey() end
   local request = details or {}
   request.action, request.x, request.y, request.z = action, x, y, z
   local exact=request.exactStack and jobs.exactStackTransfer
@@ -4832,89 +4890,6 @@ end
 
 storage.firstStockRead = firstStockRead
 storage.protectedFurnaceInput = "the furnace has custom or unverified input; I left it in place"
-
-function storage.sources(category, views)
-  local list,seen={},{}
-  for _,group in ipairs({storage.chests(category),memory.get("shared_storage") or {}}) do
-    for _,c in ipairs(group) do
-      local key=stockKey(c)
-      if not seen[key] then list[#list+1]=c; seen[key]=true end
-    end
-  end
-  table.sort(list,function(a,b)
-    if views then
-      local seenA,seenB=views[stockKey(a)]~=nil,views[stockKey(b)]~=nil
-      if seenA~=seenB then return seenA end
-    end
-    return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
-  end)
-  return list
-end
-
--- Planning views belong to one coroutine for one pass. Execution reads afresh.
-local stockSurvey
-local function ownedSurvey()
-  return stockSurvey and stockSurvey.owner==coroutine.running() and stockSurvey
-end
-function storage.beginStockSurvey()
-  stockSurvey={owner=coroutine.running(),views={}}
-end
-function storage.endStockSurvey()
-  if ownedSurvey() then stockSurvey=nil end
-end
-function storage.invalidateStockSurvey()
-  -- A double chest can have more than one block anchor. Any transfer drops
-  -- every old view, rather than guessing which aliases share its contents.
-  if stockSurvey then stockSurvey.views={} end
-end
-local function stockView(category,chest,noWalk)
-  local survey=ownedSurvey()
-  local key=stockKey(chest)
-  if survey and survey.views[key] then return survey.views[key] end
-  if eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)>23 and
-      (noWalk or not approachContainer(chest.x,chest.y,chest.z)) then return nil,"cannot reach "..storage.labels[category].." storage" end
-  local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-  if not seen or not seen.items then return nil,reason or storage.labels[category].." storage is missing" end
-  storage.observeCapacity(category,chest,seen)
-  if survey then survey.views[key]=seen end
-  return seen
-end
-
--- Near-only reads leave unreachable stock unknown; ordinary excludes custom items.
-function storage.stock(category, pattern, enough, ordinary, nearOnly)
-  local total,unknown,unobserved = 0,false,nil
-  local connections={}
-  local survey=enough and ownedSurvey()
-  for _,chest in ipairs(storage.sources(category,survey and survey.views)) do
-    local key=stockKey(chest)
-    local cached=survey and survey.views[key]
-    local seen, reason = stockView(category,chest,nearOnly or unobserved~=nil)
-    local items
-    if seen then
-      local first,why=firstStockRead(connections,key,seen)
-      if first==nil then return nil,why end
-      if first then items=seen.items end
-    else
-      if not survey then return nil,reason end
-      -- A failed read cannot settle a shortage. Count any remaining local
-      -- evidence before giving up, without starting another walk.
-      unobserved=unobserved or reason
-    end
-    for _, stack in ipairs(items or {}) do
-      if stack.item:match(pattern) then
-        if not ordinary or stack.custom==false then total=total+stack.count
-        elseif stack.custom==nil then unknown=true end
-      end
-    end
-    if not cached and (seen or not nearOnly) then
-      jobs.checkpoint({phase = "checking storage", category = category})
-    end
-    if enough and total>=enough then return total end
-  end
-  if unobserved then return nil,unobserved end
-  if unknown then return nil,"shared item metadata is incomplete" end
-  return total
-end
 
 -- The Wood sign in the completed workshop shed identifies the destination.
 function storage.worksiteWoodChest(wanted)

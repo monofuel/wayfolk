@@ -18,17 +18,17 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Actual stock-helper walking/read/reload proof; normal dispatch is tested natively. */
+/** Loaded chest stock observations are read-only across distance and reload. */
 @GameTestHolder("wayfolk_stock_survey")
 @PrefixGameTestTemplate(false)
 public class StockSurveyTests {
     @GameTest(template="empty64x16",timeoutTicks=6000,batch="stock_survey_ordinary")
-    public static void planningVisitsDoNotRepeatObservedChests(GameTestHelper h) throws Exception { run(h,false); }
+    public static void loadedStockNeedsNoInspectionWalk(GameTestHelper h) throws Exception { run(h,false); }
     @GameTest(template="empty64x16",timeoutTicks=6000,batch="stock_survey_reload")
     public static void resumedPlanningReadsChangedStockAgain(GameTestHelper h) throws Exception { run(h,true); }
 
     @GameTest(template="empty64x16",timeoutTicks=3000,batch="stock_survey_sufficient")
-    public static void earlierStockSatisfiesTargetWithoutAnotherWalk(GameTestHelper h) {
+    public static void loadedCensusTotalsAllSuppliesWithoutAnApproach(GameTestHelper h) {
         if (!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer)) {
             throw new IllegalStateException("isolated world only");
         }
@@ -54,13 +54,8 @@ public class StockSurveyTests {
               return approach(...)
             end
             jobs.register('stock_bound',function()
-              storage.beginStockSurvey()
-              local logs=assert(storage.stock('wood','_log$',64))
-              local planks=assert(storage.stock('wood','_planks$',32))
-              local firstMoves=moves
-              local allPlanks=assert(storage.stock('wood','_planks$',48))
-              storage.endStockSurvey()
-              memory.set('stock_bound_proof',{logs=logs,planks=planks,firstMoves=firstMoves,allPlanks=allPlanks,moves=moves})
+              local stock=assert(storage.loadedIngredients())
+              memory.set('stock_bound_proof',{logs=stock.oak_log.count,planks=stock.oak_planks.count,moves=moves})
               return true
             end)
             function update()
@@ -73,17 +68,15 @@ public class StockSurveyTests {
         boolean[] started={false};
         h.onEachTick(()->{
             if (started[0] || WayfolkTests.lua(name,"tick").startsWith("error:")) return;
-            String setup=WayfolkTests.chestRegistration(h,"wood",near)+WayfolkTests.chestRegistration(h,"wood",supply)
-                +WayfolkTests.chestRegistration(h,"wood",spare)+"jobs.start('stock_bound')";
-            h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"stock bound fixture setup failed");
+            h.assertTrue(!WayfolkTests.lua(name,"jobs.start('stock_bound')").startsWith("error:"),"stock bound fixture setup failed");
             started[0]=true;
         });
         h.succeedWhen(()->{
-            var result=WayfolkTests.lua(name,"local p=memory.get('stock_bound_proof');return p and table.concat({p.logs,p.planks,p.firstMoves,p.allPlanks,p.moves},',') or memory.get('stock_bound_failure')");
-            h.assertTrue(result.equals("64,32,1,48,2"),"stock survey: "+result);
+            var result=WayfolkTests.lua(name,"local p=memory.get('stock_bound_proof');return p and table.concat({p.logs,p.planks,p.moves},',') or memory.get('stock_bound_failure')");
+            h.assertTrue(result.equals("64,48,0"),"loaded ordinary census: "+result);
             h.assertTrue(WayfolkTests.stored(h,near,Items.OAK_PLANKS)==32 && WayfolkTests.stored(h,spare,Items.OAK_PLANKS)==16,
                 "stock moved during planning");
-            System.out.println("PASS threshold survey: enough cached planks needed no second walk; higher target made the real follow-up walk.");
+            for(var pos:new BlockPos[]{near,supply,spare}) chest(h,pos).clearContent();
             WayfolkTests.despawn(h,name);
         });
     }
@@ -104,9 +97,8 @@ public class StockSurveyTests {
               return approach(...)
             end
             jobs.register('stock_fallback',function()
-              storage.beginStockSurvey()
-              local total,why=storage.stock('wood','_log$',64,true)
-              storage.endStockSurvey()
+              local stock,why=storage.loadedIngredients()
+              local total=stock and stock.oak_log and stock.oak_log.count
               memory.set('stock_fallback_result',tostring(total)..','..moves..','..tostring(why))
               return true
             end)
@@ -130,6 +122,7 @@ public class StockSurveyTests {
             h.assertTrue(Folks.get(name).position().distanceTo(start)<0.3 && WayfolkTests.stored(h,local,Items.OAK_LOG)==64,
                 "read-only fallback moved the bot or stock");
             System.out.println("PASS stock fallback: removed chest did not hide 64 available logs; no approach or transfer.");
+            chest(h,local).clearContent();
             WayfolkTests.despawn(h,name);
         });
     }
@@ -155,17 +148,18 @@ public class StockSurveyTests {
         mixed.setItem(0,new ItemStack(Items.OAK_LOG,32));mixed.setItem(1,new ItemStack(Items.OAK_PLANKS,16));
         mixed.setItem(2,new ItemStack(Items.TORCH,16));mixed.setItem(3,new ItemStack(Items.COBBLESTONE,4));
         mixed.setItem(4,new ItemStack(Items.COAL,4));mixed.setItem(5,new ItemStack(Items.WHEAT_SEEDS,4));
+        BlockPos mixedAt=h.absolutePos(shared),reserveAt=h.absolutePos(reserve);
         String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+"\n"+
             "local realApproach=approachContainer;function approachContainer(x,y,z,...) "+
             "local rows=memory.get('r84_visits') or {};rows[#rows+1]=x..','..y..','..z;memory.set('r84_visits',rows);return realApproach(x,y,z,...) end\n"+
             "jobs.register('stock_survey_physical',function() "+
-            "memory.set('r84_passes',(memory.get('r84_passes') or 0)+1);memory.set('r84_visits',{});storage.beginStockSurvey();"+
-            "local logs=assert(storage.stock('wood','_log$',64));"+
+            "memory.set('r84_passes',(memory.get('r84_passes') or 0)+1);memory.set('r84_visits',{});"+
+            "local before=assert(storage.loadedIngredients());assert(before.oak_log.count==64);"+
             (reload?"memory.set('r84_gate',true);while not memory.get('r84_resume') do jobs.checkpoint({phase='paused observed stock survey'});coroutine.yield() end;":"")+
-            "local planks=assert(storage.stock('wood','_planks$',32));local torches=assert(storage.stock('stone','^torch$',32));"+
-            "local cobble=assert(storage.stock('stone','^cobblestone$',8));local fuel=assert(storage.stock('metals','coal$',8));"+
-            "local seeds=assert(storage.stock('food','^wheat_seeds$',8));storage.endStockSurvey();"+
-            "assert(logs=="+(reload?56:64)+" and planks==32 and torches==32 and cobble==8 and fuel==8 and seeds==8,'stock totals changed or old view survived reload');"+
+            "local stock=assert(storage.loadedIngredients());"+
+            "assert(stock.oak_log.count==64 and stock.oak_planks.count==32 and stock.torch.count==32 and stock.cobblestone.count==8 and stock.coal.count==8 and stock.wheat_seeds.count==8,'loaded stock totals changed');"+
+            "local function at(x,y,z) for _,c in ipairs(stock.oak_log.chests) do if c.x==x and c.y==y and c.z==z then return c.count end end return 0 end;"+
+            "assert(at("+mixedAt.getX()+","+mixedAt.getY()+","+mixedAt.getZ()+")=="+(reload?24:32)+" and at("+reserveAt.getX()+","+reserveAt.getY()+","+reserveAt.getZ()+")=="+(reload?8:0)+",'changed source counts were not read');"+
             "memory.set('r84_done',true);return true end)\n"+
             "update=function() if memory.get('r84_ready') and not memory.get('r84_done') and not memory.get('r84_failure') then "+
             "if not tasks.current() then jobs.start('stock_survey_physical') end;tasks.step() end end\n"+
@@ -184,23 +178,18 @@ public class StockSurveyTests {
             if(requested[0]&&!WayfolkTests.reloaded(h,bot,before)) return;
             String tick=WayfolkTests.lua(name,"tick");if(tick.startsWith("error:")) return;
             if(!configured[0]) {
-                BlockPos a=h.absolutePos(shared);
-                String setup=WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",stone)+
-                    WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"metals",metals)+
-                    "storage.registerShared({x="+a.getX()+",y="+a.getY()+",z="+a.getZ()+"},'authorized fixture supplies');"+
-                    "memory.set('requests',{{id=77,kind='mine_ore',status='parked',recipient='other-owner',actor='other-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={}}});memory.set('r84_ready',true)";
+                String setup="memory.set('requests',{{id=77,kind='mine_ore',status='parked',recipient='other-owner',actor='other-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={}}});memory.set('r84_ready',true)";
                 h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"stock fixture setup failed");configured[0]=true;return;
             }
             String failure=WayfolkTests.lua(name,"memory.get('r84_failure')");h.assertTrue(failure.equals("nil"),"planning failed: "+failure);
             if(reload&&!requested[0]&&WayfolkTests.lua(name,"memory.get('r84_gate')").equals("true")) {
-                // External test actor relocates eight logs to unregistered storage;
-                // total stock is conserved and the bot must observe the new56.
+                // Move eight logs between loaded chests without changing total stock.
                 mixed.setItem(0,new ItemStack(Items.OAK_LOG,24));chest(h,reserve).setItem(0,new ItemStack(Items.OAK_LOG,8));
                 requested[0]=true;ReloadCoordinator.request("native");return;
             }
             if(requested[0]&&!resumed[0]) {WayfolkTests.lua(name,"memory.set('r84_resume',true)");resumed[0]=true;}
             if(!WayfolkTests.lua(name,"memory.get('r84_done')==true and not tasks.current()").equals("true")) return;
-            h.assertTrue(bot.onGround()&&walked[0]>20,"no actual grounded stock walk");
+            h.assertTrue(bot.onGround()&&walked[0]<0.3,"read-only stock census moved the actor");
             h.assertTrue(!reload||requested[0]&&resumed[0]&&ReloadCoordinator.generation()>before,"reload did not commit");
             h.assertTrue(WayfolkTests.lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.count==4 and r.yield.raw_iron==4 and (r.stored.raw_iron or 0)==0 and r.recipient=='other-owner' and memory.get('__transfer')==nil").equals("true"),"private request/transfer custody changed");
             h.assertTrue(bot.getInventory().getItem(0).is(Items.OAK_LOG)&&bot.getInventory().getItem(0).getCount()==2,"plain starting stock changed");
@@ -208,8 +197,8 @@ public class StockSurveyTests {
             h.assertTrue(bot.getInventory().getItem(2).is(Items.RAW_IRON)&&bot.getInventory().getItem(2).getCount()==4,"other request raw stock changed");
             h.assertTrue(WayfolkTests.stored(h,wood,Items.OAK_LOG)+WayfolkTests.stored(h,shared,Items.OAK_LOG)+WayfolkTests.stored(h,reserve,Items.OAK_LOG)==64,"external/observed wood conservation failed");
             h.assertTrue(WayfolkTests.stored(h,wood,Items.OAK_PLANKS)+WayfolkTests.stored(h,shared,Items.OAK_PLANKS)==32&&WayfolkTests.stored(h,stone,Items.TORCH)+WayfolkTests.stored(h,shared,Items.TORCH)==32,"supplies moved during planning");
-            if(!reload) h.assertTrue(WayfolkTests.lua(name,"local seen={};for _,k in ipairs(memory.get('r84_visits')) do if seen[k] then return false end;seen[k]=true end;return true").equals("true"),"actual planning approached an observed chest twice");
-            System.out.println("PASS stock-survey actual grounded read-only walk="+walked[0]+" reload="+reload+" passes="+WayfolkTests.lua(name,"memory.get('r84_passes')")+" approaches="+WayfolkTests.lua(name,"#memory.get('r84_visits')")+"; stock/plain2/named3/raw4/private custody preserved");
+            h.assertTrue(WayfolkTests.lua(name,"#memory.get('r84_visits')==0").equals("true"),"read-only stock census tried to approach a chest");
+            for(BlockPos p:new BlockPos[]{wood,stone,food,metals,shared,reserve}) chest(h,p).clearContent();
             finished[0]=true;WayfolkTests.despawn(h,name);h.succeed();
         });
     }

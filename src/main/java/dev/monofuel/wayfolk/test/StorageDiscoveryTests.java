@@ -25,7 +25,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class StorageDiscoveryTests {
     @GameTest(template="empty16", batch="storage_count_observation", timeoutTicks=160)
-    public static void twoRegisteredLidsCountOneDoubleChest(GameTestHelper h) {
+    public static void twoLabeledLidsCountOneLoadedDoubleChest(GameTestHelper h) {
         WayfolkTests.floor(h);
         BlockPos left = new BlockPos(4, 1, 5);
         BlockPos right = left.east();
@@ -48,10 +48,9 @@ public class StorageDiscoveryTests {
         NewOwnerWoodTests.label(h, right, "Food West");
         String policy = """
             jobs.register('check_stock',function()
-              storage.beginStockSurvey()
-              local total=storage.stock('food','^wheat$',nil,true)
-              local reserveMet=storage.foodReserveMet('wheat',true)
-              storage.endStockSurvey()
+              local stock=assert(storage.loadedIngredients())
+              local total=stock.wheat.count
+              local reserveMet=storage.foodReserveMet('wheat',stock)
               memory.set('fixture_stock',tostring(total)..','..tostring(reserveMet))
               return true
             end)
@@ -69,7 +68,7 @@ public class StorageDiscoveryTests {
                 + WayfolkTests.chestRegistration(h, "food", right)
                 + WayfolkTests.chestRegistration(h, "food", single) + """
                 memory.set('storage_signs',{['%d,%d,%d']={x=%d,y=%d,z=%d},['%d,%d,%d']={x=%d,y=%d,z=%d}})
-                memory.set('stock_targets',{wheat=40})
+                memory.set('stock_targets',{wheat=100})
                 jobs.start('check_stock')
                 """.formatted(a.getX(), a.getY(), a.getZ(), a.getX(), a.getY(), a.getZ()-1,
                     b.getX(), b.getY(), b.getZ(), b.getX(), b.getY(), b.getZ()-1);
@@ -81,8 +80,9 @@ public class StorageDiscoveryTests {
             if (checkedRead[0]) {
                 String stock = WayfolkTests.lua(name, "memory.get('fixture_stock')");
                 if (stock.equals("nil")) return;
-                h.assertTrue(stock.equals("32,false"), "ordinary planner wheat total,reserveMet was " + stock);
-                System.out.println("PASS ordinary stock reports 32 wheat with a 40-wheat reserve still unmet");
+                h.assertTrue(stock.equals("96,false"), "ordinary planner wheat total,reserveMet was " + stock);
+                for (var slots : new Container[]{leftItems, rightItems, singleItems, privateItems}) slots.clearContent();
+                System.out.println("PASS ordinary stock reports 96 wheat with a 100-wheat reserve still unmet");
                 Folks.despawn(h.getLevel().getServer(), name);
                 h.succeed();
                 return;
@@ -165,6 +165,7 @@ public class StorageDiscoveryTests {
                     && unrelated.getFrontText().getMessage(0, false).getString().equals("Notice board"),
                     "reading storage labels changed a player sign");
                 System.out.println("PASS complete multiline chest front labels, cross-chest attachment, back isolation and whole-label limit");
+                ((Container) h.getBlockEntity(chest)).clearContent();
                 phase[0] = 3;
                 Folks.despawn(h.getLevel().getServer(),name);
                 h.succeed();

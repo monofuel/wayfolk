@@ -482,7 +482,7 @@ public class WayfolkTests {
         String setup="if not memory.get('capacity_fixture_ready') then memory.set('house',{x0="+(o.getX()+1)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+1)+",z1="+(o.getZ()+12)+",floorY="+o.getY()+",wood='oak',door='west'}); "
             +chestRegistration(h,"metals",new BlockPos(5,1,3))+chestRegistration(h,"wood",new BlockPos(9,1,9))
             +"memory.set('crafting_table',{x="+(o.getX()+7)+",y="+(o.getY()+1)+",z="+(o.getZ()+5)+"}); memory.set('capacity_fixture_ready',true); end; "
-            +"local ok,reason=storage.put('metals','^iron_ingot$',8); if not ok then memory.set('failure',reason or 'capacity expansion failed'); return false end; assert(storage.expand('metals')); assert(storage.stock('metals','^iron_ingot$')==8); assert(storage.pendingCategory()==nil); return true";
+            +"local ok,reason=storage.put('metals','^iron_ingot$',8); if not ok then memory.set('failure',reason or 'capacity expansion failed'); return false end; assert(storage.expand('metals')); assert(assert(storage.loadedIngredients()).iron_ingot.count==8); assert(storage.pendingCategory()==nil); return true";
         String name=spawn(h,new BlockPos(6,1,5),jobPolicy("expand_storage",setup));
         Folks.get(name).getInventory().add(new ItemStack(Items.IRON_INGOT,8));
         boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
@@ -917,7 +917,7 @@ public class WayfolkTests {
         BlockPos p=h.absolutePos(new BlockPos(9,1,3));
         String register="storage.registerShared({x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"},\"monofuel's stuff\")\n";
         String body=chestRegistration(h,"wood",new BlockPos(3,1,3))+register+register
-            +"assert(#memory.get('shared_storage')==1); assert(storage.stock('wood','_log$')==3); assert(storage.smeltableStock()==2)\n"
+            +"assert(#memory.get('shared_storage')==1); assert(assert(storage.loadedIngredients()).oak_log.count==3); assert(storage.smeltableStock()==2)\n"
             +"assert(labelStorage({wood='oak'})); assert(storage.fetch('wood','^oak_log$',2)); assert(storage.put('wood','^oak_log$',2)); return true";
         h.setBlock(6,1,6,Blocks.CHEST);
         String name=spawn(h,new BlockPos(6,2,6),jobPolicy("shared",body));
@@ -2551,7 +2551,7 @@ public class WayfolkTests {
         BlockPos p=h.absolutePos(new BlockPos(2,1,2));
         String name=spawn(h,new BlockPos(8,1,8),taskPolicy(
             "storage.register('wood',{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"})\n"
-            + "local amount,reason=storage.stock('wood','_log$'); assert(amount==64,reason)\n"
+            + "assert(assert(storage.loadedIngredients()).oak_log.count==64)\n"
             + "assert(not storage.fetch('wood','^cobblestone$',8))\nreturn true"));
         h.succeedWhen(() -> {
             h.assertTrue("true".equals(lua(name,"done")),"stock inspection unfinished");

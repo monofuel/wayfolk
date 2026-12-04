@@ -47,6 +47,17 @@ doAssert shop.kind=="villagerOffers" and parseJson(shop.name) == %*{"id":99,"uui
 queryResult(shop.id,shop.folk,"""{"ok":true,"offers_known":true,"offers":[{"cost":{"count":20}}]}""")
 step();doAssert lua("memory.get('offers_done') and memory.get('other_receipt').retryClock==999999 and memory.get('__transfer')==nil")=="true"
 discard lua("""
+local a,b={x=4,y=64,z=7},{x=8,y=64,z=7}
+local sources={{target=a,count=2},{target=b,peer={x=9,y=64,z=7},count=3}}
+local spent=assert(nativeSpendTradeFunds(sources,3))
+assert(spent[1].count==0 and spent[2].count==2 and spent[2].peer.x==9)
+assert(nativeSpendTradeFunds(spent,3)==nil)
+local returned=assert(nativeConfirmTradeRefund(spent,2,2,1))
+assert(returned[1].count==0 and returned[2].count==1 and returned[2].target.x==8)
+assert(nativeConfirmTradeRefund(returned,2,2,1)[2].count==1)
+assert(nativeConfirmTradeRefund(returned,2,2,2)==nil)
+""")
+discard lua("""
 local trader={id=99,uuid='00000000-0000-0000-0000-000000000099'}
 local offer={index=0,out_of_stock=false,cost={item='minecraft:wheat',count=20,custom=false},cost_b={item='minecraft:air',count=0,custom=false},result={item='minecraft:emerald',count=1,custom=false}}
 local seen={items={{slot=9,item='wheat',count=8,custom=true},{slot=10,item='wheat',count=40,custom=false},{slot=11,item='wheat',count=12,custom=false}}}
@@ -100,6 +111,11 @@ doAssert recovery.kind=="villagerTradeResolve" and parseJson(recovery.name)["pla
 queryResult(recovery.id,recovery.folk,"""{"ok":true,"operation":"owned:trade:1","received":{"item":"minecraft:emerald","count":1},"paid":{"item":"minecraft:wheat","count":20},"paid_b":{"item":"minecraft:air","count":0},"uses_before":2,"uses_after":3}""")
 step()
 doAssert lua("local s=memory.get('__job').plan.trade;return s.goal.id==81 and s.goal.count==1 and s.acquired==1 and s.stored==0 and s.holding.count==1 and s.pending==nil and jobs.toolReserved('emerald')==1 and memory.get('other_receipt').retryClock==999999")=="true"
+doAssert pendingQueries()==1
+let destination = takeQuery()
+doAssert destination.kind=="chestDestinations"
+queryResult(destination.id,destination.folk,"""{"ok":true,"chests":[]}""")
+step()
 doAssert pendingQueries()==0
 discard lua(PendingTrade)
 discard lua("jobs.register('parked_test',function() memory.set('replacement_started',true);return false end);jobs.start('parked_test',{id=82})")

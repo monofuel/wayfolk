@@ -637,9 +637,7 @@ local function observeBaseWork()
   local supplies,why=storage.loadedIngredients()
   if not supplies then return nil,nil,why end
   local stock=nativeUpkeepStock(supplies)
-  storage.beginStockSurvey()
   local choice,reason,timber=chooseHomestead(stock,supplies)
-  storage.endStockSurvey()
   return stock.logs,choice,reason,timber
 end
 

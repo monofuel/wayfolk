@@ -31,7 +31,6 @@ redundantStockChecks=0
 decide=function() return true end;say=function() end
 reply=function() error('no model reply permitted') end
 inspectInventory=function() return {items={}} end
-storage.loadedIngredients=function() return {} end
 survival.poll=function() end;survival.guard=function() end
 survival.needsCare=function() return false end;survival.threat=function() return nil end
 memory.set('house',{x0=-3,x1=3,z0=-3,z1=3,floorY=63,wood='oak'})
@@ -62,7 +61,7 @@ if scenario=='outbound-local' then
  contents={
    ['42,64,0']={{item='oak_log',count=64},{item='oak_planks',count=32}},
    ['2,64,0']={{item='wheat_seeds',count=8}},['4,64,0']={},
-   ['6,64,0']={{item='torch',count=32}},['8,64,0']={{item='charcoal',count=8}}}
+   ['6,64,0']={{item='torch',count=32},{item='cobblestone',count=8}},['8,64,0']={{item='charcoal',count=8}}}
  memory.set('storage',{wood={{x=42,y=64,z=0}},food={{x=2,y=64,z=0}},
    tools={{x=4,y=64,z=0}},stone={{x=6,y=64,z=0}},metals={{x=8,y=64,z=0}}})
  memory.set('shared_storage',nil)
@@ -74,6 +73,16 @@ elseif scenario~='ordinary' then
  registered.stone[2]={x=60,y=64,z=50}
  memory.set('storage',registered)
  if scenario=='furnace-missing' then memory.set('furnace',nil) end
+end
+storage.loadedIngredients=function()
+ local chests={}
+ for coord,rows in pairs(contents) do
+  local x,y,z=coord:match('^(-?%d+),(-?%d+),(-?%d+)$')
+  local items={}
+  for _,row in ipairs(rows) do items[row.item]=row.count end
+  chests[#chests+1]={x=tonumber(x),y=tonumber(y),z=tonumber(z),items=items}
+ end
+ return nativeIngredientCensus(chests,me)
 end
 approachContainer=function(x,y,z)
  local k=x..','..y..','..z;visits[#visits+1]=k
@@ -107,17 +116,7 @@ for unused in 0..<40:
 echo lua("local p=memory.get('homestead_plan');return 'visits='..#visits..';travel='..travel..';reads='..tostring(reads['20,64,20'])..';choice='..tostring(p and p.choice)..';facts='..tostring(memory.get('base_facts'))")
 while pendingLogs()>0:echo takeLog()
 doAssert lua("local p=memory.get('homestead_plan');return p and p.choice=='wait'")=="true","fully supplied normal planning did not settle on wait"
-doAssert lua("local seen={};for _,k in ipairs(visits) do if seen[k] then return true end;seen[k]=true end;return false")=="false","one read-only planning pass revisited a previously observed chest"
-if scenario=="ordinary":
-  doAssert lua("#visits<=3 and travel<150")=="true","planning did not reduce the retained six-trip/235-block control"
-elif scenario=="outbound-local":
-  let visits = lua("return table.concat(visits,';')")
-  doAssert visits=="42,64,0","local supplies caused a second approach after the real wood search: " & visits
-  let redundantChecks = lua("return redundantStockChecks")
-  doAssert redundantChecks=="0","storage checkpoint repeated without another observation: " & redundantChecks
-else:
-  let visits = lua("return table.concat(visits,';')")
-  doAssert ("60,64,50" in visits)==(scenario=="furnace-missing"),scenario & ": " & visits
+doAssert lua("#visits==0 and travel==0 and redundantStockChecks==0")=="true","a stock count caused a walk or inspection checkpoint"
 doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.outputs[1].delivered==0 and memory.get('__transfer')==nil")=="true","planning changed other request/custody"
-echo "Candidate planning reuses current-pass observations; synthetic scene, no physical or main-world acceptance."
+echo "Candidate planning uses loaded stocks without a walk; synthetic scene, no physical or main-world acceptance."
 policy.shutdown()

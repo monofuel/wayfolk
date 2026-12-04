@@ -84,7 +84,7 @@ public class FarmCapacityTests {
               local chest={x=%d,y=%d,z=%d}
               if payload.phase=='blocked' then
                 if %s then
-                  assert(storage.stock('food','^wheat$',128,true)>=128)
+                  assert(assert(storage.loadedIngredients()).wheat.count>=128)
                   assert(maintainAllFarms(false))
                 else
                   assert(storage.transfer(chest,'wheat','deposit',1)==0,'fixture food chest was not full')

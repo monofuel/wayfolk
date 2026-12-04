@@ -45,10 +45,10 @@ public class VillagerJobTests {
     public static void cancelAfterPurchaseStoresCustodyWithoutAnotherBuy(GameTestHelper h) {run(h,true);}
 
     @GameTest(template="empty16",timeoutTicks=1800)
-    public static void upkeepBorrowsOnlyNeededCurrencyAndStoresSpare(GameTestHelper h) {currency(h,false);}
+    public static void upkeepBorrowsOnlyNeededCurrencyAndStoresSpare(GameTestHelper h) {currency(h,false,false);}
 
     @GameTest(template="empty16",timeoutTicks=1800)
-    public static void cancelAfterWithdrawalReturnsExactSharedCurrency(GameTestHelper h) {currency(h,true);}
+    public static void cancelAfterWithdrawalReturnsExactSharedCurrency(GameTestHelper h) {currency(h,true,false);}
 
     private static void ready(GameTestHelper h,String name,Farmer trader) {
         h.runAfterDelay(10,()->{
@@ -58,18 +58,27 @@ public class VillagerJobTests {
         });
     }
 
-    private static void currency(GameTestHelper h,boolean cancel) {
+    static void currency(GameTestHelper h,boolean cancel,boolean loaded) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);h.setBlock(2,1,6,Blocks.CHEST);h.setBlock(4,1,7,Blocks.CHEST);
         var tools=(ChestBlockEntity)h.getBlockEntity(new BlockPos(2,1,6));var metals=(ChestBlockEntity)h.getBlockEntity(new BlockPos(4,1,7));
         var namedTool=new ItemStack(Items.WOODEN_HOE);namedTool.setHoverName(Component.literal("Owner's hoe"));tools.setItem(0,namedTool);
         metals.setItem(0,new ItemStack(Items.EMERALD,4));var namedCash=new ItemStack(Items.EMERALD,2);namedCash.setHoverName(Component.literal("Owner's emeralds"));metals.setItem(1,namedCash);
+        NewOwnerWoodTests.label(h,new BlockPos(2,1,6),"Tools");
+        if(!loaded) NewOwnerWoodTests.label(h,new BlockPos(4,1,7),"Metals & Fuel");
+        BlockPos otherPos=new BlockPos(5,1,9);
+        var otherCash=new ItemStack(Items.EMERALD,5);otherCash.setHoverName(Component.literal("Leave this chest alone"));
+        if(loaded) {
+            h.setBlock(otherPos,Blocks.CHEST);NewOwnerWoodTests.label(h,otherPos,"Metals & Fuel");
+            ((ChestBlockEntity)h.getBlockEntity(otherPos)).setItem(0,otherCash.copy());
+        }
         Farmer trader=new Farmer(h.getLevel(),new ItemStack(Items.EMERALD),new ItemStack(Items.STONE_HOE),12);
         BlockPos p=h.absolutePos(new BlockPos(11,1,3));trader.setPos(p.getX()+.5,p.getY(),p.getZ()+.5);trader.setNoAi(true);
         trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.TOOLSMITH));h.getLevel().addFreshEntity(trader);
         BlockPos t=h.absolutePos(new BlockPos(2,1,6)),m=h.absolutePos(new BlockPos(4,1,7));
+        String registration=loaded?"":"storage.register('tools',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});storage.register('metals',{x="+m.getX()+",y="+m.getY()+",z="+m.getZ()+"});";
         String policy=WayfolkTests.normalPolicy("wait")+"\njobs.register('trade',function() local s=memory.get('__job').plan.trade;local goal=s and s.goal or trading.upkeepGoal(tools.upkeepNeeds());assert(goal,'no actual useful spare need');memory.set('trade_goal',goal);return upkeep.run('trade_supplies') end);"
-            +"function update() if not memory.get('fixture_ready') then return end;if not memory.get('setup') then memory.set('setup',true);storage.register('tools',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});storage.register('metals',{x="+m.getX()+",y="+m.getY()+",z="+m.getZ()+"});"
+            +"function update() if not memory.get('fixture_ready') then return end;if not memory.get('setup') then memory.set('setup',true);"+registration
             +"memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='clock',count=1,ingredientReserve={emerald=2}}}}});end;"
             +"if not memory.get('done') and not memory.get('failure') and not tasks.current() then jobs.start('trade',{id='needed-shared-spare'}) end;tasks.step() end;"
             +"function on_task_done(name,ok,result) local s=memory.get('trade_status') or {};if ok or (s.cancelled and s.complete and s.stored==s.acquired) then memory.set('done',true) else memory.set('failure',s.blocker or tostring(result)) end end";
@@ -92,6 +101,13 @@ public class VillagerJobTests {
             int bought=cancel?0:1;int stored=0;for(int i=0;i<tools.getContainerSize();i++)if(tools.getItem(i).is(Items.STONE_HOE))stored+=tools.getItem(i).getCount();
             h.assertTrue(stored==bought&&tools.getItem(0).getCount()==1&&ItemStack.isSameItemSameTags(namedTool,tools.getItem(0))&&trader.getOffers().get(0).getUses()==2+bought,"useful plain tool, existing custom tool or offer use changed");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local s=memory.get('trade_status');local r=memory.get('requests')[1];return s.count==1 and s.acquired=="+bought+" and s.stored=="+bought+" and r.id==34 and r.recipient=='other-owner' and r.retryClock==999999 and r.outputs[1].ingredientReserve.emerald==2 and memory.get('__transfer')==nil and memory.get('__job')==nil")),"trade goal/currency/private receipt custody changed");
+            if(loaded) {
+                var other=(ChestBlockEntity)h.getBlockEntity(otherPos);
+                h.assertTrue(ItemStack.matches(other.getItem(0),otherCash)&&other.getItem(1).isEmpty(),"refund or payment changed another loaded chest");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #storage.chests('tools')==0 and #storage.chests('metals')==0")),
+                    "ordinary trade recreated chest registrations");
+                other.clearContent();tools.clearContent();metals.clearContent();
+            }
             h.assertTrue(folk.onGround()&&trader.getTradingPlayer()==null&&folk.containerMenu==folk.inventoryMenu,"currency job left movement/menu unsettled");
             System.out.println("PASS useful upkeep trade/shared currency: stored="+bought+", "+(cancel?"cancel/refund":"native reload"));
             trader.discard();WayfolkTests.despawn(h,name);
