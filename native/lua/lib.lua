@@ -2391,7 +2391,7 @@ function goalSkills.releaseDuplicateRoutes()
 end
 
 function goalSkills.searchInside(origin,p)
-  return (p.x-origin.x)^2+(p.z-origin.z)^2<=goalSkills.searchRange^2 and math.abs(p.y-origin.y)<=goalSkills.searchDepth
+  return nativeResourceInside(origin,p,goalSkills.searchRange,goalSkills.searchDepth)
 end
 function goalSkills.routeSupport(request,x,y,z)
   if (request.walkedSupports or {})[x..','..y..','..z] then return true end
@@ -2485,29 +2485,18 @@ function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
   -- This selector schedules walking only. Excavation still applies its full
   -- protection checks; a safe road/room edge need not be a legal mine face.
   local options=mining.frontiers(site,reach,search,center,settlement.get(),true)
-  local allowed={}
-  for _,p in ipairs(options) do
-    if goalSkills.searchInside(request.origin,p) and (not search.mineDomain or mining.inDomain(search.mineDomain,p.x+.5,p.y,p.z+.5)) and
-        (mode~='wood' or p.y>=request.origin.y-4) then allowed[#allowed+1]=p end
-  end
-  table.sort(allowed,function(a,b)
-    if mode~='wood' and a.y~=b.y then return a.y<b.y end
-    local ad=(a.x-request.origin.x)^2+(a.z-request.origin.z)^2
-    local bd=(b.x-request.origin.x)^2+(b.z-request.origin.z)^2
-    if ad~=bd then return ad<bd end
-    if a.x~=b.x then return a.x>b.x end
-    return a.z>b.z
-  end)
-  if mode~='wood' and not search.followLevel and allowed[1] and allowed[1].y>=center.y and (search.flatHops or 0)>=2 then
+  local legs=nativeResourceLegs(options,request.origin,center,search,mode,
+    goalSkills.searchRange,goalSkills.searchDepth,mining.explore)
+  if legs.needsDescent then
     return false,'no lower continuation is visible from this reached area','blocked'
   end
-  for i=1,math.min(mining.explore.tries,#allowed) do
-    local p=allowed[i]
+  for _,p in ipairs(legs.points) do
     local ok=move(p.x+.5,p.z+.5,.25,240,nil,p.y)
-    if ok and me.onGround and math.abs(me.y-p.y)<=.2 and (me.x-p.x-.5)^2+(me.z-p.z-.5)^2<=.25^2 then
-      search.visited[#search.visited+1]={x=me.x,y=me.y,z=me.z}
-      search.flatHops=p.y<center.y and 0 or (search.flatHops or 0)+1
-      search.workHops=(search.workHops or 0)+1;persist(request)
+    local arrival=nativeResourceArrival(search,p,center,me,ok)
+    if arrival then
+      search.visited[#search.visited+1]=arrival.point
+      search.flatHops,search.workHops=arrival.flatHops,arrival.workHops
+      persist(request)
       return true
     end
     if #search.blocked<mining.explore.memory then search.blocked[#search.blocked+1]=p;persist(request) end
@@ -2517,12 +2506,10 @@ function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
   -- coverage history alone never establishes a shortcut through the world.
   if search.followLevel and allowBacktrack~=false then
     search.backtracked=search.backtracked or {}
-    for index=#search.visited-1,1,-1 do
-      if not search.backtracked[tostring(index)] then
-        local p=search.visited[index]
-        search.backtrack={index=index,point=p};persist(request)
-        return resumeBacktrack()
-      end
+    search.backtrack=nativeResourceBacktrack(search.visited,search.backtracked)
+    if search.backtrack then
+      persist(request)
+      return resumeBacktrack()
     end
   end
   return false,'no new supported open passage was reachable in the observed search area','blocked'
@@ -2736,11 +2723,13 @@ end
 local function reachRecipeTimberOrigin(t)
   local p=t.origin
   if not p then return false,'the tool timber has no retained return origin' end
-  if not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.3^2 then
+  if not nativeGroundedResourcePoint(p,me,.3) then
     local ok,why=goTo(p.x,p.z,.3,900,nil,p.y)
-    if not ok then return false,why or 'the tool timber return path is blocked' end
+    if not ok and not nativeGroundedResourcePoint(p,me,.3) then
+      return false,why or 'the tool timber return path is blocked'
+    end
   end
-  if not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.35^2 then
+  if not nativeGroundedResourcePoint(p,me,.35) then
     return false,'the tool timber return was not actually reached'
   end
   return true

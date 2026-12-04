@@ -1,10 +1,10 @@
 ## Expose shared supported-passage decisions to the Minecraft action adapters.
 
 import
-  std/options,
-  ../[lua53, lua_values, terrain_skills],
+  std/[options, sets],
+  ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
-  ./passage_search
+  ./[passage_search, resource_search]
 
 proc numberAt(L: PState, index: cint, key: cstring): float64 =
   ## Read the position or count provided by the observed Lua snapshot.
@@ -155,9 +155,59 @@ proc luaPassageFrontiers(L: PState): cint {.cdecl.} =
     L.seti(-2, index + 1)
   1
 
+proc luaResourceInside(L: PState): cint {.cdecl.} =
+  L.pushbool(resourceInside(L.feetAt(2), L.feetAt(1), L.toNumber(3), L.toNumber(4)))
+  1
+
+proc luaPassageDomain(L: PState): cint {.cdecl.} =
+  let domain = PassageDomain(center: L.feetAt(1), radius: L.toNumber(5), depth: L.toNumber(6))
+  L.pushbool(domain.contains(Feet(x: L.toNumber(2), y: L.toNumber(3), z: L.toNumber(4))))
+  1
+
+proc luaResourceLegs(L: PState): cint {.cdecl.} =
+  var search = ResourceSearch(origin: L.feetAt(2), center: L.feetAt(3), wood: L.toString(5) == "wood",
+    range: L.toNumber(6), depth: L.toNumber(7), followLevel: L.boolField(4, "followLevel"),
+    flatHops: L.intField(4, "flatHops").get(0), tries: L.intField(8, "tries").get(0))
+  if L.getfield(4, "mineDomain") == TTABLE:
+    search.mine = some(PassageDomain(center: L.feetAt(-1),
+      radius: L.numberField(8, "range"), depth: L.numberField(8, "depth")))
+  L.pop()
+  L.pushRecord(resourceLegs(L.pointList(1), search))
+  1
+
+proc luaResourceArrival(L: PState): cint {.cdecl.} =
+  L.pushRecord(resourceArrival(L.feetAt(2), L.feetAt(3), L.feetAt(4), L.boolField(4, "onGround"), L.toBool(5),
+    L.intField(1, "flatHops").get(0), L.intField(1, "workHops").get(0)))
+  1
+
+proc luaGroundedResourcePoint(L: PState): cint {.cdecl.} =
+  L.pushbool(groundedResourcePoint(L.feetAt(2), L.feetAt(1), L.boolField(2, "onGround"), L.toNumber(3)))
+  1
+
+proc luaResourceBacktrack(L: PState): cint {.cdecl.} =
+  let visited = L.pointList(1)
+  var returned: HashSet[int]
+  for index in 1..<visited.len:
+    if L.boolField(2, ($index).cstring): returned.incl index
+  let target = resourceBacktrack(visited, returned)
+  if target == 0:
+    L.pushnil()
+  else:
+    L.createtable(0, 2)
+    L.keyNumber("index", target)
+    discard L.geti(1, target)
+    L.setfield(-2, "point")
+  1
+
 proc registerPassages*(L: PState) =
   ## Share observation and search rules between companion and client mining.
   L.register("nativePassageStand", luaPassageStand)
   L.register("nativeReachablePassages", luaReachablePassages)
   L.register("nativePassageWalkStep", luaPassageWalkStep)
   L.register("nativePassageFrontiers", luaPassageFrontiers)
+  L.register("nativeResourceInside", luaResourceInside)
+  L.register("nativePassageDomain", luaPassageDomain)
+  L.register("nativeResourceLegs", luaResourceLegs)
+  L.register("nativeResourceArrival", luaResourceArrival)
+  L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
+  L.register("nativeResourceBacktrack", luaResourceBacktrack)

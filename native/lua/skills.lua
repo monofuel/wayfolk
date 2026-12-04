@@ -4158,8 +4158,7 @@ end
 mining.explore={hops=6,range=40,depth=24,spacing=5,tries=2,memory=24,frontiers=2}
 
 function mining.inDomain(target,x,y,z)
-  return (x-target.x)^2+(z-target.z)^2<=mining.explore.range^2 and
-    math.abs(y-math.floor(target.y+0.5))<=mining.explore.depth
+  return nativePassageDomain(target,x,y,z,mining.explore.range,mining.explore.depth)
 end
 
 local harmfulName=nativeTerrainHazard

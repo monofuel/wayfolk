@@ -62,6 +62,30 @@ balance.collected,balance.stored=5,3
 assert(nativeDropOffStep(balance,4).count==2 and nativeDropOffStep(balance,3).action=='changed')
 balance.stored=5
 assert(nativeDropOffStep(balance,2).action=='finished')
+local feet={x=0,y=64,z=0,onGround=true}
+local options={{x=-2,y=64,z=0},{x=2,y=64,z=0},{x=6,y=60,z=0},{x=97,y=60,z=0}}
+local localRange={range=40,depth=24,tries=2}
+local legs=nativeResourceLegs(options,feet,feet,{},'ore',96,96,localRange)
+assert(#legs.points==2 and legs.points[1].y==60 and legs.points[2].x==2 and not legs.needsDescent)
+legs=nativeResourceLegs(options,feet,feet,{mineDomain={x=50,y=64,z=0}},'ore',96,96,localRange)
+assert(#legs.points==0)
+legs=nativeResourceLegs({options[1],options[2]},feet,feet,{flatHops=2},'ore',96,96,localRange)
+assert(legs.needsDescent)
+legs=nativeResourceLegs({options[1],options[2]},feet,feet,{flatHops=2,followLevel=true},'ore',96,96,localRange)
+assert(not legs.needsDescent and legs.points[1].x==2)
+legs=nativeResourceLegs({options[3],{x=1,y=59,z=0}},feet,feet,{},'wood',96,96,localRange)
+assert(#legs.points==1 and legs.points[1].y==60)
+local arrival=nativeResourceArrival({flatHops=2,workHops=3},options[3],feet,{x=6.5,y=60,z=0.5,onGround=true},true)
+assert(arrival.workHops==4 and arrival.flatHops==0 and arrival.point.x==6.5)
+assert(nativeResourceArrival({},options[3],feet,{x=6.5,y=60,z=0.5,onGround=false},true)==nil)
+assert(nativeResourceArrival({},options[3],feet,{x=6.9,y=60,z=0.5,onGround=true},true)==nil)
+assert(nativeResourceBacktrack(options,{['3']=true}).index==2)
+assert(nativeResourceBacktrack(options,{['3']=true,['2']=true,['1']=true})==nil)
+local home={x=5.4467523447506,y=-59,z=7.5396333454268}
+local stopped={x=5.2463309933372,y=-59,z=7.7533944153975,onGround=true}
+assert(nativeGroundedResourcePoint(home,stopped,.3))
+stopped.y=-59.3
+assert(not nativeGroundedResourcePoint(home,stopped,.3))
 local furnace = {input='raw_iron',output='iron_ingot',fuel='coal',remaining=3,inputRemaining=2,fuelCount=1,fuelRemaining=0,collected=1}
 local slots = {{slot=0,item='raw_iron',count=2,custom=false},{slot=2,item='iron_ingot',count=1,custom=false}}
 assert(nativeReadFieldFurnace(furnace,slots).problem=='')
