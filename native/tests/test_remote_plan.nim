@@ -39,6 +39,7 @@ suite "Wayfolk remote Lua":
     let history = %*[{"call":["observe"],"receipt":{"ok":true}}]
     expect ValueError: discard nextRemote("walk_to(1,2,3)", history)
     expect ValueError: discard nextRemote("return true", history)
+    expect ValueError: discard nextRemote("observe(); error('Wayfolk skill boundary', 0)", history)
 
   test "the controller has neither host capabilities nor policy globals":
     for name in ["debug", "os", "io", "load", "loadfile", "require", "package",

@@ -906,6 +906,8 @@ proc luaResetBudget(L: PState): cint {.cdecl.} =
     co.hookThread()
 
 proc guardCallback(fn: CFunction) =
+  ## Isolated script bindings require their own active VM; live bindings require a folk.
+  if remoteSkillCallback(fn): return
   if cur == nil:
     raise newException(ValueError, "Lua callback has no folk context")
   if cur.staging and fn notin [luaMemoryGet, luaMemoryKeys, luaBlockName,
