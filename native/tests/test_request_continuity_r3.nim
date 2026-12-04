@@ -23,6 +23,7 @@ proc remember(directory, actor, message: string, arguments: JsonNode, private = 
   ## Run the worker's remember tool for one human message.
   let reply = memories.execute(directory, "Probe", actor, if actor == Alice: "Alice" else: "Bob", private,
     "remember_fact", $arguments, message, at)
+  memories.poll()
   fromJson(toJson(reply), JsonNode)
 
 proc rejected(directory, actor, message: string, arguments: JsonNode, expected: string, private = false,
@@ -54,6 +55,12 @@ proc provenance() =
   let mine = remember(directory, Alice, "please remember this is our mine entrance",
     %*{"key": "mine_entrance", "value": "our mine entrance", "scope": "shared", "here": true})
   doAssert mine["location"]["source"].getStr == "captured speaker position" and mine["location"]["x"].getFloat == -37.860667414165
+  doAssert mine["location"]["observedTick"].getInt == 12
+  let older = remember(directory, Alice, "remember this is our camp",
+    %*{"key": "camp", "value": "our camp", "scope": "shared", "here": true},
+    at = """{"x":2,"y":64,"z":3,"at":"unknown","look":false}""")
+  doAssert older["location"]["x"].getFloat == 2
+  doAssert older["location"]["observedTick"].kind == JNull
 
   # Invented nearby-building coordinates are refused, with or without here.
   for arguments in [%*{"key": "mine_entrance", "value": "mine entrance at 12 64 30", "scope": "shared"},
@@ -128,14 +135,20 @@ proc provenance() =
   # Legacy value-text coordinates still resolve as before.
   let legacy = root / "legacy"
   createDir(legacy)
+  let broken = %*{"key": "dock", "value": "dock at 11 65 12", "scope": "shared",
+    "owner": Alice, "source": "monofuel", "location": {"x": "unknown", "y": 65, "z": 12},
+    "extension": {"color": "blue"}}
   writeFile(legacy / "Probe.json", $(%*{"schema": 1, "facts": [
-    {"key": "tower", "value": "tower at 10 80 10.", "scope": "shared", "owner": Alice, "source": "monofuel"}]}))
+    {"key": "tower", "value": "tower at 10 80 10.", "scope": "shared", "owner": Alice, "source": "monofuel"}, broken]}))
   doAssert located(legacy, Bob, "tower").position.y == 80.0
+  doAssert located(legacy, Bob, "dock").reason == plUnlocated
+  discard remember(legacy, Alice, "remember the bridge is spruce",
+    %*{"key": "bridge", "value": "spruce", "scope": "shared"})
+  doAssert parseJson(readFile(legacy / "Probe.json"))["facts"][1] == broken
 
 proc fakeModel() {.thread.} =
-  ## Model that first invents coordinates, then corrects after the tool error;
-  ## a second exchange sets here without a place reference, then falsely
-  ## claims success.
+  ## Model that corrects invented coordinates after the tool error and asks
+  ## where a second place is after its save is refused.
   let listener = newSocket()
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
@@ -162,7 +175,7 @@ proc fakeModel() {.thread.} =
     of 0: call = %*{"key": "mine_entrance", "value": "mine entrance at 12 64 30", "scope": "shared"}
     of 1: call = %*{"key": "mine_entrance", "value": "our mine entrance", "scope": "shared", "here": true}
     of 3: call = %*{"key": "old_well", "value": "old well", "scope": "shared", "here": true}
-    of 4: text = "I saved the old well."
+    of 4: text = "I didn't save that place. Where is the old well?"
     else: discard
     let response = if call != nil:
         %*{"output": [{"type": "function_call", "name": "remember_fact", "call_id": "memory" & $input.len, "arguments": $call}]}
@@ -196,14 +209,15 @@ proc correctionThroughWorker() =
   folks.start(root / "dumps", directory)
   folks.addFolk("Probe")
   folks.reply("Probe", "", "please remember this is our mine entrance", false, true, actor = Alice,
-    memoryAccess = "remember", speaker = "Alice", speakerAt = speakerAt)
+    memoryAccess = "remember", speaker = "Alice", speakerAt = speakerAt, memoryOnly = true)
   doAssert receiveReply() == "Done."
   doAssert "did not state" in rejections.recv()
   let facts = parseJson(readFile(directory / "Probe.json"))["facts"]
   doAssert facts.len == 1 and facts[0]["location"]["x"].getFloat == -37.860667414165, $facts
   folks.reply("Probe", "", "remember the old well", false, true, actor = Alice,
-    memoryAccess = "remember", speaker = "Alice", speakerAt = speakerAt)
-  doAssert receiveReply().startsWith("I didn't save that place")
+    memoryAccess = "remember", speaker = "Alice", speakerAt = speakerAt, memoryOnly = true)
+  let clarification = receiveReply()
+  doAssert clarification == "I didn't save that place. Where is the old well?", clarification
   doAssert "does not refer" in rejections.recv()
   doAssert parseJson(readFile(directory / "Probe.json"))["facts"].len == 1
   joinThread(server)

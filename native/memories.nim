@@ -12,20 +12,24 @@ type
     ## server snapshot; nothing was written and the model may correct it.
   PositionInput = object
     x, y, z: Option[float]
+  RecordedPosition = object
+    present: bool
+    point: Option[Position]
+  RecordedTick = distinct Option[int64]
   SpeakerObservation = object
     x, y, z: Option[float]
-    at: RawJson
-    look: RawJson
+    at: RecordedTick
+    look: RecordedPosition
   StoredFact = object
     key, value, owner, source, scope: Option[string]
-    location: RawJson
+    location: RecordedPosition
   MemoryFact = object
     key, value, owner, source, scope: string
     updatedAt: int64
     location: Option[Location]
   Fact = object
     key, value, owner, source, scope: string
-    location: RawJson
+    location: RecordedPosition
     # Keep other producers' fields on existing facts when another fact changes.
     encoded: RawJson
   FactStore = object
@@ -174,23 +178,34 @@ proc observedTriple(x, y, z: Option[float]): Option[Position] =
   else:
     none(Position)
 
-proc observedTriple(value: RawJson): Option[Position] =
-  ## Read an optional location from the saved or captured wire record.
-  if not string(value).startsWith("{"): return none(Position)
+proc parseHook(wire: string, offset: var int, position: var RecordedPosition) =
+  ## Separate an absent location from an unusable object in an older record.
+  wire.eatSpace(offset)
+  let start = offset
+  wire.skipValue(offset)
+  position.present = start < wire.len and wire[start] == '{'
+  position.point = none(Position)
+  if position.present:
+    try:
+      let point = fromJson(wire[start ..< offset], PositionInput)
+      position.point = observedTriple(point.x, point.y, point.z)
+    except CatchableError:
+      discard
+
+proc parseHook(wire: string, offset: var int, tick: var RecordedTick) =
+  ## Older snapshots may omit the capture tick or have invalid metadata.
+  wire.eatSpace(offset)
+  let start = offset
+  wire.skipValue(offset)
+  tick = RecordedTick(none(int64))
   try:
-    let point = fromJson(string(value), PositionInput)
-    observedTriple(point.x,point.y,point.z)
+    tick = RecordedTick(some(fromJson(wire[start ..< offset], int64)))
   except CatchableError:
-    none(Position)
+    discard
 
 proc capturedLocation(point: Position, source: string, tick = none(int64)): Location =
   ## Store a location with the observation that grounds it.
   Location(x:point.x,y:point.y,z:point.z,source:source,observedTick:tick)
-
-proc capturedTick(observed: SpeakerObservation): Option[int64] =
-  ## Retain the capture tick when the delivered speaker snapshot includes one.
-  try: some(fromJson(string(observed.at),int64))
-  except CatchableError: none(int64)
 
 proc groundedLocation(claimed: Position, message, speakerAt: string): Option[Location] =
   ## Accept coordinates supplied by the player or supported by the position
@@ -204,18 +219,18 @@ proc groundedLocation(claimed: Position, message, speakerAt: string): Option[Loc
   if mentionsSpeakerPlace(message):
     let speaker = observedTriple(observed.x,observed.y,observed.z)
     if speaker.isSome and sameTriple(speaker.get(), claimed, ObservedTolerance):
-      return some(capturedLocation(speaker.get(),"captured speaker position",capturedTick(observed)))
+      return some(capturedLocation(speaker.get(), "captured speaker position", Option[int64](observed.at)))
   let words = messageWords(message)
   for word in DemonstrativeWords:
     if word in words:
-      let looked = observedTriple(observed.look)
+      let looked = observed.look.point
       if looked.isSome and sameTriple(looked.get(), claimed, ObservedTolerance):
         return some(capturedLocation(looked.get(),"observed looked-at block"))
       break
 
 proc factLocation(fact: Fact): Option[Position] =
   ## Preserve legacy fact values containing explicit coordinates.
-  if string(fact.location).startsWith("{"): observedTriple(fact.location)
+  if fact.location.present: fact.location.point
   else: statedLocation(fact.value)
 
 proc placeWords(value: string): seq[string] =
@@ -438,7 +453,7 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
         raise newException(UngroundedLocation,"the speaker's position was not captured with this message; ask for coordinates")
       let point=observedTriple(observed.x,observed.y,observed.z)
       if point.isNone: raise newException(UngroundedLocation,"the captured speaker position is outside the world")
-      location=some(capturedLocation(point.get(),"captured speaker position",capturedTick(observed)))
+      location = some(capturedLocation(point.get(), "captured speaker position", Option[int64](observed.at)))
     let storedKey = if matches.len == 0: key else: store.facts[matches[0]].key
     let record = MemoryFact(key:storedKey,value:value,scope:scope,owner:actor,source:source,
       updatedAt:getTime().toUnix,location:location)
