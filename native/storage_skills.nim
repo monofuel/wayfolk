@@ -14,6 +14,40 @@ type
     rank: int
     distance: float64
 
+  IngredientChest* = object
+    cell*: BlockPosition
+    items*: Table[string, int]
+
+  IngredientSource* = object
+    cell*: BlockPosition
+    count*: int
+
+  IngredientSupply* = object
+    count*: int
+    sources*: seq[IngredientSource]
+
+proc squaredDistance(cell: BlockPosition, x, y, z: float64): float64 =
+  ## Compare chest candidates in the current level using the actor's position.
+  let
+    dx = cell.x.float64 + 0.5 - x
+    dy = cell.y.float64 - y
+    dz = cell.z.float64 + 0.5 - z
+  dx * dx + dy * dy + dz * dz
+
+proc ingredientCensus*(chests: openArray[IngredientChest], x, y, z: float64): Table[string, IngredientSupply] =
+  ## Combine physical ordinary stock and order each ingredient's source cells by distance.
+  for chest in chests:
+    for item, count in chest.items:
+      if count <= 0: continue
+      let source = IngredientSource(cell: chest.cell, count: count)
+      result.mgetOrPut(item, IngredientSupply()).sources.add source
+      result[item].count += count
+  for supply in result.mvalues:
+    supply.sources.sort(proc(a, b: IngredientSource): int =
+      ## Ties use the positions so two loaded sweeps retain the same order.
+      result = cmp(a.cell.squaredDistance(x, y, z), b.cell.squaredDistance(x, y, z))
+      if result == 0: result = cmp((a.cell.x, a.cell.y, a.cell.z), (b.cell.x, b.cell.y, b.cell.z)))
+
 proc labelRank(chest: ObservedChest, full, short: string): int =
   ## Prefer exact titles and then a title without an explicit " chest" suffix.
   result = 2
@@ -32,11 +66,7 @@ proc chestDestinations*(chests: openArray[ObservedChest], x, y, z: float64,
   for chest in chests:
     let rank = chest.labelRank(title, short)
     if requestedLabel != "" and rank == 2: continue
-    let
-      dx = chest.cell.x.float64 + 0.5 - x
-      dy = chest.cell.y.float64 - y
-      dz = chest.cell.z.float64 + 0.5 - z
-    ranked.add RankedChest(cell: chest.cell, rank: rank, distance: dx * dx + dy * dy + dz * dz)
+    ranked.add RankedChest(cell: chest.cell, rank: rank, distance: chest.cell.squaredDistance(x, y, z))
   ranked.sort(proc(a, b: RankedChest): int =
     ## Sort descriptive matches before using distance to break ties.
     result = cmp(a.rank, b.rank)

@@ -343,6 +343,39 @@ proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
     L.seti(-2, i + 1)
   1
 
+proc luaIngredientCensus(L: PState): cint {.cdecl.} =
+  ## Build the recipe planner's stock from the host's loaded physical chest counts.
+  var chests: seq[IngredientChest]
+  L.pushnil()
+  while L.next(1) != 0:
+    let row = L.absIndex(-1)
+    let cell = L.cellAt(row)
+    var chest = IngredientChest(cell: BlockPosition(x: cell.x, y: cell.y, z: cell.z))
+    if L.getfield(row, "items") == TTABLE:
+      let items = L.absIndex(-1)
+      L.pushnil()
+      while L.next(items) != 0:
+        if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
+          chest.items[L.toString(-2)] = L.toInt(-1).int
+        L.pop()
+    L.pop(2)
+    chests.add chest
+  let stock = ingredientCensus(chests, L.numberField(2, "x"), L.numberField(2, "y"), L.numberField(2, "z"))
+  L.createtable(0, stock.len.cint)
+  for item, supply in stock:
+    L.createtable(0, 2)
+    L.pushinteger(supply.count)
+    L.setfield(-2, "count")
+    L.createtable(supply.sources.len.cint, 0)
+    for index, source in supply.sources:
+      L.pushCell(TreeCell(x: source.cell.x, y: source.cell.y, z: source.cell.z))
+      L.pushinteger(source.count)
+      L.setfield(-2, "count")
+      L.seti(-2, index + 1)
+    L.setfield(-2, "chests")
+    L.setfield(-2, item.cstring)
+  1
+
 proc luaRequiredFuel(L: PState): cint {.cdecl.} =
   ## Size fuel from reported game ticks rather than an item-name estimate.
   let need = requiredFuel(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -648,6 +681,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
+  L.register("nativeIngredientCensus", luaIngredientCensus)
   L.register("nativeToolCondition", luaToolCondition)
   L.register("nativeToolTier", luaToolTier)
   L.register("nativeBestCarriedTool", luaBestCarriedTool)

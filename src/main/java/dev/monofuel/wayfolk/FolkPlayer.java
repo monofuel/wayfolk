@@ -410,6 +410,7 @@ public class FolkPlayer extends ServerPlayer {
             ServerLevel level = serverLevel();
             if (kind.equals("inspectLoadedChests")) return LoadedChests.counts(this, request.get("item").getAsString()).toString();
             if (kind.equals("chestDestinations")) return LoadedChests.destinations(this).toString();
+            if (kind.equals("craftIngredients")) return LoadedChests.ingredients(this).toString();
             BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
             if (Math.abs((long)pos.getX()) > 30000000 || Math.abs((long)pos.getZ()) > 30000000
                     || level.isOutsideBuildHeight(pos) || pos.distSqr(blockPosition()) > 24 * 24 || !level.hasChunkAt(pos)) {

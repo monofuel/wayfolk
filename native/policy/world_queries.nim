@@ -93,6 +93,10 @@ proc luaChestDestinations(L: PState): cint {.cdecl.} =
   ## Request loaded chest coordinates and any titles from Minecraft.
   L.enqueueInteraction("chestDestinations", "{}")
 
+proc luaCraftIngredients(L: PState): cint {.cdecl.} =
+  ## Request read-only ordinary ingredient stock from loaded chests in this level.
+  L.enqueueInteraction("craftIngredients", "{}")
+
 proc luaSurvival(L:PState):cint {.cdecl.} =
   ## Observe actual equipment, food, health and nearby hostile mobs.
   L.enqueueInteraction("survival", "")
@@ -204,6 +208,7 @@ proc registerQueries*(L: PState) =
   L.setFn("region", luaRegion)
   L.setFn("inspect", luaInspect)
   L.setFn("chestDestinations", luaChestDestinations)
+  L.setFn("craftIngredients", luaCraftIngredients)
   L.setFn("interact", luaInteract)
   L.setFn("exactReady", luaExactReady)
   L.setFn("recipe", luaRecipe)

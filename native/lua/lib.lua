@@ -4336,6 +4336,12 @@ function storage.destinations(category,name)
   return nativeChestDestinationOrder(view.chests,me,storage.labels[category],name or "")
 end
 
+function storage.loadedIngredients()
+  local view,why=worldResult(query.craftIngredients())
+  if not view then return nil,why end
+  return nativeIngredientCensus(view.chests,me)
+end
+
 function storage.furnaceFuelUnits(item)
   local units=({coal=8,charcoal=8,stick=0.5,lava_bucket=100,blaze_rod=12})[item]
   if item:match("_planks$") or item:match("_log$") or item:match("_wood$") then return 1.5 end

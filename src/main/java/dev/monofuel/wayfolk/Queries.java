@@ -95,7 +95,7 @@ public final class Queries {
                     result = reply.toString();
                 } else if (folk != null && (q.getKind().equals("inspect") || q.getKind().equals("interact")
                         || q.getKind().equals("inspectLoadedChests")
-                        || q.getKind().equals("chestDestinations"))) {
+                        || q.getKind().equals("chestDestinations") || q.getKind().equals("craftIngredients"))) {
                     result = folk.worldRequest(q.getKind(), q.getName());
                 }
                 Wayfolk.queryResult(q.getId(), q.getFolk(), result);

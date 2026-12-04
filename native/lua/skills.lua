@@ -1007,10 +1007,7 @@ function approachContainer(x, y, z, budget)
   end
   local deadline=budget and tick+budget
   if not approachBuilding(x, z, deadline) then return false end
-  if not approachLeg(x + 0.5, z + 0.5, 2.5,nil,nil,deadline) then
-    log(string.format("storage: cannot approach chest %d %d %d from %.2f %.2f %.2f",x,y,z,me.x,me.y,me.z))
-    return false
-  end
+  local reached=approachLeg(x + 0.5, z + 0.5, 2.5,nil,nil,deadline)
   local function aim()
     if deadline and tick>=deadline then return false end
     local height=0.5
@@ -1025,7 +1022,8 @@ function approachContainer(x, y, z, budget)
       return lookingAt(x, y, z) and me.container ~= nil
     end, deadline and math.min(8,deadline-tick) or 8)
   end
-  if aim() then return true end
+  -- Minecraft can stop beside or on the chest after reporting a blocked last node.
+  if (reached or eyeDistance(x+.5,y+.5,z+.5)<=REACH) and aim() then return true end
   for _, d in ipairs(DIRS) do
     if deadline and tick>=deadline then return false end
     local dx, dy, dz = x + d[1] - math.floor(me.x), y - navigationFeetY(), z + d[2] - math.floor(me.z)
@@ -2680,6 +2678,11 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
   return available,names
 end
 
+function crafting.requestSupplies(request)
+  if request.kind=='craft' then return storage.loadedIngredients() end
+  return storage.census(true)
+end
+
 function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor)
   if not output.fieldStation and crafting.ensureStation(supplies,plan,request.id,walkFailed) then return true end
   if request.kind~='craft' and not toolFloor then return false end
@@ -2696,7 +2699,8 @@ function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,r
     -- observed alternatives. Keep this attempt within the same recipe and
     -- reservation instead of queuing or reinterpreting another request.
     for _=1,2 do
-      local fresh=storage.census(true)
+      local fresh,why=crafting.requestSupplies(request)
+      if not fresh then return false,why end
       local available=crafting.requestBudget(request,output,fresh,toolFloor)
       if not available then return false,'carried ingredient metadata is unavailable' end
       local ok,why=goalSkills.prepareRequestStation(request,output,plan,fresh,available,persist,true,toolFloor)
@@ -2735,24 +2739,27 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     if plain==nil then return false,"carried ingredient metadata is unavailable" end
     local short=retained(ingredient)+n-plain
     local entry=supplies[ingredient]
+    local sourceBlocker
     for _,chest in ipairs(entry and entry.chests or {}) do
       if short<=0 then break end
       if chest.count>0 then
         if ordinarySources then
-          if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)>23 and not approachContainer(chest.x,chest.y,chest.z) then
-            return false,'cannot reach ordinary shared recipe ingredients'
+          local view,why
+          if approachContainer(chest.x,chest.y,chest.z) then
+            view,why=inspectBlock(chest.x,chest.y,chest.z)
+          else
+            why='cannot reach a chest containing '..crafting.label(ingredient)
           end
-          local view,why=inspectBlock(chest.x,chest.y,chest.z)
-          if not view or not view.items then return false,why or 'cannot inspect ordinary shared recipe ingredients' end
-          for _,stack in ipairs(view.items) do
-            if short<=0 then break end
-            if stack.item==ingredient then
-              if type(stack.custom)~='boolean' then return false,'ordinary recipe ingredient metadata is unavailable' end
-              if stack.custom==false then
-                local moved,why=storage.transfer(chest,ingredient,'withdraw',math.min(short,stack.count),stack.slot,nil,true)
-                chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
-                if why then return false,why end
-              end
+          if not view or not view.items then
+            sourceBlocker=why or 'cannot inspect the chest containing '..crafting.label(ingredient)
+          end
+          for _,stack in ipairs(view and view.items or {}) do
+            if short<=0 or chest.count<=0 then break end
+            if stack.item==ingredient and stack.custom==false then
+              local take=math.min(short,stack.count,chest.count)
+              local moved,why=storage.transfer(chest,ingredient,'withdraw',take,stack.slot,nil,true)
+              chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
+              if why then return false,why end
             end
           end
         else
@@ -2761,7 +2768,7 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
         end
       end
     end
-    if short>0 then return false,"cannot collect "..crafting.label(ingredient).." from shared storage" end
+    if short>0 then return false,sourceBlocker or "cannot collect "..crafting.label(ingredient).." from the available chests" end
   end
   -- Resolve the worktable after fetching ingredients. A reported position
   -- only guides the walk. The request can recover before any recipe action.

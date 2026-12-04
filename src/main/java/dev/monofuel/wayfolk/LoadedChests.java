@@ -22,6 +22,50 @@ import net.minecraft.world.level.chunk.LevelChunk;
 final class LoadedChests {
     private LoadedChests() {}
 
+    /** Read resident or packed slot contents without opening the chest or rolling loot. */
+    private static List<ItemStack> items(LevelChunk chunk, BlockPos pos) {
+        var entity = chunk.getBlockEntities().get(pos);
+        if (entity instanceof ChestBlockEntity chest && !chest.isRemoved()) return chest.getItems();
+        if (entity != null || !(chunk.getBlockState(pos).getBlock() instanceof ChestBlock)) return List.of();
+        var packed = chunk.getBlockEntityNbt(pos);
+        if (packed == null) return List.of();
+        var slots = NonNullList.withSize(27, ItemStack.EMPTY);
+        ContainerHelper.loadAllItems(packed, slots);
+        return slots;
+    }
+
+    /** Observe ordinary ingredients per physical chest in the actor's level. */
+    static JsonObject ingredients(FolkPlayer folk) {
+        JsonArray chests = new JsonArray();
+        for (var holder : folk.serverLevel().getChunkSource().chunkMap.getChunks()) {
+            var chunk = holder.getFullChunk();
+            if (chunk == null) continue;
+            for (var pos : chunk.getBlockEntitiesPos()) {
+                var contents = items(chunk, pos);
+                if (contents.isEmpty()) continue;
+                var counts = new java.util.TreeMap<String, Integer>();
+                for (var stack : contents) {
+                    if (stack.isEmpty() || Survival.custom(stack)) continue;
+                    var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
+                    if (key.getNamespace().equals("minecraft")) counts.merge(key.getPath(), stack.getCount(), Integer::sum);
+                }
+                if (counts.isEmpty()) continue;
+                var chest = new JsonObject();
+                chest.addProperty("x", pos.getX());
+                chest.addProperty("y", pos.getY());
+                chest.addProperty("z", pos.getZ());
+                var items = new JsonObject();
+                counts.forEach(items::addProperty);
+                chest.add("items", items);
+                chests.add(chest);
+            }
+        }
+        var result = new JsonObject();
+        result.addProperty("ok", true);
+        result.add("chests", chests);
+        return result;
+    }
+
     /** Read each physical chest inventory in loaded chunks without opening or changing it. */
     static JsonObject counts(FolkPlayer folk, String item) {
         var counts = new java.util.TreeMap<String, Long>();
@@ -32,21 +76,8 @@ final class LoadedChests {
                 LevelChunk chunk = holder.getFullChunk();
                 if (chunk == null) continue;
                 for (BlockPos pos : chunk.getBlockEntitiesPos()) {
-                    var entity = chunk.getBlockEntities().get(pos);
-                    List<ItemStack> contents;
-                    if (entity instanceof ChestBlockEntity chest && !chest.isRemoved()) {
-                        // A double chest has two distinct 27-slot block entities.
-                        contents = chest.getItems();
-                    } else {
-                        // Loaded chunks need not tick. Read their packed slots
-                        // without promoting a pending block entity.
-                        if (entity != null || !(chunk.getBlockState(pos).getBlock() instanceof ChestBlock)) continue;
-                        var packed = chunk.getBlockEntityNbt(pos);
-                        if (packed == null) continue;
-                        var slots = NonNullList.withSize(27, ItemStack.EMPTY);
-                        ContainerHelper.loadAllItems(packed, slots);
-                        contents = slots;
-                    }
+                    var contents = items(chunk, pos);
+                    if (contents.isEmpty()) continue;
                     checked++;
                     for (ItemStack stack : contents) {
                         if (stack.isEmpty()) continue;

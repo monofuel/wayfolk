@@ -1019,9 +1019,14 @@ local CRAFT_NOTICES={
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
 local function planCraft(request,output,needed,supplies)
+  if not supplies then
+    local why
+    supplies,why=crafting.requestSupplies(request)
+    if not supplies then output.blocked=why;return nil end
+  end
   if output.metalPreparation and output.metalPreparation.field then
     local ok,why=goalSkills.fieldMetalInputs(request,output,supplies,saveRequest)
-    if ok then return planCraft(request,output,needed,storage.census(true)) end
+    if ok then return planCraft(request,output,needed) end
     output.blocked=why
     return nil
   end
@@ -1053,7 +1058,7 @@ local function planCraft(request,output,needed,supplies)
     end
     local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest)
     if not ok then output.blocked=why;output.preparationBlocker=why;return nil end
-    return planCraft(request,output,needed,storage.census(true))
+    return planCraft(request,output,needed)
   end
   if not plan then
     if permanent then output.unsupported=unsupported else output.blocked=unsupported end
@@ -1063,7 +1068,7 @@ local function planCraft(request,output,needed,supplies)
   elseif (output.fieldStation and not output.fieldStation.position) or plan.table and not findCraftingTable() then
     plan.item=output.item
     local ok,why=goalSkills.prepareRequestStation(request,output,plan,supplies,available,saveRequest)
-    if ok then return planCraft(request,output,needed,storage.census(true)) end
+    if ok then return planCraft(request,output,needed) end
     output.blocked=why or "need a crafting table"
     output.notice=CRAFT_NOTICES[output.blocked] or output.blocked
     return nil
@@ -1088,12 +1093,11 @@ local function planCraft(request,output,needed,supplies)
       return nil
     end
     if not chain and request.kind=="craft" and goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest) then
-      local refreshed=storage.census(true)
-      return planCraft(request,output,needed,refreshed)
+      return planCraft(request,output,needed)
     end
     if not chain and request.kind=="craft" and not output.preparationBlocker then
       local ok,why=goalSkills.craftTimber(request,output,saveRequest,needed,available)
-      if ok then return planCraft(request,output,needed,storage.census(true)) end
+      if ok then return planCraft(request,output,needed) end
       output.preparationBlocker=why
     end
     if chain and #chain>1 then
@@ -1223,7 +1227,6 @@ local function craftRequestJob(request)
         local before,delivered=countItem(pattern),output.delivered
         local needed=target-before
         if needed>0 then
-          if not supplies then supplies=storage.census(request.id~=nil) end
           local plan,available,refreshed=planCraft(request,output,needed,supplies)
           supplies=refreshed or supplies
           if plan then
