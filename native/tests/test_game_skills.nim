@@ -43,6 +43,10 @@ assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=0},false)==8)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=8},false)==3)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=11},true)==1)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=11},false)==0)
+local saplings=nativePlantingStock({oak_sapling={count=3},spruce_sapling={count=1},mangrove_propagule={count=2},
+  birch_sapling={count=0},oak_log={count=64}},{spruce_sapling=6},'oak_sapling',{mangrove_propagule=true})
+assert(#saplings==3 and saplings[1].item=='spruce_sapling' and saplings[1].wanted==6
+  and saplings[2].item=='oak_sapling' and saplings[3].item=='mangrove_propagule')
 local load = {item='raw_iron',direction='deposit',payload={operation='load',remaining=3,inputRemaining=2}}
 local applied = nativeConfirmFurnaceTransfer(furnace,load,2)
 assert(applied.problem=='' and applied.remaining==5 and applied.inputRemaining==0 and applied.collected==nil)

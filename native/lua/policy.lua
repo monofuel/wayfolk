@@ -235,7 +235,7 @@ local function woodJob(p,requested)
     if not ensureAxe(chest) then return false,"I need a usable axe from shared supplies before felling trees" end
     local pass = beginWoodPass()
     forestry.finishCut()
-    if not forestry.pendingCut() then forestry.prepare() end
+    if not forestry.pendingCut() then forestry.prepare(nil,pass) end
     local found,supply = chopRound(countItem("_log$") + WOOD_PER_TRIP, pass, chest)
     local held=countItem("_log$")
     local stored=storeLogs(chest)
@@ -523,6 +523,40 @@ local function stockFuel()
 end
 
 -- Yielding: run one homestead chore. `logs` is the observed shared log stock.
+local function tendTimber(target,logs)
+  local function logItem(item) return item:match("_log$")~=nil end
+  if forestry.pendingCut() then
+    local ready,why=ensureTool("axe")
+    if not ready then return false,why end
+    beginWoodPass()
+    local _,reason,pending=forestry.finishCut()
+    if pending then return false,reason end
+  end
+  local ok,why,stored=storage.stowWood(logItem)
+  if not ok then return false,why end
+  local deficit=math.min(64,target-logs-stored)
+  if deficit>0 then
+    local chests,reason=storage.destinations("wood")
+    if not chests then return false,reason end
+    if #chests==0 then return false,"there is no loaded chest to store the harvested wood" end
+    ok,why=ensureTool("axe")
+    if not ok then return false,why end
+    local pass=beginWoodPass()
+    local found,supply=chopRound(countItem("_log$")+deficit,pass,chests[1])
+    if not found and stored==0 then return false,supply or "I couldn't reach a safe tree for this wood trip" end
+    ok,why=storage.stowWood(logItem)
+    if not ok then return false,why end
+  end
+  local pass=memory.get("wood_pass")
+  if pass then
+    ok,why=forestry.settle(pass.id,8)
+    if not ok then return false,why end
+  end
+  ok,why=forestry.stow()
+  if ok then memory.set("wood_pass",nil) end
+  return ok,why
+end
+
 local function runChore(choice, logs, timber)
   local targets = memory.get("stock_targets") or {logs = 64}
   local ok, reason = true, nil
@@ -574,37 +608,7 @@ local function runChore(choice, logs, timber)
   elseif choice == "torches" then
     ok,reason=storage.restockTorches(targets.torches or 32)
   elseif choice == "wood" then
-    -- One trip toward the whole bounded deficit, then one deposit.
-    local deficit = math.min(64, (targets.logs or 64) - logs)
-    if forestry.pendingCut() then
-      -- Finish the exact tree a reload or interruption left mid-cut before
-      -- fetching saplings, choosing another tree or trusting the target.
-      local ready,why=ensureTool("axe")
-      if not ready then return false,why end
-      beginWoodPass()
-      local _, blocker, pending = forestry.finishCut()
-      if pending then return false, blocker end
-    end
-    if deficit > 0 then
-      local wood = storage.chests("wood")[1]
-      local ready,why=ensureTool("axe")
-      if not ready then return false,why end
-      local pass = beginWoodPass()
-      forestry.prepare()
-      local found, supply = chopRound(deficit, pass, wood)
-      ok = storage.put("wood", "_log$") and forestry.stow() and found
-      memory.set("wood_pass", nil)
-      if not ok then reason = (not found and supply) or "no safe reachable trees or wood storage right now" end
-    elseif memory.get("wood_pass") then
-      -- A reload may commit immediately after the log deposit, or a resumed
-      -- cut may finish once the target is met. Finish replant, deposit and
-      -- stow cleanup without cutting another tree or leaving a permanently
-      -- pending pass.
-      ok, reason = forestry.settle(memory.get("wood_pass").id, 8)
-      if ok and not storage.put("wood", "_log$") then ok, reason = false, "cannot store the felled logs" end
-      if ok and not forestry.stow() then ok, reason = false, "cannot store spare saplings" end
-      if ok then memory.set("wood_pass", nil) end
-    end
+    ok,reason=tendTimber(targets.logs or 64,logs)
   elseif choice == "workshop" or choice == "storage_shed" or choice=="bulk_store" then
     ok, reason = settlement.work(choice)
   elseif choice == "roads" then

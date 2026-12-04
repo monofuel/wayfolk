@@ -19,6 +19,10 @@ type
   PlantingSupply* = object
     missing*, keepStored*: int
 
+  PlantingStock* = object
+    item*: string
+    wanted*, priority*: int
+
   HorizontalCell* = tuple[x, z: int]
 
 const
@@ -75,6 +79,17 @@ proc plantingSupply*(ordinaryCarried, wanted, reserve: int): PlantingSupply =
   if wanted <= 0: return
   result.missing = max(0, wanted + reserve - ordinaryCarried)
   result.keepStored = max(0, reserve - ordinaryCarried)
+
+proc plantingStock*(stock, owed: Table[string, int], base: string, recent: HashSet[string]): seq[PlantingStock] =
+  ## Replant outstanding stumps first, then bring supplies for the base's usual trees.
+  for item, count in stock:
+    if count <= 0 or not item.saplingItem: continue
+    let debt = owed.getOrDefault(item)
+    result.add PlantingStock(item: item, wanted: max(4, debt),
+      priority: 4 * debt + (if item == base: 2 else: 0) + (if item in recent: 1 else: 0))
+  result.sort(proc(a,b: PlantingStock): int =
+    result = cmp(b.priority, a.priority)
+    if result == 0: result = cmp(a.item, b.item))
 
 proc plantable(survey: ObservedBox, site: TerrainCell): bool =
   ## Evaluate the observed ground, crown space and nearby structures before returning a candidate.

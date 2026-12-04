@@ -4401,46 +4401,26 @@ function forestry.scavenge(pass, wait, wanted)
   return gathered
 end
 
--- Yielding: carry a bounded assortment of saplings from categorized wood
--- storage, preferring owed species, then the base's planned wood, then
--- recently felled species. Returns how many are carried.
-function forestry.prepare(limit)
+function forestry.prepare(limit,pass)
   limit = limit or 12
-  local owed = forestry.owed()
-  local house = memory.get("house")
-  local base = house and house.wood and forestry.sapling(house.wood)
+  local stock,why=storage.loadedIngredients()
+  if not stock then return 0,why end
+  local wood=(memory.get("house") or {}).wood
   local recent = {}
   for _, r in ipairs(forestry.records()) do recent[forestry.sapling(r.species)] = true end
-  local stocked = {}
-  for _, chest in ipairs(storage.chests("wood")) do
-    if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 then approachContainer(chest.x, chest.y, chest.z) end
-    local seen = inspectBlock(chest.x, chest.y, chest.z)
-    for _, stack in ipairs(seen and seen.items or {}) do
-      if forestry.isSapling(stack.item) then
-        stocked[stack.item] = (stocked[stack.item] or 0) + stack.count
-      end
-    end
-  end
-  local items = {}
-  for item in pairs(stocked) do items[#items + 1] = item end
-  local function rank(item)
-    return (owed[item] or 0) * 4 + (item == base and 2 or 0) + (recent[item] and 1 or 0)
-  end
-  table.sort(items, function(a, b)
-    if rank(a) ~= rank(b) then return rank(a) > rank(b) end
-    return a < b
-  end)
+  local plan=nativePlantingStock(stock,forestry.owed(),wood and forestry.sapling(wood) or "",recent)
   local carried = 0
-  for _, item in ipairs(items) do
-    local have = countItem("^" .. item .. "$")
-    local want = math.min(stocked[item], math.max(4, owed[item] or 0)) - have
-    want = math.min(want, limit - carried - have)
-    if want > 0 then
-      for _, chest in ipairs(storage.chests("wood")) do
-        if want > 0 then want = want - storage.transfer(chest, item, "withdraw", want) end
-      end
+  for _,wanted in ipairs(plan) do
+    local have=forestry.availableSaplings(wanted.item,pass)
+    if have==nil then return carried,"cannot verify ordinary saplings" end
+    local target=math.min(wanted.wanted,limit-carried,have+stock[wanted.item].count)
+    if have<target then
+      local ok,why=forestry.fetchSaplings(wanted.item,target,pass,stock)
+      if not ok then return carried,why end
+      have=forestry.availableSaplings(wanted.item,pass)
+      if have==nil then return carried,"cannot verify withdrawn saplings" end
     end
-    carried = carried + countItem("^" .. item .. "$")
+    carried=carried+have
     if carried >= limit then break end
   end
   return carried

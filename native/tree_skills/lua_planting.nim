@@ -1,7 +1,7 @@
 ## Project planting decisions over the existing Lua memory and world observations.
 
 import
-  std/[options, sets],
+  std/[options, sets, tables],
   ../[lua53, lua_fields],
   ../terrain_skills/lua_box,
   ./[lua_crown, planting]
@@ -53,6 +53,25 @@ proc luaPlantingSupply(L: PState): cint {.cdecl.} =
   L.pushRecord(plantingSupply(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
   1
 
+proc luaPlantingStock(L: PState): cint {.cdecl.} =
+  var
+    stock, owed: Table[string, int]
+    recent: HashSet[string]
+  L.pushnil()
+  while L.next(1) != 0:
+    stock[L.toString(-2)] = L.intField(-1, "count").get(0)
+    L.pop()
+  L.pushnil()
+  while L.next(2) != 0:
+    owed[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+  L.pushnil()
+  while L.next(4) != 0:
+    recent.incl L.toString(-2)
+    L.pop()
+  L.pushRecord(plantingStock(stock, owed, L.toString(3), recent))
+  1
+
 proc luaPlantingSites(L: PState): cint {.cdecl.} =
   ## Use the surveyed box and retained coordinates; live players are checked by the caller.
   var occupied: HashSet[HorizontalCell]
@@ -79,4 +98,5 @@ proc registerPlanting*(L: PState) =
   L.register("nativePlantingWork", luaPlantingWork)
   L.register("nativePlantingRetry", luaPlantingRetry)
   L.register("nativePlantingSupply", luaPlantingSupply)
+  L.register("nativePlantingStock", luaPlantingStock)
   L.register("nativePlantingSites", luaPlantingSites)

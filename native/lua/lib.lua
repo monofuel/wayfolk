@@ -5077,6 +5077,26 @@ local function storeOrdinaryOutput(destinations,item,remaining,available)
   return false,why or ("no reachable loaded chest had room for "..crafting.label(item))
 end
 
+function storage.stowWood(matches)
+  local ok,why=jobs.resolveTransfer()
+  if not ok then return false,why end
+  local items,total,targets={},0,nil
+  for _,stack in ipairs(inventory) do if matches(stack.item) then items[stack.item]=true end end
+  for item in pairs(items) do
+    local function available() return storage.workshopAvailable(item) end
+    local count;count,why=available()
+    if count==nil then return false,why end
+    if count>0 then
+      if not targets then targets,why=storage.destinations("wood") end
+      if not targets then return false,why end
+      ok,why=storeOrdinaryOutput(targets,item,count,available)
+      if not ok then return false,why end
+      total=total+count
+    end
+  end
+  return true,nil,total
+end
+
 function storage.storeFarmStock()
   local settled,why=jobs.resolveTransfer()
   if not settled then return false,why end
@@ -5546,14 +5566,14 @@ function forestry.canFetchOwed(owed,supplies)
   return false
 end
 
-function forestry.fetchSaplings(item,wanted,pass)
+function forestry.fetchSaplings(item,wanted,pass,stock)
   local plan,reserve=replantSupply(item,wanted,pass)
   if not plan then return false,reserve end
   if plan.missing==0 then return true end
   local function keepsReserve()
     return forestry.saplingReserve(item,pass)<=reserve
   end
-  local left,why=storage.transferOrdinaryStock(item,plan.missing,plan.keepStored,keepsReserve,"sapling_supply")
+  local left,why=storage.transferOrdinaryStock(item,plan.missing,plan.keepStored,keepsReserve,"sapling_supply",stock)
   if left==nil then return false,why end
   if left>0 then return true,why or "need more ordinary "..crafting.label(item).." to replant" end
   return true
@@ -5571,15 +5591,6 @@ function forestry.fetchOwed(owed)
   return true,shortfall
 end
 
--- Yielding: put ordinary unreserved carried saplings back into wood storage.
 function forestry.stow()
-  local items={}
-  for _,stack in ipairs(inventory) do
-    if forestry.isSapling(stack.item) then items[stack.item]=true end
-  end
-  for item in pairs(items) do
-    local count=forestry.availableSaplings(item)
-    if count==nil or (count>0 and not storage.put("wood","^"..item.."$",count,true)) then return false end
-  end
-  return true
+  return storage.stowWood(forestry.isSapling)
 end
