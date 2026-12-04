@@ -365,6 +365,18 @@ assert(calls==2 and me.x==home.x and me.y==home.y)
 return true
 """)
 
+check("""
+local graph={nodes={near={x=23,y=64,z=0},edge={x=12,y=64,z=0},
+  room={x=22,y=64,z=0},inside={x=11.6,y=64,z=0}},
+  edges={near={edge=true,inside=false},edge={near=true},room={inside=true},inside={room=true}}}
+local feet={x=24.5,y=64,z=0}
+local target={x=0,y=64,z=0}
+assert(table.concat(nativeRecordedReturn(graph,feet,target),',')=='room,inside')
+graph.edges.room={}
+assert(table.concat(nativeRecordedReturn(graph,feet,target),',')=='near,edge')
+return true
+""")
+
 const DenseRouteFixture = """
 local previousRoutes,previousTick=memory.get('autopilot_routes'),tick
 local function denseRoute()

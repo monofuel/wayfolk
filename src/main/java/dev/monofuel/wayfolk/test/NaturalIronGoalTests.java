@@ -9,6 +9,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -22,15 +23,15 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class NaturalIronGoalTests {
     @GameTest(template = "empty64x16", timeoutTicks = 5200)
     public static void privateIronPickBuildsStationsAndMinesItsIron(GameTestHelper h) {
-        privateIronPick(h, true);
+        privateIronPick(h, true, false);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 5200, batch = "natural_iron_wood_fuel")
     public static void privateIronPickPreparesFuelFromHarvestedWood(GameTestHelper h) {
-        privateIronPick(h, false);
+        privateIronPick(h, false, false);
     }
 
-    private static void privateIronPick(GameTestHelper h, boolean suppliedFuel) {
+    static void privateIronPick(GameTestHelper h, boolean suppliedFuel, boolean suppliedStone) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -39,6 +40,14 @@ public class NaturalIronGoalTests {
             h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
             // The template can sit in terrain with existing water above its floor.
             for (int y = 1; y <= 5; y++) h.setBlock(x, y, z, Blocks.AIR);
+            if (suppliedStone) {
+                // This test owns a dry quarry and workstation area. Keep ambient
+                // template water from flowing back in during the request.
+                for (int y = 1; y <= 12; y++) {
+                    boolean edge = x == 0 || x == 22 || z == 0 || z == 15 || y == 12;
+                    h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
+                }
+            }
         }
         var vein = List.of(new BlockPos(9, 2, 3), new BlockPos(10, 2, 3), new BlockPos(11, 2, 3));
         var quarry = new ArrayList<BlockPos>();
@@ -58,6 +67,15 @@ public class NaturalIronGoalTests {
         h.setBlock(root.above(4), Blocks.OAK_LEAVES);
         var destination = new BlockPos(5, 1, 11);
         h.setBlock(destination, Blocks.CHEST);
+        var supply = new BlockPos(13, 1, 7);
+        var namedStock = new ItemStack(Items.COBBLESTONE, 4);
+        namedStock.setHoverName(Component.literal("Keep these stones"));
+        if (suppliedStone) {
+            h.setBlock(supply, Blocks.CHEST);
+            var chest = (Container) h.getBlockEntity(supply);
+            chest.setItem(0, namedStock.copy());
+            chest.setItem(1, new ItemStack(Items.COBBLESTONE, 2));
+        }
         var owner = NewOwnerWoodTests.player(h, suppliedFuel ? "NaturalIron" : "WoodFuelIron", new BlockPos(4, 1, 12));
         String actor = owner.getUUID().toString();
         String message = "Make one iron pickaxe and put it in shared storage.";
@@ -136,6 +154,10 @@ public class NaturalIronGoalTests {
                 """) + "; quarry cuts=" + stoneCuts + "; iron cuts=" + ironCuts +
                 "; table site=" + h.getBlockState(new BlockPos(7, 1, 7)) +
                 "; support=" + h.getBlockState(new BlockPos(7, 0, 7)));
+            if (suppliedStone) {
+                var chest = (Container) h.getBlockEntity(supply);
+                h.assertTrue(ItemStack.matches(chest.getItem(0), namedStock), "named supply stone changed");
+            }
             if (generation[0] < 0) {
                 var coordinates = WayfolkTests.lua(name, """
                     local b=storage.metalBatch('2:iron_pickaxe')
@@ -158,8 +180,13 @@ public class NaturalIronGoalTests {
             }
             if (generation[0] >= 0 && !WayfolkTests.reloaded(h, folk, generation[0])) return;
             if (!phase.equals("done")) return;
-            h.assertTrue(generation[0] >= 0 && ironCuts == 3 && stoneCuts == 11,
-                "expect actual three ore and eleven ordinary stone cuts with an in-flight furnace reload");
+            int expectedCuts = suppliedStone ? 9 : 11;
+            h.assertTrue(generation[0] >= 0 && ironCuts == 3 && stoneCuts == expectedCuts,
+                "expected three ore and " + expectedCuts + " ordinary stone cuts with an in-flight furnace reload");
+            if (suppliedStone) {
+                var chest = (Container) h.getBlockEntity(supply);
+                h.assertTrue(chest.getItem(1).isEmpty(), "exactly two ordinary cobblestone should leave the unlabeled chest");
+            }
             h.assertBlockPresent(Blocks.OAK_SAPLING, root);
             h.assertBlockPresent(Blocks.CRAFTING_TABLE, new BlockPos(7, 1, 7));
             var oven = furnace[0];
@@ -183,8 +210,8 @@ public class NaturalIronGoalTests {
                 """.formatted(actor, actor, message,
                     oven.getX(), oven.getY(), oven.getZ()))), "original private goal or durable custody changed");
             org.slf4j.LoggerFactory.getLogger("WayfolkNaturalIron").info(
-                "PASS original private iron pick used eleven fresh stone, three fresh ore and {} across reload",
-                suppliedFuel ? "one supplied coal" : "two planks from harvested timber");
+                "PASS original private iron pick used {} fresh stone, {} existing cobblestone, three fresh ore and {} across reload",
+                expectedCuts, suppliedStone ? 2 : 0, suppliedFuel ? "one supplied coal" : "two planks from harvested timber");
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
             h.succeed();

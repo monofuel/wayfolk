@@ -2286,12 +2286,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
 end
 local function goalPoint() return {x=me.x,y=me.y,z=me.z,grounded=me.onGround} end
 local function pointKey(p) return math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z) end
-local function localLeg(p,q,margin)
-  -- The +/-4 snapshot also needs a support and headroom cell. A usable
-  -- grounded endpoint therefore lies within three vertical cells.
-  local reach=12-(margin or 0)
-  return math.abs(p.x-q.x)<=reach and math.abs(p.z-q.z)<=reach and math.abs(p.y-q.y)<=3
-end
+local localLeg=nativeLocalRouteLeg
 
 -- Old companions wrote the client's cross-goal cache too. Retire that copy
 -- only when an existing durable owner already retains every reached leg.
@@ -2380,33 +2375,7 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
     -- Input already in flight can move the real feet beyond the original
     -- snapshot window. Re-enter only via recorded legs, within this deadline.
   end
-  local candidates={}
-  for key,p in pairs(graph.nodes) do
-    if localLeg(goalPoint(),p) then candidates[#candidates+1]={key=key,p=p,d=(p.x-me.x)^2+(p.y-me.y)^2+(p.z-me.z)^2} end
-  end
-  table.sort(candidates,function(a,b) return a.d<b.d end)
-  local chosen,edgePath
-  for _,start in ipairs(candidates) do
-    local queue,head,parent={start.key},1,{[start.key]=false}
-    while head<=#queue do
-      local key=queue[head];head=head+1
-      local anchor=graph.nodes[key]
-      if localLeg(anchor,target) then
-        local path={key};local previous=parent[key]
-        while previous do table.insert(path,1,previous);previous=parent[previous] end
-        -- Prefer a waypoint with room for its .25 + .05 arrival tolerance.
-        -- A tighter endpoint is still usable if the actual feet fit.
-        if localLeg(anchor,target,.30) then chosen=path;break end
-        edgePath=edgePath or path
-      end
-      for neighbor in pairs(graph.edges[key] or {}) do
-        if graph.nodes[neighbor] and parent[neighbor]==nil then parent[neighbor]=key;queue[#queue+1]=neighbor end
-      end
-      if head%32==0 then coroutine.yield() end
-    end
-    if chosen then break end
-  end
-  chosen=chosen or edgePath
+  local chosen=nativeRecordedReturn(graph,goalPoint(),target)
   if not chosen then return false,'no actually walked route connects the retained destination' end
   local index,followExact=1,false
   while index<=#chosen do
@@ -3292,6 +3261,8 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
       if work.stationStone and not work.stationStone.returned then
         local ok,why=quarry(0)
         if not ok then return fail(why) end
+        supplies,why=crafting.requestSupplies(request)
+        if not supplies then return fail(why) end
       end
       if fieldStationGround(c)~=station.floor then return fail('the retained field furnace site changed') end
       local have=tools.observe() and crafting.plainCount('furnace')
@@ -3314,7 +3285,9 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
           reserve({cobblestone=(plan.use.cobblestone or 0)+gap.count})
           local ok,why=quarry(gap.count)
           if not ok then return fail(why) end
-          return goalSkills.fieldMetalInputs(request,output,storage.census(true),persist)
+          supplies,why=crafting.requestSupplies(request)
+          if not supplies then return fail(why) end
+          return goalSkills.fieldMetalInputs(request,output,supplies,persist)
         end
         local ok
         ok,why=goalSkills.makeRequestRecipe(request,output,'furnace',countItem('^furnace$')+1,step,supplies,reserve,persist,retained)
