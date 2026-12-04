@@ -19,13 +19,19 @@ w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start(if mode=="fork":getEnv("WAYFOLK_RESOURCE_DEPARTURE_LUA") else:"")
 addFolk("Probe",7);policy.tick(w,a)
 if mode=="fork":
+  doAssert evalLua("Probe", "fixtureSite=Site.new();fixtureSite.bounds={7,59,-3,23,68,13};return true") == "true"
+  for x in 7..23:
+    doAssert evalLua("Probe", """
+local x=FIXTURE_X
+for y=59,68 do for z=-3,13 do
+  local floor=68-z
+  local air=x==15 and z>=5 and z<=8 and y>=floor and y<=floor+2
+  fixtureSite:set(x,y,z,air and 'air' or 'stone')
+end end
+return true
+""".replace("FIXTURE_X", $x)) == "true"
   let result=evalLua("Probe","""
-local site={bounds={7,59,-3,23,68,13}}
-function site:get(x,y,z)
- local floor=68-z
- if x==15 and z>=5 and z<=8 and y>=floor and y<=floor+2 then return 'air' end
- return 'stone'
-end
+local site=fixtureSite
 local reach=mining.reachable(site)
 assert(reach['15,60,8'],'the descending passage must already be connected')
 local current={x=15.5,y=63,z=5.5}

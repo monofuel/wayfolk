@@ -56,14 +56,21 @@ public class NaturalDiamondGoalTests {
         String message = "Mine four diamonds and put them in shared storage.";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                assert(options.mine_ore)
-                on_decision(key,'mine_ore',{name='',items={{item='diamond',count=4}}})
-              else return normalDecide(key,instructions,options) end
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.mine_ore)
+              pending=key
               return true
+            end
+            function update()
+              if pending then
+                local key=pending
+                pending=nil
+                on_agent_action(key,'mine_ore',{name='',items={{item='diamond',count=4}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
             end
             """);
         var folk = Folks.get(name);

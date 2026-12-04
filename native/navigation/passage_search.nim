@@ -1,0 +1,108 @@
+## Reach and rank standing cells from an observed Minecraft volume.
+
+import
+  std/[algorithm, math, options, sets],
+  ../terrain_skills
+
+type
+  PassageCell* = object
+    cell*: TerrainCell
+    steps*: int
+    key*: string
+
+  PassageDomain* = object
+    center*: Feet
+    radius*, depth*: float
+
+  PassageFrontier* = object
+    reached*: PassageCell
+    lower*, score*: float
+
+const Directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+proc passageKey*(cell: TerrainCell): string =
+  ## Keep the existing coordinate-key format used by the game adapter.
+  $cell.x & "," & $cell.y & "," & $cell.z
+
+proc contains(domain: PassageDomain, point: Feet): bool =
+  ## Keep candidate positions within the original horizontal and vertical ranges.
+  let dx = point.x - domain.center.x
+  let dz = point.z - domain.center.z
+  dx * dx + dz * dz <= domain.radius * domain.radius and
+    abs(point.y - floor(domain.center.y + 0.5)) <= domain.depth
+
+proc reachablePassages*(survey: ObservedBox, feet: Feet,
+    domain: Option[PassageDomain]): seq[PassageCell] =
+  ## Map actual dry supported standing cells connected by ordinary walking.
+  var seen: HashSet[TerrainCell]
+  var head = 0
+  template add(point: TerrainCell, length: int) =
+    if point notin seen and (domain.isNone or domain.get().contains(
+        Feet(x: point.x.float + 0.5, y: point.y.float, z: point.z.float + 0.5))):
+      seen.incl point
+      result.add PassageCell(cell: point, steps: length)
+  let start: TerrainCell = (floor(feet.x).int, floor(feet.y + 0.5).int, floor(feet.z).int)
+  if survey.standable(start): add(start, 0)
+  else:
+    for dy in [0, -1, 1]:
+      for dx in -1..1:
+        for dz in -1..1:
+          let candidate: TerrainCell = (start.x + dx, start.y + dy, start.z + dz)
+          if survey.standable(candidate): add(candidate, 1)
+  while head < result.len:
+    let reached = result[head]
+    let (x, y, z) = reached.cell
+    inc head
+    for (dx, dz) in Directions:
+      let
+        next: TerrainCell = (x + dx, y, z + dz)
+        above: TerrainCell = (next.x, y + 1, next.z)
+        below: TerrainCell = (next.x, y - 1, next.z)
+      if survey.standable(next): add(next, reached.steps + 1)
+      elif survey.standable(above) and survey.clearBodyAt((x, y + 2, z)):
+        add(above, reached.steps + 1)
+      elif survey.standable(below) and survey.clearBodyAt(above):
+        add(below, reached.steps + 1)
+
+proc distance(cell: TerrainCell, other: Feet): float =
+  ## Compare against the real position, including fractional prior arrivals.
+  let (dx, dy, dz) = (cell.x.float - other.x, cell.y.float - other.y, cell.z.float - other.z)
+  sqrt(dx * dx + dy * dy + dz * dz)
+
+proc passageFrontiers*(bounds: ObservedBox, reached: openArray[PassageCell],
+    visited, refused: openArray[Feet], domain: PassageDomain, spacing: float,
+    walkOnly: bool): seq[PassageFrontier] =
+  ## Rank passage edges by newly observed depth, spacing and actual route cost.
+  let originX = floor(domain.center.x)
+  let originY = floor(domain.center.y + 0.5)
+  let originZ = floor(domain.center.z)
+  var lowest = originY
+  for prior in visited: lowest = min(lowest, prior.y)
+  for entry in reached:
+    let cell = entry.cell
+    let (x, y, z) = cell
+    let edge = x <= bounds.low.x + 1 or x >= bounds.high.x - 1 or
+      z <= bounds.low.z + 1 or z >= bounds.high.z - 1 or
+      y - 1 <= bounds.low.y + 1 or y + 1 >= bounds.high.y - 1
+    let (dx, dz) = (x.float - originX, z.float - originZ)
+    if not edge or sqrt(dx * dx + dz * dz) > domain.radius or abs(y.float - originY) > domain.depth:
+      continue
+    var nearest = Inf
+    var reachedLower = false
+    for prior in visited:
+      let gap = distance(cell, prior)
+      nearest = min(nearest, gap)
+      if walkOnly and prior.y <= y.float and gap < spacing: reachedLower = true
+    var lower = max(0.0, lowest - y.float)
+    if walkOnly and not reachedLower: lower = max(lower, originY - y.float)
+    var rejected = nearest < spacing and lower == 0
+    for prior in refused:
+      if distance(cell, prior) <= 2.0: rejected = true
+    if not rejected:
+      let score = min(nearest, 32.0) + 0.5 * max(0.0, originY - y.float)
+      result.add PassageFrontier(reached: entry, lower: lower, score: score)
+  result.sort(proc(a, b: PassageFrontier): int =
+    result = cmp(b.lower, a.lower)
+    if result == 0: result = cmp(b.score, a.score)
+    if result == 0: result = cmp(a.reached.steps, b.reached.steps)
+    if result == 0: result = cmp(a.reached.key, b.reached.key))

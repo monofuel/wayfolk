@@ -4174,105 +4174,30 @@ function mining.inDomain(target,x,y,z)
     math.abs(y-math.floor(target.y+0.5))<=mining.explore.depth
 end
 
-local EXPLORE_DIRS={{1,0},{-1,0},{0,1},{0,-1}}
 local harmfulName=nativeTerrainHazard
 
-local function bodyClear(site,x,y,z)
-  return inside(site,x,y,z) and nativeClearBody(site:get(x,y,z))
-end
-
--- Whether an observed cell is a dry supported standing cell. Unscanned cells,
--- fluids, fire, farmland, containers and fence-like supports never qualify.
 function mining.standable(site,x,y,z)
-  if not inside(site,x,y-1,z) or not bodyClear(site,x,y,z) or not bodyClear(site,x,y+1,z) then return false end
-  if not nativeClearSupport(site:get(x,y-1,z)) then return false end
-  for _,d in ipairs(MINING_NEIGHBORS) do
-    if harmfulName(site:get(x+d[1],y+d[2],z+d[3])) or harmfulName(site:get(x+d[1],y+1+d[2],z+d[3])) then return false end
-  end
-  return true
+  return nativePassageStand(site.bounds,site.cells,x,y,z)
 end
 
--- Yielding: standing cells connected to the bot's own observed cell through
--- level walks and single-block steps up or down, keyed "x,y,z" with the walk
--- length. Openings across fluid, gaps or solid walls are never connected.
 function mining.reachable(site,domain)
-  local reach,queue,head={},{},1
-  local function add(x,y,z,steps)
-    if domain and not mining.inDomain(domain,x+0.5,y,z+0.5) then return end
-    local key=x..","..y..","..z
-    if reach[key] then return end
-    reach[key]={x=x,y=y,z=z,steps=steps}
-    queue[#queue+1]=reach[key]
-  end
-  local fx,fy,fz=math.floor(me.x),math.floor(me.y+0.5),math.floor(me.z)
-  if mining.standable(site,fx,fy,fz) then add(fx,fy,fz,0)
-  else
-    for _,dy in ipairs({0,-1,1}) do for dx=-1,1 do for dz=-1,1 do
-      if mining.standable(site,fx+dx,fy+dy,fz+dz) then add(fx+dx,fy+dy,fz+dz,1) end
-    end end end
-  end
-  while head<=#queue do
-    local c=queue[head]
-    head=head+1
-    for _,d in ipairs(EXPLORE_DIRS) do
-      local nx,nz=c.x+d[1],c.z+d[2]
-      if mining.standable(site,nx,c.y,nz) then add(nx,c.y,nz,c.steps+1)
-      elseif mining.standable(site,nx,c.y+1,nz) and bodyClear(site,c.x,c.y+2,c.z) then add(nx,c.y+1,nz,c.steps+1)
-      elseif mining.standable(site,nx,c.y-1,nz) and bodyClear(site,nx,c.y+1,nz) then add(nx,c.y-1,nz,c.steps+1) end
-    end
-    -- Each expansion checks up to twelve neighbourhoods; stay well inside
-    -- the per-tick instruction budget in large open caves.
-    if head%12==0 then coroutine.yield() end
-  end
-  return reach
+  local reached,yieldTick=nativeReachablePassages(site.bounds,site.cells,me,domain,mining.explore.range,mining.explore.depth)
+  if yieldTick then coroutine.yield() end
+  return reached
 end
 
-local function exploreDistance(a,b)
-  return math.sqrt((a.x-b.x)^2+(a.y-b.y)^2+(a.z-b.z)^2)
-end
-
--- Connected standing cells at the edge of the observed box, where the passage
--- continues into unobserved space. A tight descending stair can reveal a new
--- lower survey layer without being five blocks from the last survey centre.
--- Prefer that new lower coverage; otherwise retain ordinary spacing/ranking.
+-- Excavation frontage retains settlement protections. The same connected
+-- passages are available for ordinary walking through an existing base.
 function mining.frontiers(site,reach,explore,target,registry,walkOnly)
-  local b=site.bounds
-  local list={}
+  local ranked=nativePassageFrontiers(site.bounds,reach,target,mining.explore.range,mining.explore.depth,
+    explore.visited or {},explore.blocked or {},mining.explore.spacing,walkOnly)
+  if walkOnly then return ranked end
   local protection=mining.protection(site,registry)
-  local tx,ty,tz=math.floor(target.x),math.floor(target.y+0.5),math.floor(target.z)
-  local lowest=ty
-  for _,v in ipairs(explore.visited or {}) do lowest=math.min(lowest,v.y) end
-  local checked=0
-  for key,c in pairs(reach) do
-    checked=checked+1
-    if checked%48==0 then coroutine.yield() end
-    local edge=c.x<=b[1]+1 or c.x>=b[4]-1 or c.z<=b[3]+1 or c.z>=b[6]-1 or c.y-1<=b[2]+1 or c.y+1>=b[5]-1
-    local far=math.sqrt((c.x-tx)^2+(c.z-tz)^2)
-    if edge and far<=mining.explore.range and math.abs(c.y-ty)<=mining.explore.depth then
-      local nearest,reachedLower=math.huge,false
-      for _,v in ipairs(explore.visited or {}) do
-        local distance=exploreDistance(c,v)
-        nearest=math.min(nearest,distance)
-        if walkOnly and v.y<=c.y and distance<mining.explore.spacing then reachedLower=true end
-      end
-      local lower=math.max(0,lowest-c.y)
-      -- A descent in this walking branch can reveal fresh ground even if
-      -- a different branch reached a greater depth elsewhere.
-      if walkOnly and not reachedLower then lower=math.max(lower,ty-c.y) end
-      local rejected=nearest<mining.explore.spacing and lower==0
-      for _,v in ipairs(explore.blocked or {}) do if exploreDistance(c,v)<=2 then rejected=true end end
-      if not rejected and (walkOnly or not settlement.protectedBy(protection,{x0=c.x,x1=c.x,z0=c.z,z1=c.z})) then
-        list[#list+1]={x=c.x,y=c.y,z=c.z,steps=c.steps,key=key,lower=lower,score=math.min(nearest,32)+0.5*math.max(0,ty-c.y)}
-      end
-    end
+  local result={}
+  for _,p in ipairs(ranked) do
+    if not settlement.protectedBy(protection,{x0=p.x,x1=p.x,z0=p.z,z1=p.z}) then result[#result+1]=p end
   end
-  table.sort(list,function(p,q)
-    if p.lower~=q.lower then return p.lower>q.lower end
-    if p.score~=q.score then return p.score>q.score end
-    if p.steps~=q.steps then return p.steps<q.steps end
-    return p.key<q.key
-  end)
-  return list
+  return result
 end
 
 local TOOL_RANK={wooden=1,stone=2,iron=3,diamond=4,netherite=5,golden=6}

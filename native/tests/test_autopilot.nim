@@ -264,7 +264,16 @@ on_goal(captured,'gather_wood',{items={{item='logs',count=1}},malformed=0})
 for _ in 0..600:
   step()
   if lua("memory.get('autopilot').phase")=="done":break
-check("memory.get('autopilot').phase=='done' and memory.get('autopilot').origin.x==0 and memory.get('autopilot').tree.x==20 and walkedSearch>2 and memory.get('autopilot').plan[1].confirmed==1 and #memory.get('autopilot').searches['wood:logs'].visited>2")
+let woodSearch = lua("""
+local r=memory.get('autopilot')
+if r.phase=='done' and r.origin.x==0 and r.tree.x==20 and walkedSearch>2 and r.plan[1].confirmed==1
+    and #r.searches['wood:logs'].visited>2 then return true end
+return r.phase..': '..tostring(r.detail)..', reached '..tostring(walkedSearch)..' walking actions'
+""")
+if woodSearch != "true":
+  var diagnostics: seq[string]
+  while pendingLogs() > 0: diagnostics.add takeLog()
+  doAssert false, woodSearch & "\n" & diagnostics.join("\n")
 const ReturnRouteFixture = """
 local nodes={a={x=0,y=64,z=0},b={x=10,y=61,z=0},c={x=20,y=58,z=0},d={x=30,y=55,z=0},fork={x=20,y=58,z=10}}
 local function route()

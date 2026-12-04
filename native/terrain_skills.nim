@@ -57,18 +57,28 @@ proc roadSurface*(existing: string, soil, usableSlabs, estimatedCells: int, hasS
   if soil > 0 and hasShovel and usableSlabs < estimatedCells: return "dirt_path"
   "boardwalk"
 
-proc standable(survey: ObservedBox, cell: TerrainCell): bool =
-  ## Keep the support, feet and head inside the observation and away from hazards.
+proc observedStanding*(bounds: ObservedBox, cell: TerrainCell, blockAt: auto): bool =
+  ## Keep both body cells and the floor inside the observation and away from hazards.
   let (x, y, z) = cell
-  if x notin survey.low.x..survey.high.x or z notin survey.low.z..survey.high.z or
-      y - 1 < survey.low.y or y + 1 > survey.high.y: return false
-  if not survey.blocks.getOrDefault((x, y - 1, z)).clearSupport or
-      not survey.blocks.getOrDefault(cell).clearBody or not survey.blocks.getOrDefault((x, y + 1, z)).clearBody:
+  if x notin bounds.low.x..bounds.high.x or z notin bounds.low.z..bounds.high.z or
+      y - 1 < bounds.low.y or y + 1 > bounds.high.y: return false
+  if not blockAt((x, y - 1, z)).clearSupport or
+      not blockAt(cell).clearBody or not blockAt((x, y + 1, z)).clearBody:
     return false
   for (dx, dy, dz) in Neighbours:
-    if survey.blocks.getOrDefault((x + dx, y + dy, z + dz)).hazardous or
-        survey.blocks.getOrDefault((x + dx, y + 1 + dy, z + dz)).hazardous: return false
+    if blockAt((x + dx, y + dy, z + dz)).hazardous or
+        blockAt((x + dx, y + 1 + dy, z + dz)).hazardous: return false
   true
+
+proc standable*(survey: ObservedBox, cell: TerrainCell): bool =
+  ## Read the same rule from a previously captured sparse survey.
+  observedStanding(survey, cell, proc(p: TerrainCell): string = survey.blocks.getOrDefault(p))
+
+proc clearBodyAt*(survey: ObservedBox, cell: TerrainCell): bool =
+  ## Test stair headroom only when the whole cell was inside the survey.
+  let (x, y, z) = cell
+  x in survey.low.x..survey.high.x and y in survey.low.y..survey.high.y and
+    z in survey.low.z..survey.high.z and survey.blocks.getOrDefault(cell).clearBody()
 
 proc treeStands*(survey: ObservedBox, tree: TreeCrown, current: Feet): seq[TreeStand] =
   ## Rank actual standing cells near the selected trunk by distance from the actor.

@@ -4,7 +4,8 @@ import
   std/[options, sets, strutils, tables],
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/[chain_planner, lua_wire], navigation/recorded_route_lua, observations/queries
+  crafting_skills/[chain_planner, lua_wire], navigation/[passage_lua, recorded_route_lua],
+  observations/queries, terrain_skills/lua_box
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -152,23 +153,6 @@ proc luaTreeLift(L: PState): cint {.cdecl.} =
       L.numberField(2, "z"), L.toNumber(5), L.toNumber(6), L.toInt(4).int)
   if lift.isSome: L.pushinteger(lift.get) else: L.pushnil()
   1
-
-proc readBox(L: PState, bounds, blocks: cint): ObservedBox =
-  ## Decode the sparse survey with its established loaded bounds.
-  var corners: array[6, int]
-  for index in 0..<corners.len:
-    discard L.geti(bounds, index + 1)
-    corners[index] = L.toInt(-1).int
-    L.pop()
-  result.low = (corners[0], corners[1], corners[2])
-  result.high = (corners[3], corners[4], corners[5])
-  L.pushnil()
-  while L.next(blocks) != 0:
-    let key = L.toString(-2).split(',')
-    if key.len != 3: raise newException(ValueError, "invalid observed block coordinate")
-    let cell: TerrainCell = (parseInt(key[0]), parseInt(key[1]), parseInt(key[2]))
-    result.blocks[cell] = L.toString(-1)
-    L.pop()
 
 proc pushStand(L: PState, stand: TreeStand) =
   ## Return a compatible standing cell, preserving Minecraft's integral Y coordinate.
@@ -942,6 +926,7 @@ proc luaFieldStationFloor(L: PState): cint {.cdecl.} =
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.registerRecordedRoutes()
+  L.registerPassages()
   L.register("nativeTreeRoots", luaTreeRoots)
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
