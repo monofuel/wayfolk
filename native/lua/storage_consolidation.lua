@@ -12,17 +12,16 @@ do
     for _,r in ipairs(requests) do if r.id==id then return r,requests end end
   end
 
-  local function scope(r)
-    local locations,approved={},{}
-    if type(r.locations)~="table" or #r.locations>16 then return nil,nil,"invalid approved food storage locations" end
+  local function selectedChests(r)
+    local locations,identities={},{}
+    if type(r.locations)~="table" then return nil,nil,"the request has no recorded food chest locations" end
     for _,p in ipairs(r.locations) do
-      if not identified(p) then return nil,nil,"a food chest needs an identity-verified registration and fresh approval" end
-      if not approved[key(p)] then
-        locations[#locations+1]={x=p.x,y=p.y,z=p.z,storageId=p.storageId};approved[key(p)]=p.storageId
-      elseif approved[key(p)]~=p.storageId then return nil,nil,"conflicting approved food chest identities"
-      end
+      if not identified(p) then return nil,nil,"the request's food chest is missing its recorded block identity" end
+      if not identities[key(p)] then
+        locations[#locations+1]={x=p.x,y=p.y,z=p.z,storageId=p.storageId};identities[key(p)]=p.storageId
+      elseif identities[key(p)]~=p.storageId then return nil,nil,"the request records two block identities at "..key(p) end
     end
-    return locations,approved
+    return locations,identities
   end
 
   local function save(id,state)
@@ -43,32 +42,16 @@ do
     return count
   end
 
-  local function registered(p)
-    if not identified(p) then return false end
-    local registry=memory.get("storage") or {}
-    local wanted,found=key(p),false
-    for kind,chests in pairs(registry) do
-      for _,c in ipairs(chests) do
-        if coord(c) and key(c)==wanted then
-          if kind~="food" or c.storageId~=p.storageId then return false end
-          found=true
-        end
-      end
-    end
-    return found
-  end
-
   local function chestSlots(p,seen)
-    if not registered(p) then return nil,"the approved food chest is no longer registered at "..key(p) end
     local v,why=seen
     if not v then v,why=inspectBlock(p.x,p.y,p.z,p.storageId) end
     if not v then return nil,why or "cannot inspect the food chest at "..key(p) end
     if v.block~="chest" and v.block~="trapped_chest" then return nil,"the food chest changed at "..key(p) end
     if v.storageId~=p.storageId then return nil,"the food chest identity changed at "..key(p) end
     if v.chestPeer or v.containerSlots==54 then return nil,"the food chest is part of a double chest at "..key(p) end
-    if v.containerProtected==true then return nil,"the food chest is protected at "..key(p) end
     if v.exactStackTransfer~=true then return nil,"the runtime cannot guard exact food transfers" end
-    if v.containerProtected~=false then return nil,"the food chest is protected or its access is unverified at "..key(p) end
+    if v.containerProtected==true then return nil,"Minecraft would not open the food chest at "..key(p) end
+    if v.containerProtected~=false then return nil,"chest opening could not be verified at "..key(p) end
     if v.containerSlots~=27 or type(v.items)~="table" then return nil,"food chest slots are unverified at "..key(p) end
     local slots={}
     for _,s in ipairs(v.items) do
@@ -79,8 +62,6 @@ do
       end
       slots[slot]=s
     end
-    -- Inspect may yield; never use an anchor revoked during the read.
-    if not registered(p) then return nil,"the food chest registration changed at "..key(p) end
     return slots,v.block
   end
 
@@ -165,9 +146,9 @@ do
       p,slot,block=b.source,b.sourceSlot,b.sourceBlock
       expected=b.sourceCount-(deposit and b.count or 0)
     else p,slot,block,expected=b.target,b.targetSlot,b.targetBlock,b.targetCount end
-    local _,approved=scope(findRequest(id) or {})
-    if not approved or approved[key(p)]~=p.storageId or not registered(p) then
-      return 0,"the recorded food chest is no longer approved and registered at "..key(p)
+    local _,identities=selectedChests(findRequest(id) or {})
+    if not identities or identities[key(p)]~=p.storageId then
+      return 0,"the move does not match the food chest recorded at "..key(p)
     end
     local fromSlot,why
     if deposit then
@@ -186,13 +167,13 @@ do
           return false,"the recorded food slot changed at "..key(p)
         end
         local live=findRequest(id)
-        local _,approved=scope(live or {})
-        if not approved or approved[key(p)]~=p.storageId then return false,"the approved food scope changed" end
+        local _,identities=selectedChests(live or {})
+        if not identities or identities[key(p)]~=p.storageId then return false,"the requested food chest changed" end
         if leg~="return" then
           if live.cancelRequested then return false,"food consolidation was cancelled" end
-          if approved[key(b.source)]~=b.source.storageId or approved[key(b.target)]~=b.target.storageId or not registered(b.source) or
-              not registered(b.target) or not unreserved(b.item,id) then
-            return false,"the food or its approved storage became unavailable or reserved"
+          if identities[key(b.source)]~=b.source.storageId or identities[key(b.target)]~=b.target.storageId or
+              not unreserved(b.item,id) then
+            return false,"the requested food chests changed or the food is needed for another task"
           end
         end
         -- Java repeats these preconditions atomically with mutation. A normal
@@ -250,10 +231,10 @@ do
     return result(true)
   end
 
-  -- request.id identifies a retained request with approved food anchors in
+  -- request.id identifies a retained request with selected chests in
   -- request.locations. The receipt handler owns request.consolidation; callers
   -- must preserve it when saving status. No mutation occurs during the survey.
-  function storage.consolidateSharedFood(request)
+  function storage.consolidateFood(request)
     local id=request.id
     local r=id and findRequest(id)
     local state=r and r.consolidation or {schema=1,sequence=0,moved=0,freedSlots=0,transfers=0,returned=0,scanned=0}
@@ -273,20 +254,20 @@ do
       save(id,state)
       jobs.checkpoint({phase=phase,moved=state.moved,freedSlots=state.freedSlots})
     end
-    local locations,approved,invalid=scope(r)
+    local locations,identities,invalid=selectedChests(r)
 
     local function deliver(b)
-      checkpoint("merging borrowed food into shared storage")
-      local problem=invalid or (approved[key(b.source)]~=b.source.storageId or approved[key(b.target)]~=b.target.storageId) and "the approved food scope changed"
+      checkpoint("merging borrowed food into the requested chest")
+      local problem=invalid or (identities[key(b.source)]~=b.source.storageId or identities[key(b.target)]~=b.target.storageId) and "the requested food chests changed"
       local moved=0
       if not problem then moved,problem=move(id,b,"merge") end
       state=findRequest(id).consolidation
       if moved==b.count then return true end
-      problem=problem or "the shared food destination refused the merge"
+      problem=problem or "the destination chest refused the merge"
       if memory.get("__transfer") then return false,problem end
       -- Never pick another chest as a fallback. Only restore the exact stock
-      -- to its original slot if that authorized single chest still matches.
-      if not invalid and approved[key(b.source)]==b.source.storageId then
+      -- to its original slot if the recorded chest still matches.
+      if not invalid and identities[key(b.source)]==b.source.storageId then
         local returned,reason=move(id,b,"return")
         state=findRequest(id).consolidation
         if returned==b.count then return false,problem.."; the borrowed food was returned to its original slot" end
@@ -305,17 +286,17 @@ do
       end
     end
     if invalid then return finish(false,invalid) end
-    if #locations<2 then return finish(false,"need at least two approved shared food chests") end
+    if #locations<2 then return finish(false,"the request records fewer than two distinct chests to combine") end
 
     state.scanned=0
     local views,unavailable={},nil
     for _,p in ipairs(locations) do
       local slots,block
-      if registered(p) and approachContainer(p.x,p.y,p.z,600) then slots,block=chestSlots(p)
-      else block="cannot reach a registered food chest at "..key(p) end
+      if approachContainer(p.x,p.y,p.z,600) then slots,block=chestSlots(p)
+      else block="cannot reach the food chest at "..key(p) end
       if slots then views[#views+1]={point=p,slots=slots,block=block};state.scanned=state.scanned+1
       else unavailable=unavailable or block end
-      checkpoint("checking approved shared food chests")
+      checkpoint("checking the requested food chests")
     end
 
     for _=1,12 do
@@ -323,17 +304,17 @@ do
       if not b then
         if unavailable then return finish(false,unavailable) end
         if reserved then return finish(false,"remaining matching food is reserved or already carried") end
-        state.phase="shared food consolidation complete"
+        state.phase="food consolidation complete"
         return finish(true)
       end
       state.sequence=state.sequence+1
       b.sequence=state.sequence;state.batch=b
-      checkpoint("collecting a partial shared food stack")
+      checkpoint("collecting a partial food stack")
       local moved,why=move(id,b,"take")
       state=findRequest(id).consolidation
       if moved~=b.count then
         if not memory.get("__transfer") then state.batch=nil end
-        return finish(false,why or "the shared food source refused the transfer")
+        return finish(false,why or "the source chest refused the transfer")
       end
       local ok,reason=deliver(state.batch)
       if not ok then return finish(false,reason) end

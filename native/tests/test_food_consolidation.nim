@@ -41,8 +41,7 @@ function startFixture(case)
     [0]=chest(first,{item(2,'bread',12,64,false,true),item(4,'bread',3,64,true,true)}),
     [14]=chest(second,{item(8,'bread',52,64,false,true),item(11,'wheat',4,64,false,false)}),
     [18]=chest(private,{item(1,'bread',50,64,false,true)})}
-  memory.set('storage',{food={first,second}})
-  memory.set('shared_storage',{private})
+  memory.set('storage',nil)
   memory.set('requests',{{id=1,kind='consolidate_food',status='working',locations={first,second}}})
   if case=='reserved' then
     local requests=memory.get('requests')
@@ -51,17 +50,15 @@ function startFixture(case)
   elseif case=='double' then chests[14].chestPeer=private
   elseif case=='protected' then chests[14].containerProtected=true
   elseif case=='replaced' then chests[14].storageId=private.storageId
-  elseif case=='reregistered' then
+  elseif case=='labeled-replacement' then
     chests[14].storageId=private.storageId
-    local r=memory.get('storage');r.food[2].storageId=private.storageId;memory.set('storage',r)
+    memory.set('storage',{food={{x=14,y=64,z=0,storageId=private.storageId}}})
   elseif case=='legacy' then
     local r=memory.get('requests');r[1].locations[2].storageId=nil;memory.set('requests',r)
   elseif case=='unguarded' then chests[14].exactStackTransfer=nil
   elseif case=='unknown-stack' then chests[14].items[1].food=nil
   elseif case=='empty-target' then table.remove(chests[14].items,1)
   elseif case=='custom-target' then chests[14].items[1].custom=true
-  elseif case=='unregistered' then
-    local requests=memory.get('requests');requests[1].locations[2]=private;memory.set('requests',requests)
   end
 end
 function stackAt(view,slot)
@@ -76,7 +73,7 @@ local function copy(v)
 end
 inspectBlock=function(x,y,z,id)
   assert(x==reached,'must approach the chest before reading')
-  assert(id==first.storageId or id==second.storageId,'must read approved identity only')
+  assert(id==first.storageId or id==second.storageId,'must read only the recorded chest identities')
   reads=reads+1
   return copy(chests[x])
 end
@@ -115,7 +112,7 @@ end
 update=function() tasks.step() end
 jobs.register('consolidation_fixture',function()
   local request=memory.get('requests')[1]
-  local ok,why,progress=storage.consolidateSharedFood(request)
+  local ok,why,progress=storage.consolidateFood(request)
   memory.set('test_result',{ok=ok,why=why,progress=progress});return true
 end)
 jobs.register('consolidation_cancel_fixture',function()
@@ -123,7 +120,7 @@ jobs.register('consolidation_cancel_fixture',function()
   memory.set('test_result',{ok=ok,why=why,progress=progress});return true
 end)
 startFixture('merge')
-assert(type(storage.consolidateSharedFood)=='function','durable food-chest executor is missing')
+assert(type(storage.consolidateFood)=='function','durable food-chest executor is missing')
 jobs.start('consolidation_fixture')
 """)
 for _ in 1..100:
@@ -150,7 +147,7 @@ doAssert lua("local r=memory.get('test_result');return r and r.ok and r.progress
 doAssert lua("return #used==2 and #inventory==0 and stackAt(chests[0],2).count==12 and stackAt(chests[14],8).count==52 and memory.get('__transfer')==nil") == "true", cancellation
 echo "food consolidation cancellation: ", cancellation
 
-for scenario in ["protected", "double", "replaced", "reregistered", "legacy", "unguarded", "unknown-stack", "reserved", "unregistered", "empty-target", "custom-target", "destination-race", "return-blocked", "resume-take", "resume-deposit"]:
+for scenario in ["protected", "double", "replaced", "labeled-replacement", "legacy", "unguarded", "unknown-stack", "reserved", "empty-target", "custom-target", "destination-race", "return-blocked", "resume-take", "resume-deposit"]:
   discard lua("startFixture('" & scenario & "');jobs.start('consolidation_fixture')")
   if scenario.startsWith("resume-"):
     let direction = if scenario == "resume-take": "withdraw" else: "deposit"

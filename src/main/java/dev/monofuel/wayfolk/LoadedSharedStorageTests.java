@@ -178,17 +178,17 @@ public class LoadedSharedStorageTests {
             throw new IllegalStateException("isolated world only");
         for (int x = 0; x < 20; x++) for (int z = 0; z < 12; z++) h.setBlock(x, 0, z, Blocks.STONE);
         BlockPos source = new BlockPos(3, 1, 4), target = new BlockPos(13, 1, 4);
-        BlockPos unshared = new BlockPos(16, 1, 4), distant = new BlockPos(40, 1, 4);
-        for (BlockPos p : new BlockPos[]{source, target, unshared, distant}) h.setBlock(p, Blocks.CHEST);
+        BlockPos neighbor = new BlockPos(16, 1, 4), distant = new BlockPos(40, 1, 4);
+        for (BlockPos p : new BlockPos[]{source, target, neighbor, distant}) h.setBlock(p, Blocks.CHEST);
         Container from = (Container) h.getBlockEntity(source);
         Container to = (Container) h.getBlockEntity(target);
-        Container privateChest = (Container) h.getBlockEntity(unshared);
+        Container neighboringChest = (Container) h.getBlockEntity(neighbor);
         from.setItem(0, new ItemStack(Items.BREAD, 12));
         to.setItem(3, new ItemStack(Items.BREAD, 40));
         ItemStack custom = new ItemStack(Items.BREAD, 3);
         custom.setHoverName(Component.literal("Keep this bread"));
         from.setItem(5, custom.copy());
-        privateChest.setItem(0, new ItemStack(Items.BREAD, 5));
+        neighboringChest.setItem(0, new ItemStack(Items.BREAD, 5));
         Container distantChest = (Container) h.getBlockEntity(distant);
         distantChest.setItem(0, new ItemStack(Items.BREAD, 7));
         String name = "Food" + Long.toString(System.nanoTime(), 36);
@@ -198,16 +198,10 @@ public class LoadedSharedStorageTests {
         folk.setPos(start.x, start.y, start.z);
         long[] readToken = {0};
         boolean[] queued = {false};
-        String a = luaPos(h, source), b = luaPos(h, target), c = luaPos(h, distant);
+        String a = luaPos(h, source), b = luaPos(h, target);
         h.runAfterDelay(3, () -> {
-            var result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
-                local a,b,c=%s,%s,%s
-                storage.register('food',a);storage.register('food',b);storage.register('food',c)
-                return true
-                """.formatted(a,b,c));
-            h.assertTrue("true".equals(result), "could not register the shared food chests: " + result);
-            readToken[0] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_shared_storage",
-                "{\"category\":\"food\",\"item\":\"bread\"}");
+            readToken[0] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_storage",
+                "{\"item\":\"bread\"}");
         });
         h.onEachTick(() -> {
             if (queued[0] || readToken[0] == 0) return;
@@ -228,12 +222,13 @@ public class LoadedSharedStorageTests {
         h.succeedWhen(() -> {
             String report = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
                 local r=memory.get('requests')[1];local s=r.consolidation or {}
-                return r.status..':'..tostring(s.moved)..':'..tostring(s.freedSlots)..':'..tostring(r.error)
+                return r.status..':'..tostring(s.moved)..':'..tostring(s.freedSlots)..':'..tostring(r.error)..':'..
+                  tostring(not next(memory.get('storage') or {}))
                 """);
-            h.assertTrue(report.equals("done:12:1:nil"), "food job did not verify the exact transfer: " + report);
+            h.assertTrue(report.equals("done:12:1:nil:true"), "food job did not verify the exact transfer: " + report);
             h.assertTrue(from.getItem(0).isEmpty() && to.getItem(3).is(Items.BREAD) && to.getItem(3).getCount() == 52,
                 "actual source and destination disagree with the receipt");
-            h.assertTrue(ItemStack.matches(from.getItem(5), custom) && privateChest.getItem(0).getCount() == 5
+            h.assertTrue(ItemStack.matches(from.getItem(5), custom) && neighboringChest.getItem(0).getCount() == 5
                     && distantChest.getItem(0).getCount() == 7, "custom or out-of-scope bread changed");
             h.assertTrue(folk.position().distanceTo(start) > 4 && folk.getInventory().items.stream().noneMatch(s -> s.is(Items.BREAD)),
                 "the bot did not walk the job or still holds its food");

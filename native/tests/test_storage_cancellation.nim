@@ -38,7 +38,6 @@ function setLoan(actor,status,blocked,pending)
   local b={item='bread',source=source,target=target,sourceSlot=2,targetSlot=8,
     sourceBlock='chest',targetBlock='chest',sourceCount=12,targetCount=52,maxCount=64,
     count=12,stage=pending and 'planned' or 'carried',sequence=2}
-  memory.set('storage',{food={source,target}})
   memory.set('requests',{{id=1,actor=actor,recipient=actor,sender='Bob',kind='consolidate_food',
     status=status,parkedFrom=status=='parked' and 'blocked' or nil,locations={source,target},
     consolidation={schema=1,sequence=2,moved=4,transfers=1,freedSlots=0,returned=0,batch=b}}})
@@ -81,7 +80,7 @@ proc selectAction(choice: string) =
   ## Dispatch through the same handler as a model-selected action.
   discard lua("on_chat(42,'Bob','Fixture request','fixture'," & actor & "," & actor & "); " &
     "local c=memory.get('pending_chats'); on_agent_action(c[#c].key,'" & choice & "',{}); " &
-    "on_decision((c[#c].key:gsub('^intent:','agent:')),'',{text='Fixture result'})")
+    "on_agent_reply((c[#c].key:gsub('^intent:','agent:')),{text='Fixture result'})")
 discard lua("setLoan(" & actor & ",'blocked',false,false);local r=memory.get('requests');r[1].retryAt=tick+600;memory.set('requests',r)")
 step()
 verify("carried==12 and attempts==0", "the blocked request ran before cancellation")
@@ -100,13 +99,13 @@ for _ in 1..80:
   if lua("return memory.get('requests')[1].error~=nil") == "true": break
 verify("(function() local r=memory.get('requests')[1];return r.status=='parked' and r.retryAt>tick and r.error:find('remain in custody',1,true)~=nil and r.consolidation.batch.stage=='carried' end)()", "failed return lost its parked custody or cooldown")
 verify("carried==12 and attempts==0 and storage.reserved('bread')==12 and sourceItems[1].item=='carrot'", "failed return mutated the changed source or released its reservation")
-discard lua("sourceItems={};local r=memory.get('storage');r.food[2]=nil;memory.set('storage',r)")
+discard lua("sourceItems={}")
 inc tick, 600
 for _ in 1..80:
   step()
   if lua("return carried") == "0": break
 verify("carried==0 and attempts==1 and sourceItems[1].count==12", "parked return did not retry after the source became safe")
-echo "blocked exact source: 12 stayed reserved; verified return with the merge target unregistered"
+echo "blocked exact source: 12 stayed reserved and were returned after the original slot cleared"
 
 # A merge coroutine already on its way to the destination must not advance.
 discard lua("setLoan(" & actor & ",'working',false,false);allowMergeApproach=true")

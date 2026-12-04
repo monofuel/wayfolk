@@ -75,7 +75,7 @@ function makeStorageTurns(api)
   function turns.run(request,load,save,recovery)
     local ok,why,progress
     if recovery or request.cancelRequested then ok,why,progress=storage.cancelConsolidation(request)
-    else ok,why,progress=storage.consolidateSharedFood(request) end
+    else ok,why,progress=storage.consolidateFood(request) end
     request=load(request.id)
     progress=progress or request.consolidation or {}
     request.status=recovery and "parked" or (ok and (request.cancelRequested and "cancelled" or "done") or "blocked")

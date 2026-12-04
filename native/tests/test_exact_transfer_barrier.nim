@@ -106,9 +106,8 @@ tasks.cancel()
 update=function() tasks.step() end
 approachContainer=function() return true end
 local source={x=0,y=64,z=0,storageId=""" & $ %SourceId & """};local target={x=14,y=64,z=0,storageId=""" & $ %TargetId & """}
-memory.set('storage',{food={source,target}})
 memory.set('requests',{{id=1,kind='consolidate_food',status='working',locations={source,target}}})
-task('consolidation',function() storage.consolidateSharedFood(memory.get('requests')[1]) end)
+task('consolidation',function() storage.consolidateFood(memory.get('requests')[1]) end)
 """)
 for _ in 1..20:
   snapshot()
