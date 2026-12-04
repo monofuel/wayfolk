@@ -5039,6 +5039,34 @@ end
 
 jobs.registerTransfer("workshop_restock",function() end)
 
+local function storeWorkshopOutput(destinations,item,remaining,available)
+  local why
+  for _,chest in ipairs(destinations) do
+    while remaining>0 do
+      local moved,reason=depositOrdinaryStock(chest,item,remaining,available,"workshop_restock")
+      if memory.get("__transfer") then return false,reason end
+      remaining=remaining-moved
+      if remaining==0 then return true end
+      if moved==0 then why=reason or why;break end
+    end
+  end
+  return false,why or ("no reachable loaded chest had room for "..crafting.label(item))
+end
+
+function storage.storeWorkshopCharcoal()
+  local resolved,why=jobs.resolveTransfer()
+  if not resolved then return false,why end
+  local function available() return storage.workshopAvailable("charcoal") end
+  local remaining
+  remaining,why=available()
+  if remaining==nil then return false,why end
+  if remaining==0 then return true end
+  local destinations
+  destinations,why=storage.destinations("metals")
+  if not destinations then return false,why end
+  return storeWorkshopOutput(destinations,"charcoal",remaining,available)
+end
+
 function storage.restockPlanks(species,target)
   local resolved,why=jobs.resolveTransfer()
   if not resolved then return false,why end
@@ -5062,17 +5090,7 @@ function storage.restockPlanks(species,target)
     local made,why=craftWorkshopWood(item,plan.deliver,supplies)
     if not made then return false,why end
   end
-  local remaining=plan.deliver
-  for _,chest in ipairs(destinations) do
-    while remaining>0 do
-      local moved,reason=depositOrdinaryStock(chest,item,remaining,available,"workshop_restock")
-      if memory.get("__transfer") then return false,reason end
-      remaining=remaining-moved
-      if remaining==0 then return true end
-      if moved==0 then why=reason or why;break end
-    end
-  end
-  return false,why or "no reachable loaded chest had room for the building planks"
+  return storeWorkshopOutput(destinations,item,plan.deliver,available)
 end
 
 function storage.prepareWorkshopSticks(wanted,input,inputCount)

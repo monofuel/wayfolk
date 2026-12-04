@@ -503,6 +503,7 @@ public class UpkeepTests {
         floor(h);
         h.setBlock(4, 1, 3, Blocks.CHEST);
         h.setBlock(8, 1, 3, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, new BlockPos(8, 1, 3), "Ores & Metals");
         h.setBlock(10, 1, 3, Blocks.CHEST);
         h.setBlock(6, 1, 4, Blocks.FURNACE);
         Container wood = (Container) h.getBlockEntity(new BlockPos(4, 1, 3));
@@ -545,6 +546,8 @@ public class UpkeepTests {
                 Container furnace = (Container) h.getBlockEntity(new BlockPos(6, 1, 4));
                 h.assertTrue(furnace.getItem(0).isEmpty() && furnace.getItem(2).isEmpty(), "a second charcoal batch was started");
                 h.assertTrue("true".equals(lua(name, "memory.get('charcoal_batch')==nil")), "charcoal batch receipt remained");
+                ((Container)h.getBlockEntity(new BlockPos(8, 1, 3))).clearContent();
+                wood.clearContent();
                 despawn(h, name);
             }).thenSucceed();
     }

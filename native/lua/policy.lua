@@ -508,20 +508,6 @@ local function chooseHomestead(stock,loadedSupplies)
   return choice
 end
 
--- Yielding: keep a modest coal and charcoal floor for the workshop furnace.
--- Finishes an owned charcoal batch first, never takes a furnace that holds
--- a pending metal batch, and confirms the stored output.
-local function storeCharcoal()
-  local spare,why=storage.workshopAvailable("charcoal")
-  if not spare then return false,why end
-  if spare==0 then return true end
-  local before=storage.stock("metals","^charcoal$",nil,true)
-  if before==nil or not storage.put("metals","^charcoal$",spare,true) then return false,"cannot confirm the stored charcoal" end
-  local after=storage.stock("metals","^charcoal$",nil,true)
-  if after==nil or after<before+spare then return false,"cannot confirm the stored charcoal" end
-  return true
-end
-
 local function stockFuel()
   if memory.get("metal_batch") then return false, "the furnace is reserved for a pending metal batch" end
   local house = memory.get("house")
@@ -529,16 +515,16 @@ local function stockFuel()
     local ok, reason = finishCharcoal(house)
     if not ok then return false, reason end
   end
-  local stored,reason=storeCharcoal()
+  local stored,reason=storage.storeWorkshopCharcoal()
   if not stored then return false,reason end
-  local coal, why = storage.stock("metals", "^coal$",nil,true)
-  local charcoal = storage.stock("metals", "^charcoal$",nil,true)
-  if coal == nil or charcoal == nil then return false, why or "cannot inspect fuel storage" end
-  local wanted = math.min(8, ((memory.get("stock_targets") or {}).fuel or 8) - coal - charcoal)
+  local supplies,why=storage.loadedIngredients()
+  if not supplies then return false,why end
+  local stock=nativeUpkeepStock(supplies)
+  local wanted = math.min(8, ((memory.get("stock_targets") or {}).fuel or 8) - stock.fuel)
   if wanted <= 0 then return true end
   local ok, reason = makeCharcoal(wanted, house)
   if not ok then return false, reason end
-  return storeCharcoal()
+  return storage.storeWorkshopCharcoal()
 end
 
 -- Yielding: run one homestead chore. `logs` is the observed shared log stock.
@@ -571,7 +557,7 @@ local function runChore(choice, logs, timber)
   elseif choice=="stage_timber" then ok,reason=storage.stageWorksiteTimber(timber)
   elseif choice=="finish_charcoal" then
     ok,reason=finishCharcoal(memory.get("house"))
-    if ok then ok,reason=storeCharcoal() end
+    if ok then ok,reason=storage.storeWorkshopCharcoal() end
     if not ok and not reason then reason="cannot store completed charcoal" end
   elseif choice == "fuel" then ok, reason = stockFuel()
   elseif choice == "maintain_buildings" then ok, reason = settlement.maintain()
@@ -739,14 +725,17 @@ end
 -- development tools to exercise the same code the planner runs.
 upkeep = {
   run = function(choice)
+    if choice=="fuel" or choice=="finish_charcoal" then return runChore(choice) end
     local logs, reason = storage.stock("wood", "_log$")
     if logs == nil then return false, reason end
     return runChore(choice, logs)
   end,
   chopRound = chopRound,
   fuelWanted = function()
-    return fuelWanted(storage.stock("metals", "^coal$",nil,true), storage.stock("metals", "^charcoal$",nil,true),
-      storage.stock("wood", "_log$") or 0)
+    local supplies=storage.loadedIngredients()
+    if not supplies then return 0 end
+    local stock=nativeUpkeepStock(supplies)
+    return fuelWanted(stock.fuel,0,stock.logs)
   end,
 }
 

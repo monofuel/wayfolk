@@ -230,6 +230,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_furnace_output/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_loaded_workshop_fuel/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_mixed_threat/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {

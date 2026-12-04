@@ -47,6 +47,7 @@ public class CharcoalCustodyTests {
         h.setBlock(wood,Blocks.CHEST);
         h.setBlock(oven,Blocks.FURNACE);
         h.setBlock(metals,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,metals,"Ores & Metals");
 
         var woodStock=(Container)h.getBlockEntity(wood);
         var furnace=(Container)h.getBlockEntity(oven);
@@ -126,6 +127,8 @@ public class CharcoalCustodyTests {
                   and memory.get('charcoal_batch')==nil and memory.get('__transfer')==nil
                 """)),"other request or owned furnace custody changed across reload");
             System.out.println("PASS two ordinary charcoal stored across reload with named wood, named fuel and requested sticks intact");
+            ((Container)h.getBlockEntity(metals)).clearContent();
+            woodStock.clearContent();
             WayfolkTests.despawn(h,name);
             h.succeed();
         });
