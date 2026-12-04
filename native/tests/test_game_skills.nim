@@ -29,6 +29,21 @@ assert(held.missing==2 and held.keepStored==0)
 local stored = nativePlantingSupply(0,2,2)
 assert(stored.missing==4 and stored.keepStored==2)
 assert(nativePlantingSupply(4,2,2).missing==0)
+local furnace = {input='raw_iron',output='iron_ingot',fuel='coal',remaining=3,inputRemaining=2,fuelCount=1,fuelRemaining=0,collected=1}
+local slots = {{slot=0,item='raw_iron',count=2,custom=false},{slot=2,item='iron_ingot',count=1,custom=false}}
+assert(nativeReadFieldFurnace(furnace,slots).problem=='')
+slots[2].custom=true
+assert(nativeReadFieldFurnace(furnace,slots).problem:find('protected',1,true))
+slots[2].custom=false
+slots[1].count=1
+assert(nativeReadFieldFurnace(furnace,slots).problem:find('quantity changed',1,true))
+assert(nativeHeldSmeltingStock(furnace,'raw_iron')==2 and nativeHeldSmeltingStock(furnace,'iron_ingot')==1)
+local load = {item='raw_iron',direction='deposit',payload={operation='load',remaining=3,inputRemaining=2}}
+local applied = nativeConfirmFurnaceTransfer(furnace,load,2)
+assert(applied.problem=='' and applied.remaining==5 and applied.inputRemaining==0 and applied.collected==nil)
+furnace.remaining,furnace.inputRemaining=applied.remaining,applied.inputRemaining
+assert(nativeConfirmFurnaceTransfer(furnace,load,2).remaining==5)
+assert(nativeConfirmFurnaceTransfer(furnace,load,3).problem~='')
 local count, item = nativePlantingNeed({x=9,y=64,z=9,species='dark_oak',cells=roots})
 assert(count==4 and item=='dark_oak_sapling')
 count, item = nativePlantingNeed({x=9,y=64,z=9,species='spruce',cells=roots})

@@ -4353,14 +4353,7 @@ function storage.saveMetalBatch(key,batch)
   memory.set("field_metal_batches",next(batches) and batches or nil)
 end
 
-local function metalHeld(batch,item)
-  if not batch then return 0 end
-  local n=0
-  if batch.input==item then n=n+(batch.inputRemaining or 0) end
-  if batch.fuel==item then n=n+(batch.fuelRemaining or 0) end
-  if batch.output==item then n=n+(batch.collected or 0) end
-  return n
-end
+local metalHeld=nativeHeldSmeltingStock
 
 function storage.fieldMetalReserved(item,exceptRequest,observed)
   local n=0
@@ -4377,19 +4370,9 @@ local function fieldMetalView(batch)
   if fieldStationGround(c,"furnace")~=batch.floor then return nil,"the retained field furnace site changed" end
   local seen,why=inspectBlock(c.x,c.y,c.z)
   if not seen or seen.block~="furnace" or not seen.items then return nil,why or "cannot inspect the retained field furnace" end
-  local live,fuel=0,nil
-  for _,s in ipairs(seen.items) do
-    if s.custom~=false then return nil,"the field furnace contains protected or unverified items" end
-    if s.slot==0 and s.item==batch.input or s.slot==2 and s.item==batch.output then
-      live=live+s.count
-    elseif s.slot==1 and s.item==batch.fuel and s.count<=batch.fuelCount-(batch.fuelRemaining or 0) then
-      fuel=s
-    else
-      return nil,"the field furnace contents changed; I preserved the pending batch"
-    end
-  end
-  if live~=batch.remaining then return nil,"the field furnace quantity changed; I preserved the pending batch" end
-  return seen,nil,fuel
+  local state=nativeReadFieldFurnace(batch,seen.items)
+  if state.problem~="" then return nil,state.problem end
+  return seen,nil,seen.items[state.fuelIndex]
 end
 
 function storage.metalTransfer(operation,target,item,direction,count,slot,fromSlot,key)
@@ -4601,31 +4584,21 @@ end
 jobs.registerTransfer("metal",function(receipt,moved)
   local p=receipt.payload
   local batch=assert(storage.metalBatch(p.key),"metal transfer has no batch")
-  if p.operation=="load" then
-    assert(receipt.item==batch.input and receipt.direction=="deposit")
-    batch.remaining=p.remaining+moved
-    batch.inputRemaining=p.inputRemaining-moved
-  elseif p.operation=="fuel" then
-    assert(receipt.item==batch.fuel and receipt.direction=="deposit")
-    batch.fuelRemaining=p.fuelRemaining-moved
-  elseif p.operation=="collect" then
-    assert(receipt.item==batch.output and receipt.direction=="withdraw")
-    batch.remaining=p.remaining-moved
-    batch.collected=p.collected+moved
-  elseif p.operation=="store" then
-    assert(not p.key and receipt.item==batch.output and receipt.direction=="deposit")
-    batch.collected=p.collected-moved
-    if batch.requestId then
-      local requests=memory.get("requests") or {}
-      for _,request in ipairs(requests) do
-        if request.id==batch.requestId then
-          request.delivered=p.delivered+moved
-          if moved>0 then request.destination=receipt.target end
-        end
+  local patch=nativeConfirmFurnaceTransfer(batch,receipt,moved)
+  assert(patch.problem=="",patch.problem)
+  for _,field in ipairs({"remaining","inputRemaining","fuelRemaining","collected"}) do
+    if patch[field]~=nil then batch[field]=patch[field] end
+  end
+  if patch.requestDelivered~=nil and batch.requestId then
+    local requests=memory.get("requests") or {}
+    for _,request in ipairs(requests) do
+      if request.id==batch.requestId then
+        request.delivered=patch.requestDelivered
+        if patch.recordDestination then request.destination=receipt.target end
       end
-      memory.set("requests",requests)
     end
-  else error("unknown metal transfer operation") end
+    memory.set("requests",requests)
+  end
   storage.saveMetalBatch(p.key,batch)
 end)
 

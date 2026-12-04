@@ -29,9 +29,14 @@ public class SupplyObservationTests {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world only");
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL,true);
-        for(int x=0;x<64;x++) for(int z=0;z<16;z++) {
+        for(int x=-2;x<64;x++) for(int z=0;z<16;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
-            for(int y=1;y<=8;y++) h.setBlock(x,y,z,Blocks.AIR);
+            // The terrain above an arena can drain onto the long approach.
+            // Keep the disposable workshop dry without shortening the route.
+            for(int y=1;y<=4;y++) {
+                boolean edge=x==-2||x==63||z==0||z==15||y==4;
+                h.setBlock(x,y,z,edge?Blocks.GLASS:Blocks.AIR);
+            }
         }
         BlockPos near=new BlockPos(5,1,3),far=new BlockPos(44,1,8),oven=new BlockPos(6,1,4);
         BlockPos wood=new BlockPos(3,1,3),stone=new BlockPos(3,1,6),food=new BlockPos(6,1,6),tools=new BlockPos(8,1,4);

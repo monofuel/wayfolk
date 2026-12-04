@@ -1,0 +1,73 @@
+## Check the physical stacks and confirmed transfers of an owned smelting batch.
+
+import
+  std/[options, strformat]
+
+type
+  FurnaceBatch* = object
+    input*, output*, fuel*: string
+    inputRemaining*, remaining*, fuelCount*, fuelRemaining*, collected*: int
+
+  FurnaceStack* = object
+    item*: string
+    slot*, count*: int
+    ordinary*: bool
+
+  FieldFurnaceRead* = object
+    fuelIndex*: Option[int]
+    problem*: string
+
+  FurnaceTransfer* = object
+    operation*, item*, direction*: string
+    field*: bool
+    remaining*, inputRemaining*, fuelRemaining*, collected*, delivered*: int
+
+  FurnaceTransferPatch* = object
+    remaining*, inputRemaining*, fuelRemaining*, collected*: Option[int]
+    requestDelivered*: Option[int]
+    recordDestination*: bool
+    problem*: string
+
+proc heldSmeltingStock*(batch: FurnaceBatch, item: string): int =
+  ## Keep remaining inputs and confirmed output committed to the original batch.
+  if item == batch.input: result += batch.inputRemaining
+  if item == batch.fuel: result += batch.fuelRemaining
+  if item == batch.output: result += batch.collected
+
+proc readFieldFurnace*(batch: FurnaceBatch, stacks: openArray[FurnaceStack]): FieldFurnaceRead =
+  ## A keyed furnace may contain only the expected ordinary input, fuel and output.
+  var live = 0
+  for index, stack in stacks:
+    if not stack.ordinary:
+      return FieldFurnaceRead(problem: "the field furnace contains protected or unverified items")
+    if (stack.slot == 0 and stack.item == batch.input) or (stack.slot == 2 and stack.item == batch.output):
+      live += stack.count
+    elif stack.slot == 1 and stack.item == batch.fuel and stack.count <= batch.fuelCount - batch.fuelRemaining:
+      result.fuelIndex = some(index + 1)
+    else:
+      return FieldFurnaceRead(problem: "the field furnace contents changed; I preserved the pending batch")
+  if live != batch.remaining:
+    return FieldFurnaceRead(problem: "the field furnace quantity changed; I preserved the pending batch")
+
+proc confirmFurnaceTransfer*(batch: FurnaceBatch, receipt: FurnaceTransfer, moved: int): FurnaceTransferPatch =
+  ## Derive new quantities from the saved pre-action values so reconciliation is idempotent.
+  if moved < 0:
+    return FurnaceTransferPatch(problem: "the confirmed furnace quantity is invalid")
+  case receipt.operation
+  of "load":
+    if receipt.item == batch.input and receipt.direction == "deposit" and moved <= receipt.inputRemaining:
+      return FurnaceTransferPatch(remaining: some(receipt.remaining + moved),
+        inputRemaining: some(receipt.inputRemaining - moved))
+  of "fuel":
+    if receipt.item == batch.fuel and receipt.direction == "deposit" and moved <= receipt.fuelRemaining:
+      return FurnaceTransferPatch(fuelRemaining: some(receipt.fuelRemaining - moved))
+  of "collect":
+    if receipt.item == batch.output and receipt.direction == "withdraw" and moved <= receipt.remaining:
+      return FurnaceTransferPatch(remaining: some(receipt.remaining - moved), collected: some(receipt.collected + moved))
+  of "store":
+    if not receipt.field and receipt.item == batch.output and receipt.direction == "deposit" and moved <= receipt.collected:
+      return FurnaceTransferPatch(collected: some(receipt.collected - moved),
+        requestDelivered: some(receipt.delivered + moved), recordDestination: moved > 0)
+  else:
+    return FurnaceTransferPatch(problem: "unknown metal transfer operation")
+  FurnaceTransferPatch(problem: &"the confirmed {receipt.operation} transfer does not match the retained metal batch")

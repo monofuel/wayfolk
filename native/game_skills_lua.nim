@@ -4,7 +4,8 @@ import
   std/[options, sets, strutils, tables],
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua_fields, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/[chain_planner, lua_wire], farm_skills/lua_cane, food_storage/[lua_controls, lua_guards], mining_skills/lua_approaches,
+  crafting_skills/[chain_planner, lua_wire], farm_skills/lua_cane, food_storage/[lua_controls, lua_guards],
+  furnace_skills/lua_batch, mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua], pilot_goal/lua_runtime, structure_skills/lua_building,
   observations/queries, storage_skills/[lua_chest_places, lua_supply, physical_chests], survival_skills/[lua_supplies, lua_survival],
   terrain_skills/lua_box, tree_skills/[lua_crown, lua_ground, lua_planting], upkeep/lua_admission
@@ -870,6 +871,7 @@ proc registerGameSkills*(L: PState) =
   L.registerFoodControls()
   L.registerBuilding()
   L.registerCane()
+  L.registerFurnaceBatch()
   L.registerPilotRuntime()
   L.registerSupply()
   L.registerSurvival()
