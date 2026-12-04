@@ -19,6 +19,10 @@ proc replyValue*(reply: SavedAgentReply): Option[AgentReply] =
   ## Read the optional reply after decoding its checkpoint representation.
   Option[AgentReply](reply)
 
+proc replyText*(reply: SavedAgentReply): string =
+  ## Read the player-facing text from a queued agent reply, if it supplied one.
+  reply.replyValue().get(AgentReply()).text.get("")
+
 proc readAgentReply*(encoded: string): SavedAgentReply =
   ## Older retired planner events may carry no reply object.
   if encoded.len > 0 and encoded[0] == '{':

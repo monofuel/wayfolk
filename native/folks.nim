@@ -154,7 +154,7 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
       try:
         let text = api.ask(cfg, job, replyInput, trace, toolEvidence, selectedAction, memoryWriteAttempted)
         if job.storageKey != "":
-          let reply = if job.captureAction: default(SavedAgentReply) else: agentReply(text)
+          let reply = if job.captureAction and text == "": default(SavedAgentReply) else: agentReply(text)
           storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:reply,
             generation:job.generation,evidence:toolEvidence,queuedAt:job.queuedAt,
             selectedAction:selectedAction,memoryWriteAttempted:memoryWriteAttempted))

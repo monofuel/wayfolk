@@ -3,7 +3,7 @@
 import
   std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tables, tempfiles, times, uri],
   jsony,
-  folks, game_actions, remote_inbox, remote_wire, wire_fields
+  agent_reply, folks, game_actions, remote_inbox, remote_wire, wire_fields
 
 type
   Controller = object
@@ -169,7 +169,8 @@ proc interpret(bot, goal, id, path: string): string =
   let turn = agentTurn(bot, goal, id)
   if turn.failed: raise newException(IOError, "the configured model did not finish the turn")
   if turn.selectedAction.isNone:
-    raise newException(ValueError, if turn.details == "": "the model did not request a game action" else: turn.details)
+    let reply = turn.details.replyText()
+    raise newException(ValueError, if reply == "": "the model did not request a game action" else: reply)
   let (lua, reason) = actionPlan(turn.selectedAction.get())
   if lua == "": raise newException(ValueError, reason)
   result = lua
@@ -327,7 +328,7 @@ proc serve(controller: Controller, path: string, state: var ControllerState) =
           elif turn.selectedAction.isSome:
             (job.lua, job.scope) = actionPlan(turn.selectedAction.get())
           else:
-            job.reply = turn.details
+            job.reply = turn.details.replyText()
             job.lua = sayPlan(job.reply)
             job.scope = "chat"
           if not job.settled and job.lua == "":

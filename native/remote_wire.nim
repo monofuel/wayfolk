@@ -42,6 +42,11 @@ type
     session*: string
     messages*: seq[InboxWireEntry]
 
+  RemoteHostReply* = object
+    id*, state*, reason*, error*: Option[string]
+    results*: Option[seq[RemoteResult]]
+    version*: int
+
 proc dumpHook*(text: var string, look: RemoteLook) =
   ## Preserve the hit face when Minecraft supplied it with the block.
   text.dumpPresent(look)
@@ -57,3 +62,7 @@ proc dumpHook*(text: var string, action: RemoteResult) =
 proc dumpHook*(text: var string, receipt: RemoteReceipt) =
   ## Encode the durable receipt using the original protocol keys.
   text.dumpPresent(receipt)
+
+proc dumpHook*(text: var string, reply: RemoteHostReply) =
+  ## Keep error-only responses and empty outcome arrays in their established shape.
+  text.dumpPresent(reply)

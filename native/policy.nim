@@ -5,7 +5,7 @@ import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
   agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
-  ownership, policy_state, remoteplan, wire_fields,
+  ownership, policy_state, remote_lua_wire, remote_wire, remoteplan,
   policy/[actor_actions, actors, building_history, conversation_api, game_view, logging, lua_memory, memory_store,
     observation_dispatch, world_queries]
 from folks import nil
@@ -709,9 +709,20 @@ type
     pending: Option[RemoteRound]
     code: Option[string]
 
-proc dumpHook(text: var string, request: RemoteControlRequest) =
-  ## Encode only the actual fields for this remote lifecycle operation.
-  text.dumpPresent(request)
+proc pushRemoteControl(L: PState, request: RemoteControlRequest) =
+  ## Deliver only the fields belonging to this remote lifecycle operation.
+  L.createtable(0, 4)
+  L.pushstring(request.id)
+  L.setfield(-2, "id")
+  if request.event.isSome:
+    L.pushRemoteValue(request.event.get())
+    L.setfield(-2, "event")
+  if request.pending.isSome:
+    L.pushRemoteRound(request.pending.get())
+    L.setfield(-2, "pending")
+  if request.code.isSome:
+    L.pushstring(request.code.get())
+    L.setfield(-2, "code")
 
 proc remoteControl*(name, lease, op, id, code: string): string =
   ## The host calls this on the server thread after checking the controller.
@@ -759,20 +770,10 @@ proc remoteControl*(name, lease, op, id, code: string): string =
   L.budget(20_000, 5)
   L.pushstring(if op == "submit_event": "submit" else: op)
   L.pushstring(lease)
-  L.pushJson(fromJson(toJson(payload), JsonNode))
+  L.pushRemoteControl(payload)
   let error = L.call(3, 1)
   if error != "": raise newException(ValueError, error)
-  let response = L.toJson(-1)
-  response["version"] = %1
-  let results = response{"results"}
-  if results != nil and results.kind == JObject and results.len == 0:
-    response["results"] = newJArray()
-  elif results != nil and results.kind == JArray:
-    for receipt in results:
-      let items = receipt{"inventory"}
-      if items != nil and items.kind == JObject and items.len == 0:
-        receipt["inventory"] = newJArray()
-  result = $response
+  toJson(L.readHostReply(-1))
 
 proc pushResults(L: PState, results: string) =
   ## Decode a host reply into the query-result shape expected by Lua.

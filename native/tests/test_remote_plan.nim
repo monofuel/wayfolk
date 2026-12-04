@@ -1,6 +1,6 @@
 import
   std/[json, unittest],
-  jsony, remoteplan, storage_skills,
+  jsony, lua53, lua_values, remote_lua_wire, remote_wire, remoteplan, storage_skills,
   observations/queries
 
 proc nextRemote(code: string, history: JsonNode): JsonNode =
@@ -63,6 +63,29 @@ suite "Wayfolk remote Lua":
         view.inventory[1].count == 3 and view.inventory[1].custom == nil
       """
     check nextRemote(program, history) == %*{"done":true,"reason":""}
+
+  test "policy tables resume observed receipts without changing the host wire":
+    let lua = newstate()
+    require lua != nil
+    defer: lua.close()
+    let receipts = %*[ {"call":["observe"],"receipt":{"ok":true,"inventoryKnown":true,
+      "inventory":[],"position":{"x":4.25,"y":64,"z": -7.5},
+      "look":{"x":4,"y":63,"z": -8,"block":"grass_block","face":1}}} ]
+    lua.pushJson(receipts)
+    let pending = remoteplan.nextRemote("""
+      local view = observe()
+      assert(view.inventoryKnown and #view.inventory == 0 and view.look.face == 1)
+      walk_to(view.position.x, view.position.y, view.position.z)
+      """, lua, 1)
+    lua.pushRemoteRound(pending)
+    check lua.toJson(-1) == %*{"step":{"skill":"walk_to","x":4.25,"y":64,"z": -7.5},
+      "call":["walk_to",4.25,64,-7.5]}
+    check lua.gettop() == 2
+    lua.pushJson(%*{"id":"job","state":"running","results":[]})
+    check parseJson(toJson(lua.readHostReply(-1))) == %*{"id":"job","state":"running","results":[],"version":1}
+    lua.pushJson(%*{"id":"job","state":"done","results":[{"ok":true,"inventory":[]}]})
+    check parseJson(toJson(lua.readHostReply(-1))) ==
+      %*{"id":"job","state":"done","results":[{"ok":true,"inventory":[]}],"version":1}
 
   test "the controller has neither host capabilities nor policy globals":
     for name in ["debug", "os", "io", "load", "loadfile", "require", "package",

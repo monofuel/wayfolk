@@ -1,9 +1,9 @@
 ## Run an external Lua program through ordinary skills and replay saved receipts.
 
 import
-  std/[json, options, strutils],
+  std/[options, strutils],
   jsony,
-  game_actions, lua53, remote_wire, structure_skills, tree_skills, wire_fields
+  game_actions, lua53, lua_values, remote_lua_wire, remote_wire, structure_skills, tree_skills, wire_fields
 
 const
   MaxRemoteScript* = 8_192
@@ -100,21 +100,24 @@ proc dumpHook(text: var string, argument: RemoteArgument) =
   of integerArgument: text.dumpHook(argument.whole)
   of numberArgument: text.dumpHook(argument.number)
 
+proc numberArgument(number: float64): RemoteArgument =
+  ## Keep integral and fractional encodings compatible for exact replays.
+  if number in -30_000_000.0..30_000_000.0 and number == number.int.float64:
+    RemoteArgument(kind: integerArgument, whole: number.int)
+  else: RemoteArgument(kind: numberArgument, number: number)
+
+proc readArgument(L: PState, index: cint): RemoteArgument =
+  ## Only primitive values cross into the skill dispatcher.
+  case L.kind(index)
+  of TSTRING: RemoteArgument(kind: textArgument, text: L.toString(index, 241))
+  of TNUMBER: numberArgument(L.toNumber(index))
+  else: raise newException(ValueError, "skills require plain string or number arguments")
+
 proc callArguments(L: PState, skill: RemoteSkill): seq[RemoteArgument] =
   ## Capture bounded Lua primitive values before an action can be submitted.
   result = @[RemoteArgument(kind: textArgument, text: $skill)]
   if L.gettop() > 8: raise newException(ValueError, "too many skill arguments")
-  for index in 1..L.gettop():
-    case L.kind(index)
-    of TSTRING:
-      result.add RemoteArgument(kind: textArgument, text: L.toString(index, 241))
-    of TNUMBER:
-      let number = L.toNumber(index)
-      if number in -30_000_000.0..30_000_000.0 and number == number.int.float64:
-        result.add RemoteArgument(kind: integerArgument, whole: number.int)
-      else:
-        result.add RemoteArgument(kind: numberArgument, number: number)
-    else: raise newException(ValueError, "skills require plain string or number arguments")
+  for index in 1..L.gettop(): result.add L.readArgument(index)
 
 proc numeric(value: RemoteArgument): float64 =
   ## Compare integral and fractional encodings of the same Lua number.
@@ -132,10 +135,7 @@ proc parseHook(text: string, offset: var int, argument: var RemoteArgument) =
   of '-', '0'..'9':
     var value: float64
     text.parseHook(offset, value)
-    if value in -30_000_000.0..30_000_000.0 and value == value.int.float64:
-      argument = RemoteArgument(kind: integerArgument, whole: value.int)
-    else:
-      argument = RemoteArgument(kind: numberArgument, number: value)
+    argument = numberArgument(value)
   else: raise newException(ValueError, "invalid saved skill argument")
 
 proc renameHook(entry: var HistoryEntry, key: var string) =
@@ -152,6 +152,29 @@ proc restoreHistory(saved: string): seq[HistoryEntry] =
   for entry in result:
     if entry.arguments.len notin 1..9:
       raise newException(ValueError, "invalid saved skill call")
+
+proc restoreHistory(L: PState, index: cint): seq[HistoryEntry] =
+  ## Read the retained policy continuation and its receipts in their native types.
+  let index = L.absIndex(index)
+  let top = L.gettop()
+  defer: L.settop(top)
+  for i in 1..L.remoteListSize(index, MaxRemoteCalls):
+    if L.geti(index, i) != TTABLE: raise newException(ValueError, "invalid saved skill call")
+    let entry = L.absIndex(-1)
+    discard L.getfield(entry, "call")
+    let count = L.remoteListSize(-1, 9)
+    if count == 0: raise newException(ValueError, "invalid saved skill call")
+    let arguments = L.absIndex(-1)
+    var saved: HistoryEntry
+    for key in 1..count:
+      discard L.geti(arguments, key)
+      saved.arguments.add L.readArgument(-1)
+      L.pop()
+    L.pop()
+    if L.getfield(entry, "receipt") > TNIL:
+      saved.receipt = some(L.readRemoteResult(-1))
+    L.pop(2)
+    result.add saved
 
 proc sameArguments(arguments, saved: openArray[RemoteArgument]): bool =
   ## Replay only the same primitive values, allowing equivalent numeric spellings.
@@ -258,15 +281,12 @@ proc finishedRemoteRound*(reason: string): RemoteRound =
   ## Report a terminal program outcome without a pending world action.
   RemoteRound(done: true, reason: reason)
 
-proc dumpHook*(text: var string, round: RemoteRound) =
-  ## Serialize the exact step and call for the game adapter, or the terminal outcome.
-  if round.done:
-    text.dumpHook(FinishedRound(done: true, reason: round.reason))
-    return
-  let call = round.pending
+template withStep(call: SkillCall, payload, body: untyped) =
+  ## Use the same step fields for the live adapter and wire round-trip tests.
   let skill = call.skill
-  template writeStep(payload: untyped) =
-    text.dumpHook(PendingRound[typeof(payload)](step: payload, call: call.arguments))
+  template writeStep(value: untyped) =
+    let payload {.inject.} = value
+    body
   case skill
   of rsWood, rsCraft, rsMine:
     writeStep(MaterialStep(skill: skill, item: call.item, count: call.count, destination: call.destination))
@@ -283,6 +303,32 @@ proc dumpHook*(text: var string, round: RemoteRound) =
   of rsSay: writeStep(TextStep(skill: skill, text: call.text))
   of rsObserve: writeStep(ObserveStep(skill: skill))
 
+proc dumpHook*(text: var string, round: RemoteRound) =
+  ## Serialize the existing recorded step and call, or its terminal outcome.
+  if round.done:
+    text.dumpHook(FinishedRound(done: true, reason: round.reason))
+  else:
+    withStep(round.pending, payload):
+      text.dumpHook(PendingRound[typeof(payload)](step: payload, call: round.pending.arguments))
+
+proc pushRemoteRound*(L: PState, round: RemoteRound) =
+  ## Pass the next action to the policy or finish the original external program.
+  if round.done:
+    L.pushRemoteValue(FinishedRound(done: true, reason: round.reason))
+    return
+  L.createtable(0, 2)
+  withStep(round.pending, payload): L.pushRemoteValue(payload)
+  L.setfield(-2, "step")
+  let arguments = round.pending.arguments
+  L.createtable(arguments.len.cint, 0)
+  for index, argument in arguments:
+    case argument.kind
+    of textArgument: L.pushstring(argument.text)
+    of integerArgument: L.pushinteger(argument.whole)
+    of numberArgument: L.pushnumber(argument.number)
+    L.seti(-2, index + 1)
+  L.setfield(-2, "call")
+
 proc invokeSkill(L: PState, skill: RemoteSkill): cint =
   ## Return recorded outcomes or suspend before the next new world action.
   let program = runningProgram
@@ -298,7 +344,7 @@ proc invokeSkill(L: PState, skill: RemoteSkill): cint =
     if not sameArguments(arguments, previous.arguments):
       raise newException(ValueError, "the script changed a recorded skill call")
     if previous.receipt.isNone: raise newException(ValueError, "the previous skill has no receipt")
-    L.pushJson(fromJson(toJson(previous.receipt.get()), JsonNode))
+    L.pushRemoteValue(previous.receipt.get())
     return 1
   program.pending = some(decodeCall(skill, arguments))
   raise newException(ValueError, Boundary)
@@ -325,10 +371,9 @@ proc remoteSkillCallback*(fn: CFunction): bool =
   for (_, callback) in bindings:
     if fn == callback: return true
 
-proc nextRemote*(code: string, history = "[]"): RemoteRound =
+proc runRemote(code: string, recorded: seq[HistoryEntry]): RemoteRound =
   ## Interpret one bounded program without repeating any world effect from its history.
   if code.len notin 1..MaxRemoteScript: raise newException(ValueError, "invalid remote Lua size")
-  let recorded = restoreHistory(history)
   let lua = newstate()
   if lua == nil: raise newException(ValueError, "could not allocate the program sandbox")
   defer: lua.close()
@@ -367,3 +412,11 @@ proc nextRemote*(code: string, history = "[]"): RemoteRound =
       if reason == "": reason = "the script reported an unfinished goal"
   else: raise newException(ValueError, "return true, false with a reason, or no value")
   finishedRemoteRound(reason)
+
+proc nextRemote*(code: string, history = "[]"): RemoteRound =
+  ## Start an external program or read an existing serialized continuation.
+  runRemote(code, restoreHistory(history))
+
+proc nextRemote*(code: string, L: PState, index: cint): RemoteRound =
+  ## Resume the same external program against its recorded Lua receipts.
+  runRemote(code, L.restoreHistory(index))
