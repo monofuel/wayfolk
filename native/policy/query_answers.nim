@@ -3,11 +3,12 @@
 import
   std/[options, strutils, tables],
   jsony,
-  ../wire_fields
+  ../wire_fields,
+  block_answers
 
 type
   WorldReplyKind* = enum
-    wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations
+    wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft
 
   PathNode = object
     x, y, z: Option[float64]
@@ -19,15 +20,10 @@ type
     source, error: Option[string]
     nodes: Option[seq[PathNode]]
 
-  InventoryStack = object
-    item: Option[string]
-    slot, count, damage, maxDamage, nutrition: Option[int]
-    custom: Option[bool]
-
   InventoryAnswer = object
     ok, complete: Option[bool]
     error: Option[string]
-    items: Option[seq[InventoryStack]]
+    items: Option[seq[WorldStack]]
 
   IngredientInventory = object
     x, y, z: Option[int]
@@ -54,6 +50,8 @@ type
     of wrInventory: inventory*: InventoryAnswer
     of wrIngredients: ingredients*: IngredientAnswer
     of wrDestinations: destinations*: DestinationAnswer
+    of wrBlock: blockAnswer*: BlockAnswer
+    of wrCraft: craft*: CraftAnswer
 
 proc answerKind*(query: string): WorldReplyKind =
   ## Identify observations with fixed server and client reply fields.
@@ -62,6 +60,8 @@ proc answerKind*(query: string): WorldReplyKind =
   of "inventory": wrInventory
   of "craftIngredients": wrIngredients
   of "chestDestinations": wrDestinations
+  of "inspect", "interact": wrBlock
+  of "craft": wrCraft
   else: wrLegacy
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
@@ -73,6 +73,8 @@ proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   of wrInventory: WorldReply(kind: wrInventory, inventory: fromJson(encoded, InventoryAnswer))
   of wrIngredients: WorldReply(kind: wrIngredients, ingredients: fromJson(encoded, IngredientAnswer))
   of wrDestinations: WorldReply(kind: wrDestinations, destinations: fromJson(encoded, DestinationAnswer))
+  of wrBlock: WorldReply(kind: wrBlock, blockAnswer: fromJson(encoded, BlockAnswer))
+  of wrCraft: WorldReply(kind: wrCraft, craft: fromJson(encoded, CraftAnswer))
 
 proc dumpHook(wire: var string, node: PathNode) =
   ## Only include support and surface metadata when the host observed it.
@@ -81,10 +83,6 @@ proc dumpHook(wire: var string, node: PathNode) =
 proc dumpHook(wire: var string, answer: PathAnswer) =
   ## Preserve failed and partial routes with their actual nodes and explanation.
   wire.dumpPresent(answer)
-
-proc dumpHook(wire: var string, stack: InventoryStack) =
-  ## Missing custom, damage and nutrition values remain absent.
-  wire.dumpPresent(stack)
 
 proc dumpHook(wire: var string, answer: InventoryAnswer) =
   ## Preserve the typed slot list or unavailable inventory outcome.
@@ -114,3 +112,5 @@ proc worldReplyWire*(reply: WorldReply): string =
   of wrInventory: toJson(reply.inventory)
   of wrIngredients: toJson(reply.ingredients)
   of wrDestinations: toJson(reply.destinations)
+  of wrBlock: toJson(reply.blockAnswer)
+  of wrCraft: toJson(reply.craft)

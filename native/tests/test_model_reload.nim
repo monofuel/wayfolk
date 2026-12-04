@@ -179,7 +179,21 @@ proc restoreObservedResults() =
     ("craftIngredients", """{"ok":true,"chests":[{"x":31,"y":64,"z":4,"items":{"iron_ingot":7}}]}""",
       "reply.chests[1].x == 31 and reply.chests[1].items.iron_ingot == 7"),
     ("chestDestinations", """{"ok":true,"chests":[{"x":2,"y":64,"z":-4,"labels":["Tool Order"]},{"x":8,"y":64,"z":-3,"labels":[]}]}""",
-      "reply.chests[1].labels[1] == 'Tool Order' and #reply.chests[2].labels == 0")]:
+      "reply.chests[1].labels[1] == 'Tool Order' and #reply.chests[2].labels == 0"),
+    ("inspect", """{"ok":true,"block":"chest","visible":false,"containerSlots":54,"items":[{"slot":32,"item":"bread","count":12,"maxCount":64,"food":true,"custom":false}],"chestPeer":{"x":31,"y":64,"z":-4}}""",
+      "reply.visible == false and reply.chestPeer.x == 31 and reply.items[1].slot == 32 and reply.items[1].maxCount == 64 and reply.items[1].custom == false"),
+    ("inspect", """{"ok":true,"block":"spruce_wall_sign","facing":"north","front":["Tools","","and",""],"back":["Supplies","","",""]}""",
+      "reply.front[3] == 'and' and reply.back[1] == 'Supplies' and reply.chestPeer == nil"),
+    ("inspect", """{"ok":true,"block":"diamond_ore","ore":true,"oreKinds":["diamond"],"harvestTools":["iron_pickaxe"],"oreDrops":["diamond"],"fluidAdjacent":false,"fallingAbove":false,"neighborsStable":true}""",
+      "reply.ore and reply.oreDrops[1] == 'diamond' and reply.harvestTools[1] == 'iron_pickaxe' and reply.fluidAdjacent == false"),
+    ("interact", """{"ok":true,"items":[{"slot":0,"item":"raw_iron","count":3,"custom":false}],"cooking":{"lit":true,"progress":14}}""",
+      "reply.cooking.lit and reply.cooking.progress == 14 and reply.items[1].count == 3 and reply.burnTicks == nil"),
+    ("interact", """{"ok":true,"moved":3,"block":"furnace","burnTicks":1400,"cookTicks":20,"cookTotalTicks":200,"storedFuelTicks":0,"items":[]}""",
+      "reply.moved == 3 and reply.cookTicks == 20 and reply.storedFuelTicks == 0 and #reply.items == 0 and reply.cooking == nil"),
+    ("craft", """{"ok":true,"item":"minecraft:iron_pickaxe","crafted":1}""",
+      "reply.item == 'minecraft:iron_pickaxe' and reply.crafted == 1 and reply.count == nil"),
+    ("craft", """{"ok":true,"count":4}""",
+      "reply.count == 4 and reply.crafted == nil")]:
     let decoded = Event(kind: ekQuery, queryId: 42, queryResult: decodeWorldReply(answer, answerKind(query)))
     let saved = toJson(decoded)
     doAssert parseJson(parseJson(saved)["results"].getStr) == parseJson(answer)
