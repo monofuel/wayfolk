@@ -21,6 +21,23 @@ paused development or authorize new gameplay orders.
   assumption. For example, a wheat count should include wheat in two ordinary
   nearby loaded chests the bot has never seen, without changing either chest.
 
+## Fix model behavior at the source
+
+- Let the configured LLM choose and call the tools for ordinary requests.
+  If it picks the wrong action or replies in prose instead of calling a tool,
+  inspect the actual request and response. Fix the instructions, tool
+  descriptions, arguments, or tool selection so it can do the right thing.
+  Don't mask a bad choice with another intent router, keyword parser, retry
+  loop, or layer of errors and refusals.
+- Keep checks at the point they matter: reject invalid tool arguments, respect
+  real game restrictions and private data, and report actual save or game
+  results. Don't add extra checks or player-facing errors for hypothetical
+  failures. A check that catches a wrong choice is not a fix for that choice.
+- Reproduce the issue with the configured model and verify the actual effect
+  after the fix. For example, a remember request should make the correct tool
+  call and save the fact. A test that only rejects a false "Remembered" reply
+  doesn't prove the model can remember anything.
+
 ## Storage: ordinary Minecraft chests
 
 - Wayfolk must not implement a chest-permission system. Do not add, retain,
@@ -128,8 +145,26 @@ Prism setup and this repo must use the same nixpkgs pin.
 ## Live development
 
 The sibling `../wayfolk-server/` is a persistent human play world. Read its
-README before server operations. Source edits/builds do not authorize a restart,
-deployment, impersonated player command or replay of an accepted request.
+README before server operations.
+
+**Ready for live testing means the live server is running the update.** When
+the user asks for an update they can test on the live server, build and verify
+the intended change, then deploy it. Use the documented hot-reload workflow
+when it can activate the whole update. If the update needs a restart, stop the
+server, install the verified artifact, and start it again. The live-testing
+request already authorizes that restart. Do not wait for players to disconnect
+or ask for approval again. Source-only work does not authorize deployment.
+Never impersonate a player or replay a request without authorization.
+
+- After activation, read back the live runtime status. Match the active
+  build or Lua bundle generation to the intended change and verify that the
+  server is healthy. A copied artifact, a reload request, or a server that
+  merely responds is not proof that the new code is active. Say what is running
+  and give the user a concrete way to test it.
+- If activation is blocked or cannot be verified, say **not live** and name
+  the actual blocker, such as a development pause or a refused reload. Don't
+  imply the old runtime is ready to test or treat connected players or a
+  routine restart as a blocker.
 
 - Preserve humans, voice sessions, ownership, pairings, world state and jobs.
   Respect a human development pause while leaving normal gameplay running.
@@ -137,8 +172,8 @@ deployment, impersonated player command or replay of an accepted request.
   controls. Do not add a second writer or bypass an actual busy/refused boundary.
 - Publish Lua as one complete four-file bundle through the reload coordinator;
   never overwrite individual live files. Preserve user-edited policy copies.
-- Install JAR/Java/JNI changes only with Minecraft stopped at an authorized safe
-  boundary. Never overwrite a loaded JAR. Preserve backups and code rollback;
+- Install JAR/Java/JNI changes only with Minecraft stopped. Never overwrite a
+  loaded JAR. Preserve backups and code rollback;
   do not roll the world back to undo a code change.
 
 ## Git delivery
