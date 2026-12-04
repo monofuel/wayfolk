@@ -2,6 +2,7 @@ import
   std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
   curly, jsony, mummy,
   mcport/mcp_core,
+  ../tool_schema,
   event_wire, reply_wire, request_wire, status_wire
 
 when not defined(useMalloc):
@@ -271,23 +272,24 @@ proc toolCall(name: string, arguments: JsonNode): string =
     else:
       result = error("unknown_tool", name)
 
-proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
+proc makeHandler(name: string, inputSchema: ArgumentSchema): RichToolHandler =
   ## Validate tool arguments against the published schema before dispatch.
   result = proc(arguments: JsonNode): ToolResult {.gcsafe.} =
     {.cast(gcsafe).}:
       var wire: string
       try:
         if arguments.kind != JObject: raise newException(ValueError, "expected object")
-        for key in inputSchema["required"]:
-          if not arguments.hasKey(key.getStr): raise newException(ValueError, "missing " & key.getStr)
+        for key in inputSchema.required.get():
+          if not arguments.hasKey(key): raise newException(ValueError, "missing " & key)
+        let properties = inputSchema.properties.get()
         for key, node in arguments:
-          if not inputSchema["properties"].hasKey(key): raise newException(ValueError, "unknown argument " & key)
-          let expected = inputSchema["properties"][key]["type"].getStr
+          if not properties.hasKey(key): raise newException(ValueError, "unknown argument " & key)
+          let definition = properties[key]
+          let expected = definition.`type`
           if not ((expected == "string" and node.kind == JString) or (expected == "integer" and node.kind == JInt) or
             (expected == "object" and node.kind == JObject) or (expected == "boolean" and node.kind == JBool)):
             raise newException(ValueError, "wrong type for " & key)
-          let definition = inputSchema["properties"][key]
-          if definition.hasKey("enum") and node notin definition["enum"]:
+          if definition.`enum`.isSome and node.getStr notin definition.`enum`.get():
             raise newException(ValueError, "unsupported " & key)
         wire = toolCall(name, arguments)
       except CatchableError as e: wire = error("invalid_arguments", e.msg)
@@ -295,33 +297,46 @@ proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
       result = ToolResult(content: @[ToolContent(kind:tctText, textContent:TextContent(`type`:"text", text: wire))],
         structuredContent:some(value), isError:value.hasKey("ok") and value["ok"].kind == JBool and not value["ok"].getBool)
 
-proc schema(properties: JsonNode, required: seq[string] = @[]): JsonNode =
-  ## Describe which tool arguments the developer endpoint can accept.
-  %*{"type":"object","properties":properties,"required":required,"additionalProperties":false}
-
 proc mcpServer(): McpServer =
   ## Register the developer tools and their schemas for one MCP exchange.
   result = newMcpServer("Wayfolk dev", "1.0.0")
   result.toolsOnly = true
-  let world = %*{"worldId":{"type":"string"},"generation":{"type":"integer"},"folk":{"type":"string"}}
+  let
+    text = ArgumentSchema(`type`: "string")
+    integer = ArgumentSchema(`type`: "integer")
+    flag = ArgumentSchema(`type`: "boolean")
+    objectValue = ArgumentSchema(`type`: "object")
+    reloadKind = ArgumentSchema(`type`: "string", `enum`: some(@["native", "lua"]))
+    world = [("worldId", text), ("generation", integer), ("folk", text)]
+    emptyProperties = newSeq[(string, ArgumentSchema)]()
   for (name, description, extra, required) in [
-    ("status", "Read cached world/runtime/dev status, cursor and work lease.", %*{}, newSeq[string]()),
-    ("reload_status", "Read cached reload outcome without touching native handles.", %*{}, newSeq[string]()),
-    ("wait_for_events", "Wait for durable events; save cursor. Refresh status after cursor_gap. Existing worker only.", %*{"cursor":{"type":"integer"},"timeout_seconds":{"type":"integer","minimum":0,"maximum":45}}, @["cursor"]),
-    ("claim_work", "Acquire or renew the single development writer for five minutes.", %*{"owner":{"type":"string"},"eventId":{"type":"integer"},"issue":{"type":"string"}}, @["owner","issue"]),
-    ("finish_work", "Persist verified completion and consumer cursor; never finish on reload success alone.", %*{"owner":{"type":"string"},"cursor":{"type":"integer"},"verified":{"type":"boolean"},"evidence":{"type":"string"}}, @["owner","cursor","verified","evidence"]),
-    ("inspect", "Focused observation: inspect_storage/farm/self/settlement, lookup_recipe or lookup_minecraft_fact.", %*{"read_tool":{"type":"string"},"read_arguments":{"type":"object"}}, @["worldId","generation","folk","read_tool","read_arguments"]),
-    ("eval_lua", "Run existing protected Lua eval sandbox. Requires the current world, generation and writer lease.", %*{"owner":{"type":"string"},"code":{"type":"string"}}, @["worldId","generation","folk","owner","code"]),
-    ("read_chat_trace", "Read an exact recorded Markdown exchange by trace filename; no arbitrary paths.", %*{"trace":{"type":"string"}}, @["worldId","generation","trace"]),
-    ("replay_message", "Replay the original human_chat event after fixing its capability/interpretation.", %*{"owner":{"type":"string"},"eventId":{"type":"integer"}}, @["worldId","generation","owner","eventId"]),
-    ("deploy_lua", "Stage one complete four-file bundle transactionally through reload coordination. Requires writer lease.", %*{"owner":{"type":"string"},"bundle":{"type":"object"}}, @["worldId","generation","owner","bundle"]),
-    ("request_reload", "Request coordinated native or Lua reload; poll reload_status. Requires writer lease.", %*{"owner":{"type":"string"},"kind":{"type":"string","enum":["native","lua"]}}, @["worldId","generation","owner","kind"])
+    ("status", "Read cached world/runtime/dev status, cursor and work lease.", emptyProperties, newSeq[string]()),
+    ("reload_status", "Read cached reload outcome without touching native handles.", emptyProperties, newSeq[string]()),
+    ("wait_for_events", "Wait for durable events; save cursor. Refresh status after cursor_gap. Existing worker only.",
+      @[("cursor", integer), ("timeout_seconds", integerArgument(0, 45))], @["cursor"]),
+    ("claim_work", "Acquire or renew the single development writer for five minutes.",
+      @[("owner", text), ("eventId", integer), ("issue", text)], @["owner", "issue"]),
+    ("finish_work", "Persist verified completion and consumer cursor; never finish on reload success alone.",
+      @[("owner", text), ("cursor", integer), ("verified", flag), ("evidence", text)], @["owner", "cursor", "verified", "evidence"]),
+    ("inspect", "Focused observation: inspect_storage/farm/self/settlement, lookup_recipe or lookup_minecraft_fact.",
+      @[("read_tool", text), ("read_arguments", objectValue)], @["worldId", "generation", "folk", "read_tool", "read_arguments"]),
+    ("eval_lua", "Run existing protected Lua eval sandbox. Requires the current world, generation and writer lease.",
+      @[("owner", text), ("code", text)], @["worldId", "generation", "folk", "owner", "code"]),
+    ("read_chat_trace", "Read an exact recorded Markdown exchange by trace filename; no arbitrary paths.",
+      @[("trace", text)], @["worldId", "generation", "trace"]),
+    ("replay_message", "Replay the original human_chat event after fixing its capability/interpretation.",
+      @[("owner", text), ("eventId", integer)], @["worldId", "generation", "owner", "eventId"]),
+    ("deploy_lua", "Stage one complete four-file bundle transactionally through reload coordination. Requires writer lease.",
+      @[("owner", text), ("bundle", objectValue)], @["worldId", "generation", "owner", "bundle"]),
+    ("request_reload", "Request coordinated native or Lua reload; poll reload_status. Requires writer lease.",
+      @[("owner", text), ("kind", reloadKind)], @["worldId", "generation", "owner", "kind"])
   ]:
-    let properties = extra.copy()
+    var properties = extra
     if name in ["inspect","eval_lua","read_chat_trace","replay_message","deploy_lua","request_reload"]:
-      for key, value in world: properties[key] = value
-    let inputSchema = schema(properties, required)
-    result.registerRichTool(McpTool(name:name, description:description, inputSchema:inputSchema), makeHandler(name, inputSchema))
+      properties.add world
+    let inputSchema = objectArgument(properties, required)
+    result.registerRichTool(McpTool(name: name, description: description,
+      inputSchema: fromJson(toJson(inputSchema), JsonNode)), makeHandler(name, inputSchema))
 
 proc httpHandler(request: Request) {.gcsafe.} =
   ## Serve loopback MCP requests without accepting foreign browser origins.

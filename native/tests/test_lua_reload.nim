@@ -1,6 +1,15 @@
 import
-  std/[json, strutils],
-  bridge, policy
+  std/[json, options, strutils],
+  jsony,
+  bridge, lua_bundle, policy
+
+block startupHashes:
+  let old = fromJson("""{"lib.lua":"old","skills.lua":42,"extra":{"owner":"server"}}""", DefaultLuaHashes)
+  doAssert old.files[lfLib] == some("old") and old.files[lfSkills].isNone
+  var current = old
+  current.files[lfBuild] = some("new")
+  let saved = parseJson(toJson(current))
+  doAssert saved == %*{"lib.lua":"old","skills.lua":42,"build.lua":"new","extra":{"owner":"server"}}
 
 var
   worldBytes = newSeq[byte](WorldBufferSize)

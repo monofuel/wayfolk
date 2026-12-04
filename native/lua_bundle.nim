@@ -13,6 +13,10 @@ type
 
   LuaBundle* = array[LuaFile, string]
 
+  DefaultLuaHashes* = object
+    files*: array[LuaFile, Option[string]]
+    extensions: OrderedTable[string, RawJson]
+
   LuaBundleInput = object
     libLua, skillsLua, buildLua, policyLua: Option[string]
 
@@ -39,3 +43,23 @@ proc dumpHook*(text: var string, bundle: LuaBundle) =
   var files: OrderedTable[string, string]
   for file, source in bundle: files[$file] = source
   text.dumpHook(files)
+
+proc parseHook*(input: string, offset: var int, hashes: var DefaultLuaHashes) =
+  ## Read the known deployed-source hashes and preserve older extension values.
+  input.parseHook(offset, hashes.extensions)
+  for file in LuaFile:
+    let name = $file
+    if not hashes.extensions.hasKey(name): continue
+    try:
+      hashes.files[file] = some(fromJson(string(hashes.extensions[name]), string))
+      hashes.extensions.del(name)
+    except ValueError:
+      # A malformed marker never authorizes replacing an edited Lua file.
+      discard
+
+proc dumpHook*(wire: var string, hashes: DefaultLuaHashes) =
+  ## Update only the known hashes while keeping the established filename keys.
+  var fields = hashes.extensions
+  for file, value in hashes.files:
+    if value.isSome: fields[$file] = RawJson(toJson(value.get()))
+  wire.dumpHook(fields)

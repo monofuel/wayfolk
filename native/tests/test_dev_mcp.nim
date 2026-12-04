@@ -61,7 +61,23 @@ let initialized = rpc("initialize", %*{"protocolVersion":"2025-06-18","capabilit
 doAssert initialized["id"].getStr.startsWith("test-")
 doAssert initialized["result"]["capabilities"].len == 1
 doAssert initialized["result"]["instructions"].getStr.contains("goal.md")
-doAssert rpc("tools/list", %*{})["result"]["tools"].len == 11
+let tools = rpc("tools/list", %*{})["result"]["tools"]
+doAssert tools.len == 11
+for tool in tools:
+  let schema = tool["inputSchema"]
+  doAssert schema["type"].getStr == "object" and not schema["additionalProperties"].getBool
+  case tool["name"].getStr
+  of "status":
+    doAssert schema["properties"] == %*{} and schema["required"] == %*[]
+  of "wait_for_events":
+    doAssert schema["properties"]["timeout_seconds"] == %*{"type":"integer","minimum":0,"maximum":45}
+  of "request_reload":
+    doAssert schema["properties"]["kind"] == %*{"type":"string","enum":["native","lua"]}
+    doAssert schema["required"] == %*["worldId","generation","owner","kind"]
+  else: discard
+doAssert call("status", %*{"unlisted":true})["error"].getStr == "invalid_arguments"
+doAssert call("request_reload", %*{"worldId":"world-one","generation":1,"owner":"test",
+  "kind":"other"})["error"].getStr == "invalid_arguments"
 doAssert curl.get(url, timeout = 1).code == 405
 doAssert curl.post(url, headers = @[("Origin","http://evil.example")], body = "{}", timeout = 1).code == 403
 curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],

@@ -387,24 +387,24 @@ proc start*(dir: string) =
     return
   createDir(luaDir)
   let recordPath = luaDir / ".defaults"
-  var record = newJObject()
+  var record: DefaultLuaHashes
   try:
-    record = parseFile(recordPath)
+    record = fromJson(readFile(recordPath), DefaultLuaHashes)
   except CatchableError:
     discard
   for file, code in DefaultFiles:
     let name = $file
     let path = filePath(name)
     var write = not fileExists(path)
-    if not write and record.hasKey(name):
+    if not write and record.files[file].isSome:
       try:
-        write = $hash(readFile(path)) == record[name].getStr
+        write = $hash(readFile(path)) == record.files[file].get()
       except IOError:
         discard
     if write:
       writeFile(path, code)
-      record[name] = newJString($hash(code))
-  writeFile(recordPath, record.pretty)
+      record.files[file] = some($hash(code))
+  writeFile(recordPath, toJson(record))
   var bundle: LuaBundle
   for file, fallback in DefaultFiles:
     let path = filePath($file)

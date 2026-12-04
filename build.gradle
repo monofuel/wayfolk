@@ -400,6 +400,7 @@ tasks.named('check') { dependsOn 'testVoice' }
 def buildMcp = tasks.register('buildMcp', Exec) {
     inputs.file 'config.nims'
     inputs.dir 'native/devmcp'
+    inputs.file 'native/tool_schema.nim'
     inputs.file 'native/wire_fields.nim'
     inputs.file 'nimby.lock'
     inputs.dir '../genny/src'
