@@ -3,6 +3,7 @@
 import
   std/[options, tables],
   jsony,
+  ../wire_fields,
   lua_lists, queries
 
 type
@@ -12,8 +13,10 @@ type
   CaneRoot = object
     x, y, z: Option[int]
 
-  CanePatch = object
-    cells: LuaList[CaneRoot]
+  CanePatch* = object
+    water: Option[CaneRoot]
+    cells: Option[LuaList[CaneRoot]]
+    state: Option[string]
 
   FarmMemory* = object
     farm: Option[FarmPlot]
@@ -49,6 +52,14 @@ type
     observed_at_tick: int64
     error: string
 
+proc dumpHook*(wire: var string, root: CaneRoot) =
+  ## Preserve the coordinates actually recorded for the cane or its water.
+  wire.dumpPresent(root)
+
+proc dumpHook*(wire: var string, patch: CanePatch) =
+  ## Include the recorded water, planting cells and state when present.
+  wire.dumpPresent(patch)
+
 proc farmRead*(memory: FarmMemory): FarmRead =
   ## Request the wheat footprint and three blocks per recorded cane stalk.
   var plots = seq[FarmPlot](memory.farm_plots)
@@ -68,7 +79,7 @@ proc farmRead*(memory: FarmMemory): FarmRead =
       for z in z0..z1:
         result.positions.add BlockPosition(x: x, y: level + 1, z: z)
   result.wheatCells = result.positions.len
-  let cells = seq[CaneRoot](memory.sugar_cane_patch.get(CanePatch()).cells)
+  let cells = seq[CaneRoot](memory.sugar_cane_patch.get(CanePatch()).cells.get(default(LuaList[CaneRoot])))
   if cells.len > 16: raise newException(ValueError, "cane patch exceeds the bounded observation area")
   for root in cells:
     if root.x.isNone or root.y.isNone or root.z.isNone:

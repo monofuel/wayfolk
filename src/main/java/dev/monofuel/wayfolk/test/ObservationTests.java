@@ -77,7 +77,18 @@ public final class ObservationTests {
         long[] tokens = new long[3];
         String[] receipts = {"", "", ""};
         h.runAfterDelay(10, () -> {
-            WayfolkTests.lua(name, "memory.set('pending_chats',{}); memory.set('craft_skills',{})");
+            var target = h.absolutePos(new BlockPos(4, 1, 3));
+            WayfolkTests.lua(name, """
+                memory.set('pending_chats',{})
+                memory.set('craft_skills',{})
+                memory.set('requests',{
+                  {id=1,kind='torches',count=5,delivered=2,status='blocked',destination={x=%d,y=%d,z=%d}},
+                  {id=2,kind='sugar_cane',count=2,recipient='another-player',status='working',
+                    canePlan={water={x=%d,y=%d,z=%d},cells={{x=%d,y=%d,z=%d}},state='planned'}}
+                })
+                """.formatted(target.getX(), target.getY(), target.getZ(),
+                    target.getX(), target.getY() - 1, target.getZ(),
+                    target.getX() + 1, target.getY(), target.getZ()));
             tokens[0] = Wayfolk.devInspect(name, "lookup_recipe", "{\"item\":\"clock\"}");
             tokens[1] = Wayfolk.devInspect(name, "inspect_villagers", "{}");
             tokens[2] = Wayfolk.devInspect(name, "inspect_self", "{}");
@@ -116,6 +127,12 @@ public final class ObservationTests {
                 if (entry.getAsJsonObject().equals(JsonParser.parseString("{\"slot\":5,\"item\":\"torch\",\"count\":11}"))) carried = true;
             }
             h.assertTrue(carried, "self observation did not report the actual carried slot");
+            var target = h.absolutePos(new BlockPos(4, 1, 3));
+            h.assertTrue(self.getAsJsonArray("requests").equals(JsonParser.parseString("""
+                [{"id":1,"kind":"torches","count":5,"delivered":2,"status":"blocked",
+                  "destination":{"x":%d,"y":%d,"z":%d}}]
+                """.formatted(target.getX(), target.getY(), target.getZ()))),
+                "the public observation did not preserve the partial delivery or exposed the private plan");
             h.assertTrue(self.getAsJsonArray("pending_interpretations").isEmpty()
                 && self.getAsJsonArray("crafting_routines").isEmpty(), "empty Lua lists changed the observation");
             Folks.despawn(server, name);

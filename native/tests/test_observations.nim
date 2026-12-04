@@ -139,13 +139,18 @@ let placement = %*{"id": 12, "kind": "place_chests", "status": "working", "recip
     "look": {"x": 5, "y": 64, "z": -3, "block": "crafting_table"}}},
   "chestPlan": {"cells": [{"x": 5, "y": 64, "z": -2, "placed": true, "stand": {"x": 5.5, "y": 64, "z": -4}},
     {"x": 6, "y": 64, "z": -2, "beforeHave": 2, "stand": {"x": 5.5, "y": 64, "z": -4}}]}}
-let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house, placement]}
+let caneOrder = %*{"id": 13, "kind": "sugar_cane", "status": "done", "recipient": "alice",
+  "count": 2, "planted": 2, "canePlan": {"water": {"x": 5, "y": 63, "z": 0},
+  "cells": [{"x": 4, "y": 64, "z": 0}, {"x": 5, "y": 64, "z": 1}], "state": "planted"}}
+let torches = %*{"id": 14, "kind": "torches", "status": "blocked", "recipient": nil,
+  "count": 5, "delivered": 2, "retryAt": 900, "destination": {"x": 9, "y": 64, "z": 0, "storageId": "saved-chest"}}
+let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house, placement, caneOrder, torches]}
 let privateStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), foodMemory, inventory, position, 100), 100)
 let publicStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}"), foodMemory, inventory, position, 100), 100)
-doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement], $privateStatus["requests"]
-doAssert publicStatus["requests"] == %*[another, road], $publicStatus["requests"]
+doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement, caneOrder, torches], $privateStatus["requests"]
+doAssert publicStatus["requests"] == %*[another, road, torches], $publicStatus["requests"]
 
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}
