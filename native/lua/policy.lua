@@ -647,8 +647,7 @@ local function homesteadJob()
   while memory.get("job") == "homestead" do
     -- Surface storage is reached from the mine exit, not straight up from a
     -- passage. A blocked return keeps its own reason instead of a storage one.
-    local ok, reason = mineReturn.run()
-    if ok then ok, reason = setupStorage(memory.get("house")) end
+    local ok, reason = mineReturn.run(true)
     if ok then
       local logs, choice, error, timber = observeBaseWork()
       if logs == nil then ok, reason = false, error
@@ -1659,7 +1658,11 @@ local function exitAscending(target,route)
   return choices[1],#choices==0 and "I can't find a connected ascending passage back to the mine entrance" or nil
 end
 
-function mineReturn.run()
+function mineReturn.run(returnToBase)
+  local function otherDimension()
+    if returnToBase then return false,"the recorded route back to the base is in another dimension" end
+    return true
+  end
   local route=memory.get("mine_exit")
   if not route then
     -- Compatibility with an already blocked/completed old mining job. Never
@@ -1674,14 +1677,14 @@ function mineReturn.run()
     if not previous then return true end
     local view=survival.refresh()
     if not view then return false,"I can't confirm the mine's return dimension yet" end
-    if view.dimension~=previous.dimension then return true end
+    if view.dimension~=previous.dimension then return otherDimension() end
     route={schema=1,request=previous.id,at=tick,dimension=previous.dimension,
       entrance={x=previous.target.x,y=previous.target.y,z=previous.target.z},legacy=true,steps=0,blocked={}}
     memory.set("mine_exit",route)
   end
   local view=survival.refresh()
   if not view then return false,"I can't confirm the mine's return dimension yet" end
-  if view.dimension~=route.dimension then return true end
+  if view.dimension~=route.dimension then return otherDimension() end
   local request=exitRequest(route.request)
   if memory.get("__transfer") or (request and request.active and request.status~="parked") then
     return false,"I need to finish collecting or transferring the ore before leaving the mine"
@@ -3516,9 +3519,9 @@ function on_agent_action(key,choice,details)
   if choice == "maintain_base" then
     memory.set("job", "homestead")
     if heldByStop(chat) then say("I've kept base upkeep paused while I wait here.");return end
-    setMode("idle", "maintaining shared storage and supplies")
+    setMode("idle", "tending the base")
     jobs.start("homestead")
-    say("I'll tend the existing farms and keep our shared base supplied.")
+    say("I'll tend the existing farms and keep the base supplied.")
   elseif choice == "build_house" then
     memory.set("job", "house")
     memory.set("house_tries", nil)

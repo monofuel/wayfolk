@@ -100,17 +100,13 @@ goTo=function(x,z,dist,timeout,groundY,targetY)
  me.x,me.y,me.z=x,floor,z
  return true
 end
-setupStorage=function()
- if not goTo(20.5,0.5,0.2,600) then return false,'cannot reach Wood storage' end
- return true
-end
 -- Actual base metadata/access, not a same-height inference. The isolated
 -- ledge is deliberately unable to reach storage directly.
 storage.register('wood',{x=21,y=69,z=0})
 approachContainer=function(x,y,z)
  return scenario=='home' and pos.x==20.5 and pos.y==69 and pos.z==0.5 and x==21
 end
-storage.stock=function()
+storage.loadedIngredients=function()
  stockRead=true
  memory.set('job',nil)
  return nil,'synthetic observation complete'
@@ -172,14 +168,17 @@ for _ in 0..1600:
 
 let succeeds = scenario in ["legacy", "recorded", "home", "ledge", "none", "parked_active", "interrupted"]
 if succeeds:
-  doAssert lua("return stockRead") == "true", "base work never reached storage through the mine exit: " & lua("return tostring(memory.get('homestead_status'))")
-  doAssert lua("return pos.y==69 and pos.x==20.5") == "true"
+  doAssert lua("return stockRead") == "true", "base work never resumed through the mine exit: " & lua("return tostring(memory.get('homestead_status'))")
+  let returnedX = if scenario in ["home", "none"]: "20.5" else: "18.5"
+  doAssert lua("return pos.y==69 and pos.x==" & returnedX) == "true"
   doAssert lua("return memory.get('mine_exit')==nil") == "true"
   doAssert lua("return verticalRejected==0") == "true", "legacy fallback sent an unsupported >12Y path query"
 else:
   doAssert lua("return not stockRead") == "true"
 if scenario in ["home", "none", "dimension", "active", "transfer"]:
   doAssert lua("return moved==0") == "true", "unrelated, already-home or custody-bound return moved"
+if scenario == "dimension":
+  doAssert lua("return (memory.get('homestead_status') or ''):find('another dimension',1,true)~=nil") == "true"
 if scenario == "blocked":
   doAssert lua("return memory.get('mine_exit').next==3") == "true", "blocked return lost/skipped its unfinished leg"
 if scenario in ["stale", "legacy_stale"]:
