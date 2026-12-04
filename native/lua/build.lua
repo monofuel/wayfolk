@@ -871,20 +871,11 @@ local function labelChest(category,chest,species,plans)
     if not seen.block:match("_wall_sign$") then
       if seen.block~="air" then blocked="chest label site is occupied"
       else
-        if countItem("^"..signItem.."$")==0 then
-          storage.fetch("wood","^"..signItem.."$",1)
-          if countItem("^"..signItem.."$")==0 then
-            storage.fetch("wood","^"..species.."_planks$",math.max(0,6-countItem("^"..species.."_planks$")))
-            if countItem("^"..species.."_planks$")<6 then
-              storage.fetch("wood","^"..species.."_log$",2)
-              if not craftItem(species.."_planks",6) then return false,"need wood for chest signs" end
-            end
-            if not ensureSticks(1) or not craftItem(signItem,1) then return false,"cannot craft chest signs" end
-          end
-        end
+        local supplied,why=storage.prepareWorkshopSigns(signItem,1)
+        if not supplied then return false,why end
         if not goTo(p.x+0.5,p.z+0.5,0.2,600,nil,p.standY) then return false,"cannot return to chest label",true end
-        local slot=toHotbar("^"..signItem.."$")
-        if not slot then return false,"chest sign is unavailable" end
+        local slot,why=goalSkills.plainSlot(signItem)
+        if not slot then return false,why end
         jobs.intent({kind="chest side sign",x=p.x,y=p.y,z=p.z})
         sneak(true)
         coroutine.yield()
@@ -893,7 +884,14 @@ local function labelChest(category,chest,species,plans)
           lookAt(x+0.5+p.dx*0.44,y+0.55,z+0.5+p.dz*0.44,PLACE_EYE_HEIGHT)
           return lookingAt(x,y,z) and me.look.face==p.face
         end,20) then jobs.intent(nil); return false,"cannot aim at chest side",true end
-        use(); coroutine.yield(); sneak(false)
+        local carried=inspectInventory()
+        local supply={item=signItem,held=storage.workshopReserve(signItem)}
+        if not carried or not nativeMaterialSlotReady(carried.items,supply,slot) or
+            not lookingAt(x,y,z) or me.look.face~=p.face then
+          jobs.intent(nil);sneak(false)
+          return false,"the ordinary sign or placement face changed before labeling",true
+        end
+        sneak(true);selectSlot(slot);use();coroutine.yield();sneak(false)
         seen=inspectBlock(p.x,p.y,p.z)
         jobs.intent(nil)
         if not seen or seen.block~=species.."_wall_sign" then return false,"side sign placement was not confirmed",true end

@@ -49,6 +49,35 @@ proc position(L: PState, index: cint): BlockPosition =
   ## Read a source's exact physical coordinates without using a label as identity.
   BlockPosition(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(), z: L.intField(index, "z").get())
 
+proc nearestIngredient(L: PState, item: string): Option[BlockPosition] =
+  ## The ingredient census has already ordered each item's physical source list.
+  if L.getfield(1, item.cstring) == TTABLE:
+    if L.getfield(-1, "chests") == TTABLE:
+      if L.geti(-1, 1) == TTABLE:
+        let row = L.gettop()
+        let (x, y, z) = (L.intField(row, "x"), L.intField(row, "y"), L.intField(row, "z"))
+        if x.isSome and y.isSome and z.isSome:
+          result = some(BlockPosition(x: x.get(), y: y.get(), z: z.get()))
+      L.pop()
+    L.pop()
+  L.pop()
+
+proc luaIngredientOrder(L: PState): cint {.cdecl.} =
+  var choices: seq[IngredientOption]
+  if L.kind(1) == TTABLE and L.kind(2) == TTABLE and L.kind(3) == TTABLE:
+    var index = 1
+    while L.geti(2, index) == TSTRING:
+      let item = L.toString(-1)
+      let nearest = L.nearestIngredient(item)
+      if nearest.isSome: choices.add IngredientOption(item: item, nearest: nearest.get())
+      L.pop()
+      inc index
+    L.pop()
+    L.pushRecord(ingredientOrder(choices, L.numberField(3, "x"), L.numberField(3, "y"), L.numberField(3, "z")))
+  else:
+    L.createtable(0, 0)
+  1
+
 proc quantity(L: PState, index: cint): int64 =
   ## Read the current physical source or aggregate count, which may exceed a block coordinate.
   if L.getfield(index, "count") == TNUMBER: result = L.toNumber(-1).int64
@@ -90,4 +119,5 @@ proc registerPhysicalChests*(L: PState) =
   ## Share physical stock accounting with crafting, mining and workshop policy.
   L.register("nativeFirstStockRead", luaFirstStockRead)
   L.register("nativeAvailableStock", luaAvailableStock)
+  L.register("nativeIngredientOrder", luaIngredientOrder)
   L.register("nativeExcludeIngredientSource", luaExcludeIngredientSource)

@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, terrain_skills],
+  ../[lua53, lua_fields],
   ../terrain_skills/lua_box,
   ./wheat
 

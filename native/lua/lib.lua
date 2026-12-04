@@ -4277,6 +4277,14 @@ function storage.loadedIngredients()
   return nativeIngredientCensus(view.chests,me)
 end
 
+function storage.matchingSupplies(supplies,pattern)
+  local names={}
+  for item,stock in pairs(supplies) do
+    if stock.count>0 and item:match(pattern) then names[#names+1]=item end
+  end
+  return nativeIngredientOrder(supplies,names,me)
+end
+
 -- Yielding: acquire ordinary material from actual loaded inventories. The
 -- task owns its transfer and determines the remaining quantity from receipt.
 function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies)
@@ -5151,6 +5159,17 @@ end
 
 function storage.prepareWorkshopSticks(wanted,input,inputCount)
   return prepareWorkshopWood("stick",wanted,input,inputCount)
+end
+
+function storage.prepareWorkshopSigns(item,wanted)
+  local have,why=storage.workshopAvailable(item)
+  if not have then return false,why end
+  if have>=wanted then return true end
+  local fetched,reason=storage.fetch("wood","^"..item.."$",wanted-have)
+  if fetched then return true end
+  local supplies,why=storage.loadedIngredients()
+  if not supplies then return false,why or reason end
+  return craftWorkshopWood(item,wanted,supplies)
 end
 
 function storage.prepareRoadFences(item,wanted)

@@ -28,6 +28,10 @@ type
     count*: int
     sources*: seq[IngredientSource]
 
+  IngredientOption* = object
+    item*: string
+    nearest*: BlockPosition
+
   OrdinaryStockSlot* = object
     item*: string
     slot*, count*: int
@@ -52,6 +56,14 @@ proc squaredDistance(cell: BlockPosition, x, y, z: float64): float64 =
     dy = cell.y.float64 - y
     dz = cell.z.float64 + 0.5 - z
   dx * dx + dy * dy + dz * dz
+
+proc ingredientOrder*(options: openArray[IngredientOption], x, y, z: float64): seq[string] =
+  ## Try an interchangeable ingredient's nearest observed source first.
+  var ranked = @options
+  ranked.sort(proc(a, b: IngredientOption): int =
+    result = cmp(a.nearest.squaredDistance(x, y, z), b.nearest.squaredDistance(x, y, z))
+    if result == 0: result = cmp(a.item, b.item))
+  for supply in ranked: result.add supply.item
 
 proc ingredientCensus*(chests: openArray[IngredientChest], x, y, z: float64): Table[string, IngredientSupply] =
   ## Combine physical ordinary stock and order each ingredient's source cells by distance.

@@ -58,6 +58,11 @@ local resumed = nativeWheatPlotStudy(fieldBounds,soil,field)
 assert(resumed.lit and resumed.wheat==1 and resumed.missing==7 and resumed.occupied)
 assert(#resumed.cells==5 and #resumed.vegetation==1 and resumed.vegetation[1].crop=='fern')
 assert(not nativeWheatPlotStudy({-3,63,-3,-1,64,-1},soil,field).observed)
+local ingredients = nativeIngredientCensus({
+  {x=35,y=64,z=0,items={oak_log=7}}, {x=5,y=64,z=0,items={spruce_log=4}}
+},{x=0,y=64,z=0})
+local preferred = nativeIngredientOrder(ingredients,{'oak_log','spruce_log','birch_log'},{x=0,y=64,z=0})
+assert(#preferred==2 and preferred[1]=='spruce_log' and preferred[2]=='oak_log')
 local count, item = nativePlantingNeed({x=9,y=64,z=9,species='dark_oak',cells=roots})
 assert(count==4 and item=='dark_oak_sapling')
 count, item = nativePlantingNeed({x=9,y=64,z=9,species='spruce',cells=roots})

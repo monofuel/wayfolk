@@ -1361,26 +1361,30 @@ function storage.transfer(chest, item, direction, count, slot, fromSlot,requireP
   return moved
 end
 
-function storage.fetch(category, pattern, count)
+jobs.registerTransfer("ordinary_supply",function() end)
+
+-- Find ordinary materials in the loaded inventory census.
+function storage.fetch(_, pattern, count)
   if count ~= nil and count <= 0 then return true end
-  for _, chest in ipairs(storage.sources(category)) do
-    if count == nil then
-      if withdrawFrom(chest.x, chest.y, chest.z, pattern) then return true end
-    else
-      if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 then approachContainer(chest.x, chest.y, chest.z) end
-      local seen = inspectBlock(chest.x, chest.y, chest.z)
-      local names = {}
-      for _, stack in ipairs(seen and seen.items or {}) do
-        if stack.item:match(pattern) then names[stack.item] = true end
-      end
-      for item in pairs(names) do
-        local moved = storage.transfer(chest, item, "withdraw", count)
-        count = count - moved
-        if count <= 0 then return true end
-      end
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
+  for _,item in ipairs(storage.matchingSupplies(supplies,pattern)) do
+    if not tools.observe() then return false,"cannot inspect the carried supplies" end
+    local plain=crafting.plainCount(item)
+    if plain==nil then return false,"ordinary carried supplies could not be verified" end
+    local reserved=storage.requestedOutstanding(item,true)
+    local function keepsReserve()
+      return storage.requestedOutstanding(item,true)<=reserved
     end
+    local requested=count or supplies[item].count
+    local left,why=storage.transferOrdinaryStock(item,requested,math.max(0,reserved-plain),
+      keepsReserve,"ordinary_supply",supplies)
+    if left==nil then return false,why end
+    if left==0 or count==nil and left<requested then return true end
+    if count then count=left end
+    reason=why or reason
   end
-  return false
+  return false,reason
 end
 
 -- Only bypass a walk when a fresh chest read rules out both an empty slot
