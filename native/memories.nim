@@ -1,12 +1,13 @@
 import
   std/[json, locks, math, options, os, posix, sets, strutils, tables, times],
   jsony,
-  memory_tool_wire, modelwire
+  memory_tool_wire, modelwire,
+  memories/store_wire
 
 type
-  StoreText = object
-    path, text: string
-    failed: bool
+  StoreUpdate = object
+    path: string
+    facts: Option[seq[Fact]]
   UngroundedLocation* = object of ValueError
     ## A fact's location lacks evidence from the player's message and the
     ## server snapshot; nothing was written and the model may correct it.
@@ -20,21 +21,6 @@ type
     x, y, z: Option[float]
     at: RecordedTick
     look: RecordedPosition
-  StoredFact = object
-    key, value, owner, source, scope: Option[string]
-    location: RecordedPosition
-  MemoryFact = object
-    key, value, owner, source, scope: string
-    updatedAt: int64
-    location: Option[Location]
-  Fact = object
-    key, value, owner, source, scope: string
-    location: RecordedPosition
-    # Keep other producers' fields on existing facts when another fact changes.
-    encoded: RawJson
-  FactStore = object
-    document: OrderedTable[string, RawJson]
-    facts: seq[Fact]
 
 const
   MaxFacts = 128
@@ -68,11 +54,11 @@ var
   # Worker-to-game mailbox for validated store documents and game-to-worker
   # load requests, so the game thread never reads fact files.
   loads: Channel[string]
-  updates: Channel[StoreText]
+  updates: Channel[StoreUpdate]
   mailboxOpen: bool
   preloadPending: bool
   # Game-thread view of each store; none marks an unreadable store.
-  cachedStores: Table[string, Option[FactStore]]
+  cachedStores: Table[string, Option[seq[Fact]]]
   requestedStores: HashSet[string]
 initLock(storeLock)
 
@@ -230,8 +216,12 @@ proc groundedLocation(claimed: Position, message, speakerAt: string): Option[Loc
 
 proc factLocation(fact: Fact): Option[Position] =
   ## Preserve legacy fact values containing explicit coordinates.
-  if fact.location.present: fact.location.point
-  else: statedLocation(fact.value)
+  case fact.place.kind
+  of noSavedPlace, nullSavedPlace: statedLocation(fact.value)
+  of savedPlace: observedTriple(fact.place.fields.x, fact.place.fields.y, fact.place.fields.z)
+  of legacyPlace:
+    if fact.place.presentObject: none(Position)
+    else: statedLocation(fact.value)
 
 proc placeWords(value: string): seq[string] =
   ## Distinguishing words of a place name or fact key.
@@ -239,50 +229,22 @@ proc placeWords(value: string): seq[string] =
     let trimmed = word.strip(chars = {'.', ',', '!', '?', '\'', '"'})
     if trimmed.len > 0 and trimmed notin PlaceStopWords: result.add trimmed
 
-proc parseFact(encoded: RawJson): Fact =
-  ## Validate one recorded fact while keeping its original extension fields.
-  let fields = fromJson(string(encoded), StoredFact)
-  if fields.key.isNone or fields.value.isNone or fields.owner.isNone or fields.source.isNone or fields.scope.isNone:
-    raise newException(ValueError,"memory record is unreadable")
-  let scope = fields.scope.get()
-  if scope notin ["shared","private"]: raise newException(ValueError,"memory scope is unreadable")
-  Fact(key:fields.key.get(), value:fields.value.get(), owner:fields.owner.get(), source:fields.source.get(),
-    scope:scope, location:fields.location, encoded:encoded)
-
-proc parseStore(text: string): FactStore =
-  ## Parse and validate a complete store document without changing its schema.
-  result.document = fromJson(text, OrderedTable[string,RawJson])
-  let records = string(result.document.getOrDefault("facts"))
-  if string(result.document.getOrDefault("schema"))!="1" or not records.startsWith("["):
-    raise newException(ValueError,"memory store is unreadable")
-  let encoded = fromJson(records,seq[RawJson])
-  if encoded.len>MaxFacts: raise newException(ValueError,"memory store exceeds its fact limit")
-  for record in encoded: result.facts.add parseFact(record)
-
 proc loadStore(path: string): FactStore =
   ## Read a bounded fact store, using an empty document when none exists.
-  if not fileExists(path): return parseStore("""{"schema":1,"facts":[]}""")
+  if not fileExists(path): return FactStore()
   if getFileSize(path)>MaxStoreBytes: raise newException(ValueError,"memory store exceeds its size limit")
-  parseStore(readFile(path))
+  readFactStore(readFile(path), MaxFacts)
 
-proc encodeStore(store: FactStore): string =
-  ## Preserve the store's existing metadata while replacing its facts.
-  var document = store.document
-  var encoded: seq[RawJson]
-  for fact in store.facts: encoded.add fact.encoded
-  document["facts"] = RawJson(toJson(encoded))
-  toJson(document)
-
-proc publish(path, contents: string) =
-  ## Hand the durable store document to the game thread.
-  if mailboxOpen: updates.send(StoreText(path:path,text:contents))
+proc publish(path: string, facts: seq[Fact]) =
+  ## Hand the already decoded durable facts to the game thread.
+  if mailboxOpen: updates.send(StoreUpdate(path: path, facts: some(facts)))
 
 proc start*(directory: string) =
   ## Open the fact mailboxes; the chat worker preloads existing stores.
   if mailboxOpen: return
   loads.open()
   updates.open()
-  cachedStores=initTable[string, Option[FactStore]]()
+  cachedStores=initTable[string, Option[seq[Fact]]]()
   requestedStores=initHashSet[string]()
   factsDirectory=directory
   withLock storeLock: preloadPending=directory.len>0
@@ -296,8 +258,8 @@ proc shutdown*() =
   loads.close()
   updates.close()
   loads=default(Channel[string])
-  updates=default(Channel[StoreText])
-  cachedStores=initTable[string, Option[FactStore]]()
+  updates=default(Channel[StoreUpdate])
+  cachedStores=initTable[string, Option[seq[Fact]]]()
   requestedStores=initHashSet[string]()
   preloadPending=false
   mailboxOpen=false
@@ -323,9 +285,9 @@ proc service*(directory, path: string) =
       if kind==pcFile and file.endsWith(".json") and paths.len<MaxPreloadStores: paths.add file
   for file in paths:
     withLock storeLock:
-      try: publish(file,encodeStore(loadStore(file)))
+      try: publish(file,loadStore(file).facts)
       except CatchableError:
-        if mailboxOpen: updates.send(StoreText(path:file,failed:true))
+        if mailboxOpen: updates.send(StoreUpdate(path: file))
 
 proc poll*() =
   ## Apply bounded store updates on the game thread.
@@ -334,8 +296,7 @@ proc poll*() =
     let item=updates.tryRecv()
     if not item.dataAvailable: break
     requestedStores.excl item.msg.path
-    try: cachedStores[item.msg.path]=if item.msg.failed: none(FactStore) else: some(parseStore(item.msg.text))
-    except CatchableError: cachedStores[item.msg.path]=none(FactStore)
+    cachedStores[item.msg.path] = item.msg.facts
 
 proc syncDirectory(path:string) =
   ## Persist directory entries, including the first creation of the facts folder.
@@ -412,7 +373,7 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
         if found.len>=16: complete=false; continue
         found.add RecalledFact(key: fact.key, value: fact.value, scope: fact.scope, source: fact.source,
           location: factLocation(fact))
-      publish(path,encodeStore(store))
+      publish(path,store.facts)
       return MemoryReply(operation: recallMemory, recalled: RecalledFacts(ok: true, complete: complete,
         facts: found, source: "player-taught memories; not a fresh world observation"))
     let key=checkedText(input.key,"key",128)
@@ -429,9 +390,9 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
       var forgotten = ForgottenFact(ok: true, key: key, scope: scope)
       if matches.len > 0:
         for i in countdown(matches.high, 0): store.facts.delete(matches[i])
-        let contents=encodeStore(store)
+        let contents=encodeFactStore(store)
         persist(path,contents)
-        publish(path,contents)
+        publish(path,store.facts)
         forgotten.deleted = true
         forgotten.durable = some(true)
       return MemoryReply(operation: forgetFact, forgotten: forgotten)
@@ -457,17 +418,17 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
       if point.isNone: raise newException(UngroundedLocation,"the captured speaker position is outside the world")
       location = some(capturedLocation(point.get(), "captured speaker position", Option[int64](observed.at)))
     let storedKey = if matches.len == 0: key else: store.facts[matches[0]].key
-    let record = MemoryFact(key:storedKey,value:value,scope:scope,owner:actor,source:source,
-      updatedAt:getTime().toUnix,location:location)
-    let fact=parseFact(RawJson(toJson(record)))
+    let place = if location.isSome: savedPlaceFor(location.get()) else: SavedPlace(kind: nullSavedPlace)
+    let fact = Fact(key:storedKey,value:value,scope:scope,owner:actor,source:source,
+      updatedAt:some(getTime().toUnix),place:place)
     if matches.len == 0:
       store.facts.add fact
     else:
       store.facts[matches[0]] = fact
       for i in countdown(matches.high, 1): store.facts.delete(matches[i])
-    let contents=encodeStore(store)
+    let contents=encodeFactStore(store)
     persist(path,contents)
-    publish(path,contents)
+    publish(path,store.facts)
     var saved = SavedFact(ok: true, saved: true, durable: true, key: storedKey, value: value,
       scope: scope, location: location)
     if scope != requested: saved.note = some("taught in private chat, so saved privately for this player only")
@@ -495,7 +456,7 @@ proc locate*(directory, folk, actor: string, privateChannel: bool, name: string)
   if store.isNone: return PlaceLookup(ok: false, reason: plUnavailable)
   var matches: seq[tuple[position:Position,key,scope:string]]
   var unlocated=false
-  for fact in store.get().facts:
+  for fact in store.get():
     if not fact.visible(actor,privateChannel): continue
     let known=placeWords(fact.key & " " & fact.value)
     var all=true

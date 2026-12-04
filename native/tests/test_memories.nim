@@ -1,10 +1,24 @@
 import
-  std/[json, os, strutils],
-  jsony, memories, memory_tool_wire
+  std/[json, options, os, strutils],
+  jsony, ../memories, memory_tool_wire,
+  ../memories/store_wire
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
   Bob="22222222-2222-2222-2222-222222222222"
+
+block typedStore:
+  let wire = """{"schema":1,"writer_note":{"version":7},"facts":[
+    {"key":"meeting point","value":"wait here","owner":"alice","source":"Alice","scope":"private","updatedAt":42,
+      "location":{"x":2.5,"y":63.0,"z":-5.5,"observedTick":null,"source":"server","old_format":true}},
+    {"key":"old point","value":"north","owner":"alice","source":"Alice","scope":"private",
+      "location":{"x":"unknown","metadata":{"keep":true}},"updatedAt":"legacy"},
+    {"key":"torch","value":"bring one","owner":"bob","source":"Bob","scope":"shared","location":null}]}"""
+  let store = readFactStore(wire, 128)
+  doAssert store.facts[0].place.fields.x.get() == 2.5
+  doAssert store.facts[1].place.kind == legacyPlace and store.facts[1].place.presentObject
+  doAssert store.facts[2].place.kind == nullSavedPlace
+  doAssert parseJson(encodeFactStore(store)) == parseJson(wire)
 
 let directory=getTempDir()/("wayfolk-memories-" & $getCurrentProcessId())
 createDir(directory)
