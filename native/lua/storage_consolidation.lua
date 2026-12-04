@@ -1,11 +1,9 @@
 do
   local HANDLER="food_consolidation"
   if not jobs.exactStackTransfer then return end
-  local function coord(p)
-    return type(p)=="table" and math.tointeger(p.x) and math.tointeger(p.y) and math.tointeger(p.z)
-  end
   local function key(p) return ("%d,%d,%d"):format(p.x,p.y,p.z) end
-  local function identified(p) return coord(p) and type(p.storageId)=="string" and #p.storageId==36 end
+  local identified=nativeFoodIdentity
+  local matches=nativeFoodSlotMatches
 
   local function findRequest(id)
     local requests=memory.get("requests") or {}
@@ -13,15 +11,7 @@ do
   end
 
   local function selectedChests(r)
-    local locations,identities={},{}
-    if type(r.locations)~="table" then return nil,nil,"the request has no recorded food chest locations" end
-    for _,p in ipairs(r.locations) do
-      if not identified(p) then return nil,nil,"the request's food chest is missing its recorded block identity" end
-      if not identities[key(p)] then
-        locations[#locations+1]={x=p.x,y=p.y,z=p.z,storageId=p.storageId};identities[key(p)]=p.storageId
-      elseif identities[key(p)]~=p.storageId then return nil,nil,"the request records two block identities at "..key(p) end
-    end
-    return locations,identities
+    return nativeFoodChests(r.locations)
   end
 
   local function save(id,state)
@@ -46,32 +36,7 @@ do
     local v,why=seen
     if not v then v,why=inspectBlock(p.x,p.y,p.z,p.storageId) end
     if not v then return nil,why or "cannot inspect the food chest at "..key(p) end
-    if v.block~="chest" and v.block~="trapped_chest" then return nil,"the food chest changed at "..key(p) end
-    if v.storageId~=p.storageId then return nil,"the food chest identity changed at "..key(p) end
-    if v.chestPeer or v.containerSlots==54 then return nil,"the food chest is part of a double chest at "..key(p) end
-    if v.exactStackTransfer~=true then return nil,"the runtime cannot guard exact food transfers" end
-    if v.containerProtected==true then return nil,"Minecraft would not open the food chest at "..key(p) end
-    if v.containerProtected~=false then return nil,"chest opening could not be verified at "..key(p) end
-    if v.containerSlots~=27 or type(v.items)~="table" then return nil,"food chest slots are unverified at "..key(p) end
-    local slots={}
-    for _,s in ipairs(v.items) do
-      local slot,count,max=math.tointeger(s.slot),math.tointeger(s.count),math.tointeger(s.maxCount)
-      if not slot or slot<0 or slot>=27 or slots[slot] or not count or not max or count<1 or count>max or
-          type(s.item)~="string" or type(s.custom)~="boolean" or type(s.food)~="boolean" then
-        return nil,"food chest slots are unverified at "..key(p)
-      end
-      slots[slot]=s
-    end
-    return slots,v.block
-  end
-
-  local function plainFood(s)
-    return s and s.custom==false and s.food==true and type(s.item)=="string" and s.item:match("^[a-z0-9_]+$")
-  end
-
-  local function matches(s,item,count,max)
-    if count==0 then return s==nil end
-    return plainFood(s) and s.item==item and s.count==count and s.maxCount==max
+    return nativeFoodSlots(p,v)
   end
 
   -- The guarded bridge requires full movement or no movement. A recovered
@@ -120,22 +85,7 @@ do
   local function carried(item,count)
     local view,why=inspectInventory()
     if not view or type(view.items)~="table" then return nil,why or "cannot inspect food custody" end
-    local found
-    for _,s in ipairs(view.items) do
-      if s.item==item then
-        local slot=math.tointeger(s.slot)
-        if found or count==0 or s.custom~=false or s.count~=count or not slot or slot<0 or slot>=36 then
-          return nil,"carried food disagrees with the exact custody record"
-        end
-        found=slot
-      end
-    end
-    if count==0 then
-      if #view.items<36 then return true end
-      return nil,"no free carried inventory slot for the food transfer"
-    end
-    if found then return found end
-    return nil,"cannot find the recorded ordinary food in inventory"
+    return nativeFoodCarry(view.items,item,count)
   end
 
   local function move(id,b,leg)

@@ -2,33 +2,10 @@
 
 import
   std/[options, sets, strutils, tables],
-  craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, request_schedule,
+  craft_outcomes, crafting_skills, food_storage, furnace_skills, lua_fields, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/[chain_planner, lua_wire], navigation/[passage_lua, recorded_route_lua],
+  crafting_skills/[chain_planner, lua_wire], food_storage/lua_guards, navigation/[passage_lua, recorded_route_lua],
   observations/queries, terrain_skills/lua_box
-
-proc textField(L: PState, idx: cint, name: cstring): string =
-  ## Read a string field from a Lua observation.
-  discard L.getfield(idx, name)
-  if L.kind(-1) == TSTRING: result = L.toString(-1)
-  L.pop()
-
-proc optionalTextField(L: PState, idx: cint, name: cstring): Option[string] =
-  ## Distinguish an omitted note from an explicitly recorded string.
-  if L.getfield(idx, name) == TSTRING: result = some(L.toString(-1))
-  L.pop()
-
-proc intField(L: PState, idx: cint, name: cstring): Option[int] =
-  ## Retain missing numeric observations as unknown.
-  discard L.getfield(idx, name)
-  if L.kind(-1) == TNUMBER: result = some(L.toInt(-1).int)
-  L.pop()
-
-proc numberField(L: PState, idx: cint, name: cstring): float =
-  ## Read an actor coordinate, including its fractional position.
-  discard L.getfield(idx, name)
-  result = L.toNumber(-1)
-  L.pop()
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -74,18 +51,6 @@ proc luaReadyRequest(L: PState): cint {.cdecl.} =
   if selected.isSome: discard L.geti(1, selected.get() + 1)
   else: L.pushnil()
   1
-
-proc boolField(L: PState, idx: cint, name: cstring): bool =
-  ## Only the actual Lua boolean true confirms a fact.
-  discard L.getfield(idx, name)
-  result = L.kind(-1) == TBOOLEAN and L.toBool(-1)
-  L.pop()
-
-proc provenFalse(L: PState, idx: cint, name: cstring): bool =
-  ## Treat only an explicit false as a failed observation.
-  discard L.getfield(idx, name)
-  result = L.kind(-1) == TBOOLEAN and not L.toBool(-1)
-  L.pop()
 
 proc cellAt(L: PState, idx: cint): TreeCell =
   ## Read the coordinates of a game block observation.
@@ -927,6 +892,7 @@ proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.registerRecordedRoutes()
   L.registerPassages()
+  L.registerFoodGuards()
   L.register("nativeTreeRoots", luaTreeRoots)
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)

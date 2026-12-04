@@ -1,14 +1,40 @@
 ## Typed saved food transfers and their final job outcome.
 
 import
-  std/options,
+  std/[options, strutils, tables],
   jsony,
   wire_fields, work_requests
 
 type
-  FoodChest = object
-    x, y, z: int
-    storageId: Option[string]
+  FoodChest* = object
+    x*, y*, z*: int
+    storageId*: Option[string]
+
+  FoodSlotObservation* = object
+    index*, count*, maximum*: Option[int]
+    item*: Option[string]
+    custom*, food*: Option[bool]
+
+  FoodContainer* = object
+    blockName*, identity*: string
+    paired*, guarded*, hasItems*: bool
+    slots*: int
+    locked*: Option[bool]
+    items*: seq[FoodSlotObservation]
+
+  FoodChestLayout* = object
+    locations*: seq[FoodChest]
+    identities*: OrderedTable[string, string]
+    failure*: string
+
+  ExactFoodSlots* = object
+    items*: array[0..26, Option[FoodSlotObservation]]
+    failure*: string
+
+  FoodCarry* = object
+    slot*: Option[int]
+    room*: bool
+    failure*: string
 
   FoodLoan = object
     source, target: FoodChest
@@ -46,6 +72,79 @@ type
 proc dumpHook*(wire: var string, chest: FoodChest) =
   ## Include an identity only when it was present in the saved location.
   wire.dumpPresent(chest)
+
+proc chestKey*(chest: FoodChest): string =
+  ## Keep the established Lua map key for observed chest cells.
+  $chest.x & "," & $chest.y & "," & $chest.z
+
+proc selectedFoodChests*(locations: openArray[Option[FoodChest]]): FoodChestLayout =
+  ## Retain each actual chest at its recorded location and refuse contradictory identities.
+  for observed in locations:
+    if observed.isNone or observed.get().storageId.get("").len != 36:
+      result.failure = "the request's food chest is missing its recorded block identity"
+      return
+    let chest = observed.get()
+    let key = chest.chestKey()
+    let identity = chest.storageId.get()
+    if key notin result.identities:
+      result.locations.add chest
+      result.identities[key] = identity
+    elif result.identities[key] != identity:
+      result.failure = "the request records two block identities at " & key
+      return
+
+proc exactFoodSlots*(chest: FoodChest, view: FoodContainer): ExactFoodSlots =
+  ## Verify that this actual container exposes exact guarded vanilla slots.
+  let key = chest.chestKey()
+  if view.blockName notin ["chest", "trapped_chest"]:
+    result.failure = "the food chest changed at " & key
+  elif chest.storageId.get("") != view.identity:
+    result.failure = "the food chest identity changed at " & key
+  elif view.paired or view.slots == 54:
+    result.failure = "the food chest is part of a double chest at " & key
+  elif not view.guarded:
+    result.failure = "the runtime cannot guard exact food transfers"
+  elif view.locked.get(false):
+    result.failure = "Minecraft would not open the food chest at " & key
+  elif view.locked.isNone:
+    result.failure = "chest opening could not be verified at " & key
+  elif view.slots != 27 or not view.hasItems:
+    result.failure = "food chest slots are unverified at " & key
+  if result.failure != "": return
+  for stack in view.items:
+    let index = stack.index.get(-1)
+    let count = stack.count.get(0)
+    if index notin 0..26 or result.items[index].isSome or count < 1 or
+        count > stack.maximum.get(0) or stack.item.isNone or stack.custom.isNone or stack.food.isNone:
+      result.failure = "food chest slots are unverified at " & key
+      return
+    result.items[index] = some(stack)
+
+proc matchesFoodSlot*(slot: Option[FoodSlotObservation], item: string, count, maximum: int): bool =
+  ## Confirm exactly the recorded plain food or the expected empty source slot.
+  if count == 0: return slot.isNone
+  if slot.isNone: return false
+  let stack = slot.get()
+  let name = stack.item.get("")
+  stack.custom == some(false) and stack.food == some(true) and name == item and
+    name.len > 0 and name.allCharsInSet({'a'..'z', '0'..'9', '_'}) and
+    stack.count == some(count) and stack.maximum == some(maximum)
+
+proc foodCarry*(inventory: openArray[FoodSlotObservation], item: string, count: int): FoodCarry =
+  ## Do not mix an exact borrowed food stack with unrelated carried stock.
+  for stack in inventory:
+    if stack.item != some(item): continue
+    if result.slot.isSome or count == 0 or stack.custom != some(false) or
+        stack.count != some(count) or stack.index.get(-1) notin 0..35:
+      result.slot = none(int)
+      result.failure = "carried food disagrees with the exact custody record"
+      return
+    result.slot = stack.index
+  if count == 0:
+    result.room = inventory.len < 36
+    if not result.room: result.failure = "no free carried inventory slot for the food transfer"
+  elif result.slot.isNone:
+    result.failure = "cannot find the recorded ordinary food in inventory"
 
 proc dumpHook*(wire: var string, loan: FoodLoan) =
   ## Encode a loan and its available exact slot evidence.
