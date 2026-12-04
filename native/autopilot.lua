@@ -166,14 +166,13 @@ local function plainInventory()
   return result
 end
 
-local SOIL={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true}
 local MAX_TREE_LIFT=treeHarvest.maxLift
 local safeHarvestSlot
 local function treeClimbRoom(tree,lift)
   local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
   if not me.onGround or math.abs(me.y-y)>.02 or treeHarvest.nearRoots(tree,x,z,0) then return false end
   local soil=inspectBlock(x,y-1,z)
-  if not soil or not SOIL[soil.block] or soil.fluidAdjacent or soil.fallingAbove then return false end
+  if not soil or not nativeTreeRootSoil(soil.block) or soil.fluidAdjacent or soil.fallingAbove then return false end
   for dy=0,lift+2 do
     local cell=inspectBlock(x,y+dy,z)
     if not cell or cell.fluidAdjacent or cell.fallingAbove then return false end
@@ -306,27 +305,22 @@ local function inspectTreeColumns(x,y,z,item,origin)
   end)
   if not cells then return nil,why end
   local tree={x=x,y=y,z=z,block=item,cells=cells}
-  local footprint={}
-  for _,root in ipairs(cells) do footprint[root.x..','..root.z]=true end
   for _,root in ipairs(cells) do
     if not goalSkills.searchInside(origin,root) then return nil,'Part of this tree is outside the current search area.' end
-    local soil=read(root.x,y-1,root.z)
-    if not soil or not SOIL[soil.block] then return nil,'I could not confirm that every trunk column is rooted in soil.' end
+  end
+  local site=Site.new()
+  if not site:scan(nativeTreeGroundBounds(tree)) then return nil,'I could not see the ground around the whole trunk.' end
+  local ground=nativeTreeGround(tree,site.bounds,site.cells)
+  if not ground.observed then return nil,'I could not see the ground around the whole trunk.' end
+  if not ground.rooted then return nil,'I could not confirm that every trunk column is rooted in soil.' end
+  if ground.foreignLogs then return nil,'This trunk joins other logs, so I left it alone.' end
+  for _,root in ipairs(cells) do
     for cy=y,y+15 do
       local seen=read(root.x,cy,root.z)
       if not seen then return nil,'The top of this tree is outside the observed area.' end
       if seen.block~=item or seen.axis~='y' then root.top=cy-1;break end
     end
     if not root.top or root.top<y or #cells>1 and root.top==y then return nil,'I could not verify the whole rooted trunk.' end
-    for dx=-1,1 do for dz=-1,1 do
-      local cx,cz=root.x+dx,root.z+dz
-      if not footprint[cx..','..cz] then
-        for cy=y,y+1 do
-          local seen=read(cx,cy,cz)
-          if not seen or seen.block:match('_log$') then return nil,'This trunk joins other logs, so I left it alone.' end
-        end
-      end
-    end end
   end
   local profile=nativeTreeProfile(tree)
   tree.top,tree.logs=profile.top,profile.logCount
@@ -353,7 +347,7 @@ local function findTree(r,item,discover)
           base=base-1
         end
         local soil=inspectBlock(p.x,base-1,p.z)
-        if soil and SOIL[soil.block] then
+        if soil and nativeTreeRootSoil(soil.block) then
           if not leaves[species] then leaves[species]=findBlocks(species:gsub('_log$','_leaves'),12) or {} end
           local natural=false
           for _,leaf in ipairs(leaves[species]) do

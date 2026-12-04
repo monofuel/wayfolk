@@ -21,11 +21,6 @@ proc luaRootSoil(L: PState): cint {.cdecl.} =
   L.pushbool(L.toString(1).rootSoil)
   1
 
-proc luaTreeConstruction(L: PState): cint {.cdecl.} =
-  ## Observe adjoining built material before selecting a tree.
-  L.pushbool(L.toString(1).constructedNearTree)
-  1
-
 proc luaPlantingWork(L: PState): cint {.cdecl.} =
   ## Read known scheduling fields while leaving original saved records in place.
   var records: seq[PlantingDebt]
@@ -67,7 +62,6 @@ proc registerPlanting*(L: PState) =
   L.register("nativeSaplingItem", luaSaplingItem)
   L.register("nativeSaplingFor", luaSaplingFor)
   L.register("nativeTreeRootSoil", luaRootSoil)
-  L.register("nativeTreeConstruction", luaTreeConstruction)
   L.register("nativePlantingWork", luaPlantingWork)
   L.register("nativePlantingRetry", luaPlantingRetry)
   L.register("nativePlantingSites", luaPlantingSites)

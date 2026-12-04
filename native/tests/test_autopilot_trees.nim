@@ -38,7 +38,7 @@ proc lua(code: string): string =
   doAssert not result.startsWith("error:"), result
 
 let selected = getEnv("WAYFOLK_TREE_CASE")
-for kind in ["raised", "finish", "too_tall", "occluded", "wide"]:
+for kind in ["raised", "finish", "too_tall", "occluded", "wide", "unknown_ground"]:
   if selected != "" and selected != kind: continue
   doAssert setPolicy("Pilot", source) == ""
   step()
@@ -71,6 +71,15 @@ inspectBlock=function(x,y,z)
  end
  return {block='air'}
 end
+regionBlocks=function(x1,y1,z1,x2,y2,z2)
+ if fixture_kind=='unknown_ground' then return nil end
+ local found={}
+ for x=x1,x2 do for y=y1,y2 do for z=z1,z2 do
+  local block=inspectBlock(x,y,z).block
+  if block~='air' then found[#found+1]={x=x,y=y,z=z,block=block} end
+ end end end
+ return found
+end
 goTo=function(x,z,_,_,_,targetY)
  approachCount=(approachCount or 0)+1
  -- Received ground is at 64; the raised trunk's block is not a standing cell.
@@ -91,6 +100,9 @@ on_goal(captured,'gather_wood',{items={{item='oak_log',count=fixture_kind=='fini
   let state = lua("local r=memory.get('autopilot');return r.phase..': '..r.detail")
   if kind == "too_tall":
     doAssert lua("return (cutCount or 0)==0") == "true", "must not start an unfinishable trunk"
+  elif kind == "unknown_ground":
+    doAssert state == "blocked: I could not see the ground around the whole trunk."
+    doAssert lua("return (cutCount or 0)==0") == "true", "unobserved ground must not authorize a cut"
   else:
     doAssert state.startsWith("done:"), kind & ": " & state
     doAssert lua("return cutCount==" & (if kind=="finish":"6" elif kind=="wide":"12" else:"4")) == "true", "left floating trunk: " & state

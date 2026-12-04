@@ -4116,6 +4116,11 @@ function forestry.inspect(x, y, z, pass)
   if site:get(x, y - 1, z) == name then return nil, "trunk base is out of view" end
   local cells,why=treeHarvest.roots(x,y,z,name,function(cx,cy,cz) return site:get(cx,cy,cz) or "air" end)
   if not cells then return nil,why end
+  local tree={x=x,y=y,z=z,cells=cells}
+  local ground=nativeTreeGround(tree,site.bounds,site.cells)
+  if not ground.observed then return nil, "tree survey is unavailable" end
+  if not ground.rooted then return nil, "trunk is not rooted in soil" end
+  if ground.foreignLogs or ground.construction then return nil, "trunk adjoins built or foreign blocks" end
   local locked,new=0,0
   local recorded={}
   for _,r in ipairs(forestry.records()) do
@@ -4124,11 +4129,8 @@ function forestry.inspect(x, y, z, pass)
   end
   for _,c in ipairs(cells) do if not recorded[c.x..","..c.y..","..c.z] then new=new+1 end end
   if locked+new>forestry.maxRecords then return nil,"settle existing replant debt before cutting more trees" end
-  local footprint = {}
-  for _, c in ipairs(cells) do footprint[c.x .. "," .. c.z] = true end
   for _, c in ipairs(cells) do
     coroutine.yield()
-    if not nativeTreeRootSoil(site:get(c.x, y - 1, c.z)) then return nil, "trunk is not rooted in soil" end
     if site:get(c.x, y + 1, c.z) ~= name then return nil, "trunk is too short" end
     if protectedCell(c.x, c.z) then return nil, "tree is inside a protected building, road, farm or crop buffer" end
     for _, r in ipairs(forestry.records()) do
@@ -4138,22 +4140,9 @@ function forestry.inspect(x, y, z, pass)
         return nil, "tree grew from a sapling planted on this pass", true
       end
     end
-    for dx = -1, 1 do
-      for dz = -1, 1 do
-        local nx, nz = c.x + dx, c.z + dz
-        if not footprint[nx .. "," .. nz] then
-          for h = 0, 2 do
-            local n = site:get(nx, y + h, nz)
-            if (h <= 1 and n and n:match("_log$")) or ((dx == 0 or dz == 0) and nativeTreeConstruction(n)) then
-              return nil, "trunk adjoins built or foreign blocks"
-            end
-          end
-        end
-      end
-    end
   end
   if site:get(x, y + 2, z) ~= name then return nil, "trunk is too short" end
-  local profile = nativeTreeProfile({x=x,y=y,z=z,cells=cells},site.bounds,site.cells,name)
+  local profile = nativeTreeProfile(tree,site.bounds,site.cells,name)
   if not profile then return nil, "the top of a trunk column is outside the surveyed blocks" end
   local leaves = 0
   for _, block in pairs(site.cells) do

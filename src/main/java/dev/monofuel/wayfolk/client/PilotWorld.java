@@ -132,9 +132,12 @@ final class PilotWorld {
         var raw=box.split(","); if(raw.length!=6) return "";
         int[] v=Arrays.stream(raw).mapToInt(Integer::parseInt).toArray();
         for(int i=0;i<3;i++) if(v[i+3]<v[i] || v[i+3]-v[i]>15) return "";
+        if (v[1] < mc.level.getMinBuildHeight() || v[4] >= mc.level.getMaxBuildHeight())
+            return "error: region outside world height";
         var out=new StringBuilder();
         for(var pos:BlockPos.betweenClosed(v[0],v[1],v[2],v[3],v[4],v[5])) {
-            if(pos.distSqr(mc.player.blockPosition())>24*24) continue;
+            if (pos.distSqr(mc.player.blockPosition()) > 24 * 24 || !mc.level.hasChunkAt(pos))
+                return "error: region has unobserved blocks";
             var state=known(pos); if(state.isAir()) continue;
             if(!out.isEmpty()) out.append(';'); out.append(pos.getX()).append(',').append(pos.getY()).append(',').append(pos.getZ()).append(',').append(name(state));
         }

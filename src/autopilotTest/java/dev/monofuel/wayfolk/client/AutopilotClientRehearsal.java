@@ -106,7 +106,7 @@ public final class AutopilotClientRehearsal {
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
                 if(PYRAMID_SUPPLY) {
                     if(RESUME_GOALS) {
-                        var saved=pilot.view().getAsJsonObject("task");
+                        var saved=taskReceipt();
                         int placed=saved.getAsJsonObject("structurePlan").get("placed").getAsInt();
                         check(pilot.goal().equals("Make a pyramid of cobblestone")&&(placed==0||placed==5)&&
                             count(Items.COBBLESTONE)==35-placed&&
@@ -117,7 +117,7 @@ public final class AutopilotClientRehearsal {
                         check(count(Items.COBBLESTONE)==0&&new PilotWorld(MC).find("stone",12).isEmpty(),"pyramid materials were supplied or initially visible");
                         goal("Make a pyramid of cobblestone","build_structure","{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0}");
                     }
-                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=71;return;
+                    acceptedKey=taskReceipt().get("key").getAsString();stage=71;return;
                 }
                 if(TREE_WIDE) {
                     check(count(Items.SPRUCE_LOG)==0&&count(Items.CRAFTING_TABLE)==0
@@ -127,11 +127,11 @@ public final class AutopilotClientRehearsal {
                         "Harvest four spruce logs and then make two crafting tables";
                     if(Boolean.getBoolean("wayfolk.autopilot.testModel")) pilot.submit(request);
                     else goal(request,"gather_and_craft","{items={{item='spruce_log',count=4},{item='crafting_table',count=2}},malformed=0}");
-                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=95;return;
+                    acceptedKey=taskReceipt().get("key").getAsString();stage=95;return;
                 }
                 if(TREES || TREE_PILLAR) {
                     if(TREE_PILLAR && RESUME_GOALS) {
-                        var receipt=pilot.view().getAsJsonObject("task");
+                        var receipt=taskReceipt();
                         check(!pilot.control.controlling()&&pilot.phase().equals("paused")&&receipt.get("breaks").getAsInt()==8,"saved eight-cut tree boundary was not restored");
                         check(pilot.goal().equals("Harvest four logs and make one crafting table")&&count(Items.SPRUCE_LOG)==6,"saved pickup and crafting goal changed");
                         acceptedKey=receipt.get("key").getAsString();shot=true;pilot.resume();stage=92;return;
@@ -140,13 +140,13 @@ public final class AutopilotClientRehearsal {
                     if(TREE_PILLAR_SUPPLY) goal("Make one crafting bench","craft_items","{items={{item='crafting_table',count=1}},malformed=0}");
                     else if(TREE_PILLAR) goal("Harvest four logs and make one crafting table","gather_and_craft","{items={{item='logs',count=4},{item='crafting_table',count=1}},malformed=0}");
                     else goal("Collect two logs","gather_wood","{items={{item='logs',count=2}},malformed=0}");
-                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=92;return;
+                    acceptedKey=taskReceipt().get("key").getAsString();stage=92;return;
                 }
                 if(BASICS) {
                     if(RESUME_GOALS) {
                         check(pilot.goal().equals("Harvest three dirt")&&!pilot.control.controlling(),"same failed dirt goal/control not retained");
                         check(count(Items.SPRUCE_LOG)==4&&count(Items.DIRT)==13,"original physical wood/dirt stock changed before resume");
-                        acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();
+                        acceptedKey=taskReceipt().get("key").getAsString();
                         pilot.resume();stage=91;return;
                     }
                     var bridge=new PilotWorld(MC);
@@ -161,7 +161,7 @@ public final class AutopilotClientRehearsal {
                     Files.writeString(Path.of("basics-route.json"),path.toString());
                     check(count(Items.SPRUCE_LOG)==0&&count(Items.DIRT)==13,"initial ordinary stock changed");
                     goal("Harvest four logs","gather_wood","{items={{item='logs',count=4}},malformed=0}");
-                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=90;return;
+                    acceptedKey=taskReceipt().get("key").getAsString();stage=90;return;
                 }
                 if(Boolean.getBoolean("wayfolk.autopilot.uiOnly")) {
                     var feet=MC.player.blockPosition();
@@ -173,20 +173,20 @@ public final class AutopilotClientRehearsal {
                     if(RESUME_GOALS) {
                         check(!pilot.control.controlling(),"reconnect silently took control");
                         check(pilot.goal().equals("Make an iron pickaxe from materials you find") || pilot.goal().equals("Mine one diamond"),"missing original acquisition goal");
-                        acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();
+                        acceptedKey=taskReceipt().get("key").getAsString();
                         pilot.resume();stage=pilot.goal().equals("Mine one diamond")?81:80;return;
                     }
                     check(MC.player.getInventory().items.stream().filter(s->!s.isEmpty()&&!PilotWorld.custom(s)).count()==0,"ordinary starting inventory must be empty");
                     check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"retained custom stock missing");
                     check(new PilotWorld(MC).find("*_log",12).isEmpty(),"tree must be outside the starting visible search");
                     goal("Make an iron pickaxe from materials you find","craft_items","{items={{item='iron_pickaxe',count=1}},malformed=0}");
-                    acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=80;return;
+                    acceptedKey=taskReceipt().get("key").getAsString();stage=80;return;
                 }
                 if(GOALS) {
                     if(!MINING_RECEIPT.isEmpty()) {
                         check(count(Items.RAW_IRON)==2 && countNamedRawIron()==2,"mining receipt fixture stock changed");
                         goal("Mine one raw iron","mine_resource","{items={{item='raw_iron',count=1}},malformed=0}");
-                        acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=62;return;
+                        acceptedKey=taskReceipt().get("key").getAsString();stage=62;return;
                     }
                     if(FURNACE_RECONNECT) {
                         check(count(Items.RAW_IRON)==9 && count(Items.COAL)==2 && count(Items.IRON_INGOT)==1 &&
@@ -230,7 +230,7 @@ public final class AutopilotClientRehearsal {
                 stage=3;started=ticks;
             } else if(stage==3) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("gather/craft: "+pilot.detail());
-                var r=pilot.view().getAsJsonObject("task");
+                var r=taskReceipt();
                 if(r.has("breaks") && r.get("breaks").getAsInt()>=1 && count(Items.OAK_LOG)>=(CORRECTIONS?1:3)) {
                     if(CORRECTIONS) AutopilotEvents.key(new net.minecraftforge.client.event.InputEvent.Key(GLFW.GLFW_KEY_F8,0,GLFW.GLFW_PRESS,0));
                     else pilot.pause("Controlled manual takeover during a real harvest.");
@@ -248,7 +248,7 @@ public final class AutopilotClientRehearsal {
                 stage=41;started=ticks;
             } else if(stage==41 && pilot.ready() && MC.player!=null && ticks-started>30) {
                 check(!pilot.control.controlling(),"reconnect silently resumed");
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 check(task.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==(CORRECTIONS?1:5),"reconnect changed original target");
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow());MC.setScreen(null);
                 pilot.resume();stage=5;
@@ -260,7 +260,7 @@ public final class AutopilotClientRehearsal {
                     check(count(Items.OAK_LOG)==0 && count(Items.OAK_PLANKS)==0,"unnecessary resources harvested or lost");
                     check(MC.player.position().distanceTo(startPosition)>3,"no actual resource approach");
                     check(pilot.goal().equals("Make one crafting bench"),"original goal was replaced by a substep");
-                    check(!pilot.view().getAsJsonObject("task").has("workBlock"),"completed goal retained an unfinished harvest receipt");
+                    check(!taskReceipt().has("workBlock"),"completed goal retained an unfinished harvest receipt");
                     check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
                     check(!pilot.control.controlling(),"completion retained character inputs");
                     pilot.open();
@@ -275,7 +275,7 @@ public final class AutopilotClientRehearsal {
                 tool();
             } else if(stage==95) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("wide tree: "+pilot.detail()+" "+pilot.view());
-                var receipt=pilot.view().getAsJsonObject("task");
+                var receipt=taskReceipt();
                 check(receipt.get("key").getAsString().equals(acceptedKey),"wide tree goal switched");
                 int logsRemaining=wideLogs();
                 if(MODEL_TREE_WIDE && !wideTakeoverChecked && logsRemaining<16 && logsRemaining>0) {
@@ -307,7 +307,7 @@ public final class AutopilotClientRehearsal {
                 pilot.open();stage=7;started=ticks;
             } else if(stage==94) {
                 check(!pilot.control.controlling() && pilot.phase().equals("paused"),"F8 did not give the player control");
-                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),
+                check(taskReceipt().get("key").getAsString().equals(acceptedKey),
                     "takeover changed the active goal");
                 // Observe after any block update already in flight has reached the client.
                 if(ticks-pausedAt==4) {
@@ -323,7 +323,7 @@ public final class AutopilotClientRehearsal {
                 stage=95;
             } else if(stage==92) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("whole tree on slope: "+pilot.detail()+" "+pilot.view());
-                var receipt=pilot.view().getAsJsonObject("task");
+                var receipt=taskReceipt();
                 check(receipt.get("key").getAsString().equals(acceptedKey),"tree goal switched");
                 if(TREE_CANCEL && cancelledSupport!=null && MC.level.getBlockState(cancelledSupport).isAir()) cleanedCancelledSupport=true;
                 if(TREE_PILLAR_SUPPLY && !shot && receipt.has("workBlock") && receipt.get("workBlock").isJsonObject()) {
@@ -362,7 +362,7 @@ public final class AutopilotClientRehearsal {
                 if(!TREE_PILLAR && !shot && count(Items.SPRUCE_LOG)>=2 && !pilot.phase().equals("done")) {
                     pilot.pause("Controlled takeover during unfinished trunk.");
                     check(!pilot.control.controlling(),"takeover failed");
-                    check(pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==2,"pause changed original target");
+                    check(taskReceipt().getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==2,"pause changed original target");
                     pilot.resume();shot=true;return;
                 }
                 if(!pilot.phase().equals("done")) return;
@@ -396,7 +396,7 @@ public final class AutopilotClientRehearsal {
                 stage=94;started=ticks;
             } else if(stage==94 && MC.player!=null && pilot.ready() && ticks-started>25) {
                 check(!pilot.control.controlling() && pilot.phase().equals("paused"),"reconnect silently took control");
-                var receipt=pilot.view().getAsJsonObject("task");
+                var receipt=taskReceipt();
                 check(receipt.get("key").getAsString().equals(acceptedKey)&&receipt.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==(TREE_PILLAR_SUPPLY?1:4),"reconnect changed the accepted tree goal");
                 if(TREE_PILLAR_SUPPLY) {
                     var soil=receipt.getAsJsonObject("workBlock").getAsJsonObject("pillarSupply").getAsJsonObject("cut");
@@ -410,20 +410,20 @@ public final class AutopilotClientRehearsal {
                 check(MC.level.getBlockState(cancelledSupport).is(net.minecraft.world.level.block.Blocks.DIRT)&&count(Items.SPRUCE_LOG)==0,"cancel caused a cut or removed the user's standing block");
                 String oldKey=acceptedKey;
                 goal("Harvest four logs and make one crafting table","gather_and_craft","{items={{item='logs',count=4},{item='crafting_table',count=1}},malformed=0}");
-                acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();
+                acceptedKey=taskReceipt().get("key").getAsString();
                 check(!acceptedKey.equals(oldKey),"replacement reused the cancelled goal");
                 shot=true;stage=92;
             } else if(stage==90) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("natural wood goal: "+pilot.detail()+" "+pilot.view());
-                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"wood goal switched");
+                check(taskReceipt().get("key").getAsString().equals(acceptedKey),"wood goal switched");
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.SPRUCE_LOG)==4,"four fresh wood pickups not confirmed");
                 Files.writeString(Path.of("basics-wood-result.json"),pilot.view().toString());
                 goal("Harvest three dirt","mine_resource","{items={{item='dirt',count=3}},malformed=0}");
-                acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=91;
+                acceptedKey=taskReceipt().get("key").getAsString();stage=91;
             } else if(stage==91) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("natural dirt goal: "+pilot.detail()+" "+pilot.view());
-                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"dirt goal switched");
+                check(taskReceipt().get("key").getAsString().equals(acceptedKey),"dirt goal switched");
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.DIRT)==16&&count(Items.SPRUCE_LOG)==4,"fresh dirt or original wood quantity changed");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"named dirt was consumed or counted");
@@ -431,10 +431,10 @@ public final class AutopilotClientRehearsal {
                 MC.stop();stage=99;
             } else if(stage==80) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary acquisition: "+pilot.detail()+" "+pilot.view());
-                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"acquisition switched accepted goal");
+                check(taskReceipt().get("key").getAsString().equals(acceptedKey),"acquisition switched accepted goal");
                 if(Boolean.getBoolean("wayfolk.autopilot.toolReplacement") &&
                     MC.player.getInventory().items.stream().anyMatch(s->s.is(Items.STONE_PICKAXE)&&s.getDamageValue()>0)) {
-                    var task=pilot.view().getAsJsonObject("task");
+                    var task=taskReceipt();
                     var dig=task.getAsJsonObject("searches").getAsJsonObject("raw_iron").getAsJsonObject("dig");
                     if(dig.has("pending")&&!dig.get("pending").isJsonNull()) return;
                     check(count(Items.WOODEN_PICKAXE)==3&&count(Items.STONE_PICKAXE)==1&&count(Items.IRON_PICKAXE)==0,
@@ -447,27 +447,27 @@ public final class AutopilotClientRehearsal {
                 }
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.IRON_PICKAXE)==1 && count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==0,"fresh iron processing and output missing");
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 var raw=task.getAsJsonArray("plan").get(0).getAsJsonObject().getAsJsonObject("dependencies").getAsJsonObject("iron_ingot").getAsJsonObject("raw");
                 check(raw.get("harvested").getAsInt()==3 && raw.get("breaks").getAsInt()==3,"no fresh iron mining receipt");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock consumed during acquisition");
                 Files.writeString(Path.of("acquisition-iron-result.txt"),"PASS empty ordinary inventory; distant tree; normal tools/access cuts/fresh iron/furnace/fuel/iron pickaxe; same goal; custom2 retained\n"+pilot.view());
                 photo("autopilot-acquired-iron.png");
                 goal("Mine one diamond","mine_resource","{items={{item='diamond',count=1}},malformed=0}");
-                acceptedKey=pilot.view().getAsJsonObject("task").get("key").getAsString();stage=81;
+                acceptedKey=taskReceipt().get("key").getAsString();stage=81;
             } else if(stage==81) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary diamond acquisition: "+pilot.detail()+" "+pilot.view());
-                check(pilot.view().getAsJsonObject("task").get("key").getAsString().equals(acceptedKey),"diamond acquisition switched goal");
+                check(taskReceipt().get("key").getAsString().equals(acceptedKey),"diamond acquisition switched goal");
                 if(!pilot.phase().equals("done")) return;
-                var step=pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject();
+                var step=taskReceipt().getAsJsonArray("plan").get(0).getAsJsonObject();
                 check(count(Items.DIAMOND)==1 && step.get("harvested").getAsInt()==1 && step.get("breaks").getAsInt()==1,"fresh requested diamond proof missing");
-                check(pilot.view().getAsJsonObject("task").getAsJsonObject("searches").getAsJsonObject("diamond").has("dig") || pilot.view().getAsJsonObject("task").getAsJsonObject("searches").getAsJsonObject("diamond").has("access"),"buried diamond must require actual natural access cuts");
+                check(taskReceipt().getAsJsonObject("searches").getAsJsonObject("diamond").has("dig") || taskReceipt().getAsJsonObject("searches").getAsJsonObject("diamond").has("access"),"buried diamond must require actual natural access cuts");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
                 Files.writeString(OUTPUT,"PASS ordinary client progression from empty supplies: distant wood, tools, prospecting, fresh iron, furnace/fuel, iron pickaxe then fresh diamond; exact goals/custody retained\n"+pilot.view());
                 pilot.open();stage=7;started=ticks;
             } else if(stage==62) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("mining approach: "+pilot.detail());
-                var step=pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject();
+                var step=taskReceipt().getAsJsonArray("plan").get(0).getAsJsonObject();
                 var cut=step.getAsJsonObject("cut");
                 if(cut==null || !cut.get("stage").getAsString().equals("breaking")) return;
                 var chosen=MC.player.getInventory().getSelected();
@@ -509,13 +509,13 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling() && pilot.phase().equals("paused") &&
                     MC.level.getBlockState(receiptOre).is(net.minecraft.world.level.block.Blocks.IRON_ORE),
                     "reconnect did not preserve the paused unbroken target");
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 check(task.get("key").getAsString().equals(acceptedKey) && count(Items.RAW_IRON)==2,
                     "mining approach reconnect changed the original goal or stock");
                 pilot.resume();stage=69;
             } else if(stage==69) {
                 if(pilot.phase().equals("working")) return;
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 var step=task.getAsJsonArray("plan").get(0).getAsJsonObject();
                 var slots=MC.player.getInventory().items;
                 check(task.get("key").getAsString().equals(acceptedKey) && step.get("target").getAsInt()==3 && countNamedRawIron()==2,
@@ -542,7 +542,7 @@ public final class AutopilotClientRehearsal {
                 MC.stop();stage=99;return;
             } else if(stage==70) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 if(SPLIT_FURNACE && !resumedSplitFurnace) {
                     var batch=furnaceBatch(task);
                     if(batch!=null && batch.get("inputDeposited").getAsInt()==1 && !batch.has("pending")) {
@@ -566,13 +566,13 @@ public final class AutopilotClientRehearsal {
                 Files.writeString(Path.of("goals-iron-result.txt"),"PASS actual vanilla raw3+"+(WOOD_FUEL?"planks2":"coal1")+" -> ingots3 -> iron pickaxe1; furnace8 cobble/table1 placed normally; custom2 retained\n"+pilot.view());
                 goal("Make a pyramid of cobblestone","build_structure","{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0}");stage=71;
             } else if(stage==74 && ticks-started>10) {
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 check(task.get("key").getAsString().equals(acceptedKey) && furnaceBatch(task).get("inputDeposited").getAsInt()==1 &&
                     count(Items.RAW_IRON)==2 && countNamedRawIron()==2,"paused furnace receipt or stock changed");
                 pilot.resume();resumedSplitFurnace=true;stage=70;
             } else if(stage==75) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("furnace before reconnect: "+pilot.detail());
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 var batch=furnaceBatch(task);
                 if(batch==null || batch.has("pending") || batch.get("fuelDeposited").getAsInt()!=2 || !batch.has("untilAt")) return;
                 check(batch.get("inputDeposited").getAsInt()==9 && batch.get("collected").getAsInt()==0 &&
@@ -587,7 +587,7 @@ public final class AutopilotClientRehearsal {
                 stage=76;started=ticks;
             } else if(stage==76 && ticks-started>=2000) {
                 if(furnaceInspection==null) {
-                    var position=furnaceBatch(pilot.view().getAsJsonObject("task")).getAsJsonObject("position").deepCopy();
+                    var position=furnaceBatch(taskReceipt()).getAsJsonObject("position").deepCopy();
                     position.addProperty("action","inspect");
                     furnaceInspection=new PilotContainer(MC,0,actor,position,ticks);
                 }
@@ -605,7 +605,7 @@ public final class AutopilotClientRehearsal {
                 stage=77;started=ticks;
             } else if(stage==77 && MC.player!=null && pilot.ready() && ticks-started>25) {
                 check(!pilot.control.controlling() && pilot.phase().equals("paused"),"furnace reconnect silently took control");
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 var batch=furnaceBatch(task);
                 check(task.get("key").getAsString().equals(acceptedKey) &&
                     task.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==10 &&
@@ -653,7 +653,7 @@ public final class AutopilotClientRehearsal {
             } else if(stage==78) {
                 if(FURNACE_RECOVERY.equals("missingInput")) {
                     if(pilot.phase().equals("working")) return;
-                    var task=pilot.view().getAsJsonObject("task");
+                    var task=taskReceipt();
                     var batch=furnaceBatch(task);
                     check(pilot.phase().equals("blocked") && pilot.detail().contains("retained furnace supplies changed") &&
                         task.get("key").getAsString().equals(acceptedKey) && batch.get("untilAt").getAsLong()==originalCookDeadline &&
@@ -665,7 +665,7 @@ public final class AutopilotClientRehearsal {
                 }
                 if(pilot.phase().equals("blocked")) throw new AssertionError("furnace after reconnect: "+pilot.detail());
                 if(!pilot.phase().equals("done")) return;
-                var task=pilot.view().getAsJsonObject("task");
+                var task=taskReceipt();
                 var batch=furnaceBatch(task);
                 check(task.get("key").getAsString().equals(acceptedKey) &&
                     task.getAsJsonArray("plan").get(0).getAsJsonObject().get("target").getAsInt()==10 &&
@@ -684,7 +684,7 @@ public final class AutopilotClientRehearsal {
             } else if(stage==71) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("structure goal: "+pilot.detail()+" "+pilot.view());
                 if(!pilot.phase().equals("done")) return;
-                var r=pilot.view().getAsJsonObject("task");
+                var r=taskReceipt();
                 check(r.getAsJsonObject("structurePlan").get("placed").getAsInt()==35 && count(Items.COBBLESTONE)==0,"actual pyramid material count");
                 for(var cell:r.getAsJsonObject("structurePlan").getAsJsonArray("cells")) {
                     var c=cell.getAsJsonObject();check(MC.level.getBlockState(new BlockPos(c.get("x").getAsInt(),c.get("y").getAsInt(),c.get("z").getAsInt())).is(net.minecraft.world.level.block.Blocks.COBBLESTONE),"missing actual pyramid block");
@@ -703,7 +703,7 @@ public final class AutopilotClientRehearsal {
             } else if(stage==72) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("diamond goal: "+pilot.detail()+" "+pilot.view());
                 if(!pilot.phase().equals("done")) return;
-                var step=pilot.view().getAsJsonObject("task").getAsJsonArray("plan").get(0).getAsJsonObject();
+                var step=taskReceipt().getAsJsonArray("plan").get(0).getAsJsonObject();
                 check(step.get("harvested").getAsInt()==8 && step.get("breaks").getAsInt()==8 && count(Items.DIAMOND)==8,"fresh diamond extraction receipt");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.IRON_PICKAXE)&&!PilotWorld.custom(s)).findFirst().orElseThrow().getDamageValue()==8,"actual mining tool wear");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.COBBLESTONE)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"custom stock changed");
@@ -720,6 +720,39 @@ public final class AutopilotClientRehearsal {
             }
         } catch(Throwable e) { e.printStackTrace();fail(e.toString()); }
     }
+    private static JsonObject taskReceipt() {
+        // Recovery assertions inspect the saved task, which has more fields than the display.
+        String receipt = Wayfolk.evalLua(actor, """
+            local function quote(text)
+              local escape = string.char(92)
+              return '"' .. text:gsub('[%z\\1-\\31"\\\\]', function(character)
+                return escape .. string.format('u%04x', string.byte(character))
+              end) .. '"'
+            end
+            local function encode(value)
+              local kind = type(value)
+              if kind == 'string' then return quote(value) end
+              if kind == 'nil' then return 'null' end
+              if kind ~= 'table' then return tostring(value) end
+              local fields = {}
+              local length = #value
+              local list = length > 0
+              for key in pairs(value) do
+                if math.type(key) ~= 'integer' or key < 1 or key > length then list = false; break end
+              end
+              if list then
+                for index = 1, length do fields[index] = encode(value[index]) end
+                return '[' .. table.concat(fields, ',') .. ']'
+              end
+              for key, entry in pairs(value) do fields[#fields + 1] = quote(tostring(key)) .. ':' .. encode(entry) end
+              return '{' .. table.concat(fields, ',') .. '}'
+            end
+            return encode(memory.get('autopilot'))
+            """);
+        check(!receipt.startsWith("error:"), receipt);
+        return JsonParser.parseString(receipt).getAsJsonObject();
+    }
+
     private static com.google.gson.JsonObject furnaceBatch(com.google.gson.JsonObject task) {
         var plan=task.getAsJsonArray("plan");
         if(plan==null || plan.isEmpty()) return null;

@@ -12,6 +12,18 @@ local roots, why = nativeTreeRoots(9, 64, 9, 'spruce_log', {
 assert(roots and #roots == 4, why)
 assert(roots[1].x == 8 and roots[1].z == 8 and roots[4].x == 9 and roots[4].z == 9)
 local tree = {x=9,y=64,z=9,top=70,cells=roots}
+local bounds = {nativeTreeGroundBounds(tree)}
+assert(table.concat(bounds, ',') == '7,63,7,10,66,10')
+local ground = {['8,63,8']='mycelium',['8,63,9']='podzol',['9,63,8']='dirt',['9,63,9']='grass_block'}
+local verified = nativeTreeGround(tree,bounds,ground)
+assert(verified.observed and verified.rooted and not verified.foreignLogs and not verified.construction)
+ground['7,65,7']='spruce_log'
+ground['7,66,8']='oak_planks'
+local adjoining = nativeTreeGround(tree,bounds,ground)
+assert(adjoining.rooted and adjoining.foreignLogs and adjoining.construction)
+ground['9,63,9']='water'
+assert(not nativeTreeGround(tree,bounds,ground).rooted)
+assert(not nativeTreeGround(tree,{7,63,7,10,66,9},ground).observed)
 local observed = {}
 for index, root in ipairs(roots) do
   for y=64,64+index do observed[root.x..','..y..','..root.z]='spruce_log' end

@@ -2,6 +2,16 @@
 ## buffer/query boundaries. Physical Minecraft confirmation is tested separately.
 import std/[json, options, os, strutils, tables], bridge, game_actions, policy
 const DefaultPilotPolicy=staticRead("../autopilot.lua")
+const RegionFromFixture = """
+regionBlocks=function(x1,y1,z1,x2,y2,z2)
+ local rows={}
+ for x=x1,x2 do for y=y1,y2 do for z=z1,z2 do
+  local block=inspectBlock(x,y,z).block
+  if block~='air' then rows[#rows+1]={x=x,y=y,z=z,block=block} end
+ end end end
+ return rows
+end
+"""
 let PilotPolicy=if getEnv("WAYFOLK_AUTOPILOT_POLICY")=="":DefaultPilotPolicy else:readFile(getEnv("WAYFOLK_AUTOPILOT_POLICY"))
 
 var wb=newSeq[byte](WorldBufferSize)
@@ -119,6 +129,7 @@ goTo=function() error('must not start another tree approach') end
 for _ in 0..2:step()
 check("memory.get('autopilot').phase=='done' and pickupCalls==1 and memory.get('autopilot').workBlock==nil and memory.get('autopilot').plan[1].confirmed==3")
 doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua(RegionFromFixture)
 discard lua("""
 pilotGoal=function(key) captured=key;return true end
 local have=0
@@ -476,6 +487,7 @@ ok,why=goalSkills.extract(r,s,function() end,function() return true end,prepare)
 return not ok and why=='changed return leg' and returns==2 and s.sourceApproach.feet.y==64
 """)
 doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua(RegionFromFixture)
 discard lua("sim_x,sim_y,sim_z=.5,64,.5")
 step()
 discard lua("""

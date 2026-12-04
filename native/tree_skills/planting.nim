@@ -36,7 +36,7 @@ proc saplingFor*(species: string): string =
 
 proc rootSoil*(name: string): bool =
   ## The existing forest skill recognizes these natural root soils.
-  name in ["grass_block", "dirt", "podzol", "coarse_dirt", "rooted_dirt", "mud", "moss_block"]
+  name in ["grass_block", "dirt", "podzol", "coarse_dirt", "rooted_dirt", "mycelium", "mud", "moss_block"]
 
 proc constructedNearTree*(name: string): bool =
   ## Treat adjacent construction and stripped logs as evidence against natural felling.
