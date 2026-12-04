@@ -1,7 +1,7 @@
 ## Read recipient-visible work from the saved Lua request list.
 
 import
-  std/[json, options],
+  std/[json, options, tables],
   jsony,
   ../[food_storage, wire_fields, work_requests],
   ./[farms, lua_lists]
@@ -32,8 +32,29 @@ type
     craftTarget, planted: Option[int]
     canePlan: Option[CanePatch]
 
+  WoodDestination = object
+    case isLabel: bool
+    of true: label: string
+    of false: point: DeliveryPoint
+
+  WoodGoal = object
+    item, skill, destination: Option[string]
+    count: Option[int]
+
+  WoodProgress = object
+    phase, pass: Option[string]
+    goal, felledBefore: Option[int]
+    anchor: Option[DeliveryPoint]
+    original, stored, `yield`: Option[Table[string, int]]
+
+  WoodRequest = object of SavedWorkRequest
+    exactWood: Option[WoodGoal]
+    target: Option[RequestObservation]
+    destination: Option[WoodDestination]
+    wood: Option[WoodProgress]
+
   RequestFamily = enum
-    rfFood, rfSite, rfProduction, rfLegacy
+    rfFood, rfSite, rfProduction, rfWood, rfLegacy
 
   VisibleRequest* = object
     explicitNullRecipient: bool
@@ -41,6 +62,7 @@ type
     of rfFood: food: FoodRequest
     of rfSite: site: SiteRequest
     of rfProduction: production: ProductionRequest
+    of rfWood: wood: WoodRequest
     of rfLegacy: legacy: JsonNode
 
 proc dumpHook*(wire: var string, cell: PlacedChest) =
@@ -55,12 +77,38 @@ proc dumpHook*(wire: var string, point: DeliveryPoint) =
   ## Preserve the optional storage identity attached to an actual delivery.
   wire.dumpPresent(point)
 
+proc parseHook*(input: string, offset: var int, destination: var WoodDestination) =
+  ## A requested chest name becomes an observed coordinate after delivery.
+  input.eatSpace(offset)
+  if offset < input.len and input[offset] == '"':
+    var label: string
+    input.parseHook(offset, label)
+    destination = WoodDestination(isLabel: true, label: label)
+  else:
+    var point: DeliveryPoint
+    input.parseHook(offset, point)
+    destination = WoodDestination(isLabel: false, point: point)
+
+proc dumpHook*(wire: var string, destination: WoodDestination) =
+  ## Emit the saved name or the verified delivery position.
+  if destination.isLabel: wire.dumpHook(destination.label)
+  else: wire.dumpHook(destination.point)
+
+proc dumpHook*(wire: var string, goal: WoodGoal) =
+  ## Keep the remote actor's explicit species, quantity and requested label.
+  wire.dumpPresent(goal)
+
+proc dumpHook*(wire: var string, progress: WoodProgress) =
+  ## Preserve the harvest and delivery ledgers independently.
+  wire.dumpPresent(progress)
+
 proc dumpHook*(wire: var string, request: VisibleRequest) =
   ## Preserve the established actor status response shape for each kind of work.
   case request.family
   of rfFood: wire.writeSavedRequest(request.food, request.explicitNullRecipient)
   of rfSite: wire.writeSavedRequest(request.site, request.explicitNullRecipient)
   of rfProduction: wire.writeSavedRequest(request.production, request.explicitNullRecipient)
+  of rfWood: wire.writeSavedRequest(request.wood, request.explicitNullRecipient)
   of rfLegacy: wire.dumpHook(request.legacy)
 
 proc visibleRequests*(requests: JsonNode, recipient: string): seq[VisibleRequest] =
@@ -80,6 +128,9 @@ proc visibleRequests*(requests: JsonNode, recipient: string): seq[VisibleRequest
         explicitNullRecipient: nullRecipient)
     of "sugar_cane", "torches", "iron_pickaxe", "smelt_iron":
       result.add VisibleRequest(family: rfProduction, production: fromJson($row, ProductionRequest),
+        explicitNullRecipient: nullRecipient)
+    of "wood":
+      result.add VisibleRequest(family: rfWood, wood: fromJson($row, WoodRequest),
         explicitNullRecipient: nullRecipient)
     else:
       result.add VisibleRequest(family: rfLegacy, legacy: row)

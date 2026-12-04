@@ -15,9 +15,11 @@ type
     x, y, z: Option[int]
     `block`, storageId: Option[string]
 
-  RequestObservation = object
+  RequestObservation* = object
     x, y, z: Option[RequestCoordinate]
     at: Option[int64]
+    id: Option[int]
+    name: Option[string]
     look: Option[RequestLook]
 
   SourceContinuation = object

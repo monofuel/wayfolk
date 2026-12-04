@@ -141,15 +141,24 @@ let placement = %*{"id": 12, "kind": "place_chests", "status": "working", "recip
     {"x": 6, "y": 64, "z": -2, "beforeHave": 2, "stand": {"x": 5.5, "y": 64, "z": -4}}]}}
 let caneOrder = %*{"id": 13, "kind": "sugar_cane", "status": "done", "recipient": "alice",
   "count": 2, "planted": 2, "canePlan": {"water": {"x": 5, "y": 63, "z": 0},
-  "cells": [{"x": 4, "y": 64, "z": 0}, {"x": 5, "y": 64, "z": 1}], "state": "planted"}}
+  "cells": [{"x": 4, "y": 64, "z": 0}, {"x": 5, "y": 64, "z": 1}], "state": "planted", "observed": true}}
 let torches = %*{"id": 14, "kind": "torches", "status": "blocked", "recipient": nil,
   "count": 5, "delivered": 2, "retryAt": 900, "destination": {"x": 9, "y": 64, "z": 0, "storageId": "saved-chest"}}
-let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house, placement, caneOrder, torches]}
+let pendingWood = %*{"id": 15, "kind": "wood", "status": "queued", "recipient": "alice",
+  "destination": "Wood", "exactWood": {"skill": "gather_wood", "item": "oak_log", "count": 4, "destination": "Wood"},
+  "target": {"x": -9.5, "y": 64, "z": 3.5, "at": 140, "look": {"x": -10, "y": 64, "z": 4, "block": "oak_log"}}}
+let deliveredWood = %*{"id": 16, "kind": "wood", "status": "done", "recipient": "alice", "delivered": 4,
+  "destination": {"x": 22, "y": -59, "z": 9},
+  "wood": {"phase": "complete", "goal": 32, "pass": "probe:1", "felledBefore": 0,
+    "anchor": {"x": 22, "y": -59, "z": 9}, "original": {}, "yield": {"oak_log": 4}, "stored": {"oak_log": 4}}}
+let foodMemory = %*{"requests": [foodRequest, another, malformedOwner, road, house, placement, caneOrder, torches,
+  pendingWood, deliveredWood]}
 let privateStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), foodMemory, inventory, position, 100), 100)
 let publicStatus = finishObservation(beginFixtureObservation(
   ToolRequest(name: "inspect_self", arguments: "{}"), foodMemory, inventory, position, 100), 100)
-doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement, caneOrder, torches], $privateStatus["requests"]
+doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, placement, caneOrder, torches,
+  pendingWood, deliveredWood], $privateStatus["requests"]
 doAssert publicStatus["requests"] == %*[another, road, torches], $publicStatus["requests"]
 
 let caneMemory=memory.copy()

@@ -17,6 +17,7 @@ type
     water: Option[CaneRoot]
     cells: Option[LuaList[CaneRoot]]
     state: Option[string]
+    observed: Option[bool]
 
   FarmMemory* = object
     farm: Option[FarmPlot]
