@@ -1,9 +1,10 @@
 ## Queue Lua's Minecraft observations and guarded interactions for the host.
 
 import
-  std/[json, locks, strutils, tables],
+  std/[json, locks, options, strutils, tables],
+  jsony,
   ../[lua53, lua_values],
-  ./actors
+  ./[actors, query_payloads]
 
 type
   QueryReq* = object
@@ -35,7 +36,7 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
     for part in parts:
       let coordinate=parseBiggestInt(part)
       if coordinate<low(int32) or coordinate>high(int32):raise newException(ValueError,"invalid observed block cursor")
-    name= $(%*{"pattern":name,"after":after})
+    name=toJson(BlockSearchPage(pattern: name, after: after))
     if name.len>256:raise newException(ValueError,"block query exceeds payload limit")
   let id = nextQueryId
   inc nextQueryId
@@ -79,10 +80,10 @@ proc enqueueInteraction(L: PState, kind, payload: string): cint =
 
 proc luaInspect(L: PState): cint {.cdecl.} =
   ## Request block state and container contents at bounded world coordinates.
-  let payload = %*{"x": L.toInt(1), "y": L.toInt(2), "z": L.toInt(3)}
+  var read = BlockRead(x: L.toInt(1), y: L.toInt(2), z: L.toInt(3))
   if L.gettop() >= 4 and L.kind(4) != TNIL:
-    payload["storageId"] = %L.toString(4)
-  L.enqueueInteraction("inspect", $payload)
+    read.storageId = some(L.toString(4))
+  L.enqueueInteraction("inspect", toJson(read))
 
 proc luaInspectInventory(L: PState): cint {.cdecl.} =
   ## Request current carried stack metadata without changing the snapshot ABI.
@@ -110,7 +111,7 @@ proc luaVillagerOffers(L:PState):cint {.cdecl.} =
   let uuid=L.toString(2)
   if id<1 or id>float64(int32.high) or float64(int64(id))!=id or uuid.len!=36:
     raise newException(ValueError,"a reached trader's observed integer id and UUID are required")
-  L.enqueueInteraction("villagerOffers",$(%*{"id":int64(id),"uuid":uuid}))
+  L.enqueueInteraction("villagerOffers", toJson(EntityRead(id: int64(id), uuid: some(uuid))))
 
 proc luaVillagerTrade(L:PState):cint {.cdecl.} =
   ## One owned slot-specific purchase; Java revalidates the actual vanilla menu.
@@ -140,28 +141,19 @@ proc luaAttackEntity(L:PState):cint {.cdecl.} =
   if number<1 or number>float64(int32.high): raise newException(ValueError,"invalid hostile entity id")
   let id=int64(number)
   if float64(id)!=number: raise newException(ValueError,"hostile entity id must be an integer")
-  L.enqueueInteraction("attackEntity",$(%*{"id":id}))
+  L.enqueueInteraction("attackEntity", toJson(EntityRead(id: id)))
 
 proc luaMinecraftPath(L: PState): cint {.cdecl.} =
   ## Ask Minecraft's server-thread pathfinder for collision-aware walking nodes.
-  let payload=L.toJson(1)
-  if payload.kind!=JObject: raise newException(ValueError,"path query requires an object")
-  L.enqueueInteraction("path",$payload)
+  L.enqueueInteraction("path", toJson(L.readPath()))
 
 proc luaRecipe(L: PState): cint {.cdecl.} =
   ## Request fixed recipes for an exact item from the server's active recipe manager.
-  let payload = L.toJson(1)
-  if payload.kind != JObject or payload{"item"}.isNil or payload["item"].kind != JString:
-    raise newException(ValueError, "recipe query needs an exact item")
-  L.enqueueInteraction("recipe", $payload)
+  L.enqueueInteraction("recipe", toJson(L.readRecipe()))
 
 proc luaCraftRecipe(L: PState): cint {.cdecl.} =
   ## Request one batch of an exact crafting recipe using only listed carried items.
-  let payload = L.toJson(1)
-  if payload.kind != JObject or payload{"recipe"}.isNil or payload{"output"}.isNil or
-      payload{"use"}.isNil or payload["use"].kind != JObject:
-    raise newException(ValueError, "craft request needs a recipe, output and ingredient allowance")
-  L.enqueueInteraction("craft", $payload)
+  L.enqueueInteraction("craft", toJson(L.readCraft()))
 
 proc waitingExact*(folk: Folk): bool =
   ## Java drains after the current world snapshot. Neither dequeuing nor

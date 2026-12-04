@@ -1,7 +1,9 @@
 ## Exercise the shared tree and recipe decisions through the Lua bridge.
 
 import
-  game_skills_lua, lua53
+  std/[json, locks, strutils],
+  game_skills_lua, lua53,
+  policy/[actors, world_queries]
 
 const Scenario = """
 local roots, why = nativeTreeRoots(9, 64, 9, 'spruce_log', {
@@ -73,5 +75,38 @@ proc main() =
   let result = vm.eval(Scenario)
   doAssert result == "passed", result
 
+proc worldRequestWire() =
+  ## Exercise the actual Lua callbacks and preserve the Java request contract.
+  initLock(eventLock)
+  defer: deinitLock(eventLock)
+  cur = Folk(name: "Probe")
+  defer: cur = nil
+  let vm = newstate()
+  defer: vm.close()
+  vm.openSandbox()
+  vm.registerQueries()
+  let result = vm.eval("""
+    query.path({x=2.5,z=-3.25,radius=.7,targetY=64,
+      avoid={x0=5,x1=7,z0=3,z1=11},avoidSupport={x=1,y=63,z=2}})
+    query.recipe({item='iron_ingot',candidates={'raw_iron','oak_planks'}})
+    query.recipe({item='crafting_table'})
+    query.craft({recipe='minecraft:crafting_table',output='crafting_table',use={oak_planks=4}})
+    query.inspect(2,64,-3,'bound-chest')
+    return 'passed'
+    """)
+  doAssert result == "passed", result
+  for expected in [
+    %*{"x":2.5,"z": -3.25,"radius":0.7,"targetY":64.0,"avoid":{"x0":5,"x1":7,"z0":3,"z1":11},
+      "avoidSupport":{"x":1,"y":63,"z":2}},
+    %*{"item":"iron_ingot","candidates":["raw_iron","oak_planks"]},
+    %*{"item":"crafting_table"},
+    %*{"recipe":"minecraft:crafting_table","output":"crafting_table","use":{"oak_planks":4}},
+    %*{"x":2,"y":64,"z": -3,"storageId":"bound-chest"}]:
+    doAssert parseJson(takeQuery().name) == expected
+  doAssert pendingQueries() == 0
+  let invalid = vm.eval("query.path({x=1,z=2,radius=.5,avoidSupport={x=1,z=2}})")
+  doAssert invalid.contains("missing numeric field") and pendingQueries() == 0
+
 when isMainModule:
   main()
+  worldRequestWire()
