@@ -2957,17 +2957,16 @@ local function chooseRoadSurface(id, label, observations)
       "Preserve usable existing connections. Wooden paths replace ground with bottom-half slabs so snow cannot collect on them; dirt paths use a shovel on soil " ..
       "and need snow cleared at each tile. Other natural ground can remain as walking sections. Choose only an offered surface.",
       observations.options, state) then return nil, "road surface planner is unavailable" end
-  local deadline = tick + 800
-  while tick < deadline do
+  while true do
     local plan = memory.get("road_surface_plan")
     if plan and plan.key == key then
       if plan.choice then return plan.choice end
       if plan.error then return nil, plan.error end
     end
+    if not decisionPending(key) then return nil, "road surface planner did not return a decision" end
     jobs.checkpoint({phase = "choosing road surface", road = id})
     waitTicks(20)
   end
-  return nil, "road surface planner timed out"
 end
 
 function settlement.planRoad(destination, repair)

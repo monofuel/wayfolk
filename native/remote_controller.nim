@@ -74,8 +74,8 @@ proc interpret(bot, goal: string): string =
       "Use the vanilla log item ID and requested quantity. Do not convert another goal to this task, invent a quantity or substitute an output. " &
       "If a required detail is missing or the outcome needs anything else, use unsupported with items=[].",
     options: @[("gather_wood", "Collect and deliver the specified logs to Wood storage"), ("unsupported", "Missing details or a different outcome")])
-  let deadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
-  while getMonoTime() < deadline:
+  while true:
+    if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
     for answer in decide.poll():
       if answer.error != "": raise newException(ValueError, answer.error)
       if answer.choice != "gather_wood":
@@ -88,7 +88,6 @@ proc interpret(bot, goal: string): string =
         raise newException(ValueError, "the requested log is unsupported")
       return "gather_wood(" & $(%item[0..^5]) & ", " & $args["items"][0]["count"] & ", \"wood\")"
     sleep(50)
-  raise newException(IOError, "the configured decision service did not return before its deadline")
 
 proc follow(controller: Controller, path: string, state: JsonNode, cancellation: bool) =
   let id = state["id"].getStr
@@ -148,8 +147,8 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
       ("gather_wood", "Collect and deliver logs to Wood storage"), ("mine_ore", "Mine fresh drops and store them"),
       ("build_structure", "Build a pyramid, platform or wall at the original site"),
       ("unsupported", "A different or underspecified outcome")])
-  let deadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
-  while getMonoTime() < deadline and not stopRequested:
+  while not stopRequested:
+    if decide.workerFault() != "": raise newException(IOError, "the decision worker stopped")
     for answer in decide.poll():
       if answer.error != "": raise newException(IOError, "configured decision service did not return a usable decision")
       let details = if answer.details == "": newJObject() else: parseJson(answer.details)
@@ -158,14 +157,14 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
         folks.restoreConversation(bot, m.recipient, state.conversation(m.recipient))
         folks.reply(bot, "", message = m.text, includeStatus = false, recipient = m.recipient,
           actor = m.actor, speaker = m.sender, referenceOnly = true)
-        let replyDeadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
-        while getMonoTime() < replyDeadline and not stopRequested:
+        while not stopRequested:
+          if folks.workerFault() != "": raise newException(IOError, "the chat worker stopped")
           if folks.pendingReplies() > 0:
             let r = folks.takeReply()
             if r.isError: raise newException(IOError, "chat reply failed")
             return (sayPlan(r.text), "chat", r.text)
           sleep(50)
-        raise newException(IOError, "chat reply did not return before its deadline")
+        raise newException(IOError, "the controller stopped while waiting for chat")
       of "craft_items":
         let plan = craftPlan(details)
         if plan.lua == "": return ("", "could not confirm all requested craft outputs", "")
@@ -181,7 +180,7 @@ proc classify(bot: string, m: InboxMessage, state: JsonNode): tuple[lua, scope, 
         return (lua, if lua == "": "could not confirm the original building dimensions, material and site" else: "build_structure", "")
       else: return ("", "this request needs a capability the controller does not yet offer", "")
     sleep(50)
-  raise newException(IOError, "the configured decision service did not return before its deadline")
+  raise newException(IOError, "the controller stopped while waiting for a decision")
 
 const MemoryHint = "Only memory tools exist in this conversation; you cannot observe the world, positions or inventories. " &
   "This controller has no server-authenticated speaker coordinates, so a place-relative memory (here, this spot) is unsupported; " &
@@ -194,14 +193,14 @@ proc memoryReply(bot: string, m: InboxMessage, state: JsonNode, intent: string):
   folks.reply(bot, MemoryHint, message = m.text, includeStatus = false, requireObservation = true,
     recipient = m.recipient, actor = m.actor, memoryAccess = memoryAccess(intent), speaker = m.sender,
     memoryOnly = true)
-  let deadline = getMonoTime() + initDuration(seconds=decide.timeoutSeconds()+10)
-  while getMonoTime() < deadline and not stopRequested:
+  while not stopRequested:
+    if folks.workerFault() != "": raise newException(IOError, "the chat worker stopped")
     if folks.pendingReplies() > 0:
       let r = folks.takeReply()
       if r.isError: raise newException(IOError, "memory reply failed")
       return r.text
     sleep(50)
-  raise newException(IOError, "memory reply did not return before its deadline")
+  raise newException(IOError, "the controller stopped while waiting for memory")
 
 proc settle(state: JsonNode, outcome: JsonNode) =
   let job = state["job"]

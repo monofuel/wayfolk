@@ -496,7 +496,7 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
     break
   1
 
-proc luaAgentPending(L: PState): cint {.cdecl.} =
+proc luaDecisionPending(L: PState): cint {.cdecl.} =
   L.pushbool(L.toString(1) in cur.pending)
   1
 
@@ -598,10 +598,6 @@ proc luaDecide(L: PState): cint {.cdecl.} =
     L.pushbool(true)
   except CatchableError:
     L.pushbool(false)
-  1
-
-proc luaDecisionTimeout(L:PState):cint {.cdecl.} =
-  L.pushinteger((decide.timeoutSeconds()+10)*20)
   1
 
 proc luaWallClock(L: PState): cint {.cdecl.} =
@@ -1060,12 +1056,12 @@ proc registerApi(L: PState) =
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("agentTurn", luaAgentTurn)
-  L.register("agentPending", luaAgentPending)
+  L.register("agentPending", luaDecisionPending)
+  L.register("decisionPending", luaDecisionPending)
   L.register("recallLocation", luaRecallLocation)
   L.register("log", luaLog)
   L.register("status", luaStatus)
   L.register("decide", luaDecide)
-  L.register("decisionTimeoutTicks", luaDecisionTimeout)
   L.register("wallClock", luaWallClock)
   L.register("resetBudget", luaResetBudget)
   L.register("blockName", luaBlockName)

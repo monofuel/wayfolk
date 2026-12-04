@@ -1,8 +1,8 @@
 ## Typed decisions for Lua policies, answered off the game thread.
 
 import
-  std/[json, locks, monotimes, os, strutils],
-  openai_leap, modelgate, modelconfig, boundedjson, minecraftfacts
+  std/[json, locks, os, strutils],
+  modelgate, modelconfig, boundedjson, minecraftfacts, llmstream
 
 const
   DefaultReasoning = "none"
@@ -201,16 +201,15 @@ proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: s
   details["malformed"]= %malformed
   result.details = $details
 
-proc completionMessage(api: OpenAiApi, cfg: Config, key: string, body: JsonNode, deadline: int64): JsonNode =
-  ## Use one shared deadline for the initial decision and its optional lookup round.
-  let remaining = deadline - getMonoTime().ticks
-  if remaining <= 0: raise newException(ValueError, "decision deadline exceeded")
-  let resp = api.post("/chat/completions", $body, Opts(curlTimeout: max(1, ((remaining+999_999_999) div 1_000_000_000).int)))
+proc completionMessage(api: ModelConnection, cfg: Config, key: string, body: JsonNode): JsonNode =
+  body["stream"] = %true
+  let resp = api.postModel("/chat/completions", $body, cfg.timeout)
   if getEnv("WAYFOLK_DECIDE_TRACE") == "1":
     var headers = newJObject()
     for (key, value) in resp.headers:
       if key.toLowerAscii in ["x-mle-request-id", "x-model-router-selected-model"]: headers[key] = %value
-    stderr.writeLine($(%*{"event":"decision_wire","key":key,"endpoint":cfg.baseUrl,"model":cfg.model,"headers":headers,"response":resp.body}))
+    stderr.writeLine($(%*{"event":"decision_wire","key":key,"endpoint":cfg.baseUrl,"model":cfg.model,
+      "headers":headers,"response":resp.body,"streamed":resp.streamed,"streamed_reasoning":resp.reasoning}))
   parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]
 
 proc referenceQuery(message: JsonNode): JsonNode =
@@ -221,20 +220,19 @@ proc referenceQuery(message: JsonNode): JsonNode =
   except CatchableError:
     discard
 
-proc structuredMessage(api: OpenAiApi, cfg: Config, job: DecisionJob): JsonNode =
+proc structuredMessage(api: ModelConnection, cfg: Config, job: DecisionJob): JsonNode =
   ## Obtain a structured decision, allowing one bounded knowledge lookup first.
-  let deadline = getMonoTime().ticks + cfg.timeout.int64 * 1_000_000_000
   let reasoning = cfg.decisionReasoning(job)
   let body = decisionBody(cfg.model, reasoning, job)
-  result = api.completionMessage(cfg, job.key, body, deadline)
+  result = api.completionMessage(cfg, job.key, body)
   let query = result.referenceQuery()
   if not query.isNil and query.kind != JNull:
     if query.kind != JString or not body["response_format"]["json_schema"]["schema"]["properties"].hasKey("reference_query"):
       raise newException(ValueError, "invalid decision reference query")
     let lookup = lookupMinecraftFact(query.getStr)
-    result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup), deadline)
+    result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup))
 
-proc answer(api: OpenAiApi, cfg: Config, job: DecisionJob): Decision =
+proc answer(api: ModelConnection, cfg: Config, job: DecisionJob): Decision =
   ## Return one offered typed decision or a bounded validation failure.
   result = Decision(folk: job.folk, key: job.key, generation: job.generation)
   try:
@@ -261,9 +259,9 @@ proc workerLoop(cfg: Config) {.thread.} =
   let
     input=if cfg.chatWorker:addr chatJobs else:addr jobs
     workerGate=if cfg.chatWorker:addr chatGate else:addr gate
-  var api: OpenAiApi
   try:
-    api = newOpenAiApi(cfg.baseUrl, cfg.apiKey, curlTimeout = cfg.timeout)
+    let api = openModelConnection(cfg.baseUrl, cfg.apiKey)
+    defer: api.close()
     withLock workerGate[].lock:
       workerGate[].ready = true
     while true:
@@ -291,11 +289,6 @@ proc workerLoop(cfg: Config) {.thread.} =
   except Exception as e:
     workerGate[].markFailed(e.msg)
   finally:
-    if api != nil:
-      try:
-        api.close()
-      except Exception as e:
-        workerGate[].markFailed(e.msg)
     withLock workerGate[].lock:
       workerGate[].active = false
 

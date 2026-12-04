@@ -39,15 +39,16 @@ both.
 For a custom endpoint, set the base URL and a model ID it supports. If the
 model is unset on a direct endpoint, it defaults to Lightning; that ID may
 not be available on your server. Conversations use the Responses API;
-structured decisions use Chat Completions. Both go through `openai_leap`,
-with no automatic fallback to another route or endpoint.
+structured decisions use Chat Completions. Both request streamed responses
+from the configured endpoint.
 
 ## Budgets and reasoning
 
 Switchyard aliases, including `local`, retain the existing 32,768-token
-output allowance and 120-second request timeout. These allowances are separate
-from the backend's input context and loaded profile. Direct requests retain
-the existing 30-second default.
+output allowance and 120-second inactivity limit. Each received output,
+reasoning or tool-argument token refreshes that limit. A response can continue
+for longer than the limit while it produces tokens. Direct routes default to
+30 seconds of inactivity.
 
 `WAYFOLK_LLM_MAX_OUTPUT_TOKENS` and `WAYFOLK_LLM_TIMEOUT_SECONDS` explicitly
 override those allowances. Casual replies and typed choices retain their

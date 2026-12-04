@@ -1238,7 +1238,7 @@ function update()
     executing.walkedSupports=executing.walkedSupports or {}
     if not executing.walkedSupports[key] then executing.walkedSupports[key]=true;save(executing) end
   end
-  if r and r.phase=='planning' and wallClock()-(r.started or wallClock())>decisionTimeoutTicks()/20 then
+  if r and r.phase=='planning' and (not decisionKey or not decisionPending(decisionKey)) then
     decisionKey=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
   end
   if r and r.phase=='working' and not tasks.current() then task('autopilot',run) end

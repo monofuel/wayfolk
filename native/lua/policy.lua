@@ -589,8 +589,7 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
       "Choose wait when there is no useful work.", options, state) then
     return nil, "could not request a background plan"
   end
-  local deadline = tick + decisionTimeoutTicks()
-  while tick < deadline do
+  while true do
     local plan = memory.get("homestead_plan")
     if plan and plan.key == key and plan.error then return nil, plan.error end
     if plan and plan.key == key and plan.choice then
@@ -600,11 +599,11 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
       end
       return nil, "planner chose a job that is no longer available"
     end
+    if not decisionPending(key) then return nil, "background planning did not return a decision" end
     status("planning the next base chore")
     waitTicks(20)
     jobs.checkpoint({phase = "planning", key = key})
   end
-  return nil, "background planning did not return a decision"
 end
 
 -- Yielding: keep a modest coal and charcoal floor for the workshop furnace.

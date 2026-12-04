@@ -1,6 +1,6 @@
 import
   std/[json, locks, monotimes, options, os, sequtils, strutils, tables],
-  openai_leap, jsony, modelgate, modelconfig, boundedjson, chattools, minecraftfacts, memories, decide
+  openai_leap, jsony, modelgate, modelconfig, boundedjson, chattools, minecraftfacts, memories, decide, llmstream
 
 const
   DefaultReasoning = ""
@@ -289,7 +289,7 @@ proc gameActionOutcome(actions: JsonNode, arguments: string): JsonNode =
   if checked{"malformed"}.getInt>0: raise newException(ValueError,"invalid item or quantity")
   %*{"action":"execute","choice":choice,"arguments":checked}
 
-proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string): string =
+proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string): string =
   ## Request a chat reply and retain its complete context and raw response.
   let companion=job.agentActions!=""
   let agentActions=if companion: parseBoundedJson(job.agentActions,16_384,4,256) else: newJObject()
@@ -306,7 +306,7 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
   var body = %*{
     "model": cfg.model,
     "max_output_tokens": cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation:4 else:2)),
-    "stream": false,
+    "stream": true,
     "temperature": 0.35,
     "tools": tools,
     "tool_choice": if companion or job.referenceOnly:"auto" elif job.requireObservation:"required" else:"none",
@@ -328,7 +328,6 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
     started=getMonoTime().ticks
     metadata="# Wayfolk chat\n\nFolk: " & job.folk & "\nProvider: " & cfg.baseUrl & "\n" &
       "Exchange start (monotonic ns): " & $started & (if job.queuedAt>0: "; queued for " & $((started-job.queuedAt) div 1_000_000) & " ms" else: "") & "\n\n"
-    deadline=getMonoTime().ticks+cfg.timeout.int64*1_000_000_000
   var transcript=metadata
   trace = path.extractFilename
   var calls=0
@@ -344,8 +343,6 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
 
   var selfOutputIndex= -1
   for round in 0..<MaxToolRounds:
-    let remaining=deadline-getMonoTime().ticks
-    if remaining<=0: raise newException(ValueError,"chat exchange deadline exceeded")
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
       body["tool_choice"]= %"none"
     let request=fromJson($body,CreateResponseReq)
@@ -356,9 +353,12 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
     var rawResponse,responseMetadata: string
     let roundStarted=getMonoTime().ticks
     try:
-      let response=api.post("/responses", $body, Opts(curlTimeout:max(1,((remaining+999_999_999) div 1_000_000_000).int)))
+      let response=api.postModel("/responses", $body, cfg.timeout)
       rawResponse=response.body
       responseMetadata.add "\n- model latency: " & $((getMonoTime().ticks-roundStarted) div 1_000_000) & " ms\n"
+      responseMetadata.add "- streamed: " & $response.streamed & "\n"
+      if response.reasoning != "":
+        responseMetadata.add "\n### Streamed reasoning\n\n" & response.reasoning & "\n"
       for (key,value) in response.headers:
         if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]:
           responseMetadata.add "\n- " & key & ": " & value & "\n"
@@ -418,7 +418,7 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
         writeChatDump(path,transcript & "\n## Chat text\n\n" & result & "\n")
         return
       if not selfObservation.isNil:
-        let fresh=chattools.observe(job.folk,"inspect_self","{}",job.generation,deadline,job.recipient)
+        let fresh=chattools.observe(job.folk,"inspect_self","{}",job.generation,recipient=job.recipient)
         if not fresh{"ok"}.getBool:
           result="I couldn't refresh that information just now."
           writeChatDump(path,transcript & "\n## Activity refresh failed\n\n```json\n" & fresh.pretty & "\n```\n\n## Chat text\n\n" & result & "\n")
@@ -478,7 +478,8 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
           else:
             gameActionSubmitted=true
             let action=gameActionOutcome(agentActions,call["arguments"].getStr)
-            observation=chattools.observe(job.folk,"game_action",$action,job.generation,deadline,job.recipient,job.storageKey)
+            observation=chattools.observe(job.folk,"game_action",$action,job.generation,
+              recipient=job.recipient,turnKey=job.storageKey)
             gameReply=cleanReply(observation{"policy_reply"}.getStr)
         elif job.memoryOnly and call["name"].getStr notin ["recall_memory","remember_fact","forget_fact"]:
           observation= %*{"ok":false,"error":"world tools are unavailable here; only memory tools exist"}
@@ -491,7 +492,8 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
           observation=memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
             job.recipient!="",call["name"].getStr,arguments,job.message,job.speakerAt)
         else:
-          observation=chattools.observe(job.folk,call["name"].getStr,call["arguments"].getStr,job.generation,deadline,job.recipient)
+          observation=chattools.observe(job.folk,call["name"].getStr,call["arguments"].getStr,job.generation,
+            recipient=job.recipient)
       except CatchableError as error:
         observation= %*{"ok":false,"complete":false,"error":error.msg}
       let output = %*{"type":"function_call_output","call_id":call["call_id"].getStr,"output": $observation}
@@ -510,9 +512,9 @@ proc ask(api: OpenAiApi, cfg: WorkerConfig, job: Job, trace, toolEvidence: var s
     writeChatDump(path,transcript)
 
 proc workerLoop(cfg: WorkerConfig) {.thread.} =
-  var api: OpenAiApi
   try:
-    api = newOpenAiApi(cfg.baseUrl, cfg.apiKey, curlTimeout = cfg.timeout)
+    let api = openModelConnection(cfg.baseUrl, cfg.apiKey)
+    defer: api.close()
     withLock gate.lock:
       gate.ready = true
     while true:
@@ -553,7 +555,9 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
             publishReply(FolkReply(folk: job.folk, text: reply, trace:trace, generation: job.generation, recipient:job.recipient))
       except CatchableError as e:
         if job.storageKey != "":
-          storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,generation:job.generation))
+          let detail = if e of ModelIdleError: $(%*{"action":"reply","text":
+            "The model stopped responding for " & $cfg.timeout & " seconds. Please try again."}) else: ""
+          storageTurns.send(StorageTurn(folk:job.folk,key:job.storageKey,details:detail,generation:job.generation))
           continue
         publishReply(FolkReply(folk: job.folk, text: e.msg, trace:trace, isError: true, generation: job.generation, recipient:job.recipient))
         let fallback="I couldn't answer just now. Try me again in a moment."
@@ -568,11 +572,6 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
   except Exception as e:
     gate.markFailed(e.msg)
   finally:
-    if api != nil:
-      try:
-        api.close()
-      except Exception as e:
-        gate.markFailed(e.msg)
     withLock gate.lock:
       gate.active = false
 
