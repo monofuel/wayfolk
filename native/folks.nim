@@ -67,9 +67,6 @@ type
     results: seq[FolkReply]
     storageTurns: seq[StorageTurn]
 
-  ResponseEnvelope = object
-    output: Option[seq[ResponseOutput]]
-
   ChatToolCall = object
     name, callId, arguments: string
 
@@ -150,7 +147,8 @@ proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
         if not line.startsWith(prefix) or line.startsWith(prefix & "I can't finish this chore:") or
             line.startsWith(prefix & "I couldn't interpret that message yet;"): continue
         let text = line[prefix.len..^1]
-        if not original.anyIt(it.role == "assistant" and it.content.len > 0 and it.content[0].text == text):
+        if not original.anyIt(it != nil and it.role.get("") == "assistant" and
+            it.content.isSome and it.content.get().len > 0 and it.content.get()[0].text.get("") == text):
           result.add message("assistant", text)
   result.add original[prior..<original.len]
   if result.len > HistoryLines + 1:
@@ -164,16 +162,18 @@ proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
     let messages = result
     result = @[]
     for i, entry in messages:
-      if i < messages.high and entry.role == "assistant" and entry.content.len > 0:
-        let text = entry.content[0].text
+      if i < messages.high and entry != nil and entry.role.get("") == "assistant" and
+          entry.content.isSome and entry.content.get().len > 0:
+        let text = entry.content.get()[0].text.get("")
         for j in evidenceAt..<history.len:
           let exchange = history[j]
           if exchange.priorAt < job.queuedAt and exchange.reply == text:
             for pair in exchange.pairs.entries:
-              var historical = pair
               if pair.`type` == "function_call_output":
-                historical.output = toJson(HistoricalResult(historical: true, result: RawJson(pair.output)))
-              result.add historical
+                let history = HistoricalResult(historical: true, result: RawJson(pair.output.get("null")))
+                result.add ConversationItem(`type`: pair.`type`, call_id: pair.call_id, output: some(toJson(history)))
+              else:
+                result.add pair
             evidenceAt = j + 1
             break
       result.add entry
@@ -292,22 +292,24 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
   if (job.requireObservation or companion) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
     tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
       job.canEditMemory or job.memoryAccess == "forget")
-  var body = ChatRequest(
+  let body = CreateResponseReq(
     model: cfg.model,
-    max_output_tokens: cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation: 4 else: 2)),
-    stream: true,
-    temperature: 0.35,
-    tools: tools,
-    tool_choice: if companion or job.referenceOnly: "auto" elif job.requireObservation: "required" else: "none",
-    input: @[message("system", ChatPrompt)])
-  body.input.add message("user", "Game-supplied conversation context: " & toJson(job.context))
+    max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation: 4 else: 2))),
+    stream: some(true),
+    temperature: some(0.35'f32),
+    tools: some(tools),
+    tool_choice: some(%(if companion or job.referenceOnly: "auto" elif job.requireObservation: "required" else: "none")),
+    input: some(@[message("system", ChatPrompt)]))
+  body.input.get().add message("user", "Game-supplied conversation context: " & toJson(job.context))
   if job.transcript.startsWith("["):
-    body.input.add job.replyInput()
+    body.input.get().add job.replyInput()
   else:
-    body.input.add message("user", job.transcript)
+    body.input.get().add message("user", job.transcript)
   let reasoning = if cfg.reasoning != "": cfg.reasoning
     elif not job.requireObservation: "none"
     else: ""
+  if reasoning != "":
+    body.reasoning = some(fromJson(toJson(ModelReasoning(effort: reasoning)), JsonNode))
   let
     path=cfg.dumpDir / ("chat-" & $getCurrentProcessId() & "-" & $job.generation & "-" & $getMonoTime().ticks & ".md")
     started=getMonoTime().ticks
@@ -329,18 +331,19 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
   var selfOutputIndex= -1
   for round in 0..<MaxToolRounds:
     if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
-      body.tool_choice = "none"
-    let
-      encoded = body.encode(reasoning)
-      request = fromJson(encoded, CreateResponseReq)
+      body.tool_choice = some(%"none")
+    let encoded = responseRequestBody(body)
     let before=transcript
     let exactRequest="\n\n## Exact request JSON\n\n```json\n" & parseJson(encoded).pretty & "\n```\n"
-    transcript.add "\n## Round " & $(round+1) & "\n\n" & request.toMarkdown & exactRequest
+    transcript.add "\n## Round " & $(round+1) & "\n\n" & body.toMarkdown & exactRequest
     writeChatDump(path,transcript)
     var rawResponse,responseMetadata: string
+    var output: seq[ResponseOutput]
     let roundStarted=getMonoTime().ticks
     try:
-      let response=api.postModel("/responses", encoded, cfg.timeout)
+      let reply = api.streamResponse(body, cfg.timeout)
+      output = reply.output
+      let response = reply.wire
       rawResponse=response.body
       responseMetadata.add "\n- model latency: " & $((getMonoTime().ticks-roundStarted) div 1_000_000) & " ms\n"
       responseMetadata.add "- streamed: " & $response.streamed & "\n"
@@ -358,12 +361,10 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
     let exactResponse="\n## Exact response JSON\n\n```json\n" & rawResponse & "\n```\n"
     transcript.add responseMetadata & exactResponse
     writeChatDump(path,transcript)
-    let response=fromJson(rawResponse, ResponseEnvelope)
-    if response.output.isNone: raise newException(ValueError,"invalid model response")
     let rendered=OpenAiResponse(model:cfg.model,output: @[])
     var toolCalls: seq[ChatToolCall]
     var text=""
-    for item in response.output.get():
+    for item in output:
       if item.isNil: continue
       if item.`type`=="function_call":
         if toolCalls.len>=4: raise newException(ValueError,"too many simultaneous chat tool calls")
@@ -381,7 +382,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
             text.add part.text.get("")
             if text.len>16_384: raise newException(ValueError,"model reply exceeds size limit")
         rendered.output.add item
-    transcript=before & "\n## Round " & $(round+1) & "\n\n" & request.toMarkdown(rendered) & exactRequest & responseMetadata & exactResponse
+    transcript=before & "\n## Round " & $(round+1) & "\n\n" & body.toMarkdown(rendered) & exactRequest & responseMetadata & exactResponse
     if toolCalls.len==0:
       if companion:
         let line = if "<tool_call>" in text or "<function=" in text: "I couldn't check that just now."
@@ -408,7 +409,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
           return
         if workState(fresh)!=workState(selfObservation):
           selfObservation=fresh
-          body.input[selfOutputIndex].output = $fresh
+          body.input.get()[selfOutputIndex].output = some($fresh)
           transcript.add "\n## Activity changed while answering\n\n```json\n" & fresh.pretty & "\n```\n"
           if round<MaxToolRounds-1:
             writeChatDump(path,transcript)
@@ -422,7 +423,7 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
         # round budget, without sending filler or losing the player's input.
         if not emptyRetried and round<MaxToolRounds-1:
           emptyRetried=true
-          body.input.add message("user",
+          body.input.get().add message("user",
             "The previous response contained no answer. Answer the player's original message now, using the observations already returned. Do not invent activities or promise new work.")
           transcript.add "\n## Empty answer recovery\n\nRetry once within the original exchange deadline.\n"
           writeChatDump(path,transcript)
@@ -434,8 +435,8 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
       result=if job.allowQuestions:text else:withoutFollowupQuestions(text)
       if result.strip.len==0:
         if round<MaxToolRounds-1:
-          body.input.add message("assistant", text)
-          body.input.add message("user",
+          body.input.get().add message("assistant", text)
+          body.input.get().add message("user",
             "Replace that question with a short statement reacting to my original message. Do not ask another question.")
           transcript.add "\n## Question budget\n\nThe reply contained only questions; request a statement before delivering it.\n"
           continue
@@ -444,9 +445,9 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
     for call in toolCalls:
-      let wire = ConversationItem(`type`: "function_call", name: call.name,
-        call_id: call.callId, arguments: call.arguments)
-      body.input.add wire
+      let wire = ConversationItem(`type`: "function_call", name: some(call.name),
+        call_id: some(call.callId), arguments: some(call.arguments))
+      body.input.get().add wire
       evidence.add wire
     for call in toolCalls:
       inc calls
@@ -480,19 +481,19 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
             recipient=job.recipient)
       except CatchableError as error:
         observation= %*{"ok":false,"complete":false,"error":error.msg}
-      let output = ConversationItem(`type`: "function_call_output", call_id: call.callId, output: $observation)
-      body.input.add output
+      let output = ConversationItem(`type`: "function_call_output", call_id: some(call.callId), output: some($observation))
+      body.input.get().add output
       evidence.add output
       if call.name=="inspect_self" and observation{"ok"}.getBool:
         selfObservation=observation
-        selfOutputIndex = body.input.high
+        selfOutputIndex = body.input.get().high
       let usable=observation{"ok"}.getBool or observation{"invalid_query"}.getBool
       if usable: answered=true
       if call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
         worldAttempted=true
         if usable: worldAnswered=true
       transcript.add "\n### Tool result: " & call.name & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & observation.pretty & "\n```\n"
-    body.tool_choice = "auto"
+    body.tool_choice = some(%"auto")
     writeChatDump(path,transcript)
 
 proc workerLoop(cfg: WorkerConfig) {.thread.} =

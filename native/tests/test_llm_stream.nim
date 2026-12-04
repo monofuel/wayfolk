@@ -1,6 +1,6 @@
 import
-  std/[json, monotimes, net, os, strutils, times],
-  openai_leap/tokenstreams,
+  std/[json, monotimes, net, options, os, strutils, times],
+  openai_leap/[common, tokenstreams],
   modelconfig
 
 var ports: Channel[int]
@@ -24,11 +24,11 @@ proc model() {.thread.} =
   server.bindAddr(Port(0), "127.0.0.1")
   server.listen()
   ports.send(server.getLocalAddr()[1].int)
-  for round in 0..<3:
+  for round in 0..<4:
     var client: Socket
     server.accept(client)
     let path = client.request()
-    doAssert (if round==2: "/chat/completions" else: "/responses") in path
+    doAssert (if round == 3: "/chat/completions" else: "/responses") in path
     client.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\nX-MLE-Request-Id: stream-case\r\n\r\n")
     case round
     of 0:
@@ -46,6 +46,8 @@ proc model() {.thread.} =
           sleep(130)
       except OSError:
         discard
+    of 2:
+      client.send("event: response.failed\ndata: {\"response\":{\"status\":\"failed\"}}\n\n")
     else:
       client.send("data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"mapping\",\"content\":\"{\\\"choice\\\":\"},\"finish_reason\":null}]}\n\n")
       client.send("data: {\"choices\":[{\"delta\":{\"content\":\"\\\"walk\\\"}\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
@@ -56,11 +58,12 @@ if paramCount() == 1 and paramStr(1) == "--live":
   let base = llmBaseUrl()
   let route = llmModel()
   let api = openModelConnection(base, getEnv("WAYFOLK_LLM_API_KEY", "none"))
-  let decision = api.postModel("/chat/completions", $(%*{
-    "model":route,"stream":true,"max_tokens":512,
-    "messages":[{"role":"user","content":"Reply only with the word spruce."}]}), 90)
-  doAssert decision.streamed
-  doAssert "spruce" in parseJson(decision.body)["choices"][0]["message"]["content"].getStr.toLowerAscii()
+  let request = CreateResponseReq(model: route, max_output_tokens: some(512), input: some(@[
+    ResponseInput(`type`: "message", role: some("user"),
+      content: some(@[ResponseInputContent(`type`: "input_text", text: some("Reply only with the word spruce."))]))]))
+  let reply = api.streamResponse(request, 90)
+  doAssert reply.wire.streamed
+  doAssert reply.output[^1].content.get()[0].text.get("").toLowerAscii().contains("spruce")
   api.close()
   quit(0)
 
@@ -69,19 +72,26 @@ var thread: Thread[void]
 createThread(thread, model)
 let api = openModelConnection("http://127.0.0.1:" & $ports.recv() & "/v1", "fixture")
 let start = getMonoTime()
-let response = api.postModel("/responses", """{"stream":true}""", 1)
+let typedRequest = CreateResponseReq(model: "fixture")
+let response = api.streamResponse(typedRequest, 1)
 doAssert getMonoTime() - start > initDuration(seconds=1)
-doAssert response.reasoning == "012345678"
-doAssert response.streamed
-doAssert response.headers == @[("x-mle-request-id", "stream-case")]
-doAssert parseJson(response.body)["output"][0]["name"].getStr == "recall_memory"
+doAssert response.wire.reasoning == "012345678"
+doAssert response.wire.streamed
+doAssert response.wire.headers == @[("x-mle-request-id", "stream-case")]
+doAssert response.output[0].name.get() == "recall_memory"
+doAssert response.output[0].arguments.get() == "{}"
 let idleStart = getMonoTime()
 try:
-  discard api.postModel("/responses", """{"stream":true}""", 1)
+  discard api.streamResponse(typedRequest, 1)
   doAssert false, "heartbeats kept an idle model alive"
 except ModelIdleError:
   let elapsed = getMonoTime() - idleStart
   doAssert elapsed >= initDuration(seconds=1) and elapsed < initDuration(seconds=3)
+try:
+  discard api.streamResponse(typedRequest, 3)
+  doAssert false, "the provider failure became a completed response"
+except IOError as error:
+  doAssert "response.failed" in error.msg
 let decision = api.postModel("/chat/completions", """{"stream":true}""", 3)
 doAssert decision.reasoning == "mapping"
 doAssert parseJson(decision.body)["choices"][0]["message"]["content"].getStr == """{"choice":"walk"}"""
