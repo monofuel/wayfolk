@@ -10,9 +10,10 @@
 ## WebSocket frames (Mummy sends them on its own thread) and wake workers.
 
 import
-  std/[base64, locks, monotimes, options, os, posix, strutils, sysrand, tables, times, unicode],
-  crunchy, curly, jsony, mummy, openai_leap,
-  ./[speech, wire]
+  std/[locks, monotimes, options, os, strutils, tables, times, unicode],
+  curly, jsony, mummy, openai_leap,
+  ./[speech, wire],
+  service/[pairing, session_store, timing]
 
 export speech, wire
 
@@ -36,19 +37,11 @@ type
     ## Timing record ID for each queued speech item, or -1.
     speechTimings: seq[int]
     ## Open per-turn developer timings, oldest first.
-    timings: seq[TurnTiming]
-    nextTiming: int
+    timing: TimingQueue
     ## Committed audio turns are numbered and delivered in commit order, even
     ## when recognition finishes out of order on different workers.
     nextCommit, nextDelivery: int
     recognized: seq[Recognized]
-
-  TurnTiming = object
-    ## Monotonic nanoseconds for one turn's observable stages; zero when a
-    ## stage was not reached. `commit` is the audio commit number, -1 for text.
-    id, commit: int
-    heldMs: int
-    commitAt, recognizedAt, queuedAt, takenAt, replyAt: int64
 
   Recognized = object
     turn: int
@@ -64,13 +57,6 @@ type
     turn: int
     audio: string
 
-  SavedVoiceSession = object
-    id, tokenHash, playerUuid, playerName, bot, botName: string
-    pairedAt, expiresAt: int64
-
-  VoiceStore = object
-    schema: int
-    sessions: Option[seq[SavedVoiceSession]]
 
 const
   PairingSeconds = 300
@@ -82,17 +68,9 @@ const
   MaxTurnBytes = SampleRate * 2 * 30
   MaxQueuedTurns = 64
   MaxQueuedSpeech = 8
-  MaxOpenTimings = 8
   MaxTimingRecords = 32
-  ## Replies carry no turn ID, so a timing record pairs a turn with the first
-  ## private message to that player after the server took the turn.
-  ReplyMatching = "approximate: first private message to this player after the server took the turn; " &
-    "it may be a progress notice or another turn's reply rather than this turn's answer"
   WorkerCount = 3
-  StoreLimit = 1_048_576
   WriteRetryMs = 2_000
-  CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-  CodeLength = 8
   IndexHtml = staticRead("web/index.html")
   AppJs = staticRead("web/app.js")
 
@@ -133,34 +111,6 @@ proc copyString(value: string): string =
   result = newString(value.len)
   if value.len > 0: copyMem(addr result[0], unsafeAddr value[0], value.len)
 
-proc randomBytes(count: int): seq[byte] =
-  ## Read cryptographically secure random bytes from the operating system.
-  result = newSeq[byte](count)
-  if not urandom(result): raise newException(OSError, "secure random source unavailable")
-
-proc hex(bytes: openArray[byte]): string =
-  ## Lowercase hexadecimal encoding.
-  for b in bytes: result.add b.toHex(2).toLowerAscii
-
-proc newToken(): string =
-  ## A 256-bit bearer token encoded for URLs and headers.
-  encode(randomBytes(32), safe = true).strip(chars = {'='})
-
-proc newCode(): string =
-  ## An eight-character pairing code without ambiguous letters or digits.
-  for b in randomBytes(CodeLength): result.add CodeAlphabet[b.int mod CodeAlphabet.len]
-
-proc displayCode(code: string): string = code[0 ..< 4] & "-" & code[4 .. ^1]
-
-proc normalizeCode(code: string): string =
-  ## Accept pairing codes with or without the dash, in any letter case.
-  for c in code.toUpperAscii:
-    if c != '-' and c != ' ': result.add c
-
-proc tokenHash(token: string): string =
-  ## Sessions store only a SHA-256 digest of their bearer token.
-  hex(sha256(token))
-
 proc paired(session: Session): bool =
   ## True once a pairing is durably saved and may carry turns.
   session.playerUuid != "" and session.pairRevision == 0
@@ -174,7 +124,7 @@ proc document(): string =
       saved.add SavedVoiceSession(id: session.id, tokenHash: session.tokenHash,
         playerUuid: session.playerUuid, playerName: session.playerName, bot: session.bot,
         botName: session.botName, pairedAt: session.pairedAt, expiresAt: session.expiresAt)
-  toJson(VoiceStore(schema: 1, sessions: some(saved)))
+  storeDocument(saved)
 
 proc markDirty() =
   ## Schedule the session store for writing; the caller holds the state lock.
@@ -183,35 +133,9 @@ proc markDirty() =
   if directory == "": durableRevision = revision
   elif running: discard wakeWriter.trySend(false)
 
-proc syncDirectory(path: string) =
-  ## Make a rename in `path` durable.
-  let handle = posix.open(path.cstring, O_RDONLY)
-  if handle < 0: raiseOSError(osLastError())
-  defer: discard posix.close(handle)
-  if fsync(handle) != 0: raiseOSError(osLastError())
-
-proc writeStore(contents: string) =
-  ## Atomically replace the session store and synchronize it to disk.
-  createDir(directory)
-  let path = directory / "sessions.json"
-  var file = open(path & ".tmp", fmWrite)
-  try:
-    file.write(contents)
-    file.flushFile()
-    if fsync(file.getFileHandle()) != 0: raiseOSError(osLastError())
-  finally: file.close()
-  moveFile(path & ".tmp", path)
-  syncDirectory(directory)
-
 proc loadSessions() =
-  ## Restore paired browser sessions so they reconnect after a restart.
-  let path = directory / "sessions.json"
-  if directory == "" or not fileExists(path): return
-  if getFileSize(path) > StoreLimit: raise newException(ValueError, "voice session store exceeds its size limit")
-  let store = fromJson(readFile(path), VoiceStore)
-  if store.schema != 1 or store.sessions.isNone:
-    raise newException(ValueError, "voice session store is unreadable")
-  for item in store.sessions.get:
+  ## Restore paired browser sessions so they can reconnect after a restart.
+  for item in readVoiceStore(directory):
     var session = Session(id: item.id, tokenHash: item.tokenHash, playerUuid: item.playerUuid,
       playerName: item.playerName, bot: item.bot, botName: item.botName, pairedAt: item.pairedAt,
       expiresAt: item.expiresAt)
@@ -258,45 +182,15 @@ proc sendSession(id: string, message: string, kind = TextMessage) =
   for socket, owner in sockets:
     if owner == id: socket.send(copyString(message), kind)
 
-proc elapsedMs(fromNs, toNs: int64): Option[int64] =
-  ## Milliseconds between two observed stages, or null if either is missing.
-  if fromNs > 0 and toNs >= fromNs: some((toNs - fromNs) div 1_000_000) else: none(int64)
-
 proc openTiming(id: string, commit: int, heldMs = -1): int =
-  ## Start timing one turn; the caller holds the lock. The oldest open record
-  ## is closed when a session has too many turns without a reply.
-  if sessions[id].timings.len >= MaxOpenTimings:
-    let oldest = sessions[id].timings[0]
-    sessions[id].timings.delete(0)
-    let record = UnansweredTiming(session: id[0 ..< 6], turn: oldest.id, outcome: "no reply observed")
-    stderr.writeLine("Wayfolk voice timing " & toJson(record))
-  result = sessions[id].nextTiming
-  inc sessions[id].nextTiming
-  sessions[id].timings.add TurnTiming(id: result, commit: commit, heldMs: heldMs,
-    commitAt: if commit >= 0: getMonoTime().ticks else: 0)
-
-proc timingIndex(id: string, timing: int): int =
-  ## Position of an open timing record, or -1; the caller holds the lock.
-  result = -1
-  for i, open in sessions[id].timings:
-    if open.id == timing: return i
+  ## Start measuring a turn for the locked session.
+  sessions[id].timing.beginTiming(id[0 ..< 6], commit, heldMs)
 
 proc closeTiming(id: string, timing: int, outcome: string, audioAt: int64 = 0) =
-  ## Finish one turn's timing record and log its stage durations as one
-  ## developer line. Speech text is never included; the caller holds the lock.
-  let index = timingIndex(id, timing)
-  if index < 0: return
-  let t = sessions[id].timings[index]
-  sessions[id].timings.delete(index)
-  let start = if t.commitAt > 0: t.commitAt else: t.queuedAt
-  let record = VoiceTiming(session: id[0 ..< 6], turn: t.id, input: (if t.commit >= 0: "speech" else: "typed"),
-    outcome: outcome, browser_silence_hold_ms: (if t.heldMs >= 0: some(t.heldMs) else: none(int)),
-    stages_ms: TimingStages(recognition: elapsedMs(t.commitAt, t.recognizedAt),
-      commit_order_wait: elapsedMs(t.recognizedAt, t.queuedAt), server_pickup: elapsedMs(t.queuedAt, t.takenAt),
-      first_private_message: elapsedMs(t.takenAt, t.replyAt), first_message_audio: elapsedMs(t.replyAt, audioAt)),
-    first_message_after_input_ms: elapsedMs(start, t.replyAt),
-    first_message_audio_after_input_ms: elapsedMs(start, audioAt), reply_matching: ReplyMatching,
-    monotonic_ns: TimingCounters(taken: t.takenAt, reply: t.replyAt))
+  ## Record a finished turn without storing speech content. The caller holds the lock.
+  let completed = sessions[id].timing.finishTiming(id[0 ..< 6], timing, outcome, audioAt)
+  if completed.isNone: return
+  let record = completed.get()
   stderr.writeLine("Wayfolk voice timing " & toJson(record))
   timingRecords.add record
   if timingRecords.len > MaxTimingRecords: timingRecords.delete(0)
@@ -318,7 +212,7 @@ proc sessionFor(token: string): string =
 proc createSession(): BrowserSessionCreated =
   ## Start a browser session that waits for an in-game pairing command.
   let token = newToken()
-  var session = Session(id: hex(randomBytes(16)), tokenHash: tokenHash(token),
+  var session = Session(id: newSessionId(), tokenHash: tokenHash(token),
     code: newCode(), codeExpires: now() + pairingSeconds)
   withLock stateLock:
     var changed = false
@@ -432,7 +326,7 @@ proc handleHttp(request: Request) {.gcsafe.} =
 proc commitTiming(id: string, commit: int): int =
   ## Open timing ID of a committed audio turn, or -1; the caller holds the lock.
   result = -1
-  for open in sessions[id].timings:
+  for open in sessions[id].timing.open:
     if open.commit == commit: return open.id
 
 proc queueTurn(id, text: string, timing: int) =
@@ -444,8 +338,8 @@ proc queueTurn(id, text: string, timing: int) =
     return
   turns.add (VoiceTurn(session: id, player: session.playerUuid, name: session.playerName,
     bot: session.bot, text: text), timing)
-  let index = timingIndex(id, timing)
-  if index >= 0: sessions[id].timings[index].queuedAt = getMonoTime().ticks
+  let index = sessions[id].timing.timingIndex(timing)
+  if index >= 0: sessions[id].timing.open[index].queuedAt = getMonoTime().ticks
   sendSession(id, heardFrame(text))
 
 proc interrupt(id: string) =
@@ -458,8 +352,8 @@ proc deliverRecognized(id: string, result: Recognized) =
   ## Record one finished recognition and hand every turn that is next in
   ## commit order to the server thread; caller holds the lock.
   let recognizedTiming = commitTiming(id, result.turn)
-  let recognizedIndex = timingIndex(id, recognizedTiming)
-  if recognizedIndex >= 0: sessions[id].timings[recognizedIndex].recognizedAt = getMonoTime().ticks
+  let recognizedIndex = sessions[id].timing.timingIndex(recognizedTiming)
+  if recognizedIndex >= 0: sessions[id].timing.open[recognizedIndex].recognizedAt = getMonoTime().ticks
   sessions[id].recognized.add result
   var found = true
   while found:
@@ -665,7 +559,7 @@ proc flushStore(): bool =
     contents = document()
     wanted = revision
   var error = ""
-  try: writeStore(contents)
+  try: writeVoiceStore(directory, contents)
   except CatchableError as failure:
     error = failure.msg
     stderr.writeLine("Wayfolk voice session store write failed: " & error)
@@ -720,7 +614,7 @@ proc stopService*() =
         inc session.epoch
         session.speech.setLen(0)
         session.speechTimings.setLen(0)
-        session.timings.setLen(0)
+        session.timing.open.setLen(0)
         session.turn.setLen(0)
         session.turnOpen = false
     if not failed: listener.close()
@@ -885,8 +779,8 @@ proc nextTurn*(): string =
       result = toJson(turn)
       let id = turn.session
       if sessions.hasKey(id):
-        let index = timingIndex(id, timing)
-        if index >= 0: sessions[id].timings[index].takenAt = getMonoTime().ticks
+        let index = sessions[id].timing.timingIndex(timing)
+        if index >= 0: sessions[id].timing.open[index].takenAt = getMonoTime().ticks
 
 proc takeTimings*(): seq[string] =
   ## Finished per-turn timing records as JSON, oldest first, for developers.
@@ -905,7 +799,7 @@ proc queueReply*(bot, playerUuid, text: string) =
       # Replies carry no turn ID: the first private message after the server
       # took a turn closes that turn's text stage, whatever the message is.
       var timing = -1
-      for open in session.timings.mitems:
+      for open in session.timing.open.mitems:
         if open.takenAt > 0 and open.replyAt == 0:
           open.replyAt = getMonoTime().ticks
           timing = open.id
