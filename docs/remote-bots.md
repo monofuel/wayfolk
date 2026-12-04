@@ -146,9 +146,9 @@ return deliver("spruce", 8)
   carried stock and may retain extra logs from completing a whole tree.
 - `craft(item, count)` makes the exact quantity of an ordinary item and
   reports how many reached the shared destination for that item category.
-- `walk_to(x, y, z)` uses shared navigation for a local leg of up to 24 blocks
-  horizontally and 12 vertically. Arrival requires grounded feet at the target
-  height.
+- `walk_to(x, y, z)` uses the companion's bounded Minecraft pathfinding and
+  ordinary movement. Arrival requires grounded feet near the target position
+  and height.
 - `say(text)` queues one short line as the bot. It goes to the source
   recipient for a private addressed job. Chat is rate limited.
 - `observe()` returns the bot's position, ground state, health, visible

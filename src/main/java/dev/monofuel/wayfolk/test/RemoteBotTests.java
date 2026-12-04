@@ -43,6 +43,7 @@ public class RemoteBotTests {
     @GameTest(template="empty16", timeoutTicks=4500, batch="remote")
     public static void remoteControllerDeliversEightSpruceLogsAcrossReconnect(GameTestHelper helper) throws Exception {
         WayfolkTests.floor(helper);
+        extendDryArena(helper);
         var server = helper.getLevel().getServer();
         var wood = new BlockPos(3, 1, 7);
         var tools = new BlockPos(5, 1, 7);
@@ -74,8 +75,9 @@ public class RemoteBotTests {
         var named = new ItemStack(Items.SPRUCE_LOG, 2);
         named.setHoverName(Component.literal("Keep these logs"));
         folk.getInventory().setItem(5, named);
-        var firstLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 11)));
+        var firstLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(31, 1, 9)));
         var secondLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(9, 1, 9)));
+        helper.assertTrue(start.distanceTo(firstLeg) > 24, "the first walk must cross the former cutoff");
         var result = CompletableFuture.supplyAsync(() -> {
             try { return checkWire(root, port, token, firstLeg, secondLeg); }
             catch (Exception e) { throw new IllegalStateException(e); }
@@ -107,6 +109,20 @@ public class RemoteBotTests {
                 Folks.despawn(server, BOT);
             }
         });
+    }
+
+    private static void extendDryArena(GameTestHelper helper) {
+        // The target crosses the default arena wall into the surrounding terrain.
+        for (int x = 16; x <= 33; x++) {
+            for (int z = 6; z <= 12; z++) {
+                helper.setBlock(x, 0, z, Blocks.STONE);
+                helper.setBlock(x, 9, z, Blocks.BEDROCK);
+                boolean wall = x == 33 || z == 6 || z == 12;
+                for (int y = 1; y <= 8; y++) {
+                    helper.setBlock(x, y, z, wall ? Blocks.BEDROCK : Blocks.AIR);
+                }
+            }
+        }
     }
 
     private static void spruce(GameTestHelper helper, int x, int z) {
@@ -198,7 +214,7 @@ public class RemoteBotTests {
         URI job = endpoint.resolve(endpoint.getPath() + "/jobs/00000000000000000000000000000004");
         String source = """
             observe()
-            local craftAttempt = craft("herb", 1)
+            local craftAttempt = craft("copper_pickaxe", 1)
             observe()
             if craftAttempt.ok then return false, "an unknown item was crafted" end
             return true
@@ -211,7 +227,7 @@ public class RemoteBotTests {
         var before = results.get(0).getAsJsonObject();
         var refused = results.get(1).getAsJsonObject();
         var after = results.get(2).getAsJsonObject();
-        require("herb".equals(refused.get("item").getAsString()) && refused.get("count").getAsInt() == 0
+        require("copper_pickaxe".equals(refused.get("item").getAsString()) && refused.get("count").getAsInt() == 0
             && !refused.get("ok").getAsBoolean()
             && "the requested item or quantity could not be confirmed".equals(refused.get("reason").getAsString()),
             "the craft skill did not report the exact unsupported request");

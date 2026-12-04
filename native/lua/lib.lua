@@ -598,11 +598,10 @@ function remoteRuntime(runRequest, loadRequest)
   end
 
   local function walk(step)
-    local inRange = distanceTo(step.x, step.z)<=24 and math.abs(me.y-step.y)<=12
-    local reached = inRange and goTo(step.x, step.z, 0.7, 600, nil, step.y)
+    local reached,why = goTo(step.x, step.z, 0.7, 600, nil, step.y)
     local arrived = reached and me.onGround and distanceTo(step.x, step.z)<=0.7 and math.abs(me.y-step.y)<=0.6
     return {skill=step.skill, ok=not not arrived,
-      reason=(not arrived) and (inRange and "no safe walking route to the requested position" or "walking leg exceeds the local range") or nil}
+      reason=(not arrived) and (why or "I couldn't reach the requested position safely") or nil}
   end
 
   local function observe()
