@@ -279,7 +279,7 @@ end
 
 -- Yielding: build every cell of a blueprint, choosing standing spots as
 -- needed. Pillars (dirt) are taken down again. True when complete.
-function buildBlueprint(site, cells, spots, floorY)
+function buildBlueprint(site, cells, spots, floorY, supply)
   local pillar = {}
   local current,currentIndex
   local failed = {}
@@ -294,13 +294,18 @@ function buildBlueprint(site, cells, spots, floorY)
           local ex, ey, ez = eyeAt(me.x, me.y, me.z)
           if not bodyOverlaps(me.x, me.y, me.z, c.x, c.y, c.z) and
               placementFrom(site, ex, ey, ez, c.x, c.y, c.z) then
-            if placeAt(site, c.x, c.y, c.z, c.item) then
+            local options
+            if supply then
+              options=storage.shellPlacement(supply)
+              if not options then comeDown(site,pillar);return false end
+            end
+            if placeAt(site, c.x, c.y, c.z, c.item, options) then
               progress = true
               failed = {}
               break
             end
             failed[key] = true
-            if not toHotbar(c.item, "^dirt$") then
+            if not supply and not toHotbar(c.item, "^dirt$") then
               log("build: out of " .. c.item)
               comeDown(site, pillar)
               return false
@@ -1856,7 +1861,7 @@ function settlement.buildShell(entry)
     return verifyBuilding(site, entry.plan), "building shell has changed"
   end
   local ok
-  ok, reason = settlement.buildingMaterials(site, entry.plan)
+  ok, reason = settlement.buildingMaterials(site, entry, saveBuilding)
   if not ok then return false, reason end
   site, reason = settlement.survey(entry.plan, entry)
   if not site then return false, reason end
@@ -1866,10 +1871,11 @@ function settlement.buildShell(entry)
   saveBuilding(entry)
   jobs.plan({building = entry.id})
   status("building " .. entry.purpose)
-  if not buildBlueprint(site, houseCells(entry.plan), houseSpots(site, entry.plan), entry.plan.floorY) or
+  if not buildBlueprint(site, houseCells(entry.plan), houseSpots(site, entry.plan), entry.plan.floorY, entry.shellSupply) or
       not placeDoor(site, entry.plan) then return false, "building shell is unfinished" end
   if not verifyBuilding(site, entry.plan) then return false, "building shell could not be verified" end
   entry.state = "shell"
+  entry.shellSupply=nil
   saveBuilding(entry)
   jobs.checkpoint({phase = "building shell finished", building = entry.id})
   return true

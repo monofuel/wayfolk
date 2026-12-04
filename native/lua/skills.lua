@@ -3005,6 +3005,30 @@ function storage.placeFixture(site,cell)
   return placed
 end
 
+local function buildingReserve(item)
+  return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+end
+
+-- Inspect the exact ordinary slot again after walking and aiming.
+function storage.shellPlacement(supply)
+  local seen=inspectInventory()
+  if not seen or not seen.items then return false end
+  local slot=plainSlot(seen,supply.item)
+  if not slot then return false end
+  return {slot=slot,verify=function()
+    local fresh=inspectInventory()
+    if not fresh or not fresh.items or buildingReserve(supply.item)>supply.reserved then return false end
+    local ordinary,matched=0,false
+    for _,stack in ipairs(fresh.items) do
+      if stack.item==supply.item and stack.custom==false then
+        ordinary=ordinary+stack.count
+        if stack.slot==slot then matched=true end
+      end
+    end
+    return matched and ordinary>supply.held
+  end}
+end
+
 -- Yielding: materials for repairing one building furniture cell with `make`
 -- (the builder's absolute-count crafter). A chest uses the same receipt-safe
 -- stock reuse as furnishing, so only the plain, unreserved deficit is crafted.
@@ -3428,13 +3452,43 @@ function settlement.gradeBlocker(road,floor)
 end
 
 -- Structural blocks are separate from wood used for doors, furniture and scaffolds.
-function settlement.buildingMaterials(site,plan)
+function settlement.buildingMaterials(site,entry,saveBuilding)
+  local plan=entry.plan
   local needed=nativeMissingShellBlocks(plan,site.cells)
   local shell=plan.material or plan.planks
   if shell~=plan.planks then
-    local missing=math.max(0,needed-countItem('^'..shell..'$'))
-    if missing>0 then storage.fetch(storage.category(shell),'^'..shell..'$',missing) end
-    if countItem('^'..shell..'$')<needed then return false,'need '..math.max(0,needed-countItem('^'..shell..'$'))..' more shared '..shell..' for the building' end
+    if not tools.observe() then return false,'cannot inspect the carried building materials' end
+    local carried=crafting.plainCount(shell)
+    if not carried then return false,'ordinary building inventory is unavailable' end
+    local reserved=buildingReserve(shell)
+    local previous=entry.shellSupply
+    local held=math.min(carried,reserved)
+    if previous and previous.item==shell then
+      held=math.min(carried,reserved,previous.held+math.max(0,reserved-previous.reserved))
+    end
+    local supply={item=shell,reserved=reserved,held=held}
+    entry.shellSupply=supply
+    saveBuilding(entry)
+    local missing=math.max(0,needed-(carried-held))
+    if missing>0 then
+      local function reservationStillHolds()
+        return buildingReserve(shell)<=reserved
+      end
+      local function move(source,take,verify)
+        local ok,why=verify()
+        if not ok then return nil,why end
+        local _,error=storage.transfer(source,shell,'withdraw',take.count,take.slot,nil,true)
+        if error then return nil,error end
+        if not tools.observe() then return nil,'cannot confirm the withdrawn building materials' end
+        local now=crafting.plainCount(shell)
+        if not now or now<held then return nil,'the retained building supplies changed' end
+        return math.max(0,needed-(now-held))
+      end
+      local why
+      missing,why=storage.withdrawLoadedOrdinary(shell,missing,reserved-held,reservationStillHolds,move)
+      if missing==nil then return false,why end
+      if missing>0 then return false,why or ('need '..missing..' more ordinary '..shell..' for the building') end
+    end
   end
   local door=site:get(plan.doorX,plan.floorY+1,plan.doorZ)
   if not (door and door:match('_door$')) and countItem('^'..plan.door..'$')==0 then storage.fetch('wood','^'..plan.door..'$',1) end

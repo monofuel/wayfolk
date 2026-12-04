@@ -3659,52 +3659,20 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
   if deficit<=0 then return true end
   m.supplyAt=m.supplyAt or goalPoint()
   persist(request)
-  local supplies,reason=storage.loadedIngredients()
-  if not supplies then return false,reason end
   local reserved=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
-  local keep,connections=math.max(0,reserved-m.baseline),{}
-  for _,source in ipairs((supplies[item] or {}).chests or {}) do
-    if deficit<=0 then break end
-    local view
-    if approachContainer(source.x,source.y,source.z) then view,reason=inspectBlock(source.x,source.y,source.z)
-    else reason='cannot reach a chest containing '..crafting.label(item) end
-    if view and view.items then
-      local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
-      if first==nil then return false,why end
-      if first then
-        for _,s in ipairs(view.items) do
-          if s.item==item and type(s.custom)~='boolean' then return false,'building supply stack metadata is unavailable' end
-        end
-        local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(view.items,item,deficit,keep)
-        for _,take in ipairs(withdrawals) do
-          local function verify()
-            local current,why=inspectBlock(source.x,source.y,source.z)
-            if not current or not current.items then return false,why or 'the building chest is unavailable' end
-            local peer,old=current.chestPeer,view.chestPeer
-            if (peer==nil)~=(old==nil) or peer and (peer.x~=old.x or peer.y~=old.y or peer.z~=old.z) then
-              return false,'the building chest connection changed'
-            end
-            if math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))>reserved then
-              return false,'another accepted material reservation changed'
-            end
-            for _,stack in ipairs(current.items) do
-              if stack.slot==take.slot and stack.item==item and stack.custom==false and stack.count>=(take.held or 0)+take.count then
-                return true
-              end
-            end
-            return false,'the ordinary building stock changed'
-          end
-          local _,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',take.count,take.slot,
-            {id=request.id,before=m.fetched},nil,true,verify)
-          request.materials=load(request.id).materials;m=request.materials[item]
-          if why or memory.get('__transfer') then return false,why or 'the building supply transfer is still pending' end
-          deficit,why=shortfall()
-          if not deficit then return false,why end
-          if deficit<=0 then break end
-        end
-      end
-    end
+  local function reservationStillHolds()
+    return math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))<=reserved
   end
+  local function move(source,take,verify)
+    local _,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',take.count,take.slot,
+      {id=request.id,before=m.fetched},nil,true,verify)
+    request.materials=load(request.id).materials;m=request.materials[item]
+    if why or memory.get('__transfer') then return nil,why or 'the building supply transfer is still pending' end
+    return shortfall()
+  end
+  local reason
+  deficit,reason=storage.withdrawLoadedOrdinary(item,deficit,math.max(0,reserved-m.baseline),reservationStillHolds,move)
+  if deficit==nil then return false,reason end
   local p=m.supplyAt
   if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the original building supply approach is no longer reachable' end
   if deficit<=0 then return true end
@@ -4300,6 +4268,52 @@ function storage.loadedIngredients()
   local view,why=worldResult(query.craftIngredients())
   if not view then return nil,why end
   return nativeIngredientCensus(view.chests,me)
+end
+
+-- Yielding: acquire ordinary material from actual loaded inventories. The
+-- task owns its transfer and determines the remaining quantity from receipt.
+function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move)
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return nil,reason end
+  local connections={}
+  for _,source in ipairs((supplies[item] or {}).chests or {}) do
+    if deficit<=0 then break end
+    local view
+    if approachContainer(source.x,source.y,source.z) then view,reason=inspectBlock(source.x,source.y,source.z)
+    else reason='cannot reach a chest containing '..crafting.label(item) end
+    if view and view.items then
+      local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
+      if first==nil then return nil,why end
+      if first then
+        for _,s in ipairs(view.items) do
+          if s.item==item and type(s.custom)~='boolean' then return nil,'building supply stack metadata is unavailable' end
+        end
+        local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(view.items,item,deficit,keep)
+        for _,take in ipairs(withdrawals) do
+          local function verify()
+            local current,why=inspectBlock(source.x,source.y,source.z)
+            if not current or not current.items then return false,why or 'the building chest is unavailable' end
+            local peer,old=current.chestPeer,view.chestPeer
+            if (peer==nil)~=(old==nil) or peer and (peer.x~=old.x or peer.y~=old.y or peer.z~=old.z) then
+              return false,'the building chest connection changed'
+            end
+            if not reservationStillHolds() then return false,'another accepted material reservation changed' end
+            for _,stack in ipairs(current.items) do
+              if stack.slot==take.slot and stack.item==item and stack.custom==false and stack.count>=(take.held or 0)+take.count then
+                return true
+              end
+            end
+            return false,'the ordinary building stock changed'
+          end
+          local remaining,why=move(source,take,verify)
+          if remaining==nil then return nil,why end
+          deficit=remaining
+          if deficit<=0 then break end
+        end
+      end
+    end
+  end
+  return deficit,reason
 end
 
 function storage.furnaceFuelUnits(item)
