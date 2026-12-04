@@ -289,25 +289,31 @@ local function findTree(r,item,discover)
     if not checked[column] and not (r.avoidedTrees or {})[column] and goalSkills.searchInside(origin,p) then
       checked[column]=true
       local base,seen=p.y,inspectBlock(p.x,p.y,p.z)
-      local species=seen and seen.block
-      if species and species:match('_log$') and not species:match('^stripped_') and seen.axis=='y' then
+      local log=seen and seen.block
+      local species=log and nativeTreeSpecies(log)
+      if species and seen.axis=='y' then
         for _=1,6 do
           local below=inspectBlock(p.x,base-1,p.z)
-          if not below or below.block~=species or below.axis~='y' then break end
+          if not below or below.block~=log or below.axis~='y' then break end
           base=base-1
         end
         local soil=inspectBlock(p.x,base-1,p.z)
         if soil and nativeTreeRootSoil(soil.block) then
-          if not leaves[species] then leaves[species]=findBlocks(species:gsub('_log$','_leaves'),12) or {} end
+          if not leaves[species] then
+            leaves[species]={}
+            for _, foliage in ipairs(nativeTreeFoliage(log)) do
+              for _, leaf in ipairs(findBlocks(foliage,12) or {}) do table.insert(leaves[species],leaf) end
+            end
+          end
           local natural=false
           for _,leaf in ipairs(leaves[species]) do
             if math.abs(leaf.x-p.x)<=3 and math.abs(leaf.z-p.z)<=3 and leaf.y>=base+2 and leaf.y<=base+8 then natural=true;break end
           end
           if natural then
-            local tree,why=inspectTreeColumns(p.x,base,p.z,species,origin)
+            local tree,why=inspectTreeColumns(p.x,base,p.z,log,origin)
             if tree then
               for _,root in ipairs(tree.cells) do checked[root.x..','..root.z]=true end
-              phase(r,'working','Walking to a natural '..species:gsub('_log$','')..' tree.')
+              phase(r,'working','Walking to a natural '..species..' tree.')
               local lift
               lift,why=approachTree(tree)
               if lift then tree.lift=lift;r.tree=tree;save(r);return tree end

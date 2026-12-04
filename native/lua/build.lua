@@ -4034,21 +4034,10 @@ end
 forestry.maxRecords, forestry.replaceRadius = 32, 4
 forestry.scavengeTicks, forestry.recentTicks = 600, 6000
 
-function forestry.species(name)
-  if not name or name:match("^stripped_") then return nil end
-  return name:match("^(.+)_log$")
-end
-
 forestry.sapling=nativeSaplingFor
 
 local function carriedSaplings()
   return countItem("_sapling$") + countItem("^mangrove_propagule$")
-end
-
-local function treeLeaves(species, name)
-  if not name or not name:match("_leaves$") then return false end
-  return name == species .. "_leaves" or
-    (species == "oak" and (name == "azalea_leaves" or name == "flowering_azalea_leaves"))
 end
 
 local function protectedCell(x, z)
@@ -4131,7 +4120,7 @@ function forestry.inspect(x, y, z, pass)
   local site = Site.new()
   if not site:scan(x - 3, y - 3, z - 3, x + 4, y + 12, z + 4) then return nil, "tree survey is unavailable" end
   local name = site:get(x, y, z)
-  local species = forestry.species(name)
+  local species = nativeTreeSpecies(name)
   if not species then return nil, "not an unstripped log" end
   while y > site.bounds[2] + 1 and site:get(x, y - 1, z) == name do y = y - 1 end
   if site:get(x, y - 1, z) == name then return nil, "trunk base is out of view" end
@@ -4165,12 +4154,8 @@ function forestry.inspect(x, y, z, pass)
   if site:get(x, y + 2, z) ~= name then return nil, "trunk is too short" end
   local profile = nativeTreeProfile(tree,site.bounds,site.cells,name)
   if not profile then return nil, "the top of a trunk column is outside the surveyed blocks" end
-  local leaves = 0
-  for _, block in pairs(site.cells) do
-    if treeLeaves(species, block) then leaves = leaves + 1 end
-  end
   coroutine.yield()
-  if leaves < 4 then return nil, "no living canopy" end
+  if profile.leafCount < 4 then return nil, "no living canopy" end
   return {x=x,y=y,z=z,species=species,cells=profile.cells,height=profile.height,top=profile.top,logCount=profile.logCount}
 end
 

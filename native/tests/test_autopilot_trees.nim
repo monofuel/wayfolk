@@ -38,7 +38,7 @@ proc lua(code: string): string =
   doAssert not result.startsWith("error:"), result
 
 let selected = getEnv("WAYFOLK_TREE_CASE")
-for kind in ["raised", "finish", "too_tall", "occluded", "wide", "unknown_ground"]:
+for kind in ["raised", "finish", "too_tall", "occluded", "wide", "unknown_ground", "azalea"]:
   if selected != "" and selected != kind: continue
   doAssert setPolicy("Pilot", source) == ""
   step()
@@ -56,6 +56,7 @@ inspectInventory=function() return {items={{slot=0,item='stone',count=1,custom=f
  {slot=1,item='oak_log',count=have,custom=false,maxDamage=0,damage=0},
  {slot=2,item='oak_log',count=2,custom=true,maxDamage=0,damage=0}}} end
 findBlocks=function(pattern)
+ if fixture_kind=='azalea' and pattern=='oak_leaves' then return {} end
  if pattern:find('leaves',1,true) then return {{x=1,y=base+3,z=1}} end
  if fixture_kind=='finish' and have>=12 then return {} end -- upper logs hidden by leaves
  local out={}
@@ -93,6 +94,9 @@ mineAt=function(x,y,z)
  cut[key(x,y,z)]=true;cutCount=(cutCount or 0)+1;return true
 end
 collectDrops=function() have=10+(cutCount or 0);return true end
+if fixture_kind=='azalea' then
+ goalSkills.searchHop=function() return false,'The fixture has no other tree.' end
+end
 autopilotControl('goal',fixture_kind=='finish' and 'Collect two logs' or 'Collect four logs')
 on_goal(captured,'gather_wood',{items={{item='oak_log',count=fixture_kind=='finish' and 2 or 4}},malformed=0})
 """)

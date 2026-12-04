@@ -42,10 +42,30 @@ proc recordedCrown(L: PState, index: cint, defaultHeight = 1): TreeCrown =
 proc luaTreeProfile(L: PState): cint {.cdecl.} =
   ## Summarize actual independent column caps from either kind of host observation.
   var tree = L.recordedCrown(1)
-  if L.kind(2) == TTABLE and not tree.observeCrown(L.readBox(2, 3), L.toString(4)):
-    L.pushnil()
+  if L.kind(2) == TTABLE:
+    let
+      survey = L.readBox(2, 3)
+      log = L.toString(4)
+    if not tree.observeCrown(survey, log):
+      L.pushnil()
+      return 1
+    var profile = tree.profileCrown()
+    profile.leafCount = countCrownLeaves(survey, log)
+    L.pushRecord(profile)
   else:
     L.pushRecord(tree.profileCrown())
+  1
+
+proc luaTreeSpecies(L: PState): cint {.cdecl.} =
+  ## Identify a natural log from the observed vanilla block name.
+  let species = logSpecies(L.toString(1))
+  if species == "": L.pushnil()
+  else: L.pushstring(species)
+  1
+
+proc luaTreeFoliage(L: PState): cint {.cdecl.} =
+  ## Supply leaf names for the client adapter's real block observations.
+  L.pushRecord(treeFoliage(L.toString(1)))
   1
 
 proc luaTrunkCells(L: PState): cint {.cdecl.} =
@@ -78,6 +98,8 @@ proc luaRemainingTrunk(L: PState): cint {.cdecl.} =
 proc registerCrown*(L: PState) =
   ## Expose the same measured trunk profile and cut scope to both actor adapters.
   L.register("nativeTreeProfile", luaTreeProfile)
+  L.register("nativeTreeSpecies", luaTreeSpecies)
+  L.register("nativeTreeFoliage", luaTreeFoliage)
   L.register("nativeTrunkCells", luaTrunkCells)
   L.register("nativeTrunkBounds", luaTrunkBounds)
   L.register("nativeRemainingTrunk", luaRemainingTrunk)

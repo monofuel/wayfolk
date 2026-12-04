@@ -21,7 +21,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_bench_timber")
 @PrefixGameTestTemplate(false)
 public class BenchTimberTests {
-    private enum Scenario { AXE, ELEVATED, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT }
+    private enum Scenario { AXE, ELEVATED, AZALEA, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_axe")
     public static void privateBenchUsesNaturalTimberAndReplantsAfterReload(GameTestHelper h) {
@@ -31,6 +31,11 @@ public class BenchTimberTests {
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_elevated")
     public static void privateBenchReachesAnElevatedTreeBehindLeaves(GameTestHelper h) {
         request(h, Scenario.ELEVATED);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_azalea")
+    public static void privateBenchUsesAnAzaleaTreeAcrossReload(GameTestHelper h) {
+        request(h, Scenario.AZALEA);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_hand")
@@ -64,7 +69,10 @@ public class BenchTimberTests {
     }
 
     private static void request(GameTestHelper h, Scenario scenario) {
-        boolean elevated = scenario == Scenario.ELEVATED;
+        boolean azalea = scenario == Scenario.AZALEA;
+        boolean elevated = scenario == Scenario.ELEVATED || azalea;
+        var canopy = azalea ? Blocks.AZALEA_LEAVES : Blocks.OAK_LEAVES;
+        var screenLeaf = azalea ? Blocks.FLOWERING_AZALEA_LEAVES : canopy;
         boolean withAxe = scenario == Scenario.AXE || elevated;
         boolean namedAxe = scenario == Scenario.NAMED_AXE;
         boolean highTrunk = scenario == Scenario.HIGH_TRUNK;
@@ -83,9 +91,10 @@ public class BenchTimberTests {
             for (int x=9; x<=13; x++) for (int z=5; z<=9; z++) {
                 h.setBlock(new BlockPos(x, 1, z), Blocks.GRASS_BLOCK);
             }
-            h.setBlock(screen, Blocks.OAK_LEAVES);
+            h.setBlock(screen, screenLeaf);
         }
-        h.setBlock(root.below(), Blocks.GRASS_BLOCK);
+        var soil = azalea ? Blocks.ROOTED_DIRT : Blocks.GRASS_BLOCK;
+        h.setBlock(root.below(), soil);
         var dirtNorth = new BlockPos(8, 1, 6);
         var dirtSouth = new BlockPos(8, 1, 8);
         if (pillar) {
@@ -102,11 +111,11 @@ public class BenchTimberTests {
             h.getLevel().addFreshEntity(loose);
         }
         for (int y = 0; y < height; y++) h.setBlock(root.above(y), Blocks.OAK_LOG);
-        h.setBlock(root.above(height), Blocks.OAK_LEAVES);
-        h.setBlock(root.above(height - 1).north(), Blocks.OAK_LEAVES);
-        h.setBlock(root.above(height - 1).south(), Blocks.OAK_LEAVES);
-        h.setBlock(root.above(height - 1).east(), Blocks.OAK_LEAVES);
-        h.setBlock(root.above(height - 1).west(), Blocks.OAK_LEAVES);
+        h.setBlock(root.above(height), canopy);
+        h.setBlock(root.above(height - 1).north(), canopy);
+        h.setBlock(root.above(height - 1).south(), canopy);
+        h.setBlock(root.above(height - 1).east(), canopy);
+        h.setBlock(root.above(height - 1).west(), canopy);
         var delivery = new BlockPos(3, 1, 9);
         h.setBlock(delivery, Blocks.CHEST);
         NewOwnerWoodTests.label(h, delivery, "Drop Off");
@@ -115,6 +124,7 @@ public class BenchTimberTests {
         var owner = NewOwnerWoodTests.player(h, switch (scenario) {
             case AXE -> "BenchTimberCheck";
             case ELEVATED -> "BenchElevation";
+            case AZALEA -> "AzaleaBench";
             case HAND -> "BareHandBench";
             case NAMED_AXE -> "NamedAxeBench";
             case HIGH_TRUNK -> "HighTrunkBench";
@@ -337,9 +347,9 @@ public class BenchTimberTests {
             h.assertBlockPresent(Blocks.OAK_SAPLING, root);
             if (elevated) {
                 h.assertTrue(reachedHigherGround[0], "the bot never reached the raised approach");
-                h.assertTrue(h.getBlockState(screen).is(Blocks.OAK_LEAVES) || h.getBlockState(screen).isAir(),
+                h.assertTrue(h.getBlockState(screen).is(screenLeaf) || h.getBlockState(screen).isAir(),
                     "the approach changed the foliage to an unexpected block");
-                h.assertBlockPresent(Blocks.GRASS_BLOCK, root.below());
+                h.assertBlockPresent(soil, root.below());
             }
             for (int y = 1; y < height; y++) h.assertBlockPresent(Blocks.AIR, root.above(y));
             h.assertTrue((!withAxe || ItemStack.matches(inventory.getItem(1), named)) &&

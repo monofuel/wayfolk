@@ -38,6 +38,13 @@ proc logSpecies*(item: string): string =
     let species = item[0..^5]
     if species in NaturalTreeSpecies: return species
 
+proc treeFoliage*(log: string): seq[string] =
+  ## Azaleas grow oak trunks with two additional kinds of leaves.
+  let species = logSpecies(log)
+  if species == "": return
+  result = @[species & "_leaves"]
+  if species == "oak": result.add ["azalea_leaves", "flowering_azalea_leaves"]
+
 proc trunkFootprint*(base: TreeCell, log: string, neighbours: array[8, string]): TreeFootprint =
   ## Recognize one rooted column or a complete two-by-two from eight block observations.
   var
@@ -84,9 +91,8 @@ proc classifyTreeRay*(tree: TreeCrown, log: string, hit: TreeHit): TreeRay =
       for column in tree.columns:
         if cell.x == column.base.x and cell.z == column.base.z and cell.y <= column.top.get(tree.top):
           return trunkRay
-  let foliage = if log.endsWith("_log"): log[0..^5] & "_leaves" else: log
-  if hit.blockName == foliage and cell.y in (tree.base.y + 2)..(tree.top + 2) and
-      tree.nearRoots(cell.x, cell.z, 3):
+  if cell.y in (tree.base.y + 2)..(tree.top + 2) and
+      tree.nearRoots(cell.x, cell.z, 3) and hit.blockName in treeFoliage(log):
     return crownRay
   foreignRay
 

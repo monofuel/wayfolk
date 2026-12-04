@@ -715,7 +715,12 @@ public final class AutopilotClientRehearsal {
             } else if(stage==61) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("normal table menu craft: "+pilot.detail());
                 if(!pilot.phase().equals("done")) return;
-                check(count(Items.WOODEN_PICKAXE)==1 && count(Items.CRAFTING_TABLE)==1 && count(Items.OAK_LOG)==2 && count(Items.OAK_PLANKS)==3 && count(Items.STICK)==2,"3x3 output/old-stock/input conservation");
+                var table=pilot.view().workstation();
+                check(table!=null && MC.level.getBlockState(new BlockPos(table.x(),table.y(),table.z()))
+                    .is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE) && count(Items.CRAFTING_TABLE)==0,
+                    "the one crafted table must remain at the observed workstation");
+                check(count(Items.WOODEN_PICKAXE)==1 && count(Items.OAK_LOG)==2 && count(Items.OAK_PLANKS)==3 && count(Items.STICK)==2,
+                    "3x3 output/old-stock/input conservation");
                 finish();
             }
         } catch(Throwable e) { e.printStackTrace();fail(e.toString()); }
@@ -786,7 +791,7 @@ public final class AutopilotClientRehearsal {
     private static void finish() throws Exception {
         var p=Autopilot.INSTANCE;
         p.open();
-        Files.writeString(OUTPUT,"PASS remote VANILLA server / actual survival harvest3 / craft table1 / old2+new3-1=4 logs / subsequent actual 3x3 pickaxe1 leaves2logs+3planks+2sticks / custom2 retained / manual pause+disconnect+reconnect+explicit resume / exact target retained / control returned / "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"real configured model combined harvest+craft goal":"controlled interpretation only")+"\n"+p.view());
+        Files.writeString(OUTPUT,"PASS remote VANILLA server / actual survival harvest3 / craft table1 / old2+new3-1=4 logs / placed that table for actual 3x3 pickaxe1, leaving2logs+3planks+2sticks / custom2 retained / manual pause+disconnect+reconnect+explicit resume / exact target retained / control returned / "+(Boolean.getBoolean("wayfolk.autopilot.testModel")?"real configured model combined harvest+craft goal":"controlled interpretation only")+"\n"+p.view());
         stage=7;started=ticks;
     }
     @SubscribeEvent public static void rendered(TickEvent.RenderTickEvent event) {

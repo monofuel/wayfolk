@@ -9,7 +9,7 @@ type
     x*, y*, z*, top*: int
 
   CrownProfile* = object
-    top*, height*, logCount*: int
+    top*, height*, logCount*, leafCount*: int
     cells*: seq[ObservedTrunk]
 
 proc profileCrown*(tree: TreeCrown): CrownProfile =
@@ -35,6 +35,12 @@ proc observeCrown*(tree: var TreeCrown, survey: ObservedBox, log: string): bool 
     if top == y or top > survey.high.y: return false
     column.top = some(top - 1)
   true
+
+proc countCrownLeaves*(survey: ObservedBox, log: string): int =
+  ## Count the recognized foliage in the existing tree survey.
+  let foliage = treeFoliage(log)
+  for blockName in survey.blocks.values:
+    if blockName in foliage: inc result
 
 proc trunkCells*(tree: TreeCrown, topFirst: bool): seq[TreeCell] =
   ## Lay out the retained footprint without broadening it to other same-species logs.
