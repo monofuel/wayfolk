@@ -3117,9 +3117,6 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   return true
 end
 
-local GOAL_GROUND={grass_block=true,dirt=true,coarse_dirt=true,podzol=true,rooted_dirt=true,mycelium=true,moss_block=true,mud=true,
-  stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
-
 local function fieldStationGround(c,expected)
   if settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then return nil end
   for _,p in ipairs(players or {}) do
@@ -3128,8 +3125,8 @@ local function fieldStationGround(c,expected)
   local block=inspectBlock(c.x,c.y,c.z)
   local above=inspectBlock(c.x,c.y+1,c.z)
   local floor=inspectBlock(c.x,c.y-1,c.z)
-  if block and block.block==(expected or 'air') and above and above.block=='air' and
-      floor and GOAL_GROUND[floor.block] and floor.fluidAdjacent==false and not floor.fallingAbove then return floor.block end
+  return nativeFieldStationFloor(expected or 'air',block and block.block,above and above.block,
+    floor and floor.block,floor and floor.fluidAdjacent==false,floor and floor.fallingAbove)
 end
 
 local function findFieldStation(label,heldCell,bounds)
@@ -3177,7 +3174,7 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm)
   local placed=placeAt(site,c.x,c.y,c.z,'^'..item..'$',{slot=slot,belowOnly=true,verify=verify})
   local seen=inspectBlock(c.x,c.y,c.z)
   local count=tools.observe() and crafting.plainCount(item)
-  if placed and seen and seen.block==item and count==have-1 then return confirm() end
+  if placed and nativeWorkstationPlacement(item,seen and seen.block,have,count) then return confirm() end
   return false,'the field '..label..' placement is awaiting confirmation'
 end
 
@@ -3217,8 +3214,10 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
   if work.position or work.pending then
     local seen=inspectBlock(c.x,c.y,c.z)
     local have=tools.observe() and crafting.plainCount(item)
-    if seen and seen.block==item and (work.position or have==work.pending.before-1) then return confirm() end
-    if work.position or not seen or seen.block~='air' or have~=work.pending.before then
+    if work.position and seen and seen.block==item then return confirm() end
+    local checked=work.pending and nativeWorkstationPlacement(item,seen and seen.block,work.pending.before,have)
+    if checked then return confirm() end
+    if work.position or checked==nil then
       return false,'the retained field table cannot be confirmed'
     end
   end
@@ -3309,9 +3308,10 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
     if not work.furnace and station.pending then
       local seen=inspectBlock(c.x,c.y,c.z)
       local have=tools.observe() and crafting.plainCount('furnace')
-      if seen and seen.block=='furnace' and have==station.pending.before-1 then
+      local checked=nativeWorkstationPlacement('furnace',seen and seen.block,station.pending.before,have)
+      if checked then
         confirm()
-      elseif not seen or seen.block~='air' or have~=station.pending.before then
+      elseif checked==nil then
         return fail('the retained field furnace placement cannot be confirmed')
       end
     end
@@ -3412,7 +3412,7 @@ function goalSkills.structure(request,persist,provide)
       local protection=mining.protection(site,settlement.get())
       for dx=-1,w do for dz=-1,d do
         local ground=site:get(x+dx,y-1,z+dz)
-        local natural=GOAL_GROUND[ground or '']
+        local natural=nativeNaturalFieldGround(ground)
         if not mining.standable(site,x+dx,y,z+dz) or
             not natural or settlement.protectedBy(protection,{x0=x+dx,x1=x+dx,z0=z+dz,z1=z+dz}) then safe=false end
       end end

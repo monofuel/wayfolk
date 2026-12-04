@@ -829,12 +829,13 @@ station=function(r,item,depth)
   if pending then
     local view=inspectBlock(pending.x,pending.y,pending.z)
     local carried=plainInventory()
-    if view and carried and view.block==item and (carried[item] or 0)==pending.before-1 then
+    local checked=nativeWorkstationPlacement(item,view and view.block,pending.before,carried and (carried[item] or 0))
+    if checked then
       work.position={x=pending.x,y=pending.y,z=pending.z};work.pending=nil;save(r)
       if item=='crafting_table' then memory.set(item,work.position) end
       return work.position
     end
-    if not view or not carried or view.block~='air' or (carried[item] or 0)~=pending.before then return nil,'the workstation placement receipt changed' end
+    if checked==nil then return nil,'the workstation placement receipt changed' end
   end
   local x,y,z=math.floor(me.x),math.floor(me.y),math.floor(me.z)
   local site=Site.new()
@@ -863,7 +864,9 @@ station=function(r,item,depth)
   if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',{slot=slot}) then return nil,'the workstation placement is not confirmed' end
   local seen=inspectBlock(selected.x,selected.y,selected.z)
   carried=plainInventory()
-  if not seen or seen.block~=item or not carried or (carried[item] or 0)~=selected.before-1 then return nil,'the workstation world/inventory receipt is not confirmed' end
+  if not nativeWorkstationPlacement(item,seen and seen.block,selected.before,carried and (carried[item] or 0)) then
+    return nil,'the workstation world/inventory receipt is not confirmed'
+  end
   work.position={x=selected.x,y=selected.y,z=selected.z};work.pending=nil;save(r)
   if item=='crafting_table' then memory.set(item,work.position) end
   sneak(false);waitTicks(2);return work.position

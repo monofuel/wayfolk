@@ -50,6 +50,16 @@ type
     items*: seq[RequestedItem]
     unknown*, excessive*: seq[string]
 
+  WorkstationPlacement* = enum
+    wpUnknown, wpConfirmed, wpUnchanged
+
+proc workstationPlacement*(item, observedBlock: string, before, carried: int64): WorkstationPlacement =
+  ## Reconcile the same issued placement from both the block and ordinary item count.
+  if item.len == 0 or before <= 0 or carried < 0: return wpUnknown
+  if observedBlock == item and carried == before - 1: return wpConfirmed
+  if observedBlock == "air" and carried == before: return wpUnchanged
+  wpUnknown
+
 proc shortId(id: string): string =
   ## Remove only the vanilla namespace, as the Lua observation adapters do.
   if id.startsWith("minecraft:"): id[10..^1] else: id

@@ -89,6 +89,13 @@ assert(merges[1].sourceView == 1 and merges[1].sourceSlot == 0)
 assert(merges[1].targetView == 2 and merges[1].targetSlot == 5)
 assert(#nativeFoodMergeCandidates({{slots={[0]=food(0,'bread',12,false),
   [1]=food(1,'bread',54,false)}}}) == 0)
+assert(nativeWorkstationPlacement('crafting_table','crafting_table',2,1) == true)
+assert(nativeWorkstationPlacement('furnace','air',1,1) == false)
+assert(nativeWorkstationPlacement('furnace','furnace',1,1) == nil)
+assert(nativeWorkstationPlacement('crafting_table','air',1,nil) == nil)
+assert(nativeFieldStationFloor('air','air','air','stone',true,false) == 'stone')
+assert(nativeFieldStationFloor('air','air','air','stone',false,false) == nil)
+assert(nativeFieldStationFloor('air','water','air','dirt',true,false) == nil)
 
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}

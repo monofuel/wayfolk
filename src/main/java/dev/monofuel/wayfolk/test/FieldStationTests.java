@@ -74,6 +74,7 @@ public class FieldStationTests {
         var metals = new BlockPos(4, 1, 5);
         h.setBlock(delivery, Blocks.CHEST);
         if (sharedMetal) {
+            NewOwnerWoodTests.label(h, delivery, "Tools");
             h.setBlock(metals, Blocks.CHEST);
             var stock = (net.minecraft.world.Container) h.getBlockEntity(metals);
             stock.setItem(0, new ItemStack(Items.RAW_IRON, 2));
@@ -103,14 +104,20 @@ public class FieldStationTests {
             : "Make one iron pickaxe and put it in shared storage.";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                assert(options.craft_items)
-                on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=%d}}})
-              else return normalDecide(key,instructions,options) end
+            local normalUpdate=update
+            local nextTurn
+            agentTurn=function(key,_,_,actions)
+              assert(actions.craft_items)
+              nextTurn=key
               return true
+            end
+            function update()
+              if nextTurn then
+                local key=nextTurn;nextTurn=nil
+                on_agent_action(key,'craft_items',{items={{item='iron_pickaxe',count=%d}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
             end
             """.formatted(goal));
         var folk = Folks.get(name);
@@ -271,7 +278,8 @@ public class FieldStationTests {
             }
             if (sharedMetal) {
                 h.assertTrue(WayfolkTests.stored(h, metals, Items.RAW_IRON) == 0 &&
-                    WayfolkTests.stored(h, metals, Items.COAL) == 0 && WayfolkTests.stored(h, metals, Items.IRON_INGOT) == 0,
+                    WayfolkTests.stored(h, metals, Items.COAL) == 0 && WayfolkTests.stored(h, metals, Items.IRON_INGOT) == 0 &&
+                    WayfolkTests.stored(h, metals, Items.IRON_PICKAXE) == 0,
                     "shared-input field preparation did not conserve the original output route");
             }
             h.assertTrue("true".equals(WayfolkTests.lua(name, """

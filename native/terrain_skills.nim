@@ -92,6 +92,18 @@ type ScaffoldStand* = object
 
 const ScaffoldSoils = ["dirt", "grass_block", "coarse_dirt", "rooted_dirt", "podzol", "mycelium"]
 
+proc naturalFieldGround*(name: string): bool =
+  ## Recognize the natural soil and stone previously used for field placement.
+  name in ScaffoldSoils or name in ["moss_block", "mud", "stone", "deepslate", "granite",
+    "diorite", "andesite", "tuff"]
+
+proc fieldStationFloor*(expected, blockName, above, floor: string, dry, falling: bool): string =
+  ## Confirm the same floor and headroom from the server's actual cell observations.
+  if blockName == expected and above == "air" and floor.naturalFieldGround() and dry and not falling:
+    floor
+  else:
+    ""
+
 proc scaffoldSoil*(blockName: string): bool =
   ## Identify the ordinary soils used by companion tree scaffolds.
   blockName in ScaffoldSoils

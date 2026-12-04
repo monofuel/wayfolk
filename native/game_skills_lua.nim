@@ -565,6 +565,26 @@ proc luaFoodMergeCandidates(L: PState): cint {.cdecl.} =
     L.seti(-2, i + 1)
   1
 
+proc luaWorkstationPlacement(L: PState): cint {.cdecl.} =
+  ## Distinguish a confirmed edit, an unchanged site, and an uncertain receipt.
+  case workstationPlacement(L.toString(1), L.toString(2), L.toInt(3, -1), L.toInt(4, -1))
+  of wpUnknown: L.pushnil()
+  of wpConfirmed: L.pushbool(true)
+  of wpUnchanged: L.pushbool(false)
+  1
+
+proc luaNaturalFieldGround(L: PState): cint {.cdecl.} =
+  ## Check the natural support material without changing any block.
+  L.pushbool(naturalFieldGround(L.toString(1)))
+  1
+
+proc luaFieldStationFloor(L: PState): cint {.cdecl.} =
+  ## Resolve the dry, clear workstation floor from the observed block names.
+  let floor = fieldStationFloor(L.toString(1), L.toString(2), L.toString(3), L.toString(4),
+    L.toBool(5), L.toBool(6))
+  if floor == "": L.pushnil() else: L.pushstring(floor)
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -600,4 +620,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeStorageGroups", luaStorageGroups)
   L.register("nativeClosestStorageGroup", luaClosestStorageGroup)
   L.register("nativeFoodMergeCandidates", luaFoodMergeCandidates)
+  L.register("nativeWorkstationPlacement", luaWorkstationPlacement)
+  L.register("nativeNaturalFieldGround", luaNaturalFieldGround)
+  L.register("nativeFieldStationFloor", luaFieldStationFloor)
   L.register("chooseHomesteadChore", luaHomesteadChore)
