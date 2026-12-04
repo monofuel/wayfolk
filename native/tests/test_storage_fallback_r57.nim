@@ -24,9 +24,20 @@ memory.set('storage_expansion_blocked',nil)
 memory.set('settlement',{schema=1,buildings={home={footprint={x0=0,x1=5,z0=0,z1=5}},remote={footprint={x0=40,x1=45,z0=0,z1=5}}},roads={}})
 A={x=1,y=64,z=1};B={x=3,y=64,z=1};C={x=41,y=64,z=1}
 memory.set('storage',{food={A,B}})
+loaded={A,B}
 storage.capacityObserved=nil
 inventory={{item='wheat',count=8,slot=0},{item='diamond',count=2,slot=1,customName='kept'}}
 carried=8;stored=0;capacityB=20;visits={};inspections=0;unavailable=false
+inspectInventory=function()
+ return {items={{item='wheat',count=carried,slot=0,custom=false},{item='diamond',count=2,slot=1,custom=true}}}
+end
+storage.loadedDestinations=function()
+ local result={}
+ for _,chest in ipairs(loaded) do
+  result[#result+1]={x=chest.x,y=chest.y,z=chest.z,labels={'Food & Seeds'}}
+ end
+ return result
+end
 countItem=function(pattern) if ('wheat'):match(pattern) then return carried end; return 0 end
 approachContainer=function(x) visits[#visits+1]=x; return true end
 jobs.checkpoint=function() end
@@ -36,7 +47,7 @@ inspectBlock=function(x) inspections=inspections+1;if unavailable then return ni
 interactBlock=function(kind,x,y,z,args)
  assert(kind=='transfer' and args.direction=='deposit' and args.item=='wheat')
  local moved=x==B.x and math.min(args.count,carried,capacityB) or 0
- carried=carried-moved;stored=stored+moved;capacityB=capacityB-moved
+ carried=carried-moved;stored=stored+moved;capacityB=capacityB-moved;inventory[1].count=carried
  return {moved=moved}
 end
 storage.expand=function() error('unexpected capacity construction') end
@@ -53,7 +64,7 @@ proc scenario(name,prepare,run,check:string) =
   doAssert lua("return inventory[2].count==2 and inventory[2].customName=='kept' and memory.get('other_receipt').id==78 and memory.get('other_receipt').status=='parked' and memory.get('__transfer')==nil")=="true",name&": isolation/custody changed"
   echo "PASS ",name
 scenario("unhoused sentinel is not proven locality",
-  "memory.set('settlement',{schema=1,buildings={},roads={}});B={x=41,y=64,z=1};memory.set('storage',{food={A,B}})",
+  "memory.set('settlement',{schema=1,buildings={},roads={}});B={x=41,y=64,z=1};loaded={A,B};memory.set('storage',{food={A,B}})",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food','unknown-location sentinel hid full source pressure')")
 if paramCount()>0 and paramStr(1)=="--unknown-only":
@@ -79,10 +90,10 @@ scenario("incomplete observation remains pending","unavailable=true",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food')")
 scenario("known-full other building remains pending",
-  "memory.set('storage',{food={A,B,C}});storage.observeCapacity('food',C,full())",
+  "loaded={A,B,C};memory.set('storage',{food={A,B,C}});storage.observeCapacity('food',C,full())",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food' and memory.get('storage_capacity_sources').food.x==41)")
-scenario("ordinary success needs no new capacity observation","memory.set('storage',{food={B}})",
+scenario("ordinary success needs no new capacity observation","loaded={B};memory.set('storage',{food={B}})",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and inspections==0 and not storage.pendingCategory())")
 policy.shutdown()
