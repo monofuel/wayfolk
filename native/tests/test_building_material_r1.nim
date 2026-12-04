@@ -61,4 +61,16 @@ doAssert lua("""
   site[high]=nil
   return not nativeHouseComplete(plan,site) and nativeHouseInside(plan,-4,-5)
 """)=="true"
+doAssert lua("""
+  local site={}
+  for x=-1,1 do for z=0,1 do site[x..',64,'..z]='dirt' end end
+  site['0,66,0']='cobblestone'
+  local path=nativeBuildingFloorPath(site,-1,0,1,0,64)
+  assert(path and #path==4 and path[1].x==-1 and path[1].z==1 and path[4].x==1 and path[4].z==0)
+  local here=nativeBuildingFloorPath(site,-1,0,-1,0,64)
+  assert(here and #here==0)
+  site['0,64,1']=nil
+  return not nativeBuildingFloorPath(site,-1,0,1,0,64)
+    and not nativeBuildingFloorPath(site,-1,0,2,0,64)
+""")=="true"
 policy.shutdown()

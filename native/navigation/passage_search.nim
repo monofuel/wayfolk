@@ -1,10 +1,13 @@
 ## Reach and rank standing cells from an observed Minecraft volume.
 
 import
-  std/[algorithm, math, options, sets],
+  std/[algorithm, math, options, sets, tables],
   ../terrain_skills
 
 type
+  FloorStep* = object
+    x*, z*: int
+
   PassageCell* = object
     cell*: TerrainCell
     steps*: int
@@ -19,6 +22,31 @@ type
     lower*, score*: float
 
 const Directions = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+
+proc shortestFloorPath*(start, target: FloorStep,
+    open: proc(step: FloorStep): bool): Option[seq[FloorStep]] =
+  ## Trace the shortest supported level route. An empty path means already at the target.
+  if not open(target): return
+  var
+    previous: Table[FloorStep, FloorStep]
+    queue = @[start]
+    head = 0
+  previous[start] = start
+  while head < queue.len:
+    var current = queue[head]
+    inc head
+    if current == target:
+      var path: seq[FloorStep]
+      while current != start:
+        path.add current
+        current = previous[current]
+      path.reverse()
+      return some(path)
+    for (dx, dz) in Directions:
+      let next = FloorStep(x: current.x + dx, z: current.z + dz)
+      if next in previous or not open(next): continue
+      previous[next] = current
+      queue.add next
 
 proc passageKey*(cell: TerrainCell): string =
   ## Keep the existing coordinate-key format used by the game adapter.

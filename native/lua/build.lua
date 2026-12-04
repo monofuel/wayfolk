@@ -239,39 +239,9 @@ local function nextLayer(site, cells)
 end
 
 local function walkSite(site, x, z, floorY)
-  local sx, sz = math.floor(me.x), math.floor(me.z)
-  local tx, tz = math.floor(x), math.floor(z)
-  local function key(cx, cz) return cx .. "," .. cz end
-  local function open(cx, cz)
-    return site:solid(cx, floorY, cz) and
-      passableName(site:get(cx, floorY + 1, cz) or "air") and
-      passableName(site:get(cx, floorY + 2, cz) or "air")
-  end
-  if not open(tx, tz) then return false end
-  local start = {x = sx, z = sz}
-  local prev = {[key(sx, sz)] = false}
-  local queue, head, goal = {start}, 1, nil
-  while head <= #queue do
-    local c = queue[head]
-    head = head + 1
-    if c.x == tx and c.z == tz then goal = c break end
-    for _, d in ipairs({{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) do
-      local nx, nz = c.x + d[1], c.z + d[2]
-      local k = key(nx, nz)
-      if prev[k] == nil and open(nx, nz) then
-        prev[k] = c
-        queue[#queue + 1] = {x = nx, z = nz}
-      end
-    end
-  end
-  if not goal then return false end
-  local path = {}
-  while goal ~= start do
-    path[#path + 1] = goal
-    goal = prev[key(goal.x, goal.z)]
-  end
-  for i = #path, 1, -1 do
-    local p = path[i]
+  local path=nativeBuildingFloorPath(site.cells,math.floor(me.x),math.floor(me.z),math.floor(x),math.floor(z),floorY)
+  if not path then return false end
+  for _,p in ipairs(path) do
     if not goTo(p.x + 0.5, p.z + 0.5, 0.15, 100, floorY + 1) then return false end
   end
   return goTo(x, z, 0.15, 100, floorY + 1)

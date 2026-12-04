@@ -1,9 +1,10 @@
 ## Present typed house plans and observed shell geometry to the placement adapter.
 
 import
-  std/[options, sets],
+  std/[options, sets, tables],
   ../[lua53, lua_fields, terrain_skills],
   ../terrain_skills/lua_box,
+  ../navigation/passage_search,
   ./[blueprint, building]
 
 proc footprint(L: PState, index: cint): Footprint =
@@ -97,6 +98,20 @@ proc luaPendingLayer(L: PState): cint {.cdecl.} =
   L.pushRecord(pendingLayer(L.readSparseCells(1), L.cells(2)))
   1
 
+proc luaBuildingFloorPath(L: PState): cint {.cdecl.} =
+  ## Use only filled supports and observed headroom in the current building scan.
+  let blocks = L.readSparseCells(1)
+  let start = FloorStep(x: L.toInt(2).int, z: L.toInt(3).int)
+  let target = FloorStep(x: L.toInt(4).int, z: L.toInt(5).int)
+  let floorY = L.toInt(6).int
+  let path = shortestFloorPath(start, target, proc(step: FloorStep): bool =
+    blocks.blueprintSolid((step.x, floorY, step.z)) and
+      blocks.getOrDefault((step.x, floorY + 1, step.z), "air").passableBody and
+      blocks.getOrDefault((step.x, floorY + 2, step.z), "air").passableBody)
+  if path.isSome: L.pushRecord(path.get())
+  else: L.pushnil()
+  1
+
 proc luaBestShellStand(L: PState): cint {.cdecl.} =
   ## Compare a group of candidate stances without a Lua crossing for each placement ray.
   let
@@ -139,4 +154,5 @@ proc registerBuilding*(L: PState) =
   L.register("nativeNaturalBuildingFloor", luaNaturalFloor)
   L.register("nativeHouseComplete", luaShellComplete)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
+  L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)
