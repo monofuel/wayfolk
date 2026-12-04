@@ -3426,6 +3426,17 @@ function goalSkills.structure(request,persist,provide)
     request.structurePlan=plan;persist(request)
   end
   local plan=request.structurePlan
+  local function confirmPlacement(cell,observed,have,allowUnchanged)
+    local result=nativeWorkstationPlacement(material,observed.block,cell.before,have)
+    if result==true then
+      cell.placed,cell.before=true,nil
+      plan.placed=plan.placed+1
+    elseif result==false and allowUnchanged then
+      cell.before=nil
+    else return false end
+    persist(request)
+    return true
+  end
   -- Settle a previously sent placement before fetching more material: an
   -- extra withdrawal would invalidate its before/after custody comparison.
   for _,c in ipairs(plan.cells) do
@@ -3433,10 +3444,7 @@ function goalSkills.structure(request,persist,provide)
       local have=count()
       local seen=inspectBlock(c.x,c.y,c.z)
       if not seen or not have then return false,'the unfinished placement cannot be observed' end
-      if seen.block==material and have==c.before-1 then
-        c.placed,c.before=true,nil;plan.placed=plan.placed+1;persist(request)
-      elseif seen.block=='air' and have==c.before then c.before=nil;persist(request)
-      else return false,'the unfinished placement changed; its material receipt is retained' end
+      if not confirmPlacement(c,seen,have,true) then return false,'the unfinished placement changed; its material receipt is retained' end
     end
   end
   local supplied,why=provide(material,#plan.cells-plan.placed)
@@ -3449,26 +3457,13 @@ function goalSkills.structure(request,persist,provide)
       if not have then return false,why end
       local seen=inspectBlock(c.x,c.y,c.z)
       if not seen then return false,'the next structure cell is unavailable' end
-      if c.before then
-        if seen.block==material and have==c.before-1 then
-          c.placed,c.before=true,nil;plan.placed=plan.placed+1;persist(request)
-        elseif seen.block=='air' and have==c.before then c.before=nil;persist(request)
-        else return false,'the unfinished placement changed; its material receipt is retained' end
+      if c.before and not confirmPlacement(c,seen,have,true) then
+        return false,'the unfinished placement changed; its material receipt is retained'
       end
       if not c.placed then
         if seen.block~='air' then return false,'the planned structure cell is now occupied' end
-        local spots={}
-        -- Confirmed lower layers can become ordinary one-step walking
-        -- supports. Do not assume an unreached ledge or synthesize scaffolds.
-        local b=plan.bounds
-        for y=b[2]+1,b[5]-1 do
-          for x=b[1],b[4] do for z=b[3],b[6] do
-            if mining.standable(site,x,y,z) and not bodyOverlaps(x+.5,y,z+.5,c.x,c.y,c.z) and
-                placementFrom(site,x+.5,y+1.27,z+.5,c.x,c.y,c.z,nil,true) then spots[#spots+1]={x=x+.5,y=y,z=z+.5} end
-          end end
-          coroutine.yield()
-        end
-        table.sort(spots,function(a,b) return (a.x-me.x)^2+(a.y-me.y)^2+(a.z-me.z)^2<(b.x-me.x)^2+(b.y-me.y)^2+(b.z-me.z)^2 end)
+        local spots=nativeStructureStances(plan.bounds,site.cells,c,me,1.27,REACH)
+        coroutine.yield()
         local reached=false
         for _,s in ipairs(spots) do
           if goTo(s.x,s.z,.2,180,nil,s.y) and
@@ -3493,10 +3488,9 @@ function goalSkills.structure(request,persist,provide)
         local ok=placeAt(site,c.x,c.y,c.z,'^'..material..'$',options)
         local observed=inspectBlock(c.x,c.y,c.z)
         local after=count()
-        if not ok or not observed or observed.block~=material or after~=c.before-1 then
+        if not ok or not observed or not after or not confirmPlacement(c,observed,after,false) then
           return false,'Minecraft has not confirmed the next structure block and its material consumption'
         end
-        c.placed,c.before=true,nil;plan.placed=plan.placed+1;persist(request)
         jobs.checkpoint({phase='building requested '..request.structure.shape,placed=plan.placed,total=#plan.cells})
       end
       site:set(c.x,c.y,c.z,material)

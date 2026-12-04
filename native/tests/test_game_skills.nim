@@ -440,6 +440,16 @@ local surplus, remaining = nativeOrdinaryWithdrawals({{item='cobblestone',slot=2
   'cobblestone',3,keep)
 assert(#surplus==1 and surplus[1].count==3 and surplus[1].held==2 and remaining==0)
 assert(nativeStructureSupply({baseline=4,fetched=3,mined=7,used=2},10)==6)
+local structureGround={}
+for x=-2,2 do for z=-2,2 do structureGround[x..',63,'..z]='grass_block' end end
+structureGround['1,64,0']='water'
+local stances=nativeStructureStances({-2,63,-2,2,67,2},structureGround,
+  {x=0,y=64,z=0},{x=-0.5,y=64,z=0.5},1.27,4.5)
+assert(#stances>0 and stances[1].x==-0.5 and stances[1].y==64 and stances[1].z==0.5)
+for _,stand in ipairs(stances) do
+  assert(not bodyOverlaps(stand.x,stand.y,stand.z,0,64,0))
+  assert(stand.x~=1.5 or stand.z~=0.5)
+end
 assert(nativeQuantityLabel('minecraft:shears',1)=='a pair of shears')
 assert(nativeQuantityLabel('minecraft:shears',2)=='2 pairs of shears')
 local result,blocker,outcome = nativeCraftOutcome({

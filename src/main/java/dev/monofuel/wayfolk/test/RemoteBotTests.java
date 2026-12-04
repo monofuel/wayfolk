@@ -204,6 +204,92 @@ public class RemoteBotTests {
         });
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 3500, batch = "remote_structure")
+    public static void submittedLuaBuildsTheWholePyramidUsingLoadedStock(GameTestHelper helper) throws Exception {
+        WayfolkTests.floor(helper);
+        var server = helper.getLevel().getServer();
+        var source = new BlockPos(3, 1, 5);
+        helper.setBlock(source, Blocks.CHEST);
+        var supplies = (Container) helper.getBlockEntity(source);
+        supplies.setItem(0, new ItemStack(Items.COBBLESTONE, 35));
+        var named = new ItemStack(Items.COBBLESTONE, 2);
+        named.setHoverName(Component.literal("Keep these stones"));
+        supplies.setItem(1, named.copy());
+
+        String builder = "RemoteBuilder";
+        String token = UUID.randomUUID().toString();
+        int port;
+        try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+            port = socket.getLocalPort();
+        }
+        Path root = server.getWorldPath(LevelResource.ROOT);
+        Files.createDirectories(root);
+        var botTokens = new JsonObject();
+        botTokens.addProperty(builder, token);
+        var configuration = new JsonObject();
+        configuration.addProperty("port", port);
+        configuration.add("bots", botTokens);
+        Files.writeString(root.resolve("wayfolk-remote.json"), configuration.toString());
+        RemoteBots.start(server);
+        var folk = Folks.get(builder);
+        helper.assertTrue(folk != null, "remote builder did not spawn");
+        var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(4, 1, 8)));
+        folk.teleportTo(helper.getLevel(), start.x, start.y, start.z, 0, 0);
+        folk.getInventory().setItem(0, new ItemStack(Items.COBBLESTONE, 3));
+        var at = helper.absolutePos(new BlockPos(7, 1, 8));
+        var result = CompletableFuture.supplyAsync(() -> {
+            try {
+                var controller = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+                var job = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port
+                    + "/v1/bots/" + builder + "/jobs/00000000000000000000000000000018");
+                String program = "local built = build_structure('pyramid', 5, 3, 5, 'cobblestone', %d, %d, %d); return built.ok"
+                    .formatted(at.getX(), at.getY(), at.getZ());
+                var admitted = request(controller, job, "PUT", token, program);
+                require(admitted.statusCode() == 202, "remote building task was not admitted: " + admitted.body());
+                var completed = terminal(controller, job, token);
+                var reconnect = request(controller, job, "PUT", token, program);
+                require(reconnect.statusCode() == 200 && completed.equals(JsonParser.parseString(reconnect.body())),
+                    "reconnect changed the original structure receipt");
+                return completed;
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        helper.onEachTick(() -> {
+            if (!result.isDone()) {
+                try {
+                    Thread.sleep(12);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                return;
+            }
+            try {
+                var reply = result.join();
+                helper.assertTrue("done".equals(reply.get("state").getAsString()), reply.toString());
+                var built = reply.getAsJsonArray("results").get(0).getAsJsonObject();
+                helper.assertTrue(built.get("ok").getAsBoolean() && built.get("placed").getAsInt() == 35
+                    && built.get("needed").getAsInt() == 35, "the remote receipt disagrees with the original geometry");
+                for (int layer = 0; layer < 3; layer++) {
+                    for (int x = 8; x <= 14; x++) {
+                        for (int z = 5; z <= 11; z++) {
+                            boolean expected = x >= 9 + layer && x <= 13 - layer && z >= 6 + layer && z <= 10 - layer;
+                            helper.assertBlockPresent(expected ? Blocks.COBBLESTONE : Blocks.AIR, new BlockPos(x, 1 + layer, z));
+                        }
+                    }
+                }
+                helper.assertTrue(supplies.getItem(0).isEmpty() && ItemStack.matches(supplies.getItem(1), named)
+                    && WayfolkTests.count(builder, Items.COBBLESTONE) == 3,
+                    "building used custom or prior carried stock instead of exactly 35 loaded materials");
+                helper.succeed();
+            } finally {
+                RemoteBots.stop();
+                Folks.despawn(server, builder);
+            }
+        });
+    }
+
     private static JsonObject mineAtBoundSite(String miner, String goal, int port, String token) throws Exception {
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         URI endpoint = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port

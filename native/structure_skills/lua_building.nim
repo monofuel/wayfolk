@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, structure_skills, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
-  ./[blueprint, building, road_materials, survey]
+  ./[blueprint, building, placement, road_materials, survey]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -222,6 +222,12 @@ proc luaRoadNeed(L: PState): cint {.cdecl.} =
   L.pushRecord(roadNeed(read, L.toString(3)))
   1
 
+proc luaStructureStances(L: PState): cint {.cdecl.} =
+  ## Plan from the observed box without driving or updating the player's position.
+  let actor = Feet(x: L.numberField(4, "x"), y: L.numberField(4, "y"), z: L.numberField(4, "z"))
+  L.pushRecord(structureStances(L.readBox(1, 2), actor, L.surveyedCell(3), L.toNumber(5), L.toNumber(6)))
+  1
+
 proc registerBuilding*(L: PState) =
   ## Expose building geometry without moving or placing from the native planner.
   L.register("nativeHousePlan", luaHousePlan)
@@ -241,3 +247,4 @@ proc registerBuilding*(L: PState) =
   L.register("nativePendingBuildingLayer", luaPendingLayer)
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)
+  L.register("nativeStructureStances", luaStructureStances)
