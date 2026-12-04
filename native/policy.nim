@@ -1449,21 +1449,26 @@ proc discardChatObservations() =
   chatObservations.setLen(0)
   devResults.clear()
 
+proc observedActor(folk: Folk): ActorSnapshot =
+  ## Take a typed position and inventory snapshot from the current world buffer.
+  result.position = some(ActorPosition(x: some(world.read[:float64](folk.slot + FolkPosX)),
+    y: some(world.read[:float64](folk.slot + FolkPosY)), z: some(world.read[:float64](folk.slot + FolkPosZ))))
+  for slot in 0..<InventorySize:
+    let offset = folk.slot + FolkInventory + slot * 8
+    let count = world.read[:int32](offset + 4)
+    if count > 0:
+      result.inventory.add ActorInventoryEntry(slot: some(slot),
+        item: itemNames.shortName(world.read[:int32](offset)), count: count)
+
 proc devInspect*(folkName, name, arguments: string): int =
   if chatObservations.len >= 64: raise newException(ValueError, "observation queue full")
   if folkName notin folkByName or world == nil: raise newException(ValueError, "no current folk snapshot")
   let folk = folkByName[folkName]
   if folk.slot == 0: raise newException(ValueError, "no current folk snapshot")
-  var inventory = newJArray()
-  for i in 0..<InventorySize:
-    let count = world.read[:int32](folk.slot+FolkInventory+i*8+4)
-    if count > 0:
-      inventory.add %*{"slot":i,"item":itemNames.shortName(world.read[:int32](folk.slot+FolkInventory+i*8)),"count":count}
-  let position = %*{"x":world.read[:float64](folk.slot+FolkPosX),"y":world.read[:float64](folk.slot+FolkPosY),"z":world.read[:float64](folk.slot+FolkPosZ)}
   dec devSequence
   let request = ToolRequest(id:devSequence, folk:folkName, name:name, arguments:arguments,
     generation:generation, deadline:getMonoTime().ticks+10_000_000_000)
-  let observation = beginObservation(request, folk.memory, inventory, position, tickNow)
+  let observation = beginObservation(request, folk.memory, observedActor(folk), tickNow)
   if observation.queries.len == 0: devResults[request.id] = finishObservation(observation, tickNow)
   else: chatObservations.add observation
   request.id
@@ -1522,13 +1527,7 @@ proc processChatTools() =
         folk.actionCalls.add request
         continue
       if world==nil or folk.slot==0: raise newException(ValueError,"a current world snapshot is unavailable")
-      var inventory=newJArray()
-      for i in 0..<InventorySize:
-        let count=world.read[:int32](folk.slot+FolkInventory+i*8+4)
-        if count>0:
-          inventory.add %*{"slot":i,"item":itemNames.shortName(world.read[:int32](folk.slot+FolkInventory+i*8)),"count":count}
-      let position= %*{"x":world.read[:float64](folk.slot+FolkPosX),"y":world.read[:float64](folk.slot+FolkPosY),"z":world.read[:float64](folk.slot+FolkPosZ)}
-      let observation=beginObservation(request,folk.memory,inventory,position,tickNow)
+      let observation=beginObservation(request,folk.memory,observedActor(folk),tickNow)
       if observation.queries.len==0: chattools.respond(request,finishObservation(observation,tickNow))
       else: chatObservations.add observation
     except CatchableError as error:

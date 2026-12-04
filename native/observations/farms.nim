@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   jsony,
-  queries
+  lua_lists, queries
 
 type
   FarmPlot = object
@@ -13,11 +13,11 @@ type
     x, y, z: Option[int]
 
   CanePatch = object
-    cells: seq[CaneRoot]
+    cells: LuaList[CaneRoot]
 
   FarmMemory* = object
     farm: Option[FarmPlot]
-    farm_plots: seq[FarmPlot]
+    farm_plots: LuaList[FarmPlot]
     sugar_cane_patch: Option[CanePatch]
 
   CropBlock* = object
@@ -51,7 +51,7 @@ type
 
 proc farmRead*(memory: FarmMemory): FarmRead =
   ## Request the wheat footprint and three blocks per recorded cane stalk.
-  var plots = memory.farm_plots
+  var plots = seq[FarmPlot](memory.farm_plots)
   if plots.len > 2: raise newException(ValueError, "too many remembered farm plots")
   if memory.farm.isSome: plots.insert(memory.farm.get())
   result.wheatPlots = plots.len
@@ -68,7 +68,7 @@ proc farmRead*(memory: FarmMemory): FarmRead =
       for z in z0..z1:
         result.positions.add BlockPosition(x: x, y: level + 1, z: z)
   result.wheatCells = result.positions.len
-  let cells = memory.sugar_cane_patch.get(CanePatch()).cells
+  let cells = seq[CaneRoot](memory.sugar_cane_patch.get(CanePatch()).cells)
   if cells.len > 16: raise newException(ValueError, "cane patch exceeds the bounded observation area")
   for root in cells:
     if root.x.isNone or root.y.isNone or root.z.isNone:

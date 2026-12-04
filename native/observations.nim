@@ -2,9 +2,9 @@ import
   std/[json, options, sequtils, sets, strutils, tables],
   jsony,
   chattools,
-  observations/[arguments, farms, loaded_chests, queries, recipes, villagers]
+  observations/[actor_status, arguments, farms, loaded_chests, queries, recipes, villagers]
 
-export queries
+export actor_status, queries
 
 type
   Observation* = ref object
@@ -20,6 +20,7 @@ type
     farm: Option[FarmRead]
     recipe: RecipeRead
     villagers: VillagerRead
+    self: ActorStatus
 
 const Categories = ["wood","stone","food","tools","metals","inbox"]
 const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
@@ -77,11 +78,13 @@ proc addStorageLocation(observation: Observation, location, recordedSigns: JsonN
         chest.labelSide = some(side)
         break
 
-proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNode, tick: int64): Observation =
+proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSnapshot, tick: int64): Observation =
   ## Build a read plan from remembered anchors and the current game snapshot.
   if request.name notin StorageReads and request.name != "lookup_recipe":
     discard fromJson(request.arguments, NoReadArguments)
-  result=Observation(request:request,queryKind:"inspect",context: %*{"ok":true,"observed_at_tick":tick,"minecraft_version":"1.20.1"})
+  result = Observation(request: request, queryKind: "inspect")
+  if request.name in ["inspect_storage", "inspect_shared_storage", "inspect_settlement"]:
+    result.context = %*{"ok":true,"observed_at_tick":tick,"minecraft_version":"1.20.1"}
   case request.name
   of "lookup_recipe":
     let arguments = fromJson(request.arguments, RecipeReadArguments)
@@ -109,7 +112,6 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     if groupRead and item=="pickaxe": item="pickaxes"
     if item.len>128 or (item!="" and item.anyIt(it notin {'a'..'z','0'..'9','_'})):
       raise newException(ValueError,"item must be an exact Minecraft item identifier")
-    result.context["item"]= %item
     if request.name==ChestReadTool:
       if category!="all": raise newException(ValueError,"inspect_chests counts all loaded chests; omit category")
       result.queryKind="inspectLoadedChests"
@@ -119,6 +121,7 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
         result.itemValidation=true
         result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
       return
+    result.context["item"] = %item
     var seen=initHashSet[string]()
     let registry=memory.field("storage")
     let shared=memory.field("shared_storage")
@@ -186,81 +189,7 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     result.queryKind="villagers"
     result.queries.add ObservationQuery(kind: oqVillagers)
   of "inspect_self":
-    let job=memory.field("__job")
-    let name=memory.field("display_name")
-    let mode=memory.field("mode").getStr
-    let playerMovement=mode in ["stay","come","follow"]
-    result.context["name"]=if name.kind==JString:name else: %request.folk
-    result.context["identity"]= %request.folk
-    result.context["position"]=position
-    result.context["inventory"]=inventory
-    let survival=memory.field("survival_state")
-    if survival.kind==JObject:
-      result.context["survival"]=survival.copy()
-      let observed=survival.field("at").getBiggestInt
-      result.context["survival"]["fresh"]= %(observed<=tick and tick-observed<=60)
-    result.context["survival_blocker"]=memory.field("survival_blocker").copy()
-    let blocker=result.context["survival_blocker"]
-    if blocker.kind==JObject:
-      let observed=blocker.field("at").getBiggestInt
-      blocker["fresh"]= %(observed<=tick and tick-observed<=600)
-    result.context["mode"]=if playerMovement: %mode
-      elif job.kind==JObject:
-        (if job.field("phase").getStr=="resting": %"waiting" else: %"working")
-      else: memory.field("mode")
-    result.context["work_paused"]= %(playerMovement and job.kind==JObject and
-      not (mode in ["come","follow"] and job.field("kind").getStr=="approach_player"))
-    result.context["job"]=if job.field("kind").kind==JString: job["kind"] else: memory.field("job")
-    result.context["phase"]=job.field("phase")
-    result.context["chore"]=memory.field("active_chore")
-    result.context["last_chore"]=memory.field("last_chore")
-    result.context["upkeep_status"]=if mode=="stay": %"waiting as requested"
-      elif mode=="come": %"going to the requesting player"
-      elif mode=="follow": %"following the requesting player"
-      elif memory.field("active_chore").kind==JString:
-        % ("running " & memory["active_chore"].getStr & "; " & job.field("phase").getStr)
-      elif job.field("kind").getStr=="homestead" and job.field("phase").getStr!="resting":
-        % ("checking base supplies; " & job.field("phase").getStr)
-      else: memory.field("homestead_status")
-    result.context["last_chore_result"]=memory.field("homestead_status")
-    result.context["navigation_blocker"]=if memory.field("movement_blocker").kind!=JNull:
-        memory.field("movement_blocker") else: memory.field("navigation_blocker")
-    var visible=newJArray()
-    let requests=memory.field("requests")
-    if requests.kind==JArray:
-      for queued in requests:
-        let recipient=queued.field("recipient").getStr
-        if recipient=="" or recipient==request.recipient: visible.add queued.copy()
-    result.context["requests"]=visible
-    var pending=newJArray()
-    let chats=memory.field("pending_chats")
-    if chats.kind==JArray:
-      for chat in chats:
-        let recipient=chat.field("recipient").getStr
-        if (recipient=="" or recipient==request.recipient) and pending.len<8:
-          let received=if chat.field("receivedAt").kind==JInt:chat["receivedAt"].getBiggestInt else:chat.field("at").getBiggestInt
-          pending.add %*{"key":chat.field("key"),"sender":chat.field("sender"),
-            "phase":(if chat.field("suspended").getBool:
-                (if chat.field("providerFailures").getInt>=3:"model request failed; retained without starting work" else:"request not understood; retained without starting work")
-              elif chat.field("stage").getStr=="action":"selecting the requested action" elif chat.field("stage").getStr=="arguments":"checking the requested quantities or name" else:"interpreting the message"),
-            "waiting_ticks":max(0'i64,tick-received),"accepted":false,"automatic_retry":not chat.field("suspended").getBool}
-    result.context["pending_interpretations"]=pending
-    if pending.len>0 and job.kind!=JObject and memory.field("mode").getStr=="idle":
-      var retrying=false
-      for chat in pending:
-        if chat["automatic_retry"].getBool: retrying=true
-      result.context["mode"]= %(if retrying:"thinking" else:"waiting for clarification")
-    var skills=newJArray()
-    let library=memory.field("craft_skills")
-    if library.kind==JArray:
-      for skill in library:
-        if skill.field("scope").getStr=="shared" or
-            (request.recipient!="" and skill.field("owner").getStr==request.recipient):
-          skills.add %*{"name":skill.field("name"),"outputs":skill.field("outputs"),
-            "successful_runs":skill.field("successes"),"scope":skill.field("scope"),"source":skill.field("source")}
-    result.context["crafting_routines"]=skills
-    result.context["transfer_pending"]= %(memory.field("__transfer").kind==JObject)
-    result.context["waiting_for_transfer_recovery"]= %(memory.field("__transfer").field("error").kind==JString)
+    result.self = actorStatus(memory, snapshot, request.folk, request.recipient, tick)
   of "inspect_settlement":
     let settlement=memory.field("settlement")
     var buildings=newJArray()
@@ -507,4 +436,6 @@ proc finishObservation*(observation: Observation, tick: int64): string =
     return recipeWire(observation.recipe, observation.includeLayout, tick)
   if observation.queryKind == "villagers":
     return villagerWire(observation.villagers, tick)
+  if observation.request.name == "inspect_self":
+    return actorStatusWire(observation.self, tick)
   $finishLegacyObservation(observation, tick)

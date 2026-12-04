@@ -1,6 +1,6 @@
 import
   std/[json, strutils],
-  bridge, policy, observations, chattools
+  bridge, policy, observations, chattools, fixture_observation
 
 const Alice = "11111111-1111-1111-1111-111111111111"
 
@@ -28,7 +28,7 @@ proc receipt(recipient = ""): JsonNode =
   ## Read the same recipient-filtered work evidence sent to the companion agent.
   let memory = policy.exportState()["folks"][0]["memory"]
   let call = ToolRequest(folk: "Probe", name: "inspect_self", arguments: "{}", recipient: recipient)
-  parseJson(finishObservation(beginObservation(call, memory, newJArray(), newJObject(), ticks), ticks))
+  parseJson(finishObservation(beginFixtureObservation(call, memory, newJArray(), newJObject(), ticks), ticks))
 
 world.write(HeaderFolkCount, 1'i32)
 world.write(folkSlot(0) + FolkEntityId, 7'i32)
@@ -69,4 +69,8 @@ doAssert publicView["mode"].getStr == "working" and publicView["requests"].len =
 let privateView = receipt(Alice)
 doAssert privateView["requests"][0]["outputs"][0]["item"].getStr == "diamond"
 doAssert privateView["requests"][0]["outputs"][0]["count"].getInt == 3
+discard lua("memory.set('pending_chats',{}); memory.set('craft_skills',{})")
+let emptyLists = receipt()
+doAssert emptyLists["pending_interpretations"] == newJArray()
+doAssert emptyLists["crafting_routines"] == newJArray()
 policy.shutdown()

@@ -21,6 +21,7 @@ proc dumpPresent*(text: var string, fields: auto, nullable: openArray[string] = 
       elif key in nullable: field(key, value)
     elif value is ref:
       if value != nil: field(key, value)
+      elif key in nullable: field(key, value)
     else:
       field(key, value)
   text.add '}'

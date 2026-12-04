@@ -1,6 +1,6 @@
 import
   std/[json, os, strutils],
-  bridge, policy, folks, fixture_action, observations, chattools
+  bridge, policy, folks, fixture_action, observations, chattools, fixture_observation
 
 const
   Alice = "00000000-0000-0000-0000-000000000001"
@@ -120,11 +120,11 @@ proc main() =
   step()
   let memory= %*{"requests":[{"id":1,"recipient":Alice,"source":{"text":"ALICE_PRIVATE_SECRET"}},
     {"id":2,"recipient":Bob,"source":{"text":"BOB_PRIVATE_SECRET"}},{"id":3,"kind":"public"}]}
-  let publicRead=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),memory,%*[],%*{},0)
-  doAssert "PRIVATE_SECRET" notin $publicRead.context
-  let privateRead=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:Alice),memory,%*[],%*{},0)
-  doAssert "ALICE_PRIVATE_SECRET" in $privateRead.context
-  doAssert "BOB_PRIVATE_SECRET" notin $privateRead.context
+  let publicRead=beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),memory,%*[],%*{},0)
+  doAssert "PRIVATE_SECRET" notin finishObservation(publicRead, 0)
+  let privateRead=beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:Alice),memory,%*[],%*{},0)
+  doAssert "ALICE_PRIVATE_SECRET" in finishObservation(privateRead, 0)
+  doAssert "BOB_PRIVATE_SECRET" notin finishObservation(privateRead, 0)
 
   # Exercise native keyed speech, not a Lua say stub: the pending recipient
   # must remain available until the normal activity callback emits its answer.

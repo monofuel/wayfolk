@@ -1,13 +1,13 @@
 ## Receipt geometry and public/private visibility from the anonymized captured
 ## regression fixture. Pure observation path; no model or game process.
-import std/[json,os,strutils], chattools, observations
+import std/[json,os,strutils], chattools, observations, fixture_observation
 const Alice="00000000-0000-0000-0000-00000000000a"
 const Bob="00000000-0000-0000-0000-00000000000b"
 const Captured="grounding_r4_captured.json"
 proc settlementRead(memory: JsonNode, recipient: string): JsonNode =
   ## The inspect_settlement result a chat channel receives.
   let request = ToolRequest(id: 1, folk: "Wayfarer", name: "inspect_settlement", arguments: "{}", recipient: recipient)
-  let observation = beginObservation(request, memory, newJArray(), newJNull(), 766558)
+  let observation = beginFixtureObservation(request, memory, newJArray(), newJNull(), 766558)
   doAssert observation.queries.len == 0
   result = parseJson(finishObservation(observation, 766558))
   doAssert ($result).len <= MaxToolResultBytes

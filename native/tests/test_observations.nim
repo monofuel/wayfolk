@@ -1,7 +1,7 @@
 import
   std/[json, strutils],
   jsony,
-  chattools, observations
+  chattools, observations, fixture_observation
 
 let
   memory= %*{"job":"homestead","__job":{"phase":"working"},
@@ -14,7 +14,7 @@ let
 
 proc observation(name, arguments: string): Observation =
   ## Build one read-only observation against remembered test anchors.
-  beginObservation(ToolRequest(name:name,arguments:arguments),memory,inventory,position,100)
+  beginFixtureObservation(ToolRequest(name:name,arguments:arguments),memory,inventory,position,100)
 
 proc finishObservation(observation: Observation, tick: int64): JsonNode =
   ## Assert the returned wire contract without adapting the production result.
@@ -93,7 +93,7 @@ block loadedSharedStorage:
       "private":[{"x":47,"y":71,"z":3}]},
     "chest":{"x":49,"y":71,"z":3},
     "storage_signs":{"44,71,0":{"x":44,"y":71,"z": -1}}}
-  let read=beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"item\":\"wheat\"}"),
+  let read=beginFixtureObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"item\":\"wheat\"}"),
     registered,inventory,position,120)
   doAssert read.queryKind=="inspectSharedStorage" and stock.queryKind=="inspectSharedStorage"
   doAssert read.queries.len==6 and read.itemValidation
@@ -117,11 +117,11 @@ block loadedSharedStorage:
   doAssert "unloaded" in receipt["containers"][2]["reason"].getStr and "24" notin receipt["containers"][2]["reason"].getStr
   doAssert "not registered" in receipt["containers"][3]["reason"].getStr
   doAssert "stone" in receipt["containers"][4]["reason"].getStr
-  let filtered=beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"category\":\"food\",\"item\":\"\"}"),
+  let filtered=beginFixtureObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"category\":\"food\",\"item\":\"\"}"),
     %*{"storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId}],"wood":[{"x":45,"y":71,"z":0,"storageId":rightId}]}},inventory,position,120)
   doAssert filtered.queries.len==1 and filtered.locations[0]["category"].getStr=="food"
   doAssert parseJson(toJson(filtered.queries[0]))["sharedPeerIds"] == %*{"east":rightId}
-  let legacy=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"wheat\"}"),
+  let legacy=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"wheat\"}"),
     %*{"storage":{"food":[{"x":44,"y":71,"z":0,"storageId":leftId}],"wood":[{"x":45,"y":71,"z":0}]}},inventory,position,120)
   doAssert legacy.queryKind=="inspectSharedStorage" and parseJson(toJson(legacy.queries[0])) == %*{"x":44,"y":71,"z":0,"storageId":leftId}
   var invalid=false
@@ -132,7 +132,7 @@ block loadedSharedStorage:
   for x in 0..<33: many["storage"]["food"].add %*{"x":x,"y":71,"z":0}
   invalid=false
   try:
-    discard beginObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"item\":\"wheat\"}"),
+    discard beginFixtureObservation(ToolRequest(name:"inspect_shared_storage",arguments:"{\"item\":\"wheat\"}"),
       many,inventory,position,120)
   except ValueError: invalid=true
   doAssert invalid
@@ -152,15 +152,15 @@ doAssert $memory==original
 let pendingMemory= %*{"mode":"idle","pending_chats":[
   {"key":"intent:1","sender":"Alice","recipient":"alice","receivedAt":10,"stage":"action"},
   {"key":"intent:2","sender":"Bob","recipient":"","receivedAt":20}]}
-let publicPending=finishObservation(beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pendingMemory,inventory,position,100),100)
+let publicPending=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pendingMemory,inventory,position,100),100)
 doAssert publicPending["mode"].getStr=="thinking"
 doAssert publicPending["pending_interpretations"].len==1 and publicPending["pending_interpretations"][0]["sender"].getStr=="Bob"
-let privatePending=finishObservation(beginObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:"alice"),pendingMemory,inventory,position,100),100)
+let privatePending=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:"alice"),pendingMemory,inventory,position,100),100)
 doAssert privatePending["pending_interpretations"].len==2 and privatePending["pending_interpretations"][0]["waiting_ticks"].getInt==90
 doAssert not privatePending["pending_interpretations"][0]["accepted"].getBool
 pendingMemory["pending_chats"][1]["suspended"]= %true
 pendingMemory["pending_chats"][1]["providerFailures"]= %3
-let failedProvider=finishObservation(beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pendingMemory,inventory,position,100),100)
+let failedProvider=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pendingMemory,inventory,position,100),100)
 doAssert failedProvider["pending_interpretations"][0]["phase"].getStr=="model request failed; retained without starting work"
 doAssert not failedProvider["pending_interpretations"][0]["automatic_retry"].getBool
 
@@ -179,7 +179,7 @@ unknown.answers[^1]= %*{"ok":false}
 doAssert not finishObservation(unknown,200)["complete"].getBool
 let caneMemory=memory.copy()
 caneMemory["sugar_cane_patch"]= %*{"cells":[{"x":16,"y":71,"z":0},{"x":17,"y":71,"z":0},{"x":18,"y":71,"z":0}]}
-let mixed=beginObservation(ToolRequest(name:"inspect_farm",arguments:"{}"),caneMemory,inventory,position,200)
+let mixed=beginFixtureObservation(ToolRequest(name:"inspect_farm",arguments:"{}"),caneMemory,inventory,position,200)
 for i in 0..<9: mixed.recordAnswer(i, """{"ok":true,"block":"wheat","age":2,"maxAge":7}""")
 for stalk in 0..2:
   for height in 0..2:
@@ -197,7 +197,7 @@ doAssert active["mode"].getStr=="working"
 doAssert active["phase"].getStr=="working"
 let waitingMemory=memory.copy()
 waitingMemory["__job"]["phase"]= %"resting"
-let resting=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),waitingMemory,inventory,position,204)
+let resting=beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),waitingMemory,inventory,position,204)
 doAssert finishObservation(resting,204)["mode"].getStr=="waiting"
 
 # Retained checkpoints are not evidence that a stopped chore is still running.
@@ -207,13 +207,13 @@ for mode in ["stay","come","follow"]:
   pausedMemory["__job"]= %*{"kind":"homestead","phase":"moving"}
   pausedMemory["active_chore"]= %"farm"
   let before= $pausedMemory
-  let paused=finishObservation(beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pausedMemory,inventory,position,205),205)
+  let paused=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pausedMemory,inventory,position,205),205)
   doAssert paused["mode"].getStr==mode
   doAssert paused["work_paused"].getBool
   doAssert "running farm" notin paused["upkeep_status"].getStr
   doAssert $pausedMemory==before,"status inspection changed the resumable checkpoint"
   pausedMemory["__job"]= %*{"kind":"approach_player","phase":"moving"}
-  let approaching=finishObservation(beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pausedMemory,inventory,position,205),205)
+  let approaching=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),pausedMemory,inventory,position,205),205)
   doAssert approaching["work_paused"].getBool==(mode=="stay")
 
 for (name,args) in [("inspect_farm","{\"clear\":true}"),("inspect_storage","{\"category\":\"food\",\"item\":\"wheat.*\"}"),
@@ -223,7 +223,7 @@ for (name,args) in [("inspect_farm","{\"clear\":true}"),("inspect_storage","{\"c
   except ValueError: rejected=true
   doAssert rejected
 
-let absent=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"wheat\"}"),
+let absent=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"wheat\"}"),
   newJObject(),inventory,position,108)
 doAssert not finishObservation(absent,108)["ok"].getBool
 doAssert not finishObservation(absent,108)["complete"].getBool
@@ -284,18 +284,18 @@ doAssert composed["layout_rows"] == %*[[alternatives]]
 let dropMemory= %*{"storage":{"inbox":[{"x":22,"y":71,"z":1}]},
   "drop_off":{"state":"complete","x":22,"y":71,"z":1},
   "shared_storage":[{"x":13,"y":71,"z":16,"label":"monofuel's stuff"}]}
-let drop=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"all\",\"item\":\"\"}"),dropMemory,inventory,position,110)
+let drop=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"all\",\"item\":\"\"}"),dropMemory,inventory,position,110)
 drop.answers[0]= %*{"ok":true,"block":"chest","containerSlots":54,"items":[{"item":"paper","count":30}]}
 drop.answers[1]= %*{"ok":false}
 let dropResult=finishObservation(drop,110)
-let allStorage=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"\"}"),dropMemory,inventory,position,110)
+let allStorage=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"\"}"),dropMemory,inventory,position,110)
 doAssert allStorage.locations.len==drop.locations.len,"model-facing storage read omitted a remembered category"
 doAssert not dropResult["complete"].getBool
 doAssert dropResult["containers"][0]["purpose"].getStr=="Drop Off"
 doAssert dropResult["containers"][0]["label"].kind==JNull
 doAssert dropResult["containers"][0]["free_slots"].getInt==53
 doAssert dropResult["containers"][1]["purpose"].kind==JNull
-let places=finishObservation(beginObservation(ToolRequest(name:"inspect_settlement",arguments:"{}"),dropMemory,inventory,position,110),110)
+let places=finishObservation(beginFixtureObservation(ToolRequest(name:"inspect_settlement",arguments:"{}"),dropMemory,inventory,position,110),110)
 doAssert places["drop_off"]==dropMemory["drop_off"]
 recipe.recordAnswer(0, """{"ok":true,"complete":true,"recipes":[],"scope":"fixed recipes only"}""")
 doAssert finishObservation(recipe,111)["recipes"].len==0
@@ -313,7 +313,7 @@ doAssert $memory==original
 let twoChests= %*{"storage":{"wood":[{"x":7,"y":71,"z": -2}],"stone":[{"x":40,"y":71,"z":0}]}}
 let labelMemory=twoChests.copy()
 labelMemory["storage_signs"]= %*{"7,71,-2":{"x":8,"y":71,"z": -2},"40,71,0":{"x":43,"y":71,"z":0}}
-let labels=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"\"}"),labelMemory,inventory,position,300)
+let labels=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"\"}"),labelMemory,inventory,position,300)
 doAssert labels.queries.len==2 and parseJson(toJson(labels.queries[0]))["labelSide"].getStr=="east" and not parseJson(toJson(labels.queries[1])).hasKey("labelSide")
 labels.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"oak_log","count":11}]}
 labels.answers[1]= %*{"ok":false,"error":"outside observation range"}
@@ -329,7 +329,7 @@ let clearedLabel=finishObservation(labels,302)["containers"][0]
 doAssert clearedLabel["label_observed"].getBool and clearedLabel["label"].kind==JNull
 
 let pairStorage= %*{"storage":{"food":[{"x":7,"y":71,"z":0},{"x":8,"y":71,"z":0}]}}
-let pair=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"seeds\"}"),
+let pair=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"category\":\"food\",\"item\":\"seeds\"}"),
   pairStorage,inventory,position,300)
 pair.answers[0]= %*{"ok":true,"block":"chest","chestPeer":{"x":8,"y":71,"z":0},"containerSlots":54,
   "items":[{"item":"wheat_seeds","count":7},{"item":"wheat_seeds","count":9}]}
@@ -348,7 +348,7 @@ doAssert not changedPair["complete"].getBool and changedPair["unobserved_contain
 doAssert changedPair["matching_observed_items"].len==0
 
 for name in ["seed","seeds","Seeds"]:
-  let seeds=beginObservation(ToolRequest(name:"inspect_storage",arguments: $(%*{"item":name})),twoChests,inventory,position,300)
+  let seeds=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments: $(%*{"item":name})),twoChests,inventory,position,300)
   seeds.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat_seeds","count":12},
     {"item":"wheat","count":9},{"item":"beetroot_seeds","count":3},{"item":"wheat_seeds","count":5}]}
   seeds.answers[1]= %*{"ok":false,"error":"block unavailable or outside observation range"}
@@ -358,13 +358,13 @@ for name in ["seed","seeds","Seeds"]:
   doAssert unresolved["counts"].kind==JNull and not unresolved.hasKey("known_counts")
   doAssert unresolved["matching_observed_items"]== %*{"wheat_seeds":17,"beetroot_seeds":3},$unresolved
   doAssert not unresolved["complete"].getBool and "unknown" in unresolved["matching_scope"].getStr
-let carrots=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"carrots\"}"),twoChests,inventory,position,301)
+let carrots=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"carrots\"}"),twoChests,inventory,position,301)
 carrots.answers[0]= %*{"ok":true,"block":"chest","items":[{"item":"carrot","count":4},{"item":"golden_carrot","count":1}]}
 carrots.answers[1]= %*{"ok":true,"block":"chest","items":[]}
 carrots.answers[^1]= %*{"ok":true,"registered_item":false}
 let carrotResult=finishObservation(carrots,301)
 doAssert carrotResult["complete"].getBool and carrotResult["matching_observed_items"]== %*{"carrot":4,"golden_carrot":1}
-let nothing=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"zzz\"}"),twoChests,inventory,position,302)
+let nothing=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"zzz\"}"),twoChests,inventory,position,302)
 nothing.answers[0]= %*{"ok":true,"block":"chest","items":[{"item":"wheat","count":4}]}
 nothing.answers[1]= %*{"ok":true,"block":"chest","items":[]}
 nothing.answers[^1]= %*{"ok":true,"registered_item":false}
@@ -374,7 +374,7 @@ doAssert not finishObservation(nothing,302).hasKey("invalid_query"),"an unavaila
 
 # A partly observed search keeps a verified zero per chest, an unknown total,
 # the chest's role apart from its material, and range apart from reachability.
-let diamonds=beginObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"diamond\"}"),twoChests,inventory,position,303)
+let diamonds=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments:"{\"item\":\"diamond\"}"),twoChests,inventory,position,303)
 diamonds.answers[0]= %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"cobblestone","count":64}]}
 diamonds.answers[1]= %*{"ok":false,"error":"block unavailable or outside observation range"}
 diamonds.answers[^1]= %*{"ok":true,"registered_item":true}
@@ -402,7 +402,7 @@ let mixedChest= %*{"ok":true,"block":"chest","containerSlots":27,"items":[
 proc matched(name: string, complete = true): JsonNode =
   ## Observed matches for an unregistered name across one readable chest and
   ## one chest that is readable only when `complete` is true.
-  let request=beginObservation(ToolRequest(name:"inspect_storage",arguments: $(%*{"item":name})),twoChests,inventory,position,310)
+  let request=beginFixtureObservation(ToolRequest(name:"inspect_storage",arguments: $(%*{"item":name})),twoChests,inventory,position,310)
   request.answers[0]=mixedChest
   request.answers[1]=if complete: %*{"ok":true,"block":"chest","items":[]} else: %*{"ok":false,"error":"block unavailable or outside observation range"}
   request.answers[^1]= %*{"ok":true,"registered_item":false}

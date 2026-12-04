@@ -1,6 +1,6 @@
 import
   std/[json, os, strutils],
-  bridge, policy, fixture_action, observations, chattools
+  bridge, policy, fixture_action, observations, chattools, fixture_observation
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -110,8 +110,8 @@ check("local s,e=crafting.newSkill('Travel Kit',{},'" & Bob & "','Bob',false); r
 discard lua("local s=assert(crafting.newSkill('Hidden Kit',{{item='compass',count=1}},'" & Alice & "','Alice',true)); assert(crafting.completeSkill({id=99,skill=s,learnSkill=true,outputs={{item='compass',count=1,delivered=1}}}))")
 check("#crafting.visibleSkills('" & Alice & "',true)..':'..#crafting.visibleSkills('" & Alice & "',false)..':'..#crafting.visibleSkills('" & Bob & "',true)","2:1:1")
 let memory= %*{"craft_skills":[{"name":"shared","scope":"shared"},{"name":"ALICE_PRIVATE","scope":"private","owner":Alice},{"name":"BOB_PRIVATE","scope":"private","owner":Bob}]}
-let publicRead=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),memory,%*[],%*{},0)
-doAssert "PRIVATE" notin $publicRead.context
-let privateRead=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:Alice),memory,%*[],%*{},0)
-doAssert "ALICE_PRIVATE" in $privateRead.context and "BOB_PRIVATE" notin $privateRead.context
+let publicRead=beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}"),memory,%*[],%*{},0)
+doAssert "PRIVATE" notin finishObservation(publicRead, 0)
+let privateRead=beginFixtureObservation(ToolRequest(name:"inspect_self",arguments:"{}",recipient:Alice),memory,%*[],%*{},0)
+doAssert "ALICE_PRIVATE" in finishObservation(privateRead, 0) and "BOB_PRIVATE" notin finishObservation(privateRead, 0)
 policy.shutdown()
