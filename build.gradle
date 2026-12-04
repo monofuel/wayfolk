@@ -275,6 +275,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_uneven_crown/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_shell_geometry/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_field_station/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {

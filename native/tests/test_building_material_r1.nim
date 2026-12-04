@@ -42,4 +42,23 @@ deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"build_storage",p
 step()
 doAssert lua("local r=memory.get('requests'); return #r==1 and r[1].kind=='storage_building' and r[1].material=='cobblestone' and r[1].siteStrict and r[1].target.x==11.5")=="true"
 doAssert lua("local p=housePlan(1,1,5,5,70,'oak','east'); p.material='cobblestone'; for _,c in ipairs(houseCells(p)) do if c.item~='^cobblestone$' then return false end end; return p.planks=='oak_planks' and p.door=='oak_door'")=="true"
+doAssert lua("""
+  local plan=housePlan(-5,-7,-2,-3,64,'spruce','east')
+  assert(plan.doorX==-2 and plan.doorZ==-5)
+  plan.material='cobblestone'
+  local cells=houseCells(plan)
+  assert(#cells==80 and cells[1].floor==true and cells[21].floor==nil)
+  local site={}
+  for _,cell in ipairs(cells) do
+    site[('%d,%d,%d'):format(cell.x,cell.y,cell.z)]=cell.floor and 'dirt' or 'cobblestone'
+  end
+  local low,high='-2,65,-5','-2,66,-5'
+  assert(not site[low] and not site[high] and nativeMissingShellBlocks(plan,site)==0)
+  local partial=nativePendingBuildingLayer({['-5,64,-7']='dirt'},cells)
+  assert(partial.remaining==79 and #partial.indices==19 and partial.indices[1]==2)
+  site[low],site[high]='spruce_door','spruce_door'
+  assert(nativeHouseComplete(plan,site))
+  site[high]=nil
+  return not nativeHouseComplete(plan,site) and nativeHouseInside(plan,-4,-5)
+""")=="true"
 policy.shutdown()

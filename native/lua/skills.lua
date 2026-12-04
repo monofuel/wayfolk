@@ -3429,8 +3429,7 @@ end
 
 -- Structural blocks are separate from wood used for doors, furniture and scaffolds.
 function settlement.buildingMaterials(site,plan)
-  local needed=0
-  for _,cell in ipairs(houseCells(plan)) do if not site:solid(cell.x,cell.y,cell.z) then needed=needed+1 end end
+  local needed=nativeMissingShellBlocks(plan,site.cells)
   local shell=plan.material or plan.planks
   if shell~=plan.planks then
     local missing=math.max(0,needed-countItem('^'..shell..'$'))

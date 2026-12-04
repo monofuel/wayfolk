@@ -14,13 +14,17 @@ proc readBounds*(L: PState, bounds: cint): ObservedBox =
   result.low = (corners[0], corners[1], corners[2])
   result.high = (corners[3], corners[4], corners[5])
 
-proc readBox*(L: PState, bounds, blocks: cint): ObservedBox =
-  ## Decode names only for the block cells present in the observation.
-  result = L.readBounds(bounds)
+proc readSparseCells*(L: PState, blocks: cint): Table[TerrainCell, string] =
+  ## Decode the positions present in a site's sparse observation.
   L.pushnil()
   while L.next(blocks) != 0:
     let key = L.toString(-2).split(',')
     if key.len != 3: raise newException(ValueError, "invalid observed block coordinate")
     let cell: TerrainCell = (parseInt(key[0]), parseInt(key[1]), parseInt(key[2]))
-    result.blocks[cell] = L.toString(-1)
+    result[cell] = L.toString(-1)
     L.pop()
+
+proc readBox*(L: PState, bounds, blocks: cint): ObservedBox =
+  ## Decode names and the volume they describe.
+  result = L.readBounds(bounds)
+  result.blocks = L.readSparseCells(blocks)

@@ -219,27 +219,6 @@ local function spotKey(spot)
   return spot.x .. "," .. spot.z .. "," .. spot.h
 end
 
-local function spotScore(site, spot, floorY, cells, failed, scaffoldCount)
-  if spot.h > scaffoldCount then return 0 end
-  for y = floorY + 1, floorY + 2 + spot.h do
-    if site:solid(spot.x, y, spot.z) then return 0 end
-  end
-  local fx, fy, fz = spot.x + 0.5, floorY + 1 + spot.h, spot.z + 0.5
-  local ex, ey, ez = eyeAt(fx, fy, fz)
-  local n = 0
-  local r2 = (REACH + 1) * (REACH + 1)
-  for i, c in ipairs(cells) do
-    if i % 16 == 0 then coroutine.yield() end
-    local dx, dy, dz = c.x + 0.5 - ex, c.y + 0.5 - ey, c.z + 0.5 - ez
-    if dx * dx + dy * dy + dz * dz <= r2 and not site:solid(c.x, c.y, c.z) and not failed[spotKey(spot) .. ":" .. c.x .. "," .. c.y .. "," .. c.z] and
-        not bodyOverlaps(fx, fy, fz, c.x, c.y, c.z) and
-        placementFrom(site, ex, ey, ez, c.x, c.y, c.z, nil, true) then
-      n = n + 1
-    end
-  end
-  return n
-end
-
 -- Yielding: mine our own pillar back down and forget it in the site map.
 function comeDown(site, pillar)
   if not next(pillar) then return end
@@ -253,15 +232,10 @@ function comeDown(site, pillar)
 end
 
 local function nextLayer(site, cells)
-  local lowest = math.huge
+  local pending=nativePendingBuildingLayer(site.cells,cells)
   local layer = {}
-  for _, c in ipairs(cells) do
-    if not site:solid(c.x, c.y, c.z) then
-      if c.y < lowest then lowest, layer = c.y, {} end
-      if c.y == lowest then layer[#layer + 1] = c end
-    end
-  end
-  return layer
+  for _,index in ipairs(pending.indices) do layer[#layer+1]=cells[index] end
+  return layer,pending.remaining
 end
 
 local function walkSite(site, x, z, floorY)
@@ -307,7 +281,7 @@ end
 -- needed. Pillars (dirt) are taken down again. True when complete.
 function buildBlueprint(site, cells, spots, floorY)
   local pillar = {}
-  local current = nil
+  local current,currentIndex
   local failed = {}
   local unreachable = {}
   for _ = 1, 200 do
@@ -349,34 +323,31 @@ function buildBlueprint(site, cells, spots, floorY)
       end
       if changed then failed, unreachable = {}, {} end
     end
-    local left = 0
-    for _, c in ipairs(cells) do
-      if not site:solid(c.x, c.y, c.z) then left = left + 1 end
-    end
+    local layer,left = nextLayer(site,cells)
     log("build: choosing a spot for " .. left .. " blocks")
     if left == 0 then
       comeDown(site, pillar)
       return true
     end
     jobs.checkpoint({phase = "choosing building position", remaining = left})
-    local best, bestScore = nil, 0
+    local bestIndex,bestScore=nil,0
     local scaffoldCount=countItem("^dirt$")+countItem("_planks$")
     for _ in pairs(pillar) do scaffoldCount=scaffoldCount+1 end
-    for _, spot in ipairs(spots) do
+    local options={floorY=floorY,scaffolds=scaffoldCount,current=currentIndex,reach=REACH,eye=PLACE_EYE_HEIGHT}
+    for first=1,#spots,8 do
       coroutine.yield()
-      if spot ~= current and not unreachable[spotKey(spot)] then
-        local score = spotScore(site, spot, floorY, nextLayer(site, cells), failed, scaffoldCount)
-        if score > bestScore then best, bestScore = spot, score end
-      end
+      local index,score=nativeBestShellStand(site.cells,layer,spots,failed,unreachable,options,first,math.min(first+7,#spots))
+      if score>bestScore then bestIndex,bestScore=index,score end
     end
-    if not best then
+    if not bestIndex then
       log("build: stuck with " .. left .. " blocks left")
-      for _, c in ipairs(nextLayer(site, cells)) do
+      for _, c in ipairs(layer) do
         log(string.format("build: unplaced %d %d %d", c.x, c.y, c.z))
       end
       comeDown(site, pillar)
       return false
     end
+    local best=spots[bestIndex]
     log(string.format("build: moving to %d %d, pillar %d, score %d", best.x, best.z, best.h, bestScore))
     comeDown(site, pillar)
     if not walkSite(site, best.x + 0.5, best.z + 0.5, floorY) then
@@ -391,7 +362,7 @@ function buildBlueprint(site, cells, spots, floorY)
         pillar[px .. "," .. py .. "," .. pz] = true
         site:set(px, py, pz, material)
       end
-      current = best
+      current,currentIndex = best,bestIndex
     end
   end
   return false
@@ -402,75 +373,12 @@ end
 -- A plan for a box house: outer footprint x0..x1, z0..z1 standing on the
 -- ground at floorY, walls `height` blocks high, a flat roof, and a door in
 -- the middle of one wall ("west", "east", "north" or "south").
-function housePlan(x0, z0, x1, z1, floorY, wood, door)
-  local plan = {x0 = x0, z0 = z0, x1 = x1, z1 = z1, floorY = floorY, height = 3,
-    planks = wood .. "_planks", door = wood .. "_door", log = wood .. "_log"}
-  local mx, mz = math.floor((x0 + x1) / 2), math.floor((z0 + z1) / 2)
-  local doors = {west = {x0, mz}, east = {x1, mz}, north = {mx, z0}, south = {mx, z1}}
-  local d = doors[door or "west"]
-  plan.doorX, plan.doorZ = d[1], d[2]
-  return plan
-end
+housePlan=nativeHousePlan
+houseCells=nativeHouseCells
+local inside=nativeHouseInside
 
-local function inside(plan, x, z)
-  return x > plan.x0 and x < plan.x1 and z > plan.z0 and z < plan.z1
-end
-
-local function onEdge(plan, x, z)
-  return x >= plan.x0 and x <= plan.x1 and z >= plan.z0 and z <= plan.z1 and
-    not inside(plan, x, z)
-end
-
-local function isDoor(plan, x, y, z)
-  return x == plan.doorX and z == plan.doorZ and
-    (y == plan.floorY + 1 or y == plan.floorY + 2)
-end
-
--- Blueprint cells, in build order: floor gaps, walls bottom-up, roof.
-function houseCells(plan)
-  local cells = {}
-  local item = "^" .. (plan.material or plan.planks) .. "$"
-  local y0 = plan.floorY
-  for x = plan.x0, plan.x1 do
-    for z = plan.z0, plan.z1 do
-      cells[#cells + 1] = {x = x, y = y0, z = z, item = item, floor = true}
-    end
-  end
-  for y = y0 + 1, y0 + plan.height do
-    for x = plan.x0, plan.x1 do
-      for z = plan.z0, plan.z1 do
-        if onEdge(plan, x, z) and not isDoor(plan, x, y, z) then
-          cells[#cells + 1] = {x = x, y = y, z = z, item = item}
-        end
-      end
-    end
-  end
-  for x = plan.x0, plan.x1 do
-    for z = plan.z0, plan.z1 do
-      cells[#cells + 1] = {x = x, y = y0 + plan.height + 1, z = z, item = item}
-    end
-  end
-  return cells
-end
-
--- Standing spots inside the house, at ground level and on 1-2 block pillars.
 function houseSpots(site, plan)
-  local spots = {}
-  for h = 0, 2 do
-    for x = plan.x0 - 1, plan.x1 + 1 do
-      for z = plan.z0 - 1, plan.z1 + 1 do
-        local free = not onEdge(plan, x, z) and site:solid(x, plan.floorY, z)
-        for y = plan.floorY + 1, plan.floorY + 2 + h do
-          if site:solid(x, y, z) and not (h > 0 and y <= plan.floorY + h and
-              site:get(x, y, z) == "dirt") then
-            free = false
-          end
-        end
-        if free then spots[#spots + 1] = {x = x, z = z, h = h} end
-      end
-    end
-  end
-  return spots
+  return nativeHouseSpots(plan,site.cells)
 end
 
 local function scanSite(site, plan)
@@ -569,10 +477,7 @@ end
 -- Yielding: get planks and a door for what's left to build, from logs in
 -- the chest. False if there isn't enough wood.
 function gatherHouseMaterials(site, plan, chest)
-  local need = 0
-  for _, c in ipairs(houseCells(plan)) do
-    if not site:solid(c.x, c.y, c.z) then need = need + 1 end
-  end
+  local need = nativeMissingShellBlocks(plan,site.cells)
   local doorPresent = (site:get(plan.doorX, plan.floorY + 1, plan.doorZ) or ""):find("_door", 1, true)
   local wantDoor = (doorPresent or countItem("^" .. plan.door .. "$") > 0) and 0 or 1
   local planksWanted = need + wantDoor * 6 + (countItem("^dirt$") < 3 and 3 or 0)
@@ -607,8 +512,7 @@ function placeDoor(site, plan, options)
   local y = plan.floorY + 1
   local cur = site:get(plan.doorX, y, plan.doorZ) or ""
   if cur:find("_door", 1, true) then return true end
-  local dx = plan.doorX == plan.x0 and 1 or plan.doorX == plan.x1 and -1 or 0
-  local dz = plan.doorZ == plan.z0 and 1 or plan.doorZ == plan.z1 and -1 or 0
+  local dx,dz = nativeHouseDoorInward(plan)
   -- Stand two blocks in, facing the doorway.
   local sx, sz = plan.doorX + dx * 2, plan.doorZ + dz * 2
   if not walkSite(site, sx + 0.5, sz + 0.5, plan.floorY) then return false end
@@ -632,10 +536,8 @@ function buildHouse(plan, chest)
   if not gatherHouseMaterials(site, plan, chest) then return false end
   status("building the house")
   -- Get inside through the doorway before the walls go up around us.
-  local cx, cz = math.floor((plan.x0 + plan.x1) / 2), math.floor((plan.z0 + plan.z1) / 2)
   if not inside(plan, math.floor(me.x), math.floor(me.z)) then
-    local dx = plan.doorX == plan.x0 and 1 or plan.doorX == plan.x1 and -1 or 0
-    local dz = plan.doorZ == plan.z0 and 1 or plan.doorZ == plan.z1 and -1 or 0
+    local dx,dz = nativeHouseDoorInward(plan)
     goTo(plan.doorX + 0.5 - dx * 2, plan.doorZ + 0.5 - dz * 2, 0.6, 400)
     goTo(plan.doorX + 0.5 + dx * 2, plan.doorZ + 0.5 + dz * 2, 0.6, 400)
   end
@@ -1624,8 +1526,8 @@ local function roadForDestination(value,destination)
 end
 
 local function buildingEntry(id, purpose, plan, state)
-  local dx = plan.doorX == plan.x0 and -1 or plan.doorX == plan.x1 and 1 or 0
-  local dz = plan.doorZ == plan.z0 and -1 or plan.doorZ == plan.z1 and 1 or 0
+  local inwardX,inwardZ = nativeHouseDoorInward(plan)
+  local dx,dz = -inwardX,-inwardZ
   return {id = id, purpose = purpose, plan = plan, state = state,
     footprint = {x0 = plan.x0, x1 = plan.x1, z0 = plan.z0, z1 = plan.z1,
       y0 = plan.floorY, y1 = plan.floorY + plan.height + 1},
@@ -1653,10 +1555,7 @@ local function saveBuilding(entry)
   memory.set("settlement", value)
 end
 
-local function overlaps(a, b, margin)
-  return a.x0 <= b.x1 + margin and a.x1 >= b.x0 - margin and
-    a.z0 <= b.z1 + margin and a.z1 >= b.z0 - margin
-end
+local overlaps=nativeBuildingOverlap
 
 function settlement.protected(plan, except, registry)
   registry = registry or settlement.get()
@@ -1678,10 +1577,7 @@ function settlement.protected(plan, except, registry)
   return false
 end
 
-local function naturalFloor(name)
-  return name == "grass_block" or name == "dirt" or name == "stone" or
-    name == "sand" or name == "gravel" or name == "podzol" or name == "snow_block"
-end
+local naturalFloor=nativeNaturalBuildingFloor
 
 local function quarryCellSafe(site, x, y, z, registry)
   if site:get(x,y,z) ~= "stone" or not naturalFloor(site:get(x,y-1,z)) or
@@ -1936,14 +1832,7 @@ end
 
 local function verifyBuilding(site, plan)
   if not scanSite(site, plan) then return false end
-  for _, cell in ipairs(houseCells(plan)) do
-    local name = site:get(cell.x, cell.y, cell.z)
-    if not name or (cell.floor and not naturalFloor(name)) or (not cell.floor and not name:match(cell.item)) then return false end
-  end
-  for y = plan.floorY + 1, plan.floorY + 2 do
-    if site:get(plan.doorX, y, plan.doorZ) ~= plan.door then return false end
-  end
-  return true
+  return nativeHouseComplete(plan,site.cells)
 end
 
 local function enterBuilding(entry)
