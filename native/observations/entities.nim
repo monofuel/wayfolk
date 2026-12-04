@@ -6,18 +6,18 @@ import
 
 type
   ObservedEntity = object of RootObj
-    id: Option[int]
-    uuid, `type`: Option[string]
-    x, y, z, distance: Option[float64]
-    visible: Option[bool]
+    id*: Option[int]
+    uuid, `type`*: Option[string]
+    x*, y*, z*, distance*: Option[float64]
+    visible*: Option[bool]
 
   Animal = object of ObservedEntity
     named, leashed, passenger, baby, inLove: Option[bool]
 
-  Hostile = object of ObservedEntity
+  Hostile* = object of ObservedEntity
     health: Option[float64]
-    attackable, neutral: Option[bool]
-    target: Option[int]
+    attackable*, neutral*: Option[bool]
+    target*: Option[int]
 
   EquipmentStack = object
     item, slot, nbt: Option[string]
@@ -30,10 +30,11 @@ type
   SurvivalRead* = object
     ok, usingItem, hostiles_truncated: Option[bool]
     error, dimension: Option[string]
-    health, maxHealth, saturation, attackCharge, x, y, z: Option[float64]
-    food, experience: Option[int]
+    health*, maxHealth*, saturation, attackCharge, x, y, z: Option[float64]
+    food*: Option[int]
+    experience: Option[int]
     equipment: Option[Equipment]
-    hostiles: Option[seq[Hostile]]
+    hostiles*: Option[seq[Hostile]]
 
   LivestockRead* = object
     ok, truncated: Option[bool]

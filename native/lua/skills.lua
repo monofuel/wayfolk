@@ -3824,35 +3824,11 @@ end
 
 local hostileRetry={}
 local function deferHostile(enemy,health)
-  hostileRetry[enemy.id]={untilAt=tick+100,health=health,hidden=not enemy.visible,
-    x=enemy.x,y=enemy.y,z=enemy.z}
+  hostileRetry[enemy.id]=nativeSurvivalDelay(enemy,tick,health)
 end
 
 function survival.threat(view)
-  if not view or tick-(view.at or 0)>60 then return nil end
-  local observed={}
-  for _,enemy in ipairs(view.hostiles or {}) do observed[enemy.id]=true end
-  for id,blocked in pairs(hostileRetry) do
-    if not observed[id] or (tick>=blocked.untilAt and not blocked.hidden) then hostileRetry[id]=nil end
-  end
-  local first
-  for _,enemy in ipairs(view.hostiles or {}) do
-    local blocked=hostileRetry[enemy.id]
-    local passive=enemy.neutral or enemy.type=="enderman" or enemy.type=="zombified_piglin" or enemy.type=="piglin"
-    -- A sealed, stationary target is not a fresh emergency every five seconds.
-    -- Reconsider when it moves, becomes visible or actually damages us. Keep
-    -- the short retry for visible threats and forget entities no longer observed.
-    local unchangedHidden=blocked and blocked.hidden and not enemy.visible and
-      (enemy.x-blocked.x)^2+(enemy.y-blocked.y)^2+(enemy.z-blocked.z)^2<=4
-    local cooling=blocked and (tick<blocked.untilAt or unchangedHidden) and
-      view.health>=blocked.health and not (enemy.visible and (enemy.distance<=3 or blocked.hidden))
-    if not cooling and (enemy.target==me.id or (enemy.visible and enemy.distance<=6 and not passive)) then
-      -- Retreat from a visible close creeper even when a melee attacker is closer.
-      if enemy.type=="creeper" and enemy.visible and enemy.distance<=6 then return enemy end
-      first=first or enemy
-    end
-  end
-  return first
+  return nativeSurvivalThreat(view,hostileRetry,tick,me.id)
 end
 
 function survival.needsSupplies()
@@ -3881,13 +3857,9 @@ function survival.needsSupplies()
 end
 
 local function retreatFrom(enemy,deadline,sprintOnLevel)
-  local dx,dz=me.x-enemy.x,me.z-enemy.z
-  local length=math.max(0.1,math.sqrt(dx*dx+dz*dz))
-  if length<0.5 then dx,dz,length=1,0,1 end
-  for _,side in ipairs({0,4,-4}) do
+  for _,offset in ipairs(nativeRetreatOffsets(me.x,me.z,enemy)) do
     if tick>=deadline then return false,"the retreat search ran out of time" end
-    local x,z=me.x+dx/length*8-dz/length*side,me.z+dz/length*8+dx/length*side
-    if goTo(x,z,1,math.min(120,deadline-tick),nil,nil,nil,nil,sprintOnLevel) then return true end
+    if goTo(me.x+offset.x,me.z+offset.z,1,math.min(120,deadline-tick),nil,nil,nil,nil,sprintOnLevel) then return true end
   end
   return false
 end
@@ -3899,7 +3871,7 @@ function survival.counterstrike()
   local view=survival.view
   if not view or tick-(view.at or 0)>20 or (view.attackCharge or 0)<0.9 then return end
   local enemy=survival.threat(view)
-  if not enemy or not enemy.visible or enemy.distance>2.5 or enemy.attackable==false or enemy.type=="creeper" then return end
+  if not nativeMayCounterstrike(enemy) then return end
   if not survival.weapon() then return end
   lookAt(enemy.x,enemy.y+1,enemy.z)
   local hit=attackHostile(enemy.id)
@@ -3912,8 +3884,7 @@ end
 
 function survival.needsCare()
   local view=survival.view
-  return view and tick-(view.at or 0)<=60 and tick>=survival.nextCare and view.food<18 and
-    (view.food<=16 or view.health<view.maxHealth)
+  return view and tick-(view.at or 0)<=60 and tick>=survival.nextCare and nativeNeedsSurvivalCare(view)
 end
 
 function survival.guard()
@@ -3936,19 +3907,13 @@ function survival.guard()
     enemy=survival.threat(view)
     jobs.checkpoint({phase=enemy and "responding to a hostile mob" or "recovering food and health"})
     if enemy then
-      local nearby=0
-      for _,mob in ipairs(view.hostiles or {}) do
-        if mob.distance<=8 and (mob.target==me.id or (mob.visible and not mob.neutral)) then nearby=nearby+1 end
-      end
-      local ranged=enemy.type=="skeleton" or enemy.type=="witch"
-      local dangerous=view.health<=8 or view.food<=6 or enemy.attackable==false or enemy.type=="creeper" or ranged or nearby>2
-      local weapon=not dangerous and survival.weapon()
-      if dangerous or not weapon then
+      local response=nativeDefensiveResponse(enemy,view,me.id)
+      local weapon=not response.retreat and survival.weapon()
+      if response.retreat or not weapon then
         survival.phase="retreating from "..enemy.type
         status(survival.phase)
         memory.set("survival_retreats",(memory.get("survival_retreats") or 0)+1)
-        local sprintOnLevel=enemy.type=="creeper" and enemy.visible and enemy.distance<=6 and view.food>6
-        local escaped,why=retreatFrom(enemy,deadline,sprintOnLevel)
+        local escaped,why=retreatFrom(enemy,deadline,response.sprint)
         if not escaped then
           memory.set("survival_blocker",{reason=why or "a hostile mob is nearby and I cannot find a safe retreat",at=tick})
           deferHostile(enemy,view.health)
@@ -3960,7 +3925,7 @@ function survival.guard()
         for _,mob in ipairs(after and after.hostiles or {}) do
           if mob.id==enemy.id then
             observedEnemy=mob
-            stillNearby=mob.visible and (mob.distance<=6 or ranged and mob.target==me.id)
+            stillNearby=mob.visible and (mob.distance<=6 or response.ranged and mob.target==me.id)
             break
           end
         end
