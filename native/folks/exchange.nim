@@ -1,0 +1,315 @@
+## Run the shared tool-calling conversation loop against the configured model.
+
+import
+  std/[json, monotimes, options, os, sequtils, strutils, tables],
+  jsony, openai_leap, openai_leap/tokenstreams,
+  ../[chattools, game_actions, memories, minecraftfacts, modelconfig, modelwire],
+  state
+
+type
+  ChatToolCall = object
+    name, callId, arguments: string
+
+const
+  ChatPrompt* = staticRead("../prompts/conversation.md")
+  MaxReplyLen = 256
+  MaxReplyTokens = 256
+  MaxToolRounds = 4
+  MaxToolCalls = 8
+
+proc cleanReply*(text: string): string =
+  ## Join reply lines and bound the length, ending an overlong reply at its
+  ## last complete sentence and never inside a UTF-8 character.
+  for line in text.splitLines:
+    let line = line.strip
+    if line.len > 0:
+      if result.len > 0:
+        result.add ' '
+      result.add line
+  if result.len > MaxReplyLen:
+    var cut = MaxReplyLen
+    for i in countdown(MaxReplyLen - 1, MaxReplyLen div 2):
+      if result[i] in {'.', '!', '?'} and result[i + 1] == ' ':
+        cut = i + 1
+        break
+    while cut > 0 and (result[cut].uint8 and 0xC0) == 0x80: dec cut
+    result.setLen(cut)
+
+proc withoutFollowupQuestions(text: string): string =
+  ## Retain statements when a casual reply has already used its question budget.
+  var start=0
+  for i,c in text:
+    if c in {'.','!','?'}:
+      if c!='?':
+        if result.len>0: result.add ' '
+        result.add text[start..i].strip
+      start=i+1
+  if start<text.len:
+    if result.len>0: result.add ' '
+    result.add text[start..^1].strip
+
+proc writeChatDump*(path, content: string) =
+  ## Write debugging exchanges atomically without disrupting the chat worker.
+  try:
+    createDir(path.parentDir)
+    writeFile(path & ".tmp",content)
+    moveFile(path & ".tmp",path)
+  except CatchableError as error:
+    stderr.writeLine("Wayfolk chat dump failed: " & error.msg & "\n" & error.getStackTrace())
+
+proc workState(observation: JsonNode): JsonNode =
+  ## Compare work identity and receipts without treating walking ticks as new work.
+  result=newJObject()
+  for key in ["mode","job","chore","requests"]:
+    if observation.hasKey(key): result[key]=observation[key].copy()
+  let pending=newJArray()
+  if observation.hasKey("pending_interpretations"):
+    for chat in observation["pending_interpretations"]:
+      let entry=newJObject()
+      for key in ["key","phase","accepted","automatic_retry"]:
+        if chat.hasKey(key): entry[key]=chat[key].copy()
+      pending.add entry
+  result["pending_interpretations"]=pending
+
+proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): FunctionTool =
+  ## Advertise only actions the current game adapter can execute.
+  var names, descriptions: seq[string]
+  for name, description in actions:
+    names.add name
+    descriptions.add name & ": " & description
+  functionTool("game_action",
+    "Carry out the player's requested gameplay outcome, including work asked for politely as a question. For crafting, gathering and building, submit the original output, quantity and any specified destination directly. The game looks up recipes and acquires needed materials during the work. Send one action on its own. The receipt reports acceptance, completion, a clarification or a game blocker. " & descriptions.join(". "),
+    [("action", RawJson("""{"type":"string","enum":""" & toJson(names) & "}")),
+     ("name", RawJson("""{"type":"string","maxLength":64,"description":"Name explicitly supplied for the action, such as a named place."}""")),
+     ("items", RawJson("""{"type":"array","maxItems":""" & $itemSlots & ""","items":{"type":"object","additionalProperties":false,"required":["item","count"],"properties":{"item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":""" & $MaxRequestedCount & "}}}}")),
+     ("structure", RawJson("""{"type":"object","additionalProperties":false,"required":["shape","width","height","depth"],"properties":{"shape":{"type":"string","enum":["pyramid","platform","wall"]},"width":{"type":"integer","minimum":1,"maximum":9},"height":{"type":"integer","minimum":1,"maximum":5},"depth":{"type":"integer","minimum":1,"maximum":9}}}"""))],
+    ["action"])
+
+proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
+    replyInput: proc(job: Job): seq[ConversationItem] {.gcsafe.}, trace, toolEvidence: var string,
+    selectedAction: var Option[GameAction], memoryWriteAttempted: var bool): string =
+  ## Request a chat reply and retain its complete context and raw response.
+  let
+    companion = job.agentActions != "" and not job.captureAction
+    agentActions = if job.agentActions != "":
+      fromJson(job.agentActions, OrderedTable[string, string])
+      else: initOrderedTable[string, string]()
+  var tools = if companion: chattools.definitions()
+    elif job.memoryOnly: @[]
+    elif job.referenceOnly or job.captureAction: @[chattools.referenceDefinition()]
+    elif job.requireObservation: chattools.definitions()
+    else: @[]
+  if agentActions.len > 0: tools.add gameActionTool(agentActions, job.actionSlots)
+  if (job.requireObservation or companion or job.captureAction) and not job.referenceOnly and cfg.memoryDir != "" and job.actor != "":
+    tools.add memories.tools(job.canEditMemory or job.memoryAccess == "remember",
+      job.canEditMemory or job.memoryAccess == "forget")
+  let body = CreateResponseReq(
+    model: cfg.model,
+    max_output_tokens: some(cfg.model.outputTokens(MaxReplyTokens * (if job.requireObservation: 4 else: 2))),
+    stream: some(true),
+    temperature: some(0.35'f32),
+    tools: some(tools),
+    tool_choice: some(%(if companion or job.referenceOnly or job.captureAction: "auto"
+      elif job.requireObservation: "required" else: "none")),
+    input: some(@[message("system", ChatPrompt)]))
+  body.input.get().add message("user", "Game-supplied conversation context: " & toJson(job.context))
+  if job.transcript.startsWith("["):
+    body.input.get().add replyInput(job)
+  else:
+    body.input.get().add message("user", job.transcript)
+  let reasoning = if cfg.reasoning != "": cfg.reasoning
+    elif not job.requireObservation: "none"
+    else: ""
+  if reasoning != "":
+    body.reasoning = some(fromJson(toJson(ModelReasoning(effort: reasoning)), JsonNode))
+  let
+    path=cfg.dumpDir / ("chat-" & $getCurrentProcessId() & "-" & $job.generation & "-" & $getMonoTime().ticks & ".md")
+    started=getMonoTime().ticks
+    metadata="# Wayfolk chat\n\nFolk: " & job.folk & "\nProvider: " & cfg.baseUrl & "\n" &
+      "Exchange start (monotonic ns): " & $started & (if job.queuedAt>0: "; queued for " & $((started-job.queuedAt) div 1_000_000) & " ms" else: "") & "\n\n"
+  var transcript=metadata
+  trace = path.extractFilename
+  var calls=0
+  var evidence: seq[ConversationItem]
+  # A factual answer needs a usable result: a successful read or a definitive
+  # answer about an invalid query. Any world read that only failed, with no
+  # usable world read, cannot be replaced by general knowledge.
+  var answered,worldAttempted,worldAnswered=false
+  var gameActionSubmitted=false
+  var gameReply=""
+  var emptyRetried=false
+  var selfObservation: JsonNode
+
+  var selfOutputIndex= -1
+  for round in 0..<MaxToolRounds:
+    if round==MaxToolRounds-1 or calls>=MaxToolCalls or gameActionSubmitted:
+      body.tool_choice = some(%"none")
+    let encoded = responseRequestBody(body)
+    let before=transcript
+    let exactRequest="\n\n## Exact request JSON\n\n```json\n" & parseJson(encoded).pretty & "\n```\n"
+    transcript.add "\n## Round " & $(round+1) & "\n\n" & body.toMarkdown & exactRequest
+    writeChatDump(path,transcript)
+    var rawResponse,responseMetadata: string
+    var output: seq[ResponseOutput]
+    let roundStarted=getMonoTime().ticks
+    try:
+      let reply = api.streamResponse(body, cfg.timeout)
+      output = reply.output
+      let response = reply.wire
+      rawResponse=response.body
+      responseMetadata.add "\n- model latency: " & $((getMonoTime().ticks-roundStarted) div 1_000_000) & " ms\n"
+      responseMetadata.add "- streamed: " & $response.streamed & "\n"
+      if response.reasoning != "":
+        responseMetadata.add "\n### Streamed reasoning\n\n" & response.reasoning & "\n"
+      for (key,value) in response.headers:
+        if key.toLowerAscii in ["x-mle-request-id","x-model-router-selected-model"]:
+          responseMetadata.add "\n- " & key & ": " & value & "\n"
+    except CatchableError as error:
+      writeChatDump(path,transcript & "\n## Request failure\n\n```\n" & error.msg & "\n```\n")
+      if gameReply!="":
+        toolEvidence = toJson(evidence)
+        return $(%*{"action":"reply","text":gameReply})
+      raise
+    let exactResponse="\n## Exact response JSON\n\n```json\n" & rawResponse & "\n```\n"
+    transcript.add responseMetadata & exactResponse
+    writeChatDump(path,transcript)
+    let rendered=OpenAiResponse(model:cfg.model,output: @[])
+    var toolCalls: seq[ChatToolCall]
+    var text=""
+    for item in output:
+      if item.isNil: continue
+      if item.`type`=="function_call":
+        if toolCalls.len>=4: raise newException(ValueError,"too many simultaneous chat tool calls")
+        let name=item.name.get("")
+        let callId=item.call_id.get("")
+        let arguments=item.arguments.get("")
+        if name.len notin 1..64 or callId.len notin 1..128 or arguments.len>4096:
+          raise newException(ValueError,"invalid chat tool call")
+        let id=if companion: "wf_" & $job.queuedAt & "_" & $round & "_" & $toolCalls.len else: callId
+        toolCalls.add ChatToolCall(name:name, callId:id, arguments:arguments)
+        rendered.output.add item
+      elif item.`type`=="message" and item.content.isSome:
+        for part in item.content.get():
+          if not part.isNil and part.`type`=="output_text":
+            text.add part.text.get("")
+            if text.len>16_384: raise newException(ValueError,"model reply exceeds size limit")
+        rendered.output.add item
+    transcript=before & "\n## Round " & $(round+1) & "\n\n" & body.toMarkdown(rendered) & exactRequest & responseMetadata & exactResponse
+    if toolCalls.len==0:
+      if companion:
+        let line = if "<tool_call>" in text or "<function=" in text: "I couldn't check that just now."
+          elif text.strip.len==0 and gameReply!="": gameReply
+          elif text.strip.len==0: "I couldn't answer that just now."
+          else: cleanReply(text)
+        toolEvidence = toJson(evidence)
+        result = $(%*{"action":"reply","text":line})
+        writeChatDump(path, transcript & "\n## Chat text\n\n" & line & "\n")
+        return
+      if "<tool_call>" in text or "<function=" in text:
+        result="I couldn't check that just now."
+        writeChatDump(path,transcript & "\n## Invalid tool text\n\n" & result & "\n")
+        return
+      if job.requireObservation and not job.memoryOnly and (calls==0 or not answered or (worldAttempted and not worldAnswered)):
+        result="I couldn't check that just now."
+        writeChatDump(path,transcript & "\n## Chat text\n\n" & result & "\n")
+        return
+      if not selfObservation.isNil:
+        let fresh=chattools.observe(job.folk,"inspect_self","{}",job.generation,recipient=job.recipient)
+        if not fresh{"ok"}.getBool:
+          result="I couldn't refresh that information just now."
+          writeChatDump(path,transcript & "\n## Activity refresh failed\n\n```json\n" & fresh.pretty & "\n```\n\n## Chat text\n\n" & result & "\n")
+          return
+        if workState(fresh)!=workState(selfObservation):
+          selfObservation=fresh
+          body.input.get()[selfOutputIndex].output = some($fresh)
+          transcript.add "\n## Activity changed while answering\n\n```json\n" & fresh.pretty & "\n```\n"
+          if round<MaxToolRounds-1:
+            writeChatDump(path,transcript)
+            continue
+          result="My work changed while I was checking. I haven't finished giving you an up-to-date answer yet."
+          writeChatDump(path,transcript & "\n## Chat text\n\n" & result & "\n")
+          return
+      if text.strip.len==0:
+        # A successful transport can still contain reasoning without an
+        # answer. Repair once within this exchange's original deadline and
+        # round budget, without sending filler or losing the player's input.
+        if not emptyRetried and round<MaxToolRounds-1:
+          emptyRetried=true
+          body.input.get().add message("user",
+            "The previous response contained no answer. Answer the player's original message now, using the observations already returned. Do not invent activities or promise new work.")
+          transcript.add "\n## Empty answer recovery\n\nRetry once within the original exchange deadline.\n"
+          writeChatDump(path,transcript)
+          continue
+        result="I couldn't produce an answer to that message. Please ask again."
+        writeChatDump(path,transcript & "\n## Empty model answer\n\nThe provider returned no chat text.\n\n## Chat text\n\n" & result & "\n")
+        stderr.writeLine("Wayfolk chat: provider returned no chat text for " & job.folk)
+        return
+      result=if job.allowQuestions:text else:withoutFollowupQuestions(text)
+      if result.strip.len==0:
+        if round<MaxToolRounds-1:
+          body.input.get().add message("assistant", text)
+          body.input.get().add message("user",
+            "Replace that question with a short statement reacting to my original message. Do not ask another question.")
+          transcript.add "\n## Question budget\n\nThe reply contained only questions; request a statement before delivering it.\n"
+          continue
+        result="Fair enough."
+      writeChatDump(path,transcript & "\n## Chat text\n\n" & cleanReply(result) & "\n")
+      if job.captureAction: toolEvidence = toJson(evidence)
+      return
+    if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
+    for call in toolCalls:
+      let wire = ConversationItem(`type`: "function_call", name: some(call.name),
+        call_id: some(call.callId), arguments: some(call.arguments))
+      body.input.get().add wire
+      evidence.add wire
+    for call in toolCalls:
+      inc calls
+      let toolStarted=getMonoTime().ticks
+      var observation: JsonNode
+      try:
+        if calls>MaxToolCalls:
+          observation= %*{"ok":false,"error":"chat tool call limit reached"}
+        elif not tools.anyIt(it.name == call.name):
+          observation= %*{"ok":false,"error":"this tool was not offered"}
+        elif call.name=="game_action" and agentActions.len > 0:
+          if gameActionSubmitted or toolCalls.len!=1:
+            observation= %*{"ok":false,"error":"one game action per turn; send it on its own"}
+          else:
+            gameActionSubmitted=true
+            let action=validateAction(call.arguments, agentActions, job.actionSlots)
+            if job.captureAction:
+              selectedAction = some(action)
+              writeChatDump(path, transcript & "\n## Selected action\n\n" & toJson(action) & "\n")
+              return
+            observation=chattools.observe(job.folk,"game_action",toJson(action),job.generation,
+              recipient=job.recipient,turnKey=job.storageKey)
+            gameReply=cleanReply(observation{"policy_reply"}.getStr)
+        elif job.memoryOnly and call.name notin ["recall_memory","remember_fact","forget_fact"]:
+          observation= %*{"ok":false,"error":"world tools are unavailable here; only memory tools exist"}
+        elif job.referenceOnly and call.name!=LookupToolName:
+          observation= %*{"ok":false,"error":"only the bundled Minecraft reference is available here"}
+        elif call.name==LookupToolName:
+          observation=lookupArguments(call.arguments)
+        elif call.name in ["recall_memory","remember_fact","forget_fact"]:
+          if call.name != "recall_memory": memoryWriteAttempted = true
+          observation=memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
+            job.recipient!="",call.name,call.arguments,job.message,job.speakerAt)
+        else:
+          observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
+            recipient=job.recipient)
+      except CatchableError as error:
+        observation= %*{"ok":false,"complete":false,"error":error.msg}
+      let output = ConversationItem(`type`: "function_call_output", call_id: some(call.callId), output: some($observation))
+      body.input.get().add output
+      evidence.add output
+      if call.name=="inspect_self" and observation{"ok"}.getBool:
+        selfObservation=observation
+        selfOutputIndex = body.input.get().high
+      let usable=observation{"ok"}.getBool or observation{"invalid_query"}.getBool
+      if usable: answered=true
+      if call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
+        worldAttempted=true
+        if usable: worldAnswered=true
+      transcript.add "\n### Tool result: " & call.name & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & observation.pretty & "\n```\n"
+    body.tool_choice = some(%"auto")
+    writeChatDump(path,transcript)
