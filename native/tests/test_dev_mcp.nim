@@ -60,7 +60,8 @@ let wake = parseJson(curl.waitForResponse().response.body)
 let wakeResult = parseJson(wake["result"]["content"][0]["text"].getStr)
 doAssert wakeResult["events"].len == 1
 doAssert wakeResult["cursor"].getInt == 1
-doAssert call("wait_for_events", %*{"cursor":10,"timeout_seconds":0})["error"].getStr == "cursor_gap"
+doAssert call("wait_for_events", %*{"cursor":10,"timeout_seconds":0}) == %*{
+  "ok": false, "error": "cursor_gap", "refresh_required": true, "cursor": 1, "first_available": 1}
 doAssert call("wait_for_events", %*{"cursor":1,"timeout_seconds":0})["events"].len == 0
 doAssert call("eval_lua", %*{"worldId":"world-one","generation":0,"folk":"Wayfarer","owner":"test","code":"return 1"})["error"].getStr == "stale_runtime"
 doAssert call("eval_lua", %*{"worldId":"world-one","generation":1,"folk":"Wayfarer","owner":"test","code":"return 1"})["error"].getStr == "writer_required"
@@ -80,7 +81,9 @@ while getMonoTime() < deadline:
   sleep(2)
 doAssert submitted != nil
 answerRequest(submitted["id"].getStr, "{\"ok\":true,\"result\":\"42\"}")
-doAssert parseJson(parseJson(curl.waitForResponse().response.body)["result"]["content"][0]["text"].getStr)["result"].getStr == "42"
+let answered = parseJson(curl.waitForResponse().response.body)["result"]
+doAssert parseJson(answered["content"][0]["text"].getStr) == %*{"ok": true, "result": "42"}
+doAssert answered["structuredContent"] == %*{"ok": true, "result": "42"}
 curl.startRequest("POST", url, headers = @[("Content-Type","application/json")],
   body = rpcBody("tools/call", %*{"name":"eval_lua","arguments":{"worldId":"world-one","generation":1,"owner":"test","folk":"Wayfarer","code":"42"}}), timeout = 15)
 let timedOut = parseJson(parseJson(curl.waitForResponse().response.body)["result"]["content"][0]["text"].getStr)

@@ -2,7 +2,7 @@ import
   std/[json, locks, monotimes, os, options, tables, strutils, times, sequtils, sets, posix],
   curly, jsony, mummy,
   mcport/mcp_core,
-  status_wire
+  reply_wire, status_wire
 
 when not defined(useMalloc):
   {.error: "Dev MCP retains buffers after worker threads exit; build with useMalloc.".}
@@ -81,10 +81,6 @@ var
 initLock(stateLock)
 initLock(lifecycleLock)
 
-proc error(code, detail: string): JsonNode =
-  ## Build the structured tool failure expected by the developer client.
-  %*{"ok":false,"error":code,"detail":detail}
-
 proc nowNs(): int64 =
   ## Read a monotonic deadline clock that is independent of wall-clock changes.
   getMonoTime().ticks
@@ -156,9 +152,8 @@ proc writeJournal() =
     except CatchableError as e:
       withLock stateLock: journalError = e.msg
 
-proc waitEvents(arguments: JsonNode): JsonNode =
+proc waitEvents(input: EventWait): string =
   ## Wait for the next durable events after the supplied cursor with a bounded deadline.
-  let input = fromJson($arguments, EventWait)
   let cursor = input.cursor
   let seconds = input.timeout_seconds.get(25)
   if cursor < 0 or seconds notin 0..45: return error("invalid_arguments", "cursor >= 0; timeout_seconds 0..45")
@@ -172,23 +167,25 @@ proc waitEvents(arguments: JsonNode): JsonNode =
     withLock stateLock:
       let first = if events.len > 0: fromJson(events[0], JournalEvent).id else: eventSequence + 1
       if cursor > eventSequence or cursor < first - 1:
-        return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":eventSequence,"first_available":first}
+        return toJson(ToolFailure(error: "cursor_gap",
+          refresh_required: some(true), cursor: some(eventSequence), first_available: some(first)))
       if stopping or eventSequence > cursor or nowNs() >= deadline:
-        var found = newJArray()
+        var found: seq[RawJson]
         var next = cursor
         for line in events:
           let event = fromJson(line, JournalEvent)
           if event.id > cursor:
             if event.kind == "event_gap":
-              return %*{"ok":false,"error":"cursor_gap","refresh_required":true,"cursor":event.id,"detail":"events were lost; inspect fresh state"}
-            found.add fromJson(line, JsonNode)
+              return toJson(ToolFailure(error: "cursor_gap",
+                refresh_required: some(true), cursor: some(event.id), detail: some("events were lost; inspect fresh state")))
+            found.add RawJson(copyString(line))
             next = event.id
             if found.len >= 64: break
-        return %*{"ok":true,"cursor":next,"events":found,"stopping":stopping,
-          "progress":fromJson(toJson(progress), JsonNode),"journal_error":copyString(journalError)}
+        return toJson(EventWindow(ok: true, cursor: next, events: found,
+          stopping: stopping, progress: progress, journal_error: copyString(journalError)))
     sleep(10)
 
-proc gameRequest(name: string, arguments: JsonNode): JsonNode =
+proc gameRequest(name: string, arguments: JsonNode): string =
   ## Enqueue a game-thread call and distinguish an uncertain write from an undispatched call.
   var id: string
   withLock stateLock:
@@ -204,13 +201,17 @@ proc gameRequest(name: string, arguments: JsonNode): JsonNode =
       responses.del(id)
   while true:
     withLock stateLock:
-      if responses.hasKey(id): return fromJson(responses[id], JsonNode)
+      if responses.hasKey(id):
+        if name == "inspect": return copyString(responses[id])
+        return toJson(fromJson(responses[id], CommandReceipt))
       if stopping: return error("unavailable", "MCP service stopping")
       if nowNs() >= pending[id].deadline:
-        return %*{"ok":false,"error":"timeout","requestId":id,"outcome":(if pending[id].dispatched:"unknown; inspect before retrying" else:"not dispatched")}
+        let outcome = if pending[id].dispatched: "unknown; inspect before retrying" else: "not dispatched"
+        return toJson(ToolFailure(error: "timeout",
+          requestId: some(id), outcome: some(outcome)))
     sleep(2)
 
-proc toolCall(name: string, arguments: JsonNode): JsonNode =
+proc toolCall(name: string, arguments: JsonNode): string =
   ## Dispatch a developer tool using the current runtime identity and work lease.
   if arguments.kind != JObject: return error("invalid_arguments", "expected an object")
   case name
@@ -223,8 +224,8 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
       status.pending = some(pending.len)
       status.progress = some(progress)
       status.cacheAgeMs = some(max(0'i64, (getTime().toUnixFloat * 1000).int64 - status.sampledAt.get(0)))
-      result = fromJson(toJson(status), JsonNode)
-  of "wait_for_events": result = waitEvents(arguments)
+      result = toJson(status)
+  of "wait_for_events": result = waitEvents(fromJson($arguments, EventWait))
   of "claim_work", "finish_work":
     var work = fromJson($arguments, WorkRecord)
     withLock stateLock:
@@ -252,7 +253,7 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
       if not journal.trySend(JournalItem(kind: journalProgress, work: work)):
         return error("journal_busy", "work record queue full")
       progress.record = some(work)
-      result = fromJson(toJson(WorkAccepted(ok: true, progress: work)), JsonNode)
+      result = toJson(WorkAccepted(ok: true, progress: work))
   else:
     let input = fromJson($arguments, ToolArguments)
     withLock stateLock:
@@ -275,7 +276,7 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
       let size = file.readBuffer(addr text[0], text.len)
       if size > 1_048_576: return error("trace_too_large", "read local dump directly")
       text.setLen(size)
-      return %*{"ok":true,"markdown":text}
+      return toJson(ChatTrace(ok: true, markdown: text))
     if name == "eval_lua" and input.code.len > 16_384:
       return error("invalid_arguments", "Lua eval exceeds 16 KiB")
     result = gameRequest(name, arguments)
@@ -284,7 +285,7 @@ proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
   ## Validate tool arguments against the published schema before dispatch.
   result = proc(arguments: JsonNode): ToolResult {.gcsafe.} =
     {.cast(gcsafe).}:
-      var value: JsonNode
+      var wire: string
       try:
         if arguments.kind != JObject: raise newException(ValueError, "expected object")
         for key in inputSchema["required"]:
@@ -298,9 +299,10 @@ proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
           let definition = inputSchema["properties"][key]
           if definition.hasKey("enum") and node notin definition["enum"]:
             raise newException(ValueError, "unsupported " & key)
-        value = toolCall(name, arguments)
-      except CatchableError as e: value = error("invalid_arguments", e.msg)
-      result = ToolResult(content: @[ToolContent(kind:tctText, textContent:TextContent(`type`:"text", text: $value))],
+        wire = toolCall(name, arguments)
+      except CatchableError as e: wire = error("invalid_arguments", e.msg)
+      let value = fromJson(wire, JsonNode)
+      result = ToolResult(content: @[ToolContent(kind:tctText, textContent:TextContent(`type`:"text", text: wire))],
         structuredContent:some(value), isError:value.hasKey("ok") and value["ok"].kind == JBool and not value["ok"].getBool)
 
 proc schema(properties: JsonNode, required: seq[string] = @[]): JsonNode =
