@@ -68,14 +68,12 @@ proc main() =
   step()
   policy.heardPrivate("Probe",42,"Alice","please craft a compass",Alice)
   step()
-  # Until routing decides it is a task, a delayed message may be a question
-  # and must not be described as an unstarted request.
+  # A delayed agent turn has not accepted any work.
   for _ in 0..<220: step()
   while folks.pendingReplies()>0:
     doAssert "still working out" notin folks.takeReply().text,"an unrouted message was called a request"
   let key=evalLua("Probe","memory.get('pending_chats')[1].key")
-  policy.deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"))
-  step()
+
   var waitingNotices=0
   for _ in 0..<3: step()
   while folks.pendingReplies()>0:
@@ -83,10 +81,9 @@ proc main() =
     doAssert notice.recipient==Alice,"a delayed private request notice leaked into public chat"
     if "still working out" in notice.text: inc waitingNotices
   doAssert waitingNotices==0,"reasoning time must not produce vague timer chatter"
-  doAssert evalLua("Probe","memory.get('pending_chats')[1].stage")=="action"
   doAssert evalLua("Probe","memory.get('pending_chats')[1].text")=="please craft a compass"
-  policy.deliverDecision(Decision(folk:"Probe",key:key,choice:"craft_items",
-    details:"""{"items":[{"item":"compass","count":1}]}"""))
+  policy.deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","agent:"),
+    details:"""{"action":"execute","choice":"craft_items","arguments":{"items":[{"item":"compass","count":1}]}}"""))
   step()
   doAssert folks.pendingReplies()>0
   while folks.pendingReplies()>0: doAssert folks.takeReply().recipient==Alice
@@ -110,16 +107,15 @@ proc main() =
   world.write(playerSlot(0)+PlayerPosZ,-3.5)
   policy.heard(42,"Alice","please remember this location",Alice)
   step()
-  let memoryKey=evalLua("Probe","memory.get('pending_chats')[1].key")
-  policy.deliverDecision(Decision(folk:"Probe",key:memoryKey.replace("intent:","chat_route:"),choice:"task"))
-  step()
-  policy.deliverDecision(Decision(folk:"Probe",key:memoryKey,choice:"remember_fact"))
-  step()
   let queued=folks.exportState()["jobs"][^1]
   doAssert queued["actor"].getStr==Alice
   doAssert queued["memoryAccess"].getStr=="remember"
-  doAssert "Observed speaker position when this message arrived: 17.5, 64.0, -3.5" in queued["systemPrompt"].getStr or
-    "Observed speaker position when this message arrived: 17.5, 64, -3.5" in queued["systemPrompt"].getStr,queued["systemPrompt"].getStr
+  let captured = parseJson(queued["speakerAt"].getStr)
+  doAssert captured["x"].getFloat == 17.5 and captured["y"].getFloat == 64.0 and captured["z"].getFloat == -3.5
+  let memoryKey=evalLua("Probe","memory.get('pending_chats')[1].key")
+  policy.deliverDecision(Decision(folk:"Probe",key:memoryKey.replace("intent:","agent:"),
+    details:"""{"action":"reply","text":"I remembered this location."}"""))
+  step()
   let memory= %*{"requests":[{"id":1,"recipient":Alice,"source":{"text":"ALICE_PRIVATE_SECRET"}},
     {"id":2,"recipient":Bob,"source":{"text":"BOB_PRIVATE_SECRET"}},{"id":3,"kind":"public"}]}
   let publicRead=beginObservation(ToolRequest(name:"inspect_self",arguments:"{}"),memory,%*[],%*{},0)
@@ -136,7 +132,8 @@ proc main() =
     else: policy.heard(42,"Alice","What are you working on?",Alice)
     step()
     let activityKey=evalLua("Probe","memory.get('pending_chats')[1].key")
-    policy.deliverDecision(Decision(folk:"Probe",key:activityKey.replace("intent:","chat_route:"),choice:"activity"))
+    policy.deliverDecision(Decision(folk:"Probe",key:activityKey.replace("intent:","agent:"),
+      details:"""{"action":"reply","text":"I'm working on your request."}"""))
     step()
     doAssert folks.pendingReplies()==1,"normal activity route lost its native chat delivery: count=" & $folks.pendingReplies() &
       "; key=" & activityKey & "; pending=" & evalLua("Probe","local c=memory.get('pending_chats') or {}; return #c..':'..(c[1] and c[1].key or 'none')")

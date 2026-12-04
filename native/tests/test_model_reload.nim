@@ -113,12 +113,12 @@ let job = DecisionJob(folk: "Probe", key: "homestead_plan:fixture", instructions
 ask(job)
 waitUntil(proc(): bool = held.tryRecv().dataAvailable, "background request did not reach the fixture")
 var chatJob = job
-chatJob.key = "chat_route:fixture"
+chatJob.key = "intent:fixture"
 chatJob.state = ChatPrompt
 ask(chatJob)
 let classified = nextDecision(seconds = 3)
 doAssert classified.key == chatJob.key and classified.choice == "stay" and classified.error == "",
-  "chat classification waited behind background planning or failed: " & classified.error
+  "foreground decision waited behind background planning or failed: " & classified.error
 
 requestQuiescence()
 doAssert not quiescent(), "the background request was not held"

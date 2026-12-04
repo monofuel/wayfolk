@@ -229,6 +229,8 @@ public class LoadedSharedStorageTests {
         ((Container) h.getBlockEntity(b)).setItem(0, new ItemStack(Items.STONE_PICKAXE));
         ((Container) h.getBlockEntity(c)).setItem(0, new ItemStack(Items.IRON_PICKAXE));
         ((Container) h.getBlockEntity(c)).setItem(1, new ItemStack(Items.IRON_AXE));
+        ((Container) h.getBlockEntity(a)).setItem(1, new ItemStack(Items.WHEAT_SEEDS, 12));
+        ((Container) h.getBlockEntity(c)).setItem(2, new ItemStack(Items.PUMPKIN_SEEDS, 5));
         // Outside ordinary interaction range, but in the bot's loaded chunk.
         BlockPos distant = a.above(28), loot = new BlockPos(10, 1, 4);
         h.setBlock(distant, Blocks.CHEST);
@@ -252,31 +254,48 @@ public class LoadedSharedStorageTests {
         var player = new ServerPlayer(server, h.getLevel(), new GameProfile(UUID.randomUUID(), "StockTester"));
         server.getPlayerList().placeNewPlayer(connection, player);
         player.setPos(start.x, start.y, start.z + 1);
-        long[] token = {0};
+        long[] token = {0, 0};
         h.runAfterDelay(3, () -> {
             h.assertTrue(FolkPlayer.containerAt(h.getLevel(),h.absolutePos(distant)) != null,
                 "the distant fixture chest is not normally accessible");
             token[0] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_chests", "{\"item\":\"pickaxes\"}");
+            token[1] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_chests", "{\"item\":\"seeds\"}");
             ReloadCoordinator.privateChat(name, player.getId(), player.getGameProfile().getName(),
                 "How many pickaxes do we have?", player.getUUID().toString());
         });
-        JsonObject[] observed = {null};
+        JsonObject[] observed = {null, null};
+        boolean[] followedUp = {false};
         h.succeedWhen(() -> {
             h.assertTrue(token[0] != 0, "ordinary chest read did not start");
-            if (observed[0] == null) {
-                String raw = dev.monofuel.wayfolk.nim.Wayfolk.devInspectResult(token[0]);
-                h.assertTrue(!raw.isEmpty(), "waiting for ordinary chest read");
-                observed[0] = JsonParser.parseString(raw).getAsJsonObject();
+            for (int i = 0; i < token.length; i++) {
+                if (observed[i] == null) {
+                    String raw = dev.monofuel.wayfolk.nim.Wayfolk.devInspectResult(token[i]);
+                    h.assertTrue(!raw.isEmpty(), "waiting for ordinary chest read");
+                    observed[i] = JsonParser.parseString(raw).getAsJsonObject();
+                }
             }
             var receipt = observed[0];
             h.assertTrue(receipt.has("known_counts") && receipt.getAsJsonObject("known_counts").get("pickaxes").getAsInt() == 4,
                 "expected four pickaxes including distant loaded storage, counting the pair once: " + receipt);
+            var seeds = observed[1].getAsJsonObject("known_counts");
+            h.assertTrue(seeds != null && seeds.size() == 2 && seeds.has("wheat_seeds") && seeds.has("pumpkin_seeds")
+                && seeds.get("wheat_seeds").getAsInt() == 12 && seeds.get("pumpkin_seeds").getAsInt() == 5,
+                "the seed group must include both ordinary chests and exclude unrelated items: " + observed[1]);
             h.assertTrue(lootChest.saveWithoutMetadata().contains("LootTable"), "stock read generated unopened loot");
             for (BlockPos p : new BlockPos[]{a,b,c,distant,loot})
                 h.assertTrue(!h.getBlockEntity(p).getPersistentData().contains("wayfolk_storage_id"), "stock read marked a chest");
-            h.assertTrue(replies.stream().anyMatch(line -> line.endsWith("I found 4 pickaxes.")), "no direct stock answer: " + replies);
+            h.assertTrue(replies.stream().anyMatch(line -> line.endsWith("I found 4 pickaxes: 1 wooden, 1 stone, 1 iron, and 1 diamond.")),
+                "no direct stock answer: " + replies);
             h.assertTrue(((Container) h.getBlockEntity(a)).countItem(Items.WOODEN_PICKAXE) == 1
                 && ((Container) h.getBlockEntity(c)).countItem(Items.IRON_AXE) == 1, "stock read moved items");
+            if (!followedUp[0]) {
+                ((Container) h.getBlockEntity(b)).setItem(0, new ItemStack(Items.NETHERITE_PICKAXE));
+                followedUp[0] = true;
+                ReloadCoordinator.privateChat(name, player.getId(), player.getGameProfile().getName(),
+                    "what kind?", player.getUUID().toString());
+            }
+            h.assertTrue(replies.stream().anyMatch(line -> line.endsWith("I found 1 wooden, 1 iron, 1 diamond, and 1 netherite pickaxes.")),
+                "follow-up did not recheck the materials: " + replies);
             server.getPlayerList().remove(player);
             Folks.despawn(h.getLevel().getServer(), name);
         });

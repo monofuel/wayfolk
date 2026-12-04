@@ -11,6 +11,7 @@ var
   ticks: int64
   wheat=38
   available=true
+  complete=true
 
 let
   world=cast[Buffer](worldBytes[0].addr)
@@ -36,7 +37,7 @@ proc fakeModel() {.thread.} =
     let request=parseJson(body)
     var tools:seq[string]
     for tool in request["tools"]: tools.add tool["name"].getStr
-    doAssert tools== @["inspect_storage","inspect_farm","inspect_self","inspect_villagers",
+    doAssert tools== @["inspect_chests","inspect_farm","inspect_self","inspect_villagers",
       "inspect_settlement","lookup_recipe","lookup_minecraft_fact"]
     doAssert request["tool_choice"].getStr==(if (round<9 and round mod 2==0) or (round in [9,11,13]) or (round>=16 and round mod 2==0):"required" else:"auto")
     var output=newJArray()
@@ -44,29 +45,23 @@ proc fakeModel() {.thread.} =
       if round mod 2==0:
         let args=case round
           of 16: "{\"item\":\"wheat\"}"
-          of 18: "{\"item\":\"wheat\",\"include_containers\":true}"
-          of 20: "{\"item\":\"\",\"include_containers\":false}"
-          else: "{\"item\":\"wheat\",\"include_containers\":\"yes\"}"
-        output.add %*{"type":"function_call","name":"inspect_storage","call_id":"stock-details","arguments":args}
+          of 18: "{\"item\":\"\"}"
+          of 20: "{\"item\":\"wheat\"}"
+          else: "{\"item\":17}"
+        output.add %*{"type":"function_call","name":"inspect_chests","call_id":"stock-details","arguments":args}
       else:
         let storage=parseJson(request["input"][^1]["output"].getStr)
         if round==23:
-          doAssert not storage["ok"].getBool and "include_containers" in storage["error"].getStr
+          doAssert not storage["ok"].getBool and "item string" in storage["error"].getStr
         else:
           if round==17:
             doAssert not storage["complete"].getBool and storage["counts"].kind==JNull
             doAssert storage["known_counts"]["wheat"].getInt==23
             doAssert not storage.hasKey("containers") and not storage.hasKey("unobserved_by_storage_category")
-            doAssert storage["observation_limits"].len==1
-            for reason,count in storage["observation_limits"]:
-              doAssert "24 blocks" in reason and "not a pathfinding or reachability result" in reason
-              doAssert count.getInt==1
+            doAssert storage["observed_containers"].getInt==1
           else:
             doAssert storage["counts"]["wheat"].getInt==23 and storage["complete"].getBool
-            doAssert storage["containers"][0]["position"]["x"].getInt==7
-            doAssert storage["containers"][0]["free_slots"].getInt==26
-            doAssert storage["containers"][0]["label_observed"].getBool
-            doAssert storage["containers"][0]["label"].getStr=="North grain"
+            doAssert not storage.hasKey("containers")
         output.add %*{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Verified stock details " & $round}]}
     elif round==13:
       output.add %*{"type":"function_call","name":"inspect_self","call_id":"work","arguments":"{}"}
@@ -94,8 +89,8 @@ proc fakeModel() {.thread.} =
         doAssert recipe["recipes"][0]["output_count"].getInt==(if round==10:1 else:2)
         output.add %*{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Verified recipe " & $round}]}
     elif round mod 2==0:
-      output.add %*{"type":"function_call","name":if round==6:"give_items" else:"inspect_storage",
-        "call_id":"storage","arguments":"{\"category\":\"food\",\"item\":\"wheat\"}"}
+      output.add %*{"type":"function_call","name":if round==6:"give_items" else:"inspect_chests",
+        "call_id":"storage","arguments":"{\"item\":\"wheat\"}"}
       if round==0:
         output.add %*{"type":"function_call","name":"inspect_farm","call_id":"farm","arguments":"{}"}
     else:
@@ -135,15 +130,15 @@ proc step() =
       let stick= %*{"constraint":{"item":"minecraft:stick"}}
       policy.queryResult(query.id,query.folk,$(%*{"ok":true,"complete":true,"recipes":[{"output_count":wheat,"slots":[iron,iron,iron,stick,stick]}]}))
       continue
-    doAssert query.kind in ["inspect","inspectSharedStorage"]
+    if query.kind=="inspectNearbyChests":
+      let receipt = if available:
+          %*{"ok":true,"observed_containers":1,"complete":complete,"items":{"wheat":wheat}}
+        else: %*{"ok":true,"observed_containers":0,"complete":false,"items":{}}
+      policy.queryResult(query.id,query.folk,$receipt)
+      continue
+    doAssert query.kind=="inspect"
     let position=parseJson(query.name)
-    let response=if position["x"].getInt==7:
-        doAssert position["labelSide"].getStr=="east"
-        if available: %*{"ok":true,"block":"chest","containerSlots":27,"items":[{"item":"wheat","count":wheat}],
-          "chestLabel":"North grain","chestLabelObserved":true}
-        else: %*{"ok":false,"error":"unavailable chest"}
-      elif position["x"].getInt==99: %*{"ok":false,"error":"block unavailable or outside observation range"}
-      elif position["x"].getInt==14 and position["z"].getInt==0: %*{"ok":true,"block":"water"}
+    let response=if position["x"].getInt==14 and position["z"].getInt==0: %*{"ok":true,"block":"water"}
       else: %*{"ok":true,"block":"wheat","age":3,"maxAge":7}
     policy.queryResult(query.id,query.folk,$response)
 
@@ -177,8 +172,7 @@ step()
 discard policy.evalLua("Wayfarer","""
 update=function() end
 memory.set('job','homestead'); memory.set('__job',{phase='preserved'})
-memory.set('storage',{food={{x=7,y=71,z=-2}}})
-memory.set('storage_signs',{['7,71,-2']={x=8,y=71,z=-2}})
+
 memory.set('farm',{x0=13,x1=15,z0=-1,z1=1,floorY=70})
 """)
 folks.start(dumpDir)
@@ -229,13 +223,13 @@ changed.send(true)
 receive("I'm checking base supplies, with two chests queued.")
 available=true
 wheat=23
-discard policy.evalLua("Wayfarer","memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=99,y=71,z=0}}})")
+complete=false
 folks.reply("Wayfarer","Read actual quantities.","How much wheat is stored?",false,true)
 receive("Verified stock details 17")
-discard policy.evalLua("Wayfarer","memory.set('storage',{food={{x=7,y=71,z=-2}}})")
-folks.reply("Wayfarer","Read actual container locations.","Where is that wheat?",false,true)
+complete=true
+folks.reply("Wayfarer","Read actual counts.","What is in the chests?",false,true)
 receive("Verified stock details 19")
-folks.reply("Wayfarer","Read actual capacity.","Is that chest full?",false,true)
+folks.reply("Wayfarer","Read actual quantities.","Check the wheat count.",false,true)
 receive("Verified stock details 21")
 folks.reply("Wayfarer","Read actual quantities.","Check the wheat again.",false,true)
 receive("I couldn't check that just now.")
@@ -257,7 +251,7 @@ for path in walkFiles(dumpDir/"*.md"):
   else: doAssert "Round 2" in content and "Tool result" in content
   if "An older activity answer." in content:
     doAssert "Activity changed while answering" in content and "Round 3" in content
-  doAssert "inspect_storage" in content and "Exact request JSON" in content and "Exact response JSON" in content
+  doAssert "inspect_chests" in content and "Exact request JSON" in content and "Exact response JSON" in content
   inc dumps
   removeFile(path)
 doAssert dumps==12

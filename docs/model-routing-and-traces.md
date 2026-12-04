@@ -1,9 +1,9 @@
 # Model configuration
 
-Wayfolk uses **`local` through Switchyard** for conversation, factual
-questions, request interpretation, homestead planning, road choices and chat
-routing by default. This is a route alias: Switchyard selects its current
-backend.
+Wayfolk uses **`local` through Switchyard** by default. This is a model alias:
+Switchyard selects its current backend. Companion messages go to one agent
+with conversation history and tools; there is no separate chat intent model.
+Background planning such as homestead and road choices does not route chat.
 Slow reasoning is acceptable during testing; preserve its debug traces rather
 than changing models or reasoning settings solely to shorten the wait.
 

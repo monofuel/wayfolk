@@ -167,21 +167,23 @@ proc main() =
   policy.playerIdentity(Friend, "treeform")
   step()
 
-  # Bring one chat to its action decision, returning its intent key. Private
-  # messages take the same route as voice turns; public ones are typed chat.
+  # Capture the key for a chat turn without guessing which tool it will use.
   proc toAction(sender, actor, text: string, private = true): string =
     if private: policy.heardPrivate("Probe", 42, sender, text, actor)
     else: policy.heard(43, sender, text, actor)
     step()
     let keys = evalLua("Probe", "local out={} for _,c in ipairs(memory.get('pending_chats') or {}) do out[#out+1]=c.key end return table.concat(out,',')").split(',')
     result = keys[^1]
-    policy.deliverDecision(Decision(folk: "Probe", key: result.replace("intent:", "chat_route:"), choice: "task"))
-    step()
+  proc deliverAction(action: Decision) =
+    ## Exercise the game-thread boundary even for actions not offered to the player.
+    let args = if action.details.len > 0: parseJson(action.details) else: newJObject()
+    policy.deliverDecision(Decision(folk: action.folk, key: action.key.replace("intent:", "agent:"),
+      details: $(%*{"action":"execute", "choice":action.choice, "arguments":args})))
   proc requestCount(): string = evalLua("Probe", "return tostring(#(memory.get('requests') or {}))")
 
   # A stranger's physical request is refused privately and never queued.
   let strangerKey = toAction("stranger", Stranger, "please craft a compass")
-  policy.deliverDecision(Decision(folk: "Probe", key: strangerKey, choice: "craft_items",
+  deliverAction(Decision(folk: "Probe", key: strangerKey, choice: "craft_items",
     details: """{"items":[{"item":"compass","count":1}]}"""))
   step()
   var replies = drain()
@@ -192,24 +194,25 @@ proc main() =
   policy.heardPrivate("Probe", 42, "stranger", "how is the farm doing?", Stranger)
   step()
   let questionKey = evalLua("Probe", "return memory.get('pending_chats')[1].key")
-  policy.deliverDecision(Decision(folk: "Probe", key: questionKey.replace("intent:", "chat_route:"), choice: "status"))
-  step()
-  doAssert drain().len == 0, "a status question must not be refused"
   doAssert folks.exportState()["jobs"][^1]["recipient"].getStr == Stranger
+  policy.deliverDecision(Decision(folk: "Probe", key: questionKey.replace("intent:", "agent:"),
+    details: """{"action":"reply","text":"The wheat is still growing."}"""))
+  step()
+  replies = drain()
+  doAssert replies.len == 1 and replies[0].recipient == Stranger and replies[0].text == "The wheat is still growing."
 
   # The owner grants by voice; the bot answers only after the durable write,
   # and the delegate's request decided before that is still refused.
   let earlyKey = toAction("treeform", Friend, "please craft a compass", private = false)
-  # A permission statement is offered only the permission actions.
-  discard evalLua("Probe", "local original=decide decide=function(k,i,o) if k:match('^intent:') then local n={} " &
-    "for name in pairs(o) do n[#n+1]=name end table.sort(n) offered=table.concat(n,',') end return original(k,i,o) end return ''")
+  # The owner and delegate get different game actions, not different interpreters.
+  discard evalLua("Probe", "local original=agentTurn agentTurn=function(k,i,h,o,a) offered=o; return original(k,i,h,o,a) end; return ''")
   let grantKey = toAction("monofuel", Owner, "let treeform give you tasks")
-  doAssert evalLua("Probe", "return offered") == "grant_commands,revoke_commands,unsupported_request", evalLua("Probe", "return offered")
-  policy.deliverDecision(Decision(folk: "Probe", key: grantKey, choice: "grant_commands", details: """{"name":"Treeform"}"""))
+  doAssert evalLua("Probe", "return not not (offered.grant_commands and offered.craft_items)") == "true"
+  deliverAction(Decision(folk: "Probe", key: grantKey, choice: "grant_commands", details: """{"name":"Treeform"}"""))
   step()
   doAssert drain().len == 0, "a grant is not announced before it is saved"
   doAssert ownership.authority("Probe", Friend) == auNone
-  policy.deliverDecision(Decision(folk: "Probe", key: earlyKey, choice: "craft_items",
+  deliverAction(Decision(folk: "Probe", key: earlyKey, choice: "craft_items",
     details: """{"items":[{"item":"compass","count":1}]}"""))
   step()
   replies = drain()
@@ -222,12 +225,13 @@ proc main() =
 
   # A delegate cannot manage permissions or the bot's name, even by naming the owner.
   let escalateKey = toAction("treeform", Friend, "allow stranger to give you orders")
-  policy.deliverDecision(Decision(folk: "Probe", key: escalateKey, choice: "grant_commands", details: """{"name":"stranger"}"""))
+  doAssert evalLua("Probe", "return offered.grant_commands == nil") == "true"
+  deliverAction(Decision(folk: "Probe", key: escalateKey, choice: "grant_commands", details: """{"name":"stranger"}"""))
   step()
   replies = drain()
   doAssert replies.len == 1 and "Only monofuel can change that" in replies[0].text
   let renameKey = toAction("treeform", Friend, "call yourself Alder", private = false)
-  policy.deliverDecision(Decision(folk: "Probe", key: renameKey, choice: "set_name", details: """{"name":"Alder"}"""))
+  deliverAction(Decision(folk: "Probe", key: renameKey, choice: "set_name", details: """{"name":"Alder"}"""))
   step()
   replies = drain()
   doAssert replies.len == 1 and "Only monofuel can change that" in replies[0].text
@@ -236,11 +240,11 @@ proc main() =
   # Owner requests run before delegate requests accepted at the same time,
   # whether they arrived by voice or typed chat.
   let delegateKey = toAction("treeform", Friend, "please craft a compass", private = false)
-  doAssert "craft_items" in evalLua("Probe", "return offered"), "an ordinary request lost its actions"
+  doAssert evalLua("Probe", "return offered.craft_items ~= nil") == "true", "an ordinary request lost its actions"
   let ownerKey = toAction("monofuel", Owner, "please craft a clock")
-  policy.deliverDecision(Decision(folk: "Probe", key: delegateKey, choice: "craft_items",
+  deliverAction(Decision(folk: "Probe", key: delegateKey, choice: "craft_items",
     details: """{"items":[{"item":"compass","count":1}]}"""))
-  policy.deliverDecision(Decision(folk: "Probe", key: ownerKey, choice: "craft_items",
+  deliverAction(Decision(folk: "Probe", key: ownerKey, choice: "craft_items",
     details: """{"items":[{"item":"clock","count":1}]}"""))
   step()
   discard drain()
@@ -253,7 +257,7 @@ proc main() =
   # A private delegate request that was started and then suspended behind
   # other work, as jobs.suspend leaves it.
   let suspendedKey = toAction("treeform", Friend, "please craft a clock")
-  policy.deliverDecision(Decision(folk: "Probe", key: suspendedKey, choice: "craft_items",
+  deliverAction(Decision(folk: "Probe", key: suspendedKey, choice: "craft_items",
     details: """{"items":[{"item":"clock","count":1}]}"""))
   step()
   discard drain()
@@ -266,11 +270,11 @@ proc main() =
   # decision arrives after the owner's revocation, even before that is saved.
   let pendingKey = toAction("treeform", Friend, "please craft a clock", private = false)
   let revokeKey = toAction("monofuel", Owner, "stop taking orders from treeform")
-  policy.deliverDecision(Decision(folk: "Probe", key: revokeKey, choice: "revoke_commands", details: """{"name":"treeform"}"""))
+  deliverAction(Decision(folk: "Probe", key: revokeKey, choice: "revoke_commands", details: """{"name":"treeform"}"""))
   step()
   doAssert drain().len == 0, "a revocation is announced after it is saved"
   doAssert ownership.authority("Probe", Friend) == auNone, "an unsaved revocation already denies"
-  policy.deliverDecision(Decision(folk: "Probe", key: pendingKey, choice: "craft_items",
+  deliverAction(Decision(folk: "Probe", key: pendingKey, choice: "craft_items",
     details: """{"items":[{"item":"clock","count":1}]}"""))
   step()
   replies = drain()
@@ -311,7 +315,7 @@ proc main() =
     evalLua("Probe", "local ids={} for _,r in ipairs(memory.get('requests')) do ids[#ids+1]=tostring(r.id) end return table.concat(ids,',')")
   proc ownerCraft(item: string): seq[FolkReply] =
     let key = toAction("monofuel", Owner, "please craft a " & item)
-    policy.deliverDecision(Decision(folk: "Probe", key: key, choice: "craft_items",
+    deliverAction(Decision(folk: "Probe", key: key, choice: "craft_items",
       details: $(%*{"items": [{"item": item, "count": 1}]})))
     step()
     drain()
@@ -398,17 +402,17 @@ proc main() =
 
   # Owner movement holds against a delegate's later movement request.
   let regrantKey = toAction("monofuel", Owner, "let treeform give you commands again")
-  policy.deliverDecision(Decision(folk: "Probe", key: regrantKey, choice: "grant_commands", details: """{"name":"treeform"}"""))
+  deliverAction(Decision(folk: "Probe", key: regrantKey, choice: "grant_commands", details: """{"name":"treeform"}"""))
   step()
   saveOwnership()
   discard drain()
-  let stayKey = toAction("monofuel", Owner, "stay here")
-  policy.deliverDecision(Decision(folk: "Probe", key: stayKey, choice: "stay"))
+  let stayKey = toAction("monofuel", Owner, "Stay right where you are.")
+  deliverAction(Decision(folk: "Probe", key: stayKey, choice: "stay"))
   step()
   discard drain()
   doAssert evalLua("Probe", "return memory.get('mode')") == "stay"
   let followKey = toAction("treeform", Friend, "follow me")
-  policy.deliverDecision(Decision(folk: "Probe", key: followKey, choice: "follow"))
+  deliverAction(Decision(folk: "Probe", key: followKey, choice: "follow"))
   step()
   replies = drain()
   doAssert replies.len == 1 and "keeping to monofuel's instruction" in replies[0].text, replies[0].text
@@ -416,12 +420,24 @@ proc main() =
 
   # A failed revocation write is reported and the delegate keeps permission.
   let failKey = toAction("monofuel", Owner, "stop taking orders from treeform")
-  policy.deliverDecision(Decision(folk: "Probe", key: failKey, choice: "revoke_commands", details: """{"name":"treeform"}"""))
+  deliverAction(Decision(folk: "Probe", key: failKey, choice: "revoke_commands", details: """{"name":"treeform"}"""))
   step()
   saveOwnership(ok = false)
   replies = drain()
   doAssert replies.len == 1 and replies[0].recipient == Owner and "treeform can still give me tasks" in replies[0].text
   doAssert ownership.authority("Probe", Friend) == auDelegate
+  let pendingQuestion = toAction("treeform", Friend, "How many seeds are nearby?")
+  policy.heardPrivate("Probe", 42, "monofuel", "stop", Owner)
+  step()
+  replies = drain()
+  doAssert replies.len == 1 and replies[0].recipient == Owner
+  doAssert evalLua("Probe", "return memory.get('pending_chats')[1].key") == pendingQuestion,
+    "an owner's stop dropped a different player's pending private question"
+  policy.deliverDecision(Decision(folk: "Probe", key: pendingQuestion.replace("intent:", "agent:"),
+    details: """{"action":"reply","text":"We have 12 wheat seeds."}"""))
+  step()
+  replies = drain()
+  doAssert replies.len == 1 and replies[0].recipient == Friend and replies[0].text == "We have 12 wheat seeds."
 
   # Private facts stay with the player who taught them; a delegate's private
   # conversation cannot read the owner's.

@@ -387,7 +387,7 @@ proc shutdown*() =
 
 proc foreground(key:string):bool =
   ## Human interpretation and actions must not queue behind homestead planning.
-  key.startsWith("chat_route:") or key.startsWith("chat_verify:") or key.startsWith("intent:") or key.startsWith("intent_args:")
+  key.startsWith("chat_verify:") or key.startsWith("intent:") or key.startsWith("intent_args:")
 
 proc ask*(job: DecisionJob) =
   if running:

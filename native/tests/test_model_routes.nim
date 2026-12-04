@@ -93,7 +93,7 @@ proc main() =
   putEnv("WAYFOLK_LLM_MODEL", DefaultRoutedModel)
   start()
   doAssert timeoutSeconds() == RoutedTimeoutSeconds
-  for key in ["chat_route:fixture", "road_surface:fixture", "homestead_plan:fixture", "intent_args:fixture"]:
+  for key in ["foreground_probe:fixture", "road_surface:fixture", "homestead_plan:fixture", "intent_args:fixture"]:
     let typed = key.startsWith("intent_args:")
     let action = if typed: "craft_items" else: "wait"
     ask(DecisionJob(folk:"Probe", key:key, instructions:"fixture", state:"fixture",
@@ -110,7 +110,7 @@ proc main() =
   stopWorker()
   putEnv("WAYFOLK_LLM_MODEL", "local-max")
   start()
-  for key in ["chat_route:fixture", "road_surface:fixture", "homestead_plan:fixture"]:
+  for key in ["foreground_probe:fixture", "road_surface:fixture", "homestead_plan:fixture"]:
     ask(DecisionJob(folk:"Probe", key:key, instructions:"fixture", state:"fixture", options: @[("wait", "wait")]))
     doAssert nextDecision().error == ""
   stopWorker()

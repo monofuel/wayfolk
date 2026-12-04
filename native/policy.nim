@@ -36,7 +36,8 @@ type
     senderId: int32
     sender, text, key, choice, recipient, actor: string
     queryId: int
-    results: string
+    results, agentEvidence: string
+    agentQueuedAt: int64
 
   Action = object
     forward, strafe, yaw, pitch: float32
@@ -64,6 +65,8 @@ type
     staging: bool
     activeChat: Event
     inChat: bool
+    agentEvidence: string
+    agentQueuedAt: int64
     decisionChats: Table[string, Event]
     remoteLease: string
     invHash, dropsHash, playersHash: Hash
@@ -384,8 +387,13 @@ proc luaSay(L: PState): cint {.cdecl.} =
           matched=true
           break
     if not matched: raise newException(ValueError,"the pending chat reply context is unavailable")
+  let text=L.toString(1)
+  if cur.agentEvidence!="" and cur.inChat and recipient==cur.activeChat.recipient:
+    try: folks.rememberAgentTools(cur.name,recipient,cur.agentEvidence,text,cur.agentQueuedAt)
+    except CatchableError: discard
+    cur.agentEvidence.setLen(0)
   try:
-    folks.say(cur.name, L.toString(1), recipient)
+    folks.say(cur.name, text, recipient)
   except CatchableError:
     discard
 
@@ -443,25 +451,33 @@ proc luaReply(L: PState): cint {.cdecl.} =
   except CatchableError:
     discard
 
-proc luaPlanStorage(L: PState): cint {.cdecl.} =
-  ## Enqueue one read-only planner turn against a real pending player message.
+proc luaAgentTurn(L: PState): cint {.cdecl.} =
+  ## Enqueue one agent turn bound to the authenticated pending chat.
   if not folks.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool(): return 0
   let key = L.toString(1)
   let intent = L.toString(2)
-  let message = L.toString(3)
-  let hint = L.toString(4)
+  let hint = L.toString(3)
+  let access = L.toString(5)
   L.pushbool(false)
-  if not intent.startsWith("intent:") or key != intent.replace("intent:", "storage_plan:") or
-      key.len > 128 or message.len > 4096 or hint.len > 1024 or key in cur.pending or cur.pending.len >= 16:
+  if not intent.startsWith("intent:") or key != intent.replace("intent:", "agent:") or
+      key.len > 128 or hint.len > 4096 or key in cur.pending or cur.pending.len >= 16 or
+      L.kind(4)!=TTABLE or access notin ["","remember","forget"]:
     return 1
+  let offered = $L.toJson(4)
+  if offered.len>16_384: return 1
   let chats = cur.memory{"pending_chats"}
   if chats == nil or chats.kind != JArray: return 1
   for chat in chats:
-    if chat{"key"}.getStr != intent or chat{"text"}.getStr != message: continue
+    if chat{"key"}.getStr != intent: continue
+    let message=chat{"text"}.getStr
+    if message.len>4096: return 1
+    let observed=chat{"observed"}
     try:
-      folks.reply(cur.name, hint, message, includeStatus = false, requireObservation = true,
+      folks.reply(cur.name, hint, message, includeStatus = false,
         recipient = chat{"recipient"}.getStr, actor = chat{"actor"}.getStr,
-        speaker = chat{"sender"}.getStr, displayName = cur.memory{"display_name"}.getStr, storageKey = key)
+        memoryAccess = access, speakerAt = (if observed.isNil or observed.kind!=JObject: "" else: $observed),
+        speaker = chat{"sender"}.getStr, displayName = cur.memory{"display_name"}.getStr,
+        storageKey = key, agentActions = (if offered == "[]": "{}" else: offered))
     except CatchableError:
       return 1
     cur.pending.add key
@@ -563,7 +579,7 @@ proc luaDecide(L: PState): cint {.cdecl.} =
       if chats!=nil and chats.kind==JArray:
         for chat in chats:
           let intent=chat{"key"}.getStr
-          if key==intent or key==intent.replace("intent:","chat_route:") or key==intent.replace("intent:","chat_verify:") or key==intent.replace("intent:","intent_args:"):
+          if key==intent or key==intent.replace("intent:","chat_verify:") or key==intent.replace("intent:","intent_args:"):
             cur.decisionChats[key]=Event(kind:ekChat,senderId:chat{"senderId"}.getInt.int32,
               sender:chat{"sender"}.getStr,text:chat{"text"}.getStr,key:chat{"messageKey"}.getStr,
               recipient:chat{"recipient"}.getStr,actor:chat{"actor"}.getStr)
@@ -1032,7 +1048,7 @@ proc registerApi(L: PState) =
   L.register("remoteNext", luaRemoteNext)
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
-  L.register("planStorage", luaPlanStorage)
+  L.register("agentTurn", luaAgentTurn)
   L.register("recallLocation", luaRecallLocation)
   L.register("log", luaLog)
   L.register("status", luaStatus)
@@ -1508,6 +1524,16 @@ proc deliverDecision*(d: Decision) =
       results: (if d.error == "" or d.details.startsWith("{"): d.details
         else: $(%*{"provider_error":d.error[0..<min(d.error.len,1024)]})))
 
+proc deliverAgentTurn(turn: folks.StorageTurn) =
+  if turn.folk notin folkByName or not turn.key.startsWith("agent:"): return
+  let folk=folkByName[turn.folk]
+  let index=folk.pending.find(turn.key)
+  if index<0: return
+  folk.pending.delete(index)
+  withLock eventLock:
+    folk.events.add Event(kind:ekDecision,key:turn.key,results:turn.details,
+      agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
+
 proc pendingQueries*(): int =
   withLock eventLock:
     result = queries.len
@@ -1828,14 +1854,21 @@ proc importState*(node: JsonNode) =
     world = cast[Buffer](restoredWorld[0].addr)
     lastPlayerCount = clamp(world.read[:int32](HeaderPlayerCount).int, 0, MaxPlayers)
 
+proc restoreEvent(node: JsonNode): Event =
+  ## Older checkpoints have no agent tool evidence on saved events.
+  if not node.hasKey("agentEvidence"): node["agentEvidence"] = %""
+  if not node.hasKey("agentQueuedAt"): node["agentQueuedAt"] = %0
+  node.to(Event)
+
 proc restoreStep*(): bool =
   if importQueue.len > 0:
     let value = importQueue[0]
     let name = value["name"].getStr()
     let folk = Folk(name: name, entityId: value["entityId"].getInt().int32,
       memory: value["memory"].copy(), memoryDirty: true,
-      policyOverride: value["override"].getStr(), events: value["events"].to(seq[Event]),
-      pending: value["pending"].to(seq[string]), decisionChats: value["decisionChats"].to(Table[string, Event]))
+      policyOverride: value["override"].getStr(), pending: value["pending"].to(seq[string]))
+    for event in value["events"]: folk.events.add restoreEvent(event)
+    for key, event in value["decisionChats"]: folk.decisionChats[key] = restoreEvent(event)
     folk.remoteLease = value{"remoteLease"}.getStr()
     if world != nil:
       for i in 0 ..< clamp(world.read[:int32](HeaderFolkCount).int, 0, MaxFolks):
@@ -2185,6 +2218,8 @@ proc runFolk(folk: Folk, playerCount: int) =
       if folk.decisionChats.hasKey(e.key):
         folk.activeChat=folk.decisionChats[e.key]
         folk.inChat=true
+        folk.agentEvidence=e.agentEvidence
+        folk.agentQueuedAt=e.agentQueuedAt
       if L.prepare("on_decision"):
         L.pushstring(e.key)
         L.pushstring(e.choice)
@@ -2192,6 +2227,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         else: L.pushnil()
         discard folk.callGlobal("on_decision", 3)
       folk.inChat=false
+      folk.agentEvidence.setLen(0)
       folk.decisionChats.del(e.key)
     of ekQuery:
       if L.prepare("on_query"):
@@ -2273,8 +2309,7 @@ proc tick*(worldBuf, actions: Buffer) =
   timed(0):
     for d in decide.poll():
       deliverDecision(d)
-    for turn in folks.pollStorageTurns():
-      deliverDecision(Decision(folk: turn.folk, key: turn.key, choice: "storage_plan", details: turn.details))
+    for turn in folks.pollStorageTurns(): deliverAgentTurn(turn)
   memories.poll()
   inc profileTicks
   if profileTicks >= ProfileEveryTicks:

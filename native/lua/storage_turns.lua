@@ -1,6 +1,8 @@
--- Local storage conversation. Model results are advice, not authority. This
--- compiled-in helper is separate from the four replaceable Lua policy files.
+-- Immediate controls and recovery for already accepted food transfers.
 function makeStorageTurns(api)
+  if api.dispatch then
+    error("obsolete companion chat policy: install the matching four-file Lua bundle with this native build")
+  end
   local turns={}
   local function words(text)
     return (text:lower():gsub("[%s%p]+$",""):gsub("^%s+",""):gsub("%s+"," "))
@@ -40,9 +42,7 @@ function makeStorageTurns(api)
     say("To designate shared storage, point at an unlocked Overworld chest and say 'Use this chest for food' (or name another category).")
   end
 
-  local function allowed(chat)
-    return chat.actor and chat.actor~="" and api.authority(chat.actor)~="none"
-  end
+
   local function active(request)
     return request.kind=="consolidate_food" and (request.status=="queued" or request.status=="working" or request.status=="blocked")
   end
@@ -70,106 +70,18 @@ function makeStorageTurns(api)
     end
     return id
   end
-  local function interrupts(chat,control,proposal,pendingProposals)
-    if not allowed(chat) then return false end
-    local ownerStop=control=="stop" and api.authority(chat.actor)=="owner"
-    local function controls(record) return ownerStop or api.sameScope(record,chat) end
-    for _,record in ipairs(memory.get("pending_chats") or {}) do
-      if record.stage=="storage_plan" and controls(record) then return true end
-    end
-    for _,request in ipairs(memory.get("requests") or {}) do
-      if active(request) and controls(request) then return true end
-      if ownerStop and turns.recovering(request) then return true end
-    end
-    return proposal~=nil or ownerStop and pendingProposals
-  end
-  local function sameConversation(a,b)
-    -- Public turns share a transcript; a private turn cannot consume or
-    -- invalidate a different player's (or a public) conversation.
-    return api.sameScope(a,b) or (a.recipient or "")=="" and (b.recipient or "")==""
-  end
-  local function takeProposal(chat)
-    local proposals=memory.get("storage_proposals") or {}
-    if #proposals==0 then return nil,proposals end
-    local now,proposal,removed=wallClock(),nil,false
-    for i=#proposals,1,-1 do
-      local entry=proposals[i]
-      if not entry.bound or type(entry.at)~="number" or now<entry.at or now-entry.at>120 then
-        table.remove(proposals,i);removed=true
-      elseif sameConversation(entry,chat) then
-        if api.sameScope(entry,chat) then proposal=entry end
-        table.remove(proposals,i);removed=true
-      end
-    end
-    if removed then memory.set("storage_proposals",proposals) end
-    return proposal,proposals
-  end
-  function turns.arrive(chat,chats)
-    -- Every new inbound turn breaks the conversational link, even if the
-    -- planner is still working or the legacy queue is too full to accept it.
-    local changed=false
-    for _,previous in ipairs(chats) do
-      if previous.storageLatest and sameConversation(previous,chat) then
-        previous.storageLatest=nil;changed=true
-      end
-    end
-    if changed then memory.set("pending_chats",chats) end
-    local proposal,proposals=takeProposal(chat)
-    local control=turns.control(chat.text)
-    if control and interrupts(chat,control,proposal,#proposals>0) then return control end
-    if not proposal then return end
-    -- Do not turn questions, quotations or added instructions into consent.
-    local answer=chat.text:lower():gsub("^%s+",""):gsub("%s+$",""):gsub("[.!]$",""):gsub("%s+"," ")
-    if answer=="go ahead" or answer=="yes, go ahead" or answer=="yes go ahead" or answer=="yes, do that" then
-      return "approve",proposal
-    end
-    if answer=="no" or answer=="no thanks" or answer=="no, thanks" then return "decline" end
-  end
-  local function submit(chat,proposal)
-    takeProposal(chat)
-    if not allowed(chat) then say("I can take that job from my owner or a delegate.",chat.key);return false end
-    if api.held(chat) then return false end
-    for _,request in ipairs(memory.get("requests") or {}) do
-      if active(request) then say("A food consolidation job is already on my list.",chat.key);return false end
-    end
-    local known={}
-    for _,p in ipairs((memory.get("storage") or {}).food or {}) do known[p.x..","..p.y..","..p.z]=p.storageId end
-    for _,p in ipairs(proposal.locations) do
-      if not p.storageId or p.storageId~=known[p.x..","..p.y..","..p.z] then
-        say("One of those food chests no longer matches its shared registration. Ask me to check again.",chat.key);return false
-      end
-    end
-    local source=api.source(chat)
-    if proposal.source then source.text=proposal.source.text;source.approvedBy=chat.messageKey end
-    if api.enqueue(chat,{kind="consolidate_food",locations=proposal.locations,source=source}) then
-      say("I'll check those food chests in person and only combine matching partial stacks.",chat.key)
-      return true
-    end
-    return false
-  end
-  function turns.route(chat,action,proposal)
-    local text=words(chat.text)
-    if action=="approve" or action=="decline" then
-      if action=="approve" then submit(chat,proposal)
-      else say("Okay, I won't start that storage job.",chat.key) end
-      close(chat);return true
-    end
+  function turns.interrupt(chat,action)
     local stop,cancel=action=="stop",action=="cancel"
     if stop or cancel then
       local proposals=memory.get("storage_proposals") or {}
       local requests=memory.get("requests") or {}
-      local chats=memory.get("pending_chats") or {}
       local owner=api.authority(chat.actor)=="owner"
       local function controls(record) return api.sameScope(record,chat) or owner and stop end
       do
         if stop and not stopWork(chat) then close(chat);return true end
         for i=#proposals,1,-1 do if controls(proposals[i]) then table.remove(proposals,i) end end
         memory.set("storage_proposals",proposals)
-        for i=#chats,1,-1 do
-          local record=chats[i]
-          if record.stage=="storage_plan" and controls(record) then table.remove(chats,i) end
-        end
-        memory.set("pending_chats",chats)
+
         if cancel then
           local job=memory.get("__job")
           local custody=false
@@ -190,62 +102,6 @@ function makeStorageTurns(api)
         close(chat);return true
       end
     end
-    if chat.stage and chat.stage~="storage_plan" then return nil end
-    -- This selects the storage pilot, not whether a message means read or act.
-    -- The planner may defer other skills back to the existing dispatcher.
-    if chat.stage~="storage_plan" and not (text:match("%f[%a]chests?%f[%A]") or text:match("%f[%a]storage%f[%A]") or
-      text:match("food stacks") or
-      text:match("^how much .- do we have") or text:match("^how many .- do we have") or
-      text:match("^do we have .+") or text:match("^where do we keep .+")) then return nil end
-    local jobsInScope={}
-    for _,request in ipairs(memory.get("requests") or {}) do
-      if active(request) and api.sameScope(request,chat) then jobsInScope[#jobsInScope+1]=request.status end
-    end
-    local hint="This player has "..#jobsInScope.." active food consolidation requests on this route."
-    if #jobsInScope>0 then hint=hint.." State: "..table.concat(jobsInScope,", ").."." end
-    local queued=planStorage(chat.key:gsub("^intent:","storage_plan:"),chat.key,chat.text,hint)
-    if queued==nil then return nil end -- No chat worker in this host (e.g. fixtures).
-    chat.stage="storage_plan"
-    local chats=memory.get("pending_chats") or {}
-    for i,record in ipairs(chats) do if record.key==chat.key then chats[i]=chat;break end end
-    memory.set("pending_chats",chats)
-    return queued
-  end
-  function turns.finish(key,outcome)
-    local chat
-    for _,record in ipairs(memory.get("pending_chats") or {}) do
-      if record.key==key and record.stage=="storage_plan" then chat=record;break end
-    end
-    if not chat then return end
-    local function reply(text)
-      takeProposal(chat)
-      say(text,chat.key)
-    end
-    local action=type(outcome)=="table" and outcome.action or nil
-    if action=="defer" then
-      chat.stage="legacy"
-      local chats=memory.get("pending_chats") or {}
-      for i,record in ipairs(chats) do if record.key==chat.key then chats[i]=chat;break end end
-      memory.set("pending_chats",chats)
-      return api.dispatch(chat)
-    elseif action=="reply" then reply(outcome.text)
-    elseif (action=="propose_food" or action=="submit_food") and type(outcome.locations)=="table" and #outcome.locations>=2 then
-      local text=words(chat.text):gsub("^can you ",""):gsub("^could you ",""):gsub("^please ","")
-      local explicit=text=="consolidate the food stacks" or text=="consolidate food stacks" or text=="combine the partial food stacks"
-      if api.held(chat) then close(chat);return end
-      if not allowed(chat) then
-        reply("I can show you what's in shared storage, but only my owner or their delegates can ask me to change it.")
-      elseif action=="submit_food" and explicit then submit(chat,outcome)
-      elseif chat.storageLatest then
-        local proposals=memory.get("storage_proposals") or {}
-        if #proposals>=4 then table.remove(proposals,1) end
-        proposals[#proposals+1]={actor=chat.actor,recipient=chat.recipient,locations=outcome.locations,
-          source=api.source(chat),bound=true,at=wallClock()}
-        memory.set("storage_proposals",proposals)
-        say("I can combine partial food stacks across "..#outcome.locations.." shared food chests without changing the labels. Shall I start if you reply 'go ahead'?",chat.key)
-      end
-    else reply("I couldn't finish checking shared storage just now. No items were moved.") end
-    close(chat)
   end
   function turns.run(request,load,save,recovery)
     local ok,why,progress

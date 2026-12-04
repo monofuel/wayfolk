@@ -1,12 +1,12 @@
 ## Drives factual questions through the same native path that browser voice
 ## turns and private /tell messages share (heardPrivate with the sender UUID),
 ## plus the public chat route, into the real chat worker with a scripted local
-## model. Checks unknown item names, empty sourced knowledge versus failed
-## world reads, and that a slow route does not call a question a request.
+## model. Checks ordinary seed counts, empty sourced knowledge versus failed
+## world reads, and that a question never starts work.
 
 import
   std/[json, monotimes, net, os, strutils, times],
-  bridge, policy, folks, decide
+  bridge, policy, folks
 
 const
   Owner = "42608fe9-04b1-4a05-a918-dcf0f792ae1a"
@@ -15,7 +15,7 @@ const
   SlabQuestion = "What's the half-height slab step for?"
   SlabAnswer = "Use a bottom slab to walk up a one-block rise without jumping."
   DiamondQuestion = "How many diamonds do we have, and where do they spawn?"
-  SeedsAnswer = "Seed isn't one item ID. In the chests I can read: 12 wheat_seeds and 3 beetroot_seeds; one chest wasn't checked."
+  SeedsAnswer = "We have 12 wheat seeds and 3 beetroot seeds."
   BedrockAnswer = "From memory, Bedrock grew out of Pocket Edition and was unified around 2017; I may be fuzzy on details."
   GuessedDiamonds = "We have 5 diamonds, and they spawn below Y=16."
   Unchecked = "I couldn't check that just now."
@@ -44,9 +44,9 @@ proc answer(request: JsonNode): JsonNode =
   let last = input[^1]
   result = newJArray()
   if last{"type"}.getStr != "function_call_output":
-    doAssert request["tool_choice"].getStr == "required", "factual questions must require a read"
+    doAssert request["tool_choice"].getStr == "auto", "the same agent should choose its tools"
     if question == SeedsQuestion:
-      result.add %*{"type": "function_call", "name": "inspect_storage", "call_id": "seeds", "arguments": "{\"item\":\"seed\"}"}
+      result.add %*{"type": "function_call", "name": "inspect_chests", "call_id": "seeds", "arguments": "{\"item\":\"seeds\"}"}
     elif question == BedrockQuestion:
       result.add %*{"type": "function_call", "name": "lookup_minecraft_fact", "call_id": "bedrock",
         "arguments": "{\"query\":\"origin of Minecraft Bedrock Edition\"}"}
@@ -54,16 +54,14 @@ proc answer(request: JsonNode): JsonNode =
       result.add %*{"type": "function_call", "name": "lookup_minecraft_fact", "call_id": "slab",
         "arguments": "{\"query\":\"half-height slab steps\"}"}
     elif question == DiamondQuestion:
-      result.add %*{"type": "function_call", "name": "inspect_storage", "call_id": "stock", "arguments": "{\"item\":\"diamond\"}"}
+      result.add %*{"type": "function_call", "name": "inspect_chests", "call_id": "stock", "arguments": "{\"item\":\"diamond\"}"}
       result.add %*{"type": "function_call", "name": "lookup_minecraft_fact", "call_id": "ore", "arguments": "{\"query\":\"diamond ore height\"}"}
     else: doAssert false, "unexpected question: " & question
     return
   if question == SeedsQuestion:
     let observation = parseJson(last["output"].getStr)
-    doAssert not observation["ok"].getBool and observation["invalid_query"].getBool
-    doAssert observation["counts"].kind == JNull, "an unknown name must not report a total"
-    doAssert observation["matching_observed_items"] == %*{"wheat_seeds": 12, "beetroot_seeds": 3}, $observation
-    doAssert not observation["complete"].getBool and observation["unobserved_containers"].getInt == 1
+    doAssert observation["ok"].getBool and observation["complete"].getBool
+    doAssert observation["counts"] == %*{"wheat_seeds": 12, "beetroot_seeds": 3}, $observation
     result.add %*{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": SeedsAnswer}]}
   elif question == BedrockQuestion:
     let fact = parseJson(last["output"].getStr)
@@ -119,11 +117,11 @@ proc step() =
       let item = parseJson(query.name)["item"].getStr
       policy.queryResult(query.id, query.folk, $(%*{"ok": true, "complete": true, "recipes": [],
         "registered_item": item notin ["seed", "seeds"]}))
-    elif query.kind == "inspectSharedStorage":
-      let position = parseJson(query.name)
+    elif query.kind == "inspectNearbyChests":
       let response =
-        if position["x"].getInt == 7: %*{"ok": true, "block": "chest", "containerSlots": 27, "items": [
-          {"item": "wheat_seeds", "count": 12}, {"item": "wheat", "count": 9}, {"item": "beetroot_seeds", "count": 3}]}
+        if policy.evalLua("Wayfarer", "memory.get('fixture_chests_unavailable')") != "true":
+          %*{"ok": true, "complete": true, "observed_containers": 2,
+            "items": {"wheat_seeds": 12, "wheat": 9, "beetroot_seeds": 3}}
         else: %*{"ok": false, "error": "block unavailable or outside observation range"}
       policy.queryResult(query.id, query.folk, $response)
 
@@ -141,10 +139,6 @@ proc receive(recipient: string): string =
     doAssert "still working out" notin reply.text, "a question was called an unstarted request"
     return reply.text
 
-proc route(choice: string) =
-  ## Deliver the chat-route decision for the newest pending message.
-  let key = policy.evalLua("Wayfarer", "local c=memory.get('pending_chats'); return c[#c].key")
-  policy.deliverDecision(Decision(folk: "Wayfarer", key: key.replace("intent:", "chat_route:"), choice: choice))
 
 proc main() =
   ## Ask each question on the shared private path and the seeds question publicly.
@@ -163,58 +157,39 @@ proc main() =
   policy.addFolk("Wayfarer", 7)
   folks.start(dumpDir)
   folks.addFolk("Wayfarer")
-  # Routing decisions are delivered by the test, standing in for a slow router.
-  decide.start()
-  decide.requestQuiescence()
-  while not decide.quiescent(): sleep(1)
   step()
   discard policy.evalLua("Wayfarer", """
-planStorage=function() return nil end -- this fixture drives the legacy factual router
-memory.set('job','homestead'); memory.set('__job',{phase='preserved'})
-memory.set('storage',{food={{x=7,y=71,z=-2}},stone={{x=40,y=71,z=0}}})
+update=function() end
+decide=function() error('legacy classifier must not run') end
 """)
 
-  # A voice turn or /tell: routing is slow, so 220 ticks pass first. A
-  # question must not be described as an unstarted request meanwhile.
+  # This is the common voice and /tell ingress.
   policy.heardPrivate("Wayfarer", 42, "monofuel", SeedsQuestion, Owner)
-  for _ in 0 ..< 220: step()
-  while folks.pendingReplies() > 0:
-    doAssert "still working out" notin folks.takeReply().text, "a delayed question was called a request"
-  route("status")
-  doAssert receive(Owner) == SeedsAnswer, "the honest unknown-ID answer was replaced"
+  doAssert receive(Owner) == SeedsAnswer
 
   # The same question in public chat uses the same worker and tools.
   policy.heard(42, "monofuel", SeedsQuestion, Owner)
-  step()
-  route("status")
   doAssert receive("") == SeedsAnswer
 
   # No sourced note: general knowledge is allowed and delivered unchanged.
   policy.heardPrivate("Wayfarer", 42, "monofuel", BedrockQuestion, Owner)
-  step()
-  route("status")
   doAssert receive(Owner) == BedrockAnswer
 
   policy.heardPrivate("Wayfarer", 42, "monofuel", SlabQuestion, Owner)
-  step()
-  route("status")
   doAssert receive(Owner) == SlabAnswer
 
   # A failed world read is never replaced by a guess, even when a knowledge
   # lookup in the same exchange succeeded.
-  discard policy.evalLua("Wayfarer", "memory.set('storage',nil)")
+  discard policy.evalLua("Wayfarer", "memory.set('fixture_chests_unavailable',true)")
   policy.heardPrivate("Wayfarer", 42, "monofuel", DiamondQuestion, Owner)
-  step()
-  route("status")
   doAssert receive(Owner) == Unchecked
+  doAssert policy.evalLua("Wayfarer", "#(memory.get('requests') or {})") == "0"
 
   folks.requestQuiescence()
   while not folks.quiescent(): sleep(1)
   folks.requestStop()
-  decide.requestStop()
-  while not folks.stopped() or not decide.stopped(): sleep(1)
+  while not folks.stopped(): sleep(1)
   folks.shutdown()
-  decide.shutdown()
   policy.shutdown()
   let stop = newSocket()
   stop.connect("127.0.0.1", Port(port))

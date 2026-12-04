@@ -2,9 +2,6 @@
 -- Edit this file while the game runs; it reloads within a second.
 
 local INTENTS = {
-  remember_fact = "remember, save, correct, update or replace a fact/location for later, including 'X is now Y, not Z'; corrections update in place, never forget_fact",
-  forget_fact = "ONLY explicitly forget/delete/remove a taught fact with no replacement; corrections, updates or 'now Y not Z' are remember_fact instead",
-  recall_memory = "recall something the player previously taught you, without changing it",
   learn_craft_skill = "learn or replace a named reusable crafting routine/kit with named outputs, and perform it once to verify it; this is task automation rather than a factual memory",
   run_craft_skill = "perform/repeat a previously learned named crafting routine or kit",
   list_craft_skills = "list the reusable crafting routines or skills you have learned",
@@ -22,7 +19,7 @@ local INTENTS = {
   build_portal = "build and light a NEW shared Nether portal from real ordinary obsidian and ignition supplies at the requested safe site; this constructs a frame and verifies its safe approach, not travel through it",
   visit_nether = "explicitly visit the Nether and return to the departure; reuse a verified shared portal or prepare one, enter naturally, find supported exit ground and return through the arrival portal",
   build_pasture = "build a secure fenced communal pasture with a two-gate entrance, a feed chest and room for a modest group of cows, sheep and chickens; lead observed free-roaming animals through ordinary movement and food, preserving named, tethered and protected animals; completion needs all three species actually enclosed, not empty pens or breeding",
-  maintain_base = "tend existing farms: harvest mature wheat and upper sugar-cane blocks, preserve cane roots and water, replant wheat and collect/store the yield; organize storage and keep the base supplied",
+  maintain_base = "tend existing farms: harvest mature wheat and upper sugar-cane blocks, preserve cane roots and water, replant wheat and collect/store the yield",
   prepare_survival = "retrieve and EQUIP existing shared iron armor, hold a healthy shared weapon and carry food for hostile-mob survival; this equips the bot rather than crafting or delivering a new set",
   craft_torches = "make, craft or supply more torches; only when the speaker asks for torches",
   smelt_iron = "smelt raw iron or iron ore ALREADY in shared supplies into iron ingots and store them in the Metals & Fuel chest; it processes existing inputs and never mines, digs or gathers ore",
@@ -34,18 +31,16 @@ local INTENTS = {
   use_chest = "the speaker is pointing out or naming a chest to use, " ..
     "like 'this chest is for wood' or 'put it in this chest'",
   designate_storage = "assign a named storage purpose to an EXISTING container identified by the speaker; this neither creates nor supplies items",
-  status = "a question asking only for information, such as completed work, supplies, crops, locations, remembered facts or Minecraft knowledge like recipes; it is answered by reading and never starts a job. A polite request for the bot to find, gather, get, make or do something is an action, not status; requires a question, not a statement about the human's own activity",
-  activity = "a question about current work, accepted queued requests or completed work",
+
   unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding wild sugar cane or tunneling and exploring underground for ore; do not substitute a different chore or item",
   grant_commands = "the speaker allows another named player to give you tasks or commands; name is that player's Minecraft name",
   revoke_commands = "the speaker stops allowing a named player to give you tasks or commands; name is that player's Minecraft name",
-  idle = "ordinary conversation, greetings, jokes, songs or playful remarks; no action request or question about actual work",
 }
 
 -- Owned bots take tasks from their owner and the players the owner allows.
 -- Native code classifies the authenticated sender UUID of the chat being
 -- handled; without the native API every bot behaves as unowned.
-local READ_ONLY_CHOICES = {idle=true, status=true, activity=true, recall_memory=true, list_craft_skills=true}
+local READ_ONLY_CHOICES = {list_craft_skills=true}
 local OWNER_ONLY_CHOICES = {grant_commands=true, revoke_commands=true, choose_name=true, set_name=true}
 
 local function authority(actor)
@@ -3223,7 +3218,7 @@ end
 -- Validates mined ore resources or obsidian by real item IDs. Ingots are
 -- processed items; unsupported non-ore blocks are not a quarry request.
 local function miningArguments(chat,details)
-  if miningQuestion(chat) then return "the human asked a question about mining; answer it by reading with status and start no job" end
+  if miningQuestion(chat) then return "the human asked a question about mining; answer it with read tools and start no job" end
   if deepMiningRequested(chat) then
     return "tunneling, deep or underground exploration is not offered; mine_ore only takes exposed ore at a known place, so use unsupported_request"
   end
@@ -3255,15 +3250,12 @@ local function miningArguments(chat,details)
   return nil
 end
 
--- Smelting supplied inputs, crafting items or answering a question does not mine anything. Only
+-- Smelting supplied inputs or crafting items does not mine anything. Only
 -- cobblestone has a supported gathering path (the bounded surface quarry).
 local function miningSubstituted(chat,choice,details)
   if not miningRequested(chat,choice) then return false end
   if choice=="smelt_iron" then return true end
-  -- A routed factual question keeps its reading answer; only a request the
-  -- route sent to the action stage cannot become one, unless it actually
-  -- asks how, where or with what to mine.
-  if choice=="status" then return chat.stage=="action" and not miningQuestion(chat) end
+
   if choice~="craft_items" then return false end
   for _,entry in ipairs(type(details)=="table" and type(details.items)=="table" and details.items or {}) do
     if type(entry)~="table" or type(entry.item)~="string" or entry.item:gsub("^minecraft:","")~="cobblestone" then return true end
@@ -3273,7 +3265,7 @@ end
 
 -- Retains an accepted request that cannot start until the speaker answers a
 -- question. The next task message from the same speaker and channel is
--- interpreted together with it through the normal route and action stages.
+-- interpreted together with it in the next agent turn.
 local function askClarification(chat,question,silent,reinterpret)
   if chat then
     local list=memory.get("clarifications") or {}
@@ -3395,15 +3387,6 @@ local function requestedPlace(chat,details,baseSurvey)
   return nil
 end
 
-local function memoryActionAllowed(chat,choice)
-  if choice~="remember_fact" and choice~="forget_fact" and choice~="recall_memory" then return true end
-  local text=(chat and chat.text or ""):lower()
-  local words=choice=="forget_fact" and {"forget","delete","remove"} or
-    choice=="recall_memory" and {"remember","recall","taught","saved","know"} or
-    {"remember","save","note","correct","update","replace","instead","now"}
-  for _,word in ipairs(words) do if text:match("%f[%a]"..word.."%f[%A]") then return true end end
-  return false
-end
 
 -- A named site is a reference made by the human, not a coordinate or a
 -- nearby building invented from the background settlement context. Explicit
@@ -3568,121 +3551,30 @@ local function chestPlacementRequested(chat,choice)
       (text:match("%f[%a]put%f[%A]")~=nil and (text:match("%f[%a]here%f[%A]") or text:match("%f[%a]beside%f[%A]") or text:match("%f[%a]by%f[%A]") or text:match("%f[%a]side%f[%A]"))))
 end
 
-local function classifyChat(chat,action,proposal)
-  local handled=storageTurns.route(chat,action,proposal)
-  if handled~=nil then return handled end
-  local feedback=chat.validationError and ("\nPrevious answer rejected: "..chat.validationError..
-    ". Answer the original request using only an offered action; preserve all requested outputs and quantities.") or ""
-  local origin=chat.followUp
-  local earlier=origin and ("\nOpen question: the bot asked "..chat.sender.." \""..origin.question..
-    "\" about their earlier unfinished request: \""..origin.text.."\". A reply answering or correcting that question asks the bot to continue that task; "..
-    "a separate question or remark does not.") or ""
-  if chat.stage~="action" then
-    return decide(chat.key:gsub("^intent:","chat_route:"),
-      "Classify the human's message, not the bot's background work. Chat includes greetings, thanks, praise, capability discussions, jokes, discoveries and descriptions of the human's own activity. "..
-      "Activity asks only what the bot is doing NOW, whether it is busy, or what work is currently queued. Status asks about completed work, delivery history, shared supplies, growing crops, locations, remembered facts or factual Minecraft knowledge such as recipes, ore levels or update history. Questions about capabilities are conversation, not a current-work question or a command to start that work. Task explicitly asks the bot to act, including remembering/correcting/forgetting a fact or learning, using or listing reusable crafting routines. "..
-      "Polite questions asking you to come, meet the speaker, follow, stop, craft, build or harvest are task requests, not casual conversation. "..
-      "Direct commands to work, move, wait or stop working are tasks even without 'please', 'you' or a question mark; the implied subject of a command is the bot. "..
-      "A report of what the human is doing never asks the bot to do it. Classify an information question as status even when the player also describes what they plan to do. Task requires the BOT to perform the requested action, not merely a player wanting to act.",
-      {chat="ordinary conversation, greetings, thanks, praise, capability discussions or reports of the human's activity",
-        activity="a question specifically about what the bot is doing now or its currently queued work",
-        status="a factual question about completed work/deliveries, supplies, crops, locations or Minecraft knowledge",
-        task="a request or command for the bot to act, wait, stop working, change a memory, or learn/use/list reusable routines"},
-      "The bot is "..(me.displayName or me.name)..earlier..feedback.."\n<"..chat.sender.."> "..chat.text)
-  end
+local function queueChatAgent(chat)
   local actions={}
-  for key,value in pairs(INTENTS) do if key~="idle" and key~="activity" and key~="use_chest" and key~="craft_torches" and key~="craft_iron_pickaxe" then actions[key]=value end end
-  if chestPlacementRequested(chat,"craft_items") then actions.craft_items=nil end
-  if not plantingActionAllowed(chat) then actions.plant_sugar_cane=nil end
-  if not woodGatheringAllowed(chat) then actions.gather_wood=nil end
-  if miningRequested(chat,"smelt_iron") then
-    actions.smelt_iron=nil
-    if not miningQuestion(chat) then actions.status=nil end
-  end
-  -- Let the normal intent model handle unfamiliar gathering paraphrases.
-  -- Typed resources/known locations and real execution constrain this action;
-  -- a verb whitelist must not hide it from otherwise supported requests.
-  for _,build in ipairs({"build_house","build_storage","build_farm","build_portal"}) do
-    if not constructionRequested(chat,build) then actions[build]=nil end
-  end
-  local looked=chat.observed and chat.observed.look
-  if not chat.category or not (looked and looked.block and looked.block:find("chest",1,true)) then actions.designate_storage=nil end
-  for _,action in ipairs({"remember_fact","forget_fact","recall_memory"}) do
-    if not memoryActionAllowed(chat,action) then actions[action]=nil end
-  end
-  for _,action in ipairs({"come","follow","stay"}) do
-    if not movementActionAllowed(chat,action) then actions[action]=nil end
-  end
-  for _,action in ipairs({"learn_craft_skill","run_craft_skill","list_craft_skills"}) do
-    if not routineActionAllowed(chat,action) then actions[action]=nil end
-  end
-  if not delegationActionAllowed(chat) then actions.grant_commands,actions.revoke_commands=nil,nil end
-  if delegationRequested(chat) then
-    for key in pairs(actions) do
-      if key~="grant_commands" and key~="revoke_commands" and key~="unsupported_request" then actions[key]=nil end
+  local role=authority(chat.actor)
+  if role~="none" then
+    for key,description in pairs(INTENTS) do
+      if key~="use_chest" and key~="designate_storage" and key~="craft_torches" and key~="craft_iron_pickaxe" then
+        if role~="delegate" or not OWNER_ONLY_CHOICES[key] then actions[key]=description end
+      end
     end
   end
-  if explicitFactSave(chat) then
-    -- The saved object may name a mine, farm or building; it is still a
-    -- factual-memory instruction, not physical work on that object.
-    for key in pairs(actions) do
-      if key~="remember_fact" and key~="unsupported_request" then actions[key]=nil end
-    end
+  local hint=chat.validationError and ("Previous game action rejected: "..chat.validationError..". ") or ""
+  if chat.followUp then
+    hint=hint.."Earlier unfinished request: "..chat.followUp.text.."\nYour question: "..chat.followUp.question..
+      "\nContinue it only if the latest message is answering that question."
   end
-  -- Reuse the existing bounded invalid-answer retry to repair arguments for a
-  -- semantically validated action. It is still the same original chat/key;
-  -- another action must not replace it while its item list is repaired.
-  local requiredItems=chat.argumentChoice and actions[chat.argumentChoice]~=nil
-  if requiredItems then
-    local description=actions[chat.argumentChoice]
-    actions={[chat.argumentChoice]=description}
-    feedback=feedback.."\nThe selected action is "..chat.argumentChoice..
-      ". Repair its missing item IDs and quantities from the original request; items must not be empty."
+  -- A write capability is constrained to the authenticated author's explicit
+  -- instruction; it does not route the message or require that they use a tool.
+  local text=chat.text:lower():gsub("^%s+",""):gsub("^please%s+","")
+  local access=""
+  if role~="none" and not text:find("?",1,true) then
+    if explicitFactSave(chat) or text:match("^remember%s+") then access="remember"
+    elseif text:match("^forget%s+") or text:match("^delete this memory%s+") then access="forget" end
   end
-  local routines={}
-  for _,skill in ipairs(crafting.visibleSkills(chat.actor,chat.recipient and chat.recipient~="")) do routines[#routines+1]=skill.name end
-  local routineInstructions=""
-  if actions.learn_craft_skill or actions.run_craft_skill then
-    routineInstructions="For learn_craft_skill and run_craft_skill, put the requested routine name in name. "..
-      "For learn_craft_skill, always list every requested output and quantity in items; learning performs its first run. "..
-      "Remembering a fact is not learning a crafting procedure. "
-  end
-  local destinations=settlement.summary()
-  local canePatch=memory.get("sugar_cane_patch")
-  local crops="Remembered farm plots: "..#farmPlots().."; remembered cane root locations: "..
-    tostring(canePatch and canePatch.cells and #canePatch.cells or "unknown")..". Current plants and maturity require inspection."
-  for _,request in ipairs(memory.get("requests") or {}) do
-    if request.buildingId and request.status~="done" and (not request.recipient or request.recipient=="" or request.actor==chat.actor) then
-      destinations=destinations.."; "..request.buildingId..": requested construction, "..request.status..", includes its road"
-    end
-  end
-  return decide(chat.key, "Interpret the original human request for "..(me.displayName or me.name).." using one offered action and its arguments. "..
-    "Greetings do not change an action request. unsupported_request means no offered action can do the requested task; never substitute a related chore. A question asking only for information uses status. "..
-    "Movement: come approaches the speaker once; follow keeps accompanying them; stay pauses work, rests and remains in place. "..
-    "maintain_base tends or harvests an existing farm; build_farm creates a new farm. Planting supplied cane cannot find wild cane. "..
-    "Requested construction, repairs or improvements of a particular road use build_road even if its remembered connection is complete; checking and repairing that road is not general maintain_base work. Information-only road questions still use status and do not authorize changes. For build_road, name is the destination ID from Known destinations; use Recent construction for references to the building just made. Leave name empty if ambiguous. "..
-    "For set_name, name is explicitly assigned by the human. For choose_name, invent a DIFFERENT name from the current name '"..(me.displayName or me.name).."'. A leading address is not an assigned name. Personal names use 1-16 ASCII letters/digits/underscore. "..
-    routineInstructions..
-    "A request for quantities of obtainable items means supply those items through crafting and shared storage by default; it need not explicitly say craft. An item request does not request a storage designation or a new building. "..
-    "Ordinary item production, including kits, uses craft_items; it requires no learned routine. For craft_items, items MUST contain every requested output as {item=exact Minecraft Java item ID,count=requested quantity}. "..
-    "Physical chest placement uses place_chests, not crafting-only delivery. A double chest is two ordinary chest blocks joined side by side; double_chest is not a real inventory item. "..
-    "Use 1 only when no quantity was given. Map nicknames to real IDs, such as watch to clock. Preserve all outputs in a multi-item request, including blocks, signs and tools. "..
-    "Argument contract AFTER selecting the action: "..
-    "For build_structure, items contains exactly its material with count=1; structure gives shape pyramid/platform/wall and width,height,depth. An unspecified stepped pyramid uses 5,3,5; platform uses 3,1,3; wall uses 5,3,1. Preserve explicit dimensions. Other actions use structure=null. "..
-    "craft_items: items contains all output IDs/counts. "..
-    "place_chests: items MUST contain {item='chest',count=number of regular chest blocks to place}. For one double chest return items=[{item='chest',count=2}]. An empty items array is INVALID for place_chests. "..
-    "build_house/build_storage: items contains the explicitly requested structural block ID,count=1, or [] when material was unspecified. This is a shell material, not loose delivered items. "..
-    "mine_ore: items MUST contain every requested mined resource as {item=exact raw-drop or resource-block ID,count=positive requested quantity}. An empty items array is INVALID for mine_ore, just as for craft_items and place_chests. Resources include raw_iron, coal, diamond and obsidian. Use a small batch of 8 ONLY when no quantity was given. Never use an ingot as a mined drop. Mining means actual extraction, not obtaining resources already stored. "..
-    "Use items=[] only when the selected action has no item arguments under the rules above. The mine_ore, craft_items and place_chests actions require their requested items; building actions retain explicitly requested materials. Never put resources or quantities in name; name carries only the selected action's named argument, such as a place or the other player's name for grant_commands/revoke_commands. "..
-    "For mine_ore, place_chests, build_house, build_storage and build_farm, name is the place NAME actually stated by the human (for example mine entrance), not its coordinates, a nearby building, or a destination copied from background context. Preserve that textual reference for the memory lookup. Leave name empty for here, this spot or explicit coordinates. "..
-    "Mining, digging or gathering ore gathers it from the world; smelting only processes raw iron already supplied, so smelt_iron or crafting never fulfills a mining request. ",
-    actions, "Learned routines available to this speaker: "..table.concat(routines,", ")..
-      "\n"..crops.."\nKnown destinations: "..destinations.."\nRecent construction: "..
-      tostring((memory.get("recent_construction") or {})[chat.actor or chat.sender] or memory.get("last_public_construction"))..feedback..
-      (origin and ("\nEarlier unfinished request from <"..chat.sender..">: "..origin.text.."\nYou asked: "..origin.question..
-        "\nLatest reply: <"..chat.sender.."> "..chat.text.."\nInterpret the earlier request as completed or corrected by the latest reply. "..
-        "If the latest reply instead asks for a different task, interpret that task.") or ("\nChat: <" .. chat.sender .. "> " .. chat.text)),
-    {items=crafting.maxOutputs,name=true,structure=true,requiredItems=requiredItems or false})
+  return agentTurn(chat.key:gsub("^intent:","agent:"),chat.key,hint,actions,access)
 end
 
 local function explicitBuildTarget(text,single)
@@ -3764,10 +3656,10 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   local chats = memory.get("pending_chats") or {}
   if messageKey and messageKey ~= "" then
     for _, chat in ipairs(chats) do
-      if chat.messageKey == messageKey then if not chat.suspended then classifyChat(chat) end; return end
+      if chat.messageKey == messageKey then return end
     end
   end
-  local action,proposal=storageTurns.arrive({text=text,sender=senderName,actor=actor,recipient=recipient},chats)
+  local action=authority(actor)~="none" and storageTurns.control(text) or nil
   local active=0
   for _,chat in ipairs(chats) do if not chat.suspended then active=active+1 end end
   if active >= 8 and not action then
@@ -3798,7 +3690,7 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   end
   local insertAt=#chats+1
   for i,chat in ipairs(chats) do if chat.suspended then insertAt=i; break end end
-  local record={key = key, senderId = senderId, sender = senderName, text = text, at = tick,receivedAt=tick,storageLatest=true,
+  local record={key = key, senderId = senderId, sender = senderName, text = text, at = tick,receivedAt=tick,
     category = storage.categoryFromText(text), messageKey = messageKey,recipient=recipient,actor=actor,observed=observed,target=target,targetError=targetError}
   local open=openClarification(record)
   if open then
@@ -3808,9 +3700,9 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   end
   table.insert(chats,insertAt,record)
   memory.set("pending_chats", chats)
-  if classifyChat(chats[insertAt],action,proposal) then
-    memory.set("decision_speaker", speaker)
-  end
+  if action then storageTurns.interrupt(record,action);return end
+  if queueChatAgent(record) then memory.set("decision_speaker", speaker)
+  else record.retryAt=tick+20;memory.set("pending_chats",chats) end
 end
 
 -- Message keys carry the persisted chat sequence, so ordering survives restarts.
@@ -3908,97 +3800,41 @@ local function rejectInterpretation(chat,reason,validation)
   end
 end
 
-local function activityReply(chat)
-  local function visible(record)
-    return not record.recipient or record.recipient=="" or record.recipient==chat.recipient
-  end
-  local job=memory.get("__job")
-  local currentId=job and job.kind=="request" and job.payload and job.payload.id
-  local current,blocked,queued=nil,nil,0
-  for _,request in ipairs(memory.get("requests") or {}) do
-    if visible(request) then
-      if request.id==currentId and (request.status=="done" or request.status=="blocked") then currentId=nil
-      elseif request.id==currentId then current=request
-      elseif request.status=="queued" or request.status=="working" then queued=queued+1 end
-      if request.status=="blocked" then blocked=request end
-    end
-  end
-  local pending,unresolved=0,0
-  for _,message in ipairs(memory.get("pending_chats") or {}) do
-    if message.key~=chat.key and visible(message) then
-      if message.suspended then unresolved=unresolved+1 else pending=pending+1 end
-    end
-  end
-  local chores={farm="tending the wheat farm",harvest_cane="harvesting and storing mature sugar cane",plant_cane="planting sugar cane",
-    expand_farm="expanding the wheat farm",wood="gathering wood and replanting trees",replant="replanting trees",
-    tools="preparing fresh tools",planks="preparing shared planks",torches="preparing shared torches",fuel="making charcoal",
-    finish_charcoal="finishing a charcoal batch",smelt_metals=memory.get("metal_batch") and "processing shared metals" or "checking shared metal supplies",sort_drop_off="sorting the drop-off chest",
-    maintain_buildings="checking and repairing our buildings",storage_capacity="adding labeled storage capacity",
-    labels="labeling our storage",bulk_store="building the bulk materials store",workshop="working on the workshop",
-    storage_shed="working on the storage shed",drop_off="preparing the drop-off chest",stone="gathering stone",
-    roads="working on our roads",road_lights="lighting our roads",survival_supplies="replenishing my survival supplies"}
-  local parts={}
-  if survival.active and survival.phase then parts[1]="I'm "..survival.phase.."."
-  elseif mode=="stay" then parts[1]="I'm waiting here."
-  elseif mode=="come" or mode=="follow" then parts[1]=mode=="come" and "I'm meeting the player who asked me." or "I'm following the player who asked me."
-  elseif current and current.kind=="wood" then
-    local phases={starting="preparing your wood request",["checking an axe, saplings and wood storage"]="checking an axe, saplings and space for logs",
-      ["finding labeled shared storage"]="finding our labeled shared storage",["storing harvested logs"]="putting the collected logs in Wood storage",
-      ["harvesting and replanting trees"]="looking for safe trees to harvest and replant",moving="walking between the wood work and our supplies"}
-    parts[1]="I'm "..(phases[job and job.phase] or "working on the trees and their replanting").."."
-  elseif current then parts[1]="I'm working on "..requestLabel(current).."."
-  elseif currentId then parts[1]="I'm working on a private request."
-  elseif job and job.kind=="homestead" then
-    local chore=memory.get("active_chore")
-    parts[1]=chore and chore~="wait" and ("I'm "..(chores[chore] or "tending the base")..".") or
-      (job.phase=="resting" and "I'm waiting for the next useful base chore." or "I'm checking our base supplies.")
-  elseif job then parts[1]="I'm "..(chores[job.kind] or "finishing the current work").."."
-  else parts[1]=mode=="stay" and "I'm waiting here." or "I'm not working on anything right now." end
-  if queued>0 then parts[#parts+1]="I have "..queued..(queued==1 and " request queued." or " requests queued.") end
-  if pending>0 then parts[#parts+1]="I'm still interpreting "..pending..(pending==1 and " message; it isn't accepted yet." or " messages; they aren't accepted yet.") end
-  if unresolved>0 then parts[#parts+1]="I couldn't finish interpreting "..unresolved..(unresolved==1 and " earlier message; it hasn't started." or " earlier messages; they haven't started.") end
-  if blocked and blocked~=current then parts[#parts+1]=blocked.notice or ("I haven't finished "..requestLabel(blocked).." yet.") end
-  for _,entry in ipairs(memory.get("clarifications") or {}) do
-    if sameScope(entry,chat) and clarificationOpen(entry) then parts[#parts+1]="I'm waiting for your answer before starting your earlier request."; break end
-  end
-  -- Completion is announced by the request job once. History questions use
-  -- the existing factual read path instead of being appended to routine status.
-  say(table.concat(parts," "),chat.key)
-end
-
-storageTurns=makeStorageTurns({sameScope=sameScope,authority=authority,held=heldByStop,
-  source=requestSource,enqueue=enqueueRequest,dispatch=classifyChat,setMode=setMode,ownerHolds=ownerHoldsMovement,
+storageTurns=makeStorageTurns({sameScope=sameScope,authority=authority,setMode=setMode,ownerHolds=ownerHoldsMovement,
   sequence=messageSequence})
 
 function on_decision(key, choice, details)
-  if key:match("^storage_plan:") then return storageTurns.finish(key:gsub("^storage_plan:","intent:"),details) end
-  if choice=="designate_storage" then choice="use_chest" end
-  local rejected=type(details)=="table" and details.validation_error or nil
-  local providerError=type(details)=="table" and details.provider_error or nil
-  if settlement.roadDecision(key, choice) then return end
-  if key:match("^chat_route:") then
+  if key:match("^agent:") then
+    local original=key:gsub("^agent:","intent:")
     local chats=memory.get("pending_chats") or {}
-    for _,chat in ipairs(chats) do
-      if chat.key==key:gsub("^chat_route:","intent:") then
-        if chat.stage=="action" then return end
-        if choice=="chat" and explicitFactSave(chat) then
-          log("casual route contradicted an explicit fact-save instruction; using the normal action path")
-          choice="task"
-        end
-        if choice=="task" then
-          chat.stage,chat.at="action",tick
-          chat.validationError,chat.retryAt=nil,nil
-          chat.invalidAnswers,chat.providerFailures,chat.retryNotice,chat.missingOutputs=nil,nil,nil,nil
+    for i,chat in ipairs(chats) do
+      if chat.key==original then
+        if type(details)=="table" and details.action=="execute" then
+          -- Stop affects work, not conversation. A late answer can still be
+          -- delivered, but an unaccepted older action must not resume work.
+          if not READ_ONLY_CHOICES[details.choice] and heldByStop(chat) then
+            say("I'm staying put. Ask again when you want me to resume work.",chat.key)
+            table.remove(chats,i)
+            memory.set("pending_chats",chats)
+            return
+          end
+          chat.stage="action"
           memory.set("pending_chats",chats)
-          classifyChat(chat)
-        else
-          on_decision(chat.key,choice=="chat" and "idle" or choice=="status" and "status" or choice=="activity" and "activity" or "",details)
+          return on_decision(original,details.choice,details.arguments)
         end
+        say(type(details)=="table" and details.text or "I couldn't answer just now. Try me again in a moment.",chat.key)
+        table.remove(chats,i)
+        memory.set("pending_chats",chats)
         return
       end
     end
     return
   end
+  if choice=="designate_storage" then choice="use_chest" end
+  local rejected=type(details)=="table" and details.validation_error or nil
+  local providerError=type(details)=="table" and details.provider_error or nil
+  if settlement.roadDecision(key, choice) then return end
+
   if (key:match("^intent:") or key=="intent") and choice~="" and not INTENTS[choice] then
     log("unsupported intent result; retaining message for retry")
     rejected="the selected action is not offered: "..choice
@@ -4040,15 +3876,11 @@ function on_decision(key, choice, details)
           choice="build_storage"
         end
         if not movementActionAllowed(chat,choice) then
-          log("movement action does not match the human request; retaining it for reclassification")
+          log("movement action does not match the human request; retaining it for correction")
           rejected="the movement action contradicts the original request"
           choice=""
         end
-        if not memoryActionAllowed(chat,choice) then
-          log("memory action does not match the human request; retaining it for reclassification")
-          rejected="the requested task is not a factual memory change"
-          choice=""
-        end
+
         if choice=="plant_sugar_cane" and not plantingActionAllowed(chat) then
           rejected="the request did not ask to plant cane; harvesting or tending the existing farm uses maintain_base"
           choice=""
@@ -4068,18 +3900,13 @@ function on_decision(key, choice, details)
         end
         local siteError=namedSiteError(chat,choice,details)
         if siteError then rejected=siteError; choice="" end
-        -- An answer to an open question continues that request; only an
-        -- actual question can be read instead while the request waits.
-        if choice=="status" and chat.stage=="action" and chat.followUp and not (chat.text or ""):find("?",1,true) then
-          rejected="the latest reply is not a question; it answers the open question about the earlier request, so continue that request with its own action"
-          choice=""
-        end
+
         if choice=="gather_wood" and not woodGatheringAllowed(chat) then
           rejected="gather_wood collects only shared logs from trees; it cannot gather another requested resource"
           choice=""
         end
         if (choice=="learn_craft_skill" or choice=="run_craft_skill" or choice=="list_craft_skills") and not routineActionAllowed(chat,choice) then
-          log("routine action does not match the human request; retaining it for reclassification")
+          log("routine action does not match the human request; retaining it for correction")
           rejected="no named routine was requested; ordinary item production uses craft_items"
           choice=""
         end
@@ -4090,9 +3917,7 @@ function on_decision(key, choice, details)
           rejected="requested outputs must be item/count entries in items, not text in name"
           choice=""
         end
-        -- Keyed speech resolves its original public/private recipient from this
-        -- pending record, so deliver before retiring the accepted interpretation.
-        if choice=="activity" then activityReply(chat) end
+
         if choice ~= "" then table.remove(chats, i)
         else value.at = tick end
         break
@@ -4124,6 +3949,9 @@ function on_decision(key, choice, details)
     end
   end
   if choice=="grant_commands" or choice=="revoke_commands" then
+    if not chat or not delegationRequested(chat) then
+      say("I didn't change who can give me orders.");return
+    end
     local name=type(details)=="table" and type(details.name)=="string" and details.name or ""
     if not ownership or name=="" then say("Which player do you mean?"); return end
     local ok,message,target,pending=ownership.change(choice=="grant_commands" and "grant" or "revoke",name)
@@ -4138,22 +3966,7 @@ function on_decision(key, choice, details)
   end
   if chat then chat.choice=choice end
   continueClarification(chat,choice)
-  if choice == "idle" then
-    -- Only dispatcher-accepted, unfinished requests from this speaker and
-    -- channel may be mentioned as planned work.
-    local accepted={}
-    for _,request in ipairs(memory.get("requests") or {}) do
-      if chat and request.status~="done" and sameScope(request,chat) and #accepted<4 then
-        accepted[#accepted+1]="\""..tostring(request.source and request.source.text or request.kind):gsub("%s+"," "):sub(-160).."\" ("..tostring(request.status)..")"
-      end
-    end
-    reply("Respond naturally to this conversation. If it is a joke or playful chant, join the fun. " ..
-      "Do not give a task update, make a new plan, or invent work you are doing. This message started or changed no work. "..
-      (#accepted>0 and ("Accepted unfinished requests from this player: "..table.concat(accepted,"; ")..". Mention no other work as planned.") or
-        "This player has no accepted unfinished requests; promise no work."),chat and chat.text,false)
-    return
-  end
-  if choice=="activity" then return end
+
   if choice=="place_chests" then
     crafting.correctQuantities(details,requestText(chat))
     local outputs,unknown,excessive=crafting.requested(details)
@@ -4219,33 +4032,7 @@ function on_decision(key, choice, details)
     end
     return
   end
-  if choice=="status" then
-    reply("Answer using focused read tools: inspect_storage for stored supplies, inspect_farm for growing crops, "..
-      "and inspect_self for current work and completed request/delivery history. Keep stored wheat separate from mature plants. "..
-      "Use recall_memory for facts players explicitly taught you; a named place is known only from a recalled location, otherwise say you don't know it, never substituting a nearby building. Use lookup_recipe for crafting or smelting recipes and lookup_minecraft_fact for other version-specific Minecraft knowledge. "..
-      "Do not turn the question into a new job or repeat technical diagnostics.",chat and chat.text,false,true)
-    return
-  end
-  if choice=="remember_fact" or choice=="forget_fact" or choice=="recall_memory" then
-    local access=choice=="remember_fact" and "remember" or choice=="forget_fact" and "forget" or ""
-    local location=" The speaker is offline or outside the current player snapshot; their position and looked-at block are unavailable. Ask for coordinates if needed."
-    local observed=chat and chat.observed
-    if observed then
-      location=" Observed speaker position when this message arrived: "..observed.x..", "..observed.y..", "..observed.z.."."
-      if observed.look then
-        location=location.." Their looked-at block: "..observed.look.block.." at "..observed.look.x..", "..observed.look.y..", "..observed.look.z.."."
-      else location=location.." No looked-at block was observed." end
-    end
-    local operation=access=="remember" and "Save or correct the requested fact using remember_fact. Corrections update the existing key in place; never delete first. " or
-      access=="forget" and "Delete only the explicitly requested fact using forget_fact; do not delete a fact being corrected or replaced. " or
-      "Only recall facts; this message grants no memory changes. "
-    reply(operation.."Use recall_memory to find an existing key before correcting or forgetting. "..
-      "Only confirm what the tool actually persisted. For 'this location/chest', use the speaker observation below. "..
-      "When the fact names where the speaker is (here, this place, this is our X), set here=true; the server attaches the captured speaker position. "..
-      "inspect_self observes your own position, never the speaker's. Do not invent missing coordinates. "..
-      "Do not create a physical job or change storage designations."..location,chat and chat.text,false,true,access,observed)
-    return
-  end
+
   if choice=="unsupported_request" then
     if not chat then log("unsupported request has no remembered message"); return end
     local gaps=memory.get("capability_requests") or {}
@@ -4707,7 +4494,7 @@ function update()
     end
   end
   if changed then memory.set("pending_chats", chats) end
-  for _,chat in ipairs(retryChats) do classifyChat(chat) end
+  for _,chat in ipairs(retryChats) do queueChatAgent(chat) end
   local transfer=memory.get("__transfer")
   local canWork=(not transfer or not transfer.retryAt or transfer.retryAt<=tick) and not trading.recoveryWaiting()
   parkUnauthorizedRequests()

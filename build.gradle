@@ -1079,8 +1079,7 @@ tasks.register('testChatToolLimits', Exec) {
 tasks.named('check') { dependsOn 'testChatTools', 'testObservations', 'testChatToolLimits' }
 
 [
-    testStoragePlanner: 'test_storage_planner',
-    testStoragePlannerModel: 'test_storage_planner_model',
+    testCompanionAgent: 'test_companion_agent',
     testFoodConsolidation: 'test_food_consolidation',
     testExactTransferBarrier: 'test_exact_transfer_barrier',
     testStorageRevocation: 'test_storage_revocation'

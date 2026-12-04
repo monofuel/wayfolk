@@ -1,7 +1,6 @@
 import
   std/[json, sequtils, sets, strutils, tables],
   chattools, boundedjson
-from storageplanner import SharedStorageTool, storageIdentity
 
 type
   Observation* = ref object
@@ -14,14 +13,25 @@ type
     includeLayout: bool
 
 const Categories = ["wood","stone","food","tools","metals","inbox"]
-const StorageReads = ["inspect_storage","inspect_shared_storage",SharedStorageTool]
-const Pickaxes = ["wooden_pickaxe","stone_pickaxe","iron_pickaxe","golden_pickaxe","diamond_pickaxe","netherite_pickaxe"]
+const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
+const PickaxeIds = ["wooden_pickaxe","stone_pickaxe","iron_pickaxe","golden_pickaxe","diamond_pickaxe","netherite_pickaxe"]
+
 const ChestSides = [("east",1,0),("west",-1,0),("south",0,1),("north",0,-1)]
 
 proc field(node: JsonNode, key: string): JsonNode =
   ## Read optional remembered data without converting absence into zero.
   if node!=nil and node.kind==JObject and node.hasKey(key): node[key]
   else: newJNull()
+
+proc storageIdentity(node: JsonNode): string =
+  ## Validate the identity format in older saved custody observations.
+  let id=node{"storageId"}.getStr
+  if id.len!=36: return ""
+  for i,c in id:
+    if i in [8,13,18,23]:
+      if c!='-': return ""
+    elif c notin {'0'..'9','a'..'f'}: return ""
+  id
 
 proc positionKey(node: JsonNode): string =
   for axis in ["x","y","z"]:
@@ -81,7 +91,7 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     result.queryKind="recipe"
     result.queries.add %*{"item":item}
     result.answers.add newJNull()
-  of "inspect_storage","inspect_shared_storage",SharedStorageTool:
+  of "inspect_storage","inspect_shared_storage",ChestReadTool:
     result.queryKind="inspectSharedStorage"
     if (arguments.hasKey("category") and arguments["category"].kind!=JString) or arguments.field("item").kind!=JString:
       raise newException(ValueError,"storage requires an exact item string and an optional category string")
@@ -91,16 +101,17 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
     if item.startsWith("minecraft:"): item=item[10..^1]
     item=item.replace(" ","_")
     if item=="sugarcane": item="sugar_cane"
-    let groupRead=request.name in [SharedStorageTool,"inspect_shared_storage"]
+    let groupRead=request.name in [ChestReadTool,"inspect_shared_storage"]
     if groupRead and item=="pickaxe": item="pickaxes"
     if item.len>128 or (item!="" and item.anyIt(it notin {'a'..'z','0'..'9','_'})):
       raise newException(ValueError,"item must be an exact Minecraft item identifier")
     result.context["item"]= %item
-    if request.name==SharedStorageTool and category=="all":
+    if request.name==ChestReadTool:
+      if category!="all": raise newException(ValueError,"inspect_chests reads ordinary nearby chests; omit category")
       result.queryKind="inspectNearbyChests"
       result.queries.add %*{"item":item}
       result.answers.add newJNull()
-      if item notin ["","pickaxes"]:
+      if item notin ["","pickaxes","seeds"]:
         result.itemValidation=true
         result.queries.add %*{"item":item}
         result.answers.add newJNull()
@@ -442,7 +453,7 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
   var complete=true
   if observation.request.name in StorageReads:
     let wanted=result["item"].getStr
-    let pickaxeGroup=observation.request.name in [SharedStorageTool,"inspect_shared_storage"] and wanted=="pickaxes"
+    let pickaxeGroup=observation.request.name in [ChestReadTool,"inspect_shared_storage"] and wanted=="pickaxes"
     var registered=true
     if observation.itemValidation:
       let checked=observation.answers[^1]
@@ -452,18 +463,33 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
     if observation.queryKind=="inspectNearbyChests":
       let answer=observation.answers[0]
       let items=answer.field("items")
-      if not answer.field("ok").getBool or items.kind!=JObject:
+      let containerCount=answer.field("observed_containers")
+      let coverage=answer.field("complete")
+      if not answer.field("ok").getBool or items.kind!=JObject or
+          containerCount.kind!=JInt or containerCount.getInt<0 or coverage.kind!=JBool:
         return %*{"ok":false,"complete":false,"error":"couldn't check nearby chests"}
+      for _,qty in items:
+        if qty.kind!=JInt or qty.getBiggestInt notin 0..high(int32).int64:
+          return %*{"ok":false,"complete":false,"error":"invalid nearby chest quantity"}
       if not registered:
         return %*{"ok":false,"complete":false,"invalid_query":true,"error":"ask for a specific item or pickaxes"}
-      let checked=answer.field("observed_containers").getInt
-      let complete=answer.field("complete").getBool
+      let checked=containerCount.getInt
+      let complete=coverage.getBool
       var totals=newJObject()
       if checked>0 or complete:
         if pickaxeGroup:
           var count=0
-          for id in Pickaxes: count+=items.field(id).getInt
+          var breakdown=newJObject()
+          for id in PickaxeIds:
+            let qty=items.field(id).getInt
+            if qty>0:
+              count+=qty
+              breakdown[id]= %qty
           totals["pickaxes"]= %count
+          result["item_breakdown"]=breakdown
+        elif wanted=="seeds":
+          for id,count in items:
+            if id.endsWith("_seeds") and count.getInt>0: totals[id]=count
         elif wanted!="": totals[wanted]= %items.field(wanted).getInt
         else: totals=items
       result["observed_containers"]= %checked
@@ -558,7 +584,7 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
             if wanted.nameMatches(item):
               items[item]= %(items.field(item).getInt+count)
               if counted: matches[item]= %(matches.field(item).getInt+count)
-          elif wanted=="" or item==wanted or (pickaxeGroup and item in Pickaxes):
+          elif wanted=="" or item==wanted or (pickaxeGroup and item in PickaxeIds):
             let key=if pickaxeGroup: wanted else: item
             items[key]= %(items.field(key).getInt+count)
             if counted: totals[key]= %(totals.field(key).getInt+count)

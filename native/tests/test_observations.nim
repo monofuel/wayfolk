@@ -42,6 +42,14 @@ block ordinaryChestStock:
   let stock=finishObservation(read,105)
   doAssert stock["known_counts"] == %*{"pickaxes":3}
   doAssert not stock.hasKey("unobserved_containers")
+  doAssert stock["item_breakdown"] == %*{"stone_pickaxe":2,"iron_pickaxe":1}
+  for malformed in [
+    %*{"ok":true,"complete":true,"items":{}},
+    %*{"ok":true,"observed_containers":2,"complete":"true","items":{}},
+    %*{"ok":true,"observed_containers":2,"complete":true,"items":{"wooden_pickaxe":1,"iron_pickaxe":"5"}},
+    %*{"ok":true,"observed_containers":2,"complete":true,"items":{"wooden_pickaxe":1,"iron_pickaxe": -1}}]:
+    read.answers[0]=malformed
+    doAssert not finishObservation(read,106)["ok"].getBool, $malformed
 
 block pickaxeStock:
   let read=observation("inspect_shared_storage", "{\"category\":\"all\",\"item\":\"pickaxes\"}")

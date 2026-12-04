@@ -1,6 +1,6 @@
 import
   std/[json, monotimes, os],
-  boundedjson, minecraftfacts, storageplanner
+  boundedjson, minecraftfacts
 
 type
   ToolRequest* = object
@@ -15,6 +15,7 @@ type
 const
   MaxToolWaitMs* = 10_000
   MaxToolResultBytes* = 32_768
+  ChestReadTool* = "inspect_chests"
 
 var
   requests: Channel[ToolRequest]
@@ -30,10 +31,10 @@ proc referenceDefinition*(): JsonNode =
 proc definitions*(): JsonNode =
   ## Describe focused read tools without attaching world state to the prompt.
   result = %*[
-    {"type":"function","name":"inspect_storage","description":"Read observed quantities and completeness across remembered shared chests. For a named item or group, returns counts without unrelated container details. Set include_containers true when the question asks where items are, chest labels or capacity; an empty item also includes those details. This does not inspect growing crops.",
+    {"type":"function","name":ChestReadTool,
+      "description":"Read real quantities in ordinary nearby loaded Minecraft chests, without any setup. Read again for a stock follow-up. Counts are by exact item; pickaxes includes a material breakdown, seeds includes seed types. Empty item lists observed stock. Does not inspect crops or move items.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{
-        "item":{"type":"string","description":"Minecraft registry item ID such as wheat or sugar_cane; empty string lists all items. When the player names a general group such as seeds or logs, pass that word unchanged instead of choosing one member: the result lists every matching observed item separately, never zero."},
-        "include_containers":{"type":"boolean","description":"True for locations, labels, chest capacity or other container details. Omit or set false for item quantities alone."}},"required":["item"]}},
+        "item":{"type":"string","description":"A Minecraft item ID, pickaxes, seeds, or an empty string for all items."}},"required":["item"]}},
     {"type":"function","name":"inspect_farm","description":"Observe planted wheat and mature crops, plus sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{},"required":[]}},
     {"type":"function","name":"inspect_self","description":"Read your current task, mode, position, carried inventory and queued human requests.",
@@ -88,7 +89,7 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
   if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
   var queryArguments=arguments
   var quantitiesOnly=false
-  if name in ["inspect_storage", SharedStorageTool]:
+  if name in ["inspect_storage", ChestReadTool]:
     let input=parseBoundedJson(arguments,4096,8,128)
     if input.kind==JObject:
       let details=input{"include_containers"}

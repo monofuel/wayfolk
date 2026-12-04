@@ -688,7 +688,8 @@ public class FolkPlayer extends ServerPlayer {
                         var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
                         if (!key.getNamespace().equals("minecraft")) continue;
                         String id = key.getPath();
-                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && id.endsWith("_pickaxe"))) continue;
+                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && id.endsWith("_pickaxe"))
+                            && !(item.equals("seeds") && id.endsWith("_seeds"))) continue;
                         if (!items.has(id) && items.size() == 256) { complete = false; continue; }
                         items.addProperty(id, stack.getCount() + (items.has(id) ? items.get(id).getAsInt() : 0));
                     }

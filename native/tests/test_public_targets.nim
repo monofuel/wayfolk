@@ -1,6 +1,6 @@
 ## Isolated native ingress/queue/reply regression, not a human login, language
 ## benchmark or physical crafting demonstration. Model workers are paused;
-## ordinary activity decisions then traverse the existing decision dispatcher.
+## scripted agent replies then traverse the existing event dispatcher.
 import std/[json, os, strutils], bridge, policy, folks, decide, ownership, memories
 
 const
@@ -67,7 +67,8 @@ proc main() =
         "wrong public audience for '" & text & "': " & name & " pending=" & $pending(name)
       if name in expected:
         let key=policy.evalLua(name,"return memory.get('pending_chats')[1].key")
-        policy.deliverDecision(Decision(folk:name,key:key.replace("intent:","chat_route:"),choice:"activity"))
+        policy.deliverDecision(Decision(folk:name,key:key.replace("intent:","agent:"),
+          details:"""{"action":"reply","text":"I'm looking after the base."}"""))
     step()
     var replied:seq[string]
     while folks.pendingReplies()>0:
@@ -126,7 +127,8 @@ proc main() =
   step()
   doAssert pending("Alpha")==1 and pending("Beta")==0
   let key=policy.evalLua("Alpha","return memory.get('pending_chats')[1].key")
-  policy.deliverDecision(Decision(folk:"Alpha",key:key.replace("intent:","chat_route:"),choice:"activity"))
+  policy.deliverDecision(Decision(folk:"Alpha",key:key.replace("intent:","agent:"),
+    details:"""{"action":"reply","text":"I'm looking after the base."}"""))
   step()
   doAssert folks.pendingReplies()==1
   doAssert folks.takeReply().recipient==Bob
