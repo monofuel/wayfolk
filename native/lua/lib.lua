@@ -3325,9 +3325,6 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
   return true
 end
 
-local function confirmedStructureSupply(material,have)
-  return math.min(have-material.baseline,material.fetched+(material.mined or 0)-material.used)
-end
 function goalSkills.structure(request,persist,provide)
   local relative,why=goalSkills.geometry(request.structure)
   if not relative then return false,why end
@@ -3434,7 +3431,7 @@ function goalSkills.structure(request,persist,provide)
         local options={slot=slot}
         local materials=request.materials and request.materials[material]
         if materials then
-          if confirmedStructureSupply(materials,before)<=0 then return false,'the accepted structure has no verified material left to place' end
+          if nativeStructureSupply(materials,before)<=0 then return false,'the accepted structure has no verified material left to place' end
           options.verify=function()
             local actual,_,selected=count(slot)
             return actual==before and selected
@@ -3621,7 +3618,7 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
     local have=tools.observe() and mining.plainCount(item)
     if type(have)~='number' then return nil,'ordinary building inventory is unavailable' end
     if have<m.baseline then return nil,'the original carried building stock changed' end
-    return needed-confirmedStructureSupply(m,have)
+    return needed-nativeStructureSupply(m,have)
   end
   local function quarry(count)
     return goalSkills.acquireResource(request,m,item,count,function(r)
@@ -3640,46 +3637,48 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
   if deficit<=0 then return true end
   m.supplyAt=m.supplyAt or goalPoint()
   persist(request)
-  storage.discoverLabels()
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
   local reserved=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
   local keep,connections=math.max(0,reserved-m.baseline),{}
-  for _,source in ipairs(storage.sources(storage.category(item) or 'stone')) do
+  for _,source in ipairs((supplies[item] or {}).chests or {}) do
     if deficit<=0 then break end
-    if eyeDistance(source.x+.5,source.y+.5,source.z+.5)>23 and not approachContainer(source.x,source.y,source.z) then
-      return false,'the shared building supplies are unreachable'
-    end
-    local view,why=inspectBlock(source.x,source.y,source.z)
-    if not view or not view.items then return false,why or 'shared building supplies cannot be inspected' end
-    local first,error=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
-    if first==nil then return false,error end
-    for _,s in ipairs(first and view.items or {}) do
-      if s.item==item and type(s.custom)~='boolean' then return false,'building supply stack metadata is unavailable' end
-      if deficit>0 and s.item==item and s.custom==false then
-        local held=math.min(keep,s.count)
-        keep=keep-held
-        local take=math.min(deficit,s.count-held)
-        if take>0 then
+    local view
+    if approachContainer(source.x,source.y,source.z) then view,reason=inspectBlock(source.x,source.y,source.z)
+    else reason='cannot reach a chest containing '..crafting.label(item) end
+    if view and view.items then
+      local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
+      if first==nil then return false,why end
+      if first then
+        for _,s in ipairs(view.items) do
+          if s.item==item and type(s.custom)~='boolean' then return false,'building supply stack metadata is unavailable' end
+        end
+        local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(view.items,item,deficit,keep)
+        for _,take in ipairs(withdrawals) do
           local function verify()
             local current,why=inspectBlock(source.x,source.y,source.z)
-            if not current or not current.items then return false,why or 'the shared building chest is unavailable' end
+            if not current or not current.items then return false,why or 'the building chest is unavailable' end
             local peer,old=current.chestPeer,view.chestPeer
             if (peer==nil)~=(old==nil) or peer and (peer.x~=old.x or peer.y~=old.y or peer.z~=old.z) then
-              return false,'the shared building chest connection changed'
+              return false,'the building chest connection changed'
             end
             if math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))>reserved then
               return false,'another accepted material reservation changed'
             end
             for _,stack in ipairs(current.items) do
-              if stack.slot==s.slot and stack.item==item and stack.custom==false and stack.count>=held+take then return true end
+              if stack.slot==take.slot and stack.item==item and stack.custom==false and stack.count>=(take.held or 0)+take.count then
+                return true
+              end
             end
-            return false,'the ordinary unreserved building slot changed'
+            return false,'the ordinary building stock changed'
           end
-          local _,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',take,s.slot,
+          local _,why=jobs.transfer('goal_structure_supply',source,item,'withdraw',take.count,take.slot,
             {id=request.id,before=m.fetched},nil,true,verify)
           request.materials=load(request.id).materials;m=request.materials[item]
           if why or memory.get('__transfer') then return false,why or 'the building supply transfer is still pending' end
           deficit,why=shortfall()
           if not deficit then return false,why end
+          if deficit<=0 then break end
         end
       end
     end
@@ -3687,7 +3686,7 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
   local p=m.supplyAt
   if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the original building supply approach is no longer reachable' end
   if deficit<=0 then return true end
-  if item~='cobblestone' then return false,'need '..deficit..' more ordinary '..crafting.label(item)..' in usable shared storage' end
+  if item~='cobblestone' then return false,reason or 'need '..deficit..' more ordinary '..crafting.label(item) end
   if exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
   for _=1,2 do
     local mined,why=quarry(deficit)

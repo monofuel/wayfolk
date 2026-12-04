@@ -523,6 +523,19 @@ proc luaStructureGeometry(L: PState): cint {.cdecl.} =
     L.pushstring(error.msg)
     return 2
 
+proc luaStructureSupply(L: PState): cint {.cdecl.} =
+  ## Combine the live ordinary count with the saved building material ledger.
+  let
+    baseline = L.intField(1, "baseline")
+    fetched = L.intField(1, "fetched")
+    used = L.intField(1, "used")
+  if baseline.isNone or fetched.isNone or used.isNone:
+    raise newException(ValueError, "building material ledger is unavailable")
+  let remaining = confirmedStructureSupply(L.toInt(2).int, baseline.get(), fetched.get(),
+    L.intField(1, "mined").get(0), used.get())
+  L.pushinteger(remaining)
+  1
+
 proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
   ## Rank actual loaded chests without requiring registration or a remembered inventory.
   let
@@ -597,7 +610,8 @@ proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
     L.pop()
     inc index
   L.pop()
-  let choices = ordinaryWithdrawals(stock, L.toString(2), L.toInt(3).int)
+  let reserve = max(0, L.toInt(4).int)
+  let (choices, keep) = plannedWithdrawals(stock, L.toString(2), L.toInt(3).int, reserve)
   L.createtable(choices.len.cint, 0)
   for i, choice in choices:
     L.createtable(0, 2)
@@ -605,8 +619,12 @@ proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
     L.setfield(-2, "slot")
     L.pushinteger(choice.count)
     L.setfield(-2, "count")
+    if choice.held > 0:
+      L.pushinteger(choice.held)
+      L.setfield(-2, "held")
     L.seti(-2, i + 1)
-  1
+  L.pushinteger(keep)
+  2
 
 proc luaFinishFoodTurn(L: PState): cint {.cdecl.} =
   ## Return the final observed food status, notice and any retry times.
@@ -949,6 +967,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeCraftChain", luaCraftChain)
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeStructureGeometry", luaStructureGeometry)
+  L.register("nativeStructureSupply", luaStructureSupply)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
   L.register("nativeIngredientCensus", luaIngredientCensus)
   L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)

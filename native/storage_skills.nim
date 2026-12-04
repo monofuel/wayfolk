@@ -31,7 +31,7 @@ type
     slot*, count*: int
 
   OrdinaryWithdrawal* = object
-    slot*, count*: int
+    slot*, count*, held*: int
 
 proc squaredDistance(cell: BlockPosition, x, y, z: float64): float64 =
   ## Compare chest candidates in the current level using the actor's position.
@@ -55,15 +55,19 @@ proc ingredientCensus*(chests: openArray[IngredientChest], x, y, z: float64): Ta
       result = cmp(a.cell.squaredDistance(x, y, z), b.cell.squaredDistance(x, y, z))
       if result == 0: result = cmp((a.cell.x, a.cell.y, a.cell.z), (b.cell.x, b.cell.y, b.cell.z)))
 
-proc ordinaryWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
-    requested: int): seq[OrdinaryWithdrawal] =
-  ## Select ordinary slots in observed order up to the remaining requested quantity.
+proc plannedWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
+    requested, keep: int): tuple[withdrawals: seq[OrdinaryWithdrawal], keep: int] =
+  ## Cover any outstanding reserve with ordinary stock before choosing exact slots.
   var remaining = requested
+  result.keep = keep
   for entry in stock:
     if remaining <= 0: break
     if entry.item != item or entry.count <= 0: continue
-    let count = min(remaining, entry.count)
-    result.add OrdinaryWithdrawal(slot: entry.slot, count: count)
+    let held = min(result.keep, entry.count)
+    result.keep -= held
+    let count = min(remaining, entry.count - held)
+    if count <= 0: continue
+    result.withdrawals.add OrdinaryWithdrawal(slot: entry.slot, count: count, held: held)
     remaining -= count
 
 proc labelRank(chest: ObservedChest, full, short: string): int =

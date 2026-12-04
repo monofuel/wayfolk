@@ -30,3 +30,7 @@ proc structureCells*(spec: StructureSpec): seq[tuple[x, y, z: int]] =
     for x in inset..<spec.width - inset:
       for z in inset..<spec.depth - inset:
         result.add (x, y, z)
+
+proc confirmedStructureSupply*(carried, baseline, fetched, mined, used: int): int =
+  ## Credit only confirmed acquisitions that still exist above the held baseline.
+  min(carried - baseline, fetched + mined - used)

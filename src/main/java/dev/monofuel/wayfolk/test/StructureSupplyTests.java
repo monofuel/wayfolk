@@ -31,15 +31,15 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class StructureSupplyTests {
     @GameTest(template = "empty16", timeoutTicks = 4200, batch = "quarry_only")
     public static void privatePyramidObtainsItsOwnStone(GameTestHelper h) {
-        privatePyramid(h, false);
+        privatePyramid(h, false, false);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 4200, batch = "quarry_and_shared_stock")
     public static void privatePyramidProtectsJoinedChestReserve(GameTestHelper h) {
-        privatePyramid(h, true);
+        privatePyramid(h, true, true);
     }
 
-    private static void privatePyramid(GameTestHelper h, boolean useShared) {
+    static void privatePyramid(GameTestHelper h, boolean stocked, boolean register) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -54,7 +54,7 @@ public class StructureSupplyTests {
         var chest = new BlockPos(5, 1, 11);
         var available = new BlockPos(10, 1, 13);
         h.setBlock(chest, Blocks.CHEST);
-        if (useShared) {
+        if (stocked) {
             var state = Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING, Direction.NORTH);
             h.setBlock(chest, state.setValue(ChestBlock.TYPE, ChestType.LEFT));
             h.setBlock(chest.east(), state.setValue(ChestBlock.TYPE, ChestType.RIGHT));
@@ -62,8 +62,8 @@ public class StructureSupplyTests {
             ((Container) h.getBlockEntity(chest.east())).setItem(0, new ItemStack(Items.COBBLESTONE, 2));
             ((Container) h.getBlockEntity(available)).setItem(0, new ItemStack(Items.COBBLESTONE, 3));
         }
-        int reserve = useShared ? 6 : 4;
-        int fetched = useShared ? 3 : 0;
+        int reserve = stocked ? 6 : 4;
+        int fetched = stocked ? 3 : 0;
         int mined = 10 - fetched;
         var named = new ItemStack(Items.COBBLESTONE, 2);
         named.setHoverName(Component.literal("Keep this cobble"));
@@ -100,8 +100,8 @@ public class StructureSupplyTests {
         String message = "Build a three by three, two-high cobblestone pyramid here.";
         boolean[] sent = {false};
         h.runAfterDelay(3, () -> {
-            var chests = WayfolkTests.chestRegistration(h, "stone", chest);
-            if (useShared) chests += WayfolkTests.chestRegistration(h, "stone", chest.east()) +
+            var chests = register ? WayfolkTests.chestRegistration(h, "stone", chest) : "";
+            if (stocked && register) chests += WayfolkTests.chestRegistration(h, "stone", chest.east()) +
                 WayfolkTests.chestRegistration(h, "stone", available);
             WayfolkTests.lua(name, chests + """
                 local deadline=wallClock()+2400
@@ -141,7 +141,7 @@ public class StructureSupplyTests {
             if (phase.equals("blocked")) h.fail("private pyramid blocked: " +
                 WayfolkTests.lua(name, "return memory.get('requests')[2].error") + "; fresh cuts=" +
                 quarry.stream().filter(p -> h.getBlockState(p).isAir()).count());
-            if (useShared && quarryGeneration[0] < 0 && "true".equals(WayfolkTests.lua(name, """
+            if (stocked && quarryGeneration[0] < 0 && "true".equals(WayfolkTests.lua(name, """
                 local r=(memory.get('requests') or {})[2]
                 local m=r and r.materials and r.materials.cobblestone
                 local a=m and m.structureAcquisition
@@ -167,10 +167,10 @@ public class StructureSupplyTests {
             h.assertBlockPresent(Blocks.COBBLESTONE, new BlockPos(9, 2, 7));
             h.assertTrue(quarry.stream().filter(p -> h.getBlockState(p).isAir()).count() == mined &&
                 inventory.getItem(0).getDamageValue() == mined, "exact fresh stone breaks and matching tool wear required");
-            if (useShared) {
+            if (stocked) {
                 h.assertTrue(quarryGeneration[0] >= 0 && WayfolkTests.stored(h, chest.east(), Items.COBBLESTONE) == 2 &&
                     WayfolkTests.stored(h, available, Items.COBBLESTONE) == 0,
-                    "only the three unreserved blocks may leave shared storage");
+                    "only the three unreserved blocks may leave the observed chests");
             }
             h.assertTrue(ItemStack.matches(inventory.getItem(1), named) &&
                 ItemStack.matches(((Container) h.getBlockEntity(chest)).getItem(0), named) &&

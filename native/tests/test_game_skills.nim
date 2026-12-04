@@ -101,6 +101,13 @@ local withdrawal = nativeOrdinaryWithdrawals({{item='chest',slot=0,count=5,custo
   {item='chest',slot=3,count=10}},'chest',3)
 assert(#withdrawal==2 and withdrawal[1].slot==1 and withdrawal[1].count==1)
 assert(withdrawal[2].slot==2 and withdrawal[2].count==2)
+local retained, keep = nativeOrdinaryWithdrawals({{item='cobblestone',slot=0,count=8,custom=true},
+  {item='cobblestone',slot=1,count=2,custom=false}},'cobblestone',3,4)
+assert(#retained==0 and keep==2)
+local surplus, remaining = nativeOrdinaryWithdrawals({{item='cobblestone',slot=2,count=6,custom=false}},
+  'cobblestone',3,keep)
+assert(#surplus==1 and surplus[1].count==3 and surplus[1].held==2 and remaining==0)
+assert(nativeStructureSupply({baseline=4,fetched=3,mined=7,used=2},10)==6)
 assert(nativeQuantityLabel('minecraft:shears',1)=='a pair of shears')
 assert(nativeQuantityLabel('minecraft:shears',2)=='2 pairs of shears')
 local result,blocker,outcome = nativeCraftOutcome({
