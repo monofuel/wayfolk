@@ -61,5 +61,24 @@ doAssert lua("return #wallSpots>0 and wallSpots[1].aimY==65.5")=="true",
   "ordinary wall mining stopped preferring its existing centre aim"
 doAssert lua("#mining.spots(sealedSite,14,64,7,settlement.get())==0")=="true",
   "a buried ore acquired an invented standing or sight cell"
+discard lua("""
+pickupSite=Site.new()
+pickupSite.bounds={10,62,3,17,68,8}
+for x=10,17 do for z=3,8 do pickupSite:set(x,63,z,'stone') end end
+pickupOre={x=14,y=65,z=6}
+pickupSite:set(pickupOre.x,pickupOre.y,pickupOre.z,'iron_ore')
+function pickupReachable()
+  me.x,me.y,me.z=11.5,64,6.5
+  return mining.pickupApproach(pickupSite,pickupOre,{x=11.5,y=64,z=6.5})
+end
+""")
+doAssert lua("pickupReachable()") == "true",
+  "the predicted ore removal lost the actual neighboring floor"
+doAssert lua("pickupSite:get(14,65,6)") == "iron_ore", "planning changed the observed ore"
+discard lua("""
+for y=64,68 do for z=3,8 do pickupSite:set(13,y,z,'stone') end end
+""")
+doAssert lua("pickupReachable()") == "false",
+  "the simulated cut opened an unrelated solid wall"
 policy.shutdown()
 echo "Foot-level standing/aim selection passed (synthetic scene; no physical claim)."

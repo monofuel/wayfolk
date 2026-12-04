@@ -4,9 +4,6 @@ import com.mojang.authlib.GameProfile;
 import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -94,11 +91,8 @@ public class MineAccessTests {
         }
         if(wetFace) h.setBlock(5,2,3,Blocks.WATER);
         h.setBlock(metal,Blocks.CHEST);h.setBlock(tools,Blocks.CHEST);
-        String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+
-            "\ndecide=function(key,instructions,options) "+
-            "if key:match('^chat_route:') then assert(options.task);on_decision(key,'task') "+
-            "elseif key:match('^intent:') then assert(options.mine_ore);on_decision(key,'mine_ore',{name='',items={{item='raw_iron',count="+expectedOre+"}}}) "+
-            "elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end;return true end\n";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
+            "{name='',items={{item='raw_iron',count="+expectedOre+"}}}");
         if(checkpointWalk) policy += "\nlocal priorCheckpoint=jobs.checkpoint\n"+
             "jobs.checkpoint=function(p) priorCheckpoint(p);"+
             "if p.phase=='mining exposed ore' and (memory.get('r74_checkpoint_walks') or 0)<"+checkpointDisplacements+" then "+

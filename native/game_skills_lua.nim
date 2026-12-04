@@ -4,7 +4,8 @@ import
   std/[options, sets, strutils, tables],
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua_fields, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/[chain_planner, lua_wire], food_storage/lua_guards, navigation/[passage_lua, recorded_route_lua],
+  crafting_skills/[chain_planner, lua_wire], food_storage/lua_guards, mining_skills/lua_approaches,
+  navigation/[passage_lua, recorded_route_lua],
   observations/queries, terrain_skills/lua_box
 
 proc numericId(L: PState, idx: cint): Option[float64] =
@@ -892,6 +893,7 @@ proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.registerRecordedRoutes()
   L.registerPassages()
+  L.registerMiningSkills()
   L.registerFoodGuards()
   L.register("nativeTreeRoots", luaTreeRoots)
   L.register("nativeTreeNearRoots", luaTreeNearRoots)

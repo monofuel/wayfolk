@@ -24,7 +24,7 @@ proc passageKey*(cell: TerrainCell): string =
   ## Keep the existing coordinate-key format used by the game adapter.
   $cell.x & "," & $cell.y & "," & $cell.z
 
-proc contains(domain: PassageDomain, point: Feet): bool =
+proc contains*(domain: PassageDomain, point: Feet): bool =
   ## Keep candidate positions within the original horizontal and vertical ranges.
   let dx = point.x - domain.center.x
   let dz = point.z - domain.center.z

@@ -4023,7 +4023,6 @@ function mining.unit(item)
   return (item:match("_ore$") or item=="ancient_debris") and "blocks" or "items"
 end
 
-local FLUID_NAMES={water=true,lava=true,flowing_water=true,flowing_lava=true,bubble_column=true}
 
 local function openCell(name) return name==nil or name=="air" or name=="cave_air" end
 
@@ -4059,20 +4058,6 @@ function mining.hazard(seen)
   return nil
 end
 
-local function clearSight(site,ex,ey,ez,x,y,z,height)
-  for step=1,32 do
-    local t=step/32
-    local rx=math.floor(ex+(x+0.5-ex)*t)
-    local ry=math.floor(ey+(y+height-ey)*t)
-    local rz=math.floor(ez+(z+0.5-ez)*t)
-    if rx==x and ry==y and rz==z then return true end
-    if not inside(site,rx,ry,rz) or not openCell(site:get(rx,ry,rz)) then return false end
-  end
-  return false
-end
-
--- Standing cells whose sight line was traced between yields inside a task.
-local SPOT_CHECKS_PER_YIELD=8
 local ORE_AIM_HEIGHTS={0.5,0.1,0.9}
 
 -- The protection lookup for a scanned site: an existing lookup is reused,
@@ -4091,36 +4076,13 @@ end
 function mining.spots(site,x,y,z,registry,pickup)
   local spots={}
   local protection=mining.protection(site,registry)
-  local checks=0
-  for dx=-2,2 do for dz=-2,2 do for dy=-2,1 do
-    local sx,sy,sz=x+dx,y+dy,z+dz
-    local support=site:get(sx,sy-1,sz)
-    if inside(site,sx,sy-1,sz) and inside(site,sx,sy+2,sz) and openCell(site:get(sx,sy,sz)) and openCell(site:get(sx,sy+1,sz)) and
-        not openCell(support) and not FLUID_NAMES[support] and not passableName(support) and not support:match("_fence$") and
-        not support:match("_wall$") and not support:match("_fence_gate$") and not (sx==x and sy-1==y and sz==z) then
-      local wet=false
-      for _,d in ipairs(MINING_NEIGHBORS) do
-        if FLUID_NAMES[site:get(sx+d[1],sy+d[2],sz+d[3]) or ""] or FLUID_NAMES[site:get(sx+d[1],sy+1+d[2],sz+d[3]) or ""] then wet=true end
-      end
-      local ex,ey,ez=sx+0.5,sy+EYE_HEIGHT,sz+0.5
-      if not wet then
-        checks=checks+1
-        local height,reach
-        for _,h in ipairs(ORE_AIM_HEIGHTS) do
-          local distance=math.sqrt((ex-x-0.5)^2+(ey-y-h)^2+(ez-z-0.5)^2)
-          if distance<=REACH-0.3 and (pickup or clearSight(site,ex,ey,ez,x,y,z,h)) then
-            height,reach=h,distance;break
-          end
-          if pickup then break end -- pickup keeps its original centre reach
-        end
-        if height and not settlement.protectedBy(protection,{x0=sx,x1=sx,z0=sz,z1=sz}) then
-          spots[#spots+1]={x=sx,y=sy,z=sz,aimY=y+height,score=reach+0.25*math.abs(dy)}
-        end
-        if checks%SPOT_CHECKS_PER_YIELD==0 and coroutine.isyieldable() then coroutine.yield() end
-      end
+  local candidates,pauses=nativeMiningApproaches(site.bounds,site.cells,x,y,z,EYE_HEIGHT,REACH,pickup)
+  for _,spot in ipairs(candidates) do
+    if not settlement.protectedBy(protection,{x0=spot.x,x1=spot.x,z0=spot.z,z1=spot.z}) then
+      spots[#spots+1]=spot
     end
-  end end end
-  table.sort(spots,function(a,b) return a.score<b.score end)
+  end
+  if coroutine.isyieldable() then for _=1,pauses do coroutine.yield() end end
   return spots
 end
 
@@ -4249,7 +4211,7 @@ function mining.prospectSpot(site,target,attempted)
     if PROSPECT_STONE[block] and not rejected[key] and not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) then
       for _,height in ipairs(ORE_AIM_HEIGHTS) do
         local point={x=x,y=y,z=z,block=block,key=key,aimY=y+height}
-        if prospectSafe(get,point,target) and clearSight(site,me.x,me.y+EYE_HEIGHT,me.z,x,y,z,height) then
+        if prospectSafe(get,point,target) and nativeMiningSight(site.bounds,site.cells,me.x,me.y+EYE_HEIGHT,me.z,x,y,z,height) then
           point.score=eyeDistance(x+0.5,point.aimY,z+0.5)
           list[#list+1]=point;break
         end
@@ -4338,23 +4300,13 @@ end
 -- cell covering the drop cell's ordinary horizontal/vertical pickup envelope.
 -- This is conservative voxel connectivity; real collection still walks normally.
 function mining.pickupApproach(site,ore,domain)
-  if type(site)~="table" or not inside(site,ore.x,ore.y,ore.z) then return false end
-  if domain and not mining.inDomain(domain,ore.x+0.5,ore.y,ore.z+0.5) then return false end
-  local floor=ore.y-1
-  while inside(site,ore.x,floor,ore.z) and openCell(site:get(ore.x,floor,ore.z)) do floor=floor-1 end
-  if not inside(site,ore.x,floor,ore.z) or not stableMineName(site:get(ore.x,floor,ore.z)) then return false end
-  local after={bounds=site.bounds}
-  function after:get(x,y,z)
-    if x==ore.x and y==ore.y and z==ore.z then return nil end
-    return site:get(x,y,z)
-  end
-  local reach=mining.reachable(after,domain)
-  local spots=mining.spots(after,ore.x,ore.y,ore.z,settlement.get(),true)
+  if type(site)~="table" or not site.bounds or not site.cells then return false end
+  local spots,pauses=nativePickupApproaches(site.bounds,site.cells,ore,me,domain,mining.explore.range,
+    mining.explore.depth,EYE_HEIGHT,REACH)
+  if coroutine.isyieldable() then for _=1,pauses do coroutine.yield() end end
+  local protection=mining.protection(site,settlement.get())
   for _,spot in ipairs(spots) do
-    if reach[spot.x..","..spot.y..","..spot.z] and
-        (not domain or mining.inDomain(domain,spot.x+0.5,spot.y,spot.z+0.5)) and
-        math.abs(spot.x-ore.x)<=1 and math.abs(spot.z-ore.z)<=1 and
-        floor+1>=spot.y and floor+1<=spot.y+1 then return true end
+    if not settlement.protectedBy(protection,{x0=spot.x,x1=spot.x,z0=spot.z,z1=spot.z}) then return true end
   end
   return false
 end
