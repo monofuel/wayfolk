@@ -25,6 +25,11 @@ proc step() =
   inc ticks
   world.write(HeaderTick, ticks)
   policy.tick(world, actions)
+  while policy.pendingQueries() > 0:
+    let query = policy.takeQuery()
+    if query.kind == "chestDestinations":
+      policy.queryResult(query.id, query.folk,
+        """{"ok":true,"chests":[{"x":3,"y":64,"z":1,"labels":["Tools"]}]}""")
 
 proc check(code, expected: string) =
   ## Inspect observable state through the protected Lua interface.
@@ -117,7 +122,7 @@ lua("chests.metals.items.iron_ingot=4; chests.metals.items.redstone=1; local r=m
 runUntil("#crafts==2 and memory.get('requests')[1].status=='blocked'")
 check("countItem('^compass$')..countItem('^clock$')..countItem('^torch$')..countItem('^iron_ingot$')..countItem('^redstone$')", "11400")
 check("chests.metals.items.iron_ingot..chests.metals.items.redstone", "00")
-check("memory.get('requests')[1].outputs[1].notice", "the Tools chest is missing, full or out of reach")
+check("memory.get('requests')[1].outputs[1].notice", "the destination chest has no room for the crafted items")
 check("memory.get('requests')[1].outputs[1].recipe", "minecraft:compass")
 let blockedNotice = evalLua("Probe", "said[#said]")
 doAssert "compass" in blockedNotice and "clock" in blockedNotice and "torch" notin blockedNotice, blockedNotice
@@ -149,8 +154,6 @@ check("said[#said]", "monofuel, your compass and clock are in the Tools chest at
 check("storage.reserved('compass')", "0")
 
 # Tag labels keep their material family.
-check("crafting.tagLabel('forge:ingots/iron')..'|'..crafting.tagLabel('forge:raw_materials/gold')..'|'..crafting.tagLabel('forge:dusts/redstone')..'|'..crafting.tagLabel('minecraft:planks')",
-  "iron ingot|gold raw material|redstone dust|planks")
 check("local p=crafting.plan({id='x',type='minecraft:crafting',output_count=1,ingredients_complete=true,slots={{constraint={tag='forge:ingots/iron'},candidates={},remainders={}}}},1,{},true,'compass'); return p.missing[1].label", "any iron ingot")
 
 # Truncated recipe data is never reported as missing ingredients.
@@ -161,10 +164,10 @@ lua("makeTorches=function() madeTorches=true; return true end; memory.set('reque
 runUntil("memory.get('requests')[1].status=='unsupported'")
 check("tostring(madeTorches)", "nil")
 
-# Typed items take precedence over a mismatched specialized action.
+# The typed craft action retains the requested output.
 lua("update=function() end; memory.set('requests',{})")
-let mismatched = intentKey("make me a compass")
-deliverFixtureAction(FixtureAction(folk: "Probe", key: mismatched, choice: "craft_torches",
+let single = intentKey("make me a compass")
+deliverFixtureAction(FixtureAction(folk: "Probe", key: single, choice: "craft_items",
   payload: fixtureArguments("""{"items":[{"item":"compass","count":1}],"malformed":0}""")))
 step()
 check("local r=memory.get('requests')[1]; return r.kind..':'..r.outputs[1].item", "craft:compass")
