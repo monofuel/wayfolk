@@ -22,7 +22,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_ordinary_craft_supply")
 @PrefixGameTestTemplate(false)
 public class OrdinaryCraftSupplyTests {
-    private static String requestPolicy(String action, String arguments) {
+    static String requestPolicy(String action, String arguments) {
         return WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
             local normalUpdate=update

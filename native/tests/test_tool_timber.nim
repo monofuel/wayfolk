@@ -13,10 +13,13 @@ let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
   ## Advance one deterministic tick using the fixture's current world snapshot.
- inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
+  inc ticks
+  w.write(HeaderTick, ticks)
+  policy.tick(w, a)
 proc lua(s:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
- result=evalLua("Probe",s);doAssert not result.startsWith("error:"),result
+  result = evalLua("Probe", s)
+  doAssert not result.startsWith("error:"), result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start(getEnv("WAYFOLK_TIMBER_TEST_SOURCE"));addFolk("Probe",7);step()
@@ -31,8 +34,11 @@ end
 inspectInventory=function() return {items=memory.get('timber_stock')} end
 local sourceMode=caseMode=='stored_saplings' or caseMode=='cold_saplings' or caseMode=='changed_saplings'
 storage.census=function() return sourceMode and {oak_sapling={count=2,chests={{x=2,y=64,z=0,count=2}}}} or {},{} end
-local sources=storage.sources
-storage.sources=function(category) if sourceMode and category=='wood' then return {{x=2,y=64,z=0}} end;return sources(category) end
+storage.loadedIngredients=function()
+ if not sourceMode then return {} end
+ return nativeIngredientCensus({{x=2,y=64,z=0,items={oak_sapling=memory.get('timber_shared_saplings')}}},me)
+end
+approachContainer=function(x,y,z) return sourceMode and x==2 and y==64 and z==0 end
 inspectBlock=function(x,y,z)
  assert(sourceMode and x==2 and y==64 and z==0)
  local ordinary={slot=1,item='oak_sapling',count=memory.get('timber_shared_saplings'),custom=false}

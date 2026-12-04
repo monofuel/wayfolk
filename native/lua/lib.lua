@@ -2703,56 +2703,67 @@ end
 
 -- A recipe prerequisite uses the existing natural-tree/replant receipt. Never
 -- treat a recipe probe as stock or discard a cut when the enclosing task yields.
-local function returnRecipeTimber(work,persist)
-  local t=work.timber;local p=t.origin
+local function reachRecipeTimberOrigin(t)
+  local p=t.origin
   if not p then return false,'the tool timber has no retained return origin' end
   if not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.3^2 then
-    local ok,why=goTo(p.x,p.z,.3,900,p.y)
+    local ok,why=goTo(p.x,p.z,.3,900,nil,p.y)
     if not ok then return false,why or 'the tool timber return path is blocked' end
   end
   if not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.35^2 then
     return false,'the tool timber return was not actually reached'
   end
-  t.returned=true;persist(work);return true
+  return true
+end
+
+local function returnRecipeTimber(work,persist)
+  local ok,why=reachRecipeTimberOrigin(work.timber)
+  if not ok then return false,why end
+  work.timber.returned=true;persist(work);return true
 end
 
 -- Only the current recipe's ordinary replant stock may fund its new cut.
 -- Recheck exact observed source slots; mixed carried stock cannot be placed
 -- safely by the inherited item-based sapling placer.
-local function toolSaplings(work,tree)
+local function recipeSaplings(work,tree)
   local need,item=forestry.need(tree)
-  local owner=jobs.toolPreparation()
   local function missing()
     if not tools.observe() then return nil,'replant inventory cannot be inspected' end
     local plain=crafting.plainCount(item)
     if not plain or plain~=countItem('^'..item..'$') then return nil,'protected or unknown carried saplings cannot fund this cut' end
-    local held=math.max(storage.reserved(item,nil,owner),storage.requestedOutstanding(item,true,nil,owner))
-    return math.max(0,held+need-plain)
+    return math.max(0,forestry.saplingReserve(item,work.timber.pass)+need-plain)
   end
   local short,why=missing()
   if not short then return false,why end
   if short==0 then return true end
-  for _,chest in ipairs(storage.sources('wood')) do
-    if eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)>23 and not approachContainer(chest.x,chest.y,chest.z) then return false,'the shared replant saplings are unreachable' end
-    local view,reason=inspectBlock(chest.x,chest.y,chest.z)
-    if not view or not view.items then return false,reason or 'shared replant saplings cannot be inspected' end
-    for _,stack in ipairs(view.items) do
-      if stack.item==item then
-        if type(stack.custom)~='boolean' or type(stack.slot)~='number' then return false,'shared replant sapling metadata is unknown' end
-        if not stack.custom and stack.count>0 then
-          local _,error=storage.transfer(chest,item,'withdraw',math.min(short,stack.count),stack.slot,nil,true)
-          if error then return false,error end
-          short,why=missing()
-          if not short then return false,why end
-          if short==0 then return true end
-        end
-      end
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
+  for _,chest in ipairs((supplies[item] or {}).chests or {}) do
+    local view,why
+    if approachContainer(chest.x,chest.y,chest.z) then
+      view,why=inspectBlock(chest.x,chest.y,chest.z)
+    else why='cannot reach a chest containing '..crafting.label(item) end
+    if not view or not view.items then reason=why or 'cannot inspect the replant stock' end
+    for _,take in ipairs(nativeOrdinaryWithdrawals(view and view.items or {},item,short)) do
+      local _,error=storage.transfer(chest,item,'withdraw',math.min(short,take.count),take.slot,nil,true)
+      if error then return false,error end
+      short,why=missing()
+      if not short then return false,why end
+      if short==0 then return true,nil,true end
     end
   end
-  return false,'need ordinary unreserved replant saplings in usable shared Wood storage'
+  return false,reason or ('need ordinary '..crafting.label(item)..' to replant the selected tree')
 end
 
-local function finishRecipeTimber(work,persist,checkSaplings,allowHand)
+local function inspectRecipeTimber(t)
+  local tree,why=forestry.inspect(t.x,t.y,t.z,t.pass)
+  if tree or why~='tree survey is unavailable' then return tree,why end
+  local reached,reason=reachRecipeTimberOrigin(t)
+  if not reached then return nil,reason end
+  return forestry.inspect(t.x,t.y,t.z,t.pass)
+end
+
+local function finishRecipeTimber(work,persist,allowHand)
   local t=work.timber
   if t.done then return returnRecipeTimber(work,persist) end
   local cut=forestry.pendingCut()
@@ -2789,10 +2800,15 @@ local function finishRecipeTimber(work,persist,checkSaplings,allowHand)
   local got,why,pending,felled
   if cut then got,why,pending,felled=forestry.finishCut()
   else
-    local tree;tree,why=forestry.inspect(t.x,t.y,t.z,t.pass)
+    local tree;tree,why=inspectRecipeTimber(t)
     if not tree then return false,why end
-    local ready;ready,why=checkSaplings(work,tree)
+    local ready,travelled
+    ready,why,travelled=recipeSaplings(work,tree)
     if not ready then return false,why end
+    if travelled then
+      tree,why=inspectRecipeTimber(t)
+      if not tree then return false,why end
+    end
     local short;got,why,short,pending,felled=forestry.fell(tree,t.pass,hand)
   end
   if pending or not felled then return false,why or 'the tool-material tree is not yet confirmed felled' end
@@ -2800,19 +2816,14 @@ local function finishRecipeTimber(work,persist,checkSaplings,allowHand)
   return returnRecipeTimber(work,persist)
 end
 
-local function carriedRecipeSaplings(_,tree)
-  local need,item=forestry.need(tree)
-  return (forestry.availableSaplings(item) or 0)>=need,'need ordinary unreserved saplings for this tree'
-end
-
-local function chooseRecipeTimber(item,needed,available,pass,carriedOnly)
+local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
   local seen,checked={},0
   for _,b in ipairs(findBlocks('*_log',24) or {}) do
     local key=b.x..','..b.z
     if not seen[key] and checked<6 then
       seen[key]=true;checked=checked+1
       local visible=true
-      if carriedOnly then
+      if visibleOnly then
         local block=inspectBlock(b.x,b.y,b.z)
         visible=block and block.visible==true
       end
@@ -2820,7 +2831,7 @@ local function chooseRecipeTimber(item,needed,available,pass,carriedOnly)
       if tree then
         local logItem=tree.species..'_log'
         local probe={};for name,n in pairs(available) do probe[name]=n end
-        local potential=carriedOnly and math.min(8,tree.height*#tree.cells) or 8
+        local potential=visibleOnly and math.min(8,tree.height*#tree.cells) or 8
         probe[logItem]=(probe[logItem] or 0)+potential
         local chain=goalSkills.recipePlan(item,needed,probe)
         local logs=0
@@ -2830,8 +2841,7 @@ local function chooseRecipeTimber(item,needed,available,pass,carriedOnly)
           local plain=crafting.plainCount(sapling)
           -- Existing placement chooses by item. Mixed/custom or reserved
           -- saplings therefore cannot fund this new prerequisite.
-          if plain and plain==countItem('^'..sapling..'$') and (available[sapling] or 0)>=need and
-              (not carriedOnly or carriedRecipeSaplings(nil,tree)) then
+          if plain and plain==countItem('^'..sapling..'$') and (available[sapling] or 0)>=need then
             return {pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()},logItem,logs,sapling,need
           end
         end
@@ -2847,14 +2857,13 @@ local function prepareToolTimber(item,work,available,owner,allowHand)
   if item~='wooden_pickaxe' or work.timber then return false end
   if forestry.pendingCut() then return false,'another forestry cut is unfinished' end
   local axe=bestTool('axe')
-  local axeSource=axe and tools.carriedCondition(axe)=='healthy' and storage.requestedOutstanding(axe.item,true)==0 or #storage.chests('tools')>0
-  if not allowHand and not axeSource then return false,'need a healthy unreserved ordinary axe or known shared Tools storage to gather the tool timber' end
+  local axeReady=axe and tools.carriedCondition(axe)=='healthy' and storage.requestedOutstanding(axe.item,true)==0
   local t,logItem,logs,sapling,need=chooseRecipeTimber(item,math.max(1,work.target-countItem('^'..item..'$')),
-    available,owner..':tool-timber:'..tick,allowHand and not axeSource)
+    available,owner..':tool-timber:'..tick,allowHand and not axeReady)
   if not t then return false,'need reachable natural timber and ordinary unreserved replant saplings for the basic tool' end
   work.reserve={[logItem]=logs,[sapling]=need}
   work.timber=t;saveToolTimber(work)
-  return finishRecipeTimber(work,saveToolTimber,toolSaplings,allowHand)
+  return finishRecipeTimber(work,saveToolTimber,allowHand)
 end
 
 function goalSkills.craftTimber(request,output,persist,needed,available)
@@ -2870,7 +2879,7 @@ function goalSkills.craftTimber(request,output,persist,needed,available)
     output.ingredientReserve[logItem]=math.max(logs,output.ingredientReserve[logItem] or 0)
     save()
   end
-  return finishRecipeTimber(output,save,carriedRecipeSaplings,true)
+  return finishRecipeTimber(output,save,true)
 end
 
 -- Use the same typed, plain-slot recipe executor as requested crafting.
@@ -2937,7 +2946,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     end
   end
   if work.timber and not work.timber.returned then
-    local ok,why=finishRecipeTimber(work,saveToolTimber,toolSaplings,quarryPick)
+    local ok,why=finishRecipeTimber(work,saveToolTimber,quarryPick)
     if not ok then return false,why end
     return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
@@ -5374,7 +5383,7 @@ function forestry.isSapling(item)
   return item ~= nil and (item:match("_sapling$") ~= nil or item == "mangrove_propagule")
 end
 
-local function saplingReserve(item,pass)
+function forestry.saplingReserve(item,pass)
   local own
   if pass then
     local owner,work=jobs.toolPreparation()
@@ -5388,7 +5397,7 @@ function forestry.availableSaplings(item,pass)
   if countItem("^"..item.."$")==0 then return 0 end
   if not tools.observe() then return nil end
   local plain=crafting.plainCount(item)
-  if plain~=nil then return math.max(0,plain-saplingReserve(item,pass)) end
+  if plain~=nil then return math.max(0,plain-forestry.saplingReserve(item,pass)) end
 end
 
 -- Yielding: pin planting to a plain slot and recheck it after aiming.
@@ -5414,7 +5423,7 @@ function forestry.fetchOwed(owed)
     if available==nil then return false,"cannot verify the carried saplings" end
     local remaining=debt-available
     if remaining>0 then
-      local reserve=saplingReserve(item)
+      local reserve=forestry.saplingReserve(item)
       if reserve>0 then
         local stock=storage.stock("wood","^"..item.."$",remaining+reserve,true)
         if stock==nil then return false,"cannot verify shared saplings beyond the reserve" end
