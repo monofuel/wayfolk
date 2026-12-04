@@ -15,6 +15,7 @@ proc lua(code:string):string =
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc controlSetup() =
+  ## Provide the fixture’s carried foods and animal observations before running its case.
   discard lua("scenario='" & scenario & "'")
   discard lua("""
 decide=function() return true end;say=function(s) memory.set('test_speech',s) end;survival.poll=function() end

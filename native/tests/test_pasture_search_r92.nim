@@ -16,6 +16,7 @@ proc lua(code:string):string =
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 proc runCase(kind:string,expected:bool) =
+  ## Exercise candidate search from the selected simulated pasture conditions.
   policy.start("");addFolk("Probe",7);step()
   discard lua("scenario='" & kind & "'")
   discard lua("""

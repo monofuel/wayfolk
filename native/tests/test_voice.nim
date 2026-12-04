@@ -108,7 +108,9 @@ proc sendFrame*(ws: WsClient, opcode: int, payload: string) =
   for i, c in payload: frame.add char(c.uint8 xor mask[i mod 4].uint8)
   ws.socket.send(frame)
 
-proc sendJson*(ws: WsClient, node: JsonNode) = ws.sendFrame(1, $node)
+proc sendJson*(ws: WsClient, node: JsonNode) =
+  ## Send a JSON message as a text frame on the fixture's websocket connection.
+  ws.sendFrame(1, $node)
 
 proc readFrame*(ws: WsClient, timeoutMs: int): Frame =
   ## Read one server frame, raising TimeoutError when none arrives in time.
@@ -166,7 +168,9 @@ proc auth*(ws: WsClient, token: string): JsonNode =
   ws.sendJson(%*{"type": "auth", "token": token})
   ws.expectType("state")
 
-proc codeOf*(session: JsonNode): string = session["code"].getStr
+proc codeOf*(session: JsonNode): string =
+  ## Read the displayed pairing code from a new fixture session.
+  session["code"].getStr
 
 proc main() =
   ## Run the voice service through pairing, turns, replies and restart.

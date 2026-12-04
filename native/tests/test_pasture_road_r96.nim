@@ -17,6 +17,7 @@ proc lua(code:string):string =
   doAssert not result.startsWith("error:"),result
 const Actor="11111111-1111-1111-1111-111111111111"
 proc send(text,choice,details:string):string =
+  ## Send the owner’s private request and return its pending conversation key.
   heardPrivate("Probe",42,"Alice",text,Actor);step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
   deliverFixtureAction(FixtureAction(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"));step()

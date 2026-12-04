@@ -45,6 +45,7 @@ proc step(n = 1) =
     policy.tick(world, actions)
 
 proc action[T](offset: int): T =
+  ## Read one emitted action field from the fixture actor's shared buffer.
   actions.read[:T](actionSlot(0) + offset)
 
 proc drainLogs(): string =

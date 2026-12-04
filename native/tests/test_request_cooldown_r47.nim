@@ -31,6 +31,7 @@ proc lua(code:string):string =
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc setup(clock:int64) =
+  ## Restore the fixture’s pending requests and retry observations for the cooldown case.
   discard lua(Recipes)
   discard lua("""
 inventory={{slot=0,item='raw_iron',count=2},{slot=1,item='raw_iron',count=2,custom=true}}

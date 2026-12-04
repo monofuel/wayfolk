@@ -122,6 +122,7 @@ proc say(id: int32, sender, actor, text: string, reply: bool): string =
   let key = lua("local c=memory.get('pending_chats') or {}; for i=#c,1,-1 do if not c[i].suspended then return c[i].key end end; return ''")
   let deadline = getMonoTime() + initDuration(seconds = WaitSeconds)
   proc answered(): int =
+    ## Find the first newly received public response for this turn.
     for i in before ..< said.len:
       if said[i].recipient == "": return i
     -1

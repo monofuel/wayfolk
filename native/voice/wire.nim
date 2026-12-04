@@ -95,12 +95,15 @@ const
   expiredState* = BrowserState(`type`: "state", state: "expired")
 
 proc errorFrame*(message: string): string =
+  ## Encode a short service error for the active browser connection.
   toJson(BrowserError(`type`: "error", error: message))
 
 proc heardFrame*(text: string): string =
+  ## Encode the recognized or typed text acknowledged to the browser.
   toJson(BrowserText(`type`: "heard", text: text))
 
 proc dumpHook*(text: var string, pairing: PairingResult) =
+  ## Preserve the existing distinction between pending and refused pairings.
   if pairing.pending.isSome:
     text.dumpHook PairingAccepted(ok: pairing.ok, pending: pairing.pending.get(), message: pairing.message)
   else:

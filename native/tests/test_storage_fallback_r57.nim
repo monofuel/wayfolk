@@ -45,6 +45,7 @@ memory.set('fixture_receipt',{id=77,owner='owner-a',count=8,stored=0})
 memory.set('other_receipt',{id=78,owner='owner-b',count=3,status='parked'})
 """
 proc scenario(name,prepare,run,check:string) =
+  ## Exercise storage fallback and inspect the capacity marker left by that case.
   discard lua(setup&prepare)
   let result=lua(run&";return (memory.get('storage_capacity_needed') or {}).food==true")
   echo "capacity case ",name,": pending=",result

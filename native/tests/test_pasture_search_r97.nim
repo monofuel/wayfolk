@@ -15,6 +15,7 @@ proc lua(code:string):string =
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc setup() =
+  ## Install the chosen search observations so the request can be resumed.
   discard lua("scenario='" & scenario & "'")
   discard lua("""
 decide=function() return true end;say=function(s) memory.set('test_speech',s) end;survival.poll=function() end

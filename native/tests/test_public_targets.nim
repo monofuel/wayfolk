@@ -15,6 +15,7 @@ var
   ticks:int64
 
 proc main() =
+  ## Exercise addressed and unaddressed public messages against the fixture’s actor roster.
   echo "compiled source explicit-alias=", RequiresExplicitAlias
   let dir=getTempDir()/("wayfolk-public-targets-" & $getCurrentProcessId())
   removeDir(dir)
@@ -50,10 +51,13 @@ proc main() =
     world.write(HeaderTick,ticks)
     policy.tick(world,actions)
   proc clearReplies() =
+    ## Discard prior replies so the next assertion measures only its own message.
     while folks.pendingReplies()>0: discard folks.takeReply()
   proc pending(name:string):int =
+    ## Read the named actor’s current queue size from the isolated policy.
     parseInt(policy.evalLua(name,"return #(memory.get('pending_chats') or {})"))
   proc check(text,actor:string,expected:seq[string],sender="Alice") =
+    ## Deliver one public line and verify the exact actors that accepted it.
     clearReplies()
     policy.heard(42,sender,text,actor)
     step()

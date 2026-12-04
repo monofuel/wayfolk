@@ -13,6 +13,7 @@ proc lua(code: string): string =
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
 proc runCase(name, text, target, setup: string, accepted = true, exact = false) =
+  ## Check a pasture destination against the chosen observed location case.
   policy.start(""); addFolk("Probe", 7); step()
   discard lua("decide=function() return true end; say=function(s) memory.set('speech',s) end; survival.poll=function() end; " &
     "recallLocation=function() return nil,'unknown' end; memory.set('house',{x0=4,x1=10,z0=-2,z1=4,floorY=63}); " &

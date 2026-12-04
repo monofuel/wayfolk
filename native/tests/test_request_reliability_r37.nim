@@ -46,10 +46,12 @@ proc hear(text:string):string =
   step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
 proc ask(text,choice,details:string) =
+  ## Submit the fixture chat and inject its tool choice and arguments.
   let key=hear(text)
   deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()
   deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(details)));step()
 proc fresh() =
+  ## Start a fresh policy with the item registry used by these request cases.
   setNames(1,"minecraft:air\nminecraft:oak_log\nminecraft:oak_sapling\nminecraft:iron_axe\nminecraft:stick\nminecraft:oak_planks")
   policy.start("");addFolk("Probe",7);step()
   discard lua(Stubs)

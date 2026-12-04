@@ -173,15 +173,18 @@ proc mentionsSpeakerPlace(value: string): bool =
     if phrase in text: return true
 
 proc sameTriple(a, b: Position, tolerance: float): bool =
+  ## Compare stated and observed coordinates within their allowed rounding error.
   abs(a.x-b.x)<=tolerance and abs(a.y-b.y)<=tolerance and abs(a.z-b.z)<=tolerance
 
 proc observedTriple(x, y, z: Option[float]): Option[Position] =
+  ## Use a complete observed position with valid Minecraft coordinates.
   if x.isSome and y.isSome and z.isSome:
     coordinateTriple(x.get(),y.get(),z.get())
   else:
     none(Position)
 
 proc observedTriple(value: RawJson): Option[Position] =
+  ## Read an optional location from the saved or captured wire record.
   if not string(value).startsWith("{"): return none(Position)
   try:
     let point = fromJson(string(value), PositionInput)
@@ -190,9 +193,11 @@ proc observedTriple(value: RawJson): Option[Position] =
     none(Position)
 
 proc capturedLocation(point: Position, source: string, tick = none(int64)): Location =
+  ## Store a location with the observation that grounds it.
   Location(x:point.x,y:point.y,z:point.z,source:source,observedTick:tick)
 
 proc capturedTick(observed: SpeakerObservation): Option[int64] =
+  ## Retain the capture tick when the delivered speaker snapshot includes one.
   try: some(fromJson(string(observed.at),int64))
   except CatchableError: none(int64)
 
@@ -229,6 +234,7 @@ proc placeWords(value: string): seq[string] =
     if trimmed.len > 0 and trimmed notin PlaceStopWords: result.add trimmed
 
 proc parseFact(encoded: RawJson): Fact =
+  ## Validate one recorded fact while keeping its original extension fields.
   let fields = fromJson(string(encoded), StoredFact)
   if fields.key.isNone or fields.value.isNone or fields.owner.isNone or fields.source.isNone or fields.scope.isNone:
     raise newException(ValueError,"memory record is unreadable")

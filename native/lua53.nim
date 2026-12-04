@@ -42,10 +42,12 @@ proc hookThread*(L: PState) {.cdecl, importc: "wf_lua_hook_thread".}
 
 proc operation(L: PState, op: cint, index = 0.cint, number = 0'i64,
     p: pointer = nil, size = 0.csize_t): int =
+  ## Run a protected native Lua operation and propagate its failure into Nim.
   if L.adapterOp(op, index, number, p, size, result.addr) != 0:
     raise newException(LuaError, $L.adapterError())
 
 proc dispatch(L: PState, fn: CFunction): cint {.cdecl.} =
+  ## Enforce the active callback boundary and report errors through the C adapter.
   try:
     if callbackGuard != nil:
       callbackGuard(fn)

@@ -21,6 +21,7 @@ w.write(folkSlot(0)+FolkPosZ, 0.5)
 addFolk("Pilot", 7)
 var clock: int64
 proc step() =
+  ## Publish the simulated block ray before stepping the client policy.
   let ray = policy.evalLua("Pilot", "fixture_ray")
   w.write(folkSlot(0)+FolkLookHit, uint8(ray == "true"))
   if ray == "true":

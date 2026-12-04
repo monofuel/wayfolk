@@ -15,6 +15,7 @@ proc lua(code:string):string =
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc setup() =
+  ## Install the selected portal observations and retained action evidence.
   discard lua("scenario='" & scenario & "'")
   discard lua("""
   say=function() end;decide=function() return true end;survival.poll=function() end

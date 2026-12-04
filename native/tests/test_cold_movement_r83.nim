@@ -40,6 +40,7 @@ proc lua(code:string):string =
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc ask(text,choice:string) =
+  ## Deliver the movement request and inject its chosen action for the recovery case.
   heard(42,"Alice",text,Actor);step()
   let key=lua("local c=memory.get('pending_chats');return c[#c].key")
   deliverFixtureAction(FixtureAction(folk:"Probe",key:key.replace("intent:","chat_route:"),choice:"task"));step()

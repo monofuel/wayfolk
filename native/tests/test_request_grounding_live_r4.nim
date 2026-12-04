@@ -166,7 +166,9 @@ proc say(id: int32, sender, actor, text: string, private = false, reply = false)
     "new_requests": newRequests(), "clarifications": memoryList("clarifications"),
     "capability_requests": memoryList("capability_requests")})
 
-proc lower(): string = lastAnswer.toLowerAscii
+proc lower(): string =
+  ## Normalize the last model reply for case-insensitive outcome assertions.
+  lastAnswer.toLowerAscii
 
 proc anyIn(text: string, words: openArray[string]): bool =
   ## Whether any listed phrase occurs in the text.

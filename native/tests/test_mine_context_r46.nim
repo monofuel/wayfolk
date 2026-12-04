@@ -18,6 +18,7 @@ proc lua(code: string): string =
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
 proc request(text, choice, details: string, contradictory = false): string =
+  ## Reset the fixture queue and capture the resource request using its supplied location.
   discard lua("memory.set('pending_chats',nil);memory.set('requests',nil);memory.set('clarifications',nil)")
   heardPrivate("Probe", 42, "Alice", text, Actor)
   step()

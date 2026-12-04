@@ -3,6 +3,7 @@
 ## place the layout is defined.
 
 func layoutFingerprint(source: string): int =
+  ## Fingerprint this definition so Java and Nim reject mismatched buffer layouts.
   var value = 14695981039346656037'u64
   for ch in source:
     value = (value xor ch.uint64) * 1099511628211'u64
@@ -110,17 +111,22 @@ type
   Buffer* = ptr UncheckedArray[byte]
 
 proc read*[T](buf: Buffer, offset: int): T {.inline.} =
+  ## Read a fixed-size value from the caller's validated shared buffer.
   copyMem(result.addr, buf[offset].addr, sizeof(T))
 
 proc write*[T](buf: Buffer, offset: int, value: T) {.inline.} =
+  ## Copy a fixed-size value into the validated shared buffer.
   var v = value
   copyMem(buf[offset].addr, v.addr, sizeof(T))
 
 proc folkSlot*(i: int): int {.inline.} =
+  ## Locate a fake player's world snapshot at its assigned row.
   FolksOffset + i * FolkSlotSize
 
 proc playerSlot*(i: int): int {.inline.} =
+  ## Locate a human player's world snapshot at its assigned row.
   PlayersOffset + i * PlayerSlotSize
 
 proc actionSlot*(i: int): int {.inline.} =
+  ## Locate a fake player's writable actions in its own buffer.
   i * ActionSlotSize

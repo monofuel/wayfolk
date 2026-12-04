@@ -47,9 +47,12 @@ const
 proc wav(pcm: string): string =
   ## Wrap mono 16-bit PCM in a minimal RIFF/WAVE header.
   proc le32(v: int): string =
+    ## Encode a WAVE header value in little-endian byte order.
     result = newString(4)
     for i in 0..3: result[i] = char((v shr (8 * i)) and 0xff)
-  proc le16(v: int): string = le32(v)[0..1]
+  proc le16(v: int): string =
+    ## Use the two low bytes for a 16-bit WAVE field.
+    le32(v)[0..1]
   "RIFF" & le32(36 + pcm.len) & "WAVEfmt " & le32(16) & le16(1) & le16(1) & le32(SampleRate) &
     le32(SampleRate * 2) & le16(2) & le16(16) & "data" & le32(pcm.len) & pcm
 

@@ -52,6 +52,7 @@ proc parseWav(data: string): WavInfo =
 proc to16k(info: WavInfo): string =
   ## Linearly resample mono PCM16 to 16 kHz, as the browser page does.
   proc sample(i: int): float =
+    ## Read one signed PCM sample from the captured bytes.
     float(cast[int16](uint16(info.pcm[2 * i].uint8) or (uint16(info.pcm[2 * i + 1].uint8) shl 8)))
   let count = info.pcm.len div 2
   let ratio = info.rate / 16_000

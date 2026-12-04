@@ -18,6 +18,7 @@ w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");addFolk("Probe",7);step()
 proc setup() =
+ ## Prepare the departure and arrival observations for the selected trip case.
  discard lua("tripMode='" & mode & "'")
  discard lua("""
 survival.poll=function() end

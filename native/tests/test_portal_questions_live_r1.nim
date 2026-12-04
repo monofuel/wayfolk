@@ -30,6 +30,7 @@ let dumpDir="chat-dumps/portal-knowledge-" & $getCurrentProcessId()
 folks.start(dumpDir)
 folks.addFolk("PortalProbe")
 proc ask(message:string):string =
+  ## Send the actual question and wait within the existing live-model response budget.
   let started=getMonoTime()
   folks.onChat("Observer",message)
   folks.reply("PortalProbe","Answer the player's question using its actual knowledge or world read tools.",message,false,true)

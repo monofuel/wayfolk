@@ -86,6 +86,7 @@ proc remember*(history: var seq[ConversationLine], recipient, line: string) =
   while history.len > MaxHistory: history.delete(0)
 
 proc ordinaryItem*(item: string): bool =
+  ## Check the short registry spelling used by the remote controller's skill calls.
   item.len in 1..64 and item.allCharsInSet({'a'..'z', '0'..'9', '_'}) and
     not item.startsWith('_') and not item.endsWith('_')
 
@@ -108,13 +109,16 @@ proc itemPlan(details: ActionArguments, skill: string): tuple[lua: string, accep
     result.lua = ""
 
 proc craftPlan*(details: ActionArguments): tuple[lua: string, accepted, rejected: seq[string]] =
+  ## Compose the approved craft calls while preserving every requested output.
   itemPlan(details, "craft")
 
 proc minePlan*(details: ActionArguments): string =
+  ## Compose the existing implicit mining calls without substituting a stated site.
   if details.name != "": return ""
   itemPlan(details, "mine").lua
 
 proc structurePlan*(details: ActionArguments): string =
+  ## Compose the approved structure geometry and material for the server executor.
   if details.structure.isNone or details.items.len != 1 or details.malformed != 0 or details.name != "":
     return ""
   let spec = details.structure.get

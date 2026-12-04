@@ -16,6 +16,7 @@ proc lua(code:string):string =
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc ask():string =
+  ## Submit the ordinary storage building request through the fixture conversation.
   heard(42,"treeform","would you kindly make a new storage building here?","b295befa-6919-4161-a29f-f3baf7b7cb77")
   step()
   result=lua("memory.get('pending_chats')[1].key")
