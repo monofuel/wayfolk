@@ -1178,7 +1178,7 @@ end
 -- Release obsolete plans and replan an obstructed site at most once.
 function storage.expand(category,replanned)
   local balancing=memory.get("storage_balance")
-  if category=="stone" and balancing and balancing.purpose~="worksite_timber" then
+  if category=="stone" and balancing and not balancing.purpose then
     return storage.balanceBuildingMaterials(balancing.source)
   end
   if not storage.labels[category] then return false,"unsupported storage expansion" end
@@ -2094,15 +2094,24 @@ function settlement.requestedFarm(id,anchor)
 end
 
 function storage.inboxState()
-  local known,unknown=0,0
-  for _,chest in ipairs(storage.chests("inbox")) do
-    local seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or not seen.items then return nil,reason or "drop-off chest is unavailable" end
-    storage.observeCapacity("inbox",chest,seen)
-    for _,stack in ipairs(seen.items) do
-      if storage.dropOffCategory(stack) then known=known+stack.count else unknown=unknown+stack.count end
+  local observed,why=storage.loadedDestinations()
+  if not observed then return nil,why end
+  local known,unknown,connections,reason=0,0,{},nil
+  for _,chest in ipairs(nativeDropOffChests(observed,me)) do
+    local view,why=inspectBlock(chest.x,chest.y,chest.z)
+    if view and view.items then
+      local first,why=nativeFirstStockRead(connections,chest.x..","..chest.y..","..chest.z,view.chestPeer)
+      if first==nil then return nil,why end
+      if first then
+        local counts=nativeDropOffContents(view.items)
+        known,unknown=known+counts.known,unknown+counts.unknown
+      end
+      storage.observeCapacity("inbox",chest,view)
+    else
+      reason=why or "a drop-off chest cannot be opened"
     end
   end
+  if known==0 and reason then return nil,reason end
   return {known=known,unknown=unknown}
 end
 

@@ -244,6 +244,13 @@ function jobs.resolveTransfer()
   end
   if receipt.retryAt and receipt.retryAt>tick then return false,receipt.error end
   if receipt.schema~=1 or not jobs.transfers[receipt.handler] then return blockedTransfer(receipt,"unsupported container transfer receipt") end
+  local dimension=(receipt.payload or {}).dimension
+  if dimension then
+    local current,why=inspectSurvival()
+    if not current or current.dimension~=dimension then
+      return blockedTransfer(receipt,why or "the pending container transfer belongs to another dimension")
+    end
+  end
   local pattern="^"..receipt.item.."$"
   local current=countItem(pattern)
   local recovery=nativeRecoverTransfer(receipt,current)
@@ -255,6 +262,9 @@ function jobs.resolveTransfer()
     if not seen then return blockedTransfer(receipt,reason) end
     if not nativeRecoveryContainer(p,seen) then
       return blockedTransfer(receipt,"the pending transfer's container is unavailable or changed")
+    end
+    if dimension and p.storageId and p.storageId~=seen.storageId then
+      return blockedTransfer(receipt,"the pending container was replaced")
     end
     local why=jobs.checkRecovery and jobs.checkRecovery(receipt,moved,seen)
     if why then return blockedTransfer(receipt,why) end

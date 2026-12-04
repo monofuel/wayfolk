@@ -257,7 +257,7 @@ end
 
 local function chooseHomestead(stock,loadedSupplies)
   local balance=memory.get("storage_balance")
-  if balance and balance.purpose~="worksite_timber" then return "storage_capacity" end
+  if balance and not balance.purpose then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
   local caneReady=nativeCaneWorkReady(tick,caneReceipt and caneReceipt.retryAt)
   if caneReceipt and caneReady then return "harvest_cane" end
@@ -356,7 +356,7 @@ local function chooseHomestead(stock,loadedSupplies)
     "; axe: " .. tostring(hasAxe) .. "; hoe: " .. tostring(hasHoe) ..
     "; tools: " .. toolSummary .. "; managed storage containers: " .. table.concat(storageCounts,",") ..
     "; carried supplies: " .. table.concat(carried, ",") .. "; drop-off sortable items: "..tostring(inbox and inbox.known)..
-    "; drop-off unrecognized items: "..tostring(inbox and inbox.unknown).."; ordinary smelting input: "..tostring(smeltable)..
+    "; drop-off retained items: "..tostring(inbox and inbox.unknown).."; ordinary smelting input: "..tostring(smeltable)..
     "; pending metal batch: "..tostring(memory.get("metal_batch")~=nil)..
     "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
     "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
@@ -537,6 +537,10 @@ local function observeBaseWork()
   if balance and balance.purpose=="worksite_timber" then
     local blocked=blockedChores().stage_timber
     if not blocked or tick<blocked.tick or tick-blocked.tick>=6000 then return 0,"stage_timber" end
+  end
+  if balance and balance.purpose=="drop_off" then
+    local blocked=blockedChores().sort_drop_off
+    if not blocked or tick<blocked.tick or tick-blocked.tick>=6000 then return 0,"sort_drop_off" end
   end
   local delivery=storage.metalDelivery()
   if delivery then

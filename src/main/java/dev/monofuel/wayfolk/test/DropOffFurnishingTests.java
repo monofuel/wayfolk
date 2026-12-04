@@ -25,6 +25,9 @@ public final class DropOffFurnishingTests {
         var building = new BlockPos(13, 1, 5);
         var metals = new BlockPos(13, 1, 9);
         for (var chest : new BlockPos[]{dropOff, building, metals}) h.setBlock(chest, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, dropOff, "Drop Off");
+        NewOwnerWoodTests.label(h, building, "Stone & Building");
+        NewOwnerWoodTests.label(h, metals, "Ores & Metals");
         var input = (Container) h.getBlockEntity(dropOff);
         var namedShelf = new ItemStack(Items.BOOKSHELF);
         namedShelf.setHoverName(Component.literal("Keep with the owner's books"));

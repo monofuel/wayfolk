@@ -543,6 +543,7 @@ public class WayfolkTests {
     public static void fullUnknownDropOffGetsAdditionalLabeledCapacity(GameTestHelper h) {
         floor(h);
         h.setBlock(5,1,3,Blocks.CHEST); h.setBlock(9,1,9,Blocks.CHEST); h.setBlock(7,1,5,Blocks.CRAFTING_TABLE);
+        NewOwnerWoodTests.label(h,new BlockPos(5,1,3),"Drop Off");
         var original=(net.minecraft.world.level.block.entity.ChestBlockEntity)h.getBlockEntity(new BlockPos(5,1,3));
         for(int slot=0;slot<27;slot++) original.setItem(slot,new ItemStack(Items.BONE,64));
         original.getItem(0).setHoverName(net.minecraft.network.chat.Component.literal("Keep this loot"));

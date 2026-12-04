@@ -417,10 +417,14 @@ public class FolkPlayer extends ServerPlayer {
             }
             BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
             if (Math.abs((long)pos.getX()) > 30000000 || Math.abs((long)pos.getZ()) > 30000000
-                    || level.isOutsideBuildHeight(pos) || pos.distSqr(blockPosition()) > 24 * 24 || !level.hasChunkAt(pos)) {
-                throw new IllegalArgumentException("block unavailable or outside observation range");
+                    || level.isOutsideBuildHeight(pos) || !level.hasChunkAt(pos)) {
+                throw new IllegalArgumentException("block is outside the loaded world");
             }
             BlockState state = level.getBlockState(pos);
+            boolean chestObservation = kind.equals("inspect") && state.getBlock() instanceof ChestBlock;
+            if (!chestObservation && pos.distSqr(blockPosition()) > 24 * 24) {
+                throw new IllegalArgumentException("block is outside observation range");
+            }
             if (kind.equals("inspect") && request.has("storageId")) {
                 if (!level.dimension().equals(Level.OVERWORLD) || !isSharedChest(state)
                     || state.getValue(ChestBlock.TYPE) != ChestType.SINGLE
@@ -563,7 +567,7 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("exactStackTransfer", true);
                 result.addProperty("containerProtected", container == null);
                 if (container == null) return result.toString();
-                UUID id = observeStorageId(level, pos);
+                UUID id = pos.distSqr(blockPosition()) <= 24 * 24 ? observeStorageId(level, pos) : null;
                 if (id != null) result.addProperty("storageId", id.toString());
             }
             if (container != null) {

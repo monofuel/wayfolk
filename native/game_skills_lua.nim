@@ -7,7 +7,8 @@ import
   crafting_skills/[chain_planner, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime, structure_skills/lua_building,
-  observations/queries, storage_skills/[lua_chest_places, lua_supply, physical_chests], survival_skills/[lua_supplies, lua_survival],
+  observations/queries, storage_skills/[drop_off, lua_chest_places, lua_supply, physical_chests],
+  survival_skills/[lua_supplies, lua_survival],
   terrain_skills/lua_box, trade_skills/lua_funds, tree_skills/[lua_crown, lua_ground, lua_planting, lua_search],
   upkeep/[lua_admission, lua_outcome]
 
@@ -457,14 +458,8 @@ proc luaStructureSupply(L: PState): cint {.cdecl.} =
   L.pushinteger(remaining)
   1
 
-proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
-  ## Rank actual loaded chests without requiring registration or a remembered inventory.
-  let
-    position = L.absIndex(2)
-    x = L.numberField(position, "x")
-    y = L.numberField(position, "y")
-    z = L.numberField(position, "z")
-  var observed: seq[ObservedChest]
+proc readObservedChests(L: PState): seq[ObservedChest] =
+  ## Decode loaded chest cells and the labels actually attached to them.
   L.pushnil()
   while L.next(1) != 0:
     let chest = L.absIndex(-1)
@@ -477,12 +472,26 @@ proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
         if L.kind(-1) == TSTRING: entry.labels.add L.toString(-1)
         L.pop()
     L.pop(2)
-    observed.add entry
-  let ordered = chestDestinations(observed, x, y, z, L.toString(3), L.toString(4))
+    result.add entry
+
+proc pushChestOrder(L: PState, ordered: openArray[BlockPosition]) =
   L.createtable(ordered.len.cint, 0)
   for i, cell in ordered:
     L.pushCell(TreeCell(x: cell.x, y: cell.y, z: cell.z))
     L.seti(-2, i + 1)
+
+proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
+  ## Rank loaded chests, honoring an explicit title when the player supplied one.
+  let x = L.numberField(2, "x")
+  let y = L.numberField(2, "y")
+  let z = L.numberField(2, "z")
+  L.pushChestOrder(chestDestinations(L.readObservedChests(), x, y, z, L.toString(3), L.toString(4)))
+  1
+
+proc luaDropOffChests(L: PState): cint {.cdecl.} =
+  ## Observe ordinary storage marked with a drop-off description.
+  L.pushChestOrder(dropOffChests(L.readObservedChests(), L.numberField(2, "x"),
+    L.numberField(2, "y"), L.numberField(2, "z")))
   1
 
 proc luaStorageLabelCategory(L: PState): cint {.cdecl.} =
@@ -917,6 +926,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeStructureSupply", luaStructureSupply)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
+  L.register("nativeDropOffChests", luaDropOffChests)
   L.register("nativeIngredientCensus", luaIngredientCensus)
   L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
   L.register("nativeFinishFoodTurn", luaFinishFoodTurn)

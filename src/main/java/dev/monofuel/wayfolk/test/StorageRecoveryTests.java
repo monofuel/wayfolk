@@ -504,6 +504,7 @@ public class StorageRecoveryTests {
         floor(h); house(h);
         BlockPos inbox = new BlockPos(5, 1, 3);
         h.setBlock(inbox, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, inbox, "Drop Off");
         var chest = (ChestBlockEntity) h.getBlockEntity(inbox);
         for (int slot = 0; slot < 26; slot++) chest.setItem(slot, new ItemStack(Items.BONE, 64));
         chest.setItem(26, new ItemStack(Items.OAK_LOG, 64));

@@ -1580,7 +1580,7 @@ end
 -- an unresolved placement.
 function storage.pendingCategory()
   local balance=memory.get("storage_balance")
-  if balance and balance.purpose~="worksite_timber" then return "stone" end
+  if balance and not balance.purpose then return "stone" end
   local function cooling(category) return storage.surveyCooling and storage.surveyCooling(category) end
   local active=memory.get("storage_expansion")
   if active and (active.phase~="planned" or not cooling(active.category)) then return active.category end
@@ -1676,7 +1676,9 @@ function storage.reserved(item,exceptRequest,exceptTool,observed)
     end
   end
   local shifting=goalSkills.reserveState("storage_balance",observed)
-  if shifting and shifting.item==item then reserve=math.max(reserve,shifting.collected-shifting.stored) end
+  if shifting and shifting.item==item then
+    reserve=math.max(reserve,(shifting.baseline or 0)+shifting.collected-shifting.stored)
+  end
   local expansion=goalSkills.reserveState("storage_expansion",observed)
   if expansion and expansion.phase~="placed" and item=="chest" then reserve=math.max(reserve,1) end
   if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then reserve=countItem("^cobblestone$") end
@@ -1862,33 +1864,149 @@ function storage.sortInventory(retainTools)
   return true
 end
 
+local function dropOffKey(chest)
+  return chest.x..","..chest.y..","..chest.z
+end
+
+local function observeDropOff(chest)
+  if not approachContainer(chest.x,chest.y,chest.z) then return nil,"cannot reach the drop-off chest" end
+  local view,why=inspectBlock(chest.x,chest.y,chest.z)
+  if not view or not view.items then return nil,why or "cannot inspect the drop-off chest" end
+  storage.observeCapacity("inbox",chest,view)
+  return view
+end
+
+local function carriedDropOff(batch)
+  if not tools.observe() then return {action="changed"} end
+  local plain=crafting.plainCount(batch.item)
+  if plain==nil then return {action="changed"} end
+  return nativeDropOffStep(batch,plain)
+end
+
+local function finishDropOffBatch(batch,observed,dimension)
+  if batch.dimension~=dimension then return false,"the drop-off transfer belongs to another dimension" end
+  local function sameDimension()
+    local view=inspectSurvival()
+    return view and view.dimension==dimension
+  end
+  local source,item=batch.source,batch.item
+  local step=carriedDropOff(batch)
+  if step.action=="changed" then
+    if batch.collected==0 then memory.set("storage_balance",nil) end
+    return false,"the carried supplies no longer match the drop-off transfer"
+  end
+  if step.action=="collect" then
+    local function verify()
+      if not sameDimension() then return false,"the drop-off chest is in another dimension" end
+      local view,why=inspectBlock(source.x,source.y,source.z)
+      if not view then return false,why end
+      if source.storageId and view.storageId~=source.storageId then return false,"the drop-off chest was replaced" end
+      if (view.chestPeer and dropOffKey(view.chestPeer))~=batch.peer then return false,"the drop-off chest connection changed" end
+      if carriedDropOff(batch).action~="collect" then return false,"the carried supplies changed" end
+      for _,stack in ipairs(nativeDropOffLoads(view.items or {})) do
+        if stack.slot==batch.slot and stack.item==item and stack.count>=step.count then return true end
+      end
+      return false,"the ordinary drop-off stack changed"
+    end
+    local moved,why=jobs.transfer("storage_balance",source,item,"withdraw",step.count,batch.slot,
+      {before=0,dimension=dimension},nil,true,verify)
+    if memory.get("__transfer") then return false,why end
+    if moved==0 then
+      memory.set("storage_balance",nil)
+      return false,why or "could not collect the ordinary drop-off stack"
+    end
+    jobs.checkpoint({phase="sorting drop-off",item=item})
+    batch=memory.get("storage_balance")
+  end
+  local excluded={[dropOffKey(source)]=true}
+  if batch.peer then excluded[batch.peer]=true end
+  for _,drop in ipairs(nativeDropOffChests(observed,me)) do excluded[dropOffKey(drop)]=true end
+  local targets=storage.destinations(batch.category,nil,observed)
+  for _,chest in ipairs(targets) do
+    if not excluded[dropOffKey(chest)] then
+      while true do
+        step=carriedDropOff(batch)
+        if step.action=="finished" then return true,nil,batch.stored end
+        if step.action~="deliver" then return false,"the carried supplies no longer match the drop-off transfer" end
+        local stack=storage.plainStack(item)
+        if not stack then return false,"cannot find the carried ordinary drop-off stack" end
+        local count=math.min(step.count,stack.count)
+        local function verify()
+          if not sameDimension() then return false,"the destination is in another dimension" end
+          local view=inspectBlock(chest.x,chest.y,chest.z)
+          if not view or not view.items or view.chestPeer and excluded[dropOffKey(view.chestPeer)] then
+            return false,"the destination is unavailable or connected to a drop-off chest"
+          end
+          chest.storageId=view.storageId
+          return carriedDropOff(batch).action=="deliver","the carried drop-off stack changed"
+        end
+        local moved,why=jobs.transfer("storage_balance",chest,item,"deposit",count,nil,
+          {before=batch.stored,dimension=dimension},stack.slot,true,verify)
+        if memory.get("__transfer") then return false,why end
+        if moved==0 then break end
+        batch=memory.get("storage_balance")
+      end
+    end
+  end
+  if carriedDropOff(batch).action=="finished" then return true,nil,batch.stored end
+  return false,"no reachable storage chest had room for the drop-off's "..crafting.label(item)
+end
+
+local function prepareDropOff(observed,dimension)
+  local connections={}
+  local reason
+  for _,source in ipairs(nativeDropOffChests(observed,me)) do
+    if not connections[dropOffKey(source)] then
+      local view,why=observeDropOff(source)
+      if view then
+        if view.chestPeer then connections[dropOffKey(view.chestPeer)]=true end
+        local stack=nativeDropOffLoads(view.items)[1]
+        if stack then
+          if not tools.observe() then return nil,"cannot inspect the carried drop-off supplies" end
+          local baseline=crafting.plainCount(stack.item)
+          if baseline==nil then return nil,"cannot verify the ordinary carried stock" end
+          return {schema=1,purpose="drop_off",dimension=dimension,source={x=source.x,y=source.y,z=source.z,storageId=view.storageId},
+            peer=view.chestPeer and dropOffKey(view.chestPeer),item=stack.item,category=stack.category,
+            slot=stack.slot,count=stack.count,baseline=baseline,collected=0,stored=0}
+        end
+      else
+        reason=why or reason
+      end
+    end
+  end
+  return nil,reason
+end
+
 function storage.sortDropOff()
-  local ok,reason=storage.sortInventory(true)
-  if not ok then return false,reason end
+  local settled,why=jobs.resolveTransfer()
+  if not settled then return false,why end
+  local batch=memory.get("storage_balance")
+  if batch and batch.purpose~="drop_off" then return false,"another storage movement is active" end
+  if not batch then
+    local ok,reason=storage.sortInventory(true)
+    if not ok then return false,reason end
+  end
+  local observed,why=storage.loadedDestinations()
+  if not observed then return false,why end
+  local world,why=inspectSurvival()
+  if not world or not world.dimension then return false,why or "cannot confirm the drop-off dimension" end
   local movedStacks,movedItems=0,0
   local beforeRoutes=(memory.get("navigation_metrics") or {}).surveys or 0
-  for _,chest in ipairs(storage.chests("inbox")) do
-    local seen
-    seen,reason=inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or not seen.items then return false,reason or "drop-off chest is unavailable" end
-    local ordered={}
-    for _,stack in ipairs(seen.items) do if storage.dropOffCategory(stack) then ordered[#ordered+1]=stack end end
-    table.sort(ordered,function(a,b) return a.item<b.item or a.item==b.item and a.slot<b.slot end)
-    for _,stack in ipairs(ordered) do
-      local item,category=stack.item,storage.dropOffCategory(stack)
-      if #storage.chests(category)==0 then return false,"need "..storage.labels[category].." storage for drop-off items" end
-      local moved
-      moved,reason=storage.transfer(chest,item,"withdraw",math.min(64,stack.count),stack.slot,nil,true)
-      if moved==0 then return false,reason or "cannot take items from the drop-off chest" end
-      movedStacks=movedStacks+1
-      movedItems=movedItems+moved
-      jobs.checkpoint({phase="sorting drop-off",item=item})
-      if movedStacks>=8 or #inventory>=32 then break end
+  for _=1,8 do
+    if not batch then
+      batch,why=prepareDropOff(observed,world.dimension)
+      if why then return false,why end
+      if not batch then break end
+      memory.set("storage_balance",batch)
     end
-    if movedStacks>=8 or #inventory>=32 then break end
+    local ok,why,moved=finishDropOffBatch(batch,observed,world.dimension)
+    if not ok then return false,why end
+    movedStacks=movedStacks+1
+    movedItems=movedItems+moved
+    memory.set("storage_last_balance",memory.get("storage_balance"))
+    memory.set("storage_balance",nil)
+    batch=nil
   end
-  ok,reason=storage.sortInventory(true)
-  if not ok then return false,reason end
   if movedStacks>0 then
     local metrics=memory.get("dropoff_metrics") or {batches=0,items=0,withdrawals=0}
     metrics.batches,metrics.items,metrics.withdrawals=metrics.batches+1,metrics.items+movedItems,metrics.withdrawals+movedStacks

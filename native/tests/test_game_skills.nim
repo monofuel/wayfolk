@@ -50,6 +50,18 @@ assert(deposit[2].item=='bread' and deposit[2].count==5)
 assert(#nativeStockDepositPlan(carried,{raw_iron=5,bread=7})==0)
 local ranked=nativePreferDepositGroup({'near','bulk','other bulk','far'},{false,true,true,false})
 assert(table.concat(ranked,',')=='bulk,other bulk,near,far')
+local drop=nativeDropOffChests({{x=1,y=64,z=1,labels={'Food'}},{x=31,y=64,z=2,labels={'Drop-Off'}}},{x=1,y=64,z=1})
+assert(#drop==1 and drop[1].x==31)
+local contents=nativeDropOffContents(carried)
+assert(contents.known==12 and contents.unknown==5)
+local loot=nativeDropOffLoads(carried)
+assert(#loot==3 and loot[1].item=='bread' and loot[3].item=='raw_iron' and loot[3].slot==0)
+local balance={count=5,baseline=2,collected=0,stored=0}
+assert(nativeDropOffStep(balance,2).action=='collect')
+balance.collected,balance.stored=5,3
+assert(nativeDropOffStep(balance,4).count==2 and nativeDropOffStep(balance,3).action=='changed')
+balance.stored=5
+assert(nativeDropOffStep(balance,2).action=='finished')
 local furnace = {input='raw_iron',output='iron_ingot',fuel='coal',remaining=3,inputRemaining=2,fuelCount=1,fuelRemaining=0,collected=1}
 local slots = {{slot=0,item='raw_iron',count=2,custom=false},{slot=2,item='iron_ingot',count=1,custom=false}}
 assert(nativeReadFieldFurnace(furnace,slots).problem=='')

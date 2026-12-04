@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values],
-  ./[supply, transfer_recovery]
+  ./[drop_off, supply, transfer_recovery]
 
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   var previous: MaterialSupply
@@ -60,6 +60,21 @@ proc luaPreferDepositGroup(L: PState): cint {.cdecl.} =
     L.seti(resultIndex, index + 1)
   1
 
+proc luaDropOffLoads(L: PState): cint {.cdecl.} =
+  L.pushRecord(dropOffLoads(L.readMaterialStacks()))
+  1
+
+proc luaDropOffStep(L: PState): cint {.cdecl.} =
+  let batch = DropOffBalance(count: L.intField(1, "count").get(0),
+    baseline: L.intField(1, "baseline").get(0), collected: L.intField(1, "collected").get(0),
+    stored: L.intField(1, "stored").get(0))
+  L.pushRecord(dropOffStep(batch, L.toInt(2).int))
+  1
+
+proc luaDropOffContents(L: PState): cint {.cdecl.} =
+  L.pushRecord(dropOffContents(L.readMaterialStacks()))
+  1
+
 proc luaRecoverTransfer(L: PState): cint {.cdecl.} =
   ## Read the saved transfer fields and classify the observed quantity change.
   let receipt = PendingTransfer(direction: L.textField(1, "direction"),
@@ -82,5 +97,8 @@ proc registerSupply*(L: PState) =
   L.register("nativeStockRestock", luaStockRestock)
   L.register("nativeStockDepositPlan", luaStockDepositPlan)
   L.register("nativePreferDepositGroup", luaPreferDepositGroup)
+  L.register("nativeDropOffLoads", luaDropOffLoads)
+  L.register("nativeDropOffStep", luaDropOffStep)
+  L.register("nativeDropOffContents", luaDropOffContents)
   L.register("nativeRecoverTransfer", luaRecoverTransfer)
   L.register("nativeRecoveryContainer", luaRecoveryContainer)
