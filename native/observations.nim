@@ -1,6 +1,6 @@
 import
-  std/[json, sequtils, sets, strutils, tables],
-  chattools, boundedjson
+  std/[json, options, sequtils, sets, strutils, tables],
+  chattools, boundedjson, jsony
 
 type
   Observation* = ref object
@@ -11,6 +11,12 @@ type
     cursor*, waiting*: int
     itemValidation*: bool
     includeLayout: bool
+
+  LoadedChestSnapshot = object
+    ok: bool
+    complete: Option[bool]
+    observed_containers: Option[int]
+    items: Option[OrderedTable[string, int64]]
 
 const Categories = ["wood","stone","food","tools","metals","inbox"]
 const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
@@ -461,41 +467,42 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
         return %*{"ok":false,"complete":false,"item":wanted,"counts":nil,"error":"item registry validation is unavailable"}
       registered=checked["registered_item"].getBool
     if observation.queryKind=="inspectLoadedChests":
-      let answer=observation.answers[0]
-      let items=answer.field("items")
-      let containerCount=answer.field("observed_containers")
-      let coverage=answer.field("complete")
-      if not answer.field("ok").getBool or items.kind!=JObject or
-          containerCount.kind!=JInt or containerCount.getInt<0 or coverage.kind!=JBool:
+      let snapshot = try: fromJson($observation.answers[0],LoadedChestSnapshot)
+        except CatchableError: LoadedChestSnapshot()
+      if not snapshot.ok or snapshot.items.isNone or snapshot.observed_containers.get(-1)<0 or
+          snapshot.complete.isNone:
         return %*{"ok":false,"complete":false,"error":"the server did not return the loaded chest inventories"}
+      let items = snapshot.items.get()
       for _,qty in items:
-        if qty.kind!=JInt or qty.getBiggestInt<0:
+        if qty<0:
           return %*{"ok":false,"complete":false,"error":"the server returned an invalid chest quantity"}
       if not registered:
         return %*{"ok":false,"complete":false,"invalid_query":true,"error":"ask for a specific item or pickaxes"}
-      let checked=containerCount.getInt
-      let complete=coverage.getBool
-      var totals=newJObject()
+      let checked=snapshot.observed_containers.get()
+      let complete=snapshot.complete.get()
+      var totals: OrderedTable[string,int64]
       if checked>0 or complete:
         if pickaxeGroup:
           var count=0.int64
-          var breakdown=newJObject()
-          for id,val in items:
-            let qty=val.getBiggestInt
+          var breakdown: OrderedTable[string,int64]
+          for id,qty in items:
             if qty>0:
+              if qty>int64.high-count:
+                return %*{"ok":false,"complete":false,"error":"the server returned an invalid chest quantity"}
               count+=qty
-              breakdown[id]= %qty
-          totals["pickaxes"]= %count
-          result["item_breakdown"]=breakdown
+              breakdown[id]=qty
+          totals["pickaxes"]=count
+          result["item_breakdown"]=parseJson(toJson(breakdown))
         elif wanted=="seeds":
           for id,count in items:
-            if id.endsWith("_seeds") and count.getBiggestInt>0: totals[id]=count
-        elif wanted!="": totals[wanted]= %items.field(wanted).getBiggestInt
+            if id.endsWith("_seeds") and count>0: totals[id]=count
+        elif wanted!="": totals[wanted]=items.getOrDefault(wanted)
         else: totals=items
       result["observed_containers"]= %checked
       result["complete"]= %complete
-      result["known_counts"]=totals
-      result["counts"]=if complete:totals else:newJNull()
+      let counts = parseJson(toJson(totals))
+      result["known_counts"]=counts
+      result["counts"]=if complete:counts else:newJNull()
       result["known_counts_scope"]= %"all loaded server chests"
       return
     # Unregistered names still read every container, so stacks whose real

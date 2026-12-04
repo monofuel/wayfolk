@@ -3,7 +3,7 @@
 
 import
   std/[base64, hashes, json, locks, math, monotimes, os, sequtils, sets, strutils, tables, times],
-  bridge, lua53, decide, navigation, boundedjson, chattools, observations, ownership, memories, remoteplan
+  bridge, lua53, decide, navigation, boundedjson, chattools, observations, ownership, memories, remoteplan, jsony
 from folks import nil
 
 const
@@ -2251,7 +2251,7 @@ proc runFolk(folk: Folk, playerCount: int) =
         discard folk.callGlobal("on_query", 2)
   for request in move(folk.actionCalls):
     if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
-    let details=parseBoundedJson(request.arguments,4096,8,512)
+    let action=decodeBoundedJson(request.arguments,GameAction,4096,8,512)
     if request.turnKey notin folk.pending or not folk.decisionChats.hasKey(request.turnKey) or
         not L.prepare("on_agent_action"):
       chattools.respond(request,%*{"ok":false,"error":"the original request is no longer pending"})
@@ -2262,8 +2262,8 @@ proc runFolk(folk: Folk, playerCount: int) =
     folk.actionMessages.setLen(0)
     let before=folk.memory{"request_sequence"}.getInt
     L.pushstring(request.turnKey)
-    L.pushstring(details{"choice"}.getStr)
-    L.pushJson(details{"arguments"})
+    L.pushstring(action.choice)
+    L.pushJson(parseJson(toJson(action.arguments)))
     let ok=folk.callGlobal("on_agent_action",3)
     folk.handlingAction=false
     folk.inChat=false

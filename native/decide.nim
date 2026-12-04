@@ -49,6 +49,10 @@ type
     name*: string
     structure*: Option[StructureSpec]
 
+  GameAction* = object
+    choice*: string
+    arguments*: DecisionArguments
+
   ItemInput = object
     item, count: RawJson
 

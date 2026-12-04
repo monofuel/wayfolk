@@ -72,10 +72,6 @@ type
   ChatToolCall = object
     name, callId, arguments: string
 
-  GameAction = object
-    choice: string
-    arguments: DecisionArguments
-
 proc newHook(job: var Job) =
   # Snapshots written before the question budget allowed questions by default.
   job.allowQuestions = true
@@ -508,9 +504,8 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
         elif call.name==LookupToolName:
           observation=lookupArguments(call.arguments)
         elif call.name in ["recall_memory","remember_fact","forget_fact"]:
-          let arguments=parseBoundedJson(call.arguments,4096,8,128)
           observation=memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
-            job.recipient!="",call.name,arguments,job.message,job.speakerAt)
+            job.recipient!="",call.name,call.arguments,job.message,job.speakerAt)
         else:
           observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
             recipient=job.recipient)

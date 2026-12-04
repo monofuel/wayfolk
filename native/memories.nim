@@ -353,7 +353,7 @@ proc visible(fact: Fact, actor: string, privateChannel: bool): bool =
   fact.scope!="private" or (privateChannel and fact.owner==actor)
 
 proc execute*(directory, folk, actor, source: string, privateChannel: bool,
-    tool: string, arguments: JsonNode, message="", speakerAt=""): JsonNode =
+    tool, encoded: string, message="", speakerAt=""): JsonNode =
   ## Run memory IO off the game thread with player ownership and channel isolation.
   if directory.len==0: raise newException(ValueError,"persistent memories are unavailable")
   if folk.len notin 1..64 or not folk.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
@@ -361,13 +361,14 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
   if actor.len!=36: raise newException(ValueError,"the requesting player could not be identified")
   if tool notin ["recall_memory", "remember_fact", "forget_fact"]:
     raise newException(ValueError,"unknown memory tool")
-  if arguments.isNil or arguments.kind!=JObject: raise newException(ValueError,"memory arguments must be an object")
+  if not encoded.strip().startsWith("{"): raise newException(ValueError,"memory arguments must be an object")
+  let arguments = decodeBoundedJson(encoded,Table[string,RawJson],4096,8,128)
   for field in arguments.keys:
     if not ((tool=="recall_memory" and field=="query") or
         (tool=="remember_fact" and field in ["key","value","scope","here"]) or
         (tool=="forget_fact" and field in ["key","scope"])):
       raise newException(ValueError,"unsupported memory argument")
-  let input = fromJson($arguments,MemoryInput)
+  let input = fromJson(encoded,MemoryInput)
   withLock storeLock:
     let path=directory / (folk & ".json")
     var store=loadStore(path)
@@ -434,6 +435,12 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     result= %*{"ok":true,"saved":true,"durable":true,"key":key,"value":value,"scope":scope}
     if scope!=requested: result["note"]= %"taught in private chat, so saved privately for this player only"
     if location.isSome: result["location"] = %location.get()
+
+proc execute*(directory, folk, actor, source: string, privateChannel: bool,
+    tool: string, arguments: JsonNode, message="", speakerAt=""): JsonNode =
+  ## The developer and fixture entrypoints already carry dynamic JSON.
+  if arguments.isNil: raise newException(ValueError,"memory arguments must be an object")
+  execute(directory,folk,actor,source,privateChannel,tool,$arguments,message,speakerAt)
 
 proc locate*(directory, folk, actor: string, privateChannel: bool, name: string): JsonNode =
   ## Resolve a named place from taught facts visible in this channel, using
