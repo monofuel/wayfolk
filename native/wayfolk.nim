@@ -1,5 +1,5 @@
 import
-  std/[options, os, strutils, tables],
+  std/[options, os, strutils],
   jsony,
   genny,
   bridge, policy_state
@@ -168,7 +168,7 @@ proc restoreState(snapshot: string, generation: int) {.raises: [WayfolkError].} 
     if state.schema != SnapshotSchema or state.layout != LayoutHash or state.chat.isNone:
       raise newException(ValueError, "incompatible runtime snapshot")
     if state.policy.bundle.isSome:
-      let activePolicy = state.policy.bundle.get().getOrDefault("policy.lua")
+      let activePolicy = state.policy.bundle.get()[lfPolicy]
       if "function on_decision(" in activePolicy and "function on_agent_reply(" notin activePolicy:
         raise newException(ValueError, "active Lua still uses the retired reply callback; update the full Wayfolk package")
     policy.generation = generation

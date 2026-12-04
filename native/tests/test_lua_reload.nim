@@ -40,6 +40,15 @@ for i in 0 .. 1:
   world.write(folkSlot(i) + FolkPosY, 64.0)
   world.write(folkSlot(i) + FolkOnGround, 1'u8)
 
+for invalid in [
+    """{"lib.lua":"","skills.lua":"","build.lua":""}""",
+    """{"lib.lua":"","skills.lua":"","build.lua":"","policy.lua":null}""",
+    """{"lib.lua":"","skills.lua":"","build.lua":"","policy.lua":"","extra.lua":""}"""]:
+  var refused = false
+  try: prepareLua(invalid)
+  except ValueError: refused = true
+  doAssert refused
+
 for cycle in 0 ..< 1000:
   policy.start("")
   addFolk("A", 7)

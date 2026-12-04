@@ -15,11 +15,11 @@ export QueryReq, devInspect, devInspectCancel, devInspectResult, devSignals, gen
 
 const
   SaveMemoryEveryTicks = 100
-  DefaultFiles = [
-    ("lib.lua", staticRead("lua/lib.lua")),
-    ("skills.lua", staticRead("lua/skills.lua")),
-    ("build.lua", staticRead("lua/build.lua")),
-    ("policy.lua", staticRead("lua/policy.lua"))
+  DefaultFiles: LuaBundle = [
+    lfLib: staticRead("lua/lib.lua"),
+    lfSkills: staticRead("lua/skills.lua"),
+    lfBuild: staticRead("lua/build.lua"),
+    lfPolicy: staticRead("lua/policy.lua")
   ]
   StorageModules = [
     ("storage_consolidation.lua", staticRead("lua/storage_consolidation.lua")),
@@ -300,21 +300,22 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
   defer: cur = previous
   try:
     var sources: seq[(string,string)]
-    for (name, fallback) in DefaultFiles:
+    for file, fallback in DefaultFiles:
+      let name = $file
       var code = fallback
-      if name == "policy.lua" and folk.policyOverride != "":
+      if file == lfPolicy and folk.policyOverride != "":
         code = folk.policyOverride
       elif bundle.isSome:
-        code = bundle.get[name]
+        code = bundle.get()[file]
       elif activeBundle.isSome:
-        code = activeBundle.get[name]
+        code = activeBundle.get()[file]
       elif luaDir != "":
         try:
           code = readFile(filePath(name))
         except IOError:
           discard
       sources.add (name,code)
-      if name == "skills.lua":
+      if file == lfSkills:
         # These bounded built-in chunks add capabilities without changing the
         # four-file live bundle or its existing per-chunk sandbox limits.
         sources.add StorageModules
@@ -391,7 +392,8 @@ proc start*(dir: string) =
     record = parseFile(recordPath)
   except CatchableError:
     discard
-  for (name, code) in DefaultFiles:
+  for file, code in DefaultFiles:
+    let name = $file
     let path = filePath(name)
     var write = not fileExists(path)
     if not write and record.hasKey(name):
@@ -404,8 +406,9 @@ proc start*(dir: string) =
       record[name] = newJString($hash(code))
   writeFile(recordPath, record.pretty)
   var bundle: LuaBundle
-  for (name, fallback) in DefaultFiles:
-    bundle[name] = if fileExists(filePath(name)): readFile(filePath(name)) else: fallback
+  for file, fallback in DefaultFiles:
+    let path = filePath($file)
+    bundle[file] = if fileExists(path): readFile(path) else: fallback
   activeBundle = some(bundle)
 
 proc shutdown*() =
@@ -509,11 +512,9 @@ proc prepareLua*(bundle: string) =
   ## Decode a replacement bundle into the owned staging state.
   cancelLua()
   let candidate = fromJson(bundle, LuaBundle)
-  if candidate.len != DefaultFiles.len:
-    raise newException(ValueError, "reload requires the complete four-file Lua bundle")
-  for (name, _) in DefaultFiles:
-    if not candidate.hasKey(name) or candidate[name].len > 262_144:
-      raise newException(ValueError, "invalid or oversized Lua bundle: " & name)
+  for file, source in candidate:
+    if source.len > 262_144:
+      raise newException(ValueError, "invalid or oversized Lua bundle: " & $file)
   candidateBundle = some(candidate)
 
 proc stageLua*(): bool =
@@ -627,7 +628,7 @@ proc restore*(snapshot: PolicySnapshot) =
   openLogs()
   activeBundle = snapshot.bundle
   if activeBundle.isNone:
-    activeBundle = some(DefaultFiles.toOrderedTable())
+    activeBundle = some(DefaultFiles)
   luaDir = snapshot.directory
   despawnedMemory = snapshot.despawnedMemory
   setNames(0, snapshot.blocks.join("\n"))
