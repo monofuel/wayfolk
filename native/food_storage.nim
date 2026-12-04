@@ -36,22 +36,30 @@ type
     room*: bool
     failure*: string
 
-  FoodLoan = object
-    source, target: FoodChest
-    item, sourceBlock, targetBlock, stage: string
-    count, sourceSlot, sourceCount, targetSlot, targetCount, maxCount, sequence: int
+  FoodLoan* = object
+    source*, target*: FoodChest
+    item*, sourceBlock, targetBlock, stage*: string
+    count*, sourceSlot*, sourceCount*, targetSlot, targetCount, maxCount, sequence*: int
     fromSlot: Option[int]
 
-  FoodTransfer = object
-    source, target: FoodChest
-    leg, item: string
-    count, sourceSlot, targetSlot, sequence: int
+  FoodTransfer* = object
+    source*, target*: FoodChest
+    leg*, item*: string
+    count*, sourceSlot*, targetSlot*, sequence*: int
 
-  FoodProgress = object
-    schema, sequence, moved, freedSlots, transfers, returned, scanned: Option[int]
+  FoodProgress* = object
+    schema, sequence: Option[int]
+    moved*, freedSlots*, transfers*, returned*: Option[int]
+    scanned: Option[int]
     phase: Option[string]
-    batch: Option[FoodLoan]
-    last: Option[FoodTransfer]
+    batch*: Option[FoodLoan]
+    last*: Option[FoodTransfer]
+
+  FoodReceipt* = object
+    direction*, item*, leg*: string
+    exact*: bool
+    count*, sequence*, slot*: int
+    target*: Option[FoodChest]
 
   FoodRequest* = object of SavedWorkRequest
     cancelRequested, autoDiscover, exact: Option[bool]
@@ -153,6 +161,39 @@ proc dumpHook*(wire: var string, loan: FoodLoan) =
 proc dumpHook*(wire: var string, progress: FoodProgress) =
   ## Keep pending and completed transfer records in their original fields.
   wire.dumpPresent(progress)
+
+proc settleFoodReceipt*(progress: var FoodProgress, receipt: FoodReceipt, moved: int): bool =
+  ## Apply only an exact confirmed transfer and never count the same finished leg twice.
+  if moved == 0: return false
+  if moved != receipt.count or not receipt.exact:
+    raise newException(ValueError, "the guarded food transfer was not exact")
+  if progress.batch.isNone and progress.last.isSome:
+    let last = progress.last.get()
+    if last.sequence == receipt.sequence and last.leg == receipt.leg: return false
+  if progress.batch.isNone:
+    raise newException(ValueError, "food custody does not match its receipt")
+  let batch = progress.batch.get()
+  if batch.sequence != receipt.sequence or receipt.item != batch.item or batch.count != moved:
+    raise newException(ValueError, "food custody does not match its receipt")
+  if receipt.leg == "take":
+    if receipt.direction != "withdraw":
+      raise newException(ValueError, "the food custody receipt is not a withdrawal")
+    progress.batch.get().stage = "carried"
+    return true
+  if receipt.direction != "deposit" or batch.stage != "carried" or
+      receipt.leg notin ["merge", "return"] or receipt.target.isNone:
+    raise newException(ValueError, "the carried food does not match the deposit receipt")
+  if receipt.leg == "merge":
+    progress.moved = some(progress.moved.get(0) + moved)
+    progress.transfers = some(progress.transfers.get(0) + 1)
+    if batch.sourceCount == moved: progress.freedSlots = some(progress.freedSlots.get(0) + 1)
+  else:
+    progress.returned = some(progress.returned.get(0) + moved)
+  progress.last = some(FoodTransfer(sequence: batch.sequence, leg: receipt.leg, item: batch.item,
+    count: moved, source: batch.source, target: receipt.target.get(), sourceSlot: batch.sourceSlot,
+    targetSlot: receipt.slot))
+  progress.batch = none(FoodLoan)
+  true
 
 proc finishFoodTurn*(ok, recovering, cancelled: bool, reason: string, moved, freedSlots: int,
     tick: int64): FoodTurnOutcome =

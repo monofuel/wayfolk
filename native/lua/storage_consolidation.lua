@@ -46,24 +46,7 @@ do
     local p=receipt.payload
     local r=findRequest(p.id)
     local state=assert(r and r.consolidation,"the food consolidation receipt lost its request")
-    assert(moved==receipt.count and p.exactStack,"the guarded food transfer was not exact")
-    local b=state.batch
-    if not b and state.last and state.last.sequence==p.sequence and state.last.leg==p.leg then return end
-    assert(b and b.sequence==p.sequence and receipt.item==b.item and b.count==moved,"food custody does not match its receipt")
-    if p.leg=="take" then
-      assert(receipt.direction=="withdraw")
-      b.stage="carried"
-    else
-      assert(receipt.direction=="deposit" and b.stage=="carried" and (p.leg=="merge" or p.leg=="return"))
-      if p.leg=="merge" then
-        state.moved,state.transfers=state.moved+moved,state.transfers+1
-        if b.sourceCount==moved then state.freedSlots=state.freedSlots+1 end
-      else state.returned=state.returned+moved end
-      state.last={sequence=b.sequence,leg=p.leg,item=b.item,count=moved,source=b.source,target=receipt.target,
-        sourceSlot=b.sourceSlot,targetSlot=receipt.slot}
-      state.batch=nil
-    end
-    save(p.id,state)
+    if nativeSettleFoodReceipt(state,receipt,moved) then save(p.id,state) end
   end)
   function jobs.checkRecovery(receipt,moved,seen)
     if receipt.handler~=HANDLER then return end

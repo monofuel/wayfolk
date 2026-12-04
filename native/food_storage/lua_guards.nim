@@ -9,11 +9,12 @@ proc optionalFlag(L: PState, index: cint, name: cstring): Option[bool] =
   if L.getfield(index, name) == TBOOLEAN: result = some(L.toBool(-1))
   L.pop()
 
-proc exactInteger(L: PState, index: cint, name: cstring): Option[int] =
+proc exactInteger(L: PState, index: cint, name: cstring, allowText = false): Option[int] =
   ## A partial or unavailable numeric slot field is not proof of a quantity.
   let kind = L.getfield(index, name)
   try:
-    if kind in [TNUMBER, TSTRING]: result = some(L.toInt(-1).int)
+    if kind == TNUMBER or (allowText and kind == TSTRING):
+      result = some(L.toInt(-1).int)
   except LuaError:
     discard
   L.pop()
@@ -21,7 +22,8 @@ proc exactInteger(L: PState, index: cint, name: cstring): Option[int] =
 proc observedChest(L: PState, index: cint): Option[FoodChest] =
   ## Read a recorded cell without inventing a position or chest identity.
   if L.kind(index) != TTABLE: return
-  let (x, y, z) = (L.exactInteger(index, "x"), L.exactInteger(index, "y"), L.exactInteger(index, "z"))
+  let (x, y, z) = (L.exactInteger(index, "x", true), L.exactInteger(index, "y", true),
+    L.exactInteger(index, "z", true))
   if x.isSome and y.isSome and z.isSome:
     result = some(FoodChest(x: x.get(), y: y.get(), z: z.get(), storageId: L.optionalTextField(index, "storageId")))
 
@@ -36,8 +38,9 @@ proc pushChest(L: PState, chest: FoodChest) =
   L.integerField("x", chest.x)
   L.integerField("y", chest.y)
   L.integerField("z", chest.z)
-  L.pushstring(chest.storageId.get())
-  L.setfield(-2, "storageId")
+  if chest.storageId.isSome:
+    L.pushstring(chest.storageId.get())
+    L.setfield(-2, "storageId")
 
 proc luaFoodChests(L: PState): cint {.cdecl.} =
   ## Select actual retained locations, with one record per physical chest cell.
@@ -154,6 +157,95 @@ proc luaFoodCarry(L: PState): cint {.cdecl.} =
     return 2
   1
 
+proc requiredInteger(L: PState, index: cint, key: cstring): int =
+  ## Refuse to credit a transfer when a required receipt field is unavailable.
+  let number = L.exactInteger(index, key)
+  if number.isNone: raise newException(ValueError, "the food transfer has no " & $key)
+  number.get()
+
+proc chestField(L: PState, index: cint, key: cstring): Option[FoodChest] =
+  ## Preserve the physical block location carried by an exact loan.
+  discard L.getfield(index, key)
+  result = L.observedChest(L.absIndex(-1))
+  L.pop()
+
+proc readReceipt(L: PState, index: cint): FoodReceipt =
+  ## Read the settled movement and its original bound intent.
+  result = FoodReceipt(direction: L.textField(index, "direction"), item: L.textField(index, "item"),
+    count: L.requiredInteger(index, "count"), slot: L.requiredInteger(index, "slot"),
+    target: L.chestField(index, "target"))
+  if L.getfield(index, "payload") != TTABLE:
+    raise newException(ValueError, "the food transfer has no retained intent")
+  let payload = L.absIndex(-1)
+  result.sequence = L.requiredInteger(payload, "sequence")
+  result.leg = L.textField(payload, "leg")
+  discard L.getfield(payload, "exactStack")
+  result.exact = L.toBool(-1)
+  L.pop(2)
+
+proc readProgress(L: PState, index: cint): FoodProgress =
+  ## Bind counters and identity to the saved loan that actually owns the food.
+  result = FoodProgress(moved: L.exactInteger(index, "moved"), freedSlots: L.exactInteger(index, "freedSlots"),
+    transfers: L.exactInteger(index, "transfers"), returned: L.exactInteger(index, "returned"))
+  if L.getfield(index, "batch") == TTABLE:
+    let batch = L.absIndex(-1)
+    let source = L.chestField(batch, "source")
+    if source.isNone: raise newException(ValueError, "the food loan has no observed source")
+    result.batch = some(FoodLoan(source: source.get(), item: L.textField(batch, "item"),
+      stage: L.textField(batch, "stage"), count: L.requiredInteger(batch, "count"),
+      sequence: L.requiredInteger(batch, "sequence"), sourceSlot: L.requiredInteger(batch, "sourceSlot"),
+      sourceCount: L.requiredInteger(batch, "sourceCount")))
+  L.pop()
+  if L.getfield(index, "last") == TTABLE:
+    let last = L.absIndex(-1)
+    let sequence = L.exactInteger(last, "sequence")
+    if sequence.isSome:
+      result.last = some(FoodTransfer(sequence: sequence.get(), leg: L.textField(last, "leg")))
+  L.pop()
+
+proc pushTransfer(L: PState, last: FoodTransfer) =
+  ## Record the exact source, destination and confirmed number of items.
+  L.createtable(0, 8)
+  L.integerField("sequence", last.sequence)
+  L.integerField("count", last.count)
+  L.integerField("sourceSlot", last.sourceSlot)
+  L.integerField("targetSlot", last.targetSlot)
+  L.pushstring(last.leg)
+  L.setfield(-2, "leg")
+  L.pushstring(last.item)
+  L.setfield(-2, "item")
+  L.pushChest(last.source)
+  L.setfield(-2, "source")
+  L.pushChest(last.target)
+  L.setfield(-2, "target")
+
+proc luaSettleFoodReceipt(L: PState): cint {.cdecl.} =
+  ## Apply typed progress in the original Lua row without discarding its other keys.
+  let moved = L.toInt(3).int
+  if moved == 0:
+    L.pushbool(false)
+    return 1
+  var progress = L.readProgress(1)
+  let changed = settleFoodReceipt(progress, L.readReceipt(2), moved)
+  if changed:
+    if progress.batch.isSome:
+      discard L.getfield(1, "batch")
+      L.pushstring(progress.batch.get().stage)
+      L.setfield(-2, "stage")
+      L.pop()
+    else:
+      L.pushnil()
+      L.setfield(1, "batch")
+      L.pushTransfer(progress.last.get())
+      L.setfield(1, "last")
+      for (field, value) in [("moved", progress.moved), ("freedSlots", progress.freedSlots),
+          ("transfers", progress.transfers), ("returned", progress.returned)]:
+        if value.isSome:
+          L.pushinteger(value.get())
+          L.setfield(1, field.cstring)
+  L.pushbool(changed)
+  1
+
 proc registerFoodGuards*(L: PState) =
   ## Expose only pure observation checks to the existing transfer executor.
   L.register("nativeFoodChests", luaFoodChests)
@@ -161,3 +253,4 @@ proc registerFoodGuards*(L: PState) =
   L.register("nativeFoodSlots", luaFoodSlots)
   L.register("nativeFoodSlotMatches", luaFoodSlotMatches)
   L.register("nativeFoodCarry", luaFoodCarry)
+  L.register("nativeSettleFoodReceipt", luaSettleFoodReceipt)

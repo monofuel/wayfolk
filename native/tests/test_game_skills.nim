@@ -91,6 +91,13 @@ assert(not nativeDropOffCategory({item='bread',slot=9,custom=true}))
 assert(not nativeDropOffCategory({item='bread',slot=9}))
 assert(nativeClosestStorageGroup({wood=false, food=3, stone=3}) == 'food')
 assert(nativeClosestStorageGroup({wood=false, food=false}) == 'food')
+local foodChest={x=3,y=64,z=1,storageId='00000000-0000-4000-8000-000000000010'}
+local foodStack={slot=0,item='bread',count='12',maxCount=64,custom=false,food=true}
+local foodView={block='chest',storageId=foodChest.storageId,exactStackTransfer=true,
+  containerSlots=27,containerProtected=false,items={foodStack}}
+assert(nativeFoodSlots(foodChest,foodView)==nil and nativeFoodCarry({foodStack},'bread',12)==nil)
+foodStack.count=12
+assert(nativeFoodSlots(foodChest,foodView)[0].count==12 and nativeFoodCarry({foodStack},'bread',12)==0)
 local supplies = nativeIngredientCensus({{x=35,y=64,z=0,items={iron_ingot=7}},
   {x=5,y=64,z=0,items={oak_planks=4}}, {x=1,y=64,z=0,items={iron_ingot=2}}}, {x=.5,y=64,z=.5})
 assert(supplies.iron_ingot.count==9 and supplies.iron_ingot.chests[1].x==1)
