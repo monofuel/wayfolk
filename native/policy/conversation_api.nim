@@ -5,6 +5,7 @@ import
   jsony,
   ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state, remoteplan],
   ../folks as conversation,
+  ../remote_runtime/lua_control,
   ./[actors, game_view, logging, world_queries]
 
 var publicRecipients*: Table[string, seq[string]]
@@ -269,6 +270,7 @@ proc registerConversation*(L: PState) =
   L.register("say", luaSay)
   L.register("remoteSay", luaRemoteSay)
   L.register("remoteNext", luaRemoteNext)
+  L.registerRemoteRuntime()
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("agentTurn", luaAgentTurn)

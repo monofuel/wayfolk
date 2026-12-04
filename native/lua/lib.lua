@@ -598,9 +598,7 @@ function remoteRuntime(runRequest, loadRequest)
 
   local function walk(step)
     local reached,why = goTo(step.x, step.z, 0.7, 600, nil, step.y)
-    local arrived = reached and me.onGround and distanceTo(step.x, step.z)<=0.7 and math.abs(me.y-step.y)<=0.6
-    return {skill=step.skill, ok=not not arrived,
-      reason=(not arrived) and (why or "I couldn't reach the requested position safely") or nil}
+    return nativeRemoteWalkResult(step,me,reached,why)
   end
 
   local function observe()
@@ -681,14 +679,8 @@ function remoteRuntime(runRequest, loadRequest)
         batch.results[batch.next]=goalSkills.remotePartial(step,request)
       end
     end
-    if not ok then
-      batch.state, batch.blocked="blocked", tostring(result):sub(1,400)
-    elseif batch.cancel then
-      batch.state="cancelled"
-      if forestry.pendingCut() then batch.blocked="an unfinished tree is retained for operator recovery" end
-    else
-      batch.state=batch.blocked and "blocked" or "done"
-    end
+    local completed=nativeRemoteCompletion(ok,batch.cancel,forestry.pendingCut(),tostring(result),batch.blocked)
+    batch.state,batch.blocked=completed.state,completed.blocked
     if not batch.keepRequest and not jobRecord() and not memory.get("__transfer") then memory.set("requests",nil) end
     batch.event=nil
     save(batch)
@@ -710,24 +702,23 @@ function remoteRuntime(runRequest, loadRequest)
 
   function remoteControl(op, lease, payload)
     local batch = memory.get(key)
+    local work
     if op=="submit" then
-      if (batch and batch.state=="running") or tasks.current() or jobRecord() or memory.get("__transfer") or
-          memory.get("background_job") or forestry.pendingCut() or #(memory.get("requests") or {})>0 then
-        return {error="this bot has retained work or custody; resolve it before starting another job"}
-      end
+      work={currentTask=not not tasks.current(),foregroundCheckpoint=not not jobRecord(),
+        pendingTransfer=not not memory.get("__transfer"),backgroundJob=not not memory.get("background_job"),
+        pendingTree=not not forestry.pendingCut(),retainedRequests=#(memory.get("requests") or {})>0}
+    end
+    local decision=nativeRemoteDecision(op,lease,payload.id,batch,work)
+    if decision.failure~="" then return {error=decision.failure} end
+    if decision.start then
       batch={id=payload.id,lease=lease,code=payload.code,pending=payload.pending,steps=payload.steps,history={},event=payload.event,
         next=1,results={},state="running",deadline=tick+12000}
       save(batch)
-    elseif not batch or batch.id~=payload.id or batch.lease~=lease then
-      return {error="this job has no active execution checkpoint"}
-    elseif op=="cancel" and batch.state=="running" then
+    elseif decision.cancel then
       batch.cancel=true
       save(batch)
     end
-    local results={}
-    for _,entry in ipairs(batch.history or {}) do results[#results+1]=entry.receipt end
-    for _,receipt in ipairs(batch.results) do results[#results+1]=receipt end
-    return {id=batch.id,state=batch.state,results=results,reason=batch.blocked}
+    return {id=batch.id,state=batch.state,history=batch.history,results=batch.results,reason=batch.blocked}
   end
 end
 

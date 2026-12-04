@@ -62,6 +62,20 @@ proc readRemoteResult*(L: PState, index: cint): RemoteResult =
   L.readRemoteValue(index, result)
 
 proc readHostReply*(L: PState, index: cint): RemoteHostReply =
-  ## Read the fixed host callback result, preserving an empty results array.
+  ## Arrange adaptive and legacy receipts in their original execution order.
+  let index = L.absIndex(index)
   L.readRemoteValue(index, result)
+  if L.getfield(index, "history") == TTABLE:
+    let history = L.absIndex(-1)
+    var actions: seq[RemoteResult]
+    for key in 1..L.remoteListSize(history, 4096):
+      discard L.geti(history, key)
+      discard L.getfield(-1, "receipt")
+      actions.add L.readRemoteResult(-1)
+      L.pop(2)
+    if actions.len + result.results.get(@[]).len > 4096:
+      raise newException(ValueError, "invalid remote receipt list size")
+    actions.add result.results.get(@[])
+    result.results = some(actions)
+  L.pop()
   result.version = 1

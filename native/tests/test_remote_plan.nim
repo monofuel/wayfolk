@@ -1,6 +1,6 @@
 import
-  std/[json, unittest],
-  jsony, lua53, lua_values, remote_lua_wire, remote_wire, remoteplan, storage_skills,
+  std/[json, options, unittest],
+  jsony, lua53, lua_values, remote_lua_wire, remote_runtime, remote_wire, remoteplan, storage_skills,
   observations/queries
 
 proc nextRemote(code: string, history: JsonNode): JsonNode =
@@ -12,6 +12,29 @@ proc remember(history, boundary, receipt: JsonNode) =
   history.add %*{"call": boundary["call"], "receipt": receipt}
 
 suite "Wayfolk remote Lua":
+  test "controller decisions respect retained work and the original checkpoint":
+    let awaiting = none(RemoteCheckpoint)
+    let running = some(RemoteCheckpoint(id: "job", lease: "session", state: "running"))
+    check remoteDecision(awaiting, RemoteWork(), "submit", "session", "job").start
+    check not remoteDecision(awaiting, RemoteWork(pendingTransfer: true), "submit", "session", "job").start
+    check not remoteDecision(running, RemoteWork(), "cancel", "other-session", "job").cancel
+    check remoteDecision(running, RemoteWork(), "cancel", "session", "job").cancel
+    check remoteDecision(running, RemoteWork(), "status", "session", "other-job").failure != ""
+    check remoteCompletion(true, true, true, "", none(string)).state == "cancelled"
+    check remoteCompletion(true, true, true, "", none(string)).blocked.isSome
+    let target = RemotePosition(x: 10, y: 64, z: 10)
+    check remoteWalkResult(target, target, true, true, none(string)).ok
+    check not remoteWalkResult(target, RemotePosition(x: 10, y: 65, z: 10), true, true, none(string)).ok
+
+  test "adaptive receipts precede legacy results across the existing host reply":
+    let lua = newstate()
+    require lua != nil
+    defer: lua.close()
+    lua.pushJson(%*{"id":"job","state":"running","history":[{"receipt":{"skill":"observe","ok":true}}],
+      "results":[{"skill":"walk_to","ok":false,"reason":"path obstructed"}]})
+    check parseJson(toJson(lua.readHostReply(-1))) == %*{"id":"job","state":"running","version":1,
+      "results":[{"skill":"observe","ok":true},{"skill":"walk_to","ok":false,"reason":"path obstructed"}]}
+
   test "runtime observations and skill receipts choose the next call":
     let program = """
       local before = observe()
