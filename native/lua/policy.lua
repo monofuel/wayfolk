@@ -683,40 +683,29 @@ local function homesteadJob()
           if choice~="wait" then log("upkeep: "..choice) end
           jobs.checkpoint({phase="starting base chore",chore=choice})
           ok, reason,outcome = runChore(choice, logs, timber)
-          local metrics=memory.get("upkeep_metrics") or {completed=0,blocked=0,waits=0}
-          if choice=="wait" or outcome=="not_needed" then metrics.waits=metrics.waits+1
-          elseif ok then metrics.completed=metrics.completed+1
-          else metrics.blocked=metrics.blocked+1 end
-          metrics.lastChoice,metrics.lastTick=choice,tick
-          memory.set("upkeep_metrics",metrics)
+          local plan=memory.get("homestead_plan") or {}
+          local receipt=nativeChoreOutcome(memory.get("upkeep_metrics"),choice,outcome,ok,tick,
+            plan.resources,plan.delivery,reason)
+          memory.set("upkeep_metrics",receipt.metrics)
           memory.set("last_chore",choice)
           memory.set("active_chore",nil)
-          if ok and choice~="wait" then
+          if receipt.clearBlock or receipt.blocker then
             local blocked=blockedChores()
-            blocked[choice]=nil
+            blocked[choice]=receipt.blocker
             memory.set("homestead_blocked",blocked)
           end
         end
-        if not ok and choice then
-          local blockers = blockedChores()
-          local plan=memory.get("homestead_plan") or {}
-          blockers[choice] = {choice = choice, state = plan.resources, tick = tick, reason = reason,
-            delivery=choice=="smelt_metals" and plan.delivery or nil}
-          memory.set("homestead_blocked", blockers)
-        end
       end
     end
-    local last=memory.get("last_chore")
-    memory.set("homestead_status", last=="wait" and (memory.get("homestead_reported") or "waiting for crops or useful work") or
-      (ok and "base chore finished; checking again shortly" or reason))
-    if not ok and memory.get("homestead_reported") ~= reason then
-      log("homestead chore blocked: " .. tostring(reason))
-      memory.set("homestead_reported", reason)
-    elseif ok and last~="wait" then memory.set("homestead_reported", nil) end
-    jobs.checkpoint({phase = "resting", status = memory.get("homestead_status")})
-    for _ = 1, (ok and last~="wait" and 1 or 5) do
+    local reported=memory.get("homestead_reported")
+    local rest=nativeHomesteadRest(ok,memory.get("last_chore"),reason,reported)
+    memory.set("homestead_status",rest.status)
+    if rest.newReport then log("homestead chore blocked: "..rest.report) end
+    if rest.report~=reported then memory.set("homestead_reported",rest.report) end
+    jobs.checkpoint({phase="resting",status=rest.status})
+    for _ = 1, rest.cycles do
       waitTicks(20)
-      jobs.checkpoint({phase = "resting", status = memory.get("homestead_status")})
+      jobs.checkpoint({phase="resting",status=rest.status})
     end
   end
 end

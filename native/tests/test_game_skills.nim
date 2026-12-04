@@ -147,6 +147,16 @@ local carriedOre,reservedOre={raw_iron=4,raw_gold=1},{raw_iron=4,raw_gold=3}
 assert(nativeUpkeepMetalStock(oreSupply,carriedOre,reservedOre)==8)
 assert(nativeUpkeepMetalStock(oreSupply,carriedOre,reservedOre,{item='raw_gold',count=2,custom=true})==8)
 assert(nativeUpkeepMetalStock(oreSupply,carriedOre,reservedOre,{item='raw_gold',count=2,custom=false})==10)
+local outcome=nativeChoreOutcome({completed=3,blocked=1,waits=2},'smelt_metals',nil,false,120,'a','batch04','no fuel available')
+assert(outcome.metrics.completed==3 and outcome.metrics.blocked==2 and outcome.metrics.waits==2
+  and outcome.metrics.lastChoice=='smelt_metals' and outcome.metrics.lastTick==120
+  and not outcome.clearBlock and outcome.blocker.delivery=='batch04' and outcome.blocker.reason=='no fuel available')
+outcome=nativeChoreOutcome(outcome.metrics,'harvest_cane','not_needed',true,121)
+assert(outcome.clearBlock and not outcome.blocker and outcome.metrics.completed==3 and outcome.metrics.waits==3)
+local rest=nativeHomesteadRest(false,'wait','loaded stock unavailable','loaded stock unavailable')
+assert(rest.cycles==5 and rest.status=='loaded stock unavailable' and not rest.newReport)
+rest=nativeHomesteadRest(true,'wait',nil,rest.report)
+assert(rest.cycles==5 and rest.status=='waiting for crops or useful work' and rest.report==nil)
 assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true})==4)
 assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true,metalPending=true})==0)
 assert(nativeFoodReserveMet(130,128,2) and not nativeFoodReserveMet(128,128,2))

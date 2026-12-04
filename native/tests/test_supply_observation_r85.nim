@@ -2,7 +2,7 @@
 ## Controlled scene: no actual main-world stock or human acceptance claim.
 import std/[json,os,osproc,strutils], bridge, chattools, observations, policy, fixture_action, fixture_observation
 if paramCount()==0:
-  for name in ["loaded","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity",
+  for name in ["loaded","known","complete","inventory-unknown","empty-cooldown","new-known","fuel-change","activity","recovered-read",
       "surveyed-empty","surveyed-stock","legacy-plan"]:
     let child=startProcess(getAppFilename(),args=[name],options={poParentStreams})
     let code=child.waitForExit();child.close()
@@ -95,6 +95,7 @@ fixtureContents={
  ['10,64,0']={{item='coal',count=8}},['12,64,0']={},
  ['40,64,0']={{item='raw_iron',count=8}}}
 storage.loadedIngredients=function()
+ if scenario=='recovered-read' and not restoredCensus then return nil,'fixture loaded census temporarily unavailable' end
  local observed={}
  for key,rows in pairs(fixtureContents) do
   local x,y,z=key:match('^(-?%d+),(-?%d+),(-?%d+)$')
@@ -124,7 +125,7 @@ smeltSuppliedMetals=function()
  if scenario=='fuel-change' then return false,'controlled ordinary fuel obstacle' end
  return true,nil,0,'input_unavailable'
 end
-if scenario=='complete' then
+if scenario=='complete' or scenario=='recovered-read' then
  fixtureContents['40,64,0']={}
 elseif scenario=='known' then fixtureContents['10,64,0'][2]={item='raw_iron',count=8} end
 if scenario=='empty-cooldown' or scenario=='new-known' then fixtureContents['40,64,0']={} end
@@ -137,6 +138,24 @@ end
 heard(42,"Alice","Please maintain the shared base.","11111111-1111-1111-1111-111111111111");step()
 let key=lua("local rows=memory.get('pending_chats');return rows[#rows].key")
 deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:"maintain_base",payload:fixtureArguments("{\"items\":[],\"name\":\"\"}")));step()
+if scenario=="recovered-read":
+  for _ in 0..<40:
+    step()
+    if lua("memory.get('homestead_status')")=="fixture loaded census temporarily unavailable": break
+  doAssert lua("memory.get('homestead_status')")=="fixture loaded census temporarily unavailable"
+  discard lua("restoredCensus=true")
+  for _ in 0..<160:
+    step()
+    if lua("local p=memory.get('homestead_plan');return p and p.choice=='wait'")=="true": break
+  let memory=policy.memorySnapshot("Probe")
+  let call=ToolRequest(folk:"Probe",read:readCall("inspect_self","{}"))
+  let status=parseJson(finishObservation(beginFixtureObservation(call,memory,newJArray(),newJObject(),ticks),ticks))
+  doAssert status["upkeep_status"].getStr=="waiting for crops or useful work",$status
+  doAssert lua("local m=memory.get('upkeep_metrics');return m.waits==1 and m.completed==0 and m.blocked==0 and smeltCalls==0 and #visits==0")=="true"
+  doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.recipient=='other-owner' and r.outputs[1].delivered==0 and memory.get('__transfer')==nil")=="true"
+  echo "PASS the actual loaded stock recovery cleared the stale blocker without doing or claiming work"
+  policy.shutdown()
+  quit(0)
 for unused in 0..<40:
   if lua("local p=memory.get('homestead_plan');return p and p.resources~=nil")=="true":break
   step()
