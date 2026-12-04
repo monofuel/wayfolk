@@ -820,15 +820,7 @@ end
 -- aimed through that log toward another. Never accept a foreign log by name.
 treeHarvest = {}
 
-function treeHarvest.emptyHotbarSlot(stacks)
-  if type(stacks)~="table" then return nil end
-  local occupied={}
-  for _,stack in ipairs(stacks) do
-    if type(stack.slot)~="number" then return nil end
-    occupied[stack.slot]=true
-  end
-  for slot=0,8 do if not occupied[slot] then return slot end end
-end
+treeHarvest.emptyHotbarSlot=nativeEmptyHotbarSlot
 
 local function handClear(slot)
   if me.slot~=slot then return false end

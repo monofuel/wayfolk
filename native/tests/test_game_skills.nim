@@ -40,6 +40,23 @@ assert(nativeRequiredFuel(3, 200, 0) == nil)
 assert(nativeRemainingHeat(3, 200, 37, 11, 300) == 252)
 assert(nativeRemainingHeat(3, 200, 37, 800, 0) == 0)
 
+local tier, kind = nativeToolTier('iron_pickaxe')
+assert(tier == 'iron' and kind == 'pickaxe' and not nativeToolTier('ordinary_axe'))
+local custom = {damage=1,maxDamage=1561,custom=true}
+local worn = {damage=244,maxDamage=250,custom=false}
+local healthy = {damage=1,maxDamage=59,custom=false}
+assert(nativeToolCondition(custom,16,.1) == 'custom')
+assert(nativeToolCondition(worn,16,.1) == 'worn')
+assert(nativeToolCondition({damage=12,maxDamage=59},16,.1) == 'unknown')
+local tools = {{item='diamond_axe',slot=0,metadata=custom},
+  {item='iron_axe',slot=2,metadata=worn},{item='wooden_axe',slot=9,metadata=healthy}}
+assert(nativeBestCarriedTool(tools,'axe',16,.1) == 9)
+assert(nativeBestCarriedTool(tools,'shovel',16,.1) == nil)
+assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true},
+  {item='iron_axe',slot=2,damage=244,maxDamage=250,custom=false}},'axe') == 2)
+assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)
+assert(nativeEmptyHotbarSlot({{item='oak_log'}}) == nil)
+
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}
 local recipe = {id='minecraft:clock',type='minecraft:crafting',ingredients_complete=true,

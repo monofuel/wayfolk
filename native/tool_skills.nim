@@ -1,0 +1,70 @@
+## Select ordinary player tools from observed inventory and durability.
+
+import
+  std/[options, strutils]
+
+type
+  ToolCondition* = enum healthy, unknown, worn, custom
+
+  Durability* = object
+    damage*, maximum*: Option[float64]
+    custom*: Option[bool]
+
+  ObservedTool* = object
+    item*: string
+    slot*: int
+    durability*: Durability
+
+const Tiers = ["netherite", "diamond", "iron", "stone", "golden", "wooden"]
+
+proc condition*(metadata: Durability, minimum, fraction: float64): ToolCondition =
+  ## Classify a tool using its recorded condition and named-stack flag.
+  if metadata.damage.isNone or metadata.maximum.get(0) <= 0 or metadata.custom.isNone:
+    return unknown
+  if metadata.custom.get(): return custom
+  let remaining = metadata.maximum.get() - metadata.damage.get()
+  if remaining <= minimum or remaining <= metadata.maximum.get() * fraction: worn
+  else: healthy
+
+proc toolTier*(item: string): tuple[tier, kind: string] =
+  ## Split a vanilla tool ID into its tier and suffix.
+  let split = item.find('_')
+  if split < 1 or split + 1 >= item.len: return
+  let kind = item[split + 1..^1]
+  if not kind.allCharsInSet({'a'..'z','A'..'Z'}): return
+  let tier = item[0..<split]
+  if tier in Tiers: result = (tier, kind)
+
+proc bestCarriedTool*(inventory: openArray[ObservedTool], kind: string,
+    minimum, fraction: float64): Option[int] =
+  ## Prefer observed healthy tools, then material tier, preserving the first equivalent slot.
+  var best = custom
+  for tier in Tiers:
+    let item = tier & "_" & kind
+    for stack in inventory:
+      if stack.item != item: continue
+      let quality = stack.durability.condition(minimum, fraction)
+      if result.isNone or quality < best:
+        result = some(stack.slot)
+        best = quality
+
+proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
+  ## Return the first unoccupied hotbar slot from a complete carried inventory.
+  var occupied: set[0..8]
+  for stack in inventory:
+    if stack.slot in 0..8: occupied.incl stack.slot
+  for slot in 0..8:
+    if slot notin occupied: return some(slot)
+
+proc harvestSlot*(inventory: openArray[ObservedTool], kind: string): Option[int] =
+  ## Use an ordinary tool with a remaining swing, an empty hand, or a plain non-tool.
+  var fallback: Option[int]
+  for stack in inventory:
+    if stack.slot notin 0..8 or stack.durability.custom.get(true): continue
+    let maximum = stack.durability.maximum.get(-1)
+    if stack.item.endsWith("_" & kind) and stack.durability.damage.isSome and
+        maximum > stack.durability.damage.get():
+      return some(stack.slot)
+    if maximum == 0: fallback = some(stack.slot)
+  let empty = inventory.emptyHotbarSlot()
+  if empty.isSome: empty else: fallback

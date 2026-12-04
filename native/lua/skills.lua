@@ -892,8 +892,6 @@ end
 
 -- Tools ---------------------------------------------------------------
 
-local TIERS = {"netherite", "diamond", "iron", "stone", "golden", "wooden"}
-
 -- Tool upkeep keeps working tools and shared spares only in these tiers.
 -- Diamond, netherite and golden tools are left where people put them.
 tools = {kinds = {"axe", "pickaxe", "hoe", "shovel"}, wornUses = 16, wornFraction = 0.10, spares = 1,
@@ -902,25 +900,10 @@ tools = {kinds = {"axe", "pickaxe", "hoe", "shovel"}, wornUses = 16, wornFractio
 -- Carried tool metadata by slot, as last reported by inspectInventory.
 local carriedMeta = {}
 
--- Tier and kind of a tool item name ("iron_pickaxe" -> "iron", "pickaxe").
-function tools.parse(item)
-  local tier, kind = (item or ""):match("^([%a]+)_([%a]+)$")
-  if not tier then return nil end
-  for _, t in ipairs(TIERS) do
-    if t == tier then return tier, kind end
-  end
-  return nil
-end
+tools.parse=nativeToolTier
 
--- "healthy", "worn", "custom" or "unknown" for an observed stack. Unknown
--- unless the observation reports numeric durability and a custom flag.
 function tools.condition(meta)
-  if type(meta) ~= "table" or type(meta.damage) ~= "number" or type(meta.maxDamage) ~= "number" or
-      meta.maxDamage <= 0 or type(meta.custom) ~= "boolean" then return "unknown" end
-  if meta.custom then return "custom" end
-  local left = meta.maxDamage - meta.damage
-  if left <= tools.wornUses or left <= meta.maxDamage * tools.wornFraction then return "worn" end
-  return "healthy"
+  return nativeToolCondition(meta,tools.wornUses,tools.wornFraction)
 end
 
 -- Inside a task: refresh carried tool metadata. False when the runtime
@@ -951,23 +934,14 @@ function tools.carriedCondition(stack)
   return tools.condition(tools.carried(stack))
 end
 
-local CONDITION_RANK = {healthy = 1, unknown = 2, worn = 3, custom = 4}
-
--- The best tool of a kind ("axe", "pickaxe", ...) we carry, as an inventory
--- entry, or nil. Observed healthy plain tools come first, then unobserved
--- ones; worn and custom tools are chosen only when nothing else is carried.
 function bestTool(kind)
-  local best, bestRank
-  for _, tier in ipairs(TIERS) do
-    local name = tier .. "_" .. kind
-    for _, s in ipairs(inventory) do
-      if s.item == name then
-        local rank = CONDITION_RANK[tools.carriedCondition(s)]
-        if not best or rank < bestRank then best, bestRank = s, rank end
-      end
-    end
+  local observed={}
+  for i,stack in ipairs(inventory) do
+    observed[i]={item=stack.item,slot=stack.slot,metadata=tools.carried(stack)}
   end
-  return best
+  local slot=nativeBestCarriedTool(observed,kind,tools.wornUses,tools.wornFraction)
+  if slot==nil then return nil end
+  for _,stack in ipairs(inventory) do if stack.slot==slot then return stack end end
 end
 
 -- Hold the best tool of a kind if it's on the hotbar. True if holding one.
