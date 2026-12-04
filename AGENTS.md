@@ -72,10 +72,9 @@ paused development or authorize new gameplay orders.
   their own named modules. Split existing large files one responsibility at a
   time and preserve behavior.
 - Improve the harness, skills, prompts and memory; model training and provider
-  changes are outside the project scope. Use `openai_leap` for model/speech
-  calls and preserve configured routing. See [model configuration](docs/model-routing-and-traces.md).
-- Keep code contracts beside the code, using Nimdoc for Nim APIs. The README
-  introduces the project; it is not a test catalog or implementation log.
+  changes are outside the project scope. Preserve configured routing. See
+  [model configuration](docs/model-routing-and-traces.md).
+- The README introduces the project; it is not a test catalog or implementation log.
 - Keep generic Minecraft Java 1.20.1 facts and play advice for the bot in
   `knowledge/`, not in developer docs. Add to the relevant page first and
   verify uncertain mechanics against that version. Keep player and world facts
@@ -83,6 +82,41 @@ paused development or authorize new gameplay orders.
 - Keep proposed ideas in [ideas.md](ideas.md), actionable work on the existing
   Kanban board linked from `goal.md`, and run/deployment evidence outside these
   instruction files. Do not append per-increment history here.
+
+## Nim rules
+
+- In each Nim module, put imports first, followed by types, constants, globals,
+  and procedures. Put `main` last where applicable. Define procedures before
+  their callers to avoid forward declarations.
+- Use one multiline `import` block ordered standard library, third-party
+  packages, then local modules. Use brackets for shared prefixes such as
+  `std/[os, strutils]`, and group simple package names on one line. Avoid quoted
+  paths and `from` imports. Keep the qualified-only `from ... import nil`
+  imports in `native/wayfolk.nim` where Genny resolves unqualified JNI names.
+- Group `const`, `let`, and `var` declarations by kind. Prefer `const` when
+  possible and `let` for immutable runtime values. Use PascalCase for constants
+  and camelCase for variables. Name meaningful literal values as constants and
+  wrap object fields that are Nim keywords in backticks. Prefer `&` over `fmt`
+  for interpolation and compute nontrivial expressions before interpolating them.
+- Put a concise `##` Nimdoc comment inside each proc body. Describe its contract,
+  including relevant requirements and side effects. Use `#` comments for
+  non-obvious reasoning and write comments in complete sentences.
+- Let exceptions propagate unless the current layer can handle them or must
+  translate them at a boundary. Preserve diagnostics and avoid boolean flags
+  that only indicate success or failure. Check preconditions early, make
+  repeatable operations idempotent, and diagnose native crashes at the source.
+- Keep project settings and build profiles in `config.nims`, including flags
+  needed by ordinary builds and tests. Use Nimby with `nimby.lock` for
+  dependencies and keep generated dependency paths in the Nimby workspace.
+  Let the build system manage Nim caches.
+- Use `openai_leap` for model and speech APIs. Use `curly` for new general HTTP
+  client code and HTTP tests. Reuse a client with a defined owner and lifetime,
+  and use Curly's request APIs for concurrent HTTP work.
+- Use `nim check` for focused compile checks where appropriate. Verify runtime
+  changes with the relevant tests under [Build and verification](#build-and-verification).
+
+See the [Racha Nim rules](https://gitea.solution-nine.monofuel.dev/Monolab/Racha/src/branch/master/context/nim_rules.md)
+and [Nim style guide](https://gitea.solution-nine.monofuel.dev/Monolab/racha_notes/src/branch/master/Programming/Nim/style.md).
 
 ## Reasoning about Minecraft gameplay
 
@@ -124,13 +158,8 @@ appropriate integrated build/headless verification. Keep destructive tests in
 isolated worlds. Leave game-client/GUI launching to the user. The dedicated
 Prism setup and this repo must use the same nixpkgs pin.
 
-Follow the existing [Racha Nim rules](https://gitea.solution-nine.monofuel.dev/Monolab/Racha/src/branch/master/context/nim_rules.md)
-and [Nim style guide](https://gitea.solution-nine.monofuel.dev/Monolab/racha_notes/src/branch/master/Programming/Nim/style.md).
-Keep project settings in `config.nims` and dependency paths in the Nimby workspace.
 The JVM libraries use libc allocation for worker buffers and explicit JNI build
 profiles. The client profile has separate symbols because both libraries can run in one JVM.
-The JNI export module keeps colliding implementation imports qualified for
-Genny's unqualified export names.
 
 ## Implementation safeguards
 
