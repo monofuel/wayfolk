@@ -8,6 +8,9 @@ import
 type
   RequestCoordinate* = distinct float64
 
+  RequestTarget* = object
+    x*, y*, z*: RequestCoordinate
+
   RequestLook = object
     x, y, z: Option[int]
     `block`, storageId: Option[string]
@@ -35,11 +38,15 @@ type
     message*: Option[string]
     source*: Option[RequestSource]
 
+proc `$`*(coordinate: RequestCoordinate): string =
+  ## Display integral coordinates without rounding fractional positions.
+  let value = float64(coordinate)
+  if abs(value) < 1e15 and float64(int64(value)) == value: $int64(value)
+  else: toJson(value)
+
 proc dumpHook*(wire: var string, coordinate: RequestCoordinate) =
   ## Match the Lua memory format for integral coordinates and retain fractions.
-  let value = float64(coordinate)
-  if abs(value) < 1e15 and float64(int64(value)) == value: wire.dumpHook(int64(value))
-  else: wire.dumpHook(value)
+  wire.add $coordinate
 
 proc dumpHook*(wire: var string, target: RequestLook) =
   ## Keep the identifiable block that was actually captured with the request.

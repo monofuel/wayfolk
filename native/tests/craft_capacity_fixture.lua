@@ -48,6 +48,11 @@ storage.census=function()
   end
   return supplies,{}
 end
+storage.loadedIngredients=function()
+  local observed={}
+  for _,chest in pairs(chests) do observed[#observed+1]=chest end
+  return nativeIngredientCensus(observed,me)
+end
 storage.transfer=function(chest,item,direction,count)
   local c=chestAt(chest.x,chest.y,chest.z)
   local moved=carry(item,math.min(count,c.items[item] or 0))

@@ -8,6 +8,11 @@ storage.census=function()
   end
   return supplies,{}
 end
+storage.loadedIngredients=function()
+  local observed={}
+  for _,chest in pairs(chests) do observed[#observed+1]=chest end
+  return nativeIngredientCensus(observed,me)
+end
 function carry(item,delta)
   for i,s in ipairs(inventory) do
     if s.item==item then s.count=s.count+delta; if s.count==0 then table.remove(inventory,i) end; return end

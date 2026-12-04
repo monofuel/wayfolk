@@ -2216,42 +2216,6 @@ function goalSkills.deliverTorches(request,count,loadRequest)
   end,loadRequest)
 end
 
--- Ordinary-language progress for the requester, built only from recorded
--- outputs, missing ingredients and known blockers.
-function goalSkills.craftNotice(request)
-  local places,order,pending={},{},{}
-  for _,output in ipairs(request.outputs) do
-    local remaining=crafting.quantity(output.item,output.count-(output.delivered or 0))
-    if output.unsupported then
-      pending[#pending+1]="I can't craft "..crafting.label(output.item).." yet: it "..output.unsupported
-    elseif (output.delivered or 0)>=output.count then
-      local d=output.destination
-      local place=storage.labels[storage.category(output.item) or "inbox"].." chest at "..d.x..", "..d.y..", "..d.z
-      if not places[place] then places[place]={}; order[#order+1]=place end
-      local name=output.count==1 and crafting.label(output.item) or crafting.quantity(output.item,output.count)
-      table.insert(places[place],name)
-    elseif output.missing then
-      local parts={}
-      for _,missing in ipairs(output.missing) do parts[#parts+1]=missing.label.." ×"..missing.count end
-      pending[#pending+1]="for "..remaining.." I still need "..crafting.join(parts)..
-        (output.preparationBlocker and ("; preparing those ingredients stopped because "..output.preparationBlocker) or "")
-    elseif output.preparationBlocker then
-      pending[#pending+1]="for "..remaining.." I couldn't finish preparing the ingredients: "..output.preparationBlocker
-    elseif output.notice then
-      pending[#pending+1]="for "..remaining.." "..output.notice
-    else
-      pending[#pending+1]="I haven't finished "..remaining.." yet; I'll try again shortly"
-    end
-  end
-  local text={}
-  for _,place in ipairs(order) do
-    local list=places[place]
-    text[#text+1]="your "..crafting.join(list)..(#list==1 and " is" or " are").." in the "..place
-  end
-  for _,line in ipairs(pending) do text[#text+1]=line end
-  return table.concat(text,"; ").."."
-end
-
 -- Prepare observed missing recipe inputs through owned furnace/acquisition
 -- skills. They remain prerequisites of the same finished-output receipt.
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)

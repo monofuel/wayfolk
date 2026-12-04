@@ -145,7 +145,7 @@ check("chests.tools.items.compass..chests.tools.items.clock", "11")
 check("countItem('^compass$')..countItem('^clock$')..countItem('^torch$')", "004")
 check("memory.get('requests')[1].outputs[1].delivered..memory.get('requests')[1].outputs[2].delivered", "11")
 check("memory.get('__transfer')==nil", "true")
-check("said[#said]", "monofuel, your compass and clock are in the Tools chest at 3, 64, 1.")
+check("said[#said]", "monofuel, your compass and clock are in the chest at 3, 64, 1.")
 check("storage.reserved('compass')", "0")
 
 # Tag labels keep their material family.

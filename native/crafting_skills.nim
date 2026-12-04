@@ -64,9 +64,23 @@ proc shortId(id: string): string =
   ## Remove only the vanilla namespace, as the Lua observation adapters do.
   if id.startsWith("minecraft:"): id[10..^1] else: id
 
-proc itemLabel(id: string): string =
+proc itemLabel*(id: string): string =
   ## Use the item path in player-facing recipe ingredient descriptions.
   id.shortId.replace('_', ' ')
+
+proc quantityLabel*(id: string, count: int): string =
+  ## Describe the actual output quantity using ordinary Minecraft item names.
+  let label = itemLabel(id)
+  if label == "shears":
+    if count == 1: return "a pair of shears"
+    return $count & " pairs of shears"
+  if count == 1:
+    let article = if label.len > 0 and label[0] in {'a', 'e', 'i', 'o', 'u'}: "an " else: "a "
+    return article & label
+  let plural = if label.endsWith("shelf"): label[0..^2] & "ves"
+    elif label.endsWith("s") or label.endsWith("x") or label.endsWith("ch") or label.endsWith("sh"): label & "es"
+    else: label & "s"
+  $count & " " & plural
 
 proc canonicalCraftItem*(name: string, registry: Table[string, int32]): string =
   ## Prefer the exact item ID, accepting a plural only when its stem is unambiguous.

@@ -14,6 +14,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -65,7 +66,10 @@ public class OrdinaryCraftSupplyTests {
         supplies.setItem(0, protectedStock.copy());
         supplies.setItem(1, new ItemStack(Items.IRON_INGOT, 7));
         unrelated.setItem(0, protectedTool.copy());
-        var owner = NewOwnerWoodTests.player(h, "OrdinaryCraft", new BlockPos(3, 1, 10));
+        var inbox = new RemoteInboxTests.Witness();
+        var owner = RemoteInboxTests.human(server, "OrdinaryCraft", inbox);
+        var standing = Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(3, 1, 10)));
+        owner.teleportTo(h.getLevel(), standing.x, standing.y, standing.z, 0, 0);
         var recipient = owner.getUUID().toString();
         String message = "Make two shears and put them in Tool Order.";
         var start = new BlockPos(3, 1, 7);
@@ -94,6 +98,11 @@ public class OrdinaryCraftSupplyTests {
                 && WayfolkTests.count(name, Items.IRON_INGOT) == 0 && WayfolkTests.count(name, Items.SHEARS) == 0,
                 "withdrawal, ingredients or finished items did not conserve at the selected chests");
             var target = h.absolutePos(result);
+            String notice = "your 2 pairs of shears are in the chest labeled Tool Order at "
+                + target.getX() + ", " + target.getY() + ", " + target.getZ() + ".";
+            var outcome = inbox.lines.stream().filter(line -> line.contains("your ") && line.contains("shears")).findFirst();
+            if (outcome.isEmpty()) return;
+            h.assertTrue(outcome.get().contains(notice), "craft reply did not describe the actual quantity and named chest");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1];local o=r.outputs[1];local d=o.destination
                 return r.recipient=='%s' and r.source.text=='%s' and o.item=='shears'

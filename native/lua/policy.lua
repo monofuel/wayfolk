@@ -1269,13 +1269,7 @@ local function craftRequestJob(request)
     end
     ::nextOutput::
   end
-  local finished,delivered,blocker=true,false,nil
   for _,output in ipairs(request.outputs) do
-    if not output.unsupported and output.delivered<output.count then
-      finished=false
-      blocker=blocker or output.blocked
-    end
-    if output.delivered>0 then delivered=true end
     if output.unsupported and not output.gapRecorded then
       output.gapRecorded=true
       local gaps=memory.get("capability_requests") or {}
@@ -1286,14 +1280,14 @@ local function craftRequestJob(request)
       log("capability gap: cannot craft "..output.item.." because it "..output.unsupported)
     end
   end
-  if finished then
-    request.status,request.error=delivered and "done" or "unsupported",nil
+  local outcome,blocker,notice=nativeCraftOutcome(request.outputs,request.destination)
+  request.status,request.error=outcome,blocker
+  if outcome~="blocked" then
     request.skillNotice=crafting.completeSkill(request)
   else
-    request.status,request.error,request.retryAt,request.blockedAt="blocked",blocker or "unfinished",tick+6000,tick
+    request.retryAt,request.blockedAt=tick+6000,tick
     log("craft request blocked: "..tostring(request.error))
   end
-  local notice=goalSkills.craftNotice(request)
   if request.skillNotice then notice=notice.." "..request.skillNotice end
   if notice~=request.notice then
     request.notice=notice

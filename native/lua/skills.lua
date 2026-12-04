@@ -2412,17 +2412,8 @@ end
 
 crafting.canonical=nativeCanonicalCraftItem
 
-function crafting.label(item)
-  return (shortId(item):gsub("_"," "))
-end
-
-function crafting.quantity(item,count)
-  local name=crafting.label(item)
-  if count==1 then return (name:match("^[aeiou]") and "an " or "a ")..name end
-  if name:match("shelf$") then return count.." "..name:gsub("shelf$","shelves") end
-  if name:match("s$") or name:match("x$") or name:match("[cs]h$") then return count.." "..name.."es" end
-  return count.." "..name.."s"
-end
+crafting.label=nativeItemLabel
+crafting.quantity=nativeQuantityLabel
 
 function crafting.join(parts)
   if #parts<=1 then return parts[1] or "" end

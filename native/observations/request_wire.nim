@@ -7,9 +7,6 @@ import
   ./lua_lists
 
 type
-  RequestTarget = object
-    x, y, z: RequestCoordinate
-
   PlacedChest* = object
     x*, y*, z*: Option[int]
     placed*: Option[bool]

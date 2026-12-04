@@ -3,14 +3,19 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, storage_skills, structure_skills,
-  terrain_skills, tool_skills, tree_skills,
+  craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills,
+  storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, work_requests,
   observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
   discard L.getfield(idx, name)
   if L.kind(-1) == TSTRING: result = L.toString(-1)
+  L.pop()
+
+proc optionalTextField(L: PState, idx: cint, name: cstring): Option[string] =
+  ## Distinguish an omitted note from an explicitly recorded string.
+  if L.getfield(idx, name) == TSTRING: result = some(L.toString(-1))
   L.pop()
 
 proc intField(L: PState, idx: cint, name: cstring): Option[int] =
@@ -221,6 +226,54 @@ proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   let grouped = ingredients(L.readRecipe(1), L.toBool(2))
   L.pushJson(fromJson(toJson(grouped), JsonNode))
   1
+
+proc luaItemLabel(L: PState): cint {.cdecl.} =
+  ## Display a short Minecraft item ID in player chat.
+  L.pushstring(itemLabel(L.toString(1)))
+  1
+
+proc luaQuantityLabel(L: PState): cint {.cdecl.} =
+  ## Display the requested number of items without changing their IDs.
+  L.pushstring(quantityLabel(L.toString(1), L.toInt(2).int))
+  1
+
+proc craftOutputProgress(L: PState, index: cint): CraftOutputProgress =
+  ## Read confirmed transfers and blockers from the Lua request.
+  result = CraftOutputProgress(item: L.textField(index, "item"),
+    count: L.intField(index, "count").get(0), delivered: L.intField(index, "delivered").get(0),
+    blocked: L.optionalTextField(index, "blocked"), unsupported: L.optionalTextField(index, "unsupported"),
+    preparationBlocker: L.optionalTextField(index, "preparationBlocker"), notice: L.optionalTextField(index, "notice"))
+  if L.getfield(index, "destination") == TTABLE:
+    let point = L.absIndex(-1)
+    result.destination = some(RequestTarget(x: RequestCoordinate(L.numberField(point, "x")),
+      y: RequestCoordinate(L.numberField(point, "y")), z: RequestCoordinate(L.numberField(point, "z"))))
+  L.pop()
+  if L.getfield(index, "missing") == TTABLE:
+    let list = L.absIndex(-1)
+    var missing: seq[MissingIngredient]
+    var slot = 1
+    while L.geti(list, slot) == TTABLE:
+      missing.add MissingIngredient(label: L.textField(-1, "label"), count: L.intField(-1, "count").get(0))
+      L.pop()
+      inc slot
+    L.pop()
+    result.missing = some(missing)
+  L.pop()
+
+proc luaCraftOutcome(L: PState): cint {.cdecl.} =
+  ## Return the state and notice from the same observed output records.
+  var outputs: seq[CraftOutputProgress]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    outputs.add L.craftOutputProgress(L.absIndex(-1))
+    L.pop()
+    inc index
+  L.pop()
+  let outcome = craftOutcome(outputs, L.toString(2))
+  L.pushstring(outcome.status)
+  if outcome.blocker == "": L.pushnil() else: L.pushstring(outcome.blocker)
+  L.pushstring(outcome.notice)
+  3
 
 proc itemCounts(L: PState, idx: cint): Table[string, int] =
   ## Read observed only item counts from a Lua ledger.
@@ -707,6 +760,9 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeClearBody", luaClearBody)
   L.register("nativeClearSupport", luaClearSupport)
   L.register("nativeCraftIngredients", luaCraftIngredients)
+  L.register("nativeItemLabel", luaItemLabel)
+  L.register("nativeQuantityLabel", luaQuantityLabel)
+  L.register("nativeCraftOutcome", luaCraftOutcome)
   L.register("nativeCraftPlan", luaCraftPlan)
   L.register("nativeRequiredFuel", luaRequiredFuel)
   L.register("nativeRemainingHeat", luaRemainingHeat)

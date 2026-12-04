@@ -87,6 +87,16 @@ local withdrawal = nativeOrdinaryWithdrawals({{item='chest',slot=0,count=5,custo
   {item='chest',slot=3,count=10}},'chest',3)
 assert(#withdrawal==2 and withdrawal[1].slot==1 and withdrawal[1].count==1)
 assert(withdrawal[2].slot==2 and withdrawal[2].count==2)
+assert(nativeQuantityLabel('minecraft:shears',1)=='a pair of shears')
+assert(nativeQuantityLabel('minecraft:shears',2)=='2 pairs of shears')
+local result,blocker,outcome = nativeCraftOutcome({
+  {item='shears',count=2,delivered=2,destination={x=12,y=64,z=-9}},
+  {item='iron_pickaxe',count=1,delivered=0,blocked='missing ingredients',missing={{label='iron ingot',count=3}}},
+},'Tool Order')
+assert(result=='blocked' and blocker=='missing ingredients')
+assert(outcome=='your 2 pairs of shears are in the chest labeled Tool Order at 12, 64, -9; for an iron pickaxe I still need iron ingot ×3.')
+result,blocker,outcome = nativeCraftOutcome({{item='chest',count=1,delivered=1}})
+assert(result=='done' and blocker==nil and outcome:find('has no chest position',1,true))
 local state,notice,blocked,retry = nativeFinishFoodTurn(false,true,true,'the slot changed',3,1,820)
 assert(state=='parked' and notice:find('the slot changed',1,true) and blocked==820 and retry==1420)
 state,notice,blocked,retry = nativeFinishFoodTurn(true,false,true,'nil',3,1,820)
