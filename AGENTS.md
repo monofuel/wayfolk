@@ -67,6 +67,10 @@ paused development or authorize new gameplay orders.
   Mineflayer or dependencies on other Minecraft mods.
 - Put native logic in Nim under `native/`, keep Java a thin Minecraft/JNI
   bridge, and use `native/lua/` for skills and behavior.
+- Give each Lua file one clear responsibility. Use 500 lines as a review
+  trigger. If a file is already over that size, put new responsibilities in
+  their own named modules. Split existing large files one responsibility at a
+  time and preserve behavior.
 - Improve the harness, skills, prompts and memory; model training and provider
   changes are outside the project scope. Use `openai_leap` for model/speech
   calls and preserve configured routing. See [model configuration](docs/model-routing-and-traces.md).
