@@ -599,6 +599,31 @@ for (mode, reason) in [("unknown","cooking state is unknown"),("unlit","out of b
     check("memory.get('autopilot').plan[1].smelt.recoveryUntilAt==nil")
 echo "PASS furnace recovery refuses unknown, fuel-starved, stalled and expired observations without rewriting receipts"
 
+doAssert setPolicy("Pilot",PilotPolicy)==""
+discard lua("""
+crafting.canonical=function(item) return item end
+inspectInventory=function() return {items={{slot=1,item='iron_ingot',count=1,custom=false}}} end
+goTo=function() return true end
+interactBlock=function(action)
+  assert(action=='inspect','an inconsistent pending deposit must not start another transfer')
+  return {items={}}
+end
+local pending={item='raw_iron',direction='deposit',amount=1,before=1,field='inputDeposited'}
+local batch={position={x=1,y=64,z=0},input='raw_iron',fuel='coal',amount=1,
+  inputDeposited=0,fuelDeposited=0,fuelCount=1,collected=0,cookingTicks=200,pending=pending}
+memory.set('autopilot',{id=42,key='intent:autopilot:42',goal='Make one iron ingot',phase='paused',action='craft_items',
+  origin={x=0,y=64,z=0},index=1,plan={{item='iron_ingot',count=1,target=2,smelt=batch}}})
+autopilotControl('resume','')
+""")
+for _ in 0..<30:
+  step()
+  if lua("memory.get('autopilot').phase")=="blocked":break
+check("""
+local r=memory.get('autopilot');local batch=r.plan[1].smelt
+return r.id==42 and r.phase=='blocked' and r.detail:find('retained furnace supplies changed',1,true)~=nil
+  and batch.inputDeposited==0 and batch.fuelDeposited==0 and batch.pending.amount==1
+""")
+
 const ReplacementStubs="""
 local mode=memory.get('replacement_fixture')
 local made,extracted=nil,false

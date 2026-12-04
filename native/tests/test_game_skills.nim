@@ -43,6 +43,24 @@ assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=0},false)==8)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=8},false)==3)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=11},true)==1)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=11},false)==0)
+local player={input='raw_iron',fuel='coal',amount=9,inputDeposited=8,fuelDeposited=0,fuelCount=2,collected=0,cookingTicks=200}
+local observed={items={{slot=0,item='raw_iron',count=8,custom=false}}}
+local now=1796400000
+assert(nativeFurnaceDeadline(now,9,200)==now+110)
+local next=nativePlayerFurnaceStep(player,'iron_ingot',observed,now,{})
+assert(next.action=='input' and next.count==1 and next.problem=='')
+observed.items[1].count=7
+assert(nativePlayerFurnaceStep(player,'iron_ingot',observed,now,{}).problem:find('retained furnace supplies changed',1,true))
+assert(nativeRecoverPlayerFurnace({direction='deposit',amount=2,before=7},6).failure~='')
+assert(nativeRecoverPlayerFurnace({direction='deposit',amount=2,before=7},5).moved==2)
+player.inputDeposited,player.fuelDeposited,player.untilAt=9,2,now-1
+observed.items[1].count=9
+observed.cooking={lit=true,progress=8}
+local first=nativePlayerFurnaceStep(player,'iron_ingot',observed,now,{})
+assert(first.action=='wait' and not first.recoveryDeadline)
+observed.cooking.progress=9
+local second=nativePlayerFurnaceStep(player,'iron_ingot',observed,now+1,first.observation)
+assert(second.recoveryDeadline==now+111)
 local saplings=nativePlantingStock({oak_sapling={count=3},spruce_sapling={count=1},mangrove_propagule={count=2},
   birch_sapling={count=0},oak_log={count=64}},{spruce_sapling=6},'oak_sapling',{mangrove_propagule=true})
 assert(#saplings==3 and saplings[1].item=='spruce_sapling' and saplings[1].wanted==6

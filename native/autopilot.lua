@@ -873,6 +873,7 @@ local function smelt(r,step,depth)
     if not p then return false,why end
     local view,why=furnaceView(p)
     if not view then return false,why end
+    if type(view.items)~='table' then return false,'the owned furnace inventory is unavailable' end
     if #view.items>0 then return false,'the newly placed furnace already contains other supplies; they were left untouched' end
     batch={position=p,input=input,fuel=fuel,amount=n,fuelCount=fuelCount,inputDeposited=0,fuelDeposited=0,collected=0,cookingTicks=recipe.cooking_ticks}
     step.smelt=batch;save(r)
@@ -890,81 +891,47 @@ local function smelt(r,step,depth)
     local available,why=plainInventory()
     if not available then return false,why end
     local pending=batch.pending
-    local change=(available[pending.item] or 0)-pending.before
-    if pending.direction=='deposit' then change=-change end
-    if change==pending.amount then batch[pending.field]=batch[pending.field]+change;batch.pending=nil;save(r)
-    elseif change==0 then batch.pending=nil;save(r)
-    else return false,'the interrupted furnace transfer has an ambiguous item count; its receipt is retained' end
-  end
-  for _,input in ipairs({{item=batch.input,amount=batch.amount,field='inputDeposited',slot=0},
-      {item=batch.fuel,amount=batch.fuelCount,field='fuelDeposited',slot=1}}) do
-    while batch[input.field]<input.amount do
+    local recovered=nativeRecoverPlayerFurnace(pending,available[pending.item] or 0)
+    if recovered.failure~='' then return false,recovered.failure end
+    if recovered.inspectContainer then
       local view,why=furnaceView(p)
       if not view then return false,why end
-      for _,s in ipairs(view.items) do
-        local expected=s.slot==0 and batch.input or s.slot==1 and batch.fuel or step.item
-        if s.custom~=false or s.item~=expected then return false,'the owned furnace now contains unrecognized supplies; they were left untouched' end
+      local before=batch[pending.field]
+      batch[pending.field]=before+recovered.moved
+      local checked=nativePlayerFurnaceStep(batch,step.item,view,wallClock(),{},true)
+      if checked.problem~='' then
+        batch[pending.field]=before
+        return false,checked.problem
       end
-      local slot,why,available=goalSkills.plainSlot(input.item)
-      if not slot then return false,why end
-      local n=math.min(8,input.amount-batch[input.field],available)
-      local ok,why=transfer(input.item,'deposit',n,slot,input.slot,input.field)
-      if not ok then return false,why end
     end
+    batch.pending=nil;save(r)
   end
-  if not batch.cookStarted then
-    batch.cookStarted=wallClock()
-    batch.untilAt=batch.cookStarted+math.ceil((batch.amount*(batch.cookingTicks or 200)+400)/20)
-    save(r)
-  end
-  local progress,lastAdvance
+  local slots={input={item=batch.input,field='inputDeposited',slot=0},fuel={item=batch.fuel,field='fuelDeposited',slot=1}}
+  local progress={}
   while batch.collected<batch.amount do
+    if not batch.cookStarted and batch.inputDeposited==batch.amount and batch.fuelDeposited==batch.fuelCount then
+      batch.cookStarted=wallClock()
+      batch.untilAt=nativeFurnaceDeadline(batch.cookStarted,batch.amount,batch.cookingTicks)
+      save(r)
+    end
     local view,why=furnaceView(p)
     if not view then return false,why end
-    local counts={}
-    local expected={[0]=batch.input,[1]=batch.fuel,[2]=step.item}
-    for _,slot in ipairs(view.items) do
-      if slot.custom~=false or slot.item~=expected[slot.slot] or slot.count<1 then
-        return false,'the owned furnace now contains unrecognized supplies; they were left untouched'
-      end
-      counts[slot.slot]=slot.count
-    end
-    local output=counts[2]
-    if (counts[0] or 0)+(output or 0)+batch.collected~=batch.amount or (counts[1] or 0)>batch.fuelDeposited then
-      return false,'the retained furnace supplies changed; they were left untouched'
-    end
-    if output then
-      local ok,why=transfer(step.item,'withdraw',output,2,nil,'collected')
+    local next=nativePlayerFurnaceStep(batch,step.item,view,wallClock(),progress)
+    if next.problem~='' then return false,next.problem end
+    local input=slots[next.action]
+    if input then
+      local slot,why,available=goalSkills.plainSlot(input.item)
+      if not slot then return false,why end
+      local ok,why=transfer(input.item,'deposit',math.min(next.count,available),slot,input.slot,input.field)
       if not ok then return false,why end
-      progress=nil
+    elseif next.action=='collect' then
+      local ok,why=transfer(step.item,'withdraw',next.count,2,nil,'collected')
+      if not ok then return false,why end
     else
-      local now=wallClock()
-      if now>batch.untilAt then
-        if batch.recoveryUntilAt and now>=batch.recoveryUntilAt then
-          return false,'the furnace reached its recovery time limit; retained inputs were not replaced'
-        end
-        local cooking=view.cooking
-        if not cooking or type(cooking.lit)~='boolean' or type(cooking.progress)~='number' then
-          return false,'the furnace cooking state is unknown; retained inputs were not replaced'
-        end
-        if not cooking.lit and not counts[1] then
-          return false,'the furnace is out of burning fuel; retained inputs were not replaced'
-        end
-        -- A flame alone does not prove the original recipe is progressing.
-        -- Preserve the original clock and allow one bounded recovery only
-        -- after two fresh menu observations show actual cooking progress.
-        if progress==nil or cooking.lit and cooking.progress>progress then
-          if progress~=nil and not batch.recoveryUntilAt then
-            batch.recoveryUntilAt=now+math.ceil(((batch.amount-batch.collected)*(batch.cookingTicks or 200)+400)/20)
-            save(r)
-          end
-          progress,lastAdvance=cooking.progress,now
-        elseif now-lastAdvance>=5 then
-          return false,'the furnace is not showing cooking progress; retained inputs were not replaced'
-        end
-      end
+      if next.recoveryDeadline then batch.recoveryUntilAt=next.recoveryDeadline;save(r) end
       phase(r,'working','Smelting the supplies for your original goal: '..batch.collected..' / '..batch.amount..' confirmed.');waitTicks(20)
     end
+    progress=next.observation
   end
   return true
 end

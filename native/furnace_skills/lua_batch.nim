@@ -3,7 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields],
-  ./batch
+  ./[batch, player_batch]
 
 proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
   FurnaceBatch(input: L.textField(index, "input"), output: L.textField(index, "output"),
@@ -36,20 +36,58 @@ proc luaHeldSmeltingStock(L: PState): cint {.cdecl.} =
   L.pushinteger(held)
   1
 
-proc luaReadFieldFurnace(L: PState): cint {.cdecl.} =
-  if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
-    L.pushRecord(FieldFurnaceRead(problem: "the field furnace inventory is unavailable"))
-    return 1
-  var stacks: seq[FurnaceStack]
+proc furnaceStacks(L: PState, tableIndex: cint): seq[FurnaceStack] =
   var index = 1
-  while L.geti(2, index) == TTABLE:
+  while L.geti(tableIndex, index) == TTABLE:
     let row = L.gettop()
-    stacks.add FurnaceStack(item: L.textField(row, "item"), slot: L.intField(row, "slot").get(-1),
+    result.add FurnaceStack(item: L.textField(row, "item"), slot: L.intField(row, "slot").get(-1),
       count: L.intField(row, "count").get(0), ordinary: L.provenFalse(row, "custom"))
     L.pop()
     inc index
   L.pop()
-  L.pushRecord(readFieldFurnace(L.furnaceBatch(1), stacks))
+
+proc luaReadFieldFurnace(L: PState): cint {.cdecl.} =
+  if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
+    L.pushRecord(FieldFurnaceRead(problem: "the field furnace inventory is unavailable"))
+    return 1
+  L.pushRecord(readFieldFurnace(L.furnaceBatch(1), L.furnaceStacks(2)))
+  1
+
+proc epochField(L: PState, index: cint; key: cstring): Option[int64] =
+  if L.getfield(index, key) == TNUMBER: result = some(L.toNumber(-1).int64)
+  L.pop()
+
+proc luaPlayerFurnaceStep(L: PState): cint {.cdecl.} =
+  let state = PlayerFurnaceBatch(input: L.textField(1, "input"), fuel: L.textField(1, "fuel"), output: L.toString(2),
+    amount: L.intField(1, "amount").get(0), fuelCount: L.intField(1, "fuelCount").get(0),
+    inputDeposited: L.intField(1, "inputDeposited").get(0), fuelDeposited: L.intField(1, "fuelDeposited").get(0),
+    collected: L.intField(1, "collected").get(0), cookingTicks: L.intField(1, "cookingTicks").get(200),
+    deadline: L.epochField(1, "untilAt"), recoveryDeadline: L.epochField(1, "recoveryUntilAt"))
+  let last = CookingObservation(progress: L.intField(5, "progress"), advancedAt: L.epochField(5, "advancedAt"))
+  var cooking: Option[FurnaceProgress]
+  if L.getfield(3, "cooking") == TTABLE:
+    let row = L.gettop()
+    let progress = L.intField(row, "progress")
+    if L.getfield(row, "lit") == TBOOLEAN and progress.isSome:
+      cooking = some(FurnaceProgress(lit: L.toBool(-1), value: progress.get()))
+    L.pop()
+  L.pop()
+  if L.getfield(3, "items") != TTABLE:
+    L.pop()
+    L.pushRecord(PlayerFurnaceStep(problem: "the owned furnace inventory is unavailable"))
+    return 1
+  let stacks = L.furnaceStacks(L.gettop())
+  L.pop()
+  L.pushRecord(playerFurnaceStep(state, stacks, cooking, last, L.toNumber(4).int64, L.toBool(6)))
+  1
+
+proc luaFurnaceDeadline(L: PState): cint {.cdecl.} =
+  L.pushinteger(cookingDeadline(L.toNumber(1).int64, L.toInt(2).int, L.toInt(3, 200).int))
+  1
+
+proc luaRecoverPlayerFurnace(L: PState): cint {.cdecl.} =
+  L.pushRecord(recoverExactFurnaceTransfer(L.textField(1, "direction"), L.intField(1, "amount").get(0),
+    L.intField(1, "before").get(0), L.toInt(2).int))
   1
 
 proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
@@ -78,3 +116,6 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
   L.register("nativeReadFieldFurnace", luaReadFieldFurnace)
   L.register("nativeConfirmFurnaceTransfer", luaConfirmFurnaceTransfer)
+  L.register("nativePlayerFurnaceStep", luaPlayerFurnaceStep)
+  L.register("nativeFurnaceDeadline", luaFurnaceDeadline)
+  L.register("nativeRecoverPlayerFurnace", luaRecoverPlayerFurnace)
