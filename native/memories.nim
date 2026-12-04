@@ -456,26 +456,26 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     if scope != requested: saved.note = some("taught in private chat, so saved privately for this player only")
     result = MemoryReply(operation: rememberFact, saved: saved)
 
-proc locate*(directory, folk, actor: string, privateChannel: bool, name: string): JsonNode =
+proc locate*(directory, folk, actor: string, privateChannel: bool, name: string): PlaceLookup =
   ## Resolve a named place from taught facts visible in this channel, using
   ## only the game thread's cached store; it never reads files. Returns the
   ## location, or an object with `reason` "unknown", "no coordinates",
   ## "ambiguous", "pending" (store still loading) or "unavailable"; it never
   ## guesses a nearby or similar place.
-  if directory.len==0 or not mailboxOpen: return %*{"ok":false,"reason":"unavailable"}
+  if directory.len==0 or not mailboxOpen: return PlaceLookup(ok: false, reason: plUnavailable)
   if folk.len notin 1..64 or not folk.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
     raise newException(ValueError,"invalid bot identity")
   let wanted=placeWords(name)
-  if wanted.len==0 or name.len>128: return %*{"ok":false,"reason":"unknown"}
+  if wanted.len==0 or name.len>128: return PlaceLookup(ok: false, reason: plUnknown)
   poll()
   let path=directory / (folk & ".json")
   if path notin cachedStores:
     if path notin requestedStores:
       requestedStores.incl path
       loads.send(path)
-    return %*{"ok":false,"reason":"pending"}
+    return PlaceLookup(ok: false, reason: plPending)
   let store=cachedStores[path]
-  if store.isNone: return %*{"ok":false,"reason":"unavailable"}
+  if store.isNone: return PlaceLookup(ok: false, reason: plUnavailable)
   var matches: seq[tuple[position:Position,key,scope:string]]
   var unlocated=false
   for fact in store.get().facts:
@@ -495,7 +495,7 @@ proc locate*(directory, folk, actor: string, privateChannel: bool, name: string)
     if not duplicate: matches.add (point,fact.key,fact.scope)
   if matches.len==1:
     let match=matches[0]
-    result= %*{"ok":true,"x":match.position.x,"y":match.position.y,"z":match.position.z,"key":match.key,"scope":match.scope}
-  elif matches.len>1: result= %*{"ok":false,"reason":"ambiguous"}
-  elif unlocated: result= %*{"ok":false,"reason":"no coordinates"}
-  else: result= %*{"ok":false,"reason":"unknown"}
+    result = PlaceLookup(ok: true, position: match.position, key: match.key, scope: match.scope)
+  elif matches.len > 1: result = PlaceLookup(ok: false, reason: plAmbiguous)
+  elif unlocated: result = PlaceLookup(ok: false, reason: plUnlocated)
+  else: result = PlaceLookup(ok: false, reason: plUnknown)

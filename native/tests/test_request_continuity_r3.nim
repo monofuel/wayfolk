@@ -3,7 +3,7 @@
 import
   std/[json, monotimes, net, os, strutils, times],
   jsony,
-  folks, memories
+  folks, memories, memory_tool_wire
 
 const
   Alice = "00000000-0000-0000-0000-00000000000a"
@@ -37,7 +37,7 @@ proc rejected(directory, actor, message: string, arguments: JsonNode, expected: 
     doAssert expected in error.msg, error.msg
   doAssert (if fileExists(path): readFile(path) else: "") == before, message
 
-proc located(directory, actor, name: string, private = false): JsonNode =
+proc located(directory, actor, name: string, private = false): PlaceLookup =
   ## Resolve a place from a freshly loaded cache.
   memories.service(directory, "")
   memories.poll()
@@ -106,9 +106,9 @@ proc provenance() =
   doAssert stash["location"]["x"].getFloat == -37.860667414165
   rejected(directory, Alice, "remember my secret den",
     %*{"key": "secret_den", "value": "secret den at 1 2 3", "scope": "private"}, "did not state", private = true)
-  doAssert located(directory, Alice, "secret stash", true)["ok"].getBool
-  doAssert located(directory, Alice, "secret stash")["reason"].getStr == "unknown"
-  doAssert located(directory, Bob, "secret stash", true)["reason"].getStr == "unknown"
+  doAssert located(directory, Alice, "secret stash", true).ok
+  doAssert located(directory, Alice, "secret stash").reason == plUnknown
+  doAssert located(directory, Bob, "secret stash", true).reason == plUnknown
 
   # Duplicates: a correction updates one record; another player's different
   # mine entrance makes the name ambiguous instead of guessed.
@@ -118,19 +118,19 @@ proc provenance() =
   for fact in parseJson(readFile(directory / "Probe.json"))["facts"]:
     if fact["key"].getStr.toLowerAscii == "mine_entrance": inc count
   doAssert count == 1
-  doAssert located(directory, Bob, "the mine entrance")["x"].getFloat == -37.5
+  doAssert located(directory, Bob, "the mine entrance").position.x == -37.5
   discard remember(directory, Bob, "remember the mine entrance is at 200 40 200",
     %*{"key": "mine_entrance", "value": "mine entrance at 200 40 200", "scope": "shared"})
-  doAssert located(directory, Bob, "mine entrance")["reason"].getStr == "ambiguous"
-  doAssert located(directory, Alice, "vault")["reason"].getStr == "no coordinates"
-  doAssert located(directory, Alice, "old well")["reason"].getStr == "unknown"
+  doAssert located(directory, Bob, "mine entrance").reason == plAmbiguous
+  doAssert located(directory, Alice, "vault").reason == plUnlocated
+  doAssert located(directory, Alice, "old well").reason == plUnknown
 
   # Legacy value-text coordinates still resolve as before.
   let legacy = root / "legacy"
   createDir(legacy)
   writeFile(legacy / "Probe.json", $(%*{"schema": 1, "facts": [
     {"key": "tower", "value": "tower at 10 80 10.", "scope": "shared", "owner": Alice, "source": "monofuel"}]}))
-  doAssert located(legacy, Bob, "tower")["y"].getFloat == 80.0
+  doAssert located(legacy, Bob, "tower").position.y == 80.0
 
 proc fakeModel() {.thread.} =
   ## Model that first invents coordinates, then corrects after the tool error;

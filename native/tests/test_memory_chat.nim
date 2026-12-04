@@ -1,7 +1,8 @@
 import
   std/[json, monotimes, net, os, strutils, times],
   jsony,
-  folks, memories
+  bridge, folks, memories, memory_tool_wire,
+  policy as policyVm
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -130,6 +131,30 @@ proc receiveReply(expected:string) =
   doAssert not response.isError,response.text
   doAssert response.text==expected,response.text
 
+proc verifyPrivatePlaceBridge() =
+  ## Read the stored private coordinates through the actual Lua lookup boundary.
+  var
+    worldBytes = newSeq[byte](WorldBufferSize)
+    actionBytes = newSeq[byte](ActionBufferSize)
+  let
+    world = cast[Buffer](worldBytes[0].addr)
+    actions = cast[Buffer](actionBytes[0].addr)
+  world.write(HeaderFolkCount, 1'i32)
+  world.write(folkSlot(0) + FolkEntityId, 7'i32)
+  world.write(folkSlot(0) + FolkPosY, 64.0)
+  policyVm.start("")
+  defer: policyVm.shutdown()
+  policyVm.addFolk("Wayfarer", 7)
+  doAssert policyVm.setPolicy("Wayfarer", "function update() end") == ""
+  policyVm.tick(world, actions)
+  doAssert policyVm.evalLua("Wayfarer",
+    "local p=recallLocation('hidden stash','" & Alice & "',true); " &
+    "return p and p.ok and p.x==10.5 and p.y==64 and p.z==-3.5 and p.key=='hidden stash' and p.scope=='private'") ==
+    "true"
+  doAssert policyVm.evalLua("Wayfarer",
+    "local p,why=recallLocation('hidden stash','" & Bob & "',true); return p==nil and why=='unknown'") ==
+    "true"
+
 proc main() =
   ## Verify actual persistence gates model acknowledgements on a worker thread.
   ports.open()
@@ -175,9 +200,10 @@ proc main() =
   # Later location-dependent work resolves the place only for its owner in private.
   memories.poll()
   let located=memories.locate(directory/"facts","Wayfarer",Alice,true,"hidden stash")
-  doAssert located["ok"].getBool and located["scope"].getStr=="private" and located["x"].getFloat==10.5,$located
-  doAssert memories.locate(directory/"facts","Wayfarer",Alice,false,"hidden stash")["reason"].getStr=="unknown"
-  doAssert memories.locate(directory/"facts","Wayfarer",Bob,true,"hidden stash")["reason"].getStr=="unknown"
+  doAssert located.ok and located.scope == "private" and located.position.x == 10.5
+  doAssert memories.locate(directory/"facts","Wayfarer",Alice,false,"hidden stash").reason == plUnknown
+  doAssert memories.locate(directory/"facts","Wayfarer",Bob,true,"hidden stash").reason == plUnknown
+  verifyPrivatePlaceBridge()
   recallAs(Bob,"Bob",true)
   receiveReply("I only know where the supplies are.")
   recallAs(Alice,"Alice",false)

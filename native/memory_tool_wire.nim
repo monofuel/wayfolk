@@ -14,6 +14,21 @@ type
     source*: string
     observedTick*: Option[int64]
 
+  PlaceLookupFailure* = enum
+    plUnknown = "unknown"
+    plUnlocated = "no coordinates"
+    plAmbiguous = "ambiguous"
+    plPending = "pending"
+    plUnavailable = "unavailable"
+
+  PlaceLookup* = object
+    case ok*: bool
+    of true:
+      position*: Position
+      key*, scope*: string
+    of false:
+      reason*: PlaceLookupFailure
+
   HereInput = distinct Option[bool]
 
   RecallInput = object

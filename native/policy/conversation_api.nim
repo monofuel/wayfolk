@@ -3,7 +3,7 @@
 import
   std/[json, locks, monotimes, options, strutils, tables],
   jsony,
-  ../[game_actions, lua53, lua_values, memories, ownership, policy_state, remoteplan],
+  ../[game_actions, lua53, lua_values, memories, memory_tool_wire, ownership, policy_state, remoteplan],
   ../folks as conversation,
   ./[actors, game_view, logging, world_queries]
 
@@ -195,17 +195,26 @@ proc luaRecallLocation(L: PState): cint {.cdecl.} =
   ## "unknown", "no coordinates", "ambiguous", "pending" or "unavailable".
   if L.toString(1).len > 128 or L.toString(2).len > 64:
     raise newException(ValueError, "location lookup exceeds size limit")
-  var found: JsonNode
+  var found: PlaceLookup
   try:
     found = memories.locate(memories.factsDirectory, cur.name, L.toString(2), L.toBool(3), L.toString(1))
   except CatchableError as error:
     log(cur.name & ": remembered location lookup failed: " & error.msg)
-    found = %*{"ok": false, "reason": "unavailable"}
-  if found{"ok"}.getBool:
-    L.pushJson(found)
+    found = PlaceLookup(ok: false, reason: plUnavailable)
+  if found.ok:
+    L.createtable(0, 6)
+    L.pushbool(true)
+    L.setfield(-2, "ok")
+    for (axis, value) in [("x", found.position.x), ("y", found.position.y), ("z", found.position.z)]:
+      L.pushnumber(value)
+      L.setfield(-2, axis.cstring)
+    L.pushstring(found.key)
+    L.setfield(-2, "key")
+    L.pushstring(found.scope)
+    L.setfield(-2, "scope")
     return 1
   L.pushnil()
-  L.pushstring(found{"reason"}.getStr)
+  L.pushstring($found.reason)
   2
 
 proc deliverAgentTurn*(turn: conversation.StorageTurn) =
