@@ -1,8 +1,9 @@
 ## Inspect the actual crop, light and soil cells of a retained wheat plot.
 
 import
-  std/tables,
+  std/[options, tables],
   ../terrain_skills,
+  ../observations/wheat_read,
   ../structure_skills/survey
 
 type
@@ -18,11 +19,34 @@ type
     wheat*, missing*: int
     observed*, newSite*, lit*, occupied*: bool
 
+  WheatCropCounts* = object
+    ok*: bool
+    mature*, empty*: int
+    error*: Option[string]
+
 const WheatSoils = ["grass_block", "dirt", "farmland"]
 const FarmVegetation = ["grass", "fern", "tall_grass", "large_fern", "snow"]
 
 proc farmSoil*(name: string): bool =
   name in WheatSoils
+
+proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
+  ## Preserve an unavailable plot or unknown maturity rather than acting on a partial count.
+  if not observed.ok or observed.cells.isNone:
+    return WheatCropCounts(error: observed.error)
+  let cells = observed.cells.get()
+  if cells.len == 0:
+    return WheatCropCounts(error: some("Minecraft returned no crop observations"))
+  for cell in cells:
+    case cell.`block`
+    of "wheat":
+      if cell.age.isNone or cell.maxAge.isNone:
+        return WheatCropCounts(error: some("Minecraft did not report the crop's age"))
+      if cell.age.get() == cell.maxAge.get(): inc result.mature
+    of "air", "snow": inc result.empty
+    of "": return WheatCropCounts(error: some("Minecraft did not report a crop block"))
+    else: discard
+  result.ok = true
 
 proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
   ## Keep observed wheat and torch separate from work needed at the original footprint.

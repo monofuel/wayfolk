@@ -4,7 +4,7 @@ import
   std/[options, strutils, tables],
   jsony,
   ../wire_fields,
-  ../observations/[entities, recipes, villagers],
+  ../observations/[entities, recipes, villagers, wheat_read],
   ./[block_answers, spatial_wire]
 
 export spatial_wire
@@ -12,7 +12,7 @@ export spatial_wire
 type
   WorldReplyKind* = enum
     wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe,
-    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName, wrBlockScan
+    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName, wrBlockScan, wrWheatPlot
 
   PathNode = object
     x, y, z: Option[float64]
@@ -66,6 +66,7 @@ type
     of wrAttack: attack*: AttackRead
     of wrName: name*: NameRead
     of wrBlockScan: scan*: BlockScan
+    of wrWheatPlot: wheat*: WheatPlotRead
 
 proc answerKind*(query: string): WorldReplyKind =
   ## Identify observations with fixed server and client reply fields.
@@ -74,6 +75,7 @@ proc answerKind*(query: string): WorldReplyKind =
   of "inventory": wrInventory
   of "craftIngredients": wrIngredients
   of "chestDestinations": wrDestinations
+  of "wheatPlot": wrWheatPlot
   of "inspect", "interact": wrBlock
   of "craft": wrCraft
   of "recipe": wrRecipe
@@ -99,6 +101,7 @@ proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   of wrInventory: WorldReply(kind: wrInventory, inventory: fromJson(encoded, InventoryAnswer))
   of wrIngredients: WorldReply(kind: wrIngredients, ingredients: fromJson(encoded, IngredientAnswer))
   of wrDestinations: WorldReply(kind: wrDestinations, destinations: fromJson(encoded, DestinationAnswer))
+  of wrWheatPlot: WorldReply(kind: wrWheatPlot, wheat: fromJson(encoded, WheatPlotRead))
   of wrBlock: WorldReply(kind: wrBlock, blockAnswer: fromJson(encoded, BlockAnswer))
   of wrCraft: WorldReply(kind: wrCraft, craft: fromJson(encoded, CraftAnswer))
   of wrRecipe: WorldReply(kind: wrRecipe, recipe: decodeRecipeRead(encoded))
@@ -147,6 +150,7 @@ proc worldReplyWire*(reply: WorldReply): string =
   of wrInventory: toJson(reply.inventory)
   of wrIngredients: toJson(reply.ingredients)
   of wrDestinations: toJson(reply.destinations)
+  of wrWheatPlot: toJson(reply.wheat)
   of wrBlock: toJson(reply.blockAnswer)
   of wrCraft: toJson(reply.craft)
   of wrRecipe: toJson(reply.recipe)

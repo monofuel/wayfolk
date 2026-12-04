@@ -356,14 +356,9 @@ local function observeWheat()
   local mature, empty = 0, 0
   for _, plot in ipairs(farmPlots()) do
     if plot.state ~= "reserved" then
-      for x = plot.x0, plot.x1 do
-        for z = plot.z0, plot.z1 do
-          local crop = inspectBlock(x, plot.floorY + 1, z)
-          if not crop then return nil end
-          if crop.block == "wheat" and crop.age == crop.maxAge then mature = mature + 1
-          elseif crop.block == "air" or crop.block == "snow" then empty = empty + 1 end
-        end
-      end
+      local counts=inspectWheatPlot(plot)
+      if not counts then return nil end
+      mature,empty=mature+counts.mature,empty+counts.empty
     end
   end
   return mature, empty

@@ -1219,6 +1219,19 @@ function inspectBlock(x,y,z,id)
   return worldResult(query.inspect(x,y,z,id))
 end
 
+function inspectWheatPlot(plot)
+  local mature,empty=0,0
+  local y=plot.floorY+1
+  for x=plot.x0,plot.x1,16 do
+    for z=plot.z0,plot.z1,16 do
+      local counts,why=worldResult(query.wheatPlot(x,math.min(x+15,plot.x1),y,z,math.min(z+15,plot.z1)))
+      if not counts then return nil,why end
+      mature,empty=mature+counts.mature,empty+counts.empty
+    end
+  end
+  return {mature=mature,empty=empty}
+end
+
 function minecraftPath(x,z,radius,avoid,targetY,avoidSupport)
   if not query.path then return nil,"Minecraft pathfinding needs the updated bridge" end
   return worldResult(query.path({x=x,z=z,radius=radius,avoid=avoid,targetY=targetY,avoidSupport=avoidSupport}))

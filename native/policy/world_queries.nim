@@ -95,6 +95,13 @@ proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   ## Request read-only ordinary ingredient stock from loaded chests in this level.
   L.enqueueInteraction("craftIngredients", QueryPayload(shape: emptyPayload))
 
+proc luaWheatPlot(L: PState): cint {.cdecl.} =
+  ## Read crop states for one page of a retained plot without moving the player.
+  let wheat = WheatPlotReadRequest(x0: L.toInt(1).int, x1: L.toInt(2).int, y: L.toInt(3).int,
+    z0: L.toInt(4).int, z1: L.toInt(5).int)
+  L.enqueueInteraction("wheatPlot", QueryPayload(shape: observationRead,
+    observation: ObservationQuery(kind: oqWheatPlot, wheat: wheat)))
+
 proc luaSurvival(L:PState):cint {.cdecl.} =
   ## Observe actual equipment, food, health and nearby hostile mobs.
   L.enqueueInteraction("survival", QueryPayload(shape: noPayload))
@@ -207,6 +214,7 @@ proc registerQueries*(L: PState) =
   L.setFn("inspect", luaInspect)
   L.setFn("chestDestinations", luaChestDestinations)
   L.setFn("craftIngredients", luaCraftIngredients)
+  L.setFn("wheatPlot", luaWheatPlot)
   L.setFn("interact", luaInteract)
   L.setFn("exactReady", luaExactReady)
   L.setFn("recipe", luaRecipe)

@@ -4,6 +4,7 @@ import
   std/[json, options, strutils],
   jsony,
   ../[lua53, lua_fields],
+  ../farm_skills/wheat,
   ../observations/recipe_lua,
   query_answers
 
@@ -24,6 +25,7 @@ proc pushWorldReply*(L: PState, reply: WorldReply) =
   of wrInventory: L.pushRecord(reply.inventory)
   of wrIngredients: L.pushRecord(reply.ingredients)
   of wrDestinations: L.pushRecord(reply.destinations)
+  of wrWheatPlot: L.pushRecord(cropCounts(reply.wheat))
   of wrBlock: L.pushRecord(reply.blockAnswer)
   of wrCraft: L.pushRecord(reply.craft)
   of wrRecipe: L.pushRecipeRead(reply.recipe)

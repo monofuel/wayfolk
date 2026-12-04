@@ -18,11 +18,12 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-@GameTestHolder("wayfolk_farm_capacity")
+// Run on its own so the stocked and depleted phases see only this world's wheat.
+@GameTestHolder("wayfolk_farm_route")
 @PrefixGameTestTemplate(false)
 public class FarmRouteUpkeepTests {
     @GameTest(template = "empty64x16", timeoutTicks = 4800, batch = "farm_outbound_stock")
-    public static void returnsFromTimberObservationToReplantAndSupplyWheat(GameTestHelper h) throws Exception {
+    public static void returnsFromDistantStorageToReplantAndSupplyWheat(GameTestHelper h) throws Exception {
         var server = h.getLevel().getServer();
         server.setDifficulty(Difficulty.PEACEFUL, true);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
@@ -50,15 +51,21 @@ public class FarmRouteUpkeepTests {
         chest.setItem(6, new ItemStack(Items.WHEAT, 64));
         var field = h.absolutePos(new BlockPos(7, 1, 7));
         String policy = Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
-        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), policy + "\n" + """
+        String name = WayfolkTests.spawn(h, new BlockPos(44, 1, 7), policy + "\n" + """
             bestTool=function() return {item='iron_axe'} end
             tools.upkeepNeeds=function() return {},'healthy fixture tools' end
             survival.needsSupplies=function() return false end
             farmExpansionDue=function() return false end
             jobs.register('farm_route',function(payload)
+              local x,z=me.x,me.z
+              if payload.pass==1 then
+                local unseen,why=inspectWheatPlot({x0=200000,x1=200000,z0=200000,z1=200000,floorY=math.floor(me.y)-1})
+                assert(not unseen and why=='part of the wheat plot is in an unloaded chunk',
+                  'unloaded crop observation fabricated an empty plot')
+              end
               local logs,choice,why=observeBaseWork()
               assert(choice=='farm',tostring(choice)..': '..tostring(why))
-              assert(distanceTo(%d.5,%d.5)>24,'no ordinary outbound timber approach')
+              assert(distanceTo(x,z)<0.5,'the loaded inventory census walked to a chest')
               local ok,error=runChore(choice, logs)
               assert(ok,error)
               memory.set('farm_route_completed',payload.pass)
@@ -66,7 +73,7 @@ public class FarmRouteUpkeepTests {
             end)
             function update() tasks.step() end
             function on_task_done(_,ok,result) if not ok then memory.set('farm_route_failure',tostring(result)) end end
-            """.formatted(field.getX(), field.getZ()));
+            """);
         var folk = Folks.get(name);
         var retained = new ItemStack(Items.PAPER, 1);
         retained.setHoverName(Component.literal("Retained player note"));
@@ -76,10 +83,8 @@ public class FarmRouteUpkeepTests {
         h.onEachTick(() -> {
             if (WayfolkTests.lua(name, "tick").startsWith("error:")) return;
             if (!started[0]) {
-                var at = h.absolutePos(timber);
                 var oven = h.absolutePos(furnace);
                 String setup = WayfolkTests.chestRegistration(h, "food", timber)
-                    + "storage.registerShared({x=" + at.getX() + ",y=" + at.getY() + ",z=" + at.getZ() + "},'authorized supplies');"
                     + "memory.set('storage_labeled',true);memory.set('storage_label_style','wall');memory.set('drop_off',{state='complete'});"
                     + "memory.set('settlement',{schema=1,buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}});"
                     + "memory.set('farm',{x0=" + field.getX() + ",x1=" + (field.getX() + 2) + ",z0=" + field.getZ() + ",z1=" + field.getZ() + ",floorY=" + (field.getY() - 1) + "});"
@@ -91,6 +96,8 @@ public class FarmRouteUpkeepTests {
             String failure = WayfolkTests.lua(name, "memory.get('farm_route_failure')");
             h.assertTrue("nil".equals(failure), "farm route failed: " + failure);
             if (!consumed[0] && "true".equals(WayfolkTests.lua(name, "memory.get('farm_route_completed')==1 and not tasks.current()"))) {
+                h.assertTrue(folk.blockPosition().distSqr(field) < 25,
+                    "the bot did not return from distant storage to the farm");
                 h.assertBlockPresent(Blocks.WHEAT, gap);
                 h.assertTrue(WayfolkTests.count(name, Items.WHEAT_SEEDS) == 7, "the empty cell did not use exactly one seed");
                 h.assertTrue(h.getBlockState(new BlockPos(7, 1, 7)).equals(ripe)
@@ -116,7 +123,7 @@ public class FarmRouteUpkeepTests {
             h.assertTrue(WayfolkTests.stored(h, timber, Items.OAK_LOG) == 64 && WayfolkTests.stored(h, timber, Items.CHARCOAL) == 8,
                 "farm work altered unrelated stock");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s -> ItemStack.isSameItemSameTags(s, retained)), "named personal item moved");
-            System.out.println("PASS farm work after timber travel: one stocked replant, then two fresh wheat stored with all three crops planted.");
+            System.out.println("PASS no stock survey travel; returned from distant storage to replant, then stocked two fresh wheat.");
             WayfolkTests.despawn(h, name);
         });
     }
