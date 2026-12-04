@@ -31,6 +31,7 @@ var hideCarried = false
 let scenario = if paramCount() > 0: paramStr(1) else: "returned"
 
 proc snapshot() =
+  ## Publish the next snapshot with the fixture's selected custody count.
   inc tick
   world.write(HeaderTick, tick)
   let slot = folkSlot(0) + FolkInventory + 7 * 8
@@ -39,13 +40,16 @@ proc snapshot() =
   policy.tick(world, actions)
 
 proc lua(code: string): string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
 
 proc stack(slot, count: int): JsonNode =
+  ## Describe one ordinary bread stack using the host inventory shape.
   %*{"slot":slot,"item":"bread","count":count,"maxCount":64,"custom":false,"food":true}
 
 proc answer(q: QueryReq) =
+  ## Execute the simulated exact transfer or return an observed fixture inventory.
   case q.kind
   of "inventory":
     let items = if carried > 0: @[stack(7, carried)] else: newSeq[JsonNode]()
@@ -84,6 +88,7 @@ proc answer(q: QueryReq) =
   else: doAssert false, q.kind
 
 proc drain() =
+  ## Deliver the same bounded number of host results allowed after a snapshot.
   # Match Queries.answerPending's bounded drain, after the snapshot.
   for _ in 1..2:
     if pendingQueries() > 0: answer(takeQuery())

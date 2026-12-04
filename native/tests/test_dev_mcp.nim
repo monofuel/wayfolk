@@ -14,15 +14,18 @@ let url = "http://127.0.0.1:" & $port & "/mcp"
 var sequence = 0
 
 proc rpcBody(name: string, args: JsonNode): string =
+  ## Encode one JSON-RPC request with a unique fixture correlation ID.
   inc sequence
   $(%*{"jsonrpc":"2.0","id":"test-" & $sequence,"method":name,"params":args})
 
 proc rpc(name: string, args: JsonNode): JsonNode =
+  ## Call the fixture's loopback MCP service and decode its actual reply.
   let response = curl.post(url, headers = @[("Content-Type","application/json")], body = rpcBody(name,args), timeout = 15)
   doAssert response.code == 200, response.body
   parseJson(response.body)
 
 proc call(name: string, args: JsonNode): JsonNode =
+  ## Extract the tool result only after checking that the MCP call succeeded.
   let response = rpc("tools/call", %*{"name":name,"arguments":args})
   doAssert not response.hasKey("error"), $response
   let resultNode = response["result"]

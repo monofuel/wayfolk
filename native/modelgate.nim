@@ -10,28 +10,34 @@ type
     failure: array[512, char]
 
 proc initialize*(gate: var ModelGate) =
+  ## Create the worker lock and start its reload generation numbering.
   initLock(gate.lock)
   gate.generation = 1
 
 proc pause*(gate: var ModelGate) =
+  ## Stop admission of new model requests while any active request finishes.
   withLock gate.lock:
     gate.paused = true
 
 proc resume*(gate: var ModelGate) =
+  ## Allow model work to resume after checkpoint adoption.
   withLock gate.lock:
     gate.paused = false
 
 proc quiet*(gate: var ModelGate): bool =
+  ## Check that admissions are paused and no request is still active.
   withLock gate.lock:
     result = gate.paused and not gate.active
 
 proc stop*(gate: var ModelGate) =
+  ## Request worker shutdown only after all active model work settles.
   withLock gate.lock:
     if gate.active:
       raise newException(ValueError, "model worker still has an active request")
     gate.stopping = true
 
 proc reset*(gate: var ModelGate) =
+  ## Clear the previous worker lifecycle and failure markers after disposal.
   withLock gate.lock:
     gate.paused = false
     gate.active = false
@@ -41,6 +47,7 @@ proc reset*(gate: var ModelGate) =
     gate.failure = default(array[512, char])
 
 proc markFailed*(gate: var ModelGate, message: string) =
+  ## Publish a bounded startup or runtime failure while holding the worker lock.
   withLock gate.lock:
     gate.failed = true
     let length = min(message.len, gate.failure.len - 1)
@@ -48,6 +55,7 @@ proc markFailed*(gate: var ModelGate, message: string) =
     gate.failure[length] = '\0'
 
 proc failureMessage*(gate: var ModelGate): string =
+  ## Copy the worker's recorded failure for the host or return empty when healthy.
   withLock gate.lock:
     if gate.failed:
       for ch in gate.failure:
@@ -56,10 +64,12 @@ proc failureMessage*(gate: var ModelGate): string =
       if result.len == 0: result = "model worker failed"
 
 proc ready*(gate: var ModelGate): bool =
+  ## Report worker initialization only while no failure is recorded.
   withLock gate.lock:
     result = gate.ready and not gate.failed
 
 proc requestTimeout*(defaultSeconds=30): int =
+  ## Read the configured timeout for callers that still negotiate bounded requests.
   let value = getEnv("WAYFOLK_LLM_TIMEOUT_SECONDS", $defaultSeconds)
   result = parseInt(value)
   if result notin 1 .. 300:

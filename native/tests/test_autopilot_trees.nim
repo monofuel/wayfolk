@@ -32,6 +32,7 @@ proc step() =
   w.write(HeaderTick, clock)
   policy.tick(w,a)
 proc lua(code: string): string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result = policy.evalLua("Pilot", code)
   doAssert not result.startsWith("error:"), result
 

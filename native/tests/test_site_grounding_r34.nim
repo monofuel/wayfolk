@@ -7,19 +7,23 @@ let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks
   w.write(HeaderTick,ticks)
   policy.tick(w,a)
 proc lua(code:string):string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc hear(message:string):string =
+  ## Deliver an addressed player message and return the resulting pending conversation key.
   heard(42,"Alice",message,"11111111-1111-1111-1111-111111111111")
   step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
   deliverFixtureAction(FixtureAction(folk:"Probe",key:result.replace("intent:","chat_route:"),choice:"task"))
   step()
 proc act(key,choice,details:string) =
+  ## Inject only the selected model action and let the policy validate the actual site.
   deliverFixtureAction(FixtureAction(folk:"Probe",key:key,choice:choice,payload:fixtureArguments(details)))
   step()
 

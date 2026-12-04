@@ -16,10 +16,12 @@ let a=cast[Buffer](ab[0].addr)
 const Actor="11111111-1111-1111-1111-111111111111"
 var ticks:int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks
   w.write(HeaderTick,ticks)
   policy.tick(w,a)
 proc lua(code:string):string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 w.write(HeaderFolkCount,1'i32)
@@ -423,6 +425,7 @@ return false
 # synthetic recovery snapshot with one carried yield and an unconfirmed
 # transfer/owned block. Those are controlled INPUTS, not claimed new harvest.
 proc consumeLogs():string =
+  ## Drain policy diagnostics so the test can inspect the latest run's evidence.
   while pendingLogs()>0: result.add takeLog() & "\n"
 discard consumeLogs()
 discard lua("""

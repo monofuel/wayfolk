@@ -141,4 +141,6 @@ proc sayPlan*(text: string): string =
   if line == "": return ""
   "say(" & toJson(line) & ")"
 
-proc eventHeader*(session, id: string): string = session & ":" & id
+proc eventHeader*(session, id: string): string =
+  ## Build a cursor-specific event identity for reconnect and duplicate detection.
+  session & ":" & id

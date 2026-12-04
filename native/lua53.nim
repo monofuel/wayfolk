@@ -34,6 +34,7 @@ var callbackGuard*: proc(fn: CFunction) {.raises: [CatchableError].}
 
 proc adapterOp(L: PState, op, index: cint, number: int64, p: pointer,
     size: csize_t, output: ptr int): cint {.cdecl, importc: "wf_lua_op".}
+
 proc adapterError(L: PState): cstring {.cdecl, importc: "wf_lua_error".}
 proc callbackError(L: PState, message: cstring) {.cdecl, importc: "wf_lua_callback_error".}
 proc budget*(L: PState, instructions = 200_000, milliseconds = 50) {.cdecl, importc: "wf_lua_budget".}
@@ -64,6 +65,7 @@ const
   MASKCOUNT* = 1 shl 3
 
 {.push cdecl.}
+
 proc newstate*(): PState {.importc: "wf_lua_newstate".}
 proc close*(L: PState) {.importc: "wf_lua_close".}
 proc loadbufferx(L: PState, buff: cstring, size: csize_t, name, mode: cstring): cint {.importc: "luaL_loadbufferx".}
@@ -81,41 +83,92 @@ proc tothread*(L: PState, idx: cint): PState {.importc: "lua_tothread".}
 proc toPointer*(L: PState, idx: cint): pointer {.importc: "lua_topointer".}
 {.pop.}
 
-proc openlibs*(L: PState) = discard L.operation(0)
-proc openPlanBase*(L: PState) = discard L.operation(19)
-proc pushnil*(L: PState) = discard L.operation(12)
-proc pushnumber*(L: PState, n: Number) = discard L.operation(13, p = n.unsafeAddr)
-proc pushinteger*(L: PState, n: Integer) = discard L.operation(14, number = n)
-proc pushboolean*(L: PState, b: cint) = discard L.operation(15, number = b)
-proc pushvalue*(L: PState, idx: cint) = discard L.operation(16, idx)
-proc createtable*(L: PState, narr, nrec: cint) = discard L.operation(2, narr, nrec)
-proc setfield*(L: PState, idx: cint, k: cstring) = discard L.operation(3, idx, p = k)
-proc getfield*(L: PState, idx: cint, k: cstring): cint = L.operation(4, idx, p = k).cint
-proc seti*(L: PState, idx: cint, n: Integer) = discard L.operation(5, idx, n)
-proc setglobal*(L: PState, name: cstring) = discard L.operation(6, p = name)
-proc getglobal*(L: PState, name: cstring): cint = L.operation(7, p = name).cint
-proc next*(L: PState, idx: cint): cint = L.operation(8, idx).cint
-proc geti*(L: PState, idx: cint, n: Integer): cint = L.operation(9, idx, n).cint
+proc openlibs*(L: PState) =
+  ## Open the Lua libraries before applying the policy sandbox restrictions.
+  discard L.operation(0)
+
+proc openPlanBase*(L: PState) =
+  ## Open the restricted standard library set for an external skill program.
+  discard L.operation(19)
+
+proc pushnil*(L: PState) =
+  ## Put Lua's absent value on the top of the stack.
+  discard L.operation(12)
+
+proc pushnumber*(L: PState, n: Number) =
+  ## Push a floating-point Lua number without converting it to an integer.
+  discard L.operation(13, p = n.unsafeAddr)
+
+proc pushinteger*(L: PState, n: Integer) =
+  ## Push a Lua integer so exact Minecraft counts retain their type.
+  discard L.operation(14, number = n)
+
+proc pushboolean*(L: PState, b: cint) =
+  ## Push a Lua boolean from the native C representation.
+  discard L.operation(15, number = b)
+
+proc pushvalue*(L: PState, idx: cint) =
+  ## Duplicate the existing stack value without reading or re-encoding it.
+  discard L.operation(16, idx)
+
+proc createtable*(L: PState, narr, nrec: cint) =
+  ## Allocate a Lua table with capacity hints for array and object fields.
+  discard L.operation(2, narr, nrec)
+
+proc setfield*(L: PState, idx: cint, k: cstring) =
+  ## Move the value at the top of the stack into a named table field.
+  discard L.operation(3, idx, p = k)
+
+proc getfield*(L: PState, idx: cint, k: cstring): cint =
+  ## Push the named field and return its Lua type, including nil for an absent field.
+  L.operation(4, idx, p = k).cint
+
+proc seti*(L: PState, idx: cint, n: Integer) =
+  ## Move the value at the top of the stack into a numeric table key.
+  discard L.operation(5, idx, n)
+
+proc setglobal*(L: PState, name: cstring) =
+  ## Store the top value in the sandbox's global environment.
+  discard L.operation(6, p = name)
+
+proc getglobal*(L: PState, name: cstring): cint =
+  ## Push the sandbox global and return its Lua type.
+  L.operation(7, p = name).cint
+
+proc next*(L: PState, idx: cint): cint =
+  ## Advance Lua table iteration using the current key at the top of the stack.
+  L.operation(8, idx).cint
+
+proc geti*(L: PState, idx: cint, n: Integer): cint =
+  ## Push a numeric table entry and report its Lua type.
+  L.operation(9, idx, n).cint
 
 proc pushCallback(L: PState, fn: CFunction) =
+  ## Wrap a Nim callback in the protected Lua dispatch boundary.
   discard L.operation(11, number = cast[int64](dispatch), p = cast[pointer](fn))
 
 proc pop*(L: PState, n = 1) {.inline.} =
+  ## Discard the requested number of values from the Lua stack.
   L.settop(cint(-n - 1))
 
 proc kind*(L: PState, idx: cint): cint {.inline.} =
+  ## Return the actual Lua type without coercing the stack value.
   L.luaType(idx)
 
 proc pushstring*(L: PState, s: string) {.inline.} =
+  ## Push the exact string bytes, including any internal zero bytes.
   discard L.operation(1, p = s.cstring, size = s.len.csize_t)
 
 proc pushcstring*(L: PState, s: cstring) {.inline.} =
+  ## Push text from a NUL-terminated native string buffer.
   discard L.operation(1, p = s, size = s.len.csize_t)
 
 proc pushbool*(L: PState, b: bool) {.inline.} =
+  ## Convert a Nim boolean to the expected C value before pushing it.
   L.pushboolean(cint(b))
 
 proc pushJson*(L: PState, node: JsonNode) =
+  ## Expose a dynamic JSON payload as Lua values without executing any source.
   case node.kind
   of JNull: L.pushnil()
   of JBool: L.pushbool(node.getBool)
@@ -134,6 +187,7 @@ proc pushJson*(L: PState, node: JsonNode) =
       L.setfield(-2, key.cstring)
 
 proc toNumber*(L: PState, idx: cint, default = 0.0): Number =
+  ## Read a finite number, using the default only for an absent stack value.
   if L.kind(idx) <= TNIL:
     return default
   var ok: cint
@@ -142,11 +196,13 @@ proc toNumber*(L: PState, idx: cint, default = 0.0): Number =
     raise newException(LuaError, "expected a finite number")
 
 proc coordinateNumber*(L: PState, idx: cint): Number =
+  ## Read a finite coordinate within Minecraft's supported horizontal range.
   result = L.toNumber(idx)
   if abs(result) > 30_000_000:
     raise newException(LuaError, "number exceeds Minecraft coordinate bounds")
 
 proc toInt*(L: PState, idx: cint, default = 0'i64): Integer =
+  ## Require an exact integer in the supported coordinate range or use the absent-value default.
   if L.kind(idx) <= TNIL:
     return default
   var ok: cint
@@ -155,9 +211,11 @@ proc toInt*(L: PState, idx: cint, default = 0'i64): Integer =
     raise newException(LuaError, "expected an integer within Minecraft coordinate bounds")
 
 proc toBool*(L: PState, idx: cint): bool {.inline.} =
+  ## Apply Lua truthiness to the value at the specified stack position.
   L.toboolean(idx) != 0
 
 proc toString*(L: PState, idx: cint, maxBytes = int.high): string =
+  ## Copy at most maxBytes bytes before Lua can relocate or discard the value.
   var len: csize_t
   let s = cast[cstring](L.operation(17, idx))
   if s != nil:
@@ -215,6 +273,7 @@ proc call*(L: PState, nargs: int, nresults = 0, maxError = int.high): string =
     L.pop()
 
 proc register*(L: PState, name: string, fn: CFunction) =
+  ## Expose a protected Nim callback as a named sandbox global.
   L.pushCallback(fn)
   L.setglobal(name.cstring)
 

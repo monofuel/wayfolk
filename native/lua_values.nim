@@ -5,10 +5,12 @@ import
   lua53
 
 proc absIndex*(L: PState, idx: cint): cint =
+  ## Resolve relative stack positions before operations push or pop values.
   if idx < 0: L.gettop() + idx + 1 else: idx
 
 proc toJsonValue(L: PState, idx: cint, depth: int, nodes: var int,
     visiting: var HashSet[pointer]): JsonNode =
+  ## Copy one dynamic Lua value while enforcing recursion, size and cycle limits.
   let idx = L.absIndex(idx)
   inc nodes
   if nodes > 4096 or depth > 16:

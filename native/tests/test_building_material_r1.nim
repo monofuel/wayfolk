@@ -5,10 +5,12 @@ let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 var tick:int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc tick
   w.write(HeaderTick,tick)
   policy.tick(w,a)
 proc lua(code:string):string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=policy.evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 w.write(HeaderFolkCount,1'i32)

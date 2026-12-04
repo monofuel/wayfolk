@@ -11,13 +11,16 @@ let world = cast[Buffer](worldBytes[0].addr)
 let actions = cast[Buffer](actionBytes[0].addr)
 var tick: int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc tick
   world.write(HeaderTick, tick)
   policy.tick(world, actions)
 proc lua(code: string): string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
 proc verify(code, detail: string) =
+  ## Assert the Lua custody predicate and include its actual value on failure.
   let actual = lua("return " & code)
   doAssert actual == "true", detail & ": " & actual
 

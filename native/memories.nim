@@ -248,11 +248,13 @@ proc parseStore(text: string): FactStore =
   for record in encoded: result.facts.add parseFact(record)
 
 proc loadStore(path: string): FactStore =
+  ## Read a bounded fact store, using an empty document when none exists.
   if not fileExists(path): return parseStore("""{"schema":1,"facts":[]}""")
   if getFileSize(path)>MaxStoreBytes: raise newException(ValueError,"memory store exceeds its size limit")
   parseStore(readFile(path))
 
 proc encodeStore(store: FactStore): string =
+  ## Preserve the store's existing metadata while replacing its facts.
   var document = store.document
   var encoded: seq[RawJson]
   for fact in store.facts: encoded.add fact.encoded
@@ -371,6 +373,7 @@ proc tools*(canRemember, canForget: bool): seq[FunctionTool] =
       [("key", key), ("scope", scope)], ["key", "scope"])
 
 proc visible(fact: Fact, actor: string, privateChannel: bool): bool =
+  ## Show a private fact only in its owner's private conversation.
   fact.scope!="private" or (privateChannel and fact.owner==actor)
 
 proc execute*(directory, folk, actor, source: string, privateChannel: bool,

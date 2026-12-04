@@ -6,11 +6,14 @@ let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
 proc lua(code:string):string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc hear(text:string):string =
+  ## Deliver an addressed player message and return the resulting pending conversation key.
   heardPrivate("Probe",42,"Alice",text,"11111111-1111-1111-1111-111111111111")
   step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")

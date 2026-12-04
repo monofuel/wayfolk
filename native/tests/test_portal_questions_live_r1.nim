@@ -5,6 +5,7 @@ let w=cast[Buffer](wb[0].addr)
 let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks
   w.write(HeaderTick,ticks)
   policy.tick(w,a)

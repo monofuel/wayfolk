@@ -81,11 +81,15 @@ initLock(stateLock)
 initLock(lifecycleLock)
 
 proc error(code, detail: string): JsonNode =
+  ## Build the structured tool failure expected by the developer client.
   %*{"ok":false,"error":code,"detail":detail}
 
-proc nowNs(): int64 = getMonoTime().ticks
+proc nowNs(): int64 =
+  ## Read a monotonic deadline clock that is independent of wall-clock changes.
+  getMonoTime().ticks
 
 proc copyString(value: string): string =
+  ## Copy shared text into the calling thread's own allocation.
   result = newString(value.len)
   if value.len > 0: copyMem(addr result[0], unsafeAddr value[0], value.len)
 
@@ -96,6 +100,7 @@ proc recordReplay(event: JournalEvent) =
     replayed.incl(source.sourceEventId)
 
 proc atomicFile(path, contents: string) =
+  ## Flush a complete work record before replacing its previous durable copy.
   let temporary = path & ".tmp"
   var file = open(temporary, fmWrite)
   try:
@@ -106,6 +111,7 @@ proc atomicFile(path, contents: string) =
   moveFile(temporary, path)
 
 proc writeJournal() =
+  ## Persist queued events in order and report gaps before publishing more events.
   while true:
     var lost: int
     withLock stateLock:
@@ -148,6 +154,7 @@ proc writeJournal() =
       withLock stateLock: journalError = e.msg
 
 proc waitEvents(arguments: JsonNode): JsonNode =
+  ## Wait for the next durable events after the supplied cursor with a bounded deadline.
   let input = fromJson($arguments, EventWait)
   let cursor = input.cursor
   let seconds = input.timeout_seconds.get(25)
@@ -178,6 +185,7 @@ proc waitEvents(arguments: JsonNode): JsonNode =
     sleep(10)
 
 proc gameRequest(name: string, arguments: JsonNode): JsonNode =
+  ## Enqueue a game-thread call and distinguish an uncertain write from an undispatched call.
   var id: string
   withLock stateLock:
     if stopping: return error("unavailable", "MCP service stopping")
@@ -199,6 +207,7 @@ proc gameRequest(name: string, arguments: JsonNode): JsonNode =
     sleep(2)
 
 proc toolCall(name: string, arguments: JsonNode): JsonNode =
+  ## Dispatch a developer tool using the current runtime identity and work lease.
   if arguments.kind != JObject: return error("invalid_arguments", "expected an object")
   case name
   of "status", "reload_status":
@@ -271,6 +280,7 @@ proc toolCall(name: string, arguments: JsonNode): JsonNode =
     result = gameRequest(name, arguments)
 
 proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
+  ## Validate tool arguments against the published schema before dispatch.
   result = proc(arguments: JsonNode): ToolResult {.gcsafe.} =
     {.cast(gcsafe).}:
       var value: JsonNode
@@ -293,9 +303,11 @@ proc makeHandler(name: string, inputSchema: JsonNode): RichToolHandler =
         structuredContent:some(value), isError:value.hasKey("ok") and value["ok"].kind == JBool and not value["ok"].getBool)
 
 proc schema(properties: JsonNode, required: seq[string] = @[]): JsonNode =
+  ## Describe which tool arguments the developer endpoint can accept.
   %*{"type":"object","properties":properties,"required":required,"additionalProperties":false}
 
 proc mcpServer(): McpServer =
+  ## Register the developer tools and their schemas for one MCP exchange.
   result = newMcpServer("Wayfolk dev", "1.0.0")
   result.toolsOnly = true
   let world = %*{"worldId":{"type":"string"},"generation":{"type":"integer"},"folk":{"type":"string"}}
@@ -319,6 +331,7 @@ proc mcpServer(): McpServer =
     result.registerRichTool(McpTool(name:name, description:description, inputSchema:inputSchema), makeHandler(name, inputSchema))
 
 proc httpHandler(request: Request) {.gcsafe.} =
+  ## Serve loopback MCP requests without accepting foreign browser origins.
   {.cast(gcsafe).}:
     withLock stateLock: listenerReady = true
     var headers: HttpHeaders
@@ -350,14 +363,17 @@ proc serveListener(port: int) =
     withLock stateLock: listenerError = e.msg
 
 proc listen(port: int) {.thread.} =
+  ## Run the listener on its owned service thread.
   {.cast(gcsafe).}: serveListener(port)
 
 proc journalWorker() {.thread.} =
+  ## Keep journal writes off the listener and Minecraft game threads.
   {.cast(gcsafe).}: writeJournal()
 
 proc stopService*()
 
 proc initializeService(path: string, port: int) =
+  ## Restore the work journal and wait for the loopback listener to accept requests.
   withLock lifecycleLock:
     if running: return
     if port notin 1..65535: raise newException(ValueError, "invalid MCP port")
@@ -454,6 +470,7 @@ proc publishEvent*(text: string) =
       journalError = "event journal queue full; refresh status"
 
 proc takeRequest*(): string =
+  ## Deliver the next unexpired game request exactly once to the host.
   withLock stateLock:
     for id, value in pending.mpairs:
       if not value.dispatched and nowNs() < value.deadline:
@@ -462,11 +479,13 @@ proc takeRequest*(): string =
   ""
 
 proc answerRequest*(id, text: string) =
+  ## Accept a host reply only while its matching request can still consume it.
   discard fromJson(text, JsonNode)
   withLock stateLock:
     if pending.hasKey(id) and nowNs() < pending[id].deadline: responses[id] = text
 
 proc eventById*(id: int): string =
+  ## Read an extant journal event with its replay state.
   withLock stateLock:
     for line in events:
       if fromJson(line, JournalEvent).id == id:
@@ -476,4 +495,5 @@ proc eventById*(id: int): string =
   ""
 
 proc workRecord*(): string =
+  ## Return a snapshot of the current work record without changing its lease.
   withLock stateLock: result = copyString(progress)

@@ -104,6 +104,7 @@ proc connect(): Controller =
   result.http.headers = newHttpHeaders({"Authorization": "Bearer " & token, "Content-Type": "text/plain; charset=utf-8"})
 
 proc newId(): string =
+  ## Generate a new ID for an unsubmitted controller operation.
   for b in urandom(16): result.add toHex(b, 2).toLowerAscii()
 
 proc save(path: string, state: ControllerState) =
@@ -203,7 +204,9 @@ proc follow(controller: Controller, path: string, state: var ControllerState, ca
     save(path, state)
   echo toJson(RemoteReceipt(outcome))
 
-proc onTerm(sig: cint) {.noconv.} = stopRequested = true
+proc onTerm(sig: cint) {.noconv.} =
+  ## Record an external shutdown request so the controller can finish its checkpoint.
+  stopRequested = true
 
 proc report(state: ControllerState, status: string, retry = 0, detail = "") =
   ## Print bounded status without message text or private history.
@@ -216,7 +219,9 @@ proc report(state: ControllerState, status: string, retry = 0, detail = "") =
   if detail != "": line.detail = some(detail[0 ..< min(detail.len, 160)])
   echo toJson(line)
 
-proc backoff(attempt: int): int = min(60_000, 1000 shl min(attempt, 6))
+proc backoff(attempt: int): int =
+  ## Bound poll or connection retry delays without changing the admitted job.
+  min(60_000, 1000 shl min(attempt, 6))
 
 proc settle(state: var ControllerState, outcome: RemoteReply) =
   ## Save the result and only record a spoken reply after its actual receipt.
@@ -361,6 +366,7 @@ proc serve(controller: Controller, path: string, state: var ControllerState) =
 proc flock(fd, op: cint): cint {.importc, header: "<sys/file.h>".}
 
 proc main() =
+  ## Read the existing controller configuration and run the selected command.
   let args = commandLineParams()
   if args.len == 0 or args[0] in ["-h", "--help"]:
     echo Usage

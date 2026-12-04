@@ -12,11 +12,13 @@ let
   dir = root / "lua"
 
 proc gridCell(dx, dy, dz: int): int =
+  ## Locate a cell by its offset from the actor's feet in the bridge buffer.
   folkSlot(0) + FolkGrid +
     ((dx + GridWidth div 2) + (dz + GridDepth div 2) * GridWidth +
     (dy + 2) * GridWidth * GridDepth) * 4
 
 proc setup(speakerX, speakerZ: float64, blocked = false) =
+  ## Seed the fake actor and player snapshots consumed by the policy tick.
   world.write(HeaderFolkCount, 1'i32)
   world.write(HeaderPlayerCount, 1'i32)
   let f = folkSlot(0)
@@ -36,6 +38,7 @@ proc setup(speakerX, speakerZ: float64, blocked = false) =
   world.write(p + PlayerPosZ, speakerZ)
 
 proc step(n = 1) =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   for _ in 0 ..< n:
     inc serverTick
     world.write(HeaderTick, serverTick)
@@ -45,10 +48,12 @@ proc action[T](offset: int): T =
   actions.read[:T](actionSlot(0) + offset)
 
 proc drainLogs(): string =
+  ## Consume policy logs for exact fixture assertions.
   while pendingLogs() > 0:
     result.add takeLog() & "\n"
 
 proc writePolicy(code: string) =
+  ## Build the fixture's complete persisted Lua bundle before requesting reload.
   writeFile(dir / "policy.lua", code)
   var bundle = newJObject()
   for name in ["lib.lua", "skills.lua", "build.lua", "policy.lua"]:
@@ -67,6 +72,7 @@ proc writePolicy(code: string) =
   step(20)
 
 proc flushWrites() =
+  ## Apply queued native writes to the fixture directory before reading saved state.
   while pendingWrites() > 0:
     let write = parseJson(takeWrite())
     createDir(write["path"].getStr().parentDir)

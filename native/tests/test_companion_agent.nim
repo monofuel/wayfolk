@@ -19,6 +19,7 @@ let scratch = getTempDir() / ("wayfolk-agent-test-" & $getCurrentProcessId())
 let live = paramCount() == 1 and paramStr(1) == "--live"
 
 proc fixture() {.thread.} =
+  ## Serve the scripted model exchange on an ephemeral loopback port.
   let listener = newSocket()
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
@@ -149,6 +150,7 @@ proc fixture() {.thread.} =
   listener.close()
 
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc tick
   world.write(HeaderTick, tick.int64)
   policy.tick(world, actions)
@@ -164,6 +166,7 @@ proc step() =
     policy.queryResult(q.id, q.folk, $answer)
 
 proc turn(text: string, private = true): string =
+  ## Drive a normal public or private companion turn to the fixture's player-visible result.
   if private:
     folks.onPrivateChat("Probe", Actor, "Alice", text)
     policy.heardPrivate("Probe", 42, "Alice", text, Actor)

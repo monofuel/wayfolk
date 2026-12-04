@@ -10,11 +10,13 @@ let a = cast[Buffer](ab[0].addr)
 var ticks: int64
 
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks
   w.write(HeaderTick, ticks)
   policy.tick(w, a)
 
 proc lua(code: string): string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
 

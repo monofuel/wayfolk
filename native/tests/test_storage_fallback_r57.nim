@@ -12,6 +12,7 @@ policy.start("")
 addFolk("Probe",7)
 policy.tick(w,a)
 proc lua(code:string):string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 let setup="""

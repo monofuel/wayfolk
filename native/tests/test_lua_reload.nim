@@ -16,14 +16,17 @@ const
   Build = staticRead("../lua/build.lua")
 
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks
   world.write(HeaderTick, ticks)
   policy.tick(world, actions)
 
 proc bundle(code: string): string =
+  ## Assemble the original library with the candidate policy for staged reload.
   $(%*{"lib.lua": Library, "skills.lua": Skills, "build.lua": Build, "policy.lua": code})
 
 proc activate(code: string) =
+  ## Stage the candidate only after checkpoint readiness and commit the swap.
   prepareLua(bundle(code))
   while not stageLua(): discard
   requestCheckpoint()

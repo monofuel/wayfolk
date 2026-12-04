@@ -34,11 +34,14 @@ end)
 """
 var ticks:int64
 proc step() =
+  ## Advance one deterministic tick using the fixture's current world snapshot.
   inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
 proc lua(code:string):string =
+  ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
 proc hear(text:string):string =
+  ## Deliver an addressed player message and return the resulting pending conversation key.
   heard(42,"Alice",text,Actor)
   step()
   result=lua("local c=memory.get('pending_chats');return c[#c].key")
