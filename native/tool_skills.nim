@@ -48,6 +48,23 @@ proc bestCarriedTool*(inventory: openArray[ObservedTool], kind: string,
         result = some(stack.slot)
         best = quality
 
+proc bestStoredTool*(inventory: openArray[ObservedTool], minimum, fraction: float64): Option[ObservedTool] =
+  ## Prefer healthy lower-cost spares, then the least worn matching slot.
+  const Order = ["iron", "stone", "wooden", "diamond"]
+  var
+    bestTier = int.high
+    bestDamage = Inf
+  for entry in inventory:
+    if entry.durability.condition(minimum, fraction) != healthy: continue
+    let tier = toolTier(entry.item).tier
+    if tier == "": continue
+    let index = Order.find(tier)
+    let preference = if index >= 0: index else: Order.len
+    let damage = entry.durability.damage.get()
+    if (preference, damage) < (bestTier, bestDamage):
+      (bestTier, bestDamage) = (preference, damage)
+      result = some(entry)
+
 proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
   ## Return the first unoccupied hotbar slot from a complete carried inventory.
   var occupied: set[0..8]

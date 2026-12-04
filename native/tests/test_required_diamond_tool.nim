@@ -15,10 +15,13 @@ let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
   ## Advance one deterministic tick using the fixture's current world snapshot.
- inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
+  inc ticks
+  w.write(HeaderTick, ticks)
+  policy.tick(w, a)
 proc lua(s:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
- result=evalLua("Probe",s);doAssert not result.startsWith("error:"),result
+  result = evalLua("Probe", s)
+  doAssert not result.startsWith("error:"), result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"));addFolk("Probe",7);step()
@@ -36,6 +39,7 @@ local surveyCase=caseMode:match('^survey_')~=nil
 if surveyCase and caseMode~='survey_supplied' then meta[1].count=2 end
 local function refresh() inventory={};for _,s in ipairs(meta) do if s.count>0 then inventory[#inventory+1]={slot=s.slot,item=s.item,count=s.count} end end end
 inspectInventory=function() return {items=meta} end
+storage.loadedIngredients=function() return {} end
 storage.census=function()
  if surveyCase then return {},{},{x=me.x+(caseMode=='survey_displaced' and 4 or 0),y=me.y,z=me.z} end
  return {},{}

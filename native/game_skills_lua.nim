@@ -536,6 +536,28 @@ proc luaBestCarriedTool(L: PState): cint {.cdecl.} =
   if inventory.isNone: return L.pushSlot(none(int))
   L.pushSlot(bestCarriedTool(inventory.get(), L.toString(2), L.toNumber(3), L.toNumber(4)))
 
+proc luaBestStoredTool(L: PState): cint {.cdecl.} =
+  ## Choose from exact chest slots whose item IDs the calling skill can use.
+  var stock: seq[ObservedTool]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    let row = L.absIndex(-1)
+    let item = L.textField(row, "item")
+    let slot = L.intField(row, "slot")
+    if item != "" and slot.isSome and L.boolField(2, item.cstring):
+      stock.add ObservedTool(item: item, slot: slot.get(), durability: L.durabilityAt(row))
+    L.pop()
+    inc index
+  L.pop()
+  let chosen = bestStoredTool(stock, L.toNumber(3), L.toNumber(4))
+  if chosen.isNone:
+    L.pushnil()
+    return 1
+  let tool = chosen.get()
+  L.pushstring(tool.item)
+  L.pushinteger(tool.slot)
+  2
+
 proc luaEmptyHotbarSlot(L: PState): cint {.cdecl.} =
   ## Return a physically unoccupied hotbar slot.
   let inventory = L.observedTools(false)
@@ -777,6 +799,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeToolCondition", luaToolCondition)
   L.register("nativeToolTier", luaToolTier)
   L.register("nativeBestCarriedTool", luaBestCarriedTool)
+  L.register("nativeBestStoredTool", luaBestStoredTool)
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
   L.register("nativeHarvestSlot", luaHarvestSlot)
   L.register("nativeStockCategory", luaStockCategory)

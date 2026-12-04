@@ -1,4 +1,4 @@
-## Registered mining tool prerequisite: observed shared plain diamond pick.
+## Mining tool prerequisite: observed plain diamond pick in loaded stock.
 ## Synthetic metadata/transfer scene; physical extraction is separate.
 import std/[strutils,os], bridge, policy
 let mode=if paramCount()>0:paramStr(1) else:"required"
@@ -28,7 +28,11 @@ items={{slot=0,item='diamond_pickaxe',count=1,custom=true,damage=0,maxDamage=156
 if caseKind=='custom' then items[3].custom=true end
 if caseKind=='worn' then items[3].damage=1560 end
 if caseKind=='unknown' then items[3].maxDamage=nil end
-memory.set('storage',{tools={{x=2,y=64,z=0}}})
+storage.loadedIngredients=function()
+ local count=0
+ for _,stack in ipairs(items) do if stack.custom==false then count=count+stack.count end end
+ return nativeIngredientCensus({{x=2,y=64,z=0,items={diamond_pickaxe=count}}},me)
+end
 if caseKind=='reserved' then memory.set('requests',{{id=34,kind='craft',status='blocked',retryClock=wallClock()+2400,
  outputs={{item='diamond_pickaxe',count=1,delivered=0}}}}) end
 inspectInventory=function() return {items=carried} end
@@ -57,5 +61,5 @@ for _ in 0..<20:step()
 echo lua("local r=memory.get('r102_tool_result');return r and ('tool '..caseKind..' ok='..tostring(r.ok)..' moves='..r.moves..' reason='..tostring(r.why)) or 'unfinished'")
 let expected=if mode=="required":"true" else:"false"
 doAssert lua("local r=memory.get('r102_tool_result');return r and r.ok==" & expected & " and r.moves==" & (if mode=="required":"1" else:"0") & " and items[1].custom and items[1].count==1 and items[2].damage==1560 and items[2].count==1")=="true","actual observed required-tier tool preflight/custody changed"
-echo "PASS registered observed shared tool prerequisite: ",mode,"; synthetic/no main claim."
+echo "PASS loaded ordinary tool prerequisite: ",mode,"; synthetic/no main claim."
 policy.shutdown()

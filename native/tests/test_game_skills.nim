@@ -62,6 +62,14 @@ local tools = {{item='diamond_axe',slot=0,metadata=custom},
   {item='iron_axe',slot=2,metadata=worn},{item='wooden_axe',slot=9,metadata=healthy}}
 assert(nativeBestCarriedTool(tools,'axe',16,.1) == 9)
 assert(nativeBestCarriedTool(tools,'shovel',16,.1) == nil)
+local spare,slot = nativeBestStoredTool({
+  {item='iron_axe',slot=0,damage=0,maxDamage=250,custom=true},
+  {item='iron_axe',slot=1,damage=245,maxDamage=250,custom=false},
+  {item='iron_axe',slot=2,damage=5,maxDamage=250,custom=false},
+  {item='diamond_axe',slot=3,damage=0,maxDamage=1561,custom=false},
+  {item='iron_axe',slot=4,damage=1,maxDamage=250,custom=false}},
+  {iron_axe=true,diamond_axe=true},16,.1)
+assert(spare=='iron_axe' and slot==4)
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true},
   {item='iron_axe',slot=2,damage=244,maxDamage=250,custom=false}},'axe') == 2)
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)

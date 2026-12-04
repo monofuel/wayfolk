@@ -2038,7 +2038,6 @@ end
 -- matching slot first. Worn and custom tools are stored, never consumed.
 
 local TOOL_COSTS = {axe = 3, pickaxe = 3, hoe = 2, shovel = 1, sword = 2}
-local UPKEEP_RANK = {iron = 1, stone = 2, wooden = 3}
 
 local function toolKind(item)
   local _, kind = tools.parse(item)
@@ -2108,49 +2107,54 @@ function tools.storedSpareCounts()
   return counts
 end
 
-local function healthyStoredTool(seen, kind, allowItem, tiers)
-  local pick, pickRank
-  for _, stack in ipairs(seen.items) do
-    local tier, k = tools.parse(stack.item)
-    if k == kind and (tiers or tools.upkeepTiers)[tier] and type(stack.slot) == "number" and tools.condition(stack) == "healthy" and
-        (not allowItem or allowItem(stack.item)) then
-      local rank = (UPKEEP_RANK[tier] or (tier=="diamond" and 4 or 5)) * 100000 + stack.damage
-      if not pick or rank < pickRank then pick, pickRank = stack, rank end
-    end
+local function allowedStoredTools(kind,allowItem,tiers)
+  local allowed={}
+  for tier,enabled in pairs(tiers or tools.upkeepTiers) do
+    local item=tier.."_"..kind
+    if enabled and (not allowItem or allowItem(item)) then allowed[item]=true end
   end
-  return pick
+  return allowed
 end
 
--- Yielding: only a freshly observed healthy plain tool is eligible. A
--- promising remote read avoids visiting empty chests but cannot select the
--- slot used for the actual transfer.
+-- Recheck the actual slot after travelling. The loaded census only guides the walk.
 function tools.withdrawHealthy(chest, kind, allowItem, tiers)
-  local seen, reason = toolChestView(chest)
-  if not seen then return false, reason end
-  if not healthyStoredTool(seen,kind,allowItem,tiers) then return false,"no healthy "..kind.." is stored" end
-  if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot reach Tools storage" end
-  tools.observe()
-  local before = #healthyCarried(kind)
+  local function choose(seen)
+    return nativeBestStoredTool(seen.items,allowedStoredTools(kind,allowItem,tiers),tools.wornUses,tools.wornFraction)
+  end
+  local seen,reason=toolChestView(chest)
+  if not seen then return false,reason end
+  if not choose(seen) then return false,"no healthy "..kind.." is stored" end
+  if not approachContainer(chest.x, chest.y, chest.z) then return false,"cannot reach the tool chest" end
+  if not tools.observe() then return false,"cannot inspect the carried tools" end
+  local before=#healthyCarried(kind)
   seen,reason=toolChestView(chest)
   if not seen then return false,reason end
-  local pick=healthyStoredTool(seen,kind,allowItem,tiers)
-  if not pick then return false,"no healthy "..kind.." remains in this chest" end
-  local moved, error = storage.transfer(chest, pick.item, "withdraw", 1, pick.slot,nil,true)
-  if moved ~= 1 then return false, error or ("cannot take the stored " .. kind) end
+  local item,slot=choose(seen)
+  if not item then return false,"no healthy "..kind.." remains in this chest" end
+  local moved,error=storage.transfer(chest,item,"withdraw",1,slot,nil,true)
+  if moved~=1 then return false,error or "cannot take the stored "..kind end
   waitTicks(2)
-  tools.observe()
-  if #healthyCarried(kind) <= before then return false, "the withdrawn " .. kind .. " was not the observed healthy tool" end
+  if not tools.observe() or #healthyCarried(kind)<=before then
+    return false,"the withdrawn "..kind.." was not the observed healthy tool"
+  end
   return true
 end
 
 function tools.fetchHealthy(kind, allowItem, tiers)
-  local reason
-  for _, chest in ipairs(storage.sources("tools")) do
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
+  local candidates={}
+  for item in pairs(allowedStoredTools(kind,allowItem,tiers)) do
+    for _,chest in ipairs((supplies[item] or {}).chests or {}) do
+      candidates[chest.x..","..chest.y..","..chest.z]=chest
+    end
+  end
+  for _,chest in ipairs(nativeChestDestinationOrder(candidates,me,"","")) do
     local ok
-    ok, reason = tools.withdrawHealthy(chest, kind, allowItem, tiers)
+    ok,reason=tools.withdrawHealthy(chest,kind,allowItem,tiers)
     if ok then return true end
   end
-  return false, reason
+  return false,reason or "no usable ordinary "..kind.." was found in the loaded chests"
 end
 
 -- Yielding: store one exact carried slot. Recheck its observed identity after

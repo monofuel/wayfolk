@@ -3738,7 +3738,7 @@ function on_agent_action(key,choice,details)
       end
     end
     if enqueueRequest(chat,{kind="wood",target=chat and chat.observed or p,source=requestSource(chat)}) then
-      say("I'll check shared storage for an axe and replanting supplies before cutting trees.")
+      say("I'll look for an axe and replanting supplies before cutting trees.")
     end
   else
     tasks.cancel()
