@@ -169,6 +169,13 @@ local plan = nativeCraftPlan(recipe, 2, {gold_ingot=8,redstone=1}, true, 'clock'
 assert(plan.table and plan.batches == 2 and plan.recipe == 'minecraft:clock')
 assert(plan.use.gold_ingot == 8 and plan.use.redstone == 1 and not plan.incomplete)
 assert(#plan.missing == 1 and plan.missing[1].accepted.redstone and plan.missing[1].count == 1)
+local groups = nativeCraftIngredients(recipe, true)
+assert(#groups == 2 and groups[1].per == 4 and groups[1].accepted.gold_ingot and not groups[1].unknown)
+local milk = {constraint={item='minecraft:milk_bucket'}, candidates={'minecraft:milk_bucket'},
+  remainders={['minecraft:milk_bucket']='minecraft:bucket'}}
+local observedCake = {id='minecraft:cake',type='minecraft:crafting',ingredients_complete=true,output_count=1,slots={milk}}
+assert(nativeCraftIngredients(observedCake, true)[1].remainders.milk_bucket == 'bucket')
+assert(nativeCraftPlan(observedCake, 1, {milk_bucket=1}, true, 'cake').remainders.bucket)
 local tag = {constraint={tag='minecraft:planks'}}
 recipe.slots = {tag}
 assert(nativeCraftPlan(recipe, 1, {oak_planks=4}, true, 'crafting_table').incomplete)

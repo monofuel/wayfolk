@@ -50,7 +50,11 @@ public class OrdinaryCraftSupplyTests {
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         for (int x = 1; x < 39; x++) for (int z = 2; z < 12; z++) {
             h.setBlock(x, 0, z, Blocks.STONE);
-            for (int y = 1; y <= 3; y++) h.setBlock(x, y, z, Blocks.AIR);
+            // Keep the long ordinary approach clear of ambient falling gravel and fluids.
+            for (int y = 1; y <= 4; y++) {
+                boolean edge = x == 1 || x == 38 || z == 2 || z == 11 || y == 4;
+                h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
+            }
         }
         var source = new BlockPos(34, 1, 7);
         var result = new BlockPos(9, 1, 8);

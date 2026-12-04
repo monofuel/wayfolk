@@ -1,11 +1,10 @@
 ## Adapt Minecraft observations from Lua tables to shared Nim skill decisions.
 
 import
-  std/[json, options, sets, strutils, tables],
-  jsony,
+  std/[options, sets, strutils, tables],
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  navigation/recorded_route_lua, observations/queries
+  crafting_skills/lua_wire, navigation/recorded_route_lua, observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -269,7 +268,7 @@ proc readRecipe(L: PState, idx: cint): CraftRecipe =
 proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   ## Return a grouped read-only ingredient description for the current recipe.
   let grouped = ingredients(L.readRecipe(1), L.toBool(2))
-  L.pushJson(fromJson(toJson(grouped), JsonNode))
+  L.pushIngredients(grouped)
   1
 
 proc luaItemLabel(L: PState): cint {.cdecl.} =
@@ -335,16 +334,13 @@ proc luaHarvestDelivery(L: PState): cint {.cdecl.} =
   else:
     HarvestGoal()
   let delivery = harvestDelivery(L.itemCounts(1), L.itemCounts(2), L.itemCounts(3), goal)
-  L.createtable(0, delivery.len.cint)
-  for item, count in delivery:
-    L.pushinteger(count)
-    L.setfield(-2, item.cstring)
+  L.pushItemMap(delivery)
   1
 
 proc luaCraftPlan(L: PState): cint {.cdecl.} =
   ## Plan ingredient use against the actor's supplied ordinary-inventory ledger.
   let plan = planCraft(L.readRecipe(1), L.toInt(2).int, L.itemCounts(3), L.toString(5), L.toBool(4))
-  if plan.isSome: L.pushJson(fromJson(toJson(plan.get), JsonNode))
+  if plan.isSome: L.pushCraftPlan(plan.get())
   else: L.pushnil()
   1
 
@@ -363,7 +359,7 @@ proc luaChooseRecipe(L: PState): cint {.cdecl.} =
     not L.provenFalse(1, "complete"), not L.provenFalse(1, "registered_item"))
   if choice.plan.isSome:
     let list = L.absIndex(-1)
-    L.pushJson(fromJson(toJson(choice.plan.get()), JsonNode))
+    L.pushCraftPlan(choice.plan.get())
     discard L.geti(list, choice.index + 1)
     L.setfield(-2, "source")
     return 1
