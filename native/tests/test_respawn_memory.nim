@@ -1,5 +1,5 @@
 import
-  std/os,
+  std/[json, os],
   bridge, policy
 
 proc main() =
@@ -33,9 +33,12 @@ proc main() =
   requestCheckpoint()
   doAssert checkpointsReady()
   let snapshot=exportState()
+  doAssert snapshot["writes"].len > 0 and snapshot["writes"][0].kind == JString
+  let pending = parseJson(snapshot["writes"][0].getStr)
   policy.shutdown()
   policy.importState(snapshot)
   while not restoreStep(): discard
+  doAssert parseJson(takeWrite()) == pending
   addFolk("Probe",9,"Alder")
   world.write(folkSlot(0)+FolkEntityId,9'i32)
   policy.tick(world,actions)

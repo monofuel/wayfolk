@@ -5,7 +5,8 @@ import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
   bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
-  observations, ownership, policy_state, remoteplan
+  observations, ownership, policy_state, remoteplan,
+  policy/memory_store
 from folks import nil
 
 const
@@ -94,7 +95,7 @@ var
   generation* = 1
   checkpointRequested: bool
   outstanding: Table[int, string]
-  writes: seq[string]
+  writes: seq[MemoryWrite]
   importQueue: seq[SavedFolk]
   restoredWorld: seq[byte]
   logsOpen: bool
@@ -156,48 +157,34 @@ proc shortName(names: seq[string], id: int32): string =
 
 # --- Lua <-> JSON (memory) --------------------------------------------------
 
-proc memoryPath(name: string): string =
-  if name.len notin 1 .. 64 or name.anyIt(it notin {'a'..'z', 'A'..'Z', '0'..'9', '_', '-'}):
-    raise newException(ValueError, "invalid folk name for persistent memory")
-  luaDir.parentDir / "memory" / (name & ".json")
-
-proc memoryDocument(text: string): JsonNode =
-  result = fromJson(text, JsonNode)
-  if result.kind != JObject:
-    raise newException(ValueError, "persistent memory must be an object")
-
 proc loadMemory(folk: Folk) =
   ## Prefer the latest in-session state while its durable write may be in flight.
   folk.memory = newJObject()
-  if luaDir == "":
-    return
+  if luaDir == "": return
   if despawnedMemory.hasKey(folk.name):
-    folk.memory=despawnedMemory[folk.name].copy()
+    folk.memory = despawnedMemory[folk.name].copy()
     despawnedMemory.del(folk.name)
-    folk.memoryDirty=true
+    folk.memoryDirty = true
     return
-  let path = memoryPath(folk.name)
-  for candidate in [path, path & ".previous"]:
-    if not fileExists(candidate): continue
-    try:
-      if getFileSize(candidate) > 65_536:
-        raise newException(ValueError, "persistent memory exceeds 64 KiB limit")
-      folk.memory = memoryDocument(readFile(candidate))
-      folk.memoryDirty = candidate != path
-      return
-    except CatchableError as e:
-      log(folk.name & ": invalid memory record: " & e.msg)
+  let restored = readFolkMemory(luaDir, folk.name)
+  folk.memory = restored.document
+  if restored.fromBackup: folk.memoryDirty = true
+  for error in restored.invalidRecords: log(folk.name & ": invalid memory record: " & error)
 
 proc saveMemory(folk: Folk) =
-  if luaDir == "" or not folk.memoryDirty:
-    return
-  writes.add $(%*{"path": memoryPath(folk.name), "contents": $folk.memory})
+  ## Queue an immutable copy of modified memory for the host writer.
+  if luaDir == "" or not folk.memoryDirty: return
+  writes.add memoryWrite(luaDir, folk.name, folk.memory)
   folk.memoryDirty = false
 
-proc pendingWrites*(): int = writes.len
+proc pendingWrites*(): int =
+  ## Count the host writes waiting to be sent.
+  writes.len
+
 proc takeWrite*(): string =
+  ## Serialize and remove the next queued host write, or return an empty string.
   if writes.len > 0:
-    result = writes[0]
+    result = memoryWriteWire(writes[0])
     writes.delete(0)
     if writes.len == 0: writes = @[]
 
@@ -794,7 +781,7 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
       candidate.delete(key)
   else:
     candidate[key] = L.toJson(2)
-  if ($candidate).len > 65_536:
+  if ($candidate).len > MaxMemoryBytes:
     raise newException(ValueError, "memory exceeds 64 KiB limit")
   cur.memory = memoryDocument($candidate)
   cur.memoryDirty = true
@@ -1409,7 +1396,7 @@ proc recordBuildingEdit*(folkName, actor: string, x, y, z: int32, action: string
   else:
     despawnedMemory[folkName] = accepted
     if luaDir != "":
-      writes.add $(%*{"path": memoryPath(folkName), "contents": $accepted})
+      writes.add memoryWrite(luaDir, folkName, accepted)
   log(folkName & ": recorded human " & action & " in " & ids.join(", ") & " at " & $x & "," & $y & "," & $z)
 
 proc deliverAgentTurn(turn: folks.StorageTurn) =

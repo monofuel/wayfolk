@@ -2,7 +2,10 @@
 
 import
   std/[json, options, strutils, tables],
-  jsony
+  jsony,
+  policy/memory_store
+
+export memory_store
 
 type
   EventKind* = enum
@@ -36,7 +39,8 @@ type
     bundle*: Option[LuaBundle]
     folks*: seq[SavedFolk]
     players*: seq[SavedPlayer]
-    blocks*, items*, writes*: seq[string]
+    blocks*, items*: seq[string]
+    writes*: seq[MemoryWrite]
     nextQueryId*: int
     directory*: string
     despawnedMemory*: Table[string, JsonNode]
