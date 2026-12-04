@@ -555,7 +555,7 @@ local function prepareFarmSeeds(wanted)
   carried=farmSeedStock()
   if carried==nil then return false,"cannot verify the seed withdrawal" end
   if carried-farmSeedReserve()>=wanted then return true end
-  return false,why or ("need %d more ordinary wheat seeds to plant the requested farm"):format(wanted-math.max(0,carried-farmSeedReserve()))
+  return false,why or ("need %d more ordinary wheat seeds for these cells"):format(wanted-math.max(0,carried-farmSeedReserve()))
 end
 
 local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed)
@@ -702,7 +702,7 @@ function maintainFarm(plan,deferStorage,harvest)
       if not crop then return false, error end
       -- Keep replanting empty cells, but do not add to a harvest that the
       -- existing transfer path has already proved unable to put away.
-      if harvest~=false and crop.block == "wheat" and crop.age == crop.maxAge and not (memory.get("storage_capacity_needed") or {}).food then
+      if harvest~=false and nativeWheatState(crop)=="wheatMature" and not (memory.get("storage_capacity_needed") or {}).food then
         if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
         if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
           return false, "cannot aim at mature wheat"
@@ -716,11 +716,16 @@ function maintainFarm(plan,deferStorage,harvest)
         crop = inspectBlock(x, y, z)
         if not crop then return false, "cannot confirm harvest" end
       end
-      if crop.block == "air" or crop.block == "snow" then
+      if nativeWheatState(crop)=="wheatEmpty" then
         local soil = inspectBlock(x, plan.floorY, z)
-        if soil and (soil.block == "farmland" or soil.block == "grass_block" or soil.block == "dirt") then
-          if countItem("^wheat_seeds$") == 0 then storage.fetch("food", "^wheat_seeds$", 8) end
-          if countItem("^wheat_seeds$") == 0 then return false, "need seeds to replant the farm" end
+        if soil and nativeWheatSoil(soil.block) then
+          if (farmSeedStock() or 0)<=farmSeedReserve() then
+            local observed=surveyWheatPlot(plan,0)
+            local ready,why=prepareFarmSeeds(math.max(1,observed and #observed.cells or 0))
+            if not ready and (memory.get("__transfer") or (farmSeedStock() or 0)<=farmSeedReserve()) then
+              return false,why or "need ordinary seeds to replant this farm"
+            end
+          end
           if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach farm cell" end
           if crop.block == "snow" and not mineAt(x, y, z, 100, "snow") then return false, "cannot plant through snow" end
           if soil.block ~= "farmland" then
@@ -729,7 +734,7 @@ function maintainFarm(plan,deferStorage,harvest)
             if not goTo(x + 0.5, z + 0.5, 0.25) or
                 not useOnTop(x, plan.floorY, z, "_hoe$", plan.floorY, "farmland") then return false, "cannot prepare farm soil" end
           end
-          if not useOnTop(x, plan.floorY, z, "^wheat_seeds$", y, "wheat") then return false, "cannot replant farm cell" end
+          if not useOnTop(x, plan.floorY, z, "^wheat_seeds$", y, "wheat",true) then return false, "cannot replant farm cell" end
           planted = planted + 1
         end
       end
@@ -737,10 +742,7 @@ function maintainFarm(plan,deferStorage,harvest)
     end
   end
   if deferStorage then return true end
-  if not storage.put("food", "^wheat$",nil,true) then return false, "cannot store harvested wheat" end
-  local surplus = countItem("^wheat_seeds$") - 8
-  if surplus > 0 and not storage.put("food", "^wheat_seeds$", surplus) then return false, "cannot store surplus seeds" end
-  return true
+  return storage.storeFarmStock()
 end
 
 function maintainAllFarms(harvest)
@@ -750,10 +752,7 @@ function maintainAllFarms(harvest)
       if not ok then return false,why end
     end
   end
-  if not storage.put("food","^wheat$",nil,true) then return false,"cannot store harvested wheat" end
-  local surplus=countItem("^wheat_seeds$")-8
-  if surplus>0 and not storage.put("food","^wheat_seeds$",surplus) then return false,"cannot store surplus seeds" end
-  return true
+  return storage.storeFarmStock()
 end
 
 local function labelLines(category)

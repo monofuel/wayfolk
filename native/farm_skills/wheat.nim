@@ -24,11 +24,29 @@ type
     mature*, empty*: int
     error*: Option[string]
 
+  WheatState* = enum
+    wheatUnknown, wheatOther, wheatEmpty, wheatGrowing, wheatMature
+
+  FarmStockOutput* = object
+    item*: string
+    count*: int
+
 const WheatSoils = ["grass_block", "dirt", "farmland"]
 const FarmVegetation = ["grass", "fern", "tall_grass", "large_fern", "snow"]
 
 proc farmSoil*(name: string): bool =
   name in WheatSoils
+
+proc wheatState*(cell: WheatCellRead): WheatState =
+  ## Use the same maturity rules for the count-only read and live crop work.
+  case cell.`block`
+  of "wheat":
+    if cell.age.isNone or cell.maxAge.isNone: wheatUnknown
+    elif cell.age.get() == cell.maxAge.get(): wheatMature
+    else: wheatGrowing
+  of "air", "snow": wheatEmpty
+  of "": wheatUnknown
+  else: wheatOther
 
 proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
   ## Preserve an unavailable plot or unknown maturity rather than acting on a partial count.
@@ -38,15 +56,20 @@ proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
   if cells.len == 0:
     return WheatCropCounts(error: some("Minecraft returned no crop observations"))
   for cell in cells:
-    case cell.`block`
-    of "wheat":
-      if cell.age.isNone or cell.maxAge.isNone:
-        return WheatCropCounts(error: some("Minecraft did not report the crop's age"))
-      if cell.age.get() == cell.maxAge.get(): inc result.mature
-    of "air", "snow": inc result.empty
-    of "": return WheatCropCounts(error: some("Minecraft did not report a crop block"))
+    case wheatState(cell)
+    of wheatMature: inc result.mature
+    of wheatEmpty: inc result.empty
+    of wheatUnknown: return WheatCropCounts(error: some("Minecraft did not report a complete crop observation"))
     else: discard
   result.ok = true
+
+proc farmStockOutputs*(wheat, seeds, heldWheat, heldSeeds: int): seq[FarmStockOutput] =
+  ## Retain ordinary stock committed to another task and the farm's working seeds.
+  let
+    availableWheat = max(0, wheat - heldWheat)
+    availableSeeds = max(0, seeds - max(8, heldSeeds))
+  if availableWheat > 0: result.add FarmStockOutput(item: "wheat", count: availableWheat)
+  if availableSeeds > 0: result.add FarmStockOutput(item: "wheat_seeds", count: availableSeeds)
 
 proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
   ## Keep observed wheat and torch separate from work needed at the original footprint.

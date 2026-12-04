@@ -5047,7 +5047,7 @@ end
 
 jobs.registerTransfer("workshop_restock",function() end)
 
-local function storeWorkshopOutput(destinations,item,remaining,available)
+local function storeOrdinaryOutput(destinations,item,remaining,available)
   local why
   for _,chest in ipairs(destinations) do
     while remaining>0 do
@@ -5061,6 +5061,24 @@ local function storeWorkshopOutput(destinations,item,remaining,available)
   return false,why or ("no reachable loaded chest had room for "..crafting.label(item))
 end
 
+function storage.storeFarmStock()
+  local settled,why=jobs.resolveTransfer()
+  if not settled then return false,why end
+  if not tools.observe() then return false,"cannot inspect the carried harvest" end
+  local wheat,seeds=crafting.plainCount("wheat"),crafting.plainCount("wheat_seeds")
+  if wheat==nil or seeds==nil then return false,"cannot verify the ordinary harvest" end
+  local plan=nativeFarmStockOutputs(wheat,seeds,storage.workshopReserve("wheat"),storage.workshopReserve("wheat_seeds"))
+  if #plan==0 then return true end
+  local destinations,why=storage.destinations("food")
+  if not destinations then return false,why end
+  for _,output in ipairs(plan) do
+    local stored,why=storeOrdinaryOutput(destinations,output.item,output.count,
+      function() return storage.workshopAvailable(output.item) end)
+    if not stored then return false,why end
+  end
+  return true
+end
+
 function storage.storeWorkshopCharcoal()
   local resolved,why=jobs.resolveTransfer()
   if not resolved then return false,why end
@@ -5072,7 +5090,7 @@ function storage.storeWorkshopCharcoal()
   local destinations
   destinations,why=storage.destinations("metals")
   if not destinations then return false,why end
-  return storeWorkshopOutput(destinations,"charcoal",remaining,available)
+  return storeOrdinaryOutput(destinations,"charcoal",remaining,available)
 end
 
 function storage.restockPlanks(species,target)
@@ -5098,7 +5116,7 @@ function storage.restockPlanks(species,target)
     local made,why=craftWorkshopWood(item,plan.deliver,supplies)
     if not made then return false,why end
   end
-  return storeWorkshopOutput(destinations,item,plan.deliver,available)
+  return storeOrdinaryOutput(destinations,item,plan.deliver,available)
 end
 
 function storage.prepareWorkshopSticks(wanted,input,inputCount)
@@ -5189,7 +5207,7 @@ function storage.restockTorches(target)
     local made,why=makeTorches(plan.deliver+storage.workshopReserve("torch"))
     if not made then return false,why end
   end
-  return storeWorkshopOutput(destinations,"torch",plan.deliver,available)
+  return storeOrdinaryOutput(destinations,"torch",plan.deliver,available)
 end
 
 function storage.prepareRoadTorches(wanted)

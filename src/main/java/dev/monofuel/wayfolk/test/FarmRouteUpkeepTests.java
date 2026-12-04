@@ -41,6 +41,7 @@ public class FarmRouteUpkeepTests {
         }
         h.setBlock(furnace, Blocks.FURNACE);
         h.setBlock(timber, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, timber, "Food & Seeds");
         var chest = (ChestBlockEntity) h.getBlockEntity(timber);
         chest.setItem(0, new ItemStack(Items.OAK_LOG, 64));
         chest.setItem(1, new ItemStack(Items.OAK_PLANKS, 32));
@@ -77,15 +78,17 @@ public class FarmRouteUpkeepTests {
         var folk = Folks.get(name);
         var retained = new ItemStack(Items.PAPER, 1);
         retained.setHoverName(Component.literal("Retained player note"));
-        folk.getInventory().setItem(0, new ItemStack(Items.WHEAT_SEEDS, 8));
+        var namedSeeds = new ItemStack(Items.WHEAT_SEEDS, 2);
+        namedSeeds.setHoverName(Component.literal("Retained seed sample"));
+        folk.getInventory().setItem(0, namedSeeds.copy());
         folk.getInventory().setItem(1, retained.copy());
+        folk.getInventory().setItem(2, new ItemStack(Items.WHEAT_SEEDS, 8));
         boolean[] started = {false}, consumed = {false};
         h.onEachTick(() -> {
             if (WayfolkTests.lua(name, "tick").startsWith("error:")) return;
             if (!started[0]) {
                 var oven = h.absolutePos(furnace);
-                String setup = WayfolkTests.chestRegistration(h, "food", timber)
-                    + "memory.set('storage_labeled',true);memory.set('storage_label_style','wall');memory.set('drop_off',{state='complete'});"
+                String setup = "memory.set('storage_labeled',true);memory.set('storage_label_style','wall');memory.set('drop_off',{state='complete'});"
                     + "memory.set('settlement',{schema=1,buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}});"
                     + "memory.set('farm',{x0=" + field.getX() + ",x1=" + (field.getX() + 2) + ",z0=" + field.getZ() + ",z1=" + field.getZ() + ",floorY=" + (field.getY() - 1) + "});"
                     + "memory.set('furnace',{x=" + oven.getX() + ",y=" + oven.getY() + ",z=" + oven.getZ() + "});"
@@ -94,12 +97,15 @@ public class FarmRouteUpkeepTests {
                 started[0] = true;
             }
             String failure = WayfolkTests.lua(name, "memory.get('farm_route_failure')");
-            h.assertTrue("nil".equals(failure), "farm route failed: " + failure);
+            h.assertTrue("nil".equals(failure), "farm route failed: " + failure
+                + "; named seed slot=" + folk.getInventory().getItem(0).getCount()
+                + "; stored wheat=" + WayfolkTests.stored(h, timber, Items.WHEAT)
+                + "; carried wheat=" + WayfolkTests.count(name, Items.WHEAT));
             if (!consumed[0] && "true".equals(WayfolkTests.lua(name, "memory.get('farm_route_completed')==1 and not tasks.current()"))) {
                 h.assertTrue(folk.blockPosition().distSqr(field) < 25,
                     "the bot did not return from distant storage to the farm");
                 h.assertBlockPresent(Blocks.WHEAT, gap);
-                h.assertTrue(WayfolkTests.count(name, Items.WHEAT_SEEDS) == 7, "the empty cell did not use exactly one seed");
+                h.assertTrue(WayfolkTests.count(name, Items.WHEAT_SEEDS) == 9, "the empty cell did not use exactly one seed");
                 h.assertTrue(h.getBlockState(new BlockPos(7, 1, 7)).equals(ripe)
                     && h.getBlockState(new BlockPos(9, 1, 7)).equals(ripe), "the stocked farm harvested ripe crops unnecessarily");
                 h.assertTrue(WayfolkTests.stored(h, timber, Items.WHEAT) == 128, "stocked wheat changed unexpectedly");
@@ -123,6 +129,10 @@ public class FarmRouteUpkeepTests {
             h.assertTrue(WayfolkTests.stored(h, timber, Items.OAK_LOG) == 64 && WayfolkTests.stored(h, timber, Items.CHARCOAL) == 8,
                 "farm work altered unrelated stock");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s -> ItemStack.isSameItemSameTags(s, retained)), "named personal item moved");
+            h.assertTrue(ItemStack.matches(folk.getInventory().getItem(0), namedSeeds), "farm work spent named seeds");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                return #storage.chests('food')==0 and #(memory.get('shared_storage') or {})==0 and memory.get('__transfer')==nil
+                """)), "wheat delivery required remembered storage or left a transfer pending");
             System.out.println("PASS no stock survey travel; returned from distant storage to replant, then stocked two fresh wheat.");
             WayfolkTests.despawn(h, name);
         });

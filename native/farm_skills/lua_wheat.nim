@@ -3,6 +3,7 @@
 import
   std/[options, sets],
   ../[lua53, lua_fields],
+  ../observations/wheat_read,
   ../terrain_skills/lua_box,
   ./[wheat, wheat_growth]
 
@@ -70,9 +71,20 @@ proc luaWheatSoil(L: PState): cint {.cdecl.} =
   L.pushbool(farmSoil(L.toString(1)))
   1
 
+proc luaWheatState(L: PState): cint {.cdecl.} =
+  L.pushRecord(wheatState(WheatCellRead(`block`: L.textField(1, "block"),
+    age: L.intField(1, "age"), maxAge: L.intField(1, "maxAge"))))
+  1
+
+proc luaFarmStockOutputs(L: PState): cint {.cdecl.} =
+  L.pushRecord(farmStockOutputs(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
+  1
+
 proc registerWheat*(L: PState) =
   L.register("nativeWheatPlotStudy", luaWheatPlotStudy)
   L.register("nativeWheatGrowthScope", luaWheatGrowthScope)
   L.register("nativeWheatGrowth", luaWheatGrowth)
   L.register("nativeFarmGrowthBudget", luaFarmGrowthBudget)
   L.register("nativeWheatSoil", luaWheatSoil)
+  L.register("nativeWheatState", luaWheatState)
+  L.register("nativeFarmStockOutputs", luaFarmStockOutputs)

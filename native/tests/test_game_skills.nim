@@ -217,6 +217,13 @@ assert(torch.missing==1 and #torch.fuels==2
   and torch.fuels[1].item=='coal' and torch.fuels[1].batches==1
   and torch.fuels[2].item=='charcoal' and torch.fuels[2].batches==1)
 assert(nativeFarmGrowthBudget(2,8,3,4)==6)
+local grain=nativeFarmStockOutputs(5,11,3,10)
+assert(#grain==2 and grain[1].item=='wheat' and grain[1].count==2
+  and grain[2].item=='wheat_seeds' and grain[2].count==1)
+assert(#nativeFarmStockOutputs(0,8,0,0)==0)
+assert(nativeWheatState({block='wheat',age=7,maxAge=7})=='wheatMature')
+assert(nativeWheatState({block='wheat',age=3,maxAge=7})=='wheatGrowing')
+assert(nativeWheatState({block='wheat'})=='wheatUnknown' and nativeWheatState({block='snow'})=='wheatEmpty')
 local farm={x0=4,x1=6,z0=4,z1=6,floorY=64}
 local extent=nativeWheatGrowthScope(farm)
 assert(extent.minSeeds==3 and extent.x0==-2 and extent.x1==12)
