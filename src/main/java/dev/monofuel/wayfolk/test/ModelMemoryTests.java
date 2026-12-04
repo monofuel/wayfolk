@@ -84,9 +84,8 @@ public final class ModelMemoryTests {
         var start = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(7, 1, 7)));
         folk.teleportTo(helper.getLevel(), start.x, start.y, start.z, 90, 0);
 
-        // Ordinary companions persist facts beside the Lua directory; the remote
-        // controller owns its own memory, so only its replies are checked.
-        Path facts = remote ? null : Path.of(dev.monofuel.wayfolk.Wayfolk.luaDir()).getParent().resolve("facts").resolve(name + ".json");
+        Path facts = (remote ? state.getParent().resolve("remote-memory")
+            : Path.of(dev.monofuel.wayfolk.Wayfolk.luaDir()).getParent().resolve("facts")).resolve(name + ".json");
         var ownerPackets = new RemoteInboxTests.Witness();
         var otherPackets = new RemoteInboxTests.Witness();
         ServerPlayer owner = RemoteInboxTests.human(server, "MemoryOwner", ownerPackets);
@@ -125,7 +124,7 @@ public final class ModelMemoryTests {
                     }
                     case TEACH -> {
                         if (!replied(ownerPackets, name, remote, journal, sent[0])) return;
-                        if (facts != null) helper.assertTrue(privateFact(facts, ownerId, ORIGINAL), "teach was not durably stored as the owner's private fact");
+                        helper.assertTrue(privateFact(facts, ownerId, ORIGINAL), "teach was not durably stored as the owner's private fact");
                         whisper(server, owner, name, ASK, ownerPackets, otherPackets, sent);
                         advance(stage, since, helper);
                     }
@@ -138,7 +137,7 @@ public final class ModelMemoryTests {
                     }
                     case CORRECT -> {
                         if (!replied(ownerPackets, name, remote, journal, sent[0])) return;
-                        if (facts != null) helper.assertTrue(privateFact(facts, ownerId, CORRECTED) && !factMentions(facts, ownerId, ORIGINAL),
+                        helper.assertTrue(privateFact(facts, ownerId, CORRECTED) && !factMentions(facts, ownerId, ORIGINAL),
                             "correction did not durably replace the original fact");
                         whisper(server, owner, name, ASK_CURRENT, ownerPackets, otherPackets, sent);
                         advance(stage, since, helper);
@@ -161,7 +160,7 @@ public final class ModelMemoryTests {
                     }
                     case FORGET -> {
                         if (!replied(ownerPackets, name, remote, journal, sent[0])) return;
-                        if (facts != null) helper.assertTrue(!factMentions(facts, ownerId, ORIGINAL) && !factMentions(facts, ownerId, CORRECTED),
+                        helper.assertTrue(!factMentions(facts, ownerId, ORIGINAL) && !factMentions(facts, ownerId, CORRECTED),
                             "forget left the fact in durable memory");
                         whisper(server, owner, name, ASK, ownerPackets, otherPackets, sent);
                         advance(stage, since, helper);
@@ -239,7 +238,7 @@ public final class ModelMemoryTests {
     }
 
     private static boolean factMentions(Path facts, String owner, String word) {
-        if (facts == null || !Files.exists(facts)) return false;
+        if (!Files.exists(facts)) return false;
         try {
             for (var fact : JsonParser.parseString(Files.readString(facts)).getAsJsonObject().getAsJsonArray("facts")) {
                 var row = fact.getAsJsonObject();

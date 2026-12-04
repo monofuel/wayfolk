@@ -91,6 +91,11 @@ proc searchText(value:string):string =
   ## Match natural phrases against human keys and model-generated underscore keys.
   value.toLowerAscii.replace('_',' ').replace('-',' ').splitWhitespace.join(" ")
 
+proc memoryKey(value: string): string =
+  ## Treat model-produced underscore keys as the same fact name as their spaced spelling.
+  result = value.toLowerAscii.replace('_', ' ').splitWhitespace.join(" ")
+  if result == "": result = value.toLowerAscii
+
 proc matchesQuery(fact: Fact, query: string, terms: openArray[string]): bool =
   ## A fact remains searchable when the query names parts of both its key and value.
   let key = fact.key.searchText
@@ -408,20 +413,20 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     if requested notin ["shared","private"]: raise newException(ValueError,"invalid memory scope")
     if requested=="private" and not privateChannel: raise newException(ValueError,"ask privately to change private memories")
     let scope=if tool=="remember_fact" and privateChannel: "private" else: requested
-    var existing= -1
+    let normalizedKey = memoryKey(key)
+    var matches: seq[int]
     for index,fact in store.facts:
-      if fact.owner==actor and fact.scope==scope and fact.key.toLowerAscii==key.toLowerAscii:
-        existing=index
-        break
+      if fact.owner==actor and fact.scope==scope and memoryKey(fact.key)==normalizedKey:
+        matches.add index
     if tool=="forget_fact":
-      if existing<0: return %*{"ok":true,"deleted":false,"key":key,"scope":scope}
-      store.facts.delete(existing)
+      if matches.len == 0: return %*{"ok":true,"deleted":false,"key":key,"scope":scope}
+      for i in countdown(matches.high, 0): store.facts.delete(matches[i])
       let contents=encodeStore(store)
       persist(path,contents)
       publish(path,contents)
       return %*{"ok":true,"deleted":true,"durable":true,"key":key,"scope":scope}
     let value=checkedText(input.value,"value",2048)
-    if existing<0 and store.facts.len>=MaxFacts: raise newException(ValueError,"memory is full; forget an old fact first")
+    if matches.len == 0 and store.facts.len>=MaxFacts: raise newException(ValueError,"memory is full; forget an old fact first")
     if arguments.hasKey("here") and input.here.isNone: raise newException(ValueError,"invalid memory field: here")
     var location: Option[Location]
     let claimed=statedLocation(value)
@@ -442,14 +447,19 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
       let point=observedTriple(observed.x,observed.y,observed.z)
       if point.isNone: raise newException(UngroundedLocation,"the captured speaker position is outside the world")
       location=some(capturedLocation(point.get(),"captured speaker position",capturedTick(observed)))
-    let record = MemoryFact(key:key,value:value,scope:scope,owner:actor,source:source,
+    let storedKey = if matches.len == 0: key else: store.facts[matches[0]].key
+    let record = MemoryFact(key:storedKey,value:value,scope:scope,owner:actor,source:source,
       updatedAt:getTime().toUnix,location:location)
     let fact=parseFact(RawJson(toJson(record)))
-    if existing<0: store.facts.add fact else: store.facts[existing]=fact
+    if matches.len == 0:
+      store.facts.add fact
+    else:
+      store.facts[matches[0]] = fact
+      for i in countdown(matches.high, 1): store.facts.delete(matches[i])
     let contents=encodeStore(store)
     persist(path,contents)
     publish(path,contents)
-    result= %*{"ok":true,"saved":true,"durable":true,"key":key,"value":value,"scope":scope}
+    result= %*{"ok":true,"saved":true,"durable":true,"key":storedKey,"value":value,"scope":scope}
     if scope!=requested: result["note"]= %"taught in private chat, so saved privately for this player only"
     if location.isSome: result["location"] = %location.get()
 

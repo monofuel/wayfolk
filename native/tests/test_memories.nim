@@ -54,6 +54,26 @@ let partialPrivateQuery = %*{"query":"secret chest"}
 doAssert run(Alice,"recall_memory",partialPrivateQuery,true)["facts"].len == 1
 doAssert run(Alice,"recall_memory",partialPrivateQuery,false)["facts"].len == 0
 doAssert run(Bob,"recall_memory",partialPrivateQuery,true)["facts"].len == 0
+let path = directory / "Wayfarer.json"
+let lookout = %*{"key":"lookout marker","value":"amethyst block","scope":"private"}
+discard run(Alice, "remember_fact", lookout, true)
+discard run(Bob, "remember_fact", lookout, true)
+var withDuplicate = parseJson(readFile(path))
+for saved in withDuplicate["facts"]:
+  if saved["key"].getStr == "lookout marker" and saved["owner"].getStr == Alice:
+    let copy = saved.copy()
+    copy["key"] = %"lookout_marker"
+    withDuplicate["facts"].add copy
+    break
+writeFile(path, $withDuplicate)
+discard run(Alice, "remember_fact", %*{"key":"lookout_marker","value":"lapis block","scope":"private"}, true)
+let ownLookout = run(Alice, "recall_memory", %*{"query":"lookout"}, true)["facts"]
+doAssert ownLookout.len == 1 and ownLookout[0]["key"].getStr == "lookout marker"
+doAssert ownLookout[0]["value"].getStr == "lapis block"
+doAssert run(Alice, "forget_fact", %*{"key":"lookout_marker","scope":"private"}, true)["deleted"].getBool
+doAssert run(Alice, "recall_memory", %*{"query":"lookout"}, true)["facts"].len == 0
+doAssert run(Bob, "recall_memory", %*{"query":"lookout"}, true)["facts"][0]["value"].getStr == "amethyst block"
+discard run(Bob, "forget_fact", %*{"key":"lookout marker","scope":"private"}, true)
 # A model proposing shared scope in private chat still persists a private fact
 # owned by the authenticated sender; the response reports what was stored.
 let beforePrivate=readFile(directory/"Wayfarer.json")
