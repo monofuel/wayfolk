@@ -12,6 +12,7 @@ on:
       - 'gradle.properties'
       - 'gradlew'
       - 'flake.*'
+      - 'config.nims'
       - 'nimby.lock'
       - 'wayfolk.nimble'
       - '.gitmodules'

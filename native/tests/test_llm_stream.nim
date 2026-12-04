@@ -1,8 +1,12 @@
-import std/[json, monotimes, net, os, strutils, times], llmstream, modelconfig
+import
+  std/[json, monotimes, net, os, strutils, times],
+  openai_leap/tokenstreams,
+  modelconfig
 
 var ports: Channel[int]
 
 proc request(client: Socket): string =
+  ## Read the fixture request and verify that the client asks for a stream.
   result = client.recvLine()
   var size = 0
   while true:
@@ -15,6 +19,7 @@ proc request(client: Socket): string =
   doAssert parseJson(body)["stream"].getBool
 
 proc model() {.thread.} =
+  ## Exercise split token events, transport heartbeats and a subsequent request.
   let server = newSocket()
   server.bindAddr(Port(0), "127.0.0.1")
   server.listen()
@@ -57,7 +62,6 @@ if paramCount() == 1 and paramStr(1) == "--live":
   doAssert decision.streamed
   doAssert "spruce" in parseJson(decision.body)["choices"][0]["message"]["content"].getStr.toLowerAscii()
   api.close()
-  echo "Configured model returned a streamed decision."
   quit(0)
 
 ports.open()
@@ -84,4 +88,3 @@ doAssert parseJson(decision.body)["choices"][0]["message"]["content"].getStr == 
 api.close()
 joinThread(thread)
 ports.close()
-echo "Model stream: slow tokens complete, heartbeat-only connection times out, next decision succeeds."

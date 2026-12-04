@@ -124,6 +124,14 @@ appropriate integrated build/headless verification. Keep destructive tests in
 isolated worlds. Leave game-client/GUI launching to the user. The dedicated
 Prism setup and this repo must use the same nixpkgs pin.
 
+Follow the existing [Racha Nim rules](https://gitea.solution-nine.monofuel.dev/Monolab/Racha/src/branch/master/context/nim_rules.md)
+and [Nim style guide](https://gitea.solution-nine.monofuel.dev/Monolab/racha_notes/src/branch/master/Programming/Nim/style.md).
+Keep project settings in `config.nims` and dependency paths in the Nimby workspace.
+The JVM libraries use libc allocation for worker buffers and explicit JNI build
+profiles. The client profile has separate symbols because both libraries can run in one JVM.
+The JNI export module keeps colliding implementation imports qualified for
+Genny's unqualified export names.
+
 ## Implementation safeguards
 
 - Preserve normal survival behavior: real tools, materials, movement, drops

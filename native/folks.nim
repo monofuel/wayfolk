@@ -1,7 +1,7 @@
 import
   std/[json, locks, monotimes, options, os, sequtils, strutils, tables],
-  jsony, openai_leap,
-  boundedjson, chattools, decide, llmstream, memories, minecraftfacts, modelconfig, modelgate, modelwire
+  jsony, openai_leap, openai_leap/tokenstreams,
+  boundedjson, chattools, decide, memories, minecraftfacts, modelconfig, modelgate, modelwire
 
 type
   ChatContext = object

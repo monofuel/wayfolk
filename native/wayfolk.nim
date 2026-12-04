@@ -1,12 +1,16 @@
 import
   std/[json, os, strutils],
-  genny, bridge, boundedjson
-from folks import nil
+  genny,
+  boundedjson, bridge
+
+# Genny resolves unqualified JNI names such as devInspect. Keep the internal
+# implementations qualified so they cannot compete with the matching JNI names.
 from brain import nil
 from decide import nil
-from policy import nil
+from folks import nil
 from minecraftfacts import nil
 from ownership import nil
+from policy import nil
 
 type
   Reply* = ref object
@@ -23,9 +27,9 @@ type
 
   WayfolkError = object of ValueError
 
-var lastError: ref WayfolkError
-
 const SnapshotSchema = 2
+
+var lastError: ref WayfolkError
 
 template guard(body: untyped) =
   try:

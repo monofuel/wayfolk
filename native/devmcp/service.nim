@@ -299,6 +299,9 @@ proc httpHandler(request: Request) {.gcsafe.} =
       request.respond(400, headers, "{\"error\":\"invalid request\"}")
 
 proc serveListener(port: int) =
+  ## Serve the loopback development endpoint and report bind failures.
+  stdout.writeLine("Starting Wayfolk development MCP at http://127.0.0.1:" & $port & "/mcp")
+  stdout.flushFile()
   try: listener.serve(Port(port), "127.0.0.1")
   except CatchableError as e:
     withLock stateLock: listenerError = e.msg
@@ -370,12 +373,14 @@ proc initializeService(path: string, port: int) =
     raise newException(ValueError, "MCP listener startup deadline exceeded")
 
 proc startService*(path: string, port: int) =
+  ## Start the MCP listener and close partial state if initialization fails.
   try: initializeService(path, port)
   except CatchableError:
     stopService()
     raise
 
 proc stopService*() =
+  ## Stop the listener and join the owned journal thread.
   withLock lifecycleLock:
     if not running: return
     withLock stateLock: stopping = true

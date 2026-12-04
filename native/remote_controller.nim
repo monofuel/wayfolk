@@ -1,7 +1,12 @@
 ## Off-server reference controller. Its local checkpoint owns the natural goal
 ## and the exact Lua that was submitted, including across HTTP interruptions.
-import std/[httpclient, net, json, monotimes, os, posix, strutils, sysrand, tempfiles, times, uri]
-import boundedjson, decide, folks, remote_inbox
+import
+  std/[httpclient, json, monotimes, net, os, posix, strutils, sysrand, tempfiles, times, uri],
+  boundedjson, decide, folks, remote_inbox
+
+type Controller = object
+  url, bot: string
+  http: HttpClient
 
 const
   Usage = """
@@ -14,12 +19,9 @@ wayfolk-remote cancel STATE
 wayfolk-remote serve STATE
 """
 
-type Controller = object
-  url, bot: string
-  http: HttpClient
-
 proc call(controller: Controller, httpMethod: HttpMethod, id = "", source = "", query = "",
     event = ""): JsonNode =
+  ## Send a request to the configured actor and validate the protocol response.
   let path = controller.url & "/v1/bots/" & controller.bot & (if id == "": "" else: "/jobs/" & id) & query
   var headers: HttpHeaders = nil
   if event != "":
@@ -33,6 +35,7 @@ proc call(controller: Controller, httpMethod: HttpMethod, id = "", source = "", 
     raise newException(IOError, "unsupported Wayfolk remote protocol version")
 
 proc connect(): Controller =
+  ## Read the actor's existing endpoint and credential configuration.
   result.url = getEnv("WAYFOLK_REMOTE_URL", "http://127.0.0.1:8787").strip(trailing=true, leading=false, chars={'/'})
   result.bot = getEnv("WAYFOLK_REMOTE_BOT")
   let url = parseUri(result.url)
@@ -41,6 +44,8 @@ proc connect(): Controller =
     raise newException(ValueError, "use an HTTPS endpoint or a loopback HTTP tunnel")
   if token == "" or result.bot.len notin 1..16 or not result.bot.allCharsInSet({'A'..'Z','a'..'z','0'..'9','_'}):
     raise newException(ValueError, "set WAYFOLK_REMOTE_BOT and WAYFOLK_REMOTE_TOKEN")
+  # Pinned Curly follows redirects and cannot disable them per request.
+  # The bearer credential must stay on the configured actor endpoint.
   result.http = newHttpClient(maxRedirects=0, timeout=10_000)
   result.http.headers = newHttpHeaders({"Authorization": "Bearer " & token, "Content-Type": "text/plain; charset=utf-8"})
 

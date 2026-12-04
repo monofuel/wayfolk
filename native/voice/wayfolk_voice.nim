@@ -3,7 +3,7 @@
 
 import
   std/[base64, json, os, strutils],
-  genny, curly,
+  genny,
   ./service
 
 type WayfolkVoiceError = object of ValueError
@@ -19,8 +19,12 @@ template guard(body: untyped) =
   try: body
   except Exception as e: raise newException(WayfolkVoiceError, e.msg)
 
-proc checkError(): bool = lastError != nil
+proc checkError(): bool =
+  ## Check whether the previous JNI operation failed.
+  lastError != nil
+
 proc takeError(): string =
+  ## Return and clear the pending JNI error.
   result = lastError.msg
   lastError = nil
 
@@ -82,10 +86,8 @@ proc transcribeAudio(pcmBase64: string): string {.raises: [WayfolkVoiceError].} 
     let pcm=decode(pcmBase64)
     if pcm.len<8000 or pcm.len>960000 or pcm.len mod 2!=0:
       raise newException(ValueError,"voice needs 0.25–30 seconds of mono PCM16 at 16 kHz")
-    let transport=newCurly(maxInFlight=1)
-    defer: transport.close()
     result=transcribe(SpeechConfig(baseUrl:getEnv("WAYFOLK_VOICE_BASE_URL",DefaultBaseUrl),
-      model:getEnv("WAYFOLK_VOICE_MODEL",DefaultModel)),pcm,transport)
+      model:getEnv("WAYFOLK_VOICE_MODEL",DefaultModel)),pcm)
 
 exportProcs:
   checkError

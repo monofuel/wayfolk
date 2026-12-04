@@ -2,8 +2,8 @@
 
 import
   std/[json, locks, options, os, strutils, tables],
-  jsony,
-  boundedjson, llmstream, minecraftfacts, modelconfig, modelgate, modelwire
+  jsony, openai_leap/tokenstreams,
+  boundedjson, minecraftfacts, modelconfig, modelgate, modelwire
 
 type
   DecisionOption = tuple[key, description: string]

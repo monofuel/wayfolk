@@ -276,13 +276,14 @@ tasks.named('processResources') {
 // The Nim library: genny writes the Java bindings to build/genny/java and the
 // .so is bundled into the jar under natives/.
 def buildNative = tasks.register('buildNative', Exec) {
+    inputs.files 'config.nims', 'nimby.lock'
     inputs.dir 'native'
     inputs.files fileTree('knowledge') { include '*.md' }
     inputs.dir '../genny/src'
     outputs.dir 'build/reload-v1'
     outputs.dir 'build/genny'
     workingDir projectDir
-    commandLine 'nim', 'c', '-d:release', '-o:build/reload-v1/candidate.tmp.so', 'native/wayfolk.nim'
+    commandLine 'nim', 'c', 'native/wayfolk.nim'
     doLast {
         def bytes = file('build/reload-v1/candidate.tmp.so').bytes
         def buildId = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
@@ -324,31 +325,21 @@ tasks.named('compileJava') { dependsOn buildNative }
 
 // The same policy engine, with separate JNI bindings/state for the local player.
 def buildAutopilotNative = tasks.register('buildAutopilotNative', Exec) {
+    inputs.files 'config.nims', 'nimby.lock'
     inputs.dir 'native'
     inputs.files fileTree('knowledge') { include '*.md' }
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_autopilot.so'
     outputs.dir 'build/genny-autopilot'
-    commandLine 'nim', 'c', '-d:release', '-d:wayfolkAutopilot',
-        '-o:build/native/libwayfolk_autopilot.so', 'native/wayfolk.nim'
+    commandLine 'nim', 'c', 'native/wayfolk_autopilot.nim'
 }
 sourceSets.main.java { srcDir 'build/genny-autopilot/java' }
 tasks.named('compileJava') { dependsOn buildAutopilotNative }
 
-// Independent source workspaces must not overwrite Nim's shared default cache.
-tasks.withType(Exec).configureEach {
-    doFirst {
-        def arguments = new ArrayList(commandLine)
-        if (arguments.size() > 1 && new File(arguments[0].toString()).name == 'nim') {
-            arguments.add(2, "--nimcache:${layout.buildDirectory.dir("nimcache/${name}").get().asFile.absolutePath}")
-            commandLine arguments
-        }
-    }
-}
-
 // The browser voice service is a separate library so its listener and paired
 // sessions survive native/Lua hot reloads of libwayfolk.
 def buildVoice = tasks.register('buildVoice', Exec) {
+    inputs.file 'config.nims'
     inputs.dir 'native/voice'
     inputs.file 'native/prompts/transcription.md'
     inputs.file 'native/boundedjson.nim'
@@ -356,7 +347,7 @@ def buildVoice = tasks.register('buildVoice', Exec) {
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_voice.so'
     outputs.dir 'build/genny-voice'
-    commandLine 'nim', 'c', '-d:release', '-o:build/native/libwayfolk_voice.so', 'native/voice/wayfolk_voice.nim'
+    commandLine 'nim', 'c', 'native/voice/wayfolk_voice.nim'
 }
 sourceSets.main.java { srcDir 'build/genny-voice/java' }
 tasks.named('compileJava') { dependsOn buildVoice }
@@ -387,13 +378,14 @@ tasks.register('testVoice', Exec) {
 tasks.named('check') { dependsOn 'testVoice' }
 
 def buildMcp = tasks.register('buildMcp', Exec) {
+    inputs.file 'config.nims'
     inputs.dir 'native/devmcp'
     inputs.file 'native/boundedjson.nim'
     inputs.file 'nimby.lock'
     inputs.dir '../genny/src'
     outputs.file 'build/native/libwayfolk_mcp.so'
     outputs.dir 'build/genny-mcp'
-    commandLine 'nim', 'c', '-d:release', '-o:build/native/libwayfolk_mcp.so', 'native/devmcp/wayfolk_mcp.nim'
+    commandLine 'nim', 'c', 'native/devmcp/wayfolk_mcp.nim'
 }
 sourceSets.main.java { srcDir 'build/genny-mcp/java' }
 tasks.named('compileJava') { dependsOn buildMcp }
@@ -1044,10 +1036,11 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
 }
 
 tasks.register('buildRemoteController', Exec) {
+    inputs.files 'config.nims', 'nimby.lock'
     inputs.dir 'native'
     inputs.files fileTree('knowledge') { include '*.md' }
     outputs.file 'build/wayfolk-remote'
-    commandLine 'nim', 'c', '-d:release', '-o:build/wayfolk-remote', 'native/remote_controller.nim'
+    commandLine 'nim', 'c', 'native/remote_controller.nim'
 }
 
 tasks.register('testRemotePlan', Exec) {

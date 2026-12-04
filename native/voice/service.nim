@@ -11,39 +11,11 @@
 
 import
   std/[base64, json, locks, monotimes, os, posix, strutils, sysrand, tables, times, unicode],
-  crunchy, curly, mummy,
+  crunchy, curly, jsony, mummy, openai_leap,
   ../boundedjson
 
 when not defined(useMalloc):
   {.error: "The voice service hands buffers between threads that can exit; build with useMalloc.".}
-
-const
-  PairingSeconds = 300
-  SessionSeconds = 30 * 24 * 60 * 60
-  MaxSessions = 256
-  MaxSessionsPerPlayer = 4
-  MaxSockets = 128
-  SampleRate = 16_000
-  MinTurnBytes = SampleRate * 2 div 4
-  MaxTurnBytes = SampleRate * 2 * 30
-  MaxTextLen = 500
-  MaxQueuedTurns = 64
-  MaxQueuedSpeech = 8
-  MaxOpenTimings = 8
-  MaxTimingRecords = 32
-  ## Replies carry no turn ID, so a timing record pairs a turn with the first
-  ## private message to that player after the server took the turn.
-  ReplyMatching = "approximate: first private message to this player after the server took the turn; " &
-    "it may be a progress notice or another turn's reply rather than this turn's answer"
-  WorkerCount = 3
-  SpeechTimeout = 60
-  StoreLimit = 1_048_576
-  WriteRetryMs = 2_000
-  CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-  CodeLength = 8
-  AsrPrompt = staticRead("../prompts/transcription.md")
-  IndexHtml = staticRead("web/index.html")
-  AppJs = staticRead("web/app.js")
 
 type
   Session = object
@@ -96,6 +68,61 @@ type
     ## or open sessions. Empty allows only loopback same-origin pages.
     origins*: seq[string]
 
+  AudioInput = object
+    data, format: string
+
+  AudioPart = object
+    `type`: string
+    input_audio: AudioInput
+
+  TranscriptionMessage = object
+    role, content: string
+
+  TranscriptionAudio = object
+    role: string
+    content: seq[AudioPart]
+
+  TranscriptionRequest = object
+    model: string
+    messages: (TranscriptionMessage, TranscriptionAudio)
+
+  TranscriptionChoice = object
+    message: TranscriptionMessage
+
+  TranscriptionResponse = object
+    choices: seq[TranscriptionChoice]
+
+  SpeechRequest = object
+    model, input, voice, response_format: string
+
+const
+  PairingSeconds = 300
+  SessionSeconds = 30 * 24 * 60 * 60
+  MaxSessions = 256
+  MaxSessionsPerPlayer = 4
+  MaxSockets = 128
+  SampleRate = 16_000
+  MinTurnBytes = SampleRate * 2 div 4
+  MaxTurnBytes = SampleRate * 2 * 30
+  MaxTextLen = 500
+  MaxQueuedTurns = 64
+  MaxQueuedSpeech = 8
+  MaxOpenTimings = 8
+  MaxTimingRecords = 32
+  ## Replies carry no turn ID, so a timing record pairs a turn with the first
+  ## private message to that player after the server took the turn.
+  ReplyMatching = "approximate: first private message to this player after the server took the turn; " &
+    "it may be a progress notice or another turn's reply rather than this turn's answer"
+  WorkerCount = 3
+  SpeechTimeout = 60
+  StoreLimit = 1_048_576
+  WriteRetryMs = 2_000
+  CodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+  CodeLength = 8
+  AsrPrompt = staticRead("../prompts/transcription.md")
+  IndexHtml = staticRead("web/index.html")
+  AppJs = staticRead("web/app.js")
+
 var
   pairingSeconds* = PairingSeconds ## Pairing code lifetime; tests shorten it.
   stateLock, lifecycleLock: Lock
@@ -120,12 +147,14 @@ var
   jobs: Channel[Job]
   wakeWriter: Channel[bool]
   speech: SpeechConfig
-  curl: Curly
+  speechApi: OpenAiApi
 
 initLock(stateLock)
 initLock(lifecycleLock)
 
-proc now(): int64 = getTime().toUnix
+proc now(): int64 =
+  ## Read the wall clock for durable session expiry.
+  getTime().toUnix
 
 proc copyString(value: string): string =
   ## Copy a string into the calling thread's allocation.
@@ -484,7 +513,7 @@ proc validText(text: string): bool =
   ## Typed turns are non-empty UTF-8 of at most MaxTextLen bytes.
   text.len in 1..MaxTextLen and validateUtf8(text) < 0
 
-proc handleMessage(socket: WebSocket, message: Message) =
+proc handleMessage(socket: WebSocket, message: mummy.Message) =
   ## Apply one browser message under the state lock.
   var id = sockets.getOrDefault(socket)
   if id != "" and not sessions.hasKey(id):
@@ -548,7 +577,7 @@ proc handleMessage(socket: WebSocket, message: Message) =
   else:
     socket.send($(%*{"type": "error", "error": "unknown message"}))
 
-proc handleSocket(socket: WebSocket, event: WebSocketEvent, message: Message) {.gcsafe.} =
+proc handleSocket(socket: WebSocket, event: WebSocketEvent, message: mummy.Message) {.gcsafe.} =
   {.cast(gcsafe).}:
     try:
       withLock stateLock:
@@ -569,33 +598,40 @@ proc wav(pcm: string): string =
   "RIFF" & le32(36 + pcm.len) & "WAVEfmt " & le32(16) & le16(1) & le16(1) & le32(SampleRate) &
     le32(SampleRate * 2) & le16(2) & le16(16) & "data" & le32(pcm.len) & pcm
 
-proc transcribe*(config: SpeechConfig, pcm: string, transport: Curly = nil): string =
+proc openSpeechApi(config: SpeechConfig, capacity = 1): OpenAiApi =
+  ## Reuse the configured local service without inheriting cloud credentials.
+  newOpenAiApi(baseUrl = config.baseUrl, apiKey = "unused", maxInFlight = capacity,
+    curlTimeout = SpeechTimeout)
+
+proc transcribe*(config: SpeechConfig, pcm: string, api: OpenAiApi = nil): string =
   ## Recognize English speech from 16 kHz mono PCM16 using the chat-completions
   ## audio input of the configured speech service.
-  let body = %*{"model": config.model, "messages": [
-    {"role": "system", "content": AsrPrompt},
-    {"role": "user", "content": [{"type": "input_audio",
-      "input_audio": {"data": encode(wav(pcm)), "format": "wav"}}]}]}
-  var headers: HttpHeaders
-  headers["Content-Type"] = "application/json"
-  let client = if transport == nil: curl else: transport
-  let response = client.post(config.baseUrl & "/chat/completions", headers, $body, SpeechTimeout)
-  if response.code != 200: raise newException(IOError, "speech recognition returned HTTP " & $response.code)
-  let node = parseBoundedJson(response.body, 1_048_576, 16, 4096)
-  result = node["choices"][0]["message"]["content"].getStr.strip
+  let client = if api == nil: openSpeechApi(config) else: api
+  defer:
+    if api == nil: client.close()
+  let
+    instructions = TranscriptionMessage(role: "system", content: AsrPrompt)
+    audio = TranscriptionAudio(role: "user", content: @[
+      AudioPart(`type`: "input_audio", input_audio: AudioInput(data: encode(wav(pcm)), format: "wav"))])
+    request = TranscriptionRequest(model: config.model, messages: (instructions, audio))
+    reply = client.post("/chat/completions", toJson(request))
+    transcript = fromJson(reply.body, TranscriptionResponse)
+  if transcript.choices.len == 0:
+    raise newException(ValueError, "speech recognition returned no choice")
+  result = transcript.choices[0].message.content.strip
   if result.len > MaxTextLen:
     # Cut at a UTF-8 character boundary.
     var cut = MaxTextLen
     while cut > 0 and (result[cut].uint8 and 0xC0) == 0x80: dec cut
     result.setLen(cut)
 
-proc synthesize*(config: SpeechConfig, text: string): string =
+proc synthesize*(config: SpeechConfig, text: string, api: OpenAiApi = nil): string =
   ## Speak text as a WAV file using the configured speech service.
-  var headers: HttpHeaders
-  headers["Content-Type"] = "application/json"
-  let response = curl.post(config.baseUrl & "/audio/speech", headers,
-    $(%*{"model": config.model, "input": text, "voice": config.voice, "response_format": "wav"}), SpeechTimeout)
-  if response.code != 200: raise newException(IOError, "speech synthesis returned HTTP " & $response.code)
+  let client = if api == nil: openSpeechApi(config) else: api
+  defer:
+    if api == nil: client.close()
+  let request = SpeechRequest(model: config.model, input: text, voice: config.voice, response_format: "wav")
+  let response = client.post("/audio/speech", toJson(request))
   if not response.body.startsWith("RIFF"): raise newException(IOError, "speech synthesis did not return WAV audio")
   response.body
 
@@ -632,7 +668,7 @@ proc speakSession(id: string) =
       withLock stateLock: live = not stopping and sessions.hasKey(id) and sessions[id].epoch == epoch
       if not live: break
       var audio: string
-      try: audio = synthesize(speech, sentence)
+      try: audio = synthesize(speech, sentence, speechApi)
       except CatchableError as error:
         stderr.writeLine("Wayfolk voice synthesis failed: " & error.msg)
         withLock stateLock:
@@ -664,7 +700,7 @@ proc workerLoop() {.thread.} =
         if skip: continue
         var text: string
         var failed = false
-        try: text = transcribe(speech, job.audio)
+        try: text = transcribe(speech, job.audio, speechApi)
         except CatchableError as error:
           stderr.writeLine("Wayfolk voice recognition failed: " & error.msg)
           failed = true
@@ -731,6 +767,14 @@ proc writerLoop() {.thread.} =
       if stopping: break
 
 proc serveListener(address: string, port: int) =
+  ## Run the browser listener and report bind failures to its owner.
+  let host = case address
+    of "", "0.0.0.0": "127.0.0.1"
+    of "::": "[::1]"
+    else: (if ':' in address: "[" & address & "]" else: address)
+  if port > 0:
+    stdout.writeLine("Starting Wayfolk voice at http://" & host & ":" & $port & "/")
+    stdout.flushFile()
   try: listener.serve(Port(port), address)
   except CatchableError as e:
     withLock stateLock: listenerError = e.msg
@@ -767,7 +811,8 @@ proc stopService*() =
       while wakeWriter.tryRecv().dataAvailable: discard
       wakeWriter.close()
       wakeWriter = default(Channel[bool])
-    curl.close()
+    speechApi.close()
+    speechApi = nil
     withLock stateLock:
       sessions.clear()
       tokens.clear()
@@ -800,7 +845,7 @@ proc startService*(path, address: string, port: int, config: SpeechConfig) =
         if revision != durableRevision: discard wakeWriter.trySend(false)
     listener = newServer(handleHttp, handleSocket, workerThreads = 4, maxBodyLen = 4096,
       maxMessageLen = 65_536)
-    curl = newCurly(maxInFlight = WorkerCount * 2)
+    speechApi = openSpeechApi(config, WorkerCount * 2)
     jobs.open(64)
     for i in 0 ..< WorkerCount: createThread(workers[i], workerLoop)
     createThread(listenerThread, listen, (address, port))
