@@ -3,7 +3,7 @@
 #   test-bots unit  [--list] [--only NAME]...  fast native tests: no Forge, no model, no network
 #   test-bots prepare                         fetch and build the Forge test runtime
 #   test-bots forge [smoke|remote|tree|restart|owners|recovery] deterministic headless Forge
-#   test-bots model remote|companion bench|iron|pyramid|diamonds|memory|reload|cancel|takeover|restart
+#   test-bots model remote|companion bench|iron|pyramid|diamonds|memory|reload|cancel|takeover|restart|stock
 # Env: WAYFOLK_TEST_TIMEOUT (seconds per step), WAYFOLK_TEST_RESULTS (dir for a
 # summary TSV). WAYFOLK_TEST_KEEP_FAILED=1 preserves local failure evidence.
 # Exit: 0 pass, 1 failure, 2 usage, 3 timeout, 4 interrupted, 78 suite unavailable/unconfigured.
@@ -290,7 +290,8 @@ run_model() {
   [[ "$#" -eq 2 && -n "$1" && -n "$2" ]] || usage
   local base="${WAYFOLK_LLM_BASE_URL:-}" model="${WAYFOLK_LLM_MODEL:-}"
   local actor="$1" scenario="$2" namespace hostModel
-  if [[ -z "$base" || "$model" != local ]]; then
+  if [[ "$scenario" == stock && "$actor" != companion ]]; then usage; fi
+  if [[ -z "$base" || ( "$model" != local && ! ( "$scenario" == stock && "$model" == local-max ) ) ]]; then
     echo "model: NOT RUN - set WAYFOLK_LLM_BASE_URL and WAYFOLK_LLM_MODEL (Switchyard 'local') to opt in"
     record model unconfigured 0; exit 78
   fi
@@ -303,6 +304,7 @@ run_model() {
     bench) ;;
     iron|pyramid|diamonds|reload|cancel|takeover|restart) namespace=wayfolk_goal_model ;;
     memory) namespace=wayfolk_memory_model ;;
+    stock) namespace=wayfolk_stock_model ;;
     *) usage ;;
   esac
   printf 'Model test: %s/%s\n' "$actor" "$scenario"
@@ -310,7 +312,7 @@ run_model() {
   [[ "${WAYFOLK_TEST_OFFLINE:-0}" != 1 ]] || gradleOptions+=(--offline)
   local args=(env WAYFOLK_REMOTE_TEST_REAL_MODEL_URL="$base"
     WAYFOLK_MODEL_TEST_ACTOR="$actor" WAYFOLK_MODEL_TEST_CASE="$scenario"
-    WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL=local
+    WAYFOLK_LLM_BASE_URL="$hostModel" WAYFOLK_LLM_MODEL="$model"
     WAYFOLK_CHAT_DUMP_DIR=)
   local command=(
     "$here/gradlew" -p "$here" --no-daemon "${gradleOptions[@]}" runGameTestServer \

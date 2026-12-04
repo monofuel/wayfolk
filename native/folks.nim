@@ -753,6 +753,7 @@ proc reply*(name, hint: string, message = "", includeStatus = true, requireObser
       prompt.add " You are a Minecraft companion who can talk and use game tools on the same turn. " &
         "Reply directly to ordinary conversation. For a question about this world, call the relevant read tool before answering. " &
         "For stock use inspect_chests (for example seeds or pickaxes). Game quantities are authoritative. " &
+        "For a stock count, respond in one sentence: 'We have [count] [item].' Include the returned material breakdown for pickaxes. A complete count answers the question. Omit chest labels or categories (especially shared or private), commentary, advice, and follow-up questions. " &
         "Answer the question plainly with the actual quantities/materials, not internal bookkeeping. " &
         "Only tool results returned after the latest user message are fresh. Historical tool results document what was checked earlier, not what exists now. " &
         "If your reply would claim anything about today's stock, call inspect_chests in this turn, including short follow-ups like 'what kinds?' after a chest count. Never infer that one material or variety is all there is from a prior count. " &

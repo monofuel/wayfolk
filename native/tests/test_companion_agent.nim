@@ -134,7 +134,7 @@ proc step() =
   while policy.pendingQueries() > 0:
     let q = policy.takeQuery()
     let answer = case q.kind
-      of "inspectNearbyChests":
+      of "inspectLoadedChests":
         inc reads
         %*{"ok":true,"complete":true,"observed_containers":2,"items":
           (if reads == 1: %*{"wheat_seeds":17} else: %*{"wheat_seeds":12,"pumpkin_seeds":5})}

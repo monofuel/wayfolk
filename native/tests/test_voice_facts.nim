@@ -17,8 +17,7 @@ const
   DiamondQuestion = "How many diamonds do we have, and where do they spawn?"
   SeedsAnswer = "We have 12 wheat seeds and 3 beetroot seeds."
   BedrockAnswer = "From memory, Bedrock grew out of Pocket Edition and was unified around 2017; I may be fuzzy on details."
-  GuessedDiamonds = "We have 5 diamonds, and they spawn below Y=16."
-  Unchecked = "I couldn't check that just now."
+  Unchecked = "The server couldn't read the diamond stock. Diamond ore is more common deeper down."
   FakeModelConnections = 32
 
 var
@@ -77,7 +76,9 @@ proc answer(request: JsonNode): JsonNode =
   else:
     let stock = parseJson(input[^2]["output"].getStr)
     doAssert not stock["ok"].getBool and not stock.hasKey("invalid_query"), $stock
-    result.add %*{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": GuessedDiamonds}]}
+    let reference = parseJson(last["output"].getStr)
+    doAssert reference["known"].getBool, $reference
+    result.add %*{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": Unchecked}]}
 
 proc fakeModel() {.thread.} =
   ## Answer Responses requests with scripted rounds until told to stop.
@@ -117,7 +118,7 @@ proc step() =
       let item = parseJson(query.name)["item"].getStr
       policy.queryResult(query.id, query.folk, $(%*{"ok": true, "complete": true, "recipes": [],
         "registered_item": item notin ["seed", "seeds"]}))
-    elif query.kind == "inspectNearbyChests":
+    elif query.kind == "inspectLoadedChests":
       let response =
         if policy.evalLua("Wayfarer", "memory.get('fixture_chests_unavailable')") != "true":
           %*{"ok": true, "complete": true, "observed_containers": 2,

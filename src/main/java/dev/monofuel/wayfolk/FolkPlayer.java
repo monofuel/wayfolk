@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.NonNullList;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
@@ -32,12 +33,14 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.ServerEntity;
 import net.minecraft.world.CompoundContainer;
 import net.minecraft.world.Container;
+import net.minecraft.world.ContainerHelper;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.LockCode;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.PickaxeItem;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeType;
@@ -407,7 +410,7 @@ public class FolkPlayer extends ServerPlayer {
             }
             JsonObject request = JsonParser.parseString(payload).getAsJsonObject();
             ServerLevel level = serverLevel();
-            if (kind.equals("inspectNearbyChests")) return inspectNearbyChests(level, request.get("item").getAsString()).toString();
+            if (kind.equals("inspectLoadedChests")) return inspectLoadedChests(request.get("item").getAsString()).toString();
             BlockPos pos = new BlockPos(requestInt(request, "x"), requestInt(request, "y"), requestInt(request, "z"));
             if (kind.equals("inspectSharedStorage")) return inspectSharedStorage(level, pos, request).toString();
             if (Math.abs((long)pos.getX()) > 30000000 || Math.abs((long)pos.getZ()) > 30000000
@@ -656,50 +659,48 @@ public class FolkPlayer extends ServerPlayer {
         return data.hasUUID(STORAGE_ID) && data.getUUID(STORAGE_ID).toString().equals(expected.getAsString());
     }
 
-    /** Read ordinary chests in already loaded chunks around the bot, without marking or opening them. */
-    private JsonObject inspectNearbyChests(ServerLevel level, String item) {
-        var center = chunkPosition();
-        int radius = getServer().getPlayerList().getViewDistance();
-        var seen = new HashSet<BlockPos>();
+    /** Read each physical chest inventory in loaded chunks without opening or changing it. */
+    private JsonObject inspectLoadedChests(String item) {
+        var counts = new java.util.TreeMap<String, Long>();
         var items = new JsonObject();
-        int checked = 0, visited = 0;
-        boolean complete = true;
-        survey:
-        for (int x = center.x - radius; x <= center.x + radius; x++) {
-            for (int z = center.z - radius; z <= center.z + radius; z++) {
-                LevelChunk chunk = level.getChunkSource().getChunkNow(x, z);
+        int checked = 0;
+        for (ServerLevel level : getServer().getAllLevels()) {
+            for (var holder : level.getChunkSource().chunkMap.getChunks()) {
+                LevelChunk chunk = holder.getFullChunk();
                 if (chunk == null) continue;
-                for (var entry : chunk.getBlockEntities().entrySet()) {
-                    if (++visited > 8192) { complete = false; break survey; }
-                    BlockPos pos = entry.getKey();
-                    if (!(entry.getValue() instanceof ChestBlockEntity) || !seen.add(pos)) continue;
-                    BlockState state = chunk.getBlockState(pos);
-                    if (!isSharedChest(state)) continue;
-                    Container chest = containerAt(level, pos);
-                    if (chest == null) { complete = false; continue; }
-                    if (checked == 64) { complete = false; break survey; }
-                    if (state.getValue(ChestBlock.TYPE) != ChestType.SINGLE) {
-                        seen.add(pos.relative(ChestBlock.getConnectedDirection(state)));
+                for (BlockPos pos : chunk.getBlockEntitiesPos()) {
+                    var entity = chunk.getBlockEntities().get(pos);
+                    List<ItemStack> contents;
+                    if (entity instanceof ChestBlockEntity chest && !chest.isRemoved()) {
+                        // A double chest has two distinct 27-slot block entities.
+                        contents = chest.getItems();
+                    } else {
+                        // Loaded chunks need not tick. Read their packed slots
+                        // without promoting a pending block entity.
+                        if (entity != null || !(chunk.getBlockState(pos).getBlock() instanceof ChestBlock)) continue;
+                        var packed = chunk.getBlockEntityNbt(pos);
+                        if (packed == null) continue;
+                        var slots = NonNullList.withSize(27, ItemStack.EMPTY);
+                        ContainerHelper.loadAllItems(packed, slots);
+                        contents = slots;
                     }
                     checked++;
-                    for (int slot = 0; slot < chest.getContainerSize(); slot++) {
-                        ItemStack stack = chest.getItem(slot);
+                    for (ItemStack stack : contents) {
                         if (stack.isEmpty()) continue;
                         var key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-                        if (!key.getNamespace().equals("minecraft")) continue;
-                        String id = key.getPath();
-                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && id.endsWith("_pickaxe"))
-                            && !(item.equals("seeds") && id.endsWith("_seeds"))) continue;
-                        if (!items.has(id) && items.size() == 256) { complete = false; continue; }
-                        items.addProperty(id, stack.getCount() + (items.has(id) ? items.get(id).getAsInt() : 0));
+                        String id = key.getNamespace().equals("minecraft") ? key.getPath() : key.toString();
+                        if (!item.isEmpty() && !id.equals(item) && !(item.equals("pickaxes") && stack.getItem() instanceof PickaxeItem)
+                            && !(item.equals("seeds") && key.getPath().endsWith("_seeds"))) continue;
+                        counts.merge(id, (long) stack.getCount(), Long::sum);
                     }
                 }
             }
         }
+        counts.forEach(items::addProperty);
         var result = new JsonObject();
         result.addProperty("ok", true);
         result.addProperty("observed_containers", checked);
-        result.addProperty("complete", complete);
+        result.addProperty("complete", true);
         result.add("items", items);
         return result;
     }

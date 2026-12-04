@@ -107,8 +107,8 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
       raise newException(ValueError,"item must be an exact Minecraft item identifier")
     result.context["item"]= %item
     if request.name==ChestReadTool:
-      if category!="all": raise newException(ValueError,"inspect_chests reads ordinary nearby chests; omit category")
-      result.queryKind="inspectNearbyChests"
+      if category!="all": raise newException(ValueError,"inspect_chests counts all loaded chests; omit category")
+      result.queryKind="inspectLoadedChests"
       result.queries.add %*{"item":item}
       result.answers.add newJNull()
       if item notin ["","pickaxes","seeds"]:
@@ -460,17 +460,17 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
       if not checked.field("ok").getBool or checked.field("registered_item").kind!=JBool:
         return %*{"ok":false,"complete":false,"item":wanted,"counts":nil,"error":"item registry validation is unavailable"}
       registered=checked["registered_item"].getBool
-    if observation.queryKind=="inspectNearbyChests":
+    if observation.queryKind=="inspectLoadedChests":
       let answer=observation.answers[0]
       let items=answer.field("items")
       let containerCount=answer.field("observed_containers")
       let coverage=answer.field("complete")
       if not answer.field("ok").getBool or items.kind!=JObject or
           containerCount.kind!=JInt or containerCount.getInt<0 or coverage.kind!=JBool:
-        return %*{"ok":false,"complete":false,"error":"couldn't check nearby chests"}
+        return %*{"ok":false,"complete":false,"error":"the server did not return the loaded chest inventories"}
       for _,qty in items:
-        if qty.kind!=JInt or qty.getBiggestInt notin 0..high(int32).int64:
-          return %*{"ok":false,"complete":false,"error":"invalid nearby chest quantity"}
+        if qty.kind!=JInt or qty.getBiggestInt<0:
+          return %*{"ok":false,"complete":false,"error":"the server returned an invalid chest quantity"}
       if not registered:
         return %*{"ok":false,"complete":false,"invalid_query":true,"error":"ask for a specific item or pickaxes"}
       let checked=containerCount.getInt
@@ -478,10 +478,10 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
       var totals=newJObject()
       if checked>0 or complete:
         if pickaxeGroup:
-          var count=0
+          var count=0.int64
           var breakdown=newJObject()
-          for id in PickaxeIds:
-            let qty=items.field(id).getInt
+          for id,val in items:
+            let qty=val.getBiggestInt
             if qty>0:
               count+=qty
               breakdown[id]= %qty
@@ -489,14 +489,14 @@ proc finishObservation*(observation: Observation, tick: int64): JsonNode =
           result["item_breakdown"]=breakdown
         elif wanted=="seeds":
           for id,count in items:
-            if id.endsWith("_seeds") and count.getInt>0: totals[id]=count
-        elif wanted!="": totals[wanted]= %items.field(wanted).getInt
+            if id.endsWith("_seeds") and count.getBiggestInt>0: totals[id]=count
+        elif wanted!="": totals[wanted]= %items.field(wanted).getBiggestInt
         else: totals=items
       result["observed_containers"]= %checked
       result["complete"]= %complete
       result["known_counts"]=totals
       result["counts"]=if complete:totals else:newJNull()
-      result["known_counts_scope"]= %"nearby chests in loaded chunks only"
+      result["known_counts_scope"]= %"all loaded server chests"
       return
     # Unregistered names still read every container, so stacks whose real
     # registry IDs contain the requested words can be offered as candidates.

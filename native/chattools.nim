@@ -33,7 +33,7 @@ proc definitions*(): JsonNode =
   ## Describe focused read tools without attaching world state to the prompt.
   result = %*[
     {"type":"function","name":ChestReadTool,
-      "description":"Read real quantities in ordinary nearby loaded Minecraft chests, without any setup. Read again for a stock follow-up. Counts are by exact item; pickaxes includes a material breakdown, seeds includes seed types. Empty item lists observed stock. Does not inspect crops or move items.",
+      "description":"Count items in every loaded chest on the server. For pickaxes this returns the total and counts by type. For seeds it returns counts by type. Read again for a stock follow-up. Empty item lists the inventory totals. This tool does not open chests or move items.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{
         "item":{"type":"string","description":"A Minecraft item ID, pickaxes, seeds, or an empty string for all items."}},"required":["item"]}},
     {"type":"function","name":"inspect_farm","description":"Observe planted wheat and mature crops, plus sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",

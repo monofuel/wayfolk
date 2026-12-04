@@ -56,7 +56,7 @@ minecraft {
     // However, it must be at "META-INF/accesstransformer.cfg" in the final mod jar to be loaded by Forge.
     // This default location is a best practice to automatically put the file in the right place in the final jar.
     // See https://docs.minecraftforge.net/en/latest/advanced/accesstransformers/ for more information.
-    // accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
 
     // Default run configurations.
     // These can be tweaked, removed, or duplicated as needed.
@@ -168,6 +168,9 @@ tasks.named('processResources') {
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_memory_restart/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_stock_model/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_furnace_stock/structures'

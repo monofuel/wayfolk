@@ -130,7 +130,7 @@ proc step() =
       let stick= %*{"constraint":{"item":"minecraft:stick"}}
       policy.queryResult(query.id,query.folk,$(%*{"ok":true,"complete":true,"recipes":[{"output_count":wheat,"slots":[iron,iron,iron,stick,stick]}]}))
       continue
-    if query.kind=="inspectNearbyChests":
+    if query.kind=="inspectLoadedChests":
       let receipt = if available:
           %*{"ok":true,"observed_containers":1,"complete":complete,"items":{"wheat":wheat}}
         else: %*{"ok":true,"observed_containers":0,"complete":false,"items":{}}

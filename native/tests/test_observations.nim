@@ -36,7 +36,7 @@ doAssert finishObservation(stock,104)["counts"]["wheat"].getInt==0
 
 block ordinaryChestStock:
   let read=observation("inspect_chests", "{\"item\":\"pickaxes\"}")
-  doAssert read.queryKind=="inspectNearbyChests" and read.queries.len==1
+  doAssert read.queryKind=="inspectLoadedChests" and read.queries.len==1
   read.answers[0]= %*{"ok":true,"observed_containers":2,"complete":true,
     "items":{"stone_pickaxe":2,"iron_pickaxe":1}}
   let stock=finishObservation(read,105)

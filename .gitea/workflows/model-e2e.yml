@@ -29,7 +29,7 @@ on:
       scenario:
         description: "Natural request to verify"
         type: choice
-        options: [bench, iron, pyramid, diamonds, memory, reload, cancel, takeover, restart]
+        options: [bench, iron, pyramid, diamonds, memory, reload, cancel, takeover, restart, stock]
         default: bench
 concurrency:
   group: model-e2e-${{ github.ref }}-${{ github.event_name }}
@@ -37,7 +37,7 @@ concurrency:
 jobs:
   model:
     runs-on: ubuntu-latest
-    # Twenty sequential Forge launches, including both JVMs for each restart.
+    # Twenty-one sequential Forge launches, including both JVMs for each restart.
     # The per-launch test bound remains 330 seconds.
     timeout-minutes: 125
     env:
@@ -118,8 +118,15 @@ jobs:
           exit "$result"
         env:
           FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
+      - name: Verify wheat and pickaxe answers from loaded chests
+        if: ${{ !cancelled() && steps.model-trust.outcome == 'success' && (github.event_name == 'push' || inputs.scenario == 'stock') }}
+        run: |
+          source "$FORGE_ENV"
+          WAYFOLK_TEST_RESULTS="$RESULTS_ROOT/stock/companion" wayfolk/scripts/test-bots model companion stock
+        env:
+          FORGE_ENV: ${{ steps.forge-toolchain.outputs.environment }}
       - name: Verify progression, private memory and interruption
-        if: ${{ !cancelled() && steps.model-trust.outcome == 'success' && (github.event_name == 'push' || inputs.scenario != 'bench') }}
+        if: ${{ !cancelled() && steps.model-trust.outcome == 'success' && (github.event_name == 'push' || (inputs.scenario != 'bench' && inputs.scenario != 'stock')) }}
         run: |
           source "$FORGE_ENV"
           actors=("$TEST_ACTOR")
