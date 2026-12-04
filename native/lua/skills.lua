@@ -1746,37 +1746,37 @@ function storage.depositCane(target,wanted)
   return total
 end
 
--- Choose from actual authorized source observations, not a complete village
--- census. An unreadable source cannot veto usable stock in a different chest.
-function storage.fetchSmeltInput(names,limit,category)
+jobs.registerTransfer("smelt_supply",function() end)
+
+-- Use the same loaded inventories for planning and for locating ingredients.
+-- Exact ordinary slots and current reservations are rechecked after walking.
+function storage.fetchSmeltInput(names,limit,supplies,key)
   limit=math.min(8,limit or 8)
   if limit<=0 then return end
-  local allowed,unknown,protected={},false,false
-  for _,name in ipairs(names) do allowed[name]=true end
-  local sources=storage.sources(category or "metals")
-  if #sources==0 then return nil,nil,category and ("no shared "..category.." storage is known") or "no shared smelting storage is known","input_unavailable" end
-  for _,chest in ipairs(sources) do
-    local reachable=eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)<=23 or
-      approachContainer(chest.x,chest.y,chest.z)
-    local seen=reachable and inspectBlock(chest.x,chest.y,chest.z)
-    if not seen or type(seen.items)~="table" then unknown=true else
-      for _,stack in ipairs(seen.items) do
-        if allowed[stack.item] and type(stack.count)=="number" and stack.count>0 then
-          if type(stack.custom)~="boolean" or type(stack.slot)~="number" then unknown=true
-          elseif stack.custom then protected=true
-          else
-            local moved=storage.transfer(chest,stack.item,"withdraw",math.min(limit,stack.count),stack.slot,nil,true)
-            if moved>0 then return stack.item,moved end
-            unknown=true -- Observed supplies did not move; never report absence.
-          end
-        end
+  local reason
+  if not supplies then supplies,reason=storage.loadedIngredients() end
+  if not supplies then return nil,nil,reason,"input_unavailable" end
+  for _,item in ipairs(names) do
+    local stock=supplies[item]
+    if stock and stock.count>0 then
+      local remaining=limit
+      local retained=storage.metalRetained(item,key)
+      local function keepsReserve()
+        return storage.metalRetained(item,key)<=retained
       end
+      local function move(source,take,verify)
+        local moved,why=jobs.transfer("smelt_supply",source,item,"withdraw",take.count,take.slot,nil,nil,true,verify)
+        remaining=remaining-moved
+        if why then return nil,why end
+        return remaining
+      end
+      local left,why=storage.withdrawLoadedOrdinary(item,remaining,0,keepsReserve,move,supplies)
+      if left==nil then return nil,nil,why,"input_unavailable" end
+      if remaining<limit then return item,limit-remaining end
+      reason=why or reason or ("could not withdraw ordinary "..crafting.label(item).." from the observed chest stock")
     end
-    jobs.checkpoint({phase="checking supplied smelting inputs"})
   end
-  if unknown then return nil,nil,category and ("cannot inspect or retrieve all shared "..category.." supplies") or "cannot inspect or retrieve all shared smelting materials","input_unavailable" end
-  if protected then return nil,nil,category and ("only protected "..category.." supplies were observed; I left them in place") or "only protected supplied metal was observed; I left it in place","input_unavailable" end
-  return nil,nil,nil,"input_unavailable"
+  return nil,nil,reason,"input_unavailable"
 end
 
 -- Prepare only ordinary wood fuel, preserving named stock and other accepted
@@ -1790,7 +1790,7 @@ function storage.prepareWoodFuel(fuel,count,key)
     for _=1,8 do
       if have>=wanted then return have end
       local before=crafting.plainCount(item)
-      local _,moved,reason=storage.fetchSmeltInput({item},wanted-have,"wood")
+      local _,moved,reason=storage.fetchSmeltInput({item},wanted-have,nil,key)
       if not moved or moved<=0 then return have,reason end
       local after,error=storage.smeltAvailable(item,key)
       if after==nil then return nil,error end

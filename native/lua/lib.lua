@@ -3087,9 +3087,16 @@ local function findFieldStation(label,heldCell,bounds)
   return nil,'there is no empty unprotected ground nearby for a field '..label
 end
 
+local function approachFieldStation(work,label)
+  local p=work.stand
+  if p and goTo(p.x,p.z,.3,900,nil,p.y) then return true end
+  return false,'the retained field '..label..' approach is blocked'
+end
+
 local function placeFieldStation(work,item,label,retained,reserve,confirm)
-  local c,p=work.cell,work.stand
-  if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the retained field '..label..' approach is blocked' end
+  local c=work.cell
+  local reached,why=approachFieldStation(work,label)
+  if not reached then return false,why end
   local site=Site.new()
   if not site:scan(c.x-3,c.y-1,c.z-3,c.x+3,c.y+2,c.z+3) or fieldStationGround(c)~=work.floor or
       not placementFrom(site,me.x,me.y+1.27,me.z,c.x,c.y,c.z,nil,true,true) then
@@ -3259,6 +3266,12 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
       return goalSkills.acquireResource(request,work,'cobblestone',count,persist,'stationStone')
     end
     local c=station.cell
+    -- A loaded stock trip can leave the original cell beyond this actor's
+    -- block observation. Return before checking whether the ground changed.
+    if not inspectBlock(c.x,c.y,c.z) then
+      local reached,why=approachFieldStation(station,'furnace')
+      if not reached then return fail(why) end
+    end
     if not work.furnace and station.pending then
       local seen=inspectBlock(c.x,c.y,c.z)
       local have=tools.observe() and crafting.plainCount('furnace')
@@ -4262,8 +4275,9 @@ end
 
 -- Yielding: acquire ordinary material from actual loaded inventories. The
 -- task owns its transfer and determines the remaining quantity from receipt.
-function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move)
-  local supplies,reason=storage.loadedIngredients()
+function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies)
+  local reason
+  if not supplies then supplies,reason=storage.loadedIngredients() end
   if not supplies then return nil,reason end
   local connections={}
   for _,source in ipairs((supplies[item] or {}).chests or {}) do
@@ -4276,16 +4290,16 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
       if first==nil then return nil,why end
       if first then
         for _,s in ipairs(view.items) do
-          if s.item==item and type(s.custom)~='boolean' then return nil,'building supply stack metadata is unavailable' end
+          if s.item==item and type(s.custom)~='boolean' then return nil,'supply stack metadata is unavailable' end
         end
         local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(view.items,item,deficit,keep)
         for _,take in ipairs(withdrawals) do
           local function verify()
             local current,why=inspectBlock(source.x,source.y,source.z)
-            if not current or not current.items then return false,why or 'the building chest is unavailable' end
+            if not current or not current.items then return false,why or 'the supply chest is unavailable' end
             local peer,old=current.chestPeer,view.chestPeer
             if (peer==nil)~=(old==nil) or peer and (peer.x~=old.x or peer.y~=old.y or peer.z~=old.z) then
-              return false,'the building chest connection changed'
+              return false,'the supply chest connection changed'
             end
             if not reservationStillHolds() then return false,'another accepted material reservation changed' end
             for _,stack in ipairs(current.items) do
@@ -4293,7 +4307,7 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
                 return true
               end
             end
-            return false,'the ordinary building stock changed'
+            return false,'the ordinary supply stock changed'
           end
           local remaining,why=move(source,take,verify)
           if remaining==nil then return nil,why end
@@ -4483,7 +4497,7 @@ function storage.fuelMetalBatch(furnace,key)
     if not fuel or fuel.item==batch.fuel then
       local available,why=storage.smeltAvailable(batch.fuel,key)
       if available==nil then return false,why end
-      if not key then storage.fetchSmeltInput({batch.fuel},math.max(0,batch.fuelRemaining-available),storage.category(batch.fuel)) end
+      if not key then storage.fetchSmeltInput({batch.fuel},math.max(0,batch.fuelRemaining-available)) end
       if not key and batch.fuel:match("_planks$") then
         local ready,error=storage.prepareWoodFuel(batch.fuel,batch.fuelRemaining)
         if not ready then return false,error end
@@ -4529,7 +4543,7 @@ function storage.fieldMetalRecipe(output,limit,supplies,key)
       local keep=math.max(0,retained-plain)
       if shared<=keep then return carried end
       local short=count-carried+keep
-      local _,_,blocked=storage.fetchSmeltInput({item},math.min(short,shared),storage.category(item))
+      local _,_,blocked=storage.fetchSmeltInput({item},math.min(short,shared),supplies,key)
       carried,why=storage.smeltAvailable(item,key)
       if carried==nil or carried==0 and blocked then return nil,why or blocked end
     end

@@ -7,6 +7,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -40,8 +41,8 @@ public class FieldStationTests {
         request(h, Scenario.SMELT);
     }
 
-    @GameTest(template = "empty64x16", timeoutTicks = 5000, batch = "field_station_shared_metal")
-    public static void privateIronPickFetchesAndSmeltsOrdinaryStock(GameTestHelper h) {
+    @GameTest(template = "empty64x16", timeoutTicks = 5000, batch = "field_station_loaded_metal")
+    public static void privateIronPickFetchesUnlabeledOreAndFuel(GameTestHelper h) {
         request(h, Scenario.SHARED_METAL);
     }
 
@@ -72,14 +73,28 @@ public class FieldStationTests {
         var delivery = new BlockPos(5, 1, 10);
         var root = new BlockPos(11, 1, 7);
         var unreachableWood = new BlockPos(17, 1, 8);
-        var metals = new BlockPos(4, 1, 5);
+        var metals = new BlockPos(36, 1, 7);
         h.setBlock(delivery, Blocks.CHEST);
+        var namedOre = new ItemStack(Items.RAW_IRON, 4);
+        namedOre.setHoverName(Component.literal("Keep the named ore"));
+        var namedFuel = new ItemStack(Items.COAL, 2);
+        namedFuel.setHoverName(Component.literal("Keep the named coal"));
         if (sharedMetal) {
-            NewOwnerWoodTests.label(h, delivery, "Tools");
+            NewOwnerWoodTests.label(h, delivery, "Tool Order");
+            // Open the eastern wall left by floor() and continue the supported corridor.
+            for (int x = 16; x <= 39; x++) for (int z = 4; z <= 10; z++) {
+                h.setBlock(x, 0, z, Blocks.STONE);
+                for (int y = 1; y <= 4; y++) {
+                    boolean edge = x == 39 || z == 4 || z == 10 || y == 4;
+                    h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
+                }
+            }
             h.setBlock(metals, Blocks.CHEST);
-            var stock = (net.minecraft.world.Container) h.getBlockEntity(metals);
-            stock.setItem(0, new ItemStack(Items.RAW_IRON, 2));
-            stock.setItem(1, new ItemStack(Items.COAL));
+            var stock = (Container) h.getBlockEntity(metals);
+            stock.setItem(0, namedOre.copy());
+            stock.setItem(1, new ItemStack(Items.RAW_IRON, 6));
+            stock.setItem(2, namedFuel.copy());
+            stock.setItem(3, new ItemStack(Items.COAL, 4));
         }
         if (timber) {
             NewOwnerWoodTests.label(h, delivery, "Tool Order");
@@ -109,7 +124,8 @@ public class FieldStationTests {
         };
         var owner = NewOwnerWoodTests.player(h, ownerName, new BlockPos(4, 1, 11));
         var actor = owner.getUUID().toString();
-        String message = timber ? "Make one iron pickaxe and put it in Tool Order."
+        boolean namedDestination = timber || sharedMetal;
+        String message = namedDestination ? "Make one iron pickaxe and put it in Tool Order."
             : twoBatches ? "Make three iron pickaxes and put them in shared storage."
             : "Make one iron pickaxe and put it in shared storage.";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
@@ -129,8 +145,11 @@ public class FieldStationTests {
               end
               return normalUpdate()
             end
-            """.formatted(goal,timber ? "Tool Order" : ""));
+            """.formatted(goal, namedDestination ? "Tool Order" : ""));
         var folk = Folks.get(name);
+        if (sharedMetal)
+            h.assertTrue(folk.blockPosition().distSqr(h.absolutePos(metals)) > 24 * 24,
+                "the loaded source must be outside the initial local block inspection radius");
         var inventory = folk.getInventory();
         var personalTable = new ItemStack(Items.CRAFTING_TABLE);
         personalTable.setHoverName(Component.literal("Keep my named workbench"));
@@ -151,8 +170,7 @@ public class FieldStationTests {
             inventory.setItem(6, personalIron);
         }
         h.runAfterDelay(3, () -> {
-            String setup = WayfolkTests.chestRegistration(h, "tools", delivery);
-            if (sharedMetal) setup += WayfolkTests.chestRegistration(h, "metals", metals);
+            String setup = sharedMetal ? "" : WayfolkTests.chestRegistration(h, "tools", delivery);
             if (protectedSite) {
                 var low = h.absolutePos(new BlockPos(2, 1, 4));
                 var high = h.absolutePos(new BlockPos(8, 1, 10));
@@ -180,6 +198,11 @@ public class FieldStationTests {
         int[] generation = {-1};
         BlockPos[] furnace = {null};
         h.onEachTick(() -> {
+            if (sharedMetal) {
+                var stock = (Container) h.getBlockEntity(metals);
+                h.assertTrue(ItemStack.matches(stock.getItem(0), namedOre)
+                    && ItemStack.matches(stock.getItem(2), namedFuel), "named ore or fuel moved from the source");
+            }
             var phase = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
             if (generation[0] >= 0 && !WayfolkTests.reloaded(h, folk, generation[0])) return;
             if (phase.equals("blocked")) {
@@ -202,7 +225,10 @@ public class FieldStationTests {
                     return;
                 }
                 if (!protectedSite) h.fail("private iron pick blocked: " + why + "; " + WayfolkTests.lua(name,
-                    "return memory.get('requests')[2].outputs[1].preparationBlocker"));
+                    "return memory.get('requests')[2].outputs[1].preparationBlocker")
+                    + (sharedMetal ? "; source ore=" + ((Container) h.getBlockEntity(metals)).getItem(1).getCount()
+                        + " fuel=" + ((Container) h.getBlockEntity(metals)).getItem(3).getCount()
+                        + " delivered=" + WayfolkTests.stored(h, delivery, Items.IRON_PICKAXE) : ""));
                 h.assertTrue(why.equals("there is no empty unprotected ground nearby for a field table"),
                     "protected-site case must keep the actual local blocker: " + why);
                 for (var p : new BlockPos[]{new BlockPos(7, 1, 7), new BlockPos(3, 1, 7),
@@ -290,10 +316,19 @@ public class FieldStationTests {
                     """.formatted(p.getX(), p.getY(), p.getZ()))), "the original field furnace site was not retained");
             }
             if (sharedMetal) {
-                h.assertTrue(WayfolkTests.stored(h, metals, Items.RAW_IRON) == 0 &&
-                    WayfolkTests.stored(h, metals, Items.COAL) == 0 && WayfolkTests.stored(h, metals, Items.IRON_INGOT) == 0 &&
-                    WayfolkTests.stored(h, metals, Items.IRON_PICKAXE) == 0,
-                    "shared-input field preparation did not conserve the original output route");
+                var stock = (Container) h.getBlockEntity(metals);
+                h.assertTrue(stock.getItem(1).getCount() == 4 && stock.getItem(3).getCount() == 3
+                    && WayfolkTests.stored(h, metals, Items.IRON_INGOT) == 0
+                    && WayfolkTests.stored(h, metals, Items.IRON_PICKAXE) == 0,
+                    "field preparation did not move exactly two ordinary ore and one coal to the original task");
+                var target = h.absolutePos(delivery);
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local d=memory.get('requests')[2].outputs[1].destination
+                    return d.x==%d and d.y==%d and d.z==%d
+                      and #storage.chests('tools')==0 and #storage.chests('metals')==0
+                      and #(memory.get('shared_storage') or {})==0
+                    """.formatted(target.getX(), target.getY(), target.getZ()))),
+                    "the exact destination or absence of storage registration changed");
             }
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local rows=memory.get('requests');local other,r=rows[1],rows[2];local o=r.outputs[1]
