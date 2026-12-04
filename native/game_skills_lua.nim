@@ -53,6 +53,18 @@ proc luaReadyRequest(L: PState): cint {.cdecl.} =
   else: L.pushnil()
   1
 
+proc luaRestoreRequestRetry(L: PState): cint {.cdecl.} =
+  ## Read the retry-only fields without rewriting the accepted request payload.
+  proc optionalNumber(field: cstring): Option[float64] =
+    if L.getfield(1, field) == TNUMBER: result = some(L.toNumber(-1))
+    L.pop()
+  let saved = RetryCheckpoint(retryAt: L.numberField(1, "retryAt"),
+    blockedAt: optionalNumber("blockedAt"), retryClock: optionalNumber("retryClock"),
+    retryClockTick: optionalNumber("retryClockTick"))
+  let wallTime = if L.kind(3) == TNUMBER: some(L.toNumber(3)) else: none(float64)
+  L.pushRecord(restoreRetry(saved, L.toNumber(2), wallTime))
+  1
+
 proc luaTreeRoots(L: PState): cint {.cdecl.} =
   ## Identify the tree footprint using the adjacent blocks supplied by the actor.
   let base = TreeCell(x: L.toInt(1).int, y: L.toInt(2).int, z: L.toInt(3).int)
@@ -903,6 +915,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
   L.register("nativeFinishFoodTurn", luaFinishFoodTurn)
   L.register("nativeRequestActive", luaRequestActive)
+  L.register("nativeRestoreRequestRetry", luaRestoreRequestRetry)
   L.register("nativeRecoveringFood", luaRecoveringFood)
   L.register("nativeReadyRequest", luaReadyRequest)
   L.register("nativeToolCondition", luaToolCondition)

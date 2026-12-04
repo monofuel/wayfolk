@@ -1,6 +1,6 @@
 ## Ordinary private craft -> real missing-material block -> checkpoint/restore.
 ## Reads/crafting are isolated fixtures; no physical gameplay/model claim.
-import std/[os, osproc, strutils], bridge, policy, fixture_action
+import std/[options, os, osproc, strutils], bridge, policy, request_schedule, fixture_action
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -16,6 +16,12 @@ if paramCount()==0:
   quit(0)
 let scenario=paramStr(1)
 doAssert scenario in Cases
+if scenario == "expired":
+  let expired = restoreRetry(RetryCheckpoint(retryAt: 4200, blockedAt: some(200.0),
+    retryClock: some(2_000_000_200.0), retryClockTick: some(4200.0)),
+    4420, some(2_000_000_211.0))
+  doAssert expired.retryAt == 4420 and expired.retryClockTick == some(4420.0)
+  doAssert expired.retryClock == some(2_000_000_200.0), "restoration overwrote the already due wall deadline"
 var wb=newSeq[byte](WorldBufferSize)
 var ab=newSeq[byte](ActionBufferSize)
 let w=cast[Buffer](wb[0].addr)

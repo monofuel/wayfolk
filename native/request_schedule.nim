@@ -1,6 +1,6 @@
 ## Select accepted requests using their saved state and custody.
 
-import std/options
+import std/[math, options]
 
 type
   RequestSchedule* = object
@@ -8,6 +8,27 @@ type
     kind*, status*: string
     retryAt*: float64
     carriesFoodBatch*: bool
+
+  RetryCheckpoint* = object
+    retryAt*: float64
+    blockedAt*, retryClock*, retryClockTick*: Option[float64]
+
+proc restoreRetry*(saved: RetryCheckpoint, tick: float64, wallTime: Option[float64]): RetryCheckpoint =
+  ## Rebind uptime ticks while retaining the original observed wall deadline.
+  result = saved
+  let originalDelay = max(0.0, saved.retryAt - saved.blockedAt.get(saved.retryAt))
+  if wallTime.isSome:
+    let now = wallTime.get()
+    if saved.retryClock.isSome and saved.retryClockTick == some(saved.retryAt):
+      let remaining = min(originalDelay, max(0.0, (saved.retryClock.get() - now) * 20))
+      result.retryAt = tick + ceil(remaining)
+    else:
+      if saved.blockedAt.get(0.0) > tick: result.retryAt = tick + originalDelay
+      result.retryClock = some(now + max(0.0, result.retryAt - tick) / 20)
+    result.retryClockTick = some(result.retryAt)
+  elif saved.blockedAt.get(0.0) > tick:
+    result.retryAt = tick + originalDelay
+  if saved.blockedAt.get(0.0) > tick: result.blockedAt = some(tick)
 
 proc requestActive*(status: string): bool =
   ## Count unfinished work without admitting parked or terminal requests.

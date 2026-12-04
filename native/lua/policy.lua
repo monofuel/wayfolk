@@ -3872,23 +3872,9 @@ function update()
       if request.status=="done" then request.error,request.notice,request.retryAt,request.blockedAt=nil,nil,nil,nil end
       if request.kind=="smelt_iron" then request.count=nil end
       if (request.status=="blocked" or storageTurns.recovering(request)) and type(request.retryAt)=="number" then
-        local originalDelay=math.max(0,request.retryAt-(request.blockedAt or request.retryAt))
-        if type(wallClock)=="function" then
-          local now=wallClock()
-          if request.retryClockTick==request.retryAt and type(request.retryClock)=="number" then
-            -- Persisted Unix time survives cold restarts; uptime ticks do not.
-            -- Never extend beyond the recorded backoff if the clock moves back.
-            local remaining=math.min(originalDelay,math.max(0,(request.retryClock-now)*20))
-            request.retryAt=tick+math.ceil(remaining)
-          elseif (request.blockedAt or 0)>tick then
-            -- Old unclocked data has unknown age. Retain its known interval,
-            -- rather than silently replacing a long wait with thirty seconds.
-            request.retryAt=tick+originalDelay
-          end
-          request.retryClock=now+math.max(0,request.retryAt-tick)/20
-          request.retryClockTick=request.retryAt
-        elseif (request.blockedAt or 0)>tick then request.retryAt=tick+originalDelay end
-        if (request.blockedAt or 0)>tick then request.blockedAt=tick end
+        local saved=nativeRestoreRequestRetry(request,tick,type(wallClock)=="function" and wallClock() or nil)
+        request.retryAt,request.blockedAt,request.retryClock,request.retryClockTick=
+          saved.retryAt,saved.blockedAt,saved.retryClock,saved.retryClockTick
       else request.retryClock,request.retryClockTick=nil,nil end
     end
     if #requests > 0 then memory.set("requests", requests) end
