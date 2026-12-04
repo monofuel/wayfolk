@@ -16,6 +16,11 @@ proc step() =
   inc ticks
   w.write(HeaderTick,ticks)
   policy.tick(w,a)
+  while policy.pendingQueries() > 0:
+    let query = policy.takeQuery()
+    if query.kind == "chestDestinations":
+      policy.queryResult(query.id, query.folk,
+        """{"ok":true,"chests":[{"x":3,"y":64,"z":1,"labels":["Tools"]}]}""")
 proc lua(code:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=policy.evalLua("Probe",code)

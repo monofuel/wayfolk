@@ -1161,17 +1161,7 @@ storage.metalRecipes={raw_iron="iron_ingot",raw_copper="copper_ingot",raw_gold="
 storage.category=nativeStockCategory
 storage.dropOffCategory=nativeDropOffCategory
 
-function storage.categoryFromText(text)
-  text = text:lower()
-  local function word(pattern) return text:match("%f[%a]"..pattern.."%f[%A]") end
-  if text:find("unsorted",1,true) or text:find("drop off",1,true) or text:find("drop-off",1,true) then return "inbox" end
-  if word("food") or word("seeds?") then return "food" end
-  if word("tools?") then return "tools" end
-  if word("metals?") or word("ores?") or word("iron") then return "metals" end
-  if word("stone") then return "stone" end
-  if word("wood") or word("logs?") then return "wood" end
-  return nil
-end
+storage.categoryFromText=nativeStorageLabelCategory
 
 function storage.register(category, chest)
   assert(storage.labels[category], "unknown storage category")

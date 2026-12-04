@@ -28,6 +28,21 @@ type
     recordDestination*: bool
     problem*: string
 
+const SmeltBatchCapacity = 8
+
+proc smeltBatchLimit*(limit: Option[int]): Option[int] =
+  ## Apply the furnace batch size without imposing it on the whole request.
+  let count = limit.get(SmeltBatchCapacity)
+  if count in 1..SmeltBatchCapacity: some(count) else: none(int)
+
+proc requestedSmeltBatch*(count: Option[int], delivered: int, pending: bool): int =
+  ## A retained batch may still need to finish its receipt after the last deposit.
+  if count.isNone: return SmeltBatchCapacity
+  let remaining = count.get() - delivered
+  if remaining > 0: min(SmeltBatchCapacity, remaining)
+  elif pending: 1
+  else: 0
+
 proc heldSmeltingStock*(batch: FurnaceBatch, item: string): int =
   ## Keep remaining inputs and confirmed output committed to the original batch.
   if item == batch.input: result += batch.inputRemaining

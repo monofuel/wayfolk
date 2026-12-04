@@ -139,6 +139,16 @@ suite "Wayfolk remote Lua":
     check chestDestinations(chests, 0.5, 64, 0.5, "Wood", "Timber Drop chest") == @[namedChest]
     check chestDestinations(chests, 0.5, 64, 0.5, "Wood", "Other").len == 0
 
+  test "descriptive signs organize default deliveries and explicit labels stay exact":
+    let
+      nearby = BlockPosition(x: 2, y: 64, z: 0)
+      metals = BlockPosition(x: 31, y: 64, z: 0)
+      observed = @[ObservedChest(cell: nearby, labels: @["Wood"]),
+        ObservedChest(cell: metals, labels: @["Metals & Fuel"])]
+    check storageLabelCategory("Ironwood") == ""
+    check chestDestinations(observed, 0.5, 64, 0.5, "Ores & Metals", "") == @[metals, nearby]
+    check chestDestinations(observed, 0.5, 64, 0.5, "Ores & Metals", "Iron Order").len == 0
+
   test "mining and structure calls carry exact validated arguments":
     let mined = nextRemote("mine('diamond', 3)", newJArray())
     check mined["step"] == %*{"skill":"mine","item":"diamond","count":3}

@@ -1,8 +1,6 @@
 package dev.monofuel.wayfolk.test;
 
 import dev.monofuel.wayfolk.*;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 import com.mojang.authlib.GameProfile;
 import net.minecraft.core.BlockPos;
@@ -39,12 +37,11 @@ public class OwnedFurnaceTests {
         BlockPos metal=new BlockPos(20,1,3),wood=new BlockPos(40,1,8),oven=new BlockPos(6,1,4);
         BlockPos stone=new BlockPos(3,1,6),food=new BlockPos(6,1,6),tools=new BlockPos(8,1,4);
         for(var p:new BlockPos[]{metal,wood,stone,food,tools}) h.setBlock(p,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,metal,"Metals & Fuel");
         h.setBlock(oven,Blocks.FURNACE);
         ((ChestBlockEntity)h.getBlockEntity(wood)).setItem(0,new ItemStack(Items.OAK_LOG,64));
         BlockPos w=h.absolutePos(wood);
-        String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+"\n"+
-            "local normalUpdate=update;function update() if memory.get('r86_ready') then normalUpdate() end end\n"+
-            "decide=function() return true end\n"+
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("maintain_base","{}")+"\n"+
             "local realApproach=approachContainer;function approachContainer(x,y,z) local b=memory.get('metal_batch');"+
             "if x=="+w.getX()+" and y=="+w.getY()+" and z=="+w.getZ()+" and b and b.collected and b.collected>0 then memory.set('r86_unrelated_trip',true) end;return realApproach(x,y,z) end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
@@ -61,24 +58,20 @@ public class OwnedFurnaceTests {
             WayfolkTests.chestRegistration(h,"stone",stone)+WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+
             "memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
             "memory.set('furnace',"+point(f)+");memory.set('metal_batch',{furnace="+point(f)+",input='raw_iron',output='iron_ingot',remaining=0,inputRemaining=0,fuelRemaining=0,collected=8});"+
-            "local due=tick+100000;memory.set('requests',{{id=900,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wallClock()+5000,recipient='00000000-0000-0000-0000-000000000043',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('r86_ready',true)";
-        boolean[] configured={false},routed={false},interpreted={false},requested={false},finished={false};
+            "local due=tick+100000;memory.set('requests',{{id=900,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wallClock()+5000,recipient='00000000-0000-0000-0000-000000000043',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});return true";
+        boolean[] requested={false},finished={false};
         int before=ReloadCoordinator.generation();double[] walked={0};Vec3[] last={bot.position()};
+        h.runAfterDelay(5,()->{
+            h.assertTrue(WayfolkTests.lua(name,setup).equals("true"),"output setup failed");
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner "+name+" "+visitor.getGameProfile().getName())==1,"fixture owner setup failed");
+            ReloadCoordinator.privateChat(name,visitor.getId(),visitor.getGameProfile().getName(),
+                "Please maintain the base.",visitor.getUUID().toString());
+        });
         h.onEachTick(()->{
             if(finished[0]) return;
             walked[0]+=bot.position().distanceTo(last[0]);last[0]=bot.position();
             if(requested[0]&&!WayfolkTests.reloaded(h,bot,before)) return;
-            if(WayfolkTests.lua(name,"tick").startsWith("error:")) return;
-            if(!configured[0]) {
-                h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"output setup failed");configured[0]=true;
-                server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" please maintain the shared base");return;
-            }
-            if(!routed[0]||!interpreted[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                if(!routed[0]) {WayfolkTests.lua(name,"on_decision('"+key.replace("intent:","chat_route:")+"','task')");routed[0]=true;}
-                else {WayfolkTests.lua(name,"on_decision('"+key+"','maintain_base')");interpreted[0]=true;}return;
-            }
             if(reload&&!requested[0]&&WayfolkTests.stored(h,metal,Items.IRON_INGOT)==8&&WayfolkTests.lua(name,"local t=memory.get('__transfer');return t and t.handler=='metal' and t.payload.operation=='store'").equals("true")) {
                 requested[0]=true;ReloadCoordinator.request("native");return;
             }

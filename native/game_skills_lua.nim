@@ -484,6 +484,12 @@ proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
     L.seti(-2, i + 1)
   1
 
+proc luaStorageLabelCategory(L: PState): cint {.cdecl.} =
+  let category = storageLabelCategory(L.toString(1))
+  if category == "": L.pushnil()
+  else: L.pushstring(category)
+  1
+
 proc luaIngredientCensus(L: PState): cint {.cdecl.} =
   ## Build the recipe planner's stock from the host's loaded physical chest counts.
   var chests: seq[IngredientChest]
@@ -923,6 +929,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeHarvestSlot", luaHarvestSlot)
   L.register("nativeHarvestDelivery", luaHarvestDelivery)
   L.register("nativeStockCategory", luaStockCategory)
+  L.register("nativeStorageLabelCategory", luaStorageLabelCategory)
   L.register("nativeDropOffCategory", luaDropOffCategory)
   L.register("nativePreparedMeals", luaPreparedMeals)
   L.register("nativeStorageGroups", luaStorageGroups)

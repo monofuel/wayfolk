@@ -23,7 +23,7 @@ local INTENTS = {
   maintain_base = "tend existing farms: harvest mature wheat and upper sugar-cane blocks, preserve cane roots and water, replant wheat and collect/store the yield",
   prepare_survival = "Equip existing ordinary iron armor, ready a healthy weapon, and carry existing food for survival.",
   craft_torches = "make, craft or supply more torches; only when the speaker asks for torches",
-  smelt_iron = "smelt raw iron or iron ore ALREADY in shared supplies into iron ingots and store them in the Metals & Fuel chest; it processes existing inputs and never mines, digs or gathers ore",
+  smelt_iron = "smelt supplied raw iron or iron ore. Set items to the requested iron_ingot quantity, if specified, and name to the requested chest label, if specified. This action uses existing ore and does not mine",
   mine_ore = "mine the requested fresh ore drops with real tools and store them; preserve a stated mine, coordinates or HERE and its existing bounded site; without a stated place, discover safe resources through bounded observed passages/access from the bot's current area, without asking the human to find them; never choose destinations from buried ore, substitute smelting/crafting or change the requested resource/count",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "craft the requested items and quantities using their actual Minecraft recipes; put the output in the specified chest by setting name to its label, or leave name empty for a suitable chest",
@@ -2638,16 +2638,27 @@ local function requestJob(payload)
   if request.kind=="smelt_iron" then
     local ok,reason
     for _=1,64 do
+      local batch=memory.get("metal_batch")
+      local limit=nativeRequestedSmeltBatch(request,batch and batch.requestId==request.id)
+      if limit==0 then ok=true;break end
       local nextRequest=readyRequest()
-      if not memory.get("metal_batch") and not memory.get("charcoal_batch") and
+      if not batch and not memory.get("charcoal_batch") and
           nextRequest and nextRequest.id~=request.id then return true end
+      if request.requestedDestination and not request.smeltTarget then
+        request.smeltTarget,reason=storage.requestedMetalDestination(request)
+        if not request.smeltTarget then ok=false;break end
+        saveRequest(request)
+      end
       if memory.get("charcoal_batch") then
         ok,reason=finishCharcoal(memory.get("house"))
         if not ok then break end
       end
       local batchCount
-      ok,reason,batchCount=smeltSuppliedMetals("iron_ingot",request.id)
+      ok,reason,batchCount=smeltSuppliedMetals("iron_ingot",request.id,limit)
       for _,value in ipairs(memory.get("requests") or {}) do if value.id==request.id then request=value; break end end
+      if ok and request.requestedCount and batchCount==0 then
+        ok,reason=false,"I couldn't find more ordinary raw iron or iron ore in carried or loaded chest stock"
+      end
       if not ok or batchCount==0 then break end
       jobs.checkpoint({phase="smelting requested iron",delivered=request.delivered or 0})
       ok,reason=false,"more supplied iron remains for the next trip"
@@ -2656,21 +2667,15 @@ local function requestJob(payload)
       request.status,request.error="done",nil
       if (request.delivered or 0)>0 then
         local destination=request.destination
-        say(request.sender..", I smelted "..request.delivered.." iron ingots. They're in the Metals & Fuel chest at "..
+        say(request.sender..", I smelted "..crafting.quantity("iron_ingot",request.delivered)..". They're in the chest at "..
           destination.x..", "..destination.y..", "..destination.z..".")
       else
-        say(request.sender..", I couldn't find any raw iron or iron ore in our shared supplies to smelt.")
+        say(request.sender..", I couldn't find ordinary raw iron or iron ore in carried or loaded chest stock.")
       end
     else
       request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+6000,tick
       log("iron request blocked: "..tostring(reason))
-      if reason and reason:find("fuel",1,true) then
-        say(request.sender..", I need more coal or wood to finish smelting the iron.")
-      elseif #storage.sources("metals")==0 then
-        say(request.sender..", I need usable shared storage to check or store the iron.")
-      else
-        say(request.sender..", I haven't finished the iron yet. I'll try again shortly.")
-      end
+      say(request.sender..", the iron order is unfinished. "..(reason or "I couldn't verify the current batch."))
     end
     saveRequest(request)
     return true
@@ -3496,15 +3501,27 @@ function on_agent_action(key,choice,details)
     end
     return
   end
-  if choice == "craft_torches" or choice=="smelt_iron" or choice=="craft_iron_pickaxe" then
-    local kind=choice=="smelt_iron" and "smelt_iron" or choice=="craft_iron_pickaxe" and "iron_pickaxe" or "torches"
+  if choice=="smelt_iron" then
+    local outputs,unknown,excessive=crafting.requested(details)
+    if #outputs>1 or (outputs[1] and outputs[1].item~="iron_ingot") or #unknown>0 or #excessive>0 then
+      askClarification(chat,"How many iron ingots should I smelt from the supplied ore?")
+      return
+    end
+    local name=type(details)=="table" and type(details.name)=="string" and details.name~="" and details.name or nil
+    if enqueueRequest(chat,{kind="smelt_iron",source=requestSource(chat),
+        requestedCount=outputs[1] and outputs[1].count,requestedDestination=name}) then
+      say("I'll smelt "..(outputs[1] and crafting.quantity("iron_ingot",outputs[1].count) or "the supplied iron")..
+        (name and " and put the ingots in the chest labeled "..name or "")..".")
+    end
+    return
+  end
+  if choice == "craft_torches" or choice=="craft_iron_pickaxe" then
+    local kind=choice=="craft_iron_pickaxe" and "iron_pickaxe" or "torches"
     if not enqueueRequest(chat,{kind = kind,source=requestSource(chat),
         count = kind=="iron_pickaxe" and 1 or kind=="torches" and math.max(1, math.min(64, torchCount or tonumber(chat and chat.text:match("(%d+)") or "16") or 16)) or nil}) then
       return
     end
-    if choice=="smelt_iron" then
-      say("I'll smelt the supplied iron and put the ingots in the Metals & Fuel chest.")
-    elseif choice=="craft_iron_pickaxe" then
+    if choice=="craft_iron_pickaxe" then
       say("I'll make you an iron pickaxe and put it in the Tools chest.")
     else
       say("I'll make more torches and put them in the Stone & Building chest.")

@@ -11,6 +11,26 @@ proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
     remaining: L.intField(index, "remaining").get(0), fuelCount: L.intField(index, "fuelCount").get(0),
     fuelRemaining: L.intField(index, "fuelRemaining").get(0), collected: L.intField(index, "collected").get(0))
 
+proc luaSmeltBatchLimit(L: PState): cint {.cdecl.} =
+  var limit: Option[int]
+  if L.gettop() > 0 and L.kind(1) != TNIL:
+    if L.kind(1) != TNUMBER:
+      L.pushnil()
+      return 1
+    try: limit = some(L.toInt(1).int)
+    except LuaError:
+      L.pushnil()
+      return 1
+  let count = smeltBatchLimit(limit)
+  if count.isSome: L.pushinteger(count.get())
+  else: L.pushnil()
+  1
+
+proc luaRequestedSmeltBatch(L: PState): cint {.cdecl.} =
+  L.pushinteger(requestedSmeltBatch(L.intField(1, "requestedCount"),
+    L.intField(1, "delivered").get(0), L.toBool(2)))
+  1
+
 proc luaHeldSmeltingStock(L: PState): cint {.cdecl.} =
   let held = if L.kind(1) == TTABLE: heldSmeltingStock(L.furnaceBatch(1), L.toString(2)) else: 0
   L.pushinteger(held)
@@ -53,6 +73,8 @@ proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
   1
 
 proc registerFurnaceBatch*(L: PState) =
+  L.register("nativeSmeltBatchLimit", luaSmeltBatchLimit)
+  L.register("nativeRequestedSmeltBatch", luaRequestedSmeltBatch)
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
   L.register("nativeReadFieldFurnace", luaReadFieldFurnace)
   L.register("nativeConfirmFurnaceTransfer", luaConfirmFurnaceTransfer)

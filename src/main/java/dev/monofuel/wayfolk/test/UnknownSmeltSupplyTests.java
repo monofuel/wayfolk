@@ -1,70 +1,156 @@
 package dev.monofuel.wayfolk.test;
 
-import com.mojang.authlib.GameProfile;
-import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.UUID;
+import dev.monofuel.wayfolk.ReloadCoordinator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.gametest.framework.GameTestServer;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
-import net.minecraft.world.level.block.entity.ChestBlockEntity;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.block.FurnaceBlock;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Real private request with a known workshop and unknown storage registry. */
 @GameTestHolder("wayfolk_smelt_unknown_sources")
 @PrefixGameTestTemplate(false)
 public class UnknownSmeltSupplyTests {
-    @GameTest(template="empty64x16",timeoutTicks=1200)
-    public static void missingStorageKnowledgeCannotBecomeCompletedZeroSupply(GameTestHelper h) throws Exception {
-        if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
-            throw new IllegalStateException("isolated smelting fixture required");
+    @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "requested_smelt_delivery")
+    public static void processesOnlyTheRequestedIronAndDeliversToItsLabel(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires a disposable test world");
         WayfolkTests.floor(h);
-        BlockPos chest=new BlockPos(5,1,3),oven=new BlockPos(6,1,4);
-        h.setBlock(chest,Blocks.CHEST);h.setBlock(oven,Blocks.FURNACE);
-        ((ChestBlockEntity)h.getBlockEntity(chest)).setItem(0,new ItemStack(Items.RAW_IRON,8));
-        String script=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+
-            "\nlocal normalUpdate=update;function update() if memory.get('fixture_ready') then normalUpdate() end end\n"+
-            "decide=function() return true end\nlocal normalSay=say;function say(text) memory.set('fixture_reply',text);normalSay(text) end\n";
-        String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),script);
-        Folks.get(name).getInventory().setItem(0,new ItemStack(Items.RAW_IRON,4));
-        Folks.get(name).getInventory().setItem(1,new ItemStack(Items.COAL));
-        var owner=new ServerPlayer(h.getLevel().getServer(),h.getLevel(),new GameProfile(UUID.randomUUID(),"UnknownSmelt"));
-        owner.server.getPlayerList().placeNewPlayer(new FolkConnection(),owner);
-        Vec3 at=h.absoluteVec(new Vec3(3.5,1,5.5));owner.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
-        BlockPos f=h.absolutePos(oven);
-        String setup="memory.set('house',{wood='oak'});memory.set('furnace',{x="+f.getX()+",y="+f.getY()+",z="+f.getZ()+"});"+
-            "memory.set('storage',{});memory.set('shared_storage',nil);memory.set('request_sequence',0);local due=tick+100000;"+
-            "memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wallClock()+5000,"+
-            "recipient='00000000-0000-0000-0000-000000000043',sender='Bob',item='raw_iron',family='iron',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={}}});memory.set('fixture_ready',true)";
-        boolean[] configured={false},routed={false},interpreted={false},finished={false};
-        h.onEachTick(()->{
-            if(finished[0]) return;
-            if(WayfolkTests.lua(name,"tick").startsWith("error:")) return;
-            if(!configured[0]) {
-                h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"workshop setup failed");configured[0]=true;
-                owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(),"tell "+name+" please smelt the iron");return;
-            }
-            String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-            if(!routed[0]) {if(!key.startsWith("intent:")) return;WayfolkTests.lua(name,"on_decision('"+key.replace("intent:","chat_route:")+"','task')");routed[0]=true;return;}
-            if(!interpreted[0]) {if(!key.startsWith("intent:")) return;WayfolkTests.lua(name,"on_decision('"+key+"','smelt_iron')");interpreted[0]=true;return;}
-            String state=WayfolkTests.lua(name,"for _,r in ipairs(memory.get('requests') or {}) do if r.id==1 then return r.status end end;return 'pending'");
-            if(state.equals("done")) h.fail("unknown storage was falsely completed as zero supplies");
-            if(!state.equals("blocked") || !WayfolkTests.lua(name,"tasks.current()==nil").equals("true")) return;
-            h.assertTrue(WayfolkTests.count(name,Items.RAW_IRON)==4 && WayfolkTests.count(name,Items.COAL)==1,"other request stock or fuel moved");
-            h.assertTrue(WayfolkTests.stored(h,chest,Items.RAW_IRON)==8,"unregistered chest was used as an authorized source");
-            h.assertTrue(WayfolkTests.stored(h,oven,Items.RAW_IRON)==0 && WayfolkTests.stored(h,oven,Items.COAL)==0 && WayfolkTests.stored(h,oven,Items.IRON_INGOT)==0,"work began from unknown supplies");
-            h.assertTrue(WayfolkTests.lua(name,"local a,r;for _,q in ipairs(memory.get('requests')) do if q.id==900 then a=q elseif q.id==1 then r=q end end;return r and r.kind=='smelt_iron' and r.recipient=='"+owner.getUUID()+"' and (r.delivered or 0)==0 and a.status=='blocked' and a.yield.raw_iron==4 and (a.stored.raw_iron or 0)==0 and a.retryClockTick==a.retryAt and a.retryClock>wallClock() and memory.get('fixture_reply'):find('usable shared storage',1,true)~=nil and memory.get('metal_batch')==nil and memory.get('__transfer')==nil").equals("true"),"private blocker or other-receipt custody changed");
-            org.slf4j.LoggerFactory.getLogger("WayfolkUnknownSmelt").info("PASS real unknown-storage request: blocked0 with practical private reason; unregistered raw8/other reservedraw4/fuel1/furnace unchanged, no false completion");
-            finished[0]=true;owner.server.getPlayerList().remove(owner);WayfolkTests.despawn(h,name);h.succeed();
+        for (int x = 2; x <= 36; x++) for (int z = 3; z <= 9; z++) {
+            h.setBlock(x, 0, z, Blocks.STONE);
+            h.setBlock(x, 9, z, Blocks.BEDROCK);
+            for (int y = 1; y < 9; y++) h.setBlock(x, y, z, Blocks.AIR);
+        }
+        var ore = new BlockPos(33, 1, 7);
+        var furnace = new BlockPos(7, 1, 6);
+        var target = new BlockPos(8, 1, 8);
+        var other = new BlockPos(5, 1, 8);
+        h.setBlock(ore, Blocks.CHEST);
+        h.setBlock(furnace, Blocks.FURNACE);
+        h.setBlock(target, Blocks.CHEST);
+        h.setBlock(other, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, target, "Iron Order");
+        NewOwnerWoodTests.label(h, other, "Metals & Fuel");
+        var supplies = (Container) h.getBlockEntity(ore);
+        var namedOre = new ItemStack(Items.RAW_IRON, 2);
+        namedOre.setHoverName(Component.literal("Keep this raw iron"));
+        supplies.setItem(0, namedOre.copy());
+        supplies.setItem(1, new ItemStack(Items.RAW_IRON, 7));
+        var namedIngot = new ItemStack(Items.IRON_INGOT, 2);
+        namedIngot.setHoverName(Component.literal("Keep these ingots"));
+        ((Container) h.getBlockEntity(other)).setItem(0, namedIngot.copy());
+
+        var owner = NewOwnerWoodTests.player(h, "SmeltOrder", new BlockPos(3, 1, 4));
+        var recipient = owner.getUUID().toString();
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 6), OrdinaryCraftSupplyTests.requestPolicy(
+            "smelt_iron", "{items={{item='iron_ingot',count=3}},name='Iron Order'}"));
+        var actor = Folks.get(name);
+        actor.getInventory().setItem(0, new ItemStack(Items.RAW_IRON, 4));
+        actor.getInventory().setItem(1, new ItemStack(Items.COAL));
+        var position = h.absolutePos(furnace);
+        String message = "Smelt three iron ingots from the raw iron and put them in Iron Order.";
+        h.runAfterDelay(5, () -> {
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                memory.set('furnace',{x=%d,y=%d,z=%d})
+                local due=tick+90000
+                memory.set('requests',{{id=900,kind='mine_ore',status='blocked',retryAt=due,retryClockTick=due,
+                    retryClock=wallClock()+5000,blockedAt=tick,recipient='00000000-0000-0000-0000-000000000043',
+                    item='raw_iron',family='iron',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={}}})
+                return true
+                """.formatted(position.getX(), position.getY(), position.getZ()))), "failed to establish the existing furnace and retained ore");
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, recipient);
+        });
+
+        int generation = ReloadCoordinator.generation();
+        boolean[] reloaded = {false};
+        h.onEachTick(() -> {
+            if (reloaded[0] || !h.getBlockState(furnace).getValue(FurnaceBlock.LIT)
+                || WayfolkTests.stored(h, furnace, Items.RAW_IRON) == 0) return;
+            server.saveEverything(true, false, true);
+            h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "native reload was refused");
+            reloaded[0] = true;
+        });
+
+        h.succeedWhen(() -> {
+            String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
+            if (state.equals("blocked")) h.fail("accepted smelt blocked: "
+                + WayfolkTests.lua(name, "return memory.get('requests')[2].error")
+                + "; raw=" + supplies.getItem(1).getCount() + "; delivered=" + WayfolkTests.stored(h, target, Items.IRON_INGOT));
+            h.assertTrue(state.equals("done"), "the requested batch is still underway");
+            h.assertTrue(reloaded[0] && WayfolkTests.reloaded(h, actor, generation), "reload did not commit during the batch");
+            h.assertTrue(ItemStack.matches(supplies.getItem(0), namedOre) && supplies.getItem(1).getCount() == 4
+                && WayfolkTests.stored(h, target, Items.IRON_INGOT) == 3 && WayfolkTests.stored(h, other, Items.IRON_INGOT) == 2
+                && ItemStack.matches(((Container) h.getBlockEntity(other)).getItem(0), namedIngot)
+                && WayfolkTests.count(name, Items.RAW_IRON) == 4 && WayfolkTests.count(name, Items.IRON_INGOT) == 0
+                && WayfolkTests.count(name, Items.COAL) == 0 && WayfolkTests.stored(h, furnace, Items.IRON_INGOT) == 0
+                && WayfolkTests.stored(h, furnace, Items.RAW_IRON) == 0,
+                "the named destination, ore debit, fuel or protected stacks changed");
+            var delivery = h.absolutePos(target);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local other,r=table.unpack(memory.get('requests'))
+                local d=r.destination
+                return r.actor=='%s' and r.recipient=='%s' and r.source.text=='%s'
+                  and r.requestedCount==3 and r.requestedDestination=='Iron Order'
+                  and r.delivered==3 and d.x==%d and d.y==%d and d.z==%d
+                  and other.id==900 and other.status=='blocked' and other.yield.raw_iron==4
+                  and other.retryClock>wallClock() and #storage.chests('metals')==0
+                  and memory.get('metal_batch')==nil and memory.get('__transfer')==nil
+                """.formatted(recipient, recipient, message, delivery.getX(), delivery.getY(), delivery.getZ()))),
+                "the original request or unrelated mining custody changed");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 1200, batch = "requested_smelt_missing_target")
+    public static void doesNotStartSmeltingForAMissingNamedChest(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires a disposable test world");
+        var furnace = new BlockPos(6, 1, 5);
+        var other = new BlockPos(7, 1, 7);
+        h.setBlock(furnace, Blocks.FURNACE);
+        h.setBlock(other, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, other, "Metals & Fuel");
+        var owner = NewOwnerWoodTests.player(h, "MissingChest", new BlockPos(5, 1, 7));
+        var actor = owner.getUUID().toString();
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 5), OrdinaryCraftSupplyTests.requestPolicy(
+            "smelt_iron", "{items={{item='iron_ingot',count=2}},name='Absent Ore Chest'}"));
+        Folks.get(name).getInventory().setItem(0, new ItemStack(Items.RAW_IRON, 2));
+        Folks.get(name).getInventory().setItem(1, new ItemStack(Items.COAL));
+        var point = h.absolutePos(furnace);
+        h.runAfterDelay(5, () -> {
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                memory.set('furnace',{x=%d,y=%d,z=%d})
+                return true
+                """.formatted(point.getX(), point.getY(), point.getZ()))), "fixture furnace setup failed");
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
+                "Smelt two iron ingots and put them in Absent Ore Chest.", actor);
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=(memory.get('requests') or {})[1]
+                return r and r.status=='blocked' and r.requestedCount==2 and r.delivered==0
+                  and r.requestedDestination=='Absent Ore Chest' and r.error:find('Absent Ore Chest',1,true)~=nil
+                  and memory.get('metal_batch')==nil and memory.get('__transfer')==nil
+                """)), "the request did not retain the real missing destination");
+            h.assertTrue(WayfolkTests.count(name, Items.RAW_IRON) == 2 && WayfolkTests.count(name, Items.COAL) == 1
+                && !h.getBlockState(furnace).getValue(FurnaceBlock.LIT)
+                && ((Container) h.getBlockEntity(furnace)).isEmpty()
+                && ((Container) h.getBlockEntity(other)).isEmpty(), "an absent named target caused a debit or deposit");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
         });
     }
 }

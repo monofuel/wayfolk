@@ -120,13 +120,26 @@ proc plannedWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
     result.withdrawals.add OrdinaryWithdrawal(slot: entry.slot, count: count, held: held)
     remaining -= count
 
-proc labelRank(chest: ObservedChest, full, short: string): int =
-  ## Prefer exact titles and then a title without an explicit " chest" suffix.
+proc storageLabelCategory*(label: string): string =
+  ## Recognize storage signs from their descriptive words.
+  let title = label.toLowerAscii()
+  let words = title.split(AllChars - Letters)
+  if "unsorted" in title or "drop off" in title or "drop-off" in title: "inbox"
+  elif "food" in words or "seed" in words or "seeds" in words: "food"
+  elif "tool" in words or "tools" in words: "tools"
+  elif "metal" in words or "metals" in words or "ore" in words or "ores" in words or "iron" in words: "metals"
+  elif "stone" in words: "stone"
+  elif "wood" in words or "log" in words or "logs" in words: "wood"
+  else: ""
+
+proc labelRank(chest: ObservedChest, full, short, category: string): int =
+  ## Prefer exact titles, followed by the relevant descriptive category.
   result = 2
   for label in chest.labels:
     let actual = label.toLowerAscii()
     if actual == full: return 0
-    if short != "" and actual == short: result = 1
+    if (short != "" and actual == short) or (category != "" and storageLabelCategory(actual) == category):
+      result = 1
 
 proc chestDestinations*(chests: openArray[ObservedChest], x, y, z: float64,
     categoryLabel, requestedLabel: string): seq[BlockPosition] =
@@ -134,9 +147,10 @@ proc chestDestinations*(chests: openArray[ObservedChest], x, y, z: float64,
   let
     title = (if requestedLabel == "": categoryLabel else: requestedLabel).toLowerAscii()
     short = if requestedLabel != "" and title.endsWith(" chest"): title[0 ..< title.len - 6] else: ""
+    category = if requestedLabel == "": storageLabelCategory(title) else: ""
   var ranked: seq[RankedChest]
   for chest in chests:
-    let rank = chest.labelRank(title, short)
+    let rank = chest.labelRank(title, short, category)
     if requestedLabel != "" and rank == 2: continue
     ranked.add RankedChest(cell: chest.cell, rank: rank, distance: chest.cell.squaredDistance(x, y, z))
   ranked.sort(proc(a, b: RankedChest): int =

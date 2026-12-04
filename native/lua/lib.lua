@@ -1878,10 +1878,7 @@ end
 -- A resource site is chosen only after reaching it through received terrain.
 goalSkills.searchRange=96
 goalSkills.searchDepth=96
-function goalSkills.smeltLimit(n)
-  if n==nil then return 8 end
-  if type(n)=='number' and math.tointeger(n) and n>=1 and n<=8 then return n end
-end
+goalSkills.smeltLimit=nativeSmeltBatchLimit
 
 -- Tagged recipes report membership only for submitted candidates. Probe
 -- supported acquisition inputs too, without adding them to owned supplies.
@@ -4266,6 +4263,23 @@ function storage.destinations(category,name)
   return nativeChestDestinationOrder(view.chests,me,storage.labels[category],name or "")
 end
 
+function storage.requestedMetalDestination(request)
+  local name=request.requestedDestination
+  local choices,why=storage.destinations("metals",name)
+  if not choices then return nil,why end
+  local selected=request.smeltTarget
+  for _,c in ipairs(choices) do
+    if selected then
+      if selected.x==c.x and selected.y==c.y and selected.z==c.z then return selected end
+    elseif approachContainer(c.x,c.y,c.z) and nativeOrdinaryChestRoom(inspectBlock(c.x,c.y,c.z),"iron_ingot")==true then
+      return c
+    end
+  end
+  if selected then return nil,"the selected chest is no longer observed with the label "..name end
+  return nil,#choices==0 and "I couldn't find a loaded chest labeled "..name
+    or "I couldn't reach a chest labeled "..name.." with room for iron ingots"
+end
+
 function storage.loadedIngredients()
   local view,why=worldResult(query.craftIngredients())
   if not view then return nil,why end
@@ -4458,9 +4472,18 @@ function storage.startMetalOutput(furnace,output)
   return batch
 end
 
-function storage.checkFurnaceFuel(furnace)
+local function observeWorkshopFurnace(furnace)
   local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
-  if not seen then return nil,reason or "cannot inspect furnace fuel" end
+  if not seen and approachContainer(furnace.x,furnace.y,furnace.z) then
+    seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
+  end
+  if not seen or seen.block~="furnace" or not seen.items then return nil,reason or "cannot inspect the workshop furnace" end
+  return seen
+end
+
+function storage.checkFurnaceFuel(furnace)
+  local seen,reason=observeWorkshopFurnace(furnace)
+  if not seen then return nil,reason end
   local fuel
   for _,stack in ipairs(seen.items or {}) do
     if stack.slot==0 and stack.custom~=false then return nil,storage.protectedFurnaceInput end
@@ -4625,6 +4648,13 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
     return false,"unsupported supplied metal"
   end
   local batch=storage.metalBatch(key)
+  if batch and batch.requestId and batch.requestId~=requestId then
+    return false,"the furnace still holds a batch for another request"
+  end
+  local request
+  if requestId then
+    for _,saved in ipairs(memory.get("requests") or {}) do if saved.id==requestId then request=saved;break end end
+  end
   local furnace,reason
   if key then
     if not batch or batch.output~=wantedOutput then return false,"the retained field batch is unavailable" end
@@ -4635,8 +4665,9 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
   end
   if not furnace then return false,reason end
   if not batch then
-    local seen=inspectBlock(furnace.x,furnace.y,furnace.z)
-    if not seen then return false,"cannot inspect the workshop furnace" end
+    local seen
+    seen,reason=observeWorkshopFurnace(furnace)
+    if not seen then return false,reason end
     local input,output,existingFuel
     for _,stack in ipairs(seen.items or {}) do
       if stack.slot==0 then input=stack elseif stack.slot==1 then existingFuel=stack elseif stack.slot==2 then output=stack end
@@ -4649,6 +4680,7 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
       if existingFuel and existingFuel.custom~=false then return false,"the furnace has custom or unverified fuel; I left it in place" end
       local item,amount
       if input then
+        if request and request.requestedCount then return false,"the furnace already holds input from an earlier batch" end
         if input.custom~=false then return false,storage.protectedFurnaceInput end
         if not storage.metalRecipes[input.item] then return false,"the furnace is already processing another material" end
         if wantedOutput and storage.metalRecipes[input.item]~=wantedOutput then
@@ -4702,13 +4734,15 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
       end
       batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=input and amount or 0,
         inputRemaining=input and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
+      if requestId and batch.output==wantedOutput then batch.requestId=requestId end
       memory.set("metal_batch",batch)
     end
   end
   if batch.furnace.x~=furnace.x or batch.furnace.y~=furnace.y or batch.furnace.z~=furnace.z then
     return false,"the pending metal batch belongs to another furnace"
   end
-  if requestId and not batch.startup and batch.output==wantedOutput and not batch.requestId then
+  if requestId and not batch.startup and batch.output==wantedOutput and not batch.requestId and
+      not (request and (request.requestedCount or request.requestedDestination)) then
     batch.requestId=requestId
     memory.set("metal_batch",batch)
   end
@@ -4732,25 +4766,30 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
       batch.collected=batch.remaining==0 and countItem("^"..batch.output.."$") or 0
       memory.set("metal_batch",batch)
     end
-    local function storeAt(chest)
-      if batch.collected>0 then
+    if batch.collected==0 then return true end
+    local destinations,why
+    if request and batch.requestId==request.id and request.requestedDestination then
+      local target
+      target,why=storage.requestedMetalDestination(request)
+      if target then destinations={target} end
+    else destinations,why=storage.destinations("metals") end
+    if not destinations then return false,why end
+    for _,chest in ipairs(destinations) do
+      local selected=request and request.smeltTarget
+      if batch.requestId or not selected or selected.x~=chest.x or selected.y~=chest.y or selected.z~=chest.z then
         local _,error=metalDeposit("store",chest,batch.output,batch.collected)
         batch=memory.get("metal_batch")
-        if error and memory.get("__transfer") then return false end
-      end
-      return true
-    end
-    for _,chest in ipairs(storage.chests("metals")) do
-      if not storeAt(chest) then return false end
-    end
-    if batch.collected>0 and storage.expand("metals") then
-      for _,chest in ipairs(storage.chests("metals")) do
-        if not storeAt(chest) then return false end
+        if batch.collected==0 then return true end
+        if error and memory.get("__transfer") then return false,error end
+        why=error or why
       end
     end
-    return batch.collected==0
+    return false,why or "no reachable destination chest has room for the smelted ingots"
   end
-  if not key and not storeCollected() then return false,"cannot store smelted metal ingots" end
+  if not key then
+    local stored,why=storeCollected()
+    if not stored then return false,why end
+  end
   if (batch.fuelRemaining or 0)>0 then
     local fueled,why=storage.fuelMetalBatch(furnace,key)
     batch=storage.metalBatch(key)
@@ -4760,7 +4799,7 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
   while tick<deadline do
     local seen
     if key then seen,reason=fieldMetalView(batch)
-    else seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z) end
+    else seen,reason=observeWorkshopFurnace(furnace) end
     if not seen then return false,reason end
     for _,stack in ipairs(seen.items or {}) do
       if stack.slot==0 and not batch.startup then
@@ -4772,14 +4811,16 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
         local moved,error=metalTransfer("collect",furnace,batch.output,"withdraw",math.min(stack.count,batch.remaining),2,nil,key)
         batch=storage.metalBatch(key)
         if error then return false,error end
-        if not key and moved==0 and batch.collected>0 and not storeCollected() then
-          return false,"cannot store smelted metal ingots"
+        if not key and moved==0 and batch.collected>0 then
+          local stored,why=storeCollected()
+          if not stored then return false,why end
         end
       end
     end
     if batch.remaining<=0 then
       if key then return true,nil,1 end
-      if not storeCollected() then return false,"cannot store smelted metal ingots" end
+      local stored,why=storeCollected()
+      if not stored then return false,why end
       memory.set("metal_batch",nil)
       return true,nil,1
     end

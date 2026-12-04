@@ -27,6 +27,7 @@ public final class FurnaceOutputUpkeepTests {
         var metals = new BlockPos(12, 1, 8);
         var food = new BlockPos(9, 1, 5);
         for (var chest : new BlockPos[]{wood, stone, metals, food}) h.setBlock(chest, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, metals, "Metals & Fuel");
         h.setBlock(furnace, Blocks.FURNACE);
         var oven = (Container) h.getBlockEntity(furnace);
         // Let Minecraft produce the actual output before the bot can schedule work.

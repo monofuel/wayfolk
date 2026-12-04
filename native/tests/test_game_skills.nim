@@ -38,6 +38,11 @@ slots[2].custom=false
 slots[1].count=1
 assert(nativeReadFieldFurnace(furnace,slots).problem:find('quantity changed',1,true))
 assert(nativeHeldSmeltingStock(furnace,'raw_iron')==2 and nativeHeldSmeltingStock(furnace,'iron_ingot')==1)
+assert(nativeRequestedSmeltBatch({},false)==8)
+assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=0},false)==8)
+assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=8},false)==3)
+assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=11},true)==1)
+assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=11},false)==0)
 local load = {item='raw_iron',direction='deposit',payload={operation='load',remaining=3,inputRemaining=2}}
 local applied = nativeConfirmFurnaceTransfer(furnace,load,2)
 assert(applied.problem=='' and applied.remaining==5 and applied.inputRemaining==0 and applied.collected==nil)

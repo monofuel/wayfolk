@@ -25,8 +25,9 @@ type
     chestBaseline, chestPlainBaseline, chestFetched, chestConsumed: Option[int]
 
   ProductionRequest = object of SavedWorkRequest
-    destination: Option[DeliveryPoint]
-    craftTarget, planted: Option[int]
+    destination, smeltTarget: Option[DeliveryPoint]
+    craftTarget, planted, requestedCount: Option[int]
+    requestedDestination: Option[string]
     canePlan: Option[CanePatch]
 
   WoodDestination = object
