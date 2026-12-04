@@ -93,6 +93,23 @@ assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'fi
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')
 assert(chooseHomesteadChore({roads=true, wait=true}) == 'roads')
 assert(chooseHomesteadChore({wait=true}) == 'wait')
+local plan = nativeAvailableUpkeep({
+  logs=64,logTarget=64,planks=32,plankTarget=32,torches=32,torchTarget=32,
+  seedTarget=8,storedSeeds=20,matureWheat=3,emptyWheat=0,
+  hasAxe=true,hasHoe=true,farmExpansionDue=true,workshopComplete=true,storageShedComplete=true,hasDropOff=true,
+  upperCane=2,caneReady=true,caneReserveMet=true,metalPending=true,
+})
+assert(plan.farm and plan.expand_farm and plan.smelt_metals and not plan.harvest_cane and not plan.wood)
+assert(nativeUrgentChore(plan,false,false)=='expand_farm')
+assert(nativeUrgentChore({wood=true,storage_capacity=true},true,false)=='wood')
+local unknown = nativeAvailableUpkeep({logs=64,logTarget=64,seedTarget=8,farmExpansionDue=true,
+  hasAxe=true,hasHoe=true,workshopComplete=true,storageShedComplete=true,hasDropOff=true})
+assert(not unknown.farm and not unknown.expand_farm and not unknown.planks and not unknown.smelt_metals)
+assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true})==4)
+assert(nativeCharcoalShortfall({logs=4,fuel=1,charcoal=3,fuelTarget=8,furnaceKnown=true,metalPending=true})==0)
+assert(not nativeCaneWorkReady(100,1100) and nativeCaneWorkReady(100,2000) and nativeCaneWorkReady(100))
+local oldKey='snapshot:30:dda12af67f862ad1'
+assert(nativeUpkeepResourceKey('Shared logs: 64; storage check')==oldKey and nativeUpkeepResourceKey(oldKey)==oldKey)
 assert(nativeRequiredFuel(3, 200, 300) == 2)
 assert(nativeRequiredFuel(3, 201, 300) == 3)
 assert(nativeRequiredFuel(3, 200, 0) == nil)

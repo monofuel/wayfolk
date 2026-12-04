@@ -147,11 +147,10 @@ if scenario.startsWith("menu-"):
   settlement.get=function() return {buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}} end
   settlement.summary=function() return 'fixture buildings' end
   expandFarm=function() expanded=true;return true end
-  decide=function(key,instructions,options)
+  chooseHomesteadChore=function(options)
     offered=options
-    if (travel or scenario=='menu-stocked-replant') and options.farm then on_decision(key,'farm') end
-    if scenario=='menu-unobserved-crop' and not cropVisible and options.organize then on_decision(key,'organize') end
-    return true
+    if (travel or scenario=='menu-stocked-replant') and options.farm then return 'farm' end
+    if scenario=='menu-unobserved-crop' and not cropVisible and options.organize then return 'organize' end
   end
   if scenario~='menu-full' and scenario~='menu-replant' then
     room=true;memory.set('storage_capacity_needed',{})

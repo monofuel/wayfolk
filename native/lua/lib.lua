@@ -5341,12 +5341,7 @@ end
 
 -- Comparison cache only: the model still receives the full observed state.
 -- Keep repeated stock/building prose out of scarce durable request memory.
-function storage.resourceKey(text)
-  if type(text)~='string' or text:match('^snapshot:%d+:%x+$') then return text end
-  local hash=0xcbf29ce484222325
-  for i=1,#text do hash=(hash~text:byte(i))*0x100000001b3 end
-  return ('snapshot:%d:%016x'):format(#text,hash)
-end
+storage.resourceKey=nativeUpkeepResourceKey
 
 local function compactResource(value,field)
   if type(value)=='table' and type(value[field])=='string' and #value[field]>128 then

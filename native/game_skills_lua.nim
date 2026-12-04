@@ -7,7 +7,7 @@ import
   crafting_skills/[chain_planner, lua_wire], farm_skills/lua_cane, food_storage/[lua_controls, lua_guards], mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua], structure_skills/lua_building,
   observations/queries, storage_skills/[lua_chest_places, lua_supply, physical_chests], survival_skills/[lua_supplies, lua_survival],
-  terrain_skills/lua_box, tree_skills/[lua_crown, lua_ground, lua_planting]
+  terrain_skills/lua_box, tree_skills/[lua_crown, lua_ground, lua_planting], upkeep/lua_admission
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -417,22 +417,6 @@ proc luaRoadSurface(L: PState): cint {.cdecl.} =
   ## Select a surface from this route's observations without calling a model.
   L.pushstring(roadSurface(L.toString(1), L.toInt(2).int, L.toInt(3).int,
     L.toInt(4).int, L.toBool(5)))
-  1
-
-proc luaHomesteadChore(L: PState): cint {.cdecl.} =
-  ## Choose a currently available upkeep task, keeping owned batches and immediate needs first.
-  if L.kind(1) != TTABLE:
-    raise newException(ValueError, "the available chores must be a table")
-  const priority = ["finish_charcoal", "smelt_metals", "survival_supplies", "replant", "wood", "stone",
-    "workshop", "tools", "farm", "planks", "torches", "fuel", "organize", "sort_drop_off", "drop_off",
-    "labels", "storage_shed", "roads", "road_lights", "maintain_buildings", "trade_supplies", "wait"]
-  for chore in priority:
-    let offered = L.getfield(1, chore.cstring) > TNIL and L.toBool(-1)
-    L.pop()
-    if offered:
-      L.pushstring(chore)
-      return 1
-  L.pushnil()
   1
 
 proc luaStructureGeometry(L: PState): cint {.cdecl.} =
@@ -944,4 +928,4 @@ proc registerGameSkills*(L: PState) =
   L.register("bodyOverlaps", luaBodyOverlaps)
   L.register("nativeNaturalFieldGround", luaNaturalFieldGround)
   L.register("nativeFieldStationFloor", luaFieldStationFloor)
-  L.register("chooseHomesteadChore", luaHomesteadChore)
+  L.registerUpkeepAdmission()

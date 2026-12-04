@@ -344,10 +344,12 @@ end
 -- How much charcoal the workshop fuel floor still needs (0 when met,
 -- unobserved, without a furnace or while a metal batch owns the furnace).
 local function fuelWanted(coal, charcoal, logs)
-  if coal == nil or charcoal == nil or logs < 4 or memory.get("metal_batch") then return 0 end
   local workshop = ((memory.get("settlement") or {}).buildings or {}).workshop
-  if not memory.get("furnace") and not (workshop and workshop.state == "complete") then return 0 end
-  return math.max(0, math.min(8, ((memory.get("stock_targets") or {}).fuel or 8) - coal - charcoal))
+  return nativeCharcoalShortfall({
+    fuel=coal,charcoal=charcoal,logs=logs,fuelTarget=(memory.get("stock_targets") or {}).fuel or 8,
+    furnaceKnown=memory.get("furnace")~=nil,workshopComplete=workshop and workshop.state=="complete",
+    metalPending=memory.get("metal_batch")~=nil,
+  })
 end
 
 local function observeWheat()
@@ -371,17 +373,15 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   local balance=memory.get("storage_balance")
   if balance and balance.purpose~="worksite_timber" then return "storage_capacity" end
   local caneReceipt=memory.get("sugar_cane_harvest")
-  local caneReady=not caneReceipt or not caneReceipt.retryAt or tick>=caneReceipt.retryAt or caneReceipt.retryAt>tick+1200
+  local caneReady=nativeCaneWorkReady(tick,caneReceipt and caneReceipt.retryAt)
   if caneReceipt and caneReady then return "harvest_cane" end
   local buildings = settlement.get().buildings
   local furnace = memory.get("furnace")
   local needsFurnace = not furnace or (buildings.workshop and buildings.workshop.state ~= "complete")
   local targets = memory.get("stock_targets") or {logs = 64, planks = 32, seeds = 8, torches = 32}
-  local options = {}
   local carried = {}
   for _, stack in ipairs(inventory) do
     if storage.category(stack.item) and countItem("^"..stack.item.."$")>storage.reserved(stack.item) then
-      options.organize = "sort carried supplies into the categorized shared chests"
       carried[#carried + 1] = stack.item .. ":" .. stack.count
     end
   end
@@ -397,7 +397,6 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   local cane=observedCane or inspectSugarCane(memory.get("sugar_cane_patch"))
   local wheatMet=storage.foodReserveMet("wheat")
   local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane") or false
-  if cane and cane.upper>0 and caneReady and not caneMet then options.harvest_cane="harvest only upper sugar-cane blocks, leave every root growing, collect and store the yield" end
   -- An incomplete wheat survey only rules out work that depends on it.
   if mature==nil then mature,empty=observeWheat() end
   -- Retain the crop observations before walking for seeds. When the field is
@@ -409,100 +408,56 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
     " planks and " .. tostring(torches) .. " stored torches. " ..
     (mature and (mature .. " mature wheat crops; " .. empty .. " empty farm cells") or "Wheat farm not fully observed") ..
     ". Sugar cane: "..(cane and (cane.roots.." planted roots, "..cane.upper.." harvestable upper blocks") or "not observable")..".")
-  if not memory.get("storage_labeled") or memory.get("storage_label_style")~="wall" or next(storage.labelQueue())~=nil then
-    options.labels = "attach readable signs directly to the sides of categorized storage chests"
-  end
+  local labelsDue=not memory.get("storage_labeled") or memory.get("storage_label_style")~="wall" or next(storage.labelQueue())~=nil
   local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
-  if mature and ((mature > 0 and not foodBlocked and not wheatMet) or (empty > 0 and countItem("^wheat_seeds$") + (seeds or 0) > 0)) then
-    options.farm = (foodBlocked or wheatMet) and "replant empty farm cells; leave mature wheat growing until more food is needed and can be stored" or
-      "harvest mature wheat, replant and store the surplus"
-  end
-  if options.farm and (seeds or 0) < (targets.seeds or 8) then
-    options.farm = options.farm .. "; replenish the shared seed reserve toward " .. (targets.seeds or 8)
-  end
-  if mature and (expanding or (not foodBlocked and not wheatMet and farmExpansionDue(farm) and empty == 0 and seeds and seeds + countItem("^wheat_seeds$") >= (targets.seeds or 8)+8+3)) then
-    options.expand_farm = "enlarge the fully planted wheat farm by up to two rows on open sides using shared seeds; " ..
-      "preserve roads, buildings, water, torches and other plants"
-  end
-  local toolNeeds, toolSummary = tools.upkeepNeeds()
+  local expansionDue=mature~=nil and not expanding and not foodBlocked and not wheatMet and farmExpansionDue(farm)
+  local toolNeeds,toolSummary=tools.upkeepNeeds()
   local tradeGoal=trading.upkeepGoal(toolNeeds)
-  if tradeGoal then
-    memory.set('trade_goal',tradeGoal)
-    options.trade_supplies='buy and store one observed needed healthy shared spare within its retained emerald budget'
-  end
-  if survival.needsSupplies() then
-    options.survival_supplies="replenish carried food and replace worn survival equipment from healthy shared supplies, preserving custom gear"
-  end
-  if not bestTool("axe") or not bestTool("hoe") or next(toolNeeds) then
-    options.tools = "replace missing or worn working tools and keep one fresh spare axe, pickaxe, hoe and shovel in Tools storage"
-  end
-  if planks and planks < (targets.planks or 32) and logs > 0 then options.planks = "craft a modest reserve of planks for the shared base" end
-  if torches and torches < (targets.torches or 32) and ((fuel or 0) + (charcoal or 0) > 0 or
-      (logs > 0 and (furnace or (cobble or 0) >= 8))) then options.torches = "make torches from shared fuel or smelt charcoal, then store the surplus" end
-  if logs < (targets.logs or 64) then options.wood = "gather wood from natural trees in one trip, replant each stump and store it; stop at the stock target" end
-  local owedSaplings = 0
-  local _, blockedStumps, blockedReason = forestry.debt()
+  if tradeGoal then memory.set("trade_goal",tradeGoal) end
+  local survivalShortfall=survival.needsSupplies()
+  local hasAxe,hasHoe=bestTool("axe")~=nil,bestTool("hoe")~=nil
+  local owedSaplings=0
+  local _,blockedStumps,blockedReason=forestry.debt()
   local plantingDebt=forestry.owed()
   for _,owed in pairs(plantingDebt) do owedSaplings=owedSaplings+owed end
-  if forestry.canFetchOwed(plantingDebt) then
-    options.replant = "plant matching saplings at earlier tree stumps using available ordinary stock"
-  end
-  local fuelNeed = fuelWanted(fuel, charcoal, logs)
-  if fuelNeed > 0 then
-    options.fuel = "smelt a modest charcoal reserve for the workshop furnace from shared logs; stop at the fuel target"
-  end
-  local upkeepDue = settlement.maintenanceDue()
-  if upkeepDue then
-    options.maintain_buildings = "inspect the completed " .. settlement.get().buildings[upkeepDue].purpose ..
-      " and repair missing wall, floor, door or furniture blocks in place; keep player changes"
-  end
+  local replantSupplies=forestry.canFetchOwed(plantingDebt)
+  local fuelNeed=fuelWanted(fuel,charcoal,logs)
+  local upkeepDue=settlement.maintenanceDue()
   local stonePressure=(memory.get("storage_capacity_sources") or {}).stone
-  if buildings.bulk_store and buildings.bulk_store.state~="complete" or
-      (stonePressure and not buildings.bulk_store and logs*4+(planks or 0)>=120) then
-    options.bulk_store="build and furnish one bulk materials store to relieve the full worksite chests; preserve homes, crops and paths"
-  end
-  if memory.get("charcoal_batch") then options.finish_charcoal="finish the owned charcoal batch already in the furnace; collect and store the fuel" end
   local inbox=storage.inboxState()
   local smeltable,_,unseenMetal,finishedMetal=storage.smeltableStock(1)
-  local smeltProbe=not finishedMetal and not memory.get("metal_batch") and smeltable==nil and memory.get("furnace") and unseenMetal or nil
-  if memory.get("metal_batch") or ((finishedMetal or smeltable and smeltable>0 or smeltProbe) and memory.get("furnace")) then
-    options.smelt_metals=finishedMetal and "collect the observed finished ingots from the shared furnace and store them" or
-      smeltProbe and "check currently unobserved registered shared metal storage; smelt only actual ordinary unreserved inputs found, in bounded batches, and store the ingots" or
-      "smelt supplied raw iron, copper or gold in bounded furnace batches, then store the ingots"
-  end
-  if inbox and inbox.known>0 then options.sort_drop_off="sort exploration loot from the Drop Off chest into labeled shared storage; keep unrecognized items in the input chest" end
-  if buildings.storage_shed and buildings.storage_shed.state=="complete" and
-      (not memory.get("drop_off") or memory.get("drop_off").state~="complete") then
-    options.drop_off="build and label a double Drop Off chest inside the shared storage shed"
-  end
+  local metalPending=not not memory.get("metal_batch")
+  local smeltFurnaceKnown=not not memory.get("furnace")
+  local smeltProbe=not finishedMetal and not metalPending and smeltable==nil and smeltFurnaceKnown and unseenMetal or nil
   local dropOff=memory.get("drop_off")
   if dropOff and dropOff.state=="complete" and dropOff.x and dropOff.y and dropOff.z then
     memory.set("base_facts",memory.get("base_facts").." The labeled double Drop Off chest is inside the storage shed at "..
       dropOff.x..", "..dropOff.y..", "..dropOff.z.."; recognized exploration loot is sorted into shared storage.")
   end
-  if memory.get("surface_stone_batch") or (needsFurnace and (cobble or 0) + countItem("^cobblestone$") < 8 and countItem("^dirt$") > 0) then
-    options.stone = "gather up to eight exposed cobblestone near the base for a furnace; replace each opened floor tile with dirt and store the materials"
-  end
-  if not buildings.workshop or buildings.workshop.state ~= "complete" then
-    if buildings.workshop or logs * 4 + (planks or 0) >= 100 then
-      options.workshop = "build and furnish the communal crafting, smelting and storage workshop; preserve existing homes and farmland"
-    end
-  elseif not buildings.storage_shed or buildings.storage_shed.state ~= "complete" then
-    if buildings.storage_shed or logs * 4 + (planks or 0) >= 100 then
-      options.storage_shed = "add a shared storage shed with labeled building-material chests and lighting"
-    end
-  end
-  local road = settlement.pendingRoad()
-  if settlement.needsRecessing() then
-    options.roads="renovate the existing raised wooden roads into recessed bottom-half slab paths"
-  end
-  if road and logs * 4 + (planks or 0) > 0 then
-    options.roads = "build or widen the connection to " .. road .. " into two clear walking lanes; preserve houses and farmland, and move owned torch posts beside it"
-  end
+  local road=settlement.pendingRoad()
+  local recessRoad=settlement.needsRecessing()
   local lighting=settlement.pendingLighting()
-  if lighting then options.road_lights="add spaced wooden fence torch posts beside the completed paths, keeping entrances and the walking route clear" end
-  if storage.pendingCategory() then options.storage_capacity="add safely placed labeled capacity for full managed storage, preserving contents and building access" end
-  if memory.get("wood_pass") or forestry.pendingCut() then options.wood = "finish the interrupted wood trip, replanting and stowing its remaining supplies" end
+  local pendingTimber=not not (memory.get("wood_pass") or forestry.pendingCut())
+  local options=nativeAvailableUpkeep({
+    logs=logs,logTarget=targets.logs or 64,plankTarget=targets.planks or 32,torchTarget=targets.torches or 32,
+    seedTarget=targets.seeds or 8,planks=planks,torches=torches,fuel=fuel,charcoal=charcoal,
+    cobblestone=cobble,matureWheat=mature,emptyWheat=empty,upperCane=cane and cane.upper,storedSeeds=seeds,
+    carriedSeeds=countItem("^wheat_seeds$"),carriedStone=countItem("^cobblestone$"),
+    carriedDirt=countItem("^dirt$"),carriedSurplus=#carried>0,
+    wheatReserveMet=not not wheatMet,caneReserveMet=not not caneMet,caneReady=caneReady,labelsDue=labelsDue,
+    foodStorageFull=not not foodBlocked,expandingFarm=expanding,farmExpansionDue=not not expansionDue,
+    hasAxe=hasAxe,hasHoe=hasHoe,toolShortfall=next(toolNeeds)~=nil,tradePrepared=not not tradeGoal,
+    survivalShortfall=not not survivalShortfall,replantSupplies=replantSupplies,maintenanceDue=not not upkeepDue,
+    pendingTimber=pendingTimber,pendingQuarry=not not memory.get("surface_stone_batch"),
+    furnaceNeeded=not not needsFurnace,furnaceKnown=not not furnace,smeltFurnaceKnown=smeltFurnaceKnown,
+    workshopStarted=buildings.workshop~=nil,workshopComplete=buildings.workshop and buildings.workshop.state=="complete",
+    storageShedStarted=buildings.storage_shed~=nil,storageShedComplete=buildings.storage_shed and buildings.storage_shed.state=="complete",
+    bulkStoreStarted=buildings.bulk_store~=nil,bulkStoreComplete=buildings.bulk_store and buildings.bulk_store.state=="complete",
+    stoneStorageFull=not not stonePressure,charcoalPending=not not memory.get("charcoal_batch"),metalPending=metalPending,
+    fuelShortfall=fuelNeed>0,smeltProbe=not not smeltProbe,smeltable=smeltable and smeltable>0,
+    finishedMetal=not not finishedMetal,sortableDropOff=inbox and inbox.known>0,hasDropOff=dropOff and dropOff.state=="complete",
+    roadPending=not not road,recessRoad=not not recessRoad,lightingDue=not not lighting,capacityNeeded=not not storage.pendingCategory(),
+  })
   local storageCounts={}
   for _,category in ipairs(storage.categories) do storageCounts[#storageCounts+1]=category..":"..#storage.chests(category) end
   local state = "Shared logs: " .. logs .. "; target: " .. (targets.logs or 64) ..
@@ -517,7 +472,7 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
     "; farm size: " .. (farm and ((farm.x1 - farm.x0 + 1) .. "x" .. (farm.z1 - farm.z0 + 1)) or "none") ..
     "; farm extension in progress: " .. tostring(expanding) ..
     "; labels done: " .. tostring(memory.get("storage_labeled")) ..
-    "; axe: " .. tostring(bestTool("axe") ~= nil) .. "; hoe: " .. tostring(bestTool("hoe") ~= nil) ..
+    "; axe: " .. tostring(hasAxe) .. "; hoe: " .. tostring(hasHoe) ..
     "; tools: " .. toolSummary .. "; managed storage containers: " .. table.concat(storageCounts,",") ..
     "; carried supplies: " .. table.concat(carried, ",") .. "; drop-off sortable items: "..tostring(inbox and inbox.known)..
     "; drop-off unrecognized items: "..tostring(inbox and inbox.unknown).."; observed usable metal input lower bound: "..tostring(smeltable)..
@@ -552,29 +507,12 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
         return "stage_timber",nil,timber
       end
     end
-    options.wait = "no useful chore is available; wait for conditions to change"
+    options.wait = true
   end
   local previous = memory.get("homestead_plan")
   if options.wait and previous and storage.resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
   local plan = {resources = resources, cooling = cooling,smeltProbe=smeltProbe,delivery=delivery}
-  if (memory.get("wood_pass") or forestry.pendingCut()) and options.wood then
-    plan.choice = "wood"
-    memory.set("homestead_plan", plan)
-    return "wood"
-  end
-  if expanding and options.expand_farm then
-    plan.choice = "expand_farm"
-    memory.set("homestead_plan", plan)
-    return "expand_farm"
-  end
-  for _,urgent in ipairs({"storage_capacity","bulk_store","harvest_cane","expand_farm"}) do
-    if options[urgent] then
-      plan.choice=urgent
-      memory.set("homestead_plan",plan)
-      return urgent
-    end
-  end
-  local choice = chooseHomesteadChore(options)
+  local choice = nativeUrgentChore(options,pendingTimber,expanding) or chooseHomesteadChore(options)
   if not choice or not options[choice] then return nil, "no available base chore could be selected" end
   plan.choice = choice
   memory.set("homestead_plan", plan)
