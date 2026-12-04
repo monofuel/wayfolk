@@ -2,7 +2,7 @@ import
   std/[json, options, sequtils, sets, strutils, tables],
   jsony,
   chattools,
-  observations/[arguments, farms, loaded_chests, queries]
+  observations/[arguments, farms, loaded_chests, queries, recipes, villagers]
 
 export queries
 
@@ -18,6 +18,8 @@ type
     includeLayout: bool
     loaded: Option[LoadedChestRead]
     farm: Option[FarmRead]
+    recipe: RecipeRead
+    villagers: VillagerRead
 
 const Categories = ["wood","stone","food","tools","metals","inbox"]
 const StorageReads = ["inspect_storage","inspect_shared_storage",ChestReadTool]
@@ -92,7 +94,6 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
       raise newException(ValueError,"item must be an exact vanilla Minecraft item identifier")
     result.queryKind="recipe"
     result.queries.add ObservationQuery(kind: oqItem, item: InspectItem(item: item))
-    result.answers.add newJNull()
   of "inspect_storage","inspect_shared_storage",ChestReadTool:
     result.queryKind="inspectSharedStorage"
     let arguments = fromJson(request.arguments, StorageReadArguments)
@@ -184,7 +185,6 @@ proc beginObservation*(request: ToolRequest, memory, inventory, position: JsonNo
   of "inspect_villagers":
     result.queryKind="villagers"
     result.queries.add ObservationQuery(kind: oqVillagers)
-    result.answers.add newJNull()
   of "inspect_self":
     let job=memory.field("__job")
     let name=memory.field("display_name")
@@ -356,77 +356,6 @@ proc finishLegacyObservation(observation: Observation, tick: int64): JsonNode =
   result=observation.context.copy()
   result["observed_at_tick"]= %tick
   if not result.field("ok").getBool or observation.queries.len==0: return
-  if observation.request.name=="inspect_villagers":
-    let seen=observation.answers[0]
-    if seen.field("ok").getBool and seen.field("villagers").kind==JArray and
-        seen.field("truncated").kind==JBool and seen.field("offers_known").kind==JBool:
-      result=seen.copy()
-      result["observed_at_tick"]= %tick
-      result["complete"]= %(not seen["truncated"].getBool)
-    else:
-      result= %*{"ok":false,"complete":false,"villagers":nil,"offers_known":false,
-        "offers":nil,"error":"villager observations are unavailable"}
-    return
-  if observation.request.name=="lookup_recipe":
-    result=observation.answers[0].copy()
-    if result.kind!=JObject or not result.field("ok").getBool:
-      return %*{"ok":false,"complete":false,"error":"recipe data is unavailable"}
-    result["observed_at_tick"]= %tick
-    result["layout_requested"]= %observation.includeLayout
-    result["ingredient_counts_per_operation"]= %true
-    if result.field("recipes").kind!=JArray: raise newException(ValueError,"invalid recipe observation")
-    for recipe in result["recipes"]:
-      if recipe.field("slots").kind!=JArray: raise newException(ValueError,"recipe ingredients are unavailable")
-      var ingredients=newJArray()
-      var pattern=newJArray()
-      for slot in recipe["slots"]:
-        if slot.kind==JNull: pattern.add newJNull(); continue
-        var index= -1
-        for i in 0..<ingredients.len:
-          if ingredients[i]["constraint"]==slot["constraint"]: index=i; break
-        if index<0:
-          index=ingredients.len
-          let ingredient=slot.copy()
-          ingredient["count"]= %0
-          ingredients.add ingredient
-        ingredients[index]["count"]= %(ingredients[index]["count"].getInt+1)
-        pattern.add %index
-      recipe["ingredients"]=ingredients
-      if recipe.hasKey("width"): recipe["pattern"]=pattern
-      let width=recipe.field("width").getInt
-      let height=recipe.field("height").getInt
-      if recipe.field("ingredients_complete").getBool and width>0 and height>0 and width*height==pattern.len:
-        var used=initHashSet[char]()
-        for ingredient in ingredients:
-          var name=ingredient["constraint"].field("item").getStr
-          let examples=ingredient.field("example_items")
-          if name=="" and examples.kind==JArray and examples.len>0: name=examples[0].getStr
-          let kind=name.split(':')[^1].split('_')[^1]
-          var symbol=if kind.len>0:kind[0].toUpperAscii else:'?'
-          if symbol notin {'A'..'Z'} or symbol in used:
-            symbol='?'
-            for candidate in 'A'..'Z':
-              if candidate notin used: symbol=candidate; break
-          used.incl symbol
-          ingredient["symbol"]= %($symbol)
-        let rows=newJArray()
-        let symbols=newJArray()
-        for row in 0..<height:
-          let cells=newJArray()
-          var text=""
-          for column in 0..<width:
-            let slot=recipe["slots"][row*width+column]
-            cells.add(if slot.kind==JNull:newJNull() else:slot["constraint"].copy())
-            text.add(if slot.kind==JNull:"." else:ingredients[pattern[row*width+column].getInt]["symbol"].getStr)
-          rows.add cells
-          symbols.add %text
-        recipe["layout_rows"]=rows
-        if '?' notin used: recipe["layout_symbols"]=symbols
-      recipe.delete("slots")
-      if not observation.includeLayout:
-        for key in ["width","height","pattern","layout_rows","layout_symbols"]: recipe.delete(key)
-        for ingredient in ingredients: ingredient.delete("symbol")
-    return
   var complete=true
   if observation.request.name in StorageReads:
     let wanted=result["item"].getStr
@@ -561,6 +490,10 @@ proc recordAnswer*(observation: Observation, index: int, encoded: string) =
       observation.loaded.get().registry = fromJson(encoded, ItemRegistrySnapshot)
   elif observation.farm.isSome:
     observation.farm.get().answers[index] = fromJson(encoded, CropBlock)
+  elif observation.queryKind == "recipe":
+    observation.recipe = decodeRecipeRead(encoded)
+  elif observation.queryKind == "villagers":
+    observation.villagers = fromJson(encoded, VillagerRead)
   else:
     observation.answers[index] = fromJson(encoded, JsonNode)
 
@@ -570,4 +503,8 @@ proc finishObservation*(observation: Observation, tick: int64): string =
     return loadedStockWire(observation.loaded.get(), observation.itemValidation, tick)
   if observation.farm.isSome:
     return farmWire(observation.farm.get(), tick)
+  if observation.queryKind == "recipe":
+    return recipeWire(observation.recipe, observation.includeLayout, tick)
+  if observation.queryKind == "villagers":
+    return villagerWire(observation.villagers, tick)
   $finishLegacyObservation(observation, tick)

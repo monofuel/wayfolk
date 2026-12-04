@@ -232,8 +232,9 @@ let recipe=observation("lookup_recipe","{\"item\":\"minecraft:iron_pickaxe\"}")
 doAssert recipe.queryKind=="recipe" and parseJson(toJson(recipe.queries[0]))["item"].getStr=="iron_pickaxe"
 let iron= %*{"constraint":{"item":"minecraft:iron_ingot"},"example_items":["minecraft:iron_ingot"],"examples_only":true}
 let stick= %*{"constraint":{"item":"minecraft:stick"},"example_items":["minecraft:stick"],"examples_only":true}
-recipe.answers[0]= %*{"ok":true,"complete":true,"source":"Minecraft RecipeManager","recipes":[{
+let ironRecipe = %*{"ok":true,"complete":true,"source":"Minecraft RecipeManager","recipes":[{
   "id":"minecraft:iron_pickaxe","width":3,"height":3,"output_count":1,"ingredients_complete":true,"slots":[iron,iron,iron,nil,stick,nil,nil,stick,nil]}]}
+recipe.recordAnswer(0, $ironRecipe)
 let pickaxe=finishObservation(recipe,109)["recipes"][0]
 doAssert pickaxe["ingredients"].len==2
 doAssert pickaxe["ingredients"][0]["count"].getInt==3
@@ -241,24 +242,26 @@ doAssert pickaxe["ingredients"][1]["count"].getInt==2
 doAssert pickaxe["pattern"] == %*[0,0,0,nil,1,nil,nil,1,nil]
 doAssert pickaxe["layout_rows"] == %*[
   [{"item":"minecraft:iron_ingot"},{"item":"minecraft:iron_ingot"},{"item":"minecraft:iron_ingot"}],
-  [nil,{"item":"minecraft:stick"},nil],[nil,{"item":"minecraft:stick"},nil]]
+  [nil,{"item":"minecraft:stick"},nil],[nil,{"item":"minecraft:stick"},nil]], $pickaxe
 doAssert pickaxe["layout_symbols"]== %*["III",".S.",".S."]
-recipe.answers[0]["recipes"][0]["ingredients_complete"]= %false
+ironRecipe["recipes"][0]["ingredients_complete"]= %false
+recipe.recordAnswer(0, $ironRecipe)
 doAssert not finishObservation(recipe,109)["recipes"][0].hasKey("layout_rows"),"unknown ingredients became confirmed occupied/empty cells"
 doAssert not pickaxe.hasKey("slots")
-doAssert recipe.answers[0]["recipes"][0].hasKey("slots")
+doAssert ironRecipe["recipes"][0].hasKey("slots")
 let planks= %*{"constraint":{"tag":"minecraft:planks"},"example_items":["minecraft:oak_planks"],"examples_only":true,"examples_truncated":true}
-recipe.answers[0]= %*{"ok":true,"complete":false,"recipes":[{"ingredients_complete":true,"slots":[planks,planks]}]}
+recipe.recordAnswer(0, $(%*{"ok":true,"complete":false,"recipes":[{"ingredients_complete":true,"slots":[planks,planks]}]}))
 let tagged=finishObservation(recipe,110)
 doAssert not tagged["complete"].getBool
 doAssert tagged["recipes"][0]["ingredients"][0]["constraint"]["tag"].getStr=="minecraft:planks"
 doAssert tagged["recipes"][0]["ingredients"][0]["count"].getInt==2
-recipe.answers[0]= %*{"ok":true,"complete":true,"recipes":[{"width":2,"height":1,"ingredients_complete":true,"slots":[planks,nil]}]}
+let plankRecipe = %*{"ok":true,"complete":true,"recipes":[{"width":2,"height":1,"ingredients_complete":true,"slots":[planks,nil]}]}
+recipe.recordAnswer(0, $plankRecipe)
 let taggedRows=finishObservation(recipe,110)["recipes"][0]["layout_rows"]
 doAssert taggedRows== %*[[{"tag":"minecraft:planks"},nil]],"layout collapsed a tag to its example or changed an empty cell"
 doAssert finishObservation(recipe,110)["recipes"][0]["layout_symbols"]== %*["P."]
 let countsOnly=observation("lookup_recipe","{\"item\":\"iron_pickaxe\",\"include_layout\":false}")
-countsOnly.answers[0]=recipe.answers[0].copy()
+countsOnly.recordAnswer(0, $plankRecipe)
 let countsResult=finishObservation(countsOnly,110)
 doAssert not countsResult["layout_requested"].getBool
 doAssert countsResult["ingredient_counts_per_operation"].getBool
@@ -268,6 +271,15 @@ for key in ["slots","width","height","pattern","layout_rows","layout_symbols"]:
   doAssert not projected.hasKey(key),key
 doAssert not projected["ingredients"][0].hasKey("symbol")
 doAssert finishObservation(recipe,110)["layout_requested"].getBool,"legacy callers lost shape data"
+
+let custom = %*{"type":"forge:nbt","item":"minecraft:stick","nbt":{"label":"example"}}
+let alternatives = %*[{"item":"minecraft:stick"}, {"tag":"minecraft:planks"}, custom]
+let slot = %*{"constraint":alternatives,"example_items":["minecraft:stick"]}
+recipe.recordAnswer(0, $(%*{"ok":true,"complete":true,"recipes":[
+  {"width":1,"height":1,"ingredients_complete":true,"slots":[slot]}]}))
+let composed = finishObservation(recipe, 111)["recipes"][0]
+doAssert composed["ingredients"][0]["constraint"] == alternatives
+doAssert composed["layout_rows"] == %*[[alternatives]]
 
 let dropMemory= %*{"storage":{"inbox":[{"x":22,"y":71,"z":1}]},
   "drop_off":{"state":"complete","x":22,"y":71,"z":1},
@@ -285,9 +297,9 @@ doAssert dropResult["containers"][0]["free_slots"].getInt==53
 doAssert dropResult["containers"][1]["purpose"].kind==JNull
 let places=finishObservation(beginObservation(ToolRequest(name:"inspect_settlement",arguments:"{}"),dropMemory,inventory,position,110),110)
 doAssert places["drop_off"]==dropMemory["drop_off"]
-recipe.answers[0]= %*{"ok":true,"complete":true,"recipes":[],"scope":"fixed recipes only"}
+recipe.recordAnswer(0, """{"ok":true,"complete":true,"recipes":[],"scope":"fixed recipes only"}""")
 doAssert finishObservation(recipe,111)["recipes"].len==0
-recipe.answers[0]= %*{"ok":false,"error":"unavailable"}
+recipe.recordAnswer(0, """{"ok":false,"error":"unavailable"}""")
 doAssert not finishObservation(recipe,112)["ok"].getBool
 for args in ["{}","{\"item\":\"\"}","{\"item\":\"iron*\"}","{\"item\":\"other:iron\"}","{\"item\":\"minecraft:minecraft:iron\"}","{\"item\":\"torch\",\"craft\":true}","{\"item\":\"torch\",\"include_layout\":\"false\"}"]:
   var rejected=false
@@ -411,13 +423,15 @@ for name in ["shovels","diamonds","axess","zzz","ax"]:
 
 let traders=observation("inspect_villagers","{}")
 doAssert traders.queryKind=="villagers" and traders.queries.len==1
-traders.answers[0]= %*{"ok":true,"radius":24,"villagers":[],"truncated":false,"offers_known":false,"offers":nil}
+let traderView = %*{"ok":true,"radius":24,"villagers":[],"truncated":false,"offers_known":false,"offers":nil}
+traders.recordAnswer(0, $traderView)
 let emptyTraders=finishObservation(traders,300)
 doAssert emptyTraders["complete"].getBool and emptyTraders["villagers"].len==0
 doAssert not emptyTraders["offers_known"].getBool and emptyTraders["offers"].kind==JNull
-traders.answers[0]["truncated"]= %true
+traderView["truncated"]= %true
+traders.recordAnswer(0, $traderView)
 doAssert not finishObservation(traders,301)["complete"].getBool
-traders.answers[0]= %*{"ok":false,"error":"unavailable"}
+traders.recordAnswer(0, """{"ok":false,"error":"unavailable"}""")
 let unknownTraders=finishObservation(traders,302)
 doAssert not unknownTraders["ok"].getBool and unknownTraders["villagers"].kind==JNull
 doAssert not unknownTraders["offers_known"].getBool and unknownTraders["offers"].kind==JNull
