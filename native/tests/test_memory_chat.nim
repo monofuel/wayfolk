@@ -78,11 +78,11 @@ proc scripted(i:int,request:JsonNode):JsonNode =
     toolCall(%*{"key":"public stash","value":"in the cave","scope":"private"})
   of 15, 18, 20:
     doAssert not lastOutput(request)["ok"].getBool
-    answer("Remembered.")
+    answer("I couldn't save that memory.")
   else:
-    # Private teaching without any tool call.
+    # Ambiguous private teaching can be answered without a tool call.
     doAssert "remember_fact" in $request["tools"]
-    answer("Remembered.")
+    answer("What would you like me to remember?")
 
 proc fakeModel() {.thread.} =
   ## Exercise skipped, failed and successful memory writes through the chat worker.
@@ -113,7 +113,7 @@ proc fakeModel() {.thread.} =
       if i==2: doAssert not parseJson(request["input"][^1]["output"].getStr)["ok"].getBool
       if i==4: doAssert parseJson(request["input"][^1]["output"].getStr)["durable"].getBool
       response= %*{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text",
-        "text":if i==5:"<tool_call><function=recall_memory>secret</function></tool_call>" else:"Remembered."}]}]}
+        "text":if i==5:"<tool_call><function=recall_memory>secret</function></tool_call>" elif i==0:"What would you like me to remember?" elif i==2:"I couldn't save that memory." else:"Remembered."}]}]}
     let contents= $response
     client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " & $contents.len & "\r\n\r\n" & contents)
     client.close()
@@ -143,12 +143,12 @@ proc main() =
   addFolk("Wayfarer")
   template ask() =
     reply("Wayfarer","","remember supplies are in the north chest",false,true,
-      actor="11111111-1111-1111-1111-111111111111",memoryAccess="remember",speaker="Alice")
+      actor="11111111-1111-1111-1111-111111111111",memoryAccess="remember",speaker="Alice",memoryOnly=true)
   ask()
-  receiveReply("I couldn't confirm that memory change.")
+  receiveReply("What would you like me to remember?")
   writeFile(directory/"facts","not a directory")
   ask()
-  receiveReply("I couldn't confirm that memory change.")
+  receiveReply("I couldn't save that memory.")
   removeFile(directory/"facts")
   ask()
   receiveReply("Remembered.")
@@ -156,9 +156,9 @@ proc main() =
   reply("Wayfarer","","recall supplies",false,true,actor="11111111-1111-1111-1111-111111111111")
   receiveReply("I couldn't check that just now.")
   template teachPrivately(text:string) =
-    reply("Wayfarer","",text,false,true,recipient=Alice,actor=Alice,memoryAccess="remember",speaker="Alice",speakerAt=AliceAt)
+    reply("Wayfarer","",text,false,true,recipient=Alice,actor=Alice,memoryAccess="remember",speaker="Alice",speakerAt=AliceAt,memoryOnly=true)
   template recallAs(player,name:string,privately:bool) =
-    reply("Wayfarer","","what do you remember?",false,true,recipient=(if privately:player else:""),actor=player,speaker=name)
+    reply("Wayfarer","","what do you remember?",false,true,recipient=(if privately:player else:""),actor=player,speaker=name,memoryOnly=true)
   # The model proposes shared scope for a private teaching; the authenticated
   # private channel persists it privately and the reply confirms the real write.
   teachPrivately("remember my hidden stash is here")
@@ -185,16 +185,16 @@ proc main() =
   receiveReply("Your stash is remembered.")
   let saved=readFile(directory/"facts"/"Wayfarer.json")
   teachPrivately("remember my hidden stash moved to the cave")
-  receiveReply("I couldn't confirm that memory change.")
+  receiveReply("I couldn't save that memory.")
   teachPrivately("remember my hidden stash moved to the cave")
-  receiveReply("I couldn't confirm that memory change.")
+  receiveReply("What would you like me to remember?")
   writeFile(directory/"facts"/"Wayfarer.json","broken json")
   teachPrivately("remember my hidden stash moved to the cave")
-  receiveReply("I couldn't confirm that memory change.")
+  receiveReply("I couldn't save that memory.")
   doAssert readFile(directory/"facts"/"Wayfarer.json")=="broken json"
   writeFile(directory/"facts"/"Wayfarer.json",saved)
-  reply("Wayfarer","","remember my public stash is in the cave",false,true,actor=Alice,memoryAccess="remember",speaker="Alice")
-  receiveReply("I couldn't confirm that memory change.")
+  reply("Wayfarer","","remember my public stash is in the cave",false,true,actor=Alice,memoryAccess="remember",speaker="Alice",memoryOnly=true)
+  receiveReply("I couldn't save that memory.")
   doAssert readFile(directory/"facts"/"Wayfarer.json")==saved
   requestQuiescence()
   while not quiescent(): sleep(1)

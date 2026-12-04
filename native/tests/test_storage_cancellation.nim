@@ -1,11 +1,10 @@
-## Run the real dispatcher, ownership and exact-return ledger on isolated chest views.
-import std/[json, os, strutils, tempfiles], bridge, ownership, policy
+## Run the accepted cancellation and exact-return ledger on isolated chest views.
+import std/[os, strutils, tempfiles], bridge, policy
 
-const Owner = "11111111-1111-1111-1111-111111111111"
-const Delegate = "22222222-2222-2222-2222-222222222222"
+const Player = "22222222-2222-2222-2222-222222222222"
 const SourceChest = "33333333-3333-3333-3333-333333333333"
 const MergeChest = "44444444-4444-4444-4444-444444444444"
-let root = createTempDir("wayfolk-storage-revocation-", "")
+let root = createTempDir("wayfolk-storage-cancel-", "")
 var worldBytes = newSeq[byte](WorldBufferSize)
 var actionBytes = newSeq[byte](ActionBufferSize)
 let world = cast[Buffer](worldBytes[0].addr)
@@ -18,11 +17,6 @@ proc step() =
 proc lua(code: string): string =
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
-proc saveOwnership() =
-  while ownership.pendingWrites() > 0:
-    let write = parseJson(ownership.takeWrite())
-    writeFile(write["path"].getStr, write["contents"].getStr)
-    discard policy.ownershipWritten(write["ack"].getStr, true, "")
 proc verify(code, detail: string) =
   let actual = lua("return " & code)
   doAssert actual == "true", detail & ": " & actual
@@ -34,14 +28,6 @@ world.write(folkSlot(0) + FolkOnGround, 1'u8)
 policy.start(root / "lua")
 addFolk("Probe", 7)
 step()
-doAssert ownership.assign("Probe", "", Owner, "Alice").pending
-saveOwnership()
-ownership.notePlayer(Delegate, "Bob")
-doAssert ownership.grant("Probe", Owner, "Bob").pending
-saveOwnership()
-step()
-doAssert ownership.authority("Probe", Delegate) == auDelegate
-
 discard lua("""
 function setLoan(actor,status,blocked,pending)
   tasks.cancel();memory.set('__job',nil)
@@ -66,7 +52,7 @@ approachContainer=function(x)
   if allowMergeApproach and x==14 then
     phase='merge approach';coroutine.yield();resumedMerge=true
   end
-  assert(x==0,'revoked work may not approach the merge target')
+  assert(x==0,'cancelled work may not approach the merge target')
   phase='approach'; if holdApproach then coroutine.yield() end
   return true
 end
@@ -76,7 +62,7 @@ end
 local realCount=countItem
 countItem=function(pattern,...) if ('bread'):match(pattern) then return carried end;return realCount(pattern,...) end
 inspectBlock=function(x)
-  assert(x==0,'revoked work may not inspect the merge target')
+  assert(x==0,'cancelled work may not inspect the merge target')
   return {block='chest',storageId='$1',containerSlots=27,exactStackTransfer=true,containerProtected=false,items=sourceItems}
 end
 interactBlock=function(action,x,y,z,args)
@@ -87,21 +73,25 @@ interactBlock=function(action,x,y,z,args)
   return {moved=12}
 end
 """ % [SourceChest, MergeChest])
-let delegate = "'" & Delegate & "'"
-discard lua("setLoan(" & delegate & ",'blocked',false,false);local r=memory.get('requests');r[1].retryAt=tick+600;memory.set('requests',r)")
-doAssert ownership.revoke("Probe", Owner, "Bob").pending
+let actor = "'" & Player & "'"
+proc selectAction(choice: string) =
+  ## Dispatch through the same handler as a model-selected action.
+  discard lua("on_chat(42,'Bob','Fixture request','fixture'," & actor & "," & actor & "); " &
+    "local c=memory.get('pending_chats'); on_agent_action(c[#c].key,'" & choice & "',{}); " &
+    "on_decision((c[#c].key:gsub('^intent:','agent:')),'',{text='Fixture result'})")
+discard lua("setLoan(" & actor & ",'blocked',false,false);local r=memory.get('requests');r[1].retryAt=tick+600;memory.set('requests',r)")
 step()
-verify("carried==12 and attempts==0", "return ran before revocation was durable")
-saveOwnership()
+verify("carried==12 and attempts==0", "the blocked request ran before cancellation")
+selectAction("cancel_food_consolidation")
 for _ in 1..80:
   step()
   if lua("return carried") == "0": break
-verify("carried==0 and attempts==1 and sourceItems[1].count==12", "revocation did not return the loan to its exact source slot")
-verify("(function() local r=memory.get('requests')[1];local s=r.consolidation;return r.status=='parked' and r.actor==" & delegate & " and s.moved==4 and s.returned==12 and s.last.leg=='return' and not s.batch end)()", "return changed parked approval or discarded progress")
-echo "durable revocation: exact source returned 12, prior four moved items retained"
+verify("carried==0 and attempts==1 and sourceItems[1].count==12", "cancellation did not return the loan to its exact source slot")
+verify("(function() local r=memory.get('requests')[1];local s=r.consolidation;return r.status=='cancelled' and r.actor==" & actor & " and s.moved==4 and s.returned==12 and s.last.leg=='return' and not s.batch end)()", "return discarded the cancellation or progress")
+echo "cancellation: exact source returned 12, prior four moved items retained"
 
 # A changed exact source must keep a parked loan reserved without a fallback.
-discard lua("setLoan(" & delegate & ",'parked',true,false)")
+discard lua("setLoan(" & actor & ",'parked',true,false)")
 for _ in 1..80:
   step()
   if lua("return memory.get('requests')[1].error~=nil") == "true": break
@@ -116,30 +106,25 @@ verify("carried==0 and attempts==1 and sourceItems[1].count==12", "parked return
 echo "blocked exact source: 12 stayed reserved; verified return with the merge target unregistered"
 
 # A merge coroutine already on its way to the destination must not advance.
-doAssert ownership.grant("Probe", Owner, "Bob").pending
-saveOwnership()
-discard lua("setLoan(" & delegate & ",'working',false,false);allowMergeApproach=true")
+discard lua("setLoan(" & actor & ",'working',false,false);allowMergeApproach=true")
 for _ in 1..80:
   step()
   if lua("return phase") == "merge approach": break
 verify("phase=='merge approach'", "active consolidation did not reach the in-flight merge seam")
-doAssert ownership.revoke("Probe", Owner, "Bob").pending
-for _ in 1..4: step()
-verify("not resumedMerge and carried==12 and attempts==0", "revoked consolidation resumed its merge before durable acknowledgement")
-saveOwnership()
+selectAction("cancel_food_consolidation")
 for _ in 1..80:
   step()
   if lua("return carried") == "0": break
-verify("not resumedMerge and carried==0 and attempts==1 and sourceItems[1].count==12", "revoked consolidation did not switch from merge to exact return")
-echo "in-flight merge: cut before ownership acknowledgement, then returned exactly to the source"
+verify("not resumedMerge and carried==0 and attempts==1 and sourceItems[1].count==12", "cancelled consolidation did not switch from merge to exact return")
+echo "in-flight merge: stopped before merge, then returned exactly to the source"
 
 # Existing parked receipt: reconcile a pending withdrawal before returning it.
-discard lua("setLoan(" & delegate & ",'parked',false,true);holdApproach=true")
+discard lua("setLoan(" & actor & ",'parked',false,true);holdApproach=true")
 step()
 verify("phase=='approach' and carried==12 and memory.get('__transfer')==nil", "pending withdrawal was not settled before the return")
-heardPrivate("Probe", 42, "Alice", "Stop", Owner)
+selectAction("stay")
 for _ in 1..8: step()
-verify("memory.get('mode')=='stay' and attempts==0 and storage.reserved('bread')==12", "owner Stop did not immediately pause the independent return")
+verify("memory.get('mode')=='stay' and attempts==0 and storage.reserved('bread')==12", "player Stop did not immediately pause the independent return")
 echo "owner Stop: pending withdrawal reconciled, 12 remain reserved and no return committed"
 
 policy.shutdown()

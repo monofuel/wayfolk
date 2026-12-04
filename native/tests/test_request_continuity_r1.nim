@@ -256,26 +256,26 @@ proc taughtFacts() =
   let directory = root / "unit-facts"
   createDir(directory)
   let here = $(%*{"x": -37.860667414165, "y": 69, "z": 9.5985907756771, "at": 5})
-  let saved = memories.execute(directory, "Probe", Alice, "Alice", false, "remember", "remember_fact",
+  let saved = memories.execute(directory, "Probe", Alice, "Alice", false, "remember_fact",
     %*{"key": "mine_entrance", "value": "mine entrance here", "scope": "shared"}, "please remember this is our mine entrance!", here)
   doAssert saved["location"]["x"].getFloat == -37.860667414165 and saved["location"]["source"].getStr == "captured speaker position"
   let stored = parseJson(readFile(directory / "Probe.json"))["facts"][0]
   doAssert stored["value"].getStr == "mine entrance here" and stored["location"]["z"].getFloat == 9.5985907756771
   doAssert stored["location"]["observedTick"].getInt == 5
-  let recalled = memories.execute(directory, "Probe", Bob, "Bob", false, "", "recall_memory", %*{"query": "mine"})
+  let recalled = memories.execute(directory, "Probe", Bob, "Bob", false, "recall_memory", %*{"query": "mine"})
   doAssert recalled["facts"][0]["location"]["y"].getFloat == 69.0
   let found = memories.locate(directory, "Probe", Bob, false, "the mine entrance")
   doAssert found["ok"].getBool and found["key"].getStr == "mine_entrance" and found["x"].getFloat == -37.860667414165
 
   # A typed flag carries the same evidence without relying on wording.
-  discard memories.execute(directory, "Probe", Alice, "Alice", false, "remember", "remember_fact",
+  discard memories.execute(directory, "Probe", Alice, "Alice", false, "remember_fact",
     %*{"key": "pumpkin_patch", "value": "our pumpkin patch", "scope": "shared", "here": true}, "remember this is the pumpkin patch", here)
   doAssert memories.locate(directory, "Probe", Alice, false, "pumpkin patch")["z"].getFloat == 9.5985907756771
 
   # Without a captured snapshot the speaker's place is unknown, so nothing is saved.
   let before = readFile(directory / "Probe.json")
   try:
-    discard memories.execute(directory, "Probe", Alice, "Alice", false, "remember", "remember_fact",
+    discard memories.execute(directory, "Probe", Alice, "Alice", false, "remember_fact",
       %*{"key": "lookout", "value": "the lookout is here", "scope": "shared"}, "remember the lookout is here", "")
     doAssert false, "a deictic fact without speaker evidence was saved"
   except ValueError as error:
@@ -370,7 +370,7 @@ proc namedPlaces() =
   doAssert job["memoryAccess"].getStr == "remember" and job["actor"].getStr == Alice
   let speakerAt = job["speakerAt"].getStr
   doAssert parseJson(speakerAt)["x"].getFloat == -37.860667414165, speakerAt
-  let saved = memories.execute(root / "taught", "Probe", Alice, "Alice", false, "remember", "remember_fact",
+  let saved = memories.execute(root / "taught", "Probe", Alice, "Alice", false, "remember_fact",
     %*{"key": "mine_entrance", "value": "mine entrance here", "scope": "shared"}, job["message"].getStr, speakerAt)
   doAssert saved["location"]["z"].getFloat == 9.5985907756771
 

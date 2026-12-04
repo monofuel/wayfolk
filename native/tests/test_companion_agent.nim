@@ -9,6 +9,7 @@ var ab = newSeq[byte](ActionBufferSize)
 let world = cast[Buffer](wb[0].addr)
 let actions = cast[Buffer](ab[0].addr)
 var tick, reads: int
+let scratch = getTempDir() / ("wayfolk-agent-test-" & $getCurrentProcessId())
 let live = paramCount() == 1 and paramStr(1) == "--live"
 
 proc fixture() {.thread.} =
@@ -16,7 +17,7 @@ proc fixture() {.thread.} =
   listener.bindAddr(Port(0), "127.0.0.1")
   listener.listen()
   ports.send(listener.getLocalAddr()[1].int)
-  for round in 0..<11:
+  for round in 0..<18:
     var client: Socket
     listener.accept(client)
     doAssert client.recvLine().startsWith("POST /v1/responses ")
@@ -32,6 +33,7 @@ proc fixture() {.thread.} =
     for tool in req["tools"]: offered.add tool["name"].getStr
     doAssert "inspect_chests" in offered and "inspect_storage" notin offered
     doAssert "game_action" in offered
+    doAssert "remember_fact" in offered and "forget_fact" in offered
     let input = req["input"]
     let last = input[^1]
     var output: JsonNode
@@ -69,6 +71,10 @@ proc fixture() {.thread.} =
       doAssert last["content"][0]["text"].getStr == "Stay right where you are."
       output = %*[{"type":"function_call","name":"game_action","call_id":"stay","arguments":"{\"action\":\"stay\"}"}]
     of 6:
+      doAssert req["tool_choice"].getStr == "none"
+      doAssert parseJson(last["output"].getStr)["policy_reply"].getStr == "I'll wait right here."
+      output = %*[{"type":"message","content":[{"type":"output_text","text":"I'll wait right here."}]}]
+    of 7:
       doAssert last["content"][0]["text"].getStr == "What did I just ask?"
       var actionId = ""
       var receipt = false
@@ -79,21 +85,43 @@ proc fixture() {.thread.} =
           receipt = parseJson(entry["output"].getStr)["result"]["policy_reply"].getStr == "I'll wait right here."
       doAssert receipt, "the action tool call did not retain the game's reply"
       output = %*[{"type":"message","content":[{"type":"output_text","text":"You asked me to stay right here."}]}]
-    of 7:
+    of 8:
       doAssert last["content"][0]["text"].getStr == "What height is good for diamonds?"
       output = %*[{"type":"function_call","name":"lookup_minecraft_fact","call_id":"ore",
         "arguments":"{\"query\":\"diamond ore height\"}"}]
-    of 8:
+    of 9:
       let receipt = parseJson(last["output"].getStr)
       doAssert receipt["ok"].getBool, $receipt
       output = %*[{"type":"message","content":[{"type":"output_text","text":"Diamond ore gets more common at lower elevations."}]}]
-    of 9:
+    of 10:
       doAssert last["content"][0]["text"].getStr == "What are you doing right now?"
       output = %*[{"type":"function_call","name":"inspect_self","call_id":"work","arguments":"{}"}]
-    else:
+    of 11:
       let receipt = parseJson(last["output"].getStr)
       doAssert receipt["ok"].getBool and receipt["mode"].getStr == "stay", $receipt
       output = %*[{"type":"message","content":[{"type":"output_text","text":"I'm staying put, like you asked."}]}]
+    of 12:
+      doAssert last["content"][0]["text"].getStr == "Can you remember that the meeting point is the west workshop door?"
+      output = %*[{"type":"function_call","name":"remember_fact","call_id":"bad",
+        "arguments":"{\"key\":\"meeting point\",\"value\":\"west workshop door\",\"scope\":\"invalid\"}"}]
+    of 13:
+      doAssert parseJson(last["output"].getStr)["error"].getStr == "invalid memory scope"
+      output = %*[{"type":"function_call","name":"remember_fact","call_id":"corrected",
+        "arguments":"{\"key\":\"meeting point\",\"value\":\"west workshop door\",\"scope\":\"private\"}"}]
+    of 14:
+      let receipt=parseJson(last["output"].getStr)
+      doAssert receipt["durable"].getBool and receipt["value"].getStr=="west workshop door"
+      output = %*[{"type":"message","content":[{"type":"output_text","text":"I saved the meeting point as the west workshop door."}]}]
+    of 15:
+      doAssert last["content"][0]["text"].getStr == "Could you make one of those?"
+      output = %*[{"type":"function_call","name":"game_action","call_id":"clarify","arguments":"{\"action\":\"craft_items\"}"}]
+    of 16:
+      doAssert req["tool_choice"].getStr == "none"
+      doAssert "which item should I craft?" in parseJson(last["output"].getStr)["policy_reply"].getStr
+      output = %*[{"type":"message","content":[{"type":"output_text","text":"Which item should I craft?"}]}]
+    else:
+      doAssert last["content"][0]["text"].getStr == "Can you remember the place I meant?"
+      output = %*[{"type":"message","content":[{"type":"output_text","text":"Which place should I remember?"}]}]
     let response = $(%*{"output":output})
     client.send("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: " & $response.len & "\r\n\r\n" & response)
     client.close()
@@ -144,7 +172,7 @@ world.write(folkSlot(0) + FolkPosY, 71.0)
 world.write(folkSlot(0) + FolkOnGround, 1'u8)
 policy.start("")
 policy.addFolk("Probe", 7)
-folks.start(getTempDir() / ("wayfolk-agent-test-" & $getCurrentProcessId()))
+folks.start(scratch / "dumps", scratch / "facts")
 folks.addFolk("Probe")
 step()
 doAssert policy.evalLua("Probe", "update=function() end; decide=function() error('legacy classifier invoked') end; return true") == "true"
@@ -169,6 +197,13 @@ if not live:
   doAssert turn("What did I just ask?") == "You asked me to stay right here."
   doAssert turn("What height is good for diamonds?") == "Diamond ore gets more common at lower elevations."
   doAssert turn("What are you doing right now?") == "I'm staying put, like you asked."
+  doAssert turn("Can you remember that the meeting point is the west workshop door?") ==
+    "I saved the meeting point as the west workshop door."
+  let fact=parseFile(scratch / "facts" / "Probe.json")["facts"][0]
+  doAssert fact["owner"].getStr==Actor and fact["value"].getStr=="west workshop door"
+  doAssert turn("Could you make one of those?") == "Which item should I craft?"
+  doAssert turn("Can you remember the place I meant?") == "Which place should I remember?"
+  doAssert policy.evalLua("Probe", "#(memory.get('requests') or {})") == "0"
   joinThread(server)
   ports.close()
   policy.requestCheckpoint()
@@ -206,5 +241,6 @@ folks.requestStop()
 while not folks.stopped(): sleep(5)
 folks.shutdown()
 policy.shutdown()
+removeDir(scratch)
 echo (if live: "companion agent: routed model checked seeds and the follow-up" else:
   "companion agent: chat, stock, fresh follow-up, private tool history, and game action passed")

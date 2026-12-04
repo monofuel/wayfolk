@@ -10,6 +10,7 @@ local INTENTS = {
   follow = "keep walking after the speaker wherever they go",
   come = "walk over to the speaker once, then wait there",
   stay = "pause or stop working, rest, and remain where you are until asked to resume",
+  cancel_food_consolidation = "cancel an ongoing food-consolidation job and return borrowed items to their source",
   gather_wood = "go chop trees right now and bring the wood back to the chest",
   build_house = "build a NEW house at the speaker's requested location and connect it to the base with a usable road",
   build_structure = "build the requested small geometric pyramid, platform or wall from its exact material and dimensions; preserve that structure goal rather than substituting a house, loose blocks or a different chore",
@@ -33,24 +34,9 @@ local INTENTS = {
   designate_storage = "assign a named storage purpose to an EXISTING container identified by the speaker; this neither creates nor supplies items",
 
   unsupported_request = "a physical game task none of the offered actions can fulfill, such as finding wild sugar cane or tunneling and exploring underground for ore; do not substitute a different chore or item",
-  grant_commands = "the speaker allows another named player to give you tasks or commands; name is that player's Minecraft name",
-  revoke_commands = "the speaker stops allowing a named player to give you tasks or commands; name is that player's Minecraft name",
 }
 
--- Owned bots take tasks from their owner and the players the owner allows.
--- Native code classifies the authenticated sender UUID of the chat being
--- handled; without the native API every bot behaves as unowned.
 local READ_ONLY_CHOICES = {list_craft_skills=true}
-local OWNER_ONLY_CHOICES = {grant_commands=true, revoke_commands=true, choose_name=true, set_name=true}
-
-local function authority(actor)
-  if not ownership then return "unowned" end
-  return ownership.authority(type(actor)=="string" and actor or nil)
-end
-
-local function botOwner()
-  return ownership and ownership.owner() or nil
-end
 
 local mode = memory.get("mode") or "idle"
 local speaker = memory.get("speaker")
@@ -880,14 +866,6 @@ upkeep = {
 }
 
 local storageTurns
--- Owner and legacy requests run before delegate requests.
-local function requestRank(request)
-  if type(request.actor)~="string" or request.actor=="" then return 0 end
-  local level=authority(request.actor)
-  if level=="none" then return nil end
-  return level=="delegate" and 1 or 0
-end
-
 local function readyRequest()
   local requests=memory.get("requests") or {}
   local recovery=storageTurns.readyRecovery(requests)
@@ -896,15 +874,11 @@ local function readyRequest()
     return request.status=="queued" or request.status=="working" or
       (request.status=="blocked" and (request.retryAt or 0)<=tick)
   end
-  local ranks={}
-  for i,request in ipairs(requests) do ranks[i]=requestRank(request) end
-  for rank=0,1 do
-    for i,request in ipairs(requests) do
-      if ranks[i]==rank and (request.kind=="iron_pickaxe" or request.kind=="sugar_cane" or request.kind=="craft") and ready(request) then return request end
-    end
-    for i,request in ipairs(requests) do
-      if ranks[i]==rank and ready(request) then return request end
-    end
+  for _,request in ipairs(requests) do
+    if (request.kind=="iron_pickaxe" or request.kind=="sugar_cane" or request.kind=="craft") and ready(request) then return request end
+  end
+  for _,request in ipairs(requests) do
+    if ready(request) then return request end
   end
 end
 
@@ -955,59 +929,6 @@ local function referencedRequests()
     if job and job.kind=="request" and job.payload and job.payload.id then ids[job.payload.id]=true end
   end
   return ids
-end
-
--- Stopped craft work no longer reserves its outstanding outputs. Record what
--- the bot was carrying beyond its own copies, so those crafted items are
--- accounted for when they return to ordinary inventory and storage.
-local function reconcileStoppedCraft(request)
-  for _,output in ipairs(request.outputs or {}) do
-    if output.craftTarget and not output.unsupported then
-      local own=output.craftTarget-output.count+(output.planDelivered or 0)
-      output.carriedAtStop=math.max(0,countItem("^"..output.item.."$")-own)
-      log("stopped request "..request.id.." "..output.item..": delivered "..tostring(output.delivered or 0).."/"..
-        output.count..", carried crafted "..output.carriedAtStop)
-    end
-  end
-end
-
--- Park revoked orders once durable. Only exact food loan recovery may run
--- from a parked request; non-food work already running finishes normally.
-local function parkUnauthorizedRequests()
-  local requests=memory.get("requests") or {}
-  local running=storageTurns.running(requests)
-  if not ownership or not ownership.settled or not ownership.settled() then return end
-  local parked={}
-  for _,request in ipairs(requests) do
-    if requestActive(request) and request.id~=running and requestRank(request)==nil then
-      request.parkedFrom,request.status,request.parkedAt=request.status,"parked",tick
-      if request.kind=="craft" then reconcileStoppedCraft(request) end
-      if storageTurns.recovering(request) then request.retryAt=nil end
-      parked[#parked+1]=request
-    end
-  end
-  if #parked==0 then return end
-  memory.set("requests",requests)
-  local gaps=memory.get("capability_requests") or {}
-  for _,gap in ipairs(gaps) do
-    for _,request in ipairs(parked) do if gap.requestId==request.id then gap.status="parked" end end
-  end
-  if #gaps>0 then memory.set("capability_requests",gaps) end
-  local owner=botOwner() or "my owner"
-  for _,request in ipairs(parked) do
-    log("parked request "..request.id.." from "..tostring(request.sender)..": permission removed")
-    local text=request.sender..", "..owner.." no longer lets me take your requests, so "..
-      (stoppedWithProgress(request) and ("I've stopped working on "..requestLabel(request)..".") or
-        ("I won't start "..requestLabel(request).."."))
-    if notifyRequester then notifyRequester(request.id,text) end
-  end
-end
-
--- True when a delegate's message would override movement the owner asked for.
-local function ownerHoldsMovement()
-  if mode=="idle" or authority()~="delegate" then return false end
-  local route=memory.get("movement_request")
-  return route~=nil and authority(route.actor)=="owner"
 end
 
 local function saveRequest(request)
@@ -2683,7 +2604,6 @@ local function requestJob(payload)
     return storageTurns.run(request,loadRequest,saveRequest,true)
   end
   if not request or request.status == "done" or request.status=="parked" or request.status=="cancelled" then return true end
-  if request.kind=="consolidate_food" and requestRank(request)==nil then return true end
   if request.kind=="mine_ore" and request.status~="working" and request.explore then
     -- This is a new bounded work segment, not a new survey or new domain.
     request.explore.workHops=0
@@ -3036,8 +2956,6 @@ local function preemptingRequest()
   if memory.get("__transfer") or forestry.pendingCut() then return nil end
   local nextRequest=readyRequest()
   if not nextRequest or nextRequest.id==running.id or not PREEMPTING[nextRequest.kind] then return nil end
-  local nextRank,runningRank=requestRank(nextRequest),requestRank(running)
-  if nextRank==nil or (runningRank~=nil and nextRank>runningRank) then return nil end
   return nextRequest
 end
 
@@ -3047,7 +2965,7 @@ end
 local function checkpointRequest()
   local job=memory.get("__job")
   local request=job and job.kind=="request" and job.payload and loadRequest(job.payload.id)
-  if request and (request.status=="working" or request.status=="queued") and requestRank(request)~=nil then return request end
+  if request and (request.status=="working" or request.status=="queued") then return request end
 end
 
 jobs.shouldInterrupt = function(kind)
@@ -3135,93 +3053,9 @@ local function deictic(text)
   return false
 end
 
--- Resources that exist in the world only as ore, words asking to process
--- materials already obtained or to use existing supplies, and nouns that make
--- a mineral name an item (an iron pickaxe is not iron to gather).
-local MINERALS={ore=true,ores=true,iron=true,gold=true,copper=true,coal=true,diamond=true,diamonds=true,
-  redstone=true,lapis=true,emerald=true,emeralds=true,quartz=true,debris=true,netherite=true,obsidian=true}
-local EXTRACTION_REQUIRED="the human asked to mine or dig resources from the world; smelt_iron only processes raw iron already supplied and crafting does not mine ore. If no offered action mines it, use unsupported_request"
-local PROCESSING={smelt=true,smelts=true,smelted=true,smelting=true,cook=true,cooking=true,furnace=true,
-  ingot=true,ingots=true,melt=true,refine=true,process=true,processing=true}
-local SUPPLIES={chest=true,chests=true,storage=true,stored=true,supplies=true,supplied=true,inventory=true}
-local MINERAL_ITEMS={pickaxe=true,pick=true,axe=true,shovel=true,sword=true,hoe=true,tool=true,tools=true,
-  helmet=true,chestplate=true,leggings=true,boots=true,armor=true,armour=true,block=true,blocks=true,
-  bars=true,door=true,doors=true,trapdoor=true,nugget=true,nuggets=true,golem=true}
-
--- Extracting resources from the world. "mine" is also a noun ("the mine")
--- and a pronoun ("that's mine"); only the verb asks for mining. Gathering,
--- collecting or finding ore always extracts it; another mineral name counts
--- unless the request is about processing it or taking it from existing supplies.
-local function miningRequested(chat,choice)
-  local words={}
-  -- Keep compound nouns intact. A mine-return label is not the verb "mine";
-  -- neither are mining supplies the primary action in a crafting request.
-  local text=requestText(chat,choice):lower()
-  local starts,ends={},{}
-  for start,word,finish in text:gmatch("()(%a[%a%-]*)()") do
-    words[#words+1]=word;starts[#words]=start;ends[#words]=finish
-  end
-  local preparing={craft=true,make=true,build=true,assemble=true,construct=true,
-    smelt=true,cook=true,melt=true,refine=true,process=true}
-  local extracting={mining=true,dig=true,digging=true,excavate=true,excavating=true,quarry=true,quarrying=true}
-  local nominal={supplies=true,kit=true,kits=true,tools=true,equipment=true,gear=true}
-  local primary,acquiring=false,false
-  for i,word in ipairs(words) do
-    local before=words[i-1] or ""
-    local gap=i>1 and text:sub(ends[i-1],starts[i]-1) or ""
-    -- A subsequent clause can ask for extraction even after an earlier craft.
-    -- Purpose modifiers stay nouns in either word order (mining supplies).
-    if word=="and" or word=="then" or gap:find("[,;:%.!?]") then primary=false end
-    if preparing[word] then primary=true end
-    local purpose=before=="for" or nominal[words[i+1] or ""]
-    local action=not primary and not purpose
-    if action and extracting[word] then return true end
-    local after=words[i+1] or ""
-    local possessive=({is=true,was=true,has=true,had=true,needs=true,looks=true,seems=true})[after] or
-      (after=="s" and text:sub(ends[i],(starts[i+1] or ends[i])-1):find("'",1,true))
-    if action and word=="mine" and not possessive and not ({the=true,our=true,a=true,this=true,that=true,my=true,your=true,his=true,her=true,their=true,
-        its=true,is=true,was=true,are=true,s=true,old=true,new=true})[before] then return true end
-    if action and (word=="find" or word=="gather" or word=="gathering" or word=="collect" or word=="collecting" or word=="obtain") then acquiring=true end
-  end
-  local ore,resource,existing=false,false,false
-  for i,word in ipairs(words) do
-    if PROCESSING[word] or SUPPLIES[word] then existing=true end
-    if word=="ore" or word=="ores" then ore=true end
-    if MINERALS[word] and not MINERAL_ITEMS[words[i+1] or ""] then resource=true end
-  end
-  return acquiring and (ore or (resource and not existing))
-end
-
--- A question about how, where or with what to mine is answered by reading;
--- it never starts mining.
-local function miningQuestion(chat)
-  local text=(chat and chat.text or ""):lower()
-  for _,pattern in ipairs({"%f[%a]how%s+do%f[%A]","%f[%a]how%s+does%f[%A]","%f[%a]how%s+to%f[%A]","%f[%a]how%s+can%f[%A]",
-      "%f[%a]how%s+should%f[%A]","%f[%a]what%s+y?%s*levels?%f[%A]","%f[%a]what%s+tools?%f[%A]","%f[%a]which%s+tools?%f[%A]",
-      "%f[%a]what%s+pickaxes?%f[%A]","%f[%a]which%s+pickaxes?%f[%A]","%f[%a]where%s+[%a']+%s+[%a]+%s+find%f[%A]",
-      "%f[%a]where%s+is%f[%A]","%f[%a]where%s+are%f[%A]"}) do
-    if text:match(pattern) then return true end
-  end
-  return false
-end
-
--- Tunneling, digging down or exploring underground is deeper mining than the
--- exposed-ore skill; it stays an explicit capability gap.
-local function deepMiningRequested(chat)
-  local text=" "..requestText(chat,"mine_ore"):lower():gsub("[^%a]"," ").." "
-  for _,word in ipairs({"tunnel","tunnels","tunneling","tunnelling","explore","exploring","exploration"}) do
-    if hasWord(text,word) then return true end
-  end
-  return text:match("%f[%a]strip%s+min")~=nil or text:match("%f[%a]branch%s+min")~=nil or text:match("%f[%a]dig%s+down%f[%A]")~=nil
-end
-
 -- Validates mined ore resources or obsidian by real item IDs. Ingots are
 -- processed items; unsupported non-ore blocks are not a quarry request.
-local function miningArguments(chat,details)
-  if miningQuestion(chat) then return "the human asked a question about mining; answer it with read tools and start no job" end
-  if deepMiningRequested(chat) then
-    return "tunneling, deep or underground exploration is not offered; mine_ore only takes exposed ore at a known place, so use unsupported_request"
-  end
+local function miningArguments(details)
   local entries=type(details)=="table" and type(details.items)=="table" and details.items or {}
   if (type(details)=="table" and (details.malformed or 0)>0) or #entries==0 then
     return "mine_ore needs the mined resource in items with the quantity from the original request",true
@@ -3248,19 +3082,6 @@ local function miningArguments(chat,details)
   if #resources>crafting.maxOutputs then return "too many ore resources in one request" end
   details.mining=resources
   return nil
-end
-
--- Smelting supplied inputs or crafting items does not mine anything. Only
--- cobblestone has a supported gathering path (the bounded surface quarry).
-local function miningSubstituted(chat,choice,details)
-  if not miningRequested(chat,choice) then return false end
-  if choice=="smelt_iron" then return true end
-
-  if choice~="craft_items" then return false end
-  for _,entry in ipairs(type(details)=="table" and type(details.items)=="table" and details.items or {}) do
-    if type(entry)~="table" or type(entry.item)~="string" or entry.item:gsub("^minecraft:","")~="cobblestone" then return true end
-  end
-  return false
 end
 
 -- Retains an accepted request that cannot start until the speaker answers a
@@ -3388,193 +3209,19 @@ local function requestedPlace(chat,details,baseSurvey)
 end
 
 
--- A named site is a reference made by the human, not a coordinate or a
--- nearby building invented from the background settlement context. Explicit
--- coordinates and HERE already have their own captured, server-side target.
-local function namedSiteError(chat,choice,details)
-  if choice~="mine_ore" and choice~="place_chests" and choice~="build_house" and
-      choice~="build_storage" and choice~="build_farm" and choice~="build_pasture" and choice~="build_portal" and choice~="visit_nether" and choice~="build_structure" then return nil end
-  if chat.target or chat.targetError or deictic(requestText(chat,choice)) then return nil end
-  local name=type(details)=="table" and type(details.name)=="string" and details.name or ""
-  if name=="" then return nil end
-  local words={}
-  for word in requestText(chat,choice):lower():gmatch("%w+") do words[word]=true end
-  local generic={the=true,a=true,an=true,place=true,location=true}
-  local meaningful=false
-  for word in name:lower():gmatch("%w+") do
-    if not generic[word] then
-      if not words[word] then
-        return "the named site is not grounded in the human's request; name must reference the place they actually named, never coordinates or a nearby building from background context"
-      end
-      if word:find("%a") then meaningful=true end
-    end
-  end
-  if not meaningful then return "name needs the human's named place; explicit coordinates belong only to the target parsed from their actual message" end
-  return nil
-end
-
--- A clear declarative fact-save instruction cannot be acknowledged as casual
--- chat without reaching the existing action/tool path. This only corrects the
--- route; it neither selects a memory mutation nor writes anything itself.
-local function explicitFactSave(chat)
-  local text=(chat and chat.text or ""):lower()
-  local first=text:find("%f[%a]remember%s+that%s+") or text:find("%f[%a]note%s+that%s+") or
-    text:find("%f[%a]save%s+the%s+fact%s+that%s+")
-  if not first then return false end
-  local prefix=text:sub(1,first-1)
-  if prefix:find('["`\']') then return false end
-  local notImperative={i=true,we=true,he=true,she=true,they=true,["do"]=true,did=true,does=true,can=true,could=true,
-    would=true,should=true,["not"]=true,never=true,dont=true,cannot=true,cant=true,said=true,says=true,asked=true}
-  for word in prefix:gmatch("%a+") do if notImperative[word] then return false end end
-  return true
-end
-
-local function movementActionAllowed(chat,choice)
-  if choice~="come" and choice~="follow" and choice~="stay" then return true end
-  local text=requestText(chat,choice):lower()
-  -- Location words do not request an approach: stop/wait can also be "here".
-  local movementWords={come={"come","join","meet","approach"},
-    follow={"follow","with","after","accompany"},stay={"stay","wait","stop","hold","pause"}}
-  for _,word in ipairs(movementWords[choice]) do if text:match("%f[%a]"..word.."%f[%A]") then return true end end
-  for action,words in pairs(movementWords) do
-    if action~=choice then for _,word in ipairs(words) do
-      if text:match("%f[%a]"..word.."%f[%A]") then return false end
-    end end
-  end
-  -- Movement takes no destination; stated coordinates without a movement
-  -- word describe a place ("it's at 30 70 -12"), not the speaker.
-  if chat.target or chat.targetError then return false end
-  -- Reject clear contradictions without requiring every movement request to
-  -- use a fixed phrase ("head this way", "walk to me", "take a break", ...).
-  for _,word in ipairs({"craft","crafting","make","build","smelt","tend","harvest","plant","organize","remember"}) do
-    if text:match("%f[%a]"..word.."%f[%A]") then return false end
-  end
-  return true
-end
-
-local function wantsCraftRoutine(chat,choice)
-  local text=requestText(chat,choice):lower()
-  for _,word in ipairs({"routine","routines","skill","skills","learn","learned","teach"}) do
-    if text:match("%f[%a]"..word.."%f[%A]") then return true end
-  end
-  for _,skill in ipairs(crafting.visibleSkills(chat and chat.actor,chat and chat.recipient and chat.recipient~="")) do
-    if text:find(skill.name:lower(),1,true) then return true end
-  end
-  return false
-end
-
-local function routineActionAllowed(chat,choice)
-  if not wantsCraftRoutine(chat,choice) then return false end
-  local text=requestText(chat,choice):lower()
-  local function word(value) return text:match("%f[%a]"..value.."%f[%A]")~=nil end
-  local learning=word("learn") or word("teach")
-  local listing=word("list") or word("show") or word("what") or word("which") or word("know")
-  if choice=="learn_craft_skill" then return learning end
-  if choice=="list_craft_skills" then return listing and not learning end
-  if choice=="run_craft_skill" then
-    return not learning and not listing and #crafting.visibleSkills(chat and chat.actor,chat and chat.recipient and chat.recipient~="")>0
-  end
-  return true
-end
-
-local function plantingActionAllowed(chat)
-  local text=requestText(chat,"plant_sugar_cane"):lower()
-  if not text:find("cane",1,true) then return false end
-  for _,verb in ipairs({"plant","planting","replant","replanting","sow","sowing","grow"}) do
-    if text:match("%f[%a]"..verb.."%f[%A]") then return true end
-  end
-  return false
-end
-
-local function woodGatheringAllowed(chat)
-  local text=requestText(chat,"gather_wood"):lower()
-  for _,resource in ipairs({"wood","log","logs","tree","trees","timber","lumber"}) do
-    if text:match("%f[%a]"..resource.."%f[%A]") then return true end
-  end
-  return false
-end
-
-local function constructionRequested(chat,choice)
-  local text=requestText(chat,choice):lower()
-  for _,verb in ipairs({"build","construct","erect","make","create","add"}) do
-    local _,finish=text:find("%f[%a]"..verb.."%f[%A]")
-    if finish then
-      local object=text:sub(finish+1)
-      if choice=='build_portal' then return object:match('%f[%a]portal%f[%A]')~=nil end
-      -- Delivery destinations do not change an item request into construction.
-      -- Keep arbitrary adjectives/recipients ('build me a cozy house') intact.
-      for _,preposition in ipairs({"for","in","into","to"}) do
-        object=object:gsub("%f[%a]"..preposition.."%f[%A].*$","")
-      end
-      for _,structure in ipairs({"building","house","home","shelter","cabin","cottage","hut","shed","warehouse","storeroom","farm","field","garden"}) do
-        if object:match("%f[%a]"..structure.."%f[%A]") then return true end
-      end
-      if (verb=="build" or verb=="construct" or verb=="erect") and object:match("%f[%a]storage%f[%A]") and
-          not object:match("%f[%a]chests?%f[%A]") then return true end
-    end
-  end
-  return false
-end
-
-local function delegationActionAllowed(chat)
-  if not botOwner() then return false end
-  local text=(chat and chat.text or ""):lower()
-  for _,word in ipairs({"allow","let","permit","permission","trust","revoke","obey","listen","authorize","authorise",
-      "orders","commands","tasks","requests"}) do
-    if text:match("%f[%a]"..word.."%f[%A]") then return true end
-  end
-  return false
-end
-
--- A statement, not a question, telling the bot to allow or stop taking tasks
--- from someone. Only the permission actions are offered for it.
-local function delegationRequested(chat)
-  if not delegationActionAllowed(chat) then return false end
-  local text=(chat and chat.text or ""):lower()
-  if text:find("?",1,true) then return false end
-  local noun=false
-  for _,word in ipairs({"tasks?","orders?","commands?","requests?","instructions?","permission"}) do
-    if text:match("%f[%a]"..word.."%f[%A]") then noun=true end
-  end
-  if not noun then return false end
-  for _,pattern in ipairs({"%f[%a]let%f[%A].-%f[%a]give%f[%A]","%f[%a]allow%f[%A]","%f[%a]permit%f[%A]","%f[%a]authori[sz]e%f[%A]",
-      "%f[%a]revoke%f[%A]","%f[%a]trust%f[%A]","%f[%a]listen%f[%A]","%f[%a]obey%f[%A]","%f[%a]stop%f[%A].-%f[%a]from%f[%A]"}) do
-    if text:match(pattern) then return true end
-  end
-  return false
-end
-
-local function chestPlacementRequested(chat,choice)
-  local text=requestText(chat,choice):lower()
-  return (text:match("%f[%a]chests?%f[%A]")~=nil) and
-    (text:match("%f[%a]place%f[%A]")~=nil or text:match("%f[%a]position%f[%A]")~=nil or text:match("%f[%a]install%f[%A]")~=nil or
-      (text:match("%f[%a]put%f[%A]")~=nil and (text:match("%f[%a]here%f[%A]") or text:match("%f[%a]beside%f[%A]") or text:match("%f[%a]by%f[%A]") or text:match("%f[%a]side%f[%A]"))))
-end
-
 local function queueChatAgent(chat)
   local actions={}
-  local role=authority(chat.actor)
-  if role~="none" then
-    for key,description in pairs(INTENTS) do
-      if key~="use_chest" and key~="designate_storage" and key~="craft_torches" and key~="craft_iron_pickaxe" then
-        if role~="delegate" or not OWNER_ONLY_CHOICES[key] then actions[key]=description end
-      end
+  for key,description in pairs(INTENTS) do
+    if key~="use_chest" and key~="designate_storage" and key~="craft_torches" and key~="craft_iron_pickaxe" then
+      actions[key]=description
     end
   end
-  local hint=chat.validationError and ("Previous game action rejected: "..chat.validationError..". ") or ""
+  local hint=""
   if chat.followUp then
     hint=hint.."Earlier unfinished request: "..chat.followUp.text.."\nYour question: "..chat.followUp.question..
       "\nContinue it only if the latest message is answering that question."
   end
-  -- A write capability is constrained to the authenticated author's explicit
-  -- instruction; it does not route the message or require that they use a tool.
-  local text=chat.text:lower():gsub("^%s+",""):gsub("^please%s+","")
-  local access=""
-  if role~="none" and not text:find("?",1,true) then
-    if explicitFactSave(chat) or text:match("^remember%s+") then access="remember"
-    elseif text:match("^forget%s+") or text:match("^delete this memory%s+") then access="forget" end
-  end
-  return agentTurn(chat.key:gsub("^intent:","agent:"),chat.key,hint,actions,access)
+  return agentTurn(chat.key:gsub("^intent:","agent:"),chat.key,hint,actions)
 end
 
 local function explicitBuildTarget(text,single)
@@ -3644,7 +3291,7 @@ function goalSkills.remoteMiningCheck(event,step)
   if details.quantityRefusals or #details.items~=1 or details.items[1].count~=step.count then
     return "the original mining quantity could not be confirmed"
   end
-  return miningArguments(chat,details)
+  return miningArguments(details)
 end
 
 function on_chat(senderId, senderName, text, messageKey, recipient, actor)
@@ -3659,10 +3306,9 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
       if chat.messageKey == messageKey then return end
     end
   end
-  local action=authority(actor)~="none" and storageTurns.control(text) or nil
   local active=0
   for _,chat in ipairs(chats) do if not chat.suspended then active=active+1 end end
-  if active >= 8 and not action then
+  if active >= 8 then
     say("I'm still catching up on requests; please give me a moment."); return
   end
   -- Failed, unaccepted messages remain available for recovery without blocking
@@ -3700,9 +3346,8 @@ function on_chat(senderId, senderName, text, messageKey, recipient, actor)
   end
   table.insert(chats,insertAt,record)
   memory.set("pending_chats", chats)
-  if action then storageTurns.interrupt(record,action);return end
-  if queueChatAgent(record) then memory.set("decision_speaker", speaker)
-  else record.retryAt=tick+20;memory.set("pending_chats",chats) end
+  if queueChatAgent(record) then record.submitted=true else record.retryAt=tick+20 end
+  memory.set("pending_chats",chats)
 end
 
 -- Message keys carry the persisted chat sequence, so ordering survives restarts.
@@ -3714,9 +3359,6 @@ end
 -- must not override that stop. Its request is queued and waits instead.
 local function heldByStop(chat)
   local route=memory.get("movement_request")
-  -- A delegate's stop cannot outrank the owner's own instruction, even when
-  -- the owner's interpretation finishes later. Reuse server-side authority.
-  if chat and authority(chat.actor)=="owner" and route and authority(route.actor)~="owner" then return false end
   return mode=="stay" and route~=nil and route.stopSequence~=nil and
     (messageSequence(chat) or math.huge)<route.stopSequence
 end
@@ -3755,7 +3397,7 @@ local function enqueueRequest(chat,request)
   memory.set("requests", requests)
   if heldByStop(chat) then
     say("I'm staying here as you asked; I'll start that earlier request when you ask me to resume work.")
-  elseif mode~="idle" and not ownerHoldsMovement() then tasks.cancel(); setMode("idle","preparing the newly requested work") end
+  elseif mode~="idle" then tasks.cancel(); setMode("idle","preparing the newly requested work") end
   if chat then
     local gaps=memory.get("capability_requests") or {}
     local changed=false
@@ -3770,198 +3412,50 @@ local function enqueueRequest(chat,request)
   return true
 end
 
-local function rejectInterpretation(chat,reason,validation)
-  chat.at=tick
-  chat.validationError=validation and reason or nil
-  local counter=validation and "invalidAnswers" or "providerFailures"
-  chat[counter]=(chat[counter] or 0)+1
-  chat.retryAt=tick+(validation and 20 or 600)
-  local feedback,question
-  if chat[counter]>=3 then
-    chat.suspended=true
-    chat.retryAt=nil
-    if not chat.failureNotice then
-      -- Invalid model output does not establish that the player omitted an
-      -- item or quantity. Keep the original context for a rephrased follow-up.
-      question=validation and (chat.sender..(chat.stage=="action" and
-        ", I couldn't reliably plan that task. I haven't started it; please rephrase it." or
-        ", I couldn't understand that message reliably. Please rephrase it."))
-      feedback=question or (chat.sender..", I couldn't get a usable answer from my reasoning service. Your message is saved; please try again later.")
-      chat.failureNotice=true
-    end
-  end
+storageTurns=makeStorageTurns({sameScope=sameScope,setMode=setMode,
+  sequence=messageSequence})
+
+local function pendingChat(key)
   local chats=memory.get("pending_chats") or {}
-  for i,value in ipairs(chats) do if value.key==chat.key then chats[i]=chat; break end end
-  memory.set("pending_chats",chats)
-  if question then askClarification(chat,question,true,true) end
-  if feedback then say(feedback,chat.key) end
-  if chat[counter]==1 or chat[counter]==3 then
-    log("request interpretation rejected: "..reason..(chat.suspended and "; retained without further automatic retries" or "; retry scheduled"))
+  for i,chat in ipairs(chats) do
+    if chat.key==key then return chat,chats,i end
   end
 end
 
-storageTurns=makeStorageTurns({sameScope=sameScope,authority=authority,setMode=setMode,ownerHolds=ownerHoldsMovement,
-  sequence=messageSequence})
-
-function on_decision(key, choice, details)
+function on_decision(key,choice,details)
   if key:match("^agent:") then
-    local original=key:gsub("^agent:","intent:")
-    local chats=memory.get("pending_chats") or {}
-    for i,chat in ipairs(chats) do
-      if chat.key==original then
-        if type(details)=="table" and details.action=="execute" then
-          -- Stop affects work, not conversation. A late answer can still be
-          -- delivered, but an unaccepted older action must not resume work.
-          if not READ_ONLY_CHOICES[details.choice] and heldByStop(chat) then
-            say("I'm staying put. Ask again when you want me to resume work.",chat.key)
-            table.remove(chats,i)
-            memory.set("pending_chats",chats)
-            return
-          end
-          chat.stage="action"
-          memory.set("pending_chats",chats)
-          return on_decision(original,details.choice,details.arguments)
-        end
-        say(type(details)=="table" and details.text or "I couldn't answer just now. Try me again in a moment.",chat.key)
-        table.remove(chats,i)
-        memory.set("pending_chats",chats)
-        return
-      end
-    end
-    return
-  end
-  if choice=="designate_storage" then choice="use_chest" end
-  local rejected=type(details)=="table" and details.validation_error or nil
-  local providerError=type(details)=="table" and details.provider_error or nil
-  if settlement.roadDecision(key, choice) then return end
-
-  if (key:match("^intent:") or key=="intent") and choice~="" and not INTENTS[choice] then
-    log("unsupported intent result; retaining message for retry")
-    rejected="the selected action is not offered: "..choice
-    choice=""
-  end
-  if key:match("^homestead_plan:") then
-    local plan = memory.get("homestead_plan")
-    if plan and plan.key == key then
-      if choice == "" then plan.error = "background model request failed" else plan.choice = choice end
-      memory.set("homestead_plan", plan)
-    end
-    return
-  end
-  local chat
-  if key:match("^intent:") then
-    local chats = memory.get("pending_chats") or {}
-    for i, value in ipairs(chats) do
-      if value.key == key then
-        chat = value
-        chat.missingOutputs=chat.argumentChoice and true or nil
-        local text=(chat.text or ""):lower()
-        local looked=chat.observed and chat.observed.look
-        if choice=="use_chest" and (not chat.category or not (looked and looked.block and looked.block:find("chest",1,true)) or
-            (type(details)=="table" and type(details.items)=="table" and #details.items>0)) then
-          rejected="storage designation needs a captured existing chest AND an explicit category, without crafting outputs; supplying items uses craft_items"
-          choice=""
-        end
-        if choice=="craft_items" and chestPlacementRequested(chat,choice) then
-          rejected="the player requested physical chest placement, not crafting-only delivery; use place_chests"
-          choice=""
-        end
-        if (choice=="build_house" or choice=="build_storage" or choice=="build_farm") and not constructionRequested(chat,choice) then
-          rejected="building actions add a physical structure; no structure was requested, so return the actual requested operation and arguments"
-          choice=""
-        end
-        if choice=="build_house" and not text:match("%f[%a]house%f[%A]") and not text:match("%f[%a]home%f[%A]") and
-            (text:match("%f[%a]storage%f[%A]") or text:match("%f[%a]warehouse%f[%A]") or text:match("%f[%a]storeroom%f[%A]")) then
-          log("building type correction: requested storage uses the storage builder, not the original house")
-          choice="build_storage"
-        end
-        if not movementActionAllowed(chat,choice) then
-          log("movement action does not match the human request; retaining it for correction")
-          rejected="the movement action contradicts the original request"
-          choice=""
-        end
-
-        if choice=="plant_sugar_cane" and not plantingActionAllowed(chat) then
-          rejected="the request did not ask to plant cane; harvesting or tending the existing farm uses maintain_base"
-          choice=""
-        end
-        if miningSubstituted(chat,choice,details) then
-          rejected=EXTRACTION_REQUIRED
-          choice=""
-        end
-        if choice=="mine_ore" then
-          local error,missing
-          if explicitFactSave(chat) then error="the human asked to save a fact, not mine a resource; use the memory action"
-          else error,missing=miningArguments(chat,details) end
-          if missing and miningRequested(chat,choice) then
-            chat.argumentChoice,chat.choice,chat.missingOutputs=choice,choice,true
-          end
-          if error then rejected=error; choice="" end
-        end
-        local siteError=namedSiteError(chat,choice,details)
-        if siteError then rejected=siteError; choice="" end
-
-        if choice=="gather_wood" and not woodGatheringAllowed(chat) then
-          rejected="gather_wood collects only shared logs from trees; it cannot gather another requested resource"
-          choice=""
-        end
-        if (choice=="learn_craft_skill" or choice=="run_craft_skill" or choice=="list_craft_skills") and not routineActionAllowed(chat,choice) then
-          log("routine action does not match the human request; retaining it for correction")
-          rejected="no named routine was requested; ordinary item production uses craft_items"
-          choice=""
-        end
-        if (choice=="craft_items" or choice=="learn_craft_skill" or choice=="place_chests") and type(details)=="table" and
-            ((details.malformed or 0)>0 or type(details.items)~="table" or #details.items==0) then
-          chat.missingOutputs=true
-          chat.choice=choice
-          rejected="requested outputs must be item/count entries in items, not text in name"
-          choice=""
-        end
-
-        if choice ~= "" then table.remove(chats, i)
-        else value.at = tick end
-        break
-      end
-    end
-    memory.set("pending_chats", chats)
+    local chat,chats,i=pendingChat((key:gsub("^agent:","intent:")))
     if not chat then return end
-    speaker = chat.senderId
-    for _, player in ipairs(players) do if player.name == chat.sender then speaker = player.id; break end end
-    memory.set("decision_speaker", speaker)
-    memory.set("storage_designation", chat.category)
-  elseif key ~= "intent" then return end
-  if choice == "" then
-    if chat then rejectInterpretation(chat,rejected or providerError or "the decision request did not return an interpretation",rejected~=nil) end
+    say(type(details)=="table" and details.text or "I couldn't answer just now. Try me again in a moment.",chat.key)
+    table.remove(chats,i)
+    memory.set("pending_chats",chats)
     return
   end
-  if not READ_ONLY_CHOICES[choice] then
-    local level=authority()
-    if level=="none" or (level=="delegate" and OWNER_ONLY_CHOICES[choice]) then
-      local owner=botOwner()
-      log("declined "..choice.." from "..(chat and chat.sender or "unknown")..": "..level.." authority")
-      if OWNER_ONLY_CHOICES[choice] then
-        say("Only "..(owner or "my owner").." can change that.")
-      else
-        say((chat and chat.sender..", " or "").."I take tasks from "..(owner or "my owner")..
-          " and the players they allow. I'm happy to chat or answer questions.")
-      end
-      return
+  if settlement.roadDecision(key,choice) then return end
+  if key:match("^homestead_plan:") then
+    local plan=memory.get("homestead_plan")
+    if plan and plan.key==key then
+      if choice=="" then plan.error="background model request failed" else plan.choice=choice end
+      memory.set("homestead_plan",plan)
     end
   end
-  if choice=="grant_commands" or choice=="revoke_commands" then
-    if not chat or not delegationRequested(chat) then
-      say("I didn't change who can give me orders.");return
-    end
-    local name=type(details)=="table" and type(details.name)=="string" and details.name or ""
-    if not ownership or name=="" then say("Which player do you mean?"); return end
-    local ok,message,target,pending=ownership.change(choice=="grant_commands" and "grant" or "revoke",name)
-    local route=memory.get("movement_request")
-    if ok and choice=="revoke_commands" and target~="" and route and route.actor==target and mode~="idle" then
-      tasks.cancel()
-      setMode("idle","resuming work after a removed player's movement request")
-    end
-    -- A pending change is answered by native code once it is durably saved.
-    if not pending then say(message) end
+end
+
+function on_agent_action(key,choice,details)
+  local chat,chats=pendingChat((key:gsub("^agent:","intent:")))
+  if not chat then say("The original request is no longer pending."); return end
+  if chat.actionHandled then say("I already handled the action for this message."); return end
+  chat.actionHandled=true
+  memory.set("pending_chats",chats)
+  if not INTENTS[choice] then say("That game action is unavailable."); return end
+  if not READ_ONLY_CHOICES[choice] and heldByStop(chat) then
+    say("I'm staying put. Ask again when you want me to resume work."); return
+  end
+  speaker=chat.senderId
+  memory.set("decision_speaker",speaker)
+  memory.set("storage_designation",chat.category)
+  if choice=="stay" or choice=="cancel_food_consolidation" then
+    storageTurns.interrupt(chat,choice=="stay" and "stop" or "cancel")
     return
   end
   if chat then chat.choice=choice end
@@ -4038,20 +3532,17 @@ function on_decision(key, choice, details)
     local gaps=memory.get("capability_requests") or {}
     local duplicate=false
     local text=requestText(chat)
-    local mining=miningRequested(chat)
     for _,gap in ipairs(gaps) do
       if gap.sender==chat.sender and gap.text:lower()==text:lower() and gap.status=="missing" then duplicate=true end
     end
     if not duplicate then
       if #gaps>=16 then table.remove(gaps,1) end
       gaps[#gaps+1]={id=chat.key,sender=chat.sender,text=text,status="missing",tick=tick,actor=chat.actor,recipient=chat.recipient,
-        capability=mining and "mining" or nil,continues=chat.continues}
+        continues=chat.continues}
       memory.set("capability_requests",gaps)
       log("capability gap requested by "..chat.sender..": "..text)
     end
-    say(mining and (chat.sender..", I can gather safely exposed ore at a known mine, but I can't tunnel or explore for new deep ore yet. "..
-      "I've kept the part I can't do as a mining request, rather than treating it as smelting.") or
-      (chat.sender..", I don't know how to do that yet."))
+    say(chat.sender..", I don't know how to do that yet.")
     return
   end
   if choice=="prepare_survival" then
@@ -4061,7 +3552,8 @@ function on_decision(key, choice, details)
     return
   end
   if choice=="mine_ore" then
-    if not chat or type(details)~="table" or type(details.mining)~="table" then log("mining action has no validated request context"); return end
+    local error= miningArguments(details)
+    if error then askClarification(chat,error); return end
     if chat.targetError then askClarification(chat,chat.targetError); return end
     local target,locationSource,question,discover
     local named=type(details.name)=="string" and details.name~=""
@@ -4265,11 +3757,6 @@ function on_decision(key, choice, details)
     return
   end
   log("intent: " .. choice)
-  if ownerHoldsMovement() and (choice=="maintain_base" or choice=="build_house" or choice=="build_farm" or
-      choice=="gather_wood" or choice=="follow" or choice=="come" or choice=="stay") then
-    say("I'm keeping to "..(botOwner() or "my owner").."'s instruction for now.")
-    return
-  end
   local requestedBy = memory.get("decision_speaker") or speaker
   local p = requestedBy and findPlayer(requestedBy)
   speaker = requestedBy
@@ -4436,18 +3923,6 @@ function update()
   survival.poll()
   if firstUpdate then
     firstUpdate = false
-    -- Reconsider only unaccepted inputs rejected by a validator that no longer
-    -- applies. Other suspended inputs and every accepted deadline stay intact.
-    local chats=memory.get("pending_chats") or {}
-    local repaired=false
-    for _,chat in ipairs(chats) do
-      if chat.suspended and chat.validationError==EXTRACTION_REQUIRED and not miningRequested(chat,"craft_items") then
-        chat.suspended,chat.invalidAnswers,chat.validationError,chat.failureNotice=nil,nil,nil,nil
-        chat.retryAt=tick
-        repaired=true
-      end
-    end
-    if repaired then memory.set("pending_chats",chats) end
     pasture.stopHolding()
     if memory.get("job") == "homestead" and mode ~= "idle" then setMode("idle", "maintaining the shared base") end
     local requests = memory.get("requests") or {}
@@ -4481,23 +3956,22 @@ function update()
       memory.set("__transfer",receipt)
     end
   end
-  local chats = memory.get("pending_chats") or {}
-  local changed = false
-  local retryChats={}
-  for _, chat in ipairs(chats) do
-    local received=chat.receivedAt or chat.at
-    if received>tick then received=tick; chat.receivedAt=tick; changed=true end
-    if not chat.suspended and ((chat.retryAt and chat.retryAt<=tick) or (not chat.retryAt and (chat.at>tick or tick-chat.at>=600))) then
-      retryChats[#retryChats+1]=chat
-      chat.at, changed = tick, true
-      chat.retryAt=nil
+  local chats=memory.get("pending_chats") or {}
+  local changed=false
+  for i=#chats,1,-1 do
+    local chat=chats[i]
+    if chat.submitted and not agentPending(chat.key:gsub("^intent:","agent:")) then
+      table.remove(chats,i)
+      changed=true
+    elseif not chat.submitted and not chat.suspended and chat.retryAt and not chat.validationError and
+        (chat.retryAt<=tick or chat.at>tick) and not chat.actionHandled then
+      if queueChatAgent(chat) then chat.submitted,chat.retryAt=true,nil else chat.retryAt=tick+20 end
+      changed=true
     end
   end
-  if changed then memory.set("pending_chats", chats) end
-  for _,chat in ipairs(retryChats) do queueChatAgent(chat) end
+  if changed then memory.set("pending_chats",chats) end
   local transfer=memory.get("__transfer")
   local canWork=(not transfer or not transfer.retryAt or transfer.retryAt<=tick) and not trading.recoveryWaiting()
-  parkUnauthorizedRequests()
   local nextRequest=not tasks.current() and mode=="idle" and (checkpointRequest() or readyRequest())
   if canWork and tasks.interrupted() then
     if tasks.current()=="request" then

@@ -67,6 +67,9 @@ type
     inChat: bool
     agentEvidence: string
     agentQueuedAt: int64
+    actionCalls: seq[ToolRequest]
+    actionMessages: seq[string]
+    handlingAction: bool
     decisionChats: Table[string, Event]
     remoteLease: string
     invHash, dropsHash, playersHash: Hash
@@ -388,6 +391,9 @@ proc luaSay(L: PState): cint {.cdecl.} =
           break
     if not matched: raise newException(ValueError,"the pending chat reply context is unavailable")
   let text=L.toString(1)
+  if cur.handlingAction and recipient==cur.activeChat.recipient:
+    cur.actionMessages.add text
+    return 0
   if cur.agentEvidence!="" and cur.inChat and recipient==cur.activeChat.recipient:
     try: folks.rememberAgentTools(cur.name,recipient,cur.agentEvidence,text,cur.agentQueuedAt)
     except CatchableError: discard
@@ -457,11 +463,10 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
   let key = L.toString(1)
   let intent = L.toString(2)
   let hint = L.toString(3)
-  let access = L.toString(5)
   L.pushbool(false)
   if not intent.startsWith("intent:") or key != intent.replace("intent:", "agent:") or
       key.len > 128 or hint.len > 4096 or key in cur.pending or cur.pending.len >= 16 or
-      L.kind(4)!=TTABLE or access notin ["","remember","forget"]:
+      L.kind(4)!=TTABLE:
     return 1
   let offered = $L.toJson(4)
   if offered.len>16_384: return 1
@@ -470,12 +475,14 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
   for chat in chats:
     if chat{"key"}.getStr != intent: continue
     let message=chat{"text"}.getStr
+    let actor=chat{"actor"}.getStr
     if message.len>4096: return 1
     let observed=chat{"observed"}
     try:
       folks.reply(cur.name, hint, message, includeStatus = false,
-        recipient = chat{"recipient"}.getStr, actor = chat{"actor"}.getStr,
-        memoryAccess = access, speakerAt = (if observed.isNil or observed.kind!=JObject: "" else: $observed),
+        recipient = chat{"recipient"}.getStr, actor = actor,
+        canEditMemory = ownership.validUuid(actor),
+        speakerAt = (if observed.isNil or observed.kind!=JObject: "" else: $observed),
         speaker = chat{"sender"}.getStr, displayName = cur.memory{"display_name"}.getStr,
         storageKey = key, agentActions = (if offered == "[]": "{}" else: offered))
     except CatchableError:
@@ -487,6 +494,10 @@ proc luaAgentTurn(L: PState): cint {.cdecl.} =
     L.pop()
     L.pushbool(true)
     break
+  1
+
+proc luaAgentPending(L: PState): cint {.cdecl.} =
+  L.pushbool(L.toString(1) in cur.pending)
   1
 
 proc luaRecallLocation(L: PState): cint {.cdecl.} =
@@ -1049,6 +1060,7 @@ proc registerApi(L: PState) =
   L.register("notifyRequester", luaNotifyRequester)
   L.register("reply", luaReply)
   L.register("agentTurn", luaAgentTurn)
+  L.register("agentPending", luaAgentPending)
   L.register("recallLocation", luaRecallLocation)
   L.register("log", luaLog)
   L.register("status", luaStatus)
@@ -1611,12 +1623,19 @@ proc observationReply(request: ToolRequest, value: JsonNode) =
   else: chattools.respond(request, value)
 
 proc processChatTools() =
-  ## Dispatch bounded read requests without touching Lua jobs or player actions.
+  ## Bind actions to their live chat and dispatch bounded world reads.
   for request in chattools.poll():
     if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
     try:
       if request.folk notin folkByName: raise newException(ValueError,"the bot is no longer in this world")
       let folk=folkByName[request.folk]
+      if request.name=="game_action":
+        if request.turnKey notin folk.pending or not folk.decisionChats.hasKey(request.turnKey):
+          raise newException(ValueError,"the original request is no longer pending")
+        if not ownership.validUuid(folk.decisionChats[request.turnKey].actor):
+          raise newException(ValueError,"the requesting player could not be identified")
+        folk.actionCalls.add request
+        continue
       if world==nil or folk.slot==0: raise newException(ValueError,"a current world snapshot is unavailable")
       var inventory=newJArray()
       for i in 0..<InventorySize:
@@ -1628,7 +1647,7 @@ proc processChatTools() =
       if observation.queries.len==0: chattools.respond(request,finishObservation(observation,tickNow))
       else: chatObservations.add observation
     except CatchableError as error:
-      log("chat read tool failed: " & error.msg & "\n" & error.getStackTrace())
+      log("chat tool failed: " & error.msg & "\n" & error.getStackTrace())
       chattools.respond(request,%*{"ok":false,"complete":false,"error":error.msg})
   var dispatched=0
   var remaining: seq[Observation]
@@ -2234,6 +2253,30 @@ proc runFolk(folk: Folk, playerCount: int) =
         L.pushinteger(e.queryId)
         L.pushResults(e.results)
         discard folk.callGlobal("on_query", 2)
+  for request in move(folk.actionCalls):
+    if request.generation!=generation or getMonoTime().ticks>=request.deadline: continue
+    let details=parseBoundedJson(request.arguments,4096,8,512)
+    if request.turnKey notin folk.pending or not folk.decisionChats.hasKey(request.turnKey) or
+        not L.prepare("on_agent_action"):
+      chattools.respond(request,%*{"ok":false,"error":"the original request is no longer pending"})
+      continue
+    folk.activeChat=folk.decisionChats[request.turnKey]
+    folk.inChat=true
+    folk.handlingAction=true
+    folk.actionMessages.setLen(0)
+    let before=folk.memory{"request_sequence"}.getInt
+    L.pushstring(request.turnKey)
+    L.pushstring(details{"choice"}.getStr)
+    L.pushJson(details{"arguments"})
+    let ok=folk.callGlobal("on_agent_action",3)
+    folk.handlingAction=false
+    folk.inChat=false
+    let after=folk.memory{"request_sequence"}.getInt
+    let receipt = %*{"ok":ok,"policy_reply":folk.actionMessages.join(" ")}
+    if after>before: receipt["queued_request_ids"] = %(toSeq(before+1..after))
+    if not ok: receipt["error"] = %"the game could not finish handling the action"
+    chattools.respond(request,receipt)
+    folk.actionMessages.setLen(0)
   profile[3] += (getMonoTime() - t0).inNanoseconds
   let t1 = getMonoTime()
   var ok = true

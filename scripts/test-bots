@@ -15,7 +15,7 @@ mode="${1:-}"; shift || true
 # offline from fixtures; *_live* and model-routing tests belong to `model`.
 unit_tests=(
   test_ownership test_memories test_remote_inbox test_remote_plan test_transfer_receipts
-  test_healthy_tool_custody test_autopilot
+  test_healthy_tool_custody test_autopilot test_companion_agent
 )
 
 usage() { sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 2; }

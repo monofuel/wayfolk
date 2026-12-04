@@ -109,7 +109,7 @@ proc main() =
   step()
   let queued=folks.exportState()["jobs"][^1]
   doAssert queued["actor"].getStr==Alice
-  doAssert queued["memoryAccess"].getStr=="remember"
+  doAssert queued["canEditMemory"].getBool
   let captured = parseJson(queued["speakerAt"].getStr)
   doAssert captured["x"].getFloat == 17.5 and captured["y"].getFloat == 64.0 and captured["z"].getFloat == -3.5
   let memoryKey=evalLua("Probe","memory.get('pending_chats')[1].key")

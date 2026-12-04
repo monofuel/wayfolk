@@ -20,13 +20,12 @@ proc lua(code: string): string =
   result = evalLua("Probe", code)
   doAssert not result.startsWith("error:"), result
 
-proc hear(message, access: string) =
+proc hear(message: string) =
   ## Verify the tool scope assigned to a normal chat without starting inference.
   let before = parseInt(lua("turns or 0"))
   heard(42, "Alice", message, "11111111-1111-1111-1111-111111111111")
   step()
   doAssert parseInt(lua("turns")) == before + 1
-  doAssert lua("lastAccess") == access, message
   let key = lua("lastAgentKey")
   doAssert key.startsWith("agent:"), key
   deliverDecision(Decision(folk: "Probe", key: key,
@@ -46,8 +45,8 @@ discard lua("""
 update=function() end
 decide=function() error('legacy classifier must not run') end
 reply=function() error('agent turn must not open a separate reply') end
-agentTurn=function(key, original, hint, actions, access)
-  lastAgentKey, lastAccess=key,access
+agentTurn=function(key, original, hint, actions)
+  lastAgentKey=key
   turns=(turns or 0)+1
   return true
 end
@@ -56,11 +55,12 @@ end
 for command in ["[Isolated mining rehearsal] Remember that this is our mine entrance.",
     "Please note that the north workshop holds spare tools.",
     "Save the fact that our workshop is at 12 64 10."]:
-  hear(command, "remember")
-hear("Forget the old workshop location.", "forget")
+  hear(command)
+hear("Forget the old workshop location.")
+hear("Can you remember that the meeting point is the west workshop door?")
 
 for ordinary in ["Do you remember that we discussed the mine?", "I remember that old workshop.",
     "Don't remember that detail.", "She said remember that location.",
     "What does 'remember that' mean?", "The sign says \"remember that the mine is dangerous\"."]:
-  hear(ordinary, "")
+  hear(ordinary)
 policy.shutdown()

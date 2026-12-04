@@ -156,17 +156,17 @@ proc nonFinite() =
   let directory = root / "finite-facts"
   createDir(directory)
   for value in ["x=nan y=64 z=0", "NaN NaN NaN", "inf 64 0", "x=1 y=-inf z=1", "x=1e999 y=64 z=1"]:
-    let saved = memories.execute(directory, "Probe", Alice, "Alice", false, "remember", "remember_fact",
+    let saved = memories.execute(directory, "Probe", Alice, "Alice", false, "remember_fact",
       %*{"key": "spot", "value": value, "scope": "shared"}, "remember the spot", "")
     doAssert saved{"location"}.isNil, value
   for at in ["{\"x\":1e999,\"y\":64,\"z\":0}", "{\"x\":1,\"y\":-1e999,\"z\":0}"]:
     try:
-      discard memories.execute(directory, "Probe", Alice, "Alice", false, "remember", "remember_fact",
+      discard memories.execute(directory, "Probe", Alice, "Alice", false, "remember_fact",
         %*{"key": "camp", "value": "camp", "scope": "shared", "here": true}, "remember the camp is here", at)
       doAssert false, "a non-finite speaker position was saved"
     except ValueError:
       discard
-  let saved = memories.execute(directory, "Probe", Alice, "Alice", false, "remember", "remember_fact",
+  let saved = memories.execute(directory, "Probe", Alice, "Alice", false, "remember_fact",
     %*{"key": "spot", "value": "x=-3.5 y=64 z=7.25", "scope": "shared"}, "remember the spot is x=-3.5 y=64 z=7.25", "")
   doAssert saved["location"]["x"].getFloat == -3.5 and saved["location"]["z"].getFloat == 7.25
 

@@ -8,6 +8,7 @@ type
     folk*, name*, arguments*: string
     deadline*: int64
     recipient*: string
+    turnKey*: string
   ToolResult = object
     id, generation: int
     text: string
@@ -82,8 +83,9 @@ proc respond*(request: ToolRequest, value: JsonNode) =
   results.send(ToolResult(id:request.id,generation:request.generation,
     text:if text.len<=MaxToolResultBytes:text else: $(%*{"ok":false,"error":"observation exceeds result size limit"})))
 
-proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0, recipient = ""): JsonNode =
-  ## Wait off the game thread for a read tool, with a fixed deadline.
+proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: int64 = 0,
+    recipient = "", turnKey = ""): JsonNode =
+  ## Wait off the game thread for a tool receipt, with a fixed deadline.
   ## `include_containers` selects the model's storage view; the game's complete
   ## observation and developer inspection format are unchanged.
   if arguments.len>4096: return %*{"ok":false,"error":"tool arguments exceed size limit"}
@@ -100,7 +102,7 @@ proc observe*(folk, name, arguments: string, generation: int, exchangeDeadline: 
       queryArguments= $input
   inc sequence
   let deadline=getMonoTime().ticks+MaxToolWaitMs.int64*1_000_000
-  let request=ToolRequest(id:sequence,folk:folk,name:name,arguments:queryArguments,generation:generation,recipient:recipient,
+  let request=ToolRequest(id:sequence,folk:folk,name:name,arguments:queryArguments,generation:generation,recipient:recipient,turnKey:turnKey,
     deadline:if exchangeDeadline>0:min(deadline,exchangeDeadline) else:deadline)
   requests.send(request)
   while getMonoTime().ticks<request.deadline:

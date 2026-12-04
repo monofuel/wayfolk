@@ -4,24 +4,7 @@ function makeStorageTurns(api)
     error("obsolete companion chat policy: install the matching four-file Lua bundle with this native build")
   end
   local turns={}
-  local function words(text)
-    return (text:lower():gsub("[%s%p]+$",""):gsub("^%s+",""):gsub("%s+"," "))
-  end
-  function turns.control(text)
-    text=words(text)
-    if text=="stop" or text=="stay" or text=="please stop" or text=="stop working" or text=="stay here" then return "stop" end
-    if text=="cancel food consolidation" or text=="cancel the food consolidation" or text=="cancel that storage job" then return "cancel" end
-  end
-
-  local function close(chat)
-    local chats=memory.get("pending_chats") or {}
-    for i,record in ipairs(chats) do
-      if record.key==chat.key then table.remove(chats,i);memory.set("pending_chats",chats);return end
-    end
-  end
-
   local function stopWork(chat)
-    if api.ownerHolds() then say("I'm keeping to my owner's instruction for now.",chat.key);return false end
     tasks.cancel()
     for _,key in ipairs({"job","background_job","active_chore","movement_blocker","movement_attempts","movement_retry"}) do
       memory.set(key,nil)
@@ -57,28 +40,14 @@ function makeStorageTurns(api)
       if turns.recovering(request) and (request.retryAt or 0)<=tick then return request end
     end
   end
-  function turns.running(requests)
-    local job=memory.get("__job")
-    local id=tasks.current()=="request" and job and job.kind=="request" and job.payload and job.payload.id
-    if not id then return end
-    for _,request in ipairs(requests) do
-      -- Authority can disappear before its durable acknowledgement. Drop the
-      -- normal executor now; a parked checkpoint may only settle and return.
-      if request.id==id and active(request) and api.authority(request.actor)=="none" then
-        tasks.cancel();return
-      end
-    end
-    return id
-  end
   function turns.interrupt(chat,action)
     local stop,cancel=action=="stop",action=="cancel"
     if stop or cancel then
       local proposals=memory.get("storage_proposals") or {}
       local requests=memory.get("requests") or {}
-      local owner=api.authority(chat.actor)=="owner"
-      local function controls(record) return api.sameScope(record,chat) or owner and stop end
+      local function controls(record) return api.sameScope(record,chat) end
       do
-        if stop and not stopWork(chat) then close(chat);return true end
+        if stop and not stopWork(chat) then return true end
         for i=#proposals,1,-1 do if controls(proposals[i]) then table.remove(proposals,i) end end
         memory.set("storage_proposals",proposals)
 
@@ -99,7 +68,7 @@ function makeStorageTurns(api)
           say(custody and "I stopped consolidating. I'll try to return any borrowed food to its original slot when I can work again."
             or "Food consolidation is cancelled.",chat.key)
         end
-        close(chat);return true
+        return true
       end
     end
   end

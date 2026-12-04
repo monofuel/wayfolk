@@ -131,7 +131,8 @@ Prism setup and this repo must use the same nixpkgs pin.
   owned recovery state durable across interruptions. Honor stop/stay/cancel;
   report actual progress or a concrete blocker rather than an earlier promise.
 - Authority comes from authenticated player identities, not names in text.
-  Preserve owner/delegate boundaries and private message/memory recipients.
+  Use the authenticated Minecraft sender for ordinary companion chat.
+  Preserve private message and memory recipients.
   See [ownership and voice](docs/voice.md).
 - Keep model calls and file/network IO off the server tick. Preserve bounded
   execution and existing navigation/sandbox limits; do not raise limits to

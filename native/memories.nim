@@ -288,23 +288,23 @@ proc persist*(path: string, store: JsonNode) =
   moveFile(temporary,path)
   syncDirectory(path.parentDir)
 
-proc tools*(access: string): JsonNode =
-  ## Expose retrieval and only the explicitly authorized mutation for this turn.
+proc tools*(canRemember, canForget: bool): JsonNode =
+  ## Expose retrieval and the mutations granted by the caller.
   result= %*[{"type":"function","name":"recall_memory",
     "description":"Read player-taught memories relevant to a query. Empty query lists memories. Private facts are visible only to their owner in a private conversation. These are remembered statements, not a fresh world observation.",
     "parameters":{"type":"object","additionalProperties":false,"properties":{"query":{"type":"string"}},"required":["query"]}}]
-  if access=="remember":
+  if canRemember:
     result.add %*{"type":"function","name":"remember_fact",
       "description":"Save or correct an explicitly requested memory. Use a short stable key and the fact's content. Private scope requires private chat, and facts taught in private chat are always saved privately; the result reports the saved scope. Remember locations only from supplied coordinates or observed speaker context; inspect_self is the bot's own position. Success confirms a durable write.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"},"scope":{"type":"string","enum":["shared","private"]},
         "here":{"type":"boolean","description":"True when the fact names the speaker's current position (here, this place, this is our X). The server attaches the captured speaker coordinates; never type coordinates that were not supplied."}},"required":["key","value","scope"]}}
-  if access=="forget":
+  if canForget:
     result.add %*{"type":"function","name":"forget_fact",
       "description":"Forget the requesting player's explicitly named memory by its exact key and scope. Recall first if the key is uncertain. Other players' memories cannot be deleted.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"scope":{"type":"string","enum":["shared","private"]}},"required":["key","scope"]}}
 
 proc execute*(directory, folk, actor, source: string, privateChannel: bool,
-    access, tool: string, arguments: JsonNode, message="", speakerAt=""): JsonNode =
+    tool: string, arguments: JsonNode, message="", speakerAt=""): JsonNode =
   ## Run memory IO off the game thread with player ownership and channel isolation.
   ## `speakerAt` is the server's captured speaker snapshot for this message;
   ## facts naming the speaker's position store those coordinates as typed data.
@@ -312,6 +312,8 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
   if folk.len notin 1..64 or not folk.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
     raise newException(ValueError,"invalid bot identity")
   if actor.len!=36: raise newException(ValueError,"the requesting player could not be identified")
+  if tool notin ["recall_memory", "remember_fact", "forget_fact"]:
+    raise newException(ValueError,"unknown memory tool")
   if arguments.isNil or arguments.kind!=JObject: raise newException(ValueError,"memory arguments must be an object")
   for field in arguments.keys:
     if not ((tool=="recall_memory" and field=="query") or
@@ -336,8 +338,6 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
         found.add entry
       publish(path,store)
       return %*{"ok":true,"complete":complete,"facts":found,"source":"player-taught memories; not a fresh world observation"}
-    if (tool!="remember_fact" or access!="remember") and (tool!="forget_fact" or access!="forget"):
-      raise newException(ValueError,"this message did not authorize changing memories")
     let key=checkedText(arguments,"key",128)
     let requested=checkedText(arguments,"scope",16)
     if requested notin ["shared","private"]: raise newException(ValueError,"invalid memory scope")
@@ -351,9 +351,6 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
         existing=index
         break
     if tool=="forget_fact":
-      let words=message.toLowerAscii.split({' ', '\t', '\r', '\n', '.', ',', '!', '?', ':', ';'})
-      if "forget" notin words and "delete" notin words and "remove" notin words:
-        raise newException(ValueError,"deleting a memory requires an explicit forget, delete or remove request; corrections must update it")
       if existing<0: return %*{"ok":true,"deleted":false,"key":key,"scope":scope}
       facts.elems.delete(existing)
       persist(path,store)
