@@ -114,21 +114,8 @@ end
 
 -- Local path planning over the 9x5x9 block view around the feet.
 
-local PLANTS = {"grass", "fern", "flower", "tulip", "orchid", "allium",
-  "bluet", "daisy", "poppy", "dandelion", "sapling", "vine", "bush",
-  "wheat", "carrots", "potatoes", "beetroots", "_stem"}
-
 -- Can a body move through a block with this name? Air, thin snow, small plants.
-function passableName(n)
-  if n == nil then return false end
-  if n == "air" or n == "snow" or n == "torch" or n == "wall_torch" or n=="sugar_cane" or
-      n:match("_sign$") or n:find("_door", 1, true) then return true end
-  if n:find("leaves", 1, true) or n == "grass_block" then return false end
-  for _, p in ipairs(PLANTS) do
-    if n:find(p, 1, true) then return true end
-  end
-  return false
-end
+passableName=nativePassableBody
 
 function passable(dx, dy, dz)
   return passableName(blocks.name(dx, dy, dz))
@@ -4395,30 +4382,17 @@ function mining.inDomain(target,x,y,z)
 end
 
 local EXPLORE_DIRS={{1,0},{-1,0},{0,1},{0,-1}}
-local UNSAFE_SUPPORT={farmland=true,magma_block=true,campfire=true,soul_campfire=true,cactus=true,
-  pointed_dripstone=true,powder_snow=true,scaffolding=true}
-
-local function harmfulName(name)
-  return name~=nil and (FLUID_NAMES[name] or name:find("lava",1,true)~=nil or name:find("fire",1,true)~=nil or
-    name=="magma_block" or name=="powder_snow" or name=="cactus" or name=="sweet_berry_bush" or
-    name=="wither_rose" or name=="pointed_dripstone")
-end
+local harmfulName=nativeTerrainHazard
 
 local function bodyClear(site,x,y,z)
-  if not inside(site,x,y,z) then return false end
-  local name=site:get(x,y,z)
-  if openCell(name) then return true end
-  return passableName(name) and not harmfulName(name) and not name:find("door",1,true)
+  return inside(site,x,y,z) and nativeClearBody(site:get(x,y,z))
 end
 
 -- Whether an observed cell is a dry supported standing cell. Unscanned cells,
 -- fluids, fire, farmland, containers and fence-like supports never qualify.
 function mining.standable(site,x,y,z)
   if not inside(site,x,y-1,z) or not bodyClear(site,x,y,z) or not bodyClear(site,x,y+1,z) then return false end
-  local support=site:get(x,y-1,z)
-  if openCell(support) or passableName(support) or harmfulName(support) or UNSAFE_SUPPORT[support] or
-      support:match("_fence$") or support:match("_wall$") or support:match("_fence_gate$") or support:match("_bed$") or
-      support:find("chest",1,true) or support:find("barrel",1,true) or support:find("shulker",1,true) then return false end
+  if not nativeClearSupport(site:get(x,y-1,z)) then return false end
   for _,d in ipairs(MINING_NEIGHBORS) do
     if harmfulName(site:get(x+d[1],y+d[2],z+d[3])) or harmfulName(site:get(x+d[1],y+1+d[2],z+d[3])) then return false end
   end

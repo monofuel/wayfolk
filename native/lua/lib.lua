@@ -926,16 +926,7 @@ function treeHarvest.stands(tree, from)
   local y=math.floor(from.y+.05)
   local site=Site.new()
   if not site:scan(x-3,y-5,z-3,x+3,y+5,z+3) then return {} end
-  local spots={}
-  for dx=-2,2 do for dz=-2,2 do for dy=-3,3 do
-    local sx,sy,sz=x+dx,y+dy,z+dz
-    if not treeHarvest.nearRoots(tree,sx,sz,0) and mining.standable(site,sx,sy,sz) then
-      spots[#spots+1]={x=sx+.5,y=sy,z=sz+.5,
-        score=(sx+.5-from.x)^2+(sy-from.y)^2+(sz+.5-from.z)^2}
-    end
-  end end end
-  table.sort(spots,function(a,b) return a.score<b.score end)
-  return spots
+  return nativeTreeStands(tree,from,site.bounds,site.cells)
 end
 
 -- A recipe hand cut must start within supported reach of the whole trunk.

@@ -1,9 +1,9 @@
 ## Adapt Minecraft observations from Lua tables to shared Nim skill decisions.
 
 import
-  std/[json, options, sets, tables],
+  std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, lua53, lua_values, tree_skills
+  crafting_skills, lua53, lua_values, terrain_skills, tree_skills
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -100,6 +100,50 @@ proc luaTreeLift(L: PState): cint {.cdecl.} =
     lift = treeLift(x, L.toInt(3).int, z, L.numberField(2, "x"), L.numberField(2, "y"),
       L.numberField(2, "z"), L.toNumber(5), L.toNumber(6), L.toInt(4).int)
   if lift.isSome: L.pushinteger(lift.get) else: L.pushnil()
+  1
+
+proc readBox(L: PState, bounds, blocks: cint): ObservedBox =
+  ## Decode the sparse survey with its established loaded bounds.
+  var corners: array[6, int]
+  for index in 0..<corners.len:
+    discard L.geti(bounds, index + 1)
+    corners[index] = L.toInt(-1).int
+    L.pop()
+  result.low = (corners[0], corners[1], corners[2])
+  result.high = (corners[3], corners[4], corners[5])
+  L.pushnil()
+  while L.next(blocks) != 0:
+    let key = L.toString(-2).split(',')
+    if key.len != 3: raise newException(ValueError, "invalid observed block coordinate")
+    let cell: TerrainCell = (parseInt(key[0]), parseInt(key[1]), parseInt(key[2]))
+    result.blocks[cell] = L.toString(-1)
+    L.pop()
+
+proc luaTreeStands(L: PState): cint {.cdecl.} =
+  ## Return safe standing positions from the visible block survey.
+  let feet = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
+  let candidates = treeStands(L.readBox(3, 4), L.readCrown(1), feet)
+  L.pushJson(fromJson(toJson(candidates), JsonNode))
+  1
+
+proc luaPassableBody(L: PState): cint {.cdecl.} =
+  ## Test the observed block name for ordinary movement.
+  L.pushbool(passableBody(L.toString(1)))
+  1
+
+proc luaHazardous(L: PState): cint {.cdecl.} =
+  ## Test whether the observed block is a survival hazard.
+  L.pushbool(hazardous(L.toString(1)))
+  1
+
+proc luaClearBody(L: PState): cint {.cdecl.} =
+  ## Test if a cell from a successful scan can contain a standing actor.
+  L.pushbool(clearBody(L.toString(1)))
+  1
+
+proc luaClearSupport(L: PState): cint {.cdecl.} =
+  ## Test whether a cell offers dry, stable support.
+  L.pushbool(clearSupport(L.toString(1)))
   1
 
 proc readConstraint(L: PState, idx: cint, visiting: var HashSet[pointer]): IngredientConstraint =
@@ -215,6 +259,11 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
   L.register("nativeTreeLift", luaTreeLift)
+  L.register("nativeTreeStands", luaTreeStands)
+  L.register("nativePassableBody", luaPassableBody)
+  L.register("nativeTerrainHazard", luaHazardous)
+  L.register("nativeClearBody", luaClearBody)
+  L.register("nativeClearSupport", luaClearSupport)
   L.register("nativeCraftIngredients", luaCraftIngredients)
   L.register("nativeCraftPlan", luaCraftPlan)
   L.register("nativeChooseRecipe", luaChooseRecipe)

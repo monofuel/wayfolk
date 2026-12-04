@@ -1,0 +1,81 @@
+## Validate observed standing space for survival skills.
+
+import
+  std/[algorithm, math, strutils, tables],
+  tree_skills
+
+type
+  TerrainCell* = tuple[x, y, z: int]
+  ObservedBox* = object
+    low*, high*: TerrainCell
+    blocks*: Table[TerrainCell, string]
+  Feet* = object
+    x*, y*, z*: float
+  TreeStand* = object
+    x*, z*, score*: float
+    y*: int
+
+const
+  Plants = ["grass", "fern", "flower", "tulip", "orchid", "allium",
+    "bluet", "daisy", "poppy", "dandelion", "sapling", "vine", "bush",
+    "wheat", "carrots", "potatoes", "beetroots", "_stem"]
+  UnsafeSupports = ["farmland", "magma_block", "campfire", "soul_campfire",
+    "cactus", "pointed_dripstone", "powder_snow", "scaffolding"]
+  Neighbours* = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
+
+proc passableBody*(name: string): bool =
+  ## Recognize space through which ordinary movement can pass.
+  if name in ["air", "snow", "torch", "wall_torch", "sugar_cane"] or
+      name.endsWith("_sign") or "_door" in name:
+    return true
+  if name == "grass_block" or "leaves" in name: return false
+  for plant in Plants:
+    if plant in name: return true
+
+proc hazardous*(name: string): bool =
+  ## Reject known fluids, hot blocks and blocks that hurt on contact.
+  name in ["water", "flowing_water", "bubble_column", "magma_block", "powder_snow", "cactus",
+    "sweet_berry_bush", "wither_rose", "pointed_dripstone"] or "lava" in name or "fire" in name
+
+proc openCell(name: string): bool =
+  ## An absent entry inside a successfully read box means air.
+  name in ["", "air", "cave_air"]
+
+proc clearBody*(name: string): bool =
+  ## A naturally open movement cell excludes doors and hazards.
+  name.openCell or (name.passableBody and not name.hazardous and "door" notin name)
+
+proc clearSupport*(name: string): bool =
+  ## Require dry ground the actor can use as a stable standing surface.
+  not name.openCell and not name.passableBody and not name.hazardous and name notin UnsafeSupports and
+    not name.endsWith("_fence") and not name.endsWith("_wall") and not name.endsWith("_fence_gate") and
+    not name.endsWith("_bed") and "chest" notin name and "barrel" notin name and "shulker" notin name
+
+proc standable(survey: ObservedBox, cell: TerrainCell): bool =
+  ## Keep the support, feet and head inside the observation and away from hazards.
+  let (x, y, z) = cell
+  if x notin survey.low.x..survey.high.x or z notin survey.low.z..survey.high.z or
+      y - 1 < survey.low.y or y + 1 > survey.high.y: return false
+  if not survey.blocks.getOrDefault((x, y - 1, z)).clearSupport or
+      not survey.blocks.getOrDefault(cell).clearBody or not survey.blocks.getOrDefault((x, y + 1, z)).clearBody:
+    return false
+  for (dx, dy, dz) in Neighbours:
+    if survey.blocks.getOrDefault((x + dx, y + dy, z + dz)).hazardous or
+        survey.blocks.getOrDefault((x + dx, y + 1 + dy, z + dz)).hazardous: return false
+  true
+
+proc treeStands*(survey: ObservedBox, tree: TreeCrown, current: Feet): seq[TreeStand] =
+  ## Rank actual standing cells near the selected trunk by distance from the actor.
+  let groundY = floor(current.y + 0.05).int
+  for dx in -2..2:
+    for dz in -2..2:
+      for dy in -3..3:
+        let cell: TerrainCell = (tree.base.x + dx, groundY + dy, tree.base.z + dz)
+        if tree.nearRoots(cell.x, cell.z, 0) or not survey.standable(cell): continue
+        let feet = Feet(x: cell.x.float + 0.5, y: cell.y.float, z: cell.z.float + 0.5)
+        let
+          x = feet.x - current.x
+          y = feet.y - current.y
+          z = feet.z - current.z
+        result.add TreeStand(x: feet.x, y: cell.y, z: feet.z, score: x * x + y * y + z * z)
+  result.sort(proc(a, b: TreeStand): int = cmp(a.score, b.score))

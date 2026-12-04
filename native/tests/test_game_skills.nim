@@ -17,6 +17,16 @@ assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=64,z=10,block='spruce_leaves'}) 
 local _, missing = nativeTreeRoots(9,64,9,'spruce_log',{'air',false})
 assert(missing == 'The neighbouring trunk cells could not be observed.')
 assert(nativeTreeLift(tree, {x=9.5,y=64,z=10.5}, 70, 4, 1.62, 4.3) == 1)
+assert(nativePassableBody('snow') and nativePassableBody('grass'))
+assert(not nativePassableBody('grass_block') and not nativePassableBody('spruce_leaves'))
+assert(not nativeClearSupport('chest') and not nativeClearSupport('farmland') and nativeClearSupport('dirt'))
+local stands = nativeTreeStands(tree, {x=9.5,y=64,z=11.5}, {6,59,6,12,69,12}, {
+  ['9,63,11']='dirt', ['9,64,11']='snow', ['8,64,11']='grass_block', ['8,65,11']='fern',
+  ['8,64,8']='dirt', ['11,63,11']='dirt', ['11,64,10']='lava'
+})
+assert(#stands == 2 and stands[1].x == 9.5 and stands[1].y == 64 and stands[1].score == 0)
+assert(stands[2].x == 8.5 and stands[2].y == 65 and stands[2].score == 2)
+assert(math.type(stands[1].y) == 'integer')
 
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}
