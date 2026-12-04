@@ -1,0 +1,100 @@
+## Choose observed sapling sites and schedule recorded replanting.
+
+import
+  std/[algorithm, options, sets, strutils, tables],
+  ../[terrain_skills, tree_skills]
+
+type
+  PlantingDebt* = object
+    state*, species*: string
+    retryAt*: Option[int64]
+    reason*: Option[string]
+
+  PlantingWork* = object
+    due*: seq[int]
+    waiting*: int
+    reason*: Option[string]
+    saplings*: OrderedTable[string, int]
+
+  HorizontalCell* = tuple[x, z: int]
+
+const
+  InitialRetry = 1200'i64
+  MaxRetry = 24_000'i64
+  BuiltSuffixes = ["_planks", "_door", "_stairs", "_slab", "_wall", "_sign", "_bed", "_wood", "_carpet"]
+  BuiltParts = ["_fence", "glass", "bricks", "torch", "lantern", "chest", "barrel", "crafting_table",
+    "furnace", "ladder", "trapdoor", "wool", "concrete", "cobblestone", "polished_", "smooth_", "banner",
+    "rail", "campfire", "anvil", "bookshelf", "hay_block"]
+
+proc saplingItem*(item: string): bool =
+  ## Mangrove propagules have the same planting role as ordinary saplings.
+  item.endsWith("_sapling") or item == "mangrove_propagule"
+
+proc saplingFor*(species: string): string =
+  ## Match the original species when replanting.
+  if species == "mangrove": "mangrove_propagule" else: species & "_sapling"
+
+proc rootSoil*(name: string): bool =
+  ## The existing forest skill recognizes these natural root soils.
+  name in ["grass_block", "dirt", "podzol", "coarse_dirt", "rooted_dirt", "mud", "moss_block"]
+
+proc constructedNearTree*(name: string): bool =
+  ## Treat adjacent construction and stripped logs as evidence against natural felling.
+  if name == "moss_carpet": return false
+  if name.startsWith("stripped_"): return true
+  for suffix in BuiltSuffixes:
+    if name.endsWith(suffix): return true
+  for part in BuiltParts:
+    if part in name: return true
+
+proc replantingWork*(records: openArray[PlantingDebt], tick: int64): PlantingWork =
+  ## Keep original record order and recognize retry times saved under an older tick base.
+  for index, record in records:
+    if record.state notin ["owed", "blocked"]: continue
+    let retry = record.retryAt.get(tick)
+    if retry <= tick or retry - tick > MaxRetry:
+      result.due.add index + 1
+      result.saplings.mgetOrPut(record.species.saplingFor, 0).inc
+    else:
+      inc result.waiting
+      if result.reason.isNone: result.reason = record.reason
+
+proc plantingRetry*(tick: int64, attempts: int): int64 =
+  ## Retain the limit and cadence of the current scheduled replant retry.
+  tick + min(MaxRetry, InitialRetry shl clamp(attempts, 0, 5))
+
+proc plantable(survey: ObservedBox, site: TerrainCell): bool =
+  ## Evaluate the observed ground, crown space and nearby structures before returning a candidate.
+  let (x, y, z) = site
+  let blocks = survey.blocks
+  if not blocks.getOrDefault((x, y - 1, z)).rootSoil or
+      blocks.getOrDefault(site) notin ["", "air", "grass", "fern"]:
+    return false
+  for dy in 1..4:
+    if blocks.getOrDefault((x, y + dy, z)) notin
+        ["", "air", "snow", "grass", "tall_grass", "fern", "large_fern", "dead_bush"]:
+      return false
+  for dx in -1..1:
+    for dz in -1..1:
+      for dy in 0..1:
+        let name = blocks.getOrDefault((x + dx, y + dy, z + dz))
+        if name.endsWith("_log") or name.saplingItem or name.constructedNearTree or
+            name in ["water", "lava", "farmland", "sugar_cane"]:
+          return false
+  true
+
+proc replacementSites*(survey: ObservedBox, stump: TreeCell, radius: int,
+    occupied: HashSet[HorizontalCell]): seq[TreeCell] =
+  ## Rank observed replacement terrain, excluding the current feet and recorded stumps.
+  var candidates: seq[(int, int, int)]
+  for x in stump.x - radius..stump.x + radius:
+    for z in stump.z - radius..stump.z + radius:
+      let distance = (x - stump.x) * (x - stump.x) + (z - stump.z) * (z - stump.z)
+      if distance > 0 and distance <= radius * radius and (x, z) notin occupied:
+        candidates.add (distance, x, z)
+  candidates.sort()
+  for (_, x, z) in candidates:
+    if x - 1 < survey.low.x or x + 1 > survey.high.x or z - 1 < survey.low.z or z + 1 > survey.high.z: continue
+    for y in countdown(stump.y + 1, stump.y - 1):
+      if y - 1 >= survey.low.y and y + 4 <= survey.high.y and survey.plantable((x, y, z)):
+        result.add TreeCell(x: x, y: y, z: z)

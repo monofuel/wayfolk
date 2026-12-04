@@ -4237,34 +4237,12 @@ end
 forestry.maxRecords, forestry.replaceRadius = 32, 4
 forestry.scavengeTicks, forestry.recentTicks = 600, 6000
 
-local TREE_SOIL = {grass_block = true, dirt = true, podzol = true, coarse_dirt = true,
-  rooted_dirt = true, mud = true, moss_block = true}
-local BUILT = {"_planks$", "_door$", "_stairs$", "_slab$", "_fence", "glass", "bricks", "_wall$",
-  "torch", "lantern", "chest", "barrel", "crafting_table", "furnace", "_sign$", "ladder", "trapdoor",
-  "wool", "_bed$", "_wood$", "^stripped_", "concrete", "cobblestone", "polished_", "smooth_",
-  "banner", "_carpet$", "rail", "campfire", "anvil", "bookshelf", "hay_block"}
-local RETRY_TICKS = 1200
-local RETRY_CAP = 24000
-
-local function builtBlock(name)
-  if not name or name == "moss_carpet" then return false end
-  for _, pattern in ipairs(BUILT) do
-    if name:find(pattern) then return true end
-  end
-  return false
-end
-
 function forestry.species(name)
   if not name or name:match("^stripped_") then return nil end
   return name:match("^(.+)_log$")
 end
 
-function forestry.sapling(species)
-  if species == "mangrove" then return "mangrove_propagule" end
-  return species .. "_sapling"
-end
-
-local saplingItem = forestry.isSapling
+forestry.sapling=nativeSaplingFor
 
 local function carriedSaplings()
   return countItem("_sapling$") + countItem("^mangrove_propagule$")
@@ -4284,14 +4262,8 @@ local function unpaid(r)
   return r.state == "owed" or r.state == "blocked"
 end
 
--- Unpaid debt that may be attempted now. Failed attempts back off so a
--- distant or blocked stump is not walked to on every chore.
-local function payable(r)
-  return unpaid(r) and (not r.retryAt or r.retryAt <= tick or r.retryAt - tick > RETRY_CAP)
-end
-
 local function backoff(tries)
-  return tick + math.min(RETRY_CAP, RETRY_TICKS * (1 << math.min(tries or 0, 5)))
+  return nativePlantingRetry(tick,tries or 0)
 end
 
 function forestry.records()
@@ -4330,27 +4302,13 @@ end
 -- Payable saplings by item name. Blocked stumps waiting out a retry delay
 -- are excluded; forestry.debt reports them.
 function forestry.owed()
-  local owed = {}
-  for _, r in ipairs(forestry.records()) do
-    if payable(r) then
-      local item = forestry.sapling(r.species)
-      owed[item] = (owed[item] or 0) + 1
-    end
-  end
-  return owed
+  return nativePlantingWork(forestry.records(),tick).saplings
 end
 
 -- Unpaid stumps: payable count, waiting count and the first waiting reason.
 function forestry.debt()
-  local due, waiting, reason = 0, 0, nil
-  for _, r in ipairs(forestry.records()) do
-    if payable(r) then due = due + 1
-    elseif unpaid(r) then
-      waiting = waiting + 1
-      reason = reason or r.reason
-    end
-  end
-  return due, waiting, reason
+  local work=nativePlantingWork(forestry.records(),tick)
+  return #work.due,work.waiting,work.reason
 end
 
 -- Add `n` to this pass's sapling ledger field and its running total.
@@ -4396,7 +4354,7 @@ function forestry.inspect(x, y, z, pass)
   for _, c in ipairs(cells) do footprint[c.x .. "," .. c.z] = true end
   for _, c in ipairs(cells) do
     coroutine.yield()
-    if not TREE_SOIL[site:get(c.x, y - 1, c.z) or "air"] then return nil, "trunk is not rooted in soil" end
+    if not nativeTreeRootSoil(site:get(c.x, y - 1, c.z)) then return nil, "trunk is not rooted in soil" end
     if site:get(c.x, y + 1, c.z) ~= name then return nil, "trunk is too short" end
     if protectedCell(c.x, c.z) then return nil, "tree is inside a protected building, road, farm or crop buffer" end
     for _, r in ipairs(forestry.records()) do
@@ -4412,7 +4370,7 @@ function forestry.inspect(x, y, z, pass)
         if not footprint[nx .. "," .. nz] then
           for h = 0, 2 do
             local n = site:get(nx, y + h, nz)
-            if (h <= 1 and n and n:match("_log$")) or ((dx == 0 or dz == 0) and builtBlock(n)) then
+            if (h <= 1 and n and n:match("_log$")) or ((dx == 0 or dz == 0) and nativeTreeConstruction(n)) then
               return nil, "trunk adjoins built or foreign blocks"
             end
           end
@@ -4452,7 +4410,7 @@ local function plantSapling(cell, species, pass)
   if not replaceableSite(seen.block) then return false, "stump is occupied by " .. seen.block, false end
   local soil = inspectBlock(cell.x, cell.y - 1, cell.z)
   if not soil then return false, "cannot inspect the stump soil", true end
-  if not TREE_SOIL[soil.block] then return false, "stump soil cannot hold a sapling", false end
+  if not nativeTreeRootSoil(soil.block) then return false, "stump soil cannot hold a sapling", false end
   if protectedCell(cell.x, cell.z) then return false, "stump is inside a protected buffer", false end
   if occupiedByPlayer(cell) then return false, "someone is standing on the stump", true end
   if (forestry.availableSaplings(sapling,pass) or 0)==0 then return false, "need an unreserved ordinary " .. sapling, true end
@@ -4593,29 +4551,6 @@ function forestry.audit(pass)
   end
 end
 
--- Whether a surveyed cell can take a new sapling: natural soil, open air
--- above, spacing from trunks, saplings and built blocks, outside protected
--- buffers and away from players.
-local function replacementSafe(site, x, y, z)
-  local here = site:get(x, y, z)
-  if not TREE_SOIL[site:get(x, y - 1, z) or "air"] then return false end
-  if here ~= nil and here ~= "air" and here ~= "grass" and here ~= "fern" then return false end
-  for h = 1, 4 do
-    if not replaceableSite(site:get(x, y + h, z)) then return false end
-  end
-  for dx = -1, 1 do
-    for dz = -1, 1 do
-      for h = 0, 1 do
-        local n = site:get(x + dx, y + h, z + dz)
-        if n and (n:match("_log$") or saplingItem(n) or builtBlock(n) or
-            n == "water" or n == "lava" or n == "farmland" or n == "sugar_cane") then return false end
-      end
-    end
-  end
-  if math.floor(me.x) == x and math.floor(me.z) == z then return false end
-  return not occupiedByPlayer({x = x, y = y, z = z}) and not protectedCell(x, z)
-end
-
 -- Yielding: the nearest safe cell within forestry.replaceRadius of a blocked
 -- stump, or nil and why. Cells already recorded as stumps or replacements
 -- are never reused.
@@ -4625,29 +4560,9 @@ local function replacementSite(r)
   if not site:scan(r.x - radius - 1, r.y - 3, r.z - radius - 1, r.x + radius + 1, r.y + 6, r.z + radius + 1) then
     return nil, "cannot survey around the blocked stump"
   end
-  local taken = {}
-  for _, o in ipairs(forestry.records()) do
-    taken[o.x .. "," .. o.z] = true
-    if o.to then taken[o.to.x .. "," .. o.to.z] = true end
-  end
-  local candidates = {}
-  for x = r.x - radius, r.x + radius do
-    for z = r.z - radius, r.z + radius do
-      local d = (x - r.x) ^ 2 + (z - r.z) ^ 2
-      if d > 0 and d <= radius * radius and not taken[x .. "," .. z] then
-        candidates[#candidates + 1] = {x = x, z = z, d = d}
-      end
-    end
-  end
-  table.sort(candidates, function(a, b)
-    if a.d ~= b.d then return a.d < b.d end
-    if a.x ~= b.x then return a.x < b.x end
-    return a.z < b.z
-  end)
+  local candidates = nativePlantingSites(site.bounds,site.cells,r,radius,forestry.records(),math.floor(me.x),math.floor(me.z))
   for i, c in ipairs(candidates) do
-    for y = r.y + 1, r.y - 1, -1 do
-      if replacementSafe(site, c.x, y, c.z) then return {x = c.x, y = y, z = c.z} end
-    end
+    if not occupiedByPlayer(c) and not protectedCell(c.x,c.z) then return c end
     if i % 4 == 0 then coroutine.yield() end
   end
   return nil, "no safe replacement site within " .. radius .. " blocks"
@@ -4712,10 +4627,9 @@ end
 -- blocked stump does not stop the others. True when a stump was paid or
 -- nothing failed.
 function forestry.settle(pass, limit)
+  local records = forestry.records()
   local due = {}
-  for _, r in ipairs(forestry.records()) do
-    if payable(r) then due[#due + 1] = r end
-  end
+  for _, index in ipairs(nativePlantingWork(records,tick).due) do due[#due+1] = records[index] end
   local settled, attempted, reason = 0, 0, nil
   for _, r in ipairs(due) do
     if attempted >= (limit or 4) then break end

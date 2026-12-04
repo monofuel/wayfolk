@@ -1,0 +1,73 @@
+## Project planting decisions over the existing Lua memory and world observations.
+
+import
+  std/[options, sets],
+  ../[lua53, lua_fields],
+  ../terrain_skills/lua_box,
+  ./[lua_crown, planting]
+
+proc luaSaplingItem(L: PState): cint {.cdecl.} =
+  ## Identify planting supplies from the actual item ID.
+  L.pushbool(L.toString(1).saplingItem)
+  1
+
+proc luaSaplingFor(L: PState): cint {.cdecl.} =
+  ## Find the planting item for an already known species.
+  L.pushstring(L.toString(1).saplingFor)
+  1
+
+proc luaRootSoil(L: PState): cint {.cdecl.} =
+  ## Reuse the same ground check before planting and observing a rooted tree.
+  L.pushbool(L.toString(1).rootSoil)
+  1
+
+proc luaTreeConstruction(L: PState): cint {.cdecl.} =
+  ## Observe adjoining built material before selecting a tree.
+  L.pushbool(L.toString(1).constructedNearTree)
+  1
+
+proc luaPlantingWork(L: PState): cint {.cdecl.} =
+  ## Read known scheduling fields while leaving original saved records in place.
+  var records: seq[PlantingDebt]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    let retry = L.intField(-1, "retryAt")
+    records.add PlantingDebt(state: L.textField(-1, "state"), species: L.textField(-1, "species"),
+      reason: L.optionalTextField(-1, "reason"), retryAt: if retry.isSome: some(retry.get().int64) else: none(int64))
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(replantingWork(records, L.toInt(2)))
+  1
+
+proc luaPlantingRetry(L: PState): cint {.cdecl.} =
+  ## Compute the next tick using the same retry rule that reads saved times.
+  L.pushinteger(plantingRetry(L.toInt(1), L.toInt(2).int))
+  1
+
+proc luaPlantingSites(L: PState): cint {.cdecl.} =
+  ## Use the surveyed box and retained coordinates; live players are checked by the caller.
+  var occupied: HashSet[HorizontalCell]
+  occupied.incl (L.toInt(6).int, L.toInt(7).int)
+  var index = 1
+  while L.geti(5, index) == TTABLE:
+    let stump = L.cellAt(-1)
+    occupied.incl (stump.x, stump.z)
+    if L.getfield(-1, "to") == TTABLE:
+      let replacement = L.cellAt(-1)
+      occupied.incl (replacement.x, replacement.z)
+    L.pop(2)
+    inc index
+  L.pop()
+  L.pushRecord(replacementSites(L.readBox(1, 2), L.cellAt(3), L.toInt(4).int, occupied))
+  1
+
+proc registerPlanting*(L: PState) =
+  ## Expose planting operations to the existing actor policies.
+  L.register("nativeSaplingItem", luaSaplingItem)
+  L.register("nativeSaplingFor", luaSaplingFor)
+  L.register("nativeTreeRootSoil", luaRootSoil)
+  L.register("nativeTreeConstruction", luaTreeConstruction)
+  L.register("nativePlantingWork", luaPlantingWork)
+  L.register("nativePlantingRetry", luaPlantingRetry)
+  L.register("nativePlantingSites", luaPlantingSites)

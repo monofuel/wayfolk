@@ -5376,9 +5376,7 @@ end
 -- Keep sapling custody consistent across procurement, felling, planting and storage.
 forestry = {}
 
-function forestry.isSapling(item)
-  return item ~= nil and (item:match("_sapling$") ~= nil or item == "mangrove_propagule")
-end
+forestry.isSapling=nativeSaplingItem
 
 function forestry.saplingReserve(item,pass)
   local own

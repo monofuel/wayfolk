@@ -19,6 +19,11 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_forestry_debt")
 @PrefixGameTestTemplate(false)
 public final class ForestryDebtTests {
+    @GameTest(template = "empty16", timeoutTicks = 2000, batch = "forestry_replacement_targeted")
+    public static void replantABlockedStumpOnObservedGround(GameTestHelper h) {
+        ForestryRecoveryTests.blockedStumpGetsObservedSafeReplacement(h);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 3000, batch = "forestry_named_felling")
     public static void namedSaplingAloneDoesNotEnableFelling(GameTestHelper h) {
         ForestryRecoveryTests.missingSaplingsPreventUnrenewedFelling(h, true);

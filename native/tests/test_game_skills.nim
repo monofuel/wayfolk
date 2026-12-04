@@ -26,6 +26,20 @@ observed['8,67,8']='spruce_log'
 observed['8,64,8']=nil
 local remaining=nativeRemainingTrunk(selected,{8,64,8,9,69,9},observed,'spruce_log')
 assert(#remaining==13 and remaining[1].y==64 and remaining[13].y==68)
+local dues = nativePlantingWork({
+  {state='owed',species='oak'},
+  {state='blocked',species='spruce',retryAt=4000,reason='stump is occupied'},
+  {state='planted',species='birch'},
+  {state='blocked',species='mangrove',retryAt=48000}}, 2000)
+assert(dues.waiting==1 and dues.reason=='stump is occupied' and #dues.due==2)
+assert(dues.due[1]==1 and dues.due[2]==4 and dues.saplings.oak_sapling==1 and dues.saplings.mangrove_propagule==1)
+assert(nativePlantingRetry(100,2)==4900 and nativePlantingRetry(100,8)==24100)
+local planting = nativePlantingSites({-5,61,-5,5,70,5}, {
+  ['-2,63,0']='grass_block',['-1,63,0']='grass_block',['0,63,-1']='grass_block',
+  ['1,63,0']='grass_block',['0,63,2']='grass_block',['2,63,0']='grass_block',
+  ['0,65,2']='spruce_planks'
+}, {x=0,y=64,z=0}, 4, {{x=-1,y=64,z=0,to={x=1,y=64,z=0}}},0,-1)
+assert(#planting==2 and planting[1].x==-2 and planting[2].x==2)
 assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=67,z=9,block='spruce_log'}) == 1)
 assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=67,z=10,block='spruce_log'}) == 0)
 assert(nativeTreeRay(tree, 'spruce_log', {x=8,y=67,z=10,block='spruce_leaves'}) == 2)
