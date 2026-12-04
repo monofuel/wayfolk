@@ -265,13 +265,6 @@ local function chooseHomestead(stock,loadedSupplies)
   local furnace = memory.get("furnace")
   local needsFurnace = not furnace or (buildings.workshop and buildings.workshop.state ~= "complete")
   local targets = memory.get("stock_targets") or {logs = 64, planks = 32, seeds = 8, torches = 32}
-  local carried = {}
-  for _, stack in ipairs(inventory) do
-    if storage.category(stack.item) and countItem("^"..stack.item.."$")>storage.reserved(stack.item) then
-      carried[#carried + 1] = stack.item .. ":" .. stack.count
-    end
-  end
-  table.sort(carried)
   local logs,planks,torches,fuel,seeds=stock.logs,stock.planks,stock.torches,stock.fuel,stock.seeds
   local cobble=needsFurnace and stock.cobblestone or nil
   local charcoal = 0
@@ -290,6 +283,17 @@ local function chooseHomestead(stock,loadedSupplies)
   local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
   local expansionDue=mature~=nil and not expanding and not foodBlocked and not wheatMet and farmExpansionDue(farm)
   local toolNeeds,toolSummary=tools.upkeepNeeds()
+  local observedCarried,carried={},{}
+  for _,stack in ipairs(inventory) do
+    local meta=tools.carried(stack)
+    if meta and meta.custom==false and storage.category(stack.item) then
+      observedCarried[#observedCarried+1]={item=stack.item,count=stack.count,slot=stack.slot,custom=false}
+    end
+  end
+  for _,output in ipairs(storage.depositPlan(observedCarried)) do
+    carried[#carried+1]=output.item..":"..output.count
+  end
+  table.sort(carried)
   local tradeGoal=trading.upkeepGoal(toolNeeds)
   if tradeGoal then memory.set("trade_goal",tradeGoal) end
   local survivalShortfall=survival.needsSupplies()

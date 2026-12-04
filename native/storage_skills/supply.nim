@@ -1,5 +1,8 @@
 ## Account for carried and stored portions of an existing material reservation.
 
+import
+  std/[options, tables]
+
 type
   MaterialSupply* = object
     item*: string
@@ -12,6 +15,10 @@ type
 
   StockRestock* = object
     produce*, deliver*: int
+
+  StockDeposit* = object
+    item*: string
+    count*: int
 
 proc materialSupply*(item: string, carried, reserved: int, previous: MaterialSupply): MaterialSupply =
   ## Keep the prior carried reserve when additional ordinary stock arrives.
@@ -33,3 +40,19 @@ proc stockRestock*(target, stored, available: int): StockRestock =
   ## Fill the observed shortage using ordinary surplus before producing more.
   result.deliver = max(0, target - stored)
   result.produce = max(0, result.deliver - available)
+
+proc stockDepositPlan*(stacks: openArray[MaterialStack]; reserves: Table[string, int];
+    limit: Option[int]): seq[StockDeposit] =
+  ## Plan transfers from ordinary inventory only, keeping each item's reserve carried.
+  var
+    counts: OrderedTable[string, int]
+    remaining = limit.get(int.high)
+  for stack in stacks:
+    if stack.item != "" and stack.plain and stack.count > 0:
+      counts.mgetOrPut(stack.item, 0) += stack.count
+  for item, count in counts.pairs:
+    if remaining <= 0: break
+    let move = min(remaining, count - reserves.getOrDefault(item))
+    if move <= 0: continue
+    result.add StockDeposit(item: item, count: move)
+    remaining -= move

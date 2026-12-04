@@ -1386,69 +1386,47 @@ local function noOrdinaryDepositRoom(chest,item)
   return nativeOrdinaryChestRoom(seen,item)==false
 end
 
--- Deposits into the category's registered chests first, including a newly
--- placed chest whose label is still pending. Only when every registered
--- chest refuses does it ask storage.expand for more capacity. Each item's
--- request, and the total, is capped at the carried amount, so a multi-item
--- pattern never reports a chest with room as full.
--- Ordinary mode rechecks metadata and guards each exact source slot in Java.
-function storage.put(category, pattern, count, ordinary)
-  if count ~= nil and count <= 0 then return true end
-  local stacks,available=inventory,countItem(pattern)
-  if ordinary then
-    stacks,available=ordinaryItems(pattern)
-    if not stacks then return false,available end
+-- Prefer actual storage signs, then use reachable loaded storage.
+function storage.depositPlan(stacks,count)
+  local reserves={}
+  for _,stack in ipairs(stacks) do
+    if not reserves[stack.item] then reserves[stack.item]=storage.workshopReserve(stack.item) end
   end
-  if available==0 then return true end
-  count=math.min(count or available,available)
-  local names = {}
-  for _, stack in ipairs(stacks) do if stack.item:match(pattern) and stack.count>0 then names[stack.item] = true end end
-  local function deposit()
-    local targets=storage.chests(category)
-    local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
-    if category=="stone" and bulk and bulk.state=="complete" and not names.torch then
-      local preferred=names.furnace and "workshop" or "bulk_store"
-      table.sort(targets,function(a,b)
-        local ap,bp=storage.capacityGroup(a)==preferred,storage.capacityGroup(b)==preferred
-        if ap~=bp then return ap end
-        return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
-      end)
+  return nativeStockDepositPlan(stacks,reserves,count)
+end
+
+local function rankDepositTargets(category,item,targets)
+  local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
+  if category~="stone" or not bulk or bulk.state~="complete" or item=="torch" then return targets end
+  local group=item=="furnace" and "workshop" or "bulk_store"
+  local preferred={}
+  for index,chest in ipairs(targets) do preferred[index]=storage.capacityGroup(chest)==group end
+  return nativePreferDepositGroup(targets,preferred)
+end
+
+function storage.put(category,pattern,count)
+  if count and count<=0 then return true end
+  local stacks,why=ordinaryItems(pattern)
+  if not stacks then return false,why end
+  local outputs=storage.depositPlan(stacks,count)
+  if #outputs==0 then return true end
+  local targets,why=storage.destinations(category)
+  if not targets then return false,why end
+  for _,output in ipairs(outputs) do
+    local function available() return storage.workshopAvailable(output.item) end
+    local ranked=rankDepositTargets(category,output.item,targets)
+    local ok,why,left=storage.storeOrdinaryOutput(ranked,output.item,output.count,available,noOrdinaryDepositRoom)
+    if not ok and not memory.get("__transfer") and (memory.get("storage_capacity_needed") or {})[category] then
+      local expanded,error=storage.expand(category)
+      if not expanded then return false,error or why end
+      targets,error=storage.destinations(category)
+      if not targets then return false,error end
+      ranked=rankDepositTargets(category,output.item,targets)
+      ok,why=storage.storeOrdinaryOutput(ranked,output.item,left,available,noOrdinaryDepositRoom)
     end
-    for _, chest in ipairs(targets) do
-      for item in pairs(names) do
-        repeat
-          local source,wanted=nil,math.min(count,countItem("^"..item.."$"))
-          if ordinary then
-            local rows,why=ordinaryItems("^"..item.."$")
-            if not rows then return false,why end
-            source=rows[1]
-            if not source then return false,"ordinary carried supplies changed" end
-            wanted=math.min(count,source.count)
-          end
-          if wanted<=0 then break end
-          local moved,why
-          if ordinary and noOrdinaryDepositRoom(chest,item) then
-            storage.requestCapacity(chest)
-            moved=0
-          else
-            moved,why=storage.transfer(chest,item,"deposit",wanted,nil,source and source.slot,ordinary)
-          end
-          count=count-moved
-          if ordinary and why and why~="cannot reach storage" then return false,why end
-          if not ordinary or moved==0 then break end
-        until count<=0
-        if count <= 0 then return true end
-      end
-    end
-    return false
+    if not ok then return false,why end
   end
-  local deposited,why=deposit()
-  if deposited then return true end
-  if why then return false,why end
-  if not storage.expand then return false end
-  local ok, reason = storage.expand(category)
-  if not ok then return false, reason end
-  return deposit()
+  return true
 end
 
 function storage.requestCapacity(target)
@@ -1854,41 +1832,30 @@ function storage.fieldWoodFuel(amount,supplies,key,cookingTicks,output)
   return nil,nil,why or "need ordinary unreserved fuel for the field furnace"
 end
 
-function storage.sortInventory(ordinary)
-  local stacks=inventory
-  if ordinary then
-    local why
-    stacks,why=ordinaryItems(".")
-    if not stacks then return false,why end
-  end
+function storage.sortInventory(retainTools)
+  local stacks,why=ordinaryItems(".")
+  if not stacks then return false,why end
   local groups=nativeStorageGroups(stacks)
+  if not next(groups) then return true end
+  local observed,why=storage.loadedDestinations()
+  if not observed then return false,why end
   while next(groups) do
     local distances={}
     for category in pairs(groups) do
-      local chest=storage.chests(category)[1]
+      local chest=storage.destinations(category,nil,observed)[1]
       distances[category]=chest and distanceTo(chest.x,chest.z) or false
     end
     local category=nativeClosestStorageGroup(distances)
-    local names=groups[category]
-    for _,item in ipairs(names) do
-      if not ordinary and category=="tools" and tools and tools.parse then
+    for _,item in ipairs(groups[category]) do
+      if not retainTools and category=="tools" and tools and tools.parse then
         local _,kind=tools.parse(item)
         if kind and countItem("^"..item.."$")>storage.reserved(item) then
-          local ok,reason=tools.retire(kind)
+          local ok,reason=tools.retire(kind,true,storage.destinations("tools",nil,observed))
           if not ok then return false,reason end
         end
       end
-      local pattern="^"..item.."$"
-      local count
-      if ordinary then
-        local rows,total=ordinaryItems(pattern)
-        if not rows then return false,total end
-        count=total
-      else count=countItem(pattern) end
-      local surplus=count-storage.reserved(item)
-      if surplus>0 and not storage.put(category,pattern,surplus,ordinary) then
-        return false, storage.labels[category] .. " storage is missing, full or unreachable"
-      end
+      local ok,why=storage.put(category,"^"..item.."$")
+      if not ok then return false,why end
     end
     groups[category]=nil
   end
@@ -2132,7 +2099,7 @@ end
 
 -- Yielding: store worn and custom copies of a kind in Tools storage once a
 -- healthy working copy is carried. They are preserved, not discarded.
-function tools.retire(kind,wornOnly)
+function tools.retire(kind,wornOnly,locations)
   local ok, reason = true, nil
   for _ = 1, 6 do
     tools.observe()
@@ -2149,7 +2116,7 @@ function tools.retire(kind,wornOnly)
     if not victim then break end
     local expected=tools.carried(victim)
     local stored = false
-    for _, chest in ipairs(storage.chests("tools")) do
+    for _, chest in ipairs(locations or storage.chests("tools")) do
       stored, reason = tools.depositSlot(chest, victim.slot,expected)
       if stored then break end
     end

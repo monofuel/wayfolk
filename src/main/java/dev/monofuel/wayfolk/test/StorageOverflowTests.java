@@ -214,9 +214,12 @@ public class StorageOverflowTests {
                 assert(waitUntil(function() return countItem('^wheat$')>=8 and countItem('^chest$')>=2 end,200),'fixture supplies missing')
                 memory.set('r80_supplied',true)
               end
-              local pending=memory.get('storage_expansion')
-              if pending and pending.phase=='placed' then
+              if not memory.get('r80_capacity_ready') then
+                -- This case exercises a requested new container at a full
+                -- managed storage site. Ordinary deposits can use other chests.
+                if not memory.get('storage_expansion') then storage.requestCapacity(%s) end
                 local ok,why=storage.expand('food');if not ok then memory.set('r80_failure',tostring(why));return false end
+                memory.set('r80_capacity_ready',true)
               end
               local ok,why=storage.put('food','^wheat$',8)
               if not ok then memory.set('r80_failure',tostring(why));return false end
@@ -234,7 +237,7 @@ public class StorageOverflowTests {
               if not memory.get('r80_done') and not memory.get('r80_failure') and not tasks.current() then jobs.start('r80_storage') end
               tasks.step()
             end
-            """.formatted(setup);
+            """.formatted(setup, pos(a));
         String err=dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name,policy);h.assertTrue(err.isEmpty(),"policy: "+err);
         boolean[] reload={false},released={false};int before=ReloadCoordinator.generation();
         h.onEachTick(() -> {

@@ -4298,10 +4298,17 @@ end
 -- Shared stock observations and staged workshop supplies.
 storage = {}
 
-function storage.destinations(category,name)
+function storage.loadedDestinations()
   local view,why=worldResult(query.chestDestinations())
   if not view then return nil,why end
-  return nativeChestDestinationOrder(view.chests,me,storage.labels[category],name or "")
+  return view.chests
+end
+
+function storage.destinations(category,name,observed)
+  local why
+  if not observed then observed,why=storage.loadedDestinations() end
+  if not observed then return nil,why end
+  return nativeChestDestinationOrder(observed,me,storage.labels[category],name or "")
 end
 
 function storage.requestedMetalDestination(request)
@@ -5046,18 +5053,23 @@ end
 
 jobs.registerTransfer("workshop_restock",function() end)
 
-local function storeOrdinaryOutput(destinations,item,remaining,available)
+function storage.storeOrdinaryOutput(destinations,item,remaining,available,noRoom)
   local why
   for _,chest in ipairs(destinations) do
+    if noRoom and noRoom(chest,item) then
+      storage.requestCapacity(chest)
+      goto nextChest
+    end
     while remaining>0 do
       local moved,reason=depositOrdinaryStock(chest,item,remaining,available,"workshop_restock")
-      if memory.get("__transfer") then return false,reason end
+      if memory.get("__transfer") then return false,reason,remaining end
       remaining=remaining-moved
       if remaining==0 then return true end
       if moved==0 then why=reason or why;break end
     end
+    ::nextChest::
   end
-  return false,why or ("no reachable loaded chest had room for "..crafting.label(item))
+  return false,why or ("no reachable loaded chest had room for "..crafting.label(item)),remaining
 end
 
 function storage.stowWood(matches)
@@ -5072,7 +5084,7 @@ function storage.stowWood(matches)
     if count>0 then
       if not targets then targets,why=storage.destinations("wood") end
       if not targets then return false,why end
-      ok,why=storeOrdinaryOutput(targets,item,count,available)
+      ok,why=storage.storeOrdinaryOutput(targets,item,count,available)
       if not ok then return false,why end
       total=total+count
     end
@@ -5091,7 +5103,7 @@ function storage.storeFarmStock()
   local destinations,why=storage.destinations("food")
   if not destinations then return false,why end
   for _,output in ipairs(plan) do
-    local stored,why=storeOrdinaryOutput(destinations,output.item,output.count,
+    local stored,why=storage.storeOrdinaryOutput(destinations,output.item,output.count,
       function() return storage.workshopAvailable(output.item) end)
     if not stored then return false,why end
   end
@@ -5109,7 +5121,7 @@ function storage.storeWorkshopCharcoal()
   local destinations
   destinations,why=storage.destinations("metals")
   if not destinations then return false,why end
-  return storeOrdinaryOutput(destinations,"charcoal",remaining,available)
+  return storage.storeOrdinaryOutput(destinations,"charcoal",remaining,available)
 end
 
 function storage.restockPlanks(species,target)
@@ -5135,7 +5147,7 @@ function storage.restockPlanks(species,target)
     local made,why=craftWorkshopWood(item,plan.deliver,supplies)
     if not made then return false,why end
   end
-  return storeOrdinaryOutput(destinations,item,plan.deliver,available)
+  return storage.storeOrdinaryOutput(destinations,item,plan.deliver,available)
 end
 
 function storage.restockCobblestone(target)
@@ -5161,7 +5173,7 @@ function storage.restockCobblestone(target)
     local gathered,why=gatherCobblestone(countItem("^cobblestone$")+plan.produce)
     if not gathered then return false,why end
   end
-  return storeOrdinaryOutput(destinations,"cobblestone",plan.deliver,available)
+  return storage.storeOrdinaryOutput(destinations,"cobblestone",plan.deliver,available)
 end
 
 function storage.prepareWorkshopSticks(wanted,input,inputCount)
@@ -5252,7 +5264,7 @@ function storage.restockTorches(target)
     local made,why=makeTorches(plan.deliver+storage.workshopReserve("torch"))
     if not made then return false,why end
   end
-  return storeOrdinaryOutput(destinations,"torch",plan.deliver,available)
+  return storage.storeOrdinaryOutput(destinations,"torch",plan.deliver,available)
 end
 
 function storage.prepareRoadTorches(wanted)

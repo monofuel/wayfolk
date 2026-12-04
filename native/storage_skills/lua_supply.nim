@@ -1,7 +1,7 @@
 ## Bind ordinary supply reservations and interrupted transfers to the actor.
 
 import
-  std/options,
+  std/[options, tables],
   ../[lua53, lua_fields, lua_values],
   ./[supply, transfer_recovery]
 
@@ -13,22 +13,51 @@ proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   L.pushRecord(materialSupply(L.toString(1), L.toInt(2).int, L.toInt(3).int, previous))
   1
 
-proc luaMaterialSlotReady(L: PState): cint {.cdecl.} =
-  var stacks: seq[MaterialStack]
+proc readMaterialStacks(L: PState): seq[MaterialStack] =
   var index = 1
   while L.geti(1, index) == TTABLE:
     let row = L.absIndex(-1)
-    stacks.add MaterialStack(item: L.textField(row, "item"), slot: L.intField(row, "slot").get(-1),
+    result.add MaterialStack(item: L.textField(row, "item"), slot: L.intField(row, "slot").get(-1),
       count: L.intField(row, "count").get(0), plain: L.provenFalse(row, "custom"))
     L.pop()
     inc index
   L.pop()
-  L.pushbool(materialSlotReady(stacks, L.textField(2, "item"), L.toInt(3).int,
+
+proc luaMaterialSlotReady(L: PState): cint {.cdecl.} =
+  L.pushbool(materialSlotReady(L.readMaterialStacks(), L.textField(2, "item"), L.toInt(3).int,
     L.intField(2, "held").get(0)))
   1
 
 proc luaStockRestock(L: PState): cint {.cdecl.} =
   L.pushRecord(stockRestock(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
+  1
+
+proc luaStockDepositPlan(L: PState): cint {.cdecl.} =
+  var reserves: Table[string, int]
+  L.pushnil()
+  while L.next(2) != 0:
+    reserves[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+  let limit = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushRecord(stockDepositPlan(L.readMaterialStacks(), reserves, limit))
+  1
+
+proc luaPreferDepositGroup(L: PState): cint {.cdecl.} =
+  ## Keep the loaded chest order inside and outside a designated worksite.
+  var preferred, other: seq[int]
+  var index = 1
+  while L.geti(2, index) == TBOOLEAN:
+    if L.toBool(-1): preferred.add index
+    else: other.add index
+    L.pop()
+    inc index
+  L.pop()
+  preferred.add other
+  L.createtable(preferred.len.cint, 0)
+  let resultIndex = L.gettop()
+  for index, chest in preferred:
+    discard L.geti(1, chest)
+    L.seti(resultIndex, index + 1)
   1
 
 proc luaRecoverTransfer(L: PState): cint {.cdecl.} =
@@ -51,5 +80,7 @@ proc registerSupply*(L: PState) =
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
   L.register("nativeStockRestock", luaStockRestock)
+  L.register("nativeStockDepositPlan", luaStockDepositPlan)
+  L.register("nativePreferDepositGroup", luaPreferDepositGroup)
   L.register("nativeRecoverTransfer", luaRecoverTransfer)
   L.register("nativeRecoveryContainer", luaRecoveryContainer)
