@@ -6,12 +6,13 @@ import
   jsony,
   bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
   observations, ownership, policy_state, remoteplan,
-  policy/[actor_actions, actors, memory_store]
+  policy/[actor_actions, actors, game_view, memory_store, world_queries]
 from folks import nil
+
+export QueryReq, pendingQueries, setNames, takeQuery
 
 const
   SaveMemoryEveryTicks = 100
-  MaxQueryRadius = 24
   ManagedBuildingIds = ["home", "storage_shed", "workshop", "bulk_store"]
   BuildingEditsKey = "building_edits"
   BuildingEditActions = ["break", "place"]
@@ -29,26 +30,13 @@ const
     ("storage_turns.lua", staticRead("lua/storage_turns.lua"))
   ]
 
-type
-  QueryReq* = object
-    id*: int
-    folk*, kind*, name*: string
-    radius*: int
-
 var
   luaDir: string
   folkByName: OrderedTable[string, Folk]
   despawnedMemory: Table[string, JsonNode]
-  playerNames: Table[int32, string]
   publicRecipients: Table[string, seq[string]]
-  blockNames, itemNames: seq[string]
-  blockIds: Table[string, int32]
-  queries: seq[QueryReq]
-  nextQueryId = 1
-  eventLock: Lock
   logs: Channel[string]
   tickNow: int64
-  snapshotSerial: uint64
   ticksSinceSave: int
   lastPlayerCount: int
   profile: array[5, int64]
@@ -57,7 +45,6 @@ var
   staged: OrderedTable[string, PState]
   generation* = 1
   checkpointRequested: bool
-  outstanding: Table[int, string]
   writes: seq[MemoryWrite]
   importQueue: seq[SavedFolk]
   restoredWorld: seq[byte]
@@ -97,26 +84,6 @@ proc fail(folk: Folk, msg: string) =
   if msg != folk.lastError:
     folk.lastError = msg
     log(folk.name & ": " & msg)
-
-proc setNames*(kind: int, names: string) =
-  ## Registry names by numeric id: kind 0 = blocks, 1 = items.
-  var list = names.split('\n')
-  var ids: Table[string, int32]
-  for i, name in list:
-    ids[name] = i.int32
-    ids[name.replace("minecraft:", "")] = i.int32
-  if kind == 0:
-    blockNames = list
-    blockIds = ids
-  else:
-    itemNames = list
-    itemIds = ids
-
-proc shortName(names: seq[string], id: int32): string =
-  if id >= 0 and id < names.len:
-    names[id].replace("minecraft:", "")
-  else:
-    ""
 
 # --- Lua <-> JSON (memory) --------------------------------------------------
 
@@ -369,194 +336,6 @@ proc luaWallClock(L: PState): cint {.cdecl.} =
   ## the server, so persisted ages stay meaningful across restarts.
   L.pushinteger(getTime().toUnix)
   1
-
-proc luaFindBlocks(L: PState): cint {.cdecl.} =
-  ## query.findBlocks(name, radius, after=nil) -> request id; on_query reply.
-  ## `after` is a previously observed "x,y,z" cursor, not a query centre.
-  if L.kind(1) != TSTRING or L.toString(1).len > 256 or queries.len >= 64:
-    raise newException(ValueError, "invalid block query or too many queued queries")
-  var name=L.toString(1)
-  if L.gettop()>=3 and L.kind(3)!=TNIL:
-    if L.kind(3)!=TSTRING:raise newException(ValueError,"invalid observed block cursor")
-    let after=L.toString(3)
-    let parts=after.split(',')
-    if parts.len!=3:raise newException(ValueError,"invalid observed block cursor")
-    for part in parts:
-      let coordinate=parseBiggestInt(part)
-      if coordinate<low(int32) or coordinate>high(int32):raise newException(ValueError,"invalid observed block cursor")
-    name= $(%*{"pattern":name,"after":after})
-    if name.len>256:raise newException(ValueError,"block query exceeds payload limit")
-  let id = nextQueryId
-  inc nextQueryId
-  withLock eventLock:
-    queries.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
-      name: name, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
-    outstanding[id] = cur.name
-  L.pushinteger(id)
-  1
-
-proc luaRegion(L: PState): cint {.cdecl.} =
-  ## query.region(x1, y1, z1, x2, y2, z2) -> request id; on_query gets every
-  ## non-air block in the box as {x, y, z, block}. At most 16x16x16.
-  if queries.len >= 64:
-    raise newException(ValueError, "too many queued region queries")
-  let id = nextQueryId
-  inc nextQueryId
-  var box: seq[string]
-  for i in 1 .. 6:
-    box.add $L.toInt(cint(i))
-  for i in 1 .. 3:
-    if abs(parseBiggestInt(box[i - 1]) - parseBiggestInt(box[i + 2])) >= 16:
-      raise newException(ValueError, "region sides must be at most 16 blocks")
-  withLock eventLock:
-    queries.add QueryReq(id: id, folk: cur.name, kind: "region", name: box.join(","))
-    outstanding[id] = cur.name
-  L.pushinteger(id)
-  1
-
-proc enqueueInteraction(L: PState, kind, payload: string): cint =
-  ## Queue a bounded world request without waiting for Java on the game tick.
-  if queries.len >= 64 or payload.len > 4096:
-    raise newException(ValueError, "world interaction exceeds queue or payload limit")
-  let id = nextQueryId
-  inc nextQueryId
-  withLock eventLock:
-    queries.add QueryReq(id: id, folk: cur.name, kind: kind, name: payload)
-    outstanding[id] = cur.name
-  L.pushinteger(id)
-  1
-
-proc luaInspect(L: PState): cint {.cdecl.} =
-  ## Request block state and container contents at bounded world coordinates.
-  let payload = %*{"x": L.toInt(1), "y": L.toInt(2), "z": L.toInt(3)}
-  if L.gettop() >= 4 and L.kind(4) != TNIL:
-    payload["storageId"] = %L.toString(4)
-  L.enqueueInteraction("inspect", $payload)
-
-proc luaInspectInventory(L: PState): cint {.cdecl.} =
-  ## Request current carried stack metadata without changing the snapshot ABI.
-  L.enqueueInteraction("inventory", "")
-
-proc luaChestDestinations(L: PState): cint {.cdecl.} =
-  L.enqueueInteraction("chestDestinations", "{}")
-
-proc luaSurvival(L:PState):cint {.cdecl.} =
-  ## Observe actual equipment, food, health and nearby hostile mobs.
-  L.enqueueInteraction("survival", "")
-
-proc luaLivestock(L:PState):cint {.cdecl.} =
-  ## Observe bounded loaded cows, sheep and chickens without claiming ownership.
-  L.enqueueInteraction("livestock", "")
-
-proc luaVillagers(L:PState):cint {.cdecl.} =
-  ## Observe visible loaded villagers without opening or generating trades.
-  L.enqueueInteraction("villagers", "")
-
-proc luaVillagerOffers(L:PState):cint {.cdecl.} =
-  ## Explicit ordinary menu interaction, not a passive or remote observation.
-  let id=L.toNumber(1)
-  let uuid=L.toString(2)
-  if id<1 or id>float64(int32.high) or float64(int64(id))!=id or uuid.len!=36:
-    raise newException(ValueError,"a reached trader's observed integer id and UUID are required")
-  L.enqueueInteraction("villagerOffers",$(%*{"id":int64(id),"uuid":uuid}))
-
-proc luaVillagerTrade(L:PState):cint {.cdecl.} =
-  ## One owned slot-specific purchase; Java revalidates the actual vanilla menu.
-  let payload=L.toJson(1)
-  if payload.kind!=JObject: raise newException(ValueError,"trade plan must be an object")
-  L.enqueueInteraction("villagerTrade",$payload)
-
-proc luaVillagerTradeResolve(L:PState):cint {.cdecl.} =
-  ## Ordered receipt recovery/cancellation; never opens or buys from a shop.
-  let plan=L.toJson(1)
-  if plan.kind!=JObject: raise newException(ValueError,"retained trade plan must be an object")
-  L.enqueueInteraction("villagerTradeResolve",$(%*{"plan":plan,"cancel":L.toBool(2)}))
-
-proc luaVillagerTradeLatest(L:PState):cint {.cdecl.} =
-  ## Read the own player's terminal predecessor; unknown outcomes refuse.
-  L.enqueueInteraction("villagerTradeResolve","{\"latest\":true}")
-
-proc luaUseHeld(L:PState):cint {.cdecl.} =
-  ## Use a selected held armor or food item through normal Minecraft mechanics.
-  let payload=L.toJson(1)
-  if payload.kind!=JObject: raise newException(ValueError,"held item use must be an object")
-  L.enqueueInteraction("useHeld",$payload)
-
-proc luaAttackEntity(L:PState):cint {.cdecl.} =
-  ## Request a normal charged melee swing against a visible nearby hostile.
-  let number=L.toNumber(1)
-  if number<1 or number>float64(int32.high): raise newException(ValueError,"invalid hostile entity id")
-  let id=int64(number)
-  if float64(id)!=number: raise newException(ValueError,"hostile entity id must be an integer")
-  L.enqueueInteraction("attackEntity",$(%*{"id":id}))
-
-proc luaMinecraftPath(L: PState): cint {.cdecl.} =
-  ## Ask Minecraft's server-thread pathfinder for collision-aware walking nodes.
-  let payload=L.toJson(1)
-  if payload.kind!=JObject: raise newException(ValueError,"path query requires an object")
-  L.enqueueInteraction("path",$payload)
-
-proc luaRecipe(L: PState): cint {.cdecl.} =
-  ## Request fixed recipes for an exact item from the server's active recipe manager.
-  let payload = L.toJson(1)
-  if payload.kind != JObject or payload{"item"}.isNil or payload["item"].kind != JString:
-    raise newException(ValueError, "recipe query needs an exact item")
-  L.enqueueInteraction("recipe", $payload)
-
-proc luaCraftRecipe(L: PState): cint {.cdecl.} =
-  ## Request one batch of an exact crafting recipe using only listed carried items.
-  let payload = L.toJson(1)
-  if payload.kind != JObject or payload{"recipe"}.isNil or payload{"output"}.isNil or
-      payload{"use"}.isNil or payload["use"].kind != JObject:
-    raise newException(ValueError, "craft request needs a recipe, output and ingredient allowance")
-  L.enqueueInteraction("craft", $payload)
-
-proc waitingExact(folk: Folk): bool =
-  ## Java drains after the current world snapshot. Neither dequeuing nor
-  ## answering a transfer makes that snapshot safe for reconciliation.
-  folk.exactQuery != 0 and (folk.exactQuery in outstanding or folk.snapshotAt <= folk.exactAnsweredAt or
-    folk.snapshotAt != snapshotSerial)
-
-proc luaExactReady(L: PState): cint {.cdecl.} =
-  ## Poll only this folk's guarded write without retaining abandoned Lua events.
-  let ready = not cur.waitingExact()
-  if L.gettop() == 0: L.pushbool(ready)
-  elif ready and L.toInt(1).int == cur.exactQuery and cur.exactReply != nil: L.pushJson(cur.exactReply)
-  else: L.pushnil()
-  1
-
-proc luaInteract(L: PState): cint {.cdecl.} =
-  ## Request a survival interaction; Java checks reach and the current block.
-  let payload = L.toJson(1)
-  if payload.kind != JObject:
-    raise newException(ValueError, "world interaction must be an object")
-  if payload.hasKey("exactStack"):
-    let receipt = cur.memory{"__transfer"}
-    if not L.toBool(2) or cur.memory{"__remote"}.getBool() or cur.waitingExact() or
-        payload{"action"}.getStr() != "transfer" or receipt{"handler"}.getStr() != "food_consolidation" or
-        receipt{"schema"}.getInt() != 1 or receipt{"exactMoved"} != %false or
-        payload{"exactStack"} != receipt{"payload"}{"exactStack"}:
-      raise newException(ValueError, "exact food transfers require a compatible pending custody receipt")
-    for field in ["item", "direction", "count", "slot", "fromSlot", "requirePlain"]:
-      if payload{field} != receipt{field}:
-        raise newException(ValueError, "exact food transfer disagrees with its custody receipt")
-    for axis in ["x", "y", "z"]:
-      if payload{axis} != receipt{"target"}{axis}:
-        raise newException(ValueError, "exact food transfer disagrees with its custody target")
-    result = L.enqueueInteraction("interact", $payload)
-    cur.exactQuery = L.toInt(-1).int
-    cur.exactReply = nil
-    return
-  L.enqueueInteraction("interact", $payload)
-
-proc luaChooseName(L: PState): cint {.cdecl.} =
-  ## Ask the server to apply a name, retaining the bot's stable UUID and identity.
-  let name=L.toString(1)
-  if name.len notin 1..16 or not name.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
-    raise newException(ValueError,"name must be 1-16 letters, numbers or underscores")
-  L.enqueueInteraction("chooseName",name)
-
-proc setInt(L: PState, name: string, v: int64)
 
 proc routeCell(L: PState, index: cint): RouteCell =
   ## Read a coordinate triple without retaining Lua handles.
@@ -831,28 +610,7 @@ proc registerApi(L: PState) =
   L.setFn("solid", luaBlockSolid)
   L.setFn("name", luaBlockNameAt)
   L.setglobal("blocks")
-  L.createtable(0, 4)
-  L.setFn("findBlocks", luaFindBlocks)
-  L.setFn("region", luaRegion)
-  L.setFn("inspect", luaInspect)
-  L.setFn("chestDestinations", luaChestDestinations)
-  L.setFn("interact", luaInteract)
-  L.setFn("exactReady", luaExactReady)
-  L.setFn("recipe", luaRecipe)
-  L.setFn("craft", luaCraftRecipe)
-  L.setFn("chooseName",luaChooseName)
-  L.setFn("inventory",luaInspectInventory)
-  L.setFn("survival",luaSurvival)
-  L.setFn("livestock",luaLivestock)
-  L.setFn("villagers",luaVillagers)
-  L.setFn("villagerOffers",luaVillagerOffers)
-  L.setFn("villagerTrade",luaVillagerTrade)
-  L.setFn("villagerTradeResolve",luaVillagerTradeResolve)
-  L.setFn("villagerTradeLatest",luaVillagerTradeLatest)
-  L.setFn("useHeld",luaUseHeld)
-  L.setFn("attackEntity",luaAttackEntity)
-  L.setFn("path",luaMinecraftPath)
-  L.setglobal("query")
+  L.registerQueries()
   L.createtable(0, 3)
   L.setFn("get", luaMemoryGet)
   L.setFn("set", luaMemorySet)
@@ -869,8 +627,6 @@ proc registerApi(L: PState) =
 
 proc filePath(name: string): string =
   luaDir / name
-
-proc pushWorld(L: PState, playerCount: int)
 
 proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
   ## Prepare and compile source in the empty VM before starting the unchanged
@@ -906,7 +662,7 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
     L.openSandbox()
     L.registerApi()
     if world != nil and folk.slot > 0:
-      pushWorld(L, lastPlayerCount)
+      pushWorld(L, lastPlayerCount, tickNow)
     else:
       L.createtable(0, 2)
       L.pushstring(folk.name)
@@ -1006,7 +762,7 @@ proc shutdown*() =
   folkByName = default(OrderedTable[string, Folk])
   despawnedMemory.clear()
   withLock eventLock:
-    queries = @[]
+    worldRequests = @[]
     outstanding = default(Table[int, string])
   for L in staged.values: L.close()
   staged = default(OrderedTable[string, PState])
@@ -1048,7 +804,7 @@ proc removeFolk*(name: string) =
     if folk.exactQuery != 0:
       withLock eventLock:
         # A queued request is addressed by name; don't let it hit a successor.
-        queries.keepItIf(it.id != folk.exactQuery)
+        worldRequests.keepItIf(it.id != folk.exactQuery)
         outstanding.del(folk.exactQuery)
     folk.saveMemory()
     if luaDir!="": despawnedMemory[name]=folk.memory.copy()
@@ -1293,35 +1049,14 @@ proc deliverAgentTurn(turn: folks.StorageTurn) =
       folk.events.add Event(kind:ekAgentReply,key:turn.key,results:turn.details,
         agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
 
-proc pendingQueries*(): int =
-  withLock eventLock:
-    result = queries.len
-
-proc takeQuery*(): QueryReq =
-  withLock eventLock:
-    if queries.len > 0:
-      result = queries[0]
-      queries.delete(0)
-
 proc discardChatObservations() =
   ## Drop only read queries whose chat worker has finished or been disposed.
   for id in chatQueryIds.keys: outstanding.del(id)
   withLock eventLock:
-    queries.keepItIf(it.id notin chatQueryIds)
+    worldRequests.keepItIf(it.id notin chatQueryIds)
   chatQueryIds.clear()
   chatObservations.setLen(0)
   devResults.clear()
-
-proc observedActor(folk: Folk): ActorSnapshot =
-  ## Take a typed position and inventory snapshot from the current world buffer.
-  result.position = some(ActorPosition(x: some(world.read[:float64](folk.slot + FolkPosX)),
-    y: some(world.read[:float64](folk.slot + FolkPosY)), z: some(world.read[:float64](folk.slot + FolkPosZ))))
-  for slot in 0..<InventorySize:
-    let offset = folk.slot + FolkInventory + slot * 8
-    let count = world.read[:int32](offset + 4)
-    if count > 0:
-      result.inventory.add ActorInventoryEntry(slot: some(slot),
-        item: itemNames.shortName(world.read[:int32](offset)), count: count)
 
 proc devInspect*(folkName, name, arguments: string): int =
   if chatObservations.len >= 64: raise newException(ValueError, "observation queue full")
@@ -1349,7 +1084,7 @@ proc devInspectCancel*(id: int) =
   for queryId in ids:
     chatQueryIds.del(queryId)
     outstanding.del(queryId)
-  withLock eventLock: queries.keepItIf(it.id notin ids)
+  withLock eventLock: worldRequests.keepItIf(it.id notin ids)
   chatObservations.keepItIf(it.request.id != id)
 
 proc devSignals*(): string =
@@ -1409,7 +1144,7 @@ proc processChatTools() =
         chatQueryIds.del(id)
         outstanding.del(id)
       withLock eventLock:
-        queries.keepItIf(it.id notin discardIds)
+        worldRequests.keepItIf(it.id notin discardIds)
       continue
     if observation.cursor==observation.queries.len and observation.waiting==0:
       try: observationReply(observation.request,finishObservation(observation,tickNow))
@@ -1417,13 +1152,13 @@ proc processChatTools() =
         log("chat observation failed: " & error.msg & "\n" & error.getStackTrace())
         observationReply(observation.request,$(%*{"ok":false,"complete":false,"error":error.msg}))
       continue
-    while observation.cursor<observation.queries.len and dispatched<4 and queries.len<64:
+    while observation.cursor<observation.queries.len and dispatched<4 and worldRequests.len<64:
       let id=nextQueryId
       inc nextQueryId
       let index=observation.cursor
       withLock eventLock:
         let kind = observation.queryKind(index)
-        queries.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: toJson(observation.queries[index]))
+        worldRequests.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: toJson(observation.queries[index]))
         outstanding[id]=observation.request.folk
       chatQueryIds[id]=(observation,index)
       inc observation.cursor
@@ -1541,7 +1276,7 @@ proc commitLua*() =
   folks.setGeneration(generation)
   discardChatObservations()
   outstanding.clear()
-  queries.setLen(0)
+  worldRequests.setLen(0)
   for name, folk in folkByName.mpairs:
     let previous = folk.L
     folk.L = staged[name]
@@ -1649,198 +1384,6 @@ proc restoreStep*(): bool =
   true
 
 # --- Per tick ---------------------------------------------------------------
-
-proc setNum(L: PState, name: string, v: float64) =
-  L.pushnumber(v)
-  L.setfield(-2, name.cstring)
-
-proc setInt(L: PState, name: string, v: int64) =
-  L.pushinteger(v)
-  L.setfield(-2, name.cstring)
-
-proc setLook(L: PState, base, hitOff, xOff, yOff, zOff, blockOff: int) =
-  ## Sets or clears `look` on the table on top of the stack, reusing the
-  ## existing look table when there is one.
-  if world.read[:uint8](base + hitOff) == 0:
-    L.pushnil()
-    L.setfield(-2, "look")
-    return
-  if L.getfield(-1, "look") != TTABLE:
-    L.pop()
-    L.createtable(0, 4)
-    L.pushvalue(-1)
-    L.setfield(-3, "look")
-  L.setInt("x", world.read[:int32](base + xOff))
-  L.setInt("y", world.read[:int32](base + yOff))
-  L.setInt("z", world.read[:int32](base + zOff))
-  L.pushstring(blockNames.shortName(world.read[:int32](base + blockOff)))
-  L.setfield(-2, "block")
-  L.pop()
-
-proc globalTable(L: PState, name: cstring, nrec: cint) =
-  ## Pushes global `name`, creating it as a table if it isn't one.
-  if L.getglobal(name) != TTABLE:
-    L.pop()
-    L.createtable(0, nrec)
-    L.pushvalue(-1)
-    L.setglobal(name)
-
-proc entry(L: PState, i: int, nrec: cint) =
-  ## Pushes arr[i] of the array on top of the stack, creating it as a table
-  ## if needed, so per-tick lists reuse their tables instead of allocating.
-  if L.geti(-1, i) != TTABLE:
-    L.pop()
-    L.createtable(0, nrec)
-    L.pushvalue(-1)
-    L.seti(-3, i)
-
-proc truncate(L: PState, count: int) =
-  ## Removes entries past `count` from the array on top of the stack.
-  var i = count + 1
-  while i <= MaxContainerSlots and L.geti(-1, i) != TNIL:
-    L.pop()
-    L.pushnil()
-    L.seti(-2, i)
-    inc i
-  if i <= MaxContainerSlots: L.pop()
-
-proc isGlobalTable(L: PState, name: cstring): bool =
-  result = L.getglobal(name) == TTABLE
-  L.pop()
-
-proc regionHash(offset, len: int): Hash =
-  hashData(world[offset].addr, len)
-
-proc updateDrops(L: PState, s, dropCount: int) =
-  L.globalTable("drops", 0)
-  for i in 0 ..< dropCount:
-    let d = s + FolkDrops + i * DropSize
-    L.entry(i + 1, 5)
-    L.setNum("x", world.read[:float64](d + DropPosX))
-    L.setNum("y", world.read[:float64](d + DropPosY))
-    L.setNum("z", world.read[:float64](d + DropPosZ))
-    L.pushstring(itemNames.shortName(world.read[:int32](d + DropItem)))
-    L.setfield(-2, "item")
-    L.setInt("count", world.read[:int32](d + DropCount))
-    L.pop()
-  L.truncate(dropCount)
-  L.pop()
-
-proc updatePlayers(L: PState, playerCount: int) =
-  L.globalTable("players", 0)
-  for i in 0 ..< playerCount:
-    let p = playerSlot(i)
-    let id = world.read[:int32](p + PlayerEntityId)
-    L.entry(i + 1, 6)
-    L.setInt("id", id)
-    L.pushstring(playerNames.getOrDefault(id))
-    L.setfield(-2, "name")
-    L.setNum("x", world.read[:float64](p + PlayerPosX))
-    L.setNum("y", world.read[:float64](p + PlayerPosY))
-    L.setNum("z", world.read[:float64](p + PlayerPosZ))
-    L.setLook(p, PlayerLookHit, PlayerLookX, PlayerLookY, PlayerLookZ, PlayerLookBlock)
-    if L.getfield(-1, "look") == TTABLE:
-      let hi = world.read[:uint64](p + PlayerLookStorageHi)
-      let lo = world.read[:uint64](p + PlayerLookStorageLo)
-      if hi == 0 and lo == 0: L.pushnil()
-      else:
-        let id = (toHex(hi, 16) & toHex(lo, 16)).toLowerAscii
-        L.pushstring(id[0..7] & "-" & id[8..11] & "-" & id[12..15] & "-" & id[16..19] & "-" & id[20..31])
-      L.setfield(-2, "storageId")
-    L.pop()
-    L.pop()
-  L.truncate(playerCount)
-  L.pop()
-
-proc pushWorld(L: PState, playerCount: int) =
-  ## Refreshes the Lua view of the snapshot, reusing tables: `me`, `drops` and
-  ## `players` are updated in place, `inventory` is rebuilt only when it
-  ## changed.
-  let s = cur.slot
-  L.globalTable("me", 20)
-  L.setInt("id", cur.entityId)
-  L.pushstring(cur.name)
-  L.setfield(-2, "name")
-  L.pushstring(cur.memory{"display_name"}.getStr(cur.name))
-  L.setfield(-2,"displayName")
-  L.setNum("x", folkF64(FolkPosX))
-  L.setNum("y", folkF64(FolkPosY))
-  L.setNum("z", folkF64(FolkPosZ))
-  L.setNum("vx", world.read[:float32](s + FolkVelX))
-  L.setNum("vy", world.read[:float32](s + FolkVelY))
-  L.setNum("vz", world.read[:float32](s + FolkVelZ))
-  L.setNum("yaw", world.read[:float32](s + FolkYaw))
-  L.setNum("pitch", world.read[:float32](s + FolkPitch))
-  L.setNum("health", world.read[:float32](s + FolkHealth))
-  L.setNum("mining", world.read[:float32](s + FolkMining))
-  L.setInt("slot", world.read[:int32](s + FolkSelectedSlot))
-  L.pushbool(world.read[:uint8](s + FolkOnGround) != 0)
-  L.setfield(-2, "onGround")
-  L.pushbool(world.read[:uint8](s + FolkHorizontalCollision) != 0)
-  L.setfield(-2, "blocked")
-  L.setLook(s, FolkLookHit, FolkLookX, FolkLookY, FolkLookZ, FolkLookBlock)
-  if world.read[:uint8](s + FolkLookHit) != 0:
-    discard L.getfield(-1, "look")
-    L.setInt("face", world.read[:uint8](s + FolkLookFace).int)
-    L.pop()
-  let containerCount = world.read[:int32](s + FolkContainerCount).int
-  if containerCount < 0:
-    L.pushnil()
-  else:
-    L.createtable(cint(containerCount), 0)
-    var n = 1
-    for i in 0 ..< min(containerCount, MaxContainerSlots):
-      let
-        item = world.read[:int32](s + FolkContainer + i * 8)
-        count = world.read[:int32](s + FolkContainer + i * 8 + 4)
-      if count > 0:
-        L.createtable(0, 3)
-        L.setInt("slot", i)
-        L.pushstring(itemNames.shortName(item))
-        L.setfield(-2, "item")
-        L.setInt("count", count)
-        L.seti(-2, n)
-        inc n
-  L.setfield(-2, "container")
-  L.pop()
-
-  let invHash = regionHash(s + FolkInventory, InventorySize * 8)
-  if invHash != cur.invHash or not L.isGlobalTable("inventory"):
-    cur.invHash = invHash
-    L.createtable(InventorySize, 0)
-    var n = 1
-    for i in 0 ..< InventorySize:
-      let
-        item = world.read[:int32](s + FolkInventory + i * 8)
-        count = world.read[:int32](s + FolkInventory + i * 8 + 4)
-      if count > 0:
-        L.createtable(0, 4)
-        L.setInt("slot", i)
-        L.pushstring(itemNames.shortName(item))
-        L.setfield(-2, "item")
-        L.setInt("id", item)
-        L.setInt("count", count)
-        L.seti(-2, n)
-        inc n
-    L.setglobal("inventory")
-
-  let dropCount = clamp(world.read[:int32](s + FolkDropCount).int, 0, MaxDrops)
-  # This flag must exist even when an initially empty drop table hits the
-  # unchanged-data cache. Saturation is unknown, never proof of absence.
-  L.pushbool(dropCount < MaxDrops)
-  L.setglobal("dropsComplete")
-  let dropsHash = regionHash(s + FolkDropCount, 4) !& regionHash(s + FolkDrops, dropCount * DropSize)
-  if dropsHash != cur.dropsHash or not L.isGlobalTable("drops"):
-    cur.dropsHash = dropsHash
-    L.updateDrops(s, dropCount)
-
-  let playersHash = regionHash(PlayersOffset, playerCount * PlayerSlotSize) !& hash(playerNames.len)
-  if playersHash != cur.playersHash or not L.isGlobalTable("players"):
-    cur.playersHash = playersHash
-    L.updatePlayers(playerCount)
-
-  L.pushinteger(tickNow)
-  L.setglobal("tick")
 
 proc callGlobal(folk: Folk, fn: string, nargs: int): bool =
   ## Calls a global Lua function with `nargs` values already pushed on top of
@@ -1961,7 +1504,7 @@ proc runFolk(folk: Folk, playerCount: int) =
     cur = nil
     folk.inChat = false
   timed(2):
-    pushWorld(L, playerCount)
+    pushWorld(L, playerCount, tickNow)
   var events: seq[Event]
   withLock eventLock:
     swap(events, folk.events)
@@ -2068,7 +1611,7 @@ proc evalLua*(folkName, code: string): string =
   cur = folk
   folk.L.budget()
   try:
-    pushWorld(folk.L, lastPlayerCount)
+    pushWorld(folk.L, lastPlayerCount, tickNow)
     result = folk.L.eval(code)
   except CatchableError as e:
     result = "error: " & e.msg

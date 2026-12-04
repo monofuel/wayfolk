@@ -549,14 +549,19 @@ public final class ReloadCoordinator {
     /** Records a joined player with the server-authenticated UUID used for ownership. */
     public static void playerJoined(int id, String name, String uuid) {
         if (detached) HUMAN_EVENTS.add(new HumanEvent(id, name, null, null, null, uuid));
-        else if (uuid.isEmpty()) Wayfolk.playerJoined(id, name);
+        else applyPlayerJoin(id, name, uuid);
+    }
+
+    private static void applyPlayerJoin(int id, String name, String uuid) {
+        if (uuid.isEmpty()) Wayfolk.playerJoined(id, name);
         else Wayfolk.playerIdentity(id, name, uuid);
     }
 
     static void flushHumanEvents() {
-        while (!HUMAN_EVENTS.isEmpty()) {
-            HumanEvent event = HUMAN_EVENTS.remove();
-            if (event.text == null) playerJoined(event.id, event.name, event.actor);
+        HumanEvent event;
+        while ((event = HUMAN_EVENTS.poll()) != null) {
+            // The native side has resumed, but the coordinator can still be detached here.
+            if (event.text == null) applyPlayerJoin(event.id, event.name, event.actor);
             else if (event.folk != null) Wayfolk.onPrivateChat(event.folk, event.id, event.name, event.text, event.recipient);
             else Wayfolk.onPublicChat(event.id, event.name, event.text, event.actor);
         }

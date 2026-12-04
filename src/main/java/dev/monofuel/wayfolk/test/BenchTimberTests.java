@@ -7,6 +7,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -210,7 +211,11 @@ public class BenchTimberTests {
         BlockPos[] actualPillar = {null};
         boolean[] witnessedReload = {false};
         boolean[] reachedHigherGround = {false};
+        ServerPlayer[] reloadVisitor = {null};
         h.onEachTick(() -> {
+            if (scenario == Scenario.AXE && reloadVisitor[0] == null && generation[0] >= 0 && ReloadCoordinator.detached()) {
+                reloadVisitor[0] = NewOwnerWoodTests.player(h, "ReloadVisitor", new BlockPos(2, 1, 13));
+            }
             if (elevated && folk.onGround() && folk.getY() >= h.absolutePos(root).getY() - 0.1) {
                 reachedHigherGround[0] = true;
             }
@@ -320,6 +325,15 @@ public class BenchTimberTests {
             h.assertTrue(!highTrunk && !stay && !looseDirt, "blocked or paused tree work completed");
             h.assertTrue(generation[0] >= 0 && (!withAxe || inventory.getItem(0).getDamageValue() == 4),
                 "one four-log cut was required across reload");
+            if (scenario == Scenario.AXE) {
+                h.assertTrue(reloadVisitor[0] != null && "true".equals(WayfolkTests.lua(name, """
+                    for _, p in ipairs(players) do
+                      if p.id == %d and p.name == 'ReloadVisitor' then return true end
+                    end
+                    return false
+                    """.formatted(reloadVisitor[0].getId()))), "the player who joined during reload was not observed afterwards");
+                server.getPlayerList().remove(reloadVisitor[0]);
+            }
             h.assertBlockPresent(Blocks.OAK_SAPLING, root);
             if (elevated) {
                 h.assertTrue(reachedHigherGround[0], "the bot never reached the raised approach");
