@@ -146,7 +146,7 @@ proc worldRequestWire() =
   doAssert invalid.contains("missing numeric field") and pendingQueries() == 0
 
 proc worldActionWire() =
-  ## Verify exact trade receipt identity and the two ordinary held-item operations.
+  ## Verify exact world-action fields and trade identity at the Lua callbacks.
   initLock(eventLock)
   defer: deinitLock(eventLock)
   cur = Folk(name: "Probe")
@@ -166,6 +166,13 @@ proc worldActionWire() =
     query.villagerTradeResolve(plan, true)
     query.useHeld({slot=0,item='bread'})
     query.useHeld({release=true})
+    query.interact({action='setGate',x=4,y=64,z=4,block='oak_fence_gate',open=true,
+      closedPeers={{x=5,y=64,z=4,block='birch_fence_gate'}}})
+    query.interact({action='transfer',x=1,y=64,z=1,item='raw_iron',count=3,
+      direction='deposit',fromSlot=8,toSlot=0,requirePlain=false})
+    query.interact({action='sign',x=5,y=64,z=4,lines={'Ores','','and Metals',''}})
+    query.interact({action='inspect',x=1,y=64,z=1})
+    query.interact({action='harvest',x=2,y=64,z=1})
     return 'passed'
     """)
   doAssert result == "passed", result
@@ -184,7 +191,20 @@ proc worldActionWire() =
   doAssert held.kind == "useHeld" and parseJson(held.name) == %*{"slot":0,"item":"bread"}
   let release = takeQuery()
   doAssert release.kind == "useHeld" and parseJson(release.name) == %*{"release":true}
+  for expected in [
+      %*{"action":"setGate","x":4,"y":64,"z":4,"block":"oak_fence_gate","open":true,
+        "closedPeers":[{"x":5,"y":64,"z":4,"block":"birch_fence_gate"}]},
+      %*{"action":"transfer","x":1,"y":64,"z":1,"item":"raw_iron","count":3,
+        "direction":"deposit","fromSlot":8,"toSlot":0,"requirePlain":false},
+      %*{"action":"sign","x":5,"y":64,"z":4,"lines":["Ores","","and Metals",""]},
+      %*{"action":"inspect","x":1,"y":64,"z":1},
+      %*{"action":"harvest","x":2,"y":64,"z":1}]:
+    let query = takeQuery()
+    doAssert query.kind == "interact" and parseJson(query.name) == expected
   doAssert vm.eval("query.useHeld({slot=0.5,item='bread'})").contains("expected an integer field")
+  let missingPeer = vm.eval("""query.interact({action='setGate',x=4,y=64,z=4,block='oak_fence_gate',open=true,
+    closedPeers={[2]={x=5,y=64,z=4,block='birch_fence_gate'}}})""")
+  doAssert missingPeer.contains("action list has missing entries")
   doAssert pendingQueries() == 0
 
 when isMainModule:

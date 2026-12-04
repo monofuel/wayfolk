@@ -3,8 +3,8 @@
 import
   std/[json, locks, options, strutils, tables],
   jsony,
-  ../[lua53, lua_values],
-  ./[actors, exact_transfer_reply, query_payloads]
+  ../lua53,
+  ./[actors, block_interaction, exact_transfer_reply, query_payloads]
 
 type
   QueryReq* = object
@@ -166,27 +166,17 @@ proc luaExactReady(L: PState): cint {.cdecl.} =
 
 proc luaInteract(L: PState): cint {.cdecl.} =
   ## Request a survival interaction; Java checks reach and the current block.
-  let payload = L.toJson(1)
-  if payload.kind != JObject:
-    raise newException(ValueError, "world interaction must be an object")
-  if payload.hasKey("exactStack"):
+  let action = L.readInteraction()
+  let exact = action.isExactTransfer()
+  if exact:
     let receipt = cur.memory{"__transfer"}
-    if not L.toBool(2) or cur.memory{"__remote"}.getBool() or cur.waitingExact() or
-        payload{"action"}.getStr() != "transfer" or receipt{"handler"}.getStr() != "food_consolidation" or
-        receipt{"schema"}.getInt() != 1 or receipt{"exactMoved"} != %false or
-        payload{"exactStack"} != receipt{"payload"}{"exactStack"}:
+    if not L.toBool(2) or cur.memory{"__remote"}.getBool() or cur.waitingExact() or receipt == nil:
       raise newException(ValueError, "exact food transfers require a compatible pending custody receipt")
-    for field in ["item", "direction", "count", "slot", "fromSlot", "requirePlain"]:
-      if payload{field} != receipt{field}:
-        raise newException(ValueError, "exact food transfer disagrees with its custody receipt")
-    for axis in ["x", "y", "z"]:
-      if payload{axis} != receipt{"target"}{axis}:
-        raise newException(ValueError, "exact food transfer disagrees with its custody target")
-    result = L.enqueueInteraction("interact", $payload)
+    action.checkExactCustody($receipt)
+  result = L.enqueueInteraction("interact", toJson(action))
+  if exact:
     cur.exactQuery = L.toInt(-1).int
     cur.exactReply = nil
-    return
-  L.enqueueInteraction("interact", $payload)
 
 proc luaChooseName(L: PState): cint {.cdecl.} =
   ## Ask the server to apply a name, retaining the bot's stable UUID and identity.

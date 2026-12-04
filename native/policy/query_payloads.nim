@@ -90,7 +90,7 @@ proc dumpHook*(text: var string, read: RecipeRead) =
   ## Preserve the difference between unfiltered and candidate-filtered recipes.
   text.dumpPresent(read)
 
-proc stringField(L: PState, table: cint, key: cstring): string =
+proc stringField*(L: PState, table: cint, key: cstring): string =
   ## Read one required string field from a trusted policy's request table.
   let kind = L.getfield(table, key)
   defer: L.pop()
@@ -184,7 +184,7 @@ proc readCraft*(L: PState): RecipeCraft =
     result.use[L.toString(-2)] = count
     L.pop()
 
-proc optionalInt(L: PState, table: cint, key: cstring): Option[int64] =
+proc optionalInt*(L: PState, table: cint, key: cstring): Option[int64] =
   ## Read an integer without coercing an observed string or dropping a fraction.
   let kind = L.getfield(table, key)
   defer: L.pop()
@@ -197,13 +197,13 @@ proc optionalInt(L: PState, table: cint, key: cstring): Option[int64] =
     raise newException(ValueError, "expected an integer field: " & $key)
   some(int64(number))
 
-proc requiredInt(L: PState, table: cint, key: cstring): int64 =
+proc requiredInt*(L: PState, table: cint, key: cstring): int64 =
   ## Reject a missing quantity or slot before dispatch.
   let value = L.optionalInt(table, key)
   if value.isNone: raise newException(ValueError, "missing integer field: " & $key)
   value.get()
 
-proc optionalBool(L: PState, table: cint, key: cstring): Option[bool] =
+proc optionalBool*(L: PState, table: cint, key: cstring): Option[bool] =
   ## Preserve omitted flags and explicit false separately.
   let kind = L.getfield(table, key)
   defer: L.pop()
