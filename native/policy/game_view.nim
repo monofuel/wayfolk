@@ -240,3 +240,81 @@ proc observedActor*(folk: Folk): ActorSnapshot =
     if count > 0:
       result.inventory.add ActorInventoryEntry(slot: some(slot),
         item: itemNames.shortName(world.read[:int32](offset)), count: count)
+
+proc luaBlockName(L: PState): cint {.cdecl.} =
+  ## Resolve a block registry number observed by the actor.
+  L.pushstring(blockNames.shortName(L.toInt(1).int32))
+  1
+
+proc luaItemName(L: PState): cint {.cdecl.} =
+  ## Resolve an item registry number observed by the actor.
+  L.pushstring(itemNames.shortName(L.toInt(1).int32))
+  1
+
+proc luaBlockId(L: PState): cint {.cdecl.} =
+  ## Return a block registry number or nil for an unknown name.
+  let id = blockIds.getOrDefault(L.toString(1), -1)
+  if id < 0: L.pushnil() else: L.pushinteger(id)
+  1
+
+proc luaItemId(L: PState): cint {.cdecl.} =
+  ## Return an item registry number or nil for an unknown name.
+  let id = itemIds.getOrDefault(L.toString(1), -1)
+  if id < 0: L.pushnil() else: L.pushinteger(id)
+  1
+
+proc gridIndex(L: PState): int =
+  ## Map a relative coordinate to the actor's received block grid, or return -1.
+  if world == nil or cur.slot <= 0:
+    return -1
+  let
+    x = L.toInt(1)
+    y = L.toInt(2)
+    z = L.toInt(3)
+  if x notin -4'i64 .. 4'i64 or y notin -2'i64 .. 2'i64 or z notin -4'i64 .. 4'i64:
+    return -1
+  let
+    dx = x.int + GridWidth div 2
+    dy = y.int + 2
+    dz = z.int + GridDepth div 2
+  if dx notin 0 ..< GridWidth or dy notin 0 ..< GridHeight or dz notin 0 ..< GridDepth:
+    return -1
+  dx + dz * GridWidth + dy * GridWidth * GridDepth
+
+proc gridBlock(i: int): int32 =
+  ## Read the block registry value stored at a checked grid index.
+  world.read[:int32](cur.slot + FolkGrid + i * 4)
+
+proc luaBlockAt(L: PState): cint {.cdecl.} =
+  ## Return the registry number at a received block position, or nil outside the grid.
+  let i = L.gridIndex()
+  if i < 0: L.pushnil() else: L.pushinteger(gridBlock(i))
+  1
+
+proc luaBlockSolid(L: PState): cint {.cdecl.} =
+  ## Report solid collision from the received block grid.
+  let i = L.gridIndex()
+  if i < 0: L.pushnil() else: L.pushbool(gridBlock(i) != 0)
+  1
+
+proc luaBlockNameAt(L: PState): cint {.cdecl.} =
+  ## Return the name of the received block at the supplied relative position.
+  let i = L.gridIndex()
+  if i < 0: L.pushnil() else: L.pushstring(blockNames.shortName(gridBlock(i)))
+  1
+
+proc snapshotCallback*(fn: CFunction): bool =
+  ## Allow only these side-effect-free snapshot functions during Lua bootstrap.
+  fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaBlockAt, luaBlockSolid, luaBlockNameAt]
+
+proc registerBlockSnapshot*(L: PState) =
+  ## Expose the current block grid and item registry to Lua.
+  L.register("blockName", luaBlockName)
+  L.register("itemName", luaItemName)
+  L.register("blockId", luaBlockId)
+  L.register("itemId", luaItemId)
+  L.createtable(0, 3)
+  L.setFn("at", luaBlockAt)
+  L.setFn("solid", luaBlockSolid)
+  L.setFn("name", luaBlockNameAt)
+  L.setglobal("blocks")

@@ -7,6 +7,9 @@ import
 type
   ConversationItem* = ResponseInput
 
+  ToolExchangeMessages* = object
+    entries*: seq[ConversationItem]
+
   ToolParameters* = object
     `type`*: string
     additionalProperties*: bool
@@ -21,6 +24,16 @@ type
   HistoricalResult* = object
     historical*: bool
     result*: RawJson
+
+proc dumpHook*(text: var string, messages: ToolExchangeMessages) =
+  ## Emit the JSON-string field read by earlier chat and policy checkpoints.
+  text.dumpHook(toJson(messages.entries))
+
+proc parseHook*(text: string, offset: var int, messages: var ToolExchangeMessages) =
+  ## Decode a previously serialized tool exchange or absent reply evidence.
+  var encoded: string
+  parseHook(text, offset, encoded)
+  messages.entries = if encoded == "": @[] else: fromJson(encoded, seq[ConversationItem])
 
 proc message*(role, text: string): ConversationItem =
   ## Construct a Responses message with the content type for its role.

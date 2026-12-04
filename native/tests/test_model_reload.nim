@@ -109,11 +109,12 @@ proc restorePreviousPolicy() =
   policy.shutdown()
   let folk = saved["folks"][0]
   let accepted = %*{"id":17, "kind":"craft", "status":"queued", "outputs":[{"item":"crafting_table", "count":1}]}
+  let evidence = """[{"type":"function_call_output","call_id":"previous-read","output":"{}"}]"""
   folk["memory"]["requests"] = %*[accepted]
   folk["pending"] = %*["homestead_plan:4", "agent:16"]
   folk["events"] = %*[
     {"kind":"ekDecision","key":"road_surface:3","choice":"boardwalk"},
-    {"kind":"ekDecision","key":"agent:16","results":"{\"text\":\"Keep this receipt.\"}"}]
+    {"kind":"ekDecision","key":"agent:16","results":"{\"text\":\"Keep this receipt.\"}","agentEvidence":evidence}]
   folk.delete("agentChats")
   folk["decisionChats"] = %*{
     "homestead_plan:4":{"kind":"ekChat","text":"Do not restart this plan"},
@@ -125,6 +126,7 @@ proc restorePreviousPolicy() =
   doAssert restored["memory"]["requests"] == %*[accepted]
   doAssert restored["pending"] == %*["agent:16"]
   doAssert restored["events"].len == 1 and restored["events"][0]["kind"].getStr == "ekAgentReply"
+  doAssert parseJson(restored["events"][0]["agentEvidence"].getStr) == parseJson(evidence)
   doAssert restored["agentChats"].len == 1 and restored["agentChats"]["agent:16"]["text"].getStr == "Keep this reply route"
 
 proc restorePreviousChatJobs() =

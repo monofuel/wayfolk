@@ -86,7 +86,7 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): Func
     ["action"])
 
 proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
-    replyInput: proc(job: Job): seq[ConversationItem] {.gcsafe.}, trace, toolEvidence: var string,
+    replyInput: proc(job: Job): seq[ConversationItem] {.gcsafe.}, trace: var string, toolEvidence: var ToolExchangeMessages,
     selectedAction: var Option[GameAction], memoryWriteAttempted: var bool): string =
   ## Request a chat reply and retain its complete context and raw response.
   let
@@ -165,7 +165,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
     except CatchableError as error:
       writeChatDump(path,transcript & "\n## Request failure\n\n```\n" & error.msg & "\n```\n")
       if gameReply!="":
-        toolEvidence = toJson(evidence)
+        toolEvidence.entries = evidence
         return $(%*{"action":"reply","text":gameReply})
       raise
     let exactResponse="\n## Exact response JSON\n\n```json\n" & rawResponse & "\n```\n"
@@ -199,7 +199,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           elif text.strip.len==0 and gameReply!="": gameReply
           elif text.strip.len==0: "I couldn't answer that just now."
           else: cleanReply(text)
-        toolEvidence = toJson(evidence)
+        toolEvidence.entries = evidence
         result = $(%*{"action":"reply","text":line})
         writeChatDump(path, transcript & "\n## Chat text\n\n" & line & "\n")
         return
@@ -252,7 +252,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
           continue
         result="Fair enough."
       writeChatDump(path,transcript & "\n## Chat text\n\n" & cleanReply(result) & "\n")
-      if job.captureAction: toolEvidence = toJson(evidence)
+      if job.captureAction: toolEvidence.entries = evidence
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
     for call in toolCalls:

@@ -98,11 +98,10 @@ proc replyInput(job: Job): seq[ConversationItem] {.gcsafe.} =
             break
       result.add entry
 
-proc rememberAgentTools*(folk, recipient, encoded, answer: string, queuedAt: int64) =
+proc rememberAgentTools*(folk, recipient: string, evidence: ToolExchangeMessages, answer: string, queuedAt: int64) =
   ## Keep a bounded and complete group alongside the actual game-thread reply.
-  if encoded.len==0 or encoded.len>24_000: return
-  let pairs = fromJson(encoded, seq[ConversationItem])
-  if pairs.len == 0 or pairs[^1].`type` != "function_call_output": return
+  let pairs = evidence.entries
+  if pairs.len == 0 or pairs[^1].`type` != "function_call_output" or toJson(pairs).len > 24_000: return
   let line = cleanReply(answer)
   if line.len==0: return
   {.cast(gcsafe).}:
@@ -110,7 +109,7 @@ proc rememberAgentTools*(folk, recipient, encoded, answer: string, queuedAt: int
       if folk notin folks: return
       let route=folk & ":" & recipient
       var history=toolHistory.getOrDefault(route)
-      history.add ToolExchange(priorAt:queuedAt,reply:line,pairs:ToolExchangeMessages(entries:pairs))
+      history.add ToolExchange(priorAt:queuedAt,reply:line,pairs:evidence)
       if history.len>4: history.delete(0)
       toolHistory[route]=history
 
@@ -148,7 +147,8 @@ proc workerLoop(cfg: WorkerConfig) {.thread.} =
         sleep(5)
         continue
       var
-        trace, toolEvidence: string
+        trace: string
+        toolEvidence: ToolExchangeMessages
         selectedAction: Option[GameAction]
         memoryWriteAttempted: bool
       try:

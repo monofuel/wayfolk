@@ -3,9 +3,11 @@
 import
   std/[json, options, strutils, tables],
   jsony,
+  modelwire,
   policy/memory_store
 
 export memory_store
+export modelwire.dumpHook, modelwire.parseHook
 
 type
   EventKind* = enum
@@ -16,7 +18,8 @@ type
     senderId*: int32
     sender*, text*, key*, choice*, recipient*, actor*: string
     queryId*: int
-    results*, agentEvidence*: string
+    results*: string
+    agentEvidence*: ToolExchangeMessages
     agentQueuedAt*: int64
 
   LuaBundle* = OrderedTable[string, string]

@@ -57,14 +57,12 @@ type
     historyRecorded*: bool
 
   StorageTurn* = object
-    folk*, key*, details*, evidence*: string
+    folk*, key*, details*: string
+    evidence*: ToolExchangeMessages
     queuedAt*: int64
     generation*: int
     selectedAction*: Option[GameAction]
     failed*, memoryWriteAttempted*: bool
-
-  ToolExchangeMessages* = object
-    entries*: seq[ConversationItem]
 
   ToolExchange* = object
     priorAt*: int64
@@ -86,16 +84,6 @@ proc newHook*(job: var Job) =
   job.allowQuestions = true
   job.actionSlots = 16
   job.transcript.legacyText = some("")
-
-proc dumpHook*(text: var string, messages: ToolExchangeMessages) =
-  ## Keep the checkpoint's original JSON string field for older runtimes.
-  text.dumpHook(toJson(messages.entries))
-
-proc parseHook*(text: string, offset: var int, messages: var ToolExchangeMessages) =
-  ## Read the existing serialized tool-history field.
-  var encoded: string
-  parseHook(text, offset, encoded)
-  messages.entries = fromJson(encoded, seq[ConversationItem])
 
 proc parseHook*(input: string, offset: var int, transcript: var ChatTranscript) =
   ## Read older checkpoint messages while retaining the supported plain-text form.

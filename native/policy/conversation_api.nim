@@ -1,0 +1,335 @@
+## Bind Lua replies and decisions to the original authenticated conversation.
+
+import
+  std/[json, locks, monotimes, options, strutils, tables],
+  jsony,
+  ../[game_actions, lua53, lua_values, memories, ownership, policy_state, remoteplan],
+  ../folks as conversation,
+  ./[actors, game_view, logging, world_queries]
+
+var publicRecipients*: Table[string, seq[string]]
+
+proc deliveryContext(folk: Folk): tuple[recipient,actor,sender:string] =
+  ## Keep event replies and resumable request updates in their original channel.
+  if folk.inChat: return (folk.activeChat.recipient,folk.activeChat.actor,folk.activeChat.sender)
+  let job=folk.memory{"__job"}
+  if job!=nil and job{"kind"}.getStr=="approach_player":
+    return (job{"payload","recipient"}.getStr,job{"payload","actor"}.getStr,job{"payload","sender"}.getStr)
+  if job!=nil and job{"kind"}.getStr=="request":
+    let id=job{"payload","id"}.getInt
+    let requests=folk.memory{"requests"}
+    if requests!=nil and requests.kind==JArray:
+      for request in requests:
+        if request{"id"}.getInt==id:
+          return (request{"recipient"}.getStr,request{"actor"}.getStr,request{"sender"}.getStr)
+
+proc luaSay(L: PState): cint {.cdecl.} =
+  ## Publish a companion reply on the original public or private conversation.
+  if cur.memory{"__remote"}.getBool(): return 0
+  if L.toString(1).len > 4096: raise newException(ValueError, "chat message exceeds size limit")
+  var recipient=cur.deliveryContext().recipient
+  if L.kind(2)==TSTRING:
+    let key=L.toString(2)
+    var matched=false
+    let chats=cur.memory{"pending_chats"}
+    if chats!=nil and chats.kind==JArray:
+      for chat in chats:
+        if chat{"key"}.getStr==key:
+          recipient=chat{"recipient"}.getStr
+          matched=true
+          break
+    if not matched: raise newException(ValueError,"the pending chat reply context is unavailable")
+  let text=L.toString(1)
+  if cur.handlingAction and recipient==cur.activeChat.recipient:
+    cur.actionMessages.add text
+    return 0
+  if cur.agentEvidence.entries.len != 0 and cur.inChat and recipient==cur.activeChat.recipient:
+    try: conversation.rememberAgentTools(cur.name,recipient,cur.agentEvidence,text,cur.agentQueuedAt)
+    except CatchableError: discard
+    cur.agentEvidence.entries.setLen(0)
+  try:
+    conversation.say(cur.name, text, recipient)
+  except CatchableError:
+    discard
+
+proc luaRemoteSay(L: PState): cint {.cdecl.} =
+  ## Send authenticated remote speech with the original recipient and rate limit.
+  if cur.remoteLease == "" or ownership.owned(cur.name): return 0
+  let bound = L.toBool(3)
+  let recipient = L.toString(2)
+  if recipient != "" and (not bound or not ownership.validUuid(recipient)): return 0
+  let last = cur.memory{"__remote_spoke"}.getBiggestInt()
+  let interval = if bound: 20 else: 300
+  if last > 0 and tickNow >= last and tickNow - last < interval: return 0
+  conversation.say(cur.name, L.toString(1), recipient)
+  cur.memory["__remote_spoke"] = %tickNow
+  cur.memoryDirty = true
+  L.pushbool(true)
+  1
+
+proc luaRemoteNext(L: PState): cint {.cdecl.} =
+  ## Evaluate the next remote skill using the controller's existing lease.
+  if cur.remoteLease == "" or ownership.owned(cur.name):
+    raise newException(ValueError, "the remote controller no longer owns this job")
+  let code = L.toString(1)
+  let history = L.toJson(2)
+  let next =
+    try: nextRemote(code, history)
+    except ValueError as e: %*{"done": true, "reason": e.msg}
+  L.pushJson(next)
+  1
+
+proc luaNotifyRequester(L: PState): cint {.cdecl.} =
+  ## notifyRequester(id, text): send `text` on the original public or private
+  ## route recorded with remembered request `id`.
+  if L.toString(2).len > 4096: raise newException(ValueError, "chat message exceeds size limit")
+  let id = L.toInt(1)
+  let requests = cur.memory{"requests"}
+  if requests != nil and requests.kind == JArray:
+    for request in requests:
+      if request{"id"}.getInt == id:
+        try: conversation.say(cur.name, L.toString(2), request{"recipient"}.getStr)
+        except CatchableError: discard
+        return 0
+  raise newException(ValueError, "the request reply route is unavailable")
+
+proc luaReply(L: PState): cint {.cdecl.} =
+  ## Request a conversational reply with optional message and activity context.
+  if L.toString(1).len > 16_384: raise newException(ValueError, "reply hint exceeds size limit")
+  if L.toString(2).len > 4096: raise newException(ValueError, "reply message exceeds size limit")
+  try:
+    let context=cur.deliveryContext()
+    let access=L.toString(5)
+    if access notin ["","remember","forget"]: raise newException(ValueError,"invalid memory access")
+    let speakerAt=if L.kind(6)==TTABLE: $L.toJson(6) else: ""
+    if speakerAt.len>4096: raise newException(ValueError,"speaker observation exceeds size limit")
+    conversation.reply(cur.name, L.toString(1), L.toString(2), L.kind(3) <= TNIL or L.toBool(3),
+      L.toBool(4),context.recipient,context.actor,access,context.sender,cur.memory{"display_name"}.getStr,speakerAt)
+  except CatchableError:
+    discard
+
+proc readOfferedActions(L: PState, index: cint): conversation.OfferedActions =
+  ## Read the game's action descriptions directly from its Lua table.
+  let index = L.absIndex(index)
+  let top = L.gettop()
+  defer: L.settop(top)
+  result.available = true
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) != TSTRING or L.kind(-1) != TSTRING:
+      raise newException(ValueError, "action names and descriptions must be strings")
+    result.descriptions[L.toString(-2)] = L.toString(-1)
+    L.pop()
+
+proc luaAgentTurn(L: PState): cint {.cdecl.} =
+  ## Enqueue one agent turn bound to the authenticated pending chat.
+  if not conversation.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool(): return 0
+  let key = L.toString(1)
+  let intent = L.toString(2)
+  let hint = L.toString(3)
+  L.pushbool(false)
+  if not intent.startsWith("intent:") or key != intent.replace("intent:", "agent:") or
+      key.len > 128 or hint.len > 4096 or key in cur.pending or cur.pending.len >= 16 or
+      L.kind(4)!=TTABLE:
+    return 1
+  let offered = L.readOfferedActions(4)
+  if toJson(offered.descriptions).len > 16_384: return 1
+  let chats = cur.memory{"pending_chats"}
+  if chats == nil or chats.kind != JArray: return 1
+  for chat in chats:
+    if chat{"key"}.getStr != intent: continue
+    let message=chat{"text"}.getStr
+    let actor=chat{"actor"}.getStr
+    if message.len>4096: return 1
+    let observed=chat{"observed"}
+    try:
+      conversation.reply(cur.name, hint, message, includeStatus = false,
+        recipient = chat{"recipient"}.getStr, actor = actor,
+        canEditMemory = ownership.validUuid(actor),
+        speakerAt = (if observed.isNil or observed.kind!=JObject: "" else: $observed),
+        speaker = chat{"sender"}.getStr, displayName = cur.memory{"display_name"}.getStr,
+        storageKey = key, agentActions = offered)
+    except CatchableError:
+      return 1
+    cur.pending.add key
+    cur.agentChats[key] = Event(kind: ekChat, senderId: chat{"senderId"}.getInt.int32,
+      sender: chat{"sender"}.getStr, text: message, key: chat{"messageKey"}.getStr,
+      recipient: chat{"recipient"}.getStr, actor: chat{"actor"}.getStr)
+    L.pop()
+    L.pushbool(true)
+    break
+  1
+
+proc luaPilotGoal(L: PState): cint {.cdecl.} =
+  ## Submit one Autopilot goal to the common chat agent with the client's offered actions.
+  let
+    key = L.toString(1)
+    goal = L.toString(2)
+    context = L.toString(3)
+  L.pushbool(false)
+  if not conversation.storagePlannerRunning() or cur.staging or cur.memory{"__remote"}.getBool() or
+      not key.startsWith("agent:pilot:") or key.len > 128 or key in cur.pending or cur.pending.len >= 16 or
+      goal.len notin 1..1000 or context.len > 16384 or L.kind(4) != TTABLE:
+    return 1
+  let actions = L.readOfferedActions(4)
+  if toJson(actions.descriptions).len > 16_384: return 1
+  try:
+    conversation.reply(cur.name, context, goal, includeStatus = false, storageKey = key,
+      agentActions = actions, captureAction = true, actionSlots = 8)
+  except CatchableError:
+    return 1
+  cur.pending.add key
+  L.pop()
+  L.pushbool(true)
+  1
+
+proc luaAgentPending(L: PState): cint {.cdecl.} =
+  ## Report whether the original tool-calling turn is queued or running.
+  L.pushbool(L.toString(1) in cur.pending)
+  1
+
+proc luaRecallLocation(L: PState): cint {.cdecl.} =
+  ## recallLocation(name, actor, private) -> {x,y,z,key,scope} or nil, reason.
+  ## Resolves a named place only from player-taught facts visible to that
+  ## speaker and channel, using the cached store without file IO; reasons are
+  ## "unknown", "no coordinates", "ambiguous", "pending" or "unavailable".
+  if L.toString(1).len > 128 or L.toString(2).len > 64:
+    raise newException(ValueError, "location lookup exceeds size limit")
+  var found: JsonNode
+  try:
+    found = memories.locate(memories.factsDirectory, cur.name, L.toString(2), L.toBool(3), L.toString(1))
+  except CatchableError as error:
+    log(cur.name & ": remembered location lookup failed: " & error.msg)
+    found = %*{"ok": false, "reason": "unavailable"}
+  if found{"ok"}.getBool:
+    L.pushJson(found)
+    return 1
+  L.pushnil()
+  L.pushstring(found{"reason"}.getStr)
+  2
+
+proc deliverAgentTurn*(turn: conversation.StorageTurn) =
+  ## Attach the completed turn to the original pending actor event.
+  if turn.folk notin folkByName or not turn.key.startsWith("agent:"): return
+  let folk=folkByName[turn.folk]
+  let index=folk.pending.find(turn.key)
+  if index<0: return
+  folk.pending.delete(index)
+  withLock eventLock:
+    if turn.key.startsWith("agent:pilot:"):
+      if turn.selectedAction.isSome:
+        let action = turn.selectedAction.get()
+        folk.events.add Event(kind: ekGoal, key: turn.key, choice: action.choice,
+          results: toJson(action.arguments))
+      else:
+        folk.events.add Event(kind: ekGoal, key: turn.key)
+    else:
+      folk.events.add Event(kind:ekAgentReply,key:turn.key,results:turn.details,
+        agentEvidence:turn.evidence,agentQueuedAt:turn.queuedAt)
+
+proc registerConversation*(L: PState) =
+  ## Register the current companion, Autopilot and remote conversation callbacks.
+  L.register("say", luaSay)
+  L.register("remoteSay", luaRemoteSay)
+  L.register("remoteNext", luaRemoteNext)
+  L.register("notifyRequester", luaNotifyRequester)
+  L.register("reply", luaReply)
+  L.register("agentTurn", luaAgentTurn)
+  L.register("pilotGoal", luaPilotGoal)
+  L.register("agentPending", luaAgentPending)
+  L.register("recallLocation", luaRecallLocation)
+
+proc addressWord(word:string):string =
+  ## Normalize one address word without changing the underlying chat text.
+  word.strip(chars={'\x00'..'\xff'}-{'a'..'z','A'..'Z','0'..'9','_','@'}).toLowerAscii
+
+proc addressNotice(actor,message:string,candidates:seq[string]) =
+  ## Send an ambiguity notice only to the player who addressed these actors.
+  var bot=ownership.ownedBot(actor)
+  if bot notin folkByName:
+    if candidates.len>0: bot=candidates[0]
+    else:
+      for name in folkByName.keys: bot=name; break
+  if bot in folkByName: conversation.say(bot,message)
+
+proc namedBots(word: string): seq[string] =
+  ## Find running bots by name or their existing display names.
+  ## Stable names are ordinary game addresses. Free-form display nicknames
+  ## require @: a nickname such as an English auxiliary is otherwise just
+  ## speech, never evidence to reroute/cache another player's bot.
+  let name=word.strip(chars={'\x00'..'\xff'}-{'a'..'z','A'..'Z','0'..'9','_'}).toLowerAscii
+  for identity in folkByName.keys:
+    if identity.toLowerAscii==name: return @[identity]
+  if not word.startsWith("@"): return
+  for identity,folk in folkByName:
+    if name!="" and folk.memory{"display_name"}.getStr.toLowerAscii==name: result.add identity
+
+proc publicAudience(actor, text: string): seq[string] =
+  ## Resolve public addressing and continuation for the authenticated sender.
+  ## Resolve addresses before creating a bot's chat job. The audience is sticky
+  ## until a different explicit bot/group address or removal; private messages
+  ## do not switch it. With no saved audience (including cold startup), use the
+  ## speaker's own bot. Hot reload retains it. Selection never grants authority.
+  let words=text.strip.replace(","," ").replace(":"," ").replace("&"," and ").splitWhitespace
+  var i=0
+  while i<words.len and namedBots(words[i]).len==0 and
+      addressWord(words[i]) in ["hey","hi","hello","please","can","could","would","will"]: inc i
+  if i<words.len:
+    let word=addressWord(words[i])
+    let next=if i+1<words.len:addressWord(words[i+1]) else:""
+    let third=if i+2<words.len:addressWord(words[i+2]) else:""
+    let collective=word in ["everyone","everybody","bots"] or
+      (word in ["all","both"] and (next in ["bots","you"] or (next=="of" and third=="you"))) or
+      (word=="you" and next in ["two","all","both"])
+    if collective:
+      for name in folkByName.keys: result.add name
+    else:
+      while i<words.len:
+        let matches=namedBots(words[i])
+        if matches.len>1:
+          addressNotice(actor,"Several bots use that name. Please use /tell with a unique bot name: " & matches.join(", ") & ".",matches)
+          return @[]
+        if matches.len==0:
+          if words[i].startsWith("@"):
+            addressNotice(actor,"I couldn't find that bot. Try its Minecraft name or @nickname.",@[])
+            return @[]
+          break
+        if matches[0] notin result: result.add matches[0]
+        inc i
+        if i<words.len and addressWord(words[i])=="and": inc i
+  if result.len==0 and ownership.validUuid(actor):
+    for name in publicRecipients.getOrDefault(actor):
+      if name in folkByName: result.add name
+    if result.len==0:
+      let own=ownership.ownedBot(actor)
+      if own in folkByName: result.add own
+  if result.len>0 and ownership.validUuid(actor): publicRecipients[actor]=result
+  # Standalone/unowned worlds and legacy callers keep public interaction.
+  # Per-bot owner/delegate checks remain authoritative after routing.
+  if result.len==0:
+    for name in folkByName.keys: result.add name
+
+proc heard*(senderId: int32, sender, text: string, actor="") =
+  ## Route public chat without sending one player's task to unrelated bots.
+  ownership.notePlayer(actor, sender)
+  withLock eventLock:
+    playerNames[senderId] = sender
+    let messageKey = "chat:" & $getMonoTime().ticks & ":" & $nextQueryId
+    inc nextQueryId
+    for name in publicAudience(actor,text):
+      let folk=folkByName[name]
+      if folk.memory{"__remote"}.getBool(): continue
+      folk.events.add Event(kind: ekChat, senderId: senderId,
+        sender: sender, text: text, key: messageKey,actor:actor)
+
+proc heardPrivate*(folkName: string, senderId: int32, sender, text, recipient: string) =
+  ## Enqueue a private message only for the named bot, retaining its reply route.
+  if recipient.len!=36: raise newException(ValueError,"private chat needs a player UUID")
+  if folkName notin folkByName: raise newException(ValueError,"private message target is not a live bot")
+  if folkByName[folkName].memory{"__remote"}.getBool(): return
+  ownership.notePlayer(recipient, sender)
+  withLock eventLock:
+    playerNames[senderId]=sender
+    let key="whisper:" & $getMonoTime().ticks & ":" & $nextQueryId
+    inc nextQueryId
+    folkByName[folkName].events.add Event(kind:ekChat,senderId:senderId,sender:sender,text:text,key:key,recipient:recipient,actor:recipient)

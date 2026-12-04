@@ -2,7 +2,7 @@
 
 import
   std/[hashes, json, tables],
-  ../[bridge, chattools, lua53, policy_state]
+  ../[bridge, chattools, lua53, modelwire, policy_state]
 
 type
   Action* = object
@@ -26,7 +26,7 @@ type
     staging*: bool
     activeChat*: Event
     inChat*: bool
-    agentEvidence*: string
+    agentEvidence*: ToolExchangeMessages
     agentQueuedAt*: int64
     actionCalls*: seq[ToolRequest]
     actionMessages*: seq[string]
@@ -41,6 +41,9 @@ type
 
 var
   cur*: Folk
+  folkByName*: OrderedTable[string, Folk]
+  tickNow*: int64
+  generation* = 1
   world*: Buffer
   itemIds*: Table[string, int32]
 
