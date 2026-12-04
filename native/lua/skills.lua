@@ -2623,7 +2623,7 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
 end
 
 function crafting.requestSupplies(request)
-  if request.kind=='craft' then return storage.loadedIngredients() end
+  if request and (request.kind=='craft' or request.kind=='structure') then return storage.loadedIngredients() end
   return storage.census(true)
 end
 

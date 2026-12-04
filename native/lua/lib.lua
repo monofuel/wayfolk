@@ -2898,7 +2898,8 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   local function retained(name,observed)
     return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
   end
-  local supplies,unavailable,reachedStorage=storage.census(true)
+  local supplies,unavailable,reachedStorage=crafting.requestSupplies(request)
+  if not supplies then return false,unavailable end
   if not tools.observe() then return false,'ordinary tool ingredient metadata is unavailable' end
   local plain=crafting.plainCount(item)
   if plain==nil then return false,'ordinary tool metadata is unavailable' end
@@ -3024,7 +3025,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     end
     local ok,reason=prepareToolTimber(item,work,available,owner,quarryPick)
     if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade) end
-    return false,reason or (#unavailable>0 and 'some shared tool ingredients are unobserved' or 'need ordinary unreserved ingredients for '..crafting.label(item))
+    return false,reason or 'need ordinary unreserved ingredients for '..crafting.label(item)
   end
   for _,step in ipairs(chain) do
     if step.gather and not mining.carriedTool({'wooden_pickaxe','stone_pickaxe','iron_pickaxe','diamond_pickaxe','netherite_pickaxe'}) then

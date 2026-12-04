@@ -12,6 +12,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -25,6 +26,10 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class StructureBootstrapTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void privatePyramidMakesItsFirstToolAndMinesItsOwnStone(GameTestHelper h) {
+        privatePyramid(h, false);
+    }
+
+    static void privatePyramid(GameTestHelper h, boolean fromStorage) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -43,11 +48,25 @@ public class StructureBootstrapTests {
             h.setBlock(cell, Blocks.STONE);
         }
         var root = new BlockPos(11, 1, 12);
-        for (int y = 0; y < 4; y++) h.setBlock(root.above(y), Blocks.OAK_LOG);
-        for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
-            if (x != 0 || z != 0) h.setBlock(root.offset(x, 3, z), Blocks.OAK_LEAVES);
+        var supply = new BlockPos(8, 1, 11);
+        var namedPlanks = new ItemStack(Items.OAK_PLANKS, 4);
+        namedPlanks.setHoverName(Component.literal("Keep this labeled stack"));
+        var namedSticks = new ItemStack(Items.STICK, 3);
+        namedSticks.setHoverName(Component.literal("Keep these sticks"));
+        if (fromStorage) {
+            h.setBlock(supply, Blocks.CHEST);
+            var chest = (Container) h.getBlockEntity(supply);
+            chest.setItem(0, namedPlanks.copy());
+            chest.setItem(1, new ItemStack(Items.OAK_PLANKS, 12));
+            chest.setItem(2, new ItemStack(Items.STICK, 2));
+            chest.setItem(3, namedSticks.copy());
+        } else {
+            for (int y = 0; y < 4; y++) h.setBlock(root.above(y), Blocks.OAK_LOG);
+            for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) {
+                if (x != 0 || z != 0) h.setBlock(root.offset(x, 3, z), Blocks.OAK_LEAVES);
+            }
+            h.setBlock(root.above(4), Blocks.OAK_LEAVES);
         }
-        h.setBlock(root.above(4), Blocks.OAK_LEAVES);
         var name = WayfolkTests.spawn(h, new BlockPos(12, 1, 8), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
             local normalUpdate=update
@@ -73,7 +92,7 @@ public class StructureBootstrapTests {
         var named = new ItemStack(Items.COBBLESTONE, 2);
         named.setHoverName(Component.literal("Keep this cobble"));
         inventory.setItem(0, named.copy());
-        inventory.setItem(1, new ItemStack(Items.OAK_SAPLING));
+        if (!fromStorage) inventory.setItem(1, new ItemStack(Items.OAK_SAPLING));
         inventory.setItem(2, new ItemStack(Items.IRON_INGOT, 2));
         var owner = new ServerPlayer(server, h.getLevel(), new GameProfile(UUID.randomUUID(), "BootstrapCheck"));
         server.getPlayerList().placeNewPlayer(new FolkConnection(), owner);
@@ -86,9 +105,9 @@ public class StructureBootstrapTests {
                 memory.set('fixture_other_deadline',deadline)
                 memory.set('requests', {{id=1,kind='craft',status='blocked',blockedAt=tick,
                   retryClock=deadline,retryAt=tick+48000,retryClockTick=tick+48000,
-                  outputs={{item='iron_shovel',count=1,ingredientReserve={iron_ingot=2}}}}})
+                  outputs={{item='iron_shovel',count=1,ingredientReserve={iron_ingot=2%s}}}}})
                 memory.set('request_sequence',1)
-                """);
+                """.formatted(fromStorage ? ",oak_planks=2" : ""));
             var stone = h.absolutePos(new BlockPos(11, 2, 5));
             WayfolkTests.lua(name, """
                 jobs.register('fixture_bootstrap_observation',function()
@@ -163,8 +182,10 @@ public class StructureBootstrapTests {
                 if (x >= y && x < 5-y && z >= y && z < 5-y) h.assertBlockPresent(Blocks.COBBLESTONE, cell);
                 else h.assertBlockNotPresent(Blocks.COBBLESTONE, cell);
             }
-            h.assertBlockPresent(Blocks.OAK_SAPLING, root);
-            for (int y = 1; y < 4; y++) h.assertBlockNotPresent(Blocks.OAK_LOG, root.above(y));
+            if (!fromStorage) {
+                h.assertBlockPresent(Blocks.OAK_SAPLING, root);
+                for (int y = 1; y < 4; y++) h.assertBlockNotPresent(Blocks.OAK_LOG, root.above(y));
+            }
             var table = WayfolkTests.lua(name, """
                 local p=memory.get('crafting_table')
                 return p and p.x..','..p.y..','..p.z
@@ -187,22 +208,34 @@ public class StructureBootstrapTests {
             h.assertTrue(ItemStack.matches(inventory.getItem(0), named) &&
                 WayfolkTests.count(name, Items.COBBLESTONE) == 2 &&
                 WayfolkTests.count(name, Items.IRON_INGOT) == 2, "named or reserved stock changed");
-            h.assertTrue(4 * WayfolkTests.count(name, Items.OAK_LOG) + WayfolkTests.count(name, Items.OAK_PLANKS) == 7 &&
-                WayfolkTests.count(name, Items.STICK) == 2, "the four logs must fund exactly one table and one wooden pick");
+            if (fromStorage) {
+                var chest = (Container) h.getBlockEntity(supply);
+                h.assertTrue(ItemStack.matches(chest.getItem(0), namedPlanks) && ItemStack.matches(chest.getItem(3), namedSticks),
+                    "the exact protected stacks must stay in the unlabeled chest");
+                int carriedPlanks = WayfolkTests.count(name, Items.OAK_PLANKS);
+                h.assertTrue(carriedPlanks >= 2 && carriedPlanks + chest.getItem(1).getCount() == 5 &&
+                    WayfolkTests.count(name, Items.STICK) == 0 && chest.getItem(2).isEmpty(),
+                    "the field table and pick must spend seven ordinary planks and exactly two sticks");
+            } else {
+                h.assertTrue(4 * WayfolkTests.count(name, Items.OAK_LOG) + WayfolkTests.count(name, Items.OAK_PLANKS) == 7 &&
+                    WayfolkTests.count(name, Items.STICK) == 2, "the four logs must fund exactly one table and one wooden pick");
+            }
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local rows=memory.get('requests')
                 local o,r=rows[1],rows[2]
                 local m=r.materials.cobblestone
                 return #rows==2 and o.id==1 and o.status=='blocked' and o.outputs[1].ingredientReserve.iron_ingot==2
+                  %s
                   and o.retryClock==memory.get('fixture_other_deadline')
                   and r.id==2 and r.material=='cobblestone' and r.structure.shape=='pyramid'
                   and r.structure.width==5 and r.structure.height==3 and r.structure.depth==5
                   and r.structurePlan.placed==35 and m.needed==35 and m.used==35 and m.fetched==0 and m.mined==35
                   and r.actor=='%s' and r.recipient=='%s' and r.source.text=='%s' and memory.get('__transfer')==nil
-                """.formatted(owner.getUUID(), owner.getUUID(), message))), "original private request or custody receipt changed");
+                """.formatted(fromStorage ? "and o.outputs[1].ingredientReserve.oak_planks==2" : "",
+                    owner.getUUID(), owner.getUUID(), message))), "original private request or custody receipt changed");
             org.slf4j.LoggerFactory.getLogger("WayfolkStructureBootstrap").info(
-                "PASS private pyramid cut and replanted oak, crafted first pick, mined and placed all 35 stones after reload (route refusal observed={})",
-                retainedRouteRefusal[0]);
+                "PASS private pyramid prepared wood from {}, crafted its first pick, mined and placed all 35 stones after reload (route refusal observed={})",
+                fromStorage ? "unlabeled stock" : "a harvested and replanted oak", retainedRouteRefusal[0]);
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
             h.succeed();
