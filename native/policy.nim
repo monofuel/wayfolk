@@ -6,7 +6,7 @@ import
   jsony,
   bridge, chattools, game_actions, game_skills_lua, lua53, lua_values, memories, navigation,
   observations, ownership, policy_state, remoteplan,
-  policy/memory_store
+  policy/[actor_actions, actors, memory_store]
 from folks import nil
 
 const
@@ -18,7 +18,6 @@ const
   MaxBuildingEdits = 128
   MaxBuildingEditActors = 8
   PlayerUuidLength = 36
-  EyeHeight = 1.62
   DefaultFiles = [
     ("lib.lua", staticRead("lua/lib.lua")),
     ("skills.lua", staticRead("lua/skills.lua")),
@@ -31,44 +30,10 @@ const
   ]
 
 type
-  Action = object
-    forward, strafe, yaw, pitch: float32
-    jump, sprint, sneak, mine, use, deposit, withdraw, craft: bool
-    selectSlot, swapFrom, swapTo: int8
-    depositItem, withdrawItem, craftItem: int32
-
   QueryReq* = object
     id*: int
     folk*, kind*, name*: string
     radius*: int
-
-  Folk = ref object
-    name: string
-    entityId: int32
-    L: PState
-    events: seq[Event]
-    pending: seq[string]
-    lastError: string
-    action: Action
-    slot: int
-    policyOverride: string
-    memory: JsonNode
-    memoryDirty: bool
-    staging: bool
-    activeChat: Event
-    inChat: bool
-    agentEvidence: string
-    agentQueuedAt: int64
-    actionCalls: seq[ToolRequest]
-    actionMessages: seq[string]
-    handlingAction: bool
-    agentChats: Table[string, Event]
-    remoteLease: string
-    invHash, dropsHash, playersHash: Hash
-    snapshotAt: uint64
-    exactQuery: int
-    exactAnsweredAt: uint64
-    exactReply: JsonNode
 
 var
   luaDir: string
@@ -77,13 +42,11 @@ var
   playerNames: Table[int32, string]
   publicRecipients: Table[string, seq[string]]
   blockNames, itemNames: seq[string]
-  blockIds, itemIds: Table[string, int32]
+  blockIds: Table[string, int32]
   queries: seq[QueryReq]
   nextQueryId = 1
   eventLock: Lock
   logs: Channel[string]
-  cur: Folk
-  world: Buffer
   tickNow: int64
   snapshotSerial: uint64
   ticksSinceSave: int
@@ -189,94 +152,6 @@ proc takeWrite*(): string =
     if writes.len == 0: writes = @[]
 
 # --- Lua API ---------------------------------------------------------------
-
-proc folkF64(offset: int): float64 =
-  world.read[:float64](cur.slot + offset)
-
-proc luaMove(L: PState): cint {.cdecl.} =
-  cur.action.forward = clamp(L.toNumber(1), -1, 1).float32
-  cur.action.strafe = clamp(L.toNumber(2), -1, 1).float32
-
-proc luaLook(L: PState): cint {.cdecl.} =
-  cur.action.yaw = (L.toNumber(1, cur.action.yaw) mod 360).float32
-  cur.action.pitch = clamp(L.toNumber(2, cur.action.pitch), -90, 90).float32
-
-proc luaLookAt(L: PState): cint {.cdecl.} =
-  let eyeHeight = if L.kind(4) <= TNIL: EyeHeight else: L.coordinateNumber(4)
-  if eyeHeight < 0.5 or eyeHeight > 2:
-    raise newException(ValueError, "eye height is outside player bounds")
-  let
-    dx = L.coordinateNumber(1) - folkF64(FolkPosX)
-    dy = L.coordinateNumber(2) - (folkF64(FolkPosY) + eyeHeight)
-    dz = L.coordinateNumber(3) - folkF64(FolkPosZ)
-  cur.action.yaw = radToDeg(arctan2(-dx, dz)).float32
-  cur.action.pitch = (-radToDeg(arctan2(dy, sqrt(dx * dx + dz * dz)))).float32
-
-proc onArg(L: PState): bool =
-  L.kind(1) <= TNIL or L.toBool(1)
-
-proc luaJump(L: PState): cint {.cdecl.} =
-  cur.action.jump = true
-
-proc luaSprint(L: PState): cint {.cdecl.} =
-  cur.action.sprint = L.onArg()
-
-proc luaSneak(L: PState): cint {.cdecl.} =
-  cur.action.sneak = L.onArg()
-
-proc luaMine(L: PState): cint {.cdecl.} =
-  cur.action.mine = L.onArg()
-
-proc luaUse(L: PState): cint {.cdecl.} =
-  cur.action.use = true
-
-proc luaSelectSlot(L: PState): cint {.cdecl.} =
-  cur.action.selectSlot = int8(clamp(L.toInt(1), 0, 8))
-
-proc luaDeposit(L: PState): cint {.cdecl.} =
-  ## deposit(itemName?) -> false if the item name is unknown.
-  var item = 0'i32
-  if L.kind(1) == TSTRING:
-    item = itemIds.getOrDefault(L.toString(1), -1)
-    if item < 0:
-      L.pushbool(false)
-      return 1
-  cur.action.deposit = true
-  cur.action.depositItem = item
-  L.pushbool(true)
-  1
-
-proc luaWithdraw(L: PState): cint {.cdecl.} =
-  ## withdraw(itemName?) -> false if the item name is unknown.
-  var item = 0'i32
-  if L.kind(1) == TSTRING:
-    item = itemIds.getOrDefault(L.toString(1), -1)
-    if item < 0:
-      L.pushbool(false)
-      return 1
-  cur.action.withdraw = true
-  cur.action.withdrawItem = item
-  L.pushbool(true)
-  1
-
-proc luaCraft(L: PState): cint {.cdecl.} =
-  ## craft(itemName) -> false if the item name is unknown. Crafts one batch
-  ## if a recipe fits the inventory (3x3 recipes need a crafting table in
-  ## reach); check the inventory a tick later.
-  let item = itemIds.getOrDefault(L.toString(1), -1)
-  if item <= 0:
-    L.pushbool(false)
-    return 1
-  cur.action.craft = true
-  cur.action.craftItem = item
-  L.pushbool(true)
-  1
-
-proc luaSwapSlots(L: PState): cint {.cdecl.} =
-  ## swapSlots(from, to): swap inventory slot `from` (0-35) with hotbar slot
-  ## `to` (0-8), like pressing a number key over an item.
-  cur.action.swapFrom = int8(clamp(L.toInt(1), 0, 35))
-  cur.action.swapTo = int8(clamp(L.toInt(2), 0, 8))
 
 proc deliveryContext(folk: Folk): tuple[recipient,actor,sender:string] =
   ## Keep event replies and resumable request updates in their original channel.
@@ -919,19 +794,7 @@ callbackGuard = guardCallback
 
 proc registerApi(L: PState) =
   L.registerGameSkills()
-  L.register("move", luaMove)
-  L.register("look", luaLook)
-  L.register("lookAt", luaLookAt)
-  L.register("jump", luaJump)
-  L.register("sprint", luaSprint)
-  L.register("sneak", luaSneak)
-  L.register("mine", luaMine)
-  L.register("use", luaUse)
-  L.register("selectSlot", luaSelectSlot)
-  L.register("deposit", luaDeposit)
-  L.register("withdraw", luaWithdraw)
-  L.register("craft", luaCraft)
-  L.register("swapSlots", luaSwapSlots)
+  L.registerActorActions()
   L.register("say", luaSay)
   L.register("remoteSay", luaRemoteSay)
   L.register("remoteNext", luaRemoteNext)
@@ -960,8 +823,6 @@ proc registerApi(L: PState) =
   L.setFn("region", luaRegion)
   L.setFn("inspect", luaInspect)
   L.setFn("chestDestinations", luaChestDestinations)
-  L.setFn("chestDestinations", proc(state: PState): cint {.cdecl.} =
-    state.enqueueInteraction("chestDestinations", "{}"))
   L.setFn("interact", luaInteract)
   L.setFn("exactReady", luaExactReady)
   L.setFn("recipe", luaRecipe)
@@ -2202,27 +2063,6 @@ proc evalLua*(folkName, code: string): string =
     folk.L.budget(0)
     folk.L.settop(0)
     cur = nil
-
-proc writeAction(actions: Buffer, i: int, a: Action) =
-  let s = actionSlot(i)
-  actions.write(s + ActionForward, a.forward)
-  actions.write(s + ActionStrafe, a.strafe)
-  actions.write(s + ActionYaw, a.yaw)
-  actions.write(s + ActionPitch, a.pitch)
-  actions.write(s + ActionJump, uint8(a.jump))
-  actions.write(s + ActionSprint, uint8(a.sprint))
-  actions.write(s + ActionSneak, uint8(a.sneak))
-  actions.write(s + ActionMine, uint8(a.mine))
-  actions.write(s + ActionUse, uint8(a.use))
-  actions.write(s + ActionDeposit, uint8(a.deposit))
-  actions.write(s + ActionSelectSlot, a.selectSlot)
-  actions.write(s + ActionDepositItem, a.depositItem)
-  actions.write(s + ActionWithdraw, uint8(a.withdraw))
-  actions.write(s + ActionWithdrawItem, a.withdrawItem)
-  actions.write(s + ActionCraft, uint8(a.craft))
-  actions.write(s + ActionCraftItem, a.craftItem)
-  actions.write(s + ActionSwapFrom, a.swapFrom)
-  actions.write(s + ActionSwapTo, a.swapTo)
 
 proc tick*(worldBuf, actions: Buffer) =
   world = worldBuf
