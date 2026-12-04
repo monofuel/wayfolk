@@ -2,6 +2,7 @@
 
 import
   std/json,
+  jsony,
   ../[lua53, lua_values],
   ./[actors, memory_store, world_queries]
 
@@ -29,10 +30,12 @@ proc luaMemorySet(L: PState): cint {.cdecl.} =
       candidate.delete(key)
   else:
     candidate[key] = L.toJson(2)
-  if ($candidate).len > MaxMemoryBytes:
-    raise newException(ValueError, "memory exceeds 64 KiB limit")
-  cur.memory = memoryDocument($candidate)
-  cur.memoryDirty = true
+  if candidate != cur.memory:
+    let encoded = toJson(candidate)
+    if encoded.len > MaxMemoryBytes:
+      raise newException(ValueError, "memory exceeds 64 KiB limit")
+    cur.memory = memoryDocument(encoded)
+    cur.memoryDirty = true
   if key == "__transfer" and not cur.memory.hasKey(key):
     cur.exactQuery = 0
     cur.exactReply = nil

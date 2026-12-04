@@ -80,28 +80,28 @@ final class AutopilotScreen extends Screen {
             var activity=pilot.recentActivity();
             if(activity.isEmpty()) y=text(g,"No activity for this goal yet.",y,0xffc7d4df);
             for(var event:activity) y=text(g,event,y,0xffd6e0e9);
-            var task=pilot.view().get("task");
-            if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("structure")) {
+            var task=pilot.view().task();
+            if(task!=null && task.structure()!=null) {
                 y=text(g,"Goal plan",y,0xff66dfc2);
-                var r=task.getAsJsonObject();var shape=r.getAsJsonObject("structure");
-                y=text(g,shape.get("width").getAsInt()+" × "+shape.get("depth").getAsInt()+" × "+shape.get("height").getAsInt()+" "+r.get("material").getAsString()+" "+shape.get("shape").getAsString(),y,0xffbdccd9);
-                if(r.has("structurePlan")) {
-                    var plan=r.getAsJsonObject("structurePlan");
-                    y=text(g,plan.get("placed").getAsInt()+" / "+plan.getAsJsonArray("cells").size()+" placements confirmed",y,0xffbdccd9);
+                var shape=task.structure();
+                y=text(g,shape.width()+" × "+shape.depth()+" × "+shape.height()+" "+task.material()+" "+shape.shape(),y,0xffbdccd9);
+                if(task.structurePlan()!=null) {
+                    var plan=task.structurePlan();
+                    y=text(g,plan.placed()+" / "+plan.cells().size()+" placements confirmed",y,0xffbdccd9);
                 }
-            } else if(task!=null && task.isJsonObject() && task.getAsJsonObject().has("plan")) {
+            } else if(task!=null && task.plan()!=null) {
                 y=text(g,"Goal steps",y,0xff66dfc2);
-                for(var item:task.getAsJsonObject().getAsJsonArray("plan")) {
-                    var step=item.getAsJsonObject();String line=step.get("count").getAsInt()+" "+step.get("item").getAsString();
-                    y=text(g,line+(step.has("confirmed")?" — inventory confirmed":" — pending"),y,0xffbdccd9);
+                for(var step:task.plan()) {
+                    String line=step.count()+" "+step.item();
+                    y=text(g,line+(step.confirmed()!=null?" — inventory confirmed":" — pending"),y,0xffbdccd9);
                 }
             }
         } else {
             y=text(g,"Notes for this player, world and dimension",y,0xff66dfc2);
-            var notes=pilot.view().get("memories");
-            if(notes!=null && notes.isJsonArray() && !notes.getAsJsonArray().isEmpty()) {
-                var array=notes.getAsJsonArray();selectedNote%=array.size();
-                y=text(g,(selectedNote+1)+" / "+array.size()+"  "+array.get(selectedNote).getAsString(),y,0xffd6e0e9);
+            var notes=pilot.view().memories();
+            if(!notes.isEmpty()) {
+                selectedNote%=notes.size();
+                y=text(g,(selectedNote+1)+" / "+notes.size()+"  "+notes.get(selectedNote),y,0xffd6e0e9);
             } else y=text(g,"No personal notes yet. Add a useful fact below.",y,0xffc7d4df);
             y=text(g,pilot.notice(),y,0xff9cabb9);
         }

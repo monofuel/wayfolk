@@ -545,7 +545,7 @@ exportProcs:
   onBuildingEdit
 
 when defined(wayfolkAutopilot):
-  import std/[json, math, options, tables], navigation
+  import std/[math, options, tables], navigation, policy/pilot_monitor
 
   type
     PilotCell = object
@@ -627,14 +627,8 @@ when defined(wayfolkAutopilot):
     guard:policy.flushMemory(folk)
 
   proc pilotView(folk: string): string {.raises: [WayfolkError].} =
-    ## Describe this isolated client's goal, observed progress and notes.
-    guard:
-      let state=policy.memorySnapshot(folk)
-      var view=newJObject()
-      for (field,key) in [("task","autopilot"),("memories","autopilot_notes"),
-          ("checkpoint","__job"),("workstation","crafting_table")]:
-        view[field]=if state.hasKey(key):state[key] else:newJNull()
-      result= $view
+    ## Return the client monitor's known display fields.
+    guard: result = toJson(pilotMonitor(policy.memorySnapshot(folk)))
 
   exportProcs:
     pilotControl

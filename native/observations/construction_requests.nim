@@ -11,7 +11,7 @@ type
     before: Option[int]
     placed: Option[bool]
 
-  StructurePlan = object
+  StructurePlan* = object
     cells: SavedSequence[StructureCell]
     bounds: seq[int]
     spots: Option[SavedSequence[ReachedPoint]]

@@ -52,6 +52,36 @@ public final class AutopilotIsolationTest {
         dev.monofuel.wayfolk.client.nim.Wayfolk.pilotControl("Wayfarer","cancel","");
         dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer","on_decision(captured,'craft_items',{items={{item='crafting_table',count=1}},malformed=0});return true");
         check(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotView("Wayfarer").contains("cancelled"),"late result cannot undo cancellation");
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer", """
+            local task=memory.get('autopilot')
+            task.material='cobblestone'
+            task.structure={shape='pyramid',width=5,depth=5,height=3}
+            task.structurePlan={placed=1,bounds={0,64,0,4,66,4},cells={{x=1,y=64,z=1,placed=true},{x=2,y=64,z=1}}}
+            task.plan={{item='cobblestone',count=35,confirmed=35},{item='crafting_table',count=1}}
+            memory.set('autopilot',task)
+            memory.set('crafting_table',{x=-4,y=64,z=9})
+            return true
+            """).equals("true"), "stored goal details");
+        var monitor = JsonParser.parseString(dev.monofuel.wayfolk.client.nim.Wayfolk.pilotView("Wayfarer"))
+            .getAsJsonObject();
+        var display = monitor.getAsJsonObject("task");
+        check(display.getAsJsonObject("structure").get("width").getAsInt() == 5
+            && display.getAsJsonObject("structurePlan").getAsJsonArray("cells").size() == 2
+            && display.getAsJsonObject("structurePlan").get("placed").getAsInt() == 1
+            && display.getAsJsonArray("plan").get(0).getAsJsonObject().get("confirmed").getAsInt() == 35
+            && !display.getAsJsonArray("plan").get(1).getAsJsonObject().has("confirmed"),
+            "monitor preserves the accepted shape and observed counts");
+        check(monitor.getAsJsonObject("workstation").get("x").getAsInt() == -4
+            && monitor.getAsJsonObject("workstation").get("y").getAsInt() == 64
+            && monitor.getAsJsonObject("workstation").get("z").getAsInt() == 9,
+            "the real crafting workstation coordinates reach the client adapter");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.pilotCheckpoint("Wayfarer");
+        while (dev.monofuel.wayfolk.client.nim.Wayfolk.pendingWrites() > 0)
+            dev.monofuel.wayfolk.client.nim.Wayfolk.takeWrite();
+        dev.monofuel.wayfolk.client.nim.Wayfolk.evalLua("Wayfarer",
+            "memory.set('autopilot',memory.get('autopilot')); return true");
+        dev.monofuel.wayfolk.client.nim.Wayfolk.pilotCheckpoint("Wayfarer");
+        check(dev.monofuel.wayfolk.client.nim.Wayfolk.pendingWrites() == 0, "unchanged monitor state queued a redundant write");
         check(before.equals(Wayfolk.exportState()),"client controls changed server state");
         Wayfolk.tick(); check(Wayfolk.evalLua("Wayfarer","memory.get('server_ticks')").equals("2"),"Wayfarer keeps ticking");
         check(Wayfolk.evalLua("Wayfarer","memory.get('autopilot_notes')==nil").equals("true"),"private notes isolated");

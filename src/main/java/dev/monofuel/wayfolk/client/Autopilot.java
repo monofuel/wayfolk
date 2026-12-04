@@ -39,7 +39,7 @@ public final class Autopilot {
     private float appliedYaw,appliedPitch;
     private boolean aimed;
     private Path directory;
-    private JsonObject view=new JsonObject();
+    private PilotMonitor view=PilotMonitor.empty();
     private final ArrayDeque<String> activity=new ArrayDeque<>();
     private String notice="Enter a goal, then choose Let AI play.",draft="";
     private String fault="";
@@ -56,26 +56,22 @@ public final class Autopilot {
         appliedYaw=mc.player.getYRot();appliedPitch=mc.player.getXRot();aimed=true;return true;
     }
     public void draft(String value) { draft=value; }
-    public JsonObject view() { return view; }
+    PilotMonitor view() { return view; }
     List<String> recentActivity() { return List.copyOf(activity); }
     public boolean ready() { return nativeReady && !actor.isEmpty(); }
-    private static JsonObject task(JsonObject view) {
-        var value=view.get("task");
-        return value!=null && value.isJsonObject()?value.getAsJsonObject():null;
-    }
     public String phase() {
         if(!fault.isEmpty()) return "blocked";
-        var task=task(view);
-        return task!=null?task.get("phase").getAsString():"manual";
+        var task=view.task();
+        return task!=null?task.phase():"manual";
     }
     public String detail() {
         if(!fault.isEmpty()) return fault;
-        var task=task(view);
-        return task!=null?task.get("detail").getAsString():notice;
+        var task=view.task();
+        return task!=null?task.detail():notice;
     }
     public String goal() {
-        var task=task(view);
-        return task!=null?task.get("goal").getAsString():"No task yet";
+        var task=view.task();
+        return task!=null?task.goal():"No task yet";
     }
     private static String hash(String s) {
         try { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8))).substring(0,24); }
@@ -105,16 +101,16 @@ public final class Autopilot {
         if(activity.size()>ACTIVITY_LIMIT) activity.removeLast();
     }
     private void refresh() {
-        var latest=JsonParser.parseString(Wayfolk.pilotView(actor)).getAsJsonObject();
-        if(!latest.equals(view)) Wayfolk.pilotCheckpoint(actor);
-        var previousTask=task(view);
-        var nextTask=task(latest);
+        var latest=PilotMonitor.read(Wayfolk.pilotView(actor));
+        Wayfolk.pilotCheckpoint(actor);
+        var previousTask=view.task();
+        var nextTask=latest.task();
         if(nextTask!=null) {
-            boolean newTask=previousTask==null || !Objects.equals(previousTask.get("id"),nextTask.get("id"));
+            boolean newTask=previousTask==null || previousTask.id()!=nextTask.id();
             if(newTask) activity.clear();
-            if(newTask || !Objects.equals(previousTask.get("phase"),nextTask.get("phase")) ||
-                !Objects.equals(previousTask.get("detail"),nextTask.get("detail"))) {
-                recordActivity(nextTask.get("detail").getAsString());
+            if(newTask || !Objects.equals(previousTask.phase(),nextTask.phase()) ||
+                !Objects.equals(previousTask.detail(),nextTask.detail())) {
+                recordActivity(nextTask.detail());
             }
         }
         view=latest;
@@ -124,7 +120,7 @@ public final class Autopilot {
         pause("Disconnected. Your task is saved; Resume explicitly after joining.");
         Wayfolk.removeFolk(actor);actor="";worldKey="";writePending();
         activity.clear();
-        view=new JsonObject();
+        view=PilotMonitor.empty();
         try { io.submit(()->{}).get(1,TimeUnit.SECONDS); }
         catch(InterruptedException e) { Thread.currentThread().interrupt(); }
         catch(ExecutionException|TimeoutException e) { notice="The last checkpoint write is still pending."; }
@@ -228,7 +224,7 @@ public final class Autopilot {
         if(!key.equals(worldKey) || mc.player.getId()!=entity || actor.isEmpty()) {
             if(!actor.isEmpty()) { pause("World or player changed. You have control."); Wayfolk.removeFolk(actor); writePending(); }
             activity.clear();
-            view=new JsonObject();
+            view=PilotMonitor.empty();
             worldKey=key; entity=mc.player.getId(); actor="Pilot_"+hash(key);
             Wayfolk.addFolk(actor,entity);
             String error=Wayfolk.setPolicy(actor,policy);

@@ -74,10 +74,9 @@ final class PilotCraft {
                 if(mc.player.containerMenu!=mc.player.inventoryMenu) return PilotWorld.error("Close the current container before crafting.");
                 stage=1;
             } else {
-                var remembered=Autopilot.INSTANCE.view().get("workstation");
-                if(remembered!=null && remembered.isJsonObject()) {
-                    var r=remembered.getAsJsonObject();
-                    var pos=new BlockPos(r.get("x").getAsInt(),r.get("y").getAsInt(),r.get("z").getAsInt());
+                var remembered=Autopilot.INSTANCE.view().workstation();
+                if(remembered!=null) {
+                    var pos=new BlockPos(remembered.x(),remembered.y(),remembered.z());
                     var center=Vec3.atCenterOf(pos);
                     if(mc.level.hasChunkAt(pos) && PilotWorld.name(mc.level.getBlockState(pos)).equals("crafting_table") && mc.player.getEyePosition().distanceTo(center)<=4.5)
                         Autopilot.INSTANCE.aimAt(center);
