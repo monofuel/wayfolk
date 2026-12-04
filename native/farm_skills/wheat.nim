@@ -18,8 +18,11 @@ type
     wheat*, missing*: int
     observed*, newSite*, lit*, occupied*: bool
 
-const FarmSoil = ["grass_block", "dirt", "farmland"]
+const WheatSoils = ["grass_block", "dirt", "farmland"]
 const FarmVegetation = ["grass", "fern", "tall_grass", "large_fern", "snow"]
+
+proc farmSoil*(name: string): bool =
+  name in WheatSoils
 
 proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
   ## Keep observed wheat and torch separate from work needed at the original footprint.
@@ -36,7 +39,7 @@ proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
         crop = box.blocks.getOrDefault((x, plot.floorY + 1, z))
         above = box.blocks.getOrDefault((x, plot.floorY + 2, z))
         cell = WheatWorkCell(x: x, z: z, soil: soil, crop: crop)
-      if soil notin FarmSoil or not crop.replaceableSite or not above.replaceableSite:
+      if not soil.farmSoil or not crop.replaceableSite or not above.replaceableSite:
         result.newSite = false
       if crop in FarmVegetation:
         result.vegetation.add cell
@@ -49,7 +52,7 @@ proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
         inc result.wheat
       else:
         inc result.missing
-        if soil in FarmSoil and crop in ["", "air", "snow"]:
+        if soil.farmSoil and crop in ["", "air", "snow"]:
           result.cells.add cell
-        elif soil notin FarmSoil or crop == "torch":
+        elif not soil.farmSoil or crop == "torch":
           result.occupied = true

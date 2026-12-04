@@ -3643,19 +3643,12 @@ end
 -- Farm enlargement. The remembered farm stays one rectangle so every reader
 -- (upkeep, protection, roads, navigation masking, inspect_farm) sees the
 -- enlarged bounds; inspect_farm observes at most 8x8 cells.
-local FARM_MAX_SIDE=8
-local FARM_GROWTH=2
-local FARM_MIN_GROWTH=3
-
-local function farmSoil(name)
-  return name=="grass_block" or name=="dirt" or name=="farmland"
-end
-
 -- Cells the farm must leave alone: road tiles, entrances, endpoints and torch
 -- posts, a walkway around each building, the cane patch and its water, and
 -- the shoulders of roads that may still be widened.
 local function farmClaims(exceptPlot)
   local value=settlement.get()
+  local plots=memory.get("farm_plots") or {}
   local claimed=roadOccupied(value)
   for _,road in pairs(value.roads) do
     if road.state~="complete" or road.width~=2 then
@@ -3673,7 +3666,7 @@ local function farmClaims(exceptPlot)
   if cane and cane.water then claimed[cane.water.x..","..cane.water.z]=true end
   return function(x,z)
     if claimed[x..","..z] then return true end
-    for _,plot in ipairs(memory.get("farm_plots") or {}) do
+    for _,plot in ipairs(plots) do
       if plot.id~=exceptPlot and x>=plot.x0 and x<=plot.x1 and z>=plot.z0 and z<=plot.z1 then return true end
     end
     for _,building in pairs(value.buildings) do
@@ -3684,7 +3677,7 @@ local function farmClaims(exceptPlot)
 end
 
 function farmGrowable(farm)
-  return farm~=nil and (farm.x1-farm.x0+1<FARM_MAX_SIDE or farm.z1-farm.z0+1<FARM_MAX_SIDE)
+  return nativeWheatGrowthScope(farm)~=nil
 end
 
 local function farmFootprintKey(farm)
@@ -3708,155 +3701,50 @@ function farmExpansionDue(farm)
   return tick-blocked.tick>=6000
 end
 
--- A cramped original plot can stay intact while a second small plot uses
--- nearby clear soil. Prefer existing irrigation; immediately plant dry soil
--- rather than requiring an invented water source or moving the human's paths.
-local function additionalFarm(site,claimed,seeds,y,x0,x1,z0,z1)
-  if seeds<9 or #(memory.get("farm_plots") or {})>=1 then return nil end
-  jobs.checkpoint({phase="surveying a second farm plot"})
-  local best
-  for x=x0,x1-2 do
-    for z=z0,z1-2 do
-      local okay,wet=true,0
-      for cx=x,x+2 do for cz=z,z+2 do
-        local top=site:get(cx,y+1,cz)
-        if claimed(cx,cz) or not farmSoil(site:get(cx,y,cz)) or
-            (top and top~="grass" and top~="fern" and top~="snow") or site:get(cx,y+2,cz) then okay=false end
-        for _,plot in ipairs(farmPlots()) do
-          if cx>=plot.x0 and cx<=plot.x1 and cz>=plot.z0 and cz<=plot.z1 then okay=false end
-        end
-        local watered=false
-        for dx=-4,4 do for dz=-4,4 do
-          if site:get(cx+dx,y,cz+dz)=="water" then watered=true end
-        end end
-        if watered then wet=wet+1 end
-      end end
-      local distance=(x+1.5-me.x)^2+(z+1.5-me.z)^2
-      if okay and (not best or wet>best.wet or wet==best.wet and distance<best.distance) then
-        best={x0=x,x1=x+2,z0=z,z1=z+2,floorY=y,wet=wet,distance=distance}
-      end
-      coroutine.yield()
-    end
-    coroutine.yield()
-  end
-  if not best then return nil end
-  best.id="second_plot"; best.state="reserved"
-  local cells={}
-  for x=best.x0,best.x1 do for z=best.z0,best.z1 do cells[#cells+1]={x=x,z=z} end end
-  local plan={schema=1,state="reserved",floorY=y,cells=cells,extra=best.id,irrigated=best.wet==9}
-  memory.set("farm_plots",{best})
-  memory.set("farm_expansion",plan)
-  memory.set("farm_expansion_blocked",nil)
-  log("farm: reserved a second nine-cell plot at "..best.x0..","..y..","..best.z0.."; hydrated "..best.wet.."/9")
-  jobs.checkpoint({phase="reserved second farm plot",cells=9})
-  return plan
-end
-
--- Yielding: survey around the remembered farm and reserve a larger rectangle
--- before changing any block. Every added cell is observed tillable soil with
--- open air, thin snow or grass above, outside claimed ground; a standing torch
--- may stay inside the rectangle untouched, like the farm's own torch. An
--- irrigated farm grows only into cells hydrated by water already present; no
--- water is placed. At most `seeds` cells are added, so the reservation can be
--- planted.
+-- Yielding: acquire the observed site and persist the selected footprint.
 function planFarmExpansion(seeds)
   local pending=memory.get("farm_expansion")
   if pending and pending.state=="reserved" then return pending end
   local farm=memory.get("farm")
   if not farm then return nil,"need a remembered farm" end
-  if not farmGrowable(farm) then return nil,"the farm already fills its observed area" end
-  if seeds<FARM_MIN_GROWTH then return nil,"need at least "..FARM_MIN_GROWTH.." wheat seeds to enlarge the farm" end
+  local scope=nativeWheatGrowthScope(farm)
+  if not scope then return nil,"the farm already fills its observed area" end
+  if seeds<scope.minSeeds then return nil,"need at least "..scope.minSeeds.." wheat seeds to enlarge the farm" end
   local y=farm.floorY
   local torchX=farm.torchX or math.floor((farm.x0+farm.x1)/2)
   local torchZ=farm.torchZ or math.floor((farm.z0+farm.z1)/2)
   if not goTo(torchX+0.5,torchZ+0.5,3,600) then return nil,"cannot reach the farm to survey it" end
-  local reach=FARM_GROWTH+4
-  local x0,x1,z0,z1=farm.x0-reach,farm.x1+reach,farm.z0-reach,farm.z1+reach
   local site=Site.new()
-  if not site:scan(x0,y,z0,x1,y+2,z1) then return nil,"cannot survey around the farm" end
-  local water={}
-  for x=x0,x1 do
-    for z=z0,z1 do
-      if site:get(x,y,z)=="water" or site:get(x,y+1,z)=="water" then water[x..","..z]=true end
-    end
-  end
-  local function hydrated(x,z)
-    for dx=-4,4 do for dz=-4,4 do if water[(x+dx)..","..(z+dz)] then return true end end end
-    return false
-  end
-  local irrigated=false
-  for x=farm.x0,farm.x1 do for z=farm.z0,farm.z1 do irrigated=irrigated or hydrated(x,z) end end
-  coroutine.yield()
-  local claimed=farmClaims()
-  local open,wet={},{}
-  for x=farm.x0-FARM_GROWTH,farm.x1+FARM_GROWTH do
-    for z=farm.z0-FARM_GROWTH,farm.z1+FARM_GROWTH do
-      local key=x..","..z
-      wet[key]=hydrated(x,z)
-      if not claimed(x,z) then
-        if site:get(x,y+1,z)=="torch" then open[key]="torch"
-        elseif farmSoil(site:get(x,y,z)) and replaceableSite(site:get(x,y+1,z)) and
-            replaceableSite(site:get(x,y+2,z)) and (wet[key] or not irrigated) then open[key]="soil" end
-      end
+  if not site:scan(scope.x0,y,scope.z0,scope.x1,y+2,scope.z1) then return nil,"cannot survey around the farm" end
+  local claimed,claims=farmClaims(),{}
+  for x=scope.x0,scope.x1 do
+    for z=scope.z0,scope.z1 do
+      if claimed(x,z) then claims[#claims+1]={x=x,z=z} end
     end
     coroutine.yield()
   end
-  local best,largest
-  for w=0,FARM_GROWTH do
-    for e=0,FARM_GROWTH do
-      for n=0,FARM_GROWTH do
-        for s=0,FARM_GROWTH do
-          local rect={x0=farm.x0-w,x1=farm.x1+e,z0=farm.z0-n,z1=farm.z1+s}
-          if rect.x1-rect.x0+1<=FARM_MAX_SIDE and rect.z1-rect.z0+1<=FARM_MAX_SIDE then
-            local added,hydratedCells,ok=0,0,true
-            for x=rect.x0,rect.x1 do
-              for z=rect.z0,rect.z1 do
-                if ok and (x<farm.x0 or x>farm.x1 or z<farm.z0 or z>farm.z1) then
-                  if open[x..","..z]=="soil" then
-                    added=added+1
-                    if wet[x..","..z] then hydratedCells=hydratedCells+1 end
-                  elseif not open[x..","..z] then ok=false end
-                end
-              end
-            end
-            if ok and added>=FARM_MIN_GROWTH then
-              largest=math.max(largest or 0,added)
-              if added<=seeds and (not best or added>best.added or
-                  added==best.added and hydratedCells>best.hydrated) then
-                best={rect=rect,added=added,hydrated=hydratedCells}
-              end
-            end
-          end
-        end
-      end
-      coroutine.yield()
+  local chosen=nativeWheatGrowth(site.bounds,site.cells,farm,claims,seeds,#(memory.get("farm_plots") or {})==0,me)
+  if #chosen.cells==0 then
+    if chosen.blocked then
+      memory.set("farm_expansion_blocked",{farm=farmFootprintKey(farm),tick=tick,reason=chosen.reason})
     end
+    return nil,chosen.reason
   end
-  if not best then
-    if largest then return nil,"need more wheat seeds to plant a farm extension" end
-    local extra=additionalFarm(site,claimed,seeds,y,x0,x1,z0,z1)
-    if extra then return extra end
-    memory.set("farm_expansion_blocked",{farm=farmFootprintKey(farm),tick=tick,reason="no safe open soil beside the farm"})
-    return nil,"no safe open soil beside the farm"
+  local plan={schema=1,state="reserved",floorY=y,cells=chosen.cells,irrigated=chosen.irrigated}
+  if chosen.separate then
+    plan.extra="second_plot"
+    memory.set("farm_plots",{{id=plan.extra,state="reserved",floorY=y,wet=chosen.wet,
+      x0=chosen.x0,x1=chosen.x1,z0=chosen.z0,z1=chosen.z1}})
+    log("farm: reserved a second nine-cell plot at "..chosen.x0..","..y..","..chosen.z0.."; hydrated "..chosen.wet.."/9")
+  else
+    farm.x0,farm.x1,farm.z0,farm.z1=chosen.x0,chosen.x1,chosen.z0,chosen.z1
+    if site:get(torchX,y+1,torchZ)=="torch" then farm.torchX,farm.torchZ=torchX,torchZ end
+    memory.set("farm",farm)
+    log("farm: reserved "..#plan.cells.." cells to enlarge the farm to "..(farm.x1-farm.x0+1).."x"..(farm.z1-farm.z0+1))
   end
-  local cells={}
-  for x=best.rect.x0,best.rect.x1 do
-    for z=best.rect.z0,best.rect.z1 do
-      if (x<farm.x0 or x>farm.x1 or z<farm.z0 or z>farm.z1) and open[x..","..z]=="soil" then cells[#cells+1]={x=x,z=z} end
-    end
-  end
-  local enlarged={}
-  for k,v in pairs(farm) do enlarged[k]=v end
-  enlarged.x0,enlarged.x1,enlarged.z0,enlarged.z1=best.rect.x0,best.rect.x1,best.rect.z0,best.rect.z1
-  if site:get(torchX,y+1,torchZ)=="torch" then enlarged.torchX,enlarged.torchZ=torchX,torchZ end
-  local plan={schema=1,state="reserved",floorY=y,cells=cells,irrigated=irrigated,
-    previous={x0=farm.x0,x1=farm.x1,z0=farm.z0,z1=farm.z1}}
   memory.set("farm_expansion",plan)
   memory.set("farm_expansion_blocked",nil)
-  memory.set("farm",enlarged)
-  log("farm: reserved "..#cells.." cells to enlarge the farm to "..
-    (best.rect.x1-best.rect.x0+1).."x"..(best.rect.z1-best.rect.z0+1))
-  jobs.checkpoint({phase="reserved farm extension",cells=#cells})
+  jobs.checkpoint({phase="reserved farm extension",cells=#plan.cells})
   return plan
 end
 
@@ -3865,16 +3753,20 @@ end
 -- something else has since occupied are left alone.
 function expandFarm(seedReserve)
   local pending=memory.get("farm_expansion")
+  local plan,reason=pending
   if not pending or pending.state~="reserved" then
     if (memory.get("storage_capacity_needed") or {}).food then return false,"need usable food storage before expanding the farm" end
-    local ok,reason=ensureTool("hoe")
-    if not ok then return false,reason end
+    local ok,why=ensureTool("hoe")
+    if not ok then return false,why end
+    local supplies
+    supplies,why=storage.loadedIngredients()
+    if not supplies then return false,why end
+    local carried=farmSeedStock()
+    if carried==nil then return false,"cannot verify ordinary carried wheat seeds" end
+    local budget=nativeFarmGrowthBudget(carried,(supplies[WheatSeeds] or {}).count or 0,farmSeedReserve(),seedReserve or 0)
+    plan,reason=planFarmExpansion(budget)
+    if not plan then return false,reason end
   end
-  local stored,reason=storage.stock("food","^wheat_seeds$")
-  if stored==nil then return false,reason or "cannot inspect shared seeds" end
-  local plan
-  plan,reason=planFarmExpansion(math.max(0,stored+countItem("^wheat_seeds$")-(seedReserve or 0)))
-  if not plan then return false,reason end
   jobs.plan(memory.get("farm"))
   local y=plan.floorY
   local claimed=farmClaims(plan.extra)
@@ -3888,7 +3780,7 @@ function expandFarm(seedReserve)
         local soil
         soil,error=inspectBlock(cell.x,y,cell.z)
         if not soil then return false,error end
-        if replaceableSite(crop.block) and farmSoil(soil.block) and not claimed(cell.x,cell.z) then
+        if replaceableSite(crop.block) and nativeWheatSoil(soil.block) and not claimed(cell.x,cell.z) then
           todo[#todo+1]={x=cell.x,z=cell.z,crop=crop.block,soil=soil.block}
         else
           cell.skipped=true
@@ -3905,19 +3797,26 @@ function expandFarm(seedReserve)
     ok,reason=ensureTool("hoe")
     if not ok then return false,reason end
   end
-  local wanted=math.min(stored+countItem("^wheat_seeds$"),#todo+8)
-  if countItem("^wheat_seeds$")<wanted then storage.fetch("food","^wheat_seeds$",wanted-countItem("^wheat_seeds$")) end
+  local supplyReason
+  if #todo>0 then
+    local ready
+    ready,supplyReason=prepareFarmSeeds(#todo)
+    if not ready and memory.get("__transfer") then return false,supplyReason end
+  end
   local planted=0
   for _,t in ipairs(todo) do
     local x,z=t.x,t.z
-    if countItem("^wheat_seeds$")==0 then return false,"need wheat seeds to finish the farm extension" end
+    local available=farmSeedStock()
+    if not available or available<=farmSeedReserve() then
+      return false,supplyReason or "need ordinary wheat seeds to finish the farm extension"
+    end
     if t.crop~="air" and t.crop~="snow" then
       if not goTo(x+0.5,z+0.5,2,300) or not mineAt(x,y+1,z,100,t.crop) then return false,"cannot clear the farm extension" end
     end
     if not goTo(x+0.5,z+0.5,0.25) then return false,"cannot reach the farm extension" end
     if t.crop=="snow" and not mineAt(x,y+1,z,100,"snow") then return false,"cannot clear snow from the farm extension" end
     if t.soil~="farmland" and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false,"cannot till the farm extension" end
-    if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat") then return false,"cannot plant the farm extension" end
+    if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then return false,"cannot plant the farm extension" end
     local seen=inspectBlock(x,y+1,z)
     if not seen or seen.block~="wheat" then return false,"farm extension planting was not confirmed" end
     planted=planted+1
@@ -3934,8 +3833,6 @@ function expandFarm(seedReserve)
   end
   local farm=memory.get("farm")
   log("farm: enlarged to "..(farm.x1-farm.x0+1).."x"..(farm.z1-farm.z0+1).."; planted "..planted.." new wheat crops")
-  local surplus=countItem("^wheat_seeds$")-8
-  if surplus>0 and not storage.put("food","^wheat_seeds$",surplus) then return false,"cannot store surplus seeds" end
   return true
 end
 

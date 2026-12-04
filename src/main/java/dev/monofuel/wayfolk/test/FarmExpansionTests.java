@@ -6,6 +6,7 @@ import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -70,13 +71,17 @@ public final class FarmExpansionTests {
 
     /** Lua that registers storage, the old farm and its road once, then enlarges the farm. */
     private static String fixture(GameTestHelper h) {
+        return fixture(h, false);
+    }
+
+    private static String fixture(GameTestHelper h, boolean loadedSeeds) {
         BlockPos o = h.absolutePos(new BlockPos(0, 0, 0));
         BlockPos chest = h.absolutePos(new BlockPos(2, 1, 3));
         int X = o.getX(), Y = o.getY(), Z = o.getZ();
         StringBuilder nodes = new StringBuilder();
         for (int x = 2; x <= 6; x++) nodes.append(nodes.length() == 0 ? "" : ";").append(X + x).append(',').append(Y).append(',').append(Z + 7).append(",oak_slab");
         return "if not memory.get('fixture') then\n"
-            + "storage.register('food',{x=" + chest.getX() + ",y=" + chest.getY() + ",z=" + chest.getZ() + "})\n"
+            + (loadedSeeds ? "" : "storage.register('food',{x=" + chest.getX() + ",y=" + chest.getY() + ",z=" + chest.getZ() + "})\n")
             + "memory.set('farm',{x0=" + (X + 7) + ",x1=" + (X + 9) + ",z0=" + (Z + 6) + ",z1=" + (Z + 8) + ",floorY=" + Y + "})\n"
             + "local v=settlement.get()\n"
             + "v.buildings.shed={id='shed',purpose='storage shed',state='existing',footprint={x0=" + (X + 7) + ",x1=" + (X + 11)
@@ -162,6 +167,10 @@ public final class FarmExpansionTests {
     /** Same real farm/conservation checks, with reload forced after the domain
      * callback returns but before its post-work cleanup can retire the job. */
     public static void runExpansion(GameTestHelper h, boolean lateCleanup) {
+        runExpansion(h, lateCleanup, false);
+    }
+
+    static void runExpansion(GameTestHelper h, boolean lateCleanup, boolean loadedSeeds) {
         arena(h, true);
         h.setBlock(12, 0, 7, Blocks.WATER);
         for (int x = 7; x <= 11; x++) for (int z = 0; z <= 2; z++) if (x == 7 || x == 11 || z == 0 || z == 2)
@@ -174,10 +183,14 @@ public final class FarmExpansionTests {
         boolean[] requested = {false};
         boolean[] reservedFirst = {false};
         int before = dev.monofuel.wayfolk.ReloadCoordinator.generation();
+        var namedSeeds = new ItemStack(Items.WHEAT_SEEDS);
+        namedSeeds.setHoverName(Component.literal("Keep these seeds"));
         h.runAfterDelay(5, () -> {
             plantOldWheat(h);
-            ((Container) h.getBlockEntity(new BlockPos(2, 1, 3))).setItem(0, new ItemStack(Items.WHEAT_SEEDS, 8));
-            String body = fixture(h);
+            var source = (Container) h.getBlockEntity(new BlockPos(2, 1, 3));
+            source.setItem(0, new ItemStack(Items.WHEAT_SEEDS, 8));
+            if (loadedSeeds) source.setItem(1, namedSeeds.copy());
+            String body = fixture(h, loadedSeeds);
             String policy = jobPolicy("farm_expansion", body);
             if (lateCleanup) {
                 body = "memory.set('domain_runs',(memory.get('domain_runs') or 0)+1)\n"
@@ -196,8 +209,10 @@ public final class FarmExpansionTests {
                     + " return reconcile(record,depth)\nend\n";
             }
             name[0] = spawn(h, new BlockPos(4, 1, 5), policy);
-            Folks.get(name[0]).getInventory().add(new ItemStack(Items.WOODEN_HOE));
-            Folks.get(name[0]).getInventory().add(new ItemStack(Items.WHEAT_SEEDS, 2));
+            var inventory = Folks.get(name[0]).getInventory();
+            inventory.add(new ItemStack(Items.WOODEN_HOE));
+            if (loadedSeeds) inventory.add(namedSeeds.copy());
+            inventory.add(new ItemStack(Items.WHEAT_SEEDS, 2));
         });
         h.succeedWhen(() -> {
             h.assertTrue(name[0] != null, "farm bot not started");
@@ -243,6 +258,15 @@ public final class FarmExpansionTests {
             for (int x = 7; x <= 11; x++) for (int z = 0; z <= 2; z++) if (x == 7 || x == 11 || z == 0 || z == 2)
                 for (int y = 1; y <= 3; y++) h.assertBlockPresent(Blocks.BRICKS, new BlockPos(x, y, z));
             int seeds = count(name[0], Items.WHEAT_SEEDS) + stored(h, new BlockPos(2, 1, 3), Items.WHEAT_SEEDS);
+            if (loadedSeeds) {
+                var source = (Container) h.getBlockEntity(new BlockPos(2, 1, 3));
+                h.assertTrue(source.getItem(0).is(Items.WHEAT_SEEDS) && source.getItem(0).getCount() == 4
+                    && ItemStack.matches(source.getItem(1), namedSeeds)
+                    && Folks.get(name[0]).getInventory().items.stream().anyMatch(stack -> ItemStack.matches(stack, namedSeeds))
+                    && "true".equals(lua(name[0], "return #storage.chests('food')==0 and #(memory.get('shared_storage') or {})==0")),
+                    "ordinary seed withdrawal or named seed custody changed");
+                seeds -= 2;
+            }
             h.assertTrue(seeds == 4, "seeds were lost or duplicated: " + seeds + " remain after planting 6 of 10");
             int damage = hoe(name[0]).getDamageValue();
             h.assertTrue(!hoe(name[0]).isEmpty() && damage >= 6 && damage <= 7, "hoe use did not match six tilled cells: " + damage);

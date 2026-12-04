@@ -274,6 +274,9 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
         into 'data/wayfolk_loaded_torch_upkeep/structures'
     }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_loaded_farm_expansion/structures'
+    }
     from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
         into 'data/wayfolk_bench_replant_supply/structures'
     }

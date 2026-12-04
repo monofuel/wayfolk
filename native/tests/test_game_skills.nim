@@ -216,6 +216,22 @@ local torch=nativeTorchFuelPlan(3,1,1)
 assert(torch.missing==1 and #torch.fuels==2
   and torch.fuels[1].item=='coal' and torch.fuels[1].batches==1
   and torch.fuels[2].item=='charcoal' and torch.fuels[2].batches==1)
+assert(nativeFarmGrowthBudget(2,8,3,4)==6)
+local farm={x0=4,x1=6,z0=4,z1=6,floorY=64}
+local extent=nativeWheatGrowthScope(farm)
+assert(extent.minSeeds==3 and extent.x0==-2 and extent.x1==12)
+local ground={['9,64,5']='water'}
+for x=7,8 do for z=4,6 do ground[x..',64,'..z]='dirt' end end
+local bounds={-2,64,-2,12,66,12}
+local grown=nativeWheatGrowth(bounds,ground,farm,{},6,true,{x=4,z=5})
+assert(grown.irrigated and grown.x1==8 and #grown.cells==6 and not grown.separate)
+local claimed=nativeWheatGrowth(bounds,ground,farm,{{x=7,z=4}},6,true,{x=4,z=5})
+assert(claimed.blocked and #claimed.cells==0)
+assert(#nativeWheatGrowth(bounds,ground,farm,{},3,false,{x=4,z=5}).cells==3)
+local away={}
+for x=-2,0 do for z=-2,0 do away[x..',64,'..z]='grass_block' end end
+local second=nativeWheatGrowth(bounds,away,farm,{},9,true,{x=4,z=5})
+assert(second.separate and second.x0==-2 and second.z0==-2 and #second.cells==9)
 assert(nativeRemainingHeat(3, 200, 37, 11, 300) == 252)
 assert(nativeRemainingHeat(3, 200, 37, 800, 0) == 0)
 
