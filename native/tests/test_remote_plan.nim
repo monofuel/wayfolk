@@ -49,6 +49,17 @@ suite "Wayfolk remote Lua":
     check nextRemote("return walk_to(4, 64.0, 5.25).ok", history) == %*{"done":true,"reason":""}
     expect ValueError: discard nextRemote("return walk_to(4, 64.0, 5.5).ok", history)
 
+  test "saved observations preserve the hit face and unknown stack metadata":
+    let history = %*[{"call":["observe"],"receipt":{"skill":"observe","ok":true,"inventoryKnown":true,
+      "look":{"x":1,"y":64,"z":5,"block":"spruce_log","face":4},
+      "inventory":[{"slot":2,"item":"spruce_log","count":3}]}}]
+    let program = """
+      local view = observe()
+      return view.ok and view.look.face == 4 and view.look.block == 'spruce_log' and
+        view.inventory[1].count == 3 and view.inventory[1].custom == nil
+      """
+    check nextRemote(program, history) == %*{"done":true,"reason":""}
+
   test "the controller has neither host capabilities nor policy globals":
     for name in ["debug", "os", "io", "load", "loadfile", "require", "package",
         "coroutine", "pcall", "xpcall", "memory", "me", "mineAt"]:

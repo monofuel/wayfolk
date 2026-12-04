@@ -3,7 +3,7 @@
 import
   std/[json, options, strutils],
   jsony,
-  lua53, structure_skills, wire_fields
+  lua53, remote_wire, structure_skills, wire_fields
 
 const
   MaxRemoteScript* = 8_192
@@ -69,9 +69,13 @@ type
     of rsSay: text: string
     of rsObserve: discard
 
+  HistoryEntry = object
+    arguments: seq[RemoteArgument]
+    receipt: Option[RemoteResult]
+
   Program = object
     vm: PState
-    history: JsonNode
+    history: seq[HistoryEntry]
     index: int
     pending: Option[SkillCall]
 
@@ -104,16 +108,35 @@ proc numeric(value: RemoteArgument): float64 =
   ## Compare integral and fractional encodings of the same Lua number.
   if value.kind == integerArgument: value.whole.float64 else: value.number
 
-proc sameArguments(arguments: openArray[RemoteArgument], saved: JsonNode): bool =
-  ## Compare exact previous values at the existing Lua checkpoint boundary.
-  if saved == nil or saved.kind != JArray or arguments.len != saved.len: return false
+proc restoreHistory(saved: JsonNode): seq[HistoryEntry] =
+  ## Decode the supported fields of the Lua-owned continuation at the sandbox boundary.
+  if saved.kind != JArray or saved.len > MaxRemoteCalls:
+    raise newException(ValueError, "invalid remote skill history")
+  for record in saved:
+    let call = record{"call"}
+    if call == nil or call.kind != JArray or call.len notin 1..9:
+      raise newException(ValueError, "invalid saved skill call")
+    var entry: HistoryEntry
+    for value in call:
+      case value.kind
+      of JString: entry.arguments.add RemoteArgument(kind: textArgument, text: value.getStr())
+      of JInt: entry.arguments.add RemoteArgument(kind: integerArgument, whole: value.getInt())
+      of JFloat: entry.arguments.add RemoteArgument(kind: numberArgument, number: value.getFloat())
+      else: raise newException(ValueError, "invalid saved skill argument")
+    let receipt = record{"receipt"}
+    if receipt != nil and receipt.kind == JObject:
+      entry.receipt = some(fromJson($receipt, RemoteResult))
+    result.add entry
+
+proc sameArguments(arguments, saved: openArray[RemoteArgument]): bool =
+  ## Replay only the same primitive values, allowing equivalent numeric spellings.
+  if arguments.len != saved.len: return false
   for index, expected in arguments:
     let actual = saved[index]
-    case expected.kind
-    of textArgument:
-      if actual.kind != JString or expected.text != actual.getStr(): return false
-    of integerArgument, numberArgument:
-      if actual.kind notin {JInt, JFloat} or expected.numeric() != actual.getFloat(): return false
+    if expected.kind == textArgument or actual.kind == textArgument:
+      if expected.kind != actual.kind or expected.text != actual.text: return false
+    elif expected.numeric() != actual.numeric():
+      return false
   true
 
 proc requireText(value: RemoteArgument, label: string, maxLength: int): string =
@@ -234,11 +257,10 @@ proc invokeSkill(L: PState, skill: RemoteSkill): cint =
   inc program.index
   if index < program.history.len:
     let previous = program.history[index]
-    if not sameArguments(arguments, previous{"call"}):
+    if not sameArguments(arguments, previous.arguments):
       raise newException(ValueError, "the script changed a recorded skill call")
-    let receipt = previous{"receipt"}
-    if receipt == nil: raise newException(ValueError, "the previous skill has no receipt")
-    L.pushJson(receipt)
+    if previous.receipt.isNone: raise newException(ValueError, "the previous skill has no receipt")
+    L.pushJson(fromJson(toJson(previous.receipt.get()), JsonNode))
     return 1
   program.pending = some(decodeCall(skill, arguments))
   raise newException(ValueError, Boundary)
@@ -268,8 +290,7 @@ proc remoteSkillCallback*(fn: CFunction): bool =
 proc nextRemote*(code: string, history: JsonNode): JsonNode =
   ## Interpret one bounded program without repeating any world effect from its history.
   if code.len notin 1..MaxRemoteScript: raise newException(ValueError, "invalid remote Lua size")
-  if history.kind != JArray or history.len > MaxRemoteCalls:
-    raise newException(ValueError, "invalid remote skill history")
+  let recorded = restoreHistory(history)
   let lua = newstate()
   if lua == nil: raise newException(ValueError, "could not allocate the program sandbox")
   defer: lua.close()
@@ -277,7 +298,7 @@ proc nextRemote*(code: string, history: JsonNode): JsonNode =
   for (skill, callback) in bindings: lua.register($skill, callback)
   let error = lua.compile(code, "remote job")
   if error != "": raise newException(ValueError, error)
-  var program = Program(vm: lua, history: history)
+  var program = Program(vm: lua, history: recorded)
   let previousProgram = runningProgram
   runningProgram = addr program
   defer: runningProgram = previousProgram
@@ -290,7 +311,7 @@ proc nextRemote*(code: string, history: JsonNode): JsonNode =
     let pending = program.pending.get()
     return %*{"step": pending.encodeStep(), "call": fromJson(toJson(pending.arguments), JsonNode)}
   if failure != "": raise newException(ValueError, failure)
-  if program.index != history.len:
+  if program.index != recorded.len:
     raise newException(ValueError, "the script did not replay its recorded skills")
   if program.index == 0:
     raise newException(ValueError, "program called no skills or observations")
@@ -298,10 +319,10 @@ proc nextRemote*(code: string, history: JsonNode): JsonNode =
   var reason = ""
   case lua.kind(1)
   of TNIL:
-    for entry in history:
-      let receipt = entry["receipt"]
-      if not receipt{"ok"}.getBool():
-        reason = receipt{"reason"}.getStr("a skill outcome was not confirmed")
+    for entry in recorded:
+      let receipt = entry.receipt.get()
+      if not receipt.ok:
+        reason = receipt.reason.get("a skill outcome was not confirmed")
         break
   of TBOOLEAN:
     if not lua.toBool(1):

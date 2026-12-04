@@ -12,6 +12,7 @@ type
   RemoteLook* = object
     x*, y*, z*: int
     `block`*: string
+    face*: Option[int]
 
   RemoteStack* = object
     item*: string
@@ -19,7 +20,7 @@ type
     custom*: Option[bool]
 
   RemoteResult* = object
-    skill*: string
+    skill*: Option[string]
     ok*: bool
     reason*, item*, destination*, shape*, material*: Option[string]
     count*, placed*, needed*: Option[int]
@@ -40,6 +41,10 @@ type
     inbox*: int
     session*: string
     messages*: seq[InboxWireEntry]
+
+proc dumpHook*(text: var string, look: RemoteLook) =
+  ## Preserve the hit face when Minecraft supplied it with the block.
+  text.dumpPresent(look)
 
 proc dumpHook*(text: var string, stack: RemoteStack) =
   ## Encode the inventory stack metadata the game reported.
