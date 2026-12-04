@@ -1,7 +1,17 @@
 import
   std/[json, monotimes, net, os, strutils, times],
-  curly,
-  ../devmcp/service
+  curly, jsony,
+  ../devmcp/[request_wire, service]
+
+block typedReads:
+  for (tool, args) in [
+    ("inspect_chests", """{"item":"wheat"}"""),
+    ("lookup_recipe", """{"item":"clock","include_layout":false}"""),
+    ("inspect_villagers", """{}"""),
+    ("lookup_minecraft_fact", """{"query":"clock"}""")]:
+    let input = %*{"worldId":"fixture", "generation":7, "folk":"Wayfarer", "read_tool": tool,
+      "read_arguments": parseJson(args)}
+    doAssert parseJson(toJson(readInspectCommand($input))) == input
 
 let
   curl = newCurly()

@@ -2,7 +2,8 @@
 
 import
   std/options,
-  jsony
+  jsony,
+  ../wire_fields
 
 type
   OptionalItem* = distinct Option[string]
@@ -82,3 +83,13 @@ proc readCall*(name, wire: string): ReadCall =
     else: raise newException(ValueError, "unknown read tool")
   discard fromJson(wire, NoReadArguments)
   ReadCall(kind: kind)
+
+proc dumpHook*(wire: var string, call: ReadCall) =
+  ## Encode just the recorded arguments for the host's established observation protocol.
+  case call.kind
+  of readStockTool:
+    wire.dumpPresent((item: Option[string](call.stock.item), category: Option[string](call.stock.category)))
+  of readRecipeTool:
+    wire.dumpPresent((item: Option[string](call.recipe.item), include_layout: Option[bool](call.recipe.include_layout)))
+  of readFarmTool, readVillagersTool, readSelfTool, readSettlementTool:
+    wire.dumpHook(NoReadArguments())

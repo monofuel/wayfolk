@@ -255,7 +255,7 @@ proc toolCall(name: string, arguments: JsonNode): string =
       return toJson(ChatTrace(ok: true, markdown: text))
     case name
     of "inspect":
-      result = gameRequest(name, fromJson(encoded, InspectCommand))
+      result = gameRequest(name, readInspectCommand(encoded))
     of "eval_lua":
       let command = fromJson(encoded, EvalCommand)
       if command.code.len > 16_384: return error("invalid_arguments", "Lua eval exceeds 16 KiB")
