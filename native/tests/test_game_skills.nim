@@ -44,6 +44,20 @@ assert(applied.problem=='' and applied.remaining==5 and applied.inputRemaining==
 furnace.remaining,furnace.inputRemaining=applied.remaining,applied.inputRemaining
 assert(nativeConfirmFurnaceTransfer(furnace,load,2).remaining==5)
 assert(nativeConfirmFurnaceTransfer(furnace,load,3).problem~='')
+local field = {x0=-3,x1=-1,z0=-3,z1=-1,floorY=63}
+local fieldBounds = {-3,63,-3,-1,65,-1}
+local soil = {}
+for x=-3,-1 do for z=-3,-1 do soil[x..',63,'..z]='dirt' end end
+local empty = nativeWheatPlotStudy(fieldBounds,soil,field)
+assert(empty.observed and empty.newSite and empty.missing==8 and #empty.cells==8 and not empty.lit)
+soil['-2,64,-2']='torch'
+soil['-3,64,-3']='wheat'
+soil['-3,64,-2']='fern'
+soil['-1,64,-1']='chest'
+local resumed = nativeWheatPlotStudy(fieldBounds,soil,field)
+assert(resumed.lit and resumed.wheat==1 and resumed.missing==7 and resumed.occupied)
+assert(#resumed.cells==5 and #resumed.vegetation==1 and resumed.vegetation[1].crop=='fern')
+assert(not nativeWheatPlotStudy({-3,63,-3,-1,64,-1},soil,field).observed)
 local count, item = nativePlantingNeed({x=9,y=64,z=9,species='dark_oak',cells=roots})
 assert(count==4 and item=='dark_oak_sapling')
 count, item = nativePlantingNeed({x=9,y=64,z=9,species='spruce',cells=roots})

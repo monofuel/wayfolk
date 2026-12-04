@@ -591,37 +591,35 @@ local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed)
   return used
 end
 
+local function surveyWheatPlot(plan,margin)
+  local site=Site.new()
+  local m=margin or 0
+  local y=plan.floorY
+  if not site:scan(plan.x0-m,y,plan.z0-m,plan.x1+m,y+2,plan.z1+m) then return nil end
+  local observed=nativeWheatPlotStudy(site.bounds,site.cells,plan)
+  if observed.observed then return observed,site end
+end
+
 function beginFarm(plan)
   jobs.plan(plan)
   local y = plan.floorY
   local torchX = plan.torchX or math.floor((plan.x0 + plan.x1) / 2)
   local torchZ = plan.torchZ or math.floor((plan.z0 + plan.z1) / 2)
   if not goTo(torchX + 0.5, torchZ + 0.5, 2, 600) then return false end
-  local site = Site.new()
-  if not site:scan(plan.x0 - 1, y, plan.z0 - 1, plan.x1 + 1, y + 2, plan.z1 + 1) then return false end
-  if site:get(torchX, y + 1, torchZ) ~= "torch" and
+  local observed,site=surveyWheatPlot(plan,1)
+  if not observed then return false end
+  if not observed.lit and
       not placeAt(site, torchX, y + 1, torchZ, "^torch$") then return false end
-  local planted = 0
-  for x = plan.x0, plan.x1 do
-    for z = plan.z0, plan.z1 do
-      if not (x == torchX and z == torchZ) then
-        if site:get(x, y + 1, z) == "wheat" then
-          planted = planted + 1
-        elseif (farmSeedStock() or 0)>farmSeedReserve() then
-          local ground = site:get(x, y, z)
-          if ground == "grass_block" or ground == "dirt" or ground == "farmland" then
-            if not goTo(x + 0.5, z + 0.5, 2, 300) then return false end
-            if site:get(x, y + 1, z) == "snow" and not mineAt(x, y + 1, z, 100, "snow") then return false end
-            if ground ~= "farmland" and not useOnTop(x, y, z, "_hoe$", y, "farmland") then return false end
-            if not useOnTop(x, y, z, "^wheat_seeds$", y + 1, "wheat", true) then return false end
-            site:set(x, y, z, "farmland")
-            site:set(x, y + 1, z, "wheat")
-            planted = planted + 1
-            jobs.checkpoint({phase = "planting", planted = planted})
-          end
-        end
-      end
-    end
+  local planted=observed.wheat
+  for _,cell in ipairs(observed.cells) do
+    if (farmSeedStock() or 0)<=farmSeedReserve() then break end
+    local x,z=cell.x,cell.z
+    if not goTo(x+.5,z+.5,2,300) then return false end
+    if cell.crop=="snow" and not mineAt(x,y+1,z,100,"snow") then return false end
+    if cell.soil~="farmland" and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false end
+    if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then return false end
+    planted=planted+1
+    jobs.checkpoint({phase="planting",planted=planted})
   end
   memory.set("farm_planted", planted)
   log("farm: " .. planted .. " wheat crops planted")
@@ -2053,13 +2051,9 @@ function settlement.requestedFarm(id,anchor)
     plan={id=id,x0=x-1,x1=x+1,z0=z-1,z1=z+1,floorY=math.ceil(anchor.y)-1,state="reserved",requested=true}
     if settlement.protected(plan) then return false,"the requested farm site overlaps an existing building, field or road" end
     if not goTo(anchor.x,anchor.z,2,1200) then return false,"cannot reach the requested farm site" end
-    local site=Site.new()
-    if not site:scan(plan.x0,plan.floorY,plan.z0,plan.x1,plan.floorY+2,plan.z1) then return false,"cannot inspect the requested farm site" end
-    for cx=plan.x0,plan.x1 do for cz=plan.z0,plan.z1 do
-      local soil=site:get(cx,plan.floorY,cz)
-      if (soil~="grass_block" and soil~="dirt" and soil~="farmland") or not replaceableSite(site:get(cx,plan.floorY+1,cz)) or
-          not replaceableSite(site:get(cx,plan.floorY+2,cz)) then return false,"the requested farm needs clear, level soil; preserving the occupied cell" end
-    end end
+    local observed=surveyWheatPlot(plan)
+    if not observed then return false,"cannot inspect the requested farm site" end
+    if not observed.newSite then return false,"the requested farm needs clear, level soil; preserving the occupied cell" end
     plots[#plots+1]=plan
     memory.set("farm_plots",plots)
     jobs.checkpoint({phase="reserved requested farm",farm=id})
@@ -2074,35 +2068,28 @@ function settlement.requestedFarm(id,anchor)
       not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then
     return false,"cannot reach the requested field to check its remaining work"
   end
-  local missing=0
-  local lit=false
-  for x=plan.x0,plan.x1 do for z=plan.z0,plan.z1 do
-    local crop=inspectBlock(x,fieldY,z)
-    if not crop then return false,"cannot inspect the requested field" end
-    if x==centreX and z==centreZ then lit=crop.block=="torch"
-    elseif crop.block~="wheat" then missing=missing+1 end
-  end end
-  if missing>0 then
+  local observed=surveyWheatPlot(plan)
+  if not observed then return false,"cannot inspect the requested field" end
+  if observed.occupied then return false,"the requested field changed; preserving its contents" end
+  if observed.missing>0 then
     local ready,reason=ensureTool("hoe")
     if not ready then return false,reason end
-    local supplied,why=prepareFarmSeeds(missing)
+    local supplied,why=prepareFarmSeeds(observed.missing)
     if not supplied then return false,why end
   end
-  if not lit and not makeTorches(1) then return false,"need a torch to light the requested farm" end
+  if not observed.lit and not makeTorches(1) then return false,"need a torch to light the requested farm" end
   if not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then return false,"cannot return to the requested field" end
-  for x=plan.x0,plan.x1 do for z=plan.z0,plan.z1 do
-    local crop=inspectBlock(x,plan.floorY+1,z)
-    if not crop then return false,"cannot inspect the requested field" end
-    if crop.block=="grass" or crop.block=="fern" or crop.block=="tall_grass" or crop.block=="large_fern" or crop.block=="snow" then
-      if not goTo(x+0.5,z+0.5,2,600) or not mineAt(x,plan.floorY+1,z,100,crop.block) then return false,"cannot clear vegetation at the requested field" end
-    elseif crop.block~="air" and crop.block~="wheat" and crop.block~="torch" then return false,"the requested field changed; preserving its contents" end
-  end end
+  observed=surveyWheatPlot(plan)
+  if not observed then return false,"cannot inspect the requested field" end
+  if observed.occupied then return false,"the requested field changed; preserving its contents" end
+  for _,cell in ipairs(observed.vegetation) do
+    if not goTo(cell.x+.5,cell.z+.5,2,600) or not mineAt(cell.x,fieldY,cell.z,100,cell.crop) then
+      return false,"cannot clear vegetation at the requested field"
+    end
+  end
   if not beginFarm(plan) then return false,"cannot finish planting the requested field" end
-  for x=plan.x0,plan.x1 do for z=plan.z0,plan.z1 do
-    local seen=inspectBlock(x,plan.floorY+1,z)
-    local center=x==centreX and z==centreZ
-    if not seen or seen.block~=(center and "torch" or "wheat") then return false,"the requested field is not fully planted and lit" end
-  end end
+  observed=surveyWheatPlot(plan)
+  if not observed or observed.missing>0 or not observed.lit then return false,"the requested field is not fully planted and lit" end
   plan.state="complete"
   for i,plot in ipairs(plots) do if plot.id==id then plots[i]=plan end end
   memory.set("farm_plots",plots)

@@ -1,0 +1,55 @@
+## Inspect the actual crop, light and soil cells of a retained wheat plot.
+
+import
+  std/tables,
+  ../terrain_skills,
+  ../structure_skills/survey
+
+type
+  WheatPlot* = object
+    x0*, x1*, z0*, z1*, floorY*, torchX*, torchZ*: int
+
+  WheatWorkCell* = object
+    x*, z*: int
+    soil*, crop*: string
+
+  WheatPlotStudy* = object
+    cells*, vegetation*: seq[WheatWorkCell]
+    wheat*, missing*: int
+    observed*, newSite*, lit*, occupied*: bool
+
+const FarmSoil = ["grass_block", "dirt", "farmland"]
+const FarmVegetation = ["grass", "fern", "tall_grass", "large_fern", "snow"]
+
+proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
+  ## Keep observed wheat and torch separate from work needed at the original footprint.
+  if plot.x0 > plot.x1 or plot.z0 > plot.z1 or plot.x0 < box.low.x or plot.x1 > box.high.x or
+      plot.z0 < box.low.z or plot.z1 > box.high.z or
+      plot.floorY < box.low.y or plot.floorY + 2 > box.high.y:
+    return
+  result.observed = true
+  result.newSite = true
+  for x in plot.x0..plot.x1:
+    for z in plot.z0..plot.z1:
+      let
+        soil = box.blocks.getOrDefault((x, plot.floorY, z))
+        crop = box.blocks.getOrDefault((x, plot.floorY + 1, z))
+        above = box.blocks.getOrDefault((x, plot.floorY + 2, z))
+        cell = WheatWorkCell(x: x, z: z, soil: soil, crop: crop)
+      if soil notin FarmSoil or not crop.replaceableSite or not above.replaceableSite:
+        result.newSite = false
+      if crop in FarmVegetation:
+        result.vegetation.add cell
+      elif crop notin ["", "air", "wheat", "torch"]:
+        result.occupied = true
+      if x == plot.torchX and z == plot.torchZ:
+        result.lit = crop == "torch"
+        if crop == "wheat": result.occupied = true
+      elif crop == "wheat":
+        inc result.wheat
+      else:
+        inc result.missing
+        if soil in FarmSoil and crop in ["", "air", "snow"]:
+          result.cells.add cell
+        elif soil notin FarmSoil or crop == "torch":
+          result.occupied = true
