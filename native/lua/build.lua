@@ -5440,28 +5440,7 @@ function settlement.maintain(id)
   return confirmInspection(id, entry, report, baseline)
 end
 
--- A bounded geometric outcome, shared by companion and client hosts. Geometry
--- is data from the accepted goal; acquisition and checkpoint publication are
--- host callbacks. Existing blocks are never cleared to make a site fit.
-function goalSkills.geometry(spec)
-  if type(spec)~='table' then return nil,'missing structure dimensions' end
-  local w,h,d=spec.width,spec.height,spec.depth
-  for _,v in ipairs({w,h,d}) do if type(v)~='number' or math.tointeger(v)==nil or v<1 then return nil,'invalid structure dimensions' end end
-  if not w or not h or not d or w>9 or d>9 or h>5 then return nil,'structure exceeds the bounded building size' end
-  if spec.shape=='pyramid' then
-    if w~=d or w%2~=1 or h>(w+1)/2 then return nil,'a stepped pyramid needs an odd square base and a fitting height' end
-  elseif spec.shape=='platform' then
-    if h~=1 then return nil,'a platform is one block high' end
-  elseif spec.shape=='wall' then
-    if w~=1 and d~=1 then return nil,'a wall needs a one-block thickness' end
-  else return nil,'unsupported structure shape' end
-  local cells={}
-  for y=0,h-1 do
-    local inset=spec.shape=='pyramid' and y or 0
-    for x=inset,w-1-inset do for z=inset,d-1-inset do cells[#cells+1]={x=x,y=y,z=z} end end
-  end
-  return cells
-end
+goalSkills.geometry=nativeStructureGeometry
 
 function goalSkills.plainSlot(item)
   local view,why=inspectInventory()

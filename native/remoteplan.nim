@@ -1,13 +1,13 @@
 ## Run a controller's Lua to its next skill boundary without world authority.
 ## The recorded calls and their real receipts are the program's continuation.
-import std/[json, strutils]
-import lua53
+import
+  std/[json, strutils],
+  lua53, structure_skills
 
 const
   MaxRemoteScript* = 8_192
   MaxRemoteCalls = 8
   WoodSpecies = ["oak", "spruce", "birch", "jungle", "acacia", "dark_oak", "mangrove", "cherry"]
-  StructureShapes = ["pyramid", "platform", "wall"]
   StructureAxes = ["width", "height", "depth"]
   BuildHeights = -64'i64 .. 319'i64
   Boundary = "Wayfolk skill boundary"
@@ -106,18 +106,19 @@ proc validatedCall(lua: PState, index: cint, history: JsonNode): JsonNode =
       raise newException(ValueError, "build_structure needs shape, width, height, depth and material, optionally with x, y, z")
     let shape = lua.toString(-1, 9)
     lua.pop()
-    if shape notin StructureShapes:
-      raise newException(ValueError, "build_structure shape is pyramid, platform or wall")
     step["shape"] = %shape
     call.add %shape
+    var sizes: array[3, int]
     for i, axis in StructureAxes:
       if lua.geti(args, i + 3) != TNUMBER:
         raise newException(ValueError, "build_structure needs integer width, height and depth")
       let size = lua.toInt(-1)
       lua.pop()
-      if size notin 1'i64..9'i64: raise newException(ValueError, "build_structure dimensions are 1 to 9 blocks")
+      sizes[i] = size.int
       step[axis] = %size
       call.add %size
+    let problem = structureProblem(StructureSpec(shape: shape, width: sizes[0], height: sizes[1], depth: sizes[2]))
+    if problem != "": raise newException(ValueError, problem)
     if lua.geti(args, 6) != TSTRING:
       raise newException(ValueError, "build_structure needs a building material item ID")
     let material = lua.toString(-1, 97)

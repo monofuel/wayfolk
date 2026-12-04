@@ -2,16 +2,15 @@
 
 import
   std/[options, strutils, tables],
-  jsony
+  jsony,
+  structure_skills
+
+export StructureSpec
 
 type
   RequestedItem* = object
     item*: string
     count*: int
-
-  StructureSpec* = object
-    shape*: string
-    width*, height*, depth*: int
 
   ActionArguments* = object
     items*: seq[RequestedItem]
@@ -57,10 +56,8 @@ proc validateAction*(encoded: string, offered: OrderedTable[string, string], ite
   if input.items.len > itemSlots:
     raise newException(ValueError, "too many requested items")
   if input.structure.isSome:
-    let spec = input.structure.get()
-    if spec.shape notin ["pyramid", "platform", "wall"] or
-        spec.width notin 1..9 or spec.height notin 1..5 or spec.depth notin 1..9:
-      raise newException(ValueError, "unsupported structure shape or dimensions")
+    let problem = structureProblem(input.structure.get())
+    if problem != "": raise newException(ValueError, problem)
   result = GameAction(choice: input.action,
     arguments: ActionArguments(name: string(input.name).strip(), structure: input.structure))
   for entry in input.items:

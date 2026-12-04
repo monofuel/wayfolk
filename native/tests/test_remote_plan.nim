@@ -71,6 +71,9 @@ suite "Wayfolk remote Lua":
     for source in ["mine('diamond', 0)", "mine('diamond', 65)", "mine('Diamond', 1)", "mine('diamond')",
         "mine('diamond', 1.5)", "build_structure('house', 5, 3, 5, 'oak_planks', 0, 64, 0)",
         "build_structure('wall', 10, 3, 1, 'cobblestone', 0, 64, 0)",
+        "build_structure('wall', 5, 3, 2, 'cobblestone')",
+        "build_structure('platform', 5, 2, 5, 'cobblestone')",
+        "build_structure('pyramid', 4, 2, 4, 'cobblestone')",
         "build_structure('wall', 5, 3, 1, 'cobblestone', 0.5, 64, 0)",
         "build_structure('wall', 5, 3, 1, 'cobblestone', 0, 400, 0)",
         "build_structure('wall', 5, 3, 1, 'cobblestone', 0, 64)"]:

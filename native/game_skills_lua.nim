@@ -3,7 +3,7 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, lua53, lua_values, terrain_skills, tree_skills
+  crafting_skills, lua53, lua_values, structure_skills, terrain_skills, tree_skills
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -275,6 +275,29 @@ proc luaHomesteadChore(L: PState): cint {.cdecl.} =
   L.pushnil()
   1
 
+proc luaStructureGeometry(L: PState): cint {.cdecl.} =
+  ## Return the canonical block order or a concrete geometry error to Lua.
+  if L.kind(1) != TTABLE:
+    L.pushnil()
+    L.pushstring("missing structure dimensions")
+    return 2
+  let top = L.gettop()
+  try:
+    let spec = StructureSpec(shape: L.textField(1, "shape"),
+      width: L.intField(1, "width").get(0), height: L.intField(1, "height").get(0),
+      depth: L.intField(1, "depth").get(0))
+    let cells = structureCells(spec)
+    L.createtable(cells.len.cint, 0)
+    for i, cell in cells:
+      L.pushCell(TreeCell(x: cell.x, y: cell.y, z: cell.z))
+      L.seti(-2, i + 1)
+    return 1
+  except CatchableError as error:
+    L.settop(top)
+    L.pushnil()
+    L.pushstring(error.msg)
+    return 2
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -291,4 +314,5 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeChooseRecipe", luaChooseRecipe)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeRoadSurface", luaRoadSurface)
+  L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("chooseHomesteadChore", luaHomesteadChore)

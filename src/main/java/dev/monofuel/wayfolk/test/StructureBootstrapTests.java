@@ -50,14 +50,22 @@ public class StructureBootstrapTests {
         h.setBlock(root.above(4), Blocks.OAK_LEAVES);
         var name = WayfolkTests.spawn(h, new BlockPos(12, 1, 8), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                assert(options.build_structure)
-                on_decision(key,'build_structure',{name='',items={{item='cobblestone',count=1}},
-                  structure={shape='pyramid',width=5,height=3,depth=5}})
-              elseif key:match('^homestead_plan:') then on_decision(key,'wait') end
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.build_structure)
+              pending=key
               return true
+            end
+            function update()
+              if pending then
+                local key=pending
+                pending=nil
+                on_agent_action(key,'build_structure',{items={{item='cobblestone',count=1}},
+                  structure={shape='pyramid',width=5,height=3,depth=5}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
             end
             """);
         var folk = Folks.get(name);
