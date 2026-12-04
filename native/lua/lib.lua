@@ -5425,35 +5425,62 @@ function forestry.plantingOptions(item,pass)
   end}
 end
 
--- Yielding: collect missing ordinary saplings for recorded replant debt.
-function forestry.fetchOwed(owed)
-  for item,debt in pairs(owed) do
-    local available=forestry.availableSaplings(item)
-    if available==nil then return false,"cannot verify the carried saplings" end
-    local remaining=debt-available
-    if remaining>0 then
-      local reserve=forestry.saplingReserve(item)
-      if reserve>0 then
-        local stock=storage.stock("wood","^"..item.."$",remaining+reserve,true)
-        if stock==nil then return false,"cannot verify shared saplings beyond the reserve" end
-        remaining=math.min(remaining,math.max(0,stock-reserve))
-      end
-      for _,chest in ipairs(storage.sources("wood")) do
-        if remaining<=0 then break end
-        local reached=eyeDistance(chest.x+.5,chest.y+.5,chest.z+.5)<=23 or approachContainer(chest.x,chest.y,chest.z)
-        local view=reached and inspectBlock(chest.x,chest.y,chest.z)
-        for _,stack in ipairs(view and view.items or {}) do
-          if remaining<=0 then break end
-          if stack.item==item and stack.custom==false and type(stack.slot)=="number" then
-            local moved,why=storage.transfer(chest,item,"withdraw",math.min(remaining,stack.count),stack.slot,nil,true)
-            if why and why~="cannot reach storage" then return false,why end
-            remaining=remaining-moved
-          end
-        end
-      end
+-- The generic receipt reconciles the physical withdrawal. Only confirmed
+-- placement changes the separate planting ledger.
+jobs.registerTransfer("sapling_supply",function() end)
+
+local function replantSupply(item,wanted)
+  local observed,why=tools.observe()
+  if not observed then return nil,why or "cannot verify the carried saplings" end
+  local plain=crafting.plainCount(item)
+  if plain==nil then return nil,"cannot verify the carried saplings" end
+  local reserve=forestry.saplingReserve(item)
+  return nativePlantingSupply(plain,wanted,reserve),reserve
+end
+
+function forestry.canFetchOwed(owed)
+  local supplies
+  for item in pairs(owed) do
+    local plan=replantSupply(item,1)
+    if plan then
+      if plan.missing==0 then return true end
+      if not supplies then supplies=storage.loadedIngredients() or {} end
+      if supplies[item] and supplies[item].count>=plan.missing+plan.keepStored then return true end
     end
   end
+  return false
+end
+
+local function fetchSaplings(item,wanted)
+  local plan,reserve=replantSupply(item,wanted)
+  if not plan then return false,reserve end
+  if plan.missing==0 then return true end
+  local remaining=plan.missing
+  local function keepsReserve()
+    return forestry.saplingReserve(item)<=reserve
+  end
+  local function transfer(source,slot,verify)
+    local moved,why=jobs.transfer("sapling_supply",source,item,"withdraw",slot.count,slot.slot,nil,nil,true,verify)
+    if why then return nil,why end
+    remaining=remaining-moved
+    return remaining
+  end
+  local left,why=storage.withdrawLoadedOrdinary(item,remaining,plan.keepStored,keepsReserve,transfer)
+  if left==nil then return false,why end
+  if left>0 then return true,why or "need more ordinary "..crafting.label(item).." to replant" end
   return true
+end
+
+-- Fetch the ordinary deficit for each recorded species. Settling can still
+-- plant the portion already carried if one source is unavailable.
+function forestry.fetchOwed(owed)
+  local shortfall
+  for item,debt in pairs(owed) do
+    local ok,why=fetchSaplings(item,debt)
+    if not ok then return false,why end
+    shortfall=shortfall or why
+  end
+  return true,shortfall
 end
 
 -- Yielding: put ordinary unreserved carried saplings back into wood storage.

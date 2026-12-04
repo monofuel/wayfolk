@@ -40,6 +40,11 @@ proc luaPlantingRetry(L: PState): cint {.cdecl.} =
   L.pushinteger(plantingRetry(L.toInt(1), L.toInt(2).int))
   1
 
+proc luaPlantingSupply(L: PState): cint {.cdecl.} =
+  ## Resolve the ordinary stock deficit without spending another job's reserve.
+  L.pushRecord(plantingSupply(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc luaPlantingSites(L: PState): cint {.cdecl.} =
   ## Use the surveyed box and retained coordinates; live players are checked by the caller.
   var occupied: HashSet[HorizontalCell]
@@ -64,4 +69,5 @@ proc registerPlanting*(L: PState) =
   L.register("nativeTreeRootSoil", luaRootSoil)
   L.register("nativePlantingWork", luaPlantingWork)
   L.register("nativePlantingRetry", luaPlantingRetry)
+  L.register("nativePlantingSupply", luaPlantingSupply)
   L.register("nativePlantingSites", luaPlantingSites)

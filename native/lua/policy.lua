@@ -434,12 +434,10 @@ local function chooseHomestead(logs, mature, empty, observedPlanks, observedCane
   if logs < (targets.logs or 64) then options.wood = "gather wood from natural trees in one trip, replant each stump and store it; stop at the stock target" end
   local owedSaplings = 0
   local _, blockedStumps, blockedReason = forestry.debt()
-  for item, owed in pairs(forestry.owed()) do
-    owedSaplings = owedSaplings + owed
-    if not options.replant and ((forestry.availableSaplings(item) or 0)>0 or
-        (storage.stock("wood","^"..item.."$",1,true) or 0)>0) then
-      options.replant = "replant owed saplings at earlier tree stumps from shared saplings"
-    end
+  local plantingDebt=forestry.owed()
+  for _,owed in pairs(plantingDebt) do owedSaplings=owedSaplings+owed end
+  if forestry.canFetchOwed(plantingDebt) then
+    options.replant = "plant matching saplings at earlier tree stumps using available ordinary stock"
   end
   local fuelNeed = fuelWanted(fuel, charcoal, logs)
   if fuelNeed > 0 then
@@ -647,7 +645,9 @@ local function runChore(choice, logs, timber)
     if not supplied then return false,why end
     local settled
     ok, reason, settled = forestry.settle(beginWoodPass(), 8)
-    if ok and settled==0 and next(forestry.owed()) then ok,reason=false,"need ordinary unreserved saplings to repay the planting debt" end
+    if ok and settled==0 and next(forestry.owed()) then
+      ok,reason=false,why or "need ordinary unreserved saplings to repay the planting debt"
+    end
     if not forestry.stow() and ok then ok, reason = false, "cannot store spare saplings" end
     memory.set("wood_pass", nil)
   elseif choice == "stone" then

@@ -24,6 +24,11 @@ assert(adjoining.rooted and adjoining.foreignLogs and adjoining.construction)
 ground['9,63,9']='water'
 assert(not nativeTreeGround(tree,bounds,ground).rooted)
 assert(not nativeTreeGround(tree,{7,63,7,10,66,9},ground).observed)
+local held = nativePlantingSupply(2,2,2)
+assert(held.missing==2 and held.keepStored==0)
+local stored = nativePlantingSupply(0,2,2)
+assert(stored.missing==4 and stored.keepStored==2)
+assert(nativePlantingSupply(4,2,2).missing==0)
 local observed = {}
 for index, root in ipairs(roots) do
   for y=64,64+index do observed[root.x..','..y..','..root.z]='spruce_log' end

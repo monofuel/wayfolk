@@ -16,6 +16,9 @@ type
     reason*: Option[string]
     saplings*: OrderedTable[string, int]
 
+  PlantingSupply* = object
+    missing*, keepStored*: int
+
   HorizontalCell* = tuple[x, z: int]
 
 const
@@ -62,6 +65,12 @@ proc replantingWork*(records: openArray[PlantingDebt], tick: int64): PlantingWor
 proc plantingRetry*(tick: int64, attempts: int): int64 =
   ## Retain the limit and cadence of the current scheduled replant retry.
   tick + min(MaxRetry, InitialRetry shl clamp(attempts, 0, 5))
+
+proc plantingSupply*(ordinaryCarried, wanted, reserve: int): PlantingSupply =
+  ## Leave another job's ordinary stock where it is and acquire usable extras.
+  if wanted <= 0: return
+  result.missing = max(0, wanted + reserve - ordinaryCarried)
+  result.keepStored = max(0, reserve - ordinaryCarried)
 
 proc plantable(survey: ObservedBox, site: TerrainCell): bool =
   ## Evaluate the observed ground, crown space and nearby structures before returning a candidate.
