@@ -10,6 +10,9 @@ type
     slot*, count*: int
     plain*: bool
 
+  StockRestock* = object
+    produce*, deliver*: int
+
 proc materialSupply*(item: string, carried, reserved: int, previous: MaterialSupply): MaterialSupply =
   ## Keep the prior carried reserve when additional ordinary stock arrives.
   result = MaterialSupply(item: item, reserved: reserved, held: min(carried, reserved))
@@ -25,3 +28,8 @@ proc materialSlotReady*(stacks: openArray[MaterialStack], item: string, slot, he
     ordinary += stack.count
     if stack.slot == slot: found = true
   found and ordinary > held
+
+proc stockRestock*(target, stored, available: int): StockRestock =
+  ## Fill the observed shortage using ordinary surplus before producing more.
+  result.deliver = max(0, target - stored)
+  result.produce = max(0, result.deliver - available)

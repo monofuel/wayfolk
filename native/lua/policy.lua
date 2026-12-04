@@ -608,10 +608,7 @@ local function runChore(choice, logs, timber)
     end
   elseif choice == "planks" then
     local species = memory.get("house").wood or "oak"
-    local wanted = (targets.planks or 32) - (storage.stock("wood", "_planks$") or 0)
-    storage.fetch("wood", "^" .. species .. "_log$", math.ceil(wanted / 4))
-    ok = craftItem(species .. "_planks", wanted) and storage.put("wood", "_planks$")
-    if not ok then reason = "cannot replenish building planks" end
+    ok,reason=storage.restockPlanks(species,targets.planks or 32)
   elseif choice == "torches" then
     local target=targets.torches or 32
     local stored,why=storage.stock("stone","^torch$",target,true)

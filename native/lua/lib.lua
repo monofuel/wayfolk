@@ -2147,6 +2147,17 @@ function goalSkills.portalObsidian(request,needed)
   return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')
 end
 
+local function depositOrdinaryStock(chest,item,limit,available,handler,payload)
+  local spare,why=available()
+  local stack=storage.plainStack(item)
+  if not stack or not spare or spare<=0 then return 0,why or "cannot verify ordinary crafted output" end
+  local amount=math.min(limit,spare,stack.count)
+  return jobs.transfer(handler,chest,item,"deposit",amount,nil,payload,stack.slot,true,function()
+    local current,why=available()
+    return current~=nil and current>=amount,why or "the ordinary crafted output changed"
+  end)
+end
+
 -- Read the saved absolute delivery count after each guarded transfer receipt.
 local function deliverOrdinary(request,index,item,limit,available,loadRequest)
   local function deliveredOutput(value) return index and value.outputs[index] or value end
@@ -2167,15 +2178,8 @@ local function deliverOrdinary(request,index,item,limit,available,loadRequest)
     for _=1,36 do
       local delivered=output.delivered or 0
       if delivered>=goal then return request end
-      local spare,why=available()
-      local stack=storage.plainStack(item)
-      if not stack or not spare or spare<=0 then reason=why or "cannot verify ordinary crafted output";break end
-      local amount=math.min(goal-delivered,spare,stack.count)
-      local moved,error=jobs.transfer("request_delivery",chest,item,"deposit",amount,nil,
-        {id=request.id,output=index,delivered=delivered},stack.slot,true,function()
-          local current,why=available()
-          return current~=nil and current>=amount,why or "the ordinary crafted output changed"
-        end)
+      local moved,error=depositOrdinaryStock(chest,item,goal-delivered,available,"request_delivery",
+        {id=request.id,output=index,delivered=delivered})
       request=loadRequest(request.id)
       output=deliveredOutput(request)
       if error then reason=error end
@@ -5080,12 +5084,8 @@ function storage.prepareCharcoalLogs(wanted)
   return fetchWorkshopSupply("wood","_log$",wanted)
 end
 
-local function prepareWorkshopWood(item,wanted,input,inputCount)
-  local have,why=fillWorkshopStock("wood",item,wanted)
-  if have==nil then return false,why end
-  if have>=wanted then return true end
-  local supplies=storage.census(true)
-  have,why=storage.workshopAvailable(item)
+local function craftWorkshopWood(item,wanted,supplies,input,inputCount)
+  local have,why=storage.workshopAvailable(item)
   if have==nil then return false,why end
   if have>=wanted then return true end
   local names,available={},{}
@@ -5095,7 +5095,7 @@ local function prepareWorkshopWood(item,wanted,input,inputCount)
   for _,stack in ipairs(inventory) do names[stack.item]=true end
   for name in pairs(supplies) do names[name]=true end
   for name in pairs(names) do
-    if name:match("_planks$") or name:match("_log$") or (name=="stick" and item~="stick") then
+    if name~=item and (name:match("_planks$") or name:match("_log$") or name=="stick") then
       local plain=crafting.plainCount(name)
       if plain==nil then return false,"the ordinary wood ingredients are unverified" end
       available[name]=math.max(0,plain+(supplies[name] and supplies[name].count or 0)-floor(name))
@@ -5116,6 +5116,53 @@ local function prepareWorkshopWood(item,wanted,input,inputCount)
   local finished,why=storage.workshopAvailable(item)
   if not finished or finished<wanted then return false,why or missing end
   return true
+end
+
+local function prepareWorkshopWood(item,wanted,input,inputCount)
+  local have,why=fillWorkshopStock("wood",item,wanted)
+  if have==nil then return false,why end
+  if have>=wanted then return true end
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return false,reason end
+  return craftWorkshopWood(item,wanted,supplies,input,inputCount)
+end
+
+jobs.registerTransfer("workshop_restock",function() end)
+
+function storage.restockPlanks(species,target)
+  local resolved,why=jobs.resolveTransfer()
+  if not resolved then return false,why end
+  local supplies
+  supplies,why=storage.loadedIngredients()
+  if not supplies then return false,why end
+  local item,stored=species.."_planks",0
+  for name,supply in pairs(supplies) do
+    if name:match("_planks$") then stored=stored+supply.count end
+  end
+  local function available() return storage.workshopAvailable(item) end
+  local have;have,why=available()
+  if not have then return false,why end
+  local plan=nativeStockRestock(target,stored,have)
+  if plan.deliver==0 then return true end
+  local destinations
+  destinations,why=storage.destinations("wood")
+  if not destinations then return false,why end
+  if #destinations==0 then return false,"there is no loaded chest for the building planks" end
+  if plan.produce>0 then
+    local made,why=craftWorkshopWood(item,plan.deliver,supplies)
+    if not made then return false,why end
+  end
+  local remaining=plan.deliver
+  for _,chest in ipairs(destinations) do
+    while remaining>0 do
+      local moved,reason=depositOrdinaryStock(chest,item,remaining,available,"workshop_restock")
+      if memory.get("__transfer") then return false,reason end
+      remaining=remaining-moved
+      if remaining==0 then return true end
+      if moved==0 then why=reason or why;break end
+    end
+  end
+  return false,why or "no reachable loaded chest had room for the building planks"
 end
 
 function storage.prepareWorkshopSticks(wanted,input,inputCount)

@@ -27,6 +27,10 @@ proc luaMaterialSlotReady(L: PState): cint {.cdecl.} =
     L.intField(2, "held").get(0)))
   1
 
+proc luaStockRestock(L: PState): cint {.cdecl.} =
+  L.pushRecord(stockRestock(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc luaRecoverTransfer(L: PState): cint {.cdecl.} =
   ## Read the saved transfer fields and classify the observed quantity change.
   let receipt = PendingTransfer(direction: L.textField(1, "direction"),
@@ -46,5 +50,6 @@ proc luaRecoveryContainer(L: PState): cint {.cdecl.} =
 proc registerSupply*(L: PState) =
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
+  L.register("nativeStockRestock", luaStockRestock)
   L.register("nativeRecoverTransfer", luaRecoverTransfer)
   L.register("nativeRecoveryContainer", luaRecoveryContainer)
