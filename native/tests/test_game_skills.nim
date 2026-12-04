@@ -32,6 +32,15 @@ assert(nativeCraftPlan(recipe, 1, {oak_planks=4}, true, 'crafting_table').incomp
 tag.candidates = {'minecraft:spruce_planks','minecraft:oak_planks'}
 local supplied = nativeCraftPlan(recipe, 3, {spruce_planks=1,oak_planks=2}, true, 'crafting_table')
 assert(supplied.use.oak_planks == 2 and supplied.use.spruce_planks == 1 and #supplied.missing == 0)
+local other = {id='minecraft:alt',type='minecraft:crafting',ingredients_complete=true,
+  output_count=1,slots={tag}}
+local observed = {complete=true,recipes={recipe,other}}
+local selected = nativeChooseRecipe(observed, 3, {spruce_planks=1,oak_planks=2}, 'crafting_table', true, other.id)
+assert(selected.source == other and selected.use.oak_planks == 2)
+local noRecipe, reason, permanent = nativeChooseRecipe({complete=false,recipes={recipe}}, 4, {}, 'crafting_table', true)
+assert(not noRecipe and reason == 'has more recipe data than I could read' and not permanent)
+local probes = nativeRecipeCandidates({stripped_spruce_log=3, oak_planks=1}, true)
+assert(table.concat(probes, ' ') == 'stripped_spruce_log oak_planks cobblestone spruce_planks stick')
 return 'passed'
 """
 

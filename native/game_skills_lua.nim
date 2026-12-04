@@ -3,11 +3,7 @@
 import
   std/[json, options, sets, tables],
   jsony,
-  crafting_skills, lua53, tree_skills
-
-proc absolute(L: PState, idx: cint): cint =
-  ## Keep a table index stable while reading its fields.
-  if idx < 0: L.gettop() + idx + 1 else: idx
+  crafting_skills, lua53, lua_values, tree_skills
 
 proc textField(L: PState, idx: cint, name: cstring): string =
   ## Read a string field from a Lua observation.
@@ -33,6 +29,12 @@ proc boolField(L: PState, idx: cint, name: cstring): bool =
   result = L.kind(-1) == TBOOLEAN and L.toBool(-1)
   L.pop()
 
+proc provenFalse(L: PState, idx: cint, name: cstring): bool =
+  ## Treat only an explicit false as a failed observation.
+  discard L.getfield(idx, name)
+  result = L.kind(-1) == TBOOLEAN and not L.toBool(-1)
+  L.pop()
+
 proc cellAt(L: PState, idx: cint): TreeCell =
   ## Read the coordinates of a game block observation.
   TreeCell(x: L.intField(idx, "x").get, y: L.intField(idx, "y").get, z: L.intField(idx, "z").get)
@@ -49,12 +51,12 @@ proc pushCell(L: PState, cell: TreeCell) =
 
 proc readCrown(L: PState, idx: cint): TreeCrown =
   ## Restore the selected footprint and top from either actor's tree state.
-  let idx = L.absolute(idx)
+  let idx = L.absIndex(idx)
   result.base = L.cellAt(idx)
   let height = L.intField(idx, "height").get(L.intField(idx, "logs").get(1))
   result.top = L.intField(idx, "top").get(result.base.y + height - 1)
   if L.getfield(idx, "cells") == TTABLE:
-    let columns = L.absolute(-1)
+    let columns = L.absIndex(-1)
     L.pushnil()
     while L.next(columns) != 0:
       result.columns.add TrunkColumn(base: L.cellAt(-1), top: L.intField(-1, "top"))
@@ -102,7 +104,7 @@ proc luaTreeLift(L: PState): cint {.cdecl.} =
 
 proc readConstraint(L: PState, idx: cint, visiting: var HashSet[pointer]): IngredientConstraint =
   ## Decode an observed fixed item, tag or set of alternative ingredients.
-  let idx = L.absolute(idx)
+  let idx = L.absIndex(idx)
   if L.kind(idx) != TTABLE: return nil
   result = IngredientConstraint(item: L.textField(idx, "item"), tag: L.textField(idx, "tag"))
   if result.item != "" or result.tag != "": return
@@ -117,14 +119,14 @@ proc readConstraint(L: PState, idx: cint, visiting: var HashSet[pointer]): Ingre
 
 proc readSlot(L: PState, idx: cint): RecipeSlot =
   ## Decode one occupied recipe slot and its confirmed ingredient candidates.
-  let idx = L.absolute(idx)
+  let idx = L.absIndex(idx)
   var visiting: HashSet[pointer]
   discard L.getfield(idx, "constraint")
   result.constraint = L.readConstraint(-1, visiting)
   L.pop()
   if L.getfield(idx, "candidates") == TTABLE:
     var names: seq[string]
-    let list = L.absolute(-1)
+    let list = L.absIndex(-1)
     L.pushnil()
     while L.next(list) != 0:
       if L.kind(-2) == TNUMBER and L.kind(-1) == TSTRING: names.add L.toString(-1)
@@ -132,7 +134,7 @@ proc readSlot(L: PState, idx: cint): RecipeSlot =
     result.candidates = some(names)
   L.pop()
   if L.getfield(idx, "remainders") == TTABLE:
-    let remaining = L.absolute(-1)
+    let remaining = L.absIndex(-1)
     L.pushnil()
     while L.next(remaining) != 0:
       result.remainders[L.toString(-2)] = L.toString(-1)
@@ -146,7 +148,7 @@ proc readRecipe(L: PState, idx: cint): CraftRecipe =
     ingredientsComplete: L.boolField(idx, "ingredients_complete"),
     requiresTable: L.boolField(idx, "requires_crafting_table"))
   if L.getfield(idx, "slots") == TTABLE:
-    let slots = L.absolute(-1)
+    let slots = L.absIndex(-1)
     L.pushnil()
     while L.next(slots) != 0:
       if L.kind(-1) == TTABLE: result.slots.add L.readSlot(-1)
@@ -159,17 +161,52 @@ proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   L.pushJson(fromJson(toJson(grouped), JsonNode))
   1
 
+proc itemCounts(L: PState, idx: cint): Table[string, int] =
+  ## Read observed only item counts from a Lua ledger.
+  L.pushnil()
+  while L.next(idx) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
+      result[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+
 proc luaCraftPlan(L: PState): cint {.cdecl.} =
   ## Plan ingredient use against the actor's supplied ordinary-inventory ledger.
-  var available: Table[string, int]
-  L.pushnil()
-  while L.next(3) != 0:
-    if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
-      available[L.toString(-2)] = L.toInt(-1).int
-    L.pop()
-  let plan = planCraft(L.readRecipe(1), L.toInt(2).int, available, L.toString(5), L.toBool(4))
+  let plan = planCraft(L.readRecipe(1), L.toInt(2).int, L.itemCounts(3), L.toString(5), L.toBool(4))
   if plan.isSome: L.pushJson(fromJson(toJson(plan.get), JsonNode))
   else: L.pushnil()
+  1
+
+proc luaChooseRecipe(L: PState): cint {.cdecl.} =
+  ## Keep the chosen Minecraft recipe observation alongside its material plan.
+  var recipes: seq[CraftRecipe]
+  if L.getfield(1, "recipes") == TTABLE:
+    let list = L.absIndex(-1)
+    var index = 1
+    while L.geti(list, index) == TTABLE:
+      recipes.add L.readRecipe(-1)
+      L.pop()
+      inc index
+    L.pop()
+  let choice = chooseRecipe(recipes, L.toInt(2).int, L.itemCounts(3), L.toString(4), L.toString(6), L.toBool(5),
+    not L.provenFalse(1, "complete"), not L.provenFalse(1, "registered_item"))
+  if choice.plan.isSome:
+    let list = L.absIndex(-1)
+    L.pushJson(fromJson(toJson(choice.plan.get()), JsonNode))
+    discard L.geti(list, choice.index + 1)
+    L.setfield(-2, "source")
+    return 1
+  L.pushnil()
+  L.pushstring(choice.reason)
+  L.pushbool(choice.permanent)
+  3
+
+proc luaRecipeCandidates(L: PState): cint {.cdecl.} =
+  ## Include craftable intermediate probes without claiming inventory ownership.
+  let candidates = recipeCandidates(L.itemCounts(1), L.toBool(2))
+  L.createtable(candidates.len.cint, 0)
+  for index, item in candidates:
+    L.pushstring(item)
+    L.seti(-2, index + 1)
   1
 
 proc registerGameSkills*(L: PState) =
@@ -180,3 +217,5 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeCraftIngredients", luaCraftIngredients)
   L.register("nativeCraftPlan", luaCraftPlan)
+  L.register("nativeChooseRecipe", luaChooseRecipe)
+  L.register("nativeRecipeCandidates", luaRecipeCandidates)

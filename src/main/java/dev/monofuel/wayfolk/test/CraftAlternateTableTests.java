@@ -30,6 +30,7 @@ public class CraftAlternateTableTests {
         var alternate = new BlockPos(13, 1, 12);
         h.setBlock(wood, Blocks.CHEST);
         h.setBlock(stone, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, stone, "Building");
         h.setBlock(old, Blocks.CRAFTING_TABLE);
         h.setBlock(alternate, Blocks.CRAFTING_TABLE);
         var oldPos = h.absolutePos(old);
@@ -41,15 +42,24 @@ public class CraftAlternateTableTests {
         woodStock.setItem(1, new ItemStack(Items.OAK_PLANKS, 8));
         var owner = NewOwnerWoodTests.player(h, "TableAlternate", new BlockPos(13, 1, 7));
         var actor = owner.getUUID().toString();
-        String request = "Make one chest and put it in shared storage.";
+        String request = "Make one chest and put it in the Building chest.";
         var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 6), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='chest',count=1}}})
-              else return normalDecide(key,instructions,options) end
+            local normalUpdate=update
+            local nextAction
+            agentTurn=function(key,_,_,actions)
+              assert(actions.craft_items)
+              nextAction=key
               return true
+            end
+            function update()
+              if nextAction then
+                local key=nextAction
+                nextAction=nil
+                on_agent_action(key,'craft_items',{name='Building',items={{item='chest',count=1}}})
+                on_decision(key,'reply',{text=''})
+              end
+              return normalUpdate()
             end
             local walk=goTo
             goTo=function(x,z,radius,...)
@@ -78,7 +88,7 @@ public class CraftAlternateTableTests {
         var bot = Folks.get(name);
         bot.getInventory().setItem(0, new ItemStack(Items.OAK_PLANKS, 2));
         h.runAfterDelay(3, () -> {
-            String setup = WayfolkTests.chestRegistration(h, "wood", wood) + WayfolkTests.chestRegistration(h, "stone", stone) + """
+            String setup = WayfolkTests.chestRegistration(h, "wood", wood) + """
                 memory.set('crafting_table',{x=%d,y=%d,z=%d})
                 local due=tick+20000
                 memory.set('request_sequence',910)

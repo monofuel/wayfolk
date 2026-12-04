@@ -39,15 +39,13 @@ const
   WoodLogs* = ["oak_log", "spruce_log", "birch_log", "jungle_log", "acacia_log",
     "dark_oak_log", "mangrove_log", "cherry_log"]
 
-proc absorb*(inbox: var InboxCursor, session: string, entries: openArray[RawJson]): Absorbed =
+proc absorb*(inbox: var InboxCursor, session: string, entries: openArray[InboxWireEntry]): Absorbed =
   ## Advance the durable cursor without replaying chat from a new session.
   var
     highest = 0'i64
     lowest = int64.high
     messages: seq[InboxMessage]
-  for raw in entries:
-    let entry = try: fromJson(string(raw), InboxWireEntry)
-      except JsonError: continue
+  for entry in entries:
     if entry.id <= 0 or entry.actor == "" or entry.authority notin Authorities or
         entry.text.isNone or entry.sender.isNone: continue
     messages.add InboxMessage(id: entry.id, sender: entry.sender.get, actor: entry.actor,

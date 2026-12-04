@@ -2690,16 +2690,6 @@ function crafting.completeSkill(request)
   request.skillRecorded=true
 end
 
--- Reads a tag as conversation: a family path such as forge:ingots/iron keeps
--- its family ("iron ingot"), so raw materials and ingots stay distinct.
-function crafting.tagLabel(tag)
-  local path=tostring(tag):gsub("^[^:]*:","")
-  local family,leaf=path:match("^(.*)/([^/]+)$")
-  if not family then return crafting.label(path) end
-  family=family:gsub("/","_"):gsub("s$","")
-  return crafting.label(leaf).." "..crafting.label(family)
-end
-
 crafting.ingredients=nativeCraftIngredients
 
 function crafting.plan(recipe,needed,available,candidatesSent,output)
@@ -2708,51 +2698,10 @@ function crafting.plan(recipe,needed,available,candidatesSent,output)
   return plan
 end
 
--- Chooses a satisfiable crafting recipe, preferring the one already chosen
--- for this output, or explains why none applies. The third result marks a
--- permanent capability gap rather than a temporary blocker.
-function crafting.choose(observation,needed,available,output,candidatesSent,preferred)
-  local recipes={}
-  for _,recipe in ipairs(observation.recipes or {}) do
-    if recipe.id==preferred then table.insert(recipes,1,recipe) else recipes[#recipes+1]=recipe end
-  end
-  local best,types,seen,unreadable=nil,{},{},false
-  for _,recipe in ipairs(recipes) do
-    local plan=crafting.plan(recipe,needed,available,candidatesSent,output)
-    if plan and #plan.missing==0 and not plan.incomplete then return plan end
-    best=best or plan
-    local kind=shortId(recipe.type or "unknown")
-    if kind=="crafting" then unreadable=unreadable or not plan
-    elseif not seen[kind] then seen[kind]=true; types[#types+1]=(kind:gsub("_"," ")) end
-  end
-  if observation.complete==false then return nil,"has more recipe data than I could read",false end
-  if best then return best end
-  if observation.registered_item==false then return nil,"is not an item in this game",true end
-  if unreadable then return nil,"has a crafting recipe whose ingredients I cannot read",true end
-  if #types>0 then return nil,"is made by "..crafting.join(types)..", not at a crafting table",true end
-  return nil,"has no fixed crafting recipe in this game",true
-end
+crafting.choose=nativeChooseRecipe
 
--- Include supplies and intermediates available through existing bounded skills.
--- Candidates are recipe probes, never claims that the material is already owned.
 function crafting.candidates(available)
-  local names,wood={},false
-  for item,n in pairs(available) do
-    if n>0 then
-      names[item]=true
-      if item:match("_log$") then names[(item:gsub("^stripped_",""):gsub("_log$","_planks"))]=true; wood=true end
-      if item:match("_planks$") then wood=true end
-    end
-  end
-  if wood then names.stick=true end
-  if gatherCobblestone and bestTool("pickaxe") and memory.get("house") then names.cobblestone=true end
-  local result={}
-  for item in pairs(names) do result[#result+1]=item end
-  table.sort(result,function(a,b)
-    if (available[a] or 0)~=(available[b] or 0) then return (available[a] or 0)>(available[b] or 0) end
-    return a<b
-  end)
-  return result
+  return nativeRecipeCandidates(available,not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house")))
 end
 
 -- Yielding, read-only planning of bounded prerequisites. Each candidate

@@ -1,16 +1,17 @@
 import
-  std/[strutils, unittest],
+  std/[json, options, strutils, unittest],
   jsony,
-  ../[decide, remote_inbox]
+  ../[decide, remote_inbox, remote_wire]
 
 proc msg(id: int64, actor = "a-uuid", authority = "owner", text = "hi", recipient = ""): InboxMessage =
   ## Construct one addressed chat event in the fixture.
   InboxMessage(id: id, sender: "Alex", actor: actor, authority: authority, text: text, recipient: recipient)
 
-proc events(messages: varargs[InboxMessage]): seq[RawJson] =
-  ## Encode inbox entries as received from the server.
+proc events(messages: varargs[InboxMessage]): seq[InboxWireEntry] =
+  ## Create the typed entries exposed by the remote API.
   for message in messages:
-    result.add RawJson(toJson(message))
+    result.add InboxWireEntry(id: message.id, actor: message.actor, authority: message.authority,
+      recipient: message.recipient, sender: some(message.sender), text: some(message.text))
 
 suite "remote inbox":
   test "cold boot sets high water without replaying retained chat":
@@ -30,7 +31,8 @@ suite "remote inbox":
   test "legacy messages are ignored and gaps report overflow":
     var state: InboxCursor
     discard absorb(state, "s", events(msg(1)))
-    let a = absorb(state, "s", @[RawJson("""{"id":2,"text":"legacy"}"""), RawJson(toJson(msg(7)))])
+    let legacy = fromJson("""{"id":2,"text":"legacy"}""", InboxWireEntry)
+    let a = absorb(state, "s", @[legacy] & events(msg(7)))
     check a.overflow and a.fresh.len == 1 and a.fresh[0].id == 7
     var empty: InboxCursor
     discard absorb(empty, "s", [])
@@ -53,6 +55,24 @@ suite "remote inbox":
     check plan.lua == ""
     let valid = craftPlan(fromJson("""{"items":[{"item":"stick","count":4},{"item":"torch","count":8}]}""", DecisionArguments))
     check valid.lua == "craft(\"stick\", 4)\ncraft(\"torch\", 8)\n"
+    let named = craftPlan(fromJson("""{"name":"Drop Off","items":[{"item":"crafting_table","count":1}]}""",
+      DecisionArguments))
+    check named.lua == "craft(\"crafting_table\", 1, \"Drop Off\")\n"
+
+  test "old receipts round trip with exact Minecraft outcomes and omitted fields":
+    let wire = """{"version":1,"id":"original","state":"done","results":[
+      {"skill":"observe","ok":true,"onGround":true,"health":20,"inventoryKnown":true,
+      "position":{"x":1.5,"y":65,"z":0.5},"look":{"x":1,"y":64,"z":0,"block":"grass_block"},
+      "inventory":[{"item":"spruce_log","count":3,"slot":2,"custom":false}]},
+      {"skill":"craft","item":"crafting_table","count":1,"destination":"Drop Off","ok":true}]}"""
+    let reply = fromJson(wire, RemoteReply)
+    let receipt = RemoteReceipt(reply)
+    check receipt.results.get()[1].count == some(1)
+    let encoded = parseJson(toJson(receipt))
+    check not encoded.hasKey("reason") and not encoded["results"][1].hasKey("inventory")
+    check encoded["results"][0]["health"].getFloat == 20.0
+    check encoded["results"][0]["position"]["y"].getFloat == 65.0
+    check fromJson(toJson(receipt), RemoteReceipt).results == receipt.results
 
   test "legacy wood adapter and say":
     check woodPlan(fromJson("""{"items":[{"item":"spruce_log","count":8}],"malformed":0}""",

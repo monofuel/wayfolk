@@ -39,6 +39,12 @@ type
     remainders*: Table[string, bool]
     table*, incomplete*: bool
 
+  RecipeChoice* = object
+    plan*: Option[CraftPlan]
+    index*: int
+    reason*: string
+    permanent*: bool
+
 proc shortId(id: string): string =
   ## Remove only the vanilla namespace, as the Lua observation adapters do.
   if id.startsWith("minecraft:"): id[10..^1] else: id
@@ -129,3 +135,57 @@ proc planCraft*(recipe: CraftRecipe, needed: int, available: Table[string, int],
     if want > 0:
       plan.missing.add MissingIngredient(label: part.label, count: want, accepted: part.accepted)
   some(plan)
+
+proc chooseRecipe*(recipes: openArray[CraftRecipe], needed: int, available: Table[string, int],
+    output, preferred: string, candidatesSent, complete, registered: bool): RecipeChoice =
+  ## Prefer the retained usable recipe and preserve observed or missing ingredients.
+  var order: seq[int]
+  for index, recipe in recipes:
+    if recipe.id == preferred: order.insert(index)
+    else: order.add index
+  var
+    alternatives: seq[string]
+    unreadable: bool
+  for index in order:
+    let recipe = recipes[index]
+    let plan = planCraft(recipe, needed, available, output, candidatesSent)
+    if plan.isSome and plan.get().missing.len == 0 and not plan.get().incomplete:
+      return RecipeChoice(plan: plan, index: index)
+    if result.plan.isNone and plan.isSome:
+      result = RecipeChoice(plan: plan, index: index)
+    let kind = if recipe.kind == "": "unknown" else: recipe.kind.shortId
+    if kind == "crafting": unreadable = unreadable or plan.isNone
+    else:
+      let label = kind.replace('_', ' ')
+      if label notin alternatives: alternatives.add label
+  if not complete:
+    return RecipeChoice(reason: "has more recipe data than I could read")
+  if result.plan.isSome: return
+  result.permanent = true
+  if not registered: result.reason = "is not an item in this game"
+  elif unreadable: result.reason = "has a crafting recipe whose ingredients I cannot read"
+  elif alternatives.len > 0:
+    let names = if alternatives.len == 1: alternatives[0]
+      else: alternatives[0..^2].join(", ") & " and " & alternatives[^1]
+    result.reason = "is made by " & names & ", not at a crafting table"
+  else: result.reason = "has no fixed crafting recipe in this game"
+
+proc recipeCandidates*(available: Table[string, int], quarry: bool): seq[string] =
+  ## Offer real carried materials and ordinary intermediate ingredient probes.
+  var
+    names: Table[string, bool]
+    wood: bool
+  for item, count in available:
+    if count <= 0: continue
+    names[item] = true
+    if item.endsWith("_log"):
+      let log = if item.startsWith("stripped_"): item[9..^1] else: item
+      names[log[0..^5] & "_planks"] = true
+      wood = true
+    if item.endsWith("_planks"): wood = true
+  if wood: names["stick"] = true
+  if quarry: names["cobblestone"] = true
+  for item in names.keys: result.add item
+  result.sort(proc(a, b: string): int =
+    result = cmp(available.getOrDefault(b), available.getOrDefault(a))
+    if result == 0: result = cmp(a, b))

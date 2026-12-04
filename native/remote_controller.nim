@@ -1,23 +1,14 @@
 ## Off-server reference controller. Its local checkpoint owns the natural goal
 ## and the exact Lua that was submitted, including across HTTP interruptions.
 import
-  std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tables, tempfiles, times, uri],
+  std/[httpclient, monotimes, net, options, os, posix, strutils, sysrand, tempfiles, times, uri],
   jsony,
-  decide, folks, remote_inbox
+  decide, folks, remote_inbox, remote_wire
 
 type
   Controller = object
     url, bot: string
     http: HttpClient
-
-  RemoteReply = object
-    version, inbox: int
-    state, reason, session: string
-    messages: seq[RawJson]
-    wire: RawJson
-
-  LocalReceipt = object
-    id, state, reason: string
 
   StopRequest = object
     by, word: string
@@ -29,12 +20,12 @@ type
     cancel: Option[StopRequest]
     created: int64
     submitted, settled: bool
-    outcome: Option[RawJson]
+    outcome: Option[RemoteReceipt]
 
   ControllerState = object
     url, bot, id: string
     goal, lua: Option[string]
-    outcome: Option[RawJson]
+    outcome: Option[RemoteReceipt]
     serve: Option[int]
     job: RemoteJob
     history: seq[ConversationLine]
@@ -59,18 +50,6 @@ wayfolk-remote cancel STATE
 wayfolk-remote serve STATE
 """
 
-proc dumpPresent(text: var string, fields: auto) =
-  ## Omit optional keys because existing checkpoints use their presence.
-  var encoded: OrderedTable[string, RawJson]
-  for name, value in fields.fieldPairs:
-    when value is Option:
-      if value.isSome: encoded[name] = RawJson(toJson(value.get))
-    elif value is RemoteJob:
-      if value != nil: encoded[name] = RawJson(toJson(value))
-    else:
-      encoded[name] = RawJson(toJson(value))
-  text.dumpHook(encoded)
-
 proc dumpHook(text: var string, job: RemoteJob) =
   ## Keep absent outcome, memory and cancel keys absent on disk.
   if job == nil: text.add "null"
@@ -86,10 +65,10 @@ proc dumpHook(text: var string, status: ControllerStatus) =
 
 proc localReceipt(id, state, reason: string): RemoteReply =
   ## Represent a reconciled outcome when there is no server receipt.
-  RemoteReply(state: state, wire: RawJson(toJson(LocalReceipt(id: id, state: state, reason: reason))))
+  RemoteReply(id: id, state: state, reason: some(reason))
 
 proc call(controller: Controller, httpMethod: HttpMethod, id = "", source = "", query = "",
-    event = ""): RemoteReply =
+    event = "", passthrough: ptr string = nil): RemoteReply =
   ## Send a request to the configured actor and validate the protocol response.
   let path = controller.url & "/v1/bots/" & controller.bot & (if id == "": "" else: "/jobs/" & id) & query
   var headers: HttpHeaders = nil
@@ -97,12 +76,12 @@ proc call(controller: Controller, httpMethod: HttpMethod, id = "", source = "", 
     headers = newHttpHeaders({"X-Wayfolk-Event": event})
   let response = controller.http.request(path, httpMethod, source, headers)
   result = fromJson(response.body, RemoteReply)
-  result.wire = RawJson(response.body)
   if response.code.int notin 200..299 and not (id != "" and response.code == Http404) and
       not (event != "" and response.code == Http409 and result.state in ["event_unavailable", "conflict"]):
-    raise newException(IOError, result.state & " " & result.reason)
-  if result.version != 1:
+    raise newException(IOError, result.state & " " & result.reason.get(""))
+  if result.version.get(-1) != 1:
     raise newException(IOError, "unsupported Wayfolk remote protocol version")
+  if passthrough != nil: passthrough[] = response.body
 
 proc connect(): Controller =
   ## Read the actor's existing endpoint and credential configuration.
@@ -162,14 +141,14 @@ proc follow(controller: Controller, path: string, state: var ControllerState, ca
   ## Resume or cancel the original job using its prior ID and exact Lua.
   let id = state.id
   if state.outcome.isSome:
-    echo string(state.outcome.get)
+    echo toJson(state.outcome.get())
     return
   if state.lua.isNone:
     if cancellation:
       let outcome = localReceipt(id, "cancelled", "cancelled before submission")
-      state.outcome = some(outcome.wire)
+      state.outcome = some(RemoteReceipt(outcome))
       save(path, state)
-      echo string(outcome.wire)
+      echo toJson(RemoteReceipt(outcome))
       return
     state.lua = some(interpret(controller.bot, state.goal.get))
     save(path, state)
@@ -184,9 +163,9 @@ proc follow(controller: Controller, path: string, state: var ControllerState, ca
     sleep(1000)
     outcome = controller.call(HttpGet, id)
   if outcome.state != "persistence_error":
-    state.outcome = some(outcome.wire)
+    state.outcome = some(RemoteReceipt(outcome))
     save(path, state)
-  echo string(outcome.wire)
+  echo toJson(RemoteReceipt(outcome))
 
 var stopRequested {.volatile.} = false
 proc onTerm(sig: cint) {.noconv.} = stopRequested = true
@@ -198,7 +177,7 @@ proc report(state: ControllerState, status: string, retry = 0, detail = "") =
     line.job = some(state.job.id)
     line.age = some(epochTime().int64 - state.job.created)
     if state.job.outcome.isSome:
-      line.outcome = some(fromJson(string(state.job.outcome.get), RemoteReply).state)
+      line.outcome = some(state.job.outcome.get().state)
   if detail != "": line.detail = some(detail[0 ..< min(detail.len, 160)])
   echo toJson(line)
 
@@ -267,7 +246,7 @@ proc memoryReply(bot: string, m: InboxMessage, state: ControllerState, intent: s
 proc settle(state: var ControllerState, outcome: RemoteReply) =
   ## Save the result and only record a spoken reply after its actual receipt.
   let job = state.job
-  job.outcome = some(outcome.wire)
+  job.outcome = some(RemoteReceipt(outcome))
   job.settled = true
   if job.reply != "" and outcome.state == "done":
     state.history.remember(job.message.recipient, "<" & state.bot & "> " & job.reply)
@@ -419,7 +398,9 @@ proc main() =
   let controller = connect()
   defer: controller.http.close()
   if command == "observe":
-    echo string(controller.call(HttpGet).wire)
+    var wire: string
+    discard controller.call(HttpGet, passthrough=addr wire)
+    echo wire
     return
   let path = args[1]
   let lock = posix.open((path & ".lock").cstring, O_CREAT or O_RDWR, Mode(0o600))
@@ -453,8 +434,7 @@ proc main() =
       state.lua = some(readFile(args[2]))
     of "message":
       let view = controller.call(HttpGet)
-      for raw in view.messages:
-        let message = fromJson(string(raw), InboxWireEntry)
+      for message in view.messages:
         if $message.id == args[2] and message.text.isSome:
           state.goal = message.text
           break
