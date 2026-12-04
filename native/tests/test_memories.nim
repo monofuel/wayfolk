@@ -1,6 +1,6 @@
 import
   std/[json, os, strutils],
-  memories
+  jsony, memories, memory_tool_wire
 
 const
   Alice="11111111-1111-1111-1111-111111111111"
@@ -11,7 +11,8 @@ createDir(directory)
 
 proc run(actor,tool:string,args:JsonNode,privateChannel=false):JsonNode =
   ## Exercise the persisted store through its public worker entrypoint.
-  execute(directory,"Wayfarer",actor,if actor==Alice:"Alice" else:"Bob",privateChannel,tool,args)
+  parseJson(toJson(execute(directory,"Wayfarer",actor,
+    if actor==Alice:"Alice" else:"Bob",privateChannel,tool,$args)))
 
 proc recall(actor=Alice,privateChannel=false):JsonNode =
   ## Reopen the canonical file for every read, just as a cold worker does.
@@ -143,7 +144,7 @@ doAssert readFile(directory/"Wayfarer.json")=="broken json"
 removeFile(directory/"Wayfarer.json")
 writeFile(directory/"blocker","not a directory")
 try:
-  discard execute(directory/"blocker","Wayfarer",Alice,"Alice", false,"remember_fact",shared)
+  discard execute(directory/"blocker","Wayfarer",Alice,"Alice", false,"remember_fact",$shared)
   doAssert false,"failed write was acknowledged"
 except OSError: discard
 except IOError: discard

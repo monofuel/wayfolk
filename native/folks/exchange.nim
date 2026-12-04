@@ -77,12 +77,20 @@ proc gameActionTool(actions: OrderedTable[string, string], itemSlots: int): Func
   for name, description in actions:
     names.add name
     descriptions.add name & ": " & description
+  let output = objectArgument([
+    ("item", ArgumentSchema(`type`: "string")),
+    ("count", integerArgument(1, MaxRequestedCount))], ["item", "count"])
+  let structure = objectArgument([
+    ("shape", ArgumentSchema(`type`: "string", `enum`: some(@["pyramid", "platform", "wall"]))),
+    ("width", integerArgument(1, 9)), ("height", integerArgument(1, 5)),
+    ("depth", integerArgument(1, 9))], ["shape", "width", "height", "depth"])
   functionTool("game_action",
     "Carry out the player's requested gameplay outcome, including work asked for politely as a question. For crafting, gathering and building, submit the original output, quantity and any specified destination directly. The game looks up recipes and acquires needed materials during the work. Send one action on its own. The receipt reports acceptance, completion, a clarification or a game blocker. " & descriptions.join(". "),
-    [("action", RawJson("""{"type":"string","enum":""" & toJson(names) & "}")),
-     ("name", RawJson("""{"type":"string","maxLength":64,"description":"Name explicitly supplied for the action, such as a named place."}""")),
-     ("items", RawJson("""{"type":"array","maxItems":""" & $itemSlots & ""","items":{"type":"object","additionalProperties":false,"required":["item","count"],"properties":{"item":{"type":"string"},"count":{"type":"integer","minimum":1,"maximum":""" & $MaxRequestedCount & "}}}}")),
-     ("structure", RawJson("""{"type":"object","additionalProperties":false,"required":["shape","width","height","depth"],"properties":{"shape":{"type":"string","enum":["pyramid","platform","wall"]},"width":{"type":"integer","minimum":1,"maximum":9},"height":{"type":"integer","minimum":1,"maximum":5},"depth":{"type":"integer","minimum":1,"maximum":9}}}"""))],
+    [("action", ArgumentSchema(`type`: "string", `enum`: some(names))),
+     ("name", ArgumentSchema(`type`: "string", maxLength: some(64),
+       description: some("Name explicitly supplied for the action, such as a named place."))),
+     ("items", ArgumentSchema(`type`: "array", maxItems: some(itemSlots), items: output)),
+     ("structure", structure)],
     ["action"])
 
 proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,

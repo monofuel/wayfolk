@@ -2,7 +2,8 @@
 
 import
   std/[json, options, tables],
-  jsony, openai_leap/common
+  jsony, openai_leap/common,
+  wire_fields
 
 type
   ConversationItem* = ResponseInput
@@ -10,11 +11,15 @@ type
   ToolExchangeMessages* = object
     entries*: seq[ConversationItem]
 
-  ToolParameters* = object
+  ArgumentSchema* = ref object
     `type`*: string
-    additionalProperties*: bool
-    properties*: OrderedTable[string, RawJson]
-    required*: seq[string]
+    description*: Option[string]
+    `enum`*: Option[seq[string]]
+    maximum*, minimum*, maxLength*, maxItems*: Option[int]
+    additionalProperties*: Option[bool]
+    properties*: Option[OrderedTable[string, ArgumentSchema]]
+    required*: Option[seq[string]]
+    items*: ArgumentSchema
 
   FunctionTool* = ResponseTool
 
@@ -41,9 +46,28 @@ proc message*(role, text: string): ConversationItem =
   ConversationItem(`type`: "message", role: some(role),
     content: some(@[ResponseInputContent(`type`: kind, text: some(text))]))
 
+proc dumpHook*(text: var string, schema: ArgumentSchema) {.gcsafe.} =
+  ## Include only JSON Schema keywords belonging to the declared argument.
+  if schema == nil: text.add "null"
+  else: text.dumpPresent(schema[])
+
+proc stringArgument*(description: string): ArgumentSchema =
+  ## Describe a text argument as offered to the provider.
+  ArgumentSchema(`type`: "string", description: some(description))
+
+proc integerArgument*(minimum, maximum: int): ArgumentSchema =
+  ## Advertise the same inclusive numeric bounds checked by the tool.
+  ArgumentSchema(`type`: "integer", minimum: some(minimum), maximum: some(maximum))
+
+proc objectArgument*(properties: openArray[(string, ArgumentSchema)],
+    required: openArray[string]): ArgumentSchema =
+  ## Describe an exact object with named fields and no additional keys.
+  ArgumentSchema(`type`: "object", properties: some(properties.toOrderedTable),
+    required: some(@required), additionalProperties: some(false))
+
 proc functionTool*(name, description: string,
-    properties: openArray[(string, RawJson)], required: openArray[string]): FunctionTool =
+    properties: openArray[(string, ArgumentSchema)], required: openArray[string]): FunctionTool =
   ## Declare a closed set of arguments, with JSON Schema at the provider boundary.
-  let schema = ToolParameters(`type`: "object", properties: properties.toOrderedTable, required: @required)
+  let schema = objectArgument(properties, required)
   FunctionTool(`type`: "function", name: name, description: some(description),
     parameters: some(fromJson(toJson(schema), JsonNode)))

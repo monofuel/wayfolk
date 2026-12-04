@@ -37,7 +37,36 @@ proc fixture() {.thread.} =
     while body.len < size: body.add client.recv(size - body.len)
     let req = parseJson(body)
     var offered: seq[string]
-    for tool in req["tools"]: offered.add tool["name"].getStr
+    for tool in req["tools"]:
+      let name = tool["name"].getStr
+      offered.add name
+      if round == 0:
+        let parameters = tool["parameters"]
+        doAssert parameters["type"].getStr == "object"
+        doAssert not parameters["additionalProperties"].getBool
+        let properties = parameters["properties"]
+        case name
+        of "game_action":
+          doAssert parameters["required"] == %*["action"]
+          doAssert "craft_items" in $properties["action"]["enum"]
+          doAssert properties["items"] == %*{"type":"array", "maxItems":16, "items":{
+            "type":"object", "additionalProperties":false, "required":["item", "count"],
+            "properties":{"item":{"type":"string"},
+              "count":{"type":"integer", "minimum":1, "maximum":64}}}}
+          doAssert properties["structure"] == %*{"type":"object", "additionalProperties":false,
+            "required":["shape", "width", "height", "depth"], "properties":{
+              "shape":{"type":"string", "enum":["pyramid", "platform", "wall"]},
+              "width":{"type":"integer", "minimum":1, "maximum":9},
+              "height":{"type":"integer", "minimum":1, "maximum":5},
+              "depth":{"type":"integer", "minimum":1, "maximum":9}}}
+        of "lookup_recipe":
+          doAssert parameters["required"] == %*["item", "include_layout"]
+          doAssert properties["include_layout"]["type"].getStr == "boolean"
+        of "remember_fact":
+          doAssert parameters["required"] == %*["key", "value", "scope"]
+          doAssert properties["scope"]["enum"] == %*["shared", "private"]
+          doAssert properties["here"]["type"].getStr == "boolean"
+        else: discard
     doAssert "inspect_chests" in offered and "inspect_storage" notin offered
     doAssert "game_action" in offered
     doAssert "remember_fact" in offered and "forget_fact" in offered

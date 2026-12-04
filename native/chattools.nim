@@ -36,7 +36,7 @@ proc definitions*(): seq[FunctionTool] =
   @[
     functionTool(ChestReadTool,
       "Answer a question about how much is stored or what types are available. Count the requested item directly in every loaded chest inventory. Report the observed counts, including the breakdown for pickaxes or seeds. If naming the source, say the chests. Shared, private, registered and tracked are not categories of this count. Use a fresh result for stock follow-ups.",
-      [("item", RawJson("""{"type":"string","description":"The requested Minecraft item ID or the group pickaxes or seeds."}"""))],
+      [("item", stringArgument("The requested Minecraft item ID or the group pickaxes or seeds."))],
       ["item"]),
     functionTool("inspect_farm",
       "Observe planted wheat and mature crops, and sugar-cane roots and harvestable upper blocks in the remembered patch. Growing crops are separate from stored items.",
@@ -52,8 +52,9 @@ proc definitions*(): seq[FunctionTool] =
       [], []),
     functionTool("lookup_recipe",
       "Answer a question about how an item is crafted or what ingredients it needs. Use the active recipe manager's layout and report the observed shape. Ingredient and output counts refer to one craft. A requested crafting action handles its own recipe and materials.",
-      [("item", RawJson("""{"type":"string","description":"Exact Minecraft output item ID."}""")),
-       ("include_layout", RawJson("""{"type":"boolean","description":"True for how to craft, including the arrangement and empty cells. False for ingredient or output counts alone."}"""))],
+      [("item", stringArgument("Exact Minecraft output item ID.")),
+       ("include_layout", ArgumentSchema(`type`: "boolean", description: some(
+         "True for how to craft, including the arrangement and empty cells. False for ingredient or output counts alone.")))],
       ["item", "include_layout"]),
     referenceDefinition()
   ]

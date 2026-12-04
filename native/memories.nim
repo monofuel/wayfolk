@@ -367,17 +367,19 @@ proc persist*(path: string, store: JsonNode) =
 proc tools*(canRemember, canForget: bool): seq[FunctionTool] =
   ## Expose retrieval and the memory changes supported by the caller.
   let
-    key = RawJson("""{"type":"string","description":"Short, stable name for the fact."}""")
-    scope = RawJson("""{"type":"string","enum":["shared","private"],"description":"Private facts stay in private chat. Facts taught in private chat are saved privately."}""")
+    key = stringArgument("Short, stable name for the fact.")
+    scope = ArgumentSchema(`type`: "string", `enum`: some(@["shared", "private"]),
+      description: some("Private facts stay in private chat. Facts taught in private chat are saved privately."))
   result.add functionTool("recall_memory",
     "Read player-taught facts and named places, including meeting points. Use for questions about where a named place is or what a player told you, even when they do not say remember. This reads remembered facts; it does not observe the current world. Private facts are visible only in their owner's private conversation.",
-    [("query", RawJson("""{"type":"string","description":"A short search for the named fact or place. Empty lists visible memories."}"""))],
+    [("query", stringArgument("A short search for the named fact or place. Empty lists visible memories."))],
     ["query"])
   if canRemember:
     result.add functionTool("remember_fact",
       "Save or correct a fact when the player asks you to remember it, including requests phrased as questions. Confirm the change only after this tool reports a durable write. When the player teaches a location at their current position, use the server's captured speaker position.",
-      [("key", key), ("value", RawJson("""{"type":"string","description":"The fact supplied by the player."}""")),
-       ("scope", scope), ("here", RawJson("""{"type":"boolean","description":"True when the player identifies their current location as the named place. The server supplies the actual speaker coordinates."}"""))],
+      [("key", key), ("value", stringArgument("The fact supplied by the player.")),
+       ("scope", scope), ("here", ArgumentSchema(`type`: "boolean", description: some(
+         "True when the player identifies their current location as the named place. The server supplies the actual speaker coordinates.")))],
       ["key", "value", "scope"])
   if canForget:
     result.add functionTool("forget_fact",

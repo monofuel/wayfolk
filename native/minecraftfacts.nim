@@ -164,7 +164,7 @@ proc lookupTool*(): FunctionTool =
   ## Describe the bundled reference used for general mechanics questions.
   functionTool(LookupToolName,
     "Read the bundled Minecraft Java 1.20.1 reference for general mechanics and play advice, such as slabs, harvesting trees, mining and portals. Use the active game recipe lookup for inventory recipes. This reference cannot establish world facts or perform an action.",
-    [("query", RawJson("""{"type":"string","description":"A specific Minecraft mechanics topic."}"""))],
+    [("query", stringArgument("A specific Minecraft mechanics topic."))],
     ["query"])
 
 proc lookupArguments*(arguments: string): MinecraftReference =
