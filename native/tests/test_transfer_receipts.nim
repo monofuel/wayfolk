@@ -67,7 +67,7 @@ for operation in ["load","fuel","collect","store","request_delivery","confirmed_
   policy.setNames(1,"minecraft:air\nminecraft:raw_iron\nminecraft:coal\nminecraft:iron_ingot\nminecraft:torch\nminecraft:oak_log\nminecraft:charcoal\nminecraft:stick")
   policy.addFolk("Probe",7)
   let fixture=Policy & "\n" & """
-inspectBlock=function() return {ok=true,block='furnace'} end
+inspectBlock=function() return {ok=true,block='furnace',containerSlots=3,items={}} end
 local resolve=jobs.resolveTransfer
 jobs.resolveTransfer=function()
   memory.set('recovery_checks',(memory.get('recovery_checks') or 0)+1)

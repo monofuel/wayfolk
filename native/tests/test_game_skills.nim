@@ -112,6 +112,16 @@ assert(not nativeFoodReserveMet(nil,128,0) and nativeFoodReserveMet(nil,0,0))
 assert(not nativeCaneWorkReady(100,1100) and nativeCaneWorkReady(100,2000) and nativeCaneWorkReady(100))
 local oldKey='snapshot:30:dda12af67f862ad1'
 assert(nativeUpkeepResourceKey('Shared logs: 64; storage check')==oldKey and nativeUpkeepResourceKey(oldKey)==oldKey)
+local pending={direction='deposit',count=4,beforeHave=5}
+local recovery=nativeRecoverTransfer(pending,1)
+assert(recovery.inspectContainer and recovery.moved==4 and recovery.failure=='')
+assert(nativeRecoverTransfer(pending,0).failure~='')
+pending.confirmed=4
+assert(not nativeRecoverTransfer(pending,0).inspectContainer and nativeRecoverTransfer(pending,0).moved==4)
+local barrel={block='barrel',containerSlots=27,items={}}
+assert(nativeRecoveryContainer({block='barrel'},barrel))
+assert(not nativeRecoveryContainer({block='chest'},barrel))
+assert(not nativeRecoveryContainer({},{block='locked_chest'}))
 assert(nativeRequiredFuel(3, 200, 300) == 2)
 assert(nativeRequiredFuel(3, 201, 300) == 3)
 assert(nativeRequiredFuel(3, 200, 0) == nil)

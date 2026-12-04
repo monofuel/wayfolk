@@ -240,22 +240,21 @@ function jobs.resolveTransfer()
   if exact and jobs.exactStackTransfer then
     if not waitUntil(jobs.exactStackTransfer,40) then return false,"waiting for the exact food receipt and fresh inventory" end
     receipt=memory.get("__transfer")
+    if not receipt then return true end
   end
   if receipt.retryAt and receipt.retryAt>tick then return false,receipt.error end
   if receipt.schema~=1 or not jobs.transfers[receipt.handler] then return blockedTransfer(receipt,"unsupported container transfer receipt") end
   local pattern="^"..receipt.item.."$"
   local current=countItem(pattern)
-  local moved=receipt.confirmed
-  if moved==nil then moved=receipt.direction=="deposit" and receipt.beforeHave-current or current-receipt.beforeHave end
-  if moved<0 or moved>receipt.count or (receipt.exactMoved and moved~=receipt.exactMoved) then
-    return blockedTransfer(receipt,"carried items disagree with the pending transfer")
-  end
-  if moved>0 and receipt.confirmed==nil then
+  local recovery=nativeRecoverTransfer(receipt,current)
+  if recovery.failure~="" then return blockedTransfer(receipt,recovery.failure) end
+  local moved=recovery.moved
+  if recovery.inspectContainer then
     local p=receipt.target
     local seen,reason=inspectBlock(p.x,p.y,p.z,exact and (p.storageId or ""))
     if not seen then return blockedTransfer(receipt,reason) end
-    if seen.block~="chest" and seen.block~="trapped_chest" and seen.block~="furnace" then
-      return blockedTransfer(receipt,"the pending transfer's container has changed")
+    if not nativeRecoveryContainer(p,seen) then
+      return blockedTransfer(receipt,"the pending transfer's container is unavailable or changed")
     end
     local why=jobs.checkRecovery and jobs.checkRecovery(receipt,moved,seen)
     if why then return blockedTransfer(receipt,why) end

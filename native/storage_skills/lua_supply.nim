@@ -1,9 +1,9 @@
-## Bind the ordinary supply reservation calculation to the actor.
+## Bind ordinary supply reservations and interrupted transfers to the actor.
 
 import
   std/options,
   ../[lua53, lua_fields, lua_values],
-  ./supply
+  ./[supply, transfer_recovery]
 
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   var previous: MaterialSupply
@@ -27,6 +27,24 @@ proc luaMaterialSlotReady(L: PState): cint {.cdecl.} =
     L.intField(2, "held").get(0)))
   1
 
+proc luaRecoverTransfer(L: PState): cint {.cdecl.} =
+  ## Read the saved transfer fields and classify the observed quantity change.
+  let receipt = PendingTransfer(direction: L.textField(1, "direction"),
+    count: L.intField(1, "count"), beforeHave: L.intField(1, "beforeHave"), confirmed: L.intField(1, "confirmed"),
+    expectedMoved: L.intField(1, "exactMoved"))
+  L.pushRecord(recoverTransfer(receipt, L.toInt(2).int))
+  1
+
+proc luaRecoveryContainer(L: PState): cint {.cdecl.} =
+  ## Confirm an actual inventory and match the recorded block when the receipt knows it.
+  let hasItems = L.getfield(2, "items") == TTABLE
+  L.pop()
+  L.pushbool(recoveryContainer(L.textField(1, "block"), L.textField(2, "block"),
+    L.intField(2, "containerSlots"), hasItems))
+  1
+
 proc registerSupply*(L: PState) =
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
+  L.register("nativeRecoverTransfer", luaRecoverTransfer)
+  L.register("nativeRecoveryContainer", luaRecoveryContainer)
