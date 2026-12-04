@@ -4676,7 +4676,7 @@ function forestry.scavenge(pass, wait, wanted)
     local target, best = nil, 64
     for _, d in ipairs(drops) do
       local dx, dz = d.x - s.x - 0.5, d.z - s.z - 0.5
-      if saplingItem(d.item) and dx * dx + dz * dz <= best then target, best = d, dx * dx + dz * dz end
+      if forestry.isSapling(d.item) and dx * dx + dz * dz <= best then target, best = d, dx * dx + dz * dz end
     end
     return target
   end
@@ -4734,7 +4734,7 @@ function forestry.prepare(limit)
     if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 then approachContainer(chest.x, chest.y, chest.z) end
     local seen = inspectBlock(chest.x, chest.y, chest.z)
     for _, stack in ipairs(seen and seen.items or {}) do
-      if saplingItem(stack.item) then
+      if forestry.isSapling(stack.item) then
         stocked[stack.item] = (stocked[stack.item] or 0) + stack.count
       end
     end
