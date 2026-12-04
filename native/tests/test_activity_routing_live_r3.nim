@@ -48,7 +48,7 @@ proc answer(capturedJob:DecisionJob):Decision =
         break
   let started=getMonoTime()
   let endpoint=llmBaseUrl()
-  let model=llmModel(endpoint)
+  let model=llmModel()
   echo $(%*{"event":"model_start","at_utc":getTime().utc.format("yyyy-MM-dd HH:mm:ss"),"key":job.key,
     "configured_endpoint":endpoint,"configured_model":model,"intent_reasoning":intentReasoning(),
     "input":{"instructions":job.instructions,"state":job.state,"options":job.options,"itemSlots":job.itemSlots,"nameField":job.nameField}})

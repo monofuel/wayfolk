@@ -18,9 +18,8 @@ Two clocks, as in decompbound:
   `ByteBuffer` (folk state, 9×5×9 block grid, human players), Nim runs each
   folk's sandboxed Lua `update()`, and Lua sets the folk's inputs. Costs about
   15 µs fill + 21 µs Nim/Lua per tick.
-- **Slow clock, on events:** the local LLM (Nemotron 3.5 Lightning on Azem)
-  answers chat (~0.5 s, reasoning off) and typed `decide()` questions
-  (~0.6 s, Chat Completions structured output) on worker threads. Results
+- **Slow clock, on events:** Switchyard's `local` model answers chat and typed
+  `decide()` questions on worker threads. Results
   arrive as Lua events (`on_decision`) a few ticks later; the tick never
   waits on a model.
 - Lua API: `me`, `players`, `blocks.at/solid`, `tick`; `move`, `look`,

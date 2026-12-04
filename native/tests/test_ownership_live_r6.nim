@@ -153,7 +153,7 @@ proc main() =
     copyFile(currentSourcePath().parentDir.parentDir / "lua" / name, scratch / name)
   putEnv("WAYFOLK_CHAT_DUMP_DIR", root / "chat-dumps")
   let endpoint = llmBaseUrl()
-  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(endpoint),
+  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(),
     "intent_reasoning": getEnv("WAYFOLK_INTENT_REASONING", "(default)"), "recipe_source": RecipeFixture,
     "ownership_store": root / "ownership"})
   ownership.load(root / "ownership")

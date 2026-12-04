@@ -394,7 +394,7 @@ proc start*() =
   if running:
     return
   let baseUrl=llmBaseUrl()
-  let model=llmModel(baseUrl)
+  let model=llmModel()
   let timeout = requestTimeout(if model.routedModel:RoutedTimeoutSeconds else:30)
   configuredTimeout=timeout
   jobs.open()

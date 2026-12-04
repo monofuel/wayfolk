@@ -211,7 +211,7 @@ proc main() =
     copyFile(currentSourcePath().parentDir.parentDir / "lua" / name, scratch / name)
   putEnv("WAYFOLK_CHAT_DUMP_DIR", dumps)
   let endpoint = llmBaseUrl()
-  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(endpoint),
+  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(),
     "intent_reasoning": getEnv("WAYFOLK_INTENT_REASONING", "(default)"), "facts": factsDir, "recipe_source": RecipeFixture,
     "raw_route_response": "this fixture logs the delivered route choice, not the raw response"})
   world.write(HeaderFolkCount, 1'i32)

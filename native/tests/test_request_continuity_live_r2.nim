@@ -127,7 +127,7 @@ proc main() =
     {"key": "south_tower", "value": "the tower at 10 80 -90", "scope": "shared", "owner": Alice, "source": "monofuel"}]}))
   putEnv("WAYFOLK_CHAT_DUMP_DIR", root / "chat-dumps")
   let endpoint = llmBaseUrl()
-  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(endpoint),
+  event(%*{"event": "configuration", "llm_base_url": endpoint, "llm_model": llmModel(),
     "intent_reasoning": getEnv("WAYFOLK_INTENT_REASONING", "(default)"), "facts": factsDir})
   world.write(HeaderFolkCount, 1'i32)
   world.write(folkSlot(0) + FolkEntityId, 7'i32)

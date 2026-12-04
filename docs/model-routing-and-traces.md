@@ -41,11 +41,10 @@ export WAYFOLK_LLM_MODEL=local
 decisions. For example, set it to `local-max` to use that Switchyard alias for
 both.
 
-For a custom endpoint, set the base URL and a model ID it supports. If the
-model is unset on a direct endpoint, it defaults to Lightning; that ID may
-not be available on your server. Conversations use the Responses API;
-structured decisions use Chat Completions. Both request streamed responses
-from the configured endpoint.
+The model defaults to `local` for every endpoint. For an isolated fixture or
+custom endpoint that exposes a different model ID, set `WAYFOLK_LLM_MODEL`
+explicitly. Conversations use the Responses API and structured decisions use
+Chat Completions.
 
 ## Budgets and reasoning
 

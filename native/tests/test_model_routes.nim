@@ -81,9 +81,7 @@ proc main() =
   for key in ["WAYFOLK_LLM_MODEL", "WAYFOLK_LLM_TIMEOUT_SECONDS", "WAYFOLK_LLM_MAX_OUTPUT_TOKENS",
       "WAYFOLK_DECIDE_REASONING", "WAYFOLK_INTENT_REASONING"]:
     delEnv(key)
-  doAssert defaultLlmModel(SwitchyardBaseUrl) == "local"
-  doAssert defaultLlmModel("https://SWITCHYARD.MLE.MONOFUEL.DEV/v1/") == "local"
-  doAssert defaultLlmModel("http://127.0.0.1:1234/v1") == LightningModel
+  doAssert llmModel() == "local"
   doAssert "local".routedModel and "local-max".routedModel and "local-think".routedModel and "local-nothink".routedModel
   doAssert "local-max".outputTokens(256) == RoutedOutputTokens
   doAssert "fixture-model".outputTokens(256) == 256
@@ -94,7 +92,7 @@ proc main() =
   var fixture: Thread[void]
   createThread(fixture, fakeModel)
   putEnv("WAYFOLK_LLM_BASE_URL", "http://127.0.0.1:" & $ports.recv() & "/v1")
-  putEnv("WAYFOLK_LLM_MODEL", DefaultRoutedModel)
+  doAssert llmModel() == "local"
   start()
   doAssert timeoutSeconds() == RoutedTimeoutSeconds
   for key in ["foreground_probe:fixture", "road_surface:fixture", "homestead_plan:fixture", "intent_args:fixture"]:

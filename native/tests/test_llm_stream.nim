@@ -54,7 +54,7 @@ proc model() {.thread.} =
 
 if paramCount() == 1 and paramStr(1) == "--live":
   let base = llmBaseUrl()
-  let route = llmModel(base)
+  let route = llmModel()
   let api = openModelConnection(base, getEnv("WAYFOLK_LLM_API_KEY", "none"))
   let decision = api.postModel("/chat/completions", $(%*{
     "model":route,"stream":true,"max_tokens":512,
