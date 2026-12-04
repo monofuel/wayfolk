@@ -1,6 +1,9 @@
 ## Present native upkeep admission over the actual observations consumed by Lua.
 
-import std/[options, tables], ../[lua53, lua_fields, upkeep]
+import
+  std/[options, tables],
+  ../[lua53, lua_fields, upkeep],
+  ./stock_read
 
 proc observed(L: PState): UpkeepObservations =
   ## Missing stock is unknown; explicit observational booleans use their actual value.
@@ -25,6 +28,17 @@ proc luaFoodReserveMet(L: PState): cint {.cdecl.} =
 
 proc luaAvailableUpkeep(L: PState): cint {.cdecl.} =
   L.pushRecord(availableChores(L.observed()))
+  1
+
+proc luaUpkeepStock(L: PState): cint {.cdecl.} =
+  var counts: seq[LoadedItemCount]
+  if L.kind(1) == TTABLE:
+    L.pushnil()
+    while L.next(1) != 0:
+      if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+        counts.add LoadedItemCount(item: L.toString(-2), count: L.intField(L.gettop(), "count").get(0))
+      L.pop()
+  L.pushRecord(upkeepStock(counts))
   1
 
 proc offeredChores(L: PState): Table[string, bool] =
@@ -56,6 +70,7 @@ proc registerUpkeepAdmission*(L: PState) =
   L.register("nativeCharcoalShortfall", luaCharcoalShortfall)
   L.register("nativeFoodReserveMet", luaFoodReserveMet)
   L.register("nativeAvailableUpkeep", luaAvailableUpkeep)
+  L.register("nativeUpkeepStock", luaUpkeepStock)
   L.register("chooseHomesteadChore", luaRoutineChore)
   L.register("nativeUrgentChore", luaUrgentChore)
   L.register("nativeUpkeepResourceKey", luaResourceKey)

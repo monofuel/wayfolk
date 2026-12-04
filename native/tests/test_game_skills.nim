@@ -63,6 +63,9 @@ local ingredients = nativeIngredientCensus({
 },{x=0,y=64,z=0})
 local preferred = nativeIngredientOrder(ingredients,{'oak_log','spruce_log','birch_log'},{x=0,y=64,z=0})
 assert(#preferred==2 and preferred[1]=='spruce_log' and preferred[2]=='oak_log')
+local upkeep = nativeUpkeepStock({oak_log={count=64},spruce_log={count=13},oak_planks={count=32},
+  charcoal={count=3},coal={count=8},coal_block={count=27},torch={count=12},wheat_seeds={count=5}})
+assert(upkeep.logs==77 and upkeep.planks==32 and upkeep.fuel==11 and upkeep.torches==12 and upkeep.seeds==5)
 local count, item = nativePlantingNeed({x=9,y=64,z=9,species='dark_oak',cells=roots})
 assert(count==4 and item=='dark_oak_sapling')
 count, item = nativePlantingNeed({x=9,y=64,z=9,species='spruce',cells=roots})

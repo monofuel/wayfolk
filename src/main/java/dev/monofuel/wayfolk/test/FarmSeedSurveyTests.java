@@ -34,10 +34,13 @@ public class FarmSeedSurveyTests {
     private static void run(GameTestHelper h, boolean needsSeed) throws Exception {
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL, true);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0,h.getLevel().getServer());
+        // Keep the surrounding superflat water out of the real walking route.
         for (int x = 0; x < 56; x++) {
             for (int z = 4; z < 13; z++) {
                 h.setBlock(x, 0, z, Blocks.STONE);
-                for (int y = 1; y < 9; y++) h.setBlock(x, y, z, Blocks.AIR);
+                h.setBlock(x, 8, z, Blocks.STONE);
+                boolean edge = x == 0 || x == 55 || z == 4 || z == 12;
+                for (int y = 1; y < 8; y++) h.setBlock(x, y, z, edge ? Blocks.STONE : Blocks.AIR);
             }
         }
         var start = new BlockPos(6, 1, 8);

@@ -4863,17 +4863,15 @@ function storage.stock(category, pattern, enough, ordinary, nearOnly)
   return total
 end
 
--- The public shed near the workshop is the home for staged building timber.
--- Do not choose a player's chest, an unbuilt shed, or a distant overflow.
-function storage.worksiteWoodChest()
+-- The Wood sign in the completed workshop shed identifies the destination.
+function storage.worksiteWoodChest(wanted)
   local buildings=(memory.get("settlement") or {}).buildings or {}
   local shed=buildings.storage_shed
   local furnace=memory.get("furnace")
   if not storage.sharedCapacityBuilding("storage_shed",shed) or not furnace or
       not buildings.workshop or buildings.workshop.state~="complete" then return nil end
-  for _,chest in ipairs(storage.chests("wood")) do
-    if storage.capacityGroup(chest)=="storage_shed" and
-        (chest.x-furnace.x)^2+(chest.y-furnace.y)^2+(chest.z-furnace.z)^2<=23^2 then return chest end
+  for _,chest in ipairs(storage.destinations("wood",storage.labels.wood) or {}) do
+    if (not wanted or stockKey(chest)==stockKey(wanted)) and storage.capacityGroup(chest)=="storage_shed" then return chest end
   end
 end
 
@@ -4881,38 +4879,26 @@ local function nearWoodWorksite(chest,target)
   return (chest.x-target.x)^2+(chest.y-target.y)^2+(chest.z-target.z)^2<=23^2
 end
 
--- Use only categorized chests actually observed during the ordinary stock
--- pass. A general ingredient grant does not authorize moving that stock.
-function storage.worksiteTimberBatch(pattern,targetCount)
+-- Observe the specific Wood containers used to stage workshop timber.
+function storage.worksiteTimberBatch(pattern,targetCount,supplies)
   local target=storage.worksiteWoodChest()
-  local survey=ownedSurvey()
-  if not target or not survey then return nil end
-  local chests=storage.chests("wood")
-  local view=survey.views[stockKey(target)]
+  if not target then return nil end
+  local view=inspectBlock(target.x,target.y,target.z)
   if not view or view.block~="chest" or not view.containerSlots or #view.items>=view.containerSlots then return nil end
+  local items=storage.matchingSupplies(supplies,pattern)
   local localStock=0
-  for _,chest in ipairs(chests) do
-    if nearWoodWorksite(chest,target) then
-      local seen=survey.views[stockKey(chest)]
-      if not seen or seen.block~="chest" then return nil end
-      for _,stack in ipairs(seen.items) do
-        if stack.item:match(pattern) then
-          if stack.custom==nil then return nil end
-          if stack.custom==false then localStock=localStock+stack.count end
-        end
-      end
-      if localStock>=targetCount then return nil end
+  for _,item in ipairs(items) do
+    for _,source in ipairs(supplies[item].chests) do
+      if nearWoodWorksite(source,target) then localStock=localStock+source.count end
     end
   end
-  for _,chest in ipairs(chests) do
-    local seen=survey.views[stockKey(chest)]
-    if seen and seen.block=="chest" and not nearWoodWorksite(chest,target) then
-      for _,stack in ipairs(seen.items) do
-        if stack.item:match(pattern) and stack.custom==false and type(stack.slot)=="number" and
-            countItem("^"..stack.item.."$")==0 and storage.reserved(stack.item)==0 and
-            storage.requestedOutstanding(stack.item,true)==0 then
-          return {schema=1,purpose="worksite_timber",target=target,source=chest,item=stack.item,
-            slot=stack.slot,count=math.min(64,targetCount-localStock,stack.count),collected=0,stored=0}
+  if localStock>=targetCount then return nil end
+  for _,item in ipairs(items) do
+    if countItem("^"..item.."$")==0 and storage.reserved(item)==0 and storage.requestedOutstanding(item,true)==0 then
+      for _,source in ipairs(supplies[item].chests) do
+        if not nearWoodWorksite(source,target) then
+          return {schema=1,purpose="worksite_timber",target=target,source=source,item=item,
+            count=math.min(64,targetCount-localStock,source.count),collected=0,stored=0}
         end
       end
     end
@@ -5322,22 +5308,22 @@ function storage.stageWorksiteTimber(proposal)
   if not batch and not proposal then return false,"no observed timber to stage" end
   if batch and batch.purpose~="worksite_timber" then return false,"another storage movement is active" end
   batch=batch or proposal
-  if not sameStorageCell(storage.worksiteWoodChest(),batch.target) then
+  if not storage.worksiteWoodChest(batch.target) then
     if batch.collected==0 then memory.set("storage_balance",nil) end
     return false,"the worksite Wood chest changed"
   end
   if batch.collected==0 then
-    local registered=false
-    for _,chest in ipairs(storage.chests("wood")) do
-      if sameStorageCell(chest,batch.source) then registered=true; break end
-    end
-    if not registered or sameStorageCell(batch.source,batch.target) or not
-        approachContainer(batch.source.x,batch.source.y,batch.source.z) then return false,"cannot reach the categorized timber source" end
+    if sameStorageCell(batch.source,batch.target) or not
+        approachContainer(batch.source.x,batch.source.y,batch.source.z) then return false,"cannot reach the observed timber source" end
     local seen=inspectBlock(batch.source.x,batch.source.y,batch.source.z)
     local source
     if seen and seen.block=="chest" then
-      for _,stack in ipairs(seen.items or {}) do
-        if stack.slot==batch.slot and stack.item==batch.item and stack.custom==false then source=stack; break end
+      if batch.slot==nil then
+        source=nativeOrdinaryWithdrawals(seen.items or {},batch.item,batch.count)[1]
+      else
+        for _,stack in ipairs(seen.items or {}) do
+          if stack.slot==batch.slot and stack.item==batch.item and stack.custom==false then source=stack; break end
+        end
       end
     end
     if not source or countItem("^"..batch.item.."$")~=0 or storage.reserved(batch.item)>0 or
@@ -5345,10 +5331,25 @@ function storage.stageWorksiteTimber(proposal)
       memory.set("storage_balance",nil)
       return false,"the observed ordinary timber is no longer free to move"
     end
+    batch.slot=source.slot
     memory.set("storage_balance",batch)
+    local count=math.min(source.count,batch.count)
+    local function verifySource()
+      local current=inspectBlock(batch.source.x,batch.source.y,batch.source.z)
+      if not current or not current.items or sameStorageCell(current.chestPeer,batch.target) or
+          (seen.chestPeer or current.chestPeer) and not sameStorageCell(seen.chestPeer,current.chestPeer) then
+        return false,"the timber source changed"
+      end
+      if countItem("^"..batch.item.."$")~=0 or storage.reserved(batch.item)>0 or
+          storage.requestedOutstanding(batch.item,true)>0 then return false,"other timber work changed" end
+      for _,stack in ipairs(current.items) do
+        if stack.slot==batch.slot and stack.item==batch.item and stack.custom==false and stack.count>=count then return true end
+      end
+      return false,"the ordinary timber slot changed"
+    end
     local moved
-    moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",math.min(source.count,batch.count),
-      batch.slot,{before=0},nil,true)
+    moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",count,
+      batch.slot,{before=0},nil,true,verifySource)
     if moved==0 then
       if not memory.get("__transfer") then memory.set("storage_balance",nil) end
       return false,why or "could not collect the ordinary timber"
@@ -5357,9 +5358,11 @@ function storage.stageWorksiteTimber(proposal)
   end
 
   if not approachContainer(batch.target.x,batch.target.y,batch.target.z) then return false,"cannot reach the worksite Wood chest" end
-  local seen=inspectBlock(batch.target.x,batch.target.y,batch.target.z)
-  if not sameStorageCell(storage.worksiteWoodChest(),batch.target) or not seen or seen.block~="chest" or not seen.items then
-    return false,"cannot confirm the worksite Wood chest"
+  local function verifyDestination()
+    local seen=inspectBlock(batch.target.x,batch.target.y,batch.target.z)
+    if not storage.worksiteWoodChest(batch.target) or not seen or seen.block~="chest" or not seen.items or
+        sameStorageCell(seen.chestPeer,batch.source) then return false,"cannot confirm the worksite Wood chest" end
+    return true
   end
   while batch.stored<batch.collected do
     local slot,plain
@@ -5375,7 +5378,7 @@ function storage.stageWorksiteTimber(proposal)
     if not slot or plain<remaining then return false,"cannot confirm the carried ordinary timber" end
     local moved
     moved,why=jobs.transfer("storage_balance",batch.target,batch.item,"deposit",math.min(remaining,slot.count),
-      nil,{before=batch.stored},slot.slot,true)
+      nil,{before=batch.stored},slot.slot,true,verifyDestination)
     if moved==0 then return false,why or "the worksite Wood chest cannot accept the timber" end
     batch=memory.get("storage_balance")
   end

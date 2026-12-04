@@ -65,11 +65,10 @@ public class PlankRouteCaneTests {
             tools.upkeepNeeds=function() return {},'fixture tools ready' end
             survival.needsSupplies=function() return false end
             jobs.register('plank_route',function(p)
-              if p.pass==2 then assert(goTo(%d.5,%d.5,.3,1200),'cannot return to the fixture departure') end
               local logs,choice,why=observeBaseWork()
               assert(logs==64,tostring(why))
               assert(choice==(p.pass==1 and 'wait' or 'harvest_cane'),tostring(choice)..': '..tostring(why))
-              assert(distanceTo(%d.5,%d.5)>26,'stock planner retraced the plank route')
+              assert(distanceTo(%d.5,%d.5)<1,'stock observation walked to the distant planks')
               if p.pass==2 then local ok,error=runChore(choice,logs);assert(ok,error) end
               memory.set('plank_route_done',p.pass)
               return true
@@ -78,7 +77,7 @@ public class PlankRouteCaneTests {
             function on_task_done(_,ok,result)
               if not ok then memory.set('plank_route_failure',tostring(result)) end
             end
-            """.formatted(origin.getX(), origin.getZ(), origin.getX(), origin.getZ());
+            """.formatted(origin.getX(), origin.getZ());
         var name = WayfolkTests.spawn(h, home, policy);
         String setup = WayfolkTests.chestRegistration(h, "wood", logs)
             + WayfolkTests.chestRegistration(h, "wood", planks)
@@ -131,7 +130,7 @@ public class PlankRouteCaneTests {
             h.assertTrue(WayfolkTests.stored(h, logs, Items.SPRUCE_LOG) == 64
                 && WayfolkTests.stored(h, planks, Items.SPRUCE_PLANKS) == 32
                 && WayfolkTests.stored(h, metals, Items.CHARCOAL) == 8, "unrelated stocks changed");
-            System.out.println("PASS stocked plank survey stopped at distant planks; depleted pass stored three upper cane and kept all roots.");
+            System.out.println("PASS loaded plank survey stayed local; depleted pass stored three upper cane and kept all roots.");
             WayfolkTests.despawn(h, name);
         });
     }

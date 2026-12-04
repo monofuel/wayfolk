@@ -46,6 +46,7 @@ public class TimberStagingTests {
         var remote = new BlockPos(46, 1, 8);
         var mixed = new BlockPos(11, 1, 10);
         for (var cell : new BlockPos[]{shed, planks, stone, food, metals, remote}) h.setBlock(cell, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, shed, "Wood");
         h.setBlock(furnace, Blocks.FURNACE);
         Item stagedItem = needsPlanks ? Items.OAK_PLANKS : Items.OAK_LOG;
         int moved = needsPlanks ? 30 : 44;
@@ -79,11 +80,13 @@ public class TimberStagingTests {
             jobs.register('stage_fixture',function()
               local logs,choice,why,proposal=observeBaseWork()
               assert(choice=='stage_timber','stock pass chose '..tostring(choice)..': '..tostring(why))
+              if logs>0 then memory.set('fixture_loaded_logs',logs) end
               local ok,error=runChore(choice,logs,proposal)
               assert(ok,error)
               local startX,startZ=me.x,me.z
               local after,nextChore=observeBaseWork()
-              assert(after==64 and nextChore=='wait','the next stock pass did not use the staged wood')
+              assert(after>=64 and after==memory.get('fixture_loaded_logs') and nextChore=='wait',
+                'the next stock pass did not conserve the complete loaded timber total')
               assert(distanceTo(startX,startZ)<1,'the next stocked pass still walked for wood')
               return true
             end)
@@ -103,14 +106,7 @@ public class TimberStagingTests {
         var bot = Folks.get(name);
         var target = h.absolutePos(shed);
         var oven = h.absolutePos(furnace);
-        String setup = WayfolkTests.chestRegistration(h, "wood", shed)
-            + WayfolkTests.chestRegistration(h, "wood", remote)
-            + WayfolkTests.chestRegistration(h, "wood", planks)
-            + WayfolkTests.chestRegistration(h, "food", food)
-            + WayfolkTests.chestRegistration(h, "stone", stone)
-            + WayfolkTests.chestRegistration(h, "metals", metals)
-            + (needsPlanks ? "memory.set('shared_storage',{" + point(h.absolutePos(mixed)) + "})\n" : "")
-            + """
+        String setup = """
             memory.set('storage_labeled',true)
             memory.set('storage_label_style','wall')
             memory.set('drop_off',{state='complete'})
@@ -164,7 +160,4 @@ public class TimberStagingTests {
         });
     }
 
-    private static String point(BlockPos p) {
-        return "{x=" + p.getX() + ",y=" + p.getY() + ",z=" + p.getZ() + "}";
-    }
 }
