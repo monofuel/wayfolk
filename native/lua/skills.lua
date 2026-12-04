@@ -3557,7 +3557,7 @@ end
 -- Survival uses observed equipment and ordinary held-item/player interactions.
 -- It runs at the same safe checkpoints as crafting and construction.
 survival = {nextPoll=0,nextCare=0,pending=nil,active=false,expired={}}
-local ARMOR_SLOTS={head="helmet",chest="chestplate",legs="leggings",feet="boots"}
+local function armorSlots() return nativeSurvivalArmorOrder({}) end
 
 function survival.observe(view)
   if not view or not view.ok or not view.equipment then return end
@@ -3621,17 +3621,23 @@ local function survivalHotbar(stack)
   return stack.slot
 end
 
-function survival.weapon()
-  tools.observe()
-  local best,score
+local function survivalInventory()
+  local observed={}
   for _,stack in ipairs(inventory) do
-    local tier,kind=tools.parse(stack.item)
-    if (kind=="sword" or kind=="axe") and tools.carriedCondition(stack)=="healthy" and storage.requestedOutstanding(stack.item,true)==0 then
-      local rank=({netherite=6,diamond=5,iron=4,stone=3,golden=2,wooden=1})[tier] or 0
-      rank=rank+(kind=="sword" and 10 or 0)
-      if not score or rank>score then best,score=stack,rank end
+    local meta=tools.carried(stack)
+    if meta then
+      observed[#observed+1]={item=stack.item,slot=stack.slot,count=stack.count,
+        custom=meta.custom,nutrition=meta.nutrition,healthy=tools.condition(meta)=="healthy",
+        reserved=storage.requestedOutstanding(stack.item,true)>0}
     end
   end
+  return observed
+end
+
+function survival.weapon()
+  if not tools.observe() then return nil,"cannot inspect the carried weapons" end
+  local chosen=nativeSurvivalWeapon(survivalInventory())
+  local best=chosen and stackAt(chosen)
   if not best then return nil,"need a healthy sword or axe" end
   local slot=survivalHotbar(best)
   selectSlot(slot)
@@ -3640,22 +3646,9 @@ function survival.weapon()
   return best.item
 end
 
-local function carriedFood(deficit,healing)
-  local chosen,score,total,counts=nil,nil,0,{}
-  for _,item in ipairs(nativePreparedMeals()) do
-    for _,stack in ipairs(inventory) do
-      local meta=tools.carried(stack)
-      if stack.item==item and meta and not meta.custom and storage.requestedOutstanding(item,true)==0 and (meta.nutrition or 0)>0 then
-        counts[item]=(counts[item] or 0)+stack.count
-        total=total+stack.count
-        if not deficit or meta.nutrition<=deficit or healing then
-          local rank=deficit and math.abs(deficit-meta.nutrition) or -stack.count
-          if not score or rank<score then chosen,score=stack,rank end
-        end
-      end
-    end
-  end
-  return chosen,total,counts
+local function carriedFood(deficit,healing,wanted)
+  local slot,total,counts=nativeCarriedMeals(survivalInventory(),deficit,healing,wanted or 0)
+  return slot and stackAt(slot),total,counts
 end
 
 function survival.eat()
@@ -3698,50 +3691,76 @@ local function carriedArmor(wanted)
   end
 end
 
-local function takeArmorBatch(chest,view,contents,wanted)
-  -- We are already at this container. Stage the useful missing kit before
-  -- leaving, while retaining output reservations and actual inventory capacity.
-  tools.observe()
-  -- Acquire this iteration's piece first. Filling the last slots with later
-  -- pieces could prevent reaching the one we are currently trying to equip.
-  if storage.requestedOutstanding(wanted,true)>0 then return end
-  for _,stack in ipairs(contents and contents.items or {}) do
-    if stack.item==wanted and tools.condition(stack)=="healthy" and not stack.custom then
-      storage.transfer(chest,wanted,"withdraw",1,stack.slot)
-      tools.observe()
-      break
+-- Travel to a physically observed supply and batch only healthy ordinary gear.
+local function takeArmorBatch(chest,view,wanted)
+  local function take(item)
+    local contents=inspectBlock(chest.x,chest.y,chest.z)
+    if not contents or not contents.items or storage.requestedOutstanding(item,true)>0 then return false end
+    local _,slot=nativeBestStoredTool(contents.items,{[item]=true},tools.wornUses,tools.wornFraction)
+    if slot==nil then return false end
+    local moved=storage.transfer(chest,item,"withdraw",1,slot,nil,true)
+    return moved==1
+  end
+  if not take(wanted) then return false end
+  for _,entry in ipairs(armorSlots()) do
+    local worn,item=view.equipment[entry.slot],"iron_"..entry.part
+    if item~=wanted and not safeArmor(worn) and not (worn and (worn.count or 0)>0 and worn.custom) and
+        tools.observe() and not carriedArmor(item) then
+      take(item)
     end
   end
-  if not carriedArmor(wanted) then return end
-  for slot,part in pairs(ARMOR_SLOTS) do
-    local worn,wanted=view.equipment[slot],"iron_"..part
-    if not safeArmor(worn) and not (worn and (worn.count or 0)>0 and worn.custom) and
-        storage.requestedOutstanding(wanted,true)==0 and not carriedArmor(wanted) then
-      for _,stack in ipairs(contents and contents.items or {}) do
-        if stack.item==wanted and tools.condition(stack)=="healthy" and not stack.custom then
-          storage.transfer(chest,wanted,"withdraw",1,stack.slot)
-          tools.observe()
-          break
-        end
+  return true
+end
+
+local function findOrdinaryArmor(view,wanted,previous)
+  local supplies,why=storage.loadedIngredients()
+  if not supplies then return nil,nil,why end
+  local function reach(chest)
+    if not approachContainer(chest.x,chest.y,chest.z) or not takeArmorBatch(chest,view,wanted) or not tools.observe() then return nil end
+    return carriedArmor(wanted)
+  end
+  if previous then
+    local found=reach(previous)
+    if found then return found,previous end
+  end
+  for _,chest in ipairs((supplies[wanted] or {}).chests or {}) do
+    if not previous or previous.x~=chest.x or previous.y~=chest.y or previous.z~=chest.z then
+      local found=reach(chest)
+      if found then return found,chest end
+    end
+  end
+  return nil,nil,"no usable ordinary "..crafting.label(wanted).." was reachable in a loaded chest"
+end
+
+local function obtainSurvivalMeals(wanted)
+  for _,item in ipairs(nativePreparedMeals()) do
+    local function available() return storage.requestedOutstanding(item,true)==0 end
+    local _,total=carriedFood()
+    if total>=wanted then return true end
+    if available() then
+      local function move(source,take,verify)
+        local valid,why=verify()
+        if not valid then return nil,why end
+        local _,error=storage.transfer(source,item,"withdraw",take.count,take.slot,nil,true)
+        if error then return nil,error end
+        if not tools.observe() then return nil,"cannot confirm the withdrawn food" end
+        local _,now=carriedFood()
+        return math.max(0,wanted-now)
       end
+      local remaining,why=storage.withdrawLoadedOrdinary(item,wanted-total,0,available,move)
+      if remaining==nil then return false,why end
+      if remaining==0 then return true end
     end
   end
+  return false,"not enough usable food was reachable in the loaded chests"
 end
 
 function survival.prepare()
   local view,reason=survival.refresh()
   if not view then return false,reason end
   local armorSource
-  tools.observe()
-  local carried,remaining={},{}
-  for slot,part in pairs(ARMOR_SLOTS) do
-    local list=carriedArmor("iron_"..part) and carried or remaining
-    list[#list+1]={slot=slot,part=part}
-  end
-  -- Carried equipment frees its occupied inventory slot when worn. Do this
-  -- first on recovery too; Lua table iteration order may differ after reload.
-  for _,part in ipairs(remaining) do carried[#carried+1]=part end
-  for _,entry in ipairs(carried) do
+  if not tools.observe() then return false,"cannot inspect the carried armor" end
+  for _,entry in ipairs(nativeSurvivalArmorOrder(survivalInventory())) do
     local slot,part=entry.slot,entry.part
     local worn=view.equipment[slot]
     if not safeArmor(worn) then
@@ -3754,25 +3773,9 @@ function survival.prepare()
       tools.observe()
       local chosen=carriedArmor(wanted)
       if not chosen then
-        local sources,seen={},{}
-        local function add(chest)
-          local key=chest.x..","..chest.y..","..chest.z
-          if not seen[key] then sources[#sources+1]=chest; seen[key]=true end
-        end
-        if armorSource then add(armorSource) end
-        for _,category in ipairs({"tools","inbox"}) do
-          for _,chest in ipairs(storage.sources(category)) do add(chest) end
-        end
-        for _,chest in ipairs(sources) do
-          if approachContainer(chest.x,chest.y,chest.z) then
-            takeArmorBatch(chest,view,inspectBlock(chest.x,chest.y,chest.z),wanted)
-          end
-          tools.observe()
-          chosen=carriedArmor(wanted)
-          if chosen then armorSource=chest; break end
-        end
+        chosen,armorSource,reason=findOrdinaryArmor(view,wanted,armorSource)
+        if not chosen then return false,reason end
       end
-      if not chosen then return false,"need a healthy shared "..wanted:gsub("_"," ") end
       local hotbar=survivalHotbar(chosen)
       selectSlot(hotbar); waitTicks(1)
       local used; used,reason=useHeldItem(hotbar,wanted)
@@ -3787,35 +3790,25 @@ function survival.prepare()
   local weapon=survival.weapon()
   if not weapon or not weapon:match("_sword$") then
     local ok; ok,reason=tools.fetchHealthy("sword",function(item) return storage.requestedOutstanding(item,true)==0 end)
-    if not ok and not weapon then return false,reason or "need a healthy shared sword" end
+    if not ok and not weapon then return false,reason or "need a healthy sword" end
     weapon,reason=survival.weapon()
     if not weapon then return false,reason end
   end
-  tools.observe()
-  local food,total,meals=carriedFood()
+  if not tools.observe() then return false,"cannot inspect the carried food" end
+  local food,total,meals=carriedFood(nil,false,8)
   if total<8 then
-    for _,item in ipairs(nativePreparedMeals()) do
-      if storage.requestedOutstanding(item,true)==0 then
-        storage.fetch("food","^"..item.."$",8-total)
-        tools.observe()
-        food,total,meals=carriedFood()
-        if total>=8 then break end
-      end
-    end
+    local ok,why=obtainSurvivalMeals(8)
+    if not ok then return false,why end
+    food,total,meals=carriedFood(nil,false,8)
   end
-  if total<8 then return false,"need eight meals in shared Food storage" end
-  local reserved,remaining={},8
-  for _,item in ipairs(nativePreparedMeals()) do
-    local count=math.min(meals[item] or 0,remaining)
-    if count>0 then reserved[item]=count; remaining=remaining-count end
-  end
-  memory.set("survival_food",reserved)
+  if not food or total<8 then return false,"cannot confirm eight carried meals" end
+  memory.set("survival_food",meals)
   weapon,reason=survival.weapon()
   if not weapon then return false,reason end
   local equipped=survival.refresh()
   if not equipped then return false,"cannot verify my equipped armor" end
-  for slot in pairs(ARMOR_SLOTS) do
-    if not safeArmor(equipped.equipment[slot]) then return false,"my equipped armor is incomplete or worn" end
+  for _,entry in ipairs(armorSlots()) do
+    if not safeArmor(equipped.equipment[entry.slot]) then return false,"my equipped armor is incomplete or worn" end
   end
   memory.set("survival_prepared",{at=tick,weapon=weapon,food=food.item})
   memory.set("survival_blocker",nil)
@@ -3851,7 +3844,7 @@ function survival.needsSupplies()
   if not healthy then return true end
   local view=survival.view
   if view and tick-view.at<=60 then
-    for slot in pairs(ARMOR_SLOTS) do if not safeArmor(view.equipment[slot]) then return true end end
+    for _,entry in ipairs(armorSlots()) do if not safeArmor(view.equipment[entry.slot]) then return true end end
   end
   return false
 end

@@ -325,6 +325,16 @@ public class WayfolkSurvivalRehearsalTests {
         h.runAfterDelay(3,()->{
             WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"tools",tools)+WayfolkTests.chestRegistration(h,"inbox",gear)
                 +WayfolkTests.chestRegistration(h,"food",food));
+            if(limited) WayfolkTests.lua(name, """
+                local checkpoint=jobs.checkpoint
+                jobs.checkpoint=function(progress)
+                  if progress and progress.phase=='equipping survival armor' and not memory.get('fixture_armor_checkpoint') then
+                    memory.set('fixture_armor_checkpoint',true)
+                    while not reloadRequested do coroutine.yield() end
+                  end
+                  return checkpoint(progress)
+                end
+                """);
             tell(player,name,"Get our existing shared iron armor on and prepare your weapon and food for survival.");
         });
         h.onEachTick(()->{
@@ -334,9 +344,15 @@ public class WayfolkSurvivalRehearsalTests {
             if(!inside[0] && distance<9) { inside[0]=true; visits[0]++; }
             if(inside[0] && distance>25) inside[0]=false;
             if(limited && !reloaded[0]) {
-                boolean taken=false;
-                for(int i=0;i<ARMOR.length;i++) taken|=WayfolkTests.count(name,ARMOR[i])>0 || !folk.getItemBySlot(SLOTS[i]).isEmpty();
-                if(taken) { reloaded[0]=true; ReloadCoordinator.request("lua"); }
+                boolean ready="true".equals(WayfolkTests.lua(name,
+                    "return memory.get('fixture_armor_checkpoint') and #(memory.get('pending_chats') or {})==0"));
+                if(ready) {
+                    int equipped=0;
+                    for(var slot:SLOTS) if(!folk.getItemBySlot(slot).isEmpty()) equipped++;
+                    h.assertTrue(equipped>0 && equipped<SLOTS.length,"reload must begin after the first armor piece, before the kit finishes");
+                    h.assertTrue(ReloadCoordinator.request("lua").startsWith("reload requested"),"armor reload did not start");
+                    reloaded[0]=true;
+                }
             }
             String state=WayfolkTests.lua(name,"local r=memory.get('requests');return r and r[1] and r[1].status or 'pending'");
             if(state.equals("blocked")) h.fail("normal armor batching blocked: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));
