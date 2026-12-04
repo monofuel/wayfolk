@@ -134,6 +134,8 @@ let queued = exportState()
 doAssert queued["jobs"].len == 2 and queued["results"].len == 0
 doAssert queued["jobs"][0]["key"].getStr == job.key
 doAssert queued["jobs"][1]["key"].getStr == chatJob.key
+doAssert queued["jobs"][0]["options"][0] == %*{"key":"stay","description":"stay here"},
+  "the saved option must retain the existing checkpoint format"
 stopWorker()
 
 setGeneration(2)

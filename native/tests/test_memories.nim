@@ -26,7 +26,18 @@ except ValueError: discard
 let saved=run(Alice,"remember_fact",shared)
 doAssert saved["durable"].getBool
 doAssert recall(Bob)[0]["value"].getStr=="north chest"
+let storePath = directory / "Wayfarer.json"
+var legacyStore = parseFile(storePath)
+legacyStore["writer_note"] = %"a field from another writer"
+legacyStore["facts"][0]["legacy_note"] = %"keep this metadata"
+writeFile(storePath,$legacyStore)
+let beforeRecall = readFile(storePath)
+doAssert recall()[0]["value"].getStr=="north chest"
+doAssert readFile(storePath)==beforeRecall
 discard run(Alice,"remember_fact",%*{"key":"visitor_meeting_point","value":"west door","scope":"shared"})
+let updatedStore = parseFile(storePath)
+doAssert updatedStore["writer_note"] == legacyStore["writer_note"]
+doAssert updatedStore["facts"][0]["legacy_note"] == legacyStore["facts"][0]["legacy_note"]
 doAssert run(Alice,"recall_memory",%*{"query":"visitor meeting point"})["facts"][0]["value"].getStr=="west door"
 discard run(Alice,"forget_fact",%*{"key":"visitor_meeting_point","scope":"shared"})
 doAssert recall()[0]["source"].getStr=="Alice"

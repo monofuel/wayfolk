@@ -82,8 +82,12 @@ proc main() =
     if "still working out" in notice.text: inc waitingNotices
   doAssert waitingNotices==0,"reasoning time must not produce vague timer chatter"
   doAssert evalLua("Probe","memory.get('pending_chats')[1].text")=="please craft a compass"
+  # Execute the selected handler; the scoped end-to-end companion test covers
+  # the worker mailbox and actual tool results in the model conversation.
+  discard evalLua("Probe", "local emit=say; say=function() end; on_agent_action('" & key &
+    "','craft_items',{items={{item='compass',count=1}}}); say=emit")
   policy.deliverDecision(Decision(folk:"Probe",key:key.replace("intent:","agent:"),
-    details:"""{"action":"execute","choice":"craft_items","arguments":{"items":[{"item":"compass","count":1}]}}"""))
+    details:"""{"text":"I'll craft one compass."}"""))
   step()
   doAssert folks.pendingReplies()>0
   while folks.pendingReplies()>0: doAssert folks.takeReply().recipient==Alice

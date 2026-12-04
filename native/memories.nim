@@ -1,6 +1,6 @@
 import
-  std/[json, locks, math, os, posix, sets, strutils, tables, times],
-  boundedjson
+  std/[json, locks, math, options, os, posix, sets, strutils, tables, times],
+  boundedjson, jsony
 
 type
   StoreText = object
@@ -9,6 +9,36 @@ type
   UngroundedLocation* = object of ValueError
     ## A fact's location lacks evidence from the player's message and the
     ## server snapshot; nothing was written and the model may correct it.
+  Position = object
+    x, y, z: float
+  Location = object
+    x, y, z: float
+    source: string
+    observedTick: Option[int64]
+  PositionInput = object
+    x, y, z: Option[float]
+  SpeakerObservation = object
+    x, y, z: Option[float]
+    at: RawJson
+    look: RawJson
+  MemoryInput = object
+    key, value, scope, query: Option[string]
+    here: Option[bool]
+  StoredFact = object
+    key, value, owner, source, scope: Option[string]
+    location: RawJson
+  MemoryFact = object
+    key, value, owner, source, scope: string
+    updatedAt: int64
+    location: Option[Location]
+  Fact = object
+    key, value, owner, source, scope: string
+    location: RawJson
+    # Keep other producers' fields on existing facts when another fact changes.
+    encoded: RawJson
+  FactStore = object
+    document: OrderedTable[string, RawJson]
+    facts: seq[Fact]
 
 const
   MaxFacts = 128
@@ -45,16 +75,15 @@ var
   updates: Channel[StoreText]
   mailboxOpen: bool
   preloadPending: bool
-  # Game-thread view of each store; nil marks an unreadable store.
-  cachedStores: Table[string, JsonNode]
+  # Game-thread view of each store; none marks an unreadable store.
+  cachedStores: Table[string, Option[FactStore]]
   requestedStores: HashSet[string]
 initLock(storeLock)
 
-proc checkedText(arguments: JsonNode, key: string, limit: int, empty = false): string =
+proc checkedText(value: Option[string], key: string, limit: int, empty = false): string =
   ## Validate bounded human text without interpreting it as executable content.
-  let value=arguments{key}
-  if value.isNil or value.kind!=JString: raise newException(ValueError,"missing memory field: " & key)
-  result=value.getStr.strip
+  if value.isNone: raise newException(ValueError,"missing memory field: " & key)
+  result=value.get().strip
   if result.len>limit or (result.len==0 and not empty): raise newException(ValueError,"invalid memory field: " & key)
 
 proc searchText(value:string):string =
@@ -68,14 +97,14 @@ proc numberToken(token: string): (bool, float) =
   except ValueError:
     result = (false, 0.0)
 
-proc coordinateTriple(x, y, z: float): JsonNode =
+proc coordinateTriple(x, y, z: float): Option[Position] =
   ## Return a location object for finite coordinates inside the buildable world.
   for value in [x, y, z]:
-    if value.classify notin {fcNormal, fcSubnormal, fcZero, fcNegZero}: return nil
-  if abs(x) > MaxCoordinate or abs(z) > MaxCoordinate or y < MinY or y > MaxY: return nil
-  %*{"x": x, "y": y, "z": z}
+    if value.classify notin {fcNormal, fcSubnormal, fcZero, fcNegZero}: return none(Position)
+  if abs(x) > MaxCoordinate or abs(z) > MaxCoordinate or y < MinY or y > MaxY: return none(Position)
+  some(Position(x:x, y:y, z:z))
 
-proc coordinateCandidates(value: string): tuple[labeled, consecutive: seq[JsonNode]] =
+proc coordinateCandidates(value: string): tuple[labeled, consecutive: seq[Position]] =
   ## Every valid triple stated in text: each complete labeled X/Y/Z set, in
   ## order, and every three consecutive numbers.
   var text = value.toLowerAscii
@@ -96,23 +125,23 @@ proc coordinateCandidates(value: string): tuple[labeled, consecutive: seq[JsonNo
       labeled[axis] = (true, number[1])
       if labeled[0].seen and labeled[1].seen and labeled[2].seen:
         let triple = coordinateTriple(labeled[0].value, labeled[1].value, labeled[2].value)
-        if triple != nil: result.labeled.add triple
+        if triple.isSome: result.labeled.add triple.get()
         labeled = default(typeof(labeled))
     let (ok, plain) = numberToken(token)
     if ok:
       run.add plain
       if run.len >= 3:
         let triple = coordinateTriple(run[^3], run[^2], run[^1])
-        if triple != nil: result.consecutive.add triple
+        if triple.isSome: result.consecutive.add triple.get()
     elif axis < 0 or token.len != 1:
       run.setLen(0)
 
-proc statedLocation(value: string): JsonNode =
+proc statedLocation(value: string): Option[Position] =
   ## Read coordinates stated in a fact: labeled X/Y/Z values or exactly
   ## three consecutive numbers. Anything else is not a location.
   let candidates = coordinateCandidates(value)
-  if candidates.labeled.len > 0: return candidates.labeled[0]
-  if candidates.consecutive.len > 0: return candidates.consecutive[0]
+  if candidates.labeled.len > 0: return some(candidates.labeled[0])
+  if candidates.consecutive.len > 0: return some(candidates.consecutive[0])
 
 proc messageWords(value: string): seq[string] =
   ## Lowercase words with punctuation and apostrophes as separators.
@@ -127,56 +156,55 @@ proc mentionsSpeakerPlace(value: string): bool =
   for phrase in DeicticPhrases:
     if phrase in text: return true
 
-proc sameTriple(a, b: JsonNode, tolerance: float): bool =
-  ## Whether two locations agree on every axis within a tolerance.
-  for axis in ["x", "y", "z"]:
-    if abs(a[axis].getFloat - b[axis].getFloat) > tolerance: return false
-  true
+proc sameTriple(a, b: Position, tolerance: float): bool =
+  abs(a.x-b.x)<=tolerance and abs(a.y-b.y)<=tolerance and abs(a.z-b.z)<=tolerance
 
-proc observedTriple(observed: JsonNode): JsonNode =
-  ## A valid location from an observation object, or nil.
-  if observed.isNil or observed.kind != JObject: return nil
-  for axis in ["x", "y", "z"]:
-    if observed{axis}.isNil or observed[axis].kind notin {JInt, JFloat}: return nil
-  coordinateTriple(observed["x"].getFloat, observed["y"].getFloat, observed["z"].getFloat)
+proc observedTriple(x, y, z: Option[float]): Option[Position] =
+  if x.isSome and y.isSome and z.isSome:
+    coordinateTriple(x.get(),y.get(),z.get())
+  else:
+    none(Position)
 
-proc groundedLocation(claimed: JsonNode, message, speakerAt: string): JsonNode =
-  ## Accept coordinates written into a fact only when the player's own message
-  ## stated them, or the message points at the place or block captured with it.
-  ## Model-written numbers alone never become a taught location.
+proc observedTriple(value: RawJson): Option[Position] =
+  if not string(value).startsWith("{"): return none(Position)
+  try:
+    let point = fromJson(string(value), PositionInput)
+    observedTriple(point.x,point.y,point.z)
+  except CatchableError:
+    none(Position)
+
+proc capturedLocation(point: Position, source: string, tick = none(int64)): Location =
+  Location(x:point.x,y:point.y,z:point.z,source:source,observedTick:tick)
+
+proc capturedTick(observed: SpeakerObservation): Option[int64] =
+  try: some(fromJson(string(observed.at),int64))
+  except CatchableError: none(int64)
+
+proc groundedLocation(claimed: Position, message, speakerAt: string): Option[Location] =
+  ## Accept coordinates supplied by the player or supported by the position
+  ## captured with the message.
   let stated = coordinateCandidates(message)
   for candidate in stated.labeled & stated.consecutive:
     if sameTriple(candidate, claimed, StatedTolerance):
-      result = claimed
-      result["source"] = %"stated coordinates"
-      return
-  if speakerAt.len == 0: return nil
-  let observed = parseBoundedJson(speakerAt, 4096, 4, 64)
+      return some(capturedLocation(claimed,"stated coordinates"))
+  if speakerAt.len == 0: return none(Location)
+  let observed = decodeBoundedJson(speakerAt,SpeakerObservation,4096,4,64)
   if mentionsSpeakerPlace(message):
-    let speaker = observedTriple(observed)
-    if speaker != nil and sameTriple(speaker, claimed, ObservedTolerance):
-      result = speaker
-      result["source"] = %"captured speaker position"
-      if observed{"at"}!=nil and observed["at"].kind==JInt: result["observedTick"]=observed["at"]
-      return
+    let speaker = observedTriple(observed.x,observed.y,observed.z)
+    if speaker.isSome and sameTriple(speaker.get(), claimed, ObservedTolerance):
+      return some(capturedLocation(speaker.get(),"captured speaker position",capturedTick(observed)))
   let words = messageWords(message)
-  var pointing = false
   for word in DemonstrativeWords:
-    if word in words: pointing = true
-  if pointing and observed.kind == JObject:
-    let looked = observedTriple(observed{"look"})
-    if looked != nil and sameTriple(looked, claimed, ObservedTolerance):
-      result = looked
-      result["source"] = %"observed looked-at block"
+    if word in words:
+      let looked = observedTriple(observed.look)
+      if looked.isSome and sameTriple(looked.get(), claimed, ObservedTolerance):
+        return some(capturedLocation(looked.get(),"observed looked-at block"))
+      break
 
-proc factLocation(fact: JsonNode): JsonNode =
-  ## Return a fact's typed location, or coordinates stated in its value.
-  let typed = fact{"location"}
-  if typed != nil and typed.kind == JObject:
-    for axis in ["x", "y", "z"]:
-      if typed{axis}.isNil or typed[axis].kind notin {JInt, JFloat}: return nil
-    return coordinateTriple(typed["x"].getFloat, typed["y"].getFloat, typed["z"].getFloat)
-  statedLocation(fact{"value"}.getStr)
+proc factLocation(fact: Fact): Option[Position] =
+  ## Preserve legacy fact values containing explicit coordinates.
+  if string(fact.location).startsWith("{"): observedTriple(fact.location)
+  else: statedLocation(fact.value)
 
 proc placeWords(value: string): seq[string] =
   ## Distinguishing words of a place name or fact key.
@@ -184,32 +212,47 @@ proc placeWords(value: string): seq[string] =
     let trimmed = word.strip(chars = {'.', ',', '!', '?', '\'', '"'})
     if trimmed.len > 0 and trimmed notin PlaceStopWords: result.add trimmed
 
-proc parseStore(text: string): JsonNode =
-  ## Parse and validate a complete store document.
-  result=parseBoundedJson(text,MaxStoreBytes,8,4096)
-  if result{"schema"}.getInt!=1 or result{"facts"}.isNil or result["facts"].kind!=JArray or result["facts"].len>MaxFacts:
-    raise newException(ValueError,"memory store is unreadable")
-  for fact in result["facts"]:
-    for field in ["key","value","owner","source","scope"]:
-      if fact{field}.isNil or fact[field].kind!=JString: raise newException(ValueError,"memory record is unreadable")
-    if fact["scope"].getStr notin ["shared","private"]: raise newException(ValueError,"memory scope is unreadable")
+proc parseFact(encoded: RawJson): Fact =
+  let fields = fromJson(string(encoded), StoredFact)
+  if fields.key.isNone or fields.value.isNone or fields.owner.isNone or fields.source.isNone or fields.scope.isNone:
+    raise newException(ValueError,"memory record is unreadable")
+  let scope = fields.scope.get()
+  if scope notin ["shared","private"]: raise newException(ValueError,"memory scope is unreadable")
+  Fact(key:fields.key.get(), value:fields.value.get(), owner:fields.owner.get(), source:fields.source.get(),
+    scope:scope, location:fields.location, encoded:encoded)
 
-proc loadStore(path: string): JsonNode =
-  ## Load a complete valid store; corrupt data is unavailable rather than empty.
-  if not fileExists(path): return %*{"schema":1,"facts":[]}
+proc parseStore(text: string): FactStore =
+  ## Parse and validate a complete store document without changing its schema.
+  result.document = decodeBoundedJson(text, OrderedTable[string,RawJson], MaxStoreBytes, 8, 4096)
+  let records = string(result.document.getOrDefault("facts"))
+  if string(result.document.getOrDefault("schema"))!="1" or not records.startsWith("["):
+    raise newException(ValueError,"memory store is unreadable")
+  let encoded = fromJson(records,seq[RawJson])
+  if encoded.len>MaxFacts: raise newException(ValueError,"memory store exceeds its fact limit")
+  for record in encoded: result.facts.add parseFact(record)
+
+proc loadStore(path: string): FactStore =
+  if not fileExists(path): return parseStore("""{"schema":1,"facts":[]}""")
   if getFileSize(path)>MaxStoreBytes: raise newException(ValueError,"memory store exceeds its size limit")
   parseStore(readFile(path))
 
-proc publish(path: string, store: JsonNode) =
-  ## Hand a store document that matches the durable file to the game thread.
-  if mailboxOpen: updates.send(StoreText(path:path,text: $store))
+proc encodeStore(store: FactStore): string =
+  var document = store.document
+  var encoded: seq[RawJson]
+  for fact in store.facts: encoded.add fact.encoded
+  document["facts"] = RawJson(toJson(encoded))
+  toJson(document)
+
+proc publish(path, contents: string) =
+  ## Hand the durable store document to the game thread.
+  if mailboxOpen: updates.send(StoreText(path:path,text:contents))
 
 proc start*(directory: string) =
   ## Open the fact mailboxes; the chat worker preloads existing stores.
   if mailboxOpen: return
   loads.open()
   updates.open()
-  cachedStores=initTable[string, JsonNode]()
+  cachedStores=initTable[string, Option[FactStore]]()
   requestedStores=initHashSet[string]()
   factsDirectory=directory
   withLock storeLock: preloadPending=directory.len>0
@@ -224,7 +267,7 @@ proc shutdown*() =
   updates.close()
   loads=default(Channel[string])
   updates=default(Channel[StoreText])
-  cachedStores=initTable[string, JsonNode]()
+  cachedStores=initTable[string, Option[FactStore]]()
   requestedStores=initHashSet[string]()
   preloadPending=false
   mailboxOpen=false
@@ -250,7 +293,7 @@ proc service*(directory, path: string) =
       if kind==pcFile and file.endsWith(".json") and paths.len<MaxPreloadStores: paths.add file
   for file in paths:
     withLock storeLock:
-      try: publish(file,loadStore(file))
+      try: publish(file,encodeStore(loadStore(file)))
       except CatchableError:
         if mailboxOpen: updates.send(StoreText(path:file,failed:true))
 
@@ -261,8 +304,8 @@ proc poll*() =
     let item=updates.tryRecv()
     if not item.dataAvailable: break
     requestedStores.excl item.msg.path
-    try: cachedStores[item.msg.path]=if item.msg.failed: nil else: parseStore(item.msg.text)
-    except CatchableError: cachedStores[item.msg.path]=nil
+    try: cachedStores[item.msg.path]=if item.msg.failed: none(FactStore) else: some(parseStore(item.msg.text))
+    except CatchableError: cachedStores[item.msg.path]=none(FactStore)
 
 proc syncDirectory(path:string) =
   ## Persist directory entries, including the first creation of the facts folder.
@@ -271,9 +314,8 @@ proc syncDirectory(path:string) =
   defer: discard posix.close(directory)
   if fsync(directory)!=0: raiseOSError(osLastError())
 
-proc persist*(path: string, store: JsonNode) =
+proc persist(path, contents: string) =
   ## Publish and synchronize the whole updated document before acknowledging it.
-  let contents= $store
   if contents.len>MaxStoreBytes: raise newException(ValueError,"memory is full; forget an old fact first")
   if not dirExists(path.parentDir):
     createDir(path.parentDir)
@@ -287,6 +329,10 @@ proc persist*(path: string, store: JsonNode) =
   finally: file.close()
   moveFile(temporary,path)
   syncDirectory(path.parentDir)
+
+proc persist*(path: string, store: JsonNode) =
+  ## Compatibility entrypoint for callers holding a dynamic document.
+  persist(path, $store)
 
 proc tools*(canRemember, canForget: bool): JsonNode =
   ## Expose retrieval and the mutations granted by the caller.
@@ -303,11 +349,12 @@ proc tools*(canRemember, canForget: bool): JsonNode =
       "description":"Forget the requesting player's explicitly named memory by its exact key and scope. Recall first if the key is uncertain. Other players' memories cannot be deleted.",
       "parameters":{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"scope":{"type":"string","enum":["shared","private"]}},"required":["key","scope"]}}
 
+proc visible(fact: Fact, actor: string, privateChannel: bool): bool =
+  fact.scope!="private" or (privateChannel and fact.owner==actor)
+
 proc execute*(directory, folk, actor, source: string, privateChannel: bool,
     tool: string, arguments: JsonNode, message="", speakerAt=""): JsonNode =
   ## Run memory IO off the game thread with player ownership and channel isolation.
-  ## `speakerAt` is the server's captured speaker snapshot for this message;
-  ## facts naming the speaker's position store those coordinates as typed data.
   if directory.len==0: raise newException(ValueError,"persistent memories are unavailable")
   if folk.len notin 1..64 or not folk.allCharsInSet({'a'..'z','A'..'Z','0'..'9','_'}):
     raise newException(ValueError,"invalid bot identity")
@@ -320,75 +367,73 @@ proc execute*(directory, folk, actor, source: string, privateChannel: bool,
         (tool=="remember_fact" and field in ["key","value","scope","here"]) or
         (tool=="forget_fact" and field in ["key","scope"])):
       raise newException(ValueError,"unsupported memory argument")
+  let input = fromJson($arguments,MemoryInput)
   withLock storeLock:
     let path=directory / (folk & ".json")
-    let store=loadStore(path)
-    let facts=store["facts"]
+    var store=loadStore(path)
     if tool=="recall_memory":
-      let query=checkedText(arguments,"query",256,true).searchText
+      let query=checkedText(input.query,"query",256,true).searchText
       var found=newJArray()
       var complete=true
-      for fact in facts:
-        if fact["scope"].getStr=="private" and (not privateChannel or fact["owner"].getStr!=actor): continue
-        if query!="" and query notin fact["key"].getStr.searchText and query notin fact["value"].getStr.searchText: continue
+      for fact in store.facts:
+        if not fact.visible(actor,privateChannel): continue
+        if query!="" and query notin fact.key.searchText and query notin fact.value.searchText: continue
         if found.len>=16: complete=false; continue
-        let entry= %*{"key":fact["key"],"value":fact["value"],"scope":fact["scope"],"source":fact["source"]}
+        let entry= %*{"key":fact.key,"value":fact.value,"scope":fact.scope,"source":fact.source}
         let location=factLocation(fact)
-        if location!=nil: entry["location"]=location
+        if location.isSome: entry["location"] = %location.get()
         found.add entry
-      publish(path,store)
+      publish(path,encodeStore(store))
       return %*{"ok":true,"complete":complete,"facts":found,"source":"player-taught memories; not a fresh world observation"}
-    let key=checkedText(arguments,"key",128)
-    let requested=checkedText(arguments,"scope",16)
+    let key=checkedText(input.key,"key",128)
+    let requested=checkedText(input.scope,"scope",16)
     if requested notin ["shared","private"]: raise newException(ValueError,"invalid memory scope")
     if requested=="private" and not privateChannel: raise newException(ValueError,"ask privately to change private memories")
-    # The authenticated channel, not the model's proposal, decides persistence:
-    # a fact taught in private chat is always stored privately for its sender.
     let scope=if tool=="remember_fact" and privateChannel: "private" else: requested
     var existing= -1
-    for index,fact in facts.elems:
-      if fact["owner"].getStr==actor and fact["scope"].getStr==scope and fact["key"].getStr.toLowerAscii==key.toLowerAscii:
+    for index,fact in store.facts:
+      if fact.owner==actor and fact.scope==scope and fact.key.toLowerAscii==key.toLowerAscii:
         existing=index
         break
     if tool=="forget_fact":
       if existing<0: return %*{"ok":true,"deleted":false,"key":key,"scope":scope}
-      facts.elems.delete(existing)
-      persist(path,store)
-      publish(path,store)
+      store.facts.delete(existing)
+      let contents=encodeStore(store)
+      persist(path,contents)
+      publish(path,contents)
       return %*{"ok":true,"deleted":true,"durable":true,"key":key,"scope":scope}
-    let value=checkedText(arguments,"value",2048)
-    if existing<0 and facts.len>=MaxFacts: raise newException(ValueError,"memory is full; forget an old fact first")
-    let here=arguments{"here"}
-    if here!=nil and here.kind!=JBool: raise newException(ValueError,"invalid memory field: here")
-    # Typed locations need evidence from the player's actual message (`message`)
-    # and the server's snapshot, never only the model's arguments.
-    var location: JsonNode
+    let value=checkedText(input.value,"value",2048)
+    if existing<0 and store.facts.len>=MaxFacts: raise newException(ValueError,"memory is full; forget an old fact first")
+    if arguments.hasKey("here") and input.here.isNone: raise newException(ValueError,"invalid memory field: here")
+    var location: Option[Location]
     let claimed=statedLocation(value)
-    if claimed!=nil:
-      location=groundedLocation(claimed,message,speakerAt)
-      if location.isNil:
+    if claimed.isSome:
+      location=groundedLocation(claimed.get(),message,speakerAt)
+      if location.isNone:
         raise newException(UngroundedLocation,"the player did not state these coordinates and they do not match the place " &
           "captured with the message; save the fact without coordinates or ask the player where it is")
-    elif (if here!=nil: here.getBool else: mentionsSpeakerPlace(value)):
+    elif input.here.get(mentionsSpeakerPlace(value)):
       if not mentionsSpeakerPlace(message):
         raise newException(UngroundedLocation,"the player's message does not refer to where they are standing; " &
           "save the fact without here, or ask where the place is")
-      let observed=if speakerAt.len>0:parseBoundedJson(speakerAt,4096,4,64) else:nil
-      if observed.isNil or observed.kind!=JObject or observed{"x"}.isNil or observed["x"].kind notin {JInt,JFloat} or
-          observed{"y"}.isNil or observed["y"].kind notin {JInt,JFloat} or observed{"z"}.isNil or observed["z"].kind notin {JInt,JFloat}:
+      if speakerAt=="":
         raise newException(UngroundedLocation,"the speaker's position was not captured with this message; ask for coordinates")
-      location=coordinateTriple(observed["x"].getFloat,observed["y"].getFloat,observed["z"].getFloat)
-      if location.isNil: raise newException(UngroundedLocation,"the captured speaker position is outside the world")
-      location["source"]= %"captured speaker position"
-      if observed{"at"}!=nil and observed["at"].kind==JInt: location["observedTick"]=observed["at"]
-    let record= %*{"key":key,"value":value,"scope":scope,"owner":actor,"source":source,"updatedAt":getTime().toUnix}
-    if location!=nil: record["location"]=location
-    if existing<0: facts.add record else: facts.elems[existing]=record
-    persist(path,store)
-    publish(path,store)
+      let observed = decodeBoundedJson(speakerAt,SpeakerObservation,4096,4,64)
+      if observed.x.isNone or observed.y.isNone or observed.z.isNone:
+        raise newException(UngroundedLocation,"the speaker's position was not captured with this message; ask for coordinates")
+      let point=observedTriple(observed.x,observed.y,observed.z)
+      if point.isNone: raise newException(UngroundedLocation,"the captured speaker position is outside the world")
+      location=some(capturedLocation(point.get(),"captured speaker position",capturedTick(observed)))
+    let record = MemoryFact(key:key,value:value,scope:scope,owner:actor,source:source,
+      updatedAt:getTime().toUnix,location:location)
+    let fact=parseFact(RawJson(toJson(record)))
+    if existing<0: store.facts.add fact else: store.facts[existing]=fact
+    let contents=encodeStore(store)
+    persist(path,contents)
+    publish(path,contents)
     result= %*{"ok":true,"saved":true,"durable":true,"key":key,"value":value,"scope":scope}
     if scope!=requested: result["note"]= %"taught in private chat, so saved privately for this player only"
-    if location!=nil: result["location"]=location
+    if location.isSome: result["location"] = %location.get()
 
 proc locate*(directory, folk, actor: string, privateChannel: bool, name: string): JsonNode =
   ## Resolve a named place from taught facts visible in this channel, using
@@ -409,29 +454,27 @@ proc locate*(directory, folk, actor: string, privateChannel: bool, name: string)
       loads.send(path)
     return %*{"ok":false,"reason":"pending"}
   let store=cachedStores[path]
-  if store.isNil: return %*{"ok":false,"reason":"unavailable"}
-  var matches: seq[JsonNode]
+  if store.isNone: return %*{"ok":false,"reason":"unavailable"}
+  var matches: seq[tuple[position:Position,key,scope:string]]
   var unlocated=false
-  for fact in store["facts"]:
-    if fact["scope"].getStr=="private" and (not privateChannel or fact["owner"].getStr!=actor): continue
-    let known=placeWords(fact["key"].getStr & " " & fact["value"].getStr)
+  for fact in store.get().facts:
+    if not fact.visible(actor,privateChannel): continue
+    let known=placeWords(fact.key & " " & fact.value)
     var all=true
     for word in wanted:
       if word notin known: all=false; break
     if not all: continue
     let location=factLocation(fact)
-    if location.isNil: unlocated=true; continue
+    if location.isNone: unlocated=true; continue
+    let point = location.get()
     var duplicate=false
     for match in matches:
-      if sqrt((match["x"].getFloat-location["x"].getFloat)^2+(match["y"].getFloat-location["y"].getFloat)^2+
-          (match["z"].getFloat-location["z"].getFloat)^2)<=DuplicatePlaceDistance: duplicate=true
-    if not duplicate:
-      location["key"]=fact["key"]
-      location["scope"]=fact["scope"]
-      matches.add location
+      if sqrt((match.position.x-point.x)^2+(match.position.y-point.y)^2+
+          (match.position.z-point.z)^2)<=DuplicatePlaceDistance: duplicate=true
+    if not duplicate: matches.add (point,fact.key,fact.scope)
   if matches.len==1:
-    result=matches[0]
-    result["ok"]= %true
+    let match=matches[0]
+    result= %*{"ok":true,"x":match.position.x,"y":match.position.y,"z":match.position.z,"key":match.key,"scope":match.scope}
   elif matches.len>1: result= %*{"ok":false,"reason":"ambiguous"}
   elif unlocated: result= %*{"ok":false,"reason":"no coordinates"}
   else: result= %*{"ok":false,"reason":"unknown"}

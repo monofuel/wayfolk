@@ -1,7 +1,7 @@
 ## Typed decisions for Lua policies, answered off the game thread.
 
 import
-  std/[json, locks, os, strutils],
+  std/[json, locks, options, os, strutils, tables], jsony,
   modelgate, modelconfig, boundedjson, minecraftfacts, llmstream
 
 const
@@ -12,10 +12,14 @@ const
   ChoiceOutputTokens = 256
 
 type
+  DecisionOption = tuple[key, description: string]
+  DecisionOptionWire = object
+    key, description: string
+
   DecisionJob* = object
     stop: bool
     folk*, key*, instructions*, state*: string
-    options*: seq[tuple[key, description: string]]
+    options*: seq[DecisionOption]
     itemSlots*: int
     requiredItems*: bool
     nameField*: bool
@@ -26,7 +30,54 @@ type
     folk*, key*, choice*, error*, details*: string
     generation*: int
 
+  # Raw fields keep the distinction between omitted, null and invalid fields
+  # at the provider boundary. Validated arguments use concrete game types.
+  DecisionInput* = object
+    choice*, items*, name*, structure*, reference_query*: RawJson
+
+  RequestedItem* = object
+    item*: string
+    count*: int
+
+  StructureSpec* = object
+    shape*: string
+    width*, height*, depth*: int
+
+  DecisionArguments* = object
+    items*: seq[RequestedItem]
+    malformed*: int
+    name*: string
+    structure*: Option[StructureSpec]
+
+  ItemInput = object
+    item, count: RawJson
+
+  StructureInput = object
+    shape, width, height, depth: RawJson
+
+  CompletionMessage = object
+    content: string
+
+  CompletionChoice = object
+    message: CompletionMessage
+
+  CompletionResponse = object
+    choices: seq[CompletionChoice]
+
+  DecisionState = object
+    jobs: seq[DecisionJob]
+    results: seq[Decision]
+
   Config = tuple[baseUrl, apiKey, model, reasoning, intentReasoning: string, timeout: int, chatWorker: bool]
+
+proc dumpHook(text: var string, choice: DecisionOption) =
+  ## Existing reload checkpoints represent an offered option as an object.
+  text.dumpHook(DecisionOptionWire(key:choice.key,description:choice.description))
+
+proc parseHook(text: string, index: var int, choice: var DecisionOption) =
+  var wire: DecisionOptionWire
+  parseHook(text,index,wire)
+  choice = (wire.key,wire.description)
 
 var
   jobs, chatJobs: Channel[DecisionJob]
@@ -39,9 +90,6 @@ var
 
 gate.initialize()
 chatGate.initialize()
-
-proc `%`(value: tuple[key, description: string]): JsonNode =
-  %*{"key": value.key, "description": value.description}
 
 proc decisionBody(model, reasoning: string, job: DecisionJob, reference: JsonNode = nil): JsonNode =
   ## Build the typed choice and optionally offer or supply a generic reference lookup.
@@ -140,68 +188,79 @@ proc decisionReasoning(cfg: Config, job: DecisionJob): string =
     cfg.intentReasoning
   else: cfg.reasoning
 
-proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: string] =
-  ## Validate a structured decision and its requested items without trusting their registry identity.
-  let parsed = parseBoundedJson(content, 16_384, 16, 256)
-  if parsed.kind != JObject or parsed{"choice"}.isNil or parsed["choice"].kind != JString:
-    raise newException(ValueError, "decision model returned no choice")
-  let reference = parsed{"reference_query"}
-  if not reference.isNil and reference.kind != JNull:
-    raise newException(ValueError, "a provisional reference request is not a final decision")
-  result.choice = parsed["choice"].getStr
-  var offered=false
-  for option in job.options:
-    if option[0]==result.choice: offered=true
-  if not offered: raise newException(ValueError,"decision model selected an action that was not offered: " & result.choice)
-  var details=newJObject()
-  if job.structureField:
-    let spec=parsed{"structure"}
-    if spec.isNil: raise newException(ValueError,"decision omitted structure arguments")
-    if spec.kind!=JNull:
-      if spec.kind!=JObject or spec{"shape"}.isNil or spec["shape"].kind!=JString or spec["shape"].getStr notin ["pyramid","platform","wall"]:
-        raise newException(ValueError,"invalid structure shape")
-      for field in ["width","height","depth"]:
-        let value=spec{field}
-        if value.isNil or value.kind!=JInt or value.getInt notin 1..(if field=="height":5 else:9):
-          raise newException(ValueError,"structure dimensions exceed the supported bounds")
-      details["structure"]=spec
-    result.details= $details
-  if job.nameField:
-    let name=parsed{"name"}
-    if name.isNil or name.kind!=JString or name.getStr.len>64:
-      raise newException(ValueError,"decision model omitted a bounded name")
-    details["name"]= %name.getStr.strip
-    result.details= $details
+proc wireString(raw: RawJson, fallback = ""): string =
+  let text = string(raw)
+  if text.len > 0 and text[0] == '"': fromJson(text, string) else: fallback
 
+proc wireCount(raw: RawJson): int =
+  let text = string(raw)
+  if text.len in 1..2 and text.allCharsInSet({'0'..'9'}): parseInt(text) else: 0
+
+proc decisionArguments*(job: DecisionJob, input: DecisionInput): tuple[choice: string, arguments: DecisionArguments] =
+  ## Validate the provider's values before any Lua or Minecraft code sees the action.
+  if not string(input.choice).startsWith("\""):
+    raise newException(ValueError, "decision model returned no choice")
+  if string(input.reference_query) notin ["", "null"]:
+    raise newException(ValueError, "a provisional reference request is not a final decision")
+  result.choice = wireString(input.choice)
+  var offered = false
+  for option in job.options:
+    if option.key == result.choice: offered = true
+  if not offered:
+    raise newException(ValueError, "decision model selected an action that was not offered: " & result.choice)
+  if job.structureField:
+    let wire = string(input.structure)
+    if wire == "": raise newException(ValueError, "decision omitted structure arguments")
+    if wire != "null":
+      if not wire.startsWith("{"): raise newException(ValueError, "invalid structure shape")
+      let fields = fromJson(wire, StructureInput)
+      let spec = StructureSpec(shape: wireString(fields.shape), width: wireCount(fields.width),
+        height: wireCount(fields.height), depth: wireCount(fields.depth))
+      if spec.shape notin ["pyramid","platform","wall"]: raise newException(ValueError, "invalid structure shape")
+      if spec.width notin 1..9 or spec.height notin 1..5 or spec.depth notin 1..9:
+        raise newException(ValueError, "structure dimensions exceed the supported bounds")
+      result.arguments.structure = some(spec)
+  if job.nameField:
+    if not string(input.name).startsWith("\""):
+      raise newException(ValueError, "decision model omitted a bounded name")
+    let name = wireString(input.name)
+    if name.len > 64: raise newException(ValueError, "decision model omitted a bounded name")
+    result.arguments.name = name.strip()
   if job.itemSlots <= 0: return
-  let items = parsed{"items"}
-  if items.isNil or items.kind != JArray:
-    raise newException(ValueError, "decision model omitted requested items")
-  if items.len > job.itemSlots:
-    raise newException(ValueError, "decision model returned too many requested items")
+  let wire = string(input.items)
+  if not wire.startsWith("["): raise newException(ValueError, "decision model omitted requested items")
+  let items = fromJson(wire, seq[RawJson])
+  if items.len > job.itemSlots: raise newException(ValueError, "decision model returned too many requested items")
   if job.requiredItems and items.len == 0:
     raise newException(ValueError, "the selected action requires at least one requested item and quantity")
-  var
-    valid = newJArray()
-    malformed = 0
   for entry in items:
-    let
-      item = if entry.kind == JObject: entry{"item"} else: nil
-      count = if entry.kind == JObject: entry{"count"} else: nil
-    var name = if not item.isNil and item.kind == JString: item.getStr.strip else: ""
-    if name.startsWith("minecraft:"): name = name[10 .. ^1]
-    if name.len notin 1 .. 64 or not name.allCharsInSet({'a' .. 'z', '0' .. '9', '_'}) or
-        count.isNil or count.kind != JInt or count.getInt notin 1 .. MaxRequestedCount:
-      inc malformed
-      continue
-    valid.add %*{"item": name, "count": count.getInt}
-  if job.requiredItems and valid.len == 0:
+    let raw = string(entry)
+    let fields = if raw.startsWith("{"): fromJson(raw, ItemInput) else: ItemInput()
+    var name = wireString(fields.item).strip()
+    if name.startsWith("minecraft:"): name = name[10..^1]
+    let count = wireCount(fields.count)
+    if name.len notin 1..64 or not name.allCharsInSet({'a'..'z','0'..'9','_'}) or count notin 1..MaxRequestedCount:
+      inc result.arguments.malformed
+    else:
+      result.arguments.items.add RequestedItem(item:name, count:count)
+  if job.requiredItems and result.arguments.items.len == 0:
     raise newException(ValueError, "the selected action requires at least one valid item ID and positive quantity")
-  details["items"]=valid
-  details["malformed"]= %malformed
-  result.details = $details
 
-proc completionMessage(api: ModelConnection, cfg: Config, key: string, body: JsonNode): JsonNode =
+proc parseDecision*(job: DecisionJob, content: string): tuple[choice, details: string] =
+  ## Marshal the typed action into the existing Lua and remote reply contract.
+  let input = decodeBoundedJson(content, DecisionInput, 16_384, 16, 256)
+  let (choice, args) = decisionArguments(job, input)
+  result.choice = choice
+  if not (job.structureField or job.nameField or job.itemSlots > 0): return
+  var fields: OrderedTable[string, RawJson]
+  if args.structure.isSome: fields["structure"] = RawJson(toJson(args.structure.get()))
+  if job.nameField: fields["name"] = RawJson(toJson(args.name))
+  if job.itemSlots > 0:
+    fields["items"] = RawJson(toJson(args.items))
+    fields["malformed"] = RawJson(toJson(args.malformed))
+  result.details = toJson(fields)
+
+proc completionMessage(api: ModelConnection, cfg: Config, key: string, body: JsonNode): CompletionMessage =
   body["stream"] = %true
   let resp = api.postModel("/chat/completions", $body, cfg.timeout)
   if getEnv("WAYFOLK_DECIDE_TRACE") == "1":
@@ -210,26 +269,27 @@ proc completionMessage(api: ModelConnection, cfg: Config, key: string, body: Jso
       if key.toLowerAscii in ["x-mle-request-id", "x-model-router-selected-model"]: headers[key] = %value
     stderr.writeLine($(%*{"event":"decision_wire","key":key,"endpoint":cfg.baseUrl,"model":cfg.model,
       "headers":headers,"response":resp.body,"streamed":resp.streamed,"streamed_reasoning":resp.reasoning}))
-  parseBoundedJson(resp.body, 1_048_576, 32, 65_536)["choices"][0]["message"]
+  let wire = decodeBoundedJson(resp.body, CompletionResponse, 1_048_576, 32, 65_536)
+  if wire.choices.len == 0: raise newException(ValueError, "decision model returned no choice")
+  wire.choices[0].message
 
-proc referenceQuery(message: JsonNode): JsonNode =
-  ## Read the optional reference query; preserve ordinary response validation on malformed JSON.
+proc referenceQuery(message: CompletionMessage): RawJson =
+  ## Leave malformed final output to the normal decision validator.
   try:
-    let parsed = parseBoundedJson(message{"content"}.getStr, 16_384, 16, 256)
-    result = parsed{"reference_query"}
+    result = decodeBoundedJson(message.content, DecisionInput, 16_384, 16, 256).reference_query
   except CatchableError:
     discard
 
-proc structuredMessage(api: ModelConnection, cfg: Config, job: DecisionJob): JsonNode =
+proc structuredMessage(api: ModelConnection, cfg: Config, job: DecisionJob): CompletionMessage =
   ## Obtain a structured decision, allowing one bounded knowledge lookup first.
   let reasoning = cfg.decisionReasoning(job)
   let body = decisionBody(cfg.model, reasoning, job)
   result = api.completionMessage(cfg, job.key, body)
   let query = result.referenceQuery()
-  if not query.isNil and query.kind != JNull:
-    if query.kind != JString or not body["response_format"]["json_schema"]["schema"]["properties"].hasKey("reference_query"):
+  if string(query) notin ["", "null"]:
+    if not string(query).startsWith("\"") or not body["response_format"]["json_schema"]["schema"]["properties"].hasKey("reference_query"):
       raise newException(ValueError, "invalid decision reference query")
-    let lookup = lookupMinecraftFact(query.getStr)
+    let lookup = lookupMinecraftFact(wireString(query))
     result = api.completionMessage(cfg, job.key, decisionBody(cfg.model, reasoning, job, lookup))
 
 proc answer(api: ModelConnection, cfg: Config, job: DecisionJob): Decision =
@@ -239,7 +299,7 @@ proc answer(api: ModelConnection, cfg: Config, job: DecisionJob): Decision =
     let message = api.structuredMessage(cfg, job)
     var parsed: tuple[choice, details: string]
     try:
-      parsed = job.parseDecision(message["content"].getStr)
+      parsed = job.parseDecision(message.content)
     except CatchableError as error:
       result.error = error.msg
       result.details = $(%*{"validation_error":error.msg[0..<min(error.msg.len,1024)]})
@@ -405,38 +465,32 @@ proc poll*(): seq[Decision] =
 proc exportState*(): JsonNode =
   if not quiescent():
     raise newException(ValueError, "decision worker is not quiescent")
-  result = %*{"jobs": [], "results": []}
-  var pending: seq[DecisionJob]
+  var state: DecisionState
   for queue in [addr jobs,addr chatJobs]:
     while true:
       let item = queue[].tryRecv()
       if not item.dataAvailable: break
-      pending.add item.msg
-      result["jobs"].add %item.msg
-  for job in pending:
+      state.jobs.add item.msg
+  for job in state.jobs:
     if job.key.foreground:chatJobs.send(job)
     else:jobs.send(job)
-  let finished = poll()
-  for item in finished:
-    result["results"].add %item
+  state.results = poll()
+  for item in state.results:
     results.send(item)
+  parseJson(toJson(state))
 
 proc importState*(node: JsonNode) =
   ## Restore queued work, including snapshots written before typed item requests existed.
-  for value in node["jobs"]:
-    let stored = value.copy()
-    if not stored.hasKey("itemSlots"): stored["itemSlots"] = %0
-    if not stored.hasKey("requiredItems"): stored["requiredItems"] = %false
-    if not stored.hasKey("nameField"): stored["nameField"] = %false
-    if not stored.hasKey("structureField"): stored["structureField"] = %false
-    var job = stored.to(DecisionJob)
+  if node{"jobs"}.isNil or node["jobs"].kind!=JArray or node{"results"}.isNil or node["results"].kind!=JArray:
+    raise newException(ValueError,"invalid model checkpoint")
+  let state = fromJson($node, DecisionState)
+  for job in state.jobs:
+    var job = job
     job.generation = generation
     if job.key.foreground:chatJobs.send(job)
     else:jobs.send(job)
-  for value in node["results"]:
-    let stored = value.copy()
-    if not stored.hasKey("details"): stored["details"] = %""
-    var item = stored.to(Decision)
+  for item in state.results:
+    var item = item
     item.generation = generation
     results.send(item)
 

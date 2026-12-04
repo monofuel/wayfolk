@@ -56,6 +56,30 @@ type
     priorAt: int64
     reply, pairs: string
 
+  ChatState = object
+    contextVersion: int
+    history: OrderedTable[string, seq[string]]
+    privateHistory: Table[string, seq[string]]
+    toolHistory: Table[string, seq[ToolExchange]]
+    statuses: Table[string, string]
+    jobs: seq[Job]
+    results: seq[FolkReply]
+    storageTurns: seq[StorageTurn]
+
+  ResponseEnvelope = object
+    output: Option[seq[ResponseOutput]]
+
+  ChatToolCall = object
+    name, callId, arguments: string
+
+  GameAction = object
+    choice: string
+    arguments: DecisionArguments
+
+proc newHook(job: var Job) =
+  # Snapshots written before the question budget allowed questions by default.
+  job.allowQuestions = true
+
 var
   jobs: Channel[Job]
   results: Channel[FolkReply]
@@ -274,20 +298,19 @@ proc gameActionTool(actions: JsonNode): JsonNode =
         "shape":{"type":"string","enum":["pyramid","platform","wall"]},
         "width":{"type":"integer","minimum":1,"maximum":9},"height":{"type":"integer","minimum":1,"maximum":5},"depth":{"type":"integer","minimum":1,"maximum":9}}}}}}
 
-proc gameActionOutcome(actions: JsonNode, arguments: string): JsonNode =
-  let supplied=parseBoundedJson(arguments,4096,8,256)
-  if supplied.kind!=JObject: raise newException(ValueError,"action arguments must be an object")
+proc gameActionOutcome(actions: JsonNode, arguments: string): GameAction =
+  let supplied=decodeBoundedJson(arguments,Table[string,RawJson],4096,8,256)
   for key in supplied.keys:
     if key notin ["action","name","items","structure"]: raise newException(ValueError,"unknown action argument")
   var contract=DecisionJob(itemSlots:16,nameField:true,structureField:true)
   for key,desc in actions: contract.options.add (key,desc.getStr)
-  let normalized = %*{"choice":supplied{"action"},"items":[],"name":"","structure":nil}
-  for key in ["items","name","structure"]:
-    if supplied.hasKey(key): normalized[key]=supplied[key]
-  let (choice, details)=parseDecision(contract,$normalized)
-  let checked=parseJson(details)
-  if checked{"malformed"}.getInt>0: raise newException(ValueError,"invalid item or quantity")
-  %*{"action":"execute","choice":choice,"arguments":checked}
+  let normalized = DecisionInput(choice:supplied.getOrDefault("action"),
+    items:supplied.getOrDefault("items", RawJson("[]")),
+    name:supplied.getOrDefault("name", RawJson("\"\"")),
+    structure:supplied.getOrDefault("structure", RawJson("null")))
+  let (choice, args) = contract.decisionArguments(normalized)
+  if args.malformed > 0: raise newException(ValueError,"invalid item or quantity")
+  GameAction(choice:choice, arguments:args)
 
 proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence: var string): string =
   ## Request a chat reply and retain its complete context and raw response.
@@ -371,33 +394,29 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
     let exactResponse="\n## Exact response JSON\n\n```json\n" & rawResponse & "\n```\n"
     transcript.add responseMetadata & exactResponse
     writeChatDump(path,transcript)
-    let node=parseBoundedJson(rawResponse,1_048_576,32,65_536)
-    if node.kind!=JObject or not node.hasKey("output") or node["output"].kind!=JArray:
-      raise newException(ValueError,"invalid model response")
+    let response=decodeBoundedJson(rawResponse,ResponseEnvelope,1_048_576,32,65_536)
+    if response.output.isNone: raise newException(ValueError,"invalid model response")
     let rendered=OpenAiResponse(model:cfg.model,output: @[])
-    var toolCalls: seq[JsonNode]
+    var toolCalls: seq[ChatToolCall]
     var text=""
-    for item in node["output"]:
-      if item.kind!=JObject or not item.hasKey("type"): continue
-      if item["type"].getStr=="function_call":
+    for item in response.output.get():
+      if item.isNil: continue
+      if item.`type`=="function_call":
         if toolCalls.len>=4: raise newException(ValueError,"too many simultaneous chat tool calls")
-        let name=item["name"].getStr
-        let callId=item["call_id"].getStr
-        let arguments=item["arguments"].getStr
+        let name=item.name.get("")
+        let callId=item.call_id.get("")
+        let arguments=item.arguments.get("")
         if name.len notin 1..64 or callId.len notin 1..128 or arguments.len>4096:
           raise newException(ValueError,"invalid chat tool call")
         let id=if companion: "wf_" & $job.queuedAt & "_" & $round & "_" & $toolCalls.len else: callId
-        toolCalls.add %*{"type":"function_call","name":name,"call_id":id,"arguments":arguments}
-        rendered.output.add ResponseOutput(`type`:"function_call",name:some(name),call_id:some(callId),arguments:some(arguments))
-      elif item["type"].getStr=="message" and item.hasKey("content") and item["content"].kind==JArray:
-        var content: seq[ResponseOutputContent]
-        for part in item["content"]:
-          if part.kind==JObject and part.hasKey("type") and part["type"].getStr=="output_text":
-            let value=part["text"].getStr
-            text.add value
-            content.add ResponseOutputContent(`type`:"output_text",text:some(value))
+        toolCalls.add ChatToolCall(name:name, callId:id, arguments:arguments)
+        rendered.output.add item
+      elif item.`type`=="message" and item.content.isSome:
+        for part in item.content.get():
+          if not part.isNil and part.`type`=="output_text":
+            text.add part.text.get("")
             if text.len>16_384: raise newException(ValueError,"model reply exceeds size limit")
-        rendered.output.add ResponseOutput(`type`:"message",role:some("assistant"),content:some(content))
+        rendered.output.add item
     transcript=before & "\n## Round " & $(round+1) & "\n\n" & request.toMarkdown(rendered) & exactRequest & responseMetadata & exactResponse
     if toolCalls.len==0:
       if companion:
@@ -461,8 +480,9 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
       return
     if round==MaxToolRounds-1: raise newException(ValueError,"model exceeded the chat tool round limit")
     for call in toolCalls:
-      input.add call
-      evidence.add call
+      let wire = %*{"type":"function_call","name":call.name,"call_id":call.callId,"arguments":call.arguments}
+      input.add wire
+      evidence.add wire
     for call in toolCalls:
       inc calls
       let toolStarted=getMonoTime().ticks
@@ -470,44 +490,44 @@ proc ask(api: ModelConnection, cfg: WorkerConfig, job: Job, trace, toolEvidence:
       try:
         if calls>MaxToolCalls:
           observation= %*{"ok":false,"error":"chat tool call limit reached"}
-        elif not tools.elems.anyIt(it{"name"}.getStr==call["name"].getStr):
+        elif not tools.elems.anyIt(it{"name"}.getStr==call.name):
           observation= %*{"ok":false,"error":"this tool was not offered"}
-        elif companion and call["name"].getStr=="game_action":
+        elif companion and call.name=="game_action":
           if gameActionSubmitted or toolCalls.len!=1:
             observation= %*{"ok":false,"error":"one game action per turn; send it on its own"}
           else:
             gameActionSubmitted=true
-            let action=gameActionOutcome(agentActions,call["arguments"].getStr)
-            observation=chattools.observe(job.folk,"game_action",$action,job.generation,
+            let action=gameActionOutcome(agentActions,call.arguments)
+            observation=chattools.observe(job.folk,"game_action",toJson(action),job.generation,
               recipient=job.recipient,turnKey=job.storageKey)
             gameReply=cleanReply(observation{"policy_reply"}.getStr)
-        elif job.memoryOnly and call["name"].getStr notin ["recall_memory","remember_fact","forget_fact"]:
+        elif job.memoryOnly and call.name notin ["recall_memory","remember_fact","forget_fact"]:
           observation= %*{"ok":false,"error":"world tools are unavailable here; only memory tools exist"}
-        elif job.referenceOnly and call["name"].getStr!=LookupToolName:
+        elif job.referenceOnly and call.name!=LookupToolName:
           observation= %*{"ok":false,"error":"only the bundled Minecraft reference is available here"}
-        elif call["name"].getStr==LookupToolName:
-          observation=lookupArguments(call["arguments"].getStr)
-        elif call["name"].getStr in ["recall_memory","remember_fact","forget_fact"]:
-          let arguments=parseBoundedJson(call["arguments"].getStr,4096,8,128)
+        elif call.name==LookupToolName:
+          observation=lookupArguments(call.arguments)
+        elif call.name in ["recall_memory","remember_fact","forget_fact"]:
+          let arguments=parseBoundedJson(call.arguments,4096,8,128)
           observation=memories.execute(cfg.memoryDir,job.folk,job.actor,job.source,
-            job.recipient!="",call["name"].getStr,arguments,job.message,job.speakerAt)
+            job.recipient!="",call.name,arguments,job.message,job.speakerAt)
         else:
-          observation=chattools.observe(job.folk,call["name"].getStr,call["arguments"].getStr,job.generation,
+          observation=chattools.observe(job.folk,call.name,call.arguments,job.generation,
             recipient=job.recipient)
       except CatchableError as error:
         observation= %*{"ok":false,"complete":false,"error":error.msg}
-      let output = %*{"type":"function_call_output","call_id":call["call_id"].getStr,"output": $observation}
+      let output = %*{"type":"function_call_output","call_id":call.callId,"output": $observation}
       input.add output
       evidence.add output
-      if call["name"].getStr=="inspect_self" and observation{"ok"}.getBool:
+      if call.name=="inspect_self" and observation{"ok"}.getBool:
         selfObservation=observation
         selfOutputIndex=input.len-1
       let usable=observation{"ok"}.getBool or observation{"invalid_query"}.getBool
       if usable: answered=true
-      if call["name"].getStr notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
+      if call.name notin [LookupToolName,"recall_memory","remember_fact","forget_fact","game_action"]:
         worldAttempted=true
         if usable: worldAnswered=true
-      transcript.add "\n### Tool result: " & call["name"].getStr & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & observation.pretty & "\n```\n"
+      transcript.add "\n### Tool result: " & call.name & "\n\nLatency: " & $((getMonoTime().ticks-toolStarted) div 1_000_000) & " ms\n\n```json\n" & observation.pretty & "\n```\n"
     body["tool_choice"]= %"auto"
     writeChatDump(path,transcript)
 
@@ -818,68 +838,51 @@ proc say*(folk, text: string, recipient = "") =
 proc exportState*(): JsonNode =
   if not quiescent():
     raise newException(ValueError, "chat worker is not quiescent")
-  result = %*{"contextVersion":ChatContextVersion,"history": folks, "privateHistory":privateHistory,
-    "toolHistory":toolHistory,"statuses": statuses,
-    "jobs": [], "results": [], "storageTurns": []}
-  var pending: seq[Job]
+  var state = ChatState(contextVersion: ChatContextVersion, history: folks, privateHistory: privateHistory,
+    toolHistory: toolHistory, statuses: statuses)
   while true:
     let item = jobs.tryRecv()
     if not item.dataAvailable: break
-    pending.add item.msg
-    result["jobs"].add %item.msg
-  for job in pending: jobs.send(job)
-  var finished: seq[FolkReply]
+    state.jobs.add item.msg
+  for job in state.jobs: jobs.send(job)
   while true:
     let item = results.tryRecv()
     if not item.dataAvailable: break
-    finished.add item.msg
-    result["results"].add %item.msg
-  for item in finished: results.send(item)
-  var planned: seq[StorageTurn]
+    state.results.add item.msg
+  for item in state.results: results.send(item)
   while true:
     let item = storageTurns.tryRecv()
     if not item.dataAvailable: break
-    planned.add item.msg
-    result["storageTurns"].add %item.msg
-  for item in planned: storageTurns.send(item)
+    state.storageTurns.add item.msg
+  for item in state.storageTurns: storageTurns.send(item)
+  parseJson(toJson(state))
 
 proc importState*(node: JsonNode) =
-  folks = node["history"].to(OrderedTable[string, seq[string]])
-  privateHistory=if node.hasKey("privateHistory"):node["privateHistory"].to(Table[string,seq[string]]) else:default(Table[string,seq[string]])
-  if node.hasKey("toolHistory"): toolHistory=node["toolHistory"].to(Table[string,seq[ToolExchange]])
-  if not node.hasKey("contextVersion") or node["contextVersion"].getInt<ChatContextVersion:
+  if node{"history"}.isNil or node["history"].kind!=JObject or node{"statuses"}.isNil or
+      node["statuses"].kind!=JObject or node{"jobs"}.isNil or node["jobs"].kind!=JArray or
+      node{"results"}.isNil or node["results"].kind!=JArray:
+    raise newException(ValueError,"invalid chat checkpoint")
+  let state = fromJson($node, ChatState)
+  folks = state.history
+  privateHistory = state.privateHistory
+  toolHistory = state.toolHistory
+  if state.contextVersion < ChatContextVersion:
     for name,history in folks.mpairs:
       var human: seq[string]
       for line in history:
         if not line.startsWith("<" & name & "> "): human.add line
       history=human
-  statuses = node["statuses"].to(Table[string, string])
-  for value in node["jobs"]:
-    let stored=value.copy()
-    for field in ["recipient","actor","memoryAccess","source","message","speakerAt","storageKey","agentActions"]:
-      if not stored.hasKey(field): stored[field]= %""
-    if not stored.hasKey("allowQuestions"): stored["allowQuestions"]= %true
-    if not stored.hasKey("requireObservation"): stored["requireObservation"]= %false
-    if not stored.hasKey("memoryOnly"): stored["memoryOnly"]= %false
-    if not stored.hasKey("canEditMemory"): stored["canEditMemory"]= %false
-    if not stored.hasKey("referenceOnly"): stored["referenceOnly"]= %false
-    if stored["storageKey"].getStr.startsWith("storage_plan:"): continue
-    if not stored.hasKey("queuedAt"): stored["queuedAt"]= %0
-    var job = stored.to(Job)
+  statuses = state.statuses
+  for job in state.jobs:
+    if job.storageKey.startsWith("storage_plan:"): continue
+    var job = job
     job.generation = generation
     jobs.send(job)
-  for value in node["results"]:
-    let stored=value.copy()
-    if not stored.hasKey("recipient"): stored["recipient"]= %""
-    if not stored.hasKey("historyRecorded"): stored["historyRecorded"]= %false
-    var reply = stored.to(FolkReply)
+  for reply in state.results:
+    var reply = reply
     reply.generation = generation
     publishReply(reply)
-  if node.hasKey("storageTurns"):
-    for value in node["storageTurns"]:
-      let stored=value.copy()
-      if not stored.hasKey("evidence"): stored["evidence"]= %""
-      if not stored.hasKey("queuedAt"): stored["queuedAt"]= %0
-      var turn=stored.to(StorageTurn)
-      turn.generation = generation
-      storageTurns.send(turn)
+  for turn in state.storageTurns:
+    var turn = turn
+    turn.generation = generation
+    storageTurns.send(turn)

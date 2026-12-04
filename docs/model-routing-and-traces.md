@@ -12,6 +12,11 @@ Background planning such as homestead and road choices does not route chat.
 Slow reasoning is acceptable during testing; preserve its debug traces rather
 than changing models or reasoning settings solely to shorten the wait.
 
+Nim types represent the chat replies, game-action arguments, decision and chat
+checkpoints, and remembered facts. Jsony handles their wire and saved formats.
+Open-ended Lua values and tool schemas are passed through as JSON at their
+boundaries.
+
 Models and endpoints are configured on the Minecraft/server process. The
 repository defaults use the author's infrastructure; another installation
 needs access to those services or explicit configuration for its own backend.
