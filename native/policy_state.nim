@@ -3,7 +3,7 @@
 import
   std/[json, options, strutils, tables],
   jsony,
-  modelwire,
+  modelwire, ownership,
   policy/memory_store
 
 export memory_store
@@ -49,7 +49,7 @@ type
     despawnedMemory*: Table[string, JsonNode]
     world*: string
     publicRecipients*: Table[string, seq[string]]
-    ownership*: Option[JsonNode]
+    ownership*: Option[OwnershipSnapshot]
 
   RemotePlayerPosition* = object
     x*, y*, z*: int

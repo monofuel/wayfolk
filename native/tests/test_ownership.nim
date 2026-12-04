@@ -1,5 +1,6 @@
 import
   std/[json, os, strutils],
+  jsony,
   ownership, memories
 
 const
@@ -94,9 +95,9 @@ proc checkStore() =
   doAssert ownership.authority("Wayfarer", Friend) == auNone
   doAssert ownership.voiceTarget(Friend, "Wayfarer").bot == "", "a revoked delegate may not pair"
 
-  let snapshot = ownership.exportState()
+  let snapshot = toJson(ownership.exportState())
   ownership.reset()
-  ownership.importState(snapshot)
+  ownership.importState(fromJson(snapshot, OwnershipSnapshot))
   doAssert ownership.authority("Treebot", Friend) == auOwner
   doAssert ownership.grant("Wayfarer", Owner, "stranger").ok, "known players survive snapshots"
   discard settle()

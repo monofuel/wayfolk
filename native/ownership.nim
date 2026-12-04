@@ -13,7 +13,7 @@
 ## revocations apply at once while grants wait for the confirmed write.
 
 import
-  std/[json, options, os, sequtils, strutils, tables, times],
+  std/[options, os, sequtils, strutils, tables, times],
   jsony
 
 const
@@ -86,14 +86,14 @@ type
     message, failure: string
     route: ReplyRoute
 
-  OwnershipDocument = object
+  OwnershipDocument* = object
     schema: int
     bots: Option[seq[BotOwner]]
 
   KnownPlayer = object
     uuid, name: string
 
-  OwnershipSnapshot = object
+  OwnershipSnapshot* = object
     path: string
     store: OwnershipDocument
     players: seq[KnownPlayer]
@@ -122,9 +122,9 @@ proc documentOf(records: OrderedTable[string, BotOwner]): OwnershipDocument =
   ## Serialize ownership records as the durable store document.
   OwnershipDocument(schema: Schema, bots: some(toSeq(records.values)))
 
-proc document*(): JsonNode =
+proc document*(): OwnershipDocument =
   ## The durable store document as last confirmed written.
-  fromJson(toJson(documentOf(durable)), JsonNode)
+  documentOf(durable)
 
 proc parseRecords(document: OwnershipDocument): OrderedTable[string, BotOwner] =
   ## Validate a complete store; any malformed record rejects the whole document.
@@ -164,18 +164,16 @@ proc quiescent*(): bool =
   ## True when no ownership change is waiting for its durable write.
   pending.len == 0
 
-proc exportState*(): JsonNode =
+proc exportState*(): OwnershipSnapshot =
   ## Snapshot ownership and known player identities for native reload. Reload
   ## waits for `quiescent`, so only durable records are carried across.
   if pending.len > 0: raise newException(ValueError, "an ownership change is still being saved")
-  var snapshot = OwnershipSnapshot(path: storePath, store: documentOf(durable))
+  result = OwnershipSnapshot(path: storePath, store: documentOf(durable))
   for player in knownPlayers.values:
-    snapshot.players.add KnownPlayer(uuid: player.uuid, name: player.name)
-  fromJson(toJson(snapshot), JsonNode)
+    result.players.add KnownPlayer(uuid: player.uuid, name: player.name)
 
-proc importState*(node: JsonNode) =
+proc importState*(snapshot: OwnershipSnapshot) =
   ## Restore a snapshot taken by `exportState`.
-  let snapshot = fromJson($node, OwnershipSnapshot)
   storePath = snapshot.path
   durable = parseRecords(snapshot.store)
   projected = durable
