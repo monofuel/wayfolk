@@ -67,6 +67,12 @@ paused development or authorize new gameplay orders.
   Mineflayer or dependencies on other Minecraft mods.
 - Put native code and shared logic in Nim under `native/`. Use Lua to
   expose bot functions to the LLM. Keep Java a thin Minecraft/JNI bridge.
+- Keep hand-written source files, including tests and scripts, under 1,000
+  lines. Split by responsibility before a file reaches 1,000 lines. When
+  adding code to a file already at or above the limit, extract a coherent
+  responsibility into a named module so the original file gets smaller.
+  Preserve existing entry points and behavior when splitting. Generated and
+  vendored files are exempt.
 - Give each Lua file one clear responsibility. Use 500 lines as a review
   trigger. If a file is already over that size, put new responsibilities in
   their own named modules. Split existing large files one responsibility at a
