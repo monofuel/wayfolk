@@ -4522,7 +4522,7 @@ function storage.metalHeatSufficient(seen,count)
   for _,stack in ipairs(seen.items or {}) do
     if stack.slot==0 then progress=seen.cookTicks or 0 end
   end
-  return (seen.burnTicks or 0)+(seen.storedFuelTicks or 0)>=count*cook-progress
+  return nativeRemainingHeat(count,cook,progress,seen.burnTicks,seen.storedFuelTicks)==0
 end
 
 function storage.fuelMetalBatch(furnace,key)
@@ -4619,13 +4619,19 @@ function storage.fieldMetalRecipe(output,limit,supplies,key)
     return {input=item,output=output,inputRemaining=amount,remaining=0,
       fuel=fuel,fuelCount=need,fuelRemaining=need,collected=0}
   end
+  local observed,reason=lookupRecipe(output,{item,"coal","charcoal"})
+  if not observed then return nil,reason end
+  local recipe,input=goalSkills.cooking(observed,{[item]=amount})
+  if not recipe or input~=item then return nil,"the ordinary furnace recipe could not be confirmed" end
   for _,fuel in ipairs({"coal","charcoal"}) do
-    local need=math.ceil(amount/storage.furnaceFuelUnits(fuel))
-    local n,why=available(fuel,need)
-    if n==nil then return nil,why end
-    if n>=need then return batch(fuel,need) end
+    local need=nativeRequiredFuel(amount,recipe.cooking_ticks,(observed.fuels or {})[fuel])
+    if need then
+      local n,why=available(fuel,need)
+      if n==nil then return nil,why end
+      if n>=need then return batch(fuel,need) end
+    end
   end
-  local fuel,need,blocked=storage.fieldWoodFuel(amount,supplies,key)
+  local fuel,need,blocked=storage.fieldWoodFuel(amount,supplies,key,recipe.cooking_ticks,output)
   if fuel then return batch(fuel,need) end
   return nil,blocked
 end

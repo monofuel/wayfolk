@@ -1537,8 +1537,9 @@ local function charcoalFuelNeeded(seen,count,started)
   local cookTotal=(seen.cookTotalTicks or 0)>0 and seen.cookTotalTicks or 200
   storedFuel=seen.storedFuelTicks or storedFuel
   local progress=started and (seen.cookTicks or 0) or 0
-  local needed=math.max(0,(count-math.min(count,started and output or 0))*cookTotal-progress)
-  return math.ceil(math.max(0,needed-(seen.burnTicks or 0)-storedFuel)/100),fuelStack
+  local remaining=count-math.min(count,started and output or 0)
+  local heat=nativeRemainingHeat(remaining,cookTotal,progress,seen.burnTicks,storedFuel)
+  return heat>0 and nativeRequiredFuel(heat,1,100) or 0,fuelStack
 end
 
 local function smeltCharcoalBatch(count, house)

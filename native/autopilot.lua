@@ -919,14 +919,15 @@ local function smelt(r,step,depth)
     local fuel,burn
     for _,item in ipairs(fuels) do
       local ticks=observed.fuels and observed.fuels[item]
-      if ticks and (available[item] or 0)>=math.ceil(n*recipe.cooking_ticks/ticks) then fuel,burn=item,ticks;break end
+      local count=nativeRequiredFuel(n,recipe.cooking_ticks,ticks)
+      if count and (available[item] or 0)>=count then fuel,burn=item,ticks;break end
     end
     if not fuel then
       local preferred=fuels[#fuels]:match('_planks$') and fuels[#fuels] or 'coal'
       if observed.fuels and observed.fuels[preferred] then fuel,burn=preferred,observed.fuels[preferred] end
     end
-    if not fuel then return false,'no observed usable furnace fuel for this batch' end
-    local fuelCount=math.ceil(n*recipe.cooking_ticks/burn)
+    local fuelCount=nativeRequiredFuel(n,recipe.cooking_ticks,burn)
+    if not fuel or not fuelCount then return false,'no observed usable furnace fuel for this batch' end
     step.fuel=step.fuel or {item=fuel,target=fuelCount,count=math.max(0,fuelCount-(available[fuel] or 0))};save(r)
     ok,why=obtain(r,step.fuel,depth+1)
     if not ok then return false,why end

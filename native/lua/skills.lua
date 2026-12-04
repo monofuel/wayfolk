@@ -1886,7 +1886,7 @@ end
 
 local fuelWoods={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,mangrove=true,cherry=true,bamboo=true}
 
-function storage.fieldWoodFuel(amount,supplies,key)
+function storage.fieldWoodFuel(amount,supplies,key,cookingTicks,output)
   local observed,why=tools.observe()
   if not observed then return nil,nil,why end
   local seen,fuels={},{}
@@ -1903,11 +1903,16 @@ function storage.fieldWoodFuel(amount,supplies,key)
   end
   for item,supply in pairs(supplies) do if supply.count>0 then consider(item) end end
   table.sort(fuels)
+  if #fuels==0 then return nil,nil,"need ordinary unreserved fuel for the field furnace" end
+  local observed,reason=lookupRecipe(output,fuels)
+  if not observed then return nil,nil,reason end
   for _,fuel in ipairs(fuels) do
-    local count=math.ceil(amount/storage.furnaceFuelUnits(fuel))
-    local ok,reason=storage.prepareWoodFuel(fuel,count,key)
-    if ok then return fuel,count end
-    why=reason or why
+    local count=nativeRequiredFuel(amount,cookingTicks,(observed.fuels or {})[fuel])
+    if count then
+      local ok,reason=storage.prepareWoodFuel(fuel,count,key)
+      if ok then return fuel,count end
+      why=reason or why
+    end
   end
   return nil,nil,why or "need ordinary unreserved fuel for the field furnace"
 end

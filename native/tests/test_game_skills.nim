@@ -32,6 +32,11 @@ assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'fi
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')
 assert(chooseHomesteadChore({roads=true, wait=true}) == 'roads')
 assert(chooseHomesteadChore({wait=true}) == 'wait')
+assert(nativeRequiredFuel(3, 200, 300) == 2)
+assert(nativeRequiredFuel(3, 201, 300) == 3)
+assert(nativeRequiredFuel(3, 200, 0) == nil)
+assert(nativeRemainingHeat(3, 200, 37, 11, 300) == 252)
+assert(nativeRemainingHeat(3, 200, 37, 800, 0) == 0)
 
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}

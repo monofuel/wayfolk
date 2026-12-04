@@ -3,7 +3,7 @@
 import
   std/[json, options, sets, strutils, tables],
   jsony,
-  crafting_skills, lua53, lua_values, storage_skills, structure_skills, terrain_skills, tree_skills,
+  crafting_skills, furnace_skills, lua53, lua_values, storage_skills, structure_skills, terrain_skills, tree_skills,
   observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
@@ -327,6 +327,18 @@ proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
     L.seti(-2, i + 1)
   1
 
+proc luaRequiredFuel(L: PState): cint {.cdecl.} =
+  ## Size fuel from reported game ticks rather than an item-name estimate.
+  let need = requiredFuel(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  if need.isSome: L.pushinteger(need.get()) else: L.pushnil()
+  1
+
+proc luaRemainingHeat(L: PState): cint {.cdecl.} =
+  ## Return heat still needed after observed progress and actual stored fuel.
+  L.pushinteger(remainingHeat(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int,
+    L.toInt(4).int, L.toInt(5).int))
+  1
+
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -340,6 +352,8 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeClearSupport", luaClearSupport)
   L.register("nativeCraftIngredients", luaCraftIngredients)
   L.register("nativeCraftPlan", luaCraftPlan)
+  L.register("nativeRequiredFuel", luaRequiredFuel)
+  L.register("nativeRemainingHeat", luaRemainingHeat)
   L.register("nativeChooseRecipe", luaChooseRecipe)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeRoadSurface", luaRoadSurface)

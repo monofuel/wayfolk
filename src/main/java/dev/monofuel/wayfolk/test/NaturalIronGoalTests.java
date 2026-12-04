@@ -63,14 +63,20 @@ public class NaturalIronGoalTests {
         String message = "Make one iron pickaxe and put it in shared storage.";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                assert(options.craft_items)
-                on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=1}}})
-              else return normalDecide(key,instructions,options) end
+            local normalUpdate=update
+            local nextTurn
+            agentTurn=function(key,_,_,actions)
+              assert(actions.craft_items)
+              nextTurn=key
               return true
+            end
+            function update()
+              if nextTurn then
+                local key=nextTurn;nextTurn=nil
+                on_agent_action(key,'craft_items',{items={{item='iron_pickaxe',count=1}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
             end
             """);
         var folk = Folks.get(name);
