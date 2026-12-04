@@ -3,7 +3,7 @@
 import
   std/[options, strutils],
   jsony,
-  game_actions, lua53, lua_values, remote_lua_wire, remote_wire, structure_skills, tree_skills, wire_fields
+  game_actions, lua53, lua_fields, lua_values, remote_lua_wire, remote_wire, structure_skills, tree_skills, wire_fields
 
 const
   MaxRemoteScript* = 8_192
@@ -314,10 +314,10 @@ proc dumpHook*(text: var string, round: RemoteRound) =
 proc pushRemoteRound*(L: PState, round: RemoteRound) =
   ## Pass the next action to the policy or finish the original external program.
   if round.done:
-    L.pushRemoteValue(FinishedRound(done: true, reason: round.reason))
+    L.pushRecord(FinishedRound(done: true, reason: round.reason))
     return
   L.createtable(0, 2)
-  withStep(round.pending, payload): L.pushRemoteValue(payload)
+  withStep(round.pending, payload): L.pushRecord(payload)
   L.setfield(-2, "step")
   let arguments = round.pending.arguments
   L.createtable(arguments.len.cint, 0)
@@ -344,7 +344,7 @@ proc invokeSkill(L: PState, skill: RemoteSkill): cint =
     if not sameArguments(arguments, previous.arguments):
       raise newException(ValueError, "the script changed a recorded skill call")
     if previous.receipt.isNone: raise newException(ValueError, "the previous skill has no receipt")
-    L.pushRemoteValue(previous.receipt.get())
+    L.pushRecord(previous.receipt.get())
     return 1
   program.pending = some(decodeCall(skill, arguments))
   raise newException(ValueError, Boundary)

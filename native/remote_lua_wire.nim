@@ -4,32 +4,6 @@ import
   std/options,
   lua53, lua_values, remote_wire
 
-proc pushRemoteValue*(L: PState, value: auto) =
-  ## Preserve typed fields and arrays without an intermediate JSON tree.
-  when value is string or value is enum:
-    L.pushstring($value)
-  elif value is bool:
-    L.pushbool(value)
-  elif value is SomeInteger:
-    L.pushinteger(value.int64)
-  elif value is SomeFloat:
-    L.pushnumber(value.float64)
-  elif value is seq:
-    L.createtable(value.len.cint, 0)
-    for index, entry in value:
-      L.pushRemoteValue(entry)
-      L.seti(-2, index + 1)
-  elif value is object:
-    L.createtable(0, 0)
-    for key, field in value.fieldPairs:
-      when field is Option:
-        if field.isSome:
-          L.pushRemoteValue(field.get())
-          L.setfield(-2, key.cstring)
-      else:
-        L.pushRemoteValue(field)
-        L.setfield(-2, key.cstring)
-
 proc remoteListSize*(L: PState, index: cint, limit: int): int =
   ## Verify a dense, bounded sequence before reading any of its records.
   let index = L.absIndex(index)

@@ -3,8 +3,8 @@
 import
   std/[json, options, strutils, tables],
   jsony,
-  agent_reply, game_actions, lua_bundle, modelwire, ownership,
-  policy/memory_store
+  agent_reply, game_actions, lua_bundle, modelwire, ownership, wire_fields,
+  policy/[memory_store, query_answers]
 
 export lua_bundle, memory_store
 export modelwire.dumpHook, modelwire.parseHook
@@ -22,12 +22,13 @@ type
     agentQueuedAt*: int64
 
   Event* = object of EventFields
-    queryResult*: string
+    queryResult*: WorldReply
     reply*: SavedAgentReply
     arguments*: Option[ActionArguments]
 
   SavedEvent = object of EventFields
     results: string
+    queryKind: Option[WorldReplyKind]
 
   SavedFolk* = object
     name*: string
@@ -85,7 +86,7 @@ proc parseHook*(input: string, offset: var int, value: var Event) =
   of ekAgentReply:
     if value.key.startsWith("agent:"):
       value.reply = readAgentReply(saved.results)
-  of ekQuery: value.queryResult = saved.results
+  of ekQuery: value.queryResult = decodeWorldReply(saved.results, saved.queryKind.get(wrLegacy))
   of ekGoal:
     if saved.results != "":
       value.arguments = some(fromJson(saved.results, ActionArguments))
@@ -94,13 +95,15 @@ proc dumpHook*(output: var string, value: Event) =
   ## Keep checkpoint exchange compatible with the current and previous runtimes.
   var saved: SavedEvent
   EventFields(saved) = EventFields(value)
+  if value.kind == ekQuery and value.queryResult.kind != wrLegacy:
+    saved.queryKind = some(value.queryResult.kind)
   saved.results = case value.kind
     of ekChat: ""
     of ekAgentReply: value.reply.replyWire()
-    of ekQuery: value.queryResult
+    of ekQuery: worldReplyWire(value.queryResult)
     of ekGoal:
       if value.arguments.isSome: toJson(value.arguments.get()) else: ""
-  output.dumpHook(saved)
+  output.dumpPresent(saved)
 
 proc renameHook*(folk: var SavedFolk, key: var string) =
   ## Read the previous field for pending player conversation context.

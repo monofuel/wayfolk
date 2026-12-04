@@ -4,13 +4,17 @@ import
   std/[json, locks, options, strutils, tables],
   jsony,
   ../lua53,
-  ./[actors, block_interaction, exact_transfer_reply, query_payloads]
+  ./[actors, block_interaction, exact_transfer_reply, query_answers, query_payloads]
 
 type
   QueryReq* = object
     id*: int
     folk*, kind*, name*: string
     radius*: int
+
+  AwaitedQuery* = object
+    folk*: string
+    response*: WorldReplyKind
 
 const
   MaxQueryRadius = 24
@@ -20,7 +24,7 @@ var
   nextQueryId* = 1
   eventLock*: Lock
   snapshotSerial*: uint64
-  outstanding*: Table[int, string]
+  outstanding*: Table[int, AwaitedQuery]
 
 proc luaFindBlocks(L: PState): cint {.cdecl.} =
   ## query.findBlocks(name, radius, after=nil) -> request id; on_query reply.
@@ -43,7 +47,7 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
   withLock eventLock:
     worldRequests.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
       name: name, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
-    outstanding[id] = cur.name
+    outstanding[id] = AwaitedQuery(folk: cur.name)
   L.pushinteger(id)
   1
 
@@ -62,7 +66,7 @@ proc luaRegion(L: PState): cint {.cdecl.} =
       raise newException(ValueError, "region sides must be at most 16 blocks")
   withLock eventLock:
     worldRequests.add QueryReq(id: id, folk: cur.name, kind: "region", name: box.join(","))
-    outstanding[id] = cur.name
+    outstanding[id] = AwaitedQuery(folk: cur.name)
   L.pushinteger(id)
   1
 
@@ -74,7 +78,7 @@ proc enqueueInteraction(L: PState, kind, payload: string): cint =
   inc nextQueryId
   withLock eventLock:
     worldRequests.add QueryReq(id: id, folk: cur.name, kind: kind, name: payload)
-    outstanding[id] = cur.name
+    outstanding[id] = AwaitedQuery(folk: cur.name, response: answerKind(kind))
   L.pushinteger(id)
   1
 

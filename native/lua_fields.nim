@@ -1,7 +1,7 @@
-## Read typed fields at an observed Lua table boundary.
+## Read and write typed values at the Lua table boundary.
 
 import
-  std/options,
+  std/[options, tables],
   lua53
 
 proc textField*(L: PState, idx: cint, name: cstring): string =
@@ -39,3 +39,33 @@ proc provenFalse*(L: PState, idx: cint, name: cstring): bool =
   result = L.kind(-1) == TBOOLEAN and not L.toBool(-1)
   L.pop()
 
+proc pushRecord*(L: PState, value: auto) =
+  ## Present typed fields through the Lua adapter without an intermediate JSON tree.
+  when value is string or value is enum:
+    L.pushstring($value)
+  elif value is bool:
+    L.pushbool(value)
+  elif value is SomeInteger:
+    L.pushinteger(value.int64)
+  elif value is SomeFloat:
+    L.pushnumber(value.float64)
+  elif value is seq:
+    L.createtable(value.len.cint, 0)
+    for index, entry in value:
+      L.pushRecord(entry)
+      L.seti(-2, index + 1)
+  elif value is Table or value is OrderedTable:
+    L.createtable(0, value.len.cint)
+    for key, entry in tables.pairs(value):
+      L.pushRecord(entry)
+      L.setfield(-2, key.cstring)
+  elif value is object:
+    L.createtable(0, 0)
+    for key, field in value.fieldPairs:
+      when field is Option:
+        if field.isSome:
+          L.pushRecord(field.get())
+          L.setfield(-2, key.cstring)
+      else:
+        L.pushRecord(field)
+        L.setfield(-2, key.cstring)

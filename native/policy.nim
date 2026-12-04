@@ -4,10 +4,10 @@
 import
   std/[base64, hashes, json, locks, math, monotimes, options, os, sequtils, sets, strutils, tables, times],
   jsony,
-  agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, memories, navigation,
+  agent_reply, bridge, chattools, game_actions, game_skills_lua, lua53, lua_fields, memories, navigation,
   ownership, policy_state, remote_lua_wire, remote_wire, remoteplan,
   policy/[actor_actions, actors, building_history, conversation_api, game_view, logging, lua_memory, memory_store,
-    observation_dispatch, world_queries]
+    observation_dispatch, query_answer_lua, world_queries]
 from folks import nil
 
 export QueryReq, devInspect, devInspectCancel, devInspectResult, devSignals, generation, heard, heardPrivate,
@@ -422,7 +422,7 @@ proc shutdown*() =
   despawnedMemory.clear()
   withLock eventLock:
     worldRequests = @[]
-    outstanding = default(Table[int, string])
+    outstanding = default(Table[int, AwaitedQuery])
   for L in staged.values: L.close()
   staged = default(OrderedTable[string, PState])
   candidateBundle = none(LuaBundle)
@@ -715,7 +715,7 @@ proc pushRemoteControl(L: PState, request: RemoteControlRequest) =
   L.pushstring(request.id)
   L.setfield(-2, "id")
   if request.event.isSome:
-    L.pushRemoteValue(request.event.get())
+    L.pushRecord(request.event.get())
     L.setfield(-2, "event")
   if request.pending.isSome:
     L.pushRemoteRound(request.pending.get())
@@ -774,33 +774,6 @@ proc remoteControl*(name, lease, op, id, code: string): string =
   let error = L.call(3, 1)
   if error != "": raise newException(ValueError, error)
   toJson(L.readHostReply(-1))
-
-proc pushResults(L: PState, results: string) =
-  ## Decode a host reply into the query-result shape expected by Lua.
-  if results.startsWith("{"):
-    L.pushJson(fromJson(results, JsonNode))
-    return
-  if results.startsWith("error:"):
-    L.pushbool(false)
-    return
-  L.createtable(0, 0)
-  var n = 1
-  for part in results.split(';'):
-    let c = part.split(',')
-    if c.len notin 3 .. 4:
-      continue
-    try:
-      L.createtable(0, 4)
-      L.setInt("x", parseInt(c[0]))
-      L.setInt("y", parseInt(c[1]))
-      L.setInt("z", parseInt(c[2]))
-      if c.len == 4:
-        L.pushstring(c[3])
-        L.setfield(-2, "block")
-      L.seti(-2, n)
-      inc n
-    except ValueError:
-      L.pop()
 
 proc runFolk(folk: Folk, playerCount: int) =
   ## Run the actor's pending events and policy against the current snapshot.
@@ -865,7 +838,7 @@ proc runFolk(folk: Folk, playerCount: int) =
     of ekQuery:
       if L.prepare("on_query"):
         L.pushinteger(e.queryId)
-        L.pushResults(e.queryResult)
+        L.pushWorldReply(e.queryResult)
         discard folk.callGlobal("on_query", 2)
     of ekGoal:
       if L.prepare("on_goal"):

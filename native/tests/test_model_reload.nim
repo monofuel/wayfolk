@@ -1,7 +1,7 @@
 import
   std/[json, monotimes, net, options, os, strutils, tables, tempfiles, times],
   jsony,
-  folks, folks/state, policy_state
+  folks, folks/state, lua53, policy/[query_answer_lua, query_answers], policy_state
 from policy import nil
 
 const
@@ -163,11 +163,36 @@ proc restoreAgentResults() =
   let absent = fromJson("""{"kind":"ekGoal","key":"agent:pilot:3","results":""}""", Event)
   doAssert absent.arguments.isNone
   let query = fromJson("""{"kind":"ekQuery","queryId":5,"results":"[true,18]"}""", Event)
-  doAssert query.queryResult == "[true,18]"
+  doAssert query.queryResult.worldReplyWire() == "[true,18]"
   doAssert parseJson(toJson(query))["results"].getStr == "[true,18]"
+
+proc restoreObservedResults() =
+  ## Preserve field presence, actual counts and fractional route heights across reload.
+  let vm = newstate()
+  defer: vm.close()
+  vm.openSandbox()
+  for (query, answer, expected) in [
+    ("path", """{"ok":true,"reached":false,"nodes":[{"x":0.5,"y":64.875,"z":2.5,"gateY":64}]}""",
+      "reply.ok and not reply.reached and reply.nodes[1].y == 64.875 and reply.nodes[1].gateY == 64 and reply.nodes[1].water == nil"),
+    ("inventory", """{"ok":true,"items":[{"slot":4,"item":"iron_pickaxe","count":1,"damage":8,"custom":true}]}""",
+      "reply.items[1].slot == 4 and reply.items[1].damage == 8 and reply.items[1].custom and reply.items[1].nutrition == nil"),
+    ("craftIngredients", """{"ok":true,"chests":[{"x":31,"y":64,"z":4,"items":{"iron_ingot":7}}]}""",
+      "reply.chests[1].x == 31 and reply.chests[1].items.iron_ingot == 7"),
+    ("chestDestinations", """{"ok":true,"chests":[{"x":2,"y":64,"z":-4,"labels":["Tool Order"]},{"x":8,"y":64,"z":-3,"labels":[]}]}""",
+      "reply.chests[1].labels[1] == 'Tool Order' and #reply.chests[2].labels == 0")]:
+    let decoded = Event(kind: ekQuery, queryId: 42, queryResult: decodeWorldReply(answer, answerKind(query)))
+    let saved = toJson(decoded)
+    doAssert parseJson(parseJson(saved)["results"].getStr) == parseJson(answer)
+    let restored = fromJson(saved, Event)
+    doAssert restored.queryId == 42 and restored.queryResult.kind == answerKind(query)
+    vm.pushWorldReply(restored.queryResult)
+    vm.setglobal("reply")
+    let outcome = vm.eval("assert(" & expected & "); return 'passed'")
+    doAssert outcome == "passed", outcome
 
 when isMainModule:
   main()
   restorePreviousPolicy()
   restorePreviousChatJobs()
   restoreAgentResults()
+  restoreObservedResults()

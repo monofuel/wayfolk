@@ -5,7 +5,7 @@ import
   jsony,
   ../[chattools, game_actions, observations, ownership, policy_state],
   ../observations/[developer_signals, outcomes],
-  ./[actors, exact_transfer_reply, game_view, logging, world_queries]
+  ./[actors, exact_transfer_reply, game_view, logging, query_answers, world_queries]
 
 var
   chatObservations: seq[Observation]
@@ -125,7 +125,7 @@ proc processChatTools*() =
       withLock eventLock:
         let kind = observation.queryKind(index)
         worldRequests.add QueryReq(id:id,folk:observation.request.folk,kind:kind,name: toJson(observation.queries[index]))
-        outstanding[id]=observation.request.folk
+        outstanding[id] = AwaitedQuery(folk: observation.request.folk)
       chatQueryIds[id]=(observation,index)
       inc observation.cursor
       inc observation.waiting
@@ -135,7 +135,8 @@ proc processChatTools*() =
 
 proc queryResult*(id: int, folkName, results: string) =
   ## Java's answer to a world query, including exact guarded write outcomes.
-  if folkName notin folkByName or outstanding.getOrDefault(id) != folkName:
+  let awaiting = outstanding.getOrDefault(id)
+  if folkName notin folkByName or awaiting.folk != folkName:
     return
   outstanding.del(id)
   let folk = folkByName[folkName]
@@ -159,5 +160,10 @@ proc queryResult*(id: int, folkName, results: string) =
       item.observation.recordInvalidAnswer(item.index)
     dec item.observation.waiting
     return
+  let reply =
+    try: decodeWorldReply(results, awaiting.response)
+    except ValueError as error:
+      log(folkName & ": invalid world observation: " & error.msg)
+      WorldReply(kind: wrLegacy, legacy: "error: invalid world observation")
   withLock eventLock:
-    folk.events.add Event(kind: ekQuery, queryId: id, queryResult: results)
+    folk.events.add Event(kind: ekQuery, queryId: id, queryResult: reply)
