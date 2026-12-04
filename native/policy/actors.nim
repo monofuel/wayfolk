@@ -2,7 +2,8 @@
 
 import
   std/[hashes, json, tables],
-  ../[bridge, chattools, lua53, modelwire, policy_state]
+  ../[bridge, chattools, lua53, modelwire, policy_state],
+  exact_transfer_reply
 
 type
   Action* = object
@@ -37,7 +38,7 @@ type
     snapshotAt*: uint64
     exactQuery*: int
     exactAnsweredAt*: uint64
-    exactReply*: JsonNode
+    exactReply*: ExactTransferReply
 
 var
   cur*: Folk

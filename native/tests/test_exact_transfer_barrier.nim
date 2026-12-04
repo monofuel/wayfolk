@@ -1,6 +1,17 @@
 ## Real Lua storage job and Nim query queue; the isolated host controls when
 ## the server answers and when its changed inventory reaches the world buffer.
-import std/[json, os, strutils], bridge, policy
+import std/[json, os, strutils], bridge, policy, policy/exact_transfer_reply
+
+block responseTypes:
+  let refused = interpretExactTransfer("""{"ok":false}""", 12)
+  doAssert refused.settledCount == 0 and not refused.reply.ok
+  let moved = interpretExactTransfer("""{"ok":true,"moved":12}""", 12)
+  doAssert moved.settledCount == 12 and moved.reply.ok and moved.reply.moved == 12
+  for malformed in ["""{"ok":false,"moved":null}""", """{"ok":false,"moved":0}""",
+      """{"ok":true,"moved":0}""", """{"ok":"true","moved":12}""",
+      """{"ok":true,"moved":"12"}"""]:
+    let unknown = interpretExactTransfer(malformed, 12)
+    doAssert unknown.settledCount == -1 and not unknown.reply.ok, malformed
 
 const SourceId = "5bd8539d-5d85-4361-9baa-35426e687496"
 const TargetId = "27f91646-4a41-4088-8818-4944fb37a415"

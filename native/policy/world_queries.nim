@@ -4,7 +4,7 @@ import
   std/[json, locks, options, strutils, tables],
   jsony,
   ../[lua53, lua_values],
-  ./[actors, query_payloads]
+  ./[actors, exact_transfer_reply, query_payloads]
 
 type
   QueryReq* = object
@@ -160,7 +160,7 @@ proc luaExactReady(L: PState): cint {.cdecl.} =
   ## Poll only this folk's guarded write without retaining abandoned Lua events.
   let ready = not cur.waitingExact()
   if L.gettop() == 0: L.pushbool(ready)
-  elif ready and L.toInt(1).int == cur.exactQuery and cur.exactReply != nil: L.pushJson(cur.exactReply)
+  elif ready and L.toInt(1).int == cur.exactQuery and cur.exactReply != nil: L.pushExactTransfer(cur.exactReply)
   else: L.pushnil()
   1
 

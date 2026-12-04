@@ -4,7 +4,7 @@ import
   std/[json, locks, monotimes, sequtils, tables],
   jsony,
   ../[chattools, observations, ownership, policy_state],
-  ./[actors, game_view, logging, world_queries]
+  ./[actors, exact_transfer_reply, game_view, logging, world_queries]
 
 var
   chatObservations: seq[Observation]
@@ -152,21 +152,11 @@ proc queryResult*(id: int, folkName, results: string) =
     let receipt = folk.memory["__transfer"]
     # Record terminal evidence independently of the Lua coroutine/event queue.
     # A malformed or unsupported result is uncertainty, not proof of no write.
-    var moved = -1
-    var reason = "invalid exact food transfer receipt"
-    try:
-      let reply = fromJson(results, JsonNode)
-      if reply{"ok"} == %false and reply{"moved"} == nil:
-        moved = 0
-        reason = reply{"error"}.getStr("the exact food transfer was refused")
-      elif reply{"ok"} == %true and reply{"moved"} == receipt{"count"}:
-        moved = receipt["count"].getInt()
-    except CatchableError:
-      discard
-    receipt["exactMoved"] = %moved
+    let expected = receipt{"count"}.getInt()
+    let evidence = interpretExactTransfer(results, expected)
+    receipt["exactMoved"] = %evidence.settledCount
     folk.memoryDirty = true
-    folk.exactReply = if moved > 0: %*{"ok":true,"moved":moved}
-      else: %*{"ok":false,"error":reason[0..<min(reason.len, 256)]}
+    folk.exactReply = evidence.reply
     return
   if id in chatQueryIds:
     let item=chatQueryIds[id]

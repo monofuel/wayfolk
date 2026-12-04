@@ -44,7 +44,7 @@ public class LoadedSharedStorageTests {
         h.succeed();
     }
 
-    @GameTest(template = "empty64x16")
+    @GameTest(templateNamespace = "wayfolk_exact_food", template = "empty64x16")
     public static void exactTransferRejectsAnIdenticalLookingReplacement(GameTestHelper h) {
         var level = h.getLevel();
         var folk = new FolkPlayer(level.getServer(), level, new GameProfile(UUID.randomUUID(), "ReplaceProbe"));
@@ -83,6 +83,7 @@ public class LoadedSharedStorageTests {
         h.assertTrue(!transfer.get("ok").getAsBoolean() && transfer.get("error").getAsString().contains("food chest changed")
                     && replacement.getItem(0).getCount() == 17 && folk.getInventory().isEmpty(),
             "the exact operation did not refuse the reachable replacement: " + transfer);
+        h.setBlock(at, Blocks.AIR);
         h.succeed();
     }
 
@@ -170,7 +171,8 @@ public class LoadedSharedStorageTests {
         });
     }
 
-    @GameTest(template = "empty64x16", timeoutTicks = 1200, batch = "requested_food_merge")
+    @GameTest(templateNamespace = "wayfolk_exact_food", template = "empty64x16",
+        timeoutTicks = 1200, batch = "requested_food_merge")
     public static void acceptedFoodJobWalksAndVerifiesAnExactMerge(GameTestHelper h) {
         if (!(h.getLevel().getServer() instanceof GameTestServer))
             throw new IllegalStateException("isolated world only");
