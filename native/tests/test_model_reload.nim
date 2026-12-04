@@ -195,7 +195,29 @@ proc restoreObservedResults() =
     ("craft", """{"ok":true,"count":4}""",
       "reply.count == 4 and reply.crafted == nil"),
     ("recipe", """{"ok":true,"complete":true,"fuels":{"oak_planks":300},"recipes":[{"id":"minecraft:clock","type":"minecraft:crafting","output_count":1,"width":3,"height":3,"slots":[null,{"constraint":[{"item":"minecraft:gold_ingot"},{"tag":"forge:ingots/gold"}],"candidates":["minecraft:gold_ingot"],"remainders":{}},{"constraint":{"type":"forge:custom_fixture","filter":{"fixture_value":true}}}]}]}""",
-      "reply.fuels.oak_planks == 300 and reply.recipes[1].slots[1] == nil and reply.recipes[1].slots[2].constraint[2].tag == 'forge:ingots/gold' and reply.recipes[1].slots[3].constraint.filter.fixture_value")]:
+      "reply.fuels.oak_planks == 300 and reply.recipes[1].slots[1] == nil and reply.recipes[1].slots[2].constraint[2].tag == 'forge:ingots/gold' and reply.recipes[1].slots[3].constraint.filter.fixture_value"),
+    ("survival", """{"ok":true,"food":16,"health":17.5,"usingItem":false,"equipment":{"mainhand":{"item":"iron_axe","count":1,"damage":8,"maxDamage":250,"custom":true,"nbt":"{}","nbt_truncated":false},"offhand":null,"feet":null,"legs":null,"chest":null,"head":null},"hostiles":[{"id":5,"type":"creeper","distance":2.5,"visible":false,"attackable":true,"target":0}],"hostiles_truncated":false}""",
+      "reply.health == 17.5 and reply.usingItem == false and reply.equipment.mainhand.damage == 8 and reply.equipment.offhand == nil and reply.hostiles[1].target == 0 and reply.hostiles[1].visible == false"),
+    ("livestock", """{"ok":true,"radius":24,"truncated":false,"animals":[{"id":21,"type":"cow","baby":false,"leashed":true,"passenger":false,"inLove":false,"x":3.25}]}""",
+      "reply.animals[1].id == 21 and reply.animals[1].x == 3.25 and reply.animals[1].leashed and reply.animals[1].named == nil"),
+    ("villagers", """{"ok":true,"complete":true,"truncated":false,"offers_known":false,"offers":null,"villagers":[{"id":7,"type":"wandering_trader","uuid":"trader","x":1.5,"y":65.0,"z":0.0,"distance":2.0,"visible":true,"named":false,"baby":false,"busy":false}]}""",
+      "reply.offers_known == false and reply.offers == nil and reply.villagers[1].type == 'wandering_trader' and reply.villagers[1].profession == nil"),
+    ("villagers", """{"ok":false,"complete":false,"error":"villager observation is unavailable"}""",
+      "reply.ok == false and reply.villagers == nil and reply.offers_known == nil"),
+    ("villagerOffers", """{"ok":true,"offers_known":true,"offers":[]}""",
+      "reply.offers_known and #reply.offers == 0"),
+    ("villagerOffers", """{"ok":false,"offers_known":false,"offers":null,"error":"the trader's offers could not be checked"}""",
+      "reply.offers_known == false and reply.offers == nil and reply.error"),
+    ("villagerTrade", """{"ok":true,"operation":"order-3","paid":{"item":"minecraft:emerald","count":4,"custom":false},"paid_b":{"item":"minecraft:air","count":0,"custom":false},"received":{"item":"minecraft:iron_axe","count":1,"custom":false,"damage":0,"maxDamage":250},"uses_before":0,"uses_after":1}""",
+      "reply.operation == 'order-3' and reply.paid.count == 4 and reply.paid_b.count == 0 and reply.received.maxDamage == 250 and reply.uses_after - reply.uses_before == 1"),
+    ("villagerTradeResolve", """{"ok":true,"operation":"order-3","not_recorded":false,"cancelled":true}""",
+      "reply.not_recorded == false and reply.cancelled and reply.received == nil"),
+    ("useHeld", """{"ok":true,"result":"CONSUME","usingItem":true,"held":{"item":"bread","count":3,"damage":0,"maxDamage":0,"custom":false}}""",
+      "reply.usingItem and reply.held.count == 3 and reply.held.custom == false"),
+    ("attackEntity", """{"ok":true,"performed":false,"reason":"weapon recharging"}""",
+      "reply.ok and reply.performed == false and reply.healthAfter == nil"),
+    ("chooseName", """{"ok":true,"name":"Wayfarer"}""",
+      "reply.ok and reply.name == 'Wayfarer'")]:
     let decoded = Event(kind: ekQuery, queryId: 42, queryResult: decodeWorldReply(answer, answerKind(query)))
     let saved = toJson(decoded)
     doAssert parseJson(parseJson(saved)["results"].getStr) == parseJson(answer)

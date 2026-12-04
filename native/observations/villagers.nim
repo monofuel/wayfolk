@@ -34,6 +34,18 @@ type
     offers: Option[seq[Offer]]
     observed_at_tick: Option[int64]
 
+  MerchantOffers* = object
+    ok, offers_known: Option[bool]
+    id: Option[int]
+    uuid, error, scope: Option[string]
+    offers: Option[seq[Offer]]
+
+  TradeReceipt* = object
+    ok, not_recorded, cancelled: Option[bool]
+    operation, error: Option[string]
+    paid, paid_b, received: Option[TradeStack]
+    uses_before, uses_after: Option[int]
+
 proc dumpHook(text: var string, villager: Villager) =
   ## Villager profession and level are absent for wandering traders.
   text.dumpPresent(villager)
@@ -45,6 +57,19 @@ proc dumpHook(text: var string, stack: TradeStack) =
 proc dumpHook*(text: var string, read: VillagerRead) =
   ## An unavailable population or shop remains explicitly unknown.
   text.dumpPresent(read, ["villagers", "offers"])
+
+proc villagerQueryWire*(read: VillagerRead): string =
+  ## Mirror the original server result saved in pending world queries.
+  if read.offers_known.isSome: result.dumpPresent(read, ["offers"])
+  else: result.dumpPresent(read)
+
+proc dumpHook*(text: var string, read: MerchantOffers) =
+  ## A real refused menu has null offers, while an observed empty menu has an empty list.
+  text.dumpPresent(read, ["offers"])
+
+proc dumpHook*(text: var string, receipt: TradeReceipt) =
+  ## Preserve partial payment and durable operation identity without synthesizing a purchase.
+  text.dumpPresent(receipt)
 
 proc villagerAnswer*(read: VillagerRead, tick: int64): VillagerRead =
   ## Distinguish a complete visible group from a failed or truncated query.

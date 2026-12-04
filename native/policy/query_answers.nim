@@ -4,12 +4,13 @@ import
   std/[options, strutils, tables],
   jsony,
   ../wire_fields,
-  ../observations/recipes,
+  ../observations/[entities, recipes, villagers],
   block_answers
 
 type
   WorldReplyKind* = enum
-    wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe
+    wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe,
+    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName
 
   PathNode = object
     x, y, z: Option[float64]
@@ -54,6 +55,14 @@ type
     of wrBlock: blockAnswer*: BlockAnswer
     of wrCraft: craft*: CraftAnswer
     of wrRecipe: recipe*: RecipeRead
+    of wrSurvival: survival*: SurvivalRead
+    of wrLivestock: livestock*: LivestockRead
+    of wrVillagers: villagers*: VillagerRead
+    of wrOffers: offers*: MerchantOffers
+    of wrTrade: trade*: TradeReceipt
+    of wrHeldUse: heldUse*: HeldUse
+    of wrAttack: attack*: AttackRead
+    of wrName: name*: NameRead
 
 proc answerKind*(query: string): WorldReplyKind =
   ## Identify observations with fixed server and client reply fields.
@@ -65,6 +74,14 @@ proc answerKind*(query: string): WorldReplyKind =
   of "inspect", "interact": wrBlock
   of "craft": wrCraft
   of "recipe": wrRecipe
+  of "survival": wrSurvival
+  of "livestock": wrLivestock
+  of "villagers": wrVillagers
+  of "villagerOffers": wrOffers
+  of "villagerTrade", "villagerTradeResolve": wrTrade
+  of "useHeld": wrHeldUse
+  of "attackEntity": wrAttack
+  of "chooseName": wrName
   else: wrLegacy
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
@@ -79,6 +96,14 @@ proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   of wrBlock: WorldReply(kind: wrBlock, blockAnswer: fromJson(encoded, BlockAnswer))
   of wrCraft: WorldReply(kind: wrCraft, craft: fromJson(encoded, CraftAnswer))
   of wrRecipe: WorldReply(kind: wrRecipe, recipe: decodeRecipeRead(encoded))
+  of wrSurvival: WorldReply(kind: wrSurvival, survival: fromJson(encoded, SurvivalRead))
+  of wrLivestock: WorldReply(kind: wrLivestock, livestock: fromJson(encoded, LivestockRead))
+  of wrVillagers: WorldReply(kind: wrVillagers, villagers: fromJson(encoded, VillagerRead))
+  of wrOffers: WorldReply(kind: wrOffers, offers: fromJson(encoded, MerchantOffers))
+  of wrTrade: WorldReply(kind: wrTrade, trade: fromJson(encoded, TradeReceipt))
+  of wrHeldUse: WorldReply(kind: wrHeldUse, heldUse: fromJson(encoded, HeldUse))
+  of wrAttack: WorldReply(kind: wrAttack, attack: fromJson(encoded, AttackRead))
+  of wrName: WorldReply(kind: wrName, name: fromJson(encoded, NameRead))
 
 proc dumpHook(wire: var string, node: PathNode) =
   ## Only include support and surface metadata when the host observed it.
@@ -119,3 +144,11 @@ proc worldReplyWire*(reply: WorldReply): string =
   of wrBlock: toJson(reply.blockAnswer)
   of wrCraft: toJson(reply.craft)
   of wrRecipe: toJson(reply.recipe)
+  of wrSurvival: toJson(reply.survival)
+  of wrLivestock: toJson(reply.livestock)
+  of wrVillagers: villagerQueryWire(reply.villagers)
+  of wrOffers: toJson(reply.offers)
+  of wrTrade: toJson(reply.trade)
+  of wrHeldUse: toJson(reply.heldUse)
+  of wrAttack: toJson(reply.attack)
+  of wrName: toJson(reply.name)

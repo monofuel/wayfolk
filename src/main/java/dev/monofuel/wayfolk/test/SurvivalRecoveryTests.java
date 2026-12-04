@@ -4,9 +4,6 @@ import com.mojang.authlib.GameProfile;
 import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -62,13 +59,25 @@ public class SurvivalRecoveryTests {
         }
         BlockPos wood=new BlockPos(12,1,6),store=new BlockPos(12,1,10),table=new BlockPos(14,1,8);
         h.setBlock(wood,Blocks.CHEST);h.setBlock(store,Blocks.CHEST);h.setBlock(table,Blocks.CRAFTING_TABLE);
+        NewOwnerWoodTests.label(h, store, "Recovery Order");
         ((Container)h.getBlockEntity(wood)).setItem(0,new ItemStack(Items.OAK_PLANKS,16));
-        String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+
-            "\n-- Isolated normal-route interpretation only; no model calls.\n"+
-            "decide=function(key,instructions,options) "+
-            "if key:match('^chat_route:') then assert(options.task);on_decision(key,'task') "+
-            "elseif key:match('^intent:') then assert(options.craft_items);on_decision(key,'craft_items',{name='',items={{item='chest',count=1}}}) "+
-            "elseif key:match('^homestead_plan:') then on_decision(key,'wait') end;return true end\n";
+        String policy=WayfolkTests.normalPolicy("wait") + """
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.craft_items)
+              pending=key
+              return true
+            end
+            function update()
+              if pending then
+                local key=pending;pending=nil
+                on_agent_action(key,'craft_items',{name='Recovery Order',items={{item='chest',count=1}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
+            end
+            """;
         String name=WayfolkTests.spawn(h,new BlockPos(3,1,6),policy);
         var folk=Folks.get(name);
         folk.setItemSlot(EquipmentSlot.FEET,new ItemStack(Items.IRON_BOOTS));
@@ -94,7 +103,6 @@ public class SurvivalRecoveryTests {
         long[] encounterTick={-1};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->WayfolkTests.lua(name,
-            WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",store)+
             "memory.set('crafting_table',{x="+h.absolutePos(table).getX()+",y="+h.absolutePos(table).getY()+",z="+h.absolutePos(table).getZ()+"});"));
         h.onEachTick(()->{
             if(finished[0]) return;
@@ -103,7 +111,7 @@ public class SurvivalRecoveryTests {
             if(!sent[0] && h.getTick()>100) {
                 sent[0]=true;
                 server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+
-                    " [Isolated survival recovery] Craft one chest and put it in shared storage.");
+                    " Craft one chest and put it in Recovery Order.");
             }
             String state=WayfolkTests.lua(name,"local r=memory.get('requests');return r and r[1] and r[1].status or 'pending'");
             if(enemy[0]==null && state.equals("working")) {
