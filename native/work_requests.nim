@@ -7,6 +7,7 @@ import
 
 type
   RequestCoordinate* = distinct float64
+  SavedWallClock = distinct float64
 
   RequestTarget* = object
     x*, y*, z*: RequestCoordinate
@@ -35,20 +36,27 @@ type
   SavedWorkRequest* = object of RootObj
     id, delivered, count, completionOrder*: Option[int]
     blockedAt, retryAt, retryClockTick, finishedAt*: Option[int64]
-    retryClock*: Option[float64]
+    retryClock*: Option[SavedWallClock]
     kind, actor, recipient, sender, status, phase, error, notice, parkedFrom*: Option[string]
     message*: Option[string]
     source*: Option[RequestSource]
 
-proc `$`*(coordinate: RequestCoordinate): string =
-  ## Display integral coordinates without rounding fractional positions.
-  let value = float64(coordinate)
+proc savedDecimal(value: float64): string =
+  ## Preserve integral JSON values and retain fractions where saved.
   if abs(value) < 1e15 and float64(int64(value)) == value: $int64(value)
   else: toJson(value)
+
+proc `$`*(coordinate: RequestCoordinate): string =
+  ## Display integral coordinates without rounding fractional positions.
+  savedDecimal(float64(coordinate))
 
 proc dumpHook*(wire: var string, coordinate: RequestCoordinate) =
   ## Match the Lua memory format for integral coordinates and retain fractions.
   wire.add $coordinate
+
+proc dumpHook*(wire: var string, clock: SavedWallClock) =
+  ## Keep the original wall-clock instant in the Lua memory format.
+  wire.add savedDecimal(float64(clock))
 
 proc dumpHook*(wire: var string, target: RequestLook) =
   ## Keep the identifiable block that was actually captured with the request.

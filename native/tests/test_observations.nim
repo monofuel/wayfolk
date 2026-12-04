@@ -161,6 +161,25 @@ doAssert privateStatus["requests"] == %*[foodRequest, another, road, house, plac
   pendingWood, deliveredWood], $privateStatus["requests"]
 doAssert publicStatus["requests"] == %*[another, road, torches], $publicStatus["requests"]
 
+block retainedCraftPrerequisites:
+  let craft = parseJson("""{"id":20,"kind":"craft","recipient":"alice","status":"blocked","retryClock":1796373323,
+    "destination":"Tool Order","materialOrigin":{"x":4.5,"y":64,"z":-2.25},
+    "outputs":[{"item":"iron_pickaxe","count":1,"delivered":0,"ingredientReserve":{"raw_iron":3},
+      "fieldStation":{"cell":{"x":6,"y":64,"z":-3},"floor":"dirt",
+        "stand":{"x":4.5,"y":64,"z":-2.25,"grounded":true},"pending":{"before":1},"prior":{}},
+      "metalAcquisition":{"origin":{"x":4.5,"y":64,"z":-2.25},"returnTo":{"x":4.5,"y":64,"z":-2.25},
+        "trip":{"job":"Wayfarer:87","point":{"x":26.5,"y":60,"z":-3.5},"returned":false},
+        "search":{"visited":{},"blocked":[],"followLevel":true},
+        "travel":{"nodes":{"4,64,-3":{"x":4.5,"y":64,"z":-2.25,"grounded":true}},"edges":{"4,64,-3":{}}},
+        "step":{"item":"raw_iron","count":3,"patterns":["*iron_ore"],"harvested":1,"breaks":1}}}]}""")
+  let saved = %*{"requests": [craft]}
+  let owner = finishObservation(beginFixtureObservation(
+    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "alice"), saved, inventory, position, 100), 100)
+  let visitor = finishObservation(beginFixtureObservation(
+    ToolRequest(name: "inspect_self", arguments: "{}", recipient: "bob"), saved, inventory, position, 100), 100)
+  doAssert owner["requests"] == %*[craft], $owner["requests"]
+  doAssert visitor["requests"].len == 0
+
 let capability = %*{"id": "intent:19", "sender": "Alice", "text": "Please store the boards",
   "status": "queued", "tick": 140, "requestId": 15, "recipient": "alice",
   "continues": {"text": "Which chest?", "messageKeys": ["18", "19"]}}

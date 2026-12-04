@@ -111,6 +111,17 @@ public class OrdinaryCraftSupplyTests {
                   and memory.get('__transfer')==nil
                 """.formatted(recipient, message, target.getX(), target.getY(), target.getZ()))),
                 "exact private delivery receipt, conversation or storage setup changed");
+            var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
+            var saved = signals.getAsJsonArray("requests").get(0).getAsJsonObject();
+            var output = saved.getAsJsonArray("outputs").get(0).getAsJsonObject();
+            var destination = output.getAsJsonObject("destination");
+            h.assertTrue(saved.get("recipient").getAsString().equals(recipient)
+                && saved.getAsJsonObject("source").get("text").getAsString().equals(message)
+                && saved.get("destination").getAsString().equals("Tool Order")
+                && output.get("item").getAsString().equals("shears") && output.get("delivered").getAsInt() == 2
+                && destination.get("x").getAsInt() == target.getX() && destination.get("y").getAsInt() == target.getY()
+                && destination.get("z").getAsInt() == target.getZ(),
+                "typed developer read lost the actual private crafting receipt");
             WayfolkTests.despawn(h, name);
             server.getPlayerList().remove(owner);
             h.succeed();

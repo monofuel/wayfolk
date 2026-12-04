@@ -4,7 +4,7 @@ import
   std/[json, options, tables],
   jsony,
   ../[food_storage, wire_fields, work_requests],
-  ./[farms, lua_lists]
+  ./[craft_requests, farms, lua_lists, resource_progress]
 
 type
   PlacedChest* = object
@@ -22,10 +22,6 @@ type
     target: Option[RequestTarget]
     chestPlan: Option[ChestPlan]
     chestBaseline, chestPlainBaseline, chestFetched, chestConsumed: Option[int]
-
-  DeliveryPoint = object
-    x, y, z: Option[RequestCoordinate]
-    storageId, label: Option[string]
 
   ProductionRequest = object of SavedWorkRequest
     destination: Option[DeliveryPoint]
@@ -55,7 +51,7 @@ type
     wood: Option[WoodProgress]
 
   RequestFamily = enum
-    rfFood, rfSite, rfProduction, rfWood, rfLegacy
+    rfFood, rfSite, rfProduction, rfWood, rfCraft, rfLegacy
 
   VisibleRequest* = object
     explicitNullRecipient: bool
@@ -64,6 +60,7 @@ type
     of rfSite: site: SiteRequest
     of rfProduction: production: ProductionRequest
     of rfWood: wood: WoodRequest
+    of rfCraft: craft: CraftRequest
     of rfLegacy: legacy: JsonNode
 
 proc dumpHook*(wire: var string, cell: PlacedChest) =
@@ -73,10 +70,6 @@ proc dumpHook*(wire: var string, cell: PlacedChest) =
 proc dumpHook*(wire: var string, plan: ChestPlan) =
   ## Encode the selected cells when an existing request has reached placement.
   wire.dumpPresent(plan)
-
-proc dumpHook*(wire: var string, point: DeliveryPoint) =
-  ## Preserve the optional storage identity attached to an actual delivery.
-  wire.dumpPresent(point)
 
 proc parseHook*(input: string, offset: var int, destination: var WoodDestination) =
   ## A requested chest name becomes an observed coordinate after delivery.
@@ -110,6 +103,7 @@ proc dumpHook*(wire: var string, request: VisibleRequest) =
   of rfSite: wire.writeSavedRequest(request.site, request.explicitNullRecipient)
   of rfProduction: wire.writeSavedRequest(request.production, request.explicitNullRecipient)
   of rfWood: wire.writeSavedRequest(request.wood, request.explicitNullRecipient)
+  of rfCraft: wire.writeSavedRequest(request.craft, request.explicitNullRecipient)
   of rfLegacy: wire.dumpHook(request.legacy)
 
 proc savedRequest*(row: JsonNode): VisibleRequest =
@@ -128,6 +122,8 @@ proc savedRequest*(row: JsonNode): VisibleRequest =
       explicitNullRecipient: nullRecipient)
   of "wood":
     VisibleRequest(family: rfWood, wood: fromJson($row, WoodRequest), explicitNullRecipient: nullRecipient)
+  of "craft":
+    VisibleRequest(family: rfCraft, craft: fromJson($row, CraftRequest), explicitNullRecipient: nullRecipient)
   else:
     VisibleRequest(family: rfLegacy, legacy: row)
 
