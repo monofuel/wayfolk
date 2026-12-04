@@ -28,7 +28,9 @@ public final class ToolArrivalTests {
 
         var tools = new BlockPos(35, 1, 7);
         var wood = new BlockPos(22, 1, 9);
+        var defaultWood = new BlockPos(20, 1, 12);
         var tree = new BlockPos(39, 1, 7);
+        var otherTree = new BlockPos(46, 1, 7);
         var saplings = new ItemStack(Items.OAK_SAPLING, 8);
         var retained = new ItemStack(Items.IRON_AXE);
         retained.setHoverName(Component.literal("Owner's axe"));
@@ -36,15 +38,20 @@ public final class ToolArrivalTests {
         spare.setDamageValue(5);
         h.setBlock(tools, Blocks.CHEST);
         h.setBlock(wood, Blocks.CHEST);
-        NewOwnerWoodTests.label(h, wood, "Wood");
+        h.setBlock(defaultWood, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, wood, "Log Order");
+        NewOwnerWoodTests.label(h, defaultWood, "Wood");
         var toolBox = (Container) h.getBlockEntity(tools);
         var woodBox = (Container) h.getBlockEntity(wood);
         toolBox.setItem(0, new ItemStack(Items.IRON_AXE));
         toolBox.setItem(1, spare);
         woodBox.setItem(0, saplings);
-        for (int y = 0; y < 4; y++) h.setBlock(tree.above(y), Blocks.OAK_LOG);
-        for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
-            h.setBlock(tree.offset(dx, 4, dz), Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true));
+        for (var stem : new BlockPos[]{tree, otherTree}) {
+            for (int y = 0; y < 4; y++) h.setBlock(stem.above(y), Blocks.OAK_LOG);
+            for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+                h.setBlock(stem.offset(dx, 4, dz),
+                    Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT, true));
+            }
         }
 
         var owner = NewOwnerWoodTests.player(h, "AxeChangeOwner", new BlockPos(3, 1, 12));
@@ -61,7 +68,7 @@ public final class ToolArrivalTests {
             function update()
               if pending then
                 local key=pending;pending=nil
-                on_agent_action(key,'gather_wood',{items={},name=''})
+                on_agent_action(key,'gather_wood',{items={{item='oak_log',count=4}},name='Log Order'})
                 on_agent_reply(key,{text=''})
               end
               return normalUpdate()
@@ -79,7 +86,7 @@ public final class ToolArrivalTests {
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
             h.assertTrue(bot.blockPosition().distSqr(target) > 24 * 24, "the unlabeled tool chest starts beyond inspection range");
             ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
-                "Please gather some oak logs and store them in our Wood chest", actor);
+                "Please gather four oak logs and put them in Log Order.", actor);
             begun[0] = true;
         });
         h.onEachTick(() -> {
@@ -101,6 +108,12 @@ public final class ToolArrivalTests {
                     + WayfolkTests.lua(name, "memory.get('requests')[1].error") + ", original tools still stored="
                     + WayfolkTests.stored(h, tools, Items.IRON_AXE));
             }
+            if ("done".equals(state)) {
+                h.assertTrue(WayfolkTests.stored(h, wood, Items.OAK_LOG) == 4
+                    && WayfolkTests.stored(h, defaultWood, Items.OAK_LOG) == 0,
+                    "wrong wood result: Log Order=" + WayfolkTests.stored(h, wood, Items.OAK_LOG)
+                    + ", Wood=" + WayfolkTests.stored(h, defaultWood, Items.OAK_LOG));
+            }
             if (swapped[0] && generation[0] < 0 && toolBox.getItem(1).isEmpty()
                 && WayfolkTests.count(name, Items.IRON_AXE) == 1) {
                 h.assertBlockPresent(Blocks.OAK_LOG, tree);
@@ -113,6 +126,7 @@ public final class ToolArrivalTests {
                 local r=memory.get('requests')[1]
                 return #memory.get('requests')==1 and r.id==1 and r.kind=='wood' and r.status=='done'
                   and r.recipient=='%s' and r.actor=='%s' and r.delivered==4
+                  and r.exactWood.item=='oak_log' and r.exactWood.count==4 and r.exactWood.destination=='Log Order'
                   and r.wood.stored.oak_log==4 and not memory.get('__transfer')
                   and #storage.chests('tools')==0
                 """.formatted(actor, actor))), "same private harvest did not finish after the tool exchange and reload");
@@ -126,6 +140,7 @@ public final class ToolArrivalTests {
                 && WayfolkTests.count(name, Items.OAK_LOG) == 0, "fresh harvested logs were not stored exactly");
             h.assertBlockPresent(Blocks.OAK_SAPLING, tree);
             for (int y = 1; y < 4; y++) h.assertBlockPresent(Blocks.AIR, tree.above(y));
+            for (int y = 0; y < 4; y++) h.assertBlockPresent(Blocks.OAK_LOG, otherTree.above(y));
             System.out.println("PASS exchanged axe stayed with its owner; ordinary spare broke four logs, replanted and stored across reload.");
             WayfolkTests.despawn(h, name);
             owner.connection.disconnect(Component.literal("isolated test complete"));

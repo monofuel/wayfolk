@@ -48,6 +48,7 @@ type
     original, stored, `yield`: Option[Table[string, int]]
 
   WoodRequest = object of SavedWorkRequest
+    requestedDestination: Option[string]
     exactWood: Option[WoodGoal]
     target: Option[RequestObservation]
     destination: Option[WoodDestination]

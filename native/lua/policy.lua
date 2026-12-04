@@ -11,7 +11,7 @@ local INTENTS = {
   come = "walk over to the speaker once, then wait there",
   stay = "pause or stop working, rest, and remain where you are until asked to resume",
   cancel_food_consolidation = "cancel an ongoing food-consolidation job and return borrowed items to their source",
-  gather_wood = "go chop trees right now and bring the wood back to the chest",
+  gather_wood = "Gather fresh logs and replant. Supply the requested log species and count in items and the requested chest in name when specified.",
   build_house = "build a NEW house at the speaker's requested location and connect it to the base with a usable road",
   build_structure = "build the requested small geometric pyramid, platform or wall from its exact material and dimensions; preserve that structure goal rather than substituting a house, loose blocks or a different chore",
   build_storage = "build a NEW storage shed with labeled chests and lighting at the speaker's captured location and connect its road; this constructs a storage building rather than rebuilding the old house",
@@ -2435,7 +2435,11 @@ local function woodRequestJob(request)
   request.wood=request.wood or {phase="preparing",original={},yield={},stored={}}
   saveRequest(request)
   local work=request.wood
-  local destinationName=request.destination or (request.exactWood and request.exactWood.destination)
+  local exact=request.exactWood
+  local destinationName=request.requestedDestination or (exact and exact.destination) or
+    (type(request.destination)=="string" and request.destination or nil)
+  local species=exact and exact.item~="logs" and exact.item or nil
+  local pattern=species and "^"..species.."$" or "_log$"
   if work.phase=="preparing" then
     jobs.checkpoint({phase="checking an axe, saplings and wood storage"})
     local destinations,why=storage.destinations("wood",destinationName)
@@ -2476,25 +2480,26 @@ local function woodRequestJob(request)
         work.original[s.item]=plain
       end
     end
-    work.goal=request.exactWood and countItem("^"..request.exactWood.item.."$")+request.exactWood.count or countItem("_log$")+WOOD_PER_TRIP
+    work.goal=countItem(pattern)+(exact and exact.count or WOOD_PER_TRIP)
     work.felledBefore=(((memory.get("forestry_ledger") or {}).total or {}).felled or 0)
     work.anchor=destination;work.phase="harvesting";work.pass=beginWoodPass()
     saveRequest(request)
   end
   if work.phase=="harvesting" then
     jobs.checkpoint({phase="harvesting and replanting trees"})
-    local found,why=chopRound(work.goal,work.pass,work.anchor,request.exactWood and request.exactWood.item)
+    local found,why=chopRound(work.goal,work.pass,work.anchor,species)
     if not tools.observe() then return blocked("carried harvest metadata is unavailable") end
+    local carried={}
     for _,s in ipairs(inventory) do
-      if s.item:match("_log$") and (not request.exactWood or s.item==request.exactWood.item) then
+      if s.item:match(pattern) then
         local plain=mining.plainCount(s.item)
         if plain==nil then return blocked("carried harvest metadata is unavailable") end
-        work.yield[s.item]=math.max(0,plain-(work.original[s.item] or 0))
-        if request.exactWood then work.yield[s.item]=math.min(work.yield[s.item],request.exactWood.count) end
+        carried[s.item]=plain
       end
     end
-    work.phase="delivering";saveRequest(request)
+    work.yield=nativeHarvestDelivery(work.original,carried,work.stored,exact)
     if not found and next(work.yield)==nil then return blocked(why or "I couldn't find a safe reachable tree to harvest") end
+    work.phase="delivering";saveRequest(request)
   end
   jobs.checkpoint({phase="storing harvested logs"})
   local destinations,why
@@ -2533,8 +2538,11 @@ local function woodRequestJob(request)
   if due+waiting>0 or forestry.pendingCut() then return blocked(why or "the harvested trees still need replanting") end
   local delivered=0
   for _,count in pairs(work.stored) do delivered=delivered+count end
-  if request.exactWood and delivered<request.exactWood.count then
-    return blocked("I confirmed "..delivered.." of "..request.exactWood.count.." collected "..request.exactWood.item.." stored in the destination chest")
+  if exact and delivered<exact.count then
+    work.phase="harvesting"
+    work.goal=countItem(pattern)+exact.count-delivered
+    saveRequest(request)
+    return blocked("I confirmed "..delivered.." of "..exact.count.." requested logs stored in the destination chest")
   end
   if delivered==0 then work.phase="harvesting";saveRequest(request);return blocked("no harvested logs were confirmed in the destination chest") end
   if (((memory.get("forestry_ledger") or {}).total or {}).felled or 0)<=work.felledBefore then
@@ -3713,8 +3721,18 @@ function on_agent_action(key,choice,details)
     jobs.start("farm")
     say("I'll prepare and plant the farm beside the house.")
   elseif choice == "gather_wood" then
+    local goal,issue=nativeHarvestGoal(details)
+    if not goal then say(issue);return end
+    local destination=type(details)=="table" and type(details.name)=="string" and details.name~="" and details.name or nil
+    local exact=goal.count>0 and {item=goal.item,count=goal.count,destination=destination} or nil
     for _,request in ipairs(memory.get("requests") or {}) do
-      if request.kind=="wood" and requestActive(request) and sameScope(request,chat) then
+      local previous=request.exactWood
+      local previousDestination=request.requestedDestination or (previous and previous.destination) or
+        (type(request.destination)=="string" and request.destination or nil)
+      local sameGoal=(not previous and not exact) or
+        (previous and exact and previous.item==exact.item and previous.count==exact.count)
+      if request.kind=="wood" and requestActive(request) and sameScope(request,chat) and
+          sameGoal and previousDestination==destination then
         request.retryAt=tick;saveRequest(request)
         if heldByStop(chat) then
           say("I'm staying here as you asked; I'll continue that wood request when you ask me to resume work.")
@@ -3725,7 +3743,8 @@ function on_agent_action(key,choice,details)
         return
       end
     end
-    if enqueueRequest(chat,{kind="wood",target=chat and chat.observed or p,source=requestSource(chat)}) then
+    if enqueueRequest(chat,{kind="wood",target=chat and chat.observed or p,source=requestSource(chat),
+        exactWood=exact,requestedDestination=destination}) then
       say("I'll look for an axe and replanting supplies before cutting trees.")
     end
   else

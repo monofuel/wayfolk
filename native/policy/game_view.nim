@@ -2,7 +2,7 @@
 
 import
   std/[hashes, json, options, strutils, tables],
-  ../[bridge, crafting_skills, game_actions, lua53],
+  ../[bridge, crafting_skills, game_actions, lua53, wood_goals],
   ../observations/actor_status,
   ./actors
 
@@ -316,6 +316,20 @@ proc luaRequestedCraftOutputs(L: PState): cint {.cdecl.} =
   L.pushNames(outputs.excessive)
   3
 
+proc luaHarvestGoal(L: PState): cint {.cdecl.} =
+  ## Decode the current action's timber outcome against the actual registry.
+  let args = L.readCraftOutputs()
+  let (goal, issue) = harvestGoal(args.items, args.malformed, itemIds)
+  if issue != "":
+    L.pushnil()
+    L.pushstring(issue)
+    return 2
+  L.createtable(0, 2)
+  L.pushstring(goal.item)
+  L.setfield(-2, "item")
+  L.setInt("count", goal.count)
+  1
+
 proc gridIndex(L: PState): int =
   ## Map a relative coordinate to the actor's received block grid, or return -1.
   if world == nil or cur.slot <= 0:
@@ -359,7 +373,7 @@ proc luaBlockNameAt(L: PState): cint {.cdecl.} =
 proc snapshotCallback*(fn: CFunction): bool =
   ## Allow only these side-effect-free snapshot functions during Lua bootstrap.
   fn in [luaBlockName, luaItemName, luaBlockId, luaItemId, luaCanonicalCraftItem,
-    luaRequestedCraftOutputs, luaBlockAt, luaBlockSolid, luaBlockNameAt]
+    luaRequestedCraftOutputs, luaHarvestGoal, luaBlockAt, luaBlockSolid, luaBlockNameAt]
 
 proc registerBlockSnapshot*(L: PState) =
   ## Expose the current block grid and item registry to Lua.
@@ -369,6 +383,7 @@ proc registerBlockSnapshot*(L: PState) =
   L.register("itemId", luaItemId)
   L.register("nativeCanonicalCraftItem", luaCanonicalCraftItem)
   L.register("nativeRequestedCraftOutputs", luaRequestedCraftOutputs)
+  L.register("nativeHarvestGoal", luaHarvestGoal)
   L.createtable(0, 3)
   L.setFn("at", luaBlockAt)
   L.setFn("solid", luaBlockSolid)

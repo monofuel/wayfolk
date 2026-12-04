@@ -4,7 +4,7 @@ import
   std/[json, options, sets, strutils, tables],
   jsony,
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua53, lua_values, placement_skills, request_schedule,
-  storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, work_requests,
+  storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
   observations/queries
 
 proc textField(L: PState, idx: cint, name: cstring): string =
@@ -327,6 +327,19 @@ proc itemCounts(L: PState, idx: cint): Table[string, int] =
     if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
       result[L.toString(-2)] = L.toInt(-1).int
     L.pop()
+
+proc luaHarvestDelivery(L: PState): cint {.cdecl.} =
+  ## Calculate the ordinary logs still attributable to this harvest.
+  let goal = if L.kind(4) == TTABLE:
+    HarvestGoal(item: L.textField(4, "item"), count: L.intField(4, "count").get(0))
+  else:
+    HarvestGoal()
+  let delivery = harvestDelivery(L.itemCounts(1), L.itemCounts(2), L.itemCounts(3), goal)
+  L.createtable(0, delivery.len.cint)
+  for item, count in delivery:
+    L.pushinteger(count)
+    L.setfield(-2, item.cstring)
+  1
 
 proc luaCraftPlan(L: PState): cint {.cdecl.} =
   ## Plan ingredient use against the actor's supplied ordinary-inventory ledger.
@@ -850,6 +863,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeBestStoredTool", luaBestStoredTool)
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
   L.register("nativeHarvestSlot", luaHarvestSlot)
+  L.register("nativeHarvestDelivery", luaHarvestDelivery)
   L.register("nativeStockCategory", luaStockCategory)
   L.register("nativeDropOffCategory", luaDropOffCategory)
   L.register("nativePreparedMeals", luaPreparedMeals)

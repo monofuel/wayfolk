@@ -74,6 +74,12 @@ assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,cus
   {item='iron_axe',slot=2,damage=244,maxDamage=250,custom=false}},'axe') == 2)
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)
 assert(nativeEmptyHotbarSlot({{item='oak_log'}}) == nil)
+local yield = nativeHarvestDelivery({oak_log=3}, {oak_log=8,spruce_log=9}, {oak_log=2}, {item='oak_log',count=4})
+assert(yield.oak_log==4 and not yield.spruce_log)
+local mixed = nativeHarvestDelivery({oak_log=3}, {oak_log=4,spruce_log=9,stripped_oak_log=8}, {}, {item='logs',count=4})
+assert(mixed.oak_log==1 and mixed.spruce_log==3 and not mixed.stripped_oak_log)
+local shortfall = nativeHarvestDelivery({oak_log=3}, {oak_log=3}, {oak_log=2}, {item='oak_log',count=4})
+assert(shortfall.oak_log==2)
 
 local categories = nativeStorageGroups({{item='wheat'}, {item='cooked_beef'},
   {item='wheat'}, {item='redstone'}, {item='spruce_fence_gate'}, {item='nautilus_shell'}})
