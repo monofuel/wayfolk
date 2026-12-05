@@ -662,9 +662,14 @@ function placeFurniture(site, x, y, z, pattern, feetY, allowed, options)
   return false
 end
 
+local function wheatBeforeHarvest(harvest)
+  if harvest~=false and tools.observe() then return crafting.plainCount("wheat") end
+end
+
 function maintainFarm(plan,deferStorage,harvest)
   if not plan then return false, "need a remembered farm" end
   jobs.plan(plan)
+  local beforeWheat=not deferStorage and wheatBeforeHarvest(harvest) or nil
   local harvested, planted = 0, 0
   for x = plan.x0, plan.x1 do
     for z = plan.z0, plan.z1 do
@@ -715,18 +720,20 @@ function maintainFarm(plan,deferStorage,harvest)
       jobs.checkpoint({phase = "maintaining farm", x = x, z = z, harvested = harvested, planted = planted})
     end
   end
-  if deferStorage then return true end
-  return storage.storeFarmStock()
+  if deferStorage then return true,nil,harvested end
+  return storage.storeFarmStock(beforeWheat,harvested)
 end
 
 function maintainAllFarms(harvest)
+  local beforeWheat,harvested=wheatBeforeHarvest(harvest),0
   for _,plot in ipairs(farmPlots()) do
     if plot.state~="reserved" then
-      local ok,why=maintainFarm(plot,true,harvest)
+      local ok,why,cut=maintainFarm(plot,true,harvest)
       if not ok then return false,why end
+      harvested=harvested+(cut or 0)
     end
   end
-  return storage.storeFarmStock()
+  return storage.storeFarmStock(beforeWheat,harvested)
 end
 
 local function labelLines(category)

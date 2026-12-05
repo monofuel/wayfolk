@@ -580,14 +580,7 @@ local torch=nativeTorchFuelPlan(3,1,1)
 assert(torch.missing==1 and #torch.fuels==2
   and torch.fuels[1].item=='coal' and torch.fuels[1].batches==1
   and torch.fuels[2].item=='charcoal' and torch.fuels[2].batches==1)
-assert(nativeFarmGrowthBudget(2,8,3,4)==6)
-local grain=nativeFarmStockOutputs(5,11,3,10)
-assert(#grain==2 and grain[1].item=='wheat' and grain[1].count==2
-  and grain[2].item=='wheat_seeds' and grain[2].count==1)
-assert(#nativeFarmStockOutputs(0,8,0,0)==0)
-assert(nativeWheatState({block='wheat',age=7,maxAge=7})=='wheatMature')
-assert(nativeWheatState({block='wheat',age=3,maxAge=7})=='wheatGrowing')
-assert(nativeWheatState({block='wheat'})=='wheatUnknown' and nativeWheatState({block='snow'})=='wheatEmpty')
+""" & staticRead("fixtures/farm_stock.lua") & """
 local logChest={block='chest',containerSlots=2,items={
   {item='spruce_log',count=1,maxCount=64,custom=true},
   {item='birch_log',count=62,maxCount=64,custom=false}}}

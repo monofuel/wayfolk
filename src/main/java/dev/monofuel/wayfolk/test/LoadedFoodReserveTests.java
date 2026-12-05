@@ -23,6 +23,15 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class LoadedFoodReserveTests {
     @GameTest(template = "empty64x16", timeoutTicks = 2500)
     public static void distantUnlabeledWheatSatisfiesUpkeepReserve(GameTestHelper h) throws Exception {
+        verifyUpkeepReserve(h, 0);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_held_farm_wheat", template = "empty64x16", timeoutTicks = 2500)
+    public static void newHarvestIsStoredWhilePreviouslyCarriedWheatStaysHeld(GameTestHelper h) throws Exception {
+        verifyUpkeepReserve(h, 2);
+    }
+
+    private static void verifyUpkeepReserve(GameTestHelper h, int previouslyHeld) throws Exception {
         var server = h.getLevel().getServer();
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         WayfolkTests.floor(h);
@@ -32,6 +41,7 @@ public final class LoadedFoodReserveTests {
         BlockPos gap = new BlockPos(8, 1, 7);
         BlockPos right = new BlockPos(9, 1, 7);
         h.setBlock(food, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, food, "Food");
         h.setBlock(stocked, Blocks.CHEST);
         h.setBlock(gap.north().below(), Blocks.WATER);
         h.setBlock(gap.south(), Blocks.TORCH);
@@ -62,10 +72,11 @@ public final class LoadedFoodReserveTests {
         var folk = Folks.get(name);
         folk.getInventory().setItem(0, new ItemStack(Items.WOODEN_HOE));
         folk.getInventory().setItem(1, new ItemStack(Items.WHEAT_SEEDS, 8));
+        if (previouslyHeld > 0) folk.getInventory().setItem(2, new ItemStack(Items.WHEAT, previouslyHeld));
         BlockPos from = h.absolutePos(left);
         BlockPos to = h.absolutePos(right);
         h.runAfterDelay(3, () -> {
-            String setup = WayfolkTests.chestRegistration(h, "food", food) + """
+            String setup = """
                 memory.set('farm',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d});
                 memory.set('requests',{{id=99,kind='craft',status='blocked',actor='other',recipient='other',
                   retryClock=1770000000,outputs={{item='bread',count=1,ingredientReserve={wheat=2}}}}});
@@ -102,15 +113,21 @@ public final class LoadedFoodReserveTests {
             h.assertTrue(consumed[0] && "true".equals(WayfolkTests.lua(name,
                 "local r=memory.get('fixture_depleted');return r and r.ok and r.total==128 and not tasks.current()")),
                 "the same farm has not responded to ordinary consumption");
-            h.assertTrue(WayfolkTests.stored(h, food, Items.WHEAT)==2
-                    && h.getBlockState(left).getValue(CropBlock.AGE)==0 && h.getBlockState(right).getValue(CropBlock.AGE)==0,
-                "after consumption exactly two mature crops should reach Food and be replanted");
+            int delivered = WayfolkTests.stored(h, food, Items.WHEAT);
+            int carried = WayfolkTests.count(name, Items.WHEAT);
+            int leftAge = h.getBlockState(left).getValue(CropBlock.AGE);
+            int rightAge = h.getBlockState(right).getValue(CropBlock.AGE);
+            h.assertTrue(delivered == 2 && carried == previouslyHeld && leftAge == 0 && rightAge == 0,
+                "expected two new wheat in Food, retained wheat and two replants, but Food=" + delivered
+                    + ", distant stock=" + source.countItem(Items.WHEAT) + ", carried=" + carried
+                    + ", ages=" + leftAge + "/" + rightAge);
             h.assertTrue(ItemStack.matches(source.getItem(3), named) && source.getItem(0).getCount()==64
                     && source.getItem(1).getCount()==64, "named or ordinary stock at the other chest was changed");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1]
                 return r.id==99 and r.actor=='other' and r.recipient=='other' and r.retryClock==1770000000
                   and r.outputs[1].ingredientReserve.wheat==2 and not memory.get('__transfer')
+                  and not next(memory.get('storage') or {})
                 """)), "another request's reserve or deadline changed");
             WayfolkTests.despawn(h, name);
         });

@@ -4681,12 +4681,13 @@ function storage.workshopReserve(item)
   return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
 end
 
-function storage.workshopAvailable(item)
+function storage.workshopAvailable(item,held)
   local observed,why=tools.observe()
   if not observed then return nil,why end
   local plain=crafting.plainCount(item)
   if plain==nil then return nil,"the ordinary workshop supplies are unverified" end
-  return math.max(0,plain-storage.workshopReserve(item))
+  local floor=held and held() or storage.workshopReserve(item)
+  return math.max(0,plain-floor)
 end
 
 local function fetchWorkshopSupply(pattern,count)
@@ -4816,19 +4817,23 @@ function storage.stowWood(matches)
   return true,nil,total
 end
 
-function storage.storeFarmStock()
+function storage.storeFarmStock(before,harvested)
   local settled,why=jobs.resolveTransfer()
   if not settled then return false,why end
   if not tools.observe() then return false,"cannot inspect the carried harvest" end
   local wheat,seeds=crafting.plainCount("wheat"),crafting.plainCount("wheat_seeds")
   if wheat==nil or seeds==nil then return false,"cannot verify the ordinary harvest" end
-  local plan=nativeFarmStockOutputs(wheat,seeds,storage.workshopReserve("wheat"),storage.workshopReserve("wheat_seeds"))
+  local function wheatHeld()
+    return nativeFarmWheatStorageFloor(before,wheat,harvested,storage.reserved("wheat"),storage.workshopReserve("wheat"))
+  end
+  local plan=nativeFarmStockOutputs(wheat,seeds,wheatHeld(),storage.workshopReserve("wheat_seeds"))
   if #plan==0 then return true end
   local destinations,why=storage.destinations("food")
   if not destinations then return false,why end
   for _,output in ipairs(plan) do
+    local held=output.item=="wheat" and wheatHeld or nil
     local stored,why=storage.storeOrdinaryOutput(destinations,output.item,output.count,
-      function() return storage.workshopAvailable(output.item) end)
+      function() return storage.workshopAvailable(output.item,held) end)
     if not stored then return false,why end
   end
   return true

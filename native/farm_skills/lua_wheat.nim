@@ -77,7 +77,15 @@ proc luaWheatState(L: PState): cint {.cdecl.} =
   1
 
 proc luaFarmStockOutputs(L: PState): cint {.cdecl.} =
+  ## Select actual surplus wheat and seeds while retaining the supplied floors.
   L.pushRecord(farmStockOutputs(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
+  1
+
+proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
+  ## Keep unknown starting stock distinct from a verified empty inventory.
+  let before = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+  L.pushinteger(farmWheatStorageFloor(before, L.toInt(2).int, L.toInt(3, 0).int,
+    L.toInt(4).int, L.toInt(5).int))
   1
 
 proc registerWheat*(L: PState) =
@@ -88,3 +96,4 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatSoil", luaWheatSoil)
   L.register("nativeWheatState", luaWheatState)
   L.register("nativeFarmStockOutputs", luaFarmStockOutputs)
+  L.register("nativeFarmWheatStorageFloor", luaFarmWheatStorageFloor)

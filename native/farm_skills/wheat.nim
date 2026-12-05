@@ -64,6 +64,12 @@ proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
     else: discard
   result.ok = true
 
+proc farmWheatStorageFloor*(before: Option[int], after, harvested, physical, planned: int): int =
+  ## Keep existing held wheat while allowing confirmed new harvest to reach ordinary storage.
+  if before.isNone or harvested <= 0 or after <= before.get(): return max(physical, planned)
+  let existing = after - min(harvested, after - before.get())
+  max(physical, min(planned, existing))
+
 proc farmStockOutputs*(wheat, seeds, heldWheat, heldSeeds: int): seq[FarmStockOutput] =
   ## Retain ordinary stock committed to another task and the farm's working seeds.
   let
