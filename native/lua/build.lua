@@ -564,36 +564,37 @@ local function prepareFarmSeeds(wanted)
 end
 
 local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed)
-  local slot
-  if ordinarySeed then slot=goalSkills.plainSlot(WheatSeeds)
-  else slot=toHotbar(item) end
-  if not slot then return false end
-  if not waitUntil(function()
-    selectSlot(slot)
-    lookAt(x + 0.5, y + 0.9, z + 0.5)
-    return lookingAt(x, y, z) and me.look.face == 1
-  end, 20) then
-    local hit = me.look
-    log("planting aim failed: target " .. x .. "," .. y .. "," .. z .. " feet " .. me.x .. "," .. me.y .. "," .. me.z ..
-      " hit " .. (hit and (hit.x .. "," .. hit.y .. "," .. hit.z .. " " .. hit.block .. " face " .. hit.face) or "none"))
-    return false
-  end
-  if ordinarySeed then
-    local current=farmSeedStock()
-    local meta
-    for _,stack in ipairs(inventory) do
-      if stack.slot==slot then meta=tools.carried(stack);break end
+  for _=1,ordinarySeed and 2 or 1 do
+    local slot
+    if ordinarySeed then slot=goalSkills.plainSlot(WheatSeeds)
+    else slot=toHotbar(item) end
+    if not slot then return false end
+    if not waitUntil(function()
+      selectSlot(slot)
+      lookAt(x + 0.5, y + 0.9, z + 0.5)
+      return lookingAt(x, y, z) and me.look.face == 1
+    end, 20) then
+      local hit = me.look
+      log("planting aim failed: target " .. x .. "," .. y .. "," .. z .. " feet " .. me.x .. "," .. me.y .. "," .. me.z ..
+        " hit " .. (hit and (hit.x .. "," .. hit.y .. "," .. hit.z .. " " .. hit.block .. " face " .. hit.face) or "none"))
+      return false
     end
-    if not current or current<=farmSeedReserve() or not meta or meta.item~=WheatSeeds or meta.custom~=false
-        or not lookingAt(x,y,z) or me.look.face~=1 then return false end
+    if ordinarySeed then
+      local planted,reason=interactBlock("placeOrdinaryBlock",x,resultY,z,
+        {placement={item=WheatSeeds,slot=slot,held=farmSeedReserve(),replaces="air"}})
+      if planted then return planted.block==expected end
+      if reason~="the ordinary block supply changed" then return false end
+    else
+      use()
+      coroutine.yield()
+      local used = waitUntil(function()
+        return blocks.name(x - math.floor(me.x), resultY - math.floor(me.y), z - math.floor(me.z)) == expected
+      end, 10)
+      if not used then log("planting confirmation failed: " .. tostring(blocks.name(x - math.floor(me.x), resultY - math.floor(me.y), z - math.floor(me.z)))) end
+      return used
+    end
   end
-  use()
-  coroutine.yield()
-  local used = waitUntil(function()
-    return blocks.name(x - math.floor(me.x), resultY - math.floor(me.y), z - math.floor(me.z)) == expected
-  end, 10)
-  if not used then log("planting confirmation failed: " .. tostring(blocks.name(x - math.floor(me.x), resultY - math.floor(me.y), z - math.floor(me.z)))) end
-  return used
+  return false
 end
 
 local function surveyWheatPlot(plan,margin)
