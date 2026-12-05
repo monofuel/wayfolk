@@ -436,6 +436,11 @@ local categories = nativeStorageGroups({{item='wheat'}, {item='cooked_beef'},
 assert(table.concat(categories.food,' ') == 'cooked_beef wheat')
 assert(table.concat(categories.metals,' ') == 'redstone' and categories.wood[1] == 'spruce_fence_gate')
 assert(not nativeStockCategory('nautilus_shell') and nativeStockCategory('stone_pickaxe') == 'tools')
+local bulk=nativeBulkBatches({{item='cobblestone',slot=0,count=64,custom=false},
+  {item='cobblestone',slot=1,count=64,custom=false},{item='cobblestone',slot=2,count=64,custom=true},
+  {item='stone',slot=3,count=32,custom=false},{item='stone',slot=4,count=64},
+  {item='wheat',slot=5,count=64,custom=false}})
+assert(#bulk==2 and bulk[1].item=='cobblestone' and bulk[1].count==128 and bulk[2].count==32)
 assert(nativeDropOffCategory({item='bread',slot=9,custom=false}) == 'food')
 assert(not nativeDropOffCategory({item='bread',slot=9,custom=true}))
 assert(not nativeDropOffCategory({item='bread',slot=9}))

@@ -7,7 +7,7 @@ import
   crafting_skills/[chain_planner, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime, structure_skills/lua_building,
-  observations/queries, storage_skills/[drop_off, lua_chest_places, lua_expansion, lua_supply, physical_chests],
+  observations/queries, storage_skills/[bulk_transfer, drop_off, lua_chest_places, lua_expansion, lua_supply, physical_chests],
   survival_skills/[lua_supplies, lua_survival],
   terrain_skills/lua_box, trade_skills/lua_funds, tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
   upkeep/[lua_admission, lua_outcome]
@@ -588,21 +588,28 @@ proc luaIngredientCensus(L: PState): cint {.cdecl.} =
     L.setfield(-2, item.cstring)
   1
 
-proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
-  ## Plan exact transfers from freshly observed, explicitly ordinary slots.
-  var stock: seq[OrdinaryStockSlot]
+proc readOrdinaryStock(L: PState): seq[OrdinaryStockSlot] =
+  ## Decode only freshly observed, explicitly ordinary slots.
   var index = 1
   while L.geti(1, index) == TTABLE:
     let row = L.absIndex(-1)
     let slot = L.intField(row, "slot")
     let count = L.intField(row, "count")
     if slot.isSome and count.isSome and L.provenFalse(row, "custom"):
-      stock.add OrdinaryStockSlot(item: L.textField(row, "item"), slot: slot.get(), count: count.get())
+      result.add OrdinaryStockSlot(item: L.textField(row, "item"), slot: slot.get(), count: count.get())
     L.pop()
     inc index
   L.pop()
+
+proc luaBulkBatches(L: PState): cint {.cdecl.} =
+  ## Rank ordinary stone stocks before testing the current reserve and route.
+  L.pushRecord(bulkBatches(L.readOrdinaryStock()))
+  1
+
+proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
+  ## Plan exact withdrawals from the observed slots.
   let reserve = max(0, L.toInt(4).int)
-  let (choices, keep) = plannedWithdrawals(stock, L.toString(2), L.toInt(3).int, reserve)
+  let (choices, keep) = plannedWithdrawals(L.readOrdinaryStock(), L.toString(2), L.toInt(3).int, reserve)
   L.createtable(choices.len.cint, 0)
   for i, choice in choices:
     L.createtable(0, 2)
@@ -974,6 +981,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeDropOffChests", luaDropOffChests)
   L.register("nativeIngredientCensus", luaIngredientCensus)
   L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)
+  L.register("nativeBulkBatches", luaBulkBatches)
   L.register("nativeFinishFoodTurn", luaFinishFoodTurn)
   L.register("nativeRequestActive", luaRequestActive)
   L.register("nativeRestoreRequestRetry", luaRestoreRequestRetry)

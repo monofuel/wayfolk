@@ -5226,16 +5226,18 @@ function storage.prepareRoadTorches(wanted)
   return makeTorches(wanted+storage.workshopReserve("torch"))
 end
 
-local function balanceChest(point)
-  for _,chest in ipairs(storage.chests("stone")) do
-    if sameStorageCell(chest,point) then
-      if not approachContainer(chest.x,chest.y,chest.z) then return nil,"cannot reach the materials chest" end
-      local seen=inspectBlock(chest.x,chest.y,chest.z)
-      if seen and (seen.block=="chest" or seen.block=="trapped_chest") and seen.items then return seen end
-      return nil,"cannot observe the materials chest"
-    end
+local function balanceView(point)
+  local seen=inspectBlock(point.x,point.y,point.z)
+  if not seen or not seen.items or (seen.block~="chest" and seen.block~="trapped_chest") then
+    return nil,"cannot observe the materials chest"
   end
-  return nil,"the materials chest is no longer registered"
+  if point.storageId and point.storageId~=seen.storageId then return nil,"the materials chest was replaced" end
+  return seen
+end
+
+local function balanceChest(point)
+  if not approachContainer(point.x,point.y,point.z) then return nil,"cannot reach the materials chest" end
+  return balanceView(point)
 end
 
 local function freeToBalance(item)
@@ -5252,34 +5254,43 @@ function storage.balanceBuildingMaterials(source)
   if not settled then return false,why end
   local batch=memory.get("storage_balance")
   if not batch then
-    local target
-    for _,chest in ipairs(storage.chests("stone")) do
-      if storage.capacityGroup(chest)=="bulk_store" then target=chest;break end
-    end
-    if not target then return false,"the bulk store has no registered materials chest" end
     local seen,why=balanceChest(source)
     if not seen then return false,why end
-    if sameStorageCell(source,target) or sameStorageCell(seen.chestPeer,target) then
-      return false,"bulk storage must be separate from the materials chest"
+    local stock
+    for _,candidate in ipairs(nativeBulkBatches(seen.items)) do
+      if countItem("^"..candidate.item.."$")==0 and freeToBalance(candidate.item) then stock=candidate;break end
     end
-    local counts,protected={},{}
-    for _,stack in ipairs(seen.items) do
-      if stack.custom==false and type(stack.slot)=="number" then
-        counts[stack.item]=(counts[stack.item] or 0)+stack.count
-      else protected[stack.item]=true end
+    if not stock then return false,"no unreserved ordinary building-material batch can move safely" end
+    local destinations,why=storage.destinations("stone")
+    if not destinations then return false,why end
+    local target
+    for _,chest in ipairs(destinations) do
+      if storage.capacityGroup(chest)=="bulk_store" and not sameStorageCell(source,chest) and
+          not sameStorageCell(seen.chestPeer,chest) then
+        local observed=balanceChest(chest)
+        if observed and not sameStorageCell(observed.chestPeer,source) and nativeOrdinaryChestRoom(observed,stock.item)==true then
+          chest.storageId=observed.storageId
+          target=chest
+          break
+        end
+      end
     end
-    local item,quantity
-    for name,count in pairs(counts) do
-      if storage.category(name)=="stone" and not protected[name] and countItem("^"..name.."$")==0 and
-          (not quantity or count>quantity) and freeToBalance(name) then item,quantity=name,count end
-    end
-    if not item then return false,"no unreserved ordinary building-material batch can move safely" end
-    batch={schema=1,source=source,target=target,item=item,count=math.min(128,quantity),collected=0,stored=0}
+    if not target then return false,"no reachable chest in the bulk store has room for "..crafting.label(stock.item) end
+    source.storageId=seen.storageId
+    batch={schema=1,source=source,target=target,item=stock.item,count=stock.count,collected=0,stored=0}
     memory.set("storage_balance",batch)
   end
 
   local function held()
     return tools.observe() and crafting.plainCount(batch.item)==batch.collected-batch.stored
+  end
+  local function verify(point,other)
+    local live,why=balanceView(point)
+    if not live then return false,why end
+    if sameStorageCell(point,other) or sameStorageCell(live.chestPeer,other) then
+      return false,"the materials chest and bulk storage are joined"
+    end
+    return held() and freeToBalance(batch.item),"the ordinary materials are changed or reserved"
   end
   while batch.collected<batch.count do
     local seen,why=balanceChest(batch.source)
@@ -5288,13 +5299,10 @@ function storage.balanceBuildingMaterials(source)
       return false,"bulk storage must be separate from the materials chest"
     end
     if not held() or not freeToBalance(batch.item) then return false,"the ordinary materials are changed or reserved" end
-    local stack
-    for _,candidate in ipairs(seen.items) do
-      if candidate.item==batch.item and candidate.custom==false and type(candidate.slot)=="number" then stack=candidate;break end
-    end
+    local stack=nativeOrdinaryWithdrawals(seen.items,batch.item,batch.count-batch.collected)[1]
     if not stack then return false,"need more ordinary material in the recorded source chest" end
     local moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",
-      math.min(batch.count-batch.collected,stack.count),stack.slot,{before=batch.collected},nil,true)
+      stack.count,stack.slot,{before=batch.collected},nil,true,function() return verify(batch.source,batch.target) end)
     if moved==0 or memory.get("__transfer") then return false,why or "the source materials changed" end
     batch=memory.get("storage_balance")
   end
@@ -5306,12 +5314,21 @@ function storage.balanceBuildingMaterials(source)
     if not held() then return false,"the carried ordinary materials do not match the balance" end
     local stack=storage.plainStack(batch.item)
     local moved,why=jobs.transfer("storage_balance",batch.target,batch.item,"deposit",
-      math.min(batch.collected-batch.stored,stack.count),nil,{before=batch.stored},stack.slot,true)
+      math.min(batch.collected-batch.stored,stack.count),nil,{before=batch.stored},stack.slot,true,
+      function() return verify(batch.target,batch.source) end)
     if moved==0 or memory.get("__transfer") then return false,why or "the bulk materials chest is full" end
     batch=memory.get("storage_balance")
   end
   memory.set("storage_last_balance",batch)
   memory.set("storage_balance",nil)
+  local sources=memory.get("storage_capacity_sources") or {}
+  if sameStorageCell(sources.stone,batch.source) and
+      storage.capacityFull("stone",inspectBlock(batch.source.x,batch.source.y,batch.source.z))==false then
+    local needed=memory.get("storage_capacity_needed") or {}
+    needed.stone=nil; sources.stone=nil
+    memory.set("storage_capacity_needed",needed)
+    memory.set("storage_capacity_sources",sources)
+  end
   return true
 end
 

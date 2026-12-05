@@ -1112,8 +1112,8 @@ local function planStorageSite(category,chests)
   return nil,"no safe storage space inside managed buildings"
 end
 
-local function capacityFull(category, view)
-  if not view or view.block ~= "chest" or not view.items or not view.containerSlots then return nil end
+function storage.capacityFull(category, view)
+  if not view or (view.block~="chest" and view.block~="trapped_chest") or not view.items or not view.containerSlots then return nil end
   if category == "inbox" then
     for _, stack in ipairs(view.items) do
       if storage.dropOffCategory(stack) then return false, true end
@@ -1144,22 +1144,27 @@ function storage.expand(category,replanned)
     releaseStorageSite(pending,"another category needs capacity first")
     pending=nil
   end
-  local chests=storage.chests(category)
-  if #chests==0 or (not pending and #chests>=16) then return false,"need managed storage with room in its registry" end
+  local source=(memory.get("storage_capacity_sources") or {})[category]
+  local group=source and storage.capacityPool(category,source)
+  local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
+  local canBalance=category=="stone" and not balancing and not pending and source and bulk and bulk.state=="complete" and group~="bulk_store"
+  local chests,why
+  if canBalance then chests,why=storage.destinations(category)
+  else chests=storage.chests(category) end
+  if not chests then return false,why end
+  if #chests==0 or (not canBalance and not pending and #chests>=16) then return false,"there is no observed storage for expansion" end
   local needed=memory.get("storage_capacity_needed") or {}
   if not pending then
     if storage.surveyCooling(category) then return false,memory.get("storage_expansion_blocked")[category].reason end
-    local source=(memory.get("storage_capacity_sources") or {})[category]
-    local group=source and storage.capacityPool(category,source)
     for _,chest in ipairs(chests) do
       if not group or group==storage.capacityPool(category,chest) then
         -- A complete read can rule out a full chest from here. A spare slot
         -- or sortable loot is only useful after the normal reachable check.
         local view = eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) <= 23 and
           inspectBlock(chest.x, chest.y, chest.z)
-        if capacityFull(category, view) ~= true then
+        if storage.capacityFull(category, view) ~= true then
           if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot inspect storage capacity safely" end
-          local full, sortable = capacityFull(category, inspectBlock(chest.x,chest.y,chest.z))
+          local full, sortable = storage.capacityFull(category, inspectBlock(chest.x,chest.y,chest.z))
           if full == nil then return false,"storage capacity observation is incomplete" end
           if not full then
             needed[category]=nil; memory.set("storage_capacity_needed",needed)
@@ -1169,10 +1174,7 @@ function storage.expand(category,replanned)
         end
       end
     end
-    local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
-    if category=="stone" and not balancing and source and bulk and bulk.state=="complete" and group~="bulk_store" then
-      return storage.balanceBuildingMaterials(source)
-    end
+    if canBalance then return storage.balanceBuildingMaterials(source) end
     pending,reason=planStorageSite(category,chests)
     if not pending then
       surveyBlocked(category,reason)

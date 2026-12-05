@@ -38,6 +38,7 @@ public class BulkBalanceTests {
         var named=new ItemStack(Items.COBBLESTONE,64);
         named.setHoverName(Component.literal("Do not move these stones"));
         privateStock.setItem(0,named.copy());
+        workshop.setItem(3,named.copy());
 
         var name=WayfolkTests.spawn(h,new BlockPos(5,1,5),WayfolkTests.normalPolicy("wait")+"""
             local transfer=jobs.transfer
@@ -65,8 +66,7 @@ public class BulkBalanceTests {
         var a=h.absolutePos(source);
         var b=h.absolutePos(target);
         h.runAfterDelay(3,()->{
-            String setup=WayfolkTests.chestRegistration(h,"stone",source)+
-                WayfolkTests.chestRegistration(h,"stone",target)+"""
+            String setup="""
                 memory.set('settlement',{schema=1,roads={},buildings={
                   workshop={state='complete',plan={x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d}},
                   bulk_store={state='complete',plan={x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d}}}})
@@ -84,7 +84,12 @@ public class BulkBalanceTests {
         h.onEachTick(()->{
             if(slot[0]<0){
                 var text=WayfolkTests.lua(name,"memory.get('fixture_slot') or -1");
-                if(text.equals("-1")||text.equals("error: no snapshot yet")) return;
+                if(text.equals("error: no snapshot yet")) return;
+                if(text.equals("-1")) {
+                    var result=WayfolkTests.lua(name,"local r=memory.get('fixture_result');return r and (r.ok and 'done' or r.why) or 'pending'");
+                    h.assertTrue(result.equals("pending"),"balance stopped before selecting the first ordinary slot: "+result);
+                    return;
+                }
                 slot[0]=(int)Double.parseDouble(text);
                 var original=workshop.getItem(slot[0]);
                 h.assertTrue(slot[0]==0&&original.is(Items.COBBLESTONE)&&original.getCount()==64&&!original.hasCustomHoverName(),
@@ -96,7 +101,11 @@ public class BulkBalanceTests {
             }
 
             h.assertTrue(ItemStack.matches(workshop.getItem(slot[0]),named),"bulk balance withdrew the replacement named stone");
-            if(generation[0]>=0&&!WayfolkTests.reloaded(h,bot,generation[0])) return;
+            if(generation[0]>=0&&!WayfolkTests.reloaded(h,bot,generation[0])) {
+                try { Thread.sleep(5); }
+                catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
+                return;
+            }
             var result=WayfolkTests.lua(name,"local r=memory.get('fixture_result');return r and (r.ok and 'done' or r.why) or 'pending'");
             if(result.equals("pending")) return;
             if(generation[0]<0){
@@ -120,15 +129,16 @@ public class BulkBalanceTests {
             h.assertTrue(workshop.getItem(1).isEmpty()&&workshop.getItem(2).isEmpty()&&
                 WayfolkTests.stored(h,target,Items.COBBLESTONE)==128&&WayfolkTests.count(name,Items.COBBLESTONE)==0,
                 "exactly two ordinary stacks should move and free two source slots");
-            for(int i=3;i<27;i++) h.assertTrue(ItemStack.matches(workshop.getItem(i),granite),"named filler was moved");
+            h.assertTrue(ItemStack.matches(workshop.getItem(3),named),"the existing named stone was moved");
+            for(int i=4;i<27;i++) h.assertTrue(ItemStack.matches(workshop.getItem(i),granite),"named filler was moved");
             HarvestDepositTests.assertOrdinaryStorage(h,bulk,"named stone reached bulk storage");
             h.assertTrue(ItemStack.matches(privateStock.getItem(0),new ItemStack(Items.COBBLESTONE,64)),"private chest was accessed");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"""
                 local b=memory.get('storage_last_balance')
                 return b and b.item=='cobblestone' and b.count==128 and b.collected==128 and b.stored==128
-                  and memory.get('storage_balance')==nil and memory.get('__transfer')==nil and #storage.chests('stone')==2
+                  and memory.get('storage_balance')==nil and memory.get('__transfer')==nil and next(memory.get('storage') or {})==nil
                   and not (memory.get('storage_capacity_needed') or {}).stone
-                """)),"durable movement or registry receipt changed");
+                """)),"durable movement or unregistered storage changed");
             System.out.println("PASS bulk balance preserved named stone and moved two ordinary stacks in the same batch after reload");
             WayfolkTests.despawn(h,name);
             h.succeed();
