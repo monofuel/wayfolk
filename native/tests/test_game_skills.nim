@@ -10,6 +10,14 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local slots={{slot=5,item='coal',count=10,custom=false},{slot=6,item='coal',count=30,custom=true}}
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=5,count=6,held=4})==slots[1])
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=5,count=7,held=4})==nil)
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=6,count=1})==nil)
+  slots[2].custom=nil
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=6,count=1})==nil)
+end
+do
   local iron={block='deepslate_iron_ore',ore=true,oreKinds={'iron'},oreDrops={'raw_iron'}}
   assert(nativeMiningMeasure('iron_ore')=='blocks' and nativeMiningMeasure('raw_iron')=='items')
   assert(nativeMatchesMiningRequest({item='iron_ore',family='iron',unit='blocks'},iron))

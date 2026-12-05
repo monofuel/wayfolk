@@ -2371,9 +2371,12 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     if not tools.observe() then return false,"carried ingredient metadata is unavailable" end
     local plain=crafting.plainCount(ingredient)
     if plain==nil then return false,"carried ingredient metadata is unavailable" end
-    local short=retained(ingredient)+n-plain
+    local held=retained(ingredient)
+    local short=held+n-plain
     local entry=supplies[ingredient]
     local sourceBlocker,replan
+    local connections={}
+    local function keepsReserve() return retained(ingredient)<=held end
     for _,chest in ipairs(entry and entry.chests or {}) do
       if short<=0 then break end
       if chest.count>0 then
@@ -2391,14 +2394,21 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
             replan=true
           end
         else
-          local takes,_,actual=nativeOrdinaryWithdrawals(view.items,ingredient,short)
-          if unavailableSources and actual<chest.count then replan=true end
-          nativeSetIngredientSourceCount(entry,chest,actual)
-          for _,take in ipairs(takes) do
-            local moved,why=storage.transfer(chest,ingredient,'withdraw',take.count,take.slot,nil,true)
-            nativeSetIngredientSourceCount(entry,chest,chest.count-moved)
-            short=short-moved
-            if why then return false,why end
+          local first,why=storage.firstStockRead(connections,chest.x..','..chest.y..','..chest.z,view)
+          if first==nil then return false,why end
+          if first then
+            local takes,_,actual=nativeOrdinaryWithdrawals(view.items,ingredient,short)
+            if unavailableSources and actual<chest.count then replan=true end
+            -- The reached inventory can include both halves. Only a single
+            -- chest read can update one physical contribution to the census.
+            if not view.chestPeer then nativeSetIngredientSourceCount(entry,chest,actual) end
+            for _,take in ipairs(takes) do
+              local verify=storage.ordinaryWithdrawalGuard(chest,view,ingredient,take,connections,keepsReserve)
+              local moved,why=jobs.transfer("ordinary_supply",chest,ingredient,'withdraw',take.count,take.slot,nil,nil,true,verify)
+              if not view.chestPeer then nativeSetIngredientSourceCount(entry,chest,chest.count-moved) end
+              short=short-moved
+              if why then return false,why end
+            end
           end
         end
       end

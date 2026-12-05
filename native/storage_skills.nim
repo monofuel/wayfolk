@@ -127,6 +127,11 @@ proc plannedWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
     result.withdrawals.add OrdinaryWithdrawal(slot: entry.slot, count: count, held: held)
     remaining -= count
 
+proc confirmsWithdrawalSlot*(stock: OrdinaryStockSlot, item: string, planned: OrdinaryWithdrawal): bool =
+  ## Recheck the exact observed slot without consuming the amount retained there.
+  stock.slot == planned.slot and stock.item == item and planned.count > 0 and planned.held >= 0 and
+    stock.count >= planned.count and stock.count - planned.count >= planned.held
+
 proc revisedIngredientTotal*(previousTotal, previousSource, currentSource: int64): int64 =
   ## Replace one observed contribution while retaining the other loaded inventories.
   max(0'i64, previousTotal - previousSource) + currentSource

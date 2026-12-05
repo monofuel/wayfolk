@@ -99,15 +99,50 @@ public class CraftDeliveryTests {
         stock.setItem(1, new ItemStack(Items.OAK_LOG, 2));
         var owner = NewOwnerWoodTests.player(h, "StickChainCheck", new BlockPos(11, 1, 12));
         var actor = owner.getUUID().toString();
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 5), OrdinaryCraftSupplyTests.requestPolicy(
-            "craft_items", "{items={{item='stick',count=8}},name='Stick Order'}"));
+        String policy = OrdinaryCraftSupplyTests.requestPolicy("craft_items", "{items={{item='stick',count=8}},name='Stick Order'}") + """
+            local interact=interactBlock
+            interactBlock=function(action,x,y,z,options)
+              local moved,why=interact(action,x,y,z,options)
+              if action=='transfer' and options.direction=='withdraw' and options.item=='oak_log'
+                  and moved and moved.moved>0 and not memory.get('fixture_log_withdrawn') then
+                local receipt=memory.get('__transfer')
+                memory.set('fixture_log_withdrawn',{moved=moved.moved,guarded=receipt and
+                  receipt.handler=='ordinary_supply' and receipt.requirePlain and receipt.item=='oak_log'
+                  and receipt.slot==1 and receipt.count==1 and receipt.beforeHave==0 or false})
+                while true do coroutine.yield() end
+              end
+              return moved,why
+            end
+            """;
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 5), policy);
+        var bot = Folks.get(name);
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
             ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
                 "Make eight sticks and put them into Stick Order.", actor);
         });
+        int[] generation = {-1};
+        h.onEachTick(() -> {
+            if (generation[0] >= 0
+                || !"true".equals(WayfolkTests.lua(name, "memory.get('fixture_log_withdrawn')~=nil"))) return;
+            h.assertTrue(ItemStack.matches(stock.getItem(0), marked) && stock.getItem(1).getCount() == 1
+                && WayfolkTests.count(name, Items.OAK_LOG) == 1 && WayfolkTests.stored(h, destination, Items.STICK) == 0,
+                "withdrawal did not move exactly one ordinary log before crafting");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, "return memory.get('fixture_log_withdrawn').guarded")),
+                "the actual recipe withdrawal moved the log without a recoverable ordinary transfer receipt");
+            generation[0] = ReloadCoordinator.generation();
+            server.saveEverything(true, false, true);
+            // An unconfirmed container action cannot use the normal hot-reload checkpoint.
+            ReloadCoordinator.stop();
+            Folks.attach(server);
+            ReloadCoordinator.start();
+            var error = dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name, policy);
+            h.assertTrue(error.isEmpty(), "restore the isolated request policy: " + error);
+        });
         h.succeedWhen(() -> {
+            h.assertTrue(generation[0] >= 0 && WayfolkTests.reloaded(h, bot, generation[0]),
+                "the real ingredient withdrawal has not resumed after restarting the native runtime");
             var state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status or 'none'");
             if (state.equals("blocked")) h.fail(WayfolkTests.lua(name, "memory.get('requests')[1].error"));
             h.assertTrue(state.equals("done"), "the original request has not finished");
@@ -120,8 +155,9 @@ public class CraftDeliveryTests {
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1]
                 return r.actor=='%s' and r.recipient=='%s' and r.outputs[1].count==8 and r.outputs[1].delivered==8
-                  and memory.get('__transfer')==nil
+                  and memory.get('fixture_log_withdrawn').moved==1 and memory.get('__transfer')==nil
                 """.formatted(actor, actor))), "private receipt or custody did not follow the original request");
+            System.out.println("PASS ordinary unlabeled log withdrawal recovered after restarting the native runtime; exactly eight new sticks delivered to Stick Order");
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);
         });

@@ -3996,6 +3996,22 @@ function storage.matchingSupplies(supplies,pattern)
   return nativeIngredientOrder(supplies,names,me)
 end
 
+function storage.ordinaryWithdrawalGuard(source,view,item,take,connections,reservationStillHolds,eligible)
+  return function()
+    local current,why=inspectBlock(source.x,source.y,source.z)
+    if not current or not current.items then return false,why or 'the supply chest is unavailable' end
+    if current.block~=view.block or current.containerSlots~=view.containerSlots then
+      return false,'the supply chest changed'
+    end
+    local connection,why=storage.firstStockRead(connections,stockKey(source),current)
+    if connection==nil then return false,why end
+    if not reservationStillHolds() then return false,'another accepted material reservation changed' end
+    local slot=nativeConfirmedWithdrawalSlot(current.items,item,take)
+    if slot and (not eligible or eligible(slot)) then return true end
+    return false,'the ordinary supply stock changed'
+  end
+end
+
 -- Yielding: acquire ordinary material from actual loaded inventories. The
 -- task owns its transfer and determines the remaining quantity from receipt.
 function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies,eligible,declined)
@@ -4028,22 +4044,7 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
         end
         local withdrawals;withdrawals,keep=nativeOrdinaryWithdrawals(slots,item,deficit,keep)
         for _,take in ipairs(withdrawals) do
-          local function verify()
-            local current,why=inspectBlock(source.x,source.y,source.z)
-            if not current or not current.items then return false,why or 'the supply chest is unavailable' end
-            local peer,old=current.chestPeer,view.chestPeer
-            if (peer==nil)~=(old==nil) or peer and (peer.x~=old.x or peer.y~=old.y or peer.z~=old.z) then
-              return false,'the supply chest connection changed'
-            end
-            if not reservationStillHolds() then return false,'another accepted material reservation changed' end
-            for _,stack in ipairs(current.items) do
-              if stack.slot==take.slot and stack.item==item and stack.custom==false and
-                  stack.count>=(take.held or 0)+take.count and (not eligible or eligible(stack)) then
-                return true
-              end
-            end
-            return false,'the ordinary supply stock changed'
-          end
+          local verify=storage.ordinaryWithdrawalGuard(source,view,item,take,connections,reservationStillHolds,eligible)
           local remaining,why=move(source,take,verify)
           if remaining==nil then return nil,why end
           deficit=remaining

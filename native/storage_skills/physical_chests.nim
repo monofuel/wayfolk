@@ -79,6 +79,23 @@ proc luaOrdinaryChestRoom(L: PState): cint {.cdecl.} =
   L.pushRecord(ordinaryChestRoom(L.intField(1, "containerSlots").get(0), stacks, L.toString(2)))
   1
 
+proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
+  ## Return the same fresh stack record so a caller can also inspect tool metadata.
+  let item = L.toString(2)
+  let planned = OrdinaryWithdrawal(slot: L.intField(3, "slot").get(-1),
+    count: L.intField(3, "count").get(0), held: L.intField(3, "held").get(0))
+  var row = 1
+  while L.geti(1, row) == TTABLE:
+    let stack = OrdinaryStockSlot(item: L.textField(-1, "item"), slot: L.intField(-1, "slot").get(-2),
+      count: L.intField(-1, "count").get(0))
+    if L.provenFalse(-1, "custom") and confirmsWithdrawalSlot(stack, item, planned):
+      return 1
+    L.pop()
+    inc row
+  L.pop()
+  L.pushnil()
+  1
+
 proc counts(L: PState, index: cint): Table[string, int64] =
   ## Read exact item names and quantities from a transient stock or reserve table.
   L.pushnil()
@@ -175,6 +192,7 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeFirstStockRead", luaFirstStockRead)
   L.register("nativeJoinedChests", luaJoinedChests)
   L.register("nativeOrdinaryChestRoom", luaOrdinaryChestRoom)
+  L.register("nativeConfirmedWithdrawalSlot", luaConfirmedWithdrawalSlot)
   L.register("nativeAvailableStock", luaAvailableStock)
   L.register("nativeIngredientOrder", luaIngredientOrder)
   L.register("nativeSetIngredientSourceCount", luaSetIngredientSourceCount)
