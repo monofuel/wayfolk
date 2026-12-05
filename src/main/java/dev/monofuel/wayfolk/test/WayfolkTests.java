@@ -876,7 +876,9 @@ public class WayfolkTests {
             h.setBlock(pos, Blocks.CHEST);
             for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL)
                 h.setBlock(pos.relative(direction), Blocks.SNOW);
-            body.append(chestRegistration(h, categories[i], pos));
+            var at = h.absolutePos(pos);
+            body.append("storage.queueLabel('%s',{x=%d,y=%d,z=%d})\n"
+                .formatted(categories[i], at.getX(), at.getY(), at.getZ()));
         }
         body.append("assert(labelStorage({wood='oak'}))");
         String name = spawn(h, new BlockPos(7,1,6), jobPolicy("labels", body.toString()));
@@ -916,7 +918,9 @@ public class WayfolkTests {
         supplies.setItem(0,new ItemStack(Items.OAK_LOG,3));
         supplies.setItem(1,new ItemStack(Items.RAW_IRON,2));
         supplies.setItem(2,new ItemStack(Items.COMPASS));
-        String body=chestRegistration(h,"wood",new BlockPos(3,1,3))
+        var at = h.absolutePos(new BlockPos(3,1,3));
+        String body="storage.queueLabel('wood',{x=%d,y=%d,z=%d})\n"
+            .formatted(at.getX(), at.getY(), at.getZ())
             +"assert(memory.get('shared_storage')==nil); assert(assert(storage.loadedIngredients()).oak_log.count==3); assert(storage.smeltableStock()==2)\n"
             +"assert(labelStorage({wood='oak'})); assert(storage.fetch('wood','^oak_log$',2)); assert(storage.put('wood','^oak_log$',2)); return true";
         h.setBlock(6,1,6,Blocks.CHEST);
@@ -2785,8 +2789,12 @@ public class WayfolkTests {
         h.setBlock(5,1,7,door);
         h.setBlock(5,2,7,door.setValue(net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF,net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER));
         h.setBlock(8,1,6,Blocks.CHEST);
-        String name=spawn(h,new BlockPos(10,1,6),taskPolicy(
-            chestRegistration(h,"stone",new BlockPos(8,1,6))+"local ok,reason=labelStorage({wood='oak'}); if not ok then memory.set('failure',tostring(reason)..' at '..me.x..','..me.y..','..me.z); return false end; return true"));
+        var at = h.absolutePos(new BlockPos(8,1,6));
+        String name=spawn(h,new BlockPos(10,1,6),taskPolicy("""
+            local ok,reason=labelStorage({wood='oak'},{x=%d,y=%d,z=%d,category='stone'})
+            if not ok then memory.set('failure',tostring(reason)..' at '..me.x..','..me.y..','..me.z); return false end
+            return true
+            """.formatted(at.getX(), at.getY(), at.getZ())));
         FolkPlayer folk=Folks.get(name);
         Vec3 position=h.absoluteVec(new Vec3(10.499913,1,6.431497));
         folk.teleportTo(h.getLevel(),position.x,position.y,position.z,0,0);

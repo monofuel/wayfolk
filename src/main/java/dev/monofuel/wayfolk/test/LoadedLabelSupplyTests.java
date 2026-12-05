@@ -26,7 +26,9 @@ public class LoadedLabelSupplyTests {
         return WayfolkTests.normalPolicy("wait") + """
             jobs.register('label_source_fixture',function()
               local p=memory.get('label_target')
-              local ok,why=labelStorage({wood='%s'},p)
+              local house={wood='%s'}
+              local ok,why
+              if p.bulk then ok,why=labelStorage(house) else ok,why=labelStorage(house,p) end
               assert(ok,why)
               memory.set('label_source_done',true)
               return true
@@ -139,6 +141,50 @@ public class LoadedLabelSupplyTests {
                 && WayfolkTests.count(name, Items.BIRCH_PLANKS)==0 && WayfolkTests.count(name, Items.STICK)==0,
                 "the vanilla recipe inputs, finished label or two surplus signs did not reconcile");
             WayfolkTests.despawn(h,name);
+        });
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 2000, batch = "planned_label")
+    public static void bulkLabelsFollowPlannedFurnitureNotHistoricalStock(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var planned = new BlockPos(8, 1, 8);
+        var unrelated = new BlockPos(4, 1, 8);
+        h.setBlock(planned, Blocks.CHEST);
+        h.setBlock(unrelated, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, unrelated, "Family papers");
+        var unrelatedStock = (Container) h.getBlockEntity(unrelated);
+        var named = new ItemStack(Items.PAPER, 7);
+        named.setHoverName(Component.literal("Family correspondence"));
+        unrelatedStock.setItem(0, named.copy());
+        var at = h.absolutePos(planned);
+        var old = h.absolutePos(unrelated);
+        var name = WayfolkTests.spawn(h, new BlockPos(6, 1, 8), labelPolicy("oak"));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_SIGN, 2));
+        h.runAfterDelay(3, () -> h.assertTrue("true".equals(WayfolkTests.lua(name, """
+            local target={x=%d,y=%d,z=%d,item='chest',category='tools'}
+            local old={x=%d,y=%d,z=%d}
+            local current=settlement.get()
+            current.buildings.label_fixture={id='label_fixture',state='complete',furniture={target}}
+            memory.set('settlement',current)
+            memory.set('storage',{food={old}})
+            memory.set('label_target',{bulk=true})
+            return true
+            """.formatted(at.getX(), at.getY(), at.getZ(), old.getX(), old.getY(), old.getZ()))), "fixture initialization failed"));
+        h.succeedWhen(() -> {
+            var failure = WayfolkTests.lua(name, "memory.get('label_source_failure')");
+            if (!failure.equals("nil") && !failure.startsWith("error:")) h.fail(failure);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, "memory.get('label_source_done')")), "bulk labeling did not finish");
+            boolean plannedLabel = hasLabel(h, planned, "Tools");
+            boolean extraLabel = hasLabel(h, unrelated, "Food &");
+            h.assertTrue(plannedLabel && !extraLabel, "planned Tools label=" + plannedLabel
+                + ", extra Food label on unrelated chest=" + extraLabel);
+            h.assertTrue(hasLabel(h, unrelated, "Family papers") && ItemStack.matches(unrelatedStock.getItem(0), named)
+                && WayfolkTests.count(name, Items.OAK_SIGN) == 1, "the user's own label, stock or spent sign changed");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                return #memory.get('storage').food==1 and memory.get('storage').tools==nil
+                  and next(storage.labelQueue())==nil
+                """)), "the historical storage record was changed");
+            WayfolkTests.despawn(h, name);
         });
     }
 

@@ -768,45 +768,47 @@ end
 local function labelChest(category,chest,species,plans)
   local signItem=species.."_sign"
   local x,y,z=chest.x,chest.y,chest.z
-  if eyeDistance(x+0.5,y+0.5,z+0.5)>20 and not approachContainer(x,y,z) then
-    return false,"cannot reach the chest to inspect its label"
+  local current,why=inspectBlock(x,y,z)
+  if not current and approachContainer(x,y,z) then
+    current,why=inspectBlock(x,y,z)
   end
-  if chest.storageId then
-    local current,why=inspectBlock(x,y,z)
-    if not current then return false,why end
-    if current.storageId~=chest.storageId then return false,"the chest awaiting its label was replaced",true end
-  end
+  if not current then return false,why end
+  if current.block~="chest" then return false,"labeled chest is missing",true end
+  if chest.storageId and current.storageId~=chest.storageId then return false,"the chest awaiting its label was replaced",true end
+  chest.storageId=current.storageId
   local key=x..","..y..","..z
   local lines=labelLines(category)
+  local tried={}
   local blocked
   for _=1,2 do
     local site=Site.new()
     if not site:scan(x-2,y-2,z-2,x+2,y+2,z+2) then return false,"cannot survey chest label" end
     if site:get(x,y,z)~="chest" then return false,"labeled chest is missing",true end
-    local p=plans[key]
-    if not p then
-      local sides={{0,1,3},{-1,0,4},{0,-1,2},{1,0,5}}
-      table.sort(sides,function(a,b) return distanceTo(x+a[1],z+a[2])<distanceTo(x+b[1],z+b[2]) end)
-      for _,d in ipairs(sides) do
-        local sx,sz=x+d[1],z+d[2]
-        local block=site:get(sx,y,sz)
-        local usable=not block or block=="air" or block=="snow"
-        if block and block:match("_wall_sign$") then
-          local seen=inspectBlock(sx,y,sz)
-          usable=seen and (signMatches(seen,lines) or manualLabel(seen,category))
-        end
-        local standY=site:solid(sx,y-1,sz) and y or y-1
-        if usable and site:solid(sx,standY-1,sz) and passableName(site:get(sx,standY,sz) or "air") and
-            passableName(site:get(sx,standY+1,sz) or "air") then
-          p={x=sx,y=y,z=sz,dx=d[1],dz=d[2],face=d[3],standY=standY}
-          plans[key]=p
-          memory.set("storage_signs",plans)
-          break
-        end
+    local sides=nativeLabelStances(site.bounds,site.cells,chest,me)
+    local saved=plans[key]
+    if saved then
+      for i,side in ipairs(sides) do
+        if side.face==saved.face then table.insert(sides,1,table.remove(sides,i));break end
       end
     end
-    if not p then return false,"no accessible chest side for a label",true end
-    if not goTo(p.x+0.5,p.z+0.5,0.2,600,nil,p.standY) then return false,"cannot reach chest label",true end
+    local p
+    for _,side in ipairs(sides) do
+      local block=site:get(side.x,y,side.z)
+      local usable=true
+      if block and block:match("_wall_sign$") then
+        local seen=inspectBlock(side.x,y,side.z)
+        usable=seen and seen.facing==side.facing and
+          (signMatches(seen,lines) or manualLabel(seen,category) or saved and saved.face==side.face and signText(seen)=="")
+      end
+      if not tried[side.face] and usable and goTo(side.x+0.5,side.z+0.5,0.2,600,nil,side.standY) then
+        p=side
+        plans[key]=p
+        memory.set("storage_signs",plans)
+        break
+      end
+    end
+    if not p then return false,blocked or "no accessible chest side for a label",true end
+    tried[p.face]=true
     local seen,reason=inspectBlock(p.x,p.y,p.z)
     if not seen then return false,reason end
     if seen.block=="snow" then
@@ -824,6 +826,11 @@ local function labelChest(category,chest,species,plans)
         local supplied,why=storage.prepareWorkshopSigns(signItem,1)
         if not supplied then return false,why end
         if not goTo(p.x+0.5,p.z+0.5,0.2,600,nil,p.standY) then return false,"cannot return to chest label",true end
+        local target,why=inspectBlock(x,y,z)
+        if not target then return false,why end
+        if target.block~="chest" or target.storageId~=chest.storageId then
+          return false,"the chest awaiting its label was replaced",true
+        end
         local slot,why=goalSkills.plainSlot(signItem)
         if not slot then return false,why end
         jobs.intent({kind="chest side sign",x=p.x,y=p.y,z=p.z})
@@ -844,8 +851,12 @@ local function labelChest(category,chest,species,plans)
         sneak(true);selectSlot(slot);use();coroutine.yield();sneak(false)
         seen=inspectBlock(p.x,p.y,p.z)
         jobs.intent(nil)
-        if not seen or seen.block~=species.."_wall_sign" then return false,"side sign placement was not confirmed",true end
+        if not seen or seen.block~=species.."_wall_sign" or seen.facing~=p.facing then
+          return false,"side sign placement was not confirmed",true
+        end
       end
+    elseif seen.facing~=p.facing then
+      blocked="the sign is attached to a different block"
     end
     if not blocked and not signMatches(seen,lines) and not manualLabel(seen,category) then
       if signText(seen)~="" then blocked="chest label was changed by a player"
@@ -883,28 +894,31 @@ function labelStorage(house,only)
   local species=(house or {}).wood or "oak"
   local plans=memory.get("storage_signs") or {}
   local failed
-  for _,category in ipairs(storage.categories) do
-    local chests,seen={},{}
-    if only then
-      if category==only.category then chests[1]=only end
-    else
-      for _,chest in ipairs(storage.chests(category)) do
-        local key=chest.x..","..chest.y..","..chest.z
-        local pending=queue[key]
-        chests[#chests+1]=pending and pending.category==category and pending or chest
-        seen[key]=true
-      end
-      for key,chest in pairs(queue) do
-        if chest.category==category and not seen[key] then chests[#chests+1]=chest end
+  local targets={}
+  if only then
+    targets[only.x..","..only.y..","..only.z]=only
+  else
+    for _,entry in pairs(settlement.get().buildings) do
+      for _,cell in ipairs(entry.furniture or {}) do
+        if cell.item=="chest" and cell.category then targets[cell.x..","..cell.y..","..cell.z]=cell end
       end
     end
-    for _,chest in ipairs(chests) do
-      local ok,reason,local_=labelChest(category,chest,species,plans)
-      if ok then labelDone(chest)
-      else
-        storage.queueLabel(category,chest,reason)
-        if not local_ then return false,reason end
-        failed=failed or reason
+    for key,chest in pairs(queue) do targets[key]=chest end
+  end
+  local keys={}
+  for key in pairs(targets) do keys[#keys+1]=key end
+  table.sort(keys)
+  for _,category in ipairs(storage.categories) do
+    for _,key in ipairs(keys) do
+      local chest=targets[key]
+      if chest.category==category then
+        local ok,reason,local_=labelChest(category,chest,species,plans)
+        if ok then labelDone(chest)
+        else
+          storage.queueLabel(category,chest,reason)
+          if not local_ then return false,reason end
+          failed=failed or reason
+        end
       end
     end
   end
@@ -932,7 +946,7 @@ local function surveyBlocked(category,reason)
 end
 
 -- Managed cells a new chest must never take, even while their block is
--- missing: building furniture, stations, the Drop Off and managed storage.
+-- missing: planned building furniture, stations and the Drop Off.
 -- Values name the expected block.
 local function storageReservedCells()
   local cells={}
@@ -945,9 +959,6 @@ local function storageReservedCells()
   if dropOff then
     add(dropOff,"chest")
     if dropOff.x2 then add({x=dropOff.x2,y=dropOff.y,z=dropOff.z},"chest") end
-  end
-  for _,category in ipairs(storage.categories) do
-    for _,chest in ipairs(storage.chests(category)) do add(chest,"chest") end
   end
   return cells
 end
@@ -4413,8 +4424,7 @@ local function baselineFor(entry)
   return nil, baseline ~= nil
 end
 
--- Registered furniture spots of a building: its recorded furniture, the
--- labeled chests and the remembered stations standing inside it.
+-- A building's planned furniture and its recorded stations.
 local function buildingFurniture(entry)
   local plan = entry.plan
   local furniture, known = {}, {}
@@ -4423,13 +4433,6 @@ local function buildingFurniture(entry)
     if not known[key] then furniture[#furniture + 1] = cell; known[key] = true end
   end
   for _, cell in ipairs(entry.furniture or {}) do add(cell) end
-  for _, category in ipairs(storage.categories) do
-    for _, chest in ipairs(storage.chests(category)) do
-      if chest.y == plan.floorY + 1 and inside(plan, chest.x, chest.z) then
-        add({x = chest.x, y = chest.y, z = chest.z, item = "chest", category = category})
-      end
-    end
-  end
   for _, kind in ipairs({"crafting_table", "furnace"}) do
     local cell = memory.get(kind)
     if cell and cell.y == plan.floorY + 1 and inside(plan, cell.x, cell.z) then add({x = cell.x, y = cell.y, z = cell.z, item = kind}) end
@@ -4858,6 +4861,8 @@ function settlement.maintain(id)
         if cell.item == "chest" then
           memory.set("storage_labeled", nil)
           if cell.category then
+            cell.storageId=seen.storageId
+            saveBuilding(entry)
             local labeled,why=labelStorage({wood=plan.planks:gsub("_planks$","")},cell)
             if not labeled then log("maintenance: chest is usable; its queued label waits: " .. tostring(why)) end
           end
