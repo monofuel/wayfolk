@@ -129,6 +129,14 @@ return partial==nil and #complete==4 and complete[1].x==0 and complete[1].z==0
 local cells=treeHarvest.dropFootprint(7.95,1.91)
 return #cells==4 and cells[1].x==7 and cells[1].z==1 and cells[4].x==8 and cells[4].z==2
 """) == "true", "log collision box must include bordering support columns"
+  doAssert lua("""
+local tree={x=7,y=64,z=1,top=70}
+local drops={{x=7.95,y=69,z=1.91,item='oak_log'},{x=7,y=65,z=1,item='oak_log'},
+  {x=7,y=69,z=1,item='birch_log'},{x=13,y=69,z=1,item='oak_log'}}
+local cells=nativeCanopySupports(tree,'oak_log',64,drops,true)
+return #cells==4 and cells[1].x==7 and cells[1].y==68 and cells[1].z==1
+  and cells[4].x==8 and cells[4].z==2 and #nativeCanopySupports(tree,'oak_log',64,drops,false)==0
+""") == "true", "inspect only actual matching elevated drops close to the selected crown"
   discard lua("""
 pilotGoal=function(key) captured=key;return true end
 inspectBlock=function() return {block='stone'} end

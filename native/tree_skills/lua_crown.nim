@@ -4,7 +4,7 @@ import
   std/options,
   ../[lua53, lua_fields, lua_values, tree_skills],
   ../terrain_skills/lua_box,
-  crown
+  ./[canopy_pickup, crown]
 
 proc cellAt*(L: PState, idx: cint): TreeCell =
   ## Read the coordinates of a game block observation.
@@ -95,6 +95,27 @@ proc luaRemainingTrunk(L: PState): cint {.cdecl.} =
     L.seti(-2, index + 1)
   1
 
+proc luaDropFootprint(L: PState): cint {.cdecl.} =
+  ## Expose the interaction footprint used by the tree pickup search.
+  L.pushRecord(dropFootprint(L.toNumber(1), L.toNumber(2)))
+  1
+
+proc luaCanopySupports(L: PState): cint {.cdecl.} =
+  ## Project actual observed drops onto possible support blocks for either adapter.
+  var drops: seq[TreeDrop]
+  let complete = L.toBool(5)
+  if complete:
+    var i = 1
+    while L.geti(4, i) == TTABLE:
+      let index = L.absIndex(-1)
+      drops.add TreeDrop(x: L.numberField(index, "x"), y: L.numberField(index, "y"),
+        z: L.numberField(index, "z"), item: L.textField(index, "item"))
+      L.pop()
+      inc i
+    L.pop()
+  L.pushRecord(canopySupports(L.recordedCrown(1), L.toString(2), L.toNumber(3), drops, complete))
+  1
+
 proc registerCrown*(L: PState) =
   ## Expose the same measured trunk profile and cut scope to both actor adapters.
   L.register("nativeTreeProfile", luaTreeProfile)
@@ -103,3 +124,5 @@ proc registerCrown*(L: PState) =
   L.register("nativeTrunkCells", luaTrunkCells)
   L.register("nativeTrunkBounds", luaTrunkBounds)
   L.register("nativeRemainingTrunk", luaRemainingTrunk)
+  L.register("nativeTreeDropFootprint", luaDropFootprint)
+  L.register("nativeCanopySupports", luaCanopySupports)

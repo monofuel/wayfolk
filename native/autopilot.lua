@@ -332,36 +332,18 @@ safeHarvestSlot=function(kind)
   return nativeHarvestSlot(view.items,kind or 'axe')
 end
 
--- Loot can land on the leaves after the last trunk log is gone. Confirm a
--- nearby dropped log and its exact support before clearing that support.
-local function canopySupport(tree,item)
-  if not dropsComplete then return nil end
-  for _,drop in ipairs(drops) do
-    local y=math.floor(drop.y-.05)
-    if drop.item==item and drop.y>me.y+2.5 and y>=tree.y+2 and y<=tree.top+2 then
-      for _,cell in ipairs(treeHarvest.dropFootprint(drop.x,drop.z)) do
-        if treeHarvest.nearRoots(tree,cell.x,cell.z,3) then
-          local seen=inspectBlock(cell.x,y,cell.z)
-          local candidate=seen and {x=cell.x,y=y,z=cell.z,block=seen.block}
-          if candidate and treeHarvest.crownLeaf(tree,item,candidate) then return candidate end
-        end
-      end
-    end
-  end
-end
-
 local function collectTreeBatch(r,tree,item)
   local ok,why=cleanPillar(r)
   if not ok then return nil,why end
   phase(r,'working','Collecting the logs from the finished trunk.')
   waitTicks(12)
   for _=1,8 do
-    local support=canopySupport(tree,item)
+    local support=treeHarvest.canopySupport(tree,item)
     if not support then break end
     -- Stand directly below the drop. A diagonal ray through a thick crown
     -- can keep clipping other leaf columns without ever opening this one.
     if not goTo(support.x+.5,support.z+.5,.22,140) then break end
-    local fresh=canopySupport(tree,item)
+    local fresh=treeHarvest.canopySupport(tree,item)
     if not fresh then break end
     if fresh.x~=support.x or fresh.y~=support.y or fresh.z~=support.z then goto nextDrop end
     local lift=treeHarvest.lift(support,me,support.y,MAX_TREE_LIFT)
@@ -375,18 +357,7 @@ local function collectTreeBatch(r,tree,item)
     end
     local slot=safeHarvestSlot()
     if slot then selectSlot(slot);waitTicks(1) end
-    local cleared=false
-    if slot then
-      for _=1,5 do
-        local hit,aim=treeHarvest.aim(support,function(ray)
-          return ray.x==support.x and ray.z==support.z and ray.y<=support.y and treeHarvest.crownLeaf(tree,item,ray)
-        end)
-        if not hit then break end
-        local hitY=hit.y
-        if not mineAt(hit.x,hitY,hit.z,100,hit.block,nil,aim) then break end
-        if hitY==support.y then cleared=true;break end
-      end
-    end
+    local cleared=slot and treeHarvest.clearDropSupport(tree,item,support)
     ok,why=cleanPillar(r)
     if not ok then return nil,why end
     if not cleared then break end

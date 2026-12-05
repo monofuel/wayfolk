@@ -1165,16 +1165,54 @@ function treeHarvest.cleanScaffold()
   return true
 end
 
--- Vanilla ItemEntity collision width is 0.25 blocks. A log resting with
--- its center above air can still overlap a leaf in the next column.
-function treeHarvest.dropFootprint(x,z)
-  local cells={}
-  for bx=math.floor(x-.125),math.floor(x+.125) do
-    for bz=math.floor(z-.125),math.floor(z+.125) do
-      cells[#cells+1]={x=bx,z=bz}
+treeHarvest.dropFootprint=nativeTreeDropFootprint
+
+function treeHarvest.canopySupport(tree,item)
+  for _,cell in ipairs(nativeCanopySupports(tree,item,me.y,drops,dropsComplete==true)) do
+    local seen=inspectBlock(cell.x,cell.y,cell.z)
+    if seen then
+      cell.block=seen.block
+      if treeHarvest.crownLeaf(tree,item,cell) then return cell end
     end
   end
-  return cells
+end
+
+function treeHarvest.clearDropSupport(tree,item,support,beforeSwing)
+  for _=1,5 do
+    local hit,aim=treeHarvest.aim(support,function(ray)
+      return ray.x==support.x and ray.z==support.z and ray.y<=support.y and treeHarvest.crownLeaf(tree,item,ray)
+    end)
+    if not hit then return false,"cannot see the leaf holding the dropped log" end
+    local hitY=hit.y
+    local cut,why=mineAt(hit.x,hit.y,hit.z,100,hit.block,nil,aim,beforeSwing)
+    if not cut then return false,why end
+    if hitY==support.y then return true end
+  end
+  return false,"cannot clear the observed leaf column holding the dropped log"
+end
+
+function treeHarvest.companionCanopyPickup(tree)
+  local item=tree.species.."_log"
+  if #nativeCanopySupports(tree,item,me.y,drops,dropsComplete==true)==0 then return true end
+  waitTicks(12)
+  for _=1,8 do
+    local support=treeHarvest.canopySupport(tree,item)
+    if not support then return true end
+    if not goTo(support.x+.5,support.z+.5,.22,140) then
+      return false,"the leaf holding the dropped log has no supported approach"
+    end
+    local fresh=treeHarvest.canopySupport(tree,item)
+    if not fresh then return true end
+    if fresh.x==support.x and fresh.y==support.y and fresh.z==support.z then
+      local hand,why=holdTreeHand()
+      if not hand then return false,why end
+      local clear,blocked=treeHarvest.clearDropSupport(tree,item,support,hand)
+      if not clear then return false,blocked end
+      waitTicks(10)
+    end
+  end
+  if treeHarvest.canopySupport(tree,item) then return false,"a log is still caught in the selected crown" end
+  return true
 end
 
 -- Hotbar slot (0-8) holding an item matching pattern, or nil.

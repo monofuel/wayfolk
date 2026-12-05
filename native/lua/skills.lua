@@ -848,7 +848,7 @@ function chopTree(x, y, z, tree)
   local climbed = 0
   local placed = {}
   local pits = {}
-  local blocker
+  local blocker,trunkClear
   for _ = 1, 40 do
     local logs
     if tree then
@@ -857,7 +857,7 @@ function chopTree(x, y, z, tree)
     else
       logs = columnLogs(x, y, z, placed)
     end
-    if #logs == 0 then break end
+    if #logs == 0 then trunkClear=true;break end
     local broke, above = 0, 0
     for _, b in ipairs(logs) do
       if eyeDistance(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= REACH then
@@ -892,6 +892,13 @@ function chopTree(x, y, z, tree)
     if not ok then return countItem("_log$")-before,why,true end
   end
   if climbed > 0 then pillarDown(placed) end
+  if tree and trunkClear then
+    local recovered,why=treeHarvest.companionCanopyPickup(tree)
+    if not recovered then
+      if #pits > 0 then refillPits(pits) end
+      return countItem("_log$")-before,why,true
+    end
+  end
   -- Walking to one part of the drop cloud must not exclude the opposite part.
   local pickupOrigin={x=x+0.5,z=z+0.5}
   collectDrops(4,nil,nil,pickupOrigin)
