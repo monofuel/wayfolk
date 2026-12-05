@@ -7,7 +7,7 @@ import
   crafting_skills/[chain_planner, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/lua_approaches,
   navigation/[passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime, structure_skills/lua_building,
-  observations/queries, storage_skills/[drop_off, lua_chest_places, lua_supply, physical_chests],
+  observations/queries, storage_skills/[drop_off, lua_chest_places, lua_expansion, lua_supply, physical_chests],
   survival_skills/[lua_supplies, lua_survival],
   terrain_skills/lua_box, trade_skills/lua_funds, tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
   upkeep/[lua_admission, lua_outcome]
@@ -940,6 +940,7 @@ proc registerGameSkills*(L: PState) =
   L.registerSurvival()
   L.registerSurvivalSupplies()
   L.registerChestPlaces()
+  L.registerChestExpansion()
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
   L.register("nativeTorchBatches", luaTorchBatches)

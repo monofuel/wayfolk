@@ -955,7 +955,6 @@ end
 
 local STORAGE_SURVEY_COOLDOWN=6000
 local STORAGE_SITE_ATTEMPTS=3
-local STORAGE_SIDES={{1,0},{-1,0},{0,1},{0,-1}}
 
 -- True while a failed capacity survey for the category is cooling down.
 function storage.surveyCooling(category)
@@ -988,40 +987,6 @@ local function storageReservedCells()
     for _,chest in ipairs(storage.chests(category)) do add(chest,"chest") end
   end
   return cells
-end
-
-local function openStorageCell(site,p,reserved,x,y,z)
-  return x>p.x0 and x<p.x1 and z>p.z0 and z<p.z1 and not reserved[x..","..y..","..z] and
-    not site:get(x,y,z) and not site:get(x,y+1,z) and site:solid(x,y-1,z)
-end
-
--- Checks a chest cell inside building plan p against the scanned site.
--- Preserve standing/furniture access and refuse horizontally joining chests.
-local function storageSiteCheck(site,p,reserved,x,y,z,floor,prefer,groundY)
-  local here=site:get(x,y,z)
-  if here and here~="snow" then return nil,"new storage site is occupied" end
-  if reserved[x..","..y..","..z] then return nil,"new storage site belongs to managed furniture" end
-  if site:get(x,y+1,z) then return nil,"new chest needs clear space above" end
-  if not site:solid(x,y-1,z) or (floor and site:get(x,y-1,z)~=floor) then return nil,"new storage floor changed" end
-  local stand
-  groundY=groundY or y
-  for _,d in ipairs(STORAGE_SIDES) do
-    local nx,nz=x+d[1],z+d[2]
-    local block,managed=site:get(nx,y,nz),reserved[nx..","..y..","..nz]
-    if block=="chest" or block=="trapped_chest" or managed=="chest" then return nil,"new chest would join neighbouring storage" end
-    if managed then
-      local access=false
-      for _,e in ipairs(STORAGE_SIDES) do
-        local ax,az=nx+e[1],nz+e[2]
-        if not (ax==x and az==z) and openStorageCell(site,p,reserved,ax,y,az) then access=true end
-      end
-      if not access then return nil,"new chest would block access to managed furniture" end
-    elseif openStorageCell(site,p,reserved,nx,groundY,nz) then
-      if not stand or (prefer and nx==prefer.x and nz==prefer.z) then stand={x=nx,y=groundY,z=nz} end
-    end
-  end
-  if not stand then return nil,"new storage site has no clear standing space" end
-  return stand
 end
 
 local function releaseStorageSite(pending,reason)
@@ -1128,29 +1093,13 @@ local function planStorageSite(category,chests)
     if goTo(ix+0.5,iz+0.5,0.3,600,nil,entry.entrance.y) then
       local site=Site.new()
       if site:scan(p.x0,p.floorY,p.z0,p.x1,p.floorY+3,p.z1) then
-        local cells={}
-        for x=p.x0+1,p.x1-1 do for z=p.z0+1,p.z1-1 do
-          if (x==p.x0+1 or x==p.x1-1 or z==p.z0+1 or z==p.z1-1) and
-              x~=p.doorX and z~=p.doorZ then cells[#cells+1]={x=x,z=z,y=p.floorY+1} end
-        end end
-        -- One upper tier over registered single chests preserves floor space.
-        for _,chest in ipairs(chests) do
-          if chest.y==p.floorY+1 and inside(p,chest.x,chest.z) and chest.x~=p.doorX and chest.z~=p.doorZ then
-            cells[#cells+1]={x=chest.x,y=chest.y+1,z=chest.z,raised=true}
-          end
-        end
-        table.sort(cells,function(a,b)
-          if (a.raised or false)~=(b.raised or false) then return not a.raised end
-          return distanceTo(a.x,a.z)<distanceTo(b.x,b.z)
-        end)
-        for _,cell in ipairs(cells) do
+        for _,candidate in ipairs(nativeStorageExpansionSites(site.cells,p,reserved,chests,me)) do
+          local cell=candidate.cell
           local x,y,z=cell.x,cell.y,cell.z
-          local lower=cell.raised and inspectBlock(x,y-1,z)
-          local eligible=not cell.raised or lower and lower.block=="chest" and lower.containerSlots==27 and lower.items
-          local stand=eligible and storageSiteCheck(site,p,reserved,x,y,z,cell.raised and "chest",nil,cell.raised and y-1)
-          if stand then
-            local pending={schema=1,category=category,building=entry.id,x=x,y=y,z=z,stand=stand,
-              floor=site:get(x,y-1,z),raised=cell.raised,phase="planned",labelsComplete=memory.get("storage_labeled")}
+          local lower=candidate.raised and inspectBlock(x,y-1,z)
+          if not candidate.raised or lower and lower.block=="chest" and lower.containerSlots==27 and lower.items then
+            local pending={schema=1,category=category,building=entry.id,x=x,y=y,z=z,stand=candidate.stand,
+              floor=candidate.floor,raised=candidate.raised or nil,phase="planned",labelsComplete=memory.get("storage_labeled")}
             if group and group~="unhoused" and storage.capacityPoolGroup(category,entry.id)~=group then pending.overflowFrom=group end
             memory.set("storage_expansion",pending)
             surveyBlocked(category,nil)
@@ -1251,7 +1200,8 @@ function storage.expand(category,replanned)
     if not site:scan(pending.x-2,pending.raised and pending.y-2 or pending.y-1,pending.z-2,pending.x+2,pending.y+2,pending.z+2) then
       return nil,"cannot recheck storage site"
     end
-    local stand,why=storageSiteCheck(site,plan,storageReservedCells(),pending.x,pending.y,pending.z,pending.floor,prefer,pending.raised and pending.y-1)
+    local stand,why=nativeStorageExpansionStance(site.cells,plan,storageReservedCells(),pending,
+      pending.floor,prefer,pending.raised and pending.y-1 or pending.y)
     if not stand then return nil,why,true end
     return site,stand
   end
