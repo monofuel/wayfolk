@@ -31,6 +31,15 @@ type
     schema*: int
     id*, kind*, phase*: string
 
+  JobCustody* = object
+    id*, kind*: string
+    pending*, transfer*: bool
+    cancelledTrade*, tradeComplete*, tradePending*, holding*: bool
+    acquired*, stored*: Option[int]
+
+  JobConclusion* = object
+    success*, clearJob*: bool
+
 const QueueCapacity = 8
 
 proc terminalRequest(status: string): bool =
@@ -116,3 +125,11 @@ proc startingJob*(actor, kind: string, tick: int64): StartingJob =
 proc jobCanYield*(grounded, pending: bool): bool =
   ## A pending physical effect must settle before a normal control handoff.
   grounded and not pending
+
+proc jobConclusion*(ok, returnedFalse, durable: bool, id, kind: string, saved: JobCustody): JobConclusion =
+  ## A completed coroutine may retire only its own checkpoint. A cancelled trade still owns unsettled stock.
+  result.success = ok and not returnedFalse
+  if not durable or id == "" or saved.id != id or saved.kind != kind: return
+  result.clearJob = result.success or (kind == "trade" and saved.cancelledTrade and saved.tradeComplete and
+    saved.acquired.isSome and saved.acquired == saved.stored and not saved.tradePending and
+    not saved.holding and not saved.pending and not saved.transfer)

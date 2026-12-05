@@ -31,7 +31,7 @@ w.write(folkSlot(0)+FolkPosX,0.5)
 w.write(folkSlot(0)+FolkPosY,65.0)
 w.write(folkSlot(0)+FolkPosZ,0.5)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
-policy.start("")
+policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"))
 addFolk("Probe",7)
 step()
 const GamePolicy = staticRead("../lua/policy.lua")
@@ -149,5 +149,34 @@ return r.status=='blocked' and r.failures==1 and r.retryAt-r.blockedAt==1200
   and n.id==43 and n.message:find('2 chests',1,true)~=nil
   and memory.get('fixture_notice_count')==1
 """)=="true", "unexpected failure lost its output, cleanup, owner notice or retry"
+discard lua("""
+tasks.cancel()
+memory.set('__job',nil)
+jobs.register('outgoing_fixture',function()
+  local replacement=nativeStartJob(nil,'replacement_fixture',{id=44,recipient='other-owner'},me.name,tick+1)
+  replacement.progress={retained=3}
+  memory.set('__job',replacement)
+  return true
+end)
+jobs.start('outgoing_fixture',{id=43})
+""")
+step()
+doAssert lua("""
+local retained=memory.get('__job')
+return retained and retained.kind=='replacement_fixture' and retained.payload.id==44
+  and retained.payload.recipient=='other-owner' and retained.progress.retained==3
+""")=="true", "finishing the old task erased the separately retained checkpoint"
+discard lua("""
+local task={job=true,name='trade',jobId='Probe:9'}
+local record={id='Probe:9',kind='trade',plan={trade={cancelled=true,complete=true,acquired=3,stored=3}}}
+local result=nativeJobConclusion(true,false,task,record,nil)
+assert(not result.success and result.clearJob)
+assert(not nativeJobConclusion(true,false,task,record,{count=1}).clearJob)
+record.plan.trade.holding={count=1}
+assert(not nativeJobConclusion(true,false,task,record,nil).clearJob)
+record.plan.trade.holding=nil
+record.plan.trade.acquired,record.plan.trade.stored=nil,nil
+assert(not nativeJobConclusion(true,false,task,record,nil).clearJob)
+""")
 policy.shutdown()
 echo "Completed-domain checkpoint ",resultKind," passed; no physical/world completion claim."

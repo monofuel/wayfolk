@@ -557,18 +557,11 @@ function tasks.step()
       current = nil
       status("")
     end
-    local success = ok and result ~= false
-    if c.job and success then memory.set("__job", nil) end
-    local ended=jobRecord()
-    if c.job and not success and ended and ended.id==c.jobId and ended.kind=='trade' then
-      local s=(ended.plan or {}).trade
-      -- Retire a cancelled, fully settled trade without reporting goal success.
-      if s and s.cancelled and s.complete and s.stored==s.acquired and not s.pending and
-          (not s.holding or s.holding.count==0) and not ended.pending and not memory.get('__transfer') then memory.set('__job',nil) end
-    end
-    log("task " .. (success and "done" or "failed") .. ": " .. c.name ..
+    local conclusion=nativeJobConclusion(ok,result,c,jobRecord(),memory.get("__transfer"))
+    if conclusion.clearJob then memory.set("__job",nil) end
+    log("task " .. (conclusion.success and "done" or "failed") .. ": " .. c.name ..
       ((not ok) and (": " .. tostring(result)) or ""))
-    if on_task_done then on_task_done(c.name, success, result, c.payload) end
+    if on_task_done then on_task_done(c.name, conclusion.success, result, c.payload) end
   end
 end
 

@@ -82,9 +82,42 @@ proc luaJobCanYield(L: PState): cint {.cdecl.} =
   L.pushbool(jobCanYield(L.toBool(2), L.toBool(-1)))
   1
 
+proc fieldPresent(L: PState, index: cint, key: cstring): bool =
+  discard L.getfield(index, key)
+  result = L.toBool(-1)
+  L.pop()
+
+proc readJobCustody(L: PState, index: cint, transfer: bool): JobCustody =
+  if L.kind(index) != TTABLE: return
+  result = JobCustody(id: L.textField(index, "id"), kind: L.textField(index, "kind"),
+    pending: L.fieldPresent(index, "pending"), transfer: transfer)
+  if result.kind != "trade": return
+  if L.getfield(index, "plan") == TTABLE:
+    if L.getfield(-1, "trade") == TTABLE:
+      let row = L.gettop()
+      result.cancelledTrade = L.boolField(row, "cancelled")
+      result.tradeComplete = L.boolField(row, "complete")
+      result.tradePending = L.fieldPresent(row, "pending")
+      result.acquired = L.intField(row, "acquired")
+      result.stored = L.intField(row, "stored")
+      if L.getfield(row, "holding") == TTABLE:
+        result.holding = L.intField(-1, "count") != some(0)
+      else:
+        result.holding = L.toBool(-1)
+      L.pop()
+    L.pop()
+  L.pop()
+
+proc luaJobConclusion(L: PState): cint {.cdecl.} =
+  let returnedFalse = L.kind(2) == TBOOLEAN and not L.toBool(2)
+  L.pushRecord(jobConclusion(L.toBool(1), returnedFalse, L.boolField(3, "job"),
+    L.textField(3, "jobId"), L.textField(3, "name"), L.readJobCustody(4, L.toBool(5))))
+  1
+
 proc registerJobCheckpoints*(L: PState) =
   ## Support the shared actor task runner without moving game inputs into the journal.
   L.register("nativeStartJob", luaStartJob)
   L.register("nativeUpdateJobPlan", luaUpdateJobPlan)
   L.register("nativeUpdateJobCheckpoint", luaUpdateJobCheckpoint)
   L.register("nativeJobCanYield", luaJobCanYield)
+  L.register("nativeJobConclusion", luaJobConclusion)
