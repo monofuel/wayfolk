@@ -1,20 +1,22 @@
 ## Adapt the observed road survey to one two-wide route comparison.
 
 import
-  std/[options, tables],
+  std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../terrain_skills/lua_box,
-  ./[road_records, wide_roads]
+  ./[road_records, road_traversal, wide_roads]
+
+proc readRoadSteps(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
+  if L.kind(index) != TTABLE: return
+  for tile in tiles.mitems:
+    if L.boolField(index, tile.positionKey().cstring): tile.double = some(true)
 
 proc luaRoadTiles(L: PState): cint {.cdecl.} =
   ## Expose saved positions and confirmed slab steps without changing the saved format.
   let fallback = if L.kind(1) == TSTRING: some(L.toString(1)) else: none(string)
   try:
     var tiles = readRoadTiles([L.toString(2), L.toString(3), L.toString(4)], fallback)
-    if L.kind(5) == TTABLE:
-      for tile in tiles.mitems:
-        let key = tile.positionKey()
-        if L.boolField(5, key.cstring): tile.double = some(true)
+    L.readRoadSteps(5, tiles)
     L.pushRecord(tiles)
     1
   except ValueError as failure:
@@ -25,6 +27,52 @@ proc luaRoadTiles(L: PState): cint {.cdecl.} =
 proc roadPosition(L: PState, index: cint): RouteCell =
   ## Decode the exact retained road or observed floor position.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc recordedRoad(L: PState, value: cint): seq[SavedRoadTile] =
+  let
+    index = L.absIndex(value)
+    material = L.optionalTextField(index, "block")
+  result = readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"),
+    L.textField(index, "retained")], material)
+  discard L.getfield(index, "steps")
+  L.readRoadSteps(L.absIndex(-1), result)
+  L.pop()
+
+proc otherRoads(L: PState, index: cint, id: string): seq[SavedRoadTile] =
+  if L.kind(index) != TTABLE: return
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-1) == TTABLE and L.textField(-1, "id") != id:
+      result.add L.recordedRoad(-1)
+    L.pop()
+
+proc luaPlanRoadSteps(L: PState): cint {.cdecl.} =
+  L.pushRecord(planRoadSteps(L.recordedRoad(1), L.otherRoads(2, L.textField(1, "id"))))
+  1
+
+proc luaProtectedRoadSteps(L: PState): cint {.cdecl.} =
+  let keys = protectedRoadSteps(L.otherRoads(2, L.toString(1)))
+  L.createtable(0, keys.len.cint)
+  for key in keys:
+    L.pushbool(true)
+    L.setfield(-2, key.cstring)
+  1
+
+proc luaRoadWalkCells(L: PState): cint {.cdecl.} =
+  let centres = readRoadTiles([L.textField(1, "route")], L.optionalTextField(1, "block"))
+  discard L.getfield(1, "offset")
+  let (dx, dz) = (L.intField(-1, "x").get(), L.intField(-1, "z").get())
+  L.pop()
+  L.pushRecord(roadWalkCells(centres, L.recordedRoad(1), dx, dz))
+  1
+
+proc luaRoadWalkingHeight(L: PState): cint {.cdecl.} =
+  if L.kind(1) != TTABLE or L.kind(2) != TTABLE: return 0
+  let tile = SavedRoadTile(y: L.intField(1, "y").get(), `block`: L.textField(1, "block"),
+    double: some(L.boolField(1, "double")))
+  L.pushRecord(roadWalkingHeight(tile, L.textField(2, "block"), L.textField(2, "slabType"),
+    L.boolField(2, "waterlogged")))
+  1
 
 proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
   ## Compare one orientation between observations or cooperative yields.
@@ -59,3 +107,7 @@ proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
+  L.register("nativePlanRoadSteps", luaPlanRoadSteps)
+  L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)
+  L.register("nativeRoadWalkCells", luaRoadWalkCells)
+  L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)

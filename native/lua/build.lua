@@ -3038,39 +3038,19 @@ function settlement.buildRoad(destination,repairNetwork)
     saveRoad(road)
   end
   if not road.stepsPlanned and road.state~="complete" then
-    local shared,byPosition={},{}
+    local plan=nativePlanRoadSteps(road,settlement.get().roads)
     road.steps=road.steps or {}
-    for _,other in pairs(settlement.get().roads) do if other.id~=road.id then
-      for _,node in ipairs(roadNodes(other)) do
-        local key=node.x..","..node.y..","..node.z
-        shared[key]=true
-        if node.double then road.steps[key]=true end
-      end
-    end end
-    local nodes=roadNodes(road)
-    for _,node in ipairs(nodes) do byPosition[node.x..","..node.z]=node end
-    for _,node in ipairs(nodes) do if node.block:match("_slab$") then
-      for _,d in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-        local next=byPosition[(node.x+d[1])..","..(node.z+d[2])]
-        if next and next.y==node.y+1 and not node.double then
-          local key=node.x..","..node.y..","..node.z
-          if shared[key] then
-            road.widthPlan=nil
-            saveRoad(road)
-            return false,"replanning the height change to preserve the shared road surface"
-          end
-          road.steps[key]=true
-        end
-      end
-    end end
+    for _,key in ipairs(plan.steps) do road.steps[key]=true end
+    if plan.replan then
+      road.widthPlan=nil
+      saveRoad(road)
+      return false,"replanning the height change to preserve the shared road surface"
+    end
     road.stepsPlanned=true
     saveRoad(road)
   end
   local nodes = roadNodes(road)
-  local protectedSteps={}
-  for _,other in pairs(settlement.get().roads) do if other.id~=road.id then
-    for _,node in ipairs(roadNodes(other)) do if node.double then protectedSteps[node.x..","..node.y..","..node.z]=true end end
-  end end
+  local protectedSteps=nativeProtectedRoadSteps(road.id,settlement.get().roads)
   local distantStep=false
   for _,node in ipairs(nodes) do if node.double and distanceTo(node.x,node.z)>20 then distantStep=true; break end end
   if distantStep then
@@ -3145,22 +3125,15 @@ function settlement.buildRoad(destination,repairNetwork)
     jobs.checkpoint({phase = "building road", road = road.id, tile = i})
   end
   if not goTo(road.source.x + 0.5, road.source.z + 0.5, 0.2, 600) then return false, "cannot verify the road from its starting point" end
-  local expected={}
-  for _,node in ipairs(nodes) do expected[node.x..","..node.z]=node end
-  for _, node in ipairs(decodeRoadNodes(road.route,road.block)) do
-    for _,d in ipairs({{0,0},{road.offset.x,0},{0,road.offset.z},{road.offset.x,road.offset.z}}) do
-      local x,z=node.x+d[1],node.z+d[2]
-      local surface=expected[x..","..z]
-      local seen = surface and inspectBlock(x,surface.y,z)
-      local feet=surface and surface.y+(surface.block:match("_slab$") and not surface.double and 0.5 or 1)
-      local wrongSlab=surface and surface.block:match("_slab$") and seen and
-        (seen.slabType~=(surface.double and "double" or "bottom") or seen.waterlogged)
-      if not surface or not seen or seen.block ~= surface.block or wrongSlab or not goTo(x+0.5,z+0.5,0.2,200,feet) then
-        log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
-        return false, "both road lanes are not continuously walkable"
-      end
-      jobs.checkpoint({phase = "walking both road lanes", road = road.id})
+  for _,cell in ipairs(nativeRoadWalkCells(road)) do
+    local x,z,surface=cell.x,cell.z,cell.surface
+    local seen=surface and inspectBlock(x,surface.y,z)
+    local feet=nativeRoadWalkingHeight(surface,seen)
+    if not feet or not goTo(x+0.5,z+0.5,0.2,200,feet) then
+      log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
+      return false,"both road lanes are not continuously walkable"
     end
+    jobs.checkpoint({phase="walking both road lanes",road=road.id})
   end
   if not goTo(road.target.x + 0.5, road.target.z + 0.5, 0.2, 200, road.target.y) then return false, "cannot reach the road destination" end
   wide,reason=retireRoadSpur(road)

@@ -1,0 +1,221 @@
+do
+  local stock={counts={oak_log=3,spruce_log=2,stripped_oak_log=7},unverified={spruce_log=true,stripped_oak_log=true}}
+  local oak=nativeObservedTimber(stock,'oak_log')
+  assert(oak.oak_log==3 and oak.spruce_log==nil and oak.stripped_oak_log==nil)
+  assert(nativeObservedTimber(stock)==nil)
+  stock.unverified.spruce_log=nil
+  assert(nativeObservedTimber(stock).spruce_log==2)
+  local goal={item='logs',count=6}
+  local finish=nativeFinishHarvest({oak_log=4},goal,{carried=9,replants=0,felledBefore=1,felledNow=2})
+  assert(finish.delivered==4 and finish.retryHarvest and finish.retryGoal==11)
+  finish=nativeFinishHarvest({oak_log=6},goal,{carried=7,felledBefore=1,felledNow=2,pendingCut=true})
+  assert(finish.delivered==6 and #finish.blocker>0 and not finish.retryHarvest)
+  finish=nativeFinishHarvest({oak_log=6},goal,{carried=7,felledBefore=2,felledNow=2})
+  assert(finish.retryHarvest and finish.retryGoal==nil and #finish.blocker>0)
+  finish=nativeFinishHarvest({oak_log=6},goal,{carried=7,felledBefore=1,felledNow=2})
+  assert(finish.delivered==6 and finish.blocker=='')
+end
+do
+  assert(nativeTrunkState(nil,8)==nil)
+  assert(nativeTrunkState({},8)=='clear')
+  assert(nativeTrunkState({{}},1)=='standing')
+  assert(nativeTrunkState({{}},8)=='partial')
+  assert(nativeRetainedCutRead('spruce_log',nil,true)=='cutUnknown')
+  assert(nativeRetainedCutRead('spruce_log',{block='air'},false)=='cutChanged')
+  assert(nativeRetainedCutRead('spruce_log',{block='air'},true)=='cutPickup')
+  assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='x'},true)=='cutChanged')
+  assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='y'},true)=='cutPresent')
+  assert(nativeTreePickupCount(3,2)==0 and nativeTreePickupCount(3,6)==3)
+end
+do
+  local furnace={cookTotalTicks=200,cookTicks=30,burnTicks=70,storedFuelTicks=100,items={
+    {slot=0,item='oak_log',count=2,custom=false},{slot=1,item='oak_planks',count=1,custom=false},
+    {slot=2,item='charcoal',count=1,custom=false}}}
+  local charcoal=nativeCharcoalFuel(furnace,3,true)
+  assert(charcoal.needed==2 and charcoal.slotItem=='oak_planks')
+  assert(nativeWorkshopHeatSufficient(furnace,1) and not nativeWorkshopHeatSufficient(furnace,2))
+  local batch={remaining=2,fuel='coal',output='iron_ingot'}
+  assert(nativeMetalFuelStep(furnace,batch)=='waitForFuel')
+  furnace.items[2].item='crimson_planks'
+  furnace.burnTicks,furnace.storedFuelTicks=0,0
+  assert(nativeMetalFuelStep(furnace,batch)=='unusableFuel')
+  furnace.items[3]={slot=2,item='iron_ingot',count=2,custom=false}
+  assert(nativeMetalFuelStep(furnace,batch)=='fuelCovered')
+  furnace.items[3].custom=true
+  assert(nativeMetalFuelStep(furnace,batch)=='unusableFuel')
+end
+do
+  local alloy={iron_ingot=3,stick=2}
+  local stock={iron_ingot={carried=6,ordinary=4,retained=1},stick={carried=8,ordinary=4,retained=2}}
+  assert(nativeCraftBatchInputProblem(alloy,stock)==nil)
+  local remaining=nativeDebitedCraftBatch(alloy,stock,{iron_ingot=4,stick=10})
+  assert(remaining.iron_ingot==1 and remaining.stick==2)
+  stock.stick.ordinary=nil
+  assert(nativeCraftBatchInputProblem(alloy,stock)=='carried ingredient metadata is unavailable')
+  stock.stick.ordinary=3
+  assert(nativeCraftBatchInputProblem(alloy,stock)=='the plain ingredients do not cover the retained supplies')
+  assert(nativePrefetchCraftSlots(0,{stone=65},{stone={carried=0,retained=0}},{bucket=0})==4)
+  assert(nativePrefetchCraftSlots(1,{stone=65},{stone={carried=2,retained=1}},{bucket=1})==1)
+end
+do
+  local slots={{slot=5,item='coal',count=10,custom=false},{slot=6,item='coal',count=30,custom=true}}
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=5,count=6,held=4})==slots[1])
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=5,count=7,held=4})==nil)
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=6,count=1})==nil)
+  slots[2].custom=nil
+  assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=6,count=1})==nil)
+end
+do
+  local iron={block='deepslate_iron_ore',ore=true,oreKinds={'iron'},oreDrops={'raw_iron'}}
+  assert(nativeMiningMeasure('iron_ore')=='blocks' and nativeMiningMeasure('raw_iron')=='items')
+  assert(nativeMatchesMiningRequest({item='iron_ore',family='iron',unit='blocks'},iron))
+  assert(nativeMatchesMiningRequest({item='raw_iron',family='iron',unit='items'},iron))
+  assert(not nativeMatchesMiningRequest({item='iron_ore',family='iron',unit='items'},iron))
+  assert(nativeMatchesResourceInput('raw_iron',iron,true) and nativeResourcePatterns('raw_iron')[1]=='*iron_ore')
+  iron.oreDrops=nil
+  assert(nativeMatchesResourceInput('raw_iron',iron,false) and not nativeMatchesResourceInput('raw_iron',iron,true))
+  assert(nativeResourcePatterns('cobblestone')[1]=='stone' and nativeResourcePatterns('obsidian')[1]=='obsidian')
+  assert(nativeMineralResource({block='obsidian'}) and not nativeMineralResource({block='stone'}))
+  local cells={}
+  for x=0,4 do for y=64,66 do for z=0,2 do cells[x..','..y..','..z]='stone' end end end
+  cells['0,65,1']='iron_ore'
+  cells['2,65,1']='deepslate_iron_ore'
+  cells['3,65,1']='obsidian'
+  cells['2,66,1']='air'
+  cells['4,65,1']=nil
+  local survey=nativeObservedOreFaces({0,64,0,4,66,2},cells,{x=2.5,y=64,z=1.5})
+  assert(survey.ores==3 and #survey.faces==2 and survey.faces[1].x==2 and survey.faces[2].x==3)
+end
+do
+  local wheat={
+    {x=4,y=65,z=2,soil='farmland'},{x=3,y=65,z=2,soil='farmland'},
+    {x=2,y=65,z=2},{x=1,y=65,z=2,soil='farmland'},{x=0,y=65,z=2,soil='farmland'},
+    {x=1,y=65,z=2,soil='farmland'},{x=6,y=65,z=2,soil='stone'}}
+  local rows=nativeObservedWheatRows(wheat,{{x0=0,x1=0,z0=2,z1=2,floorY=64}},0)
+  assert(#rows==2 and rows[1].x0==1 and rows[1].x1==1 and rows[1].floorY==64 and rows[1].observed)
+  assert(rows[2].x0==3 and rows[2].x1==4 and rows[2].z0==2 and rows[2].z1==2)
+  assert(#nativeObservedWheatRows(wheat,{},16)==0)
+  local roots=nativeObservedCaneRoots({
+    {x=1,y=66,z=2,soil='sugar_cane'},{x=1,y=65,z=2,soil='dirt'},
+    {x=3,y=65,z=2},{x=2,y=65,z=2,soil='air'},{x=1,y=65,z=2,soil='dirt'}})
+  assert(#roots==1 and roots[1].x==1 and roots[1].y==65 and roots[1].z==2)
+  local cells={{x=1,y=64,z=2,block='dirt'},{x=1,y=65,z=2,block='sugar_cane'}}
+  assert(nativeObservedCropSoil(roots[1],cells,'sugar_cane')=='dirt')
+  assert(nativeObservedCropSoil(roots[1],cells,'wheat')==nil)
+  table.remove(cells,2)
+  assert(nativeObservedCropSoil(roots[1],cells,'sugar_cane')==nil)
+end
+do
+  local packs={{slot=35,item='stick'},{slot=10,item='stick'},{slot=8,item='dirt'},{slot=34,item='stone'}}
+  local swaps=nativeParkCarriedOutput(packs,'stick')
+  assert(#swaps==2 and swaps[1].source==10 and swaps[1].hotbar==8 and swaps[2].source==34 and swaps[2].hotbar==8)
+  packs[2].slot=2
+  swaps=nativeParkCarriedOutput(packs,'stick')
+  assert(#swaps==1 and swaps[1].source==34 and swaps[1].hotbar==2)
+  packs[2].slot,packs[4].slot=34,2
+  assert(#nativeParkCarriedOutput(packs,'stick')==0)
+  packs[4].slot=34
+  assert(nativeParkCarriedOutput(packs,'stick')==nil)
+end
+do
+  local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
+  assert(nativeRecipePreparation(work)=='freshRecipe')
+  work.recipeQuarry.step.cut={x=2,y=63,z=1}
+  assert(nativeRecipePreparation(work)=='resumeQuarry')
+  work.metalPreparation={field=true}
+  assert(nativeRecipePreparation(work)=='resumeFieldSmelting')
+  local plan={table=true,missing={}}
+  assert(nativeRequestRecipeStep({},nil)=='unavailableRecipe')
+  assert(nativeRequestRecipeStep({metalAcquisition={}},nil)=='resumeAcquisition')
+  assert(nativeRequestRecipeStep({metalAcquisition={}},plan)=='returnFromAcquisition')
+  assert(nativeRequestRecipeStep({fieldStation={}},plan)=='prepareTable')
+  assert(nativeRequestRecipeStep({},plan)=='observeTable')
+  assert(nativeRequestRecipeStep({},plan,false)=='prepareTable')
+  assert(nativeRequestRecipeStep({},plan,true)=='executeRecipe')
+  plan.missing={{count=3}}
+  assert(nativeRequestRecipeStep({},plan,true)=='prepareIngredients')
+  plan.incomplete=true
+  assert(nativeRequestRecipeStep({},plan,true)=='uncertainIngredients')
+  local retained=nativeRetainedRecipeIngredients({oak_log=2,dirt=0},{oak_log=1,iron_ingot=3,coal=-1})
+  assert(retained.oak_log==3 and retained.iron_ingot==3 and retained.dirt==nil and retained.coal==nil)
+end
+local roots, why = nativeTreeRoots(9, 64, 9, 'spruce_log', {
+  'spruce_log', 'spruce_log', 'air', 'spruce_log', 'air', 'air', 'air', 'air'
+})
+assert(roots and #roots == 4, why)
+assert(roots[1].x == 8 and roots[1].z == 8 and roots[4].x == 9 and roots[4].z == 9)
+local tree = {x=9,y=64,z=9,top=70,cells=roots}
+local bounds = {nativeTreeGroundBounds(tree)}
+assert(table.concat(bounds, ',') == '7,63,7,10,66,10')
+local ground = {['8,63,8']='mycelium',['8,63,9']='podzol',['9,63,8']='dirt',['9,63,9']='grass_block'}
+local verified = nativeTreeGround(tree,bounds,ground)
+assert(verified.observed and verified.rooted and not verified.foreignLogs and not verified.construction)
+ground['7,65,7']='spruce_log'
+ground['7,66,8']='oak_planks'
+local adjoining = nativeTreeGround(tree,bounds,ground)
+assert(adjoining.rooted and adjoining.foreignLogs and adjoining.construction)
+ground['9,63,9']='water'
+assert(not nativeTreeGround(tree,bounds,ground).rooted)
+assert(not nativeTreeGround(tree,{7,63,7,10,66,9},ground).observed)
+local held = nativePlantingSupply(2,2,2)
+assert(held.missing==2 and held.keepStored==0)
+local stored = nativePlantingSupply(0,2,2)
+assert(stored.missing==4 and stored.keepStored==2)
+assert(nativePlantingSupply(4,2,2).missing==0)
+local shores=nativeCaneShores({{x=0,y=63,z=0}},{{x=2,y=63,z=0},{x=0,y=63,z=0}})
+assert(#shores==2 and #shores[1].roots==4 and #shores[2].roots==3)
+assert(shores[1].roots[1].x==1 and shores[1].roots[1].y==64 and shores[2].water.x==2)
+local caneRead=nativeCaneSupplyRead({{observed='sugar_cane',before=3},{observed='air'}},true,2)
+assert(not caneRead.changed and caneRead.missing==1 and caneRead.confirmed[1]==1)
+caneRead=nativeCaneSupplyRead({{observed='air',planted=true},{observed='sugar_cane',before=3}},true,2)
+assert(caneRead.changed and #caneRead.confirmed==0)
+assert(nativeCaneSupplyRead({{observed='sugar_cane',before=3}},true,3).changed)
+assert(nativeCanePlantingCount(2,2,1)==nil and nativeCanePlantingCount(nil,2,1)==1)
+assert(nativeCanePlantingCount(nil,2,2)==nil and nativeCanePlantingCount(2,2,0)==2)
+assert(nativeCaneRootBlocker({block='air',caneRootSupported=true},false)==nil)
+assert(nativeCaneRootBlocker({block='air',caneRootSupported=false},false):find('no longer supports',1,true))
+assert(nativeCaneRootBlocker({block='air',caneRootSupported=true},true):find('occupied by a road',1,true))
+assert(nativeCaneSupplyBlocker(2,0,1,1)==nil)
+assert(nativeCaneSupplyBlocker(2,0,1,2):find('committed',1,true))
+do
+  local actor={x=.5,y=64,z=.5,onGround=true}
+  local drops={
+    {x=.6,y=64,z=.6,item='dirt'},
+    {x=1.2,y=66,z=.5,item='oak_log'},
+    {x=9.5,y=62,z=-.1,item='oak_log'}
+  }
+  local ledge=nativePickupApproach(drops,actor,6,{oak_log=true})
+  assert(ledge.mode=='jumpFromBelow' and ledge.drop.x==1.2)
+  assert(nativePickupApproach(drops,actor,6).mode=='walk')
+  actor.onGround=false
+  assert(nativePickupApproach(drops,actor,6,{oak_log=true}).mode=='approachLedge')
+  local lower=nativePickupApproach(drops,actor,2,{oak_log=true},{x=10,z=.5})
+  assert(lower.mode=='checkLowerGround' and lower.dx==9 and lower.dy==-2 and lower.dz==-1)
+  assert(nativePickupApproach(drops,actor,2,{bread=true})==nil)
+end
+do
+  local survey=nativeCaneHarvestSurvey({
+    {x=0,y=64,z=0,'sugar_cane','sugar_cane','sugar_cane'},
+    {x=1,y=64,z=0,'sugar_cane','air','sugar_cane'},
+    {x=2,y=64,z=0,'air','sugar_cane'}
+  })
+  assert(survey.roots==2 and survey.upper==2 and #survey.cells==2 and survey.cells[2].x==1)
+  local blocks={['1,63,0']='stone',['-1,63,0']='grass_block',['0,63,-1']='farmland',
+    ['0,63,1']='water',['1,63,1']='stone'}
+  local root={x=0,y=64,z=0}
+  local stands=nativeCaneHarvestStands(blocks,root,{x=-.5,y=64,z=.5},
+    {root,{x=1,y=64,z=0}},{{x0=0,x1=0,z0=-1,z1=-1}})
+  assert(#stands==2 and stands[1].x==-.5 and stands[2].z==1.5)
+end
+local harvest={beforeHave=4,ordinaryFloor=2,expected=3,stored=1,unrecovered=1}
+local balance=nativeCaneBalance(harvest,5,2)
+assert(balance.remaining==1 and balance.required==3 and balance.missing==1)
+assert(nativeCaneBalance(harvest,5,3).missing==0)
+harvest.ordinaryFloor=nil
+assert(nativeCaneBalance(harvest,5,-1).missing==0)
+harvest.stored=3
+assert(nativeCaneBalance(harvest,5,-1)==nil)
+local restored=nativeSavedPickaxeOutput({count=1,delivered=0,craftTarget=1})
+assert(restored.item=='iron_pickaxe' and restored.count==1 and restored.delivered==0 and restored.craftTarget==1)
+assert(nativeSavedPickaxeOutput({count=1,delivered=2,craftTarget=2})==nil)
+assert(nativeSavedPickaxeOutput({count=1,delivered=0}).craftTarget==nil)

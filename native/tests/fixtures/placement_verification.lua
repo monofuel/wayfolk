@@ -1,0 +1,55 @@
+assert(nativeWorkstationPlacement('crafting_table','crafting_table',2,1) == true)
+assert(nativeWorkstationPlacement('furnace','air',1,1) == false)
+assert(nativeWorkstationPlacement('furnace','furnace',1,1) == nil)
+assert(nativeWorkstationPlacement('crafting_table','air',1,nil) == nil)
+assert(nativeFieldStationFloor('air','air','air','stone',true,false) == 'stone')
+assert(nativeFieldStationFloor('air','air','air','stone',false,false) == nil)
+assert(nativeFieldStationFloor('air','water','air','dirt',true,false) == nil)
+local room={['1,64,0']='glass',['1,65,0']='glass',['2,63,0']='grass_block',
+  ['-2,63,0']='grass_block',['0,63,-2']='water',['0,63,2']='grass_block',['0,65,2']='stone'}
+local stances=nativeWorkstationSites({-3,63,-3,3,66,3},room,{x=.5,y=64,z=.5},4.5)
+do
+  local site={['1,63,0']='farmland',['0,63,-1']='stone',['0,65,-1']='cobblestone',
+    ['0,63,1']='grass_block',['0,64,1']='fern',['-1,64,0']='stone'}
+  local point={x=0,y=64,z=0}
+  local actor={x=1.2,y=64,z=.4}
+  local furniture=nativeSideAccessStances(site,point,actor,'furniture')
+  assert(#furniture==2 and furniture[1].x==1 and furniture[2].z==1)
+  local sapling=nativeSideAccessStances(site,point,actor,'sapling')
+  assert(#sapling==1 and sapling[1].z==1)
+  local road=nativeSideAccessStances(site,point,actor,'recessedRoad')
+  assert(#road==4 and road[1].x==1 and road[1].y==64 and road[2].z==-1 and road[2].y==66)
+  assert(road[3].z==1 and road[4].x==-1 and road[4].y==65)
+end
+assert(#stances==1 and stances[1].x==-2 and stances[1].y==64 and stances[1].z==0)
+assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false,false)=='oak_planks')
+assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false)==nil)
+local slots={{item='crafting_table',slot=3,count=2,custom=false},
+  {item='crafting_table',slot=4,count=5,custom=true},{item='crafting_table',slot=5,count=7}}
+assert(nativeOrdinaryInventory(slots).crafting_table==2)
+assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
+assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
+
+local site = {['2,63,0']='dirt', ['3,64,0']='stone', ['1,64,0']='snow'}
+local x,y,z,face,ax,ay,az,order = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true)
+assert(x==2 and y==63 and z==0 and face==1 and ax==2.5 and ay==64 and az==.5 and order==1)
+local nextX,_,_,nextFace,_,_,_,nextOrder = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,order,true,false)
+assert(nextX==3 and nextFace==4 and nextOrder==6)
+assert(nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
+do
+  local aims=nativePlacementAims(site,.5,65.27,.5,ax,ay,az,x,y,z,face,4.5)
+  assert(#aims>0 and aims[1].x==ax and aims[1].y==ay and aims[1].z==az)
+  for _,aim in ipairs(aims) do
+    assert(nativePlacementRayClear(site,.5,65.27,.5,aim.x,aim.y,aim.z,x,y,z,4.5))
+  end
+  assert(nativePlacementHit({x=x,y=y,z=z,face=face,block='stone'},2,64,0,x,y,z,face))
+  assert(not nativePlacementHit({x=x,y=y,z=z,face=face+1,block='stone'},2,64,0,x,y,z,face))
+  assert(nativePlacementHit({x=2,y=64,z=0,face=face,block='fern'},2,64,0,x,y,z,face))
+  assert(not nativePlacementHit({x=2,y=64,z=0,face=face,block='chest'},2,64,0,x,y,z,face))
+end
+site['1,64,0']='oak_leaves'
+assert(not nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
+assert(not nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true))
+assert(not nativePlacementFrom(site,-5.5,65.27,.5,2,64,0,4.5,nil,false,true))
+assert(bodyOverlaps(.5,64,.5,0,65,0) and not bodyOverlaps(.5,64,.5,1,64,0))
+
