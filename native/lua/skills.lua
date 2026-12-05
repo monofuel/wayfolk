@@ -2680,15 +2680,9 @@ function storage.fixtureInventory(item)
   item=item or "chest"
   local seen,reason=inspectInventory()
   if not seen or not seen.items then return nil,reason or "cannot inspect carried "..item end
-  local total,all=0,0
-  for _,stack in ipairs(seen.items) do
-    if stack.item:gsub("^minecraft:","")==item then
-      if type(stack.custom)~="boolean" then return nil,"carried "..item.." metadata is unavailable" end
-      if not stack.custom then total=total+stack.count end
-      all=all+stack.count
-    end
-  end
-  return seen,nil,total,all
+  local stock=nativeFixtureStock(seen.items,item)
+  if not stock then return nil,"carried "..item.." metadata is unavailable" end
+  return seen,nil,stock.ordinary,stock.total
 end
 
 function storage.capacityChestReserve()
@@ -2727,33 +2721,6 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
   end
   local seen,reason,plain,all=storage.fixtureInventory(item)
   if not seen then return false,reason end
-  -- Each mark is {baseline, still owed, plain baseline}; its target is base+owed.
-  local marks,sig={},""
-  for _,r in ipairs(memory.get("requests") or {}) do
-    if r.status=="queued" or r.status=="working" or r.status=="blocked" then
-      if r.kind=="place_chests" and item=="chest" and r.chestBaseline then
-        local owed=r.count-(r.chestConsumed or 0)
-        marks[#marks+1]={r.chestBaseline,owed,r.chestPlainBaseline or 0}
-      end
-      for _,o in ipairs(r.outputs or {}) do
-        if o.item==item and o.craftTarget and not o.unsupported and (o.delivered or 0)<o.count then
-          marks[#marks+1]={o.craftTarget-o.count+(o.planDelivered or 0),o.count-(o.delivered or 0)}
-        end
-      end
-    end
-  end
-  for _,m in ipairs(marks) do sig=sig..m[1]..":"..m[2]..":"..tostring(m[3])..";" end
-  if not (s and s.key==key and s.item==item and s.sig==sig) then
-    s={key=key,item=item,sig=sig,all=all,plain=plain,left=want}
-    memory.set("furnish_stock",s)
-  end
-  local floor,plainFloor,owned=0,0,0
-  for _,m in ipairs(marks) do
-    floor=math.max(floor,math.min(s.all,m[1]+m[2]))
-    if m[3] then plainFloor=math.max(plainFloor,math.min(s.plain,m[3]+m[2])) end
-    owned=owned+math.max(0,math.min(m[2],s.all-m[1]))
-  end
-  local held=math.min(plain,owned)
   local function requiredReserve()
     local expansion=memory.get("storage_expansion")
     if ownedExpansion and item=="chest" and expansion and key==storage.capacityFixtureKey(expansion) then
@@ -2762,8 +2729,10 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
     return storage.reserved(item)
   end
   local reserved=requiredReserve()
-  local hold=math.max(0,reserved-held)
-  local usable,moved=math.max(0,math.min(all-floor,plain-math.max(plainFloor,held))),0
+  local plan=nativeFurnishPlan(memory.get("requests") or {},s,key,item,want,plain,all,reserved)
+  if not plan then return false,"cannot verify the carried furnishing commitments" end
+  if plan.changed then memory.set("furnish_stock",plan.receipt) end
+  local usable,hold,moved=plan.enough,plan.missingReserve,0
   if usable<want or hold>0 then
     local function reservationStillHolds()
       return requiredReserve()<=reserved
@@ -2787,10 +2756,10 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
   if plain<before+moved then return false,"stored "..item.." changed during withdrawal; preserving custom items" end
   if moved>0 then waitTicks(2) end
   -- Reservations the storage scan could not cover remain on carried copies.
-  usable=math.max(0,usable+moved-hold)
-  remaining[item]=want+all-usable
-  log("furnishing reuses "..moved.." stored "..item.."; usable "..usable.."/"..want..", reserved "..reserved..", held "..held..
-    ", receipt floor "..floor.."/plain "..plainFloor.." from "..s.all.."/"..s.plain..", kept carried "..(all-usable))
+  remaining[item]=nativeFurnishTarget(want,all,usable,moved,hold)
+  log("furnishing reuses "..moved.." stored "..item.."; reserved "..reserved..", held "..plan.held..
+    ", receipt floor "..plan.floor.."/plain "..plan.ordinaryFloor.." from "..plan.receipt.all.."/"..plan.receipt.plain..
+    ", kept carried "..(remaining[item]-want))
   return true
 end
 

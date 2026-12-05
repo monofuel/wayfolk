@@ -729,6 +729,13 @@ do
   assert(nativeCapacityChestReceipt(placement,chest,true,2,2)=='wpUnknown')
   assert(nativeCapacityChestReceipt(placement,{block='snow'},false,3,2)=='wpUnchanged')
   assert(nativeCapacityChestReceipt({beforeChests=3},chest,true,2)=='wpConfirmed')
+  local custody={{kind='place_chests',status='working',count=2,chestConsumed=1,
+    chestBaseline=2,chestPlainBaseline=1}}
+  local furnishing=nativeFurnishPlan(custody,nil,'room','chest',1,2,3,1)
+  assert(furnishing.changed and furnishing.floor==3 and furnishing.ordinaryFloor==2 and furnishing.enough==0)
+  local resumed=nativeFurnishPlan(custody,furnishing.receipt,'room','chest',1,3,4,1)
+  assert(not resumed.changed and resumed.receipt.plain==2 and resumed.enough==1)
+  assert(nativeFurnishTarget(1,4,resumed.enough,0,0)==4)
   assert(nativeFreeInventorySlots({{slot=0},{slot=0},{slot=9},{slot=40}})==34)
   assert(nativeFreeInventorySlots({{item='oak_log'}})==nil)
 end

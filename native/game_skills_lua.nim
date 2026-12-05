@@ -8,7 +8,7 @@ import
   furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_break, lua_receipts, lua_tools, tools],
   navigation/[lua_walking, passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
   placement_skills/lua_placement, structure_skills/lua_building,
-  observations/queries, storage_skills/[bulk_transfer, drop_off, lua_chest_places, lua_expansion, lua_supply, physical_chests],
+  observations/queries, storage_skills/[bulk_transfer, drop_off, lua_chest_places, lua_expansion, lua_furnishing, lua_supply, physical_chests],
   storage_skills/lua_labels,
   structure_skills/lua_maintenance,
   survival_skills/[lua_supplies, lua_survival],
@@ -902,6 +902,7 @@ proc registerGameSkills*(L: PState) =
   L.registerSurvivalSupplies()
   L.registerChestPlaces()
   L.registerChestExpansion()
+  L.registerFurnishing()
   L.registerChestLabels()
   L.register("nativeTreeNearRoots", luaTreeNearRoots)
   L.register("nativeTreeRay", luaTreeRay)
