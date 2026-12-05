@@ -560,6 +560,17 @@ assert(nativeWorkstationPlacement('crafting_table','air',1,nil) == nil)
 assert(nativeFieldStationFloor('air','air','air','stone',true,false) == 'stone')
 assert(nativeFieldStationFloor('air','air','air','stone',false,false) == nil)
 assert(nativeFieldStationFloor('air','water','air','dirt',true,false) == nil)
+local room={['1,64,0']='glass',['1,65,0']='glass',['2,63,0']='grass_block',
+  ['-2,63,0']='grass_block',['0,63,-2']='water',['0,63,2']='grass_block',['0,65,2']='stone'}
+local stances=nativeWorkstationSites({-3,63,-3,3,66,3},room,{x=.5,y=64,z=.5},4.5)
+assert(#stances==1 and stances[1].x==-2 and stances[1].y==64 and stances[1].z==0)
+assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false,false)=='oak_planks')
+assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false)==nil)
+local slots={{item='crafting_table',slot=3,count=2,custom=false},
+  {item='crafting_table',slot=4,count=5,custom=true},{item='crafting_table',slot=5,count=7}}
+assert(nativeOrdinaryInventory(slots).crafting_table==2)
+assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
+assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
 
 local site = {['2,63,0']='dirt', ['3,64,0']='stone', ['1,64,0']='snow'}
 local x,y,z,face,ax,ay,az,order = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true)

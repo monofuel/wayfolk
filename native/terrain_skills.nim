@@ -101,9 +101,11 @@ proc naturalFieldGround*(name: string): bool =
   name in ScaffoldSoils or name in ["moss_block", "mud", "stone", "deepslate", "granite",
     "diorite", "andesite", "tuff"]
 
-proc fieldStationFloor*(expected, blockName, above, floor: string, dry, falling: bool): string =
+proc fieldStationFloor*(expected, blockName, above, floor: string, dry, falling: bool,
+    naturalOnly = true): string =
   ## Confirm the same floor and headroom from the server's actual cell observations.
-  if blockName == expected and above == "air" and floor.naturalFieldGround() and dry and not falling:
+  if blockName == expected and above == "air" and dry and not falling and
+      (if naturalOnly: floor.naturalFieldGround() else: floor.clearSupport()):
     floor
   else:
     ""

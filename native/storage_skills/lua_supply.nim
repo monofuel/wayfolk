@@ -28,6 +28,15 @@ proc luaMaterialSlotReady(L: PState): cint {.cdecl.} =
     L.intField(2, "held").get(0)))
   1
 
+proc luaOrdinaryInventory(L: PState): cint {.cdecl.} =
+  ## Return the carried quantity by item from the current physical slots.
+  let counts = L.readMaterialStacks().ordinaryStockCounts()
+  L.createtable(0, counts.len.cint)
+  for item, count in counts.pairs:
+    L.pushinteger(count)
+    L.setfield(-2, item.cstring)
+  1
+
 proc luaStockRestock(L: PState): cint {.cdecl.} =
   L.pushRecord(stockRestock(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
   1
@@ -94,6 +103,7 @@ proc luaRecoveryContainer(L: PState): cint {.cdecl.} =
 proc registerSupply*(L: PState) =
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
+  L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
   L.register("nativeStockRestock", luaStockRestock)
   L.register("nativeStockDepositPlan", luaStockDepositPlan)
   L.register("nativePreferDepositGroup", luaPreferDepositGroup)

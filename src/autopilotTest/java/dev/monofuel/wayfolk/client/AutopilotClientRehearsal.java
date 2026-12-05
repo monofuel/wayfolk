@@ -39,6 +39,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREE_PILLAR=Boolean.getBoolean("wayfolk.autopilot.treePillar");
     private static final boolean TREE_PILLAR_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.treePillarSupply");
     private static final boolean PYRAMID_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.pyramidSupply");
+    private static final boolean STATION_SITE=Boolean.getBoolean("wayfolk.autopilot.stationSite");
     private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
     private static final boolean MODEL_TREE_WIDE=TREE_WIDE&&Boolean.getBoolean("wayfolk.autopilot.testModel");
     private static final int WIDE_TABLES=Boolean.getBoolean("wayfolk.autopilot.testModel")?1:2;
@@ -94,8 +95,10 @@ public final class AutopilotClientRehearsal {
                 // The model-driven tree starts without oak logs or recipe ingredients.
                 MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(CORRECTIONS?3:2); MC.resizeDisplay();
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
-                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(MODEL_TREE_WIDE?0:ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
+                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(STATION_SITE||MODEL_TREE_WIDE?0:ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
+                if(STATION_SITE && (count(Items.OAK_PLANKS)!=7 || count(Items.STICK)!=2
+                    || MC.player.blockPosition().getX()!=0 || MC.player.blockPosition().getZ()!=0)) return;
                 if(PYRAMID_SUPPLY && count(Items.STONE_PICKAXE)!=1) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
                 MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
@@ -104,6 +107,15 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(STATION_SITE) {
+                    check(MC.level.getBlockState(new BlockPos(1,64,0)).is(net.minecraft.world.level.block.Blocks.GLASS)
+                        && MC.level.getBlockState(new BlockPos(2,64,0)).isAir()
+                        && MC.level.getBlockState(new BlockPos(-2,64,0)).isAir(),
+                        "the opposite candidate faces were not observed");
+                    tool();
+                    acceptedKey=taskReceipt().get("key").getAsString();
+                    return;
+                }
                 if(PYRAMID_SUPPLY) {
                     if(RESUME_GOALS) {
                         var saved=taskReceipt();
@@ -719,6 +731,17 @@ public final class AutopilotClientRehearsal {
                 check(table!=null && MC.level.getBlockState(new BlockPos(table.x(),table.y(),table.z()))
                     .is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE) && count(Items.CRAFTING_TABLE)==0,
                     "the one crafted table must remain at the observed workstation");
+                if(STATION_SITE) {
+                    check(table.x()==-2&&table.y()==64&&table.z()==0
+                        && MC.level.getBlockState(new BlockPos(1,64,0)).is(net.minecraft.world.level.block.Blocks.GLASS)
+                        && MC.level.getBlockState(new BlockPos(2,64,0)).isAir(), "an occluded face was edited");
+                    check(taskReceipt().get("key").getAsString().equals(acceptedKey)
+                        && count(Items.WOODEN_PICKAXE)==1 && count(Items.OAK_PLANKS)==0 && count(Items.STICK)==0
+                        && MC.player.getInventory().items.stream().anyMatch(s->s.is(Items.CRAFTING_TABLE)&&s.hasCustomHoverName()),
+                        "the original pickaxe, exact ordinary inputs or named table changed");
+                    Files.writeString(OUTPUT,"PASS alternate observed workstation face on vanilla: one original wooden pickaxe, exact seven planks and two sticks, named table and glass intact\n"+pilot.view());
+                    MC.stop();stage=99;return;
+                }
                 check(count(Items.WOODEN_PICKAXE)==1 && count(Items.OAK_LOG)==2 && count(Items.OAK_PLANKS)==3 && count(Items.STICK)==2,
                     "3x3 output/old-stock/input conservation");
                 finish();

@@ -925,7 +925,7 @@ proc luaNaturalFieldGround(L: PState): cint {.cdecl.} =
 proc luaFieldStationFloor(L: PState): cint {.cdecl.} =
   ## Resolve the dry, clear workstation floor from the observed block names.
   let floor = fieldStationFloor(L.toString(1), L.toString(2), L.toString(3), L.toString(4),
-    L.toBool(5), L.toBool(6))
+    L.toBool(5), L.toBool(6), L.kind(7) != TBOOLEAN or L.toBool(7))
   if floor == "": L.pushnil() else: L.pushstring(floor)
   1
 

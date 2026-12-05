@@ -109,11 +109,7 @@ end
 local function plainInventory()
   local seen,why=inspectInventory()
   if not seen then return nil,why end
-  local result={}
-  for _,s in ipairs(seen.items or {}) do
-    if s.custom==false then result[s.item]=(result[s.item] or 0)+s.count end
-  end
-  return result
+  return nativeOrdinaryInventory(seen.items or {})
 end
 
 local MAX_TREE_LIFT=treeHarvest.maxLift
@@ -776,16 +772,17 @@ station=function(r,item,depth)
     end
     if checked==nil then return nil,'the workstation placement receipt changed' end
   end
-  local x,y,z=math.floor(me.x),math.floor(me.y),math.floor(me.z)
-  local site=Site.new()
-  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil,'the nearby workstation site is unavailable' end
-  local selected=pending
-  if not selected then
-    for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2},{2,2},{-2,-2}}) do
-      local cx,cz=x+d[1],z+d[2]
-      local floor=site:get(cx,y-1,cz)
-      if site:solid(cx,y-1,cz) and floor~='farmland' and floor~='water' and floor~='lava' and
-          site:get(cx,y,cz)==nil and site:get(cx,y+1,cz)==nil then selected={x=cx,y=y,z=cz};break end
+  local site,cells=goalSkills.stationSites(me)
+  if not site then return nil,'the nearby workstation site is unavailable' end
+  local selected,floor
+  for _,cell in ipairs(cells) do
+    local old=pending and cell.x==pending.x and cell.y==pending.y and cell.z==pending.z
+    if (not selected or old) then
+      local observed=goalSkills.stationGround(cell,'air',false)
+      if observed then
+        selected,floor=cell,observed
+        if old then break end
+      end
     end
   end
   if not selected then return nil,'no empty supported nearby site fits the '..crafting.label(item) end
@@ -797,10 +794,16 @@ station=function(r,item,depth)
   if not stack or not tools.carried(stack) or tools.carried(stack).custom~=false then return nil,'the ordinary workstation stack changed' end
   local carried,why=plainInventory()
   if not carried then return nil,why end
-  selected.before=selected.before or carried[item]
+  if not carried[item] or carried[item]<1 then return nil,'no ordinary workstation item is confirmed' end
+  selected.before=carried[item]
   work.pending=selected;save(r)
   phase(r,'working','Setting up a '..crafting.label(item)..' for this goal.')
-  if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',{slot=slot}) then return nil,'the workstation placement is not confirmed' end
+  local function verify(chosen)
+    return goalSkills.stationGround(selected,'air',false)==floor and
+      goalSkills.stationSupply(item,selected.before,0,chosen)
+  end
+  if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',
+      {slot=slot,belowOnly=true,verify=verify}) then return nil,'the workstation placement is not confirmed' end
   local seen=inspectBlock(selected.x,selected.y,selected.z)
   carried=plainInventory()
   if not nativeWorkstationPlacement(item,seen and seen.block,selected.before,carried and (carried[item] or 0)) then

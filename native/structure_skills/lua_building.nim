@@ -6,7 +6,8 @@ import
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
   ../observations/queries,
-  ./[blueprint, building, furniture, lua_portals, lua_wide_roads, placement, road_materials, survey]
+  ./[blueprint, building, furniture, lua_portals, lua_wide_roads, placement, road_materials, survey,
+    workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -288,6 +289,15 @@ proc luaStructureStances(L: PState): cint {.cdecl.} =
   L.pushRecord(structureStances(L.readBox(1, 2), actor, L.surveyedCell(3), L.toNumber(5), L.toNumber(6)))
   1
 
+proc luaWorkstationSites(L: PState): cint {.cdecl.} =
+  ## Use the same floor and sight geometry for companion and client placements.
+  let feet = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+  let cells = L.readBox(1, 2).workstationSites(feet, L.toNumber(4))
+  var positions: seq[BlockPosition]
+  for (x, y, z) in cells: positions.add BlockPosition(x: x, y: y, z: z)
+  L.pushRecord(positions)
+  1
+
 proc registerBuilding*(L: PState) =
   ## Expose building geometry without moving or placing from the native planner.
   L.registerWideRoads()
@@ -298,6 +308,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeInsideEntrance", luaInsideEntrance)
   L.register("nativeFurniturePoint", luaFurniturePoint)
   L.register("nativeFurniturePlan", luaFurniturePlan)
+  L.register("nativeWorkstationSites", luaWorkstationSites)
   L.register("nativeBuildingOverlap", luaOverlaps)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)

@@ -3079,7 +3079,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   return true
 end
 
-local function fieldStationGround(c,expected)
+function goalSkills.stationGround(c,expected,naturalOnly)
   if settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then return nil end
   for _,p in ipairs(players or {}) do
     if (p.x-c.x-.5)^2+(p.z-c.z-.5)^2<1 and math.abs(p.y-c.y)<2 then return nil end
@@ -3088,7 +3088,22 @@ local function fieldStationGround(c,expected)
   local above=inspectBlock(c.x,c.y+1,c.z)
   local floor=inspectBlock(c.x,c.y-1,c.z)
   return nativeFieldStationFloor(expected or 'air',block and block.block,above and above.block,
-    floor and floor.block,floor and floor.fluidAdjacent==false,floor and floor.fallingAbove)
+    floor and floor.block,floor and floor.fluidAdjacent==false,floor and floor.fallingAbove,naturalOnly)
+end
+
+local fieldStationGround=goalSkills.stationGround
+
+function goalSkills.stationSites(stand)
+  local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
+  local site=Site.new()
+  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil end
+  return site,nativeWorkstationSites(site.bounds,site.cells,stand,REACH)
+end
+
+function goalSkills.stationSupply(item,count,held,slot)
+  local live=inspectInventory()
+  return live and (nativeOrdinaryInventory(live.items)[item] or 0)==count and
+    nativeMaterialSlotReady(live.items,{item=item,held=held},slot)
 end
 
 local function findFieldStation(label,heldCell,bounds)
@@ -3096,14 +3111,12 @@ local function findFieldStation(label,heldCell,bounds)
   if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
     return nil,'a field '..label..' needs observed level ground'
   end
-  local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
-  local site=Site.new()
-  if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil,'the field '..label..' surroundings are unavailable' end
-  for _,d in ipairs({{2,0},{-2,0},{0,2},{0,-2}}) do
-    local cell={x=x+d[1],y=y,z=z+d[2]}
+  local site,cells=goalSkills.stationSites(stand)
+  if not site then return nil,'the field '..label..' surroundings are unavailable' end
+  for _,cell in ipairs(cells) do
     local footprint=bounds and cell.x>=bounds[1] and cell.x<=bounds[4] and cell.z>=bounds[3] and cell.z<=bounds[6]
     local floor=not footprint and not sameTableCell(heldCell,cell) and fieldStationGround(cell)
-    if floor and placementFrom(site,stand.x,stand.y+1.27,stand.z,cell.x,y,cell.z,nil,true,true) then
+    if floor then
       return {cell=cell,floor=floor,stand=stand}
     end
   end
@@ -3131,14 +3144,7 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm)
   if type(have)~='number' or have<=retained(item) then return false,'no ordinary unreserved field '..label..' is confirmed' end
   work.pending={before=have};reserve({[item]=1})
   local function verify(selected)
-    if fieldStationGround(c)~=work.floor or not tools.observe() or crafting.plainCount(item)~=have or have<=retained(item) then return false end
-    for _,s in ipairs(inventory) do
-      if s.slot==selected and s.item==item then
-        local meta=tools.carried(s)
-        return meta and meta.custom==false
-      end
-    end
-    return false
+    return fieldStationGround(c)==work.floor and goalSkills.stationSupply(item,have,retained(item),selected)
   end
   local placed=placeAt(site,c.x,c.y,c.z,'^'..item..'$',{slot=slot,belowOnly=true,verify=verify})
   local seen=inspectBlock(c.x,c.y,c.z)

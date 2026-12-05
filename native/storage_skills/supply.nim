@@ -41,16 +41,17 @@ proc stockRestock*(target, stored, available: int): StockRestock =
   result.deliver = max(0, target - stored)
   result.produce = max(0, result.deliver - available)
 
+proc ordinaryStockCounts*(stacks: openArray[MaterialStack]): OrderedTable[string, int] =
+  ## Count observed ordinary items without treating unconfirmed metadata as stock.
+  for stack in stacks:
+    if stack.item != "" and stack.plain and stack.count > 0:
+      result.mgetOrPut(stack.item, 0) += stack.count
+
 proc stockDepositPlan*(stacks: openArray[MaterialStack]; reserves: Table[string, int];
     limit: Option[int]): seq[StockDeposit] =
   ## Plan transfers from ordinary inventory only, keeping each item's reserve carried.
-  var
-    counts: OrderedTable[string, int]
-    remaining = limit.get(int.high)
-  for stack in stacks:
-    if stack.item != "" and stack.plain and stack.count > 0:
-      counts.mgetOrPut(stack.item, 0) += stack.count
-  for item, count in counts.pairs:
+  var remaining = limit.get(int.high)
+  for item, count in stacks.ordinaryStockCounts().pairs:
     if remaining <= 0: break
     let move = min(remaining, count - reserves.getOrDefault(item))
     if move <= 0: continue
