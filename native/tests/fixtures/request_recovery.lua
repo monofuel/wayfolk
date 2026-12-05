@@ -30,3 +30,51 @@ do
   assert(not nativeOwnsRequestWork({plan={},temporary={},excavations={}}))
   assert(nativeJoinedItems({'two sticks','one table','three torches'})=='two sticks, one table and three torches')
 end
+
+do
+  local storage={item='bread',count=7}
+  local delivery={x=81,y=63,z=4}
+  local rows={
+    {id=1,status='done',completionOrder=14},
+    {id=2,status='done'},
+    {id=3,status='cancelled'},
+    {id=4,status='unsupported',toolPreparation=storage},
+    {id=5,status='parked'},
+    {id=6,status='parked',consolidation={moved=3}},
+    {id=7,status='parked',outputs={{item='shears',count=2,delivered=1,destination=delivery}}},
+    {id=8,status='working'},
+    {id=9,status='queued'},
+    {id=10,status='blocked'},
+    {id=11,status='rejected'},
+    {id=12,status='parked'},
+  }
+  local kept=nativeAcceptedRequestQueue(rows,{payload={id=3}},
+    {kind='request',payload={id=1}},{kind='request',payload={id=4}})
+  assert(#rows==12 and #kept==9)
+  assert(kept[1]==rows[1] and kept[2]==rows[3] and kept[3]==rows[4]
+    and kept[4]==rows[6] and kept[5]==rows[7] and kept[9]==rows[12])
+  assert(kept[5].outputs[1].destination==delivery and kept[3].toolPreparation==storage)
+  assert(nativeReadAcceptedRequest(kept,7)==rows[7] and nativeReadAcceptedRequest(kept,'7')==nil)
+  local active={}
+  for id=1,8 do active[id]={id=id,status='queued'} end
+  assert(nativeAcceptedRequestQueue(active,nil,nil,nil)==nil)
+
+  local original={id=82,status='blocked',retryAt=2402,retryClockTick=2402,retryClock=1700000120.1,
+    toolPreparation=storage,actor='requester',outputs={{destination=delivery}}}
+  local journal={rows[1],original}
+  local updated={id=82,status='blocked',retryAt=2402,toolPreparation={},actor=original.actor,outputs=original.outputs}
+  assert(nativeCommitAcceptedRequest(journal,updated,102,1700000000,10,false)==nil)
+  assert(journal[2]==updated and updated.toolPreparation==storage and updated.outputs[1].destination==delivery)
+  assert(updated.retryClock==original.retryClock and updated.retryClockTick==2402)
+  local newlyBlocked={id=82,status='blocked',retryAt=2502,actor=updated.actor,outputs=updated.outputs}
+  assert(nativeCommitAcceptedRequest(journal,newlyBlocked,102,1700000000,10,false)==nil)
+  assert(newlyBlocked.retryClock==1700000120 and newlyBlocked.retryClockTick==2502)
+  newlyBlocked.status='done'
+  newlyBlocked.error='earlier blocker'
+  assert(nativeCommitAcceptedRequest(journal,newlyBlocked,400,1700000200,10,false)==15)
+  assert(newlyBlocked.finishedAt==400 and newlyBlocked.completionOrder==15 and newlyBlocked.error==nil
+    and newlyBlocked.retryAt==nil and newlyBlocked.retryClock==nil and newlyBlocked.retryClockTick==nil
+    and newlyBlocked.toolPreparation==storage and newlyBlocked.outputs[1].destination==delivery)
+  assert(nativeCommitAcceptedRequest(journal,newlyBlocked,70,1700000300,15,false)==nil)
+  assert(newlyBlocked.finishedAt==400 and newlyBlocked.completionOrder==15)
+end

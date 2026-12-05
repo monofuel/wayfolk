@@ -1,0 +1,142 @@
+## Adapt accepted-request table references without rewriting domain receipts.
+
+import
+  std/options,
+  ../[lua53, lua_fields, lua_values],
+  ./journal
+
+proc numberAt(L: PState, index: cint): Option[float64] =
+  if L.kind(index) == TNUMBER: some(L.toNumber(index)) else: none(float64)
+
+proc optionalNumberField(L: PState, index: cint, name: cstring): Option[float64] =
+  discard L.getfield(index, name)
+  result = L.numberAt(-1)
+  L.pop()
+
+proc truthyField(L: PState, index: cint, name: cstring): bool =
+  discard L.getfield(index, name)
+  result = L.toBool(-1)
+  L.pop()
+
+proc hasPositive(L: PState, index: cint, name: cstring): bool =
+  L.optionalNumberField(index, name).get(0) > 0
+
+proc progressed(L: PState, index: cint): bool =
+  ## Observe only saved custody and effects, never infer progress from a request alone.
+  var foodWorked = false
+  if L.getfield(index, "consolidation") == TTABLE:
+    foodWorked = L.truthyField(-1, "batch") or L.truthyField(-1, "last") or L.hasPositive(-1, "moved")
+  L.pop()
+  if foodWorked or L.textField(index, "parkedFrom") == "working" or
+      L.hasPositive(index, "delivered") or L.hasPositive(index, "chestConsumed") or
+      L.hasPositive(index, "chestFetched") or L.truthyField(index, "buildingId") or
+      L.truthyField(index, "structurePlan") or L.truthyField(index, "craftTarget") or
+      L.hasPositive(index, "minedBlocks") or L.truthyField(index, "active"):
+    return true
+  if L.getfield(index, "outputs") == TTABLE:
+    let outputs = L.absIndex(-1)
+    var row = 1
+    while L.geti(outputs, row) == TTABLE:
+      result = L.hasPositive(-1, "delivered") or L.truthyField(-1, "craftTarget") or
+        L.hasPositive(-1, "carriedAtStop")
+      L.pop()
+      if result: break
+      inc row
+    if not result: L.pop()
+  L.pop()
+
+proc payloadId(L: PState, index: cint, needsRequest: bool): Option[float64] =
+  if L.kind(index) != TTABLE or (needsRequest and L.textField(index, "kind") != "request"):
+    return
+  if L.getfield(index, "payload") == TTABLE: result = L.optionalNumberField(-1, "id")
+  L.pop()
+
+proc luaAcceptedRequestQueue(L: PState): cint {.cdecl.} =
+  ## Return the existing row references in the scheduler's retained order.
+  var
+    entries: seq[AcceptedQueueEntry]
+    row = 1
+  while L.geti(1, row) == TTABLE:
+    let status = L.textField(-1, "status")
+    entries.add AcceptedQueueEntry(id: L.optionalNumberField(-1, "id"), status: status,
+      progressed: status == "parked" and L.progressed(L.absIndex(-1)))
+    L.pop()
+    inc row
+  L.pop()
+  let retained = acceptedQueue(entries, [L.payloadId(2, false), L.payloadId(3, true), L.payloadId(4, true)])
+  if retained.isNone: return 0
+  let indices = retained.get()
+  L.createtable(indices.len.cint, 0)
+  for next, previous in indices:
+    discard L.geti(1, previous + 1)
+    L.seti(-2, next + 1)
+  1
+
+proc pushRequestRow(L: PState, rows, id: cint): int =
+  ## Keep original Lua identity and exact request ID equality.
+  result = 1
+  while L.geti(rows, result) == TTABLE:
+    discard L.getfield(-1, "id")
+    let match = L.rawEqual(-1, id) != 0
+    L.pop()
+    if match: return
+    L.pop()
+    inc result
+  L.pop()
+  result = 0
+
+proc readRetry(L: PState, index: cint): AcceptedRetry =
+  AcceptedRetry(status: L.textField(index, "status"), retryAt: L.optionalNumberField(index, "retryAt"),
+    retryClock: L.optionalNumberField(index, "retryClock"), retryClockTick: L.optionalNumberField(index, "retryClockTick"))
+
+proc luaReadAcceptedRequest(L: PState): cint {.cdecl.} =
+  if L.pushRequestRow(1, 2) == 0: return 0
+  1
+
+proc luaCommitAcceptedRequest(L: PState): cint {.cdecl.} =
+  ## Set only lifecycle metadata and keep the executor's most recent tool receipt.
+  let current = L.readRetry(2)
+  let ordered = L.truthyField(2, "completionOrder")
+  var orders: seq[int]
+  if current.status == "done" and not ordered:
+    var row = 1
+    while L.geti(1, row) == TTABLE:
+      orders.add L.intField(-1, "completionOrder").get(0)
+      L.pop()
+      inc row
+    L.pop()
+  let commit = acceptedCommit(current.status, L.truthyField(2, "finishedAt"), ordered,
+    L.toInt(5).int, orders)
+  if commit.finishNow:
+    L.pushinteger(L.toInt(3))
+    L.setfield(2, "finishedAt")
+  if commit.clearFailure:
+    for field in ["error".cstring, "notice", "retryAt", "blockedAt"]:
+      L.pushnil()
+      L.setfield(2, field)
+  if commit.sequence.isSome:
+    L.pushRecord(commit.sequence)
+    L.setfield(2, "completionOrder")
+
+  discard L.getfield(2, "id")
+  let row = L.pushRequestRow(1, L.absIndex(-1))
+  if row > 0:
+    let previous = L.readRetry(-1)
+    discard L.getfield(-1, "toolPreparation")
+    L.setfield(2, "toolPreparation")
+    let binding = bindAcceptedRetry(previous, current, L.toBool(6), L.toNumber(3), L.numberAt(4))
+    L.pushRecord(binding.retryClock)
+    L.setfield(2, "retryClock")
+    L.pushRecord(binding.retryClockTick)
+    L.setfield(2, "retryClockTick")
+    L.pushvalue(2)
+    L.seti(1, row)
+    L.pop()
+  L.pop()
+  L.pushRecord(commit.sequence)
+  1
+
+proc registerAcceptedJournal*(L: PState) =
+  L.register("nativeAcceptedRequestQueue", luaAcceptedRequestQueue)
+  L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
+  L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)

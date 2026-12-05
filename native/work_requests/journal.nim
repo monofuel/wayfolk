@@ -1,0 +1,78 @@
+## Keep accepted requests and their outcome clocks in their original journal.
+
+import
+  std/options,
+  ../request_schedule
+
+type
+  AcceptedQueueEntry* = object
+    id*: Option[float64]
+    status*: string
+    progressed*: bool
+
+  AcceptedCommit* = object
+    finishNow*, clearFailure*: bool
+    sequence*: Option[int]
+
+  AcceptedRetry* = object
+    status*: string
+    retryAt*, retryClock*, retryClockTick*: Option[float64]
+
+  RetryBinding* = object
+    retryClock*, retryClockTick*: Option[float64]
+
+const QueueCapacity = 8
+
+proc terminalRequest(status: string): bool =
+  status in ["done", "unsupported", "rejected", "cancelled"]
+
+proc acceptedQueue*(entries: openArray[AcceptedQueueEntry],
+    referenced: openArray[Option[float64]]): Option[seq[int]] =
+  ## Retain all active, progressed and referenced requests. Discard only
+  ## finished history, then untouched parked rows, when admitting new work.
+  var
+    active, progressed: int
+    removed = newSeq[bool](entries.len)
+  for entry in entries:
+    if requestActive(entry.status): inc active
+    elif entry.status == "parked" and entry.progressed: inc progressed
+  if active >= QueueCapacity: return
+
+  var needed = max(0, entries.len - progressed - QueueCapacity + 1)
+  for finished in [true, false]:
+    for index, entry in entries:
+      if needed == 0: break
+      let expired = if finished: terminalRequest(entry.status)
+        else: entry.status == "parked" and not entry.progressed
+      if not expired or (entry.id.isSome and entry.id in referenced): continue
+      removed[index] = true
+      dec needed
+
+  var retained: seq[int]
+  for index in 0..<entries.len:
+    if not removed[index]: retained.add index
+  some(retained)
+
+proc acceptedCommit*(status: string, finished, ordered: bool,
+    sequence: int, existingOrders: openArray[int]): AcceptedCommit =
+  ## Assign a terminal timestamp once and keep monotonic completion order.
+  result.finishNow = terminalRequest(status) and not finished
+  if status != "done": return
+  result.clearFailure = true
+  if not ordered:
+    var latest = sequence
+    for order in existingOrders: latest = max(latest, order)
+    result.sequence = some(latest + 1)
+
+proc bindAcceptedRetry*(previous, current: AcceptedRetry, recovering: bool,
+    tick: float64, wallTime: Option[float64]): RetryBinding =
+  ## The old wall deadline owns the same unchanged retry; only a genuinely
+  ## different retry gets a new wall deadline.
+  if (current.status != "blocked" and not recovering) or current.retryAt.isNone or wallTime.isNone:
+    return
+  result.retryClockTick = current.retryAt
+  if previous.status == current.status and previous.retryAt == current.retryAt and
+      previous.retryClockTick == previous.retryAt and previous.retryClock.isSome:
+    result.retryClock = previous.retryClock
+  else:
+    result.retryClock = some(wallTime.get() + max(0.0, current.retryAt.get() - tick) / 20)

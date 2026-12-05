@@ -609,67 +609,15 @@ local function readyRequest()
   return nativeReadyRequest(memory.get("requests") or {},memory.get("__transfer"),tick)
 end
 
-local MAX_ACTIVE_REQUESTS=8
-
 local function requestActive(request)
   return nativeRequestActive(request.status)
 end
 
--- A parked request that started or delivered anything is unfinished history:
--- its delivered counts, recipe and carried-output receipts describe accepted
--- work and are kept apart from the active queue and from finished records.
-local function stoppedWithProgress(request)
-  if request.status~="parked" then return false end
-  local food=request.consolidation
-  if food and (food.batch or food.last or (food.moved or 0)>0) then return true end
-  if request.parkedFrom=="working" or (request.delivered or 0)>0 or (request.chestConsumed or 0)>0 or
-      (request.chestFetched or 0)>0 or request.buildingId or request.structurePlan or request.craftTarget or (request.minedBlocks or 0)>0 or request.active then return true end
-  for _,output in ipairs(request.outputs or {}) do
-    if (output.delivered or 0)>0 or output.craftTarget or (output.carriedAtStop or 0)>0 then return true end
-  end
-  return false
-end
-
--- Requests a pending transfer or a current/suspended job still refers to.
-local function referencedRequests()
-  local ids={}
-  local transfer=memory.get("__transfer")
-  if transfer and transfer.payload and transfer.payload.id then ids[transfer.payload.id]=true end
-  for _,key in ipairs({"__job","background_job"}) do
-    local job=memory.get(key)
-    if job and job.kind=="request" and job.payload and job.payload.id then ids[job.payload.id]=true end
-  end
-  return ids
-end
-
 local function saveRequest(request)
-  if request.status=="done" or request.status=="unsupported" or request.status=="rejected" or request.status=="cancelled" then
-    request.finishedAt=request.finishedAt or tick
-  end
   local requests = memory.get("requests") or {}
-  if request.status=="done" then
-    request.error,request.notice,request.retryAt,request.blockedAt=nil,nil,nil,nil
-    if not request.completionOrder then
-      -- Uptime ticks restart with the server. This counter is saved alongside
-      -- the requests, and records completion rather than acceptance order.
-      local sequence=memory.get("request_completion_sequence") or 0
-      for _,value in ipairs(requests) do sequence=math.max(sequence,value.completionOrder or 0) end
-      request.completionOrder=sequence+1
-      memory.set("request_completion_sequence",request.completionOrder)
-    end
-  end
-  for i, value in ipairs(requests) do if value.id == request.id then
-    -- The tool executor owns this field across yielding prerequisite work;
-    -- a caller's older request snapshot must not erase its retained inputs.
-    request.toolPreparation=value.toolPreparation
-    if (request.status=="blocked" or storageTurns.recovering(request)) and type(request.retryAt)=="number" and type(wallClock)=="function" then
-      if value.status==request.status and value.retryAt==request.retryAt and value.retryClockTick==value.retryAt and type(value.retryClock)=="number" then
-        request.retryClock=value.retryClock
-      else request.retryClock=wallClock()+math.max(0,request.retryAt-tick)/20 end
-      request.retryClockTick=request.retryAt
-    else request.retryClock,request.retryClockTick=nil,nil end
-    requests[i] = request; break
-  end end
+  local sequence = nativeCommitAcceptedRequest(requests,request,tick,type(wallClock)=="function" and wallClock() or nil,
+    memory.get("request_completion_sequence"),storageTurns.recovering(request))
+  if sequence then memory.set("request_completion_sequence",sequence) end
   memory.set("requests", requests)
   local gaps=memory.get("capability_requests") or {}
   local changed=false
@@ -703,7 +651,7 @@ jobs.registerTransfer("request_delivery",function(receipt,moved)
 end)
 
 local function loadRequest(id)
-  for _,value in ipairs(memory.get("requests") or {}) do if value.id==id then return value end end
+  return nativeReadAcceptedRequest(memory.get("requests") or {},id)
 end
 pasture.save=saveRequest
 portal.save=saveRequest
@@ -2822,28 +2770,9 @@ end
 -- Queues a human request and links any remembered capability gap for the
 -- same message. False when the queue is full.
 local function enqueueRequest(chat,request)
-  local requests = memory.get("requests") or {}
-  -- Only active work occupies the queue. Stopped work with progress stays
-  -- recorded with its receipts; finished and never-started parked records
-  -- share the remaining room and leave first when it is needed.
-  local active,history=0,0
-  for _,request in ipairs(requests) do
-    if requestActive(request) then active=active+1 elseif stoppedWithProgress(request) then history=history+1 end
-  end
-  if active >= MAX_ACTIVE_REQUESTS then say("My request queue is full; please give me a moment."); return false end
-  local held=referencedRequests()
-  local function evict(match)
-    local i=1
-    while #requests-history>=MAX_ACTIVE_REQUESTS and i<=#requests do
-      if match(requests[i]) and not held[requests[i].id] then table.remove(requests, i) else i=i+1 end
-    end
-  end
-  -- Keep recent completion receipts for factual follow-ups; old ones go first.
-  evict(function(request)
-    local state=request.status
-    return state=="done" or state=="unsupported" or state=="rejected" or state=="cancelled"
-  end)
-  evict(function(request) return request.status=="parked" and not stoppedWithProgress(request) end)
+  local requests=nativeAcceptedRequestQueue(memory.get("requests") or {},memory.get("__transfer"),
+    memory.get("__job"),memory.get("background_job"))
+  if not requests then say("My request queue is full; please give me a moment.");return false end
   local sequence = (memory.get("request_sequence") or 0) + 1
   memory.set("request_sequence", sequence)
   request.id,request.status,request.sender,request.delivered=sequence,"queued",chat and chat.sender or "monofuel",0
