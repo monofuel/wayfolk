@@ -1109,7 +1109,7 @@ function storage.expand(category,replanned)
   end
   local plan=entry.plan
   local function recheck(prefer)
-    if pending.overflowFrom and not storage.sharedCapacityBuilding(pending.building,settlement.get().buildings[pending.building]) then return nil,"the shared overflow building is no longer available",true end
+    if pending.overflowFrom and not storage.overflowBuilding(pending.building,settlement.get().buildings[pending.building]) then return nil,"the overflow building is no longer available",true end
     local site=Site.new()
     if pending.raised then
       local lower=inspectBlock(pending.x,pending.y-1,pending.z)

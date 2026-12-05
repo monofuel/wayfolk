@@ -1308,12 +1308,11 @@ function storage.depositPlan(stacks,count)
 end
 
 local function rankDepositTargets(category,item,targets)
-  local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
+  local buildings=(memory.get("settlement") or {}).buildings or {}
+  local bulk=buildings.bulk_store
   if category~="stone" or not bulk or bulk.state~="complete" or item=="torch" then return targets end
   local group=item=="furnace" and "workshop" or "bulk_store"
-  local preferred={}
-  for index,chest in ipairs(targets) do preferred[index]=storage.capacityGroup(chest)==group end
-  return nativePreferDepositGroup(targets,preferred)
+  return nativePreferDepositGroup(targets,nativeStorageDepositPreference(buildings,targets,group))
 end
 
 function storage.put(category,pattern,count)
@@ -1384,34 +1383,19 @@ end
 -- Capacity belongs to a work location. Free space in a distant house must
 -- not hide a full workshop chest or repeatedly send supplies across the base.
 function storage.capacityGroup(chest)
-  for id,entry in pairs((memory.get("settlement") or {}).buildings or {}) do
-    local p=entry.plan or entry.footprint
-    if p and chest.x>=p.x0 and chest.x<=p.x1 and chest.z>=p.z0 and chest.z<=p.z1 then return id end
-  end
-  return "unhoused"
+  return nativeStorageWorksite((memory.get("settlement") or {}).buildings,chest)
 end
 
 -- Overflow is assigned only to an existing shared storage building. A
 -- player's house, or a merely planned/unknown structure, is never a fallback.
-function storage.sharedCapacityBuilding(id,entry)
-  return entry and entry.plan and (entry.state=="complete" or entry.state=="existing") and
-    (id=="storage_shed" or entry.requestedKind=="storage" or entry.purpose=="shared storage shed")
-end
+storage.overflowBuilding=nativeStorageOverflowSite
 
 -- Physical locations stay distinct. Only a confirmed capacity placement can
 -- link their storage for ONE category; an ordinary remote deposit cannot.
 function storage.capacityPoolGroup(category,original)
-  local edges=(memory.get("storage_overflow") or {})[category] or {}
+  local links=(memory.get("storage_overflow") or {})[category]
   local buildings=(memory.get("settlement") or {}).buildings or {}
-  local group,seen=original,{}
-  while true do
-    if seen[group] then return original end
-    seen[group]=true
-    local target=edges[group]
-    if not target then return group end
-    if group=="unhoused" or not buildings[group] or not storage.sharedCapacityBuilding(target,buildings[target]) then return original end
-    group=target
-  end
+  return nativeStoragePool(buildings,links,original)
 end
 
 function storage.capacityPool(category,chest)
@@ -1422,9 +1406,7 @@ end
 -- consumed carried chest. Legacy/local placements have no overflow assignment.
 function storage.recordCapacityOverflow(pending)
   local from=pending.overflowFrom
-  local registry=memory.get("settlement") or {}
-  if not from or from=="unhoused" or from==pending.building or
-      not (registry.buildings or {})[from] or not storage.sharedCapacityBuilding(pending.building,(registry.buildings or {})[pending.building]) then return end
+  if not from or not nativeLinkStorageOverflow((memory.get("settlement") or {}).buildings,from,pending.building) then return end
   local overflow=memory.get("storage_overflow") or {}
   overflow[pending.category]=overflow[pending.category] or {}
   overflow[pending.category][from]=pending.building
@@ -1435,25 +1417,12 @@ end
 -- Navigation/site/placement checks remain with the existing capacity executor.
 function storage.expansionBuildings(category,chests)
   local source=(memory.get("storage_capacity_sources") or {})[category]
-  local group=source and storage.capacityPool(category,source)
-  local candidates,priority={},{}
-  for id,entry in pairs(settlement.get().buildings) do
-    local shared=storage.sharedCapacityBuilding(id,entry)
-    local managed=shared or ({home=true,workshop=true,storage_shed=true,bulk_store=true})[id]
-    local localSite=not group or group=="unhoused" or storage.capacityPoolGroup(category,id)==group
-    if entry.plan and (entry.state=="complete" or entry.state=="existing") and managed and (localSite or shared) then
-      candidates[#candidates+1]=entry
-      priority[entry]=localSite and 0 or 1
-    end
-  end
-  table.sort(candidates,function(a,b)
-    if priority[a]~=priority[b] then return priority[a]<priority[b] end
-    local function distance(e) return (e.plan.x0-chests[1].x)^2+(e.plan.z0-chests[1].z)^2 end
-    local da,db=distance(a),distance(b)
-    if da~=db then return da<db end
-    return a.id<b.id
-  end)
-  return candidates,group
+  local buildings=settlement.get().buildings
+  local links=(memory.get("storage_overflow") or {})[category]
+  local order=nativeStorageExpansionOrder(buildings,links,source,chests[1])
+  local candidates={}
+  for _,id in ipairs(order.ids) do candidates[#candidates+1]=buildings[id] end
+  return candidates,order.group
 end
 
 function storage.observeCapacity(category,chest,seen)

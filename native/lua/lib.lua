@@ -4580,7 +4580,7 @@ function storage.worksiteWoodChest(wanted)
   local buildings=(memory.get("settlement") or {}).buildings or {}
   local shed=buildings.storage_shed
   local furnace=memory.get("furnace")
-  if not storage.sharedCapacityBuilding("storage_shed",shed) or not furnace or
+  if not storage.overflowBuilding("storage_shed",shed) or not furnace or
       not buildings.workshop or buildings.workshop.state~="complete" then return nil end
   for _,chest in ipairs(storage.destinations("wood",storage.labels.wood) or {}) do
     if (not wanted or stockKey(chest)==stockKey(wanted)) and storage.capacityGroup(chest)=="storage_shed" then return chest end

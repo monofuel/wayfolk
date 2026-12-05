@@ -8,7 +8,7 @@ w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkOnGround,1'u8)
 w.write(HeaderTick,1'i64)
-policy.start("")
+policy.start(getEnv("WAYFOLK_TEST_LUA_DIR"))
 addFolk("Probe",7)
 policy.tick(w,a)
 proc lua(code:string):string =

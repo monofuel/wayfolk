@@ -1,0 +1,80 @@
+## Keep recorded storage work locations distinct from their verified overflow.
+
+import
+  std/[algorithm, options, sets, tables],
+  ../structure_skills/building
+
+type
+  StorageWorksite* = object
+    id*, state*, purpose*, requestedKind*: string
+    geometry*: Option[Footprint]
+    planned*: bool
+
+  StorageNetwork* = object
+    sites*: seq[StorageWorksite]
+    byId*: Table[string, StorageWorksite]
+    links*: Table[string, string]
+
+  StorageExpansionOrder* = object
+    ids*: seq[string]
+    group*: Option[string]
+
+  RankedWorksite = tuple[id: string, priority: int, distance: int64]
+
+proc active(site: StorageWorksite): bool =
+  site.planned and site.state in ["complete", "existing"]
+
+proc overflowSite*(site: StorageWorksite): bool =
+  ## A known completed storage site can host a planned additional chest.
+  site.active and (site.id == "storage_shed" or site.requestedKind == "storage" or
+    site.purpose == "shared storage shed")
+
+proc worksite*(network: StorageNetwork, x, z: int): string =
+  ## Report the physical work location, independent of any overflow links.
+  for site in network.sites:
+    if site.geometry.isNone: continue
+    let bounds = site.geometry.get()
+    if x in bounds.x0..bounds.x1 and z in bounds.z0..bounds.z1: return site.id
+  "unhoused"
+
+proc storagePool*(network: StorageNetwork, fromSite: string): string =
+  ## Only a recorded chain of usable overflow sites can share capacity pressure.
+  var current = fromSite
+  var visited: HashSet[string]
+  while current in network.links:
+    if current in visited or current == "unhoused" or current notin network.byId:
+      return fromSite
+    visited.incl current
+    let target = network.links[current]
+    if target notin network.byId or not network.byId[target].overflowSite: return fromSite
+    current = target
+  current
+
+proc mayLink*(network: StorageNetwork, origin, target: string): bool =
+  ## A checked physical placement can attach the category to an existing overflow site.
+  origin != "unhoused" and origin != target and origin in network.byId and
+    target in network.byId and network.byId[target].overflowSite
+
+proc expansionOrder*(network: StorageNetwork, source: Option[tuple[x, z: int]],
+    nearX, nearZ: int): StorageExpansionOrder =
+  ## Try the held local worksite before another existing storage site.
+  if source.isSome:
+    let at = source.get()
+    result.group = some(network.storagePool(network.worksite(at.x, at.z)))
+  let group = result.group.get("unhoused")
+  var ranked: seq[RankedWorksite]
+  for site in network.sites:
+    if not site.active or site.geometry.isNone: continue
+    let overflow = site.overflowSite
+    if not overflow and site.id notin ["home", "workshop", "storage_shed", "bulk_store"]: continue
+    let local = group == "unhoused" or network.storagePool(site.id) == group
+    if not local and not overflow: continue
+    let bounds = site.geometry.get()
+    let dx = bounds.x0.int64 - nearX.int64
+    let dz = bounds.z0.int64 - nearZ.int64
+    ranked.add (site.id, ord(not local), dx * dx + dz * dz)
+  ranked.sort(proc(a, b: RankedWorksite): int =
+    result = cmp(a.priority, b.priority)
+    if result == 0: result = cmp(a.distance, b.distance)
+    if result == 0: result = cmp(a.id, b.id))
+  for row in ranked: result.ids.add row.id
