@@ -90,6 +90,36 @@ proc luaWheatGrowthScope(L: PState): cint {.cdecl.} =
   else: L.pushRecord(growthScope(plan.get()))
   1
 
+proc luaWheatGrowthKey(L: PState): cint {.cdecl.} =
+  let plot = L.readWheatPlot(1)
+  if plot.isNone: L.pushnil()
+  else: L.pushstring(growthKey(plot.get()))
+  1
+
+proc luaWheatGrowthRetry(L: PState): cint {.cdecl.} =
+  let plot = L.readWheatPlot(1)
+  if plot.isNone:
+    L.pushRecord(WheatGrowthRetry())
+    return 1
+  var plots: seq[WheatPlot]
+  var index = 1
+  while L.geti(2, index) == TTABLE:
+    let observed = L.readWheatPlot(-1)
+    if observed.isSome: plots.add observed.get()
+    L.pop()
+    inc index
+  L.pop()
+  let target = L.toInt(3).int
+  let tick = L.toInt(4).int
+  let blocked = if L.kind(5) == TTABLE: L.textField(5, "farm") else: ""
+  let previous = if L.kind(5) == TTABLE: L.intField(5, "tick").get(tick) else: tick
+  L.pushRecord(growthRetry(plot.get(), plots, target, tick, blocked, previous))
+  1
+
+proc luaWheatGrowthWork(L: PState): cint {.cdecl.} =
+  L.pushRecord(growthWork(L.toString(1), L.toString(2), L.toString(3), L.toBool(4)))
+  1
+
 proc luaWheatGrowth(L: PState): cint {.cdecl.} =
   let plan = L.readWheatPlot(3)
   if L.kind(1) != TTABLE or L.kind(2) != TTABLE or plan.isNone:
@@ -118,10 +148,6 @@ proc luaWheatGrowth(L: PState): cint {.cdecl.} =
 
 proc luaFarmGrowthBudget(L: PState): cint {.cdecl.} =
   L.pushinteger(farmGrowthBudget(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
-  1
-
-proc luaWheatSoil(L: PState): cint {.cdecl.} =
-  L.pushbool(farmSoil(L.toString(1)))
   1
 
 proc luaWheatState(L: PState): cint {.cdecl.} =
@@ -179,9 +205,11 @@ proc registerWheat*(L: PState) =
   L.register("nativeObservedCaneRoots", luaObservedCaneRoots)
   L.register("nativeWheatPlotStudy", luaWheatPlotStudy)
   L.register("nativeWheatGrowthScope", luaWheatGrowthScope)
+  L.register("nativeWheatGrowthKey", luaWheatGrowthKey)
+  L.register("nativeWheatGrowthRetry", luaWheatGrowthRetry)
+  L.register("nativeWheatGrowthWork", luaWheatGrowthWork)
   L.register("nativeWheatGrowth", luaWheatGrowth)
   L.register("nativeFarmGrowthBudget", luaFarmGrowthBudget)
-  L.register("nativeWheatSoil", luaWheatSoil)
   L.register("nativeWheatState", luaWheatState)
   L.register("nativeWheatCare", luaWheatCare)
   L.register("nativeWheatPlanting", luaWheatPlanting)

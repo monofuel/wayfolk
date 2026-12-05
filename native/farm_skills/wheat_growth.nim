@@ -22,6 +22,17 @@ type
     wet*: int
     reason*: string
 
+  WheatGrowthWorkState* = enum
+    growthUnknown, growthPlanted, growthOccupied, growthReady
+
+  WheatGrowthWork* = object
+    state*: WheatGrowthWorkState
+    cover*: string
+    till*: bool
+
+  WheatGrowthRetry* = object
+    due*, resetTick*: bool
+
   GrowthSurface = enum
     unavailable, soil, torch
 
@@ -40,6 +51,29 @@ proc growthScope*(plot: WheatPlot): Option[WheatGrowthScope] =
   let margin = Growth + Hydration
   some(WheatGrowthScope(x0: plot.x0 - margin, x1: plot.x1 + margin,
     z0: plot.z0 - margin, z1: plot.z1 + margin, minSeeds: MinSeeds))
+
+proc growthKey*(plot: WheatPlot): string =
+  $plot.x0 & "," & $plot.x1 & "," & $plot.z0 & "," & $plot.z1 & "," & $plot.floorY
+
+proc growthRetry*(plot: WheatPlot, plots: openArray[WheatPlot], target, tick: int,
+    blockedPlot: string, blockedTick: int): WheatGrowthRetry =
+  ## Wait only for the same obstructed footprint below the existing area target.
+  if growthScope(plot).isNone: return
+  var area = 0
+  for planned in plots:
+    area += (planned.x1 - planned.x0 + 1) * (planned.z1 - planned.z0 + 1)
+  if area >= target: return
+  if blockedPlot != growthKey(plot): return WheatGrowthRetry(due: true)
+  if blockedTick > tick: return WheatGrowthRetry(resetTick: true)
+  WheatGrowthRetry(due: tick - blockedTick >= 6000)
+
+proc growthWork*(cover, soil, above: string, claimed: bool): WheatGrowthWork =
+  ## Evaluate current cover, support and headroom before touching a reserved cell.
+  if cover == "wheat": return WheatGrowthWork(state: growthPlanted)
+  if cover == "" or soil == "" or above == "": return
+  if claimed or not farmSoil(soil) or not cover.replaceableSite or not above.replaceableSite:
+    return WheatGrowthWork(state: growthOccupied)
+  WheatGrowthWork(state: growthReady, cover: cover, till: soil != "farmland")
 
 proc inside(plot: WheatPlot, x, z: int): bool =
   x in plot.x0..plot.x1 and z in plot.z0..plot.z1

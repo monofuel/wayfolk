@@ -28,3 +28,15 @@ do
   local unrelated=nativeObserveWheatHarvest(lost,3,true)
   assert(unrelated.fresh==0 and nativeFarmWheatStorageFloor(unrelated,0,3)==3)
 end
+local extension = {x0=0,x1=2,z0=0,z1=2,floorY=64}
+local blocked = {farm=nativeWheatGrowthKey(extension),tick=100}
+assert(not nativeWheatGrowthRetry(extension,{extension},24,6099,blocked).due)
+assert(nativeWheatGrowthRetry(extension,{extension},24,6100,blocked).due)
+assert(nativeWheatGrowthRetry(extension,{extension},24,5,blocked).resetTick)
+assert(not nativeWheatGrowthRetry(extension,{extension},9,6100,blocked).due)
+assert(nativeWheatGrowthWork('wheat').state=='growthPlanted')
+assert(nativeWheatGrowthWork('air','dirt').state=='growthUnknown')
+assert(nativeWheatGrowthWork('air','dirt','glass').state=='growthOccupied')
+assert(nativeWheatGrowthWork('air','dirt','air',true).state=='growthOccupied')
+local growthWork = nativeWheatGrowthWork('snow','dirt','air')
+assert(growthWork.state=='growthReady' and growthWork.cover=='snow' and growthWork.till)

@@ -12,4 +12,9 @@ public class LoadedFarmExpansionTests {
     public static void enlargesAnExistingFarmWithOrdinaryUnlabeledSeeds(GameTestHelper h) {
         FarmExpansionTests.runExpansion(h, false, true);
     }
+
+    @GameTest(template = "empty16", timeoutTicks = 8000, batch = "farm_expansion_player_edit")
+    public static void keepsAnOverheadPlayerEditDuringExpansion(GameTestHelper h) {
+        FarmExpansionTests.runExpansion(h, false, true, true);
+    }
 }

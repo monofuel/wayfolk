@@ -171,6 +171,10 @@ public final class FarmExpansionTests {
     }
 
     static void runExpansion(GameTestHelper h, boolean lateCleanup, boolean loadedSeeds) {
+        runExpansion(h, lateCleanup, loadedSeeds, false);
+    }
+
+    static void runExpansion(GameTestHelper h, boolean lateCleanup, boolean loadedSeeds, boolean playerEdit) {
         arena(h, true);
         h.setBlock(12, 0, 7, Blocks.WATER);
         for (int x = 7; x <= 11; x++) for (int z = 0; z <= 2; z++) if (x == 7 || x == 11 || z == 0 || z == 2)
@@ -223,6 +227,7 @@ public final class FarmExpansionTests {
             if (!requested[0] && added) {
                 reservedFirst[0] |= expected.equals(farmBounds(name[0]))
                     && "true".equals(lua(name[0], "memory.get('farm_expansion').state=='reserved'"));
+                if (playerEdit) h.setBlock(11, 2, 8, Blocks.GLASS);
             }
             if (!requested[0] && (lateCleanup
                     ? "true".equals(lua(name[0], "memory.get('late_cleanup')")) : added)) {
@@ -242,8 +247,15 @@ public final class FarmExpansionTests {
             assertOldFarmKept(h);
             int crops = 0;
             for (int x = 7; x <= 11; x++) for (int z = 6; z <= 8; z++) if (h.getBlockState(new BlockPos(x, 1, z)).is(Blocks.WHEAT)) crops++;
-            h.assertTrue(crops == 14, "expected 14 wheat crops, found " + crops);
+            int expectedCrops = playerEdit ? 13 : 14;
+            h.assertTrue(crops == expectedCrops, "expected " + expectedCrops + " wheat crops, found " + crops);
             for (int x = 10; x <= 11; x++) for (int z = 6; z <= 8; z++) {
+                if (playerEdit && x == 11 && z == 8) {
+                    h.assertBlockPresent(Blocks.GRASS_BLOCK, new BlockPos(x, 0, z));
+                    h.assertBlockPresent(Blocks.AIR, new BlockPos(x, 1, z));
+                    h.assertBlockPresent(Blocks.GLASS, new BlockPos(x, 2, z));
+                    continue;
+                }
                 h.assertBlockPresent(Blocks.FARMLAND, new BlockPos(x, 0, z));
                 h.assertBlockPresent(Blocks.WHEAT, new BlockPos(x, 1, z));
             }
@@ -267,9 +279,11 @@ public final class FarmExpansionTests {
                     "ordinary seed withdrawal or named seed custody changed");
                 seeds -= 2;
             }
-            h.assertTrue(seeds == 4, "seeds were lost or duplicated: " + seeds + " remain after planting 6 of 10");
+            h.assertTrue(seeds == 18 - expectedCrops, "seeds were lost or duplicated: " + seeds + " remain");
             int damage = hoe(name[0]).getDamageValue();
-            h.assertTrue(!hoe(name[0]).isEmpty() && damage >= 6 && damage <= 7, "hoe use did not match six tilled cells: " + damage);
+            int tilled = expectedCrops - 8;
+            h.assertTrue(!hoe(name[0]).isEmpty() && damage >= tilled && damage <= tilled + 1,
+                "hoe use did not match the planted cells: " + damage);
             h.assertTrue("false".equals(lua(name[0], "memory.get('protected_before')")), "fixture probe was already protected");
             h.assertTrue("true".equals(lua(name[0], "settlement.protected({x0=" + (o.getX() + 13) + ",x1=" + (o.getX() + 13)
                 + ",z0=" + (o.getZ() + 7) + ",z1=" + (o.getZ() + 7) + "})")), "building planner does not avoid the enlarged farm");

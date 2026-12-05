@@ -26,6 +26,7 @@ const
     ("storage_turns.lua", staticRead("lua/storage_turns.lua"))
   ]
   CaneModule = ("cane_planting.lua", staticRead("lua/cane_planting.lua"))
+  FarmExpansionModule = ("farm_expansion.lua", staticRead("lua/farm_expansion.lua"))
   PortalModule = ("portal_construction.lua", staticRead("lua/portal_construction.lua"))
   PortalTravelModule = ("portal_travel.lua", staticRead("lua/portal_travel.lua"))
   RequestCraftingModule = ("request_crafting.lua", staticRead("lua/request_crafting.lua"))
@@ -326,6 +327,7 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
         sources.add PortalModule
         sources.add PortalTravelModule
         sources.add RequestCraftingModule
+        sources.add FarmExpansionModule
       elif file == lfBuild:
         sources.add CaneModule
     L.openSandbox()
