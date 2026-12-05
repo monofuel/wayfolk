@@ -4403,10 +4403,7 @@ local function cellKey(cell)
   return cell.x .. "," .. cell.y .. "," .. cell.z
 end
 
-local function planSignature(plan)
-  return table.concat({plan.x0, plan.z0, plan.x1, plan.z1, plan.floorY, plan.height,
-    plan.planks, plan.door, plan.doorX, plan.doorZ}, ",")..(plan.material and (","..plan.material) or "")
-end
+local planSignature=nativeMaintenanceSignature
 
 -- Human edits recorded natively: cell key -> "building|action|actor index",
 -- plus per-building overflow counts. Read-only from Lua except when a
@@ -4445,61 +4442,18 @@ end
 -- is preserved. Without a baseline nothing is repairable and `observed`
 -- describes the baseline this observation would record.
 local function observeBuilding(entry, site, baseline, edits)
-  local plan = entry.plan
-  local blueprint = houseCells(plan)
-  local known = baseline and baseline.cells or ""
-  local report = {site = site, baseline = baseline ~= nil, cells = {}, furniture = {}, door = false,
-    total = #blueprint, present = 0, openings = 0, human = 0, foreign = 0, unclaimed = 0,
-    observed = {}, observedFurniture = {}, doorPresent = false, doorEdited = false}
-  for i, cell in ipairs(blueprint) do
-    local name = site:get(cell.x, cell.y, cell.z)
-    local present = not replaceableSite(name) and (cell.floor or name:match(cell.item) ~= nil)
-    if present then
-      report.present = report.present + 1
-      report.observed[i] = edits[cellKey(cell)] == nil
-    elseif not replaceableSite(name) then report.foreign = report.foreign + 1
-    elseif edits[cellKey(cell)] then report.human = report.human + 1
-    elseif known:sub(i, i) == "1" then report.cells[#report.cells + 1] = cell
-    else report.openings = report.openings + 1 end
-  end
-  local lower, upper = site:get(plan.doorX, plan.floorY + 1, plan.doorZ), site:get(plan.doorX, plan.floorY + 2, plan.doorZ)
-  report.doorEdited = doorEdited(plan, edits)
-  if lower == plan.door and upper == plan.door then report.doorPresent = true
-  elseif replaceableSite(lower) and replaceableSite(upper) then
-    if report.doorEdited then report.human = report.human + 2
-    elseif baseline and baseline.door then report.door = true
-    else report.openings = report.openings + 2 end
-  else report.foreign = report.foreign + 1 end
-  local spots = baseline and baseline.furniture or {}
-  for _, cell in ipairs(buildingFurniture(entry)) do
-    local key = cellKey(cell)
-    local name = site:get(cell.x, cell.y, cell.z)
-    if name == cell.item then
-      if not edits[key] then report.observedFurniture[key] = cell.item end
-    elseif not replaceableSite(name) then report.foreign = report.foreign + 1
-    elseif edits[key] then report.human = report.human + 1
-    elseif spots[key] == cell.item then report.furniture[#report.furniture + 1] = cell
-    else report.unclaimed = report.unclaimed + 1 end
-  end
+  local furniture=buildingFurniture(entry)
+  local report=nativeBuildingAssessment(entry.plan,site.cells,furniture,baseline,edits)
+  report.site,report.furniture=site,{}
+  for _,index in ipairs(report.fixtureIndices) do report.furniture[#report.furniture+1]=furniture[index] end
   return report
 end
 
 -- Merge an observation into the baseline. Cells and furniture confirmed
 -- present without a human edit become known; known cells stay known.
 local function saveBaseline(entry, report, baseline)
-  local old = baseline and baseline.cells or ""
-  local bits = {}
-  for i = 1, report.total do bits[i] = (old:sub(i, i) == "1" or report.observed[i]) and "1" or "0" end
-  local furniture, count = {}, 0
-  for key, item in pairs(baseline and baseline.furniture or {}) do furniture[key] = item; count = count + 1 end
-  for key, item in pairs(report.observedFurniture) do
-    if furniture[key] then furniture[key] = item
-    elseif count < MAX_BASELINE_FURNITURE then furniture[key] = item; count = count + 1 end
-  end
   local all = memory.get("building_baseline") or {}
-  all[entry.id] = {plan = planSignature(entry.plan), cells = table.concat(bits), furniture = furniture,
-    door = (baseline and baseline.door) or (report.doorPresent and not report.doorEdited),
-    since = baseline and baseline.since or tick, verified = tick}
+  all[entry.id]=nativeMergeBuildingBaseline(planSignature(entry.plan),baseline,report,tick,MAX_BASELINE_FURNITURE)
   memory.set("building_baseline", all)
 end
 

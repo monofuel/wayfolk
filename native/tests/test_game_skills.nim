@@ -66,6 +66,21 @@ for _,cell in ipairs(workshop) do
 end
 local chosen=nativeFurniturePoint(room,workshop[1],workshop)
 assert(chosen.x==workshop[1].x and chosen.z==workshop[1].z)
+local plan=nativeHousePlan(0,0,4,4,63,'oak','west')
+local signature=nativeMaintenanceSignature(plan)
+assert(signature=='0,0,4,4,63,3,oak_planks,oak_door,0,2')
+local fixture={x=2,y=64,z=2,item='chest'}
+local report=nativeBuildingAssessment(plan,{['0,63,0']='water',['0,63,1']='stone',
+  ['2,64,2']='chest'}, {fixture},nil,{})
+local baseline=nativeMergeBuildingBaseline(signature,nil,report,10,64)
+assert(baseline.cells:sub(1,2)=='01' and baseline.furniture['2,64,2']=='chest')
+assert(baseline.since==10 and baseline.verified==10)
+local edits={['0,65,2']='workshop|break|1'}
+local changed=nativeBuildingAssessment(plan,{}, {fixture},baseline,edits)
+assert(changed.doorEdited and not changed.door and #changed.cells==1 and changed.cells[1].z==1)
+assert(#changed.fixtureIndices==1 and changed.fixtureIndices[1]==1)
+local merged=nativeMergeBuildingBaseline(signature,baseline,changed,20,64)
+assert(merged.cells==baseline.cells and merged.since==10 and merged.verified==20)
 local observedLogs={{x=4,y=70,z=8},{x=4,y=67,z=8},{x=5,y=67,z=8},
   {x=6,y=67,z=8},{x=7,y=67,z=8},{x=8,y=67,z=8}}
 local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'},{['7,8']=true},'pass',100)

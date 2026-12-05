@@ -375,6 +375,34 @@ public class HumanEditsMaintenanceTests {
             }).thenSucceed();
     }
 
+    static void preservesDrainedFloorOpening(GameTestHelper h) {
+        floor(h);
+        shell(h, 8, 8, 12, 12);
+        var opening = new BlockPos(10, 0, 11);
+        var damagedWall = new BlockPos(12, 2, 9);
+        h.setBlock(opening, Blocks.WATER);
+        String name = spawn(h, new BlockPos(9, 1, 11), policy(MAINTAIN_WORKSHOP));
+        Folks.get(name).getInventory().setItem(0, new ItemStack(Items.OAK_PLANKS, 8));
+        h.startSequence()
+            .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "workshop", 8, 8, 12, 12, "")
+                + "memory.set('go',true)"))
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.assertBlockPresent(Blocks.WATER, opening);
+                h.assertTrue("true".equals(lua(name, "memory.get('building_baseline').workshop~=nil")), "baseline missing");
+                h.setBlock(opening, Blocks.AIR);
+                h.setBlock(damagedWall, Blocks.AIR);
+                rerun(name, "repair");
+            })
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.assertBlockPresent(Blocks.OAK_PLANKS, damagedWall);
+                h.assertBlockPresent(Blocks.AIR, opening);
+                h.assertTrue(count(name, Items.OAK_PLANKS) == 7, "the original opening consumed an extra plank");
+                Folks.despawn(h.getLevel().getServer(), name);
+            }).thenSucceed();
+    }
+
     static void lateDoorEditDuringRepairIsPreserved(GameTestHelper h) {
         floor(h);
         shell(h, 8, 8, 12, 12);

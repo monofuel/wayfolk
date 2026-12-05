@@ -23,6 +23,11 @@ public final class BuildingMaintenanceFocusTests {
         HumanEditsMaintenanceTests.initialOpeningsAndEmptyFixtureSpotsArePreserved(h);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 3500, batch = "observed_floor")
+    public static void drainingWaterDoesNotCreateAnInventedFloorRepair(GameTestHelper h) {
+        HumanEditsMaintenanceTests.preservesDrainedFloorOpening(h);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 1000, batch = "nearby_maintenance")
     public static void batchesLoadedIntactBuildingsAndLeavesRepairDue(GameTestHelper h) {
         HumanEditsMaintenanceTests.batchesLoadedIntactBuildingsAndLeavesRepairDue(h);

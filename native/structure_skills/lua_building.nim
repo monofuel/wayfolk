@@ -6,30 +6,13 @@ import
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
   ../observations/queries,
-  ./[blueprint, building, furniture, lua_portals, lua_wide_roads, placement, road_materials, survey,
+  ./[blueprint, building, furniture, lua_plan, lua_portals, lua_wide_roads, placement, road_materials, survey,
     workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
   StructureSpec(shape: L.textField(index, "shape"), width: L.intField(index, "width").get(0),
     height: L.intField(index, "height").get(0), depth: L.intField(index, "depth").get(0))
-
-proc footprint(L: PState, index: cint): Footprint =
-  ## Decode the four world-coordinate edges used by the existing site records.
-  Footprint(x0: L.intField(index, "x0").get(), x1: L.intField(index, "x1").get(),
-    z0: L.intField(index, "z0").get(), z1: L.intField(index, "z1").get())
-
-proc plan(L: PState, index: cint): BuildingPlan =
-  ## Keep stored plans compatible with existing saves and callers.
-  Footprint(result) = L.footprint(index)
-  result.floorY = L.intField(index, "floorY").get()
-  result.height = L.intField(index, "height").get()
-  result.doorX = L.intField(index, "doorX").get()
-  result.doorZ = L.intField(index, "doorZ").get()
-  result.door = L.textField(index, "door")
-  result.planks = L.textField(index, "planks")
-  result.log = L.textField(index, "log")
-  result.material = L.optionalTextField(index, "material")
 
 proc luaHousePlan(L: PState): cint {.cdecl.} =
   ## Create the same footprint and centered opening from actual block coordinates.

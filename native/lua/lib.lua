@@ -4130,10 +4130,7 @@ function goalSkills.fixturePoint(entry,cell,cells)
   chosen.x,chosen.z=p.x,p.z
   return chosen
 end
-function goalSkills.doorEdited(plan, edits)
-  return edits[plan.doorX .. "," .. (plan.floorY + 1) .. "," .. plan.doorZ] ~= nil or
-    edits[plan.doorX .. "," .. (plan.floorY + 2) .. "," .. plan.doorZ] ~= nil
-end
+goalSkills.doorEdited=nativeMaintenanceDoorEdits
 
 goalSkills.newFurniture=nativeFurniturePlan
 
