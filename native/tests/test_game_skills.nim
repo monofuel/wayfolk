@@ -45,6 +45,18 @@ do
   assert(finish.delivered==6 and finish.blocker=='')
 end
 do
+  assert(nativeTrunkState(nil,8)==nil)
+  assert(nativeTrunkState({},8)=='clear')
+  assert(nativeTrunkState({{}},1)=='standing')
+  assert(nativeTrunkState({{}},8)=='partial')
+  assert(nativeRetainedCutRead('spruce_log',nil,true)=='cutUnknown')
+  assert(nativeRetainedCutRead('spruce_log',{block='air'},false)=='cutChanged')
+  assert(nativeRetainedCutRead('spruce_log',{block='air'},true)=='cutPickup')
+  assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='x'},true)=='cutChanged')
+  assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='y'},true)=='cutPresent')
+  assert(nativeTreePickupCount(3,2)==0 and nativeTreePickupCount(3,6)==3)
+end
+do
   local furnace={cookTotalTicks=200,cookTicks=30,burnTicks=70,storedFuelTicks=100,items={
     {slot=0,item='oak_log',count=2,custom=false},{slot=1,item='oak_planks',count=1,custom=false},
     {slot=2,item='charcoal',count=1,custom=false}}}

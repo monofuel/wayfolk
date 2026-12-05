@@ -123,6 +123,25 @@ proc luaDropFootprint(L: PState): cint {.cdecl.} =
   L.pushRecord(dropFootprint(L.toNumber(1), L.toNumber(2)))
   1
 
+proc luaTrunkState(L: PState): cint {.cdecl.} =
+  ## An unavailable trunk observation cannot settle a retained cut.
+  if L.kind(1) != TTABLE: return 0
+  let left = L.rawLen(1).int
+  let original = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  L.pushRecord(trunkState(left, original))
+  L.pushinteger(left)
+  2
+
+proc luaRetainedCutRead(L: PState): cint {.cdecl.} =
+  let seen = if L.kind(2) == TTABLE: L.optionalTextField(2, "block") else: none(string)
+  let axis = if L.kind(2) == TTABLE: L.textField(2, "axis") else: ""
+  L.pushRecord(retainedCutRead(L.toString(1), seen, axis, L.toBool(3)))
+  1
+
+proc luaTreePickupCount(L: PState): cint {.cdecl.} =
+  L.pushRecord(treePickupCount(L.toInt(1).int, L.toInt(2).int))
+  1
+
 proc luaCanopySupports(L: PState): cint {.cdecl.} =
   ## Project actual observed drops onto possible support blocks for either adapter.
   var drops: seq[TreeDrop]
@@ -149,4 +168,7 @@ proc registerCrown*(L: PState) =
   L.register("nativeRemainingTrunk", luaRemainingTrunk)
   L.register("nativeLocalTrunkLogs", luaLocalTrunkLogs)
   L.register("nativeTreeDropFootprint", luaDropFootprint)
+  L.register("nativeTrunkState", luaTrunkState)
+  L.register("nativeRetainedCutRead", luaRetainedCutRead)
+  L.register("nativeTreePickupCount", luaTreePickupCount)
   L.register("nativeCanopySupports", luaCanopySupports)

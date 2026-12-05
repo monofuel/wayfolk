@@ -3983,12 +3983,7 @@ end
 -- Yielding: whether the recorded trunk cells still hold the tree's logs:
 -- "clear", "standing" (untouched) or "partial"; nil if unobservable.
 local function trunkState(cut)
-  local found = treeHarvest.trunkLogs(cut)
-  if not found then return nil end
-  local left = #found
-  if left == 0 then return "clear", left end
-  if cut.trunkLogs and left == cut.trunkLogs then return "standing", left end
-  return "partial", left
+  return nativeTrunkState(treeHarvest.trunkLogs(cut),cut.trunkLogs)
 end
 
 -- Yielding: finish the recorded cut. Chops whatever remains of that trunk
@@ -4002,14 +3997,14 @@ function forestry.finishCut()
   if not cut then return 0, nil, false, false end
   if cut.phase == "cutting" then
     local _,blocker,cleanup=chopTree(cut.x, cut.y, cut.z, cut)
-    if cleanup then return math.max(0,countItem("_log$")-cut.logs),blocker,true,false end
+    if cleanup then return nativeTreePickupCount(cut.logs,countItem("_log$")),blocker,true,false end
     local state = trunkState(cut)
     if state == "standing" then
       memory.set("forestry_cut", nil)
       return 0, (cut.hand and blocker) or "could not fell the tree", false, false
     end
     if state ~= "clear" then
-      return math.max(0, countItem("_log$") - cut.logs),
+      return nativeTreePickupCount(cut.logs,countItem("_log$")),
         (cut.hand and blocker) or (state and "the tree at " .. cut.x .. " " .. cut.z .. " is only partly felled" or "cannot confirm the felled trunk"),
         true, false
     end
@@ -4020,7 +4015,7 @@ function forestry.finishCut()
   end
   local ok, reason = forestry.replant(cut, cut.pass)
   memory.set("forestry_cut", nil)
-  return math.max(0, countItem("_log$") - cut.logs), (not ok) and reason or nil, false, true
+  return nativeTreePickupCount(cut.logs,countItem("_log$")), (not ok) and reason or nil, false, true
 end
 
 -- Yielding: fell an inspected tree only while carrying every sapling its

@@ -12,6 +12,10 @@ type
   DropColumn* = object
     x*, z*: int
 
+proc treePickupCount*(before, carried: int): int =
+  ## Credit only increases from the retained pickup baseline.
+  max(0, carried - before)
+
 proc dropFootprint*(x, z: float): seq[DropColumn] =
   ## Vanilla item entities can rest on a neighboring block at the edge of their hitbox.
   for bx in floor(x - 0.125).int .. floor(x + 0.125).int:

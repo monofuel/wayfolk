@@ -363,7 +363,7 @@ local function collectTreeBatch(r,tree,item)
   collectDrops(6,140,{[item]=true},{x=tree.x+.5,z=tree.z+.5})
   local received,err=plainInventory()
   if not received then return nil,err end
-  if (received[item] or 0)<tree.batch.before+tree.batch.cuts then
+  if nativeTreePickupCount(tree.batch.before,received[item] or 0)<tree.batch.cuts then
     return nil,'Some of this tree’s logs are still out of pickup reach. The harvest count is saved.'
   end
   tree.batch=nil;save(r)
@@ -450,14 +450,17 @@ local function gather(r,step)
       end
       target.top=top
     end
-    local seen=inspectBlock(chosen.x,chosen.y,chosen.z)
-    if not seen then return block(r,'I could not observe the saved cut. The tree and wood are saved.') end
-    if chosen.attempted and seen.block=='air' then
+    local function readCut()
+      return nativeRetainedCutRead(step.item,inspectBlock(chosen.x,chosen.y,chosen.z),chosen.attempted==true)
+    end
+    local seen=readCut()
+    if seen=='cutUnknown' then return block(r,'I could not observe the saved cut. The tree and wood are saved.') end
+    if seen=='cutPickup' then
       -- A server update can arrive during takeover. Settle the earlier
       -- pickup before choosing a new log or changing its inventory baseline.
       chosen.stage='pickup';save(r)
     else
-      if seen.block~=step.item or seen.axis~='y' then return block(r,'The saved trunk changed before I could finish cutting it.') end
+      if seen~='cutPresent' then return block(r,'The saved trunk changed before I could finish cutting it.') end
       local lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
       if not lift and memory.get('autopilot_pillar') then
         local cleaned,cleanup=cleanPillar(r)
@@ -475,8 +478,7 @@ local function gather(r,step)
           save(r)
           local ok,why=collectPillarSupply(r,target,chosen)
           if not ok then return block(r,why) end
-          local trunk=inspectBlock(chosen.x,chosen.y,chosen.z)
-          if not trunk or trunk.block~=step.item or trunk.axis~='y' then
+          if readCut()~='cutPresent' then
             return block(r,'The selected log changed while I gathered dirt. The tree and supplies are saved.')
           end
           lift=treeHarvest.lift(chosen,me,chosen.y,MAX_TREE_LIFT)
@@ -545,7 +547,7 @@ local function gather(r,step)
     collectDrops(4,100,{[step.item]=true},{x=chosen.x+0.5,z=chosen.z+0.5})
     local received,why=plainInventory()
     if not received then return block(r,why) end
-    if (received[step.item] or 0)<=chosen.before then
+    if nativeTreePickupCount(chosen.before,received[step.item] or 0)==0 then
       return block(r,'The last trunk drop has not reached your inventory. Resume retries that pickup, without cutting another block.')
     end
     r.breaks=(r.breaks or 0)+1;r.workBlock=nil;save(r)

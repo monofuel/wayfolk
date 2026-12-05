@@ -12,6 +12,27 @@ type
     top*, height*, logCount*, leafCount*: int
     cells*: seq[ObservedTrunk]
 
+  TrunkState* = enum
+    trunkClear = "clear"
+    trunkStanding = "standing"
+    trunkPartial = "partial"
+
+  RetainedCutRead* = enum
+    cutUnknown, cutPickup, cutPresent, cutChanged
+
+proc trunkState*(left: int, original: Option[int]): TrunkState =
+  ## Compare the currently observed trunk with this cut's own baseline.
+  if left == 0: trunkClear
+  elif original == some(left): trunkStanding
+  else: trunkPartial
+
+proc retainedCutRead*(expected: string, seen: Option[string], axis: string, attempted: bool): RetainedCutRead =
+  ## Settle an interrupted exact cell before allowing another log to be hit.
+  if seen.isNone: cutUnknown
+  elif seen.get() == "air" and attempted: cutPickup
+  elif seen.get() == expected and axis == "y": cutPresent
+  else: cutChanged
+
 proc profileCrown*(tree: TreeCrown): CrownProfile =
   ## Summarize the identified columns without assuming that their caps are level.
   result.top = tree.base.y - 1
