@@ -2426,13 +2426,7 @@ end
 function goalSkills.searchInside(origin,p)
   return nativeResourceInside(origin,p,goalSkills.searchRange,goalSkills.searchDepth)
 end
-function goalSkills.routeSupport(request,x,y,z)
-  if (request.walkedSupports or {})[x..','..y..','..z] then return true end
-  for _,p in pairs(request.travel and request.travel.nodes or {}) do
-    if math.floor(p.x)==x and math.floor(p.y+.05)-1==y and math.floor(p.z)==z then return true end
-  end
-  return false
-end
+goalSkills.routeSupport=nativeRouteSupport
 
 -- Edges are recorded only after actual successful walks. Coverage history
 -- is not a linear return route: retain junctions across branch changes.
@@ -2925,6 +2919,8 @@ local function prepareFieldIronPick(request,work,recipe,available)
     if part.accepted.iron_ingot then
       local short=part.count-(available.raw_iron or 0)
       if short>0 then
+        -- The ore requested by this mine is its output, not an input for a stronger pick.
+        if request.family=='iron' then return false end
         if work.toolAcquisition then return false,'the acquired raw iron is no longer available' end
         -- Complete the lower tool before taking ownership of the iron recipe.
         local ok,why=goalSkills.prepareMiningTool({'stone_pickaxe'},true)
@@ -2949,7 +2945,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   local owner,work,request=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
   if work and work.item~=item then return false,'another tool recipe is still unfinished' end
-  local fieldMining=request and request.kind=='mine_ore' and request.autoDiscover and not memory.get('house')
+  local fieldMining=request and request.kind=='mine_ore' and not memory.get('house')
   local quarryPick=item=='wooden_pickaxe' and (fieldMining or request and request.kind=='structure' and request.material=='cobblestone')
   local function retained(name,observed)
     return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
@@ -4175,13 +4171,13 @@ goalSkills.newFurniture=nativeFurniturePlan
 -- Shared required-tool preparation; skills keeps the public adapter entry.
 function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
   goalSkills.settleToolPreparation()
+  local options=nativeMiningOptions(harvest,tools.upkeepTiers)
   local _,pending=jobs.toolPreparation()
-  if mayCraft and pending and pending.upgrade and pending.item=='wooden_pickaxe' then
-    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,true,declined)
+  if mayCraft and pending and (options.allowed[pending.item] or pending.upgrade and pending.item=='wooden_pickaxe') then
+    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade,declined)
     if not ok then return false,why end
   end
   if mining.carriedTool(harvest) then return true end
-  local options=nativeMiningOptions(harvest,tools.upkeepTiers)
   local reason
   for _,kind in ipairs(options.kinds) do
     local ok,why=tools.fetchHealthy(kind.kind,function(item)
@@ -4192,23 +4188,24 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
   end
   if mayCraft then
     for _,kind in ipairs(options.kinds) do
-      if #kind.recipeTiers>0 then
-        local made,why=tools.craftFresh(kind.kind,kind.recipeTiers,true,declined)
+      for _,tier in ipairs(kind.recipeTiers) do
+        local made,why=tools.craftFresh(kind.kind,{tier},true,declined)
         if made and mining.carriedTool(harvest) then return true end
         reason=why or reason
+        if select(2,jobs.toolPreparation()) then return false,reason end
+        -- A wooden pick can supply stone for an adequate tool. Try that
+        -- before taking on the materials for a stronger pick.
+        if kind.kind=='pickaxe' and tier=='stone' and not upgrading and not mining.carriedTool(mining.prospectTools) then
+          local ready,blocked=tools.fetchHealthy('pickaxe',function(item)
+            return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
+          end,{wooden=true})
+          if not ready then ready,blocked=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true,declined) end
+          if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true,declined) end
+          reason=blocked or reason
+          if select(2,jobs.toolPreparation()) then return false,reason end
+        end
       end
     end
-  end
-  -- Only after adequate stock/recipes fail, fetch a basic tool for the
-  -- stone recipe's quarry. Do not replace an already owned pending recipe.
-  if not upgrading and mayCraft and options.stonePick and not mining.carriedTool(mining.prospectTools) and
-      not select(2,jobs.toolPreparation()) then
-    local ready,why=tools.fetchHealthy('pickaxe',function(item)
-      return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
-    end,{wooden=true})
-    if not ready then ready,why=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true,declined) end
-    if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true,declined) end
-    reason=why or reason
   end
   return false,reason or "need a healthy "..mining.toolLabel(harvest).." to mine this ore"
 end

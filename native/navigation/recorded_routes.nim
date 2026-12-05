@@ -1,7 +1,7 @@
 ## Choose return legs using only the endpoints and connections actually walked.
 
 import
-  std/[algorithm, sets, tables]
+  std/[algorithm, math, sets, tables]
 
 type
   RoutePoint* = tuple[x, y, z: float64]
@@ -14,6 +14,10 @@ proc localRouteLeg*(fromPoint, toPoint: RoutePoint, margin = 0.0): bool =
   let reach = 12.0 - margin
   abs(fromPoint.x - toPoint.x) <= reach and abs(fromPoint.z - toPoint.z) <= reach and
     abs(fromPoint.y - toPoint.y) <= 3.0
+
+proc supportsRoutePoint*(point: RoutePoint, x, y, z: int): bool =
+  ## Preserve the floor needed to stand at an actual saved route or return point.
+  floor(point.x).int == x and floor(point.y + 0.05).int - 1 == y and floor(point.z).int == z
 
 proc squaredDistance(first, second: RoutePoint): float64 =
   ## Compare candidate entry points without losing their fractional positions.

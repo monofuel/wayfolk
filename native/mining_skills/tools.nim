@@ -13,7 +13,6 @@ type
   MiningToolOptions* = object
     allowed*: Table[string, bool]
     kinds*: seq[MiningToolKind]
-    stonePick*: bool
 
   PilotMiningTool* = object
     item*, preferredAlternative*: string
@@ -26,7 +25,6 @@ proc miningToolOptions*(harvest: openArray[string], upkeep: Table[string, bool])
     result.allowed[item] = true
     let (tier, kind) = toolTier(item)
     if kind != "": grouped.mgetOrPut(kind, default(Table[string, bool]))[tier] = true
-  result.stonePick = grouped.getOrDefault("pickaxe").getOrDefault("stone")
   var kinds: seq[string]
   for kind in grouped.keys: kinds.add kind
   kinds.sort()

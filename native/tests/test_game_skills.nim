@@ -295,7 +295,7 @@ end
 do
   local tiers={wooden=true,stone=true,iron=true}
   local toolPlan=nativeMiningOptions({'iron_pickaxe','stone_pickaxe','diamond_pickaxe'},tiers)
-  assert(toolPlan.stonePick and toolPlan.allowed.stone_pickaxe and not toolPlan.allowed.wooden_pickaxe)
+  assert(toolPlan.allowed.stone_pickaxe and not toolPlan.allowed.wooden_pickaxe)
   assert(toolPlan.kinds[1].kind=='pickaxe' and toolPlan.kinds[1].stocked.wooden
       and table.concat(toolPlan.kinds[1].recipeTiers,',')=='stone,iron')
   local hard=nativeMiningOptions({'netherite_pickaxe','diamond_pickaxe'},tiers)
@@ -314,6 +314,10 @@ do
     {item='wooden_pickaxe',slot=4,metadata={custom=false,damage=0,maxDamage=59}}}
   assert(nativeBestMiningTool(slots,toolPlan.allowed,16,.1)==3)
   assert(nativeBestMiningTool(slots,{iron_pickaxe=true},16,.1)==nil)
+  local route={returnTo={x=28.42,y=-59,z=8.49},travel={nodes={A={x=27.50,y=-59,z=7.64}}},
+    walkedSupports={['23,-60,6']=true}}
+  assert(nativeRouteSupport(route,28,-60,8) and nativeRouteSupport(route,27,-60,7))
+  assert(nativeRouteSupport(route,23,-60,6) and not nativeRouteSupport(route,28,-60,7))
 end
 
 assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
