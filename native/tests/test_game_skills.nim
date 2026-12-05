@@ -735,7 +735,8 @@ do
   assert(furnishing.changed and furnishing.floor==3 and furnishing.ordinaryFloor==2 and furnishing.enough==0)
   local resumed=nativeFurnishPlan(custody,furnishing.receipt,'room','chest',1,3,4,1)
   assert(not resumed.changed and resumed.receipt.plain==2 and resumed.enough==1)
-  assert(nativeFurnishTarget(1,4,resumed.enough,0,0)==4)
+  local target,held=nativeFurnishTarget(1,4,resumed.enough,0,0,3)
+  assert(target==4 and held==2)
   assert(nativeFreeInventorySlots({{slot=0},{slot=0},{slot=9},{slot=40}})==34)
   assert(nativeFreeInventorySlots({{item='oak_log'}})==nil)
 end

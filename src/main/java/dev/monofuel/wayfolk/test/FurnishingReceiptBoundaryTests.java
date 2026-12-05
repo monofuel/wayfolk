@@ -337,6 +337,15 @@ public final class FurnishingReceiptBoundaryTests {
      */
     @GameTest(template = "empty16", timeoutTicks = 8000, batch = "furnish_receipt_repair")
     public static void furnitureRepairKeepsCustomAndReceiptBaseline(GameTestHelper h) {
+        repairFurniture(h, false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 8000, batch = "furnish_repair_changed_slot")
+    public static void furnitureRepairRechecksItsOrdinaryChestAfterTheApproach(GameTestHelper h) {
+        repairFurniture(h, true);
+    }
+
+    private static void repairFurniture(GameTestHelper h, boolean changeSlot) {
         site(h, 3);
         h.setBlock(CELL_A, Blocks.CHEST);
         h.setBlock(CELL_B, Blocks.CHEST);
@@ -347,6 +356,42 @@ public final class FurnishingReceiptBoundaryTests {
         bot.getInventory().setItem(0, travel);
         bot.getInventory().add(new ItemStack(Items.CHEST, 1));
         bot.getInventory().add(new ItemStack(Items.DIRT, 8));
+        var replacement = new ItemStack(Items.CHEST);
+        replacement.setHoverName(Component.literal("Keep the late replacement"));
+        int[] changed = {-1};
+        String lateEdit = "";
+        if (changeSlot) {
+            bot.getInventory().setItem(20, replacement.copy());
+            lateEdit = """
+                memory.set('storage',nil)
+                local originalPlace=placeAt
+                placeAt=function(site,x,y,z,pattern,options)
+                  if pattern=='^chest$' and options and options.slot and not memory.get('repair_changed_slot') then
+                    memory.set('repair_changed_slot',options.slot)
+                    waitTicks(2)
+                  end
+                  return originalPlace(site,x,y,z,pattern,options)
+                end
+                """;
+            h.onEachTick(() -> {
+                if (changed[0] < 0) {
+                    String selected = WayfolkTests.lua(name, "memory.get('repair_changed_slot')");
+                    if (selected.matches("[0-8]")) {
+                        int slot = Integer.parseInt(selected);
+                        var inv = bot.getInventory();
+                        var ordinary = inv.getItem(slot);
+                        h.assertTrue(ordinary.is(Items.CHEST) && !ordinary.hasTag() &&
+                            ItemStack.matches(inv.getItem(20), replacement), "fixture could not exchange the selected ordinary stack");
+                        inv.setItem(slot, replacement.copy());
+                        inv.setItem(20, ordinary);
+                        changed[0] = slot;
+                    }
+                }
+                if (changed[0] >= 0) h.assertTrue(ItemStack.matches(bot.getInventory().getItem(changed[0]), replacement),
+                    "furniture repair consumed the named replacement chest");
+            });
+        }
+        String repair = lateEdit + "memory.set('done',nil); memory.set('go',true)";
         h.startSequence()
             .thenExecuteAfter(3, () -> WayfolkTests.lua(name, setup(h, false,
                 receipt(906, ",craftTarget=4,planDelivered=0")) + "memory.set('go',true)"))
@@ -355,7 +400,7 @@ public final class FurnishingReceiptBoundaryTests {
             .thenExecute(() -> {
                 h.assertTrue(!"nil".equals(WayfolkTests.lua(name, "memory.get('building_baseline')." + ID)), "no maintenance baseline");
                 h.setBlock(CELL_A, Blocks.AIR);
-                WayfolkTests.lua(name, "memory.set('done',nil); memory.set('go',true)");
+                WayfolkTests.lua(name, repair);
             })
             .thenWaitUntil(() -> { failIfFailed(h, name); h.assertTrue("true".equals(WayfolkTests.lua(name, "memory.get('done')")), "repair unfinished"); })
             .thenExecute(() -> {
@@ -367,7 +412,8 @@ public final class FurnishingReceiptBoundaryTests {
                 for (ItemStack s : Folks.get(name).getInventory().items) if (s.is(Items.CHEST) && s.hasTag() && travelTag.equals(s.getTag())) travelKept = true;
                 h.assertTrue(h.getBlockState(CELL_A).is(Blocks.CHEST), "the missing furniture chest was not repaired: " + l);
                 h.assertTrue(c[1] == 0, "repair placed a custom-named chest: " + l);
-                h.assertTrue(c[5] == 1 && travelKept && c[4] == 1, "repair spent the carried custom chest or receipt 906's baseline: " + l);
+                h.assertTrue((!changeSlot || changed[0] >= 0) && c[5] == (changeSlot ? 2 : 1) && travelKept && c[4] == 1,
+                    "repair spent the carried custom chest or receipt 906's baseline: " + l);
                 h.assertTrue(c[2] == 2 && c[3] == 2 && c[0] + c[2] + c[4] == 5, "repair crafted or moved reserved/custom stock: " + l);
                 h.assertTrue("blocked:nil".equals(status(name, 906)), "receipt 906 changed during repair");
                 WayfolkTests.despawn(h, name);

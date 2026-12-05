@@ -59,6 +59,7 @@ proc furnishPlan*(before: Option[FurnishStock], key, item: string, want: int,
   result.missingReserve = max(0, reserved - result.held)
   result.enough = max(0, min(stock.total - result.floor, stock.ordinary - max(result.ordinaryFloor, result.held)))
 
-proc furnishTarget*(want, total, usable, moved, uncovered: int): int =
+proc furnishTarget*(want: int, stock: FixtureStock, usable, moved, uncovered: int): tuple[target, held: int] =
   ## Cover the true deficit after ordinary withdrawals and unresolved holds.
-  want + total - max(0, usable + moved - uncovered)
+  let spendable = max(0, usable + moved - uncovered)
+  (want + stock.total - spendable, max(0, stock.ordinary - spendable))

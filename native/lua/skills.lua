@@ -2756,7 +2756,14 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
   if plain<before+moved then return false,"stored "..item.." changed during withdrawal; preserving custom items" end
   if moved>0 then waitTicks(2) end
   -- Reservations the storage scan could not cover remain on carried copies.
-  remaining[item]=nativeFurnishTarget(want,all,usable,moved,hold)
+  local kept
+  remaining[item],kept=nativeFurnishTarget(want,all,usable,moved,hold,plain)
+  local receipt=memory.get("furnish_stock")
+  if not receipt or receipt.key~=key or receipt.sig~=plan.receipt.sig then
+    return false,"the furnishing material checkpoint changed"
+  end
+  receipt.ordinaryHeld,receipt.reserve=kept,reserved
+  memory.set("furnish_stock",receipt)
   log("furnishing reuses "..moved.." stored "..item.."; reserved "..reserved..", held "..plan.held..
     ", receipt floor "..plan.floor.."/plain "..plan.ordinaryFloor.." from "..plan.receipt.all.."/"..plan.receipt.plain..
     ", kept carried "..(remaining[item]-want))
@@ -2819,15 +2826,24 @@ end
 -- exact plain carried stack, so named or custom chests are never spent. A
 -- placed chest retires one chest of the current `furnish_stock` batch.
 function storage.placeFixture(site,cell)
-  local slot
-  if cell.item=="chest" then
+  local pattern="^"..cell.item.."$"
+  if cell.item~="chest" then return placeFurniture(site,cell.x,cell.y,cell.z,pattern) end
+  local function chooseSlot()
     local seen=storage.fixtureInventory()
-    slot=seen and tools.plainSlot(seen,"chest")
-    if not slot then return false end
+    return seen and tools.plainSlot(seen,"chest")
   end
-  local placed=placeFurniture(site,cell.x,cell.y,cell.z,"^"..cell.item.."$",nil,nil,{slot=slot})
+  local slot=chooseSlot()
+  if not slot then return false end
+  local function held()
+    local current=storage.reserved("chest")
+    local receipt=memory.get("furnish_stock")
+    if not receipt or receipt.ordinaryHeld==nil then return current end
+    return receipt.ordinaryHeld+math.max(0,current-(receipt.reserve or 0))
+  end
+  local options=ordinaryPlacementOptions("chest",held,{slot=slot,refreshSlot=chooseSlot})
+  local placed=placeFurniture(site,cell.x,cell.y,cell.z,pattern,nil,nil,options)
   local s=memory.get("furnish_stock")
-  if placed and slot and s then
+  if placed and s then
     s.left=s.left-1
     memory.set("furnish_stock",s.left>0 and s or nil)
   end

@@ -69,9 +69,11 @@ proc luaFurnishPlan(L: PState): cint {.cdecl.} =
   1
 
 proc luaFurnishTarget(L: PState): cint {.cdecl.} =
-  L.pushinteger(furnishTarget(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int,
-    L.toInt(4).int, L.toInt(5).int))
-  1
+  let stock = FixtureStock(total: L.toInt(2).int, ordinary: L.toInt(6).int)
+  let budget = furnishTarget(L.toInt(1).int, stock, L.toInt(3).int, L.toInt(4).int, L.toInt(5).int)
+  L.pushinteger(budget.target)
+  L.pushinteger(budget.held)
+  2
 
 proc registerFurnishing*(L: PState) =
   L.register("nativeFixtureStock", luaFixtureStock)
