@@ -586,15 +586,14 @@ function pillarStep(pattern, selected, custody)
     mineAt(math.floor(me.x), math.floor(me.y) + 2, math.floor(me.z), 100)
   end
   if blocks.solid(0, 2, 0) then log("pillar: blocked overhead") return nil end
-  local x0, y0, z0 = math.floor(me.x), math.floor(me.y + 0.01), math.floor(me.z)
+  local column=nativePillarCell(me)
   -- Jump from the middle of the block so the body doesn't clip the
   -- neighbouring columns (leaves overhead there stop the jump).
   if not waitUntil(function()
-    local dx, dz = x0 + 0.5 - me.x, z0 + 0.5 - me.z
-    local d = math.sqrt(dx * dx + dz * dz)
-    if d < 0.05 and me.vx * me.vx + me.vz * me.vz < 0.0001 then return true end
-    lookAt(x0 + 0.5, me.y + EYE_HEIGHT, z0 + 0.5)
-    if d >= 0.05 then move(math.min(0.3, d), 0) end
+    local motion=nativePillarCenter(column,me)
+    if motion.centered then return true end
+    lookAt(motion.x,me.y+EYE_HEIGHT,motion.z)
+    if motion.speed>0 then move(motion.speed,0) end
     return false
   end, 40) then return nil end
   if not waitUntil(function()
@@ -605,15 +604,16 @@ function pillarStep(pattern, selected, custody)
     log("pillar: not on the ground")
     return nil
   end
-  y0 = math.floor(me.y + 0.01)
+  local x0,y0,z0=column.x,nativePillarCell(me).y,column.z
   if blocks.solid(0, 2, 0) then return nil end
   if not waitUntil(function()
     look(me.yaw, 90)
     selectSlot(slot)
     -- Keep pressing jump until we're actually off the ground; a single
     -- press can land on a tick where the jump doesn't take.
-    if me.onGround and me.y < y0 + 0.3 then jump() end
-    return me.y >= y0 + 1.05
+    local height=nativePillarHeight(y0,me)
+    if height.jump then jump() end
+    return height.clearsPlacement
   end, 30) then
     log("pillar: jump didn't get high enough")
     return nil
@@ -627,7 +627,7 @@ function pillarStep(pattern, selected, custody)
   use()
   local ok = waitUntil(function()
     look(me.yaw, 90)
-    return me.onGround and math.floor(me.y + 0.01) == y0 + 1
+    return nativePillarHeight(y0,me).landedAbove
   end, 20)
   if not ok then
     if not custody then jobs.intent(nil) end
@@ -649,29 +649,22 @@ end
 -- else under us (natural ground, or we slipped off the pillar) stops it, so
 -- this can't dig a hole.
 function pillarDown(placed, removed, prepareBreak)
-  local top = nil
-  for key in pairs(placed) do
-    local x, y, z = key:match("(-?%d+),(-?%d+),(-?%d+)")
-    x, y, z = tonumber(x), tonumber(y), tonumber(z)
-    if distanceTo(x + 0.5, z + 0.5) < 1.5 and (not top or y > top.y) then
-      top = {x = x, y = y, z = z}
-    end
-  end
-  if top and distanceTo(top.x+0.5,top.z+0.5)>=0.15 and
-      not goTo(top.x+0.5,top.z+0.5,0.15,200) then return false end
+  local top=nativePillarTop(placed,me)
+  local motion=top and nativePillarCenter(top,me,true)
+  if motion and motion.walkFirst and not goTo(motion.x,motion.z,0.15,200) then return false end
   if top and not waitUntil(function()
-    local d = distanceTo(top.x + 0.5, top.z + 0.5)
-    if d < 0.05 and me.vx * me.vx + me.vz * me.vz < 0.0001 and me.onGround then return true end
-    lookAt(top.x + 0.5, me.y + EYE_HEIGHT, top.z + 0.5)
-    if d >= 0.05 then move(math.min(0.3, d), 0) else move(0,0) end
+    local live=nativePillarCenter(top,me,true)
+    if live.centered then return true end
+    lookAt(live.x,me.y+EYE_HEIGHT,live.z)
+    move(live.speed,0)
     return false
   end, 60) then
     log("pillar descent: cannot centre above "..top.x..","..top.y..","..top.z.." from "..me.x..","..me.y..","..me.z)
     return false
   end
   for _ = 1, 64 do
-    local x, y, z = math.floor(me.x), math.floor(me.y + 0.01) - 1, math.floor(me.z)
-    local key=x..","..y..","..z
+    local under=nativePillarCell(me,-1)
+    local x,y,z,key=under.x,under.y,under.z,under.key
     local owned=placed[key]
     if not owned then return true end
     local block=type(owned)=="table" and owned.block or nil
@@ -684,7 +677,7 @@ function pillarDown(placed, removed, prepareBreak)
       log("pillar descent: cannot mine owned block "..x..","..y..","..z)
       return false
     end
-    if not waitUntil(function() return me.onGround and me.y <= y + 0.01 end, 40) then
+    if not waitUntil(function() return nativePillarHeight(y,me).settledBelow end, 40) then
       log("pillar descent: did not settle after "..x..","..y..","..z.."; feet="..me.y)
       return false
     end

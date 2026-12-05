@@ -1,0 +1,45 @@
+## Pass shared pillar motion to the server and client input adapters.
+
+import
+  std/[options, strutils],
+  ../[lua53, lua_fields],
+  ./pillars
+
+proc readPose(L: PState, index: cint): PillarPose =
+  ## Read the actual current feet and horizontal movement.
+  PillarPose(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"),
+    vx: L.numberField(index, "vx"), vz: L.numberField(index, "vz"), grounded: L.boolField(index, "onGround"))
+
+proc luaPillarCell(L: PState): cint {.cdecl.} =
+  L.pushRecord(pillarCell(L.readPose(1), L.toInt(2).int))
+  1
+
+proc luaPillarTop(L: PState): cint {.cdecl.} =
+  ## Use the keys because legacy owned-block sets can hold boolean entries.
+  var owned: seq[PillarCell]
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-2) == TSTRING:
+      let coordinates = L.toString(-2).split(',', maxsplit = 3)
+      if coordinates.len == 3:
+        try: owned.add pillarCell(coordinates[0].parseInt(), coordinates[1].parseInt(), coordinates[2].parseInt())
+        except ValueError: discard
+    L.pop()
+  L.pushRecord(highestNearbyPillar(owned, L.readPose(2)))
+  1
+
+proc luaPillarCenter(L: PState): cint {.cdecl.} =
+  let column = pillarCell(L.intField(1, "x").get(), L.intField(1, "y").get(), L.intField(1, "z").get())
+  L.pushRecord(pillarCentering(column, L.readPose(2), L.toBool(3)))
+  1
+
+proc luaPillarHeight(L: PState): cint {.cdecl.} =
+  L.pushRecord(pillarHeight(L.toInt(1).int, L.readPose(2)))
+  1
+
+proc registerPillarMotion*(L: PState) =
+  ## Expose geometry and input decisions alongside the existing settlement receipts.
+  L.register("nativePillarCell", luaPillarCell)
+  L.register("nativePillarTop", luaPillarTop)
+  L.register("nativePillarCenter", luaPillarCenter)
+  L.register("nativePillarHeight", luaPillarHeight)
