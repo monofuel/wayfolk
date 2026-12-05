@@ -52,8 +52,9 @@ survival.poll=function() end
 survival.guard=function() end
 survival.refresh=function() return {dimension='minecraft:overworld'} end
 tools.observe=function() return true end
-tools.carried=function(s) return {item=s.item,count=s.count,custom=s.custom==true} end
-tools.carriedCondition=function() return 'healthy' end
+tools.carried=function(s)
+  return {item=s.item,count=s.count,custom=s.custom==true,damage=0,maxDamage=s.item=='stone_pickaxe' and 131 or 0}
+end
 say=function() end
 decide=function(key) captured=key;return true end
 commandAccess=function(actor) return actor==actorA and 'owner' or 'none' end

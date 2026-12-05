@@ -938,23 +938,14 @@ obtain=function(r,step,depth)
       if mining.carriedTool(harvest) then return true end
       local have=plainInventory()
       if not have then return false,'tool inventory is unavailable' end
-      local selected,stone,pending
-      for _,tool in ipairs(harvest or {}) do
-        if tool:match('_pickaxe$') and not tool:match('^golden_') then
-          selected=selected or tool
-          stone=stone or tool=='stone_pickaxe'
-          local saved=step.tools and step.tools[tool]
-          if saved and (have[tool] or 0)<saved.target then
-            selected,pending=tool,saved
-            break
-          end
-        end
-      end
-      if not selected then return false,'no supported ordinary tool can harvest the observed resource' end
+      local plan=nativePilotMiningTool(harvest,have,step.tools,step.item)
+      local selected=plan.item
+      if selected=='' then return false,'no supported ordinary tool can harvest the observed resource' end
+      local pending=plan.retained and step.tools[selected] or nil
       -- Keep an accepted replacement. For a new one, use the better admitted
       -- basic tool when observed ordinary ingredients already cover its recipe.
-      if not pending and selected=='wooden_pickaxe' and stone and step.item~='cobblestone' and
-          goalSkills.recipePlan('stone_pickaxe',1,have) then selected='stone_pickaxe' end
+      local alternative=plan.preferredAlternative
+      if alternative~='' and goalSkills.recipePlan(alternative,1,have) then selected=alternative end
       if not pending then
         step.tools=step.tools or {}
         pending={item=selected,target=(have[selected] or 0)+1,count=1}

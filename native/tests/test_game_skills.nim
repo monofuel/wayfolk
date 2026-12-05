@@ -292,6 +292,30 @@ do
   assert(digStances[1].x==3 and digStances[1].aimY==65.5)
 end
 
+do
+  local tiers={wooden=true,stone=true,iron=true}
+  local toolPlan=nativeMiningOptions({'iron_pickaxe','stone_pickaxe','diamond_pickaxe'},tiers)
+  assert(toolPlan.stonePick and toolPlan.allowed.stone_pickaxe and not toolPlan.allowed.wooden_pickaxe)
+  assert(toolPlan.kinds[1].kind=='pickaxe' and toolPlan.kinds[1].stocked.wooden
+      and table.concat(toolPlan.kinds[1].recipeTiers,',')=='stone,iron')
+  local hard=nativeMiningOptions({'netherite_pickaxe','diamond_pickaxe'},tiers)
+  assert(table.concat(hard.kinds[1].recipeTiers,',')=='diamond' and not hard.kinds[1].stocked.wooden)
+  local available={'golden_pickaxe','wooden_pickaxe','stone_pickaxe'}
+  local saved=nativePilotMiningTool(available,{stone_pickaxe=0},{stone_pickaxe={target=1}},'raw_iron')
+  assert(saved.item=='stone_pickaxe' and saved.retained and saved.preferredAlternative=='')
+  local fresh=nativePilotMiningTool(available,{},nil,'raw_iron')
+  assert(fresh.item=='wooden_pickaxe' and fresh.preferredAlternative=='stone_pickaxe')
+  assert(nativePilotMiningTool(available,{},nil,'cobblestone').preferredAlternative=='')
+  local slots={
+    {item='diamond_pickaxe',slot=0,metadata={custom=false,damage=0,maxDamage=1561}},
+    {item='iron_pickaxe',slot=1,metadata={custom=true,damage=0,maxDamage=250}},
+    {item='stone_pickaxe',slot=2,metadata={custom=false,damage=121,maxDamage=131}},
+    {item='stone_pickaxe',slot=3,metadata={custom=false,damage=3,maxDamage=131}},
+    {item='wooden_pickaxe',slot=4,metadata={custom=false,damage=0,maxDamage=59}}}
+  assert(nativeBestMiningTool(slots,toolPlan.allowed,16,.1)==3)
+  assert(nativeBestMiningTool(slots,{iron_pickaxe=true},16,.1)==nil)
+end
+
 assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')
 assert(chooseHomesteadChore({roads=true, wait=true}) == 'roads')

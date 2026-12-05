@@ -73,8 +73,9 @@ for kind in ["checkpointFloor","betweenTicksFloor","checkpointSafe","ordinary","
   survival.refresh=function() return {dimension='minecraft:overworld'} end
   survival.guard=function() end
   tools.observe=function() return true end
-  tools.carried=function(s) return {item=s.item,count=s.count,custom=s.custom==true} end
-  tools.carriedCondition=function() return 'healthy' end
+  tools.carried=function(s)
+    return {item=s.item,count=s.count,custom=s.custom==true,damage=0,maxDamage=s.item=='stone_pickaxe' and 131 or 0}
+  end
   mining.hold=function() return true,0 end
   pos={x=.5,y=64,z=.5}
   inv={{slot=0,item='stone_pickaxe',count=1},{slot=1,item='raw_iron',count=2},
@@ -124,7 +125,7 @@ for kind in ["checkpointFloor","betweenTicksFloor","checkpointSafe","ordinary","
    jobs.transfers[handler]({direction=direction,item=item,target=target,payload=payload},count)
    return count
   end
-  storage.register('metals',{x=0,y=64,z=0})
+  storage.loadedDestinations=function() return {{x=0,y=64,z=0}} end
   memory.set('requests',{
    {id=71,kind='mine_ore',status='working',item=caseKind=='dropBlockMissing' and 'iron_ore' or 'raw_iron',family='iron',unit=caseKind=='dropBlockMissing' and 'blocks' or 'items',count=1,
     target={x=.5,y=64,z=.5},sender='Alice',actor='11111111-1111-1111-1111-111111111111',

@@ -41,8 +41,9 @@ for kind in ["opened","alreadyOpened","foreignCheckpoint","protected","failedSwi
   survival.refresh=function() return {dimension='minecraft:overworld'} end
   survival.guard=function() end
   tools.observe=function() return true end
-  tools.carried=function(s) return {item=s.item,count=s.count,custom=s.custom==true} end
-  tools.carriedCondition=function() return 'healthy' end
+  tools.carried=function(s)
+    return {item=s.item,count=s.count,custom=s.custom==true,damage=0,maxDamage=s.item=='stone_pickaxe' and 131 or 0}
+  end
   mining.hold=function() return true,0 end
   goTo=function(x,z,d,timeout,groundY,targetY)
    me.x,me.y,me.z=x,targetY or 64,z;me.onGround=true;return true
@@ -52,7 +53,7 @@ for kind in ["opened","alreadyOpened","foreignCheckpoint","protected","failedSwi
   mine=function() swings=swings+1;if caseKind~='failedSwing' then wall='air';broken=broken+1 end end
   inv={{slot=0,item='stone_pickaxe',count=1},{slot=1,item='raw_iron',count=2},{slot=2,item='raw_iron',count=2,custom=true}}
   jobs.transfer=function() error('no ore was mined: no stock transfer is authorized') end
-  storage.register('metals',{x=0,y=64,z=0})
+  storage.loadedDestinations=function() return {{x=0,y=64,z=0}} end
   if caseKind=='protected' then
    local registry=settlement.get()
    registry.buildings.private={footprint={x0=1,x1=1,z0=0,z1=0,y0=64,y1=66}}

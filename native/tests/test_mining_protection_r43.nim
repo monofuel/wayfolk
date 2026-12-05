@@ -277,8 +277,9 @@ end
 survival.refresh=function() return {dimension='minecraft:overworld'} end
 survival.guard=function() end
 tools.observe=function() return true end
-tools.carried=function(stack) return {item=stack.item,count=stack.count,custom=stack.custom==true} end
-tools.carriedCondition=function() return 'healthy' end
+tools.carried=function(stack)
+  return {item=stack.item,count=stack.count,custom=stack.custom==true,damage=0,maxDamage=stack.item=='stone_pickaxe' and 131 or 0}
+end
 mining.hold=function() return true,0 end
 events,walks,frontierTries={},{},{}
 mining.breakBlock=function(x,y,z)

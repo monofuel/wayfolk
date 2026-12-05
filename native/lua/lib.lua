@@ -4181,33 +4181,19 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
     if not ok then return false,why end
   end
   if mining.carriedTool(harvest) then return true end
-  local allowed,kinds,order={},{},{}
-  for _,item in ipairs(harvest or {}) do
-    allowed[item]=true
-    local tier,kind=tools.parse(item)
-    if kind then
-      if not kinds[kind] then kinds[kind]={}; order[#order+1]=kind end
-      kinds[kind][tier]=true
-    end
-  end
-  table.sort(order)
+  local options=nativeMiningOptions(harvest,tools.upkeepTiers)
   local reason
-  for _,kind in ipairs(order) do
-    local tiers=kinds[kind]
-    for tier in pairs(tiers) do if tools.upkeepTiers[tier] then tiers=tools.upkeepTiers;break end end
-    local ok,why=tools.fetchHealthy(kind,function(item) return allowed[item] and storage.requestedOutstanding(item,true)==0 end,tiers)
+  for _,kind in ipairs(options.kinds) do
+    local ok,why=tools.fetchHealthy(kind.kind,function(item)
+      return options.allowed[item] and storage.requestedOutstanding(item,true)==0
+    end,kind.stocked)
     if ok and mining.carriedTool(harvest) then return true end
     reason=reason or why
   end
   if mayCraft then
-    for _,kind in ipairs(order) do
-      local tiers={}
-      for _,tier in ipairs({"stone","wooden","iron"}) do if kinds[kind][tier] then tiers[#tiers+1]=tier end end
-      local cheaper=false
-      for tier in pairs(kinds[kind]) do if tools.upkeepTiers[tier] then cheaper=true;break end end
-      if not cheaper and kinds[kind].diamond then tiers[#tiers+1]='diamond' end
-      if #tiers>0 then
-        local made,why=tools.craftFresh(kind,tiers,true,declined)
+    for _,kind in ipairs(options.kinds) do
+      if #kind.recipeTiers>0 then
+        local made,why=tools.craftFresh(kind.kind,kind.recipeTiers,true,declined)
         if made and mining.carriedTool(harvest) then return true end
         reason=why or reason
       end
@@ -4215,7 +4201,7 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
   end
   -- Only after adequate stock/recipes fail, fetch a basic tool for the
   -- stone recipe's quarry. Do not replace an already owned pending recipe.
-  if not upgrading and mayCraft and kinds.pickaxe and kinds.pickaxe.stone and not mining.carriedTool(mining.prospectTools) and
+  if not upgrading and mayCraft and options.stonePick and not mining.carriedTool(mining.prospectTools) and
       not select(2,jobs.toolPreparation()) then
     local ready,why=tools.fetchHealthy('pickaxe',function(item)
       return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0

@@ -5,7 +5,7 @@ import
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua_fields, lua53, lua_values, placement_skills, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
   crafting_skills/[chain_planner, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
-  furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_receipts],
+  furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_receipts, lua_tools, tools],
   navigation/[passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime, structure_skills/lua_building,
   observations/queries, storage_skills/[bulk_transfer, drop_off, lua_chest_places, lua_expansion, lua_supply, physical_chests],
   storage_skills/lua_labels,
@@ -721,6 +721,14 @@ proc luaBestCarriedTool(L: PState): cint {.cdecl.} =
   if inventory.isNone: return L.pushSlot(none(int))
   L.pushSlot(bestCarriedTool(inventory.get(), L.toString(2), L.toNumber(3), L.toNumber(4)))
 
+proc luaBestMiningTool(L: PState): cint {.cdecl.} =
+  ## Choose from actually allowed, unreserved items using the observed slots.
+  let inventory = L.observedTools(true)
+  if inventory.isNone: return L.pushSlot(none(int))
+  var allowed: Table[string, bool]
+  for stack in inventory.get(): allowed[stack.item] = L.boolField(2, stack.item.cstring)
+  L.pushSlot(bestMiningTool(inventory.get(), allowed, L.toNumber(3), L.toNumber(4)))
+
 proc luaBestStoredTool(L: PState): cint {.cdecl.} =
   ## Choose from exact chest slots whose item IDs the calling skill can use.
   var stock: seq[ObservedTool]
@@ -942,6 +950,7 @@ proc registerGameSkills*(L: PState) =
   L.registerPassages()
   L.registerMiningSkills()
   L.registerMiningReceipts()
+  L.registerMiningTools()
   L.registerPhysicalChests()
   L.registerFoodGuards()
   L.register("nativeTreeRoots", luaTreeRoots)
@@ -1009,6 +1018,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeToolCondition", luaToolCondition)
   L.register("nativeToolTier", luaToolTier)
   L.register("nativeBestCarriedTool", luaBestCarriedTool)
+  L.register("nativeBestMiningTool", luaBestMiningTool)
   L.register("nativeBestStoredTool", luaBestStoredTool)
   L.register("nativeStoredSpares", luaStoredSpares)
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)

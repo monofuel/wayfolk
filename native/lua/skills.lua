@@ -952,12 +952,16 @@ function tools.carriedCondition(stack)
   return tools.condition(tools.carried(stack))
 end
 
-function bestTool(kind)
+function tools.slotObservations()
   local observed={}
   for i,stack in ipairs(inventory) do
     observed[i]={item=stack.item,slot=stack.slot,metadata=tools.carried(stack)}
   end
-  local slot=nativeBestCarriedTool(observed,kind,tools.wornUses,tools.wornFraction)
+  return observed
+end
+
+function bestTool(kind)
+  local slot=nativeBestCarriedTool(tools.slotObservations(),kind,tools.wornUses,tools.wornFraction)
   if slot==nil then return nil end
   for _,stack in ipairs(inventory) do if stack.slot==slot then return stack end end
 end
@@ -4077,7 +4081,6 @@ function mining.frontiers(site,reach,explore,target,registry,walkOnly)
   return result
 end
 
-local TOOL_RANK={wooden=1,stone=2,iron=3,diamond=4,netherite=5,golden=6}
 
 -- This access selector sees only nearby visible natural stone. Buried ore
 -- never ranks a face or supplies a destination; the original mine domain stays.
@@ -4229,18 +4232,17 @@ end
 -- A carried healthy plain tool the server accepts for the ore, lowest
 -- adequate tier first. Worn, custom and unobserved stacks are never used.
 function mining.carriedTool(harvest)
-  tools.observe()
-  local allowed={}
-  for _,item in ipairs(harvest or {}) do allowed[item]=true end
-  local best,rank
-  for _,stack in ipairs(inventory) do
-    if allowed[stack.item] and tools.carriedCondition(stack)=="healthy" and storage.requestedOutstanding(stack.item,true)==0 then
-      local tier=tools.parse(stack.item)
-      local value=TOOL_RANK[tier] or 9
-      if not best or value<rank then best,rank=stack,value end
+  if not tools.observe() then return nil end
+  local accepted,eligible={},{}
+  for _,item in ipairs(harvest or {}) do accepted[item]=true end
+  local observed=tools.slotObservations()
+  for _,slot in ipairs(observed) do
+    if accepted[slot.item] and eligible[slot.item]==nil then
+      eligible[slot.item]=storage.requestedOutstanding(slot.item,true)==0
     end
   end
-  return best
+  local slot=nativeBestMiningTool(observed,eligible,tools.wornUses,tools.wornFraction)
+  return slot and stackAt(slot)
 end
 
 function mining.toolLabel(harvest)
