@@ -2,10 +2,10 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, mining_skills, terrain_skills],
+  ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/passage_search,
   ../terrain_skills/lua_box,
-  ./ore_kinds
+  ./[observed_block, ore_kinds]
 
 proc cellAt(L: PState, index: cint): TerrainCell =
   ## Read the requested ore's integral observed position.
@@ -48,6 +48,42 @@ proc luaPickupApproaches(L: PState): cint {.cdecl.} =
   L.pushinteger(approach.pauseTicks)
   2
 
+proc luaNearestMiningStances(L: PState): cint {.cdecl.} =
+  var
+    positions: seq[MiningStance]
+    row = 1
+  while L.geti(1, row) == TTABLE:
+    let at = L.absIndex(-1)
+    let (x, y, z) = L.cellAt(at)
+    positions.add MiningStance(x: x, y: y, z: z, aimY: L.numberField(at, "aimY"),
+      score: L.numberField(at, "score"))
+    L.pop()
+    inc row
+  L.pop()
+  positions.nearestMiningStances(L.feetAt(2))
+  L.pushRecord(positions)
+  1
+
+proc knownFlag(L: PState, key: cstring): Option[bool] =
+  if L.getfield(1, key) == TBOOLEAN: result = some(L.toBool(-1))
+  L.pop()
+
+proc observedBlock(L: PState): BreakObservation =
+  if L.kind(1) == TTABLE:
+    result = BreakObservation(blockName: L.textField(1, "block"), fluidAdjacent: L.knownFlag("fluidAdjacent"),
+      fallingAbove: L.knownFlag("fallingAbove"), neighborsStable: L.knownFlag("neighborsStable"),
+      requiresTool: L.knownFlag("requiresTool"))
+
+proc luaMiningBlockHazard(L: PState): cint {.cdecl.} =
+  let reason = L.observedBlock().breakHazard()
+  if reason == "": L.pushnil()
+  else: L.pushstring(reason)
+  1
+
+proc luaOrdinarySoilCut(L: PState): cint {.cdecl.} =
+  L.pushbool(L.observedBlock().ordinarySoilCut(L.toString(2)))
+  1
+
 proc registerMiningKinds(L: PState) =
   ## Present the same ore family names used by the typed action planner.
   L.createtable(0, MiningKinds.len.cint)
@@ -61,4 +97,7 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeMiningSight", luaMiningSight)
   L.register("nativeMiningApproaches", luaMiningApproaches)
   L.register("nativePickupApproaches", luaPickupApproaches)
+  L.register("nativeNearestMiningStances", luaNearestMiningStances)
+  L.register("nativeMiningBlockHazard", luaMiningBlockHazard)
+  L.register("nativeOrdinarySoilCut", luaOrdinarySoilCut)
   L.registerMiningKinds()

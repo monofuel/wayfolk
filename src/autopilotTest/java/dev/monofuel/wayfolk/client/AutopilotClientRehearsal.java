@@ -40,6 +40,8 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREE_PILLAR_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.treePillarSupply");
     private static final boolean PYRAMID_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.pyramidSupply");
     private static final boolean STATION_SITE=Boolean.getBoolean("wayfolk.autopilot.stationSite");
+    private static final boolean DIRT_RESUME=Boolean.getBoolean("wayfolk.autopilot.dirtResume");
+    private static BlockPos interruptedDirt;
     private static final boolean TREE_WIDE=Boolean.getBoolean("wayfolk.autopilot.treeWide");
     private static final boolean MODEL_TREE_WIDE=TREE_WIDE&&Boolean.getBoolean("wayfolk.autopilot.testModel");
     private static final int WIDE_TABLES=Boolean.getBoolean("wayfolk.autopilot.testModel")?1:2;
@@ -95,10 +97,12 @@ public final class AutopilotClientRehearsal {
                 // The model-driven tree starts without oak logs or recipe ingredients.
                 MC.options.pauseOnLostFocus=false; MC.options.guiScale().set(CORRECTIONS?3:2); MC.resizeDisplay();
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
-                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(STATION_SITE||MODEL_TREE_WIDE?0:ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
+                if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(STATION_SITE||DIRT_RESUME||MODEL_TREE_WIDE?0:ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
                 if(STATION_SITE && (count(Items.OAK_PLANKS)!=7 || count(Items.STICK)!=2
                     || MC.player.blockPosition().getX()!=0 || MC.player.blockPosition().getZ()!=0)) return;
+                if(DIRT_RESUME && (MC.player.blockPosition().getX()!=0 || MC.player.blockPosition().getZ()!=0
+                    || MC.player.getInventory().items.stream().noneMatch(s->s.is(Items.DIRT)&&s.hasCustomHoverName()))) return;
                 if(PYRAMID_SUPPLY && count(Items.STONE_PICKAXE)!=1) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
                 MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
@@ -107,6 +111,13 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(DIRT_RESUME) {
+                    check(count(Items.DIRT)==0, "ordinary dirt must be gathered");
+                    goal("Harvest three dirt","mine_resource","{items={{item='dirt',count=3}},malformed=0}");
+                    acceptedKey=taskReceipt().get("key").getAsString();
+                    stage=83;
+                    return;
+                }
                 if(STATION_SITE) {
                     check(MC.level.getBlockState(new BlockPos(1,64,0)).is(net.minecraft.world.level.block.Blocks.GLASS)
                         && MC.level.getBlockState(new BlockPos(2,64,0)).isAir()
@@ -440,6 +451,44 @@ public final class AutopilotClientRehearsal {
                 check(count(Items.DIRT)==16&&count(Items.SPRUCE_LOG)==4,"fresh dirt or original wood quantity changed");
                 check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum()==2,"named dirt was consumed or counted");
                 Files.writeString(OUTPUT,"PASS actual client snapshot -> shared native vegetation/snow route; natural four-log and three-dirt goals; camera away; original13plain+2named dirt preserved; no supplied logs\n"+pilot.view());
+                MC.stop();stage=99;
+            } else if(stage==83) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("dirt selection: "+pilot.detail());
+                var output=taskReceipt().getAsJsonArray("plan").get(0).getAsJsonObject();
+                if(!output.has("cut")) return;
+                var cut=output.getAsJsonObject("cut");
+                interruptedDirt=new BlockPos(cut.get("x").getAsInt(),cut.get("y").getAsInt(),cut.get("z").getAsInt());
+                check(cut.get("stage").getAsString().equals("breaking") && count(Items.DIRT)==0
+                    && MC.level.getBlockState(interruptedDirt).is(net.minecraft.world.level.block.Blocks.DIRT),
+                    "takeover missed the intact selected block");
+                pilot.pause("Test takeover beside the selected dirt.");
+                check(!pilot.control.controlling(),"takeover did not release control");
+                Files.writeString(Path.of("dirt-paused.txt"),interruptedDirt.toShortString());
+                stage=84;
+            } else if(stage==84 && MC.player.getX() < -7 && MC.player.onGround()) {
+                check(!pilot.control.controlling() && pilot.phase().equals("paused"), "user move resumed Autopilot");
+                check(MC.player.distanceToSqr(net.minecraft.world.phys.Vec3.atCenterOf(interruptedDirt)) > 7 * 7,
+                    "the selected dirt is still in reach");
+                pilot.resume();
+                stage=85;
+            } else if(stage==85) {
+                if(pilot.phase().equals("blocked")) throw new AssertionError("same dirt after user moved: "+pilot.detail());
+                var task=taskReceipt();
+                check(task.get("key").getAsString().equals(acceptedKey),"the original dirt goal changed");
+                if(!pilot.phase().equals("done")) return;
+                var output=task.getAsJsonArray("plan").get(0).getAsJsonObject();
+                check(output.get("harvested").getAsInt()==3 && !output.has("cut") && count(Items.DIRT)==3,
+                    "the original three fresh dirt pickups did not reconcile");
+                check(MC.level.getBlockState(interruptedDirt).isAir(),"the retained soil cut was abandoned");
+                for(int x:new int[]{4,6,8}) {
+                    check(MC.level.getBlockState(new BlockPos(x,64,0)).isAir(),"a requested dirt block was not removed");
+                    check(MC.level.getBlockState(new BlockPos(x,63,0)).is(net.minecraft.world.level.block.Blocks.STONE),
+                        "the supporting route was dug");
+                }
+                check(MC.player.getInventory().items.stream().filter(s->s.is(Items.DIRT)&&s.hasCustomHoverName())
+                    .mapToInt(s->s.getCount()).sum()==2 && !pilot.control.controlling(),
+                    "named dirt or returned control changed");
+                Files.writeString(OUTPUT,"PASS same dirt cut after takeover and movement: exact three fresh pickups and named two retained\n"+pilot.view());
                 MC.stop();stage=99;
             } else if(stage==80) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("ordinary acquisition: "+pilot.detail()+" "+pilot.view());

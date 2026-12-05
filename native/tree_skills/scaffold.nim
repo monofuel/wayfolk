@@ -62,6 +62,10 @@ proc scaffoldReceipt*(kind, observed: string, before, carried: int64): ScaffoldR
     of wpUnknown: srUnknown
   else: srUnknown
 
+proc dirtPickupConfirmed*(before, carried: int64): bool =
+  ## A single confirmed ordinary cut should add exactly one dirt item.
+  before >= 0 and carried > before and carried - before == 1
+
 proc scaffoldFooting*(intent: ScaffoldPoint, aim: ScaffoldFooting, target: TerrainCell,
     expectedSupport: string): bool =
   ## Bind the placement to the original feet cell and the top face of its footing.

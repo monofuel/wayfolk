@@ -14,6 +14,15 @@ type
     positions*: seq[MiningStance]
     pauseTicks*: int
 
+proc nearestMiningStances*(spots: var seq[MiningStance], feet: Feet) =
+  ## Prefer the shortest move between the actor and the verified approach cells.
+  proc distance(spot: MiningStance): float =
+    let x = spot.x.float + 0.5 - feet.x
+    let y = spot.y.float - feet.y
+    let z = spot.z.float + 0.5 - feet.z
+    x*x + y*y + z*z
+  spots.sort(proc(a, b: MiningStance): int = cmp(distance(a),distance(b)))
+
 const
   Fluids = ["water", "lava", "flowing_water", "flowing_lava", "bubble_column"]
   AimHeights = [0.5, 0.1, 0.9]

@@ -63,9 +63,14 @@ proc luaScaffoldOrder(L: PState): cint {.cdecl.} =
     L.seti(-2, index + 1)
   1
 
+proc luaDirtPickupConfirmed(L: PState): cint {.cdecl.} =
+  L.pushbool(dirtPickupConfirmed(L.toInt(1, -1), L.toInt(2, -1)))
+  1
+
 proc registerScaffold*(L: PState) =
   ## Bind ordinary dirt observations for both the server and player client adapters.
   L.register("nativeScaffoldReceipt", luaScaffoldReceipt)
   L.register("nativeScaffoldDirtEvidence", luaScaffoldDirtEvidence)
   L.register("nativeScaffoldFooting", luaScaffoldFooting)
   L.register("nativeScaffoldOrder", luaScaffoldOrder)
+  L.register("nativeDirtPickupConfirmed", luaDirtPickupConfirmed)

@@ -279,6 +279,18 @@ assert(nativeScaffoldDirtEvidence({nearbyDirt},false,cutArea)=='loose')
 assert(nativeScaffoldDirtEvidence({},false,cutArea)=='unknown')
 assert(nativeScaffoldDirtEvidence({nearbyDirt},true,{x=19.5,z=12.5})=='clear')
 assert(nativeScaffoldDirtEvidence({nearbyDirt},false)=='loose')
+do
+  local soil={block='grass_block',requiresTool=false,fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+  assert(nativeOrdinarySoilCut(soil) and not nativeOrdinarySoilCut(soil,'dirt'))
+  assert(nativeMiningBlockHazard(soil)==nil)
+  soil.fluidAdjacent=nil
+  assert(nativeMiningBlockHazard(soil)=='fluid beside it' and not nativeOrdinarySoilCut(soil))
+  assert(nativeDirtPickupConfirmed(3,4) and not nativeDirtPickupConfirmed(3,5))
+  assert(not nativeDirtPickupConfirmed(nil,1) and not nativeDirtPickupConfirmed(3,3))
+  local digStances=nativeNearestMiningStances({{x=0,y=64,z=0,aimY=65.1},
+    {x=3,y=64,z=2,aimY=65.5}}, {x=4.5,y=64,z=2.5})
+  assert(digStances[1].x==3 and digStances[1].aimY==65.5)
+end
 
 assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')

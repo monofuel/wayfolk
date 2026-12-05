@@ -1000,7 +1000,7 @@ local function soilMound(tree,p)
   local seen=inspectBlock(p.x,p.y,p.z)
   local top=inspectBlock(p.x,p.y+1,p.z)
   local support=inspectBlock(p.x,p.y-1,p.z)
-  return seen and seen.block=='dirt' and seen.visible==true and seen.requiresTool==false and not mining.hazard(seen) and
+  return seen and seen.visible==true and nativeOrdinarySoilCut(seen,'dirt') and
     top and top.block=='air' and support and support.fluidAdjacent==false and
     (nativeScaffoldSoil(support.block) or support.block=='stone' or support.block=='deepslate')
 end
@@ -1033,7 +1033,7 @@ local function borrowScaffoldSoil(tree,work)
       if not settled then return false,reason end
       if not cut then return false,blocked or 'the selected exposed dirt did not break safely' end
       collectDrops(3,100,{dirt=true},aim)
-      if dirtCount()~=n+1 then return false,'the exact borrowed dirt drop was not confirmed in carried stock' end
+      if not nativeDirtPickupConfirmed(n,dirtCount()) then return false,'the exact borrowed dirt drop was not confirmed in carried stock' end
       jobs.checkpoint({phase='borrowing dirt beside the selected tree'})
     end
   end

@@ -3995,12 +3995,7 @@ end
 
 -- Why removing an observed ore is unsafe, or nil. Fluids, a falling block
 -- above, attached/partial neighbours and containers all stay untouched.
-function mining.hazard(seen)
-  if seen.fluidAdjacent~=false then return "fluid beside it" end
-  if seen.fallingAbove~=false then return "a falling block above it" end
-  if seen.neighborsStable~=true then return "attached or non-solid blocks beside it" end
-  return nil
-end
+mining.hazard=nativeMiningBlockHazard
 
 local ORE_AIM_HEIGHTS={0.5,0.1,0.9}
 

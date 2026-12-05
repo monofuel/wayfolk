@@ -596,11 +596,28 @@ local function protectedDirt(r,step,tree,x,y,z)
     (stand and x==math.floor(stand.x) and y==stand.y-1 and z==math.floor(stand.z))
 end
 
+local function mayDigDirt(r,step,tree,cut)
+  return not protectedDirt(r,step,tree,cut.x,cut.y,cut.z) and
+    not settlement.protected({x0=cut.x,x1=cut.x,z0=cut.z,z1=cut.z}) and
+    not (cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y)
+end
+
+local function dirtStance(r,step,tree,cut)
+  local recorded=cut.approach
+  if recorded and me.onGround and math.abs(me.y-recorded.y)<.2 and
+      distanceTo(recorded.x+.5,recorded.z+.5)<.3 and mayDigDirt(r,step,tree,cut) then return recorded end
+  local site=Site.new()
+  if not site:scan(cut.x-4,cut.y-3,cut.z-4,cut.x+4,cut.y+4,cut.z+4) then return nil end
+  local spots=nativeNearestMiningStances(mining.spots(site,cut.x,cut.y,cut.z,settlement.get()),me)
+  for i,spot in ipairs(spots) do
+    if i>6 then break end
+    if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) and mayDigDirt(r,step,tree,cut) then return spot end
+  end
+end
+
 gatherDirt=function(r,step,tree)
   step.harvested=step.harvested or 0
   while step.harvested<step.count do
-    local carried,why=plainInventory()
-    if not carried then return false,why end
     local cut=step.cut
     if cut and cut.stage=='breaking' and not cut.attempted and
         (protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y) then
@@ -614,24 +631,9 @@ gatherDirt=function(r,step,tree)
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
           if goalSkills.searchInside(r.origin,p) and not protectedDirt(r,step,tree,p.x,p.y,p.z) then
             local seen=inspectBlock(p.x,p.y,p.z)
-            if seen and (seen.block=='dirt' or seen.block=='grass_block') and seen.requiresTool==false and not mining.hazard(seen) then
-              local site=Site.new()
-              if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
-                local spots=mining.spots(site,p.x,p.y,p.z,settlement.get())
-                table.sort(spots,function(a,b)
-                  return (a.x+.5-me.x)^2+(a.y-me.y)^2+(a.z+.5-me.z)^2 < (b.x+.5-me.x)^2+(b.y-me.y)^2+(b.z+.5-me.z)^2
-                end)
-                for i,spot in ipairs(spots) do
-                  if i>6 then break end
-                  if goTo(spot.x+.5,spot.z+.5,.2,180,nil,spot.y) and not protectedDirt(r,step,tree,p.x,p.y,p.z) and
-                      not (p.x==math.floor(me.x) and p.z==math.floor(me.z) and p.y<me.y) then
-                    local arrived,why=plainInventory()
-                    if not arrived then return false,why end
-                    cut={x=p.x,y=p.y,z=p.z,item='dirt',block=seen.block,aimY=spot.aimY,before=arrived.dirt or 0,stage='breaking'}
-                    break
-                  end
-                end
-              end
+            if nativeOrdinarySoilCut(seen,pattern) then
+              local stand=dirtStance(r,step,tree,p)
+              if stand then cut={x=p.x,y=p.y,z=p.z,item='dirt',block=seen.block,approach=stand,stage='breaking'} end
             end
           end
           if cut then break end
@@ -645,26 +647,42 @@ gatherDirt=function(r,step,tree)
       local seen=inspectBlock(cut.x,cut.y,cut.z)
       if seen and seen.block=='air' and cut.attempted then cut.stage='pickup';save(r)
       else
-      if not seen or seen.block~=cut.block or seen.requiresTool~=false or mining.hazard(seen) or
-          protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or
-          settlement.protected({x0=cut.x,x1=cut.x,z0=cut.z,z1=cut.z}) or
-          cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y then
-        return false,'The selected dirt is no longer safe to dig; your goal and supplies are retained.'
-      end
-      local slot=safeHarvestSlot('shovel')
-      if not slot then return false,'There is no ordinary shovel or safe hotbar slot; custom equipment was left alone.' end
-      selectSlot(slot);waitTicks(1)
-      local purpose=tree and 'the selected tree’s temporary pillar' or 'your goal'
-      phase(r,'working','Digging dirt for '..purpose..': '..step.harvested..' / '..step.count..' collected.')
-      cut.attempted=true;save(r)
-      if not mineAt(cut.x,cut.y,cut.z,120,cut.block,cut.aimY) then return false,'The selected dirt could not be broken from the safe standing place.' end
-      cut.stage='pickup';save(r)
+        if not nativeOrdinarySoilCut(seen,cut.block) or protectedDirt(r,step,tree,cut.x,cut.y,cut.z) then
+          return false,'The selected dirt is no longer safe to dig; your goal and supplies are retained.'
+        end
+        local stand=dirtStance(r,step,tree,cut)
+        if not stand then return false,'I could not walk back to a safe position at the selected dirt.' end
+        if not nativeOrdinarySoilCut(inspectBlock(cut.x,cut.y,cut.z),cut.block) or not mayDigDirt(r,step,tree,cut) then
+          return false,'The selected dirt changed before digging.'
+        end
+        local aim={x=cut.x+.5,y=stand.aimY,z=cut.z+.5}
+        local loose=nativeScaffoldDirtEvidence(drops,dropsComplete,aim)
+        if loose~='clear' then return false,'I could not distinguish a new dirt drop from other loose items at this cut.' end
+        local carried,why=plainInventory()
+        if not carried then return false,why end
+        local slot=safeHarvestSlot('shovel')
+        if not slot then return false,'There is no ordinary shovel or safe hotbar slot; custom equipment was left alone.' end
+        selectSlot(slot);waitTicks(1)
+        local purpose=tree and 'the selected tree’s temporary pillar' or 'your goal'
+        phase(r,'working','Digging dirt for '..purpose..': '..step.harvested..' / '..step.count..' collected.')
+        cut.approach,cut.aimY,cut.before,cut.attempted=stand,stand.aimY,carried.dirt or 0,true
+        save(r)
+        local broken=mineAt(cut.x,cut.y,cut.z,120,cut.block,cut.aimY,aim,function()
+          return mayDigDirt(r,step,tree,cut)
+        end)
+        local observed=inspectBlock(cut.x,cut.y,cut.z)
+        if not broken or not observed or observed.block~='air' then
+          return false,'I could not confirm that the selected dirt broke from the safe standing place.'
+        end
+        cut.stage='pickup';save(r)
       end
     end
     collectDrops(4,100,{dirt=true},{x=cut.x+.5,z=cut.z+.5})
     local after,why=plainInventory()
     if not after then return false,why end
-    if (after.dirt or 0)<=cut.before then return false,'The last dirt drop has not reached your inventory; its pickup is retained for Resume.' end
+    if not nativeDirtPickupConfirmed(cut.before,after.dirt or 0) then
+      return false,'I could not confirm exactly one new dirt item in your inventory; the pickup is retained for Resume.'
+    end
     step.harvested=step.harvested+1;step.cut=nil;save(r)
   end
   return true
