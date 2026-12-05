@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  ../terrain_skills,
+  ../[crafting_skills, terrain_skills],
   ../observations/wheat_read,
   ../structure_skills/survey
 
@@ -18,6 +18,7 @@ type
     cells*, vegetation*: seq[WheatWorkCell]
     wheat*, missing*: int
     observed*, newSite*, lit*, occupied*: bool
+    siteBlocker*: string
 
   WheatCropCounts* = object
     ok*: bool
@@ -71,6 +72,16 @@ proc farmStockOutputs*(wheat, seeds, heldWheat, heldSeeds: int): seq[FarmStockOu
   if availableWheat > 0: result.add FarmStockOutput(item: "wheat", count: availableWheat)
   if availableSeeds > 0: result.add FarmStockOutput(item: "wheat_seeds", count: availableSeeds)
 
+proc siteBlocker(x, y, z: int, soil, crop, above: string): string =
+  ## Describe the first physical conflict using only the observed cell.
+  if not soil.farmSoil:
+    let found = if soil == "": "air" else: soil.itemLabel
+    return "the ground at " & $x & ", " & $y & ", " & $z & " is " & found & " and cannot support wheat"
+  if not crop.replaceableSite:
+    return crop.itemLabel & " occupies the planting cell at " & $x & ", " & $(y + 1) & ", " & $z
+  if not above.replaceableSite:
+    return above.itemLabel & " blocks the space above the crop at " & $x & ", " & $(y + 2) & ", " & $z
+
 proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
   ## Keep observed wheat and torch separate from work needed at the original footprint.
   if plot.x0 > plot.x1 or plot.z0 > plot.z1 or plot.x0 < box.low.x or plot.x1 > box.high.x or
@@ -86,8 +97,9 @@ proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
         crop = box.blocks.getOrDefault((x, plot.floorY + 1, z))
         above = box.blocks.getOrDefault((x, plot.floorY + 2, z))
         cell = WheatWorkCell(x: x, z: z, soil: soil, crop: crop)
-      if not soil.farmSoil or not crop.replaceableSite or not above.replaceableSite:
-        result.newSite = false
+      if result.newSite:
+        result.siteBlocker = siteBlocker(x, plot.floorY, z, soil, crop, above)
+        result.newSite = result.siteBlocker == ""
       if crop in FarmVegetation:
         result.vegetation.add cell
       elif crop notin ["", "air", "wheat", "torch"]:

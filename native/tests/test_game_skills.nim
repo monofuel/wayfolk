@@ -215,6 +215,12 @@ local soil = {}
 for x=-3,-1 do for z=-3,-1 do soil[x..',63,'..z]='dirt' end end
 local empty = nativeWheatPlotStudy(fieldBounds,soil,field)
 assert(empty.observed and empty.newSite and empty.missing==8 and #empty.cells==8 and not empty.lit)
+do
+  soil['-3,65,-3']='gravel'
+  local covered=nativeWheatPlotStudy(fieldBounds,soil,field)
+  assert(not covered.newSite and covered.siteBlocker=='gravel blocks the space above the crop at -3, 65, -3')
+  soil['-3,65,-3']=nil
+end
 soil['-2,64,-2']='torch'
 soil['-3,64,-3']='wheat'
 soil['-3,64,-2']='fern'

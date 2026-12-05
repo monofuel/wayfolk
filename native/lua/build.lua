@@ -1956,7 +1956,7 @@ function settlement.requestedFarm(id,anchor)
     if not goTo(anchor.x,anchor.z,2,1200) then return false,"cannot reach the requested farm site" end
     local observed=surveyWheatPlot(plan)
     if not observed then return false,"cannot inspect the requested farm site" end
-    if not observed.newSite then return false,"the requested farm needs clear, level soil; preserving the occupied cell" end
+    if not observed.newSite then return false,observed.siteBlocker end
     plots[#plots+1]=plan
     memory.set("farm_plots",plots)
     jobs.checkpoint({phase="reserved requested farm",farm=id})

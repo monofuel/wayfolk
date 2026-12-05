@@ -28,6 +28,57 @@ public class RequestedFarFarmTests {
         farm(h, true);
     }
 
+    @GameTest(template = "empty64x16", timeoutTicks = 1800, batch = "requested_farm_blocker")
+    public static void reportsTheRealBlockOccupyingTheRequestedFarm(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var server = h.getLevel().getServer();
+        var site = new BlockPos(9,1,8);
+        for (int x=8;x<=10;x++) for (int z=7;z<=9;z++) {
+            h.setBlock(x,0,z,Blocks.GRASS_BLOCK);
+            for (int y=1;y<=4;y++) h.setBlock(x,y,z,Blocks.AIR);
+            h.setBlock(x,5,z,Blocks.GLASS);
+        }
+        h.setBlock(site,Blocks.GRAVEL);
+        var supplies = new BlockPos(5,1,6);
+        h.setBlock(supplies,Blocks.CHEST);
+        var stock = (Container) h.getBlockEntity(supplies);
+        stock.setItem(0,new ItemStack(Items.WHEAT_SEEDS,8));
+        stock.setItem(1,new ItemStack(Items.WOODEN_HOE));
+        var inbox = new RemoteInboxTests.Witness();
+        var owner = RemoteInboxTests.human(server,"GravelFarm",inbox);
+        var actor = owner.getStringUUID();
+        var obstruction = h.absolutePos(site);
+        owner.teleportTo(h.getLevel(),obstruction.getX()+.5,obstruction.getY()+5,obstruction.getZ()+.5,0,0);
+        var name = WayfolkTests.spawn(h,new BlockPos(5,1,8),
+            OrdinaryCraftSupplyTests.requestPolicy("build_farm","{name='',items={}}"));
+        String location = obstruction.getX()+", "+obstruction.getY()+", "+obstruction.getZ();
+        h.runAfterDelay(3,()->{
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"fixture owner setup failed");
+            ReloadCoordinator.privateChat(name,owner.getId(),"GravelFarm",
+                "Build a farm at "+location+".",actor);
+        });
+        h.onEachTick(()->{
+            String state = WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status");
+            if (!state.equals("blocked")) return;
+            String blocker = WayfolkTests.lua(name,"return memory.get('requests')[1].error");
+            h.assertTrue(blocker.contains("gravel") && blocker.contains(location),
+                "the blocked request omitted the actual gravel cell: "+blocker);
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];return r.recipient=='"+actor
+                +"' and r.target.x=="+obstruction.getX()+" and r.target.y=="+obstruction.getY()
+                +" and r.target.z=="+obstruction.getZ()+" and not memory.get('farm_plots') and not memory.get('__transfer')")),
+                "obstructed farm changed its accepted target, receipt or recipient");
+            h.assertBlockPresent(Blocks.GRAVEL,site);
+            h.assertBlockPresent(Blocks.GRASS_BLOCK,site.below());
+            h.assertTrue(stock.getItem(0).getCount()==8 && stock.getItem(1).is(Items.WOODEN_HOE)
+                && stock.getItem(1).getDamageValue()==0,"obstructed farm consumed construction supplies");
+            if (inbox.lines.stream().noneMatch(line->line.contains(blocker))) return;
+            WayfolkTests.despawn(h,name);
+            server.getPlayerList().remove(owner);
+            h.succeed();
+        });
+    }
+
     private static void farm(GameTestHelper h, boolean anotherFarm) {
         var server = h.getLevel().getServer();
         server.setDifficulty(Difficulty.PEACEFUL, true);
