@@ -212,6 +212,13 @@ function ordinaryPlacementOptions(item,held,options)
   return options
 end
 
+function ordinaryFixtureOptions(item,held)
+  local function chooseSlot() return goalSkills.plainSlot(item) end
+  local slot,why=chooseSlot()
+  if not slot then return nil,why end
+  return ordinaryPlacementOptions(item,held,{slot=slot,refreshSlot=chooseSlot})
+end
+
 function placeOrdinaryAt(site,x,y,z,item,slot,held,options)
   options.slot=slot
   return placeAt(site,x,y,z,"^"..item.."$",ordinaryPlacementOptions(item,held,options))
@@ -543,16 +550,27 @@ function beginFarm(plan)
   local torchZ = plan.torchZ or math.floor((plan.z0 + plan.z1) / 2)
   if not goTo(torchX + 0.5, torchZ + 0.5, 2, 600) then return false end
   local observed,site=surveyWheatPlot(plan,1)
-  if not observed then return false end
-  if not observed.lit and
-      not placeAt(site, torchX, y + 1, torchZ, "^torch$") then return false end
+  if not observed then return false,"cannot inspect the farm's planting cells" end
+  if not observed.lit then
+    local ready,why=storage.prepareTorches(1,storage.lightingReserve)
+    if not ready then return false,why end
+    if not goTo(torchX+.5,torchZ+.5,2,600) then return false,"cannot return to the farm with the torch" end
+    observed,site=surveyWheatPlot(plan,1)
+    if not observed then return false,"cannot recheck the farm's planting cells" end
+    if not observed.lit then
+      local options,why=ordinaryFixtureOptions("torch",storage.lightingReserve)
+      if not options then return false,why end
+      local placed,reason=placeAt(site,torchX,y+1,torchZ,"^torch$",options)
+      if not placed then return false,reason or "cannot place the ordinary torch in the farm" end
+    end
+  end
   local planted=observed.wheat
   for _,cell in ipairs(observed.cells) do
     if (farmSeedStock() or 0)<=farmSeedReserve() then break end
     local x,z=cell.x,cell.z
     if not goTo(x+.5,z+.5,2,300) then return false end
-    if cell.crop=="snow" and not mineAt(x,y+1,z,100,"snow") then return false end
-    if cell.soil~="farmland" and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false end
+    if cell.clearSnow and not mineAt(x,y+1,z,100,"snow") then return false end
+    if cell.till and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false end
     if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then return false end
     planted=planted+1
     jobs.checkpoint({phase="planting",planted=planted})
@@ -1927,7 +1945,10 @@ function settlement.requestedFarm(id,anchor)
     local supplied,why=prepareFarmSeeds(observed.missing)
     if not supplied then return false,why end
   end
-  if not observed.lit and not makeTorches(1) then return false,"need a torch to light the requested farm" end
+  if not observed.lit then
+    local ready,reason=storage.prepareTorches(1,storage.lightingReserve)
+    if not ready then return false,reason end
+  end
   if not goTo(centreX+.5,centreZ+.5,2,1200,nil,fieldY) then return false,"cannot return to the requested field" end
   observed=surveyWheatPlot(plan)
   if not observed then return false,"cannot inspect the requested field" end
@@ -1937,7 +1958,8 @@ function settlement.requestedFarm(id,anchor)
       return false,"cannot clear vegetation at the requested field"
     end
   end
-  if not beginFarm(plan) then return false,"cannot finish planting the requested field" end
+  local finished,reason=beginFarm(plan)
+  if not finished then return false,reason or "cannot finish planting the requested field" end
   observed=surveyWheatPlot(plan)
   if not observed or observed.missing>0 or not observed.lit then return false,"the requested field is not fully planted and lit" end
   plan.state="complete"

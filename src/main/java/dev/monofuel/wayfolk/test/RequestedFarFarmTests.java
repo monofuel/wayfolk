@@ -6,6 +6,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
+import net.minecraft.stats.Stats;
 import net.minecraft.world.Container;
 import net.minecraft.world.Difficulty;
 import net.minecraft.world.item.ItemStack;
@@ -89,6 +90,11 @@ public class RequestedFarFarmTests {
         }
         var field = new BlockPos(43, 1, 9);
         var secondField = field.east(4);
+        // Keep generated falling gravel out of the intended boardwalk corridor.
+        for (int x = 19; x <= secondField.getX() + 1; x++) for (int z = 4; z <= 8; z++) {
+            for (int y = 1; y <= 6; y++) h.setBlock(x, y, z, Blocks.AIR);
+            h.setBlock(x, 7, z, Blocks.GLASS);
+        }
         // The isolated open-field setup can overlap generated falling gravel.
         // Prepare the original crop cells and shield their headroom before dispatch.
         for (int x=field.getX()-1;x<=secondField.getX()+1;x++) for (int z=field.getZ()-1;z<=field.getZ()+1;z++) {
@@ -105,7 +111,11 @@ public class RequestedFarFarmTests {
         h.setBlock(water, Blocks.WATER);
         h.setBlock(25, 1, 3, Blocks.CRAFTING_TABLE);
         ((Container) h.getBlockEntity(wood)).setItem(0, new ItemStack(Items.OAK_PLANKS, 64));
-        ((Container) h.getBlockEntity(stone)).setItem(0, new ItemStack(Items.TORCH, 24));
+        var lightStock = (Container) h.getBlockEntity(stone);
+        var storedTorch = new ItemStack(Items.TORCH, 2);
+        storedTorch.setHoverName(Component.literal("Keep the named torch stock"));
+        if (!anotherFarm) lightStock.setItem(0, storedTorch.copy());
+        lightStock.setItem(1, new ItemStack(Items.TORCH, 24));
         var namedSeeds = new ItemStack(Items.WHEAT_SEEDS, 3);
         namedSeeds.setHoverName(Component.literal("Keep the named seeds"));
         var seedChest = (Container) h.getBlockEntity(food);
@@ -123,7 +133,9 @@ public class RequestedFarFarmTests {
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.STONE_AXE));
         bot.getInventory().add(new ItemStack(Items.STONE_SHOVEL));
-        bot.getInventory().add(new ItemStack(Items.TORCH, 4));
+        var carriedTorch = new ItemStack(Items.TORCH, 4);
+        if (!anotherFarm) carriedTorch.setHoverName(Component.literal("Keep the carried torches"));
+        bot.getInventory().add(carriedTorch.copy());
         var carriedNamed = new ItemStack(Items.WHEAT_SEEDS);
         carriedNamed.setHoverName(Component.literal("Keep this carried seed"));
         bot.getInventory().add(carriedNamed.copy());
@@ -165,6 +177,9 @@ public class RequestedFarFarmTests {
             h.assertTrue(ItemStack.matches(seedChest.getItem(0), namedSeeds)
                 && bot.getInventory().items.stream().anyMatch(s -> ItemStack.matches(s, carriedNamed)),
                 "named seed stock moved or was planted");
+            if (!anotherFarm) h.assertTrue(ItemStack.matches(lightStock.getItem(0), storedTorch)
+                && bot.getInventory().items.stream().anyMatch(s -> ItemStack.matches(s, carriedTorch)),
+                "the farm used the named torch stock");
             String state = WayfolkTests.lua(name, first + "return r and r.status");
             if ("blocked".equals(state)) h.fail("far farm blocked: " + WayfolkTests.lua(name, first + "return r.error")
                 + "; ordinary source stock=" + seedChest.getItem(1).getCount());
@@ -214,8 +229,10 @@ public class RequestedFarFarmTests {
                     h.assertBlockPresent(dx==0 && dz==0 ? Blocks.TORCH : Blocks.WHEAT,secondField.offset(dx,0,dz));
                     h.assertBlockPresent(dx==0 && dz==0 ? Blocks.TORCH : Blocks.WHEAT,field.offset(dx,0,dz));
                 }
-                h.assertTrue(ItemStack.matches(seedChest.getItem(0),namedSeeds) &&
-                    seedChest.getItem(1).getCount()+WayfolkTests.count(name,Items.WHEAT_SEEDS)==7,
+                int picked = bot.getStats().getValue(Stats.ITEM_PICKED_UP.get(Items.WHEAT_SEEDS));
+                int planted = bot.getStats().getValue(Stats.ITEM_USED.get(Items.WHEAT_SEEDS));
+                h.assertTrue(ItemStack.matches(seedChest.getItem(0),namedSeeds) && planted == 16 &&
+                    seedChest.getItem(1).getCount()+WayfolkTests.count(name,Items.WHEAT_SEEDS)==7+picked,
                     "the two independent farms did not conserve the sixteen ordinary planted seeds");
                 System.out.println("PASS nearby private farms: two distinct sites and eight physical plants at each site.");
                 WayfolkTests.despawn(h,name);
@@ -238,8 +255,13 @@ public class RequestedFarFarmTests {
                 if (dx != 0 || dz != 0) h.assertBlockPresent(Blocks.FARMLAND, cell.below());
             }
             h.assertBlockPresent(Blocks.WATER, water);
-            h.assertTrue(seedChest.getItem(1).getCount() == 4
-                && WayfolkTests.count(name, Items.WHEAT_SEEDS) == 3, "eight ordinary seeds were not conserved across reload");
+            if (!anotherFarm) h.assertTrue(ItemStack.matches(lightStock.getItem(1), new ItemStack(Items.TORCH, 23))
+                && WayfolkTests.count(name, Items.TORCH) == 4,
+                "the farm must use exactly one ordinary torch from the unlabeled chest");
+            int picked = bot.getStats().getValue(Stats.ITEM_PICKED_UP.get(Items.WHEAT_SEEDS));
+            int planted = bot.getStats().getValue(Stats.ITEM_USED.get(Items.WHEAT_SEEDS));
+            h.assertTrue(planted == 8 && seedChest.getItem(1).getCount()+WayfolkTests.count(name,Items.WHEAT_SEEDS)==7+picked,
+                "eight seeds were not conserved across reload and " + picked + " vanilla pickups");
             h.assertTrue(WayfolkTests.stored(h, tools, Items.WOODEN_HOE) == 0
                 && bot.getInventory().items.stream().anyMatch(stack -> stack.is(Items.WOODEN_HOE) && stack.getDamageValue() == 8),
                 "the single stored hoe did not till the eight crop cells");

@@ -13,6 +13,7 @@ type
   WheatWorkCell* = object
     x*, z*: int
     soil*, crop*: string
+    clearSnow*, till*: bool
 
   WheatPlotStudy* = object
     cells*, vegetation*: seq[WheatWorkCell]
@@ -160,7 +161,9 @@ proc wheatPlotStudy*(box: ObservedBox, plot: WheatPlot): WheatPlotStudy =
         inc result.wheat
       else:
         inc result.missing
-        if soil.farmSoil and crop in ["", "air", "snow"]:
-          result.cells.add cell
+        let planting = wheatPlanting(if crop == "": "air" else: crop, soil)
+        if planting.ready:
+          result.cells.add WheatWorkCell(x: x, z: z, soil: soil, crop: crop,
+            clearSnow: planting.clearSnow, till: planting.till)
         elif not soil.farmSoil or crop == "torch":
           result.occupied = true
