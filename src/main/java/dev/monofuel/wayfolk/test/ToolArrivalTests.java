@@ -19,6 +19,76 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_tool_arrival")
 @PrefixGameTestTemplate(false)
 public final class ToolArrivalTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 4500, batch = "ordinary_tool_spare")
+    public static void stocksOnlyOneFreshAxeInOrdinaryLoadedStorage(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        for (int x = 16; x <= 42; x++) for (int z = 4; z <= 10; z++) {
+            h.setBlock(x, 0, z, Blocks.STONE);
+            for (int y = 1; y <= 9; y++) {
+                boolean edge = x == 42 || z == 4 || z == 10 || y == 9;
+                h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
+            }
+        }
+        // Keep the end of the fixture's original wall open to the distant chest.
+        for (int y = 1; y <= 3; y++) h.setBlock(16, y, 7, Blocks.AIR);
+        h.setBlock(6, 1, 6, Blocks.CRAFTING_TABLE);
+        var destination = new BlockPos(35, 1, 7);
+        h.setBlock(destination, Blocks.CHEST);
+        var storage = (Container) h.getBlockEntity(destination);
+        var named = new ItemStack(Items.STONE_AXE);
+        named.setHoverName(Component.literal("Keep this sample"));
+        storage.setItem(0, named.copy());
+        storage.setItem(1, new ItemStack(Items.COBBLESTONE, 3));
+        storage.setItem(2, new ItemStack(Items.STICK, 2));
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), """
+            tools.kinds={'axe'}
+            jobs.register('ordinary_tool_spare_fixture',function()
+              local ok,why=tools.upkeep()
+              if ok then ok,why=tools.upkeep() end
+              memory.set('spare_result',ok and 'done' or tostring(why))
+              return ok
+            end)
+            function update()
+              if not tasks.current() and not memory.get('spare_result') then jobs.start('ordinary_tool_spare_fixture') end
+              tasks.step()
+            end
+            """);
+        var bot = Folks.get(name);
+        var working = new ItemStack(Items.WOODEN_AXE);
+        working.setDamageValue(5);
+        bot.getInventory().setItem(0, working.copy());
+        double start = bot.getX();
+        double[] farthest = {0};
+        int[] generation = {-1};
+        h.onEachTick(() -> {
+            farthest[0] = Math.max(farthest[0], bot.getX() - start);
+            if (generation[0] < 0 && WayfolkTests.count(name, Items.STONE_AXE) == 1) {
+                generation[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),
+                    "could not reload after the fresh axe was crafted");
+                return;
+            }
+            if (generation[0] >= 0 && !WayfolkTests.reloaded(h, bot, generation[0])) return;
+            var result = WayfolkTests.lua(name, "return memory.get('spare_result')");
+            if (result.equals("nil") || result.equals("error: no snapshot yet")) return;
+            h.assertTrue(result.equals("done"), "ordinary spare job stopped: " + result);
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue("done".equals(WayfolkTests.lua(name, "return memory.get('spare_result')")),
+                "the tool upkeep pass is still working");
+            h.assertTrue(generation[0] >= 0 && WayfolkTests.reloaded(h, bot, generation[0])
+                && farthest[0] > 25, "missing the physical supply trip or craft reload");
+            h.assertTrue(storage.getItem(0).is(Items.STONE_AXE) && ItemStack.matches(storage.getItem(0), named)
+                && storage.countItem(Items.STONE_AXE) == 2 && storage.countItem(Items.COBBLESTONE) == 0
+                && storage.countItem(Items.STICK) == 0 && WayfolkTests.count(name, Items.STONE_AXE) == 0,
+                "the single new spare, exact ingredients or named stock changed");
+            h.assertTrue(ItemStack.matches(bot.getInventory().getItem(0), working)
+                && "true".equals(WayfolkTests.lua(name, "return not next(memory.get('storage') or {})")),
+                "the working axe changed or storage required registration");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void toolChangedDuringApproachKeepsOwnerAxeAndCompletesHarvest(GameTestHelper h) {
         var server = h.getLevel().getServer();

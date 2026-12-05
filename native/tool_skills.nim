@@ -1,7 +1,7 @@
 ## Select ordinary player tools from observed inventory and durability.
 
 import
-  std/[options, strutils]
+  std/[options, strutils, tables]
 
 type
   ToolCondition* = enum healthy, unknown, worn, custom
@@ -14,6 +14,15 @@ type
     item*: string
     slot*: int
     durability*: Durability
+
+  StoredSpare* = object
+    kind*: string
+    count*: int
+    durability*: Durability
+
+  StoredSpareCounts* = object
+    counts*: Table[string, int]
+    complete*: bool
 
 const Tiers = ["netherite", "diamond", "iron", "stone", "golden", "wooden"]
 
@@ -64,6 +73,16 @@ proc bestStoredTool*(inventory: openArray[ObservedTool], minimum, fraction: floa
     if (preference, damage) < (bestTier, bestDamage):
       (bestTier, bestDamage) = (preference, damage)
       result = some(entry)
+
+proc countStoredSpares*(stock: openArray[StoredSpare], minimum, fraction: float64): StoredSpareCounts =
+  ## Count observed undamaged ordinary tools without counting a named or unverified copy.
+  result.complete = true
+  for spare in stock:
+    let state = spare.durability.condition(minimum, fraction)
+    if state == unknown:
+      result.complete = false
+    elif state == healthy and spare.durability.damage.get() == 0:
+      result.counts.mgetOrPut(spare.kind, 0) += spare.count
 
 proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
   ## Return the first unoccupied hotbar slot from a complete carried inventory.

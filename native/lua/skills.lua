@@ -2059,12 +2059,12 @@ local function healthyCarried(kind, except, upkeepOnly)
   return list
 end
 
--- Yielding: inspect a container, approaching it first when out of reach.
+-- The server reads loaded inventories directly. Withdrawal still requires approach.
 local function toolChestView(chest)
-  if eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) > 23 and
-      not approachContainer(chest.x, chest.y, chest.z) then return nil, "cannot reach Tools storage" end
   local seen, reason = inspectBlock(chest.x, chest.y, chest.z)
-  if not seen or type(seen.items) ~= "table" then return nil, reason or "Tools storage is missing" end
+  if not seen or (seen.block~="chest" and seen.block~="trapped_chest") or type(seen.items)~="table" then
+    return nil, reason or "the loaded tool chest inventory is unavailable"
+  end
   return seen
 end
 
@@ -2080,23 +2080,28 @@ function tools.ironAllowed()
   return not tools.requestsPending() and storage.workshopReserved("iron_ingot") == 0
 end
 
--- Yielding: healthy plain spares of each kind in categorized Tools storage.
--- Nil when storage is missing, unreadable or lacks durability metadata.
+-- Yielding: healthy plain spares in actual loaded inventories.
 function tools.storedSpareCounts()
-  local chests = storage.chests("tools")
-  if #chests == 0 then return nil, "need Tools storage for spare tools" end
-  local counts = {}
-  for _, chest in ipairs(chests) do
+  local supplies,reason=storage.loadedIngredients()
+  if not supplies then return nil,reason end
+  local candidates={}
+  for item,entry in pairs(supplies) do
+    local tier,kind=tools.parse(item)
+    if tier and tools.upkeepTiers[tier] and TOOL_COSTS[kind] then
+      local options=entry.chests or {}
+      for _,chest in ipairs(options) do candidates[chest.x..","..chest.y..","..chest.z]=chest end
+    end
+  end
+  local counts,connections={},{}
+  for _,chest in ipairs(nativeChestDestinationOrder(candidates,me,"","")) do
     local seen, reason = toolChestView(chest)
     if not seen then return nil, reason end
-    storage.observeCapacity("tools",chest,seen)
-    for _, stack in ipairs(seen.items) do
-      local tier, kind = tools.parse(stack.item)
-      if TOOL_COSTS[kind or ""] and tools.upkeepTiers[tier] then
-        local condition = tools.condition(stack)
-        if condition == "unknown" then return nil, "stored tool durability is unavailable" end
-        if condition == "healthy" and stack.damage==0 then counts[kind] = (counts[kind] or 0) + (stack.count or 1) end
-      end
+    local first,why=nativeFirstStockRead(connections,chest.x..","..chest.y..","..chest.z,seen.chestPeer)
+    if first==nil then return nil,why end
+    if first then
+      local spares=nativeStoredSpares(seen.items,TOOL_COSTS,tools.upkeepTiers,tools.wornUses,tools.wornFraction)
+      if not spares then return nil,"stored tool durability is unavailable" end
+      for kind,count in pairs(spares) do counts[kind]=(counts[kind] or 0)+count end
     end
   end
   return counts
@@ -2221,12 +2226,13 @@ function tools.retire(kind,wornOnly,locations)
     if not victim then break end
     local expected=tools.carried(victim)
     local stored = false
-    for _, chest in ipairs(locations or storage.chests("tools")) do
+    if not locations then locations,reason=storage.destinations("tools") end
+    for _, chest in ipairs(locations or {}) do
       stored, reason = tools.depositSlot(chest, victim.slot,expected)
       if stored then break end
     end
     if not stored then
-      ok, reason = false, reason or "need Tools storage for retired tools"
+      ok, reason = false, reason or "no loaded chest could take the retired tool"
       break
     end
   end
@@ -2285,6 +2291,8 @@ end
 function tools.stockSpare(kind, stored)
   goalSkills.settleToolPreparation()
   if stored >= tools.spares then return true end
+  local chests,why=storage.destinations("tools")
+  if not chests or #chests==0 then return false,why or "there is no loaded chest for spare tools" end
   tools.observe()
   local work = bestTool(kind)
   if not work or tools.carriedCondition(work) ~= "healthy" then return false, "need a healthy working " .. kind .. " first" end
@@ -2308,13 +2316,13 @@ function tools.stockSpare(kind, stored)
   end
   local reason
   local expected=tools.carried(extra)
-  for _, chest in ipairs(storage.chests("tools")) do
+  for _, chest in ipairs(chests) do
     local ok
     ok, reason = tools.depositSlot(chest, extra.slot,expected)
     if ok then tools.arrange(kind); return true end
   end
   tools.arrange(kind)
-  return false, reason or "Tools storage is full or unreachable"
+  return false, reason or "no reached chest had room for the spare tool"
 end
 
 -- Yielding: what tool upkeep would do for each kind, plus a summary for the
@@ -2324,7 +2332,7 @@ function tools.upkeepNeeds()
   local observed = tools.observe()
   local spares
   if observed and not tools.requestsPending() then spares = tools.storedSpareCounts() end
-  local hasStorage = #storage.chests("tools") > 0
+  local hasStorage = #(storage.destinations("tools") or {}) > 0
   local needs, parts = {}, {}
   for _, kind in ipairs(tools.kinds) do
     local work = bestTool(kind)
@@ -2364,7 +2372,7 @@ function tools.upkeep()
     if ok and condition ~= "healthy" then
       ok, reason = false, "need a fresh " .. kind .. " in Tools storage or supplies to craft one"
     end
-    if ok and condition == "healthy" and #storage.chests("tools") > 0 then ok, reason = tools.retire(kind) end
+    if ok and condition == "healthy" then ok, reason = tools.retire(kind) end
     if ok and condition == "healthy" and not tools.requestsPending() then
       local counts
       counts, reason = tools.storedSpareCounts()

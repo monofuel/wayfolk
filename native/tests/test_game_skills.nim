@@ -403,6 +403,15 @@ local spare,slot = nativeBestStoredTool({
   {item='iron_axe',slot=4,damage=1,maxDamage=250,custom=false}},
   {iron_axe=true,diamond_axe=true},16,.1)
 assert(spare=='iron_axe' and slot==4)
+local spares = nativeStoredSpares({
+  {item='iron_axe',damage=0,maxDamage=250,custom=true,count=1},
+  {item='iron_axe',damage=0,maxDamage=250,custom=false,count=1},
+  {item='stone_axe',damage=5,maxDamage=131,custom=false,count=1},
+  {item='diamond_axe',damage=0,maxDamage=1561,custom=false,count=1}},
+  {axe=3},{iron=true,stone=true},16,.1)
+assert(spares.axe==1)
+assert(nativeStoredSpares({{item='iron_axe',damage=0,maxDamage=250,count=1}},
+  {axe=3},{iron=true},16,.1)==nil)
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true},
   {item='iron_axe',slot=2,damage=244,maxDamage=250,custom=false}},'axe') == 2)
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)

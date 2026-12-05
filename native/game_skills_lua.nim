@@ -718,6 +718,28 @@ proc luaBestStoredTool(L: PState): cint {.cdecl.} =
   L.pushinteger(tool.slot)
   2
 
+proc luaStoredSpares(L: PState): cint {.cdecl.} =
+  ## Reuse ordinary-tool metadata and the standard upkeep kinds and tiers.
+  var
+    stock: seq[StoredSpare]
+    index = 1
+  while L.geti(1, index) == TTABLE:
+    let
+      row = L.absIndex(-1)
+      (tier, kind) = toolTier(L.textField(row, "item"))
+    let upkeepKind = L.getfield(2, kind.cstring) == TNUMBER
+    L.pop()
+    if tier != "" and upkeepKind and L.boolField(3, tier.cstring):
+      stock.add StoredSpare(kind: kind, count: L.intField(row, "count").get(1),
+        durability: L.durabilityAt(row))
+    L.pop()
+    inc index
+  L.pop()
+  let observed = countStoredSpares(stock, L.toNumber(4), L.toNumber(5))
+  if observed.complete: L.pushRecord(observed.counts)
+  else: L.pushnil()
+  1
+
 proc luaEmptyHotbarSlot(L: PState): cint {.cdecl.} =
   ## Return a physically unoccupied hotbar slot.
   let inventory = L.observedTools(false)
@@ -956,6 +978,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeToolTier", luaToolTier)
   L.register("nativeBestCarriedTool", luaBestCarriedTool)
   L.register("nativeBestStoredTool", luaBestStoredTool)
+  L.register("nativeStoredSpares", luaStoredSpares)
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
   L.register("nativeHarvestSlot", luaHarvestSlot)
   L.register("nativeHarvestDelivery", luaHarvestDelivery)
