@@ -10,6 +10,23 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local furnace={cookTotalTicks=200,cookTicks=30,burnTicks=70,storedFuelTicks=100,items={
+    {slot=0,item='oak_log',count=2,custom=false},{slot=1,item='oak_planks',count=1,custom=false},
+    {slot=2,item='charcoal',count=1,custom=false}}}
+  local charcoal=nativeCharcoalFuel(furnace,3,true)
+  assert(charcoal.needed==2 and charcoal.slotItem=='oak_planks')
+  assert(nativeWorkshopHeatSufficient(furnace,1) and not nativeWorkshopHeatSufficient(furnace,2))
+  local batch={remaining=2,fuel='coal',output='iron_ingot'}
+  assert(nativeMetalFuelStep(furnace,batch)=='waitForFuel')
+  furnace.items[2].item='crimson_planks'
+  furnace.burnTicks,furnace.storedFuelTicks=0,0
+  assert(nativeMetalFuelStep(furnace,batch)=='unusableFuel')
+  furnace.items[3]={slot=2,item='iron_ingot',count=2,custom=false}
+  assert(nativeMetalFuelStep(furnace,batch)=='fuelCovered')
+  furnace.items[3].custom=true
+  assert(nativeMetalFuelStep(furnace,batch)=='unusableFuel')
+end
+do
   local alloy={iron_ingot=3,stick=2}
   local stock={iron_ingot={carried=6,ordinary=4,retained=1},stick={carried=8,ordinary=4,retained=2}}
   assert(nativeCraftBatchInputProblem(alloy,stock)==nil)

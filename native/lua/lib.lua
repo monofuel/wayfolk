@@ -4067,12 +4067,6 @@ function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies
   return storage.withdrawLoadedOrdinary(item,remaining,keep,retained,move,supplies,nil,declined)
 end
 
-function storage.furnaceFuelUnits(item)
-  local units=({coal=8,charcoal=8,stick=0.5,lava_bucket=100,blaze_rod=12})[item]
-  if item:match("_planks$") or item:match("_log$") or item:match("_wood$") then return 1.5 end
-  return units
-end
-
 function storage.metalBatch(key)
   if not key then return memory.get("metal_batch") end
   return (memory.get("field_metal_batches") or {})[key]
@@ -4202,38 +4196,21 @@ end
 
 -- An ordinary incompatible fuel stack must burn naturally before a refill can
 -- enter its slot. Keep the owned input/transfer receipt while yielding.
-function storage.metalHeatSufficient(seen,count)
-  local cook=(seen.cookTotalTicks or 0)>0 and seen.cookTotalTicks or 200
-  local progress=0
-  for _,stack in ipairs(seen.items or {}) do
-    if stack.slot==0 then progress=seen.cookTicks or 0 end
-  end
-  return nativeRemainingHeat(count,cook,progress,seen.burnTicks,seen.storedFuelTicks)==0
-end
-
 function storage.fuelMetalBatch(furnace,key)
   local batch=assert(storage.metalBatch(key))
   local deadline=tick+300*batch.remaining+200
   while tick<deadline do
-    local seen,reason,fuel
-    if key then seen,reason,fuel=fieldMetalView(batch)
-    else seen,reason,fuel=storage.checkFurnaceFuel(furnace) end
+    local seen,reason
+    if key then seen,reason=fieldMetalView(batch)
+    else seen,reason=storage.checkFurnaceFuel(furnace) end
     if not seen then return false,reason end
-    if storage.metalHeatSufficient(seen,batch.remaining) then
+    local step=nativeMetalFuelStep(seen,batch)
+    if step=="fuelCovered" then
       batch.fuelRemaining=0
       storage.saveMetalBatch(key,batch)
       return true
     end
-    if fuel and fuel.item~=batch.fuel then
-      for _,stack in ipairs(seen.items or {}) do
-        if stack.slot==2 and stack.item==batch.output and stack.custom==false and stack.count>=batch.remaining then
-          batch.fuelRemaining=0
-          storage.saveMetalBatch(key,batch)
-          return true
-        end
-      end
-    end
-    if not fuel or fuel.item==batch.fuel then
+    if step=="addFuel" then
       local available,why=storage.smeltAvailable(batch.fuel,key)
       if available==nil then return false,why end
       if not key then storage.fetchSmeltInput({batch.fuel},math.max(0,batch.fuelRemaining-available)) end
@@ -4246,7 +4223,7 @@ function storage.fuelMetalBatch(furnace,key)
       if error or batch.fuelRemaining>0 then return false,error or "cannot fuel the metal batch; input remains in the furnace" end
       return true
     end
-    if (seen.burnTicks or 0)<=0 and (seen.storedFuelTicks or 0)<=0 then
+    if step=="unusableFuel" then
       return false,"the furnace fuel slot contains unusable fuel; input remains in the furnace"
     end
     waitTicks(20)
@@ -4416,11 +4393,8 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
       end
       amount=math.min(n,amount)
       local fuel,fuelCount
-      if storage.metalHeatSufficient(seen,amount) then
+      if nativeWorkshopHeatSufficient(seen,amount) then
         fuel,fuelCount=existingFuel and existingFuel.item or "coal",0
-      elseif existingFuel then
-        local units=storage.furnaceFuelUnits(existingFuel.item)
-        if units and units*existingFuel.count>=amount then fuel,fuelCount=existingFuel.item,0 end
       end
       if not fuel then
         for _,name in ipairs({"coal","charcoal"}) do

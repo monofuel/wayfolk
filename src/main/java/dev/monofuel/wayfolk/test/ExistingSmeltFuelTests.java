@@ -4,9 +4,6 @@ import com.mojang.authlib.GameProfile;
 import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -67,16 +64,19 @@ public class ExistingSmeltFuelTests {
             preheat.setItem(0,new ItemStack(Items.RAW_IRON));
             preheat.setItem(1,new ItemStack(legacyRecovery?Items.BLAZE_ROD:Items.LAVA_BUCKET));
         }
-        String production=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
+        String production=OrdinaryCraftSupplyTests.requestPolicy("smelt_iron", "{}");
         if(legacyRecovery) {
             try(var in=ExistingSmeltFuelTests.class.getResourceAsStream("/wayfolk/fixtures/r67-metal-refill.lua")) {
                 if(in==null) throw new IllegalStateException("missing retained old refill source");
                 String oldRefill=new String(in.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
-                production+="\nif not memory.get('fixture_legacy_resumed') then storage.metalHeatSufficient=function() return false end\n"+oldRefill+"\nend\n";
+                production += """
+                    if not memory.get('fixture_legacy_resumed') then
+                      nativeWorkshopHeatSufficient=function() return false end
+                      storage.checkMetalFuel=storage.checkFurnaceFuel
+                    """ + oldRefill + "\nend\n";
             }
         }
         production+="\nlocal normalUpdate=update;function update() if memory.get('fixture_ready') then normalUpdate() end end\n"+
-            "decide=function(key) fixtureDecision=key;return true end\n"+
             "function fixtureSmelt() for _,r in ipairs(memory.get('requests') or {}) do if r.kind=='smelt_iron' then return r end end end\n";
         final String policy=production;
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
@@ -96,7 +96,7 @@ public class ExistingSmeltFuelTests {
             "memory.set('house',{wood='oak'});memory.set('furnace',"+point(f)+");"+
             "local due=tick+100000;local wall=wallClock()+5000;memory.set('request_sequence',0);memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',item='raw_iron',family='iron',unit='items',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={},target={x="+(origin.getX()+5.5)+",y="+(origin.getY()+1)+",z="+(origin.getZ()+5.5)+"}},"+
             "{id=901,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('fixture_ready',true)";
-        boolean[] configured={false},routed={false},interpreted={false},finished={false};
+        boolean[] configured={false},finished={false};
         Set<String> restarted=new HashSet<>();
         h.onEachTick(()->{
             if(finished[0]) return;
@@ -112,18 +112,6 @@ public class ExistingSmeltFuelTests {
                 configured[0]=true;
                 owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(),"tell "+name+" please smelt the iron");
                 return;
-            }
-            if(!routed[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                WayfolkTests.lua(name,"on_decision('"+key.replace("intent:","chat_route:")+"','task')");
-                routed[0]=true;return;
-            }
-            if(!interpreted[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                WayfolkTests.lua(name,"on_decision('"+key+"','smelt_iron')");
-                interpreted[0]=true;return;
             }
             String state=WayfolkTests.lua(name,"local r=fixtureSmelt();return r and r.status or 'pending'");
             String delivered=WayfolkTests.lua(name,"local r=fixtureSmelt();return r and r.delivered or 0");
@@ -170,11 +158,12 @@ public class ExistingSmeltFuelTests {
                 h.assertTrue(result.isEmpty(),"restore policy: "+result);
                 return; // no pre-snapshot marker write
             }
-            if(state.equals("blocked") && !delivered.equals("8")) {
+            if(state.equals("blocked")) {
                 org.slf4j.LoggerFactory.getLogger("WayfolkExistingFuel").info("partial-fuel blocked: loadedPlanks={}, loadedCoal={}, carriedCoal={}, input={}, output={}, delivered={}",WayfolkTests.stored(h,oven,Items.OAK_PLANKS),WayfolkTests.stored(h,oven,Items.COAL),plain(name,Items.COAL),WayfolkTests.stored(h,oven,Items.RAW_IRON),WayfolkTests.stored(h,oven,Items.IRON_INGOT),delivered);
                 h.fail("smelt blocked before useful batch: "+WayfolkTests.lua(name,"fixtureSmelt().error"));
             }
-            if(!state.equals("blocked") || !delivered.equals("8")) return;
+            if(!state.equals("done")) return;
+            h.assertTrue(delivered.equals("8"), "the same ordinary iron request finished with the wrong quantity");
             h.assertTrue(restarted.containsAll(existingHeat?Set.of("load","collect","store"):Set.of("load","fuel","collect","store")),"owned transfer boundaries not restarted");
             if(existingHeat&&!legacyRecovery) {
                 h.assertTrue(WayfolkTests.stored(h,oven,Items.BUCKET)==1,"lava fuel bucket remainder lost");

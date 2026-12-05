@@ -3,7 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields],
-  ./[batch, player_batch]
+  ./[batch, heat, player_batch]
 
 proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
   FurnaceBatch(input: L.textField(index, "input"), output: L.textField(index, "output"),
@@ -49,6 +49,33 @@ proc furnaceStacks(L: PState, tableIndex: cint): seq[FurnaceStack] =
     L.pop()
     inc index
   L.pop()
+
+proc readFurnaceHeat(L: PState, index: cint): FurnaceHeat =
+  let cook = L.intField(index, "cookTotalTicks").get(0)
+  result = FurnaceHeat(cookingTicks: (if cook > 0: cook else: 200),
+    progress: L.intField(index, "cookTicks").get(0), activeTicks: L.intField(index, "burnTicks").get(0),
+    storedTicks: L.intField(index, "storedFuelTicks").get(0))
+  if L.getfield(index, "items") == TTABLE:
+    for stack in L.furnaceStacks(L.gettop()):
+      case stack.slot
+      of 0: result.inputPresent = true
+      of 1: result.fuel = some(stack)
+      of 2: result.output = some(stack)
+      else: discard
+  L.pop()
+
+proc luaWorkshopHeatSufficient(L: PState): cint {.cdecl.} =
+  L.pushbool(workshopHeatSufficient(L.readFurnaceHeat(1), L.toInt(2).int))
+  1
+
+proc luaMetalFuelStep(L: PState): cint {.cdecl.} =
+  L.pushRecord(metalFuelStep(L.readFurnaceHeat(1), L.intField(2, "remaining").get(0),
+    L.textField(2, "fuel"), L.textField(2, "output")))
+  1
+
+proc luaCharcoalFuel(L: PState): cint {.cdecl.} =
+  L.pushRecord(charcoalFuel(L.readFurnaceHeat(1), L.toInt(2).int, L.toBool(3)))
+  1
 
 proc luaReadFieldFurnace(L: PState): cint {.cdecl.} =
   if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
@@ -117,6 +144,9 @@ proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
 proc registerFurnaceBatch*(L: PState) =
   L.register("nativeSmeltBatchLimit", luaSmeltBatchLimit)
   L.register("nativeRequestedSmeltBatch", luaRequestedSmeltBatch)
+  L.register("nativeWorkshopHeatSufficient", luaWorkshopHeatSufficient)
+  L.register("nativeMetalFuelStep", luaMetalFuelStep)
+  L.register("nativeCharcoalFuel", luaCharcoalFuel)
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
   L.register("nativeWorkshopHeldStock", luaWorkshopHeldStock)
   L.register("nativeReadFieldFurnace", luaReadFieldFurnace)

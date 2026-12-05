@@ -1284,24 +1284,6 @@ local function depositCharcoalInput(operation,furnace,item,slot,field)
   return false,"the charcoal input transfer did not finish"
 end
 
-local function charcoalFuelNeeded(seen,count,started)
-  local output,storedFuel=0,0
-  local fuelStack
-  for _,stack in ipairs(seen.items or {}) do
-    if stack.slot==2 and stack.item=="charcoal" then output=stack.count end
-    if stack.slot==1 then
-      fuelStack=stack
-      storedFuel=(storage.furnaceFuelUnits(stack.item) or 0)*200*stack.count
-    end
-  end
-  local cookTotal=(seen.cookTotalTicks or 0)>0 and seen.cookTotalTicks or 200
-  storedFuel=seen.storedFuelTicks or storedFuel
-  local progress=started and (seen.cookTicks or 0) or 0
-  local remaining=count-math.min(count,started and output or 0)
-  local heat=nativeRemainingHeat(remaining,cookTotal,progress,seen.burnTicks,storedFuel)
-  return heat>0 and nativeRequiredFuel(heat,1,100) or 0,fuelStack
-end
-
 local function smeltCharcoalBatch(count, house)
   local resolved,transferError=jobs.resolveTransfer()
   if not resolved then return false,transferError end
@@ -1329,7 +1311,7 @@ local function smeltCharcoalBatch(count, house)
     for _,stack in ipairs(fresh.items) do
       if stack.slot==0 or stack.slot==2 then return false,"the furnace changed while collecting charcoal materials" end
     end
-    local fuelRemaining=charcoalFuelNeeded(fresh,count,false)
+    local fuelRemaining=nativeCharcoalFuel(fresh,count,false).needed
     local fuel="stick"
     if fuelRemaining>0 then
       local ready,why=storage.prepareWorkshopSticks(fuelRemaining,input,count)
@@ -1350,11 +1332,12 @@ local function smeltCharcoalBatch(count, house)
   while tick<fuelDeadline do
     local current,why=charcoalView(furnace,batch)
     if not current then return false,why end
-    local needed,fuelStack=charcoalFuelNeeded(current,batch.remaining,true)
+    local fuel=nativeCharcoalFuel(current,batch.remaining,true)
+    local needed=fuel.needed
     batch.fuel,batch.fuelRemaining="stick",needed
     memory.set("charcoal_batch",batch)
     if needed==0 then break end
-    if not fuelStack or fuelStack.item=="stick" then
+    if fuel.slotItem=="" or fuel.slotItem=="stick" then
       local ready,why=storage.prepareWorkshopSticks(needed)
       if not ready then return false,why end
       local fueled,reason=depositCharcoalInput("fuel",furnace,"stick",1,"fuelRemaining")
