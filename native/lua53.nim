@@ -77,6 +77,7 @@ proc sethook*(L: PState, fn: Hook, mask, count: cint) {.importc: "lua_sethook".}
 proc gettop*(L: PState): cint {.importc: "lua_gettop".}
 proc settop*(L: PState, idx: cint) {.importc: "lua_settop".}
 proc luaType(L: PState, idx: cint): cint {.importc: "lua_type".}
+proc rawEqual*(L: PState, first, second: cint): cint {.importc: "lua_rawequal".}
 proc tonumberx(L: PState, idx: cint, isnum: ptr cint): Number {.importc: "lua_tonumberx".}
 proc tointegerx(L: PState, idx: cint, isnum: ptr cint): Integer {.importc: "lua_tointegerx".}
 proc toboolean(L: PState, idx: cint): cint {.importc: "lua_toboolean".}

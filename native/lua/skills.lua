@@ -1549,43 +1549,10 @@ end
 function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool,observed)
   local outstanding=jobs.toolReserved(item,exceptTool,observed)+storage.fieldMetalReserved(item,exceptRequest,observed)
   if storage.foodCustody then outstanding=outstanding+storage.foodCustody(item,exceptRequest,observed) end
-  for _,request in ipairs(goalSkills.reserveRequests(item,observed)) do
-    if exceptRequest==nil or request.id~=exceptRequest then
-    if exceptTool~='request:'..tostring(request.id) and (request.status=='queued' or request.status=='working' or request.status=='blocked' or request.status=='parked') then
-      outstanding=outstanding+(((request.toolPreparation or {}).reserve or {})[item] or 0)
-    end
-    if (request.kind=="pasture" or request.kind=="portal" or request.kind=="structure") and (request.status=="queued" or request.status=="working" or request.status=="blocked" or request.status=="parked") then
-      local held=(request.materials or {})[item]
-      if held then outstanding=outstanding+(held.baseline or 0)+math.min(math.max(0,held.needed-(held.used or 0)),math.max(0,countItem("^"..item.."$")-(held.baseline or 0))) end
-      if includeIngredients then outstanding=outstanding+(((request.materialCraft or {}).ingredientReserve or {})[item] or 0) end
-    end
-    if request.kind=="wood" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
-      local work=request.wood or {}
-      outstanding=outstanding+((work.original or {})[item] or 0)+
-        math.max(0,((work.yield or {})[item] or 0)-((work.stored or {})[item] or 0))
-    end
-    if request.kind=="mine_ore" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
-      local held=math.max(0,((request.yield or {})[item] or 0)-((request.stored or {})[item] or 0))+
-        ((request.original or {})[item] or 0)+((request.preexisting or {})[item] or 0)
-      if request.active and (request.active.baseline or {})[item]~=nil then held=math.max(held,countItem("^"..item.."$")) end
-      outstanding=outstanding+held
-    end
-    if request.kind=="place_chests" and item=="chest" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
-      outstanding=outstanding+math.max(0,request.count-(request.chestConsumed or 0))
-    end
-    if request.kind=="craft" and (request.status=="queued" or request.status=="working" or request.status=="blocked") then
-      for _,output in ipairs(request.outputs or {}) do
-        if not output.unsupported then
-          if output.item==item then outstanding=outstanding+output.count-(output.delivered or 0) end
-          if includeIngredients and (output.delivered or 0)<output.count then
-            outstanding=outstanding+((output.ingredientReserve or {})[item] or 0)
-          end
-        end
-      end
-    end
-    end
-  end
-  return outstanding
+  local requests=goalSkills.reserveRequests(item,observed)
+  if #requests==0 then return outstanding end
+  return outstanding+nativeRequestStockOutstanding(requests,item,countItem("^"..item.."$"),
+    includeIngredients,exceptRequest,exceptTool)
 end
 
 function storage.reserved(item,exceptRequest,exceptTool,observed)

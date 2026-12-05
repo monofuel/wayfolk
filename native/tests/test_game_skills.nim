@@ -607,6 +607,31 @@ assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,cus
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)
 assert(nativeEmptyHotbarSlot({{item='oak_log'}}) == nil)
 do
+  local rows={
+    {id=1,kind='craft',status='working',toolPreparation={reserve={iron_ingot=4}},
+      outputs={{item='iron_ingot',count=5,delivered=2},{item='lever',count=1,ingredientReserve={iron_ingot=1}},
+        {item='iron_ingot',count=10,unsupported='no recipe'}}},
+    {id=2,kind='portal',status='parked',materials={iron_ingot={baseline=2,needed=6,used=3}},
+      materialCraft={ingredientReserve={iron_ingot=3}}},
+    {id=3,kind='craft',status='parked',toolPreparation={reserve={iron_ingot=2}},
+      outputs={{item='iron_ingot',count=5}}}}
+  assert(nativeRequestStockOutstanding(rows,'iron_ingot',4,true)==17)
+  assert(nativeRequestStockOutstanding(rows,'iron_ingot',4,false)==13)
+  assert(nativeRequestStockOutstanding(rows,'iron_ingot',4,true,2)==10)
+  assert(nativeRequestStockOutstanding(rows,'iron_ingot',4,true,nil,'request:1')==13)
+  local mine={id=5,kind='mine_ore',status='blocked',original={raw_iron=2},preexisting={raw_iron=1},
+    yield={raw_iron=6},stored={raw_iron=3},active={baseline={raw_iron=0}}}
+  assert(nativeRequestStockOutstanding({mine},'raw_iron',9,true)==9)
+  mine.active=nil
+  assert(nativeRequestStockOutstanding({mine},'raw_iron',9,true)==6)
+  local wood={kind='wood',status='working',wood={original={spruce_log=2},yield={spruce_log=6},stored={spruce_log=4}}}
+  assert(nativeRequestStockOutstanding({wood},'spruce_log',9,true)==4)
+  local chests={kind='place_chests',status='queued',count=4,chestConsumed=2}
+  assert(nativeRequestStockOutstanding({chests},'chest',0,true)==2)
+  chests.toolPreparation={reserve={chest=1}}
+  assert(nativeRequestStockOutstanding({chests},'chest',0,true,nil,'request:nil')==2)
+end
+do
   local stock={}
   for slot=0,8 do stock[#stock+1]={slot=slot,item='chest',maxDamage=0,custom=true} end
   stock[#stock+1]={slot=12,item='minecraft:chest',maxDamage=0,custom=false}
