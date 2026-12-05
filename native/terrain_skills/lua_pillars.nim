@@ -3,7 +3,7 @@
 import
   std/[options, strutils],
   ../[lua53, lua_fields],
-  ./pillars
+  ./[pillars, restoration]
 
 proc readPose(L: PState, index: cint): PillarPose =
   ## Read the actual current feet and horizontal movement.
@@ -38,7 +38,22 @@ proc luaPillarHeight(L: PState): cint {.cdecl.} =
   1
 
 proc luaTemporarySoilCells(L: PState): cint {.cdecl.} =
+  ## Expose the cells where the actor can look for temporary soil.
   L.pushRecord(temporarySoilCells(L.readPose(1)))
+  1
+
+proc luaExcavationRestoration(L: PState): cint {.cdecl.} =
+  ## Read the existing excavation and distinguish an absent block from a failed survey.
+  let cell = pillarCell(L.intField(1, "x").get(), L.intField(1, "y").get(), L.intField(1, "z").get())
+  var observed: Option[string]
+  if L.kind(2) == TTABLE:
+    if L.geti(2, 1) == TTABLE:
+      let blockName = L.textField(-1, "block")
+      if blockName.len > 0: observed = some(blockName)
+    elif L.kind(-1) == TNIL:
+      observed = some("air")
+    L.pop()
+  L.pushRecord(excavationRestoration(cell, L.textField(1, "replacement"), observed))
   1
 
 proc registerPillarMotion*(L: PState) =
@@ -48,3 +63,4 @@ proc registerPillarMotion*(L: PState) =
   L.register("nativePillarCenter", luaPillarCenter)
   L.register("nativePillarHeight", luaPillarHeight)
   L.register("nativeTemporarySoilCells", luaTemporarySoilCells)
+  L.register("nativeExcavationRestoration", luaExcavationRestoration)

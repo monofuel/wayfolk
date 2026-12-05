@@ -574,7 +574,7 @@ function collectDrops(radius, timeout, wanted, source)
   return false
 end
 
-local function pillarHeld(item)
+local function temporaryMaterialHeld(item)
   return math.max(storage.requestedOutstanding(item,true),storage.workshopReserved(item))
 end
 
@@ -600,7 +600,7 @@ local function pillarMaterial(pattern,selected,retained)
 end
 
 function pillarStep(pattern, selected, custody, retained)
-  if not custody then retained=retained or pillarHeld end
+  if not custody then retained=retained or temporaryMaterialHeld end
   local supply=pillarMaterial(pattern,selected,retained)
   if not supply then log("pillar: no ordinary carried block is available for the pillar");return nil end
   local slot,material=supply.slot,supply.item
@@ -720,7 +720,7 @@ function pillarDown(placed, removed, prepareBreak)
 end
 
 function pillarSlot()
-  local supply=pillarMaterial(nil,nil,pillarHeld)
+  local supply=pillarMaterial(nil,nil,temporaryMaterialHeld)
   return supply and supply.slot
 end
 
@@ -742,38 +742,47 @@ function digDirt(n)
   return pits
 end
 
--- Yielding: put dirt back into pits we dug, so the ground is left as found.
-function refillPits(pits)
-  for _, p in ipairs(pits) do
-    local found = regionBlocks(p.x, p.y, p.z, p.x, p.y, p.z)
-    if not found then return false end
-    if found[1] and found[1].block ~= "snow" then
-      jobs.forgetExcavation(p.x .. "," .. p.y .. "," .. p.z)
-      goto continuePit
+local function restoreOpening(p,work,site)
+  local item,c=work.material,work.cell
+  local options
+  if p.supply then options=storage.materialPlacement(p.supply)
+  else
+    local function chooseSlot()
+      local view=inspectInventory()
+      return view and tools.plainSlot(view,item)
     end
-    do
-      local replacement=p.replacement or "dirt"
-      local site=Site.new()
-      if not site:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+3,p.z+2) then return false end
-      jobs.intent({kind="restore excavated surface",x=p.x,y=p.y,z=p.z})
-      local options
-      if p.supply then
-        options=storage.materialPlacement(p.supply)
-        if not options then jobs.intent(nil);return false end
-      end
-      local placed=placeAt(site,p.x,p.y,p.z,"^"..replacement.."$",options)
-      if not placed then
-        for feet=p.y,p.y+2 do
-          if placeFurniture(site,p.x,p.y,p.z,"^"..replacement.."$",feet,nil,options) then placed=true; break end
-        end
-      end
-      jobs.intent(nil)
-      if not placed then return false end
-      jobs.forgetExcavation(p.x..","..p.y..","..p.z)
-      jobs.checkpoint({phase="restoring road surface"})
-      goto continuePit
+    local slot=chooseSlot()
+    if slot then
+      options=ordinaryPlacementOptions(item,function() return temporaryMaterialHeld(item) end,
+        {slot=slot,refreshSlot=chooseSlot})
     end
-    ::continuePit::
+  end
+  if not options then return false end
+  local pattern="^"..item.."$"
+  jobs.intent({kind="restore excavated surface",x=c.x,y=c.y,z=c.z})
+  local placed=placeAt(site,c.x,c.y,c.z,pattern,options)
+  for _,feet in ipairs(work.standingLevels) do
+    if placed then break end
+    placed=placeFurniture(site,c.x,c.y,c.z,pattern,feet,nil,options)
+  end
+  jobs.intent(nil)
+  return placed
+end
+
+-- Yielding: recover an exact opening while preserving any intervening edit.
+function refillPits(pits,site)
+  for _,p in ipairs(pits) do
+    local work=nativeExcavationRestoration(p,regionBlocks(p.x,p.y,p.z,p.x,p.y,p.z))
+    if work.disposition=="unavailable" then return false end
+    if work.disposition=="fillOpening" then
+      local area=site or Site.new()
+      local bounds=area.bounds
+      local surveyed=area:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+3,p.z+2)
+      area.bounds=bounds or area.bounds
+      if not surveyed or not restoreOpening(p,work,area) then return false end
+    end
+    jobs.forgetExcavation(work.cell.key)
+    if work.disposition=="fillOpening" then jobs.checkpoint({phase="restoring excavated surface"}) end
   end
   return true
 end

@@ -1548,13 +1548,9 @@ function gatherCobblestone(count)
           batch.cells[#batch.cells+1]={x=cell.x,y=y,z=cell.z}
           memory.set("surface_stone_batch",batch)
           memory.set("surface_stone_mined",(memory.get("surface_stone_mined") or 0)+1)
-          jobs.intent({kind="restore surface stone floor",x=cell.x,y=y,z=cell.z})
-          localSite:set(cell.x,y,cell.z,seen.block)
-          if not placeAt(localSite,cell.x,y,cell.z,"^dirt$") and not refillPits({cell}) then
-            jobs.intent(nil)
+          if not refillPits({{x=cell.x,y=y,z=cell.z}},localSite) then
             error("cannot restore the owned stone excavation")
           end
-          jobs.forgetExcavation(cell.x..","..y..","..cell.z)
           if not collectQuarryDrops({cell}) then return false,"cannot collect stone from the restored quarry cell" end
           jobs.checkpoint({phase="collecting cobblestone",mined=mined})
         else
@@ -2793,15 +2789,7 @@ local function recessRoadTile(site,node,raised,supply)
       if not opened or opened.block~="air" then jobs.intent(nil); return false,"road floor opening was not confirmed" end
     end
     jobs.confirmExcavation(node.x,node.y,node.z,node.block,supply)
-    jobs.intent({kind="restore road surface",x=node.x,y=node.y,z=node.z})
-    site:set(node.x,node.y,node.z,nil)
-    site:set(node.x,node.y+1,node.z,above~="air" and above or nil)
-    if not placeAt(site,node.x,node.y,node.z,"^"..node.block.."$",options) then
-      jobs.intent(nil)
-      if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block,supply=supply}}) then return false,"cannot restore the owned road opening" end
-    end
-    jobs.forgetExcavation(node.x..","..node.y..","..node.z)
-    jobs.intent(nil)
+    if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block,supply=supply}},site) then return false,"cannot restore the owned road opening" end
     collectDrops(3,120)
   end
   return true
@@ -2852,11 +2840,7 @@ local function restoreRoadFloor(site,cell,blockName)
         jobs.intent({kind="replace road ground",x=cell.x,y=cell.y,z=cell.z})
         if not mineAt(cell.x,cell.y,cell.z,200,blockName) then jobs.intent(nil); return false,"cannot recover a lower road slab" end
         jobs.confirmExcavation(cell.x,cell.y,cell.z,"dirt")
-        site:set(cell.x,cell.y,cell.z,nil)
-        if not placeAt(site,cell.x,cell.y,cell.z,"^dirt$") and
-            not refillPits({{x=cell.x,y=cell.y,z=cell.z,replacement="dirt"}}) then return false,"cannot restore the owned road floor" end
-        jobs.forgetExcavation(cell.x..","..cell.y..","..cell.z)
-        jobs.intent(nil)
+        if not refillPits({{x=cell.x,y=cell.y,z=cell.z,replacement="dirt"}},site) then return false,"cannot restore the owned road floor" end
         collectDrops(3,120)
   return true
 end
