@@ -94,9 +94,16 @@ public class LoadedUpkeepStockTests {
         stock.setItem(5, new ItemStack(Items.COAL, 8));
         stock.setItem(6, new ItemStack(Items.WHEAT_SEEDS, 8));
         var name = WayfolkTests.spawn(h, start, WayfolkTests.normalPolicy("wait") + """
+            local readLoaded=storage.loadedIngredients
+            local observed
+            storage.loadedIngredients=function(...)
+              local supplies,why=readLoaded(...)
+              if supplies then observed=nativeUpkeepStock(supplies) end
+              return supplies,why
+            end
             jobs.register('loaded_upkeep_stock_fixture',function()
               local logs,choice,why=observeBaseWork()
-              memory.set('loaded_upkeep_stock',{logs=logs,choice=choice,why=why})
+              memory.set('loaded_upkeep_stock',{logs=logs,choice=choice,why=why,planks=observed and observed.planks})
               return true
             end)
             function update()
@@ -129,9 +136,9 @@ public class LoadedUpkeepStockTests {
             h.assertTrue(result.startsWith("77,") && !result.startsWith("77,wood,") && !result.startsWith("77,planks,"),
                 "the observed 77 ordinary logs and 32 planks did not reach the actual upkeep selector: " + result);
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
-                local facts=memory.get('base_facts') or ''
-                return facts:find('77 logs',1,true)~=nil and facts:find('32 planks',1,true)~=nil
-                    and #storage.chests('wood')==0 and #(memory.get('shared_storage') or {})==0
+                local observed=memory.get('loaded_upkeep_stock')
+                return observed.logs==77 and observed.planks==32
+                    and not next(memory.get('storage') or {}) and not next(memory.get('shared_storage') or {})
                 """)), "loaded stock facts or absence of registration changed");
             h.assertTrue(bot.position().distanceTo(initial)<0.5 && ItemStack.matches(stock.getItem(0),named)
                 && stock.getItem(1).getCount()==64 && stock.getItem(2).getCount()==13

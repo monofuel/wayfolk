@@ -7,7 +7,8 @@ import
 
 const
   RecoveryScenario = staticRead("fixtures/request_recovery.lua")
-  Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") & RecoveryScenario & """
+  Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
+    RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
   assert(nativeRecipePreparation(work)=='freshRecipe')

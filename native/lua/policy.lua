@@ -281,25 +281,18 @@ local function chooseHomestead(stock,loadedSupplies)
   local wheatMet=storage.foodReserveMet("wheat",loadedSupplies)
   local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane",loadedSupplies) or false
   local mature,empty=observeWheat()
-  memory.set("base_facts", "Loaded ordinary stock: " .. logs .. " logs, " .. tostring(planks) ..
-    " planks and " .. tostring(torches) .. " stored torches. " ..
-    (mature and (mature .. " mature wheat crops; " .. empty .. " empty farm cells") or "Wheat farm not fully observed") ..
-    ". Sugar cane: "..(cane and (cane.roots.." planted roots, "..cane.upper.." harvestable upper blocks") or "not observable")..".")
   local labelsDue=not memory.get("storage_labeled") or memory.get("storage_label_style")~="wall" or next(storage.labelQueue())~=nil
   local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
   local expansionDue=mature~=nil and not expanding and not foodBlocked and not wheatMet and farmExpansionDue(farm)
   local toolNeeds,toolSummary=tools.upkeepNeeds()
-  local observedCarried,carried={},{}
+  local observedCarried={}
   for _,stack in ipairs(inventory) do
     local meta=tools.carried(stack)
     if meta and meta.custom==false and storage.category(stack.item) then
       observedCarried[#observedCarried+1]={item=stack.item,count=stack.count,slot=stack.slot,custom=false}
     end
   end
-  for _,output in ipairs(storage.depositPlan(observedCarried)) do
-    carried[#carried+1]=output.item..":"..output.count
-  end
-  table.sort(carried)
+  local carried=storage.depositPlan(observedCarried)
   local tradeGoal=trading.upkeepGoal(toolNeeds)
   if tradeGoal then memory.set("trade_goal",tradeGoal) end
   local survivalShortfall=survival.needsSupplies()
@@ -317,10 +310,6 @@ local function chooseHomestead(stock,loadedSupplies)
   local metalPending=not not memory.get("metal_batch")
   local smeltFurnaceKnown=not not memory.get("furnace")
   local dropOff=memory.get("drop_off")
-  if dropOff and dropOff.state=="complete" and dropOff.x and dropOff.y and dropOff.z then
-    memory.set("base_facts",memory.get("base_facts").." The labeled double Drop Off chest is inside the storage shed at "..
-      dropOff.x..", "..dropOff.y..", "..dropOff.z.."; recognized exploration loot is sorted into shared storage.")
-  end
   local road=settlement.pendingRoad()
   local recessRoad=settlement.needsRecessing()
   local lighting=settlement.pendingLighting()
@@ -345,26 +334,18 @@ local function chooseHomestead(stock,loadedSupplies)
     finishedMetal=not not finishedMetal,sortableDropOff=inbox and inbox.known>0,hasDropOff=dropOff and dropOff.state=="complete",
     roadPending=not not road,recessRoad=not not recessRoad,lightingDue=not not lighting,capacityNeeded=not not storage.pendingCategory(),
   })
-  local state = "Loaded logs: " .. logs .. "; target: " .. (targets.logs or 64) ..
-    "; loaded planks: " .. tostring(planks) .. "; stored torches: " .. tostring(torches) ..
-    "; loaded fuel: " .. tostring((fuel or 0) + (charcoal or 0)) .. "; stored cobble: " .. (needsFurnace and tostring(cobble) or "not needed for furnace setup") .. "; loaded seeds: " .. tostring(seeds) ..
-    "; seed reserve target: " .. (targets.seeds or 8) ..
-    "; pending quarry pickup: "..tostring(memory.get("surface_stone_batch") and
-      memory.get("surface_stone_batch").goal-countItem("^cobblestone$"))..
-    "; food reserve met: wheat="..tostring(wheatMet)..", cane="..tostring(caneMet)..
-    (mature and ("; mature wheat: " .. mature .. "; empty farm cells: " .. empty) or "; wheat farm not fully observed") ..
-    "; cane upper blocks: "..tostring(cane and cane.upper)..
-    "; farm size: " .. (farm and ((farm.x1 - farm.x0 + 1) .. "x" .. (farm.z1 - farm.z0 + 1)) or "none") ..
-    "; farm extension in progress: " .. tostring(expanding) ..
-    "; labels done: " .. tostring(memory.get("storage_labeled")) ..
-    "; axe: " .. tostring(hasAxe) .. "; hoe: " .. tostring(hasHoe) ..
-    "; tools: " .. toolSummary ..
-    "; carried supplies: " .. table.concat(carried, ",") .. "; drop-off sortable items: "..tostring(inbox and inbox.known)..
-    "; drop-off retained items: "..tostring(inbox and inbox.unknown).."; ordinary smelting input: "..tostring(smeltable)..
-    "; pending metal batch: "..tostring(memory.get("metal_batch")~=nil)..
-    "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
-    "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
-    (blockedReason and (" ("..blockedReason..")") or "").."; building upkeep due: "..tostring(upkeepDue).."; buildings: " .. settlement.summary()
+  local quarry=memory.get("surface_stone_batch")
+  local state=nativeUpkeepFacts({
+    logs=logs,logTarget=targets.logs or 64,planks=planks,torches=torches,fuel=(fuel or 0)+(charcoal or 0),
+    needsFurnace=not not needsFurnace,cobble=cobble,seeds=seeds,seedTarget=targets.seeds or 8,
+    quarryRemaining=quarry and quarry.goal-countItem("^cobblestone$"),wheatMet=wheatMet,caneMet=caneMet,
+    matureWheat=mature,emptyWheat=empty,caneUpper=cane and cane.upper,
+    farmWidth=farm and farm.x1-farm.x0+1,farmDepth=farm and farm.z1-farm.z0+1,expanding=expanding,
+    labelsDone=memory.get("storage_labeled"),hasAxe=hasAxe,hasHoe=hasHoe,toolSummary=toolSummary,carried=carried,
+    sortable=inbox and inbox.known,retained=inbox and inbox.unknown,smeltable=smeltable,metalPending=metalPending,
+    charcoalPending=memory.get("charcoal_batch")~=nil,fuelNeed=fuelNeed,owedSaplings=owedSaplings,
+    blockedStumps=blockedStumps,blockedReason=blockedReason,upkeepDue=upkeepDue,buildings=settlement.summary(),
+  })
   local blockers = blockedChores()
   local delivery=storage.metalDelivery() or finishedMetal and ("furnace output "..finishedMetal.count.." "..finishedMetal.item)
   local nextWork=nativeChoreAdmission(options,blockers,{stockFacts=state,tick=tick,delivery=delivery,

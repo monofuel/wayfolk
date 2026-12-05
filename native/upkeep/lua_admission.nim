@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, upkeep],
-  ./[chore_outcome, scheduling, stock_read]
+  ./[chore_outcome, resource_facts, scheduling, stock_read]
 
 proc observed(L: PState): UpkeepObservations =
   ## Missing stock is unknown; explicit observational booleans use their actual value.
@@ -39,6 +39,30 @@ proc luaUpkeepStock(L: PState): cint {.cdecl.} =
         counts.add LoadedItemCount(item: L.toString(-2), count: L.intField(L.gettop(), "count").get(0))
       L.pop()
   L.pushRecord(upkeepStock(counts))
+  1
+
+proc luaUpkeepFacts(L: PState): cint {.cdecl.} =
+  ## Read typed stock observations and keep unknown fields out of the counts.
+  var facts: UpkeepResourceFacts
+  for key, field in facts.fieldPairs:
+    when field is Option[int]: field = L.intField(1, key.cstring)
+    elif field is int: field = L.intField(1, key.cstring).get(0)
+    elif field is bool: field = L.boolField(1, key.cstring)
+    elif field is string: field = L.textField(1, key.cstring)
+    elif field is Option[string]: field = L.optionalTextField(1, key.cstring)
+    elif field is Option[bool]:
+      if L.getfield(1, key.cstring) == TBOOLEAN: field = some(L.toBool(-1))
+      L.pop()
+  if L.getfield(1, "carried") == TTABLE:
+    let stacks = L.absIndex(-1)
+    var row = 1
+    while L.geti(stacks, row) == TTABLE:
+      facts.carried.add LoadedItemCount(item: L.textField(-1, "item"), count: L.intField(-1, "count").get(0))
+      L.pop()
+      inc row
+    L.pop()
+  L.pop()
+  L.pushstring(upkeepFacts(facts))
   1
 
 proc luaUpkeepMetalStock(L: PState): cint {.cdecl.} =
@@ -118,6 +142,7 @@ proc registerUpkeepAdmission*(L: PState) =
   L.register("nativeFoodReserveMet", luaFoodReserveMet)
   L.register("nativeAvailableUpkeep", luaAvailableUpkeep)
   L.register("nativeUpkeepStock", luaUpkeepStock)
+  L.register("nativeUpkeepFacts", luaUpkeepFacts)
   L.register("nativeUpkeepMetalStock", luaUpkeepMetalStock)
   L.register("chooseHomesteadChore", luaRoutineChore)
   L.register("nativeUrgentChore", luaUrgentChore)
