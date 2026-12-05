@@ -34,7 +34,9 @@ w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("")
 addFolk("Probe",7)
 step()
+const GamePolicy = staticRead("../lua/policy.lua")
 const Fixture="""
+fixtureGameTaskDone=on_task_done
 say=function() end
 survival.poll=function() end
 survival.guard=function() end
@@ -78,7 +80,7 @@ function on_task_done(name,ok,result,payload)
  memory.set('callback_result',tostring(result))
 end
 """
-doAssert setPolicy("Probe","RESULT_VALUE=" & resultKind & "\n" & Fixture)==""
+doAssert setPolicy("Probe",GamePolicy & "\nRESULT_VALUE=" & resultKind & "\n" & Fixture)==""
 for _ in 0..<30:
   step()
   if lua("memory.get('held_cleanup') or false")=="true":break
@@ -113,5 +115,39 @@ doAssert lua("local j=memory.get('__job');return memory.get('failed_calls')==1 a
 discard lua("jobs.start('failed_domain',{id=41,recipient='owner'})")
 step()
 doAssert lua("memory.get('failed_calls')==2 and memory.get('__job').completion==nil")=="true","failed work was incorrectly marked complete"
+
+# Exercise the real task callback after a failed coroutine, without relying on
+# the retired chat-classifier fixture or asking a model to simulate a failure.
+discard lua("""
+tasks.cancel()
+memory.set('__job',nil)
+memory.set('requests',{{id=43,kind='craft',status='queued',actor='owner',recipient='owner',
+  sender='Alex',outputs={{item='chest',count=2,delivered=1,destination={x=9,y=65,z=7}}}}})
+on_task_done=fixtureGameTaskDone
+notifyRequester=function(id,message)
+  memory.set('fixture_notice',{id=id,message=message})
+  memory.set('fixture_notice_count',(memory.get('fixture_notice_count') or 0)+1)
+end
+jobs.register('request',function()
+  local r=memory.get('requests')
+  r[1].status='working'
+  memory.set('requests',r)
+  jobs.confirmTemporary(0,64,0,'dirt')
+  error('controlled tool failure')
+end)
+jobs.start('request',{id=43})
+""")
+for _ in 0..<4: step()
+doAssert lua("""
+local r=memory.get('requests')[1]
+local n=memory.get('fixture_notice')
+local j=memory.get('__job')
+return r.status=='blocked' and r.failures==1 and r.retryAt-r.blockedAt==1200
+  and r.actor=='owner' and r.recipient=='owner' and r.outputs[1].count==2
+  and r.outputs[1].delivered==1 and r.outputs[1].destination.x==9
+  and j.payload.id==43 and j.temporary['0,64,0'].block=='dirt'
+  and n.id==43 and n.message:find('2 chests',1,true)~=nil
+  and memory.get('fixture_notice_count')==1
+""")=="true", "unexpected failure lost its output, cleanup, owner notice or retry"
 policy.shutdown()
 echo "Completed-domain checkpoint ",resultKind," passed; no physical/world completion claim."

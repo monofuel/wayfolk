@@ -14,7 +14,8 @@ import
   survival_skills/[lua_supplies, lua_survival],
   terrain_skills/[lua_box, lua_pickup], tool_skills/lua_hotbar, trade_skills/lua_funds,
   tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
-  upkeep/[lua_admission, lua_outcome]
+  upkeep/[lua_admission, lua_outcome],
+  work_requests/lua_recovery
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -853,6 +854,7 @@ proc luaFieldStationFloor(L: PState): cint {.cdecl.} =
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.registerRecordedRoutes()
+  L.registerRequestRecovery()
   L.registerWalking()
   L.registerPassages()
   L.registerMiningSkills()

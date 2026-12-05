@@ -51,7 +51,7 @@ proc savedPickaxeOutput*(count, delivered: int, craftTarget: Option[int]): Optio
   if craftTarget.isSome: output.planDelivered = some(max(0, count - craftTarget.get()))
   some(output)
 
-proc joinedItems(parts: openArray[string]): string =
+proc joinedItems*(parts: openArray[string]): string =
   ## List item descriptions in the accepted order.
   if parts.len < 2: return parts.join()
   parts[0..^2].join(", ") & " and " & parts[^1]

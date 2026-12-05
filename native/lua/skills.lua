@@ -2282,10 +2282,7 @@ crafting.canonical=nativeCanonicalCraftItem
 crafting.label=nativeItemLabel
 crafting.quantity=nativeQuantityLabel
 
-function crafting.join(parts)
-  if #parts<=1 then return parts[1] or "" end
-  return table.concat(parts,", ",1,#parts-1).." and "..parts[#parts]
-end
+crafting.join=nativeJoinedItems
 
 function crafting.requested(details)
   return nativeRequestedCraftOutputs(details,crafting.maxOutputs)

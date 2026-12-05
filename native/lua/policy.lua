@@ -609,22 +609,6 @@ local function readyRequest()
   return nativeReadyRequest(memory.get("requests") or {},memory.get("__transfer"),tick)
 end
 
--- A short description of what a remembered request asked for.
-local function requestLabel(request)
-  if request.outputs then
-    local outputs={}
-    for _,output in ipairs(request.outputs) do outputs[#outputs+1]=crafting.quantity(output.item,output.count) end
-    return crafting.join(outputs)
-  end
-  return ({road="the connecting road",house_building="the requested house and its road",
-    storage_building="the requested storage building and its road",farm_building="the requested farm and its road",
-    smelt_iron="the requested iron",iron_pickaxe="the requested iron pickaxe",torches="the requested torches",
-    name="the requested name change",survival="equipping armor and preparing a weapon and food",
-    portal=request.tripRequested and "visiting the Nether and returning" or "building and lighting the requested Nether portal",wood="gathering wood and replanting trees",pasture="building and stocking the cow, sheep and chicken pasture",
-    structure="building the requested geometric structure",
-    mine_ore="mining "..crafting.label(request.item or "ore").." at "..(request.placeName or "the requested place")})[request.kind] or "the requested work"
-end
-
 local MAX_ACTIVE_REQUESTS=8
 
 local function requestActive(request)
@@ -3300,40 +3284,17 @@ end
 -- outcome. Its receipts, route and source stay unchanged; it becomes blocked
 -- with a bounded cooldown and one plain update on its original route. The
 -- detailed error stays in the developer log.
-local FAILED_REQUEST_RETRY=1200
-local MAX_FAILED_REQUEST_RETRY=6000
-
 local function requestFailed(payload,reason)
   if tostring(reason):find('memory exceeds 64 KiB limit',1,true) then goalSkills.compactPlanningState() end
   local request=payload and payload.id and loadRequest(payload.id)
   log("request "..tostring(payload and payload.id).." failed during work: "..tostring(reason))
-  -- A handled blocked result, owner cancellation or already-persisted failure
-  -- must not be overwritten or counted twice if completion is retried.
-  local recovery=request and storageTurns.recovering(request)
-  if not request or (not recovery and request.status~="working" and request.status~="queued") then return end
-  request.failures=(request.failures or 0)+1
-  request.status,request.error,request.blockedAt=recovery and "parked" or "blocked","the work stopped unexpectedly",tick
-  local receipt=memory.get("__transfer")
-  if receipt and receipt.retryAt and receipt.retryAt>tick then
-    -- A held transfer receipt already gates all work until it is retried.
-    request.retryAt=tick
-  else
-    request.retryAt=tick+math.min(MAX_FAILED_REQUEST_RETRY,FAILED_REQUEST_RETRY<<math.min(3,request.failures-1))
-  end
-  local notice=recovery and "The food return stopped unexpectedly; the loan remains reserved." or "I couldn't continue "..requestLabel(request)..
-    ", so I've paused it with its progress kept and will try again shortly."
-  local changed=notice~=request.notice
-  request.notice=notice
+  if not request then return end
+  local committed,notice=nativeCommitRequestFailure(request,storageTurns.recovering(request),tick,memory.get("__transfer"))
+  if not committed then return end
   saveRequest(request)
-  if changed and notifyRequester then
+  if notice and notifyRequester then
     pcall(notifyRequester,request.id,(type(request.sender)=="string" and request.sender..", " or "")..notice)
   end
-end
-
--- Whether a job checkpoint still owns world blocks or an unconfirmed action.
-local function ownsWork(record)
-  return record.pending~=nil or (record.plan or {}).treeScaffold~=nil or
-    next(record.temporary or {})~=nil or next(record.excavations or {})~=nil
 end
 
 function on_task_done(name, ok, result, payload)
@@ -3370,7 +3331,7 @@ function on_task_done(name, ok, result, payload)
   if name == "request" then
     if not ok then requestFailed(payload,result) end
     local failed=not ok and memory.get("__job")
-    if failed and failed.kind=="request" and ownsWork(failed) then
+    if failed and failed.kind=="request" and nativeOwnsRequestWork(failed) then
       -- Keep the failed checkpoint so cleanup settles its owned blocks before
       -- other work; the saved background resumes after that.
       log("keeping the failed request checkpoint for cleanup")

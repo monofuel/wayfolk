@@ -76,7 +76,7 @@ proc luaSnowRayContinues(L: PState): cint {.cdecl.} =
   let
     probe = SnowPlacementProbe(axis: L.intField(1, "axis").get(),
       target: L.intField(1, "target").get(), behind: L.intField(1, "behind").get())
-    observed = L.intField(2, if probe.axis == 0: "x" else: "z")
+    observed = if probe.axis == 0: L.intField(2, "x") else: L.intField(2, "z")
   L.pushbool(observed.isSome and probe.snowRayContinues(observed.get()))
   1
 
