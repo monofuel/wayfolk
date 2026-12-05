@@ -587,6 +587,8 @@ do
   table.remove(stock,2)
   assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==1)
   assert(nativeOrdinaryHotbarPlan(nil,'chest').slot==-1)
+  assert(nativeFreeInventorySlots({{slot=0},{slot=0},{slot=9},{slot=40}})==34)
+  assert(nativeFreeInventorySlots({{item='oak_log'}})==nil)
 end
 local yield = nativeHarvestDelivery({oak_log=3}, {oak_log=8,spruce_log=9}, {oak_log=2}, {item='oak_log',count=4})
 assert(yield.oak_log==4 and not yield.spruce_log)

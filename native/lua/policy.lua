@@ -891,7 +891,7 @@ local function craftRequestJob(request)
               break
             end
             local round=needed
-            while round>plan.output_count and crafting.freeSlots()<crafting.slotsNeeded(output.item,plan) do
+            while round>plan.output_count and crafting.freeSlots()<crafting.batchSpaceEstimate(output.item,plan) do
               round=math.max(plan.output_count,math.ceil(round/2))
               local smaller=crafting.choose({ok=true,complete=true,remainders_reported=true,recipes={plan.source}},
                 round,available,output.item,true,plan.recipe)

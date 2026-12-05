@@ -2487,9 +2487,9 @@ function crafting.chain(plan,available,candidates,item,depth,visiting,search,fie
   end
 end
 
--- Inventory slots needed before fetching: new ingredient stacks, the output
--- and each remainder type not already carried.
-function crafting.slotsNeeded(item,plan)
+-- This estimate can size a batch before fetching. Minecraft decides whether
+-- the actual result fits in the inventory after consuming ingredients.
+function crafting.batchSpaceEstimate(item,plan)
   local wanted=countItem("^"..item.."$")>0 and 0 or 1
   for ingredient,n in pairs(plan.use) do
     local short=storage.reserved(ingredient)+n-countItem("^"..ingredient.."$")
@@ -2499,13 +2499,9 @@ function crafting.slotsNeeded(item,plan)
   return wanted
 end
 
-local function freeSlots()
-  local occupied,free={},0
-  for _,stack in ipairs(inventory) do occupied[stack.slot]=true end
-  for slot=0,35 do if not occupied[slot] then free=free+1 end end
-  return free,occupied
+function crafting.freeSlots()
+  return nativeFreeInventorySlots(inventory) or 0
 end
-crafting.freeSlots=freeSlots
 
 -- Yielding: moves every carried copy of an item into the highest slots.
 -- Called only while every copy is the bot's own, so crafted copies fill lower
@@ -2609,7 +2605,6 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     return n
   end
   if reserveInputs then reserveInputs(plan.use) end
-  if freeSlots()<crafting.slotsNeeded(item,plan) then return false,"need free inventory space" end
   local station=plan.table and findCraftingTable() or nil
   if plan.table and not station and not existingOnly and crafting.ensureStation then station=crafting.ensureStation(supplies) end
   if plan.table and not station and not recoverStation then return false,"need a crafting table" end

@@ -88,11 +88,18 @@ proc countStoredSpares*(stock: openArray[StoredSpare], minimum, fraction: float6
     elif state == healthy and spare.durability.damage.get() == 0:
       result.counts.mgetOrPut(spare.kind, 0) += spare.count
 
+proc occupiedSlots(inventory: openArray[ObservedTool]): set[0..35] =
+  ## Limit occupancy to the player inventory slots that can hold supplies.
+  for stack in inventory:
+    if stack.slot in 0..35: result.incl stack.slot
+
+proc freeInventorySlots*(inventory: openArray[ObservedTool]): int =
+  ## Count observed empty inventory slots without counting armor or the offhand.
+  36 - inventory.occupiedSlots.card
+
 proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
   ## Return the first unoccupied hotbar slot from a complete carried inventory.
-  var occupied: set[0..8]
-  for stack in inventory:
-    if stack.slot in 0..8: occupied.incl stack.slot
+  let occupied = inventory.occupiedSlots
   for slot in 0..8:
     if slot notin occupied: return some(slot)
 

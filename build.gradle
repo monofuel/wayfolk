@@ -267,7 +267,7 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_mining_approach/structures'
     }
-    ['wayfolk_explicit_mining_tool', 'wayfolk_field_craft_stone', 'wayfolk_structure_supply',
+    ['wayfolk_explicit_mining_tool', 'wayfolk_field_craft_stone', 'wayfolk_full_pack_craft', 'wayfolk_structure_supply',
      'wayfolk_loaded_structure_supply', 'wayfolk_workshop_stock', 'wayfolk_remote_mine_site'].each { namespace ->
         from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
             into "data/${namespace}/structures"
