@@ -1434,22 +1434,11 @@ end
 settlement = settlement or {}
 
 local function decodeRoadNodes(route, fallback)
-  local nodes = {}
-  for row in (route or ""):gmatch("[^;]+") do
-    local x, y, z, block = row:match("^(-?%d+),(-?%d+),(-?%d+),?([%w_]*)$")
-    assert(x and y and z, "invalid road tile")
-    nodes[#nodes + 1] = {x = tonumber(x), y = tonumber(y), z = tonumber(z),
-      block = block ~= "" and block or assert(fallback)}
-  end
-  return nodes
+  return assert(nativeRoadTiles(fallback,route))
 end
 
 local function roadNodes(road)
-  local nodes=decodeRoadNodes(road.route,road.block)
-  for _,node in ipairs(decodeRoadNodes(road.shoulder,road.block)) do nodes[#nodes+1]=node end
-  for _,node in ipairs(decodeRoadNodes(road.retained,road.block)) do nodes[#nodes+1]=node end
-  for _,node in ipairs(nodes) do node.double=road.steps and road.steps[node.x..","..node.y..","..node.z] or nil end
-  return nodes
+  return assert(nativeRoadTiles(road.block,road.route,road.shoulder,road.retained,road.steps))
 end
 
 function settlement.recordedRoadNodes(road) return roadNodes(road) end

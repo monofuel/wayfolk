@@ -1,0 +1,47 @@
+## Decode the original compact road format retained in settlement saves.
+
+import
+  std/[options, strutils]
+
+type SavedRoadTile* = object
+  x*, y*, z*: int
+  `block`*: string
+  double*: Option[bool]
+
+proc roadCoordinate(row: string, cursor: var int): int =
+  ## Read one signed decimal coordinate without consuming the next field.
+  let start = cursor
+  if cursor < row.len and row[cursor] == '-': inc cursor
+  let digits = cursor
+  while cursor < row.len and row[cursor] in Digits: inc cursor
+  if cursor == digits: raise newException(ValueError, "invalid road tile")
+  row[start ..< cursor].parseInt()
+
+proc readRoadTile(row: string, fallback: Option[string]): SavedRoadTile =
+  ## Older rows inherit the block from the road; current rows carry a block per tile.
+  var cursor = 0
+  result.x = roadCoordinate(row, cursor)
+  if cursor >= row.len or row[cursor] != ',': raise newException(ValueError, "invalid road tile")
+  inc cursor
+  result.y = roadCoordinate(row, cursor)
+  if cursor >= row.len or row[cursor] != ',': raise newException(ValueError, "invalid road tile")
+  inc cursor
+  result.z = roadCoordinate(row, cursor)
+  if cursor < row.len and row[cursor] == ',': inc cursor
+  if cursor == row.len:
+    if fallback.isNone: raise newException(ValueError, "road tile has no block")
+    result.`block` = fallback.get()
+  else:
+    for i in cursor ..< row.len:
+      if row[i] notin IdentChars: raise newException(ValueError, "invalid road tile")
+    result.`block` = row[cursor .. ^1]
+
+proc readRoadTiles*(segments: openArray[string], fallback: Option[string]): seq[SavedRoadTile] =
+  ## Preserve route, shoulder and retained order, including repeated positions.
+  for segment in segments:
+    for row in segment.split(';'):
+      if row.len > 0: result.add readRoadTile(row, fallback)
+
+proc positionKey*(tile: SavedRoadTile): string =
+  ## Address a saved full slab step using its original three-coordinate key.
+  $tile.x & "," & $tile.y & "," & $tile.z

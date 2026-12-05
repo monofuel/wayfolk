@@ -4,7 +4,23 @@ import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../terrain_skills/lua_box,
-  ./wide_roads
+  ./[road_records, wide_roads]
+
+proc luaRoadTiles(L: PState): cint {.cdecl.} =
+  ## Expose saved positions and confirmed slab steps without changing the saved format.
+  let fallback = if L.kind(1) == TSTRING: some(L.toString(1)) else: none(string)
+  try:
+    var tiles = readRoadTiles([L.toString(2), L.toString(3), L.toString(4)], fallback)
+    if L.kind(5) == TTABLE:
+      for tile in tiles.mitems:
+        let key = tile.positionKey()
+        if L.boolField(5, key.cstring): tile.double = some(true)
+    L.pushRecord(tiles)
+    1
+  except ValueError as failure:
+    L.pushnil()
+    L.pushstring(failure.msg)
+    2
 
 proc roadPosition(L: PState, index: cint): RouteCell =
   ## Decode the exact retained road or observed floor position.
@@ -41,4 +57,5 @@ proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
 
 proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
+  L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)

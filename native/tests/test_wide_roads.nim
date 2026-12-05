@@ -17,6 +17,17 @@ policy.start("")
 addFolk("Probe",7)
 policy.tick(world,actions)
 doAssert evalLua("Probe", """
+local nodes=settlement.recordedRoadNodes{block='oak_slab',route=';-6,64,7;-6,65,8,spruce_slab;',
+  shoulder='-7,64,7,',retained='-6,64,7',steps={['-6,64,7']=true}}
+assert(#nodes==4 and nodes[1].x==-6 and nodes[1].y==64 and nodes[1].z==7)
+assert(nodes[1].block=='oak_slab' and nodes[1].double==true)
+assert(nodes[2].block=='spruce_slab' and nodes[2].double==nil)
+assert(nodes[3].x==-7 and nodes[3].block=='oak_slab' and nodes[3].double==nil)
+assert(nodes[4].x==nodes[1].x and nodes[4].double==true)
+assert(nativeRoadTiles(nil,'1,2,3')==nil and nativeRoadTiles('oak_slab','1,2,3!')==nil)
+return #nativeRoadTiles('oak_slab')==0
+""") == "true"
+doAssert evalLua("Probe", """
 local source,target={x=1,z=2},{x=6,z=7}
 assert(nativeRoadSurface('',12,true,source,target,{stored=14,reserved=4})=='boardwalk')
 assert(nativeRoadSurface('',12,true,source,target,{stored=14,reserved=5})=='dirt_path')

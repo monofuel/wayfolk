@@ -3889,14 +3889,6 @@ local PROTECTION_ROWS_PER_YIELD=96
 local function protectionOverlap(a,b,margin)
   return a.x0<=b.x1+margin and a.x1>=b.x0-margin and a.z0<=b.z1+margin and a.z1>=b.z0-margin
 end
-local function eachProtectionRow(route,fallback,visit)
-  for row in (route or ""):gmatch("[^;]+") do
-    local x,y,z,block=row:match("^(-?%d+),(-?%d+),(-?%d+),?([%w_]*)$")
-    assert(x and y and z,"invalid road tile")
-    visit(tonumber(x),tonumber(y),tonumber(z),block~="" and block or assert(fallback))
-  end
-end
-
 -- A transient per-survey lookup. Decode each road once, preserving the
 -- inherited building/road/cane/farm margins and except semantics. Plain data
 -- only; never persist it. Refresh when beginning another survey or operation.
@@ -3908,19 +3900,17 @@ function settlement.protection(registry,except,bounds)
     if id~=except then lookup.buildings[#lookup.buildings+1]=assert(entry.footprint,"building has no footprint") end
   end
   local m,rows=lookup.margin,0
-  local function keep(x,_,z)
-    if not bounds or (x>=bounds.x0-m and x<=bounds.x1+m and z>=bounds.z0-m and z<=bounds.z1+m) then
-      local column=lookup.roads[x]
-      if not column then column={};lookup.roads[x]=column end
-      column[z]=true
-    end
-    rows=rows+1
-    if rows%PROTECTION_ROWS_PER_YIELD==0 and coroutine.isyieldable() then coroutine.yield() end
-  end
   for _,road in pairs(registry.roads) do
-    eachProtectionRow(road.route,road.block,keep)
-    eachProtectionRow(road.shoulder,road.block,keep)
-    eachProtectionRow(road.retained,road.block,keep)
+    for _,node in ipairs(assert(nativeRoadTiles(road.block,road.route,road.shoulder,road.retained))) do
+      local x,z=node.x,node.z
+      if not bounds or (x>=bounds.x0-m and x<=bounds.x1+m and z>=bounds.z0-m and z<=bounds.z1+m) then
+        local column=lookup.roads[x]
+        if not column then column={};lookup.roads[x]=column end
+        column[z]=true
+      end
+      rows=rows+1
+      if rows%PROTECTION_ROWS_PER_YIELD==0 and coroutine.isyieldable() then coroutine.yield() end
+    end
   end
   local cane=memory.get("sugar_cane_patch")
   for _,cell in ipairs(cane and cane.cells or {}) do lookup.cane[#lookup.cane+1]={x=cell.x,z=cell.z} end

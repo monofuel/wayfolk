@@ -294,8 +294,10 @@ mining.collect=function()
  return true
 end
 stored=0
+storage.loadedDestinations=function() return {{x=0,y=65,z=6}} end
 jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot)
  assert(handler=='mining_delivery' and direction=='deposit' and item=='raw_iron')
+ assert(target.x==0 and target.y==65 and target.z==6)
  for i,s in ipairs(inv) do
   if s.slot==fromSlot then
    assert(not s.custom,'personal ore was deposited')
@@ -336,7 +338,6 @@ end
 dispatched={}
 local resume=jobs.resumers.request
 jobs.resumers.request=function(p,progress) dispatched[#dispatched+1]=p.id; return resume(p,progress) end
-storage.register('metals',{x=0,y=65,z=6})
 source={kind='chat',text='Please mine four raw iron at the mine entrance.'}
 memory.set('requests',{
  {id=10,kind='mine_ore',status='queued',item='raw_iron',family='iron',unit='items',count=4,
