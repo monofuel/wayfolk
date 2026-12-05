@@ -4261,9 +4261,7 @@ local function maintainedIds()
   end
   return ids
 end
-local MAINTENANCE_INTERVAL = 24000
 local MAX_MISSING = 32
-local REPAIRS_PER_PASS = 16
 local MAX_BASELINE_CELLS = 1024
 local MAX_BASELINE_FURNITURE = 64
 local SURVEY_SAMPLE = 16
@@ -4275,9 +4273,7 @@ local function maintenanceState()
 end
 
 local function maintainedEntry(id, entry)
-  if not entry or entry.observed or not entry.plan or not entry.entrance then return false end
-  if id == "home" then return entry.state == "existing" and memory.get("house") ~= nil end
-  return entry.state == "complete"
+  return nativeMaintainedBuilding(id,entry,memory.get("house")~=nil)
 end
 
 local function cellKey(cell)
@@ -4366,17 +4362,8 @@ end
 -- repairs, else one whose last inspection is overdue. Nil when none.
 -- A building awaiting review is only rechecked on the normal interval.
 function settlement.maintenanceDue()
-  local state = maintenanceState()
-  local buildings = settlement.get().buildings
-  local due
-  for _, id in ipairs(maintainedIds()) do
-    if maintainedEntry(id, buildings[id]) then
-      if state.pending[id] and not state.review[id] then return id end
-      local last = state.inspected[id]
-      if not due and (not last or last > tick or tick - last >= MAINTENANCE_INTERVAL) then due = id end
-    end
-  end
-  return due
+  return nativeBuildingMaintenanceDue(maintainedIds(),settlement.get().buildings,
+    maintenanceState(),memory.get("house")~=nil,tick)
 end
 
 -- Yielding and read-only: scan a building and classify it against its
@@ -4629,14 +4616,11 @@ function settlement.maintain(id)
   end
   local plan = entry.plan
   local carriedPlanks = countItem("^" .. plan.planks .. "$")
-  local materialCells = {}
-  for i = 1, math.min(#report.cells, REPAIRS_PER_PASS) do materialCells[i] = report.cells[i] end
+  local materialCells=nativeBuildingRepairCells(report.cells)
   local materialsReady
   materialsReady, reason = repairMaterials(plan, materialCells, report.door, report.furniture)
   if not materialsReady then return false, reason end
   if #report.cells > 0 or report.door then
-    local cells = {}
-    for i = 1, math.min(#report.cells, REPAIRS_PER_PASS) do cells[i] = report.cells[i] end
     recordMaintenanceProgress(id, {cells = #report.cells, door = report.door, furniture = #report.furniture})
     local ok
     ok, reason = enterBuilding(entry)
@@ -4645,16 +4629,9 @@ function settlement.maintain(id)
     local site = report.site
     if not scanSite(site, plan) then return false, "building survey is unavailable" end
     -- Human edits can arrive while the bot gathers materials and walks in.
-    local edits = humanEdits()
-    local targets = {}
-    for _, cell in ipairs(cells) do
-      local name = site:get(cell.x, cell.y, cell.z)
-      if not edits[cellKey(cell)] and replaceableSite(name) then targets[#targets + 1] = cell
-      elseif not edits[cellKey(cell)] and not (name or ""):match(cell.item) then
-        return false, "a missing building cell changed before repair"
-      end
-    end
-    if #targets > 0 and not buildBlueprint(site, targets, houseSpots(site, plan), plan.floorY) then
+    local repair=nativeBuildingRepairTargets(materialCells,site.cells,humanEdits())
+    if repair.problem~="" then return false,repair.problem end
+    if #repair.cells > 0 and not buildBlueprint(site, repair.cells, houseSpots(site, plan), plan.floorY) then
       return false, "cannot reach the missing building cells"
     end
     if report.door then

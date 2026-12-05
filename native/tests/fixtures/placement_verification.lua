@@ -46,6 +46,32 @@ assert(nativeOrdinaryInventory(slots).crafting_table==2)
 assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
 assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
 
+do
+  local home={state="existing",plan={},entrance={}}
+  local shed={state="complete",plan={},entrance={}}
+  local outside={state="complete",observed=true,plan={},entrance={}}
+  assert(nativeMaintainedBuilding("home",home,true) and not nativeMaintainedBuilding("home",home,false))
+  assert(not nativeMaintainedBuilding("outside",outside,true))
+  local ids={"home","shed","outside"}
+  local entries={home=home,shed=shed,outside=outside}
+  local state={pending={shed={}},review={},inspected={home=1000,shed=1000}}
+  assert(nativeBuildingMaintenanceDue(ids,entries,state,true,25000)=="shed")
+  state.review.shed={reason="edited"}
+  assert(nativeBuildingMaintenanceDue(ids,entries,state,true,25000)=="home")
+  assert(nativeBuildingMaintenanceDue(ids,entries,state,true,24999)==nil)
+  local planned={}
+  for i=1,17 do planned[i]={x=i,y=64,z=1,item="oak_planks"} end
+  local bounded=nativeBuildingRepairCells(planned)
+  assert(#bounded==16 and bounded[16].x==16)
+  local edits={['1,64,1']='workshop|break|0'}
+  local observed={['2,64,1']='oak_planks',['3,64,1']='snow'}
+  local repair=nativeBuildingRepairTargets(bounded,observed,edits)
+  assert(repair.problem=='' and #repair.cells==14 and repair.cells[1].x==3)
+  observed['3,64,1']='glass'
+  repair=nativeBuildingRepairTargets(bounded,observed,edits)
+  assert(#repair.cells==0 and repair.problem:find("changed before repair",1,true))
+end
+
 local site = {['2,63,0']='dirt', ['3,64,0']='stone', ['1,64,0']='snow'}
 local x,y,z,face,ax,ay,az,order = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true)
 assert(x==2 and y==63 and z==0 and face==1 and ax==2.5 and ay==64 and az==.5 and order==1)

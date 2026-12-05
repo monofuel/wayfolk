@@ -1,7 +1,7 @@
 ## Classify observed building damage and merge durable inspection baselines.
 
 import
-  std/[options, tables],
+  std/[options, strutils, tables],
   ../terrain_skills,
   ./[building, survey]
 
@@ -19,6 +19,45 @@ type
     fixtureIndices*: seq[int]
     observed*: seq[bool]
     observedFurniture*: Table[string, string]
+
+  MaintainedBuilding* = object
+    id*, state*: string
+    observed*, hasPlan*, hasEntrance*: bool
+    pending*, blocked*: bool
+    inspected*: Option[float]
+
+  BuildingRepairTargets* = object
+    cells*: seq[BlueprintCell]
+    problem*: string
+
+const
+  MaintenanceInterval = 24000
+  RepairsPerPass* = 16
+
+proc maintainedBuilding*(entry: MaintainedBuilding, hasHome: bool): bool =
+  if entry.observed or not entry.hasPlan or not entry.hasEntrance: return false
+  if entry.id == "home": entry.state == "existing" and hasHome else: entry.state == "complete"
+
+proc maintenanceDue*(entries: openArray[MaintainedBuilding], hasHome: bool, tick: float): Option[string] =
+  ## Prefer recorded repairs, retaining the first due inspection in the existing order.
+  for entry in entries:
+    if not entry.maintainedBuilding(hasHome): continue
+    if entry.pending and not entry.blocked: return some(entry.id)
+    if result.isNone and entry.inspected.isNone: result = some(entry.id)
+    elif result.isNone:
+      let last = entry.inspected.get()
+      if last > tick or tick - last >= MaintenanceInterval.float: result = some(entry.id)
+
+proc buildingRepairTargets*(planned: openArray[BlueprintCell], observed, edits: Table[TerrainCell, string]):
+    BuildingRepairTargets =
+  ## Recheck the original missing cells after supply travel without repairing a player edit.
+  for cell in planned:
+    let at: TerrainCell = (cell.x, cell.y, cell.z)
+    if at in edits: continue
+    let name = observed.getOrDefault(at)
+    if name.replaceableSite: result.cells.add cell
+    elif not name.contains(cell.item):
+      return BuildingRepairTargets(problem: "a missing building cell changed before repair")
 
 proc key(cell: TerrainCell): string =
   $cell.x & "," & $cell.y & "," & $cell.z
