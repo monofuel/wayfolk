@@ -18,6 +18,52 @@ type
     ticks*, remaining*: int
     issue*: string
 
+  PortalTripAction* = enum
+    ptPrepareFrame = "prepareFrame"
+    ptApproachEntry = "approachEntry"
+    ptCrossOutbound = "crossOutbound"
+    ptObserveArrival = "observeArrival"
+    ptExitArrival = "exitArrival"
+    ptBeginOutsideWait = "beginOutsideWait"
+    ptWaitOutside = "waitOutside"
+    ptCrossReturn = "crossReturn"
+    ptExitEntry = "exitEntry"
+    ptReachDeparture = "reachDeparture"
+    ptAdvance = "advance"
+
+  PortalTripWork* = object
+    actions*: seq[PortalTripAction]
+    issue*: string
+
+proc portalTripWork*(stage, dimension: string, hasArrival: bool): PortalTripWork =
+  ## Issue only the effects for the retained journey phase. Transitions are
+  ## still committed separately, after the actor observes their real result.
+  case stage
+  of "prepare":
+    if dimension != Overworld: result.issue = "the portal preparation dimension changed"
+    else: result.actions = @[ptPrepareFrame, ptAdvance]
+  of "outbound":
+    if dimension == Overworld: result.actions.add ptApproachEntry
+    result.actions.add [ptCrossOutbound, ptAdvance]
+  of "arrival", "cooldown":
+    if dimension != Nether:
+      result.issue = "the observed Nether arrival dimension changed"
+      return
+    if not hasArrival: result.actions.add ptObserveArrival
+    result.actions.add ptExitArrival
+    if stage == "arrival": result.actions.add ptBeginOutsideWait
+    result.actions.add [ptWaitOutside, ptAdvance]
+  of "return":
+    result.actions = @[ptCrossReturn, ptAdvance]
+  of "home":
+    if dimension != Overworld: result.issue = "the return dimension is not the Overworld"
+    else: result.actions = @[ptExitEntry, ptReachDeparture, ptAdvance]
+  else: discard
+
+proc portalTripPending*(stage: string, entered, returned: bool): bool =
+  ## An accepted trip outside the preparation phase still owns its return.
+  not returned and (entered or stage != "prepare")
+
 proc portalTripAdvance*(stage, dimension: string, remaining: Option[int]): PortalTransition =
   ## Advance the retained phase only after the corresponding dimension and action.
   case stage

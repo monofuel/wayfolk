@@ -70,4 +70,15 @@ do
   assert(nativePortalReached({x=1.1,y=64,z=1,onGround=true},plan,.35,.3))
   assert(not nativePortalReached({x=1,y=64,z=1,onGround=false},plan,.35,.3))
   assert(nativePortalTripAdvance('home',over).returned)
+  assert(table.concat(nativePortalTripWork('prepare',over,false).actions,',')=='prepareFrame,advance')
+  assert(table.concat(nativePortalTripWork('outbound',over,false).actions,',')=='approachEntry,crossOutbound,advance')
+  assert(table.concat(nativePortalTripWork('outbound',nether,false).actions,',')=='crossOutbound,advance')
+  assert(table.concat(nativePortalTripWork('arrival',nether,false).actions,',')==
+    'observeArrival,exitArrival,beginOutsideWait,waitOutside,advance')
+  assert(table.concat(nativePortalTripWork('cooldown',nether,true).actions,',')=='exitArrival,waitOutside,advance')
+  assert(nativePortalTripWork('cooldown',over,true).issue~='')
+  assert(table.concat(nativePortalTripWork('home',over,true).actions,',')=='exitEntry,reachDeparture,advance')
+  assert(#nativePortalTripWork('complete',over,true).actions==0)
+  assert(not nativePortalTripPending({{}, {trip={stage='prepare'}}, {trip={stage='complete',entered=true,returned=true}}}))
+  assert(nativePortalTripPending({{}, {trip={stage='cooldown',entered=true}}}))
 end

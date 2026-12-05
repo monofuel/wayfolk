@@ -104,10 +104,7 @@ local function tripCross(f,from,to)
   return false,'no natural portal dimension transition was observed'
 end
 function goalSkills.portalTripPending()
-  for _,r in ipairs(memory.get('requests') or {}) do
-    if r.trip and not r.trip.returned and (r.trip.entered or r.trip.stage~='prepare') then return true end
-  end
-  return false
+  return nativePortalTripPending(memory.get('requests') or {})
 end
 local function savePhase(r,transition)
   local trip=r.trip
@@ -122,6 +119,33 @@ local function advanceTrip(r,dim)
   savePhase(r,next)
   return true
 end
+local function findTripEntry(r)
+  local t=r.trip
+  -- Reuse a completed portal from this bot's actual records without
+  -- taking its material receipt or editing its frame.
+  for _,old in ipairs(memory.get('requests') or {}) do
+    if old.id~=r.id and old.kind=='portal' and old.status=='done' and old.portal and old.portal.lit and
+        distanceTo(old.portal.x,old.portal.z)<=48 and math.abs(me.y-old.portal.y)<=12 then
+      local work=nativePortalConstruction(old.portal)
+      local at=work.approach
+      if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then
+        t.entry=work.opening
+        break
+      end
+    end
+  end
+  if not t.entry then
+    local ok,why,notice=portal.run(r)
+    if not ok then return nil,why,notice end
+    r=nativeReadAcceptedRequest(memory.get('requests') or {},r.id) or r
+    r.trip.entry=nativePortalConstruction(r.portal).opening
+    local registry=settlement.get()
+    registry.buildings[r.buildingId].state='complete'
+    memory.set('settlement',registry)
+  end
+  return r
+end
+
 function goalSkills.visitPortal(r)
   local dim,why=tripDimension()
   if not dim then return false,why or 'the current dimension is unknown' end
@@ -132,85 +156,60 @@ function goalSkills.visitPortal(r)
     portal.save(r)
   end
   local t=r.trip
-  if t.stage=='prepare' then
-    local prepared=nativePortalTripAdvance(t.stage,dim)
-    if prepared.issue~='' then return false,prepared.issue end
-    -- Reuse a completed shared portal from this bot's actual records without
-    -- taking its material receipt or editing/rebuilding somebody's frame.
-    for _,old in ipairs(memory.get('requests') or {}) do
-      if old.id~=r.id and old.kind=='portal' and old.status=='done' and old.portal and old.portal.lit and
-          distanceTo(old.portal.x,old.portal.z)<=48 and math.abs(me.y-old.portal.y)<=12 then
-        local work=nativePortalConstruction(old.portal)
-        local at=work.approach
-        if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then
-          t.entry=work.opening;break
-        end
-      end
-    end
-    if not t.entry then
-      local ok,notice;ok,why,notice=portal.run(r)
-      if not ok then return false,why,notice end
-      for _,latest in ipairs(memory.get('requests') or {}) do if latest.id==r.id then r=latest;break end end
-      t=r.trip
-      t.entry=nativePortalConstruction(r.portal).opening
-      local registry=settlement.get();registry.buildings[r.buildingId].state='complete';memory.set('settlement',registry)
-    end
-    savePhase(r,prepared)
+  local function cross(frame,from,to)
+    local ok;ok,why,dim=tripCross(frame,from,to)
+    return ok,why
   end
-  if t.stage=='outbound' then
-    if dim=='minecraft:overworld' then
+  local function advance() return advanceTrip(r,dim) end
+  local actions={
+    prepareFrame=function()
+      local next,issue,notice=findTripEntry(r)
+      if not next then return false,issue,notice end
+      r,t=next,next.trip
+      return true
+    end,
+    approachEntry=function()
       local f=t.entry
-      if not goTo(f.x+.5,f.z-1.5,.15,600,nil,f.y-1) then return false,'the recorded portal approach is not reachable' end
-    end
-    local ok;ok,why,dim=tripCross(t.entry,'minecraft:overworld','minecraft:the_nether')
-    if not ok then return false,why end
-    ok,why=advanceTrip(r,dim)
-    if not ok then return false,why end
-  end
-  if t.stage=='arrival' or t.stage=='cooldown' then
-    dim,why=tripDimension()
-    if dim~='minecraft:the_nether' then return false,why or 'the observed Nether arrival dimension changed' end
-    if not t.arrival then
+      return goTo(f.x+.5,f.z-1.5,.15,600,nil,f.y-1),'the recorded portal approach is not reachable'
+    end,
+    crossOutbound=function() return cross(t.entry,'minecraft:overworld','minecraft:the_nether') end,
+    observeArrival=function()
       t.arrival,why=tripFrame()
       if not t.arrival then return false,why end
       portal.save(r)
+      return true
+    end,
+    exitArrival=function() return tripExit(t.arrival) end,
+    beginOutsideWait=advance,
+    waitOutside=function()
+      -- Count only confirmed time spent outside the frame in the correct dimension.
+      while t.remaining~=0 do
+        jobs.checkpoint({phase='outside the portal before the requested return',remaining=t.remaining})
+        dim,why=tripDimension()
+        local slice=nativePortalOutsideWait(dim,blocks.name(0,0,0)~='nether_portal',t.remaining)
+        if slice.issue~='' then return false,why or slice.issue end
+        waitTicks(slice.ticks)
+        t.remaining=slice.remaining;portal.save(r)
+      end
+      return true
+    end,
+    crossReturn=function() return cross(t.arrival,'minecraft:the_nether','minecraft:overworld') end,
+    exitEntry=function() return tripExit(t.entry) end,
+    reachDeparture=function()
+      return goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) and nativePortalReached(me,t.home,.35,.3),
+        'the final supported route back to the recorded departure is blocked'
+    end,
+    advance=advance,
+  }
+  while t.stage~='complete' do
+    local work=nativePortalTripWork(t.stage,dim,t.arrival~=nil)
+    if work.issue~='' then return false,why or work.issue end
+    if #work.actions==0 then break end
+    for _,action in ipairs(work.actions) do
+      local ok,issue,notice=actions[action]()
+      if not ok then return false,issue,notice end
     end
-    local ok;ok,why=tripExit(t.arrival)
-    if not ok then return false,why end
-    if t.stage=='arrival' then
-      ok,why=advanceTrip(r,dim)
-      if not ok then return false,why end
-    end
-    -- Remaining actual outside ticks are durable; wall-clock jumps/reloads
-    -- cannot prematurely declare vanilla cooldown complete. A partial five
-    -- tick interval can only be repeated conservatively after interruption.
-    while t.remaining~=0 do
-      jobs.checkpoint({phase='outside the portal before the requested return',remaining=t.remaining})
-      dim,why=tripDimension()
-      local slice=nativePortalOutsideWait(dim,blocks.name(0,0,0)~='nether_portal',t.remaining)
-      if slice.issue~='' then return false,why or slice.issue end
-      waitTicks(slice.ticks)
-      t.remaining=slice.remaining;portal.save(r)
-    end
-    ok,why=advanceTrip(r,dim)
-    if not ok then return false,why end
-  end
-  if t.stage=='return' then
-    local ok;ok,why,dim=tripCross(t.arrival,'minecraft:the_nether','minecraft:overworld')
-    if not ok then return false,why end
-    ok,why=advanceTrip(r,dim)
-    if not ok then return false,why end
-  end
-  if t.stage=='home' then
-    dim,why=tripDimension()
-    if dim~='minecraft:overworld' then return false,why or 'the return dimension is not the Overworld' end
-    local ok;ok,why=tripExit(t.entry)
-    if not ok then return false,why end
-    if not goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) or not nativePortalReached(me,t.home,.35,.3) then
-      return false,'the final supported route back to the recorded departure is blocked'
-    end
-    ok,why=advanceTrip(r,dim)
-    if not ok then return false,why end
+    if t.stage~='complete' then dim,why=tripDimension() end
   end
   return t.entered==true and t.returned==true
 end

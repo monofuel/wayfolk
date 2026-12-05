@@ -148,6 +148,25 @@ proc luaPortalTripAdvance(L: PState): cint {.cdecl.} =
   L.pushRecord(portalTripAdvance(L.toString(1), L.toString(2), remaining))
   1
 
+proc luaPortalTripWork(L: PState): cint {.cdecl.} =
+  ## Select actor operations from the saved phase and observed dimension.
+  L.pushRecord(portalTripWork(L.toString(1), L.toString(2), L.toBool(3)))
+  1
+
+proc luaPortalTripPending(L: PState): cint {.cdecl.} =
+  ## Preserve a journey's return responsibility until its receipt is complete.
+  var row = 1
+  while L.geti(1, row) == TTABLE:
+    if L.getfield(-1, "trip") == TTABLE and
+        portalTripPending(L.textField(-1, "stage"), L.boolField(-1, "entered"), L.boolField(-1, "returned")):
+      L.pushbool(true)
+      return 1
+    L.pop(2)
+    inc row
+  L.pop()
+  L.pushbool(false)
+  1
+
 proc luaPortalOutsideWait(L: PState): cint {.cdecl.} =
   ## Return a durable wait slice and the resulting remaining ticks.
   L.pushRecord(portalOutsideWait(L.toString(1), L.toBool(2), L.toInt(3, -1).int))
@@ -216,6 +235,8 @@ proc registerPortals*(L: PState) =
   L.register("nativeArrivalPortal", luaArrivalPortal)
   L.register("nativePortalExits", luaPortalExits)
   L.register("nativePortalTripAdvance", luaPortalTripAdvance)
+  L.register("nativePortalTripWork", luaPortalTripWork)
+  L.register("nativePortalTripPending", luaPortalTripPending)
   L.register("nativePortalOutsideWait", luaPortalOutsideWait)
   L.register("nativePortalReached", luaPortalReached)
   L.register("nativePortalApproach", luaPortalApproach)
