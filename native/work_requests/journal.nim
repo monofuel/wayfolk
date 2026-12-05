@@ -1,7 +1,7 @@
 ## Keep accepted requests and their outcome clocks in their original journal.
 
 import
-  std/options,
+  std/[options, strutils],
   ../request_schedule
 
 type
@@ -20,6 +20,9 @@ type
 
   RetryBinding* = object
     retryClock*, retryClockTick*: Option[float64]
+
+  DeliveryLedger* = enum
+    dlCraftOutput, dlItemRequest, dlTimber, dlMining
 
 const QueueCapacity = 8
 
@@ -80,3 +83,21 @@ proc bindAcceptedRetry*(previous, current: AcceptedRetry, recovering: bool,
     result.retryClock = previous.retryClock
   else:
     result.retryClock = some(wallTime.get() + max(0.0, current.retryAt.get() - tick) / 20)
+
+proc deliveryLedger*(handler, kind, item: string): Option[DeliveryLedger] =
+  ## An observed transfer can settle only the accepted item's original contract.
+  case handler
+  of "request_delivery":
+    if kind == "craft": return some(dlCraftOutput)
+    if (kind == "torches" and item == "torch") or (kind == "iron_pickaxe" and item == "iron_pickaxe"):
+      return some(dlItemRequest)
+  of "wood_delivery":
+    if kind == "wood" and item.endsWith("_log"): return some(dlTimber)
+  of "mining_delivery":
+    if kind == "mine_ore": return some(dlMining)
+  else: discard
+
+proc confirmedDeliveryTotal*(baseline: Option[int], moved: int): Option[int] =
+  ## A repeated confirmation keeps the absolute count in the original receipt.
+  if baseline.isSome: some(baseline.get() + moved)
+  else: none(int)

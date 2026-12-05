@@ -608,58 +608,21 @@ local function saveRequest(request)
   if changed then memory.set("capability_requests",gaps) end
 end
 
-jobs.registerTransfer("request_delivery",function(receipt,moved)
-  assert(receipt.direction=="deposit")
-  for _,request in ipairs(memory.get("requests") or {}) do
-    if request.id==receipt.payload.id then
-      if request.kind=="craft" then
-        local output=request.outputs[receipt.payload.output]
-        assert(output and output.item==receipt.item,"delivery item disagrees with request")
-        output.delivered=receipt.payload.delivered+moved
-        if moved>0 then output.destination=receipt.target end
-        saveRequest(request)
-        return
-      end
-      assert((request.kind=="torches" and receipt.item=="torch") or
-        (request.kind=="iron_pickaxe" and receipt.item=="iron_pickaxe"),"delivery item disagrees with request")
-      request.delivered=receipt.payload.delivered+moved
-      if moved>0 then request.destination=receipt.target end
-      saveRequest(request)
-      return
-    end
-  end
-  error("the pending delivery has no remembered request")
-end)
-
 local function loadRequest(id)
   return nativeReadAcceptedRequest(memory.get("requests") or {},id)
 end
 pasture.save=saveRequest
 portal.save=saveRequest
 
-jobs.registerTransfer("wood_delivery",function(receipt,moved)
-  assert(receipt.direction=="deposit" and receipt.item:match("_log$"))
-  local request=assert(loadRequest(receipt.payload.id),"missing wood request")
-  assert(request.kind=="wood" and request.wood,"wood transfer does not match the request")
-  request.wood.stored[receipt.item]=receipt.payload.stored+moved
-  if moved>0 then request.destination=receipt.target end
-  saveRequest(request)
-end)
-
--- Mined-ore deliveries record the absolute stored count from the receipt's
--- saved baseline, so a replayed confirmation never counts a transfer twice.
-jobs.registerTransfer("mining_delivery",function(receipt,moved)
-  assert(receipt.direction=="deposit")
+local function applyRequestDelivery(receipt,moved)
   local request=loadRequest(receipt.payload.id)
-  assert(request and request.kind=="mine_ore" and receipt.item==receipt.payload.item,"the pending mining delivery has no remembered request")
-  request.stored=request.stored or {}
-  request.stored[receipt.item]=receipt.payload.stored+moved
-  if moved>0 then
-    request.destinations=request.destinations or {}
-    request.destinations[receipt.item]={x=receipt.target.x,y=receipt.target.y,z=receipt.target.z}
-  end
+  local ok,why=nativeApplyRequestDelivery(request,receipt,moved)
+  assert(ok,why)
   saveRequest(request)
-end)
+end
+for _,handler in ipairs({"request_delivery","wood_delivery","mining_delivery"}) do
+  jobs.registerTransfer(handler,applyRequestDelivery)
+end
 
 -- Keep the active recipe's remaining inputs with its existing output receipt.
 -- Defense must not eat/equip them across a checkpoint, interruption or reload.

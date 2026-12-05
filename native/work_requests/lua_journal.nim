@@ -149,8 +149,78 @@ proc luaCommitAcceptedRequest(L: PState): cint {.cdecl.} =
   L.pushRecord(commit.sequence)
   1
 
+proc deliveryFailure(L: PState, reason: string): cint =
+  L.pushbool(false)
+  L.pushstring(reason)
+  2
+
+proc ensureDeliveryTable(L: PState, parent: cint, field: cstring): cint =
+  ## Leave the original ledger table on the stack, creating it for old rows only.
+  if L.getfield(parent, field) == TNIL:
+    L.pop()
+    L.createtable(0, 0)
+    L.pushvalue(-1)
+    L.setfield(parent, field)
+  L.absIndex(-1)
+
+proc luaApplyRequestDelivery(L: PState): cint {.cdecl.} =
+  ## Keep the saved request, output and target identities while applying confirmed counts.
+  if L.kind(1) != TTABLE:
+    return L.deliveryFailure("the pending delivery has no remembered request")
+  if L.textField(2, "direction") != "deposit":
+    return L.deliveryFailure("the pending delivery was not a deposit")
+  let
+    item = L.textField(2, "item")
+    ledger = deliveryLedger(L.textField(2, "handler"), L.textField(1, "kind"), item)
+  if ledger.isNone: return L.deliveryFailure("delivery item disagrees with request")
+  if L.getfield(2, "payload") != TTABLE:
+    return L.deliveryFailure("the pending delivery has no saved receipt")
+  let
+    payload = L.absIndex(-1)
+    moved = L.toInt(3).int
+    bucket = ledger.get()
+    baselineField = if bucket in {dlCraftOutput, dlItemRequest}: "delivered".cstring else: "stored".cstring
+    total = confirmedDeliveryTotal(L.intField(payload, baselineField), moved)
+  if total.isNone: return L.deliveryFailure("the pending delivery has no saved quantity")
+
+  var output = 1.cint
+  case bucket
+  of dlCraftOutput:
+    if L.getfield(1, "outputs") != TTABLE or
+        L.geti(-1, L.intField(payload, "output").get(0)) != TTABLE or L.textField(-1, "item") != item:
+      return L.deliveryFailure("delivery item disagrees with request")
+    output = L.absIndex(-1)
+  of dlTimber:
+    if L.getfield(1, "wood") != TTABLE or L.getfield(-1, "stored") != TTABLE:
+      return L.deliveryFailure("wood transfer does not match the request")
+    output = L.absIndex(-1)
+  of dlMining:
+    if L.textField(payload, "item") != item:
+      return L.deliveryFailure("the pending mining delivery has no remembered request")
+    output = L.ensureDeliveryTable(1, "stored")
+  of dlItemRequest: discard
+
+  L.pushRecord(total.get())
+  L.setfield(output, if bucket in {dlTimber, dlMining}: item.cstring else: "delivered".cstring)
+  if moved > 0:
+    discard L.getfield(2, "target")
+    case bucket
+    of dlMining:
+      let target = L.absIndex(-1)
+      let destinations = L.ensureDeliveryTable(1, "destinations")
+      L.createtable(0, 3)
+      for field in ["x".cstring, "y", "z"]:
+        discard L.getfield(target, field)
+        L.setfield(-2, field)
+      L.setfield(destinations, item.cstring)
+    of dlTimber: L.setfield(1, "destination")
+    of dlCraftOutput, dlItemRequest: L.setfield(output, "destination")
+  L.pushbool(true)
+  1
+
 proc registerAcceptedJournal*(L: PState) =
   L.register("nativeAcceptedRequestQueue", luaAcceptedRequestQueue)
   L.register("nativeCanAcceptRequestCount", luaCanAcceptRequestCount)
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
   L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)
+  L.register("nativeApplyRequestDelivery", luaApplyRequestDelivery)
