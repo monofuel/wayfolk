@@ -552,6 +552,7 @@ public class FolkPlayer extends ServerPlayer {
             var sight=level.clip(new net.minecraft.world.level.ClipContext(getEyePosition(),net.minecraft.world.phys.Vec3.atCenterOf(pos),
                 net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,this));
             result.addProperty("visible",sight.getType()==net.minecraft.world.phys.HitResult.Type.MISS||sight.getBlockPos().equals(pos));
+            if (state.isAir()) BlockHazards.observe(result, level, pos, state);
             if (state.is(net.minecraftforge.common.Tags.Blocks.ORES) || state.is(Blocks.OBSIDIAN) ||
                     state.is(Blocks.STONE)||state.is(Blocks.DEEPSLATE)||state.is(Blocks.GRANITE)||state.is(Blocks.DIORITE)||
                     state.is(Blocks.ANDESITE)||state.is(Blocks.TUFF)||state.is(Blocks.DIRT)||state.is(Blocks.GRASS_BLOCK)||
@@ -721,20 +722,7 @@ public class FolkPlayer extends ServerPlayer {
             result.add("oreDrops", drops);
         }
         result.addProperty("oreItem", BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).getPath());
-        boolean fluid = !state.getFluidState().isEmpty(), stable = true;
-        for (net.minecraft.core.Direction direction : net.minecraft.core.Direction.values()) {
-            BlockPos at = pos.relative(direction);
-            if (!level.hasChunkAt(at)) { stable = false; continue; }
-            BlockState neighbor = level.getBlockState(at);
-            if (!neighbor.getFluidState().isEmpty()) fluid = true;
-            if (!neighbor.isAir() && (!neighbor.isCollisionShapeFullBlock(level, at)
-                    || neighbor.getBlock() instanceof net.minecraft.world.level.block.FallingBlock || level.getBlockEntity(at) != null)) {
-                stable = false;
-            }
-        }
-        result.addProperty("fluidAdjacent", fluid);
-        result.addProperty("fallingAbove", level.getBlockState(pos.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock);
-        result.addProperty("neighborsStable", stable);
+        BlockHazards.observe(result, level, pos, state);
     }
 
     private int transfer(BlockPos pos, JsonObject request) {

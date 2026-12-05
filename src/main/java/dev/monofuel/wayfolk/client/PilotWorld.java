@@ -1,6 +1,7 @@
 package dev.monofuel.wayfolk.client;
 
 import com.google.gson.*;
+import dev.monofuel.wayfolk.BlockHazards;
 import dev.monofuel.wayfolk.Queries;
 import dev.monofuel.wayfolk.client.nim.Wayfolk;
 import java.nio.*;
@@ -100,16 +101,7 @@ final class PilotWorld {
             if(stack.isCorrectToolForDrops(state)) harvest.add(name(stack));
         }
         out.add("harvestTools",harvest);
-        boolean fluid=!state.getFluidState().isEmpty(),stable=true;
-        for(var direction:Direction.values()) {
-            var at=p.relative(direction);var neighbor=known(at);
-            if(!mc.level.hasChunkAt(at)) stable=false;
-            if(!neighbor.getFluidState().isEmpty()) fluid=true;
-            if(!neighbor.isAir() && (!neighbor.isCollisionShapeFullBlock(mc.level,at) || neighbor.getBlock() instanceof net.minecraft.world.level.block.FallingBlock || mc.level.getBlockEntity(at)!=null)) stable=false;
-        }
-        out.addProperty("fluidAdjacent",fluid);
-        out.addProperty("fallingAbove",known(p.above()).getBlock() instanceof net.minecraft.world.level.block.FallingBlock);
-        out.addProperty("neighborsStable",stable);
+        BlockHazards.observe(out, mc.level, p, state);
         return out;
     }
     private boolean visible(BlockPos pos) {

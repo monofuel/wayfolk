@@ -17,29 +17,47 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_access_wear")
 @PrefixGameTestTemplate(false)
 public final class AccessWearTests {
+    private enum Scenario { EXTERNAL_EDIT, CONFIRMED, ALTERNATE, PARTLY_OPEN, FLUID }
+
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_unrelated_tool")
     public static void anotherWornPickDoesNotConfirmAnEditedAccessBlock(GameTestHelper h) throws Exception {
-        exercise(h, true, false);
+        exercise(h, Scenario.EXTERNAL_EDIT);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_confirmed_tool")
     public static void aVanillaAccessCutRetainsItsToolAndPickupAcrossReload(GameTestHelper h) throws Exception {
-        exercise(h, false, false);
+        exercise(h, Scenario.CONFIRMED);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_alternate_heading")
     public static void retainedFailedHeadingIsNotSurveyedAgain(GameTestHelper h) throws Exception {
-        exercise(h, false, true);
+        exercise(h, Scenario.ALTERNATE);
     }
 
-    private static void exercise(GameTestHelper h, boolean removedByEdit, boolean alternateHeading) throws Exception {
+    @GameTest(templateNamespace = "wayfolk_partly_open_access", template = "empty16", timeoutTicks = 2200, batch = "access_open")
+    public static void dryAirInTheAccessStepAllowsTheRemainingPhysicalCut(GameTestHelper h) throws Exception {
+        exercise(h, Scenario.PARTLY_OPEN);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_partly_open_access", template = "empty16", timeoutTicks = 2200, batch = "access_fluid")
+    public static void fluidBesideTheAccessStepKeepsTheFaceIntact(GameTestHelper h) throws Exception {
+        exercise(h, Scenario.FLUID);
+    }
+
+    private static void exercise(GameTestHelper h, Scenario scenario) throws Exception {
+        boolean removedByEdit = scenario == Scenario.EXTERNAL_EDIT;
+        boolean partlyOpen = scenario == Scenario.PARTLY_OPEN || scenario == Scenario.FLUID;
+        boolean alternateHeading = scenario == Scenario.ALTERNATE || partlyOpen;
+        boolean fluid = scenario == Scenario.FLUID;
         WayfolkTests.floor(h);
         BlockPos before = new BlockPos(5, 1, 7);
         BlockPos face = alternateHeading ? before.south().above() : new BlockPos(7, 2, 7);
         if (alternateHeading) {
-            h.setBlock(before.south(), Blocks.STONE);
+            if (!partlyOpen) h.setBlock(before.south(), Blocks.STONE);
             h.setBlock(before.south().below(2), Blocks.STONE);
         }
+        var water = before.south().east();
+        if (fluid) h.setBlock(water, Blocks.WATER);
         h.setBlock(face, Blocks.STONE);
         var p = h.absolutePos(face);
         var stand = h.absolutePos(before);
@@ -100,6 +118,10 @@ public final class AccessWearTests {
                 dig.heading={1,0}
                 dig.attempted['%d,%d,%d']=true
                 """.formatted(stand.getX()+1,stand.getY()-1,stand.getZ());
+            if (fluid) pending += """
+                dig.attempted['%d,%d,%d']=true
+                dig.attempted['%d,%d,%d']=true
+                """.formatted(stand.getX()-1, stand.getY()-1, stand.getZ(), stand.getX(), stand.getY()-1, stand.getZ()-1);
             String setup = """
                 local dig={steps=0,opened={},attempted={},cells={{x=%d,y=%d,z=%d}},index=1,
                   stand={x=%d+.5,y=%d,z=%d+.5},destination={x=%d+.5,y=%d,z=%d+.5}}
@@ -133,6 +155,16 @@ public final class AccessWearTests {
                 if not p then return 'working' end
                 return p.ok and 'confirmed' or p.reason
                 """);
+            if (fluid) {
+                h.assertTrue(result.contains("no dry stable"), "the wet approach was not refused: " + result);
+                h.assertBlockPresent(Blocks.WATER, water);
+                h.assertBlockPresent(Blocks.STONE, face);
+                h.assertTrue(pack.getItem(0).getDamageValue()==0 && ItemStack.matches(pack.getItem(1),worn)
+                    && WayfolkTests.count(name,Items.COBBLESTONE)==0, "the wet approach changed tool or inventory");
+                WayfolkTests.despawn(h,name);
+                return;
+            }
+            h.assertTrue(removedByEdit || resumed[0], "actual access cut did not resume: " + result);
             h.assertBlockPresent(Blocks.AIR, face);
             h.assertTrue(ItemStack.matches(pack.getItem(1),worn), "the unrelated worn tool changed");
             if (removedByEdit) {
