@@ -972,6 +972,16 @@ local function settleMinedBlock(request)
   return request,true
 end
 
+local function verifyNamedDestination(category,title,chest)
+  if not title then return nil end
+  return function()
+    local match,why=storage.destinations(category,title,nil,chest)
+    if not match then return false,why end
+    if #match==0 then return false,"the reached chest no longer carries the requested label "..title end
+    return true
+  end
+end
+
 -- Yielding: store every collected, undelivered mined item through receipts.
 local function deliverMined(request)
   -- The active block compares carried totals with its saved baseline. Moving
@@ -995,15 +1005,7 @@ local function deliverMined(request)
     local retained=title and (request.destinations or {})[item] or nil
     local chests=storage.destinations(category,title,destinations,retained)
     for _,chest in ipairs(chests) do
-      local verify
-      if title then
-        verify=function()
-          local match,why=storage.destinations(category,title,nil,chest)
-          if not match then return false,why end
-          if #match==0 then return false,"the reached chest no longer carries the requested label "..title end
-          return true
-        end
-      end
+      local verify=verifyNamedDestination(category,title,chest)
       for _=1,16 do
         request=loadRequest(request.id)
         local pending=mineOwed(request,item)
@@ -1947,22 +1949,23 @@ local function woodRequestJob(request)
     for _,chest in ipairs(destinations) do
       if need<=0 then break end
       if approachLogDestination(chest,item) then
-        if not tools.observe() then return blocked("I couldn't inspect the log stack for delivery") end
-        local have=mining.plainCount(item)
-        if have==nil or have-(work.original[item] or 0)<need then return blocked("the carried logs do not match the retained harvest") end
-        for _,stack in ipairs(inventory) do
-          local meta=tools.carried(stack)
-          if need>0 and stack.item==item and meta and meta.custom==false then
-            local moved,why=jobs.transfer("wood_delivery",chest,item,"deposit",math.min(need,stack.count),nil,
-              {id=request.id,stored=work.stored[item] or 0},stack.slot,true)
-            request=loadRequest(request.id);work=request.wood
-            need=work.yield[item]-(work.stored[item] or 0)
-            if memory.get("__transfer") then return blocked(why or "the log delivery is awaiting confirmation") end
-          end
+        local verify=verifyNamedDestination("wood",destinationName,chest)
+        while need>0 do
+          local carried=inspectInventory()
+          if not carried then return blocked("I couldn't inspect the log stack for delivery") end
+          local slot=nativeStagedTimberDeposit(carried.items,item,need,work.original[item] or 0)
+          if not slot then return blocked("the carried logs do not match the retained harvest") end
+          local moved,failure=jobs.transfer("wood_delivery",chest,item,"deposit",slot.count,nil,
+            {id=request.id,stored=work.stored[item] or 0},slot.slot,true,verify)
+          request=loadRequest(request.id);work=request.wood
+          need=work.yield[item]-(work.stored[item] or 0)
+          why=failure or why
+          if memory.get("__transfer") then return blocked(why or "the log delivery is awaiting confirmation") end
+          if moved==0 then break end
         end
       end
     end
-    if need>0 then return blocked("I couldn't store all harvested logs in the destination chest") end
+    if need>0 then return blocked(why or "I couldn't store all harvested logs in the destination chest") end
   end
   forestry.settle(work.pass,4)
   local due,waiting,why=forestry.debt()

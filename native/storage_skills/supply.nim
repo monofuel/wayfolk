@@ -20,6 +20,9 @@ type
     item*: string
     count*: int
 
+  OrdinaryDepositSlot* = object
+    slot*, count*: int
+
   PillarMaterial* = object
     item*: string
     slot*, held*: int
@@ -50,6 +53,18 @@ proc ordinaryStockCounts*(stacks: openArray[MaterialStack]): OrderedTable[string
   for stack in stacks:
     if stack.item != "" and stack.plain and stack.count > 0:
       result.mgetOrPut(stack.item, 0) += stack.count
+
+proc ordinaryDepositSlot*(stacks: openArray[MaterialStack], item: string,
+    quantity, held: int): Option[OrdinaryDepositSlot] =
+  ## Choose one physical slot only when the full amount and the retained stock are observed.
+  if quantity <= 0 or held < 0: return
+  var slot: Option[OrdinaryDepositSlot]
+  var ordinary = 0
+  for stack in stacks:
+    if stack.item != item or not stack.plain or stack.slot < 0 or stack.count <= 0: continue
+    ordinary += stack.count
+    if slot.isNone: slot = some(OrdinaryDepositSlot(slot: stack.slot, count: min(quantity, stack.count)))
+  if ordinary - held >= quantity: return slot
 
 proc ordinaryPillarMaterial*(stacks: openArray[MaterialStack], allowed: set[0..35],
     reserve: Table[string, int], defaults: bool): Option[PillarMaterial] =

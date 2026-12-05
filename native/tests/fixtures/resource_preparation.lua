@@ -315,4 +315,5 @@ do
   local deposit=nativeStagedTimberDeposit(carried,'oak_log',2)
   assert(deposit.slot==1 and deposit.count==1)
   assert(nativeStagedTimberDeposit(carried,'oak_log',3)==nil)
+  assert(nativeStagedTimberDeposit(carried,'oak_log',2,1)==nil)
 end

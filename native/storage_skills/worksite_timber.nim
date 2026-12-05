@@ -3,8 +3,7 @@
 import
   std/options,
   ../observations/queries,
-  ../storage_skills,
-  ./supply
+  ../storage_skills
 
 type
   TimberSource* = object
@@ -54,13 +53,3 @@ proc planWorksiteTimber*(target: BlockPosition, room: ChestRoomRead, stocks: ope
       if source.count > 0 and not source.nearWorksite(target):
         return some(TimberBatch(schema: 1, purpose: "worksite_timber", item: stock.item, target: target,
           source: source, count: min(amount, source.count)))
-
-proc stagedTimberDeposit*(stacks: openArray[MaterialStack], item: string, remaining: int): Option[OrdinaryWithdrawal] =
-  ## Confirm the carried ordinary quantity before selecting the exact delivery slot.
-  var ordinary: seq[OrdinaryStockSlot]
-  for stack in stacks:
-    if stack.plain and stack.slot >= 0:
-      ordinary.add OrdinaryStockSlot(item: stack.item, slot: stack.slot, count: stack.count)
-  let planned = plannedWithdrawals(ordinary, item, remaining, 0)
-  if remaining > 0 and planned.observed >= remaining and planned.withdrawals.len > 0:
-    return some(planned.withdrawals[0])
