@@ -76,6 +76,28 @@ public final class OrdinaryRoadSlabsTests {
               return normalUpdate()
             end
             """;
+        boolean swapSlabs = !fresh;
+        if (swapSlabs) policy += """
+            local useBlock=use
+            use=function()
+              local job=memory.get('__job')
+              if job and job.pending and job.pending.kind=='restore road surface' and
+                  not memory.get('fixture_slab_window') then
+                memory.set('fixture_slab_window',true)
+                waitTicks(2)
+              end
+              return useBlock()
+            end
+            local interact=interactBlock
+            interactBlock=function(action,x,y,z,details)
+              if action=='placeOrdinaryBlock' and details.placement.item=='oak_slab' and
+                  not memory.get('fixture_slab_window') then
+                memory.set('fixture_slab_window',true)
+                waitTicks(2)
+              end
+              return interact(action,x,y,z,details)
+            end
+            """;
         String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 6), policy);
         var folk = Folks.get(name);
         var namedCarried = new ItemStack(Items.OAK_SLAB, 2);
@@ -83,6 +105,22 @@ public final class OrdinaryRoadSlabsTests {
         folk.getInventory().setItem(0, namedCarried.copy());
         folk.getInventory().setItem(1, new ItemStack(Items.OAK_SLAB, 2));
         folk.getInventory().setItem(2, new ItemStack(Items.STONE_SHOVEL));
+        int[] swappedSlot = {-1};
+        if (swapSlabs) h.onEachTick(() -> {
+            var inventory = folk.getInventory();
+            if (swappedSlot[0] < 0 && "true".equals(WayfolkTests.lua(name, "memory.get('fixture_slab_window')==true"))) {
+                int slot = inventory.selected;
+                var slabs = inventory.getItem(slot);
+                h.assertTrue(slot != 0 && slabs.is(Items.OAK_SLAB) && !slabs.hasTag()
+                    && ItemStack.matches(inventory.getItem(0), namedCarried),
+                    "fixture did not reach the selected ordinary road slabs");
+                inventory.setItem(slot, namedCarried.copy());
+                inventory.setItem(0, slabs);
+                swappedSlot[0] = slot;
+            }
+            if (swappedSlot[0] >= 0) h.assertTrue(ItemStack.matches(inventory.getItem(swappedSlot[0]), namedCarried),
+                "road placement consumed a named slab in the selected slot");
+        });
         var server = h.getLevel().getServer();
         var owner = new ServerPlayer(server, h.getLevel(), new GameProfile(UUID.randomUUID(), "RoadSupply"));
         server.getPlayerList().placeNewPlayer(new FolkConnection(), owner);
@@ -139,7 +177,8 @@ public final class OrdinaryRoadSlabsTests {
                     (x == 7 && z == 6 ? SlabType.DOUBLE : SlabType.BOTTOM), "wrong physical road at " + x + ", " + z);
             }
             if (!fresh) h.assertTrue(ItemStack.matches(supplied.getItem(0), namedSource)
-                && supplied.getItem(1).getCount() == (craft ? 1 : 9) && ItemStack.matches(folk.getInventory().getItem(0), namedCarried)
+                && supplied.getItem(1).getCount() == (craft ? 1 : 9) && swappedSlot[0] >= 0
+                && ItemStack.matches(folk.getInventory().getItem(swappedSlot[0]), namedCarried)
                 && WayfolkTests.count(name, Items.OAK_SLAB) == (craft ? 7 : 4), "road used named or reserved stock or had the wrong debit");
             if (craft) h.assertTrue(ItemStack.matches(supplied.getItem(2), namedLogs)
                 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2,

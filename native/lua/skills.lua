@@ -2896,15 +2896,18 @@ end
 -- Inspect the exact ordinary slot again after walking and aiming.
 function storage.materialPlacement(supply)
   if not supply then return false end
-  local seen=inspectInventory()
-  if not seen or not seen.items then return false end
-  local slot=tools.plainSlot(seen,supply.item)
+  local function chooseSlot()
+    local seen=inspectInventory()
+    if seen and seen.items then return tools.plainSlot(seen,supply.item) end
+  end
+  local slot=chooseSlot()
   if not slot then return false end
-  return {slot=slot,verify=function()
+  local function verify(selected)
     local fresh=inspectInventory()
     if not fresh or not fresh.items or storage.materialReserve(supply.item)>supply.reserved then return false end
-    return nativeMaterialSlotReady(fresh.items,supply,slot)
-  end}
+    return nativeMaterialSlotReady(fresh.items,supply,selected)
+  end
+  return ordinaryPlacementOptions(supply.item,supply.held,{slot=slot,verify=verify,refreshSlot=chooseSlot})
 end
 
 -- Yielding: materials for repairing one building furniture cell with `make`

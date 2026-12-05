@@ -92,7 +92,7 @@ end
 
 -- Yielding: place an item matching pattern at (x, y, z) from where we
 -- stand. True once the block is there.
-function placeAt(site, x, y, z, pattern, options)
+local function placeOnce(site, x, y, z, pattern, options)
   if site:solid(x, y, z) then return true end
   local slot = options and options.slot or toHotbar(pattern, "^dirt$")
   if not slot then return false end
@@ -171,7 +171,7 @@ function placeAt(site, x, y, z, pattern, options)
   end
   sneak(crouch)
   if options and options.perform then
-    local ok,reason=options.perform(slot,site:get(x,y,z) or "air")
+    local ok,reason=options.perform(slot,site:get(x,y,z) or "air",x,y,z)
     if not ok then return false,reason end
   else
     use()
@@ -202,15 +202,31 @@ function placeAt(site, x, y, z, pattern, options)
   return placed
 end
 
-function placeOrdinaryAt(site,x,y,z,item,slot,held,options)
-  options.slot=slot
-  options.perform=function(selected,replaces)
+function placeAt(site,x,y,z,pattern,options)
+  local ok,why=placeOnce(site,x,y,z,pattern,options)
+  if not ok and why=="the ordinary block supply changed" and options and options.refreshSlot then
+    local slot=options.refreshSlot()
+    if slot then
+      options.slot=slot
+      return placeOnce(site,x,y,z,pattern,options)
+    end
+  end
+  return ok,why
+end
+
+function ordinaryPlacementOptions(item,held,options)
+  options.perform=function(selected,replaces,x,y,z)
     -- Request custody can change while this actor approaches and aims.
     local floor=type(held)=="function" and held() or held
     return interactBlock("placeOrdinaryBlock",x,y,z,
       {placement={item=item,slot=selected,held=floor,replaces=replaces}})
   end
-  return placeAt(site,x,y,z,"^"..item.."$",options)
+  return options
+end
+
+function placeOrdinaryAt(site,x,y,z,item,slot,held,options)
+  options.slot=slot
+  return placeAt(site,x,y,z,"^"..item.."$",ordinaryPlacementOptions(item,held,options))
 end
 
 -- Standing spots: {x, z, h} where h is how many pillar blocks to stand on
