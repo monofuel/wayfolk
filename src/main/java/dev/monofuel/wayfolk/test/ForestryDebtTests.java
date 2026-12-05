@@ -29,6 +29,54 @@ public final class ForestryDebtTests {
         ForestryRecoveryTests.missingSaplingsPreventUnrenewedFelling(h, true);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 1600, batch = "forestry_payable_stump")
+    public static void spendsPlantingAttemptOnTheStumpWithOrdinaryStock(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        BlockPos oak = new BlockPos(8, 1, 7);
+        BlockPos spruce = new BlockPos(8, 1, 10);
+        h.setBlock(oak.below(), Blocks.GRASS_BLOCK);
+        h.setBlock(spruce.below(), Blocks.GRASS_BLOCK);
+        String fixture = """
+            jobs.register('one_stump_fixture', function()
+              local _,_,planted=forestry.settle('current trip',1)
+              memory.set('one_stump_planted',planted)
+              return true
+            end)
+            function update() if tasks.current() then tasks.step() end end
+            """;
+        String name = WayfolkTests.spawn(h, new BlockPos(6, 1, 9), fixture);
+        var folk = Folks.get(name);
+        var named = new ItemStack(Items.OAK_SAPLING);
+        named.setHoverName(Component.literal("Keep this oak sapling"));
+        folk.getInventory().setItem(0, named.copy());
+        folk.getInventory().setItem(1, new ItemStack(Items.SPRUCE_SAPLING));
+        h.runAfterDelay(3, () -> {
+            String records = owed(h.absolutePos(oak)).replace("species='spruce'", "species='oak'")
+                + "," + owed(h.absolutePos(spruce));
+            String result = WayfolkTests.lua(name, "memory.set('planted_trees',{" + records + "}); jobs.start('one_stump_fixture')");
+            h.assertTrue(!result.startsWith("error:"), "could not start the single-attempt planting job");
+        });
+        h.succeedWhen(() -> {
+            String planted = WayfolkTests.lua(name, "memory.get('one_stump_planted')");
+            h.assertTrue(!planted.equals("nil"), "single-attempt planting job still pending");
+            if (!planted.equals("1")) h.fail("one planting attempt completed with " + planted + " plantings");
+            h.assertBlockPresent(Blocks.AIR, oak);
+            h.assertBlockPresent(Blocks.SPRUCE_SAPLING, spruce);
+            h.assertTrue(ItemStack.matches(folk.getInventory().getItem(0), named)
+                    && WayfolkTests.count(name, Items.SPRUCE_SAPLING) == 0,
+                "single planting changed named custody or failed to consume exactly one spruce sapling");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local pending,filled
+                for _,r in ipairs(forestry.records()) do
+                  if r.species=='oak' and r.state=='owed' and r.retryAt==nil then pending=true end
+                  if r.species=='spruce' and r.state=='planted' then filled=true end
+                end
+                return pending and filled and memory.get('forestry_ledger').total.planted==1
+                """)), "one real placement did not match both saved stump outcomes");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 2500)
     public static void repayOldStumpsWithOrdinarySaplings(GameTestHelper h) throws Exception {
         WayfolkTests.floor(h);

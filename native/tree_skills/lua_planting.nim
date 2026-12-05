@@ -2,7 +2,7 @@
 
 import
   std/[options, sets, tables],
-  ../[lua53, lua_fields, terrain_skills],
+  ../[lua53, lua_fields, terrain_skills, tree_skills],
   ../crafting_skills/lua_wire,
   ../terrain_skills/lua_box,
   ./[lua_crown, planting]
@@ -42,6 +42,43 @@ proc luaPlantingWork(L: PState): cint {.cdecl.} =
     inc index
   L.pop()
   L.pushRecord(replantingWork(records, L.toInt(2)))
+  1
+
+proc readHistory(L: PState, passIndex: cint): seq[PlantingHistoryRow] =
+  let passKind = L.kind(passIndex)
+  let pass = L.toString(passIndex)
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    let at = L.gettop()
+    let stump = L.cellAt(at)
+    let state = L.textField(at, "state")
+    let samePass = L.getfield(at, "pass") == passKind and L.toString(-1) == pass
+    L.pop()
+    let felled = if L.getfield(at, "felled") == TNUMBER: some(L.toNumber(-1)) else: none(float)
+    result.add PlantingHistoryRow(stump: stump, state: state, currentPass: samePass, felled: felled)
+    L.pop(2)
+    inc index
+  L.pop()
+
+proc luaPlantingHistoryRoom(L: PState): cint {.cdecl.} =
+  let records = L.readHistory(3)
+  var roots: seq[TreeCell]
+  var index = 1
+  while L.geti(2, index) == TTABLE:
+    roots.add L.cellAt(-1)
+    L.pop()
+    inc index
+  L.pop()
+  L.pushbool(plantingHistoryRoom(records, roots, L.toInt(4).int))
+  1
+
+proc luaEditPlantingHistory(L: PState): cint {.cdecl.} =
+  L.pushRecord(editPlantingHistory(L.readHistory(3), L.cellAt(2), L.toInt(4).int))
+  1
+
+proc luaPlantingAttempt(L: PState): cint {.cdecl.} =
+  let available = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+  L.pushRecord(plantingAttempt(available))
   1
 
 proc luaPlantingRetry(L: PState): cint {.cdecl.} =
@@ -153,6 +190,9 @@ proc registerPlanting*(L: PState) =
   L.register("nativePlantingNeed", luaPlantingNeed)
   L.register("nativeTreeRootSoil", luaRootSoil)
   L.register("nativePlantingWork", luaPlantingWork)
+  L.register("nativePlantingHistoryRoom", luaPlantingHistoryRoom)
+  L.register("nativeEditPlantingHistory", luaEditPlantingHistory)
+  L.register("nativePlantingAttempt", luaPlantingAttempt)
   L.register("nativePlantingRetry", luaPlantingRetry)
   L.register("nativePlantingSupply", luaPlantingSupply)
   L.register("nativePlantingStock", luaPlantingStock)

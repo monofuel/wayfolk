@@ -16,6 +16,20 @@ type
     reason*: Option[string]
     saplings*: OrderedTable[string, int]
 
+  PlantingHistoryRow* = object
+    stump*: TreeCell
+    state*: string
+    currentPass*: bool
+    felled*: Option[float]
+
+  PlantingHistoryEdit* = object
+    keep*: seq[int]
+    felled*: Option[float]
+    accepted*: bool
+
+  PlantingAttempt* = enum
+    plantingUnavailable, plantingUnfunded, plantingReady
+
   PlantingSupply* = object
     missing*, keepStored*: int
 
@@ -106,10 +120,48 @@ proc constructedNearTree*(name: string): bool =
   for part in BuiltParts:
     if part in name: return true
 
+proc unpaid(state: string): bool = state in ["owed", "blocked"]
+
+proc recordLocked(row: PlantingHistoryRow): bool = row.currentPass or row.state.unpaid
+
+proc plantingHistoryRoom*(records: openArray[PlantingHistoryRow], roots: openArray[TreeCell],
+    capacity: int): bool =
+  ## Preserve unpaid debt and the current pass while allowing an existing stump to update.
+  var seen: HashSet[TreeCell]
+  var locked = 0
+  for row in records:
+    seen.incl row.stump
+    if row.recordLocked: inc locked
+  for root in roots:
+    if root notin seen: inc locked
+  locked <= capacity
+
+proc editPlantingHistory*(records: openArray[PlantingHistoryRow], stump: TreeCell,
+    capacity: int): PlantingHistoryEdit =
+  ## Replace the exact stump and trim only older settled history, preserving row contents at the adapter.
+  var other = 0
+  for row in records:
+    if row.stump == stump:
+      if row.felled.isSome: result.felled = row.felled
+    else:
+      inc other
+  var excess = max(0, other + 1 - capacity)
+  for index, row in records:
+    if row.stump == stump: continue
+    if excess > 0 and not row.recordLocked: dec excess
+    else: result.keep.add index + 1
+  result.accepted = excess == 0
+
+proc plantingAttempt*(ordinaryAvailable: Option[int]): PlantingAttempt =
+  ## A stump without an ordinary available sapling must not consume another stump's attempt.
+  if ordinaryAvailable.isNone: plantingUnavailable
+  elif ordinaryAvailable.get() <= 0: plantingUnfunded
+  else: plantingReady
+
 proc replantingWork*(records: openArray[PlantingDebt], tick: int64): PlantingWork =
   ## Keep original record order and recognize retry times saved under an older tick base.
   for index, record in records:
-    if record.state notin ["owed", "blocked"]: continue
+    if not record.state.unpaid: continue
     let retry = record.retryAt.get(tick)
     if retry <= tick or retry - tick > MaxRetry:
       result.due.add index + 1

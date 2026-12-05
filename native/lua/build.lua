@@ -3571,10 +3571,6 @@ local function protectedCell(x, z)
   return settlement.protected({x0 = x, x1 = x, z0 = z, z1 = z})
 end
 
-local function unpaid(r)
-  return r.state == "owed" or r.state == "blocked"
-end
-
 local function backoff(tries)
   return nativePlantingRetry(tick,tries or 0)
 end
@@ -3589,27 +3585,15 @@ end
 -- Never evict unpaid debt or this pass's replanting history.
 function forestry.remember(cell, species, pass, state, reason, attempts, extra)
   local records = forestry.records()
-  local felled
-  for i = #records, 1, -1 do
-    local r = records[i]
-    if r.x == cell.x and r.y == cell.y and r.z == cell.z then
-      felled = felled or r.felled
-      table.remove(records, i)
-    end
-  end
+  local edit=nativeEditPlantingHistory(records,cell,pass,forestry.maxRecords)
+  assert(edit.accepted,"replant history is full; settle existing debt before cutting more trees")
+  local kept={}
+  for _,i in ipairs(edit.keep) do kept[#kept+1]=records[i] end
   local record = {x = cell.x, y = cell.y, z = cell.z, species = species,
-    pass = pass, tick = tick, state = state, reason = reason, attempts = attempts, felled = felled}
+    pass = pass, tick = tick, state = state, reason = reason, attempts = attempts, felled = edit.felled}
   for k, v in pairs(extra or {}) do record[k] = v end
-  records[#records + 1] = record
-  while #records > forestry.maxRecords do
-    local drop
-    for i, r in ipairs(records) do
-      if not unpaid(r) and r.pass ~= pass then drop = i; break end
-    end
-    assert(drop,"replant history is full; settle existing debt before cutting more trees")
-    table.remove(records, drop)
-  end
-  memory.set("planted_trees", records)
+  kept[#kept+1]=record
+  memory.set("planted_trees",kept)
 end
 
 -- Payable saplings by item name. Blocked stumps waiting out a retry delay
@@ -3658,14 +3642,9 @@ function forestry.inspect(x, y, z, pass)
   if not ground.observed then return nil, "tree survey is unavailable" end
   if not ground.rooted then return nil, "trunk is not rooted in soil" end
   if ground.foreignLogs or ground.construction then return nil, "trunk adjoins built or foreign blocks" end
-  local locked,new=0,0
-  local recorded={}
-  for _,r in ipairs(forestry.records()) do
-    recorded[r.x..","..r.y..","..r.z]=true
-    if unpaid(r) or r.pass==pass then locked=locked+1 end
+  if not nativePlantingHistoryRoom(forestry.records(),cells,pass,forestry.maxRecords) then
+    return nil,"settle existing replant debt before cutting more trees"
   end
-  for _,c in ipairs(cells) do if not recorded[c.x..","..c.y..","..c.z] then new=new+1 end end
-  if locked+new>forestry.maxRecords then return nil,"settle existing replant debt before cutting more trees" end
   for _, c in ipairs(cells) do
     coroutine.yield()
     if site:get(c.x, y + 1, c.z) ~= name then return nil, "trunk is too short" end
@@ -3936,7 +3915,11 @@ function forestry.settle(pass, limit)
   local settled, attempted, reason = 0, 0, nil
   for _, r in ipairs(due) do
     if attempted >= (limit or 4) then break end
-    if countItem("^" .. forestry.sapling(r.species) .. "$") > 0 then
+    local available=forestry.availableSaplings(forestry.sapling(r.species))
+    local attempt=nativePlantingAttempt(available)
+    if attempt=="plantingUnavailable" then
+      reason="cannot verify ordinary saplings"
+    elseif attempt=="plantingReady" then
       attempted = attempted + 1
       local ok, why = payStump(r, pass or r.pass)
       if ok then settled = settled + 1 else reason = why end

@@ -242,6 +242,19 @@ do
   assert(nativeApproachSaplingSite(site,{x=-9,z=2.5},false,false))
   local carried={{item="oak_sapling",count=3},{item="mangrove_propagule",count=1},{item="wheat",count=12}}
   assert(nativeCarriedSaplings(carried)==4)
+  local stump = {x=8,y=64,z=3}
+  local history = {
+    {x=1,y=64,z=1,state='planted',pass='old',felled=4},
+    {x=2,y=64,z=1,state='owed',pass='old'},
+    {x=3,y=64,z=1,state='planted',pass='now'},
+    {x=8,y=64,z=3,state='blocked',pass='old',felled=17}}
+  local edit = nativeEditPlantingHistory(history,stump,'now',3)
+  assert(edit.accepted and edit.felled==17 and #edit.keep==2 and edit.keep[1]==2 and edit.keep[2]==3)
+  assert(not nativeEditPlantingHistory(history,stump,'now',2).accepted)
+  assert(nativePlantingHistoryRoom(history,{stump},'now',3))
+  assert(not nativePlantingHistoryRoom(history,{{x=9,y=64,z=3}},'now',3))
+  assert(nativePlantingAttempt(nil)=='plantingUnavailable')
+  assert(nativePlantingAttempt(0)=='plantingUnfunded' and nativePlantingAttempt(1)=='plantingReady')
   assert(not nativeSaplingsShort({oak_sapling=3},{mangrove_propagule=1},carried))
   assert(nativeSaplingsShort({oak_sapling=4},nil,carried))
 end
