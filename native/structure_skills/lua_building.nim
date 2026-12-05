@@ -357,13 +357,42 @@ proc luaSideAccessStances(L: PState): cint {.cdecl.} =
   L.pushRecord(positions)
   1
 
+proc workstationCell(L: PState, index: cint): Option[TerrainCell] =
+  if L.kind(index) == TTABLE:
+    let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+    if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
+
 proc luaWorkstationSites(L: PState): cint {.cdecl.} =
   ## Use the same floor and sight geometry for companion and client placements.
   let feet = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
-  let cells = L.readBox(1, 2).workstationSites(feet, L.toNumber(4))
+  var sites = WorkstationConstraints(preferred: L.workstationCell(5), excluded: L.workstationCell(6))
+  if L.kind(7) == TTABLE:
+    let bounds = L.readBounds(7)
+    sites.footprint = some(Footprint(x0: bounds.low.x, z0: bounds.low.z, x1: bounds.high.x, z1: bounds.high.z))
+  let cells = L.readBox(1, 2).workstationSites(feet, L.toNumber(4), sites)
   var positions: seq[BlockPosition]
   for (x, y, z) in cells: positions.add BlockPosition(x: x, y: y, z: z)
   L.pushRecord(positions)
+  1
+
+proc luaWorkstationOccupied(L: PState): cint {.cdecl.} =
+  let cell = L.surveyedCell(1)
+  if L.kind(2) == TTABLE:
+    var i = 1
+    while L.geti(2, i) == TTABLE:
+      let row = L.gettop()
+      let player = Feet(x: L.numberField(row, "x"), y: L.numberField(row, "y"), z: L.numberField(row, "z"))
+      L.pop()
+      if workstationOccupied(cell, player):
+        L.pushbool(true)
+        return 1
+      inc i
+    L.pop()
+  L.pushbool(false)
+  1
+
+proc luaLevelWorkstationStance(L: PState): cint {.cdecl.} =
+  L.pushbool(levelWorkstationStance(L.numberField(1, "y"), L.boolField(1, "grounded")))
   1
 
 proc registerBuilding*(L: PState) =
@@ -378,6 +407,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeFurniturePoint", luaFurniturePoint)
   L.register("nativeFurniturePlan", luaFurniturePlan)
   L.register("nativeWorkstationSites", luaWorkstationSites)
+  L.register("nativeWorkstationOccupied", luaWorkstationOccupied)
+  L.register("nativeLevelWorkstationStance", luaLevelWorkstationStance)
   L.register("nativeBuildingOverlap", luaOverlaps)
   L.register("nativeBuildingAnchor", luaBuildingAnchor)
   L.register("nativeRepeatsBuilding", luaRepeatsBuilding)

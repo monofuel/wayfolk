@@ -22,6 +22,22 @@ do
   assert(road[3].z==1 and road[4].x==-1 and road[4].y==65)
 end
 assert(#stances==1 and stances[1].x==-2 and stances[1].y==64 and stances[1].z==0)
+do
+  local feet={x=.5,y=64,z=.5,grounded=true}
+  local site={-3,63,-3,3,66,3}
+  local open={['2,63,0']='grass_block',['-2,63,0']='grass_block',['0,63,2']='grass_block'}
+  local west={x=-2,y=64,z=0}
+  local east={x=2,y=64,z=0}
+  local default=nativeWorkstationSites(site,open,feet,4.5)
+  assert(#default==3 and default[1].x==2)
+  local recovery=nativeWorkstationSites(site,open,feet,4.5,west)
+  assert(#recovery==3 and recovery[1].x==-2 and recovery[2].x==2)
+  local outside=nativeWorkstationSites(site,open,feet,4.5,west,east,{-2,63,-1,-1,70,1})
+  assert(#outside==1 and outside[1].z==2)
+  assert(nativeWorkstationOccupied(west,{{x=-1.25,y=65,z=.5}}))
+  assert(not nativeWorkstationOccupied(west,{{x=-1.25,y=66,z=.5}}))
+  assert(nativeLevelWorkstationStance(feet) and not nativeLevelWorkstationStance({y=64.5,grounded=true}))
+end
 assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false,false)=='oak_planks')
 assert(nativeFieldStationFloor('air','air','air','oak_planks',true,false)==nil)
 local slots={{item='crafting_table',slot=3,count=2,custom=false},

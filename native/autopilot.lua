@@ -755,18 +755,12 @@ station=function(r,item,depth)
     end
     if checked==nil then return nil,'the workstation placement receipt changed' end
   end
-  local site,cells=goalSkills.stationSites(me)
+  local site,cells=goalSkills.stationSites(me,pending)
   if not site then return nil,'the nearby workstation site is unavailable' end
   local selected,floor
   for _,cell in ipairs(cells) do
-    local old=pending and cell.x==pending.x and cell.y==pending.y and cell.z==pending.z
-    if (not selected or old) then
-      local observed=goalSkills.stationGround(cell,'air',false)
-      if observed then
-        selected,floor=cell,observed
-        if old then break end
-      end
-    end
+    floor=goalSkills.stationGround(cell,'air',false)
+    if floor then selected=cell;break end
   end
   if not selected then return nil,'no empty supported nearby site fits the '..crafting.label(item) end
   local slot,why=goalSkills.plainSlot(item)

@@ -3045,10 +3045,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
 end
 
 function goalSkills.stationGround(c,expected,naturalOnly)
-  if settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z}) then return nil end
-  for _,p in ipairs(players or {}) do
-    if (p.x-c.x-.5)^2+(p.z-c.z-.5)^2<1 and math.abs(p.y-c.y)<2 then return nil end
-  end
+  if settlement.protected({x0=c.x,x1=c.x,z0=c.z,z1=c.z}) or nativeWorkstationOccupied(c,players) then return nil end
   local block=inspectBlock(c.x,c.y,c.z)
   local above=inspectBlock(c.x,c.y+1,c.z)
   local floor=inspectBlock(c.x,c.y-1,c.z)
@@ -3058,11 +3055,11 @@ end
 
 local fieldStationGround=goalSkills.stationGround
 
-function goalSkills.stationSites(stand)
+function goalSkills.stationSites(stand,preferred,excluded,bounds)
   local x,y,z=math.floor(stand.x),math.floor(stand.y+.05),math.floor(stand.z)
   local site=Site.new()
   if not site:scan(x-3,y-1,z-3,x+3,y+2,z+3) then return nil end
-  return site,nativeWorkstationSites(site.bounds,site.cells,stand,REACH)
+  return site,nativeWorkstationSites(site.bounds,site.cells,stand,REACH,preferred,excluded,bounds)
 end
 
 function goalSkills.stationSupply(item,count,held,slot)
@@ -3073,14 +3070,13 @@ end
 
 local function findFieldStation(label,heldCell,bounds)
   local stand=goalPoint()
-  if not stand.grounded or math.abs(stand.y-math.floor(stand.y+.05))>.2 then
+  if not nativeLevelWorkstationStance(stand) then
     return nil,'a field '..label..' needs observed level ground'
   end
-  local site,cells=goalSkills.stationSites(stand)
+  local site,cells=goalSkills.stationSites(stand,nil,heldCell,bounds)
   if not site then return nil,'the field '..label..' surroundings are unavailable' end
   for _,cell in ipairs(cells) do
-    local footprint=bounds and cell.x>=bounds[1] and cell.x<=bounds[4] and cell.z>=bounds[3] and cell.z<=bounds[6]
-    local floor=not footprint and not sameTableCell(heldCell,cell) and fieldStationGround(cell)
+    local floor=fieldStationGround(cell)
     if floor then
       return {cell=cell,floor=floor,stand=stand}
     end
