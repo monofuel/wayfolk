@@ -19,6 +19,9 @@ type
     ids*: seq[string]
     group*: Option[string]
 
+  CapacityObservation* = enum
+    capacityKeep, capacityRecord, capacityClear
+
   RankedWorksite = tuple[id: string, priority: int, distance: int64]
 
 proc active(site: StorageWorksite): bool =
@@ -54,6 +57,13 @@ proc mayLink*(network: StorageNetwork, origin, target: string): bool =
   ## A checked physical placement can attach the category to an existing overflow site.
   origin != "unhoused" and origin != target and origin in network.byId and
     target in network.byId and network.byId[target].overflowSite
+
+proc capacityObservation*(full: Option[bool], pending, samePool: bool): CapacityObservation =
+  ## Retain the original observed pressure until that worksite has capacity.
+  if full.isSome:
+    if full.get() and not pending: return capacityRecord
+    if not full.get() and pending and samePool: return capacityClear
+  capacityKeep
 
 proc expansionOrder*(network: StorageNetwork, source: Option[tuple[x, z: int]],
     nearX, nearZ: int): StorageExpansionOrder =

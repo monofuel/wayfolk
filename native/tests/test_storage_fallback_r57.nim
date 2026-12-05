@@ -23,7 +23,6 @@ memory.set('storage_expansion',nil);memory.set('storage_expansion_unresolved',ni
 memory.set('storage_expansion_blocked',nil)
 memory.set('settlement',{schema=1,buildings={home={footprint={x0=0,x1=5,z0=0,z1=5}},remote={footprint={x0=40,x1=45,z0=0,z1=5}}},roads={}})
 A={x=1,y=64,z=1};B={x=3,y=64,z=1};C={x=41,y=64,z=1}
-memory.set('storage',{food={A,B}})
 loaded={A,B}
 storage.capacityObserved=nil
 inventory={{item='wheat',count=8,slot=0},{item='diamond',count=2,slot=1,customName='kept'}}
@@ -41,8 +40,15 @@ end
 countItem=function(pattern) if ('wheat'):match(pattern) then return carried end; return 0 end
 approachContainer=function(x) visits[#visits+1]=x; return true end
 jobs.checkpoint=function() end
-full=function() local items={};for i=1,27 do items[i]={item='wheat',count=64,slot=i-1} end;return {block='chest',containerSlots=27,items=items} end
-spare=function() return {block='chest',containerSlots=27,items={{item='wheat',count=stored,slot=0}}} end
+full=function()
+ local items={}
+ for i=1,27 do items[i]={item='wheat',count=64,slot=i-1,maxCount=64,custom=false} end
+ return {block='chest',containerSlots=27,items=items}
+end
+spare=function()
+ local items=stored>0 and {{item='wheat',count=stored,slot=0,maxCount=64,custom=false}} or {}
+ return {block='chest',containerSlots=27,items=items}
+end
 inspectBlock=function(x) inspections=inspections+1;if unavailable then return nil,'unobserved' end;return x==B.x and (capacityB>0 and spare() or full()) or full() end
 interactBlock=function(kind,x,y,z,args)
  assert(kind=='transfer' and args.direction=='deposit' and args.item=='wheat')
@@ -64,7 +70,7 @@ proc scenario(name,prepare,run,check:string) =
   doAssert lua("return inventory[2].count==2 and inventory[2].customName=='kept' and memory.get('other_receipt').id==78 and memory.get('other_receipt').status=='parked' and memory.get('__transfer')==nil")=="true",name&": isolation/custody changed"
   echo "PASS ",name
 scenario("unhoused sentinel is not proven locality",
-  "memory.set('settlement',{schema=1,buildings={},roads={}});B={x=41,y=64,z=1};loaded={A,B};memory.set('storage',{food={A,B}})",
+  "memory.set('settlement',{schema=1,buildings={},roads={}});B={x=41,y=64,z=1};loaded={A,B}",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food','unknown-location sentinel hid full source pressure')")
 if paramCount()>0 and paramStr(1)=="--unknown-only":
@@ -73,7 +79,7 @@ if paramCount()>0 and paramStr(1)=="--unknown-only":
 scenario("same-home fallback","","assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and #visits==2 and visits[1]==1 and visits[2]==3);assert(not storage.pendingCategory(),'successful local fallback retained urgent capacity work')")
 scenario("owned-receipt fallback and unknown remote",
-  "memory.set('storage',{food={A,B,C}})",
+  "loaded={A,B,C};local read=inspectBlock;inspectBlock=function(x,...) if x==C.x then return nil,'unobserved' end;return read(x,...) end",
   "assert(jobs.transfer('capacity_fixture',A,'wheat','deposit',8)==0);assert(jobs.transfer('capacity_fixture',B,'wheat','deposit',8)==8)",
   "assert(memory.get('fixture_receipt').stored==8 and carried+stored==8);assert(not storage.pendingCategory(),'unknown remote masked known local room')")
 scenario("different-building fallback retains source pressure",
@@ -86,14 +92,14 @@ scenario("genuine full local group remains pending","capacityB=0",
 scenario("partial deposit fills fallback","capacityB=3",
   "assert(jobs.transfer('capacity_fixture',A,'wheat','deposit',8)==0);assert(jobs.transfer('capacity_fixture',B,'wheat','deposit',8)==3)",
   "assert(carried==5 and stored==3 and memory.get('fixture_receipt').stored==3 and storage.pendingCategory()=='food')")
-scenario("incomplete observation remains pending","unavailable=true",
+scenario("incomplete observation retains known pressure","storage.observeCapacity('food',A,full());unavailable=true",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food')")
 scenario("known-full other building remains pending",
-  "loaded={A,B,C};memory.set('storage',{food={A,B,C}});storage.observeCapacity('food',C,full())",
+  "loaded={A,B,C};storage.observeCapacity('food',C,full())",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and storage.pendingCategory()=='food' and memory.get('storage_capacity_sources').food.x==41)")
-scenario("ordinary success needs no new capacity observation","loaded={B};memory.set('storage',{food={B}})",
+scenario("ordinary success needs no new capacity observation","loaded={B}",
   "assert(storage.put('food','^wheat$',8))",
   "assert(carried==0 and stored==8 and inspections==0 and not storage.pendingCategory())")
 policy.shutdown()

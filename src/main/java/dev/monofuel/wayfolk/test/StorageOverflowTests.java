@@ -92,6 +92,66 @@ public class StorageOverflowTests {
         });
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 1200, batch = "independent_capacity_pressure")
+    public static void aLocalFallbackPreservesTheEarlierFullWorksite(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        house(h, 1, 5);
+        house(h, 9, 13);
+        BlockPos first = new BlockPos(2, 1, 2), spare = new BlockPos(4, 1, 2), earlier = new BlockPos(10, 1, 2);
+        h.setBlock(first, Blocks.CHEST);
+        h.setBlock(spare, Blocks.CHEST);
+        h.setBlock(earlier, Blocks.CHEST);
+        var local = (Container) h.getBlockEntity(first);
+        var annex = (Container) h.getBlockEntity(earlier);
+        for (int i = 0; i < local.getContainerSize(); i++) {
+            local.setItem(i, new ItemStack(Items.WHEAT, 64));
+            annex.setItem(i, new ItemStack(Items.WHEAT, 64));
+        }
+        var localBefore = items(local);
+        var annexBefore = items(annex);
+        var base = h.absolutePos(BlockPos.ZERO);
+        String code = """
+            jobs.register('worksite_pressure',function()
+              local first,spare,earlier=%s,%s,%s
+              memory.set('settlement',{schema=1,buildings={home={footprint={x0=%d,x1=%d,z0=%d,z1=%d}},
+                annex={footprint={x0=%d,x1=%d,z0=%d,z1=%d}}},roads={}})
+              storage.requestCapacity(earlier,'wheat')
+              assert((memory.get('storage_capacity_sources') or {}).food.x==earlier.x)
+              assert(storage.transfer(first,'wheat','deposit',8,nil,1,true)==0)
+              assert(storage.transfer(spare,'wheat','deposit',8,nil,1,true)==8)
+              return true
+            end)
+            update=function()
+              if not memory.get('pressure_started') then memory.set('pressure_started',true);jobs.start('worksite_pressure') end
+              tasks.step()
+            end
+            on_task_done=function(_,ok,why) memory.set('pressure_result',ok and 'complete' or tostring(why)) end
+            """.formatted(pos(h.absolutePos(first)), pos(h.absolutePos(spare)), pos(h.absolutePos(earlier)),
+                base.getX() + 1, base.getX() + 5, base.getZ() + 1, base.getZ() + 5,
+                base.getX() + 9, base.getX() + 13, base.getZ() + 1, base.getZ() + 5);
+        String name = WayfolkTests.spawn(h, new BlockPos(3, 1, 4), code);
+        var folk = Folks.get(name);
+        folk.getInventory().setItem(1, new ItemStack(Items.WHEAT, 8));
+        var named = new ItemStack(Items.WHEAT, 2);
+        named.setHoverName(Component.literal("Keep named wheat"));
+        folk.getInventory().setItem(2, named);
+        h.onEachTick(() -> {
+            String result = lua(name, "memory.get('pressure_result')");
+            if (result.equals("nil") || result.equals("error: no snapshot yet")) return;
+            h.assertTrue(result.equals("complete"), "ordinary fallback failed: " + result);
+            h.assertTrue(WayfolkTests.stored(h, spare, Items.WHEAT) == 8 && count(name, Items.WHEAT, false) == 0
+                && ItemStack.matches(folk.getInventory().getItem(2), named)
+                && items(local).equals(localBefore) && items(annex).equals(annexBefore),
+                "the real transfer changed the other chests or lost wheat");
+            h.assertTrue("true".equals(lua(name, "local source=(memory.get('storage_capacity_sources') or {}).food;"
+                + "return source and source.x==" + h.absolutePos(earlier).getX()
+                + " and storage.pendingCategory()=='food' and memory.get('storage_expansion')==nil")),
+                "a local fallback erased the other worksite's observed full chest");
+            Folks.despawn(h.getLevel().getServer(), name);
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty16", timeoutTicks=1200)
     public static void ordinaryDepositSkipsChestWithOnlyNamedMergeRoom(GameTestHelper h) {
         ordinaryDeposit(h, false);

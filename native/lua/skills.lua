@@ -1363,7 +1363,9 @@ function storage.requestCapacity(target,item)
   local category=item and storage.category(item)
   if not category then return end
   local seen=inspectBlock(target.x,target.y,target.z)
-  if nativeOrdinaryChestRoom(seen,item)==false then recordCapacity(category,target,item) end
+  local source=(memory.get("storage_capacity_sources") or {})[category]
+  local full=nativeOrdinaryChestRoom(seen,item)==false
+  if nativeStorageCapacityObservation(full,source,false)=="capacityRecord" then recordCapacity(category,target,item) end
 end
 
 function storage.afterDeposit(target,moved,item)
@@ -1376,7 +1378,8 @@ function storage.afterDeposit(target,moved,item)
   if group and group~="unhoused" and needed[category] and group==storage.capacityPool(category,target) then
     local seen=inspectBlock(target.x,target.y,target.z)
     local room=nativeOrdinaryChestRoom(seen,source.item or item)
-    if room==true then storage.clearCapacity(category) end
+    local full=room~=nil and not room
+    if room~=nil and nativeStorageCapacityObservation(full,source,true)=="capacityClear" then storage.clearCapacity(category) end
   end
 end
 
@@ -1428,11 +1431,10 @@ end
 function storage.observeCapacity(category,chest,seen)
   local source=(memory.get("storage_capacity_sources") or {})[category]
   local full=storage.capacityFull(category,seen,source and source.item)
-  if full==nil then return end
-  if full and not source then recordCapacity(category,chest)
-  elseif not full and source and storage.capacityPool(category,source)==storage.capacityPool(category,chest) then
-    storage.clearCapacity(category)
-  end
+  local same=full==false and source and storage.capacityPool(category,source)==storage.capacityPool(category,chest)
+  local action=nativeStorageCapacityObservation(full,source,same)
+  if action=="capacityRecord" then recordCapacity(category,chest)
+  elseif action=="capacityClear" then storage.clearCapacity(category) end
 end
 
 -- The category storage.expand should work on next: the active expansion,
