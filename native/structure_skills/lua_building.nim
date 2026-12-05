@@ -6,8 +6,8 @@ import
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
   ../observations/queries,
-  ./[blueprint, building, furniture, lua_plan, lua_portals, lua_wide_roads, placement, road_materials, survey,
-    workstation_site]
+  ./[blueprint, building, furniture, lua_plan, lua_portals, lua_protection, lua_wide_roads, placement, road_materials,
+    survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -35,11 +35,7 @@ proc luaDoorInward(L: PState): cint {.cdecl.} =
 
 proc luaOverlaps(L: PState): cint {.cdecl.} =
   ## Compare two retained structures using the original requested margin.
-  proc bounds(index: cint): HorizontalBounds =
-    ## Preserve fractional protection queries independently of integer building plans.
-    HorizontalBounds(x0: L.numberField(index, "x0"), x1: L.numberField(index, "x1"),
-      z0: L.numberField(index, "z0"), z1: L.numberField(index, "z1"))
-  L.pushbool(overlaps(bounds(1), bounds(2), L.toNumber(3)))
+  L.pushbool(overlaps(L.horizontalBounds(1), L.horizontalBounds(2), L.toNumber(3)))
   1
 
 proc luaShellCells(L: PState): cint {.cdecl.} =
@@ -284,6 +280,7 @@ proc luaWorkstationSites(L: PState): cint {.cdecl.} =
 proc registerBuilding*(L: PState) =
   ## Expose building geometry without moving or placing from the native planner.
   L.registerWideRoads()
+  L.registerProtection()
   L.registerPortals()
   L.register("nativeHousePlan", luaHousePlan)
   L.register("nativeHouseInside", luaInside)

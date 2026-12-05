@@ -1,0 +1,164 @@
+## Read settlement facts and expose the same protection rules to both surveys.
+
+import
+  std/options,
+  ../[lua53, lua_fields, lua_values],
+  ./[building, protection, road_records]
+
+proc horizontalBounds*(L: PState, index: cint): HorizontalBounds =
+  ## Preserve fractional requests; the road lookup decides whether it covers them.
+  HorizontalBounds(x0: L.numberField(index, "x0"), x1: L.numberField(index, "x1"),
+    z0: L.numberField(index, "z0"), z1: L.numberField(index, "z1"))
+
+iterator buildingFootprints(L: PState, index: cint, exceptId: Option[string]): HorizontalBounds =
+  ## Read each planned footprint, skipping only the named building being worked on.
+  L.pushnil()
+  while L.next(index) != 0:
+    if exceptId.isNone or L.kind(-2) != TSTRING or L.toString(-2) != exceptId.get():
+      if L.getfield(-1, "footprint") != TTABLE:
+        raise newException(LuaError, "building has no footprint")
+      let area = L.horizontalBounds(L.absIndex(-1))
+      L.pop()
+      yield area
+    L.pop()
+
+proc readRoad(L: PState, index: cint): seq[SavedRoadTile] =
+  ## Share the retained geometry format with normal construction and repair.
+  readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"),
+    L.textField(index, "retained")], L.optionalTextField(index, "block"))
+
+proc sawFields(L: PState, index: cint, plan: HorizontalBounds, margin: int): bool =
+  ## Compare directly with the observed field footprints.
+  if L.kind(index) != TTABLE: return false
+  var row = 1
+  while L.geti(index, row) == TTABLE:
+    let hit = plan.overlaps(L.horizontalBounds(L.absIndex(-1)), margin.float)
+    L.pop()
+    if hit: return true
+    inc row
+  L.pop()
+
+proc sawCane(L: PState, index: cint, plan: HorizontalBounds, margin: int): bool =
+  ## Cane records columns rather than rectangular fields.
+  if L.kind(index) != TTABLE: return false
+  var row = 1
+  while L.geti(index, row) == TTABLE:
+    let cell = L.absIndex(-1)
+    let hit = plan.containsColumn(L.numberField(cell, "x"), L.numberField(cell, "z"), margin)
+    L.pop()
+    if hit: return true
+    inc row
+  L.pop()
+
+proc sawRoads(L: PState, index: cint, plan: HorizontalBounds, margin: int): bool =
+  ## Compare saved tiles where a bounded survey lookup cannot answer.
+  L.pushnil()
+  while L.next(index) != 0:
+    for tile in L.readRoad(L.absIndex(-1)):
+      if plan.containsColumn(tile.x.float, tile.z.float, margin):
+        L.pop(2)
+        return true
+    L.pop()
+
+proc sawCachedRoads(L: PState, index: cint, plan: HorizontalBounds, margin: int): bool =
+  ## Check only columns in the actual footprint against the sparse per-survey index.
+  for x in plan.x0.int - margin .. plan.x1.int + margin:
+    if L.geti(index, x) == TTABLE:
+      let column = L.absIndex(-1)
+      for z in plan.z0.int - margin .. plan.z1.int + margin:
+        let found = L.geti(column, z) == TBOOLEAN and L.toBool(-1)
+        L.pop()
+        if found:
+          L.pop()
+          return true
+    L.pop()
+
+proc readExcept(L: PState, index: cint): Option[string] =
+  ## Distinguish repairs of a named building from surveys for new work.
+  if L.toBool(index): some(L.toString(index)) else: none(string)
+
+proc luaProtectedSite(L: PState): cint {.cdecl.} =
+  ## Decide whether new work or repair intersects the current saved features.
+  let
+    plan = L.horizontalBounds(1)
+    exceptId = L.readExcept(4)
+    purpose = if exceptId.isSome: workAtExistingSite else: newWork
+  for area in L.buildingFootprints(2, exceptId):
+    if plan.overlaps(area, purpose.margin(buildingGround).float):
+      L.pushbool(true)
+      return 1
+  L.pushbool(L.sawRoads(3, plan, purpose.margin(roadGround)) or
+    L.sawCane(5, plan, purpose.margin(caneGround)) or
+    L.sawFields(6, plan, purpose.margin(farmGround)))
+  1
+
+proc luaProtectionFootprints(L: PState): cint {.cdecl.} =
+  ## Keep just the building geometry required for repeated queries during a survey.
+  var footprints: seq[HorizontalBounds]
+  for area in L.buildingFootprints(1, L.readExcept(2)): footprints.add area
+  L.pushRecord(footprints)
+  1
+
+proc luaIndexProtectedRoad(L: PState): cint {.cdecl.} =
+  ## Fill the sparse lookup for one observed road; Lua owns cooperative scheduling.
+  let
+    bounded = L.kind(2) == TTABLE
+    bounds = if bounded: L.horizontalBounds(2) else: HorizontalBounds()
+    purpose = if L.readExcept(3).isSome: workAtExistingSite else: newWork
+    tiles = L.readRoad(4)
+  for tile in tiles:
+    if bounded and not bounds.containsColumn(tile.x.float, tile.z.float, purpose.margin(roadGround)): continue
+    if L.geti(1, tile.x) != TTABLE:
+      L.pop()
+      L.createtable(0, 0)
+      L.pushvalue(-1)
+      L.seti(1, tile.x)
+    L.pushbool(true)
+    L.seti(-2, tile.z)
+    L.pop()
+  L.pushinteger(tiles.len)
+  1
+
+proc luaProtectedBySurvey(L: PState): cint {.cdecl.} =
+  ## Ask for current saved features when the cached geometry does not cover the query.
+  let plan = L.horizontalBounds(2)
+  if not plan.wholeColumns() or
+      (L.getfield(1, "bounds") == TTABLE and not L.horizontalBounds(L.absIndex(-1)).covers(plan)):
+    L.pushnil()
+    return 1
+  L.pop()
+  discard L.getfield(1, "except")
+  let purpose = if L.readExcept(L.absIndex(-1)).isSome: workAtExistingSite else: newWork
+  L.pop()
+  discard L.getfield(1, "buildings")
+  discard L.getfield(1, "roads")
+  discard L.getfield(1, "cane")
+  discard L.getfield(1, "farms")
+  let fields = L.absIndex(-1)
+  L.pushbool(L.sawFields(fields - 3, plan, purpose.margin(buildingGround)) or
+    L.sawCachedRoads(fields - 2, plan, purpose.margin(roadGround)) or
+    L.sawCane(fields - 1, plan, purpose.margin(caneGround)) or
+    L.sawFields(fields, plan, purpose.margin(farmGround)))
+  1
+
+proc luaRoadWideningProtected(L: PState): cint {.cdecl.} =
+  ## Preserve exact buildings and crops; widening can reuse other observed road tiles.
+  let
+    plan = L.horizontalBounds(1)
+    purpose = widenRoad
+  for area in L.buildingFootprints(2, none(string)):
+    if plan.overlaps(area, purpose.margin(buildingGround).float):
+      L.pushbool(true)
+      return 1
+  L.pushbool(L.sawCane(3, plan, purpose.margin(caneGround)) or
+    L.sawFields(4, plan, purpose.margin(farmGround)) or
+    (L.kind(5) == TTABLE and plan.overlaps(L.horizontalBounds(5), purpose.margin(farmGround).float)))
+  1
+
+proc registerProtection*(L: PState) =
+  ## Bind pure geometry independently of digging, placing, and walking.
+  L.register("nativeProtectedSite", luaProtectedSite)
+  L.register("nativeProtectionFootprints", luaProtectionFootprints)
+  L.register("nativeIndexProtectedRoad", luaIndexProtectedRoad)
+  L.register("nativeProtectedBySurvey", luaProtectedBySurvey)
+  L.register("nativeRoadWideningProtected", luaRoadWideningProtected)

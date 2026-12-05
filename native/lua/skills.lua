@@ -3881,61 +3881,33 @@ function survival.guard()
   survival.active=false
 end
 
--- This transient protection helper stays with the mining skills: build.lua is
--- already close to its existing source-size limit. The normal build chunk
--- subsequently fills the same settlement table; no extra module is loaded.
 settlement=settlement or {}
 local PROTECTION_ROWS_PER_YIELD=96
-local function protectionOverlap(a,b,margin)
-  return a.x0<=b.x1+margin and a.x1>=b.x0-margin and a.z0<=b.z1+margin and a.z1>=b.z0-margin
-end
 -- A transient per-survey lookup. Decode each road once, preserving the
 -- inherited building/road/cane/farm margins and except semantics. Plain data
 -- only; never persist it. Refresh when beginning another survey or operation.
 function settlement.protection(registry,except,bounds)
   registry=registry or settlement.get()
-  local lookup={kind="protection",registry=registry,except=except,margin=except and 0 or 1,
-    bounds=bounds,buildings={},roads={},cane={},farms={}}
-  for id,entry in pairs(registry.buildings) do
-    if id~=except then lookup.buildings[#lookup.buildings+1]=assert(entry.footprint,"building has no footprint") end
-  end
-  local m,rows=lookup.margin,0
+  local lookup={kind="protection",registry=registry,except=except,bounds=bounds,
+    buildings=nativeProtectionFootprints(registry.buildings,except),roads={}}
+  local rows=0
   for _,road in pairs(registry.roads) do
-    for _,node in ipairs(assert(nativeRoadTiles(road.block,road.route,road.shoulder,road.retained))) do
-      local x,z=node.x,node.z
-      if not bounds or (x>=bounds.x0-m and x<=bounds.x1+m and z>=bounds.z0-m and z<=bounds.z1+m) then
-        local column=lookup.roads[x]
-        if not column then column={};lookup.roads[x]=column end
-        column[z]=true
-      end
-      rows=rows+1
-      if rows%PROTECTION_ROWS_PER_YIELD==0 and coroutine.isyieldable() then coroutine.yield() end
+    rows=rows+nativeIndexProtectedRoad(lookup.roads,bounds,except,road)
+    while rows>=PROTECTION_ROWS_PER_YIELD do
+      rows=rows-PROTECTION_ROWS_PER_YIELD
+      if coroutine.isyieldable() then coroutine.yield() end
     end
   end
   local cane=memory.get("sugar_cane_patch")
-  for _,cell in ipairs(cane and cane.cells or {}) do lookup.cane[#lookup.cane+1]={x=cell.x,z=cell.z} end
-  for _,farm in ipairs(farmPlots()) do lookup.farms[#lookup.farms+1]=farm end
+  lookup.cane=cane and cane.cells
+  lookup.farms=farmPlots()
   return lookup
 end
 
 function settlement.protectedBy(lookup,plan)
-  local b=lookup.bounds
-  if (b and (plan.x0<b.x0 or plan.x1>b.x1 or plan.z0<b.z0 or plan.z1>b.z1)) or
-      math.floor(plan.x0)~=plan.x0 or math.floor(plan.x1)~=plan.x1 or
-      math.floor(plan.z0)~=plan.z0 or math.floor(plan.z1)~=plan.z1 then
-    return settlement.protected(plan,lookup.except,lookup.registry)
-  end
-  for _,footprint in ipairs(lookup.buildings) do if protectionOverlap(plan,footprint,2) then return true end end
-  local m,roads=lookup.margin,lookup.roads
-  for x=plan.x0-m,plan.x1+m do
-    local column=roads[x]
-    if column then for z=plan.z0-m,plan.z1+m do if column[z] then return true end end end
-  end
-  for _,cell in ipairs(lookup.cane) do
-    if cell.x>=plan.x0-1 and cell.x<=plan.x1+1 and cell.z>=plan.z0-1 and cell.z<=plan.z1+1 then return true end
-  end
-  for _,farm in ipairs(lookup.farms) do if protectionOverlap(plan,farm,2) then return true end end
-  return false
+  local hit=nativeProtectedBySurvey(lookup,plan)
+  if hit~=nil then return hit end
+  return settlement.protected(plan,lookup.except,lookup.registry)
 end
 
 local MINING_NEIGHBORS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}

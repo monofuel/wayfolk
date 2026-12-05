@@ -1477,26 +1477,10 @@ local function saveBuilding(entry)
   memory.set("settlement", value)
 end
 
-local overlaps=nativeBuildingOverlap
-
 function settlement.protected(plan, except, registry)
   registry = registry or settlement.get()
-  for id, entry in pairs(registry.buildings) do
-    if id ~= except and overlaps(plan, entry.footprint, 2) then return true end
-  end
-  for _, road in pairs(registry.roads) do
-    local margin = except and 0 or 1
-    for _,node in ipairs(roadNodes(road)) do
-      local x,z=node.x,node.z
-      if x >= plan.x0 - margin and x <= plan.x1 + margin and z >= plan.z0 - margin and z <= plan.z1 + margin then return true end
-    end
-  end
   local cane=memory.get("sugar_cane_patch")
-  for _,cell in ipairs(cane and cane.cells or {}) do
-    if cell.x>=plan.x0-1 and cell.x<=plan.x1+1 and cell.z>=plan.z0-1 and cell.z<=plan.z1+1 then return true end
-  end
-  for _,farm in ipairs(farmPlots()) do if overlaps(plan,farm,2) then return true end end
-  return false
+  return nativeProtectedSite(plan,registry.buildings,registry.roads,except,cane and cane.cells,farmPlots())
 end
 
 local naturalFloor=nativeNaturalBuildingFloor
@@ -2225,19 +2209,9 @@ end
 
 local function roadProtected(x, z, protection)
   protection = protection or {buildings = settlement.get().buildings, farm = memory.get("farm")}
-  for _, building in pairs(protection.buildings) do
-    local p = building.footprint
-    if x >= p.x0 and x <= p.x1 and z >= p.z0 and z <= p.z1 then return true end
-  end
   local cane=memory.get("sugar_cane_patch")
-  for _,cell in ipairs(cane and cane.cells or {}) do
-    if cell.x==x and cell.z==z then return true end
-  end
-  local farm = protection.farm
-  for _,plot in ipairs(memory.get("farm_plots") or {}) do
-    if x>=plot.x0 and x<=plot.x1 and z>=plot.z0 and z<=plot.z1 then return true end
-  end
-  return farm and x >= farm.x0 and x <= farm.x1 and z >= farm.z0 and z <= farm.z1
+  return nativeRoadWideningProtected({x0=x,x1=x,z0=z,z1=z},protection.buildings,cane and cane.cells,
+    memory.get("farm_plots"),protection.farm)
 end
 
 local function saveRoad(road)
@@ -3591,7 +3565,7 @@ local function farmClaims(exceptPlot)
       if plot.id~=exceptPlot and x>=plot.x0 and x<=plot.x1 and z>=plot.z0 and z<=plot.z1 then return true end
     end
     for _,building in pairs(value.buildings) do
-      if overlaps({x0=x,x1=x,z0=z,z1=z},building.footprint,1) then return true end
+      if nativeBuildingOverlap({x0=x,x1=x,z0=z,z1=z},building.footprint,1) then return true end
     end
     return false
   end

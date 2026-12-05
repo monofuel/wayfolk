@@ -25,6 +25,13 @@ assert(nodes[2].block=='spruce_slab' and nodes[2].double==nil)
 assert(nodes[3].x==-7 and nodes[3].block=='oak_slab' and nodes[3].double==nil)
 assert(nodes[4].x==nodes[1].x and nodes[4].double==true)
 assert(nativeRoadTiles(nil,'1,2,3')==nil and nativeRoadTiles('oak_slab','1,2,3!')==nil)
+local buildings={home={footprint={x0=0,x1=3,z0=0,z1=3}}}
+local function at(x,z) return {x0=x,x1=x,z0=z,z1=z} end
+assert(nativeRoadWideningProtected(at(3,3),buildings))
+assert(not nativeRoadWideningProtected(at(4,3),buildings))
+assert(nativeRoadWideningProtected(at(4,3),buildings,{{x=4,z=3}}))
+assert(nativeRoadWideningProtected(at(5,3),buildings,nil,{at(5,3)}))
+assert(nativeRoadWideningProtected(at(6,3),buildings,nil,nil,at(6,3)))
 return #nativeRoadTiles('oak_slab')==0
 """) == "true"
 doAssert evalLua("Probe", """
