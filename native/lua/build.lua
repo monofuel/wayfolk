@@ -370,13 +370,6 @@ local function scanSite(site, plan)
     plan.x1 + 2, plan.floorY + plan.height + 4, plan.z1 + 2)
 end
 
--- Is this one of the blocks we keep (things already in the house)?
-local function keeper(name)
-  return name:find("chest", 1, true) or name == "crafting_table" or
-    name:find("furnace", 1, true) or name:find("_planks", 1, true) or
-    name:find("_door", 1, true)
-end
-
 -- Yielding: clear the footprint and a 2-block margin: whole trees, leaves,
 -- plants, and any lumps inside the house. False if something
 -- couldn't be cleared.
@@ -384,58 +377,28 @@ function clearSite(site, plan)
   local unclearable = {}
   for _ = 1, 30 do
     if not scanSite(site, plan) then return false end
-    local logs, todo = {}, {}
-    for key, name in pairs(site.cells) do
-      local x, y, z = key:match("(-?%d+),(-?%d+),(-?%d+)")
-      x, y, z = tonumber(x), tonumber(y), tonumber(z)
-      if y > plan.floorY and name ~= "snow" and not unclearable[key] then
-        if name:match("_log$") then
-          local col = x .. "," .. z
-          if not logs[col] or logs[col].y > y then logs[col] = {x = x, y = y, z = z} end
-        elseif clearable(name) and name ~= "grass_block" and y <= plan.floorY + plan.height + 2 then
-          todo[#todo + 1] = {x = x, y = y, z = z, block = name}
-        elseif x >= plan.x0 and x <= plan.x1 and z >= plan.z0 and z <= plan.z1 and
-            y <= plan.floorY + plan.height + 1 and not keeper(name) then
-          todo[#todo + 1] = {x = x, y = y, z = z, block = name}
-        end
+    local nextWork=nativeSiteClearance(plan,site.cells,unclearable,me)
+    local candidate=nextWork.tree
+    if candidate then
+      local treeSite=Site.new()
+      local x,y,z=candidate.x,candidate.y,candidate.z
+      local observed=treeSite:scan(x-3,y-3,z-3,x+4,y+32,z+4)
+      local tree=observed and nativeSiteClearanceTree(candidate,treeSite.bounds,treeSite.cells)
+      if tree then status("clearing a tree off the house site") end
+      if not tree or chopTree(tree.x,tree.y,tree.z,tree)==0 then
+        unclearable[candidate.key]=true
+        log("clearSite: existing log or unreachable tree at " .. x .. " " .. y .. " " .. z)
       end
-    end
-    local tree = nil
-    for _, l in pairs(logs) do
-      if not tree or distanceTo(l.x + 0.5, l.z + 0.5) < distanceTo(tree.x + 0.5, tree.z + 0.5) then
-        tree = l
-      end
-    end
-    if tree then
-      status("clearing a tree off the house site")
-      if chopTree(tree.x, tree.y, tree.z) == 0 then
-        unclearable[tree.x .. "," .. tree.y .. "," .. tree.z] = true
-        log("clearSite: can't chop the tree at " .. tree.x .. " " .. tree.z)
-      end
-    elseif #todo == 0 then
-      for k in pairs(unclearable) do
-        local x, _, z = k:match("(-?%d+),(-?%d+),(-?%d+)")
-        x, z = tonumber(x), tonumber(z)
-        if x >= plan.x0 and x <= plan.x1 and z >= plan.z0 and z <= plan.z1 then return false end
-      end
-      return true
+    elseif #nextWork.work==0 then
+      return not nextWork.blocked
     else
       status("clearing the house site")
-      table.sort(todo, function(a, b)
-        local da, db = distanceTo(a.x + 0.5, a.z + 0.5), distanceTo(b.x + 0.5, b.z + 0.5)
-        if math.abs(da - db) > 0.5 then return da < db end
-        return a.y > b.y
-      end)
-      local cleared = 0
-      for i = 1, math.min(#todo, 12) do
-        local b = todo[i]
+      for _,b in ipairs(nextWork.work) do
         if distanceTo(b.x + 0.5, b.z + 0.5) > 3 then
           goTo(b.x + 0.5, b.z + 0.5, 2.5, 200)
         end
-        if mineAt(b.x, b.y, b.z, 200, b.block) then
-          cleared = cleared + 1
-        else
-          unclearable[b.x .. "," .. b.y .. "," .. b.z] = true
+        if not mineAt(b.x,b.y,b.z,200,b.blockName) then
+          unclearable[b.key]=true
           if b.x >= plan.x0 and b.x <= plan.x1 and b.z >= plan.z0 and b.z <= plan.z1 then
             log("clearSite: can't clear " .. b.x .. " " .. b.y .. " " .. b.z)
           end

@@ -2,11 +2,12 @@
 
 import
   std/[options, sets, strformat, tables],
-  ../[lua53, lua_fields, structure_skills, terrain_skills],
+  ../[lua53, lua_fields, structure_skills, terrain_skills, tree_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
   ../observations/queries,
-  ./[blueprint, building, furniture, lua_plan, lua_portals, lua_protection, lua_wide_roads, placement, road_materials,
+  ../tree_skills/ground,
+  ./[blueprint, building, clearance, furniture, lua_plan, lua_portals, lua_protection, lua_wide_roads, placement, road_materials,
     survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
@@ -83,6 +84,23 @@ proc luaShellStands(L: PState): cint {.cdecl.} =
 proc luaMissingShellBlocks(L: PState): cint {.cdecl.} =
   ## Count the real unfilled blocks of the chosen shell.
   L.pushinteger(missingShellBlocks(ObservedBox(blocks: L.readSparseCells(2)), L.plan(1)))
+  1
+
+proc luaSiteClearance(L: PState): cint {.cdecl.} =
+  ## Plan this pass using only the actual site survey and prior failed cells.
+  var skipped: HashSet[string]
+  L.pushnil()
+  while L.next(3) != 0:
+    if L.toBool(-1): skipped.incl L.toString(-2)
+    L.pop()
+  let actor = Feet(x: L.numberField(4, "x"), y: L.numberField(4, "y"), z: L.numberField(4, "z"))
+  L.pushRecord(siteClearance(L.plan(1), L.readSparseCells(2), skipped, actor))
+  1
+
+proc luaSiteClearanceTree(L: PState): cint {.cdecl.} =
+  ## Resolve the chosen log against the current trunk, canopy and surrounding ground.
+  let seed = TreeCell(x: L.intField(1, "x").get(), y: L.intField(1, "y").get(), z: L.intField(1, "z").get())
+  L.pushRecord(rootedTree(seed, L.readBox(2, 3)))
   1
 
 proc luaNaturalFloor(L: PState): cint {.cdecl.} =
@@ -346,6 +364,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)
+  L.register("nativeSiteClearance", luaSiteClearance)
+  L.register("nativeSiteClearanceTree", luaSiteClearanceTree)
   L.register("nativeNaturalBuildingFloor", luaNaturalFloor)
   L.register("nativeHouseComplete", luaShellComplete)
   L.register("nativeReplaceableBuildingSite", luaReplaceableSite)
