@@ -11,4 +11,9 @@ public class StorageRoadControlTests {
     public static void exactExistingRoadLightingControl(GameTestHelper helper) {
         WayfolkTests.fenceTorchPostsKeepRoadClearAcrossReload(helper);
     }
+
+    @GameTest(template="empty16",timeoutTicks=6000,batch="streetlights_different_level")
+    public static void higherTorchDoesNotLightTheLowerRoad(GameTestHelper helper) {
+        RoadLightingQueueTests.lightRoadBesideHigherPost(helper);
+    }
 }

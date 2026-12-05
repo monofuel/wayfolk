@@ -26,3 +26,21 @@ do
   assert(nativeRoadWalkingHeight(bottom,nil)==nil)
   assert(nativeRoadWalkingHeight({block='dirt_path',y=63},{block='dirt_path'})==64)
 end
+
+do
+  local node={x=0,y=64,z=0}
+  assert(nativeExistingLightPost(node,{{x=1,y=79,z=0},{x=4,y=65,z=1}})==2)
+  assert(nativeExistingLightPost(node,{{x=3,y=75,z=0}})==nil)
+  local roads={upper={state='building',width=2},lower={state='complete',width=2},
+    lit={state='complete',width=2,lit=true}}
+  assert(nativePendingLighting(roads)=='lower')
+  local marks=nativeRoadLightAnchors({node,{x=1,y=64,z=0},{x=2,y=64,z=0}})
+  assert(#marks==2 and marks[1].x==0 and marks[2].x==2)
+  local site=nativeRoadLightSites({-2,64,-2,2,67,2},
+    {['0,64,1']='stone',['0,66,1']='glass',['1,64,0']='dirt'},node)
+  assert(#site==1 and site[1].x==1 and site[1].y==65)
+  local needs=nativeRoadLightNeeds({{plannedFence='oak_fence',fence='oak_fence',lamp='air'},
+    {plannedFence='spruce_fence',fence='air',lamp='air'},
+    {plannedFence='spruce_fence',fence='air',lamp='torch'}})
+  assert(#needs.fences==1 and needs.fences[1].item=='spruce_fence' and needs.fences[1].count==2 and needs.torches==2)
+end

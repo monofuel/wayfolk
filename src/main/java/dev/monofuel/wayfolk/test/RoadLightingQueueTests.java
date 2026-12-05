@@ -36,6 +36,14 @@ public final class RoadLightingQueueTests {
     }
 
     private static void lightCompletedRoad(GameTestHelper h, Supplies supplies) {
+        lightCompletedRoad(h, supplies, false);
+    }
+
+    static void lightRoadBesideHigherPost(GameTestHelper h) {
+        lightCompletedRoad(h, Supplies.ORDINARY, true);
+    }
+
+    private static void lightCompletedRoad(GameTestHelper h, Supplies supplies, boolean higherLevel) {
         boolean protectedTorches = supplies == Supplies.TORCH;
         boolean protectedFences = supplies == Supplies.FENCE;
         boolean protectedStock = supplies != Supplies.ORDINARY;
@@ -84,6 +92,12 @@ public final class RoadLightingQueueTests {
         var farm = new BlockPos(13, 1, 6);
         h.setBlock(farm.below(), Blocks.FARMLAND);
         h.setBlock(farm, Blocks.WHEAT);
+        var higherPost = new BlockPos(4, 15, 5);
+        if (higherLevel) {
+            h.setBlock(higherPost.below(), Blocks.STONE);
+            h.setBlock(higherPost, Blocks.OAK_FENCE);
+            h.setBlock(higherPost.above(), Blocks.TORCH);
+        }
         String changedSlot = protectedStock ? """
             local place=placeAt
             placeAt=function(site,x,y,z,pattern,options)
@@ -98,12 +112,15 @@ public final class RoadLightingQueueTests {
               return place(site,x,y,z,pattern,options)
             end
             """.formatted(guardedName) : "";
+        String choose = higherLevel ? "assert(settlement.pendingLighting()=='boardwalk'); local choice='road_lights'" : """
+            local _,choice=observeBaseWork()
+            assert(choice=='road_lights','completed boardwalk lighting omitted while another road is unfinished')
+            """;
         var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 7), WayfolkTests.normalPolicy("road_lights") + """
             jobs.register('road_light_fixture',function()
               local pending=memory.get('road_light_fixture_choice')
               if not pending then
-                local _,choice=observeBaseWork()
-                assert(choice=='road_lights','completed boardwalk lighting omitted while another road is unfinished')
+                %s
                 memory.set('road_light_fixture_choice',choice)
               end
               local ok,reason=runChore('road_lights',64)
@@ -119,7 +136,7 @@ public final class RoadLightingQueueTests {
             function on_task_done(_,ok,result)
               if not ok then memory.set('road_light_fixture_failure',tostring(result)) end
             end
-            """ + changedSlot);
+            """.formatted(choose) + changedSlot);
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.IRON_AXE));
         bot.getInventory().add(new ItemStack(Items.STONE_PICKAXE));
@@ -151,6 +168,10 @@ public final class RoadLightingQueueTests {
               outputs={{item='%s',count=%d,delivered=0,ingredientReserve={%s}}}}})
             """.formatted(protectedFences ? "oak_fence" : "lantern", protectedFences ? 2 : 6,
                 protectedFences ? "stick=2" : "torch=6") : "";
+        String savedHigherPost = higherLevel
+            ? "local upper=" + point(h.absolutePos(higherPost))
+                + "; upper.state='complete'; upper.fence='oak_fence'; s.streetlights={upper}"
+            : "";
         String setup = WayfolkTests.legacyChestHint(h, "wood", wood)
             + WayfolkTests.legacyChestHint(h, "stone", stone)
             + WayfolkTests.legacyChestHint(h, "metals", metals)
@@ -165,6 +186,7 @@ public final class RoadLightingQueueTests {
               source=s.buildings.home.entrance,target=%s,route='%s',shoulder='%s',block='oak_slab',recessed=true}
             s.roads.unfinished={id='unfinished',destination='new_building',state='building',progress=1,
               route='%s',block='oak_slab',recessed=true}
+            %s
             memory.set('settlement',s)
             %s
             memory.set('road_lighting_armed',true)
@@ -172,7 +194,7 @@ public final class RoadLightingQueueTests {
             """.formatted(home.getX(), home.getX() + 2, home.getZ(), home.getZ() + 2, home.getY(),
                 crop.getX(), crop.getX(), crop.getZ(), crop.getZ(), crop.getY() - 1,
                 point(h.absolutePos(furnace)), point(h.absolutePos(new BlockPos(12, 1, 5))),
-                complete, shoulder, unfinished, reservation);
+                complete, shoulder, unfinished, savedHigherPost, reservation);
         boolean[] armed = {false}, restored = {false}, slotRestored = {false};
         int[] selected = {-1};
         int[] generation = {-1};
@@ -220,9 +242,12 @@ public final class RoadLightingQueueTests {
             h.assertTrue("nil".equals(fail), "road lighting failed: " + fail);
             if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name, """
                 local s=settlement.get()
-                return s.streetlights and s.streetlights[1] and s.streetlights[1].state=='complete'
-                  and #s.streetlights>1 and not s.roads.boardwalk.lit
-                """))) {
+                if #(s.streetlights or {})<2 then return false end
+                for i,post in ipairs(s.streetlights or {}) do
+                  if i>=%d and post.state=='complete' and not s.roads.boardwalk.lit then return true end
+                end
+                return false
+                """.formatted(higherLevel ? 2 : 1)))) {
                 generation[0] = ReloadCoordinator.generation();
                 ReloadCoordinator.request("native");
             }
@@ -246,6 +271,13 @@ public final class RoadLightingQueueTests {
                 && WayfolkTests.count(name, Items.TORCH) + WayfolkTests.stored(h, stone, Items.TORCH) + posts
                     == (protectedTorches ? 21 : 40),
                 "post and torch materials did not reconcile");
+            if (higherLevel) {
+                h.assertTrue(posts == 2, "expected exactly two physical posts on the lower road");
+                h.assertBlockPresent(Blocks.OAK_FENCE, higherPost);
+                h.assertBlockPresent(Blocks.TORCH, higherPost.above());
+                h.assertTrue(h.getLevel().getBrightness(net.minecraft.world.level.LightLayer.BLOCK,
+                    h.absolutePos(new BlockPos(4, 1, 5))) > 0, "the lower road entrance is still dark");
+            }
             if (protectedStock) {
                 h.assertTrue(slotRestored[0] && posts == 2, "the changed slot refusal and two posts were not observed");
                 if (protectedFences) {

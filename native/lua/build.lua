@@ -3148,15 +3148,7 @@ function settlement.buildRoad(destination,repairNetwork)
 end
 
 function settlement.pendingLighting()
-  local value=settlement.get()
-  local ids={}
-  for id,road in pairs(value.roads or {}) do
-    -- Post placement already reserves every planned road cell, including
-    -- unfinished lanes. Do not make a verified road wait for other routes.
-    if road.state=="complete" and road.width==2 and not road.lit then ids[#ids+1]=id end
-  end
-  table.sort(ids)
-  return ids[1]
+  return nativePendingLighting(settlement.get().roads)
 end
 
 function settlement.lightRoad(id)
@@ -3168,43 +3160,32 @@ function settlement.lightRoad(id)
   local occupied=roadOccupied(value)
   if not road.lights then
     road.lights={}
-    local nodes=roadNodes(road)
-    for i,node in ipairs(nodes) do
-      if i==1 or i%6==0 or i==#nodes then
-        local chosen
-        for k,post in ipairs(value.streetlights) do
-          if (post.x-node.x)^2+(post.z-node.z)^2<=25 then chosen=k; break end
+    local added={}
+    for _,node in ipairs(nativeRoadLightAnchors(roadNodes(road))) do
+      local chosen=nativeExistingLightPost(node,value.streetlights)
+      if not chosen then
+        if distanceTo(node.x+0.5,node.z+0.5)>20 and not goTo(node.x+0.5,node.z+0.5,3,1200,nil,node.y+1) then
+          return false,"cannot reach the road to survey its lighting"
         end
-        if not chosen then
-          if distanceTo(node.x+0.5,node.z+0.5)>20 and not goTo(node.x+0.5,node.z+0.5,3,1200,nil,node.y+1) then
-            return false,"cannot reach the road to survey its lighting"
+        local site=Site.new()
+        if not site:scan(node.x-2,node.y,node.z-2,node.x+2,node.y+3,node.z+2) then return false,"cannot survey road lighting" end
+        for _,post in ipairs(nativeRoadLightSites(site.bounds,site.cells,node)) do
+          if not occupied[post.x..","..post.z] and not roadProtected(post.x,post.z) then
+            if #value.streetlights>=32 then return false,"road lighting registry is full" end
+            post.fence=(memory.get("house").wood or "oak").."_fence"
+            value.streetlights[#value.streetlights+1]=post
+            chosen=#value.streetlights
+            break
           end
-          local site=Site.new()
-          if not site:scan(node.x-2,node.y,node.z-2,node.x+2,node.y+3,node.z+2) then return false,"cannot survey road lighting" end
-          for _,d in ipairs({{0,1},{0,-1},{1,0},{-1,0}}) do
-            local x,z=node.x+d[1],node.z+d[2]
-            if not occupied[x..","..z] and not roadProtected(x,z) and
-                naturalFloor(site:get(x,node.y,z)) and replaceableSite(site:get(x,node.y+1,z)) and
-                replaceableSite(site:get(x,node.y+2,z)) and replaceableSite(site:get(x,node.y+3,z)) then
-              if #value.streetlights>=32 then return false,"road lighting registry is full" end
-              value.streetlights[#value.streetlights+1]={x=x,y=node.y+1,z=z,fence=(memory.get("house").wood or "oak").."_fence"}
-              chosen=#value.streetlights
-              break
-            end
-          end
-        end
-        if chosen then
-          local duplicate=false
-          for _,k in ipairs(road.lights) do if k==chosen then duplicate=true end end
-          if not duplicate then road.lights[#road.lights+1]=chosen end
         end
       end
+      if chosen and not added[chosen] then road.lights[#road.lights+1]=chosen; added[chosen]=true end
     end
     memory.set("settlement",value)
     jobs.checkpoint({phase="planning road lights",road=id})
   end
   if #road.lights==0 then return false,"no unobstructed roadside site for torch posts" end
-  local missing,fences,unlit={},{},0
+  local observed={}
   for _,k in ipairs(road.lights) do
     local p=value.streetlights[k]
     if distanceTo(p.x+0.5,p.z+0.5)>20 and not goTo(p.x+0.5,p.z+0.5,3,1200,nil,p.y) then
@@ -3213,18 +3194,15 @@ function settlement.lightRoad(id)
     local seen=inspectBlock(p.x,p.y,p.z)
     local lamp=inspectBlock(p.x,p.y+1,p.z)
     if not seen or not lamp then return false,"cannot inspect a torch post" end
-    if seen.block~=p.fence then
-      if type(p.fence)~="string" then return false,"invalid recorded roadside fence" end
-      if not missing[p.fence] then fences[#fences+1]=p.fence end
-      missing[p.fence]=(missing[p.fence] or 0)+1
-    end
-    if lamp.block~="torch" then unlit=unlit+1 end
+    observed[#observed+1]={plannedFence=p.fence,fence=seen.block,lamp=lamp.block}
   end
-  for _,fence in ipairs(fences) do
-    local ok,reason=storage.prepareRoadFences(fence,missing[fence])
+  local needs=nativeRoadLightNeeds(observed)
+  if needs.reason~="" then return false,needs.reason end
+  for _,fence in ipairs(needs.fences) do
+    local ok,reason=storage.prepareRoadFences(fence.item,fence.count)
     if not ok then return false,reason end
   end
-  local ok,reason=storage.prepareTorches(unlit)
+  local ok,reason=storage.prepareTorches(needs.torches)
   if not ok then return false,reason end
   for _,k in ipairs(road.lights) do
     local p=value.streetlights[k]
