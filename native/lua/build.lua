@@ -4704,25 +4704,7 @@ goalSkills.geometry=nativeStructureGeometry
 function goalSkills.plainSlot(item)
   local view,why=inspectInventory()
   if not view then return nil,why end
-  local chosen,occupied
-  occupied={}
-  for _,s in ipairs(view.items or {}) do
-    occupied[s.slot]=s
-    if s.item==item and s.custom==false and (not chosen or s.slot<chosen.slot) then chosen=s end
-  end
-  if not chosen then return nil,'need ordinary '..crafting.label(item) end
-  if chosen.slot>=9 then
-    local target
-    for slot=0,8 do if not occupied[slot] then target=slot;break end end
-    if not target then for slot=0,8 do if occupied[slot].custom==false then target=slot;break end end end
-    if not target then return nil,'the hotbar contains only protected custom items' end
-    swapSlots(chosen.slot,target);waitTicks(2)
-    view,why=inspectInventory()
-    if not view then return nil,why end
-    for _,s in ipairs(view.items or {}) do if s.slot==target and s.item==item and s.custom==false then return target,nil,s.count end end
-    return nil,'the ordinary item swap was not confirmed'
-  end
-  return chosen.slot,nil,chosen.count
+  return tools.plainSlot(view,item)
 end
 
 -- Persist the job using its original addressed event.

@@ -14,9 +14,11 @@ type
     item*: string
     slot*: int
     durability*: Durability
+    count*: Option[int]
 
   OrdinaryHotbarPlan* = object
     source*, slot*: int
+    count*: Option[int]
     issue*: string
 
   StoredSpare* = object
@@ -109,19 +111,23 @@ proc ordinaryHotbarPlan*(inventory: openArray[ObservedTool], item: string,
   result = OrdinaryHotbarPlan(source: -1, slot: -1)
   let vanilla = "minecraft:" & item
   var replace = -1
+  var tool = -1
   for stack in inventory:
     if stack.slot notin 0..35 or stack.durability.custom != some(false): continue
-    if stack.slot < 9 and stack.durability.maximum == some(0.0):
-      replace = max(replace, stack.slot)
+    if stack.slot < 9:
+      if stack.durability.maximum == some(0.0): replace = max(replace, stack.slot)
+      elif stack.durability.maximum.get(0) > 0: tool = max(tool, stack.slot)
     if stack.slot in allowed and stack.item in [item, vanilla]:
-      if result.source < 0 or stack.slot < result.source: result.source = stack.slot
+      if result.source < 0 or stack.slot < result.source:
+        result.source = stack.slot
+        result.count = stack.count
   if result.source < 0:
     result.issue = "need an ordinary " & item & "; preserving named or custom items"
   elif result.source < 9:
     result.slot = result.source
   else:
-    result.slot = inventory.emptyHotbarSlot.get(replace)
-    if result.slot < 0: result.issue = "need one free hotbar slot to place the " & item & " safely"
+    result.slot = inventory.emptyHotbarSlot.get(if replace >= 0: replace else: tool)
+    if result.slot < 0: result.issue = "no empty or ordinary hotbar slot for the " & item
 
 proc harvestSlot*(inventory: openArray[ObservedTool], kind: string): Option[int] =
   ## Use an ordinary tool with a remaining swing, an empty hand, or a plain non-tool.

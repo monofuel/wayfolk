@@ -266,12 +266,20 @@ public class OrdinaryCraftSupplyTests {
 
     @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "ordinary_chest_placement")
     public static void placeExistingDoubleChestFromUnlabeledStockAcrossReload(GameTestHelper h) {
-        placeDoubleChest(h, false);
+        placeDoubleChest(h, false, new ItemStack(Items.STICK, 4));
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "ordinary_chest_changed_slot")
     public static void placeExistingDoubleChestWithoutSpendingANamedSwap(GameTestHelper h) {
-        placeDoubleChest(h, true);
+        placeDoubleChest(h, true, ItemStack.EMPTY);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_craft_stock_changed", template = "empty16",
+        timeoutTicks = 4000, batch = "ordinary_chest_tool_hotbar")
+    public static void placeExistingDoubleChestWithAFullToolHotbar(GameTestHelper h) {
+        var axe = new ItemStack(Items.STONE_AXE);
+        axe.setDamageValue(2);
+        placeDoubleChest(h, false, axe);
     }
 
     @GameTest(template="empty64x16",timeoutTicks=4000,batch="ordinary_chest_pair_and_single")
@@ -339,7 +347,7 @@ public class OrdinaryCraftSupplyTests {
         });
     }
 
-    private static void placeDoubleChest(GameTestHelper h, boolean swapMaterial) {
+    private static void placeDoubleChest(GameTestHelper h, boolean swapMaterial, ItemStack ordinaryHotbarStack) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -390,7 +398,7 @@ public class OrdinaryCraftSupplyTests {
         var swappedChest = new ItemStack(Items.CHEST);
         swappedChest.setHoverName(Component.literal("Keep the chest from the swapped slot"));
         if (swapMaterial) bot.getInventory().setItem(20,swappedChest.copy());
-        else bot.getInventory().setItem(8,new ItemStack(Items.STICK,4));
+        else bot.getInventory().setItem(8, ordinaryHotbarStack.copy());
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
@@ -433,8 +441,8 @@ public class OrdinaryCraftSupplyTests {
                 && WayfolkTests.count(name,Items.CHEST)==(swapMaterial?2:1), "two ordinary chests were not acquired and spent exactly once");
             if (swapMaterial) h.assertTrue(changedSlot[0]>=0,"the selected ordinary slot was not challenged");
             else h.assertTrue(bot.getInventory().items.subList(9, 36).stream().anyMatch(stack ->
-                stack.is(Items.STICK) && stack.getCount() == 4 && !stack.hasCustomHoverName()),
-                "the chosen ordinary hotbar swap did not preserve all four displaced sticks");
+                ItemStack.matches(stack, ordinaryHotbarStack)),
+                "the ordinary hotbar swap did not preserve the exact displaced stack");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1];local c=r.chestPlan.cells
                 return r.recipient=='%s' and r.count==2 and r.target.x==%s and r.target.z==%s

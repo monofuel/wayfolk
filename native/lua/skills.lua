@@ -2790,8 +2790,7 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
 end
 
 -- Yielding: a hotbar slot holding a plain carried `item` stack, swapping the
--- lowest plain stack up into a free or plain non-tool hotbar slot. Custom
--- stacks are never selected or displaced.
+-- lowest plain stack into the hotbar. The displaced stack stays in inventory.
 function tools.plainSlot(seen,item,usable)
   local eligible
   if usable then
@@ -2800,14 +2799,14 @@ function tools.plainSlot(seen,item,usable)
   end
   local plan=nativeOrdinaryHotbarPlan(seen.items,item,eligible)
   if plan.slot<0 then return nil,plan.issue end
-  if plan.source==plan.slot then return plan.slot end
+  if plan.source==plan.slot then return plan.slot,nil,plan.count end
   swapSlots(plan.source,plan.slot)
   waitTicks(2)
   local after,why=inspectInventory()
   if not after then return nil,why end
   local check=nativeOrdinaryHotbarPlan(after.items,item,{[plan.slot]=true})
   if check.slot~=plan.slot then return nil,"the selected ordinary "..item.." changed during the slot swap" end
-  return plan.slot
+  return check.slot,nil,check.count
 end
 
 function storage.capacityFixtureKey(pending)

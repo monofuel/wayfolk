@@ -34,7 +34,8 @@ proc observedTools*(L: PState, nestedMetadata: bool): Option[seq[ObservedTool]] 
       L.pop()
     else:
       metadata = L.durabilityAt(index)
-    inventory.add ObservedTool(item: L.textField(index, "item"), slot: slot.get(), durability: metadata)
+    inventory.add ObservedTool(item: L.textField(index, "item"), slot: slot.get(),
+      durability: metadata, count: L.intField(index, "count"))
     L.pop()
     inc offset
   some(inventory)

@@ -708,11 +708,16 @@ end
 do
   local stock={}
   for slot=0,8 do stock[#stock+1]={slot=slot,item='chest',maxDamage=0,custom=true} end
-  stock[#stock+1]={slot=12,item='minecraft:chest',maxDamage=0,custom=false}
+  stock[#stock+1]={slot=12,item='minecraft:chest',count=2,maxDamage=0,custom=false}
   assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==-1)
+  stock[9]={slot=8,item='stone_axe',count=1,damage=2,maxDamage=131,custom=false}
+  local toolSwap=nativeOrdinaryHotbarPlan(stock,'chest')
+  assert(toolSwap.source==12 and toolSwap.slot==8 and toolSwap.count==2)
+  stock[8]={slot=7,item='stick',count=4,maxDamage=0,custom=false}
+  assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==7)
   stock[9]={slot=8,item='stick',maxDamage=0,custom=false}
   local plan=nativeOrdinaryHotbarPlan(stock,'chest')
-  assert(plan.source==12 and plan.slot==8 and plan.issue=='')
+  assert(plan.source==12 and plan.slot==8 and plan.count==2 and plan.issue=='')
   assert(nativeOrdinaryHotbarPlan(stock,'chest',{[0]=true}).source==-1)
   table.remove(stock,2)
   assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==1)
