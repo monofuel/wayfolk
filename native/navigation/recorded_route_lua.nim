@@ -1,13 +1,15 @@
 ## Convert Lua's observed route map into the shared recorded-route planner.
 
 import
-  std/[options, tables],
-  ../[lua53, lua_values],
+  std/[math, options, tables],
+  ../[lua53, lua_fields, lua_values],
   ./recorded_routes
 
 proc coordinate(L: PState, index: cint, key: cstring): Option[float64] =
   ## A missing observation cannot provide a route endpoint.
-  if L.getfield(index, key) == TNUMBER: result = some(L.toNumber(-1))
+  if L.getfield(index, key) == TNUMBER:
+    let value = L.toNumber(-1)
+    if value.classify notin {fcNan, fcInf, fcNegInf}: result = some(value)
   L.pop()
 
 proc point(L: PState, index: cint): Option[RoutePoint] =
@@ -51,6 +53,67 @@ proc luaLocalRouteLeg(L: PState): cint {.cdecl.} =
   ## Apply the same observation window to every candidate and executed leg.
   let (feet, target) = (L.point(1), L.point(2))
   L.pushbool(feet.isSome and target.isSome and localRouteLeg(feet.get(), target.get(), L.toNumber(3)))
+  1
+
+proc luaRouteKey(L: PState): cint {.cdecl.} =
+  let observed = L.point(1)
+  if observed.isSome: L.pushstring(observed.get().routeKey)
+  else: L.pushnil()
+  1
+
+proc luaReachedRouteEndpoint(L: PState): cint {.cdecl.} =
+  let (feet, target) = (L.point(1), L.point(2))
+  L.pushbool(feet.isSome and target.isSome and reachedRouteEndpoint(feet.get(), target.get(),
+    L.toNumber(3, 1), L.boolField(1, "grounded"), L.toBool(4)))
+  1
+
+proc rememberWalkedLeg(L: PState): bool =
+  ## Update the original durable graph only after a grounded leg; preserve its exact wire shape.
+  let (before, after) = (L.point(2), L.point(3))
+  if L.kind(1) != TTABLE or before.isNone or after.isNone or
+      L.provenFalse(2, "grounded") or not L.boolField(3, "grounded"): return false
+  if L.getfield(1, "nodes") != TTABLE or L.getfield(1, "edges") != TTABLE: return false
+  let
+    nodes = L.absIndex(-2)
+    edges = L.absIndex(-1)
+    start = before.get().routeKey
+    finish = after.get().routeKey
+  for (key, row, neighbor) in [(start, 2.cint, finish), (finish, 3.cint, start)]:
+    L.pushvalue(row)
+    L.setfield(nodes, key.cstring)
+    if L.getfield(edges, key.cstring) != TTABLE:
+      L.pop()
+      L.createtable(0, 1)
+      L.pushvalue(-1)
+      L.setfield(edges, key.cstring)
+    if key != neighbor:
+      L.pushbool(true)
+      L.setfield(-2, neighbor.cstring)
+    L.pop()
+  true
+
+proc luaRememberWalkedLeg(L: PState): cint {.cdecl.} =
+  let top = L.gettop()
+  let recorded = L.rememberWalkedLeg()
+  L.settop(top)
+  L.pushbool(recorded)
+  1
+
+proc luaLastLocalWaypoint(L: PState): cint {.cdecl.} =
+  let start = L.toInt(3).int
+  let feet = L.point(4)
+  var last = start
+  if feet.isSome and L.kind(1) == TTABLE and L.kind(2) == TTABLE:
+    if L.getfield(1, "nodes") == TTABLE:
+      let nodes = L.absIndex(-1)
+      last = lastLocalWaypoint(feet.get(), start, L.rawLen(2).int, proc(index: int): Option[RoutePoint] =
+        if L.geti(2, index) == TSTRING:
+          discard L.getfield(nodes, L.toString(-1).cstring)
+          result = L.point(-1)
+          L.pop()
+        L.pop())
+    L.pop()
+  L.pushinteger(last)
   1
 
 proc luaRecordedReturn(L: PState): cint {.cdecl.} =
@@ -102,5 +165,9 @@ proc luaRouteSupport(L: PState): cint {.cdecl.} =
 proc registerRecordedRoutes*(L: PState) =
   ## Expose one return-route selector to companion, remote and client Lua skills.
   L.register("nativeLocalRouteLeg", luaLocalRouteLeg)
+  L.register("nativeRouteKey", luaRouteKey)
+  L.register("nativeReachedRouteEndpoint", luaReachedRouteEndpoint)
+  L.register("nativeRememberWalkedLeg", luaRememberWalkedLeg)
+  L.register("nativeLastLocalWaypoint", luaLastLocalWaypoint)
   L.register("nativeRecordedReturn", luaRecordedReturn)
   L.register("nativeRouteSupport", luaRouteSupport)

@@ -1,7 +1,7 @@
 ## Choose return legs using only the endpoints and connections actually walked.
 
 import
-  std/[algorithm, math, sets, tables]
+  std/[algorithm, math, options, sets, tables]
 
 type
   RoutePoint* = tuple[x, y, z: float64]
@@ -9,11 +9,31 @@ type
     nodes*: OrderedTable[string, RoutePoint]
     edges*: Table[string, seq[string]]
 
+proc routeKey*(point: RoutePoint): string =
+  ## Preserve the persisted key used by actual walking and prospecting.
+  $(floor(point.x).int) & "," & $(floor(point.y + 0.05).int) & "," & $(floor(point.z).int)
+
+proc reachedRouteEndpoint*(feet, target: RoutePoint, radius: float64, grounded, exactLevel: bool): bool =
+  ## Credit only the observed supported endpoint, even after a walk reports success.
+  let (dx, dz) = (feet.x - target.x, feet.z - target.z)
+  let tolerance = radius + 0.05
+  grounded and (not exactLevel or abs(feet.y - target.y) <= 0.2) and
+    dx * dx + dz * dz <= tolerance * tolerance
+
 proc localRouteLeg*(fromPoint, toPoint: RoutePoint, margin = 0.0): bool =
   ## The local snapshot needs room for the destination, its floor and headroom.
   let reach = 12.0 - margin
   abs(fromPoint.x - toPoint.x) <= reach and abs(fromPoint.z - toPoint.z) <= reach and
     abs(fromPoint.y - toPoint.y) <= 3.0
+
+proc lastLocalWaypoint*(feet: RoutePoint, first, last: int,
+    pointAt: proc(index: int): Option[RoutePoint]): int =
+  ## Merge later observed waypoints only as far as one local leg can reach.
+  result = first
+  while result < last:
+    let next = pointAt(result + 1)
+    if next.isNone or not localRouteLeg(feet, next.get(), 0.30): break
+    inc result
 
 proc supportsRoutePoint*(point: RoutePoint, x, y, z: int): bool =
   ## Preserve the floor needed to stand at an actual saved route or return point.

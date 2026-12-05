@@ -2309,7 +2309,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,decl
   return false
 end
 local function goalPoint() return {x=me.x,y=me.y,z=me.z,grounded=me.onGround} end
-local function pointKey(p) return math.floor(p.x)..','..math.floor(p.y+.05)..','..math.floor(p.z) end
+local pointKey=nativeRouteKey
 local localLeg=nativeLocalRouteLeg
 
 -- Old companions wrote the client's cross-goal cache too. Retire that copy
@@ -2364,12 +2364,7 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
   local deadline=tick+(timeout or 600)
   local graph=request.travel or {nodes={},edges={}};request.travel=graph
   local function remember(before)
-    local after=goalPoint()
-    if not me.onGround or before.grounded==false then return end
-    local a,b=pointKey(before),pointKey(after)
-    graph.nodes[a],graph.nodes[b]=before,after
-    graph.edges[a],graph.edges[b]=graph.edges[a] or {},graph.edges[b] or {}
-    if a~=b then graph.edges[a][b],graph.edges[b][a]=true,true end
+    if not nativeRememberWalkedLeg(graph,before,goalPoint()) then return end
     -- Client goals reuse this cross-goal route cache. Companions already
     -- persist the graph with their owning request; do not duplicate it.
     if type(autopilotControl)=='function' then memory.set('autopilot_routes',graph) end
@@ -2379,7 +2374,7 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
     if tick>=deadline or not localLeg(goalPoint(),p) then return false,'the known route has an out-of-range leg' end
     local before=goalPoint()
     local ok,why=walk(p.x,p.z,r,deadline-tick,groundY,exact and p.y or nil,waterStep,gateCell,nil,avoidSupport)
-    if ok and (not me.onGround or exact and math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>((r or 1)+.05)^2) then
+    if ok and not nativeReachedRouteEndpoint(goalPoint(),p,r,exact) then
       return false,'the retained route endpoint was not actually reached'
     end
     if ok then remember(before) end
@@ -2397,13 +2392,7 @@ function goalSkills.walk(request,persist,walk,x,z,radius,timeout,groundY,targetY
   if not chosen then return false,'no actually walked route connects the retained destination' end
   local index,followExact=1,false
   while index<=#chosen do
-    local last=index
-    if not followExact then
-      local feet=goalPoint()
-      -- A route recorded during excavation can have a waypoint at every
-      -- block. Let the normal pathfinder connect reachable later waypoints.
-      while last<#chosen and localLeg(feet,graph.nodes[chosen[last+1]],.30) do last=last+1 end
-    end
+    local last=followExact and index or nativeLastLocalWaypoint(graph,chosen,index,goalPoint())
     local ok,why=leg(graph.nodes[chosen[last]],.25,true)
     if not ok and last>index and tick<deadline then
       followExact=true

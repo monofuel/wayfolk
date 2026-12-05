@@ -394,6 +394,16 @@ local target={x=0,y=64,z=0}
 assert(table.concat(nativeRecordedReturn(graph,feet,target),',')=='room,inside')
 graph.edges.room={}
 assert(table.concat(nativeRecordedReturn(graph,feet,target),',')=='near,edge')
+assert(nativeLastLocalWaypoint(graph,{'near','edge'},1,feet)==1)
+assert(nativeLastLocalWaypoint(graph,{'near','edge'},1,{x=23,y=64,z=0})==2)
+local actual={x=-.5,y=64.98,z=-.5,grounded=true}
+local target={x=-.5,y=65,z=-.5}
+assert(nativeRouteKey(actual)=='-1,65,-1' and nativeReachedRouteEndpoint(actual,target,.2,true))
+assert(not nativeReachedRouteEndpoint({x=-.5,y=66,z=-.5,grounded=true},target,.2,true))
+assert(not nativeRememberWalkedLeg(graph,feet,{x=-.5,y=65,z=-.5,grounded=false}))
+assert(graph.nodes['-1,65,-1']==nil and graph.edges['-1,65,-1']==nil)
+assert(nativeRememberWalkedLeg(graph,feet,actual))
+assert(graph.nodes['-1,65,-1']==actual and graph.edges['-1,65,-1']['24,64,0'] and graph.edges['24,64,0']['-1,65,-1'])
 return true
 """)
 
