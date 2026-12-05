@@ -1748,20 +1748,16 @@ local function furnishMaterials(cell, plan, wanted)
   wanted=wanted or 1
   if cell.item=="crafting_table" then return crafting.prepareTable() end
   if cell.item=="furnace" then return goalSkills.prepareFurnace() end
+  if cell.item=="torch" then return storage.prepareTorches(wanted,storage.lightingReserve) end
   if countItem("^" .. cell.item .. "$") >= wanted then return true end
-  if cell.item == "torch" then
-    storage.fetch("stone", "^torch$", 1)
-    return makeTorches(1)
-  else
-    local needed = (cell.item == "chest" and 8 or 4)*(wanted-countItem("^"..cell.item.."$"))
-    storage.fetch("wood", "^" .. plan.planks .. "$", math.max(0, needed - countItem("^" .. plan.planks .. "$")))
-    if countItem("^" .. plan.planks .. "$") < needed then
-      storage.fetch("wood", "^" .. plan.log .. "$", math.ceil((needed - countItem("^" .. plan.planks .. "$")) / 4))
-      if not craftItem(plan.planks, needed) then return false, "need shared wood for building furniture "..cell.item..
-        "; carried planks="..countItem("^"..plan.planks.."$")..", doors="..countItem("^"..plan.door.."$")..", chests="..countItem("^chest$") end
-    end
-    if not craftItem(cell.item, wanted) then return false, "cannot craft " .. cell.item end
+  local needed = (cell.item == "chest" and 8 or 4)*(wanted-countItem("^"..cell.item.."$"))
+  storage.fetch("wood", "^" .. plan.planks .. "$", math.max(0, needed - countItem("^" .. plan.planks .. "$")))
+  if countItem("^" .. plan.planks .. "$") < needed then
+    storage.fetch("wood", "^" .. plan.log .. "$", math.ceil((needed - countItem("^" .. plan.planks .. "$")) / 4))
+    if not craftItem(plan.planks, needed) then return false, "need shared wood for building furniture "..cell.item..
+      "; carried planks="..countItem("^"..plan.planks.."$")..", doors="..countItem("^"..plan.door.."$")..", chests="..countItem("^chest$") end
   end
+  if not craftItem(cell.item, wanted) then return false, "cannot craft " .. cell.item end
   return true
 end
 
@@ -2475,7 +2471,7 @@ local function relocateRoadLights(road)
       memory.set("settlement",value)
       jobs.checkpoint({phase="placing replacement torch post",road=road.id,post=index})
       if site:get(next.x,next.y+1,next.z)~="torch" then
-        local ok,reason=storage.prepareRoadTorches(1)
+        local ok,reason=storage.prepareTorches(1)
         if not ok then return false,reason end
         local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
         if not replaceableSite(site:get(next.x,next.y+1,next.z)) then return false,"cannot light the replacement torch post" end
@@ -3250,7 +3246,7 @@ function settlement.lightRoad(id)
     local ok,reason=storage.prepareRoadFences(fence,missing[fence])
     if not ok then return false,reason end
   end
-  local ok,reason=storage.prepareRoadTorches(unlit)
+  local ok,reason=storage.prepareTorches(unlit)
   if not ok then return false,reason end
   for _,k in ipairs(road.lights) do
     local p=value.streetlights[k]

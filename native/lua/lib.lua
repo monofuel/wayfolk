@@ -4645,6 +4645,11 @@ function storage.workshopReserve(item)
   return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
 end
 
+function storage.lightingReserve()
+  -- Building lights can spend working torches while keeping actual commitments.
+  return math.max(storage.reserved("torch",nil,nil,nil,true),storage.requestedOutstanding("torch",true))
+end
+
 function storage.workshopAvailable(item,held)
   local observed,why=tools.observe()
   if not observed then return nil,why end
@@ -4654,15 +4659,16 @@ function storage.workshopAvailable(item,held)
   return math.max(0,plain-floor)
 end
 
-local function fetchWorkshopSupply(pattern,count)
+local function fetchWorkshopSupply(pattern,count,floor)
   local supplies,reason=storage.loadedIngredients()
   if not supplies then return nil,nil,reason end
   for _,item in ipairs(storage.matchingSupplies(supplies,pattern)) do
     if not tools.observe() then return nil,nil,"cannot inspect the carried workshop supplies" end
     local plain=crafting.plainCount(item)
     if plain==nil then return nil,nil,"the ordinary carried workshop supplies are unverified" end
-    local reserved=storage.workshopReserve(item)
-    local function keepsReserve() return storage.workshopReserve(item)<=reserved end
+    local reserve=floor or storage.workshopReserve
+    local reserved=reserve(item)
+    local function keepsReserve() return reserve(item)<=reserved end
     local left,why=storage.transferOrdinaryStock(item,count,math.max(0,reserved-plain),keepsReserve,
       "workshop_restock",supplies)
     if left==nil then return nil,nil,why end
@@ -4672,13 +4678,14 @@ local function fetchWorkshopSupply(pattern,count)
   return nil,0,reason
 end
 
-local function fillWorkshopStock(item,wanted)
-  local have,why=storage.workshopAvailable(item)
+local function fillWorkshopStock(item,wanted,floor)
+  local held=floor and function() return floor(item) end
+  local have,why=storage.workshopAvailable(item,held)
   if not have or have>=wanted then return have,why end
-  local _,moved,reason=fetchWorkshopSupply("^"..item.."$",wanted-have)
+  local _,moved,reason=fetchWorkshopSupply("^"..item.."$",wanted-have,floor)
   if moved==nil then return nil,reason end
   if moved==0 then return have,reason end
-  have,why=storage.workshopAvailable(item)
+  have,why=storage.workshopAvailable(item,held)
   return have,why or reason
 end
 
@@ -4911,24 +4918,20 @@ function makeTorches(count)
   if not coal then return false,why end
   local charcoal,reason=storage.workshopAvailable("charcoal")
   if not charcoal then return false,reason end
-  local plan=nativeTorchFuelPlan(batches,coal,charcoal)
-  if plan.missing>0 then
-    coal,why=fillWorkshopStock("coal",batches-charcoal)
-    if not coal then return false,why end
-    plan=nativeTorchFuelPlan(batches,coal,charcoal)
-  end
-  if plan.missing>0 then
-    charcoal,reason=fillWorkshopStock("charcoal",batches-coal)
-    if not charcoal then return false,reason end
-    plan=nativeTorchFuelPlan(batches,coal,charcoal)
-  end
-  if plan.missing>0 then
-    local ok,blocker=makeCharcoal(plan.missing,memory.get("house"))
-    if not ok then return false,blocker or reason or why end
-    charcoal,reason=storage.workshopAvailable("charcoal")
-    if not charcoal then return false,reason end
-    plan=nativeTorchFuelPlan(batches,coal,charcoal)
-    if plan.missing>0 then return false,"need ordinary unreserved fuel for torches" end
+  local plan=nativeTorchWork(batches,coal,charcoal,0)
+  while plan.action~="craft" do
+    local have,issue
+    if plan.action=="fetch" then
+      have,issue=fillWorkshopStock(plan.item,plan.wanted)
+    elseif plan.action=="charcoal" then
+      local ok,blocker=makeCharcoal(plan.wanted,memory.get("house"))
+      if not ok then return false,blocker or reason or why end
+      have,issue=storage.workshopAvailable(plan.item)
+    else return false,"need ordinary unreserved fuel for torches" end
+    if not have then return false,issue end
+    if plan.item=="coal" then coal,why=have,issue
+    else charcoal,reason=have,issue end
+    plan=nativeTorchWork(batches,coal,charcoal,plan.nextPass)
   end
   local ready,why=storage.prepareWorkshopSticks(batches)
   if not ready then return false,why end
@@ -4938,7 +4941,11 @@ function makeTorches(count)
     if not observed then return false,why end
     local recipe,why=crafting.choose(observed,use*4,{[fuel]=use,stick=use},"torch",true)
     if not recipe or recipe.incomplete or #recipe.missing>0 then return false,why or "need ordinary fuel and sticks for torches" end
-    local ok,why=crafting.make("torch",countItem("^torch$")+use*4,recipe,{},nil,true,storage.workshopReserve)
+    if not tools.observe() then return false,"cannot inspect carried torches" end
+    local before=crafting.plainCount("torch")
+    if before==nil then return false,"ordinary carried torches are unverified" end
+    local target={ordinary=before+recipe.batches*recipe.output_count}
+    local ok,why=crafting.make("torch",target,recipe,{},nil,true,storage.workshopReserve)
     if not ok then return false,why end
   end
   if not tools.observe() then return false,"cannot confirm carried torches after crafting" end
@@ -4969,12 +4976,18 @@ function storage.restockTorches(target)
   return storage.storeOrdinaryOutput(destinations,"torch",plan.deliver,available)
 end
 
-function storage.prepareRoadTorches(wanted)
+function storage.prepareTorches(wanted,held)
   if wanted<=0 then return true end
-  local available,why=fillWorkshopStock("torch",wanted)
+  local function floor() return held and held() or storage.workshopReserve("torch") end
+  local available,why=fillWorkshopStock("torch",wanted,floor)
   if available==nil then return false,why end
   if available>=wanted then return true end
-  return makeTorches(wanted+storage.workshopReserve("torch"))
+  local ok,reason=makeTorches(wanted+floor())
+  if not ok then return false,reason end
+  available,why=storage.workshopAvailable("torch",floor)
+  if available==nil then return false,why end
+  if available<wanted then return false,"the prepared torches are reserved" end
+  return true
 end
 
 local function balanceView(point)

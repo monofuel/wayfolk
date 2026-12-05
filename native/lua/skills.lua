@@ -1486,8 +1486,9 @@ function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exce
     includeIngredients,exceptRequest,exceptTool,jobs.exactStackTransfer)
 end
 
-function storage.reserved(item,exceptRequest,exceptTool,observed)
-  local reserve = storage.keep(item,exceptRequest,exceptTool,observed) and 1 or 0
+function storage.reserved(item,exceptRequest,exceptTool,observed,spendWorkingTorches)
+  local lightFromPack=item=="torch" and spendWorkingTorches
+  local reserve = not lightFromPack and storage.keep(item,exceptRequest,exceptTool,observed) and 1 or 0
   if item==goalSkills.reserveState("survival_weapon",observed) then reserve=math.max(reserve,1) end
   local meals=goalSkills.reserveState("survival_food",observed)
   if type(meals)=="table" then reserve=math.max(reserve,meals[item] or 0)
@@ -1509,7 +1510,7 @@ function storage.reserved(item,exceptRequest,exceptTool,observed)
   if expansion and expansion.phase~="placed" and item=="chest" then reserve=math.max(reserve,1) end
   if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then reserve=countItem("^cobblestone$") end
   if item == "dirt" or item == "wheat_seeds" then reserve = 8
-  elseif item == "torch" then reserve = math.max(reserve,4) end
+  elseif item == "torch" and not lightFromPack then reserve = math.max(reserve,4) end
   return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed),storage.workshopReserved(item,observed))
 end
 
@@ -2793,12 +2794,11 @@ function storage.finishCapacityFixture(pending)
   if held and held.key==storage.capacityFixtureKey(pending) then memory.set("furnish_stock",nil) end
 end
 
--- Yielding: places one building furniture cell. Chests come only from an
--- exact plain carried stack, so named or custom chests are never spent. A
--- placed chest retires one chest of the current `furnish_stock` batch.
+-- Yielding: places an ordinary fixture from its exact carried slot.
+-- A placed chest retires one chest of the current `furnish_stock` batch.
 function storage.placeFixture(site,cell)
   local pattern="^"..cell.item.."$"
-  if cell.item~="chest" and cell.item~="crafting_table" and cell.item~="furnace" then
+  if cell.item~="chest" and cell.item~="crafting_table" and cell.item~="furnace" and cell.item~="torch" then
     return placeFurniture(site,cell.x,cell.y,cell.z,pattern)
   end
   local function chooseSlot()
@@ -2807,6 +2807,7 @@ function storage.placeFixture(site,cell)
   local slot=chooseSlot()
   if not slot then return false end
   local function held()
+    if cell.item=="torch" then return storage.lightingReserve() end
     if cell.item~="chest" then return storage.workshopReserve(cell.item) end
     local current=storage.reserved(cell.item)
     local receipt=memory.get("furnish_stock")

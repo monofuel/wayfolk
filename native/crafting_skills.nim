@@ -53,28 +53,6 @@ type
   WorkstationPlacement* = enum
     wpUnknown, wpConfirmed, wpUnchanged
 
-  TorchFuelBatch* = object
-    item*: string
-    batches*: int
-
-  TorchFuelPlan* = object
-    fuels*: seq[TorchFuelBatch]
-    missing*: int
-
-proc torchBatches*(target, carried: int): int =
-  ## A vanilla torch recipe yields four per fuel and stick.
-  let deficit = max(0, target - carried)
-  deficit div 4 + ord(deficit mod 4 != 0)
-
-proc torchFuelPlan*(batches, coal, charcoal: int): TorchFuelPlan =
-  ## Allocate known ordinary fuel to the two separate recipes.
-  result.missing = max(0, batches)
-  for (item, count) in [("coal", coal), ("charcoal", charcoal)]:
-    let use = min(result.missing, max(0, count))
-    if use > 0:
-      result.fuels.add TorchFuelBatch(item: item, batches: use)
-      result.missing -= use
-
 proc workstationPlacement*(item, observedBlock: string, before, carried: int64): WorkstationPlacement =
   ## Reconcile the same issued placement from both the block and ordinary item count.
   if item.len == 0 or before <= 0 or carried < 0: return wpUnknown

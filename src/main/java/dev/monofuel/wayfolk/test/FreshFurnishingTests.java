@@ -28,4 +28,9 @@ public final class FreshFurnishingTests {
     public static void workshopCraftsAnOrdinaryFurnaceAndKeepsTheNamedOne(GameTestHelper h) {
         WayfolkTests.furnishesWorkshopFromItsLayout(h, Items.FURNACE);
     }
+
+    @GameTest(template = "empty16", timeoutTicks = 1800, batch = "ordinary_workshop_light")
+    public static void workshopCraftsOrdinaryLightAndKeepsTheNamedTorch(GameTestHelper h) {
+        WayfolkTests.furnishesWorkshopFromItsLayout(h, Items.TORCH);
+    }
 }

@@ -603,8 +603,15 @@ local future = nativeFutureInputs({
   {item='chest',batches=1,output_count=1,use={oak_planks=8}}},1)
 assert(future.cobblestone==0 and future.oak_planks==4 and future.oak_log==1 and future.crafting_table==nil)
 assert(nativeTorchBatches(9,4)==2 and nativeTorchBatches(3,4)==0)
-local torch=nativeTorchFuelPlan(3,1,1)
-assert(torch.missing==1 and #torch.fuels==2
+local torch=nativeTorchWork(3,1,1,0)
+assert(torch.action=='fetch' and torch.item=='coal' and torch.wanted==2 and torch.nextPass==1)
+torch=nativeTorchWork(3,1,1,1)
+assert(torch.action=='fetch' and torch.item=='charcoal' and torch.wanted==2 and torch.nextPass==2)
+torch=nativeTorchWork(3,1,1,2)
+assert(torch.action=='charcoal' and torch.wanted==1 and torch.nextPass==3)
+assert(nativeTorchWork(3,1,1,3).action=='short')
+torch=nativeTorchWork(2,1,1,0)
+assert(torch.action=='craft' and #torch.fuels==2
   and torch.fuels[1].item=='coal' and torch.fuels[1].batches==1
   and torch.fuels[2].item=='charcoal' and torch.fuels[2].batches==1)
 """ & staticRead("fixtures/farm_stock.lua") & """

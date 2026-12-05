@@ -1148,12 +1148,18 @@ public class WayfolkTests {
         var stockAt = new BlockPos(13, 1, 4);
         var table = new ItemStack(Items.CRAFTING_TABLE);
         var furnace = new ItemStack(Items.FURNACE);
+        var torch = new ItemStack(Items.TORCH);
         boolean namedTable = namedFixture == Items.CRAFTING_TABLE;
         boolean namedFurnace = namedFixture == Items.FURNACE;
+        boolean namedTorch = namedFixture == Items.TORCH;
         var namedPlanks = new ItemStack(Items.OAK_PLANKS, 2);
         namedPlanks.setHoverName(Component.literal("Keep the marked boards"));
         var namedStone = new ItemStack(Items.COBBLESTONE, 3);
         namedStone.setHoverName(Component.literal("Keep the marked cobblestone"));
+        var namedCoal = new ItemStack(Items.COAL, 2);
+        namedCoal.setHoverName(Component.literal("Keep the marked coal"));
+        var namedStick = new ItemStack(Items.STICK, 3);
+        namedStick.setHoverName(Component.literal("Keep the marked sticks"));
         if (namedTable) {
             table.setHoverName(Component.literal("Keep the travelling table"));
             h.setBlock(stockAt, Blocks.CHEST);
@@ -1168,7 +1174,22 @@ public class WayfolkTests {
             stock.setItem(0, namedStone.copy());
             stock.setItem(1, new ItemStack(Items.COBBLESTONE, 10));
         }
-        var body="""
+        if (namedTorch) {
+            torch.setHoverName(Component.literal("Keep the travelling torch"));
+            h.setBlock(stockAt, Blocks.CHEST);
+            var stock = (Container) h.getBlockEntity(stockAt);
+            stock.setItem(0, namedCoal.copy());
+            stock.setItem(1, new ItemStack(Items.COAL, 2));
+            stock.setItem(2, namedStick.copy());
+            stock.setItem(3, new ItemStack(Items.STICK, 2));
+        }
+        var torchCommitment = namedTorch ? """
+            memory.set('requests',{{id=18,kind='craft',status='blocked',actor='previous-owner',recipient='previous-owner',
+              retryAt=tick+24000,retryClock=wallClock()+1200,retryClockTick=tick+24000,
+              outputs={{item='lantern',count=2,delivered=0,ingredientReserve={torch=2}}}}})
+            memory.set('torch_fixture_clock',memory.get('requests')[1].retryClock)
+            """ : "";
+        var body=torchCommitment+"""
             local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
             local value=settlement.get()
             local entry={id='workshop',state='shell',plan=plan,footprint=plan,
@@ -1184,7 +1205,8 @@ public class WayfolkTests {
         slots.add(table.copy());
         slots.add(new ItemStack(Items.CHEST,2));
         slots.add(furnace.copy());
-        slots.add(new ItemStack(Items.TORCH));
+        slots.add(torch.copy());
+        if (namedTorch) slots.add(new ItemStack(Items.TORCH, 2));
         slots.add(new ItemStack(Items.OAK_SIGN,2));
         h.succeedWhen(()->{
             var failure=lua(name,"memory.get('failure')");
@@ -1211,6 +1233,24 @@ public class WayfolkTests {
                     && stock.getItem(1).is(Items.COBBLESTONE) && stock.getItem(1).getCount() == 2
                     && count(name, Items.FURNACE) == 1,
                     "the workshop did not craft and place exactly one ordinary furnace from the loaded stock");
+            }
+            if (namedTorch) {
+                h.assertTrue(slots.items.stream().anyMatch(stack -> ItemStack.matches(stack, torch)),
+                    "the workshop used the named travelling torch");
+                var stock = (Container) h.getBlockEntity(stockAt);
+                h.assertTrue(ItemStack.matches(stock.getItem(0), namedCoal) && ItemStack.matches(stock.getItem(2), namedStick)
+                    && ItemStack.matches(stock.getItem(1), new ItemStack(Items.COAL))
+                    && ItemStack.matches(stock.getItem(3), new ItemStack(Items.STICK))
+                    && count(name, Items.TORCH) == 6,
+                    "one ordinary coal and one ordinary stick must make four torches, with three left after lighting"
+                        + " (stock coal " + stock.getItem(1).getCount() + ", sticks " + stock.getItem(3).getCount()
+                        + ", carried torches " + count(name, Items.TORCH) + ")");
+                h.assertTrue("true".equals(lua(name, """
+                    local r=memory.get('requests')[1]
+                    return r.id==18 and r.status=='blocked' and r.recipient=='previous-owner'
+                      and r.outputs[1].ingredientReserve.torch==2 and r.outputs[1].delivered==0
+                      and r.retryClock==memory.get('torch_fixture_clock')
+                    """)), "lighting changed the other request's torches or deadline");
             }
             for(var pos:new BlockPos[]{new BlockPos(9,1,5),new BlockPos(9,1,9)}) {
                 h.assertBlockPresent(Blocks.CHEST,pos);

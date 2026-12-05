@@ -4,7 +4,8 @@ import
   std/[options, sets, tables],
   craft_outcomes, crafting_skills, furnace_skills, lua_fields, lua53, lua_values, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/[chain_planner, lua_request_plan, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
+  crafting_skills/[chain_planner, lua_request_plan, lua_wire, torch], farm_skills/[lua_cane, lua_wheat],
+  food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_break, lua_receipts, lua_tools, tools],
   navigation/[lua_walking, passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
   placement_skills/lua_placement, structure_skills/lua_building,
@@ -221,7 +222,12 @@ proc luaTorchBatches(L: PState): cint {.cdecl.} =
   1
 
 proc luaTorchFuelPlan(L: PState): cint {.cdecl.} =
+  ## The previous mounted bundle uses this during a native-first reload.
   L.pushRecord(torchFuelPlan(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
+  1
+
+proc luaTorchWork(L: PState): cint {.cdecl.} =
+  L.pushRecord(torchWork(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
   1
 
 proc luaItemLabel(L: PState): cint {.cdecl.} =
@@ -911,6 +917,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeRay", luaTreeRay)
   L.register("nativeTorchBatches", luaTorchBatches)
   L.register("nativeTorchFuelPlan", luaTorchFuelPlan)
+  L.register("nativeTorchWork", luaTorchWork)
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeTreeStands", luaTreeStands)
   L.register("nativeWholeTrunkReach", luaWholeTrunkReach)
