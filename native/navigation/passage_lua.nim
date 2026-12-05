@@ -4,6 +4,7 @@ import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../observations/queries,
+  ../policy/query_payloads,
   ../structure_skills/building,
   ../terrain_skills/lua_box,
   ./[mine_return, passage_search, resource_search]
@@ -196,6 +197,69 @@ proc luaAscendingMineReturn(L: PState): cint {.cdecl.} =
   L.pushRecord(ascendingMineReturn(L.passagesAt(1), L.feetAt(2), L.feetAt(3), L.pointList(4)))
   1
 
+proc observedCoordinate(L: PState, table: cint, key: cstring): float =
+  defer: L.pop()
+  if L.getfield(table, key) != TNUMBER: raise newException(LuaError, "missing mine entrance coordinate")
+  L.coordinateNumber(-1)
+
+proc surveyCell(L: PState, table: cint): TerrainCell =
+  (L.requiredInt(table, "x").int, L.requiredInt(table, "y").int, L.requiredInt(table, "z").int)
+
+iterator surveyEntries(L: PState, array: cint, limit: int): cint =
+  for key in 1 .. limit + 1:
+    if L.geti(array, key) == TNIL:
+      L.pop()
+      break
+    if key > limit: raise newException(LuaError, "invalid mine survey length")
+    yield L.absIndex(-1)
+    L.pop()
+
+proc readMineSurvey(L: PState, limit: int): MineSurvey =
+  if L.getfield(2, "visited") != TTABLE: raise newException(LuaError, "missing mine survey history")
+  for entry in L.surveyEntries(L.absIndex(-1), limit):
+    if L.kind(entry) != TTABLE: raise newException(LuaError, "invalid reached survey cell")
+    result.visited.add L.surveyCell(entry)
+  L.pop()
+  case L.getfield(2, "center")
+  of TNIL: discard
+  of TTABLE: result.center = some(L.surveyCell(L.absIndex(-1)))
+  else: raise newException(LuaError, "invalid mine survey center")
+  L.pop()
+  case L.getfield(2, "route")
+  of TNIL: discard
+  of TTABLE:
+    var indices: seq[int]
+    for entry in L.surveyEntries(L.absIndex(-1), limit):
+      if L.kind(entry) != TNUMBER: raise newException(LuaError, "invalid mine survey index")
+      indices.add L.toInt(entry).int
+    result.indices = some(indices)
+  else: raise newException(LuaError, "invalid mine survey route")
+  L.pop()
+  result.schema = L.optionalInt(2, "pathSchema").map(proc (x: int64): int = x.int)
+  result.hops = L.optionalInt(2, "hops").map(proc (x: int64): int = x.int)
+
+proc luaMineSurveyRoute(L: PState): cint {.cdecl.} =
+  ## Keep index validation and coordinate translation independent of movement.
+  let top = L.gettop()
+  var route: Option[MineSurveyRoute]
+  try:
+    if L.kind(1) == TTABLE and L.kind(2) == TTABLE:
+      let limit = L.toInt(3).int
+      let entrance = Feet(x: L.observedCoordinate(1, "x"), y: L.observedCoordinate(1, "y"),
+        z: L.observedCoordinate(1, "z"))
+      route = mineSurveyRoute(entrance, L.readMineSurvey(limit), limit)
+  except ValueError, LuaError:
+    discard
+  finally:
+    L.settop(top)
+  if route.isNone:
+    L.pushnil()
+    return 1
+  let confirmed = route.get()
+  L.pushRecord(confirmed.indices)
+  L.pushRecord(confirmed.points)
+  2
+
 proc luaMineReturnBaseFloor(L: PState): cint {.cdecl.} =
   ## Request fresh support on the recorded home floor without consulting chest state.
   if L.kind(1) != TTABLE:
@@ -242,5 +306,6 @@ proc registerPassages*(L: PState) =
   L.register("nativeResourceArrival", luaResourceArrival)
   L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
   L.register("nativeAscendingMineReturn", luaAscendingMineReturn)
+  L.register("nativeMineSurveyRoute", luaMineSurveyRoute)
   L.register("nativeMineReturnBaseFloor", luaMineReturnBaseFloor)
   L.register("nativeResourceBacktrack", luaResourceBacktrack)

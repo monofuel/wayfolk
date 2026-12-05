@@ -1331,52 +1331,15 @@ local function mineCenter(request)
   return request.target,false
 end
 
--- Coverage is not a walking route once a branch has been left. New records
--- retain a stack of reached history indices. Only a complete old linear
--- history at its last reached center can migrate without inventing legs.
 local function surveyRoute(request,explore)
-  local visited=explore.visited or {}
-  local route=explore.route
-  local first=visited[1]
-  local t=request.target
-  if not first or not t or first.x~=math.floor(t.x) or first.y~=math.floor(t.y+0.5) or first.z~=math.floor(t.z) then return nil end
-  if route and explore.pathSchema~=1 then return nil end
-  if not route then
-    if explore.pathSchema or #visited==0 or (explore.hops or 0)~=#visited-1 then return nil end
-    local last=visited[#visited]
-    local c=explore.center
-    if c and (c.x~=last.x or c.y~=last.y or c.z~=last.z) or not c and #visited>1 then return nil end
-    route={}
-    for i,p in ipairs(visited) do
-      if i>1 and math.abs(p.y-visited[i-1].y)>12 then return nil end
-      route[i]=i
-    end
-  end
-  if type(route)~="table" or #route<1 or #route>mining.explore.memory or route[1]~=1 then return nil end
-  local seen={}
-  for _,index in ipairs(route) do
-    if not math.tointeger(index) or not visited[index] or seen[index] then return nil end
-    seen[index]=true
-  end
-  local last=visited[route[#route]]
-  local c=explore.center
-  if c and (c.x~=last.x or c.y~=last.y or c.z~=last.z) or not c and #visited>1 then return nil end
-  return route
-end
-
-local function surveyPoint(request,explore,route,index)
-  if index==1 then return request.target end
-  local p=explore.visited[route[index]]
-  return {x=p.x+0.5,y=p.y,z=p.z+0.5}
+  return nativeMineSurveyRoute(request.target,explore,mining.explore.memory)
 end
 
 -- These are walking observations belonging to this bot, not another mining
 -- order. Keep them after a blocked survey so ordinary base work can get out.
 function mineReturn.capture(request,explore,reached)
-  local route=surveyRoute(request,explore)
-  if not route then return false end
-  local points={}
-  for i=1,#route do points[i]=surveyPoint(request,explore,route,i) end
+  local _,points=surveyRoute(request,explore)
+  if not points then return false end
   memory.set("mine_exit",{schema=1,request=request.id,at=tick,dimension=request.dimension,
     entrance=points[1],points=points,next=reached or #points})
   request.returnedFromMine=nil
@@ -1521,7 +1484,7 @@ end
 local function approachSurvey(request)
   local explore=request.explore
   if not explore or not explore.center then return request,true end
-  local indices=surveyRoute(request,explore)
+  local indices,points=surveyRoute(request,explore)
   if not indices then return request,false,"the recorded approach to the mine survey is unavailable" end
   local limit=#indices
   if explore.backtrack then
@@ -1531,11 +1494,11 @@ local function approachSurvey(request)
     -- An outbound cursor says nothing about a new leaf reached this segment.
     -- Grounded feet at that owned leaf can take its recorded parent leg;
     -- base/displaced re-entry still follows the reached-prefix cursor below.
-    local leaf=surveyPoint(request,explore,indices,limit)
+    local leaf=points[limit]
     if me.onGround and distanceTo(leaf.x,leaf.z)<=0.8 and math.abs(me.y-leaf.y)<=0.6 then return request,true end
     limit=limit-1
   end
-  local center=surveyPoint(request,explore,indices,limit)
+  local center=points[limit]
   if distanceTo(center.x,center.z)<=mining.radius-2 and math.abs(me.y-center.y)<=mining.below then return request,true end
   local route=memory.get("mine_exit")
   if route and route.request~=request.id then return request,false,"the earlier mine's return passage is still needed" end
@@ -1544,7 +1507,7 @@ local function approachSurvey(request)
   while cursor<=limit do
     local priority=readyRequest()
     if priority and priority.id~=request.id then return request,nil end
-    local p=surveyPoint(request,explore,indices,cursor)
+    local p=points[cursor]
     local x,y,z=p.x,p.y,p.z
     explore.approachNext=cursor
     request.explore=explore
@@ -1597,14 +1560,14 @@ end
 -- Re-entry above may follow a reached prefix; global coverage stays intact.
 local function finishSurveyBacktrack(request)
   local explore=request.explore
-  local route=surveyRoute(request,explore)
+  local route,points=surveyRoute(request,explore)
   local pending=explore.backtrack
   if not route or #route<2 or not pending or pending.from~=route[#route] or pending.parent~=route[#route-1] then
     return request,false,"the recorded mine junction changed"
   end
   local priority=readyRequest()
   if priority and priority.id~=request.id then return request,nil end
-  local p=surveyPoint(request,explore,route,#route-1)
+  local p=points[#route-1]
   local arrived=me.onGround and distanceTo(p.x,p.z)<=0.8 and math.abs(me.y-p.y)<=0.6
   if not arrived then
     status("returning to a recorded mine junction")

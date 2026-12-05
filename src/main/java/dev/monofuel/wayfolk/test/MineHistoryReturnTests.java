@@ -1,18 +1,11 @@
 package dev.monofuel.wayfolk.test;
 
-import com.mojang.authlib.GameProfile;
-import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
-import dev.monofuel.wayfolk.Wayfolk;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
-import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -39,6 +32,7 @@ public class MineHistoryReturnTests {
         for(int x=25;x<=28;x++) {h.setBlock(x,2,0,Blocks.IRON_ORE);h.setBlock(x,3,0,Blocks.AIR);}
         BlockPos metal=new BlockPos(4,2,4),tools=new BlockPos(6,2,4);
         h.setBlock(metal,Blocks.CHEST);h.setBlock(tools,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,metal,"Mine Return");
         ArrayList<BlockPos> points=new ArrayList<>();points.add(new BlockPos(2,2,2));
         for(int row=0;row<3;row++) for(int col=0;col<6;col++)
             points.add(new BlockPos(2+(row%2==0?col:5-col)*6,2,10+row*8));
@@ -68,17 +62,23 @@ public class MineHistoryReturnTests {
               return true
             end)
             local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.mine_ore)
+              pending=key
+              return true
+            end
             update=function()
               if not memory.get('r78_ready') then
                 survival.poll()
                 if not tasks.current() then jobs.start('r78_history_stage') end
                 tasks.step()
-              else normalUpdate() end
-            end
-            local decision=on_decision
-            on_decision=function(key,choice,args)
-              decision(key,choice,args)
-              if key:match('^intent:') and choice=='mine_ore' then
+                return
+              end
+              if pending then
+                local key=pending
+                pending=nil
+                on_agent_action(key,'mine_ore',{name='',destination='Mine Return',items={{item='raw_iron',count=4}}})
                 local rows=memory.get('requests');local r=assert(rows[1]);local s=assert(memory.get('r78_history'))
                 assert(r.count==4 and r.item=='raw_iron' and #s.visited==24 and #s.route==6)
                 for _,p in ipairs(s.visited) do assert(mining.inDomain(r.target,p.x+.5,p.y,p.z+.5)) end
@@ -86,13 +86,9 @@ public class MineHistoryReturnTests {
                 r.explore={visited=s.visited,route=s.route,pathSchema=1,center=leaf,blocked={},hops=23,workHops=0}
                 r.status,r.returnedFromMine='working',nil
                 memory.set('requests',rows)
+                on_agent_reply(key,{text=''})
               end
-            end
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then assert(options.mine_ore);on_decision(key,'mine_ore',{name='',items={{item='raw_iron',count=4}}})
-              elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end
-              return true
+              return normalUpdate()
             end
             local checkpoint=jobs.checkpoint
             jobs.checkpoint=function(p)
@@ -102,17 +98,20 @@ public class MineHistoryReturnTests {
               end
             end
             """.formatted(nodes);
-        String name=WayfolkTests.spawn(h,new BlockPos(2,2,2),Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"))+"\n"+setup);
+        String name=WayfolkTests.spawn(h,new BlockPos(2,2,2),WayfolkTests.normalPolicy("wait")+setup);
         var folk=Folks.get(name);
         folk.getInventory().setItem(0,new ItemStack(Items.STONE_PICKAXE));
         folk.getInventory().setItem(1,new ItemStack(Items.RAW_IRON,2));
         var named=new ItemStack(Items.RAW_IRON,2);named.setHoverName(net.minecraft.network.chat.Component.literal("Preserve personal iron"));
         folk.getInventory().setItem(2,named);
-        var player=new ServerPlayer(h.getLevel().getServer(),h.getLevel(),new GameProfile(UUID.randomUUID(),"HistoryCheck"));
-        player.server.getPlayerList().placeNewPlayer(new FolkConnection(),player);
-        Vec3 anchor=h.absoluteVec(new Vec3(2.5,2,2.5));player.teleportTo(h.getLevel(),anchor.x,anchor.y,anchor.z,0,0);
+        var player=NewOwnerWoodTests.player(h,"HistoryCheck",new BlockPos(2,2,2));
+        Vec3 anchor=h.absoluteVec(new Vec3(2.5,2,2.5));
         boolean[] ordered={false},reloading={false},parentSeen={false},finished={false};int[] generation={0};
-        h.runAfterDelay(3,()->WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"tools",tools)));
+        h.runAfterDelay(3,()->{
+            var server=h.getLevel().getServer();
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner "+name+" "+player.getGameProfile().getName())==1,"fixture owner setup failed");
+        });
         h.onEachTick(()->{
             if(finished[0]) return;
             h.assertTrue(folk.isAlive(),"history-return bot died");
@@ -121,7 +120,8 @@ public class MineHistoryReturnTests {
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local s=memory.get('r78_history');return #s.visited==24 and #s.route==6 and s.route[2]==20 and s.route[6]==24")),"history preparation lost actual reached legs");
                 h.assertTrue(h.relativeVec(folk.position()).distanceTo(new Vec3(37.5,2,2.5))<.5,"preparation did not physically reach the leaf");
                 ordered[0]=true;
-                player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+" Mine four raw iron here and put it in shared storage.");
+                ReloadCoordinator.privateChat(name,player.getId(),"HistoryCheck",
+                    "Mine four raw iron here and put it in Mine Return.",player.getStringUUID());
                 return;
             }
             String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status or 'pending'");

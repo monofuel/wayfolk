@@ -38,7 +38,7 @@ inv={{slot=0,item='stone_pickaxe',count=1},{slot=1,item='raw_iron',count=3},{slo
 walks,rejected,held,released={},0,false,false
 arrivals={}
 queries={}
-closedDeep,badReturn=false,0
+closedDeep,badReturn,priorityDeparture=false,0,nil
 if old then pos,inv,walks,rejected,released=old.pos,old.inv,old.walks,old.rejected,true end
 if old then arrivals=old.arrivals or {} end
 if scenario=='at_center' and not old then pos={x=0.5,y=51,z=0.5} end
@@ -103,7 +103,19 @@ goTo=function(x,z,dist,timeout,groundY,targetY)
  local r=memory.get('requests') and memory.get('requests')[1]
  local retreat=r and r.explore and r.explore.backtrack
  walks[#walks+1]={x=x,y=floor,z=z}
- if closedDeep and floor<60 then badReturn=badReturn+1;return false end
+ if closedDeep then
+  local exit=memory.get('mine_exit')
+  local job=memory.get('__job')
+  if priorityDeparture==nil and job and job.payload and job.payload.id==3 and not exit then
+   priorityDeparture=r.returnedFromMine==true and pos.y==69 and me.onGround
+  end
+  if floor<60 then
+   -- The closure persists for all later tasks. Count attempted entry only
+   -- while the original mine still owns the exit leg.
+   if exit and exit.request==1 then badReturn=badReturn+1 end
+   return false
+  end
+ end
  if scenario=='blocked_frontier' and floor==63 and z>=7 then return false end
  if scenario=='blocked_backtrack' and retreat and floor==54 then return false end
  if scenario=='full_history_blocked' and retreat and floor==57 then return false end
@@ -269,7 +281,8 @@ elif scenario in ["branch","reload_backtrack","priority_backtrack","return_route
   if scenario in ["priority_backtrack","return_route"]:
     doAssert lua("local r=memory.get('requests');return #r==3 and r[3].source.key=='fixture-priority' and r[3].outputs[1].count==1 and r[3].outputs[1].delivered==0 and r[3].status=='blocked' and badReturn==0")=="true","priority work or custody lost at the branch boundary"
   if scenario=="return_route":
-    doAssert lua("pos.y==69 and memory.get('requests')[1].returnedFromMine and memory.get('mine_exit')==nil")=="true","actual return used the closed old branch or failed to reach base"
+    doAssert lua("priorityDeparture==true and pos.y==69 and memory.get('requests')[1].returnedFromMine and memory.get('mine_exit')==nil")=="true",
+      "the priority request left before the original miner returned to base"
 elif scenario=="blocked_backtrack":
   doAssert lua("local r=memory.get('requests')[1];local e=r.explore;return r.status=='blocked' and e.center.y==51 and e.hops==6 and #e.visited==7 and #e.route==7 and e.backtrack.from==7 and e.backtrack.parent==6 and e.approachBlocked.y==54")=="true","a blocked known parent lost progress or pretended arrival"
 elif scenario=="blocked_frontier":
