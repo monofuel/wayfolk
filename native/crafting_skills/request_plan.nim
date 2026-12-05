@@ -1,7 +1,8 @@
 ## Select the next prerequisite of the same accepted crafting output.
 
 import
-  std/[options, tables]
+  std/[options, tables],
+  ../crafting_skills
 
 type
   QuarryPreparation* = object
@@ -18,6 +19,14 @@ type
 
   RecipeTimberNeed* = object
     used*, count*, target*: int
+
+  RecipeInputTarget* = object
+    item*: string
+    count*, target*: int
+
+  RecipePrerequisite* = object
+    label*: string
+    work*: Option[RecipeInputTarget]
 
 proc recipePreparation*(fieldSmelting: bool; quarry: Option[QuarryPreparation]): RecipePreparation =
   ## Reconcile the preparation already in progress before planning fresh stock.
@@ -62,3 +71,13 @@ proc recipeTimberNeed*(carried, projected, remaining: int): RecipeTimberNeed =
   result.used = max(0, projected - remaining)
   result.count = max(0, result.used - carried)
   result.target = carried + result.count
+
+proc recipePrerequisite*(missing: MissingIngredient, ordinary: Table[string, int]): RecipePrerequisite =
+  ## Bind one observed ingredient to an ordinary inventory baseline for the retained parent.
+  result.label = missing.label
+  var selected: string
+  for name, accepted in missing.accepted:
+    if accepted and (selected == "" or name < selected): selected = name
+  if selected != "" and missing.count > 0:
+    result.work = some(RecipeInputTarget(item: selected, count: missing.count,
+      target: ordinary.getOrDefault(selected) + missing.count))

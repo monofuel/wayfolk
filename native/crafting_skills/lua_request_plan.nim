@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, lua_values],
+  ../[crafting_skills, lua53, lua_fields, lua_values],
   ./[execution, lua_wire, request_plan]
 
 proc pendingQuarry(L: PState): Option[QuarryPreparation] =
@@ -65,6 +65,23 @@ proc luaRecipeTimberNeed(L: PState): cint {.cdecl.} =
     L.itemCounts(3).getOrDefault(log)))
   1
 
+proc luaRecipePrerequisite(L: PState): cint {.cdecl.} =
+  if L.kind(2) != TTABLE:
+    L.pushnil()
+    return 1
+  let row = L.gettop()
+  var missing = MissingIngredient(label: L.textField(2, "label"), count: L.intField(2, "count").get(0))
+  if L.getfield(2, "accepted") == TTABLE:
+    let names = L.gettop()
+    L.pushnil()
+    while L.next(names) != 0:
+      if L.kind(-2) == TSTRING and L.kind(-1) == TBOOLEAN and L.toBool(-1):
+        missing.accepted[L.toString(-2)] = true
+      L.pop()
+  L.settop(row)
+  L.pushRecord(recipePrerequisite(missing, L.itemCounts(1)))
+  1
+
 proc readBatchStock(L: PState, index: cint): Table[string, CraftBatchStock] =
   L.pushnil()
   while L.next(index) != 0:
@@ -93,6 +110,7 @@ proc registerRequestPlanning*(L: PState) =
   L.register("nativeRetainedRecipeIngredients", luaRetainedRecipeIngredients)
   L.register("nativeRecipeTimberProjection", luaRecipeTimberProjection)
   L.register("nativeRecipeTimberNeed", luaRecipeTimberNeed)
+  L.register("nativeRecipePrerequisite", luaRecipePrerequisite)
   L.register("nativeCraftBatchInputProblem", luaCraftBatchInputProblem)
   L.register("nativeDebitedCraftBatch", luaDebitedCraftBatch)
   L.register("nativePrefetchCraftSlots", luaPrefetchCraftSlots)

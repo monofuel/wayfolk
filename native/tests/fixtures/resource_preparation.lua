@@ -228,3 +228,15 @@ local restored=nativeSavedPickaxeOutput({count=1,delivered=0,craftTarget=1})
 assert(restored.item=='iron_pickaxe' and restored.count==1 and restored.delivered==0 and restored.craftTarget==1)
 assert(nativeSavedPickaxeOutput({count=1,delivered=2,craftTarget=2})==nil)
 assert(nativeSavedPickaxeOutput({count=1,delivered=0}).craftTarget==nil)
+
+do
+  local work=nativeRecipePrerequisite({oak_log=7,spruce_log=4},
+    {label="log",count=2,accepted={spruce_log=true,oak_log=true,acacia_log=false}}).work
+  assert(work.item=="oak_log" and work.count==2 and work.target==9)
+  assert(nativeRecipePrerequisite({},nil)==nil)
+  assert(nativeRecipePrerequisite({},{label="unknown",count=1,accepted={}}).work==nil)
+  local done=nativePilotAcquisition({item="dirt",count=3,target=3},{},3)
+  assert(done.source=="carriedStock" and not done.progress.needsBaseline)
+  local pending=nativePilotAcquisition({item="dirt",count=3,target=3,cut={}}, {},3)
+  assert(pending.source=="digDirt" and pending.progress.target==3)
+end

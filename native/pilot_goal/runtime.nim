@@ -1,7 +1,9 @@
 ## Keep the active Autopilot goal and its receipts across explicit handovers.
 
 import
-  std/options
+  std/[options, strutils],
+  ../furnace_skills/workshop,
+  ../mining_skills/ore_kinds
 
 type
   PilotControlState* = object
@@ -22,6 +24,14 @@ type
   PilotOutputProgress* = object
     target*: int
     needsBaseline*, needsWork*: bool
+
+  PilotResourceSource* = enum
+    carriedStock, discoverTree, harvestLog, digDirt, extractMineral, smeltMetal, craftRecipe
+
+  PilotAcquisition* = object
+    progress*: PilotOutputProgress
+    source*: PilotResourceSource
+    shortfall*: int
 
 const MaxGoalLength = 1000
 
@@ -68,3 +78,18 @@ proc pilotOutputProgress*(receipt: PilotStepReceipt, carried: int): PilotOutputP
   result.target = receipt.target.get(carried + receipt.requested)
   result.needsWork = carried < result.target or receipt.treeStarted or receipt.cutPending or receipt.furnacePending or
     (receipt.extracting and receipt.harvested < receipt.requested)
+
+proc pilotAcquisition*(item: string, receipt: PilotStepReceipt, carried: int): PilotAcquisition =
+  ## Use the same retained target for the final output and for in-flight prerequisites.
+  result.progress = pilotOutputProgress(receipt, carried)
+  if not result.progress.needsWork: return
+  result.shortfall = max(1, result.progress.target - carried)
+  result.source = case item
+    of "logs": discoverTree
+    of "dirt": digDirt
+    of "cobblestone": extractMineral
+    else:
+      if item.endsWith("_log"): harvestLog
+      elif item.miningFamily() != "": extractMineral
+      elif item.isWorkshopMetal(): smeltMetal
+      else: craftRecipe

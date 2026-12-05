@@ -21,21 +21,29 @@ proc luaPilotControlDecision(L: PState): cint {.cdecl.} =
   L.pushRecord(pilotControlDecision(L.toString(1), L.toString(2), state))
   1
 
-proc luaPilotOutputProgress(L: PState): cint {.cdecl.} =
-  var receipt = PilotStepReceipt(requested: L.intField(1, "count").get(0),
+proc pilotReceipt(L: PState, extracting: bool): PilotStepReceipt =
+  result = PilotStepReceipt(requested: L.intField(1, "count").get(0),
     harvested: L.intField(1, "harvested").get(0), target: L.intField(1, "target"),
-    cutPending: L.truthyField(1, "cut") or L.truthyField(2, "workBlock"),
-    extracting: L.textField(2, "action") == "mine_resource")
+    cutPending: L.truthyField(1, "cut") or L.truthyField(2, "workBlock"), extracting: extracting)
   if L.getfield(1, "smelt") == TTABLE:
-    receipt.furnacePending = L.truthyField(L.gettop(), "pending")
+    result.furnacePending = L.truthyField(L.gettop(), "pending")
   L.pop()
   if L.getfield(2, "tree") == TTABLE:
     let tree = L.gettop()
-    receipt.treeStarted = L.truthyField(tree, "started") and not L.truthyField(tree, "finished")
+    result.treeStarted = L.truthyField(tree, "started") and not L.truthyField(tree, "finished")
   L.pop()
+
+proc luaPilotOutputProgress(L: PState): cint {.cdecl.} =
+  let receipt = L.pilotReceipt(L.textField(2, "action") == "mine_resource")
   L.pushRecord(pilotOutputProgress(receipt, L.toInt(3).int))
+  1
+
+proc luaPilotAcquisition(L: PState): cint {.cdecl.} =
+  let receipt = L.pilotReceipt(L.truthyField(1, "extractOnly"))
+  L.pushRecord(pilotAcquisition(L.textField(1, "item"), receipt, L.toInt(3).int))
   1
 
 proc registerPilotRuntime*(L: PState) =
   L.register("nativePilotControlDecision", luaPilotControlDecision)
   L.register("nativePilotOutputProgress", luaPilotOutputProgress)
+  L.register("nativePilotAcquisition", luaPilotAcquisition)

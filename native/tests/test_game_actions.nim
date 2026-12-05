@@ -46,6 +46,16 @@ let interrupted = pilotOutputProgress(PilotStepReceipt(requested: 4, target: som
 doAssert interrupted.target == 17 and not interrupted.needsBaseline and interrupted.needsWork
 let unmined = pilotOutputProgress(PilotStepReceipt(requested: 4, target: some(17), extracting: true, harvested: 3), 17)
 doAssert unmined.needsWork
+let requestedMineral = PilotStepReceipt(requested: 4, target: some(17), extracting: true, harvested: 3)
+let confirmed = PilotStepReceipt(requested: 4, target: some(17), extracting: true, harvested: 4)
+doAssert pilotAcquisition("diamond", requestedMineral, 17).source == extractMineral
+doAssert pilotAcquisition("diamond", confirmed, 17).source == carriedStock
+doAssert pilotAcquisition("logs", PilotStepReceipt(requested: 4), 0).source == discoverTree
+doAssert pilotAcquisition("spruce_log", PilotStepReceipt(requested: 4), 3).progress.target == 7
+let cooking = PilotStepReceipt(requested: 7, target: some(7), furnacePending: true)
+doAssert pilotAcquisition("iron_ingot", cooking, 7).source == smeltMetal
+doAssert pilotAcquisition("dirt", PilotStepReceipt(requested: 3, target: some(3)), 2).source == digDirt
+doAssert pilotAcquisition("crafting_table", PilotStepReceipt(requested: 1), 0).source == craftRecipe
 for bad in [
     """{"action":"use_command"}""",
     """{"action":"craft_items","name":null}""",

@@ -45,6 +45,11 @@ proc metalOutput(item: string): string =
   for (input, output) in MetalRecipes:
     if item == input: return output
 
+proc isWorkshopMetal*(item: string): bool =
+  ## These are the metals supported by the ordinary supplied-ore and player furnace paths.
+  for (_, output) in MetalRecipes:
+    if item == output: return true
+
 proc workshopStart*(contents: FurnaceContents, wanted: string, counted: bool): WorkshopStart =
   ## Settle old output independently before considering inputs for the new order.
   if contents.output.isSome:

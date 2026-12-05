@@ -691,21 +691,18 @@ local function prepareCraft(r,step,available,depth)
   local missing
   chain,after,missing,permanent,plan=goalSkills.recipePlan(step.item,needed,possible)
   if not chain then
-    if not plan or not plan.missing[1] then return nil,reason or missing end
-    local part=plan.missing[1]
-    local choices={}
-    for item in pairs(part.accepted) do choices[#choices+1]=item end
-    table.sort(choices)
-    if #choices==0 then
-      if tree then return nil,'The observed '..part.label..' has no supported acquisition candidate; the original goal and supplies are retained.' end
+    local prerequisite=nativeRecipePrerequisite(available,plan and plan.missing[1])
+    if not prerequisite then return nil,reason or missing end
+    local work=prerequisite.work
+    if not work then
+      if tree then return nil,'The observed '..prerequisite.label..' has no supported acquisition candidate; the original goal and supplies are retained.' end
       local tree,why=findTree(r,'logs',true)
-      if not tree then return nil,why or 'the recipe has no observed usable '..part.label end
+      if not tree then return nil,why or 'the recipe has no observed usable '..prerequisite.label end
       return prepareCraft(r,step,available,depth)
     end
-    local item=choices[1]
     step.dependencies=step.dependencies or {}
-    local child=step.dependencies[item]
-    if not child then child={item=item,count=part.count,target=(available[item] or 0)+part.count};step.dependencies[item]=child;save(r) end
+    local child=step.dependencies[work.item]
+    if not child then child=work;step.dependencies[work.item]=child;save(r) end
     local ok,why=obtain(r,child,(depth or 0)+1)
     if not ok then return nil,why end
     local fresh,why=plainInventory()
@@ -898,18 +895,20 @@ obtain=function(r,step,depth)
   if depth>8 then return false,'the bounded prerequisite chain is too deep; the original goal and supplies are retained' end
   local available,why=plainInventory()
   if not available then return false,why end
-  if not step.target then step.target=(available[step.item] or 0)+step.count;save(r) end
-  if (available[step.item] or 0)>=step.target and not (r.tree and r.tree.started and not r.tree.finished) and not r.workBlock and not step.cut and not (step.smelt and step.smelt.pending) and
-      (not step.extractOnly or (step.harvested or 0)>=step.count) then return true end
-  if step.item=='logs' then
+  local acquisition=nativePilotAcquisition(step,r,available[step.item] or 0)
+  if acquisition.progress.needsBaseline then step.target=acquisition.progress.target;save(r) end
+  local source=acquisition.source
+  if source=='carriedStock' then return true end
+  if source=='discoverTree' then
     local tree,why=findTree(r,'logs')
     if not tree then return false,why or 'no reachable natural tree found in the bounded search' end
     step.item=tree.block;save(r)
+    return gather(r,step)
   end
-  if step.item:match('_log$') then return gather(r,step) end
-  if step.item=='dirt' then return gatherDirt(r,step) end
-  if mining.kinds[step.item] or step.item=='cobblestone' then
-    step.count=step.count or math.max(1,step.target-(available[step.item] or 0))
+  if source=='harvestLog' then return gather(r,step) end
+  if source=='digDirt' then return gatherDirt(r,step) end
+  if source=='extractMineral' then
+    step.count=step.count or acquisition.shortfall
     step.patterns=goalSkills.resourcePatterns(step.item)
     phase(r,'working','Finding a safely reachable source of '..crafting.label(step.item)..' for your goal.')
     local function matches(seen)
@@ -960,7 +959,7 @@ obtain=function(r,step,depth)
       end
     end
   end
-  if step.item=='iron_ingot' or step.item=='gold_ingot' or step.item=='copper_ingot' then return smelt(r,step,depth) end
+  if source=='smeltMetal' then return smelt(r,step,depth) end
   local _,_,_,_,plan=goalSkills.recipePlan(step.item,step.target-(available[step.item] or 0),available)
   if plan and plan.table and not findCraftingTable() then
     local p,why=station(r,'crafting_table',depth+1)
