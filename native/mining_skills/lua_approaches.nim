@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/[passage_search, resource_search],
   ../terrain_skills/lua_box,
-  ./[access, observed_block, ore_kinds]
+  ./[access, lua_observed_block, observed_block, ore_kinds]
 
 proc cellAt(L: PState, index: cint): TerrainCell =
   ## Read the requested ore's integral observed position.
@@ -64,24 +64,14 @@ proc luaNearestMiningStances(L: PState): cint {.cdecl.} =
   L.pushRecord(positions)
   1
 
-proc knownFlag(L: PState, key: cstring): Option[bool] =
-  if L.getfield(1, key) == TBOOLEAN: result = some(L.toBool(-1))
-  L.pop()
-
-proc observedBlock(L: PState): BreakObservation =
-  if L.kind(1) == TTABLE:
-    result = BreakObservation(blockName: L.textField(1, "block"), fluidAdjacent: L.knownFlag("fluidAdjacent"),
-      fallingAbove: L.knownFlag("fallingAbove"), neighborsStable: L.knownFlag("neighborsStable"),
-      requiresTool: L.knownFlag("requiresTool"))
-
 proc luaMiningBlockHazard(L: PState): cint {.cdecl.} =
-  let reason = L.observedBlock().breakHazard()
+  let reason = L.readBreakObservation(1).breakHazard()
   if reason == "": L.pushnil()
   else: L.pushstring(reason)
   1
 
 proc luaOrdinarySoilCut(L: PState): cint {.cdecl.} =
-  L.pushbool(L.observedBlock().ordinarySoilCut(L.toString(2)))
+  L.pushbool(L.readBreakObservation(1).ordinarySoilCut(L.toString(2)))
   1
 
 proc luaAccessFaceKind(L: PState): cint {.cdecl.} =

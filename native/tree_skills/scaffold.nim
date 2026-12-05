@@ -2,7 +2,9 @@
 
 import
   std/[algorithm, options],
-  ../[crafting_skills, terrain_skills]
+  ../[crafting_skills, terrain_skills],
+  ../mining_skills/observed_block,
+  ./planting
 
 type
   ScaffoldReceipt* = enum
@@ -32,6 +34,17 @@ type
     deClear = "clear"
     deLoose = "loose"
     deUnknown = "unknown"
+
+proc dryScaffoldCell(seen: BreakObservation): bool =
+  seen.fluidAdjacent == some(false) and seen.fallingAbove == some(false)
+
+proc scaffoldSupport*(seen: BreakObservation, naturalRoots: bool): bool =
+  ## Require observed dry footing in the existing allowed soil family.
+  seen.dryScaffoldCell and (if naturalRoots: seen.blockName.rootSoil else: seen.blockName.scaffoldSoil)
+
+proc scaffoldShaftCell*(seen: BreakObservation, offset: int, selectedCrown: bool): bool =
+  ## Allow only air or overhead foliage verified as part of the selected tree.
+  seen.dryScaffoldCell and (seen.blockName == "air" or (offset >= 2 and selectedCrown))
 
 proc dirtEvidence*(drops: openArray[ScaffoldDrop], complete: bool,
     near: Option[tuple[x, z: float64]]): DirtEvidence =

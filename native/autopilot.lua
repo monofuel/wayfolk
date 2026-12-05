@@ -118,11 +118,11 @@ local function treeClimbRoom(tree,lift)
   local x,y,z=math.floor(me.x),math.floor(me.y+.01),math.floor(me.z)
   if not me.onGround or math.abs(me.y-y)>.02 or treeHarvest.nearRoots(tree,x,z,0) then return false end
   local soil=inspectBlock(x,y-1,z)
-  if not soil or not nativeTreeRootSoil(soil.block) or soil.fluidAdjacent or soil.fallingAbove then return false end
+  if not nativeScaffoldSupport(soil,true) then return false end
   for dy=0,lift+2 do
     local cell=inspectBlock(x,y+dy,z)
-    if not cell or cell.fluidAdjacent or cell.fallingAbove then return false end
-    if cell.block~='air' and not (dy>=2 and treeHarvest.crownLeaf(tree,tree.block,{x=x,y=y+dy,z=z,block=cell.block})) then return false end
+    local foliage=cell and cell.block~='air' and treeHarvest.crownLeaf(tree,tree.block,{x=x,y=y+dy,z=z,block=cell.block})
+    if not nativeScaffoldShaftCell(cell,dy,foliage) then return false end
   end
   return true
 end

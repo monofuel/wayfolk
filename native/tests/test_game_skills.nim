@@ -416,8 +416,15 @@ do
   local soil={block='grass_block',requiresTool=false,fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
   assert(nativeOrdinarySoilCut(soil) and not nativeOrdinarySoilCut(soil,'dirt'))
   assert(nativeMiningBlockHazard(soil)==nil)
+  assert(nativeScaffoldSupport(soil,true) and nativeScaffoldSupport(soil,false))
+  local leaf={block='spruce_leaves',fluidAdjacent=false,fallingAbove=false}
+  assert(nativeScaffoldShaftCell(leaf,2,true) and not nativeScaffoldShaftCell(leaf,1,true))
+  assert(not nativeScaffoldShaftCell(leaf,2,false))
+  leaf.fallingAbove=true
+  assert(not nativeScaffoldShaftCell(leaf,2,true))
   soil.fluidAdjacent=nil
   assert(nativeMiningBlockHazard(soil)=='fluid beside it' and not nativeOrdinarySoilCut(soil))
+  assert(not nativeScaffoldSupport(soil,true) and not nativeScaffoldSupport(soil,false))
   assert(nativeDirtPickupConfirmed(3,4) and not nativeDirtPickupConfirmed(3,5))
   assert(not nativeDirtPickupConfirmed(nil,1) and not nativeDirtPickupConfirmed(3,3))
   local digStances=nativeNearestMiningStances({{x=0,y=64,z=0,aimY=65.1},

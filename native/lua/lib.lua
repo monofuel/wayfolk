@@ -969,7 +969,7 @@ local function scaffoldStand(stand,lift,log)
   local x,y,z=math.floor(stand.x),stand.y,math.floor(stand.z)
   if not scaffoldCellAllowed(x,y,z) then return false end
   local support=inspectBlock(x,y-1,z)
-  if not support or not nativeScaffoldSoil(support.block) or support.fluidAdjacent~=false or support.fallingAbove then return false end
+  if not nativeScaffoldSupport(support,false) then return false end
   return clearScaffoldShaft(x,y,z,lift+2,log) and support.block
 end
 

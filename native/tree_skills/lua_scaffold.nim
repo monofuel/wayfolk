@@ -3,6 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields, lua_values],
+  ../mining_skills/lua_observed_block,
   ./scaffold
 
 proc readPoint(L: PState, index: cint): Option[ScaffoldPoint] =
@@ -79,6 +80,14 @@ proc luaDirtPickupConfirmed(L: PState): cint {.cdecl.} =
   L.pushbool(dirtPickupConfirmed(L.toInt(1, -1), L.toInt(2, -1)))
   1
 
+proc luaScaffoldSupport(L: PState): cint {.cdecl.} =
+  L.pushbool(scaffoldSupport(L.readBreakObservation(1), L.toBool(2)))
+  1
+
+proc luaScaffoldShaftCell(L: PState): cint {.cdecl.} =
+  L.pushbool(scaffoldShaftCell(L.readBreakObservation(1), L.toInt(2).int, L.toBool(3)))
+  1
+
 proc registerScaffold*(L: PState) =
   ## Bind ordinary dirt observations for both the server and player client adapters.
   L.register("nativeScaffoldReceipt", luaScaffoldReceipt)
@@ -86,3 +95,5 @@ proc registerScaffold*(L: PState) =
   L.register("nativeScaffoldFooting", luaScaffoldFooting)
   L.register("nativeScaffoldOrder", luaScaffoldOrder)
   L.register("nativeDirtPickupConfirmed", luaDirtPickupConfirmed)
+  L.register("nativeScaffoldSupport", luaScaffoldSupport)
+  L.register("nativeScaffoldShaftCell", luaScaffoldShaftCell)
