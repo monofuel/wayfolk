@@ -297,7 +297,7 @@ proc luaChooseSmelting(L: PState): cint {.cdecl.} =
     L.pop()
     inc index
   L.pop()
-  let selected = chooseSmelting(recipes, L.itemCounts(2))
+  let selected = chooseSmelting(recipes, L.itemCounts(2), L.toString(3))
   if selected.isNone: return 0
   let choice = selected.get()
   discard L.geti(rows, choice.index + 1)
@@ -391,7 +391,12 @@ proc readProbeItems(L: PState, index: cint): seq[string] =
 proc luaChooseFurnaceFuel(L: PState): cint {.cdecl.} =
   ## Size the complete fuel stack using the observed registry burn times.
   L.pushRecord(chooseFuel(L.readProbeItems(1), L.itemCounts(2), L.itemCounts(3),
-    L.toInt(4).int, L.toInt(5).int))
+    L.toInt(4).int, L.toInt(5).int, L.toString(6)))
+  1
+
+proc luaPlayerFurnaceProbes(L: PState): cint {.cdecl.} =
+  ## Select registry probes without losing a previously accepted prerequisite.
+  L.pushRecord(playerFurnaceProbes(L.itemCounts(1), L.toString(2), L.toString(3), L.toString(4)))
   1
 
 proc readRecipeObservation(L: PState, index: cint): RecipeObservation =
@@ -940,6 +945,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeCraftIngredients", luaCraftIngredients)
   L.register("nativeChooseSmelting", luaChooseSmelting)
   L.register("nativeChooseFurnaceFuel", luaChooseFurnaceFuel)
+  L.register("nativePlayerFurnaceProbes", luaPlayerFurnaceProbes)
   L.register("nativeFutureInputs", luaFutureInputs)
   L.register("nativeItemLabel", luaItemLabel)
   L.register("nativeQuantityLabel", luaQuantityLabel)

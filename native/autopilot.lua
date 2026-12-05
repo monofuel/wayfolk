@@ -818,20 +818,13 @@ local function smelt(r,step,depth)
   if not batch then
     local available,why=plainInventory()
     if not available then return false,why end
-    local tree=findTree(r,'logs',false)
-    local fuels={'coal','charcoal'}
-    local knownFuel={coal=true,charcoal=true}
-    for item in pairs(available) do
-      local plank=item:match('_log$') and item:gsub('_log$','_planks') or item:match('_planks$') and item
-      if plank and not knownFuel[plank] then fuels[#fuels+1]=plank;knownFuel[plank]=true end
-    end
-    if tree then fuels[#fuels+1]=tree.block:gsub('_log$','_planks') end
-    local candidates={'raw_iron','raw_gold','raw_copper','iron_ore','gold_ore','copper_ore'}
-    for _,item in ipairs(fuels) do candidates[#candidates+1]=item end
-    for item in pairs(available) do candidates[#candidates+1]=item end
-    local observed,why=lookupRecipe(step.item,candidates)
+    local rawItem=step.raw and step.raw.item
+    local fuelItem=step.fuel and step.fuel.item
+    local tree=not fuelItem and findTree(r,'logs',false)
+    local probes=nativePlayerFurnaceProbes(available,tree and tree.block,rawItem,fuelItem)
+    local observed,why=lookupRecipe(step.item,probes.recipeItems)
     if not observed then return false,why end
-    local recipe,input=goalSkills.cooking(observed,available)
+    local recipe,input=goalSkills.cooking(observed,available,rawItem)
     if not recipe then return false,'no observed ordinary furnace recipe for '..crafting.label(step.item) end
     local n=step.target-(available[step.item] or 0)
     step.raw=step.raw or {item=input,target=n,count=math.max(0,n-(available[input] or 0))};save(r)
@@ -839,7 +832,7 @@ local function smelt(r,step,depth)
     if not ok then return false,why end
     available,why=plainInventory()
     if not available then return false,why end
-    local chosen=nativeChooseFurnaceFuel(fuels,observed.fuels,available,n,recipe.cooking_ticks)
+    local chosen=nativeChooseFurnaceFuel(probes.fuels,observed.fuels,available,n,recipe.cooking_ticks,fuelItem)
     if not chosen then return false,'no observed usable furnace fuel for this batch' end
     local fuel,fuelCount=chosen.item,chosen.count
     step.fuel=step.fuel or {item=fuel,target=fuelCount,count=math.max(0,fuelCount-(available[fuel] or 0))};save(r)

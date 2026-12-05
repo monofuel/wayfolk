@@ -30,6 +30,7 @@ public final class AutopilotClientRehearsal {
     private static final boolean SPLIT_FURNACE=Boolean.getBoolean("wayfolk.autopilot.splitFurnace");
     private static final boolean FURNACE_RECONNECT=Boolean.getBoolean("wayfolk.autopilot.furnaceReconnect");
     private static final String FURNACE_RECOVERY=System.getProperty("wayfolk.autopilot.furnaceRecovery","");
+    private static final boolean RETAIN_FURNACE_FUEL=FURNACE_RECOVERY.equals("preflightFuel");
     private static final String MINING_RECEIPT=System.getProperty("wayfolk.autopilot.miningReceipt","");
     private static final boolean RESUME_GOALS=Boolean.getBoolean("wayfolk.autopilot.resumeGoals");
     private static final boolean WOOD_FUEL=Boolean.getBoolean("wayfolk.autopilot.woodFuel");
@@ -49,6 +50,7 @@ public final class AutopilotClientRehearsal {
     private static String acceptedKey;
     private static boolean shot, upperLogSelected;
     private static boolean resumedSplitFurnace;
+    private static boolean resumedFurnaceFuel;
     private static PilotContainer furnaceInspection;
     private static long originalCookStart, originalCookDeadline;
     private static int manuallyRecoveredOre;
@@ -604,6 +606,18 @@ public final class AutopilotClientRehearsal {
             } else if(stage==70) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("iron goal: "+pilot.detail()+" "+pilot.view());
                 var task=taskReceipt();
+                if(RETAIN_FURNACE_FUEL && !resumedFurnaceFuel) {
+                    var step=smeltingStep(task);
+                    if(step!=null && step.has("fuel") && !step.has("smelt")) {
+                        check(step.getAsJsonObject("fuel").get("item").getAsString().equals("oak_planks")
+                            && count(Items.COAL)==0,"the original prerequisite must be ordinary plank fuel");
+                        acceptedKey=task.get("key").getAsString();
+                        pilot.takeControl();
+                        check(!pilot.control.controlling(),"takeover did not pause the furnace preparation");
+                        Files.writeString(Path.of("offer-furnace-fuel.txt"),"paused before the furnace batch\n");
+                        stage=73;started=ticks;return;
+                    }
+                }
                 if(SPLIT_FURNACE && !resumedSplitFurnace) {
                     var batch=furnaceBatch(task);
                     if(batch!=null && batch.get("inputDeposited").getAsInt()==1 && !batch.has("pending")) {
@@ -615,6 +629,16 @@ public final class AutopilotClientRehearsal {
                 }
                 if(!pilot.phase().equals("done")) return;
                 check(count(Items.IRON_PICKAXE)==1 && count(Items.RAW_IRON)==0 && count(Items.IRON_INGOT)==0,"iron processing/output conservation");
+                if(RETAIN_FURNACE_FUEL) {
+                    var batch=furnaceBatch(task);
+                    check(resumedFurnaceFuel && task.get("key").getAsString().equals(acceptedKey)
+                        && batch.get("fuel").getAsString().equals("oak_planks") && batch.get("fuelDeposited").getAsInt()==2
+                        && batch.get("collected").getAsInt()==3 && count(Items.COAL)==1 && count(Items.OAK_PLANKS)==0
+                        && countNamedRawIron()==2 && !pilot.control.controlling(),
+                        "the retained plank preparation was switched after takeover");
+                    Files.writeString(OUTPUT,"PASS original plank preparation across explicit takeover with alternate coal untouched\n"+pilot.view());
+                    MC.stop();stage=99;return;
+                }
                 check(count(Items.COBBLESTONE)==35 && count(Items.COAL)==0 && count(Items.OAK_LOG)==1 && count(Items.OAK_PLANKS)==(WOOD_FUEL?0:2) && count(Items.STICK)==2,"station/fuel/wood conservation");
                 check(furnaceBatch(task).get("collected").getAsInt()==3,"no actual furnace receipt");
                 if(SPLIT_FURNACE) {
@@ -626,6 +650,12 @@ public final class AutopilotClientRehearsal {
                 photo("autopilot-iron-complete.png");
                 Files.writeString(Path.of("goals-iron-result.txt"),"PASS actual vanilla raw3+"+(WOOD_FUEL?"planks2":"coal1")+" -> ingots3 -> iron pickaxe1; furnace8 cobble/table1 placed normally; custom2 retained\n"+pilot.view());
                 goal("Make a pyramid of cobblestone","build_structure","{items={{item='cobblestone',count=1}},structure={shape='pyramid',width=5,height=3,depth=5},malformed=0}");stage=71;
+            } else if(stage==73 && ticks-started>10 && count(Items.COAL)==1) {
+                var task=taskReceipt();
+                check(!pilot.control.controlling() && task.get("key").getAsString().equals(acceptedKey)
+                    && smeltingStep(task).getAsJsonObject("fuel").get("item").getAsString().equals("oak_planks")
+                    && count(Items.RAW_IRON)==3 && countNamedRawIron()==2, "paused smelting preparation or stock changed");
+                pilot.resume();resumedFurnaceFuel=true;stage=70;
             } else if(stage==74 && ticks-started>10) {
                 var task=taskReceipt();
                 check(task.get("key").getAsString().equals(acceptedKey) && furnaceBatch(task).get("inputDeposited").getAsInt()==1 &&
@@ -830,14 +860,18 @@ public final class AutopilotClientRehearsal {
         return JsonParser.parseString(receipt).getAsJsonObject();
     }
 
-    private static com.google.gson.JsonObject furnaceBatch(com.google.gson.JsonObject task) {
+    private static JsonObject smeltingStep(JsonObject task) {
         var plan=task.getAsJsonArray("plan");
         if(plan==null || plan.isEmpty()) return null;
         var step=plan.get(0).getAsJsonObject();
-        if(step.has("smelt")) return step.getAsJsonObject("smelt");
+        if(step.has("smelt") || step.has("fuel")) return step;
         var dependencies=step.getAsJsonObject("dependencies");
         if(dependencies==null || !dependencies.has("iron_ingot")) return null;
-        return dependencies.getAsJsonObject("iron_ingot").getAsJsonObject("smelt");
+        return dependencies.getAsJsonObject("iron_ingot");
+    }
+    private static JsonObject furnaceBatch(JsonObject task) {
+        var step=smeltingStep(task);
+        return step==null?null:step.getAsJsonObject("smelt");
     }
     private static int countNamedRawIron() {
         return MC.player.getInventory().items.stream().filter(s->s.is(Items.RAW_IRON)&&s.hasCustomHoverName()).mapToInt(s->s.getCount()).sum();

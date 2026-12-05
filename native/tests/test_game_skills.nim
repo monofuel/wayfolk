@@ -495,25 +495,37 @@ assert(not nativeRecoveryContainer({},{block='locked_chest'}))
 assert(nativeRequiredFuel(3, 200, 300) == 2)
 assert(nativeRequiredFuel(3, 201, 300) == 3)
 assert(nativeRequiredFuel(3, 200, 0) == nil)
-local fuel = nativeChooseFurnaceFuel({'coal','charcoal','oak_planks'},
-  {coal=1600,charcoal=1600,oak_planks=300},{charcoal=1,oak_planks=2},3,200)
-assert(fuel.item=='charcoal' and fuel.count==1)
-fuel = nativeChooseFurnaceFuel({'coal','oak_planks'},{oak_planks=300},{},3,201)
-assert(fuel.item=='oak_planks' and fuel.count==3)
-assert(nativeChooseFurnaceFuel({'coal'},nil,{},3,200)==nil)
-local raw = {type='minecraft:smelting',id='raw',ingredients_complete=true,output_count=1,
-  cooking_ticks=200,slots={{constraint={item='raw_iron'},candidates={'raw_iron'}}}}
-local ore = {type='minecraft:smelting',id='ore',ingredients_complete=true,output_count=1,
-  cooking_ticks=200,slots={{constraint={item='iron_ore'},candidates={'iron_ore'}}}}
-local recipes = {recipes={{type='minecraft:blasting'},ore,raw}}
-local cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=2})
-assert(cooked==raw and input=='raw_iron','prefer actual raw ore when supplies are tied')
-cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=3})
-assert(cooked==ore and input=='iron_ore')
-assert(nativeChooseSmelting({recipes={raw}},{})==raw)
-raw.slots[1].candidates=nil
-assert(nativeChooseSmelting({recipes={raw}},{raw_iron=9})==nil)
-assert(nativeChooseSmelting({recipes={{type='minecraft:blasting'}}},{})==nil)
+do
+  local fuel = nativeChooseFurnaceFuel({'coal','charcoal','oak_planks'},
+    {coal=1600,charcoal=1600,oak_planks=300},{charcoal=1,oak_planks=2},3,200)
+  assert(fuel.item=='charcoal' and fuel.count==1)
+  fuel = nativeChooseFurnaceFuel({'coal','oak_planks'},{oak_planks=300},{},3,201)
+  assert(fuel.item=='oak_planks' and fuel.count==3)
+  assert(nativeChooseFurnaceFuel({'coal'},nil,{},3,200)==nil)
+  local retainedFuel = nativeChooseFurnaceFuel({'coal','oak_planks'},
+    {coal=1600,oak_planks=300},{coal=1,oak_planks=2},3,200,'oak_planks')
+  assert(retainedFuel.item=='oak_planks' and retainedFuel.count==2)
+  assert(nativeChooseFurnaceFuel({'coal'},{coal=1600},{coal=1},3,200,'oak_planks')==nil)
+  local probes = nativePlayerFurnaceProbes({coal=1,oak_log=3},nil,'deepslate_iron_ore','oak_planks')
+  assert(#probes.fuels==1 and probes.fuels[1]=='oak_planks')
+  assert(table.concat(probes.recipeItems,','):find('deepslate_iron_ore'))
+  local raw = {type='minecraft:smelting',id='raw',ingredients_complete=true,output_count=1,
+    cooking_ticks=200,slots={{constraint={item='raw_iron'},candidates={'raw_iron'}}}}
+  local ore = {type='minecraft:smelting',id='ore',ingredients_complete=true,output_count=1,
+    cooking_ticks=200,slots={{constraint={item='iron_ore'},candidates={'iron_ore'}}}}
+  local recipes = {recipes={{type='minecraft:blasting'},ore,raw}}
+  local cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=2})
+  assert(cooked==raw and input=='raw_iron','prefer actual raw ore when supplies are tied')
+  cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=3})
+  assert(cooked==ore and input=='iron_ore')
+  cooked,input = nativeChooseSmelting(recipes,{raw_iron=2,iron_ore=3},'raw_iron')
+  assert(cooked==raw and input=='raw_iron')
+  assert(nativeChooseSmelting(recipes,{raw_iron=1},'deepslate_iron_ore')==nil)
+  assert(nativeChooseSmelting({recipes={raw}},{})==raw)
+  raw.slots[1].candidates=nil
+  assert(nativeChooseSmelting({recipes={raw}},{raw_iron=9})==nil)
+  assert(nativeChooseSmelting({recipes={{type='minecraft:blasting'}}},{})==nil)
+end
 local future = nativeFutureInputs({
   {item='crafting_table',batches=1,output_count=1,use={oak_planks=4}},
   {item='cobblestone',gather=8},
