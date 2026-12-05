@@ -2607,34 +2607,38 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
     search.dig=dig;persist(request)
   end
   if not dig.cells then
-    local fx,fy,fz=math.floor(me.x),math.floor(me.y+.05),math.floor(me.z)
-    local directions={{1,0},{0,1},{-1,0},{0,-1}}
-    if dig.heading then table.insert(directions,1,dig.heading) end
     local protection=settlement.protection(settlement.get())
-    for _,d in ipairs(directions) do
-      local x,z=fx+d[1],fz+d[2]
-      local key=x..','..(fy-1)..','..z
-      local safe=not dig.attempted[key] and goalSkills.searchInside(request.origin,{x=x+.5,y=fy-1,z=z+.5}) and
-        (not search.mineDomain or mining.inDomain(search.mineDomain,x+.5,fy-1,z+.5)) and
+    for _,candidate in ipairs(nativeProspectCandidates(me,dig.heading,dig.attempted)) do
+      local destination,foot=candidate.destination,candidate.support
+      local x,z=foot.x,foot.z
+      local safe=goalSkills.searchInside(request.origin,destination) and
+        (not search.mineDomain or mining.inDomain(search.mineDomain,destination.x,destination.y,destination.z)) and
         not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z})
       for _,station in pairs(request.stations or {}) do
         local p=station.position
         if p and math.abs(p.x-x)<=1 and math.abs(p.z-z)<=1 then safe=false end
       end
-      local support=inspectBlock(x,fy-2,z)
-      if not accessBlock(support) or mining.hazard(support) then safe=false end
-      local cells={}
-      for y=fy+1,fy-1,-1 do
-        local view=inspectBlock(x,y,z)
-        if (request.reservedBlocks or {})[x..','..y..','..z] or not view or (not airBlock(view) and not accessBlock(view)) or mining.hazard(view) or
-            not airBlock(view) and goalSkills.routeSupport(request,x,y,z) then safe=false end
-        cells[#cells+1]={x=x,y=y,z=z}
+      if safe then
+        local support=inspectBlock(foot.x,foot.y,foot.z)
+        safe=accessBlock(support) and not mining.hazard(support)
       end
       if safe then
-        dig.cells,dig.index,dig.destination,dig.stand,dig.heading=cells,1,{x=x+.5,y=fy-1,z=z+.5},goalPoint(),d
+        for _,cell in ipairs(candidate.cells) do
+          local y=cell.y
+          local view=inspectBlock(x,y,z)
+          if (request.reservedBlocks or {})[x..','..y..','..z] or not view or
+              (not airBlock(view) and not accessBlock(view)) or mining.hazard(view) or
+              not airBlock(view) and goalSkills.routeSupport(request,x,y,z) then
+            safe=false
+            break
+          end
+        end
+      end
+      if safe then
+        dig.cells,dig.index,dig.destination,dig.stand,dig.heading=candidate.cells,1,destination,goalPoint(),candidate.heading
         persist(request);break
       end
-      dig.attempted[key]=true;persist(request)
+      dig.attempted[candidate.key]=true;persist(request)
     end
     if not dig.cells then return false,'no dry stable unprotected adjacent staircase fits the bounded search' end
   end

@@ -19,18 +19,27 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class AccessWearTests {
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_unrelated_tool")
     public static void anotherWornPickDoesNotConfirmAnEditedAccessBlock(GameTestHelper h) throws Exception {
-        exercise(h, true);
+        exercise(h, true, false);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_confirmed_tool")
     public static void aVanillaAccessCutRetainsItsToolAndPickupAcrossReload(GameTestHelper h) throws Exception {
-        exercise(h, false);
+        exercise(h, false, false);
     }
 
-    private static void exercise(GameTestHelper h, boolean removedByEdit) throws Exception {
+    @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_alternate_heading")
+    public static void retainedFailedHeadingIsNotSurveyedAgain(GameTestHelper h) throws Exception {
+        exercise(h, false, true);
+    }
+
+    private static void exercise(GameTestHelper h, boolean removedByEdit, boolean alternateHeading) throws Exception {
         WayfolkTests.floor(h);
-        BlockPos face = new BlockPos(7, 2, 7);
         BlockPos before = new BlockPos(5, 1, 7);
+        BlockPos face = alternateHeading ? before.south().above() : new BlockPos(7, 2, 7);
+        if (alternateHeading) {
+            h.setBlock(before.south(), Blocks.STONE);
+            h.setBlock(before.south().below(2), Blocks.STONE);
+        }
         h.setBlock(face, Blocks.STONE);
         var p = h.absolutePos(face);
         var stand = h.absolutePos(before);
@@ -61,6 +70,18 @@ public final class AccessWearTests {
               if tasks.current() then tasks.step() end
             end
             """.formatted(stand.getX(),stand.getY(),stand.getZ());
+        if (alternateHeading) {
+            var failed = h.absolutePos(before.east().below(2));
+            policy += """
+                local observe=inspectBlock
+                inspectBlock=function(x,y,z,...)
+                  if x==%d and y==%d and z==%d then
+                    memory.set('failed_heading_surveys',(memory.get('failed_heading_surveys') or 0)+1)
+                  end
+                  return observe(x,y,z,...)
+                end
+                """.formatted(failed.getX(), failed.getY(), failed.getZ());
+        }
 
         String name = WayfolkTests.spawn(h, before, policy);
         var folk = Folks.get(name);
@@ -74,6 +95,11 @@ public final class AccessWearTests {
             String pending = removedByEdit ? """
                 dig.pending={x=%d,y=%d,z=%d,block='stone',tool='stone_pickaxe',toolSlot=0,damage=0,maxDamage=%d}
                 """.formatted(p.getX(),p.getY(),p.getZ(),worn.getMaxDamage()) : "";
+            if (alternateHeading) pending = """
+                dig.cells=nil
+                dig.heading={1,0}
+                dig.attempted['%d,%d,%d']=true
+                """.formatted(stand.getX()+1,stand.getY()-1,stand.getZ());
             String setup = """
                 local dig={steps=0,opened={},attempted={},cells={{x=%d,y=%d,z=%d}},index=1,
                   stand={x=%d+.5,y=%d,z=%d+.5},destination={x=%d+.5,y=%d,z=%d+.5}}
@@ -124,6 +150,10 @@ public final class AccessWearTests {
                   return not dig.pending and #dig.opened==1
                   """)) && pack.getItem(0).getDamageValue()==1 && WayfolkTests.count(name,Items.COBBLESTONE)==1,
                     "the real cut, pickup or tool wear was lost or counted twice");
+                if (alternateHeading) {
+                    String scans = WayfolkTests.lua(name, "return memory.get('failed_heading_surveys') or 0");
+                    h.assertTrue(scans.equals("0"), "the retained failed heading was surveyed again: " + scans);
+                }
             }
             WayfolkTests.despawn(h,name);
         });

@@ -1,11 +1,11 @@
 ## Adapt actual snapshot coordinates to the common mining approach planner.
 
 import
-  std/options,
+  std/[options, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/passage_search,
   ../terrain_skills/lua_box,
-  ./[observed_block, ore_kinds]
+  ./[access, observed_block, ore_kinds]
 
 proc cellAt(L: PState, index: cint): TerrainCell =
   ## Read the requested ore's integral observed position.
@@ -84,6 +84,26 @@ proc luaOrdinarySoilCut(L: PState): cint {.cdecl.} =
   L.pushbool(L.observedBlock().ordinarySoilCut(L.toString(2)))
   1
 
+proc luaProspectCandidates(L: PState): cint {.cdecl.} =
+  ## Return only fresh candidates for the actor's real world queries.
+  var
+    preferred: Option[ProspectHeading]
+    attempted: HashSet[string]
+  if L.kind(2) == TTABLE:
+    var heading: ProspectHeading
+    for index in 0..1:
+      discard L.geti(2, index + 1)
+      heading[index] = L.toInt(-1).int
+      L.pop()
+    preferred = some(heading)
+  if L.kind(3) == TTABLE:
+    L.pushnil()
+    while L.next(3) != 0:
+      if L.kind(-2) == TSTRING and L.toBool(-1): attempted.incl L.toString(-2)
+      L.pop()
+  L.pushRecord(prospectCandidates(L.feetAt(1), preferred, attempted))
+  1
+
 proc registerMiningKinds(L: PState) =
   ## Present the same ore family names used by the typed action planner.
   L.createtable(0, MiningKinds.len.cint)
@@ -100,4 +120,5 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeNearestMiningStances", luaNearestMiningStances)
   L.register("nativeMiningBlockHazard", luaMiningBlockHazard)
   L.register("nativeOrdinarySoilCut", luaOrdinarySoilCut)
+  L.register("nativeProspectCandidates", luaProspectCandidates)
   L.registerMiningKinds()
