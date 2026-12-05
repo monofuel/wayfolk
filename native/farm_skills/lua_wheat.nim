@@ -1,8 +1,8 @@
 ## Read the successfully observed region and saved footprint at the Lua boundary.
 
 import
-  std/[options, sets],
-  ../[lua53, lua_fields],
+  std/[options, sets, tables],
+  ../[lua53, lua_fields, terrain_skills],
   ../observations/wheat_read,
   ../terrain_skills/lua_box,
   ./[discovery, wheat, wheat_growth]
@@ -20,15 +20,38 @@ proc readWheatPlot(L: PState, index: cint): Option[WheatPlot] =
     torchX: L.intField(index, "torchX").get(x0.get() + (x1.get() - x0.get()) div 2),
     torchZ: L.intField(index, "torchZ").get(z0.get() + (z1.get() - z0.get()) div 2)))
 
+proc cropCell(L: PState, index: cint): Option[TerrainCell] =
+  let
+    x = L.intField(index, "x")
+    y = L.intField(index, "y")
+    z = L.intField(index, "z")
+  if x.isSome and y.isSome and z.isSome:
+    let cell: TerrainCell = (x.get(), y.get(), z.get())
+    return some(cell)
+
+proc luaObservedCropSoil(L: PState): cint {.cdecl.} =
+  let crop = L.cropCell(1)
+  var cells: Table[TerrainCell, string]
+  if crop.isSome and L.kind(2) == TTABLE:
+    var index = 1
+    while L.geti(2, index) == TTABLE:
+      let cell = L.cropCell(-1)
+      if cell.isSome: cells[cell.get()] = L.textField(-1, "block")
+      L.pop()
+      inc index
+    L.pop()
+    let soil = observedCropSoil(crop.get(), L.toString(3), cells)
+    if soil != "":
+      L.pushstring(soil)
+      return 1
+  L.pushnil()
+  1
+
 proc readCropSoils(L: PState): seq[CropSoil] =
   var index = 1
   while L.geti(1, index) == TTABLE:
-    let
-      x = L.intField(-1, "x")
-      y = L.intField(-1, "y")
-      z = L.intField(-1, "z")
-    if x.isSome and y.isSome and z.isSome:
-      result.add CropSoil(position: (x.get(), y.get(), z.get()), soil: L.textField(-1, "soil"))
+    let cell = L.cropCell(-1)
+    if cell.isSome: result.add CropSoil(position: cell.get(), soil: L.textField(-1, "soil"))
     L.pop()
     inc index
   L.pop()
@@ -151,6 +174,7 @@ proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
   1
 
 proc registerWheat*(L: PState) =
+  L.register("nativeObservedCropSoil", luaObservedCropSoil)
   L.register("nativeObservedWheatRows", luaObservedWheatRows)
   L.register("nativeObservedCaneRoots", luaObservedCaneRoots)
   L.register("nativeWheatPlotStudy", luaWheatPlotStudy)

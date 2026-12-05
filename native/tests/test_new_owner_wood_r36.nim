@@ -67,7 +67,10 @@ if paramCount()>0 and paramStr(1).startsWith("farm"):
    for i=1,math.min(16,#list) do page[i]=list[(start+i-2)%#list+1] end
    return page
   end
-  inspectBlock=function(x,y) return {block=x<=9 and 'farmland' or y==70 and 'dirt' or 'sugar_cane'} end
+  regionBlocks=function(x,y,z)
+    return {{x=x,y=y,z=z,block=x<=9 and 'farmland' or y==70 and 'dirt' or 'sugar_cane'},
+      {x=x,y=y+1,z=z,block=x<=9 and 'wheat' or 'sugar_cane'}}
+  end
   local function scan()
    local c=coroutine.create(function() return storage.discoverFarms() end)
    local ok,why=coroutine.resume(c);assert(ok,why);return why

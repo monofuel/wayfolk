@@ -1118,22 +1118,23 @@ end
 -- no unknown gaps, roads or irrigation. No crop is changed by this survey.
 function storage.discoverFarms()
   if memory.get("village_farm_observed") then return end
-  local function withSoils(crops)
+  local function withSoils(crops,expected)
     local observations={}
     for _,crop in ipairs(crops) do
-      local soil=inspectBlock(crop.x,crop.y-1,crop.z)
-      observations[#observations+1]={x=crop.x,y=crop.y,z=crop.z,soil=soil and soil.block}
+      local cells=regionBlocks(crop.x,crop.y-1,crop.z,crop.x,crop.y,crop.z)
+      local soil=nativeObservedCropSoil(crop,cells,expected)
+      if soil then observations[#observations+1]={x=crop.x,y=crop.y,z=crop.z,soil=soil} end
     end
     return observations
   end
   local wheat=findBlockBatch("wheat",24,64)
   if not wheat then return false,"nearby crops could not be observed" end
-  local wheatSoils=withSoils(wheat)
+  local wheatSoils=withSoils(wheat,"wheat")
   local roots
   if not memory.get("sugar_cane_patch") then
     local cane=findBlockBatch("sugar_cane",24,64)
     if not cane then return false,"nearby cane could not be observed" end
-    roots=nativeObservedCaneRoots(withSoils(cane))
+    roots=nativeObservedCaneRoots(withSoils(cane,"sugar_cane"))
   end
   local plots=memory.get("observed_farms") or {}
   for _,row in ipairs(nativeObservedWheatRows(wheatSoils,farmPlots(),#plots)) do plots[#plots+1]=row end

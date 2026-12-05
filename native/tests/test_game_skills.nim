@@ -81,6 +81,11 @@ do
     {x=1,y=66,z=2,soil='sugar_cane'},{x=1,y=65,z=2,soil='dirt'},
     {x=3,y=65,z=2},{x=2,y=65,z=2,soil='air'},{x=1,y=65,z=2,soil='dirt'}})
   assert(#roots==1 and roots[1].x==1 and roots[1].y==65 and roots[1].z==2)
+  local cells={{x=1,y=64,z=2,block='dirt'},{x=1,y=65,z=2,block='sugar_cane'}}
+  assert(nativeObservedCropSoil(roots[1],cells,'sugar_cane')=='dirt')
+  assert(nativeObservedCropSoil(roots[1],cells,'wheat')==nil)
+  table.remove(cells,2)
+  assert(nativeObservedCropSoil(roots[1],cells,'sugar_cane')==nil)
 end
 do
   local packs={{slot=35,item='stick'},{slot=10,item='stick'},{slot=8,item='dirt'},{slot=34,item='stone'}}

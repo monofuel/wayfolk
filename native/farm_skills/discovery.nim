@@ -17,6 +17,11 @@ type
 
 const MaxObservedRows = 16
 
+proc observedCropSoil*(position: TerrainCell, expected: string, cells: Table[TerrainCell, string]): string =
+  ## A paged crop location must still contain that crop in the current world read.
+  if expected == "" or cells.getOrDefault(position) != expected: return
+  cells.getOrDefault((position.x, position.y - 1, position.z))
+
 proc covers(plot: WheatPlot, position: TerrainCell): bool =
   position.y == plot.floorY + 1 and position.x in plot.x0..plot.x1 and
     position.z in plot.z0..plot.z1

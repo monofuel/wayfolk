@@ -9,6 +9,7 @@ import dev.monofuel.wayfolk.nim.Query;
 import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.util.ArrayList;
 import java.util.BitSet;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -459,10 +460,15 @@ public final class Queries {
                 }
             }
         }
-        found.sort(Comparator.comparingDouble(p -> p.distSqr(center)));
-        // Resume relative to the THEN-current observed set. A removed cursor
-        // starts at the nearest result again; it never changes the query centre.
-        int start = after == null ? 0 : found.indexOf(after) + 1;
+        Comparator<BlockPos> order = Comparator.comparingDouble((BlockPos p) -> p.distSqr(center))
+            .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY);
+        found.sort(order);
+        // Continue after the observed coordinate even if its block changed between pages.
+        int start = 0;
+        if (after != null) {
+            int cursorIndex = Collections.binarySearch(found, after, order);
+            start = cursorIndex >= 0 ? cursorIndex + 1 : -cursorIndex - 1;
+        }
         if (!found.isEmpty()) start %= found.size();
         StringBuilder out = new StringBuilder();
         for (int i = 0; i < Math.min(found.size(), MAX_RESULTS); i++) {
