@@ -81,7 +81,7 @@ public class RemoteBotTests {
         folk.getInventory().setItem(4, new ItemStack(Items.SPRUCE_LOG, 5));
         var named = new ItemStack(Items.SPRUCE_LOG, 2);
         named.setHoverName(Component.literal("Keep these logs"));
-        folk.getInventory().setItem(5, named);
+        folk.getInventory().setItem(5, named.copy());
         var firstLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(31, 1, 9)));
         var secondLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(9, 1, 9)));
         helper.assertTrue(start.distanceTo(firstLeg) > 24, "the first walk must cross the former cutoff");
@@ -180,13 +180,8 @@ public class RemoteBotTests {
         });
         boolean[] sawPriorPickup = {false};
         helper.onEachTick(() -> {
-            if (!sawPriorPickup[0] && oldOre.isAlive()) {
-                sawPriorPickup[0] = "true".equals(WayfolkTests.lua(miner, """
-                    for _,r in ipairs(memory.get('requests') or {}) do
-                      if r.active and r.active.phase=='preexisting' and r.active.expected.raw_iron==2 then return true end
-                    end
-                    return false
-                    """));
+            if (!sawPriorPickup[0] && !oldOre.isAlive() && helper.getLevel().getBlockState(position).is(Blocks.IRON_ORE)) {
+                sawPriorPickup[0] = WayfolkTests.count(miner, Items.RAW_IRON) == 7;
             }
             if (!result.isDone()) {
                 try {
@@ -211,11 +206,13 @@ public class RemoteBotTests {
                     "the source cut did not deliver one new raw iron to the exact labeled chest");
                 helper.assertTrue("true".equals(WayfolkTests.lua(miner, "return not next(memory.get('storage') or {})")),
                     "the request created a storage registry");
+                int carried = WayfolkTests.count(miner, Items.RAW_IRON);
+                int wear = folk.getInventory().getItem(0).getDamageValue();
+                boolean namedIntact = ItemStack.matches(folk.getInventory().getItem(5), named);
                 helper.assertTrue(sawPriorPickup[0] && !oldOre.isAlive()
-                    && WayfolkTests.count(miner, Items.RAW_IRON) == 7
-                    && ItemStack.matches(folk.getInventory().getItem(5), named)
-                    && folk.getInventory().getItem(0).getDamageValue() == 1,
-                    "the prior loose stock, original carried stock or exact tool use was miscounted");
+                    && carried == 7 && namedIntact && wear == 1,
+                    "wrong mining custody: sawPriorPickup=" + sawPriorPickup[0] + ", oldDropAlive="
+                        + oldOre.isAlive() + ", carried=" + carried + ", namedIntact=" + namedIntact + ", toolWear=" + wear);
                 helper.succeed();
             } finally {
                 server.getPlayerList().remove(player);

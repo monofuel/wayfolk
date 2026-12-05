@@ -4824,39 +4824,7 @@ function goalSkills.plainSlot(item)
   return chosen.slot,nil,chosen.count
 end
 
--- Remote craft calls use the ordinary request executor and its actual transfer
--- receipts. A blocked request retains its owned ingredients and checkpoints.
-function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
-  local category=storage.category(step.item) or "inbox"
-  local receipt={skill=step.skill,item=step.item,count=0,destination=step.destination or category,ok=false}
-  if not batch.request then
-    local event=batch.event or {}
-    local details={items={{item=step.item,count=step.count}}}
-    local outputs,unknown,excessive=crafting.requested(details)
-    if #unknown>0 or #excessive>0 or #outputs~=1 or
-        outputs[1].count~=step.count or outputs[1].item~=step.item then
-      receipt.reason="the requested item or quantity could not be confirmed"
-      return receipt
-    end
-    local id=(memory.get("request_sequence") or 0)+1
-    local request={id=id,kind="craft",status="queued",outputs=outputs,sender=event.sender or me.name,
-      actor=event.actor,recipient=event.recipient,destination=step.destination}
-    memory.set("request_sequence",id)
-    memory.set("requests",{request})
-    batch.request=id
-    batch.keepRequest=true
-    save(batch)
-  end
-  runRequest({id=batch.request})
-  local request=assert(loadRequest(batch.request))
-  receipt.count=request.outputs[1].delivered
-  receipt.ok=request.status=="done" and receipt.count==step.count
-  receipt.reason=request.error or (not receipt.ok and request.outputs[1].unsupported or nil)
-  batch.keepRequest=not receipt.ok
-  return receipt
-end
-
--- Record a remote call as the single owned request with its event route.
+-- Persist the job using its original addressed event.
 local function remoteRequest(batch,save,request)
   local event=batch.event or {}
   local id=(memory.get("request_sequence") or 0)+1
@@ -4865,6 +4833,27 @@ local function remoteRequest(batch,save,request)
   memory.set("requests",{request})
   batch.request,batch.keepRequest=id,true
   save(batch)
+end
+
+-- Craft uses the ordinary request executor and retains its ingredients on failure.
+function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
+  local category=storage.category(step.item) or "inbox"
+  if not batch.request then
+    local details={items={{item=step.item,count=step.count}}}
+    local outputs,unknown,excessive=crafting.requested(details)
+    if #unknown>0 or #excessive>0 or #outputs~=1 or
+        outputs[1].count~=step.count or outputs[1].item~=step.item then
+      local receipt=nativeRemoteRequestResult(step,nil,category,true)
+      receipt.reason="the requested item or quantity could not be confirmed"
+      return receipt
+    end
+    remoteRequest(batch,save,{kind="craft",outputs=outputs,destination=step.destination})
+  end
+  runRequest({id=batch.request})
+  local request=assert(loadRequest(batch.request))
+  local receipt=nativeRemoteRequestResult(step,request,category,false)
+  batch.keepRequest=not receipt.ok
+  return receipt
 end
 
 function goalSkills.requestId(record)
@@ -4890,11 +4879,12 @@ end
 -- Reuse the ordinary mining job with the admitted site or bounded local discovery.
 -- Only fresh collected drops verified in storage count toward the receipt.
 function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
-  local receipt={skill=step.skill,item=step.item,count=0,destination=step.destination or storage.category(step.item) or "inbox",ok=false}
+  local category=storage.category(step.item) or "inbox"
   if not batch.request then
     local family=mining.kinds[step.item]
     local target,locationSource,why=goalSkills.remoteMiningTarget(batch.event,step)
     if why or not family or mining.unit(step.item)~="items" then
+      local receipt=nativeRemoteRequestResult(step,nil,category,true)
       receipt.reason=why or "mine takes a mined drop such as raw_iron, coal or diamond"
       return receipt
     end
@@ -4907,9 +4897,7 @@ function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
   local request=runRemoteRequest(batch,runRequest,loadRequest,function(r)
     return r.error=="bounded resource work segment ended" and r.noProgress==0
   end)
-  receipt.count=(request.stored or {})[step.item] or 0
-  receipt.ok=request.status=="done" and receipt.count>=step.count
-  receipt.reason=request.error or (not receipt.ok and "the mined drops were not confirmed in storage" or nil)
+  local receipt=nativeRemoteRequestResult(step,request,category,false)
   batch.keepRequest=not receipt.ok
   return receipt
 end
@@ -4918,41 +4906,32 @@ end
 -- the shared ordinary-material executor; it never moves to another site.
 function goalSkills.remoteStructure(step,batch,runRequest,loadRequest,save)
   local spec={shape=step.shape,width=step.width,height=step.height,depth=step.depth}
-  local receipt={skill=step.skill,shape=step.shape,material=step.material,placed=0,ok=false}
   if not batch.request then
     local cells,why=goalSkills.geometry(spec)
     local outputs,unknown,excessive=crafting.requested({items={{item=step.material,count=1}}})
     if not cells or #unknown>0 or #excessive>0 or #outputs~=1 or outputs[1].item~=step.material then
+      local receipt=nativeRemoteRequestResult(step,nil,nil,true)
       receipt.reason=why or "the requested building material could not be confirmed"
       return receipt
     end
     local target,reason
     if step.x then target={x=step.x,y=step.y,z=step.z} else target,reason=goalSkills.remoteBuildTarget(batch.event) end
-    if not target then receipt.reason=reason;return receipt end
+    if not target then
+      local receipt=nativeRemoteRequestResult(step,nil,nil,true)
+      receipt.reason=reason
+      return receipt
+    end
     remoteRequest(batch,save,{kind="structure",structure=spec,material=step.material,target=target})
   end
   local request=runRemoteRequest(batch,runRequest,loadRequest,function(r)
     return r.error=="some cobblestone is ready at the building site; more exposed stone is still needed"
   end)
-  local plan=request.structurePlan
-  receipt.placed,receipt.needed=plan and plan.placed or 0,plan and #plan.cells or nil
-  receipt.ok=request.status=="done"
-  receipt.reason=request.error or (not receipt.ok and "the structure was not confirmed" or nil)
+  local receipt=nativeRemoteRequestResult(step,request,nil,false)
   batch.keepRequest=not receipt.ok
   return receipt
 end
 
 function goalSkills.remotePartial(step,request)
-  if step.skill=="mine" then
-    return {skill=step.skill,item=step.item,count=(request.stored or {})[step.item] or 0,destination=storage.category(step.item) or "inbox",ok=false}
-  end
-  if step.skill=="build_structure" then
-    local plan=request.structurePlan
-    return {skill=step.skill,shape=step.shape,material=step.material,placed=plan and plan.placed or 0,needed=plan and #plan.cells or nil,ok=false}
-  end
-  if step.skill=="craft" then
-    local output=request.outputs[1]
-    return {skill=step.skill,item=step.item,count=output.delivered,destination=step.destination or storage.category(step.item) or "inbox",ok=false}
-  end
-  return {skill=step.skill,item=step.item,count=((request.wood or {}).stored or {})[step.item] or 0,destination=step.destination or "wood",ok=false}
+  local category=step.skill=="gather_wood" and "wood" or step.item and storage.category(step.item) or "inbox"
+  return nativeRemoteRequestResult(step,request,category,true)
 end

@@ -11,10 +11,6 @@ const
   Boundary = "Wayfolk skill boundary"
 
 type
-  RemoteSkill = enum
-    rsWood = "gather_wood", rsCraft = "craft", rsWalk = "walk_to", rsSay = "say",
-    rsObserve = "observe", rsMine = "mine", rsBuild = "build_structure"
-
   BlockCoordinates = object
     x, y, z: int
 

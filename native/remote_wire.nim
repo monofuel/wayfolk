@@ -6,6 +6,10 @@ import
   remote_inbox, wire_fields
 
 type
+  RemoteSkill* = enum
+    rsWood = "gather_wood", rsCraft = "craft", rsWalk = "walk_to", rsSay = "say",
+    rsObserve = "observe", rsMine = "mine", rsBuild = "build_structure"
+
   RemotePosition* = object
     x*, y*, z*: float
 

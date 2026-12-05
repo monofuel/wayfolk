@@ -1,0 +1,52 @@
+## Project saved actor requests into typed remote action receipts.
+
+import
+  std/[options, strutils],
+  ../[lua53, lua_fields, remote_wire],
+  request_results
+
+proc storedItem(L: PState; row: cint; item: string): int =
+  ## Read the confirmed number stored for the original item.
+  if L.getfield(row, "stored") == TTABLE:
+    result = L.intField(-1, item.cstring).get(0)
+  L.pop()
+
+proc requestProgress(L: PState; goal: RemoteRequestGoal): RemoteRequestProgress =
+  ## Read only the saved effects relevant to this kind of request.
+  if L.kind(2) != TTABLE: return
+  result.done = L.textField(2, "status") == "done"
+  result.error = L.optionalTextField(2, "error")
+  case goal.skill
+  of rsWood:
+    if L.getfield(2, "wood") == TTABLE: result.count = L.storedItem(-1, goal.item)
+    L.pop()
+  of rsCraft:
+    if L.getfield(2, "outputs") == TTABLE:
+      if L.geti(-1, 1) == TTABLE:
+        result.count = L.intField(-1, "delivered").get(0)
+        result.unsupported = L.optionalTextField(-1, "unsupported")
+      L.pop()
+    L.pop()
+  of rsMine:
+    result.count = L.storedItem(2, goal.item)
+  of rsBuild:
+    if L.getfield(2, "structurePlan") == TTABLE:
+      result.placed = L.intField(-1, "placed").get(0)
+      if L.getfield(-1, "cells") == TTABLE:
+        result.needed = some(L.rawLen(-1).int)
+      L.pop()
+    L.pop()
+  of rsWalk, rsSay, rsObserve: discard
+
+proc luaRemoteRequestResult(L: PState): cint {.cdecl.} =
+  ## Project the exact request and saved effects into the controller result.
+  let goal = RemoteRequestGoal(skill: parseEnum[RemoteSkill](L.textField(1, "skill")),
+    item: L.textField(1, "item"), count: L.intField(1, "count").get(0),
+    shape: L.textField(1, "shape"), material: L.textField(1, "material"),
+    destination: L.optionalTextField(1, "destination"), category: L.toString(3))
+  L.pushRecord(remoteRequestResult(goal, L.requestProgress(goal), L.toBool(4)))
+  1
+
+proc registerRemoteRequestResults*(L: PState) =
+  ## Use one saved-work projection for ordinary and interrupted remote outcomes.
+  L.register("nativeRemoteRequestResult", luaRemoteRequestResult)

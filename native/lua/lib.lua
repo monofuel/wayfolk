@@ -601,9 +601,7 @@ function remoteRuntime(runRequest, loadRequest)
     end
     runRequest({id=batch.request})
     local request = assert(loadRequest(batch.request))
-    local count = ((request.wood or {}).stored or {})[step.item] or 0
-    return {skill=step.skill, item=step.item, count=count, destination=step.destination or "wood",
-      ok=request.status=="done" and count==step.count, reason=request.error}
+    return nativeRemoteRequestResult(step,request,"wood",false)
   end
 
   local function walk(step)

@@ -73,6 +73,51 @@ suite "Wayfolk remote Lua":
       """, "remote receipt checkpoint") == ""
     check lua.call(0, 0) == ""
 
+  test "remote request receipts keep the accepted quantity and destination across interruption":
+    let lua = newstate()
+    require lua != nil
+    defer: lua.close()
+    lua.openlibs()
+    lua.registerRemoteRuntime()
+    require lua.compile("""
+      local mine={skill='mine',item='raw_iron',count=2,destination='Blue Crate'}
+      local mined={status='done',yield={raw_iron=3},stored={raw_iron=1}}
+      local partial=nativeRemoteRequestResult(mine,mined,'Ores & Metals',true)
+      assert(partial.skill=='mine' and partial.item=='raw_iron' and partial.count==1)
+      assert(not partial.ok and partial.destination=='Blue Crate' and partial.reason==nil)
+      local incomplete=nativeRemoteRequestResult(mine,mined,'Ores & Metals',false)
+      assert(not incomplete.ok and incomplete.reason=='the mined drops were not confirmed in storage')
+      mined.stored.raw_iron=2
+      assert(nativeRemoteRequestResult(mine,mined,'Ores & Metals',false).ok)
+      assert(not nativeRemoteRequestResult(mine,mined,'Ores & Metals',true).ok)
+
+      local craft={skill='craft',item='shears',count=2,destination='Tool Order'}
+      local job={status='blocked',outputs={{delivered=1,unsupported='the table was removed'}}}
+      local failed=nativeRemoteRequestResult(craft,job,'inbox',false)
+      assert(not failed.ok and failed.count==1 and failed.reason=='the table was removed')
+      assert(failed.destination=='Tool Order')
+      local saved=nativeRemoteRequestResult(craft,job,'inbox',true)
+      assert(saved.count==1 and saved.destination=='Tool Order' and not saved.ok and saved.reason==nil)
+      job.status='done'
+      job.outputs[1].delivered=2
+      assert(nativeRemoteRequestResult(craft,job,'inbox',false).ok)
+      assert(not nativeRemoteRequestResult(craft,nil,'inbox',true).ok)
+
+      local tree={skill='gather_wood',item='spruce_log',count=4}
+      local timber=nativeRemoteRequestResult(tree,{status='done',wood={stored={spruce_log=4,oak_log=2}}},'wood',false)
+      assert(timber.skill=='gather_wood' and timber.count==4 and timber.ok and timber.destination=='wood')
+
+      local structure={skill='build_structure',shape='wall',material='cobblestone'}
+      local rows={status='blocked',error='no safe approach',structurePlan={placed=1,cells={{},{}}}}
+      local wall=nativeRemoteRequestResult(structure,rows,nil,true)
+      assert(wall.skill=='build_structure' and wall.shape=='wall' and wall.material=='cobblestone')
+      assert(wall.placed==1 and wall.needed==2 and not wall.ok and wall.reason==nil)
+      assert(nativeRemoteRequestResult(structure,rows,nil,false).reason=='no safe approach')
+      rows.status,rows.error,rows.structurePlan.placed='done',nil,2
+      assert(nativeRemoteRequestResult(structure,rows,nil,false).ok)
+      """, "remote saved-request receipt") == ""
+    check lua.call(0, 0) == ""
+
   test "runtime observations and skill receipts choose the next call":
     let program = """
       local before = observe()

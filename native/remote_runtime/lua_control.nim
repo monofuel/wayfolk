@@ -3,7 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields, remote_lua_wire, remote_runtime, remote_wire],
-  ./turns
+  ./[lua_request_results, turns]
 
 proc position(L: PState, index: cint): RemotePosition =
   RemotePosition(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
@@ -128,6 +128,7 @@ proc luaRemoteTimeToClean(L: PState): cint {.cdecl.} =
   1
 
 proc registerRemoteRuntime*(L: PState) =
+  L.registerRemoteRequestResults()
   L.register("nativeRemoteDecision", luaRemoteDecision)
   L.register("nativeRemoteCompletion", luaRemoteCompletion)
   L.register("nativeRemoteWalkResult", luaRemoteWalkResult)
