@@ -27,6 +27,7 @@ const
   ]
   CaneModule = ("cane_planting.lua", staticRead("lua/cane_planting.lua"))
   PortalModule = ("portal_construction.lua", staticRead("lua/portal_construction.lua"))
+  RequestCraftingModule = ("request_crafting.lua", staticRead("lua/request_crafting.lua"))
 
 var
   luaDir: string
@@ -322,6 +323,7 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
         # four-file live bundle or its existing per-chunk sandbox limits.
         sources.add StorageModules
         sources.add PortalModule
+        sources.add RequestCraftingModule
       elif file == lfBuild:
         sources.add CaneModule
     L.openSandbox()

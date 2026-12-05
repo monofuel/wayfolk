@@ -52,6 +52,7 @@ type
     fieldStation, fieldFurnace: Option[FieldStation]
     metalPreparation: Option[MetalPreparation]
     metalAcquisition: Option[ResourceProgress]
+    recipeQuarry: Option[ResourceProgress]
 
   CraftRoutine = object
     key, name, owner, scope, source: Option[string]

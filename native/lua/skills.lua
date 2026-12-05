@@ -2466,17 +2466,17 @@ end
 
 crafting.choose=nativeChooseRecipe
 
-function crafting.candidates(available)
-  return nativeRecipeCandidates(available,not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house")))
+function crafting.candidates(available,fieldStone)
+  return nativeRecipeCandidates(available,fieldStone or not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house")))
 end
 
 -- Yielding, read-only planning of bounded prerequisites. Each candidate
 -- branch owns its supply ledger; no material is spent unless the whole chain fits.
-function crafting.chain(plan,available,candidates,item,depth,visiting,search)
+function crafting.chain(plan,available,candidates,item,depth,visiting,search,fieldStone)
   search=search or {remaining=crafting.maxPlanBranches}
   local observations={}
   while true do
-    local gather=not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house"))
+    local gather=fieldStone or not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house"))
     local steps,remainingStock,remaining,itemQuery,probes=nativeCraftChain(plan,available,candidates,item,
       gather,crafting.maxCandidates,observations,depth or 0,visiting,search.remaining)
     if not itemQuery then
