@@ -4,21 +4,11 @@
 
 EYE_HEIGHT = 1.62
 REACH = 4.5
--- Distance ahead of a blocked half-step at which navigation re-aims at the
--- node's centre line.
-local BLOCKED_STEP_LOOKAHEAD = 0.2
 
 local navigationFarm = nil
 
 local function navigationFeetY()
-  local ground=blocks.name(0,0,0)
-  if me.onGround and (ground == "dirt_path" or ground == "farmland" or
-      ((ground=="chest" or ground=="trapped_chest" or ground=="ender_chest") and
-        math.abs(me.y-math.floor(me.y)-0.875)<0.05) or
-      (ground and ground:match("_slab$") and math.abs(me.y-math.floor(me.y)-0.5)<0.05)) then
-    return math.floor(me.y) + 1
-  end
-  return math.floor(me.y + 0.01)
+  return nativeWalkingFeetLevel(me,blocks.name(0,0,0))
 end
 
 local function navigationBlock(dx, dy, dz)
@@ -130,7 +120,9 @@ end
 local DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
 
 function planStep(tx, tz)
-  return nativeLocalWalkStep(tx,tz,me,navigationBlock,navigationFarm)
+  local offset=navigationFeetY()-math.floor(me.y)
+  local function cell(dx,dy,dz) return blocks.name(dx,dy+offset,dz) end
+  return nativeLocalWalkStep(tx,tz,me,cell,navigationFarm)
 end
 
 -- One tick of following a planned step. False if no route gets closer.
@@ -358,16 +350,9 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
   local waypoint = nil
   local function grounded()
     if not groundY then return true end
-    if waterStep and blocks.name(0,0,0)=="water" and me.y>=groundY-0.2 and me.y<=groundY+1.2 then return true end
-    if not me.onGround then return false end
-    if math.abs(me.y-groundY) <= 0.2 then return true end
-    local ground = blocks.name(0,0,0)
-    if ground and ground:match("_slab$") and groundY == navigationFeetY() and
-        math.abs(me.y-math.floor(me.y)-0.5)<0.05 then return true end
     local offset = math.floor(groundY)-math.floor(me.y)
-    local support = blocks.name(0,offset-1,0)
-    return me.y >= groundY and me.y < groundY+1 and blocks.name(0,offset,0) == "snow" and
-      support and support ~= "water" and support ~= "lava" and not passableName(support)
+    return nativeReachedWalkingLevel(me,groundY,waterStep,blocks.name(0,0,0),
+      blocks.name(0,offset,0),blocks.name(0,offset-1,0))
   end
   while distanceTo(x, z) > (dist or 1) or not grounded() do
     if me.onGround and usesSupport(me.x,me.y,me.z) then return false,"the designated block became a walking support" end
@@ -389,63 +374,43 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
     if me.blocked and not clearPathObstruction(t) then return false end
     if tick - lastProgress > 10 then planning = 40 end
     if tick - lastProgress > 60 then return recover() end
-    local floorBlock=blocks.name(0,0,0)
-    if groundY and gateCell and me.onGround and math.abs(me.y-groundY)<=0.2 then
+    local motion=groundY and nativeWalkingMotion(me,x,groundY,z,d,blocks.name(0,0,0),waterStep,gateCell,collided)
+    if motion and motion.kind=="blocked" then return false end
+    if motion and motion.kind=="gate" then
       -- Only cross the open gate observed on this exact vanilla path leg.
       -- Keep its entry/exit nodes separate and recheck state after checkpoints.
       local gx,gz=math.floor(gateCell.x),math.floor(gateCell.z)
-      if math.abs(me.x-gateCell.x)>1.3 or math.abs(me.z-gateCell.z)>1.3 or
-          math.abs(x-gateCell.x)>1.01 or math.abs(z-gateCell.z)>1.01 then return false end
       local gate=inspectBlock(gx,gateCell.gateY,gz)
       local tx,tz,ty=math.floor(x),math.floor(z),math.floor(groundY)
       local support,body,head=inspectBlock(tx,ty-1,tz),inspectBlock(tx,ty,tz),inspectBlock(tx,ty+1,tz)
       if tick>=t then return false end
-      if not gate or not gate.block:match("_fence_gate$") or gate.open~=true or
-          not support or passableName(support.block) or support.block=="water" or support.block=="lava" or
-          support.block:match("_fence$") or support.block:match("_wall$") or support.block:match("_fence_gate$") or
-          not body or (not passableName(body.block) and not (tx==gx and tz==gz and ty==gateCell.gateY)) or
-          not head or not passableName(head.block) then return false end
-      lookAt(x,me.y+EYE_HEIGHT,z)
-      move(math.min(1,d*2),0)
-    elseif groundY and (waterStep or floorBlock=="water") then
+      if not nativeGateWalkable(gate,support,body,head,tx==gx and tz==gz and ty==gateCell.gateY) then return false end
+      lookAt(motion.x,me.y+EYE_HEIGHT,motion.z)
+      move(motion.speed,0)
+    elseif motion and motion.kind=="water" then
       -- Only a vanilla-verified shallow-water node can enter water. Leave it
       -- through normal movement/jump inputs; never change the irrigation.
-      lookAt(x,me.y+EYE_HEIGHT,z)
-      move(math.min(1,d*2),0)
-      if groundY>me.y+0.2 then jump() end
-    elseif groundY and me.onGround and (floorBlock == "dirt_path" or floorBlock == "farmland" or
-        (floorBlock and floorBlock:match("_slab$"))) and groundY > me.y + 0.2 and
-        groundY - me.y <= 1.2 and d <= 1.5 then
+      lookAt(motion.x,me.y+EYE_HEIGHT,motion.z)
+      move(motion.speed,0)
+      if motion.jump then jump() end
+    elseif motion and motion.kind=="rise" then
       local wasBlocked=me.blocked
       local tx, tz = math.floor(x), math.floor(z)
       local cellY=math.ceil(groundY)
       local support, body, head = inspectBlock(tx, cellY - 1, tz), inspectBlock(tx, cellY, tz), inspectBlock(tx, cellY + 1, tz)
       if tick>=t or not support or not body or not head or support.block == "water" or support.block == "lava" or
           passableName(support.block) or not passableName(body.block) or not passableName(head.block) then return false end
-      -- Pressing against a narrow opening (an open door panel leaves about
-      -- 0.01 block of side clearance) cancels forward motion, and the distant
-      -- node centre then corrects sideways error only slowly. After a collision,
-      -- aim at the node's centre line just ahead so one input re-centres the body.
-      local aimX, aimZ = x, z
-      if collided then
-        local ox, oz = x - me.x, z - me.z
-        if math.abs(ox) >= math.abs(oz) then
-          aimX = me.x + (ox > 0 and 1 or -1) * math.min(math.abs(ox), BLOCKED_STEP_LOOKAHEAD)
-        else
-          aimZ = me.z + (oz > 0 and 1 or -1) * math.min(math.abs(oz), BLOCKED_STEP_LOOKAHEAD)
-        end
-      end
-      lookAt(aimX, me.y + EYE_HEIGHT, aimZ)
-      move(1, 0)
-      if groundY-me.y>0.6 or (body.block=="snow" and (wasBlocked or me.blocked)) then
+      lookAt(motion.x, me.y + EYE_HEIGHT, motion.z)
+      move(motion.speed, 0)
+      if motion.jump or (body.block=="snow" and (wasBlocked or me.blocked)) then
         local currentTop=inspectBlock(math.floor(me.x),math.ceil(me.y)+2,math.floor(me.z))
         local targetTop=body.block=="snow" and inspectBlock(tx,cellY+2,tz) or head
         if tick>=t or not currentTop or not targetTop or not passableName(currentTop.block) or not passableName(targetTop.block) then return false end
         jump()
       end
-    elseif groundY and me.y > groundY + 0.2 and me.y <= groundY + 3 then
-      lookAt(x, me.y + EYE_HEIGHT, z)
-      move(math.min(1, d * 2), 0)
+    elseif motion and motion.kind=="descent" then
+      lookAt(motion.x, me.y + EYE_HEIGHT, motion.z)
+      move(motion.speed, 0)
     elseif planning > 0 and not (math.floor(x) == math.floor(me.x) and math.floor(z) == math.floor(me.z)) then
       if avoidSupport then return false,"the checked walking route is obstructed" end
       planning = planning - 1

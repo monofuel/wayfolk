@@ -31,4 +31,23 @@ do
   assert(nativeWalkingCourse(observations,{x=2,y=63,z=3}).issue=='the path uses the designated support')
   local diagonal=nativeWalkingCourse({{x=.5,y=64,z=.5},{x=1,y=64,z=1}})
   assert(nativeWalkingLeg(diagonal.course,1,actor).next==2)
+
+  local partial={x=.5,y=64.5,z=.5,onGround=true}
+  assert(nativeWalkingFeetLevel(partial,'oak_slab')==65)
+  assert(nativeReachedWalkingLevel(partial,65,false,'oak_slab','air','oak_slab'))
+  assert(not nativeReachedWalkingLevel(partial,65,false,'water','air','stone'))
+  local afloat={x=.5,y=65.4,z=.5,onGround=false}
+  assert(nativeReachedWalkingLevel(afloat,65,true,'water','water','stone'))
+  assert(not nativeReachedWalkingLevel(afloat,65,false,'water','water','stone'))
+  local rise=nativeWalkingMotion(partial,1.5,65,.5,1,'oak_slab',false,nil,true)
+  assert(rise.kind=='rise' and rise.x==.7 and rise.speed==1 and not rise.jump)
+  local shallow=nativeWalkingMotion(partial,1,65,.5,.5,'stone',true)
+  assert(shallow.kind=='water' and shallow.jump)
+  local closed={block='oak_fence_gate',open=false}
+  local open={block='oak_fence_gate',open=true}
+  local stone,air={block='stone'},{block='air'}
+  assert(nativeGateWalkable(open,stone,open,air,true))
+  assert(not nativeGateWalkable(open,stone,open,air,false))
+  assert(not nativeGateWalkable(closed,stone,air,air,false))
+  assert(not nativeGateWalkable(open,nil,air,air,false))
 end

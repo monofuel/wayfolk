@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, terrain_skills],
-  ./[local_walk, walking]
+  ./[local_walk, lua_motion, walking]
 
 proc readFeet(L: PState, index: cint): Feet =
   ## Read the position from the latest actor snapshot.
@@ -112,6 +112,7 @@ proc luaLocalWalkStep(L: PState): cint {.cdecl.} =
 
 proc registerWalking*(L: PState) =
   ## Share route decisions between ordinary companions and the Autopilot adapter.
+  L.registerWalkingMotion()
   L.register("nativeWalkWaypoints", luaWalkWaypoints)
   L.register("nativeUsesWalkSupport", luaUsesWalkSupport)
   L.register("nativeWalkingCourse", luaWalkingCourse)
