@@ -1053,9 +1053,7 @@ end
 storage.categories = {"wood", "stone", "food", "tools", "metals", "inbox"}
 storage.labels = {wood = "Wood", stone = "Stone & Building", food = "Food & Seeds",
   tools = "Tools", metals = "Ores & Metals", inbox="Drop Off"}
-storage.metalRecipes={raw_iron="iron_ingot",raw_copper="copper_ingot",raw_gold="gold_ingot",
-  iron_ore="iron_ingot",copper_ore="copper_ingot",gold_ore="gold_ingot",
-  deepslate_iron_ore="iron_ingot",deepslate_copper_ore="copper_ingot",deepslate_gold_ore="gold_ingot"}
+storage.metalRecipes=workshopMetalRecipes
 storage.category=nativeStockCategory
 storage.dropOffCategory=nativeDropOffCategory
 

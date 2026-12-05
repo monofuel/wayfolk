@@ -1,10 +1,10 @@
 ## Read typed smelting state at the Lua boundary and apply verified deltas.
 
 import
-  std/options,
+  std/[options, tables],
   ../[lua53, lua_fields],
   ../observations/queries,
-  ./[batch, heat, player_batch]
+  ./[batch, heat, player_batch, workshop]
 
 proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
   FurnaceBatch(input: L.textField(index, "input"), output: L.textField(index, "output"),
@@ -61,29 +61,46 @@ proc luaWorkshopHeldStock(L: PState): cint {.cdecl.} =
   L.pushinteger(heldWorkshopStock(L.furnaceBatch(1), L.toString(2)))
   1
 
+proc furnaceStack(L: PState, row: cint): FurnaceStack =
+  FurnaceStack(item: L.textField(row, "item"), slot: L.intField(row, "slot").get(-1),
+    count: L.intField(row, "count").get(0), ordinary: L.provenFalse(row, "custom"))
+
 proc furnaceStacks(L: PState, tableIndex: cint): seq[FurnaceStack] =
   var index = 1
   while L.geti(tableIndex, index) == TTABLE:
-    let row = L.gettop()
-    result.add FurnaceStack(item: L.textField(row, "item"), slot: L.intField(row, "slot").get(-1),
-      count: L.intField(row, "count").get(0), ordinary: L.provenFalse(row, "custom"))
+    result.add L.furnaceStack(L.gettop())
     L.pop()
     inc index
   L.pop()
 
+proc readFurnaceContents(L: PState, index: cint): FurnaceContents =
+  if L.getfield(index, "items") == TTABLE:
+    result = furnaceContents(L.furnaceStacks(L.gettop()))
+  L.pop()
+
 proc readFurnaceHeat(L: PState, index: cint): FurnaceHeat =
   let cook = L.intField(index, "cookTotalTicks").get(0)
+  let contents = L.readFurnaceContents(index)
   result = FurnaceHeat(cookingTicks: (if cook > 0: cook else: 200),
     progress: L.intField(index, "cookTicks").get(0), activeTicks: L.intField(index, "burnTicks").get(0),
-    storedTicks: L.intField(index, "storedFuelTicks").get(0))
-  if L.getfield(index, "items") == TTABLE:
-    for stack in L.furnaceStacks(L.gettop()):
-      case stack.slot
-      of 0: result.inputPresent = true
-      of 1: result.fuel = some(stack)
-      of 2: result.output = some(stack)
-      else: discard
-  L.pop()
+    storedTicks: L.intField(index, "storedFuelTicks").get(0),
+    inputPresent: contents.input.isSome, fuel: contents.fuel, output: contents.output)
+
+proc luaOrdinaryMetalOutput(L: PState): cint {.cdecl.} =
+  L.pushbool(ordinaryMetalOutput(L.furnaceStack(1)))
+  1
+
+proc luaWorkshopStart(L: PState): cint {.cdecl.} =
+  L.pushRecord(workshopStart(L.readFurnaceContents(1), L.toString(2), L.toBool(3)))
+  1
+
+proc luaWorkshopFuelRead(L: PState): cint {.cdecl.} =
+  L.pushRecord(workshopFuelRead(L.readFurnaceContents(1)))
+  1
+
+proc luaWorkshopCollection(L: PState): cint {.cdecl.} =
+  L.pushRecord(workshopCollection(L.readFurnaceContents(1), L.furnaceBatch(2), L.boolField(2, "startup")))
+  1
 
 proc luaWorkshopHeatSufficient(L: PState): cint {.cdecl.} =
   L.pushbool(workshopHeatSufficient(L.readFurnaceHeat(1), L.toInt(2).int))
@@ -163,10 +180,16 @@ proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
   1
 
 proc registerFurnaceBatch*(L: PState) =
+  L.pushRecord(MetalRecipes.toTable())
+  L.setglobal("workshopMetalRecipes")
   L.register("nativeSmeltBatchLimit", luaSmeltBatchLimit)
   L.register("nativeRequestedSmeltBatch", luaRequestedSmeltBatch)
   L.register("nativeRequestedSmeltStep", luaRequestedSmeltStep)
   L.register("nativeRequestedSmeltReceipt", luaRequestedSmeltReceipt)
+  L.register("nativeOrdinaryMetalOutput", luaOrdinaryMetalOutput)
+  L.register("nativeWorkshopStart", luaWorkshopStart)
+  L.register("nativeWorkshopFuelRead", luaWorkshopFuelRead)
+  L.register("nativeWorkshopCollection", luaWorkshopCollection)
   L.register("nativeWorkshopHeatSufficient", luaWorkshopHeatSufficient)
   L.register("nativeMetalFuelStep", luaMetalFuelStep)
   L.register("nativeCharcoalFuel", luaCharcoalFuel)

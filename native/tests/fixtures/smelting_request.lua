@@ -15,3 +15,26 @@ do
   assert(result.notice:find('-1, 64, 19',1,true))
   assert(nativeRequestedSmeltReceipt(order,false,'named chest changed').notice:find('named chest changed',1,true))
 end
+
+do
+  local input={slot=0,item="raw_iron",count=5,custom=false}
+  local output={slot=2,item="iron_ingot",count=3,custom=false}
+  local fuel={slot=1,item="coal",count=2,custom=true}
+  local furnace={items={input,fuel,output}}
+  local old=nativeWorkshopStart(furnace,"iron_ingot",true)
+  assert(old.problem=="" and old.startup.remaining==3 and old.startup.collected==0)
+  furnace.items={input,fuel}
+  assert(nativeWorkshopFuelRead(furnace).problem:find("custom",1,true))
+  fuel.custom=false
+  local counted=nativeWorkshopStart(furnace,"iron_ingot",true)
+  assert(counted.problem:find("earlier batch",1,true) and counted.startup==nil)
+  local seen=nativeWorkshopStart(furnace,"iron_ingot",false)
+  assert(seen.problem=="" and seen.input=="raw_iron" and seen.amount==5 and seen.existingFuel=="coal")
+  assert(nativeWorkshopStart(furnace,"gold_ingot",false).problem:find("different metal",1,true))
+  local batch={input="raw_iron",output="iron_ingot",remaining=2}
+  furnace.items={input,output}
+  assert(nativeWorkshopCollection(furnace,batch).count==2)
+  output.custom=nil
+  assert(nativeWorkshopCollection(furnace,batch).problem:find("unverified output",1,true))
+  assert(not nativeOrdinaryMetalOutput(output))
+end

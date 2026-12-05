@@ -39,7 +39,7 @@ type
     issue*: Option[string]
     notice*: string
 
-const SmeltBatchCapacity = 8
+const SmeltBatchCapacity* = 8
 
 proc smeltBatchLimit*(limit: Option[int]): Option[int] =
   ## Apply the furnace batch size without imposing it on the whole request.

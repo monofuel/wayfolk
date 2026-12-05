@@ -4154,22 +4154,7 @@ function storage.depositMetal(operation,target,item,count,slot,key)
   return total
 end
 
-function storage.ordinaryMetalOutput(output)
-  return output.item:match("_ingot$") and output.custom==false and
-    type(output.count)=="number" and output.count>0
-end
-
--- Existing furnace output is not this request's newly smelted delivery.
--- Persist its exact storage obligation BEFORE the existing owned transfer.
-function storage.startMetalOutput(furnace,output)
-  if not storage.ordinaryMetalOutput(output) then
-    return nil,"the furnace has custom or unverified output; I left it in place"
-  end
-  local batch={furnace=furnace,output=output.item,remaining=output.count,
-    collected=0,inputRemaining=0,fuelRemaining=0,startup=true}
-  memory.set("metal_batch",batch)
-  return batch
-end
+storage.ordinaryMetalOutput=nativeOrdinaryMetalOutput
 
 local function observeWorkshopFurnace(furnace)
   local seen,reason=inspectBlock(furnace.x,furnace.y,furnace.z)
@@ -4183,13 +4168,9 @@ end
 function storage.checkFurnaceFuel(furnace)
   local seen,reason=observeWorkshopFurnace(furnace)
   if not seen then return nil,reason end
-  local fuel
-  for _,stack in ipairs(seen.items or {}) do
-    if stack.slot==0 and stack.custom~=false then return nil,storage.protectedFurnaceInput end
-    if stack.slot==1 then fuel=stack end
-  end
-  if fuel and fuel.custom~=false then return nil,"the furnace has custom or unverified fuel; I left it in place" end
-  return seen,nil,fuel
+  local state=nativeWorkshopFuelRead(seen)
+  if state.problem~="" then return nil,state.problem end
+  return seen,nil,state.fuel
 end
 
 -- An ordinary incompatible fuel stack must burn naturally before a refill can
@@ -4350,26 +4331,18 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
     local seen
     seen,reason=observeWorkshopFurnace(furnace)
     if not seen then return false,reason end
-    local input,output,existingFuel
-    for _,stack in ipairs(seen.items or {}) do
-      if stack.slot==0 then input=stack elseif stack.slot==1 then existingFuel=stack elseif stack.slot==2 then output=stack end
-    end
-    if output then
-      batch,reason=storage.startMetalOutput(furnace,output)
-      if not batch then return false,reason end
+    local current=nativeWorkshopStart(seen,wantedOutput,request and request.requestedCount)
+    if current.problem~="" then return false,current.problem end
+    if current.startup then
+      -- Persist the existing output separately before the first owned transfer.
+      batch=current.startup
+      batch.furnace,batch.startup=furnace,true
+      memory.set("metal_batch",batch)
     end
     if not batch then
-      if existingFuel and existingFuel.custom~=false then return false,"the furnace has custom or unverified fuel; I left it in place" end
-      local item,amount
-      if input then
-        if request and request.requestedCount then return false,"the furnace already holds input from an earlier batch" end
-        if input.custom~=false then return false,storage.protectedFurnaceInput end
-        if not storage.metalRecipes[input.item] then return false,"the furnace is already processing another material" end
-        if wantedOutput and storage.metalRecipes[input.item]~=wantedOutput then
-          return false,"the furnace is processing a different metal"
-        end
-        item,amount=input.item,math.min(8,input.count)
-      else
+      local hasInput=current.input~=""
+      local item,amount=current.input,current.amount
+      if not hasInput then
         local names={}
         for name,outputName in pairs(storage.metalRecipes) do
           if not wantedOutput or outputName==wantedOutput then names[#names+1]=name end
@@ -4392,7 +4365,7 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
       amount=math.min(n,amount)
       local fuel,fuelCount
       if nativeWorkshopHeatSufficient(seen,amount) then
-        fuel,fuelCount=existingFuel and existingFuel.item or "coal",0
+        fuel,fuelCount=current.existingFuel~="" and current.existingFuel or "coal",0
       end
       if not fuel then
         for _,name in ipairs({"coal","charcoal"}) do
@@ -4411,8 +4384,8 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
         local ready,why=storage.prepareWoodFuel(fuel,fuelCount)
         if not ready then return false,why end
       end
-      batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=input and amount or 0,
-        inputRemaining=input and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
+      batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=hasInput and amount or 0,
+        inputRemaining=hasInput and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
       if requestId and batch.output==wantedOutput then batch.requestId=requestId end
       memory.set("metal_batch",batch)
     end
@@ -4480,20 +4453,15 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
     if key then seen,reason=fieldMetalView(batch)
     else seen,reason=observeWorkshopFurnace(furnace) end
     if not seen then return false,reason end
-    for _,stack in ipairs(seen.items or {}) do
-      if stack.slot==0 and not batch.startup then
-        if stack.custom~=false then return false,storage.protectedFurnaceInput end
-        if stack.item~=batch.input then return false,"the furnace input changed during metal smelting" end
-      end
-      if stack.slot==2 then
-        if stack.item~=batch.output then return false,"the furnace output changed during metal smelting" end
-        local moved,error=metalTransfer("collect",furnace,batch.output,"withdraw",math.min(stack.count,batch.remaining),2,nil,key)
-        batch=storage.metalBatch(key)
-        if error then return false,error end
-        if not key and moved==0 and batch.collected>0 then
-          local stored,why=storeCollected()
-          if not stored then return false,why end
-        end
+    local collection=nativeWorkshopCollection(seen,batch)
+    if collection.problem~="" then return false,collection.problem end
+    if collection.count>0 then
+      local moved,error=metalTransfer("collect",furnace,batch.output,"withdraw",collection.count,2,nil,key)
+      batch=storage.metalBatch(key)
+      if error then return false,error end
+      if not key and moved==0 and batch.collected>0 then
+        local stored,why=storeCollected()
+        if not stored then return false,why end
       end
     end
     if batch.remaining<=0 then
@@ -4510,7 +4478,6 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
 end
 
 storage.firstStockRead = firstStockRead
-storage.protectedFurnaceInput = "the furnace has custom or unverified input; I left it in place"
 
 -- The Wood sign in the completed workshop shed identifies the destination.
 function storage.worksiteWoodChest(wanted)
