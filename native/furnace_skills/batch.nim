@@ -49,6 +49,12 @@ proc heldSmeltingStock*(batch: FurnaceBatch, item: string): int =
   if item == batch.fuel: result += batch.fuelRemaining
   if item == batch.output: result += batch.collected
 
+proc heldWorkshopStock*(batch: FurnaceBatch, item: string): int =
+  ## Workshop receipts give minimum retained stock by role; overlapping floors share stock.
+  if item == batch.input: result = max(result, batch.inputRemaining)
+  if item == batch.fuel: result = max(result, batch.fuelRemaining)
+  if item == batch.output: result = max(result, batch.collected)
+
 proc readFieldFurnace*(batch: FurnaceBatch, stacks: openArray[FurnaceStack]): FieldFurnaceRead =
   ## A keyed furnace may contain only the expected ordinary input, fuel and output.
   var live = 0

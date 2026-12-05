@@ -45,11 +45,21 @@ proc readOutputs(L: PState; request: cint; item: cstring): seq[StockCraftOutput]
     L.pop()
   L.pop()
 
-proc readStockReceipt(L: PState; request: cint; item: cstring): StockReceipt =
+proc foodLoanCount(L: PState; request: cint; item: cstring): int =
+  ## Read the exact held stack even when the accepted request is no longer active.
+  if L.getfield(request, "consolidation") == TTABLE:
+    if L.getfield(-1, "batch") == TTABLE:
+      if L.textField(-1, "item") == $item:
+        result = L.intField(-1, "count").get(0)
+    L.pop()
+  L.pop()
+
+proc readStockReceipt(L: PState; request: cint; item: cstring; includeFood: bool): StockReceipt =
   ## Project the relevant item rather than copying unrelated request details.
   result.kind = requestStockKind(L.textField(request, "kind"))
   result.status = L.textField(request, "status")
   result.toolHeld = L.ingredientReserve(request, "toolPreparation", item)
+  if includeFood: result.foodHeld = L.foodLoanCount(request, item)
   case result.kind
   of construction:
     result.material = L.readPlacement(request, item)
@@ -84,6 +94,8 @@ proc luaRequestStockOutstanding(L: PState): cint {.cdecl.} =
     ingredients = L.toBool(4)
     hasExceptRequest = L.gettop() >= 5 and L.kind(5) != TNIL
     exceptTool = L.toString(6)
+    # The previous Lua bundle counts these loans itself during a paired hot reload.
+    includeFood = L.toBool(7)
   var
     index = 1
     amount = 0
@@ -95,7 +107,8 @@ proc luaRequestStockOutstanding(L: PState): cint {.cdecl.} =
     let toolOwner = "request:" & ownerId
     L.pop()
     if not excluded:
-      amount += outstandingStock(L.readStockReceipt(row, item.cstring), item, carried, ingredients, exceptTool == toolOwner)
+      let receipt = L.readStockReceipt(row, item.cstring, includeFood)
+      amount += outstandingStock(receipt, item, carried, ingredients, exceptTool == toolOwner)
     L.pop()
     inc index
   L.pop()

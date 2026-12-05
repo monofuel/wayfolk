@@ -18,7 +18,7 @@ type
   StockReceipt* = object
     kind*: StockRequestKind
     status*: string
-    toolHeld*, materialIngredient*: int
+    toolHeld*, materialIngredient*, foodHeld*: int
     material*: Option[StockPlacement]
     original*, collected*, delivered*, preexisting*: int
     pendingPickup*: bool
@@ -41,6 +41,8 @@ proc outstandingStock*(receipt: StockReceipt; item: string; carried: int;
   let
     active = requestActive(receipt.status)
     retainsMaterials = active or receipt.status == "parked"
+  # A physical loan can still need to be returned after cancellation.
+  result = receipt.foodHeld
   if retainsMaterials and not excludeTool: result += receipt.toolHeld
   if retainsMaterials and receipt.kind == construction:
     if receipt.material.isSome:

@@ -138,6 +138,21 @@ for _ in 1..100:
   if lua("return #inventory==1") == "true": break
 doAssert lua("return #inventory==1 and memory.get('__transfer').direction=='withdraw'") == "true", "must interrupt after withdrawal, before the receipt"
 doAssert lua("return storage.reserved('bread')==12") == "true", "pending withdrawal was not protected"
+doAssert lua("""
+  local requests=memory.get('requests')
+  requests[1].status='cancelled'
+  memory.set('requests',requests)
+  local observed=goalSkills.reservationSnapshot()
+  local ok=storage.requestedOutstanding('bread',false,nil,nil,observed)==12
+    and storage.requestedOutstanding('bread',true,nil,nil,observed)==12
+    and storage.requestedOutstanding('bread',true,1,nil,observed)==0
+    and storage.requestedOutstanding('bread',true,'1',nil,observed)==12
+    and storage.requestedOutstanding('wheat',true,nil,nil,observed)==0
+    and nativeRequestStockOutstanding(requests,'bread',12,true,nil,nil)==0
+  requests[1].status='working'
+  memory.set('requests',requests)
+  return ok
+""") == "true", "the planning snapshot lost or double-counted the pending return"
 discard lua("assert(type(storage.cancelConsolidation)=='function','food cancellation recovery is missing');tasks.cancel();jobs.start('consolidation_cancel_fixture')")
 for _ in 1..100:
   step()
@@ -145,6 +160,7 @@ for _ in 1..100:
 let cancellation = lua("local r=memory.get('test_result') or {};return 'ok='..tostring(r.ok)..'; reason='..tostring(r.why)..'; transfers='..table.concat(used,',')")
 doAssert lua("local r=memory.get('test_result');return r and r.ok and r.progress.moved==0 and r.progress.returned==12 and not r.progress.batch") == "true", cancellation
 doAssert lua("return #used==2 and #inventory==0 and stackAt(chests[0],2).count==12 and stackAt(chests[14],8).count==52 and memory.get('__transfer')==nil") == "true", cancellation
+doAssert lua("return storage.requestedOutstanding('bread',true,nil,nil,goalSkills.reservationSnapshot())==0") == "true", "the confirmed return still reserves bread"
 echo "food consolidation cancellation: ", cancellation
 
 for scenario in ["protected", "double", "replaced", "labeled-replacement", "legacy", "unguarded", "unknown-stack", "reserved", "empty-target", "custom-target", "destination-race", "return-blocked", "resume-take", "resume-deposit"]:

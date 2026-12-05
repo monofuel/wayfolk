@@ -20,17 +20,6 @@ do
     memory.set("requests",requests)
   end
 
-  -- Custody is a real loan even after park/cancel. Keep it out of other work
-  -- and survival meals, regardless of an accepted request's current status.
-  function storage.foodCustody(item,exceptRequest,observed)
-    local count=0
-    for _,r in ipairs(goalSkills.reserveState("requests",observed) or {}) do
-      local b=(r.consolidation or {}).batch
-      if r.id~=exceptRequest and b and b.item==item then count=count+b.count end
-    end
-    return count
-  end
-
   local function chestSlots(p,seen)
     local v,why=seen
     if not v then v,why=inspectBlock(p.x,p.y,p.z,p.storageId) end

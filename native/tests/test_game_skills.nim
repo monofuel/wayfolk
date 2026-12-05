@@ -190,6 +190,9 @@ slots[2].custom=false
 slots[1].count=1
 assert(nativeReadFieldFurnace(furnace,slots).problem:find('quantity changed',1,true))
 assert(nativeHeldSmeltingStock(furnace,'raw_iron')==2 and nativeHeldSmeltingStock(furnace,'iron_ingot')==1)
+local sharedFuel={input='oak_log',inputRemaining=3,fuel='oak_log',fuelRemaining=2,output='charcoal',collected=1}
+assert(nativeWorkshopHeldStock(sharedFuel,'oak_log')==3 and nativeHeldSmeltingStock(sharedFuel,'oak_log')==5)
+assert(nativeWorkshopHeldStock(sharedFuel,'charcoal')==1 and nativeWorkshopHeldStock(sharedFuel,'birch_log')==0)
 assert(nativeRequestedSmeltBatch({},false)==8)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=0},false)==8)
 assert(nativeRequestedSmeltBatch({requestedCount=11,delivered=8},false)==3)

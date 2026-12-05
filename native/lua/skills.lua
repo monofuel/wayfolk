@@ -1526,10 +1526,7 @@ end
 function storage.workshopReserved(item,observed)
   local batch=goalSkills.reserveState("metal_batch",observed)
   if not batch then return 0 end
-  local reserve=0
-  if item==batch.input then reserve=math.max(reserve,batch.inputRemaining or 0) end
-  if item==batch.fuel then reserve=math.max(reserve,batch.fuelRemaining or 0) end
-  if item==batch.output then reserve=math.max(reserve,batch.collected or 0) end
+  local reserve=nativeWorkshopHeldStock(batch,item)
   if batch.startup and item==batch.output then
     reserve=reserve+storage.requestedOutstanding(item,true,nil,nil,observed)
   end
@@ -1550,11 +1547,10 @@ end
 
 function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool,observed)
   local outstanding=jobs.toolReserved(item,exceptTool,observed)+storage.fieldMetalReserved(item,exceptRequest,observed)
-  if storage.foodCustody then outstanding=outstanding+storage.foodCustody(item,exceptRequest,observed) end
   local requests=goalSkills.reserveRequests(item,observed)
   if #requests==0 then return outstanding end
   return outstanding+nativeRequestStockOutstanding(requests,item,countItem("^"..item.."$"),
-    includeIngredients,exceptRequest,exceptTool)
+    includeIngredients,exceptRequest,exceptTool,jobs.exactStackTransfer)
 end
 
 function storage.reserved(item,exceptRequest,exceptTool,observed)

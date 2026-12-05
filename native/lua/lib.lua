@@ -2009,6 +2009,8 @@ function goalSkills.reservationSnapshot()
     end
     if type(request.item)=='string' then items[request.item]=true end
     if request.kind=='place_chests' then items.chest=true end
+    local food=(request.consolidation or {}).batch
+    if food and type(food.item)=='string' then items[food.item]=true end
     fields((request.toolPreparation or {}).reserve)
     fields(request.materials);fields((request.materialCraft or {}).ingredientReserve)
     local wood=request.wood or {}

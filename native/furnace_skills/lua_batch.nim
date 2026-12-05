@@ -36,6 +36,10 @@ proc luaHeldSmeltingStock(L: PState): cint {.cdecl.} =
   L.pushinteger(held)
   1
 
+proc luaWorkshopHeldStock(L: PState): cint {.cdecl.} =
+  L.pushinteger(heldWorkshopStock(L.furnaceBatch(1), L.toString(2)))
+  1
+
 proc furnaceStacks(L: PState, tableIndex: cint): seq[FurnaceStack] =
   var index = 1
   while L.geti(tableIndex, index) == TTABLE:
@@ -114,6 +118,7 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeSmeltBatchLimit", luaSmeltBatchLimit)
   L.register("nativeRequestedSmeltBatch", luaRequestedSmeltBatch)
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
+  L.register("nativeWorkshopHeldStock", luaWorkshopHeldStock)
   L.register("nativeReadFieldFurnace", luaReadFieldFurnace)
   L.register("nativeConfirmFurnaceTransfer", luaConfirmFurnaceTransfer)
   L.register("nativePlayerFurnaceStep", luaPlayerFurnaceStep)
