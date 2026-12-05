@@ -19,6 +19,9 @@ type
   PillarHeight* = object
     jump*, clearsPlacement*, landedAbove*, settledBelow*: bool
 
+  TemporarySoilCell* = object
+    x*, y*, z*, dx*, dz*: int
+
 proc pillarCell*(x, y, z: int): PillarCell =
   ## Keep the existing coordinate key used by saved owned placements.
   PillarCell(x: x, y: y, z: z, key: $x & "," & $y & "," & $z)
@@ -57,3 +60,11 @@ proc pillarHeight*(reference: int, pose: PillarPose): PillarHeight =
     clearsPlacement: pose.y >= y + 1.05,
     landedAbove: pose.grounded and floor(pose.y + 0.01).int == reference + 1,
     settledBelow: pose.grounded and pose.y <= y + 0.01)
+
+proc temporarySoilCells*(pose: PillarPose): seq[TemporarySoilCell] =
+  ## Keep the original ring of foot-level dirt candidates away from the actor's support.
+  let floor = pose.pillarCell(-1)
+  for dx in -3..3:
+    for dz in -3..3:
+      if max(abs(dx), abs(dz)) >= 2:
+        result.add TemporarySoilCell(x: floor.x + dx, y: floor.y, z: floor.z + dz, dx: dx, dz: dz)

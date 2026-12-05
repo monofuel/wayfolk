@@ -37,6 +37,20 @@ proc luaOrdinaryInventory(L: PState): cint {.cdecl.} =
     L.setfield(-2, item.cstring)
   1
 
+proc luaPillarMaterial(L: PState): cint {.cdecl.} =
+  ## Choose a usable exact stack from the driver's observations and material holds.
+  var allowed: set[0..35]
+  for slot in 0..35:
+    if L.geti(2, slot) == TBOOLEAN and L.toBool(-1): allowed.incl slot
+    L.pop()
+  var reserve: Table[string, int]
+  L.pushnil()
+  while L.next(3) != 0:
+    reserve[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+  L.pushRecord(ordinaryPillarMaterial(L.readMaterialStacks(), allowed, reserve, L.toBool(4)))
+  1
+
 proc luaStockRestock(L: PState): cint {.cdecl.} =
   L.pushRecord(stockRestock(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
   1
@@ -106,6 +120,7 @@ proc registerSupply*(L: PState) =
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
   L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
+  L.register("nativePillarMaterial", luaPillarMaterial)
   L.register("nativeStockRestock", luaStockRestock)
   L.register("nativeStockDepositPlan", luaStockDepositPlan)
   L.register("nativePreferDepositGroup", luaPreferDepositGroup)

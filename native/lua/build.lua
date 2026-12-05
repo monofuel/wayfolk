@@ -340,7 +340,6 @@ function buildBlueprint(site, cells, spots, floorY, supply)
     else
       for _ = 1, best.h do
         local scaffoldPattern=countItem("^dirt$") > 0 and "^dirt$" or "_planks$"
-        if toHotbar(scaffoldPattern) == nil then unreachable[spotKey(best)]=true; break end
         local px, py, pz, material = pillarStep(scaffoldPattern)
         if not px then unreachable[spotKey(best)] = true break end
         pillar[px .. "," .. py .. "," .. pz] = true

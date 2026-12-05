@@ -167,7 +167,7 @@ public class PortalRequestTests {
                 end
                 local interact=interactBlock
                 interactBlock=function(action,x,y,z,details)
-                  if action=='placeOrdinaryBlock' and not memory.get('fixture_material_window') then
+                  if action=='placeOrdinaryBlock' and details.placement.item=='obsidian' and not memory.get('fixture_material_window') then
                     memory.set('fixture_material_window',details.placement.slot)
                     waitTicks(2)
                   end

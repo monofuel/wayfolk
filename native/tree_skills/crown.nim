@@ -1,7 +1,7 @@
 ## Preserve the observed height and remaining blocks of every selected trunk column.
 
 import
-  std/[algorithm, options, tables],
+  std/[algorithm, options, sets, tables],
   ../[terrain_skills, tree_skills]
 
 type
@@ -67,4 +67,13 @@ proc remainingLogs*(tree: TreeCrown, survey: ObservedBox, log: string): seq[Tree
   for point in tree.trunkCells(false):
     if survey.blocks.getOrDefault((point.x, point.y, point.z)) == log:
       result.add TreeHit(cell: point, blockName: log)
+  result.sort(proc(a, b: TreeHit): int = cmp(a.cell.y, b.cell.y))
+
+proc localTrunkLogs*(observed: openArray[TreeHit], base: TreeCell, supports: HashSet[string]): seq[TreeHit] =
+  ## Preserve the original local log scope while the actor owns the climb supports.
+  for hit in observed:
+    let cell = hit.cell
+    if abs(cell.x - base.x) <= 1 and abs(cell.z - base.z) <= 1 and cell.y >= base.y and
+        ($cell.x & "," & $cell.y & "," & $cell.z) notin supports:
+      result.add hit
   result.sort(proc(a, b: TreeHit): int = cmp(a.cell.y, b.cell.y))

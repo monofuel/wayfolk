@@ -90,6 +90,9 @@ end
 function portal.build(r)
   local p=r.portal
   if settlement.protected(p.footprint,r.buildingId) then return false,'the portal site now overlaps protected work' end
+  local function retainScaffoldDirt(item)
+    return math.max(r.materials.dirt.baseline,storage.requestedOutstanding(item,true,r.id),storage.workshopReserved(item))
+  end
   for i,c in ipairs(p.cells) do
     local v,why=inspectBlock(c.x,c.y,c.z)
     if not v then return false,why or 'cannot inspect the portal frame cell' end
@@ -112,9 +115,7 @@ function portal.build(r)
             end
           end
           if can then for h=1,height do
-            local seen=inspectInventory();local slot=seen and tools.plainSlot(seen,'dirt')
-            if not slot then can=false;break end
-            local x,y,z=pillarStep('^dirt$',slot)
+            local x,y,z=pillarStep('^dirt$',nil,nil,retainScaffoldDirt)
             if not x then can=false;break end
             pillar[x..','..y..','..z]=true
           end end

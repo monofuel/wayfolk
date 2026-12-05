@@ -37,9 +37,14 @@ proc luaPillarHeight(L: PState): cint {.cdecl.} =
   L.pushRecord(pillarHeight(L.toInt(1).int, L.readPose(2)))
   1
 
+proc luaTemporarySoilCells(L: PState): cint {.cdecl.} =
+  L.pushRecord(temporarySoilCells(L.readPose(1)))
+  1
+
 proc registerPillarMotion*(L: PState) =
   ## Expose geometry and input decisions alongside the existing settlement receipts.
   L.register("nativePillarCell", luaPillarCell)
   L.register("nativePillarTop", luaPillarTop)
   L.register("nativePillarCenter", luaPillarCenter)
   L.register("nativePillarHeight", luaPillarHeight)
+  L.register("nativeTemporarySoilCells", luaTemporarySoilCells)

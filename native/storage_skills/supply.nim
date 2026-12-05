@@ -20,6 +20,10 @@ type
     item*: string
     count*: int
 
+  PillarMaterial* = object
+    item*: string
+    slot*, held*: int
+
 proc materialSupply*(item: string, carried, reserved: int, previous: MaterialSupply): MaterialSupply =
   ## Keep the prior carried reserve when additional ordinary stock arrives.
   result = MaterialSupply(item: item, reserved: reserved, held: min(carried, reserved))
@@ -46,6 +50,25 @@ proc ordinaryStockCounts*(stacks: openArray[MaterialStack]): OrderedTable[string
   for stack in stacks:
     if stack.item != "" and stack.plain and stack.count > 0:
       result.mgetOrPut(stack.item, 0) += stack.count
+
+proc ordinaryPillarMaterial*(stacks: openArray[MaterialStack], allowed: set[0..35],
+    reserve: Table[string, int], defaults: bool): Option[PillarMaterial] =
+  ## Prefer existing hotbar stock, leaving named stacks and accepted holds alone.
+  const materials = ["dirt", "cobblestone", "cobbled_deepslate", "netherrack"]
+  var counts: Table[string, int]
+  for stack in stacks:
+    if stack.slot in 0..35 and stack.plain and stack.count>0:
+      counts.mgetOrPut(stack.item, 0) += stack.count
+  var best = (int.high, int.high, int.high)
+  for stack in stacks:
+    if stack.slot notin 0..35 or stack.slot notin allowed or not stack.plain or stack.count <= 0: continue
+    let rank = if defaults: materials.find(stack.item) else: 0
+    if rank < 0: continue
+    let held = reserve.getOrDefault(stack.item)
+    let score = (ord(stack.slot > 8), rank, stack.slot)
+    if counts.getOrDefault(stack.item) > held and score < best:
+      best = score
+      result = some(PillarMaterial(item: stack.item, slot: stack.slot, held: held))
 
 proc stockDepositPlan*(stacks: openArray[MaterialStack]; reserves: Table[string, int];
     limit: Option[int]): seq[StockDeposit] =

@@ -248,7 +248,7 @@ function surveyRouteTo(x, z, dist, deadline)
         if not mineAt(fx, fy + dy, fz, 100) then return false end
       end
     end
-    if not toHotbar("^dirt$") or not pillarStep() then return false end
+    if not pillarStep("^dirt$") then return false end
   end
   local started,legs=tick,0
   local i=1
@@ -574,13 +574,36 @@ function collectDrops(radius, timeout, wanted, source)
   return false
 end
 
+local function pillarHeld(item)
+  return math.max(storage.requestedOutstanding(item,true),storage.workshopReserved(item))
+end
+
 -- Yielding: climb one block by jumping and placing a block (matching
 -- pattern, from the hotbar) underneath. Returns the placed block's position
 -- (x, y, z) if we ended up one higher, nil otherwise.
-function pillarStep(pattern, selected, custody)
-  local slot=selected
-  if not slot then if pattern then slot=hotbarSlot(pattern) else slot=pillarSlot() end end
-  if not slot then log("pillar: nothing to place in the hotbar") return nil end
+local function pillarMaterial(pattern,selected,retained)
+  local view=inspectInventory()
+  if not view then return end
+  local allowed,held={},{}
+  for _,s in ipairs(view.items) do
+    if (not selected or s.slot==selected) and (not pattern or s.item:match(pattern)) then
+      allowed[s.slot]=true
+      if retained and held[s.item]==nil then held[s.item]=retained(s.item) end
+    end
+  end
+  local supply=nativePillarMaterial(view.items,allowed,held,not pattern and not selected)
+  if supply and supply.slot>=9 then
+    supply.slot=tools.plainSlot(view,supply.item)
+    if not supply.slot then return end
+  end
+  return supply
+end
+
+function pillarStep(pattern, selected, custody, retained)
+  if not custody then retained=retained or pillarHeld end
+  local supply=pillarMaterial(pattern,selected,retained)
+  if not supply then log("pillar: no ordinary carried block is available for the pillar");return nil end
+  local slot,material=supply.slot,supply.item
   if clearable(blocks.name(0, 2, 0)) then
     if custody then return nil end
     mineAt(math.floor(me.x), math.floor(me.y) + 2, math.floor(me.z), 100)
@@ -618,28 +641,36 @@ function pillarStep(pattern, selected, custody)
     log("pillar: jump didn't get high enough")
     return nil
   end
-  local material = blocks.name(0, -1, 0)
-  for _, stack in ipairs(inventory) do if stack.slot == slot then material = stack.item end end
   local intent={op="temporary",x=x0,y=y0,z=z0,block=material}
+  local direct=not custody and type(autopilotControl)~='function'
   if custody then
     if not custody(intent) then return nil end
   else jobs.intent(intent) end
-  use()
+  if direct then
+    local placed,reason=interactBlock("placeOrdinaryBlock",x0,y0,z0,
+      {placement={item=material,slot=slot,held=retained(material),replaces="air"}})
+    if not placed then
+      log("pillar: "..tostring(reason))
+      if reason~="world request timed out" then jobs.intent(nil) end
+      return nil
+    end
+    jobs.confirmTemporary(x0,y0,z0,material)
+  else use() end
   local ok = waitUntil(function()
     look(me.yaw, 90)
     return nativePillarHeight(y0,me).landedAbove
   end, 20)
   if not ok then
-    if not custody then jobs.intent(nil) end
+    if not custody and not direct then jobs.intent(nil) end
     log(string.format("pillar: block not placed (y %.2f from %d, look %s)",
       me.y, y0, tostring(me.look and me.look.block)))
     return nil
   end
   if blocks.name(0, -1, 0) ~= material then
-    if not custody then jobs.intent(nil) end
+    if not custody and not direct then jobs.intent(nil) end
     return nil
   end
-  if not custody then jobs.confirmTemporary(x0, y0, z0, material) end
+  if not custody and not direct then jobs.confirmTemporary(x0, y0, z0, material) end
   jobs.checkpoint({phase = "pillar"})
   return x0, y0, z0, material
 end
@@ -688,43 +719,23 @@ function pillarDown(placed, removed, prepareBreak)
   return true
 end
 
--- Cheap filler for climbing; never the logs we're gathering.
-PILLAR_BLOCKS = {"^dirt$", "^cobblestone$", "^cobbled_deepslate$", "^netherrack$"}
-
--- Yielding: a usable pillar material, moving carried supplies into the
--- hotbar before resorting to digging up more ground.
 function pillarSlot()
-  for _, p in ipairs(PILLAR_BLOCKS) do
-    local slot = hotbarSlot(p)
-    if slot then return slot, p end
-  end
-  if toHotbar then
-    for _, p in ipairs(PILLAR_BLOCKS) do
-      local slot = toHotbar(p)
-      if slot then return slot, p end
-    end
-  end
-  return nil
+  local supply=pillarMaterial(nil,nil,pillarHeld)
+  return supply and supply.slot
 end
 
 -- Yielding: dig up to n dirt/grass blocks from the ground 2-3 blocks away
 -- (never under our own feet). Returns the pits as world {x, y, z}.
 function digDirt(n)
   local pits = {}
-  local fx, fy, fz = math.floor(me.x), math.floor(me.y + 0.01), math.floor(me.z)
-  for dx = -3, 3 do
-    for dz = -3, 3 do
-      if #pits >= n then break end
-      if math.max(math.abs(dx), math.abs(dz)) >= 2 then
-        local name = blocks.name(dx, -1, dz)
-        if (name == "grass_block" or name == "dirt") and passable(dx, 0, dz) then
-          if mineAt(fx + dx, fy - 1, fz + dz, 100) then
-            table.insert(pits, {x = fx + dx, y = fy - 1, z = fz + dz})
-            jobs.confirmExcavation(fx + dx, fy - 1, fz + dz)
-            jobs.checkpoint({phase = "digging"})
-          end
-        end
-      end
+  for _,cell in ipairs(nativeTemporarySoilCells(me)) do
+    if #pits>=n then break end
+    local name=blocks.name(cell.dx,-1,cell.dz)
+    if (name=="grass_block" or name=="dirt") and passable(cell.dx,0,cell.dz) and
+        mineAt(cell.x,cell.y,cell.z,100) then
+      pits[#pits+1]={x=cell.x,y=cell.y,z=cell.z}
+      jobs.confirmExcavation(cell.x,cell.y,cell.z)
+      jobs.checkpoint({phase="digging"})
     end
   end
   collectDrops(4)
@@ -767,18 +778,6 @@ function refillPits(pits)
   return true
 end
 
-local function columnLogs(x, y, z, placed)
-  local logs = {}
-  for _, b in ipairs(findBlocks("*_log", 24) or {}) do
-    if math.abs(b.x - x) <= 1 and math.abs(b.z - z) <= 1 and b.y >= y and
-        not placed[b.x .. "," .. b.y .. "," .. b.z] then
-      table.insert(logs, b)
-    end
-  end
-  table.sort(logs, function(a, b) return a.y < b.y end)
-  return logs
-end
-
 -- Yielding: chop the tree whose lowest log is at (x, y, z): every log of the
 -- trunk (handles 2x2 trunks), bottom up. Pillars up next to the trunk to
 -- reach the top and comes back down. Returns how many logs were gained.
@@ -807,7 +806,7 @@ function chopTree(x, y, z, tree)
       logs = treeHarvest.trunkLogs(tree)
       if not logs then blocker="the remaining trunk could not be observed";break end
     else
-      logs = columnLogs(x, y, z, placed)
+      logs=nativeLocalTrunkLogs(findBlocks("*_log",24) or {},x,y,z,placed)
     end
     if #logs == 0 then trunkClear=true;break end
     local broke, above = 0, 0

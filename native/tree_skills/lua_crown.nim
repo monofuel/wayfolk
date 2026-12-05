@@ -1,7 +1,7 @@
 ## Decode the already identified trunk and present its confirmed cells to Lua.
 
 import
-  std/options,
+  std/[options, sets],
   ../[lua53, lua_fields, lua_values, tree_skills],
   ../terrain_skills/lua_box,
   ./[canopy_pickup, crown]
@@ -95,6 +95,29 @@ proc luaRemainingTrunk(L: PState): cint {.cdecl.} =
     L.seti(-2, index + 1)
   1
 
+proc luaLocalTrunkLogs(L: PState): cint {.cdecl.} =
+  ## Bind the local observations and temporary block keys used by the climbing skill.
+  var
+    observed: seq[TreeHit]
+    supports: HashSet[string]
+    index = 1
+  while L.geti(1, index) == TTABLE:
+    observed.add TreeHit(cell: L.cellAt(-1), blockName: L.textField(-1, "block"))
+    L.pop()
+    inc index
+  L.pop()
+  L.pushnil()
+  while L.next(5) != 0:
+    if L.toBool(-1): supports.incl L.toString(-2)
+    L.pop()
+  let base = TreeCell(x: L.toInt(2).int, y: L.toInt(3).int, z: L.toInt(4).int)
+  let logs = localTrunkLogs(observed, base, supports)
+  L.createtable(logs.len.cint, 0)
+  for i, log in logs:
+    L.pushCell(log.cell)
+    L.seti(-2, i + 1)
+  1
+
 proc luaDropFootprint(L: PState): cint {.cdecl.} =
   ## Expose the interaction footprint used by the tree pickup search.
   L.pushRecord(dropFootprint(L.toNumber(1), L.toNumber(2)))
@@ -124,5 +147,6 @@ proc registerCrown*(L: PState) =
   L.register("nativeTrunkCells", luaTrunkCells)
   L.register("nativeTrunkBounds", luaTrunkBounds)
   L.register("nativeRemainingTrunk", luaRemainingTrunk)
+  L.register("nativeLocalTrunkLogs", luaLocalTrunkLogs)
   L.register("nativeTreeDropFootprint", luaDropFootprint)
   L.register("nativeCanopySupports", luaCanopySupports)
