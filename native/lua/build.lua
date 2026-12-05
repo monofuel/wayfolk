@@ -946,7 +946,7 @@ local function adoptStorage(pending,view)
   end
   storage.queueLabel(pending.category,pending,"new storage needs a label")
   surveyBlocked(pending.category,nil)
-  pending.phase,pending.beforeChests,pending.attempts="placed",nil,nil
+  pending.phase,pending.beforeChests,pending.beforePlain,pending.attempts="placed",nil,nil,nil
   memory.set("storage_expansion",pending)
 end
 
@@ -955,18 +955,24 @@ end
 function storage.resolvePlacement()
   local pending=memory.get("storage_expansion")
   if not pending or pending.phase~="placing" then return true end
-  if pending.schema~=1 or type(pending.beforeChests)~="number" then
+  if pending.schema~=1 or type(pending.beforeChests)~="number" or
+      (pending.beforePlain~=nil and type(pending.beforePlain)~="number") then
     holdUnresolvedStorage(pending,"unsupported storage placement receipt")
     return true
   end
   local view,reason=inspectBlock(pending.x,pending.y,pending.z)
   if not view then return false,reason or "cannot inspect the storage placement" end
-  local carried=countItem("^chest$")
-  if view.block=="chest" and carried==pending.beforeChests-1 and view.items and #view.items==0 and
-      view.containerSlots==27 then
+  local carried,ordinary=countItem("^chest$")
+  if pending.beforePlain~=nil then
+    local seen,why
+    seen,why,ordinary,carried=storage.fixtureInventory()
+    if not seen then return false,why end
+  end
+  local receipt=nativeCapacityChestReceipt(pending,view,view.items and #view.items==0,carried,ordinary)
+  if receipt=="wpConfirmed" then
     adoptStorage(pending,view)
-  elseif replaceableSite(view.block) and carried==pending.beforeChests then
-    pending.phase,pending.beforeChests="planned",nil
+  elseif receipt=="wpUnchanged" then
+    pending.phase,pending.beforeChests,pending.beforePlain="planned",nil,nil
     memory.set("storage_expansion",pending)
   else
     holdUnresolvedStorage(pending,"storage placement at "..pending.x..","..pending.y..","..pending.z..
@@ -1157,18 +1163,35 @@ function storage.expand(category,replanned)
   end
   if not site then return false,here end
   if here.x~=stand.x or here.z~=stand.z then return storageSiteAttempt(pending,"storage standing space changed") end
-  local slot,slotError=storage.capacityFixtureSlot(pending)
+  local slot,slotError,ordinary,total=storage.capacityFixtureSlot(pending)
   if not slot then return false,slotError end
-  pending.schema,pending.stand,pending.phase,pending.beforeChests=1,stand,"placing",countItem("^chest$")
+  local floor=nativeCapacityChestFloor(pending.chestTarget,total,ordinary)
+  local reserved=storage.capacityChestReserve()
+  pending.schema,pending.stand,pending.phase=1,stand,"placing"
+  pending.beforeChests,pending.beforePlain=total,ordinary
   memory.set("storage_expansion",pending)
   jobs.intent({kind="storage expansion placement",x=pending.x,y=pending.y,z=pending.z})
-  placeAt(site,pending.x,pending.y,pending.z,"^chest$",{crouch=true,belowOnly=true,slot=slot})
+  local function verify()
+    local seen,why,plain,count=storage.fixtureInventory()
+    if not seen then return false,why end
+    if plain~=ordinary or count~=total then return false,"the expansion chest inventory changed before placement" end
+    if storage.capacityChestReserve()>reserved then return false,"another chest reservation changed" end
+    return true
+  end
+  local function held()
+    return floor+math.max(0,storage.capacityChestReserve()-reserved)
+  end
+  local function refreshSlot()
+    return storage.capacityFixtureSlot(pending)
+  end
+  local _,placementError=placeOrdinaryAt(site,pending.x,pending.y,pending.z,"chest",slot,held,
+    {crouch=true,belowOnly=true,verify=verify,refreshSlot=refreshSlot})
   resolved,reason=storage.resolvePlacement()
   if resolved then jobs.intent(nil) end
   if not resolved then return false,reason end
   pending=memory.get("storage_expansion")
   if not pending then return false,"additional storage placement is unresolved" end
-  if pending.phase~="placed" then return storageSiteAttempt(pending,"cannot place additional storage") end
+  if pending.phase~="placed" then return storageSiteAttempt(pending,placementError or "cannot place additional storage") end
   jobs.checkpoint({phase="expanding storage",category=category})
   finishPlacedStorage(pending)
   return true

@@ -74,9 +74,22 @@ proc luaRequestedChestPlacement(L: PState): cint {.cdecl.} =
   of wpUnchanged: L.pushbool(false)
   1
 
+proc luaCapacityChestFloor(L: PState): cint {.cdecl.} =
+  L.pushinteger(capacityChestFloor(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
+  1
+
+proc luaCapacityChestReceipt(L: PState): cint {.cdecl.} =
+  let settled = capacityChestReceipt(L.textField(2, "block"), L.toBool(3),
+    L.intField(2, "containerSlots").get(0), L.intField(1, "beforeChests").get().int64,
+    L.toInt(4, -1), L.intField(1, "beforePlain"), L.toInt(5, -1).int)
+  L.pushstring($settled)
+  1
+
 proc registerChestPlaces*(L: PState) =
   ## Share the same observed chest layout constraints across ordinary tasks.
   L.register("nativeChestSites", luaChestSites)
   L.register("nativeAvailableChestGroup", luaAvailableChestGroup)
   L.register("nativeRequestedChestDeficit", luaRequestedChestDeficit)
   L.register("nativeRequestedChestPlacement", luaRequestedChestPlacement)
+  L.register("nativeCapacityChestFloor", luaCapacityChestFloor)
+  L.register("nativeCapacityChestReceipt", luaCapacityChestReceipt)

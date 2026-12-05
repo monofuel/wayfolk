@@ -2,7 +2,8 @@
 
 import
   std/[algorithm, math, options, sets, strutils, tables],
-  ../[crafting_skills, placement_skills, terrain_skills]
+  ../[crafting_skills, placement_skills, terrain_skills],
+  ../structure_skills/survey
 
 type
   ChestCell* = object
@@ -43,6 +44,21 @@ proc requestedChestPlacement*(blockName: string, empty: bool, slots, index: int,
   let expectedSlots = if index mod 2 == 0: 54 else: 27
   if resultState == wpConfirmed and (not empty or slots != expectedSlots): wpUnknown
   else: resultState
+
+proc capacityChestFloor*(target, total, ordinary: int): int =
+  ## The furnishing target includes custom stacks, which cannot cover ordinary holds.
+  max(0, target - 1 - (total - ordinary))
+
+proc capacityChestReceipt*(blockName: string, empty: bool, slots: int,
+    beforeTotal, currentTotal: int64, beforeOrdinary: Option[int], currentOrdinary: int): WorkstationPlacement =
+  ## A new receipt needs the same single container and both exact inventory deltas.
+  let exact = requestedChestPlacement(blockName, empty, slots, 1, beforeTotal, currentTotal)
+  if exact == wpConfirmed and (beforeOrdinary.isNone or beforeOrdinary.get() - 1 == currentOrdinary):
+    return wpConfirmed
+  if blockName.replaceableSite and currentTotal == beforeTotal and
+      (beforeOrdinary.isNone or beforeOrdinary.get() == currentOrdinary):
+    return wpUnchanged
+  wpUnknown
 
 proc availableChestGroup*(selected: openArray[PlannedChestCell], candidate: ChestCandidate,
     requested: int): seq[PlannedChestCell] =

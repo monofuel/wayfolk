@@ -166,13 +166,19 @@ public class StorageOverflowTests {
 
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullHomeUsesExistingSharedStoreWithOwnedPlacementAndReload(GameTestHelper h) {
-        capacity(h,false);
+        capacity(h, false, false);
     }
     @GameTest(template="empty16",timeoutTicks=8000)
     public static void fullFloorUsesUpperChestWithoutBlockingLowerStorage(GameTestHelper h) {
-        capacity(h,true);
+        capacity(h, true, false);
     }
-    private static void capacity(GameTestHelper h,boolean stacked) {
+
+    @GameTest(template = "empty16", timeoutTicks = 8000, batch = "storage_capacity_changed_slot")
+    public static void expansionRechecksAnOrdinaryChestAfterAHotbarChange(GameTestHelper h) {
+        capacity(h, true, true);
+    }
+
+    private static void capacity(GameTestHelper h, boolean stacked, boolean changeSlot) {
         WayfolkTests.floor(h);house(h,1,5);house(h,9,13);
         BlockPos food=new BlockPos(2,1,2);
         // The annex control has no usable upper tier either; keep the lower lid clear.
@@ -204,6 +210,9 @@ public class StorageOverflowTests {
         folk.getInventory().setItem(4,new ItemStack(Items.OAK_SIGN,2));
         folk.getInventory().setItem(5,new ItemStack(Items.RAW_IRON,4));
         ItemStack ingots=new ItemStack(Items.IRON_INGOT,2);ingots.setHoverName(Component.literal("other stock"));folk.getInventory().setItem(6,ingots);
+        var lateNamed = new ItemStack(Items.CHEST);
+        lateNamed.setHoverName(Component.literal("Keep the replacement chest"));
+        if (changeSlot) folk.getInventory().setItem(20, lateNamed.copy());
         StringBuilder setup=new StringBuilder();
         setup.append("memory.set('house',{x0=").append(o.getX()+1).append(",x1=").append(o.getX()+5).append(",z0=").append(o.getZ()+1).append(",z1=").append(o.getZ()+5).append(",floorY=").append(o.getY()).append(",wood='oak',door='west'})\n");
         setup.append("local v=settlement.get();local p=housePlan(").append(o.getX()+9).append(',').append(o.getZ()+1).append(',').append(o.getX()+13).append(',').append(o.getZ()+5).append(',').append(o.getY()).append(",'oak','west')\n");
@@ -244,9 +253,37 @@ public class StorageOverflowTests {
               tasks.step()
             end
             """.formatted(setup, pos(a));
+        if (changeSlot) policy += """
+            local originalPlace=placeAt
+            placeAt=function(site,x,y,z,pattern,options)
+              local p=memory.get("storage_expansion")
+              if p and p.phase=="placing" and pattern=="^chest$" and options.slot and
+                  not memory.get("r80_changed_slot") then
+                memory.set("r80_changed_slot",options.slot)
+                waitTicks(2)
+              end
+              return originalPlace(site,x,y,z,pattern,options)
+            end
+            """;
         String err=dev.monofuel.wayfolk.nim.Wayfolk.setPolicy(name,policy);h.assertTrue(err.isEmpty(),"policy: "+err);
         boolean[] reload={false},released={false};int before=ReloadCoordinator.generation();
+        int[] changed={-1};
         h.onEachTick(() -> {
+            if (changeSlot && changed[0] < 0) {
+                String selected = lua(name, "memory.get('r80_changed_slot')");
+                if (selected.matches("[0-8]")) {
+                    int slot = Integer.parseInt(selected);
+                    var inv = folk.getInventory();
+                    var ordinary = inv.getItem(slot);
+                    h.assertTrue(ordinary.is(Items.CHEST) && !ordinary.hasTag() &&
+                        ItemStack.matches(inv.getItem(20), lateNamed), "fixture lost the original ordinary or replacement chest");
+                    inv.setItem(slot, lateNamed.copy());
+                    inv.setItem(20, ordinary);
+                    changed[0] = slot;
+                }
+            }
+            if (changed[0] >= 0) h.assertTrue(ItemStack.matches(folk.getInventory().getItem(changed[0]), lateNamed),
+                "capacity placement consumed the named replacement chest");
             String failure=lua(name,"memory.get('r80_failure')");
             if(failure.equals("error: no snapshot yet")) return;
             h.assertTrue(failure.equals("nil"),"overflow task blocked: "+failure);
@@ -254,7 +291,9 @@ public class StorageOverflowTests {
             if(reload[0]&&!released[0]&&WayfolkTests.reloaded(h,folk,before)) {released[0]=true;lua(name,"memory.set('r80_release',true)");}
             if(lua(name,"memory.get('r80_done')==true and not tasks.current()").equals("true")) {
                 h.assertTrue(released[0],"confirmed overflow never crossed reload");
-                h.assertTrue(count(name,Items.CHEST,true)==1&&count(name,Items.CHEST,false)==0,"capacity spent a named/reserved chest instead of its plain stack");
+                h.assertTrue((!changeSlot || changed[0] >= 0) &&
+                    count(name, Items.CHEST, true) == (changeSlot ? 2 : 1) && count(name, Items.CHEST, false) == 0,
+                    "capacity spent a named/reserved chest instead of its plain stack");
                 h.assertTrue(count(name,Items.RAW_IRON,false)==4&&count(name,Items.IRON_INGOT,true)==2,"other-request/custom stock changed");
                 for(int k=0;k<kept.length;k++) h.assertTrue(original[k].equals(items((Container)h.getBlockEntity(kept[k]))),"existing container contents/NBT changed: "+k);
                 String storeId=stacked?"home":"requested_store_5";

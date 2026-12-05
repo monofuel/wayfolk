@@ -2676,7 +2676,7 @@ function storage.resolveRequestedChestPlacement(pending)
   return false,"the chest placement's world/inventory receipt is ambiguous; preserving it without placing another"
 end
 
-local function plainChestInventory(item)
+function storage.fixtureInventory(item)
   item=item or "chest"
   local seen,reason=inspectInventory()
   if not seen or not seen.items then return nil,reason or "cannot inspect carried "..item end
@@ -2689,6 +2689,14 @@ local function plainChestInventory(item)
     end
   end
   return seen,nil,total,all
+end
+
+function storage.capacityChestReserve()
+  local reserved=math.max(0,storage.reserved("chest")-1,
+    storage.requestedOutstanding("chest",true),storage.workshopReserved("chest"))
+  local balance=memory.get("storage_balance")
+  if balance and balance.item=="chest" then reserved=math.max(reserved,balance.collected-balance.stored) end
+  return reserved
 end
 
 -- Yielding: reuse ordinary finished fixtures from the actual loaded chests
@@ -2717,7 +2725,7 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
     if s and s.key==key then memory.set("furnish_stock",nil) end
     return true
   end
-  local seen,reason,plain,all=plainChestInventory(item)
+  local seen,reason,plain,all=storage.fixtureInventory(item)
   if not seen then return false,reason end
   -- Each mark is {baseline, still owed, plain baseline}; its target is base+owed.
   local marks,sig={},""
@@ -2747,14 +2755,11 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
   end
   local held=math.min(plain,owned)
   local function requiredReserve()
-    local reserved=storage.reserved(item)
     local expansion=memory.get("storage_expansion")
     if ownedExpansion and item=="chest" and expansion and key==storage.capacityFixtureKey(expansion) then
-      reserved=math.max(0,reserved-1,storage.requestedOutstanding(item,true),storage.workshopReserved(item))
-      local balance=memory.get("storage_balance")
-      if balance and balance.item==item then reserved=math.max(reserved,balance.collected-balance.stored) end
+      return storage.capacityChestReserve()
     end
-    return reserved
+    return storage.reserved(item)
   end
   local reserved=requiredReserve()
   local hold=math.max(0,reserved-held)
@@ -2777,7 +2782,7 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
     hold=uncovered
   end
   local before=plain
-  seen,reason,plain,all=plainChestInventory(item)
+  seen,reason,plain,all=storage.fixtureInventory(item)
   if not seen then return false,reason end
   if plain<before+moved then return false,"stored "..item.." changed during withdrawal; preserving custom items" end
   if moved>0 then waitTicks(2) end
@@ -2826,13 +2831,14 @@ function storage.capacityFixtures(pending)
 end
 
 function storage.capacityFixtureSlot(pending)
-  local seen,why,plain,total=plainChestInventory()
+  local seen,why,plain,total=storage.fixtureInventory()
   if not seen then return nil,why end
   local held=memory.get("furnish_stock")
   if not held or held.key~=storage.capacityFixtureKey(pending) or total<(pending.chestTarget or math.huge) then
     return nil,"need an ordinary unreserved chest for the additional storage"
   end
-  return tools.plainSlot(seen,"chest")
+  local slot,reason=tools.plainSlot(seen,"chest")
+  return slot,reason,plain,total
 end
 
 function storage.finishCapacityFixture(pending)
@@ -2846,7 +2852,7 @@ end
 function storage.placeFixture(site,cell)
   local slot
   if cell.item=="chest" then
-    local seen=plainChestInventory()
+    local seen=storage.fixtureInventory()
     slot=seen and tools.plainSlot(seen,"chest")
     if not slot then return false end
   end
@@ -2893,7 +2899,7 @@ function storage.fixtureMaterials(cell,plan,make)
 end
 
 local function plainChestSlot(request)
-  local seen,reason,total=plainChestInventory()
+  local seen,reason,total=storage.fixtureInventory()
   if not seen then return nil,reason end
   if total<=(request.chestPlainBaseline or request.chestBaseline) then return nil,"no additional ordinary chest was acquired" end
   return tools.plainSlot(seen,"chest")
@@ -2903,7 +2909,7 @@ local function fetchRequestedChests(request)
   local current,baseline
   if request.chestPlainBaseline then
     local seen,reason
-    seen,reason,current=plainChestInventory()
+    seen,reason,current=storage.fixtureInventory()
     if not seen then return false,reason end
     baseline=request.chestPlainBaseline
   else current,baseline=countItem("^chest$"),request.chestBaseline end
@@ -2996,7 +3002,7 @@ end
 
 function storage.placeRequestedChests(request)
   if request.chestBaseline==nil then
-    local seen,reason,total=plainChestInventory()
+    local seen,reason,total=storage.fixtureInventory()
     if not seen then return false,reason end
     request.chestBaseline=countItem("^chest$")
     request.chestPlainBaseline=total

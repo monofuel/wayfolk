@@ -722,6 +722,13 @@ do
   table.remove(stock,2)
   assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==1)
   assert(nativeOrdinaryHotbarPlan(nil,'chest').slot==-1)
+  assert(nativeCapacityChestFloor(4,5,3)==1)
+  local chest={block='chest',containerSlots=27}
+  local placement={beforeChests=3,beforePlain=2}
+  assert(nativeCapacityChestReceipt(placement,chest,true,2,1)=='wpConfirmed')
+  assert(nativeCapacityChestReceipt(placement,chest,true,2,2)=='wpUnknown')
+  assert(nativeCapacityChestReceipt(placement,{block='snow'},false,3,2)=='wpUnchanged')
+  assert(nativeCapacityChestReceipt({beforeChests=3},chest,true,2)=='wpConfirmed')
   assert(nativeFreeInventorySlots({{slot=0},{slot=0},{slot=9},{slot=40}})==34)
   assert(nativeFreeInventorySlots({{item='oak_log'}})==nil)
 end
