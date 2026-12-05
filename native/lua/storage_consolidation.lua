@@ -93,13 +93,13 @@ do
 
   local function proposal(views,id,sequence)
     local observed=goalSkills.reservationSnapshot()
-    local reserved=false
-    for _,plan in ipairs(nativeFoodMergePlans(views,sequence)) do
+    local plans,available=nativeFoodMergePlans(views,sequence),{}
+    for _,plan in ipairs(plans) do
       local item=plan.loan.item
-      if countItem("^"..item.."$")==0 and unreserved(item,id,observed) then return plan end
-      reserved=true
+      if available[item]==nil then available[item]=unreserved(item,id,observed) end
     end
-    return nil,reserved
+    local selected=nativeChooseFoodMerge(plans,inventory,available)
+    return selected and plans[selected],#plans>0
   end
 
   -- Cancellation can happen with the write intent saved but the response
@@ -127,7 +127,7 @@ do
       local returned,reason=move(id,b,"return")
       state=findRequest(id).consolidation
       if returned~=b.count then
-        return result(false,(reason or "the original food slot refused the return").."; "..b.count.." "..b.item.." remain in custody")
+        return result(false,nativeFoodCustodyNotice(b,reason))
       end
     end
     state.batch,state.phase=nil,"food consolidation cancelled"
@@ -166,18 +166,17 @@ do
       local moved=0
       if not problem then moved,problem=move(id,b,"merge") end
       state=findRequest(id).consolidation
-      if moved==b.count then return true end
-      problem=problem or "the destination chest refused the merge"
-      if memory.get("__transfer") then return false,problem end
+      local outcome=nativeFoodMergeDelivery(b,moved,memory.get("__transfer"),
+        not invalid and nativeFoodChestMatches(identities,b.source),problem)
+      if outcome.delivered then return true end
       -- Never pick another chest as a fallback. Only restore the exact stock
       -- to its original slot if the recorded chest still matches.
-      if not invalid and nativeFoodChestMatches(identities,b.source) then
+      if outcome.restore then
         local returned,reason=move(id,b,"return")
         state=findRequest(id).consolidation
-        if returned==b.count then return false,problem.."; the borrowed food was returned to its original slot" end
-        if reason then problem=problem.."; "..reason end
+        return false,nativeFoodMergeRestoreNotice(b,returned,outcome.problem,reason)
       end
-      return false,problem.."; "..b.count.." "..b.item.." remain in custody"
+      return false,outcome.problem
     end
 
     local nextWork=nativePendingFoodWork(state.batch,false)
@@ -208,8 +207,8 @@ do
     while true do
       local plan,reserved=proposal(views,id,state.sequence+1)
       if not plan then
-        if unavailable then return finish(false,unavailable) end
-        if reserved then return finish(false,"remaining matching food is reserved or already carried") end
+        local problem=nativeFoodSurveyProblem(unavailable,reserved)
+        if problem then return finish(false,problem) end
         state.phase="food consolidation complete"
         return finish(true)
       end

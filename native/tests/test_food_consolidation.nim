@@ -207,4 +207,15 @@ discard lua("""
   assert(nativeGuardFoodMove(restore,loan,ids,'chest',nil,true,false).exact.restore)
   ids['0,64,0']=second.storageId
   assert(not nativeGuardFoodMove(restore,loan,ids,'chest',nil,true,false).exact)
+  local choices={{loan={item='bread'}},{loan={item='potato'}},{loan={item='carrot'}}}
+  assert(nativeChooseFoodMerge(choices,{item(1,'bread',2,64,true,true)},{bread=true,potato=false,carrot=true})==3)
+  assert(not nativeChooseFoodMerge(choices,{},{}))
+  assert(nativeFoodMergeDelivery(loan,12,false,false,nil).delivered)
+  local pending=nativeFoodMergeDelivery(loan,0,true,true,'unconfirmed')
+  assert(not pending.restore and pending.problem=='unconfirmed')
+  assert(nativeFoodMergeDelivery(loan,0,false,true,nil).restore)
+  assert(nativeFoodMergeRestoreNotice(loan,12,'merge refused',nil):find('returned to its original slot',1,true))
+  assert(nativeFoodMergeRestoreNotice(loan,0,'merge refused','source changed')==
+    'merge refused; source changed; 12 bread remain in custody')
+  assert(nativeFoodSurveyProblem('unreachable target',true)=='unreachable target')
 """)

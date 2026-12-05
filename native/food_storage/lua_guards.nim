@@ -1,7 +1,7 @@
 ## Read the exact observed chest and inventory fields for food custody.
 
 import
-  std/[options, tables],
+  std/[options, sets, tables],
   ../[food_storage, lua53, lua_fields, lua_values],
   ./merge_plan
 
@@ -303,6 +303,52 @@ proc luaGuardFoodMove(L: PState): cint {.cdecl.} =
   L.pushRecord(guardFoodMove(move, loan, identities, L.toString(4), slot, L.toBool(6), L.toBool(7)))
   1
 
+proc luaChooseFoodMerge(L: PState): cint {.cdecl.} =
+  var
+    offers: seq[string]
+    available, carried: HashSet[string]
+    index = 1
+  while L.geti(1, index) == TTABLE:
+    if L.getfield(-1, "loan") == TTABLE:
+      let item = L.textField(-1, "item")
+      offers.add item
+      if L.boolField(3, item.cstring): available.incl item
+    else: offers.add ""
+    L.pop(2)
+    inc index
+  L.pop()
+  index = 1
+  while L.geti(2, index) == TTABLE:
+    if L.intField(-1, "count").get(0) > 0: carried.incl L.textField(-1, "item")
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(chooseFoodMerge(offers, carried, available))
+  1
+
+proc foodIssue(L: PState, index: cint): Option[string] =
+  if L.kind(index) == TSTRING: some(L.toString(index)) else: none(string)
+
+proc luaFoodMergeDelivery(L: PState): cint {.cdecl.} =
+  let count = L.requiredInteger(1, "count")
+  L.pushRecord(foodMergeDelivery(L.textField(1, "item"), count, L.toInt(2).int,
+    L.toBool(3), L.toBool(4), L.foodIssue(5)))
+  1
+
+proc luaFoodMergeRestoreNotice(L: PState): cint {.cdecl.} =
+  L.pushstring(foodMergeRestoreNotice(L.textField(1, "item"), L.requiredInteger(1, "count"),
+    L.toInt(2).int, L.toString(3), L.foodIssue(4)))
+  1
+
+proc luaFoodCustodyNotice(L: PState): cint {.cdecl.} =
+  L.pushstring(foodCustodyNotice(L.textField(1, "item"), L.requiredInteger(1, "count"),
+    L.foodIssue(2).get("the original food slot refused the return")))
+  1
+
+proc luaFoodSurveyProblem(L: PState): cint {.cdecl.} =
+  L.pushRecord(foodSurveyProblem(L.foodIssue(1), L.toBool(2)))
+  1
+
 proc pushTransfer(L: PState, last: FoodTransfer) =
   ## Record the exact source, destination and confirmed number of items.
   L.createtable(0, 8)
@@ -364,6 +410,11 @@ proc registerFoodGuards*(L: PState) =
   L.register("nativeFoodMove", luaFoodMove)
   L.register("nativeFoodChestMatches", luaFoodChestMatches)
   L.register("nativeGuardFoodMove", luaGuardFoodMove)
+  L.register("nativeChooseFoodMerge", luaChooseFoodMerge)
+  L.register("nativeFoodMergeDelivery", luaFoodMergeDelivery)
+  L.register("nativeFoodMergeRestoreNotice", luaFoodMergeRestoreNotice)
+  L.register("nativeFoodCustodyNotice", luaFoodCustodyNotice)
+  L.register("nativeFoodSurveyProblem", luaFoodSurveyProblem)
   L.register("nativeFoodMergePlans", luaFoodMergePlans)
   L.register("nativeFoodRecovery", luaFoodRecovery)
   L.register("nativeSettleFoodReceipt", luaSettleFoodReceipt)

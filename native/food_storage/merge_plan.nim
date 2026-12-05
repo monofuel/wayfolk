@@ -1,7 +1,7 @@
 ## Plan exact food loans from confirmed container slots.
 
 import
-  std/options,
+  std/[options, sets],
   ../[food_storage, storage_skills]
 
 type
@@ -27,6 +27,10 @@ type
   FoodTransferIdentities* = object
     selected*, source*, target*: Option[string]
 
+  FoodMergeDelivery* = object
+    delivered*, restore*: bool
+    problem*: string
+
 proc matchesFoodChest*(chest: FoodChest, identity: Option[string]): bool =
   ## Bind this transfer to the current physical identity at the saved cell.
   chest.storageId.isSome and chest.storageId == identity
@@ -44,6 +48,33 @@ proc guardFoodMove*(move: FoodMove, loan: FoodLoan, identities: FoodTransferIden
       return FoodTransferGuard(problem: "the requested food chests changed or the food is needed for another task")
   FoodTransferGuard(exact: some(ExactFoodTransfer(`block`: move.blockName, storageId: move.chest.storageId.get(),
     count: move.expected, maxCount: loan.maxCount, restore: move.restore)))
+
+proc chooseFoodMerge*(offers: openArray[string], carried, available: HashSet[string]): Option[int] =
+  ## Keep the planned order while leaving held stock and carried lookalikes alone.
+  for index, item in offers:
+    if item in available and item notin carried: return some(index + 1)
+
+proc foodCustodyNotice*(item: string, count: int, problem: string): string =
+  problem & "; " & $count & " " & item & " remain in custody"
+
+proc foodMergeDelivery*(item: string, count, moved: int, pending, sourceIntact: bool,
+    problem: Option[string]): FoodMergeDelivery =
+  ## An unresolved physical move needs reconciliation before a return can be attempted.
+  if moved == count: return FoodMergeDelivery(delivered: true)
+  let reason = problem.get("the destination chest refused the merge")
+  if pending: return FoodMergeDelivery(problem: reason)
+  if sourceIntact: return FoodMergeDelivery(restore: true, problem: reason)
+  FoodMergeDelivery(problem: foodCustodyNotice(item, count, reason))
+
+proc foodMergeRestoreNotice*(item: string, count, restored: int, problem: string,
+    restoreProblem: Option[string]): string =
+  if restored == count: return problem & "; the borrowed food was returned to its original slot"
+  let combined = if restoreProblem.isSome: problem & "; " & restoreProblem.get() else: problem
+  foodCustodyNotice(item, count, combined)
+
+proc foodSurveyProblem*(unavailable: Option[string], held: bool): Option[string] =
+  if unavailable.isSome: return unavailable
+  if held: return some("remaining matching food is reserved or already carried")
 
 proc foodMergePlans*(views: openArray[FoodChestView], sequence: int): seq[FoodMergePlan] =
   ## Bind the ordinary stack pair to its physical containers and expected stack counts.
