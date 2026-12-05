@@ -2458,75 +2458,37 @@ function settlement.planWideRoad(road)
       if not existing[key] and road.surface=="dirt_path" then block=pathSoil(ground) and "dirt_path" or ground end
       if (not road.raised or y<=floor or existing[key]) and block and (naturalFloor(ground) or ground=="dirt_path" or existing[key]) and
           roadClearance(site:get(x,y+1,z)) and roadClearance(head) and
-          recessibleGround(site,x,y,z) then return {x=x,y=y,z=z,block=block,double=sharedDouble[key] or road.steps and road.steps[key]} end
+          recessibleGround(site,x,y,z) then
+        return {x=x,y=y,z=z,block=block,actual=ground,preferred=existing[key]~=nil,
+          sharedBottom=sharedBottom[key],double=sharedDouble[key] or road.steps and road.steps[key]}
+      end
     end
     return nil
   end
-  local lastBlocked
-  local function square(x,z,dx,dz)
-    local nodes={}
-    for _,d in ipairs({{0,0},{dx,0},{0,dz},{dx,dz}}) do
-      local n=cell(x+d[1],z+d[2])
-      if not n then lastBlocked=(x+d[1])..","..(z+d[2]); return nil end
-      nodes[#nodes+1]=n
+  local surfaces,bounds={}, {x0,lowFloor,z0,x1,highFloor+2,z1}
+  for x=x0,x1 do
+    for z=z0,z1 do
+      local surface=cell(x,z)
+      if surface then surfaces[#surfaces+1]=surface end
     end
-    for _,lower in ipairs(nodes) do
-      if lower.block:match("_slab$") and not lower.double and sharedBottom[lower.x..","..lower.y..","..lower.z] then
-        for _,upper in ipairs(nodes) do
-          if upper.y==lower.y+1 and math.abs(upper.x-lower.x)+math.abs(upper.z-lower.z)==1 then return nil end
-        end
-      end
-    end
-    return nodes
+    coroutine.yield()
   end
   local best
   local originalBlockers={}
-  local function consider(route,target,dx,dz)
-    local centers,tiles,seen={},{},{}
-    for _,n in ipairs(route) do
-      local cells=square(n.x,n.z,dx,dz)
-      if not cells then
-        if route==original then originalBlockers[#originalBlockers+1]=dx..","..dz.." at "..tostring(lastBlocked) end
-        return
-      end
-      centers[#centers+1]=cells[1]
-      for _,p in ipairs(cells) do
-        local key=p.x..","..p.y..","..p.z
-        if not seen[key] then seen[key]=true; tiles[#tiles+1]=p end
-      end
+  local function compare(target,dx,dz,reroute)
+    local plan,blocked=nativeWideRoadChoice(bounds,surfaces,road.source,target,original,dx,dz,reroute)
+    if not plan then
+      if not reroute then originalBlockers[#originalBlockers+1]=dx..","..dz.." at "..(blocked~="" and blocked or "nil") end
+    elseif not best or plan.cost<best.cost then
+      plan.target=target;best=plan
     end
-    local cost=#centers
-    for _,n in ipairs(tiles) do
-      if site:get(n.x,n.y,n.z)~=n.block then cost=cost+2 end
-    end
-    if not best or cost<best.cost then best={route=centers,target=target,tiles=tiles,dx=dx,dz=dz,cost=cost} end
+    coroutine.yield()
   end
-  for _,d in ipairs({{-1,1},{-1,-1},{1,1},{1,-1}}) do consider(original,road.target,d[1],d[2]); coroutine.yield() end
+  local alignments={{-1,1},{-1,-1},{1,1},{1,-1}}
+  for _,d in ipairs(alignments) do compare(road.target,d[1],d[2],false) end
   if not best then
     for _,target in ipairs(targets) do
-      for _,d in ipairs({{-1,1},{-1,-1},{1,1},{1,-1}}) do
-        local terrain={}
-        for x=x0,x1 do
-          for z=z0,z1 do
-            local surface=cell(x,z)
-            if surface and (square(x,z,d[1],d[2]) or x==target.x and z==target.z or x==road.source.x and z==road.source.z) then
-              terrain[#terrain+1]={x=x,y=surface.y,z=z,block=surface.block,
-                preferred=existing[x..","..surface.y..","..z]~=nil}
-            else
-              for y=lowFloor+1,highFloor+2 do terrain[#terrain+1]={x=x,y=y,z=z,block="bedrock"} end
-            end
-          end
-          coroutine.yield()
-        end
-        local planned=planRoute({{x0,lowFloor,z0},{x1,highFloor+2,z1}},terrain,
-          {road.source.x,road.source.y,road.source.z},target.x+0.5,target.z+0.5,0.2,0)
-        if planned and #planned.steps<=128 then
-          local route={}
-          for _,n in ipairs(planned.steps) do if n.x~=target.x or n.z~=target.z then route[#route+1]=n end end
-          consider(route,target,d[1],d[2])
-        end
-        coroutine.yield()
-      end
+      for _,d in ipairs(alignments) do compare(target,d[1],d[2],true) end
     end
   end
   if not best then
@@ -2535,13 +2497,12 @@ function settlement.planWideRoad(road)
   end
   local centerKeys={}
   for _,n in ipairs(best.route) do centerKeys[n.x..","..n.y..","..n.z]=true end
-  local shoulder,retained={},decodeRoadNodes(road.retained,road.block)
-  for _,n in ipairs(best.tiles) do if not centerKeys[n.x..","..n.y..","..n.z] then shoulder[#shoulder+1]=n end end
+  local retained=decodeRoadNodes(road.retained,road.block)
   for _,n in ipairs(original) do
     local key=n.x..","..n.y..","..n.z
     if existing[key] and not centerKeys[key] then retained[#retained+1]=n end
   end
-  road.route,road.shoulder,road.retained=encodeRoadNodes(best.route),encodeRoadNodes(shoulder),encodeRoadNodes(retained)
+  road.route,road.shoulder,road.retained=encodeRoadNodes(best.route),encodeRoadNodes(best.shoulder),encodeRoadNodes(retained)
   road.target,road.offset,road.widthPlan=best.target,{x=best.dx,z=best.dz},2
   road.state,road.progress="widening",0
   saveRoad(road)

@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, structure_skills, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
-  ./[blueprint, building, placement, road_materials, survey]
+  ./[blueprint, building, lua_wide_roads, placement, road_materials, survey]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -230,6 +230,7 @@ proc luaStructureStances(L: PState): cint {.cdecl.} =
 
 proc registerBuilding*(L: PState) =
   ## Expose building geometry without moving or placing from the native planner.
+  L.registerWideRoads()
   L.register("nativeHousePlan", luaHousePlan)
   L.register("nativeHouseInside", luaInside)
   L.register("nativeHouseDoorInward", luaDoorInward)

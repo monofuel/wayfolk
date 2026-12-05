@@ -48,12 +48,14 @@ Site.scan=function(self,x0,y0,z0,x1,y1,z1)
   end
   return true
 end
-local original=planRoute
-planRoute=function(...)
-  local r=original(...)
-  routes=(routes or 0)+1
-  if r then routesFound=(routesFound or 0)+1 end
-  return r
+local original=nativeWideRoadChoice
+nativeWideRoadChoice=function(bounds,surfaces,source,target,centers,dx,dz,reroute)
+  local plan,blocked=original(bounds,surfaces,source,target,centers,dx,dz,reroute)
+  if reroute then
+    routes=(routes or 0)+1
+    if plan then routesFound=(routesFound or 0)+1 end
+  end
+  return plan,blocked
 end
 jobs.register("wide_fixture",function()
   local ok,reason=settlement.planWideRoad(v.roads.farm)
@@ -70,4 +72,5 @@ for tick in 1'i64..3000:
 doAssert evalLua("Probe","memory.get('done')")=="true",
   evalLua("Probe","tostring(memory.get('failure'))..'; routes='..tostring(routes)..'; found='..tostring(routesFound)")
 doAssert evalLua("Probe","settlement.get().roads.farm.target.z")=="6"
+doAssert evalLua("Probe","return routes and routes>0 and routesFound and routesFound>0")=="true"
 policy.shutdown()
