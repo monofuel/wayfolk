@@ -4314,7 +4314,7 @@ function pasture.storeFeed(r,all)
   return true
 end
 local function pastureProtected(r,a)
-  return a.named or a.leashed or a.passenger or a.baby or a.inLove or
+  return nativePastureAnimalProtected(a) or
     settlement.protected({x0=math.floor(a.x),x1=math.floor(a.x),z0=math.floor(a.z),z1=math.floor(a.z)},r.buildingId)
 end
 function pasture.observe(r)
@@ -4333,14 +4333,13 @@ local function pastureCandidate(r,kind,surveyed)
   local p=r.pasture
   p.search=p.search or {};p.search[kind]=p.search[kind] or {next=1,observed={}}
   local search=p.search[kind]
-  local points={{-8,0},{0,-8},{8,0},{0,8},{-16,0},{0,-16},{16,0},{0,16}}
   local arrived
   while true do
     local v,why=pasture.observe(r);if not v then return nil,nil,why end
     -- One complete livestock observation covers all three species. Reuse only
     -- actual empty arrivals from this gather invocation, never failed paths,
     -- unknown observations or a checkpoint that displaced the actor.
-    if arrived and me.onGround and (me.x-arrived.x)^2+(me.z-arrived.z)^2<=.5^2 and math.abs(me.y-arrived.y)<=.2 then
+    if arrived and nativePastureSurveyAligned(arrived,me) then
       local eligible={}
       for _,a in ipairs(v.animals) do
         if pastureEligible(r,a) then eligible[a.type]=true end
@@ -4353,9 +4352,9 @@ local function pastureCandidate(r,kind,surveyed)
     for _,a in ipairs(v.animals) do
       if a.type==kind and pastureEligible(r,a) then return a,v end
     end
-    local point=points[search.next]
+    local point=nativePastureProbe(p,search.next)
     if not point then return nil,v,'no safely reachable free-roaming '..kind..' was seen during the retained local surface search',true end
-    local x,z=p.x+point[1]+.5,p.z+point[2]+.5
+    local x,z=point.x,point.z
     local seen=surveyed[kind][search.next]
     if seen then
       search.observed[#search.observed+1]={x=seen.x,y=seen.y,z=seen.z}
@@ -4393,12 +4392,9 @@ local function pastureWalkWith(r,x,z,uuid,inside)
     for _,other in ipairs(v.animals) do
       if other.distance<12 and pastureProtected(r,other) then return false,'a protected animal entered the following group' end
     end
-    if inside=='airlock' and pastureInside(r.pasture,a,true) and a.z>r.pasture.z-6.4 and a.z<r.pasture.z-3.1 then return true end
-    if inside=='pen' and pastureInside(r.pasture,a,false) and a.z>r.pasture.z-.5 then return true end
-    local d=math.sqrt((me.x-a.x)^2+(me.z-a.z)^2)
-    if not inside and distanceTo(x,z)<=.3 and d<=8 then return true end
-    if d>8 then waitTicks(10)
-    elseif distanceTo(x,z)>.3 then
+    local next=nativePastureFollowStep(r.pasture,me,a,x,z,inside)
+    if next=='animalArrived' then return true end
+    if next=='walkWithAnimal' then
       local nodes=path.nodes or {}
       while nodes[cursor] and distanceTo(nodes[cursor].x,nodes[cursor].z)<=.25 and math.abs(me.y-nodes[cursor].y)<=.2 do cursor=cursor+1 end
       local node=nodes[cursor] or {x=x,z=z,y=r.pasture.y}
@@ -4423,7 +4419,7 @@ function pasture.clearAirlock(r,attempt)
   for _,a in ipairs(stranded) do if pastureProtected(r,a) then return false,'a protected animal is in the airlock; keeping its outer gates closed' end end
   ok,why=pastureGate(r,p.inner,true);if not ok then return false,why end
   for _,a in ipairs(stranded) do
-    ok,why=pastureHoldSafe(r,a.type=='chicken' and 'wheat_seeds' or 'wheat')
+    ok,why=pastureHoldSafe(r,nativePastureFeed(a.type))
     if ok then ok,why=pastureWalkWith(r,p.x+.5,p.z+2.5,a.uuid,'pen') end
     pasture.stopHolding();if not ok then return false,why end
   end
@@ -4461,7 +4457,7 @@ function pasture.gather(r)
       end
       if candidate then
       p.target=candidate.uuid;pastureSave(r)
-      local food=kind=='chicken' and 'wheat_seeds' or 'wheat'
+      local food=nativePastureFeed(kind)
       local ok;ok,why=pastureHoldSafe(r,food);if not ok then return false,why end
       ok,why=pastureWalkWith(r,p.x+.5,p.z-9.5,candidate.uuid)
       if not ok then pasture.stopHolding();return false,why end
@@ -4526,9 +4522,7 @@ function pasture.run(r)
   ok,why=pasture.storeFeed(r,true);if not ok then return false,why end
   r=pastureOrder(r.id)
   local c=r.pasture.cells[r.pasture.chest];local seen=inspectBlock(c.x,c.y,c.z)
-  local feed={}
-  for _,s in ipairs(seen and seen.items or {}) do if s.custom==false then feed[s.item]=(feed[s.item] or 0)+s.count end end
-  if (feed.wheat or 0)<8 or (feed.wheat_seeds or 0)<8 then return false,'the pasture feed supply is not confirmed in its chest' end
+  if not nativePastureFeedReady(seen and seen.items) then return false,'the pasture feed supply is not confirmed in its chest' end
   r.pasture.complete=true;pastureSave(r)
   local registry=settlement.get();registry.buildings[r.buildingId].state='complete';memory.set('settlement',registry)
   return true

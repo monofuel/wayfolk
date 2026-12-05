@@ -4,7 +4,7 @@ import
   std/[options, tables],
   ../[crafting_skills, lua53, lua_fields, lua_values, pasture_skills],
   ../observations/queries, ../terrain_skills/lua_box,
-  ./gates
+  ./[gates, lua_herd]
 
 proc siteAt(L: PState, index: cint): BlockPosition =
   BlockPosition(x: L.intField(index, "x").get, y: L.intField(index, "y").get, z: L.intField(index, "z").get)
@@ -110,6 +110,7 @@ proc luaPastureGateAims(L: PState): cint {.cdecl.} =
   1
 
 proc registerPasturePlan*(L: PState) =
+  L.registerPastureHerd()
   L.register("nativePastureGround", luaPastureGround)
   L.register("nativePastureAir", luaPastureAir)
   L.register("nativePastureFootprint", luaPastureFootprint)
