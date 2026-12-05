@@ -31,6 +31,13 @@ type
     missing*: int
     changed*: bool
 
+  CaneYield* = object
+    beforeHave*, expected*, stored*, unrecovered*: int
+    ordinaryFloor*: Option[int]
+
+  CaneBalance* = object
+    remaining*, required*, missing*: int
+
 proc caneProgress*(observed: string, exact, placed: bool, before, ordinary: int): CaneProgress =
   ## A new root earns credit only alongside its exact ordinary inventory debit.
   if observed != "sugar_cane":
@@ -92,3 +99,14 @@ proc caneStands*(blocks: Table[TerrainCell, string], root: CaneCell, actor: Feet
     let (dx, dz) = (actor.x - stand.x, actor.z - stand.z)
     dx*dx + dz*dz
   result.sort(proc(a, b: CaneStand): int = cmp(a.distance, b.distance))
+
+proc caneBalance*(harvest: CaneYield, total, ordinary: int): Option[CaneBalance] =
+  ## Compare the retained yield with carried stock without crediting the original stack.
+  let
+    remaining = harvest.expected - harvest.stored - harvest.unrecovered
+    baseline = harvest.ordinaryFloor.get(harvest.beforeHave)
+    carried = if harvest.ordinaryFloor.isSome: ordinary else: total
+  if remaining < 0 or baseline < 0 or carried < 0 or harvest.stored < 0 or harvest.unrecovered < 0:
+    return none(CaneBalance)
+  let required = baseline + remaining
+  some(CaneBalance(remaining: remaining, required: required, missing: max(0, required - carried)))

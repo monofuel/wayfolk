@@ -26,6 +26,11 @@ public class CaneCustodyTests {
     public static void namedCaneBeforeHarvestKeepsExactItemCustodyAcrossReload(GameTestHelper h) {
         run(h, false);
     }
+
+    @GameTest(template="empty32x16",timeoutTicks=7000,batch="cane_changed_slot")
+    public static void changedSlotBeforeUnlabeledDeliveryReconcilesTheSameHarvest(GameTestHelper h) {
+        run(h, true);
+    }
     static void run(GameTestHelper h, boolean changeSlot) {
         h.getLevel().getServer().setDifficulty(net.minecraft.world.Difficulty.PEACEFUL,true);
         for(int x=0;x<32;x++) for(int z=0;z<16;z++) {
@@ -50,7 +55,7 @@ public class CaneCustodyTests {
         folk.getInventory().setItem(2,new ItemStack(Items.RAW_IRON,4));
         Vec3 at=Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(1,1,4)));folk.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
         String setup="memory.set('sugar_cane_patch',{state='planted',cells={"+pos(h.absolutePos(new BlockPos(3,1,4)))+","+pos(h.absolutePos(new BlockPos(3,1,6)))+","+pos(h.absolutePos(new BlockPos(3,1,8)))+"}});"
-            +"storage.register('food',"+pos(h.absolutePos(foodPos))+");memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});"
+            +"memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});"
             +"memory.set('sugar_cane_last_loss',{expected=5,stored=0,unrecovered=5});memory.set('sugar_cane_unrecovered_total',5);memory.set('r82_init',true);";
         String code="""
             jobs.register('r82_cane',function()
@@ -84,7 +89,12 @@ public class CaneCustodyTests {
         } catch(java.io.IOException e) { throw new IllegalStateException(e); }
         int before=ReloadCoordinator.generation();boolean[] reloaded={false},started={false},resumed={false};int[] changedSlot={-1};
         h.onEachTick(()->{
-            if(reloaded[0]&&!WayfolkTests.reloaded(h,folk,before)) return;
+            if(reloaded[0]&&!WayfolkTests.reloaded(h,folk,before)) {
+                // GameTest advances ticks faster than the native reload watcher runs.
+                try { Thread.sleep(5); }
+                catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
+                return;
+            }
             String fail=lua(name,"memory.get('r82_failure')");if(fail.equals("error: no snapshot yet")) return;
             if(!started[0]) {
                 h.assertTrue("true".equals(lua(name,setup+"return true")),"fixture setup failed");
@@ -126,8 +136,8 @@ public class CaneCustodyTests {
                 var plain=folk.getInventory().getItem(changeSlot ? 0 : 1);
                 h.assertTrue(plain.is(Items.SUGAR_CANE)&&!plain.hasCustomHoverName()&&plain.getCount()==2,"plain starting cane changed");
                 h.assertTrue(folk.getInventory().getItem(2).is(Items.RAW_IRON)&&folk.getInventory().getItem(2).getCount()==4,"other request stock changed");
-                h.assertTrue(lua(name,"local b=memory.get('sugar_cane_last_harvest');local r=memory.get('requests')[1];return b and b.expected==3 and b.stored==3 and memory.get('sugar_cane_harvest')==nil and memory.get('__transfer')==nil and r.status=='parked' and r.yield.raw_iron==4 and memory.get('sugar_cane_unrecovered_total')==5").equals("true"),"receipt/private/loss-history conservation failed");
-                System.out.println("PASS cane-custody actual3harvest/3store/3roots/remoteWalk/nativeReload/groundedReturn/plain2+named2+raw4");
+                h.assertTrue(lua(name,"local b=memory.get('sugar_cane_last_harvest');local r=memory.get('requests')[1];return b and b.expected==3 and b.stored==3 and memory.get('sugar_cane_harvest')==nil and memory.get('__transfer')==nil and r.status=='parked' and r.yield.raw_iron==4 and memory.get('sugar_cane_unrecovered_total')==5 and next(memory.get('storage') or {})==nil").equals("true"),"receipt/private/loss-history conservation or unregistered storage failed");
+                System.out.println("PASS cane actual3harvest/3store in distant unlabeled chest/3roots/nativeReload/groundedReturn/plain2+named2+raw4");
                 if(changeSlot) {
                     h.assertTrue(resumed[0],"cane never resumed the refused batch");
                     System.out.println("PASS cane rejected the changed slot and stored the same three upper drops after reload");

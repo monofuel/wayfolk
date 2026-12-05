@@ -3440,7 +3440,10 @@ function maintainSugarCane()
     if seen.upper==0 then return true end
     local cells={}
     for _,stalk in ipairs(seen.stalks) do if stalk.root then cells[#cells+1]=stalk.cell end end
-    batch={schema=1,cells=cells,missingRoots=#plan.cells-#cells,cursor=1,expected=0,stored=0,beforeHave=countItem("^sugar_cane$"),phase="harvesting"}
+    local ordinary=tools.observe() and crafting.plainCount("sugar_cane")
+    if not ordinary then return false,"cannot confirm ordinary carried cane before harvest" end
+    batch={schema=1,cells=cells,missingRoots=#plan.cells-#cells,cursor=1,expected=0,stored=0,
+      beforeHave=countItem("^sugar_cane$"),ordinaryFloor=ordinary,phase="harvesting"}
     memory.set("sugar_cane_harvest",batch)
   end
   if batch.schema~=1 or #batch.cells>16 then return false,"unsupported cane harvest receipt" end
@@ -3488,15 +3491,20 @@ function maintainSugarCane()
         memory.set("sugar_cane_harvest",batch)
         jobs.checkpoint({phase="collecting harvested sugar cane",expected=batch.expected})
       end
-      local required=batch.beforeHave+batch.expected-batch.stored-(batch.unrecovered or 0)
-      if countItem("^sugar_cane$")<required then collectDrops(8,400,{sugar_cane=true}) end
-      if countItem("^sugar_cane$")<required then
+      local balance=storage.caneBalance(batch)
+      if not balance then return false,"cannot verify the cane pickup against its harvest receipt" end
+      if balance.missing>0 then
+        collectDrops(8,400,{sugar_cane=true})
+        balance=storage.caneBalance(batch)
+        if not balance then return false,"cannot verify the cane pickup against its harvest receipt" end
+      end
+      if balance.missing>0 then
         local positions={}
         for _,drop in ipairs(drops) do if drop.item=="sugar_cane" then positions[#positions+1]=string.format("%.2f,%.2f,%.2f",drop.x,drop.y,drop.z) end end
-        log("cane pickup: carried="..countItem("^sugar_cane$").." required="..required.." feet="..me.x..","..me.y..","..me.z.." drops="..table.concat(positions,";"))
+        log("cane pickup: missing="..balance.missing.." feet="..me.x..","..me.y..","..me.z.." drops="..table.concat(positions,";"))
         if not batch.pickupFailedAt or batch.pickupFailedAt>tick then batch.pickupFailedAt=tick end
-        local missing=math.max(0,required-countItem("^sugar_cane$"))
-        if #positions==0 and missing>0 and tick-batch.pickupFailedAt>=6000 then
+        local missing=balance.missing
+        if #positions==0 and tick-batch.pickupFailedAt>=6000 then
           batch.unrecovered=(batch.unrecovered or 0)+missing
           log("cane harvest: "..missing.." missing items remain unaccounted for after five minutes; delivering only actual recovered yield")
         else
@@ -3516,25 +3524,29 @@ function maintainSugarCane()
   local settled,why=jobs.resolveTransfer()
   if not settled then return false,why end
   batch=memory.get("sugar_cane_harvest")
+  local balance=storage.caneBalance(batch)
+  if not balance or balance.missing>0 then return false,"the carried cane disagrees with its harvest receipt" end
   for attempt=1,2 do
-    for _,chest in ipairs(storage.chests("food")) do
-      local wanted=batch.expected-(batch.unrecovered or 0)-batch.stored
-      if wanted>0 then
-        if countItem("^sugar_cane$")<batch.beforeHave+wanted then return false,"the carried cane disagrees with its harvest receipt" end
-        if approachContainer(chest.x,chest.y,chest.z) then
-          local moved,error=storage.depositCane(chest,wanted)
-          if error then return false,error end
-          batch=memory.get("sugar_cane_harvest")
-        end
+    if balance.remaining==0 then break end
+    local destinations,reason=storage.destinations("food")
+    if not destinations then return false,reason end
+    for _,chest in ipairs(destinations) do
+      if approachContainer(chest.x,chest.y,chest.z) then
+        local _,error=storage.depositCane(chest,balance.remaining)
+        if error then return false,error end
+        batch=memory.get("sugar_cane_harvest")
+        balance=storage.caneBalance(batch)
+        if not balance or balance.missing>0 then return false,"the carried cane disagrees with its harvest receipt" end
+        if balance.remaining==0 then break end
       end
     end
-    if batch.stored==batch.expected-(batch.unrecovered or 0) then break end
+    if balance.remaining==0 or not (memory.get("storage_capacity_needed") or {}).food then break end
     if attempt==1 then
       local ok,error=storage.expand("food")
       if not ok then return false,error end
     end
   end
-  if batch.stored~=batch.expected-(batch.unrecovered or 0) then return false,"cannot confirm the stored cane yield" end
+  if balance.remaining>0 then return false,"no reachable loaded chest had room for the rest of the cane harvest" end
   local first=batch.cells[1]
   if first and eyeDistance(first.x+0.5,first.y+0.5,first.z+0.5)>20 and not goTo(first.x+0.5,first.z+0.5,3,1200,nil,first.y) then return false,"cannot return to confirm the planted cane roots" end
   local roots,why=inspectSugarCane({cells=batch.cells})

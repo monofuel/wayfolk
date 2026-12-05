@@ -39,6 +39,14 @@ assert(caneRead.changed and #caneRead.confirmed==0)
 assert(nativeCaneSupplyRead({{observed='sugar_cane',before=3}},true,3).changed)
 assert(nativeCanePlantingCount(2,2,1)==nil and nativeCanePlantingCount(nil,2,1)==1)
 assert(nativeCanePlantingCount(nil,2,2)==nil and nativeCanePlantingCount(2,2,0)==2)
+local harvest={beforeHave=4,ordinaryFloor=2,expected=3,stored=1,unrecovered=1}
+local balance=nativeCaneBalance(harvest,5,2)
+assert(balance.remaining==1 and balance.required==3 and balance.missing==1)
+assert(nativeCaneBalance(harvest,5,3).missing==0)
+harvest.ordinaryFloor=nil
+assert(nativeCaneBalance(harvest,5,-1).missing==0)
+harvest.stored=3
+assert(nativeCaneBalance(harvest,5,-1)==nil)
 local observedLogs={{x=4,y=70,z=8},{x=4,y=67,z=8},{x=5,y=67,z=8},
   {x=6,y=67,z=8},{x=7,y=67,z=8},{x=8,y=67,z=8}}
 local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'},{['7,8']=true},'pass',100)

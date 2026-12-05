@@ -74,6 +74,9 @@ public class HarvestDepositTests {
         var fallback=new BlockPos(2,1,9);
         var tools=new BlockPos(6,1,7);
         for(var chest:new BlockPos[]{primary,fallback,tools}) h.setBlock(chest,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,primary,"Wood");
+        NewOwnerWoodTests.label(h,fallback,"Wood");
+        NewOwnerWoodTests.label(h,tools,"Tools");
         var tree=new BlockPos(12,1,3);
         h.setBlock(tree.below(),Blocks.GRASS_BLOCK);
         for(int y=1;y<=4;y++) h.setBlock(12,y,3,Blocks.OAK_LOG);
@@ -81,15 +84,23 @@ public class HarvestDepositTests {
             h.setBlock(x,5,z,Blocks.OAK_LEAVES.defaultBlockState().setValue(LeavesBlock.PERSISTENT,true));
         }
         var owner=NewOwnerWoodTests.player(h,"WoodDepositCheck",new BlockPos(9,1,12));
-        String request="Harvest oak logs and put them in shared storage.";
+        String request="Harvest four oak logs and put them in a chest.";
         var policy=WayfolkTests.normalPolicy("wait")+"""
             survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'gather_wood',{name='',items={}})
-              else return normalDecide(key,instructions,options) end
+            local normalUpdate=update
+            local pending
+            function agentTurn(key,_,_,actions)
+              assert(actions.gather_wood)
+              pending=key
               return true
+            end
+            function update()
+              if pending then
+                local key=pending;pending=nil
+                on_agent_action(key,'gather_wood',{items={{item='oak_log',count=4}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
             end
             """+pauseSelectedSlot("wood_delivery");
         var name=WayfolkTests.spawn(h,new BlockPos(5,1,8),policy);
@@ -102,8 +113,6 @@ public class HarvestDepositTests {
         inventory.setItem(2,new ItemStack(Items.OAK_LOG,3));
         inventory.setItem(3,new ItemStack(Items.OAK_SAPLING,1));
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",primary)+
-                WayfolkTests.chestRegistration(h,"wood",fallback)+WayfolkTests.chestRegistration(h,"tools",tools));
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"fixture owner assignment failed");
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),request,owner.getUUID().toString());
@@ -123,7 +132,11 @@ public class HarvestDepositTests {
                 server.saveEverything(true,false,true);
                 generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("native");return;
             }
-            if(!WayfolkTests.reloaded(h,folk,generation[0])) return;
+            if(!WayfolkTests.reloaded(h,folk,generation[0])) {
+                try { Thread.sleep(5); }
+                catch (InterruptedException error) { Thread.currentThread().interrupt(); throw new IllegalStateException(error); }
+                return;
+            }
             h.assertTrue("true".equals(WayfolkTests.lua(name,
                 "local d=memory.get('fixture_first_result');return d.moved==0 and d.reason:find('the selected ordinary source changed',1,true)~=nil")),
                 "the first real transfer did not refuse the stale named slot");

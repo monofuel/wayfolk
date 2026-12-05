@@ -68,6 +68,14 @@ proc luaCanePlantingCount(L: PState): cint {.cdecl.} =
   L.pushRecord(canePlantingCount(requested, L.toInt(2).int, L.toInt(3).int))
   1
 
+proc luaCaneBalance(L: PState): cint {.cdecl.} =
+  ## Read original and current harvest receipts through the same typed count.
+  let harvest = CaneYield(beforeHave: L.intField(1, "beforeHave").get(-1),
+    expected: L.intField(1, "expected").get(-1), stored: L.intField(1, "stored").get(-1),
+    unrecovered: L.intField(1, "unrecovered").get(0), ordinaryFloor: L.intField(1, "ordinaryFloor"))
+  L.pushRecord(caneBalance(harvest, L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc registerCane*(L: PState) =
   L.register("nativeCaneShores", luaCaneShores)
   L.register("nativeCaneNeighbors", luaCaneNeighbors)
@@ -76,3 +84,4 @@ proc registerCane*(L: PState) =
   L.register("nativeCaneProgress", luaCaneProgress)
   L.register("nativeCaneSupplyRead", luaCaneSupplyRead)
   L.register("nativeCanePlantingCount", luaCanePlantingCount)
+  L.register("nativeCaneBalance", luaCaneBalance)

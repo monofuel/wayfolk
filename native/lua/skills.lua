@@ -1631,6 +1631,14 @@ function storage.plainStack(item)
   end
 end
 
+function storage.caneBalance(batch)
+  local ordinary=-1
+  if batch.ordinaryFloor~=nil then
+    ordinary=tools.observe() and crafting.plainCount("sugar_cane") or -1
+  end
+  return nativeCaneBalance(batch,countItem("^sugar_cane$"),ordinary)
+end
+
 -- Deliver only ordinary cane, through the existing harvest receipt. A
 -- reload re-enters with the confirmed stored count, never the earlier amount.
 function storage.depositCane(target,wanted)
@@ -1643,7 +1651,14 @@ function storage.depositCane(target,wanted)
     if not stack then return total,"cannot identify ordinary harvested cane for delivery; preserving custom items" end
     local batch=memory.get("sugar_cane_harvest")
     if not batch then return total,"the cane harvest receipt is unavailable" end
-    local moved,error=jobs.transfer("cane_yield",target,"sugar_cane","deposit",math.min(wanted-total,stack.count),nil,{stored=batch.stored},stack.slot,true)
+    local amount=math.min(wanted-total,stack.count)
+    local function verify()
+      local live=memory.get("sugar_cane_harvest")
+      local balance=live and storage.caneBalance(live)
+      return balance and balance.missing==0 and balance.remaining>=amount and live.stored==batch.stored,
+        "the carried cane disagrees with its harvest receipt"
+    end
+    local moved,error=jobs.transfer("cane_yield",target,"sugar_cane","deposit",amount,nil,{stored=batch.stored},stack.slot,true,verify)
     total=total+moved
     if error then return total,error end
     if moved==0 then break end
