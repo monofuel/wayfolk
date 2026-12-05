@@ -2213,28 +2213,16 @@ local function requestJob(payload)
       end
       local batchCount
       ok,reason,batchCount=smeltSuppliedMetals("iron_ingot",request.id,limit)
-      for _,value in ipairs(memory.get("requests") or {}) do if value.id==request.id then request=value; break end end
-      if ok and request.requestedCount and batchCount==0 then
-        ok,reason=false,"I couldn't find more ordinary raw iron or iron ore in carried or loaded chest stock"
-      end
-      if not ok or batchCount==0 then break end
+      request=loadRequest(request.id) or request
+      local next=nativeRequestedSmeltStep(request,ok,batchCount,reason)
+      ok,reason=next.ok,next.issue
+      if not next.nextBatch then break end
       jobs.checkpoint({phase="smelting requested iron",delivered=request.delivered or 0})
-      ok,reason=false,"more supplied iron remains for the next trip"
     end
-    if ok then
-      nativeFinishAcceptedWork(request,true,nil,tick,6000)
-      if (request.delivered or 0)>0 then
-        local destination=request.destination
-        say(request.sender..", I smelted "..crafting.quantity("iron_ingot",request.delivered)..". They're in the chest at "..
-          destination.x..", "..destination.y..", "..destination.z..".")
-      else
-        say(request.sender..", I couldn't find ordinary raw iron or iron ore in carried or loaded chest stock.")
-      end
-    else
-      nativeFinishAcceptedWork(request,false,reason,tick,6000)
-      log("iron request blocked: "..tostring(reason))
-      say(request.sender..", the iron order is unfinished. "..(reason or "I couldn't verify the current batch."))
-    end
+    local result=nativeRequestedSmeltReceipt(request,ok,reason)
+    nativeFinishAcceptedWork(request,result.ok,result.issue,tick,6000)
+    if not result.ok then log("iron request blocked: "..tostring(result.issue)) end
+    say(request.sender..", "..result.notice)
     saveRequest(request)
     return true
   end

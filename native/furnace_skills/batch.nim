@@ -1,7 +1,9 @@
 ## Check the physical stacks and confirmed transfers of an owned smelting batch.
 
 import
-  std/[options, strformat]
+  std/[options, strformat],
+  ../crafting_skills,
+  ../observations/queries
 
 type
   FurnaceBatch* = object
@@ -28,6 +30,15 @@ type
     recordDestination*: bool
     problem*: string
 
+  RequestedSmeltStep* = object
+    ok*, nextBatch*: bool
+    issue*: Option[string]
+
+  RequestedSmeltReceipt* = object
+    ok*: bool
+    issue*: Option[string]
+    notice*: string
+
 const SmeltBatchCapacity = 8
 
 proc smeltBatchLimit*(limit: Option[int]): Option[int] =
@@ -42,6 +53,36 @@ proc requestedSmeltBatch*(count: Option[int], delivered: int, pending: bool): in
   if remaining > 0: min(SmeltBatchCapacity, remaining)
   elif pending: 1
   else: 0
+
+proc requestedSmeltStep*(counted, ok: bool, batches: Option[int], blocker: Option[string]): RequestedSmeltStep =
+  ## An empty supply settles a request for available stock, while a counted order retains its shortfall.
+  if not ok: return RequestedSmeltStep(issue: blocker)
+  if batches.isNone or batches.get() < 0:
+    return RequestedSmeltStep(issue: some("the current furnace batch has no confirmed result"))
+  if batches.get() > 0:
+    return RequestedSmeltStep(nextBatch: true, issue: some("more supplied iron remains for the next trip"))
+  if counted:
+    return RequestedSmeltStep(issue: some("I couldn't find more ordinary raw iron or iron ore in carried or loaded chest stock"))
+  RequestedSmeltStep(ok: true)
+
+proc requestedSmeltReceipt*(ok: bool, delivered: int, destination: Option[BlockPosition],
+    blocker: Option[string]): RequestedSmeltReceipt =
+  ## Finish from the stored delivery coordinates, never a guessed replacement chest.
+  result.ok = ok
+  if ok:
+    if delivered <= 0:
+      result.notice = "I couldn't find ordinary raw iron or iron ore in carried or loaded chest stock."
+      return
+    if destination.isSome:
+      let chest = destination.get()
+      result.notice = "I smelted " & quantityLabel("iron_ingot", delivered) & ". They're in the chest at " &
+        $chest.x & ", " & $chest.y & ", " & $chest.z & "."
+      return
+    result.ok = false
+    result.issue = some("the delivered iron has no saved chest position")
+  else:
+    result.issue = blocker
+  result.notice = "the iron order is unfinished. " & result.issue.get("I couldn't verify the current batch.")
 
 proc heldSmeltingStock*(batch: FurnaceBatch, item: string): int =
   ## Keep remaining inputs and confirmed output committed to the original batch.

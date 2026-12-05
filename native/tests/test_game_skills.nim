@@ -11,7 +11,7 @@ const
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & staticRead("fixtures/portal_contact.lua") &
     staticRead("fixtures/resource_preparation.lua") & staticRead("fixtures/road_traversal.lua") &
     staticRead("fixtures/pasture_observations.lua") & staticRead("fixtures/cane_planning.lua") &
-    staticRead("fixtures/dirt_recovery.lua") & """
+    staticRead("fixtures/dirt_recovery.lua") & staticRead("fixtures/smelting_request.lua") & """
 local room={id='workshop',plan={x0=-4,x1=2,z0=-4,z1=2,floorY=63},
   footprint={x0=-4,x1=2,z0=-4,z1=2},entrance={x=-5,y=64,z=-3}}
 local doorway=nativeInsideEntrance(room)

@@ -3,6 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields],
+  ../observations/queries,
   ./[batch, heat, player_batch]
 
 proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
@@ -29,6 +30,26 @@ proc luaSmeltBatchLimit(L: PState): cint {.cdecl.} =
 proc luaRequestedSmeltBatch(L: PState): cint {.cdecl.} =
   L.pushinteger(requestedSmeltBatch(L.intField(1, "requestedCount"),
     L.intField(1, "delivered").get(0), L.toBool(2)))
+  1
+
+proc luaRequestedSmeltStep(L: PState): cint {.cdecl.} =
+  let
+    counted = L.intField(1, "requestedCount").isSome
+    batches = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+    issue = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  L.pushRecord(requestedSmeltStep(counted, L.toBool(2), batches, issue))
+  1
+
+proc smeltDestination(L: PState): Option[BlockPosition] =
+  if L.getfield(1, "destination") == TTABLE:
+    let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
+    if x.isSome and y.isSome and z.isSome:
+      result = some(BlockPosition(x: x.get(), y: y.get(), z: z.get()))
+  L.pop()
+
+proc luaRequestedSmeltReceipt(L: PState): cint {.cdecl.} =
+  let issue = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  L.pushRecord(requestedSmeltReceipt(L.toBool(2), L.intField(1, "delivered").get(0), L.smeltDestination(), issue))
   1
 
 proc luaHeldSmeltingStock(L: PState): cint {.cdecl.} =
@@ -144,6 +165,8 @@ proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
 proc registerFurnaceBatch*(L: PState) =
   L.register("nativeSmeltBatchLimit", luaSmeltBatchLimit)
   L.register("nativeRequestedSmeltBatch", luaRequestedSmeltBatch)
+  L.register("nativeRequestedSmeltStep", luaRequestedSmeltStep)
+  L.register("nativeRequestedSmeltReceipt", luaRequestedSmeltReceipt)
   L.register("nativeWorkshopHeatSufficient", luaWorkshopHeatSufficient)
   L.register("nativeMetalFuelStep", luaMetalFuelStep)
   L.register("nativeCharcoalFuel", luaCharcoalFuel)
