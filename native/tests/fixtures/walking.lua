@@ -1,0 +1,34 @@
+do
+  local actor={x=0.5,y=64,z=0.5}
+  local waypoints=nativeWalkWaypoints(50.5,0.5,actor)
+  assert(#waypoints==9 and waypoints[1].x==32.5 and waypoints[1].z==0.5)
+  assert(waypoints[2].z==8.5 and waypoints[3].z==-7.5 and waypoints[4].x==24.5)
+  assert(#nativeWalkWaypoints(40.5,0.5,actor)==0)
+  assert(nativeUsesWalkSupport(.5,63.95,.5,{x=0,y=63,z=0}))
+  assert(not nativeUsesWalkSupport(.5,63.9,.5,{x=0,y=63,z=0}))
+
+  local observations={
+    {x=.5,y=64,z=.5},{x=1.5,y=64,z=.5},{x=2.5,y=64,z=.5},
+    {x=2.5,y=64,z=1.5},{x=2.5,y=64,z=2.5,gateY=64},
+    {x=2.5,y=64,z=3.5},{x=2.5,y=64,z=4.5,water=false},{x=2.5,y=65,z=5.5,water=true}
+  }
+  local route=nativeWalkingCourse(observations)
+  assert(route.issue=='' and #route.course==#observations)
+  local first=nativeWalkingLeg(route.course,1,actor)
+  assert(first.walk and first.node.x==2.5 and first.next==4 and first.gate==nil)
+  actor.z=.8
+  local unaligned=nativeWalkingLeg(route.course,1,actor)
+  assert(unaligned.node.x==.5 and unaligned.next==2)
+  actor.z=.5
+  local bend=nativeWalkingLeg(route.course,4,actor)
+  assert(bend.node.z==1.5 and bend.next==5 and bend.gate==nil)
+  local gate=nativeWalkingLeg(route.course,5,actor)
+  assert(gate.node.gateY==64 and gate.gate.z==2.5 and gate.next==6)
+  local exit=nativeWalkingLeg(route.course,6,actor)
+  assert(exit.node.z==3.5 and exit.gate.gateY==64 and exit.next==7)
+  local water=nativeWalkingLeg(route.course,7,actor)
+  assert(water.node.water==false and water.next==8)
+  assert(nativeWalkingCourse(observations,{x=2,y=63,z=3}).issue=='the path uses the designated support')
+  local diagonal=nativeWalkingCourse({{x=.5,y=64,z=.5},{x=1,y=64,z=1}})
+  assert(nativeWalkingLeg(diagonal.course,1,actor).next==2)
+end

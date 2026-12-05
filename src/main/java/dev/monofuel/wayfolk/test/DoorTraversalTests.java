@@ -27,6 +27,36 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_travel")
 @PrefixGameTestTemplate(false)
 public class DoorTraversalTests {
+    private static final String CONTROLLED_TURNS = """
+        local actions={
+          ['[Isolated doorway rehearsal] Follow me, please.']='follow',
+          ['[Isolated doorway rehearsal] Stop and wait here, please.']='stay',
+          ['[Isolated doorway rehearsal] Come over to me, please.']='come',
+          ['[Isolated doorway rehearsal] Please stop walking and wait.']='stay',
+          ['[Isolated doorway rehearsal] Follow me again, please.']='follow'
+        }
+        local pending,normalUpdate=nil,update
+        agentTurn=function(key,chatKey,_,offers)
+          for _,chat in ipairs(memory.get('pending_chats') or {}) do
+            if chat.key==chatKey then
+              local action=assert(actions[chat.text],chat.text)
+              assert(offers[action])
+              pending={key=key,action=action}
+              return true
+            end
+          end
+          error('the fixture took a turn without its original chat')
+        end
+        function update()
+          if pending then
+            local turn=pending;pending=nil
+            on_agent_action(turn.key,turn.action,{})
+            on_agent_reply(turn.key,{text=''})
+          end
+          return normalUpdate()
+        end
+        """;
+
     private static void target(GameTestHelper h,ServerPlayer player,double x,double y) {
         Vec3 p=h.absoluteVec(new Vec3(x,y,8.5));
         player.teleportTo(h.getLevel(),p.x,p.y,p.z,0,0);
@@ -38,6 +68,10 @@ public class DoorTraversalTests {
 
     @GameTest(template="empty16",timeoutTicks=12000,batch="fractional_open_door")
     public static void normalFollowAndComeCrossDoorBothWaysAndHonorStop(GameTestHelper h) throws java.io.IOException {
+        run(h, false);
+    }
+
+    static void run(GameTestHelper h, boolean controlledTurns) throws java.io.IOException {
         WayfolkTests.floor(h);
         // Only the owned outside approach is extended for real-time stop latency.
         for(int x=-32;x<=4;x++) for(int z=7;z<=9;z++) {
@@ -58,7 +92,9 @@ public class DoorTraversalTests {
         var door=Blocks.SPRUCE_DOOR.defaultBlockState().setValue(DoorBlock.FACING,Direction.WEST)
             .setValue(DoorBlock.HINGE,DoorHingeSide.LEFT).setValue(DoorBlock.OPEN,true);
         h.setBlock(5,1,8,door); h.setBlock(5,2,8,door.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER));
-        String name=WayfolkTests.spawn(h,new BlockPos(4,1,8),Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua")));
+        String policy=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
+        if(controlledTurns) policy+="\n"+CONTROLLED_TURNS;
+        String name=WayfolkTests.spawn(h,new BlockPos(4,1,8),policy);
         var folk=Folks.get(name); var server=h.getLevel().getServer();
         // Exact initial fixture placement only; all requested movement uses
         // the ordinary pathfinder and player inputs after this point.
@@ -74,7 +110,33 @@ public class DoorTraversalTests {
         long[] collisions={0};
         long begin=System.nanoTime();
         h.runAfterDelay(3,()->{
-            String installed=WayfolkTests.lua(name,"memory.set('test_door_reads',0); memory.set('test_jumps',0); memory.set('test_stops',{}); local originalInspect=inspectBlock; inspectBlock=function(...) memory.set('test_door_reads',memory.get('test_door_reads')+1); return originalInspect(...) end; local originalJump=jump; jump=function(...) memory.set('test_jumps',memory.get('test_jumps')+1); return originalJump(...) end; local originalDecision=on_decision; on_decision=function(key,choice,details) local before,previousMode,px=tasks.current(),memory.get('mode'),me.x; local result=originalDecision(key,choice,details); if choice=='stay' and memory.get('mode')=='stay' and previousMode~='stay' then local stops=memory.get('test_stops'); stops[#stops+1]={task=before,x=px,tick=tick}; memory.set('test_stops',stops) end return result end; return true");
+            String installed=WayfolkTests.lua(name,"""
+                memory.set('test_door_reads',0)
+                memory.set('test_jumps',0)
+                memory.set('test_stops',{})
+                local originalInspect=inspectBlock
+                inspectBlock=function(...)
+                  memory.set('test_door_reads',memory.get('test_door_reads')+1)
+                  return originalInspect(...)
+                end
+                local originalJump=jump
+                jump=function(...)
+                  memory.set('test_jumps',memory.get('test_jumps')+1)
+                  return originalJump(...)
+                end
+                local originalAction=on_agent_action
+                on_agent_action=function(key,choice,details)
+                  local before,previousMode,px=tasks.current(),memory.get('mode'),me.x
+                  local result=originalAction(key,choice,details)
+                  if choice=='stay' and memory.get('mode')=='stay' and previousMode~='stay' then
+                    local stops=memory.get('test_stops')
+                    stops[#stops+1]={task=before,x=px,tick=tick}
+                    memory.set('test_stops',stops)
+                  end
+                  return result
+                end
+                return true
+                """);
             h.assertTrue(installed.equals("true"),"fixture observer failed to install: "+installed);
             h.assertTrue(h.getBlockState(new BlockPos(5,1,8)).equals(door),"fixture lower door differs from live state");
             h.assertTrue(h.getBlockState(new BlockPos(5,2,8)).equals(door.setValue(DoorBlock.HALF,DoubleBlockHalf.UPPER)),"fixture upper door differs from live state");

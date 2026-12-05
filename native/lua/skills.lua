@@ -290,8 +290,7 @@ end
 
 function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprintOnLevel, avoidSupport)
   local function usesSupport(px,py,pz)
-    return avoidSupport and math.floor(px)==avoidSupport.x and math.floor(py+.05)-1==avoidSupport.y and
-      math.floor(pz)==avoidSupport.z
+    return avoidSupport and nativeUsesWalkSupport(px,py,pz,avoidSupport)
   end
   if avoidSupport and (not query.path or me.onGround and usesSupport(me.x,me.y,me.z)) then
     return false,"cannot route off the designated support safely"
@@ -300,31 +299,27 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
   navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry or record.plan.sugarCane or record.plan.pasture) and memory.get("farm") or nil
   if not groundY and query.path then
     local deadline=tick+(timeout or 600)
-    while math.abs(x-me.x)>40 or math.abs(z-me.z)>40 do
+    local waypoints=nativeWalkWaypoints(x,z,me)
+    while #waypoints>0 do
       local before=distanceTo(x,z)
-      local dx,dz=(x-me.x)/before,(z-me.z)/before
-      local originX,originZ=me.x,me.z
       local progressed=false
-      for _,length in ipairs({32,24,16}) do
-        for _,side in ipairs({0,8,-8}) do
-          if tick>=deadline then return false end
-          local legX,legZ=originX+dx*length-dz*side,originZ+dz*length+dx*side
-          local path=minecraftPath(legX,legZ,1.5,navigationFarm,nil,avoidSupport)
-          if path and path.reached then
-            goTo(legX,legZ,1.5,math.max(1,deadline-tick),nil,nil,nil,nil,nil,avoidSupport)
-            if distanceTo(x,z)<before-1 then progressed=true; break end
-          else
-            local metrics=memory.get("minecraft_navigation_metrics") or {paths=0,nodes=0,legs=0,ticks=0}
-            metrics.intermediateRejected=(metrics.intermediateRejected or 0)+1
-            memory.set("minecraft_navigation_metrics",metrics)
-          end
+      for _,leg in ipairs(waypoints) do
+        if tick>=deadline then return false end
+        local path=minecraftPath(leg.x,leg.z,1.5,navigationFarm,nil,avoidSupport)
+        if path and path.reached then
+          goTo(leg.x,leg.z,1.5,math.max(1,deadline-tick),nil,nil,nil,nil,nil,avoidSupport)
+          if distanceTo(x,z)<before-1 then progressed=true; break end
+        else
+          local metrics=memory.get("minecraft_navigation_metrics") or {paths=0,nodes=0,legs=0,ticks=0}
+          metrics.intermediateRejected=(metrics.intermediateRejected or 0)+1
+          memory.set("minecraft_navigation_metrics",metrics)
         end
-        if progressed then break end
       end
       if not progressed then
         memory.set("navigation_blocker",{x=x,z=z,reason="no reachable intermediate Minecraft path toward the destination",at=tick})
         return false
       end
+      waypoints=nativeWalkWaypoints(x,z,me)
     end
     timeout=math.max(1,deadline-tick)
   end
@@ -351,33 +346,17 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       end
       local progressed=false
       local nodes=path.nodes or {}
-      if avoidSupport then
-        for _,node in ipairs(nodes) do
-          if usesSupport(node.x,node.y,node.z) then return false,"the path uses the designated support" end
-        end
-      end
+      local planned=nativeWalkingCourse(nodes,avoidSupport)
+      if planned.issue~="" then return false,planned.issue end
       local fromX,fromZ=me.x,me.z
       local started,legs,index,replan=tick,0,1,false
       while index<=#nodes do
-        local last=index
-        if index<#nodes and not nodes[index].gateY and not (nodes[index-1] or {}).gateY and math.abs(me.y-nodes[index].y)<=0.2 then
-          local a,b=nodes[index],nodes[index+1]
-          local dx,dz=b.x-a.x,b.z-a.z
-          local aligned=dx==0 and math.abs(me.x-a.x)<=0.2 or dz==0 and math.abs(me.z-a.z)<=0.2
-          if aligned and not b.gateY and a.y==b.y and a.water==b.water and math.abs(dx)+math.abs(dz)==1 then
-            while last<#nodes do
-              local p,q=nodes[last],nodes[last+1]
-              if q.gateY or q.y~=a.y or q.water~=a.water or q.x-p.x~=dx or q.z-p.z~=dz then break end
-              last=last+1
-            end
-          end
-        end
-        local node=nodes[last]
+        local leg=nativeWalkingLeg(planned.course,index,me)
+        local node=leg.node
         if tick>=deadline then return false end
-        if distanceTo(node.x,node.z)>0.18 or math.abs(me.y-node.y)>0.2 then
+        if leg.walk then
           status("walking a Minecraft path")
-          local gate=node.gateY and node or ((nodes[index-1] or {}).gateY and nodes[index-1])
-          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,gate,sprintOnLevel,avoidSupport)
+          local reached,why=goTo(node.x,node.z,0.2,math.min(180,deadline-tick),node.y,nil,node.water,leg.gate,sprintOnLevel,avoidSupport)
           if not reached then
             if why=="replan after checkpoint movement" then
               replan=true
@@ -390,7 +369,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
           progressed=true
           legs=legs+1
         end
-        index=last+1
+        index=leg.next
       end
       local metrics=memory.get("minecraft_navigation_metrics") or {paths=0,nodes=0,legs=0,ticks=0}
       metrics.paths=metrics.paths+1; metrics.nodes=metrics.nodes+#nodes; metrics.legs=metrics.legs+legs; metrics.ticks=metrics.ticks+tick-started

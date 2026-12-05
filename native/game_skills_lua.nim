@@ -6,7 +6,7 @@ import
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
   crafting_skills/[chain_planner, lua_request_plan, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_receipts, lua_tools, tools],
-  navigation/[passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
+  navigation/[lua_walking, passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
   placement_skills/lua_placement, structure_skills/lua_building,
   observations/queries, storage_skills/[bulk_transfer, drop_off, lua_chest_places, lua_expansion, lua_supply, physical_chests],
   storage_skills/lua_labels,
@@ -863,6 +863,7 @@ proc luaFieldStationFloor(L: PState): cint {.cdecl.} =
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
   L.registerRecordedRoutes()
+  L.registerWalking()
   L.registerPassages()
   L.registerMiningSkills()
   L.registerMiningReceipts()
