@@ -3,7 +3,7 @@
 import
   std/[options, sets, tables],
   craft_outcomes, crafting_skills, furnace_skills, lua_fields, lua53, lua_values, request_schedule,
-  storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
+  storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, work_requests,
   crafting_skills/[chain_planner, lua_request_plan, lua_wire, torch], farm_skills/[lua_cane, lua_wheat],
   food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_break, lua_receipts, lua_tools, tools],
@@ -17,7 +17,7 @@ import
   terrain_skills/[lua_box, lua_pickup, lua_pillars], tool_skills/lua_hotbar, trade_skills/[lua_funds, lua_offer, lua_receipts],
   tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
   upkeep/[lua_admission, lua_outcome],
-  work_requests/[lua_jobs, lua_journal, lua_recovery]
+  wood_goals/lua_request, work_requests/[lua_jobs, lua_journal, lua_recovery]
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -333,16 +333,6 @@ proc luaFutureInputs(L: PState): cint {.cdecl.} =
     inc index
   L.pop()
   L.pushItemMap(futureInputs(steps))
-  1
-
-proc luaHarvestDelivery(L: PState): cint {.cdecl.} =
-  ## Calculate the ordinary logs still attributable to this harvest.
-  let goal = if L.kind(4) == TTABLE:
-    HarvestGoal(item: L.textField(4, "item"), count: L.intField(4, "count").get(0))
-  else:
-    HarvestGoal()
-  let delivery = harvestDelivery(L.itemCounts(1), L.itemCounts(2), L.itemCounts(3), goal)
-  L.pushItemMap(delivery)
   1
 
 proc luaCraftPlan(L: PState): cint {.cdecl.} =
@@ -972,7 +962,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeBestStoredTool", luaBestStoredTool)
   L.register("nativeStoredSpares", luaStoredSpares)
   L.registerHotbar()
-  L.register("nativeHarvestDelivery", luaHarvestDelivery)
+  L.registerTimberRequest()
   L.register("nativeStockCategory", luaStockCategory)
   L.register("nativeStorageLabelCategory", luaStorageLabelCategory)
   L.register("nativeDropOffCategory", luaDropOffCategory)

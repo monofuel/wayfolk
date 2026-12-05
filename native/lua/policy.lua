@@ -1918,13 +1918,9 @@ local function woodRequestJob(request)
     end
     if not destination then return blocked("I couldn't reach a destination chest with room for logs") end
     if not tools.observe() then return blocked("I couldn't inspect carried logs before harvesting") end
-    for _,s in ipairs(inventory) do
-      if s.item:match("_log$") then
-        local plain=mining.plainCount(s.item)
-        if plain==nil then return blocked("carried log metadata is unavailable") end
-        work.original[s.item]=plain
-      end
-    end
+    local carried=nativeObservedTimber(nativeCarriedStock(tools.slotObservations()),species)
+    if not carried then return blocked("carried log metadata is unavailable") end
+    for item,count in pairs(carried) do work.original[item]=count end
     work.goal=countItem(pattern)+(exact and exact.count or WOOD_PER_TRIP)
     work.felledBefore=(((memory.get("forestry_ledger") or {}).total or {}).felled or 0)
     work.anchor=destination;work.phase="harvesting";work.pass=beginWoodPass()
@@ -1934,14 +1930,8 @@ local function woodRequestJob(request)
     jobs.checkpoint({phase="harvesting and replanting trees"})
     local found,why=chopRound(work.goal,work.pass,work.anchor,species)
     if not tools.observe() then return blocked("carried harvest metadata is unavailable") end
-    local carried={}
-    for _,s in ipairs(inventory) do
-      if s.item:match(pattern) then
-        local plain=mining.plainCount(s.item)
-        if plain==nil then return blocked("carried harvest metadata is unavailable") end
-        carried[s.item]=plain
-      end
-    end
+    local carried=nativeObservedTimber(nativeCarriedStock(tools.slotObservations()),species)
+    if not carried then return blocked("carried harvest metadata is unavailable") end
     work.yield=nativeHarvestDelivery(work.original,carried,work.stored,exact)
     if not found and next(work.yield)==nil then return blocked(why or "I couldn't find a safe reachable tree to harvest") end
     work.phase="delivering";saveRequest(request)
@@ -1975,19 +1965,18 @@ local function woodRequestJob(request)
   end
   forestry.settle(work.pass,4)
   local due,waiting,why=forestry.debt()
-  if due+waiting>0 or forestry.pendingCut() then return blocked(why or "the harvested trees still need replanting") end
-  local delivered=0
-  for _,count in pairs(work.stored) do delivered=delivered+count end
-  if exact and delivered<exact.count then
-    work.phase="harvesting"
-    work.goal=countItem(pattern)+exact.count-delivered
-    saveRequest(request)
-    return blocked("I confirmed "..delivered.." of "..exact.count.." requested logs stored in the destination chest")
+  local finish=nativeFinishHarvest(work.stored,exact,{carried=countItem(pattern),replants=due+waiting,
+    pendingCut=not not forestry.pendingCut(),plantingIssue=why,felledBefore=work.felledBefore,
+    felledNow=(((memory.get("forestry_ledger") or {}).total or {}).felled or 0)})
+  if finish.blocker~="" then
+    if finish.retryHarvest then
+      work.phase="harvesting"
+      if finish.retryGoal then work.goal=finish.retryGoal end
+      saveRequest(request)
+    end
+    return blocked(finish.blocker)
   end
-  if delivered==0 then work.phase="harvesting";saveRequest(request);return blocked("no harvested logs were confirmed in the destination chest") end
-  if (((memory.get("forestry_ledger") or {}).total or {}).felled or 0)<=work.felledBefore then
-    work.phase="harvesting";saveRequest(request);return blocked("I haven't verified felling a new tree yet")
-  end
+  local delivered=finish.delivered
   request.status,request.delivered,request.error,request.retryAt,request.blockedAt="done",delivered,nil,nil,nil
   local notice="I stored "..delivered.." logs in "..(destinationName or "the destination").." chest and finished replanting."
   work.phase="complete";saveRequest(request);say(notice)

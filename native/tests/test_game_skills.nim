@@ -10,6 +10,23 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local stock={counts={oak_log=3,spruce_log=2,stripped_oak_log=7},unverified={spruce_log=true,stripped_oak_log=true}}
+  local oak=nativeObservedTimber(stock,'oak_log')
+  assert(oak.oak_log==3 and oak.spruce_log==nil and oak.stripped_oak_log==nil)
+  assert(nativeObservedTimber(stock)==nil)
+  stock.unverified.spruce_log=nil
+  assert(nativeObservedTimber(stock).spruce_log==2)
+  local goal={item='logs',count=6}
+  local finish=nativeFinishHarvest({oak_log=4},goal,{carried=9,replants=0,felledBefore=1,felledNow=2})
+  assert(finish.delivered==4 and finish.retryHarvest and finish.retryGoal==11)
+  finish=nativeFinishHarvest({oak_log=6},goal,{carried=7,felledBefore=1,felledNow=2,pendingCut=true})
+  assert(finish.delivered==6 and #finish.blocker>0 and not finish.retryHarvest)
+  finish=nativeFinishHarvest({oak_log=6},goal,{carried=7,felledBefore=2,felledNow=2})
+  assert(finish.retryHarvest and finish.retryGoal==nil and #finish.blocker>0)
+  finish=nativeFinishHarvest({oak_log=6},goal,{carried=7,felledBefore=1,felledNow=2})
+  assert(finish.delivered==6 and finish.blocker=='')
+end
+do
   local furnace={cookTotalTicks=200,cookTicks=30,burnTicks=70,storedFuelTicks=100,items={
     {slot=0,item='oak_log',count=2,custom=false},{slot=1,item='oak_planks',count=1,custom=false},
     {slot=2,item='charcoal',count=1,custom=false}}}

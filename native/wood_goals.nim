@@ -1,13 +1,19 @@
 ## Keep requested timber and confirmed harvest receipts tied to the same goal.
 
 import
-  std/[algorithm, strutils, tables],
-  crafting_skills, game_actions
+  std/[algorithm, options, strutils, tables],
+  crafting_skills, game_actions, storage_skills/recipe_budget
 
 type
   HarvestGoal* = object
     item*: string
     count*: int
+
+  HarvestFinish* = object
+    delivered*: int
+    retryHarvest*: bool
+    retryGoal*: Option[int]
+    blocker*: string
 
 proc naturalLog(item: string): bool =
   ## A natural timber skill may harvest live trees of an observed log family.
@@ -43,3 +49,32 @@ proc harvestDelivery*(before, carried, stored: Table[string, int], goal: Harvest
     if gained > 0:
       result[item] = stored.getOrDefault(item) + gained
       remaining -= gained
+
+proc observedTimber*(stock: CarriedStock, species: string): Option[Table[string, int]] =
+  ## Use only ordinary logs that can participate in the existing natural harvest.
+  var carried: Table[string, int]
+  for item, count in stock.counts:
+    if not naturalLog(item) or (species != "" and species != item): continue
+    if stock.unverified.getOrDefault(item): return
+    carried[item] = count
+  some(carried)
+
+proc finishHarvest*(stored: Table[string, int], goal: HarvestGoal, carried, replants, felledNow: int;
+    felledBefore: Option[int]; pendingCut: bool; plantingIssue: string): HarvestFinish =
+  ## Finish the same goal only after delivery and completing its physical replant obligations.
+  for count in stored.values: result.delivered += count
+  if pendingCut or replants > 0:
+    result.blocker = if plantingIssue != "": plantingIssue else: "the harvested trees still need replanting"
+  elif result.delivered < goal.count:
+    result.retryHarvest = true
+    result.retryGoal = some(carried + goal.count - result.delivered)
+    result.blocker = "I confirmed " & $result.delivered & " of " & $goal.count &
+      " requested logs stored in the destination chest"
+  elif result.delivered <= 0:
+    result.retryHarvest = true
+    result.blocker = "no harvested logs were confirmed in the destination chest"
+  elif felledBefore.isNone:
+    result.blocker = "the retained harvest has no confirmed starting count for felled trees"
+  elif felledNow <= felledBefore.get():
+    result.retryHarvest = true
+    result.blocker = "I haven't verified felling a new tree yet"
