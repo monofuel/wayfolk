@@ -3,11 +3,15 @@ import
   game_actions, pilot_goal, structure_skills,
   pilot_goal/runtime
 
-let offered = {"craft_items": "original items", "build_structure": "original dimensions"}.toOrderedTable
+let offered = {"craft_items": "original items", "build_structure": "original dimensions",
+  "mine_ore": "original mine and destination"}.toOrderedTable
 let table = validateAction("""{"action":"craft_items","items":[{"item":"minecraft:crafting_table","count":1}],"name":" Drop Off "}""", offered, 8)
 doAssert table.choice == "craft_items"
 doAssert table.arguments.items == @[RequestedItem(item: "crafting_table", count: 1)]
 doAssert table.arguments.name == "Drop Off"
+let mine = validateAction("""{"action":"mine_ore","name":"East Mine","destination":" Blue Crate ",
+  "items":[{"item":"raw_iron","count":1}]}""", offered, 8)
+doAssert mine.arguments.name == "East Mine" and mine.arguments.destination == some("Blue Crate")
 let pyramid = validateAction("""{"action":"build_structure","items":[{"item":"cobblestone","count":1}],"structure":{"shape":"pyramid","width":5,"height":3,"depth":5}}""", offered, 8)
 doAssert pyramid.arguments.structure.get() == StructureSpec(shape: "pyramid", width: 5, height: 3, depth: 5)
 let cells = structureCells(pyramid.arguments.structure.get())
@@ -45,6 +49,9 @@ doAssert unmined.needsWork
 for bad in [
     """{"action":"use_command"}""",
     """{"action":"craft_items","name":null}""",
+    """{"action":"craft_items","destination":"Blue Crate"}""",
+    """{"action":"mine_ore","destination":null}""",
+    """{"action":"mine_ore","destination":"Blue\nCrate"}""",
     """{"action":"craft_items","items":null}""",
     """{"action":"craft_items","prefix":"replacement"}""",
     """{"action":"craft_items","items":[{"item":"chest","count":0}]}""",

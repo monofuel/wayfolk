@@ -252,6 +252,9 @@ proc pushActionArguments*(L: PState, arguments: ActionArguments) =
   L.setfield(-2, "malformed")
   L.pushstring(arguments.name)
   L.setfield(-2, "name")
+  if arguments.destination.isSome:
+    L.pushstring(arguments.destination.get())
+    L.setfield(-2, "destination")
   if arguments.structure.isSome:
     let spec = arguments.structure.get()
     L.createtable(0, 4)

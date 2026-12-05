@@ -2,7 +2,7 @@
 
 import
   std/[options, strutils, tables],
-  crafting_skills, work_requests
+  crafting_skills, storage_skills, work_requests
 
 type
   CraftOutputProgress* = object
@@ -72,8 +72,7 @@ proc craftOutcome*(outputs: openArray[CraftOutputProgress], destination: string)
         pending.add "the delivery record for " & quantityLabel(output.item, output.count) & " has no chest position"
         continue
       let point = output.destination.get()
-      var place = if destination == "": "the chest" else: "the chest labeled " & destination
-      place.add " at " & $point.x & ", " & $point.y & ", " & $point.z
+      let place = storageAddress(destination, $point.x & ", " & $point.y & ", " & $point.z)
       let name = if output.count == 1 and output.item != "shears": itemLabel(output.item)
         elif output.count == 1: "pair of shears"
         else: quantityLabel(output.item, output.count)

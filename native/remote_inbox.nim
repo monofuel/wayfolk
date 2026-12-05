@@ -95,7 +95,8 @@ proc itemPlan(details: ActionArguments, skill: string): tuple[lua: string, accep
       continue
     seen.incl item
     result.accepted.add item
-    let destination = if skill == "craft" and details.name != "": ", " & toJson(details.name) else: ""
+    let label = if skill == "craft": details.name else: details.destination.get("")
+    let destination = if label != "": ", " & toJson(label) else: ""
     result.lua.add skill & "(" & toJson(item) & ", " & $count & destination & ")\n"
   if result.rejected.len > 0:
     result.lua = ""

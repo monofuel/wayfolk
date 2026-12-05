@@ -97,3 +97,7 @@ suite "remote inbox":
     var invalid = details
     invalid.structure.get().depth = 4
     check structurePlan(invalid) == ""
+
+  test "mining composition carries the exact output chest label":
+    let details = fromJson("""{"destination":"Blue Crate","items":[{"item":"raw_iron","count":1}]}""", ActionArguments)
+    check minePlan(details) == "mine(\"raw_iron\", 1, \"Blue Crate\")\n"

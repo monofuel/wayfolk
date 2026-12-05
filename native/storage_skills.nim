@@ -168,6 +168,11 @@ proc chestDestinations*(chests: openArray[ObservedChest], x, y, z: float64,
     if requestedLabel != "" and chest.rank != ranked[0].rank: break
     result.add chest.cell
 
+proc storageAddress*(label, coordinates: string): string =
+  ## Describe the actual confirmed container for a delivered request.
+  result = if label == "": "the chest" else: "the chest labeled " & label
+  result.add " at " & coordinates
+
 const
   PreparedMeals* = ["cooked_beef", "cooked_porkchop", "cooked_mutton", "cooked_chicken",
     "bread", "baked_potato", "carrot"]

@@ -130,9 +130,12 @@ public class RemoteBotTests {
         var nearerOre = new BlockPos(7, 1, 9);
         var requestedOre = new BlockPos(28, 1, 9);
         var storage = new BlockPos(4, 1, 6);
+        var otherStorage = new BlockPos(4, 1, 8);
         helper.setBlock(nearerOre, Blocks.IRON_ORE);
         helper.setBlock(requestedOre, Blocks.IRON_ORE);
         helper.setBlock(storage, Blocks.CHEST);
+        helper.setBlock(otherStorage, Blocks.CHEST);
+        NewOwnerWoodTests.label(helper, storage, "Blue Crate");
         var chest = (Container) helper.getBlockEntity(storage);
         chest.setItem(0, new ItemStack(Items.RAW_IRON, 4));
         String miner = "RemoteSiteMiner";
@@ -159,7 +162,8 @@ public class RemoteBotTests {
         var player = RemoteInboxTests.human(server, "SiteMiner", witness);
         player.setPos(start.x, start.y, start.z - 2);
         var position = helper.absolutePos(requestedOre);
-        String goal = "Mine one raw iron at %d %d %d".formatted(position.getX(), position.getY(), position.getZ());
+        String goal = "Mine one raw iron at %d %d %d and store it in the chest labeled Blue Crate."
+            .formatted(position.getX(), position.getY(), position.getZ());
         helper.runAfterDelay(6, () -> ReloadCoordinator.privateChat(miner, player.getId(),
             player.getGameProfile().getName(), goal, player.getUUID().toString()));
         var result = CompletableFuture.supplyAsync(() -> {
@@ -184,14 +188,15 @@ public class RemoteBotTests {
                 helper.assertTrue("done".equals(reply.get("state").getAsString()), reply.toString());
                 var mined = reply.getAsJsonArray("results").get(0).getAsJsonObject();
                 helper.assertTrue("mine".equals(mined.get("skill").getAsString())
-                    && "raw_iron".equals(mined.get("item").getAsString()) && mined.get("count").getAsInt() == 1,
-                    "wrong mined item or quantity: " + mined);
+                    && "raw_iron".equals(mined.get("item").getAsString()) && mined.get("count").getAsInt() == 1
+                    && "Blue Crate".equals(mined.get("destination").getAsString()), "wrong original mining receipt: " + mined);
                 helper.assertBlockPresent(Blocks.AIR, requestedOre);
                 helper.assertBlockPresent(Blocks.IRON_ORE, nearerOre);
-                helper.assertTrue(chest.countItem(Items.RAW_IRON) == 5,
-                    "the source cut did not deliver one new raw iron to storage");
+                helper.assertTrue(chest.countItem(Items.RAW_IRON) == 5
+                    && WayfolkTests.stored(helper, otherStorage, Items.RAW_IRON) == 0,
+                    "the source cut did not deliver one new raw iron to the exact labeled chest");
                 helper.assertTrue("true".equals(WayfolkTests.lua(miner, "return not next(memory.get('storage') or {})")),
-                    "the ordinary unlabeled chest required a storage registry");
+                    "the request created a storage registry");
                 helper.assertTrue(WayfolkTests.count(miner, Items.RAW_IRON) == 5
                     && ItemStack.matches(folk.getInventory().getItem(5), named)
                     && folk.getInventory().getItem(0).getDamageValue() == 1,
@@ -312,7 +317,7 @@ public class RemoteBotTests {
         }
         require(event != null, "the authenticated controller did not receive the original mine goal");
         URI job = URI.create(endpoint + "/jobs/00000000000000000000000000000017");
-        String script = "local result = mine('raw_iron', 1); return result.ok, result.reason";
+        String script = "local result = mine('raw_iron', 1, 'Blue Crate'); return result.ok, result.reason";
         var submission = HttpRequest.newBuilder(job).timeout(Duration.ofSeconds(5))
             .header("Authorization", "Bearer " + token).header("X-Wayfolk-Event", event)
             .PUT(HttpRequest.BodyPublishers.ofString(script)).build();

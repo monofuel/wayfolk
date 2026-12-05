@@ -50,6 +50,7 @@ type
 
   MiningRequest* = object of SavedWorkRequest
     item, family, unit, dimension, placeName, locationSource: Option[string]
+    requestedDestination: Option[string]
     target: Option[RequestObservation]
     materialOrigin: Option[ReachedPoint]
     minedBlocks, noProgress: Option[int]

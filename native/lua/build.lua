@@ -4929,7 +4929,7 @@ end
 -- Reuse the ordinary mining job with the admitted site or bounded local discovery.
 -- Only fresh collected drops verified in storage count toward the receipt.
 function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
-  local receipt={skill=step.skill,item=step.item,count=0,destination=storage.category(step.item) or "inbox",ok=false}
+  local receipt={skill=step.skill,item=step.item,count=0,destination=step.destination or storage.category(step.item) or "inbox",ok=false}
   if not batch.request then
     local family=mining.kinds[step.item]
     local target,locationSource,why=goalSkills.remoteMiningTarget(batch.event,step)
@@ -4940,7 +4940,8 @@ function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
     local discovery=target==nil
     remoteRequest(batch,save,{kind="mine_ore",item=step.item,family=family,count=step.count,unit="items",autoDiscover=discovery,
       target=target or {x=me.x,y=me.y,z=me.z},placeName=discovery and "a safely reached source" or "the requested site",
-      locationSource=locationSource or "autonomous resource search",minedBlocks=0,yield={},stored={}})
+      locationSource=locationSource or "autonomous resource search",requestedDestination=step.destination,
+      minedBlocks=0,yield={},stored={}})
   end
   local request=runRemoteRequest(batch,runRequest,loadRequest,function(r)
     return r.error=="bounded resource work segment ended" and r.noProgress==0

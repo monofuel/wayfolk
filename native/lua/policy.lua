@@ -24,7 +24,7 @@ local INTENTS = {
   prepare_survival = "Equip existing ordinary iron armor, ready a healthy weapon, and carry existing food for survival.",
   craft_torches = "make, craft or supply more torches; only when the speaker asks for torches",
   smelt_iron = "smelt supplied raw iron or iron ore. Set items to the requested iron_ingot quantity, if specified, and name to the requested chest label, if specified. This action uses existing ore and does not mine",
-  mine_ore = "mine the requested fresh ore drops with real tools and store them; preserve a stated mine, coordinates or HERE and its existing bounded site; without a stated place, discover safe resources through bounded observed passages/access from the bot's current area, without asking the human to find them; never choose destinations from buried ore, substitute smelting/crafting or change the requested resource/count",
+  mine_ore = "mine the requested fresh ore drops with real tools and store them; use name for a stated mining place and destination for the requested chest label. Without a stated mining place, discover safe resources from the bot's current area. Keep the original site, drops and quantity.",
   craft_iron_pickaxe = "craft one iron pickaxe for the speaker using existing shared iron ingots and sticks, then put it in Tools storage",
   craft_items = "craft the requested items and quantities using their actual Minecraft recipes; put the output in the specified chest by setting name to its label, or leave name empty for a suitable chest",
   place_chests = "Physically place existing ordinary chests at the requested location. Set items to chest with the total number of individual chest blocks. One double chest uses a chest count of two. Keep the requested location.",
@@ -1263,10 +1263,21 @@ local function deliverMined(request)
   local reason
   local destinations,unavailable=storage.loadedDestinations()
   if not destinations then return request,false,unavailable or "I couldn't inspect loaded chests for the mined items" end
+  local title=request.requestedDestination
   for _,item in ipairs(sortedKeys(request.yield)) do
     local category=storage.category(item) or "inbox"
-    local chests=storage.destinations(category,nil,destinations)
+    local retained=title and (request.destinations or {})[item] or nil
+    local chests=storage.destinations(category,title,destinations,retained)
     for _,chest in ipairs(chests) do
+      local verify
+      if title then
+        verify=function()
+          local match,why=storage.destinations(category,title,nil,chest)
+          if not match then return false,why end
+          if #match==0 then return false,"the reached chest no longer carries the requested label "..title end
+          return true
+        end
+      end
       for _=1,16 do
         request=loadRequest(request.id)
         local pending=mineOwed(request,item)
@@ -1277,16 +1288,20 @@ local function deliverMined(request)
         local amount=math.min(pending,stack.count)
         status("storing mined "..crafting.label(item))
         local moved,error=jobs.transfer("mining_delivery",chest,item,"deposit",amount,nil,
-          {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot,true)
+          {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot,true,verify)
         if error then reason=error end
         if memory.get("__transfer") then return loadRequest(request.id),false,reason or "a storage transfer is still unconfirmed" end
         if moved==0 then break end
+        if title then retained=chest end
       end
+      if retained then break end
     end
     request=loadRequest(request.id)
     if mineOwed(request,item)>0 and not reason then
-      reason=#chests==0 and "there is no loaded chest for the mined "..crafting.label(item)
-        or "no reached chest had room for the mined "..crafting.label(item)
+      if #chests==0 then
+        reason=title and "I couldn't find the loaded chest labeled "..title
+          or "there is no loaded chest for the mined "..crafting.label(item)
+      else reason="no reached chest had room for the mined "..crafting.label(item) end
     end
   end
   request=loadRequest(request.id)
@@ -1415,7 +1430,7 @@ local function finishMineRequest(request,outcome,detail,started)
     request.retryAt,request.blockedAt,request.notice,request.explore=nil,nil,nil,nil
     request.prospect=nil
     local destination=request.destinations and (request.destinations[request.item] or request.destinations[sortedKeys(request.destinations)[1]])
-    local where=destination and (" in shared storage at "..destination.x..", "..destination.y..", "..destination.z) or ""
+    local where=destination and (" in "..nativeStorageAddress(destination,request.requestedDestination)) or ""
     local notice="I mined "..(request.minedBlocks or 0).." "..oreLabel(request).." block"..((request.minedBlocks or 0)==1 and "" or "s")..
       " at "..minePlace(request).." and stored "..(stored~="" and stored or "no collected drops")..where.."."
     say(request.sender..", "..notice)
@@ -3213,6 +3228,8 @@ function on_agent_action(key,choice,details)
     end
     if question or not target then askClarification(chat,question or "I couldn't observe the requested mine location."); return end
     local resources=details.mining or {}
+    local requestedDestination=details.destination
+    if requestedDestination=="" then requestedDestination=nil end
     local active=0
     for _,request in ipairs(memory.get("requests") or {}) do if requestActive(request) then active=active+1 end end
     if active+#resources>MAX_ACTIVE_REQUESTS then say("My request queue is full; please let me finish the accepted work first."); return end
@@ -3222,7 +3239,7 @@ function on_agent_action(key,choice,details)
         autoDiscover=discover and mining.unit(resource.item)=='items' or nil,
         target={x=target.x,y=target.y,z=target.z},placeName=named and details.name or
           (discover and 'a safely reached source' or locationSource and locationSource:match("^remembered") and "the remembered mine entrance" or "the requested site"),locationSource=locationSource,
-        minedBlocks=0,yield={},stored={},source=requestSource(chat)}
+        requestedDestination=requestedDestination,minedBlocks=0,yield={},stored={},source=requestSource(chat)}
       if not enqueueRequest(chat,request) then return end
       summary[#summary+1]=mineGoal(request)
     end

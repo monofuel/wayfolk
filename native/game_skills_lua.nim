@@ -551,6 +551,12 @@ proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
   L.pushChestOrder(chestDestinations(L.readObservedChests(), x, y, z, L.toString(3), L.toString(4), retained))
   1
 
+proc luaStorageAddress(L: PState): cint {.cdecl.} =
+  ## Describe the saved delivery coordinate, with its label when requested.
+  let cell = L.cellAt(1)
+  L.pushstring(storageAddress(L.toString(2), $cell.x & ", " & $cell.y & ", " & $cell.z))
+  1
+
 proc luaDropOffChests(L: PState): cint {.cdecl.} =
   ## Observe ordinary storage marked with a drop-off description.
   L.pushChestOrder(dropOffChests(L.readObservedChests(), L.numberField(2, "x"),
@@ -989,6 +995,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeStructureGeometry", luaStructureGeometry)
   L.register("nativeStructureSupply", luaStructureSupply)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
+  L.register("nativeStorageAddress", luaStorageAddress)
   L.register("nativeDropOffChests", luaDropOffChests)
   L.register("nativeIngredientCensus", luaIngredientCensus)
   L.register("nativeOrdinaryWithdrawals", luaOrdinaryWithdrawals)

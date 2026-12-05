@@ -23,21 +23,37 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class MiningApproachTests {
     @GameTest(template="empty16",timeoutTicks=2200)
     public static void privateIronGoalDetoursAndResumes(GameTestHelper h) {
+        ironGoal(h, false);
+    }
+
+    @GameTest(template="empty16",timeoutTicks=2200,batch="named_mine_delivery")
+    public static void privateIronGoalUsesTheExactLabeledChest(GameTestHelper h) {
+        ironGoal(h, true);
+    }
+
+    private static void ironGoal(GameTestHelper h, boolean named) {
         WayfolkTests.floor(h);
         for(int x=4;x<=10;x++) for(int y=1;y<=3;y++) {
             h.setBlock(x,y,5,Blocks.STONE);
             h.setBlock(x,y,7,Blocks.STONE);
         }
         var ore=new BlockPos(7,1,6);
-        var chestAt=new BlockPos(2,1,4);
+        var nearest=new BlockPos(2,1,4);
+        var chestAt=named ? new BlockPos(12,1,4) : nearest;
         var protectedFloor=new BlockPos(4,0,6);
         h.setBlock(ore,Blocks.IRON_ORE);
         h.setBlock(chestAt,Blocks.CHEST);
+        if (named) {
+            h.setBlock(nearest,Blocks.CHEST);
+            NewOwnerWoodTests.label(h,chestAt,"Blue Crate");
+        }
         h.setBlock(protectedFloor,Blocks.POLISHED_ANDESITE);
         var chest=(Container)h.getBlockEntity(chestAt);
         chest.setItem(0,new ItemStack(Items.OAK_PLANKS,8));
         var owner=NewOwnerWoodTests.player(h,"Mr"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,9));
-        String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore", "{items={{item='raw_iron',count=1}}}");
+        String message=named ? "Mine one raw iron and put it in the chest labeled Blue Crate." : "Mine one raw iron";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
+            "{items={{item='raw_iron',count=1}},destination='" + (named ? "Blue Crate" : "") + "'}");
         String name=WayfolkTests.spawn(h,new BlockPos(4,1,6),policy);
         var folk=Folks.get(name);
         var personal=new ItemStack(Items.RAW_IRON,2);personal.setHoverName(Component.literal("Keep personal raw iron"));
@@ -59,14 +75,14 @@ public class MiningApproachTests {
             h.assertTrue(!standsOn(excluded,target),"the calculated detour still stands on the ore");
             var chestPos=h.absolutePos(chestAt);
             var floorPos=h.absolutePos(protectedFloor);
-            WayfolkTests.lua(name,"storage.register('metals',{x="+chestPos.getX()+",y="+chestPos.getY()+",z="+chestPos.getZ()+"});"+
+            WayfolkTests.lua(name,(named ? "" : "storage.register('metals',{x="+chestPos.getX()+",y="+chestPos.getY()+",z="+chestPos.getZ()+"});")+
                 "memory.set('settlement',{schema=1,roads={},buildings={existing={footprint={x0="+floorPos.getX()+",x1="+floorPos.getX()+
                 ",z0="+floorPos.getZ()+",z1="+floorPos.getZ()+"}}}});"+
                 "local clock=wallClock()+5000;memory.set('fixture_clock',clock);memory.set('request_sequence',34);"+
                 "memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+
                 "',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=clock,retryClockTick=tick+100000,"+
                 "outputs={{item='oak_planks',count=8,delivered=0}}}})");
-            ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Mine one raw iron",actor);
+            ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),message,actor);
             sent[0]=true;
         });
         h.onEachTick(()->{
@@ -87,7 +103,9 @@ public class MiningApproachTests {
             h.assertTrue(WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status=='done' or false").equals("true"),
                 "private iron goal unfinished");
             h.assertTrue(detoured[0]&&reachedEast[0]&&reload[0]&&WayfolkTests.reloaded(h,folk,generation),"actual detour, east stance or reload missing");
-            h.assertTrue(chest.countItem(Items.RAW_IRON)==1 && chest.countItem(Items.OAK_PLANKS)==8,"fresh delivery or reserved chest contents changed");
+            int sentElsewhere=named ? WayfolkTests.stored(h,nearest,Items.RAW_IRON) : 0;
+            h.assertTrue(chest.countItem(Items.RAW_IRON)==1 && chest.countItem(Items.OAK_PLANKS)==8 && sentElsewhere==0,
+                "selected chest got "+chest.countItem(Items.RAW_IRON)+" raw iron; the nearer unrelated chest got "+sentElsewhere);
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,personal)).mapToInt(ItemStack::getCount).sum()==2
                 && WayfolkTests.count(name,Items.RAW_IRON)==4,"original plain or named raw iron changed");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&s.getDamageValue()==1),"single observed tool use missing");
@@ -97,11 +115,11 @@ public class MiningApproachTests {
                 local other,r=table.unpack(memory.get('requests'))
                 local a=r.discovery
                 return r.id==35 and r.autoDiscover and r.item=='raw_iron' and r.count==1
-                  and r.source.text=='Mine one raw iron' and r.original.raw_iron==2
+                  and r.source.text=='%s' and r.original.raw_iron==2
                   and r.minedBlocks==1 and r.yield.raw_iron==1 and r.stored.raw_iron==1
                   and a.returned and a.step.cut==nil and memory.get('__transfer')==nil
                   and other.retryClock==memory.get('fixture_clock') and other.outputs[1].delivered==0
-                """).equals("true"),"goal, custody or other request clock changed");
+                """.formatted(message)).equals("true"),"goal, custody or other request clock changed");
             h.assertTrue(WayfolkTests.lua(name,"return memory.get('requests')[2].recipient").equals(actor),"private recipient changed");
             var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
             var saved = signals.getAsJsonArray("requests").get(1).getAsJsonObject();
@@ -112,6 +130,13 @@ public class MiningApproachTests {
                 && discovery.getAsJsonObject("step").get("breaks").getAsInt() == 1
                 && discovery.getAsJsonObject("travel").getAsJsonObject("edges").size() > 0,
                 "typed observation lost the actual mined receipt or confirmed route");
+            if (named) {
+                var p=saved.getAsJsonObject("destinations").getAsJsonObject("raw_iron");
+                var at=h.absolutePos(chestAt);
+                h.assertTrue(saved.has("requestedDestination") && saved.get("requestedDestination").getAsString().equals("Blue Crate")
+                    && p.get("x").getAsInt()==at.getX() && p.get("y").getAsInt()==at.getY() && p.get("z").getAsInt()==at.getZ(),
+                    "the exact destination is missing from the typed receipt");
+            }
             System.out.println("PASS companion private iron detour, actual reload, exact fresh break and storage, protected floor and old stock retained");
             Folks.despawn(h.getLevel().getServer(),name);
         });

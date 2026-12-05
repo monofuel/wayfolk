@@ -231,8 +231,7 @@ proc decodeCall(skill: RemoteSkill, values: seq[RemoteArgument]): SkillCall =
   result = SkillCall(skill: skill, arguments: values)
   case skill
   of rsWood, rsCraft, rsMine:
-    if (skill in {rsWood, rsCraft} and argc notin [2, 3]) or
-        (skill == rsMine and argc != 2):
+    if argc notin [2, 3]:
       raise newException(ValueError, "expected item or species, integer count and any supported destination")
     result.count = values[2].integer(1..MaxRequestedCount, "skill count must be an integer from 1 to " & $MaxRequestedCount)
     if skill == rsWood:
