@@ -133,7 +133,7 @@ public class NaturalIronGoalTests {
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
-            WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, "tools", destination) + """
+            WayfolkTests.lua(name, WayfolkTests.legacyChestHint(h, "tools", destination) + """
                 local deadline=wallClock()+2400
                 memory.set('fixture_other_deadline',deadline)
                 memory.set('request_sequence',1)

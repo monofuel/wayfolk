@@ -191,7 +191,7 @@ public class PastureRequestTests {
             BlockPos supply=h.absolutePos(source);
             h.assertTrue(h.getLevel().hasChunkAt(supply),"fixture ingredient chest is not loaded");
             if(craft) {
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #storage.chests('wood')==0 and #(memory.get('shared_storage') or {})==0")),
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #((memory.get('storage') or {}).wood or {})==0 and #(memory.get('shared_storage') or {})==0")),
                     "the pasture recipe depended on chest registration");
                 BlockPos table=h.absolutePos(new BlockPos(1,1,4));
                 WayfolkTests.lua(name,"memory.set('crafting_table',{x="+table.getX()+",y="+table.getY()+",z="+table.getZ()+"})");

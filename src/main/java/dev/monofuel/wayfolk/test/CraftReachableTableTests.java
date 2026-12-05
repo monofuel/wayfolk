@@ -107,7 +107,7 @@ public class CraftReachableTableTests {
         }
         h.runAfterDelay(3, () -> {
             var edge = h.absolutePos(new BlockPos(12, 8, 8));
-            String setup = WayfolkTests.chestRegistration(h, "tools", delivery) + """
+            String setup = WayfolkTests.legacyChestHint(h, "tools", delivery) + """
                 local t={x=%d,y=%d,z=%d,item='crafting_table'}
                 local s=settlement.get()
                 s.buildings.workshop={id='workshop',state='complete',observed=true,furniture={t},

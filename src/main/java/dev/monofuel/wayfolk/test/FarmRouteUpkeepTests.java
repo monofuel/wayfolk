@@ -131,7 +131,7 @@ public class FarmRouteUpkeepTests {
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s -> ItemStack.isSameItemSameTags(s, retained)), "named personal item moved");
             h.assertTrue(ItemStack.matches(folk.getInventory().getItem(0), namedSeeds), "farm work spent named seeds");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
-                return #storage.chests('food')==0 and #(memory.get('shared_storage') or {})==0 and memory.get('__transfer')==nil
+                return #((memory.get('storage') or {}).food or {})==0 and #(memory.get('shared_storage') or {})==0 and memory.get('__transfer')==nil
                 """)), "wheat delivery required remembered storage or left a transfer pending");
             System.out.println("PASS no stock survey travel; returned from distant storage to replant, then stocked two fresh wheat.");
             WayfolkTests.despawn(h, name);

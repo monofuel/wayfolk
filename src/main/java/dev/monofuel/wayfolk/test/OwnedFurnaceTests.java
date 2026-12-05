@@ -54,8 +54,8 @@ public class OwnedFurnaceTests {
         server.getPlayerList().placeNewPlayer(new FolkConnection(),visitor);
         Vec3 at=h.absoluteVec(new Vec3(4.5,1,5.5));visitor.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
         BlockPos o=h.absolutePos(BlockPos.ZERO),f=h.absolutePos(oven);
-        String setup=WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"wood",wood)+
-            WayfolkTests.chestRegistration(h,"stone",stone)+WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+
+        String setup=WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"wood",wood)+
+            WayfolkTests.legacyChestHint(h,"stone",stone)+WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"tools",tools)+
             "memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
             "memory.set('furnace',"+point(f)+");memory.set('metal_batch',{furnace="+point(f)+",input='raw_iron',output='iron_ingot',remaining=0,inputRemaining=0,fuelRemaining=0,collected=8});"+
             "local due=tick+100000;memory.set('requests',{{id=900,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wallClock()+5000,recipient='00000000-0000-0000-0000-000000000043',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});return true";

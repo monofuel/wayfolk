@@ -103,10 +103,10 @@ public final class FurnishingReceiptBoundaryTests {
             + "entrance=" + abs(h, new BlockPos(13, 1, 10)) + ",furniture={{x=" + (ox + 9) + ",y=" + (oy + 1) + ",z=" + (oz + 9) + ",item='chest'},"
             + "{x=" + (ox + 11) + ",y=" + (oy + 1) + ",z=" + (oz + 9) + ",item='chest'}}}\n"
             + "memory.set('settlement',v)\n"
-            + WayfolkTests.chestRegistration(h, "wood", WOOD)
+            + WayfolkTests.legacyChestHint(h, "wood", WOOD)
             // A registered Stone & Building chest that a human removed: unreadable, nearest to the bot.
-            + (missingSource ? WayfolkTests.chestRegistration(h, "stone", MISSING) : "")
-            + WayfolkTests.chestRegistration(h, "stone", STONE)
+            + (missingSource ? WayfolkTests.legacyChestHint(h, "stone", MISSING) : "")
+            + WayfolkTests.legacyChestHint(h, "stone", STONE)
             + "memory.set('storage_labeled',true)\n"
             + "memory.set('requests',{" + requests + "})\n";
     }

@@ -1,4 +1,4 @@
-## Registered farm/homestead executors with controlled crop/container reads.
+## Farm/homestead executors with controlled crop and loaded-container reads.
 ## This is conservation/dispatch evidence; real walking is checked separately.
 import std/[os, osproc, strutils], bridge, policy
 
@@ -42,7 +42,8 @@ end
 memory.set('requests',{{id=99,kind='mine_ore',status='blocked',actor='other-owner',recipient='other-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={},retryAt=100000}})
 memory.set('farm',{x0=0,x1=1,z0=0,z1=0,floorY=63})
 memory.set('settlement',{schema=1,buildings={home={footprint={x0=0,x1=5,z0=0,z1=5}}},roads={}})
-chest={x=2,y=64,z=0};storage.register('food',chest)
+chest={x=2,y=64,z=0}
+storage.loadedDestinations=function() return {chest} end
 harvested,planted,stored=0,0,0;room=false;empty=false;done=false
 local function carry(item,delta)
  for _,s in ipairs(inventory) do if s.item==item then s.count=s.count+delta;return end end
@@ -50,12 +51,20 @@ local function carry(item,delta)
 end
 local crops={[0]='wheat',[1]='wheat'}
 inspectBlock=function(x,y,z)
- if x==2 then
-  local rows=stockRows or {};if not room then for i=1,27 do rows[i]={slot=i-1,item='wheat',count=64} end end
+ if x==2 or fallbackChest and x==fallbackChest.x then
+  local rows=stockRows or {};if not room then for i=1,27 do rows[i]={slot=i-1,item='wheat',count=64,maxCount=64,custom=false} end end
   return {block='chest',containerSlots=27,items=rows}
  end
  if y==63 then return {block='farmland'} end
  return {block=(empty and x==1 and planted==0) and 'air' or crops[x],age=7,maxAge=7}
+end
+regionBlocks=function(x0,y0,z0,x1,y1,z1)
+ local observed={}
+ for x=x0,x1 do for y=y0,y1 do for z=z0,z1 do
+   local block=(inspectBlock(x,y,z) or {}).block
+   if block and block~='air' then observed[#observed+1]={x=x,y=y,z=z,block=block} end
+ end end end
+ return observed
 end
 approachContainer=function() return true end
 goTo=function() return true end
@@ -64,6 +73,11 @@ lookingAt=function() me.look={face=1};return true end
 toHotbar=function() return 1 end;selectSlot=function() end
 collectDrops=function() end
 interactBlock=function(action,x,y,z,args)
+ if action=='placeOrdinaryBlock' then
+  assert(args.placement.item=='wheat_seeds' and args.placement.slot==1 and inspectBlock(x,y,z).block=='air')
+  crops[x]='wheat';carry('wheat_seeds',-1);planted=planted+1
+  return {block='wheat'}
+ end
  if action=='transfer' then
   assert(args.direction=='deposit' and args.item=='wheat')
   local moved=room and math.min(args.count,countItem('^wheat$')) or 0
@@ -117,7 +131,7 @@ of "named-output", "named-only", "unknown-output", "split-output", "changed-outp
   of "unknown-output":discard lua("inspectInventory=function() return nil,'inventory unavailable' end")
   of "split-output":discard lua("inv[#inv+1]={slot=6,item='wheat',count=3,custom=false}")
   of "changed-output":discard lua("changeSource=true")
-  of "fallback-output":discard lua("storage.register('food',{x=3,y=64,z=0});approachContainer=function(x) return x~=2 end")
+  of "fallback-output":discard lua("fallbackChest={x=3,y=64,z=0};storage.loadedDestinations=function() return {chest,fallbackChest} end;approachContainer=function(x) return x~=2 end")
   else:discard
 else:discard
 if scenario.startsWith("menu-"):

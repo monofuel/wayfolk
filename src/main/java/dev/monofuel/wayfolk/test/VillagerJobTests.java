@@ -76,7 +76,7 @@ public class VillagerJobTests {
         BlockPos p=h.absolutePos(new BlockPos(11,1,3));trader.setPos(p.getX()+.5,p.getY(),p.getZ()+.5);trader.setNoAi(true);
         trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.TOOLSMITH));h.getLevel().addFreshEntity(trader);
         BlockPos t=h.absolutePos(new BlockPos(2,1,6)),m=h.absolutePos(new BlockPos(4,1,7));
-        String registration=loaded?"":"storage.register('tools',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});storage.register('metals',{x="+m.getX()+",y="+m.getY()+",z="+m.getZ()+"});";
+        String registration=loaded?"":StorageMemoryFixture.hint("tools", t) + StorageMemoryFixture.hint("metals", m);
         String policy=WayfolkTests.normalPolicy("wait")+"\njobs.register('trade',function() local s=memory.get('__job').plan.trade;local goal=s and s.goal or trading.upkeepGoal(tools.upkeepNeeds());assert(goal,'no actual useful spare need');memory.set('trade_goal',goal);return upkeep.run('trade_supplies') end);"
             +"function update() if not memory.get('fixture_ready') then return end;if not memory.get('setup') then memory.set('setup',true);"+registration
             +"memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='clock',count=1,ingredientReserve={emerald=2}}}}});end;"
@@ -104,7 +104,7 @@ public class VillagerJobTests {
             if(loaded) {
                 var other=(ChestBlockEntity)h.getBlockEntity(otherPos);
                 h.assertTrue(ItemStack.matches(other.getItem(0),otherCash)&&other.getItem(1).isEmpty(),"refund or payment changed another loaded chest");
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #storage.chests('tools')==0 and #storage.chests('metals')==0")),
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #((memory.get('storage') or {}).tools or {})==0 and #((memory.get('storage') or {}).metals or {})==0")),
                     "ordinary trade recreated chest registrations");
                 other.clearContent();tools.clearContent();metals.clearContent();
             }
@@ -131,7 +131,7 @@ public class VillagerJobTests {
         BlockPos storage=h.absolutePos(new BlockPos(2,1,6));
         String policy="jobs.register('priority_fixture',function() memory.set('priority_ran',true);return true end);jobs.shouldInterrupt=function(kind) return memory.get('priority_requested') and kind=='trade' end;"
             +"function update() if not memory.get('fixture_ready') then return end;if not memory.get('setup') then memory.set('setup',true);"
-            +"storage.register('metals',{x="+storage.getX()+",y="+storage.getY()+",z="+storage.getZ()+"});"
+            +StorageMemoryFixture.hint("metals", storage)
             +"memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}});end;"
             +"if tasks.interrupted() then jobs.suspend();memory.set('priority_requested',nil);jobs.start('priority_fixture',{id='urgent'}) end;"
             +"if not memory.get('done') and not memory.get('failure') and not tasks.current() then jobs.start('trade',{id='settlement-supply',item='emerald',count=2,maxCosts={wheat=20},budget={wheat=40}});if not memory.get('original_trade_id') then memory.set('original_trade_id',memory.get('__job').id) end end;tasks.step() end;"

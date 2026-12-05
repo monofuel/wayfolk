@@ -39,7 +39,7 @@ memory.set('sugar_cane_patch',{cells=cells})
 memory.set('sugar_cane_harvest',{schema=1,cells=cells,cursor=2,expected=scenario=='custom-only' and 2 or 3,stored=0,beforeHave=scenario=='custom-only' and 0 or 4,phase='storing'})
 memory.set('sugar_cane_last_loss',{unrecovered=5});memory.set('sugar_cane_unrecovered_total',5)
 memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}})
-storage.register('food',{x=1,y=64,z=0})
+storage.loadedDestinations=function() return {{x=1,y=64,z=0}} end
 inspectInventory=function()
  if scenario=='missing-meta' then return nil,'fixture unreadable inventory' end
  local rows={};for _,s in ipairs(inv) do
@@ -49,7 +49,7 @@ inspectInventory=function()
  return {items=rows}
 end
 inspectBlock=function(x,y,z)
- if x==1 then return {block='chest',containerSlots=27,items={{slot=0,item='sugar_cane',count=stored}}} end
+ if x==1 then return {block='chest',containerSlots=27,items={{slot=0,item='sugar_cane',count=stored,maxCount=64,custom=false}}} end
  return {block=y==64 and 'sugar_cane' or 'air'}
 end
 approachContainer=function() return true end

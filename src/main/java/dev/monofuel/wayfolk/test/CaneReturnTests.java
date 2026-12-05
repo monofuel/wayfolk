@@ -69,7 +69,7 @@ public class CaneReturnTests {
         folk.getInventory().setItem(2,new ItemStack(Items.RAW_IRON,4));
         Vec3 at=Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(1,1,4)));folk.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
         String setup="memory.set('sugar_cane_patch',{state='planted',cells={"+String.join(",", roots)+"}});"
-            +"storage.register('food',"+pos(h.absolutePos(foodPos))+");memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});"
+            +StorageMemoryFixture.hint("food", pos(h.absolutePos(foodPos))) + "memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});"
             +"memory.set('sugar_cane_last_loss',{expected=5,stored=0,unrecovered=5});memory.set('sugar_cane_unrecovered_total',5);memory.set('r81_init',true);";
         String code="""
             jobs.register('r81_cane',function()

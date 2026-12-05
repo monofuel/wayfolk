@@ -239,8 +239,8 @@ public final class RoadNetworkTests {
         var server = h.getLevel().getServer();
         h.runAfterDelay(3, () -> WayfolkTests.lua(name, "memory.set('house',{x0=" + origin.getX() + ",x1=" + (origin.getX() + 6) + ",z0=" + origin.getZ() + ",z1=" + (origin.getZ() + 6)
             + ",floorY=" + origin.getY() + ",wood='oak',door='east'}); " + network
-            + WayfolkTests.chestRegistration(h, "wood", wood) + WayfolkTests.chestRegistration(h, "stone", stone) + WayfolkTests.chestRegistration(h, "food", food)
-            + WayfolkTests.chestRegistration(h, "tools", tools) + WayfolkTests.chestRegistration(h, "metals", metals)
+            + WayfolkTests.legacyChestHint(h, "wood", wood) + WayfolkTests.legacyChestHint(h, "stone", stone) + WayfolkTests.legacyChestHint(h, "food", food)
+            + WayfolkTests.legacyChestHint(h, "tools", tools) + WayfolkTests.legacyChestHint(h, "metals", metals)
             + "memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); memory.set('job','homestead'); jobs.start('homestead')"));
         h.runAfterDelay(6, () -> server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(), "tell " + name + " " + MESSAGE));
         return name;

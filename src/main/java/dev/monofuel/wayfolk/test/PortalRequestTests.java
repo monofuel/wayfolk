@@ -371,7 +371,7 @@ public class PortalRequestTests {
             h.assertTrue(ItemStack.matches(folk.getInventory().getItem(1),customDirt)&&ItemStack.matches(folk.getInventory().getItem(3),customTool)&&ItemStack.matches(folk.getInventory().getItem(4),worn),"custom or last-use ignition spare changed");
             if(remote&&!restocked) {
                 h.assertTrue(ItemStack.matches(stock.getItem(1),worn),"last-use ignition tool was withdrawn");
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #storage.chests('stone')==0 and #storage.chests('tools')==0")),
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #((memory.get('storage') or {}).stone or {})==0 and #((memory.get('storage') or {}).tools or {})==0")),
                     "the unlabeled supplies depended on chest registration");
             }
             int ordinaryObsidian=0,usableTool=0;

@@ -52,8 +52,8 @@ public class ResourceWorkSegmentTests {
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
             var w=h.absolutePos(woodPos);var m=h.absolutePos(metalsPos);var b=h.absolutePos(buildingPos);var t=h.absolutePos(tablePos);
-            WayfolkTests.lua(name,"storage.register('wood',{x="+w.getX()+",y="+w.getY()+",z="+w.getZ()+"});storage.register('metals',{x="+m.getX()+",y="+m.getY()+",z="+m.getZ()+"});memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});"+
-                "storage.register('stone',{x="+b.getX()+",y="+b.getY()+",z="+b.getZ()+"});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
+            WayfolkTests.lua(name,StorageMemoryFixture.hint("wood", w) + StorageMemoryFixture.hint("metals", m) + "memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});"+
+                StorageMemoryFixture.hint("stone", b) + "memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Mine one diamond",actor);sent[0]=true;
         });
         h.onEachTick(()->{

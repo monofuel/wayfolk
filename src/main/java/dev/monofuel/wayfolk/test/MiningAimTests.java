@@ -82,7 +82,7 @@ public class MiningAimTests {
         player.teleportTo(h.getLevel(),entrance.x,entrance.y,entrance.z,0,0);
         boolean[] reloaded={false},finished={false},finalReload={false};int[] generation={0},finalGeneration={0};long start=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"tools",tools));
             player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+
                 " ["+(diamond?"Isolated diamond-mining rehearsal":"Isolated mining aiming rehearsal")+"] Mine four "+(diamond?"diamonds":"raw iron")+" here and put the collected ore in shared storage.");
         });

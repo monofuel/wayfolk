@@ -81,7 +81,7 @@ public final class FarmExpansionTests {
         StringBuilder nodes = new StringBuilder();
         for (int x = 2; x <= 6; x++) nodes.append(nodes.length() == 0 ? "" : ";").append(X + x).append(',').append(Y).append(',').append(Z + 7).append(",oak_slab");
         return "if not memory.get('fixture') then\n"
-            + (loadedSeeds ? "" : "storage.register('food',{x=" + chest.getX() + ",y=" + chest.getY() + ",z=" + chest.getZ() + "})\n")
+            + (loadedSeeds ? "" : StorageMemoryFixture.hint("food", chest) + "\n")
             + "memory.set('farm',{x0=" + (X + 7) + ",x1=" + (X + 9) + ",z0=" + (Z + 6) + ",z1=" + (Z + 8) + ",floorY=" + Y + "})\n"
             + "local v=settlement.get()\n"
             + "v.buildings.shed={id='shed',purpose='storage shed',state='existing',footprint={x0=" + (X + 7) + ",x1=" + (X + 11)
@@ -263,7 +263,7 @@ public final class FarmExpansionTests {
                 h.assertTrue(source.getItem(0).is(Items.WHEAT_SEEDS) && source.getItem(0).getCount() == 4
                     && ItemStack.matches(source.getItem(1), namedSeeds)
                     && Folks.get(name[0]).getInventory().items.stream().anyMatch(stack -> ItemStack.matches(stack, namedSeeds))
-                    && "true".equals(lua(name[0], "return #storage.chests('food')==0 and #(memory.get('shared_storage') or {})==0")),
+                    && "true".equals(lua(name[0], "return #((memory.get('storage') or {}).food or {})==0 and #(memory.get('shared_storage') or {})==0")),
                     "ordinary seed withdrawal or named seed custody changed");
                 seeds -= 2;
             }
@@ -298,7 +298,7 @@ public final class FarmExpansionTests {
             Folks.get(name[0]).getInventory().add(new ItemStack(Items.WOODEN_HOE));
             Folks.get(name[0]).getInventory().add(new ItemStack(Items.TORCH,8));
             h.runAfterDelay(2,()->{
-                String result=lua(name[0],initialize+"storage.register('stone',{x="+stone.getX()+",y="+stone.getY()+",z="+stone.getZ()+"}); "
+                String result=lua(name[0],initialize+StorageMemoryFixture.hint("stone", stone) + " "
                     +"decide=function(key) captured=key; return true end; jobs.register('homestead',function() local ok,reason=expandFarm(); if not ok then memory.set('failure',reason); return false end; memory.set('job',nil); memory.set('done',true); return true end); memory.set('mode','idle'); memory.set('job','homestead')");
                 h.assertTrue(!result.startsWith("error:"),result);
             });

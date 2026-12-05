@@ -81,7 +81,7 @@ public class CharcoalCustodyTests {
 
         var f=h.absolutePos(oven);
         h.runAfterDelay(3,()->{
-            String state=WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"metals",metals)+"""
+            String state=WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"metals",metals)+"""
                 memory.set('house',{wood='oak'})
                 memory.set('furnace',{x=%d,y=%d,z=%d})
                 memory.set('stock_targets',{fuel=2})

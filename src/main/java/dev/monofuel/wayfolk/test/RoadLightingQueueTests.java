@@ -151,10 +151,10 @@ public final class RoadLightingQueueTests {
               outputs={{item='%s',count=%d,delivered=0,ingredientReserve={%s}}}}})
             """.formatted(protectedFences ? "oak_fence" : "lantern", protectedFences ? 2 : 6,
                 protectedFences ? "stick=2" : "torch=6") : "";
-        String setup = WayfolkTests.chestRegistration(h, "wood", wood)
-            + WayfolkTests.chestRegistration(h, "stone", stone)
-            + WayfolkTests.chestRegistration(h, "metals", metals)
-            + WayfolkTests.chestRegistration(h, "food", food)
+        String setup = WayfolkTests.legacyChestHint(h, "wood", wood)
+            + WayfolkTests.legacyChestHint(h, "stone", stone)
+            + WayfolkTests.legacyChestHint(h, "metals", metals)
+            + WayfolkTests.legacyChestHint(h, "food", food)
             + """
             memory.set('house',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d,wood='oak',door='east'})
             memory.set('farm',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d})

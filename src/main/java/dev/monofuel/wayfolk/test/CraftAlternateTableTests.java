@@ -88,7 +88,7 @@ public class CraftAlternateTableTests {
         var bot = Folks.get(name);
         bot.getInventory().setItem(0, new ItemStack(Items.OAK_PLANKS, 2));
         h.runAfterDelay(3, () -> {
-            String setup = WayfolkTests.chestRegistration(h, "wood", wood) + """
+            String setup = WayfolkTests.legacyChestHint(h, "wood", wood) + """
                 memory.set('crafting_table',{x=%d,y=%d,z=%d})
                 local due=tick+20000
                 memory.set('request_sequence',910)

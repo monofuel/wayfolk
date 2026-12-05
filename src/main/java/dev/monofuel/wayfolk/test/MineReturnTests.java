@@ -81,7 +81,7 @@ public class MineReturnTests {
         String[] originalBeforeCraft={null};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"tools",tools)+WayfolkTests.chestRegistration(h,"stone",buildingSupplies));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"tools",tools)+WayfolkTests.legacyChestHint(h,"stone",buildingSupplies));
             if(legacy) {
                 // Explicit fixture setup of an old retained accepted request,
                 // not a new human instruction or manufactured traversal history.

@@ -243,8 +243,8 @@ public class OrdinaryCraftSupplyTests {
                 local r=memory.get('requests')[1];local o=r.outputs[1];local d=o.destination
                 return r.recipient=='%s' and r.source.text=='%s' and o.item=='shears'
                   and o.count==2 and o.delivered==2 and d.x==%d and d.y==%d and d.z==%d
-                  and #(memory.get('shared_storage') or {})==0 and #storage.chests('metals')==0
-                  and memory.get('__transfer')==nil
+                  and #(memory.get('shared_storage') or {})==0 and #((memory.get('storage') or {}).metals or {})==0
+                  and memory.get('__transfer')==nil and storage.register==nil and storage.chests==nil
                 """.formatted(recipient, message, target.getX(), target.getY(), target.getZ()))),
                 "exact private delivery receipt, conversation or storage setup changed");
             var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
@@ -447,7 +447,7 @@ public class OrdinaryCraftSupplyTests {
                 local r=memory.get('requests')[1];local c=r.chestPlan.cells
                 return r.recipient=='%s' and r.count==2 and r.target.x==%s and r.target.z==%s
                   and r.chestConsumed==2 and r.chestFetched==2 and #c==2 and c[1].placed and c[2].placed
-                  and #storage.chests('stone')==0 and memory.get('__transfer')==nil
+                  and #((memory.get('storage') or {}).stone or {})==0 and memory.get('__transfer')==nil
                 """.formatted(recipient, at.x, at.z))), "placement quantity, original position or recipient changed");
             var a = chestPosition(name, 1);
             var b = chestPosition(name, 2);

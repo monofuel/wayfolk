@@ -76,7 +76,7 @@ public class FarmCapacityTests {
         String policy="""
             jobs.register('r79_farm',function(payload)
             if not memory.get('r79_init') then
-              storage.register('food',{x=%d,y=%d,z=%d})
+              memory.set('storage',{food={{x=%d,y=%d,z=%d}}})
               memory.set('farm',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d})
               memory.set('requests',{{id=99,kind='mine_ore',status='parked',actor='other-owner',recipient='other-owner',item='raw_iron',count=4,yield={raw_iron=4},stored={}}})
               memory.set('r79_phase','blocked');memory.set('r79_init',true)

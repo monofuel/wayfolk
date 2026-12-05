@@ -58,7 +58,7 @@ public class LoadedUpkeepStockTests {
                 && stock.getItem(1).is(Items.COBBLESTONE) && stock.getItem(1).getCount() == 8
                 && WayfolkTests.count(name, Items.COBBLESTONE) == 0, "stocked stone prompted travel, withdrawal or mining");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
-                return #storage.chests('stone')==0 and #(memory.get('shared_storage') or {})==0
+                return #((memory.get('storage') or {}).stone or {})==0 and #(memory.get('shared_storage') or {})==0
                   and memory.get('surface_stone_batch')==nil and memory.get('surface_stone_mined')==nil
                 """)), "the stocked chore registered a chest or committed a quarry");
             WayfolkTests.despawn(h, name);

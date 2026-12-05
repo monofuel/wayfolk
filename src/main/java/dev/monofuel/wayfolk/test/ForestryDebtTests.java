@@ -59,7 +59,7 @@ public final class ForestryDebtTests {
         var folk = Folks.get(name);
         folk.getInventory().setItem(0, namedCarried.copy());
         h.runAfterDelay(3, () -> {
-            String setup = WayfolkTests.chestRegistration(h, "wood", wood)
+            String setup = WayfolkTests.legacyChestHint(h, "wood", wood)
                 + "memory.set('planted_trees',{" + owed(h.absolutePos(first)) + "," + owed(h.absolutePos(second)) + "});"
                 + "jobs.start('forestry_debt_fixture')";
             h.assertTrue(!WayfolkTests.lua(name, setup).startsWith("error:"), "forestry fixture could not start");

@@ -179,7 +179,7 @@ public class WayfolkTests {
         String message="Please build a "+(kind.equals("storage")?"storage building":kind)+(material==null?"":" out of "+material)+" here";
         h.startSequence().thenExecuteAfter(3,()->{
             lua(name,"memory.set('house',{x0="+origin.getX()+",x1="+(origin.getX()+6)+",z0="+origin.getZ()+",z1="+(origin.getZ()+6)+",floorY="+origin.getY()+",wood='oak',door='east'}); "
-                +chestRegistration(h,"wood",wood)+chestRegistration(h,"stone",stone)+chestRegistration(h,"food",food)+chestRegistration(h,"tools",tools)+chestRegistration(h,"metals",metals)
+                +legacyChestHint(h,"wood",wood)+legacyChestHint(h,"stone",stone)+legacyChestHint(h,"food",food)+legacyChestHint(h,"tools",tools)+legacyChestHint(h,"metals",metals)
                 +"memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); "+(productionModel ? "" : "memory.set('job','homestead'); jobs.start('homestead')"));
         }).thenExecuteAfter(3,()->server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" "+(productionModel?"[Isolated rehearsal] ":"")+message))
           .thenWaitUntil(()->h.assertTrue("true".equals(lua(name,"local r=memory.get('requests'); if r and r[1] and r[1].target then return true end; for _,c in ipairs(memory.get('pending_chats') or {}) do if c.observed then return true end end; return false")),"speaker position not captured"))
@@ -406,7 +406,7 @@ public class WayfolkTests {
                 server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" stop please");
             }).thenWaitUntil(()->h.assertTrue("stay".equals(lua(name,"memory.get('mode')")) && "nil".equals(lua(name,"tasks.current()")),"normal stop did not cancel movement"))
             .thenExecute(()->{
-                lua(name,chestRegistration(h,"wood",woodAt)+chestRegistration(h,"stone",stoneAt)+"memory.set('test_intent','craft_items')");
+                lua(name,legacyChestHint(h,"wood",woodAt)+legacyChestHint(h,"stone",stoneAt)+"memory.set('test_intent','craft_items')");
                 server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" please craft one chest");
             }).thenWaitUntil(()->h.assertTrue("done".equals(lua(name,"local r=memory.get('requests'); return r and r[1] and r[1].status")),"a newly accepted request stayed frozen behind the waiting mode"))
             .thenExecute(()->{
@@ -439,8 +439,8 @@ public class WayfolkTests {
         String name=spawn(h,new BlockPos(6,1,5),normalPolicy("storage_capacity"));
         h.startSequence().thenExecuteAfter(2,()->lua(name,
             "memory.set('house',{x0="+(o.getX()+1)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+1)+",z1="+(o.getZ()+12)+",floorY="+o.getY()+",wood='oak',door='west'}); "
-            +chestRegistration(h,"metals",fullAt)+chestRegistration(h,"metals",remoteAt)
-            +chestRegistration(h,"wood",woodAt)+chestRegistration(h,"stone",new BlockPos(9,1,3))+chestRegistration(h,"tools",new BlockPos(9,1,5))+chestRegistration(h,"food",new BlockPos(9,1,7))
+            +legacyChestHint(h,"metals",fullAt)+legacyChestHint(h,"metals",remoteAt)
+            +legacyChestHint(h,"wood",woodAt)+legacyChestHint(h,"stone",new BlockPos(9,1,3))+legacyChestHint(h,"tools",new BlockPos(9,1,5))+legacyChestHint(h,"food",new BlockPos(9,1,7))
             +"memory.set('crafting_table',{x="+(o.getX()+7)+",y="+(o.getY()+1)+",z="+(o.getZ()+5)+"}); "
             +"memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); memory.set('job','homestead'); "
             +"decide=function(key,instructions,options) if key:match('^homestead_plan:') then local choice=options.storage_capacity and 'storage_capacity' or next(options); "
@@ -481,7 +481,7 @@ public class WayfolkTests {
         h.setBlock(7,1,5,Blocks.CRAFTING_TABLE);
         BlockPos o=h.absolutePos(BlockPos.ZERO);
         String setup="if not memory.get('capacity_fixture_ready') then memory.set('house',{x0="+(o.getX()+1)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+1)+",z1="+(o.getZ()+12)+",floorY="+o.getY()+",wood='oak',door='west'}); "
-            +chestRegistration(h,"metals",new BlockPos(5,1,3))+chestRegistration(h,"wood",new BlockPos(9,1,9))
+            +legacyChestHint(h,"metals",new BlockPos(5,1,3))+legacyChestHint(h,"wood",new BlockPos(9,1,9))
             +"memory.set('crafting_table',{x="+(o.getX()+7)+",y="+(o.getY()+1)+",z="+(o.getZ()+5)+"}); memory.set('capacity_fixture_ready',true); end; "
             +"local ok,reason=storage.put('metals','^iron_ingot$',8); if not ok then memory.set('failure',reason or 'capacity expansion failed'); return false end; assert(storage.expand('metals')); assert(assert(storage.loadedIngredients()).iron_ingot.count==8); assert(storage.pendingCategory()==nil); return true";
         String name=spawn(h,new BlockPos(6,1,5),jobPolicy("expand_storage",setup));
@@ -526,7 +526,7 @@ public class WayfolkTests {
         ((Container)h.getBlockEntity(new BlockPos(9,1,9))).setItem(0,new ItemStack(Items.OAK_LOG,2));
         BlockPos o=h.absolutePos(BlockPos.ZERO);
         String body="memory.set('house',{x0="+(o.getX()+1)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+1)+",z1="+(o.getZ()+12)+",floorY="+o.getY()+",wood='oak',door='west'}); "
-            +chestRegistration(h,"metals",new BlockPos(5,1,6))+chestRegistration(h,"wood",new BlockPos(9,1,9))
+            +legacyChestHint(h,"metals",new BlockPos(5,1,6))+legacyChestHint(h,"wood",new BlockPos(9,1,9))
             +"local ok,reason=storage.put('metals','^iron_ingot$',1); assert(not ok and reason:find('no safe storage space',1,true),tostring(reason)); return true";
         String name=spawn(h,new BlockPos(6,1,6),jobPolicy("blocked_capacity",body));
         Folks.get(name).getInventory().add(new ItemStack(Items.IRON_INGOT));
@@ -553,7 +553,7 @@ public class WayfolkTests {
         wood.setItem(0,new ItemStack(Items.OAK_LOG,2)); wood.setItem(1,new ItemStack(Items.OAK_SIGN));
         BlockPos o=h.absolutePos(BlockPos.ZERO);
         String body="if not memory.get('inbox_fixture') then memory.set('house',{x0="+(o.getX()+1)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+1)+",z1="+(o.getZ()+12)+",floorY="+o.getY()+",wood='oak',door='west'}); "
-            +chestRegistration(h,"inbox",new BlockPos(5,1,3))+chestRegistration(h,"wood",new BlockPos(9,1,9))
+            +legacyChestHint(h,"inbox",new BlockPos(5,1,3))+legacyChestHint(h,"wood",new BlockPos(9,1,9))
             +"memory.set('inbox_fixture',true); end; local seen=assert(storage.inboxState()); assert(seen.known==0 and seen.unknown==27*64); assert(storage.pendingCategory()=='inbox'); local ok,reason=storage.expand(storage.pendingCategory()); if not ok then memory.set('failure',reason); return false end; assert(storage.inboxState()); assert(storage.pendingCategory()==nil); return true";
         String name=spawn(h,new BlockPos(6,1,5),jobPolicy("inbox_capacity",body));
         h.succeedWhen(()->{
@@ -756,9 +756,9 @@ public class WayfolkTests {
         return count;
     }
 
-    static String chestRegistration(GameTestHelper h, String category, BlockPos pos) {
+    static String legacyChestHint(GameTestHelper h, String category, BlockPos pos) {
         BlockPos at = h.absolutePos(pos);
-        return "storage.register('" + category + "', {x=" + at.getX() + ",y=" + at.getY() + ",z=" + at.getZ() + "})\n";
+        return StorageMemoryFixture.hint(category, at);
     }
 
     private static net.minecraft.world.level.block.entity.SignBlockEntity chestSign(GameTestHelper h, BlockPos chest) {
@@ -784,7 +784,7 @@ public class WayfolkTests {
         h.setBlock(4, 1, 5, Blocks.TORCH);
         h.setBlock(10, 1, 5, Blocks.CHEST);
         BlockPos at = h.absolutePos(new BlockPos(5,0,5));
-        String body = chestRegistration(h, "food", new BlockPos(10,1,5))
+        String body = legacyChestHint(h, "food", new BlockPos(10,1,5))
             + "local crop=assert(inspectBlock(" + at.getX() + "," + (at.getY()+1) + "," + at.getZ() + ")); assert(crop.age==7,'fixture crop missing or not mature: '..tostring(crop.block)..' age '..tostring(crop.age))\n"
             + "assert(maintainFarm({x0=" + at.getX() + ",x1=" + (at.getX()+2) + ",z0=" + at.getZ()
             + ",z1=" + at.getZ() + ",floorY=" + at.getY() + "}))";
@@ -827,7 +827,7 @@ public class WayfolkTests {
         h.setBlock(5,1,2,Blocks.CHEST);
         BlockPos farm=h.absolutePos(new BlockPos(9,0,5));
         String body="if not memory.get('irrigated_fixture') then "
-            +chestRegistration(h,"food",new BlockPos(5,1,2))
+            +legacyChestHint(h,"food",new BlockPos(5,1,2))
             +"memory.set('house',{x0="+(farm.getX()-7)+",x1="+(farm.getX()-2)+",z0="+(farm.getZ()-4)+",z1="+(farm.getZ()+6)+",floorY="+farm.getY()+",wood='oak',door='west'}); "
             +"memory.set('farm',{x0="+farm.getX()+",x1="+(farm.getX()+2)+",z0="+farm.getZ()+",z1="+(farm.getZ()+2)+",floorY="+farm.getY()+"}); memory.set('irrigated_fixture',true); end; "
             +"local ok,reason=maintainFarm(memory.get('farm')); if not ok then memory.set('failure',reason); return false end; return true";
@@ -948,7 +948,7 @@ public class WayfolkTests {
         wood.setItem(0, new ItemStack(Items.OAK_LOG,16));
         wood.setItem(1, new ItemStack(Items.STICK,20));
         BlockPos furnace = h.absolutePos(new BlockPos(7,1,5));
-        String body = chestRegistration(h,"wood",new BlockPos(4,1,5)) + chestRegistration(h,"stone",new BlockPos(10,1,5))
+        String body = legacyChestHint(h,"wood",new BlockPos(4,1,5)) + legacyChestHint(h,"stone",new BlockPos(10,1,5))
             + "memory.set('furnace',{x=" + furnace.getX() + ",y=" + furnace.getY() + ",z=" + furnace.getZ() + "})\n"
             + "assert(makeTorches(16)); assert(storage.put('stone','^torch$',16))";
         String name = spawn(h, new BlockPos(6,1,6), jobPolicy("torches",body));
@@ -972,8 +972,8 @@ public class WayfolkTests {
         ((Container) h.getBlockEntity(new BlockPos(4,1,5))).setItem(0,new ItemStack(Items.STICK,6));
         ((Container) h.getBlockEntity(new BlockPos(10,1,5))).setItem(0,new ItemStack(Items.STONE_AXE));
         ((Container) h.getBlockEntity(new BlockPos(7,1,3))).setItem(0,new ItemStack(Items.IRON_INGOT,2));
-        String body = chestRegistration(h,"wood",new BlockPos(4,1,5))
-            + chestRegistration(h,"tools",new BlockPos(10,1,5)) + chestRegistration(h,"metals",new BlockPos(7,1,3))
+        String body = legacyChestHint(h,"wood",new BlockPos(4,1,5))
+            + legacyChestHint(h,"tools",new BlockPos(10,1,5)) + legacyChestHint(h,"metals",new BlockPos(7,1,3))
             + "assert(ensureTool('axe')); assert(ensureTool('hoe'))";
         String name = spawn(h,new BlockPos(6,1,6),jobPolicy("tools",body));
         h.succeedWhen(() -> {
@@ -996,8 +996,8 @@ public class WayfolkTests {
         String name = spawn(h,new BlockPos(6,1,6),"");
         h.startSequence()
             .thenExecuteAfter(2, () -> {
-                lua(name, chestRegistration(h,"wood",new BlockPos(4,1,5))
-                    + chestRegistration(h,"stone",new BlockPos(10,1,5)) + chestRegistration(h,"metals",new BlockPos(7,1,3))
+                lua(name, legacyChestHint(h,"wood",new BlockPos(4,1,5))
+                    + legacyChestHint(h,"stone",new BlockPos(10,1,5)) + legacyChestHint(h,"metals",new BlockPos(7,1,3))
                     + "jobs.register('homestead',function(payload,progress) local n=progress.n or 0; while true do n=n+1; memory.set('background_steps',n); jobs.checkpoint({phase='working',n=n}); waitTicks(20) end end)\n"
                     + "decide=function(key) captured=key; return true end; memory.set('mode','idle'); memory.set('job','homestead')");
             })
@@ -1029,7 +1029,7 @@ public class WayfolkTests {
         wood.setItem(0,new ItemStack(Items.OAK_LOG,16));
         wood.setItem(1,new ItemStack(Items.STICK,20));
         BlockPos furnace = h.absolutePos(new BlockPos(7,1,5));
-        String body = chestRegistration(h,"wood",new BlockPos(4,1,5)) + chestRegistration(h,"stone",new BlockPos(10,1,5))
+        String body = legacyChestHint(h,"wood",new BlockPos(4,1,5)) + legacyChestHint(h,"stone",new BlockPos(10,1,5))
             + "memory.set('furnace',{x=" + furnace.getX() + ",y=" + furnace.getY() + ",z=" + furnace.getZ() + "})\n"
             + "assert(makeTorches(16)); assert(storage.put('stone','^torch$',16))";
         String name = spawn(h,new BlockPos(6,1,6),jobPolicy("torches",body));
@@ -1061,9 +1061,7 @@ public class WayfolkTests {
         for (int i = 0; i < categories.length; i++) {
             BlockPos pos = new BlockPos(3 + 2 * i, 1, 3);
             h.setBlock(pos, Blocks.CHEST);
-            setup.append("storage.register('").append(categories[i]).append("', {x=")
-                .append(h.absolutePos(pos).getX()).append(",y=").append(h.absolutePos(pos).getY())
-                .append(",z=").append(h.absolutePos(pos).getZ()).append("})\n");
+            setup.append(legacyChestHint(h, categories[i], pos));
         }
         String name = spawn(h, new BlockPos(4, 1, 6), taskPolicy(setup + "assert(storage.sortInventory())"));
         var inventory = Folks.get(name).getInventory();
@@ -1509,7 +1507,7 @@ public class WayfolkTests {
         wood.setItem(0,new ItemStack(Items.OAK_LOG,64));
         String name = spawn(h,start,jobPolicy("settlement",
             "memory.set('house',{x0="+base.getX()+",x1="+(base.getX()+4)+",z0="+base.getZ()+",z1="+(base.getZ()+4)+",floorY="+base.getY()+",wood='oak',door='west'})\n"
-            + "storage.register('wood',{x="+(base.getX()+2)+",y="+(base.getY()+1)+",z="+(base.getZ()+2)+"})\n"
+            + StorageMemoryFixture.hint("wood", new BlockPos((base.getX()+2), (base.getY()+1), (base.getZ()+2))) + "\n"
             + "local entry,reason=settlement.reserve('workshop','communal workshop',housePlan("+(base.getX()+8)+","+(base.getZ()+8)+","+(base.getX()+12)+","+(base.getZ()+12)+","+base.getY()+",'oak','east'))\n"
             + "if not entry then memory.set('failure',reason); return false end\nlocal ok,reason=settlement.work('workshop'); if not ok then memory.set('failure',tostring(reason)..' at '..me.x..','..me.y..','..me.z); return false end; return true"));
         FolkPlayer folk = Folks.get(name);
@@ -1650,7 +1648,7 @@ public class WayfolkTests {
         h.setBlock(2,1,6,Blocks.CHEST);
         ((Container)h.getBlockEntity(new BlockPos(2,1,6))).setItem(0,new ItemStack(Items.STONE_AXE));
         BlockPos o=h.absolutePos(new BlockPos(0,0,0));
-        String body=chestRegistration(h,"tools",new BlockPos(2,1,6))+"memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+",floorY="+o.getY()+",wood='oak',door='east'}); local value=settlement.get(); value.buildings.workshop={id='workshop',purpose='workshop',state='existing',footprint={x0="+(o.getX()+10)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+"},entrance={x="+(o.getX()+9)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}}\n"
+        String body=legacyChestHint(h,"tools",new BlockPos(2,1,6))+"memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+",floorY="+o.getY()+",wood='oak',door='east'}); local value=settlement.get(); value.buildings.workshop={id='workshop',purpose='workshop',state='existing',footprint={x0="+(o.getX()+10)+",x1="+(o.getX()+12)+",z0="+(o.getZ()+2)+",z1="+(o.getZ()+4)+"},entrance={x="+(o.getX()+9)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}}\n"
             +"local a,b=value.buildings.home.entrance,value.buildings.workshop.entrance; local id='home:workshop:'..a.x..','..a.y..','..a.z..':'..b.x..','..b.y..','..b.z; local nodes={}; for x="+(o.getX()+4)+","+(o.getX()+8)+" do nodes[#nodes+1]=string.format('%d,%d,%d',x,"+(o.getY()+1)+","+(o.getZ()+3)+") end; value.roads[id]={id=id,source=a,target=b,destination='workshop',block='oak_planks',surface='boardwalk',state='complete',progress=5,route=table.concat(nodes,';')}; memory.set('settlement',value)\n"
             +"settlement.recessRoads(); local ok,reason=settlement.buildRoad('workshop'); if not ok then memory.set('failure',reason); return false end; return true";
         String name=spawn(h,new BlockPos(3,1,3),jobPolicy("renovate",body));
@@ -1863,7 +1861,7 @@ public class WayfolkTests {
         var chest=(net.minecraft.world.level.block.entity.ChestBlockEntity)h.getBlockEntity(new BlockPos(5,1,3));
         chest.setItem(0,new ItemStack(Items.RAW_IRON,8)); chest.setItem(1,new ItemStack(Items.COAL));
         BlockPos o=h.absolutePos(new BlockPos(0,0,0));
-        String body="memory.set('house',{wood='oak'}); memory.set('furnace',{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+4)+"}); storage.register('metals',{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); local ok,reason=smeltSuppliedMetals(); if not ok then memory.set('failure',reason); return false end; return true";
+        String body="memory.set('house',{wood='oak'}); memory.set('furnace',{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+4)+"}); " + StorageMemoryFixture.hint("metals", new BlockPos((o.getX()+5), (o.getY()+1), (o.getZ()+3))) + " local ok,reason=smeltSuppliedMetals(); if not ok then memory.set('failure',reason); return false end; return true";
         String name=spawn(h,new BlockPos(5,1,4),jobPolicy("metals",body));
         boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
         h.succeedWhen(()->{
@@ -1888,7 +1886,7 @@ public class WayfolkTests {
         furnace.setItem(1,new ItemStack(Items.COAL));
         var data=furnace.saveWithFullMetadata(); data.putShort("BurnTime",(short)2000); furnace.load(data);
         BlockPos o=h.absolutePos(new BlockPos(0,0,0));
-        String body="memory.set('house',{wood='oak'}); memory.set('furnace',{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+4)+"}); storage.register('metals',{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); local ok,reason=smeltSuppliedMetals(); if not ok then memory.set('failure',reason); return false end; return true";
+        String body="memory.set('house',{wood='oak'}); memory.set('furnace',{x="+(o.getX()+6)+",y="+(o.getY()+1)+",z="+(o.getZ()+4)+"}); " + StorageMemoryFixture.hint("metals", new BlockPos((o.getX()+5), (o.getY()+1), (o.getZ()+3))) + " local ok,reason=smeltSuppliedMetals(); if not ok then memory.set('failure',reason); return false end; return true";
         String name=spawn(h,new BlockPos(5,1,4),jobPolicy("loaded_fuel",body));
         Folks.get(name).getInventory().add(new ItemStack(Items.OAK_PLANKS,6));
         h.succeedWhen(()->{
@@ -1918,7 +1916,7 @@ public class WayfolkTests {
         chest.setItem(0,new ItemStack(Items.RAW_IRON,8)); chest.setItem(1,new ItemStack(Items.COAL));
         BlockPos furnace=h.absolutePos(new BlockPos(6,1,4));
         String body="if not memory.get('cold_metal_ready') then memory.set('house',{wood='oak'}); "
-            +chestRegistration(h,"metals",new BlockPos(5,1,3))
+            +legacyChestHint(h,"metals",new BlockPos(5,1,3))
             +"memory.set('furnace',{x="+furnace.getX()+",y="+furnace.getY()+",z="+furnace.getZ()+"}); "
             +"memory.set('requests',{{id=7,kind='smelt_iron',status='working',sender='monofuel',delivered=0}}); memory.set('cold_metal_ready',true); end; "
             +"local ok,reason=smeltSuppliedMetals('iron_ingot',7); if not ok then memory.set('failure',reason); return false end; return true";
@@ -2011,7 +2009,7 @@ public class WayfolkTests {
         String name=spawn(h,new BlockPos(5,1,4),"");
         java.util.Set<String> interrupted=new java.util.HashSet<>();
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"wood",new BlockPos(4,1,3))+chestRegistration(h,"stone",new BlockPos(7,1,3))
+            legacyChestHint(h,"wood",new BlockPos(4,1,3))+legacyChestHint(h,"stone",new BlockPos(7,1,3))
             +"memory.set('house',{wood='oak'}); memory.set('furnace',{x="+furnace.getX()+",y="+furnace.getY()+",z="+furnace.getZ()+"}); "
             +"memory.set('requests',{{id=7,kind='torches',status='queued',sender='monofuel',count=16,delivered=0}})"))
             .thenWaitUntil(()->{
@@ -2079,7 +2077,7 @@ public class WayfolkTests {
         BlockPos furnace=h.absolutePos(new BlockPos(6,1,4));
         String name=spawn(h,new BlockPos(5,1,4),"");
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"wood",new BlockPos(4,1,3))+chestRegistration(h,"metals",new BlockPos(8,1,3))
+            legacyChestHint(h,"wood",new BlockPos(4,1,3))+legacyChestHint(h,"metals",new BlockPos(8,1,3))
             +"memory.set('house',{wood='oak'}); local f={x="+furnace.getX()+",y="+furnace.getY()+",z="+furnace.getZ()+"}; memory.set('furnace',f); "
             +"memory.set('charcoal_batch',{furnace=f,input='oak_log',remaining=2,inputRemaining=0,fuel='stick',fuelRemaining=4}); "
             +"memory.set('requests',{{id=7,kind='smelt_iron',status='queued',sender='monofuel',delivered=0}})"))
@@ -2189,7 +2187,7 @@ public class WayfolkTests {
         var kit=new ItemStack(Items.IRON_PICKAXE); kit.setDamageValue(73);
         Folks.get(name).getInventory().setItem(0,kit);
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"metals",new BlockPos(5,1,3))+chestRegistration(h,"wood",new BlockPos(7,1,3))+chestRegistration(h,"tools",new BlockPos(9,1,3))
+            legacyChestHint(h,"metals",new BlockPos(5,1,3))+legacyChestHint(h,"wood",new BlockPos(7,1,3))+legacyChestHint(h,"tools",new BlockPos(9,1,3))
             +"memory.set('requests',{{id=6,kind='smelt_iron',status='working',sender='monofuel',delivered=0}}); memory.set('request_sequence',6); "
             +"memory.set('capability_requests',{{sender='monofuel',text='would you kindly make me an iron pickaxe?',status='missing'}}); "
             +"decide=function(key) captured=key; return true end; on_chat(42,'monofuel','would you kindly make me an iron pickaxe?'); on_decision(captured,'task'); on_decision(captured,'craft_iron_pickaxe')"))
@@ -2248,7 +2246,7 @@ public class WayfolkTests {
         var own=new ItemStack(Items.IRON_HOE); own.setDamageValue(45); own.setHoverName(net.minecraft.network.chat.Component.literal("Working hoe"));
         Folks.get(name).getInventory().setItem(0,own);
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"metals",metalsAt)+chestRegistration(h,"wood",woodAt)+chestRegistration(h,"tools",toolsAt)
+            legacyChestHint(h,"metals",metalsAt)+legacyChestHint(h,"wood",woodAt)+legacyChestHint(h,"tools",toolsAt)
             +craftRequest("please make two iron hoes","{item='iron_hoe',count=2}")))
             .thenWaitUntil(()->h.assertTrue("done".equals(lua(name,"memory.get('requests')[1].status")),"ordinary hoes not delivered"))
             .thenExecute(()->{
@@ -2270,7 +2268,7 @@ public class WayfolkTests {
         String name=spawn(h,new BlockPos(5,1,4),"");
         Folks.get(name).getInventory().setItem(0,new ItemStack(Items.TORCH,4));
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"metals",metalsAt)+chestRegistration(h,"wood",woodAt)+chestRegistration(h,"stone",stoneAt)
+            legacyChestHint(h,"metals",metalsAt)+legacyChestHint(h,"wood",woodAt)+legacyChestHint(h,"stone",stoneAt)
             +craftRequest("please craft eight torches","{item='torch',count=8}")))
             .thenWaitUntil(()->h.assertTrue("done".equals(lua(name,"memory.get('requests')[1].status")),"ordinary torches were not crafted and delivered"))
             .thenExecute(()->{
@@ -2314,8 +2312,8 @@ public class WayfolkTests {
         Folks.get(name).getInventory().setItem(0,new ItemStack(Items.STONE_HOE));
         h.startSequence().thenExecuteAfter(2,()->lua(name,
             "memory.set('house',{x0="+(o.getX()+1)+",x1="+(o.getX()+7)+",z0="+(o.getZ()+1)+",z1="+(o.getZ()+7)+",floorY="+o.getY()+",wood='oak'}); "
-            +chestRegistration(h,"food",suppliesAt)+chestRegistration(h,"wood",new BlockPos(3,1,5))+chestRegistration(h,"stone",new BlockPos(5,1,3))
-            +chestRegistration(h,"tools",new BlockPos(5,1,5))+chestRegistration(h,"metals",new BlockPos(3,1,7))+chestRegistration(h,"inbox",new BlockPos(5,1,7))
+            +legacyChestHint(h,"food",suppliesAt)+legacyChestHint(h,"wood",new BlockPos(3,1,5))+legacyChestHint(h,"stone",new BlockPos(5,1,3))
+            +legacyChestHint(h,"tools",new BlockPos(5,1,5))+legacyChestHint(h,"metals",new BlockPos(3,1,7))+legacyChestHint(h,"inbox",new BlockPos(5,1,7))
             +"memory.set('farm',{x0="+(o.getX()+9)+",x1="+(o.getX()+11)+",z0="+(o.getZ()+3)+",z1="+(o.getZ()+5)+",floorY="+o.getY()+"}); "
             +"local v=settlement.get(); v.roads.field={id='field',destination='farm',route='"+route+"',state='complete',width=2,lit=true,progress="+roadNodes.size()+"}; memory.set('settlement',v); "
             +"memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); memory.set('job','homestead'); "
@@ -2356,7 +2354,7 @@ public class WayfolkTests {
         Folks.get(name).getInventory().setItem(0,kit);
         Folks.get(name).getInventory().setItem(1,new ItemStack(Items.TORCH,4));
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"metals",metalsAt)+chestRegistration(h,"tools",toolsAt)
+            legacyChestHint(h,"metals",metalsAt)+legacyChestHint(h,"tools",toolsAt)
             +"memory.set('capability_requests',{{sender='monofuel',text='could you make me a compass and a clock?',status='missing'}}); "
             +craftRequest("could you make me a compass and a clock?","{item='compass',count=1},{item='clock',count=1}")))
             .thenWaitUntil(()->h.assertTrue("blocked".equals(lua(name,"memory.get('requests')[1].status")),"missing ingots did not block the request"))
@@ -2411,7 +2409,7 @@ public class WayfolkTests {
         shared.setItem(4,new ItemStack(Items.EGG)); shared.setItem(5,new ItemStack(Items.WHEAT,3));
         String name=spawn(h,new BlockPos(5,1,4),"");
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"inbox",inboxAt)
+            legacyChestHint(h,"inbox",inboxAt)
             +craftRequest("please bake a cake","{item='cake',count=1}")))
             .thenWaitUntil(()->h.assertTrue("done".equals(lua(name,"memory.get('requests')[1].status")),"cake request did not finish"))
             .thenExecute(()->{
@@ -2473,7 +2471,7 @@ public class WayfolkTests {
         String name=spawn(h,new BlockPos(5,1,4),"");
         boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"metals",new BlockPos(5,1,3))
+            legacyChestHint(h,"metals",new BlockPos(5,1,3))
             +"memory.set('house',{wood='oak'}); memory.set('furnace',{x="+furnace.getX()+",y="+furnace.getY()+",z="+furnace.getZ()+"}); "
             +"decide=function(key) captured=key; return true end; on_chat(42,'monofuel','would you kindly smelt the iron'); on_decision(captured,'task'); on_decision(captured,'smelt_iron')"))
             .thenWaitUntil(()->{
@@ -2503,7 +2501,7 @@ public class WayfolkTests {
         Folks.get(name).getInventory().add(new ItemStack(Items.RAW_IRON,8));
         boolean[] requested={false},unblocked={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"metals",new BlockPos(5,1,3))
+            legacyChestHint(h,"metals",new BlockPos(5,1,3))
             +"memory.set('house',{wood='oak'}); memory.set('furnace',{x="+furnace.getX()+",y="+furnace.getY()+",z="+furnace.getZ()+"}); "
             +"decide=function(key) captured=key; return true end; on_chat(42,'monofuel','smelt the iron'); on_decision(captured,'task'); on_decision(captured,'smelt_iron')"))
             .thenWaitUntil(()->{
@@ -2759,7 +2757,7 @@ public class WayfolkTests {
         chest.setItem(0,new ItemStack(Items.OAK_LOG,64));
         BlockPos p=h.absolutePos(new BlockPos(2,1,2));
         String name=spawn(h,new BlockPos(8,1,8),taskPolicy(
-            "storage.register('wood',{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"})\n"
+            StorageMemoryFixture.hint("wood", p) + "\n"
             + "assert(assert(storage.loadedIngredients()).oak_log.count==64)\n"
             + "assert(not storage.fetch('wood','^cobblestone$',8))\nreturn true"));
         h.succeedWhen(() -> {
@@ -2843,7 +2841,7 @@ public class WayfolkTests {
         h.setBlock(8,1,6,Blocks.CHEST);
         h.setBlock(8,1,4,Blocks.OAK_PLANKS);
         String name=spawn(h,new BlockPos(8,2,4),taskPolicy(
-            chestRegistration(h,"food",new BlockPos(8,1,6))
+            legacyChestHint(h,"food",new BlockPos(8,1,6))
             +"local ok,reason=storage.put('food','^wheat$',4); if not ok then memory.set('failure',reason); return false end; return true"));
         Folks.get(name).getInventory().add(new ItemStack(Items.WHEAT,4));
         h.succeedWhen(()->{

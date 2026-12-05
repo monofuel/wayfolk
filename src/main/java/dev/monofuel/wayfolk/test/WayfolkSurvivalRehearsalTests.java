@@ -127,8 +127,8 @@ public class WayfolkSurvivalRehearsalTests {
         Zombie[] enemy={null};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"tools",tools)+WayfolkTests.chestRegistration(h,"inbox",gear)
-                +WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"wood",wood));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"tools",tools)+WayfolkTests.legacyChestHint(h,"inbox",gear)
+                +WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"wood",wood));
             tell(player,name,"Please put on our stored iron armor, take a healthy sword and food, and get yourself ready to handle hostile mobs.");
         });
         h.succeedWhen(()->{
@@ -277,7 +277,7 @@ public class WayfolkSurvivalRehearsalTests {
         folk.getInventory().setItem(2,new ItemStack(Items.BREAD,6));
         var player=visitor(h,"MixedMeals");
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"inbox",gear)+WayfolkTests.chestRegistration(h,"food",food));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"inbox",gear)+WayfolkTests.legacyChestHint(h,"food",food));
             tell(player,name,"Equip the armor we already have, and get your weapon and food ready for survival.");
         });
         h.succeedWhen(()->{
@@ -323,8 +323,8 @@ public class WayfolkSurvivalRehearsalTests {
         Vec3 target=Vec3.atCenterOf(h.absolutePos(gear));
         long started=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"tools",tools)+WayfolkTests.chestRegistration(h,"inbox",gear)
-                +WayfolkTests.chestRegistration(h,"food",food));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"tools",tools)+WayfolkTests.legacyChestHint(h,"inbox",gear)
+                +WayfolkTests.legacyChestHint(h,"food",food));
             if(limited) WayfolkTests.lua(name, """
                 local checkpoint=jobs.checkpoint
                 jobs.checkpoint=function(progress)
@@ -391,7 +391,7 @@ public class WayfolkSurvivalRehearsalTests {
         var player=visitor(h,"NoMealCheck");
         long[] accepted={-1};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",store));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"stone",store));
             tell(player,name,"Please craft one chest and put it in shared storage.");
         });
         h.succeedWhen(()->{
@@ -433,8 +433,8 @@ public class WayfolkSurvivalRehearsalTests {
         long[] preparationStarted={-1},preparationAccepted={-1};
         long[] preparationSentNanos={0};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"metals",metals)
-                +WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+WayfolkTests.chestRegistration(h,"inbox",gear));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"metals",metals)
+                +WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"tools",tools)+WayfolkTests.legacyChestHint(h,"inbox",gear));
             tell(player,name,"Please craft one new iron sword and two bread, and deliver the finished items to shared storage.");
         });
         h.succeedWhen(()->{
@@ -519,7 +519,7 @@ public class WayfolkSurvivalRehearsalTests {
         var player=visitor(h,"HiddenRetreatCheck");
         boolean[] spawned={false}; long[] accepted={-1};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"stone",store));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"stone",store));
             // Observe one real guard invocation, forwarding all decisions and
             // goTo calls unchanged. Idle survival_watch cannot satisfy this.
             WayfolkTests.lua(name,"""
@@ -603,7 +603,7 @@ public class WayfolkSurvivalRehearsalTests {
         player.teleportTo(h.getLevel(),observer.x,observer.y,observer.z,0,0);
         boolean[] spawned={false},statusAsked={false}; long[] accepted={-1};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"stone",store)+WayfolkTests.chestRegistration(h,"wood",supply));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"stone",store)+WayfolkTests.legacyChestHint(h,"wood",supply));
             // Forward actual threat selection and navigation unchanged; retain
             // which real entities were selected and failed physical route calls.
             WayfolkTests.lua(name,"""
@@ -710,8 +710,8 @@ public class WayfolkSurvivalRehearsalTests {
         var player=visitor(h,"BusyGearCheck");
         boolean[] swordThreat={false},breadThreat={false};
         h.runAfterDelay(100,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"metals",metals)
-                +WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"metals",metals)
+                +WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"tools",tools));
             // Instrument the real actions, without substituting decisions or results.
             WayfolkTests.lua(name,"local original=attackHostile; attackHostile=function(id) local reserved=storage.requestedOutstanding('iron_sword')>0; local result,reason=original(id); if reserved and result and result.performed then memory.set('test_reserved_sword_defense',true) end return result,reason end; local useOriginal=useHeldItem; useHeldItem=function(slot,item) local reserved=storage.requestedOutstanding('bread')>0; local result,reason=useOriginal(slot,item); if reserved and result and item=='carrot' then memory.set('test_reserved_food_recovery',true) end return result,reason end");
             tell(player,name,"Please craft one iron sword and four bread, then put the new supplies in shared storage.");
@@ -778,7 +778,7 @@ public class WayfolkSurvivalRehearsalTests {
         boolean[] reloading={false},hungry={false};
         int generation=ReloadCoordinator.generation();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"metals",metals));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"metals",metals));
             tell(player,name,"Please craft one golden carrot and put the new item in shared storage.");
         });
         h.succeedWhen(()->{
@@ -844,7 +844,7 @@ public class WayfolkSurvivalRehearsalTests {
             }
         });
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"metals",metals));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"metals",metals));
             WayfolkTests.lua(name,"""
                 local originalUse=useHeldItem
                 useHeldItem=function(slot,item)

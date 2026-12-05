@@ -230,8 +230,8 @@ public final class OwnedLifecycleTests {
         ServerPlayer owner = human(server, "wftO" + suffix), delegate = human(server, "wftD" + suffix, delegateChat);
         String[] ids = new String[2];
         h.startSequence().thenExecuteAfter(2, () -> {
-            WayfolkTests.lua(bot, WayfolkTests.chestRegistration(h, "metals", metalsAt) + WayfolkTests.chestRegistration(h, "wood", woodAt)
-                + WayfolkTests.chestRegistration(h, "stone", stoneAt) + "return ''");
+            WayfolkTests.lua(bot, WayfolkTests.legacyChestHint(h, "metals", metalsAt) + WayfolkTests.legacyChestHint(h, "wood", woodAt)
+                + WayfolkTests.legacyChestHint(h, "stone", stoneAt) + "return ''");
             h.assertTrue(run(server, "wayfolk owner " + bot + " " + owner.getGameProfile().getName()) == 1, "owner command not accepted");
         }).thenWaitUntil(() -> h.assertTrue("owner".equals(authority(bot, owner)), "owner not saved"))
         .thenExecute(() -> chat(h, bot, owner, "let " + delegate.getGameProfile().getName() + " give you tasks",

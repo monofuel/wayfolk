@@ -129,7 +129,7 @@ public class NewOwnerWoodTests {
                 return;
             }
             String state=WayfolkTests.lua(second,"local r=memory.get('requests') or {};return r[1] and r[1].status or 'none'");
-            if(variant==2 && !sealed[0] && "true".equals(WayfolkTests.lua(second,"#storage.chests('wood')==2"))) {
+            if(variant==2 && !sealed[0] && (state.equals("queued") || state.equals("working"))) {
                 for(var d:Direction.Plane.HORIZONTAL) h.setBlock(wood.relative(d),Blocks.BEDROCK);
                 h.setBlock(wood.above(),Blocks.BEDROCK);sealed[0]=true;
             }
@@ -188,7 +188,8 @@ public class NewOwnerWoodTests {
                 if(WayfolkTests.stored(h,destination,Items.OAK_LOG)!=4 || !h.getBlockState(new BlockPos(12,1,3)).is(Blocks.OAK_SAPLING) || !state.equals("done")) return;
                 h.assertTrue(WayfolkTests.stored(h,destination,Items.OAK_SAPLING)+WayfolkTests.count(second,Items.OAK_SAPLING)+1==8,"plain/named saplings were lost or duplicated");
                 h.assertTrue(((Container)h.getBlockEntity(destination)).getItem(1).hasCustomHoverName() && ((Container)h.getBlockEntity(destination)).getItem(1).getCount()==2,"named saplings were spent");
-                h.assertTrue("true".equals(WayfolkTests.lua(second,"local s=memory.get('storage');for _,c in ipairs(s.wood) do if c.x=="+h.absolutePos(personal).getX()+" or c.x=="+h.absolutePos(sideChest).getX()+" then return false end end;return #s.tools==1 and #(memory.get('shared_storage') or {})==0")),"private/elsewhere-supported storage adopted or fixture storage scopes overlapped");
+                h.assertTrue("true".equals(WayfolkTests.lua(second,"not next(memory.get('storage') or {}) and not next(memory.get('shared_storage') or {})")),
+                    "ordinary harvesting wrote legacy chest hints");
                 h.assertTrue("true".equals(WayfolkTests.lua(second,"#(memory.get('observed_farms') or {})>0")),"actual lit crop not discovered");
                 h.assertTrue("true".equals(WayfolkTests.lua(second,"for _,s in ipairs(memory.get('fixture_speech_history') or {}) do if s:find('I stored 4 logs',1,true) then return true end end;return false")),"confirmed wood completion was not spoken");
                 if(variant==1) h.assertTrue(WayfolkTests.stored(h,wood,Items.COBBLESTONE)==1728,"full original chest contents changed");

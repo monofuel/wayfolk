@@ -99,7 +99,7 @@ public class WorkshopPlankRestockTests {
                 return memory.get('plank_restock_done') and not tasks.current() and not memory.get('__transfer')
                   and r.status=='blocked' and r.retryClock==memory.get('fixture_plank_deadline')
                   and reserve.oak_log==1 and reserve.oak_planks==2 and r.outputs[1].delivered==0
-                  and #storage.chests('wood')==0 and #(memory.get('shared_storage') or {})==0
+                  and #((memory.get('storage') or {}).wood or {})==0 and #(memory.get('shared_storage') or {})==0
                 """)), "the original chore, reservation or reload did not reconcile");
             h.assertTrue(stock.getItem(1).getCount() == 3 && WayfolkTests.count(name, Items.OAK_LOG) == 1
                 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2

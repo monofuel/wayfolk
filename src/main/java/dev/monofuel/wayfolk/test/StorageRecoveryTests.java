@@ -82,7 +82,7 @@ public class StorageRecoveryTests {
     }
 
     private static String register(GameTestHelper h, String category, int x, int z) {
-        return "storage.register('" + category + "'," + abs(h, x, 1, z) + ")\n";
+        return StorageMemoryFixture.hint(category, abs(h, x, 1, z));
     }
 
     /**

@@ -68,7 +68,7 @@ public final class OrdinaryStorageSortTests {
             memory.set('requests',{{id=6,kind='craft',status='blocked',retryAt=tick+9000,
               outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={raw_iron=2}}}}})
             memory.set('sort_fixture_start',true)
-            return storage.workshopReserve('raw_iron')==2 and #storage.chests('metals')==0 and #storage.chests('food')==0
+            return storage.workshopReserve('raw_iron')==2 and #((memory.get('storage') or {}).metals or {})==0 and #((memory.get('storage') or {}).food or {})==0
             """)), "must start with exact reserves and no registrations"));
 
         int[] reload = {-1};
@@ -94,8 +94,8 @@ public final class OrdinaryStorageSortTests {
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1]
                 return r.id==6 and r.status=='blocked' and r.outputs[1].delivered==0 and
-                  storage.workshopReserve('raw_iron')==2 and #storage.chests('metals')==0 and
-                  #storage.chests('food')==0 and memory.get('__transfer')==nil
+                  storage.workshopReserve('raw_iron')==2 and #((memory.get('storage') or {}).metals or {})==0 and
+                  #((memory.get('storage') or {}).food or {})==0 and memory.get('__transfer')==nil
                 """)), "sorting altered the held request or created a registration");
             WayfolkTests.despawn(h, name);
         });

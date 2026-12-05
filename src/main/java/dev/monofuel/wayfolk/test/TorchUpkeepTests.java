@@ -112,9 +112,9 @@ public class TorchUpkeepTests {
         items.setItem(5, new ItemStack(Items.CHARCOAL));
 
         h.runAfterDelay(3, () -> {
-            var setup = (distant ? "" : WayfolkTests.chestRegistration(h, "wood", wood)
-                + WayfolkTests.chestRegistration(h, "metals", metals)
-                + WayfolkTests.chestRegistration(h, "stone", stone)) + """
+            var setup = (distant ? "" : WayfolkTests.legacyChestHint(h, "wood", wood)
+                + WayfolkTests.legacyChestHint(h, "metals", metals)
+                + WayfolkTests.legacyChestHint(h, "stone", stone)) + """
                 memory.set('stock_targets',{torches=8})
                 local due=tick+20000
                 local deadline=wallClock()+1000
@@ -163,8 +163,8 @@ public class TorchUpkeepTests {
                   and memory.get('__transfer')==nil
                 """)), "accepted request or transfer custody changed");
             if (distant) h.assertTrue("true".equals(WayfolkTests.lua(name, """
-                return #storage.chests('metals')==0 and #storage.chests('wood')==0
-                  and #storage.chests('stone')==0 and #(memory.get('shared_storage') or {})==0
+                return #((memory.get('storage') or {}).metals or {})==0 and #((memory.get('storage') or {}).wood or {})==0
+                  and #((memory.get('storage') or {}).stone or {})==0 and #(memory.get('shared_storage') or {})==0
                 """)), "torch upkeep depended on registered storage");
             System.out.println("PASS eight ordinary torches stocked with both fuels across native reload; named stock, reserves and four working torches retained");
             WayfolkTests.despawn(h, name);

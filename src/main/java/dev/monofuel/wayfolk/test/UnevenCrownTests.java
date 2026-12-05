@@ -171,7 +171,7 @@ public class UnevenCrownTests {
                 """.formatted(ownerId, ownerId))), "the accepted private goal or its receipts changed");
             if (distantDelivery) h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1]
-                return r.requestedDestination=='Log Order' and #storage.chests('wood')==0
+                return r.requestedDestination=='Log Order' and #((memory.get('storage') or {}).wood or {})==0
                   and #(memory.get('shared_storage') or {})==0
                 """)), "the requested destination or absence of chest registration changed");
             finished[0] = true;

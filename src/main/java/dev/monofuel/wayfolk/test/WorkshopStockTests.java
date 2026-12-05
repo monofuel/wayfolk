@@ -41,8 +41,8 @@ public class WorkshopStockTests {
               if tasks.current() then tasks.step() end
             end
             """);
-        h.runAfterDelay(3, () -> WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, "metals", left)
-            + WayfolkTests.chestRegistration(h, "metals", right) + """
+        h.runAfterDelay(3, () -> WayfolkTests.lua(name, WayfolkTests.legacyChestHint(h, "metals", left)
+            + WayfolkTests.legacyChestHint(h, "metals", right) + """
             memory.set('requests',{{id=99,kind='craft',status='blocked',retryAt=tick+1000,
               outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={raw_iron=3}}}}})
             jobs.start('workshop_stock')

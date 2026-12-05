@@ -138,8 +138,8 @@ public class CraftAcquisitionTests {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
             var dst=h.absolutePos(tools);var metal=h.absolutePos(metals);
             var station=h.absolutePos(table);var oven=h.absolutePos(furnacePos);String actor=owner.getUUID().toString();
-            WayfolkTests.lua(name,"storage.register('metals',{x="+metal.getX()+",y="+metal.getY()+",z="+metal.getZ()+"});"+
-                "storage.register('tools',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});"+
+            WayfolkTests.lua(name,StorageMemoryFixture.hint("metals", metal)+
+                StorageMemoryFixture.hint("tools", dst)+
                 "memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});memory.set('furnace',{x="+oven.getX()+",y="+oven.getY()+",z="+oven.getZ()+"});"+
                 "memory.set('house',{wood='oak'});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             if(missingFurnace) {

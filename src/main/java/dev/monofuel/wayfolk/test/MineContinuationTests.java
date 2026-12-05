@@ -83,7 +83,7 @@ public class MineContinuationTests {
         String[] center={null};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"tools",tools)+WayfolkTests.chestRegistration(h,"stone",stone)+WayfolkTests.chestRegistration(h,"metals",metals));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"tools",tools)+WayfolkTests.legacyChestHint(h,"stone",stone)+WayfolkTests.legacyChestHint(h,"metals",metals));
             tell(player,name,"Remember that this is our mine entrance.");
         });
         h.onEachTick(()->{

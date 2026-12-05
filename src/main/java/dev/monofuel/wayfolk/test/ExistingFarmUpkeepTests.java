@@ -125,7 +125,7 @@ public class ExistingFarmUpkeepTests {
                 "routine upkeep did not replant exactly one gap and preserve the stocked farm");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 return memory.get('job')=='homestead' and not memory.get('house')
-                  and #storage.chests('wood')==0 and #storage.chests('food')==0
+                  and #((memory.get('storage') or {}).wood or {})==0 and #((memory.get('storage') or {}).food or {})==0
                   and #(memory.get('shared_storage') or {})==0
                 """)), "routine upkeep depended on a house or chest registration");
             server.getPlayerList().remove(owner);

@@ -60,7 +60,7 @@ public class MiningDiscoveryTests {
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();var p=h.absolutePos(chestPos);
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
-            WayfolkTests.lua(name,"storage.register('metals',{x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"});memory.set('request_sequence',34);"+
+            WayfolkTests.lua(name,StorageMemoryFixture.hint("metals", p) + "memory.set('request_sequence',34);"+
                 "memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_clock',memory.get('requests')[1].retryClock)");
             if(craftTool) {
                 var t=h.absolutePos(tablePos);

@@ -73,8 +73,8 @@ public class MiningDeliveryCustodyTests {
         owner.teleportTo(h.getLevel(), entrance.x, entrance.y, entrance.z, 0, 0);
         String request = "Mine one raw iron here and put it in shared storage.";
         h.runAfterDelay(3, () -> {
-            WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, "metals", first) +
-                WayfolkTests.chestRegistration(h, "metals", fallback));
+            WayfolkTests.lua(name, WayfolkTests.legacyChestHint(h, "metals", first) +
+                WayfolkTests.legacyChestHint(h, "metals", fallback));
             server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "tell " + name + " " + request);
         });
 

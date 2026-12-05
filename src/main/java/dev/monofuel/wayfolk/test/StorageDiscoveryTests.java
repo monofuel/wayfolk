@@ -64,9 +64,9 @@ public class StorageDiscoveryTests {
         h.runAfterDelay(3, () -> {
             BlockPos a = h.absolutePos(left);
             BlockPos b = h.absolutePos(right);
-            String registration = WayfolkTests.chestRegistration(h, "food", left)
-                + WayfolkTests.chestRegistration(h, "food", right)
-                + WayfolkTests.chestRegistration(h, "food", single) + """
+            String registration = WayfolkTests.legacyChestHint(h, "food", left)
+                + WayfolkTests.legacyChestHint(h, "food", right)
+                + WayfolkTests.legacyChestHint(h, "food", single) + """
                 memory.set('storage_signs',{['%d,%d,%d']={x=%d,y=%d,z=%d},['%d,%d,%d']={x=%d,y=%d,z=%d}})
                 memory.set('stock_targets',{wheat=100})
                 jobs.start('check_stock')

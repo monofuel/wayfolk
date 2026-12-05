@@ -64,7 +64,7 @@ public class DiamondCraftAcquisitionTests {
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
             var dst=h.absolutePos(tools);var station=h.absolutePos(table);
-            WayfolkTests.lua(name,"storage.register('tools',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});"+
+            WayfolkTests.lua(name,StorageMemoryFixture.hint("tools", dst)+
                 "memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});memory.set('request_sequence',34);"+
                 "memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='clock',count=1,delivered=0,ingredientReserve={diamond=2,stick=2}}}}});memory.set('fixture_clock',memory.get('requests')[1].retryClock)");
             if(indoors) {

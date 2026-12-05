@@ -200,7 +200,7 @@ public final class OrdinaryRoadSlabsTests {
             h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests');local _,p=next(settlement.get().roads);"
                 + "return #r==2 and r[1].outputs[1].count==6 and r[1].outputs[1].delivered==0 and r[2].actor=='"
                 + owner.getUUID() + "' and r[2].recipient=='" + owner.getUUID()
-                + "' and r[2].destination=='workshop' and p.state=='complete' and p.width==2 and #storage.chests('wood')==0")),
+                + "' and r[2].destination=='workshop' and p.state=='complete' and p.width==2 and #((memory.get('storage') or {}).wood or {})==0")),
                 "road or separate reservation lost its original identity");
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);

@@ -182,7 +182,7 @@ public class UpkeepTests {
         Folks.get(name).getInventory().add(new ItemStack(Items.STONE_AXE));
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name,
-                "storage.register('wood'," + abs(h, 2, 1, 12) + "); memory.set('stock_targets',{logs=64}); "
+                StorageMemoryFixture.hint("wood", abs(h, 2, 1, 12)) + " memory.set('stock_targets',{logs=64}); "
                 + "memory.set('farm',{x0=" + (o.getX() + 14) + ",x1=" + (o.getX() + 14) + ",z0=" + (o.getZ() + 11)
                 + ",z1=" + (o.getZ() + 13) + ",floorY=" + o.getY() + "}); memory.set('chore','wood'); memory.set('go',true)"))
             .thenWaitUntil(() -> assertDoneStage(h, name,1))
@@ -248,7 +248,7 @@ public class UpkeepTests {
         });
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name,
-                "storage.register('wood'," + abs(h, 2, 1, 14) + "); memory.set('stock_targets',{logs=10}); memory.set('chore','wood'); memory.set('go',true)"))
+                StorageMemoryFixture.hint("wood", abs(h, 2, 1, 14)) + " memory.set('stock_targets',{logs=10}); memory.set('chore','wood'); memory.set('go',true)"))
             .thenWaitUntil(() -> {
                 // Storage preparation changes which tree is nearest. Trigger
                 // at the first confirmed replant, whichever safe tree it was.
@@ -413,8 +413,8 @@ public class UpkeepTests {
                 + "{x=" + (ox + 9) + ",y=" + (oy + 1) + ",z=" + (oz + 11) + ",item='torch'},"
                 + "{x=" + (ox + 10) + ",y=" + (oy + 1) + ",z=" + (oz + 9) + ",item='furnace'}}}\n"
                 + "memory.set('settlement',v)\n"
-                + "storage.register('wood'," + abs(h, 3, 1, 10) + "); storage.register('stone'," + abs(h, 11, 1, 9) + ")\n"
-                + "storage.register('tools'," + abs(h,9,1,10) + ")\n"
+                + StorageMemoryFixture.hint("wood", abs(h, 3, 1, 10)) + " " + StorageMemoryFixture.hint("stone", abs(h, 11, 1, 9)) + "\n"
+                + StorageMemoryFixture.hint("tools", abs(h,9,1,10)) + "\n"
                 + "memory.set('crafting_table'," + abs(h, 9, 1, 9) + "); memory.set('chore','maintain_buildings')\n"
                 + "memory.set('stage','baseline'); memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))
@@ -524,8 +524,8 @@ public class UpkeepTests {
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name,
                 "memory.set('house',{wood='oak'}); memory.set('furnace'," + abs(h, 6, 1, 4) + ")\n"
-                + "storage.register('wood'," + abs(h, 4, 1, 3) + "); storage.register('metals'," + abs(h, 8, 1, 3) + "); "
-                + "storage.register('stone'," + abs(h, 10, 1, 3) + "); memory.set('go',true)"))
+                + StorageMemoryFixture.hint("wood", abs(h, 4, 1, 3)) + " " + StorageMemoryFixture.hint("metals", abs(h, 8, 1, 3)) + " "
+                + StorageMemoryFixture.hint("stone", abs(h, 10, 1, 3)) + " memory.set('go',true)"))
             .thenWaitUntil(() -> {
                 if (!requested[0] && "true".equals(lua(name, "local b=memory.get('charcoal_batch'); return b~=nil and (b.inputRemaining or 0)==0 and b.remaining>0"))) {
                     requested[0] = true;
@@ -568,7 +568,7 @@ public class UpkeepTests {
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name,
                 "memory.set('house',{wood='oak'}); local f=" + abs(h, 6, 1, 4) + "; memory.set('furnace',f)\n"
-                + "storage.register('wood'," + abs(h, 4, 1, 3) + "); storage.register('metals'," + abs(h, 8, 1, 3) + ")\n"
+                + StorageMemoryFixture.hint("wood", abs(h, 4, 1, 3)) + " " + StorageMemoryFixture.hint("metals", abs(h, 8, 1, 3)) + "\n"
                 + "memory.set('metal_batch',{furnace=f,input='raw_iron',output='iron_ingot',remaining=4,inputRemaining=0,fuel='coal',fuelRemaining=1,collected=0})\n"
                 + "memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))

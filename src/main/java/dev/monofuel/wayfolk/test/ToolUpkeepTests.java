@@ -85,7 +85,7 @@ public class ToolUpkeepTests {
 
     private static String register(GameTestHelper h, String category, BlockPos pos) {
         BlockPos at = h.absolutePos(pos);
-        return "storage.register('" + category + "', {x=" + at.getX() + ",y=" + at.getY() + ",z=" + at.getZ() + "})\n";
+        return StorageMemoryFixture.hint(category, at);
     }
 
     private static ItemStack worn(Item item, int damage) {

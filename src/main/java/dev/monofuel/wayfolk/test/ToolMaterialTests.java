@@ -58,7 +58,7 @@ public class ToolMaterialTests {
         h.runAfterDelay(3,()->{
             var t=h.absolutePos(new BlockPos(7,1,10));var d=h.absolutePos(new BlockPos(10,1,5));
             if(fromChest) h.assertTrue(h.getLevel().hasChunkAt(h.absolutePos(sourcePos)),"ingredient chest is not loaded");
-            WayfolkTests.lua(name,"storage.register('tools',{x="+d.getX()+",y="+d.getY()+",z="+d.getZ()+"});memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});memory.set('requests',{{id=99,kind='craft',status='blocked',retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,actor='other-owner',recipient='other-owner',outputs={{item='chest',count=1,delivered=0,ingredientReserve={cobblestone=3,stick=2}}}}});memory.set('tool_other_clock',memory.get('requests')[1].retryClock);memory.set('tool_go',true)");
+            WayfolkTests.lua(name,StorageMemoryFixture.hint("tools", d) + "memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});memory.set('requests',{{id=99,kind='craft',status='blocked',retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,actor='other-owner',recipient='other-owner',outputs={{item='chest',count=1,delivered=0,ingredientReserve={cobblestone=3,stick=2}}}}});memory.set('tool_other_clock',memory.get('requests')[1].retryClock);memory.set('tool_go',true)");
             started[0]=true;
         });
         h.onEachTick(()->{
@@ -82,7 +82,7 @@ public class ToolMaterialTests {
             if(fromChest) {
                 h.assertTrue(ItemStack.matches(source.getItem(0),stone)&&ItemStack.matches(source.getItem(2),sticks)
                     &&source.getItem(1).isEmpty()&&source.getItem(3).isEmpty(),"exact original unlabeled ingredient debits or named stock changed");
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #storage.chests('stone')==0 and #(memory.get('shared_storage') or {})==0")),
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"return #((memory.get('storage') or {}).stone or {})==0 and #(memory.get('shared_storage') or {})==0")),
                     "ingredient acquisition relied on chest registration");
             }
             if(wood)h.assertTrue(folk.getInventory().items.stream().filter(s->s.is(Items.OAK_PLANKS)&&!s.hasCustomHoverName()).mapToInt(ItemStack::getCount).sum()==2,"wood recipe conservation changed");

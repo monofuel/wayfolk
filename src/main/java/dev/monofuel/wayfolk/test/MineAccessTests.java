@@ -127,7 +127,7 @@ public class MineAccessTests {
         Vec3 entrance=h.absoluteVec(new Vec3(3.5,1,3.5));player.teleportTo(h.getLevel(),entrance.x,entrance.y,entrance.z,0,0);
         boolean[] reloaded={false},finished={false};int[] generation={0};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"tools",tools));
             if(grownAccess) {
                 h.assertTrue("true".equals(WayfolkTests.lua(name,MiningRehearsalTests.largeRegistry(h))),"grown registry setup failed");
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local s=settlement.get();local b,r,n=0,0,0;for _ in pairs(s.buildings) do b=b+1 end;for _,v in pairs(s.roads) do r=r+1;n=n+#settlement.recordedRoadNodes(v) end;return b==9 and r==9 and n==447")),"grown synthetic protection inputs changed");

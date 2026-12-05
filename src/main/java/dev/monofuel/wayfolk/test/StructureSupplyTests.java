@@ -100,9 +100,9 @@ public class StructureSupplyTests {
         String message = "Build a three by three, two-high cobblestone pyramid here.";
         boolean[] sent = {false};
         h.runAfterDelay(3, () -> {
-            var chests = register ? WayfolkTests.chestRegistration(h, "stone", chest) : "";
-            if (stocked && register) chests += WayfolkTests.chestRegistration(h, "stone", chest.east()) +
-                WayfolkTests.chestRegistration(h, "stone", available);
+            var chests = register ? WayfolkTests.legacyChestHint(h, "stone", chest) : "";
+            if (stocked && register) chests += WayfolkTests.legacyChestHint(h, "stone", chest.east()) +
+                WayfolkTests.legacyChestHint(h, "stone", available);
             WayfolkTests.lua(name, chests + """
                 local deadline=wallClock()+2400
                 memory.set('fixture_other_deadline',deadline)

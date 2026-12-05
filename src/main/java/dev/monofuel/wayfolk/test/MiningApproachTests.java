@@ -218,7 +218,7 @@ public class MiningApproachTests {
             h.assertTrue(!standsOn(excluded,target),"the calculated detour still stands on the ore");
             var chestPos=h.absolutePos(chestAt);
             var floorPos=h.absolutePos(protectedFloor);
-            WayfolkTests.lua(name,(named ? "" : "storage.register('metals',{x="+chestPos.getX()+",y="+chestPos.getY()+",z="+chestPos.getZ()+"});")+
+            WayfolkTests.lua(name,(named ? "" : StorageMemoryFixture.hint("metals", chestPos))+
                 "memory.set('settlement',{schema=1,roads={},buildings={existing={footprint={x0="+floorPos.getX()+",x1="+floorPos.getX()+
                 ",z0="+floorPos.getZ()+",z1="+floorPos.getZ()+"}}}});"+
                 "local clock=wallClock()+5000;memory.set('fixture_clock',clock);memory.set('request_sequence',34);"+

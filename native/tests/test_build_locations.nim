@@ -93,10 +93,10 @@ proc main() =
   world.write(playerSlot(0)+PlayerLookStorageLo,0x8899aabbccddeeff'u64)
   discard lua("memory.set('__job',{kind='request',payload={id=1}})")
   request("Use this chest for wood","use_chest",true)
-  doAssert lua("#storage.chests('wood')")=="0","a retired action registered a chest"
+  doAssert lua("#((memory.get('storage') or {}).wood or {})")=="0","a retired action registered a chest"
   doAssert lua("memory.get('__job').payload.id")=="1","a retired action replaced the active building job"
   request("Is this food chest full?","designate_storage")
-  doAssert lua("#storage.chests('food')")=="0","a stock question silently authorized a chest"
+  doAssert lua("#((memory.get('storage') or {}).food or {})")=="0","a stock question silently authorized a chest"
   for text in ["Build me a house here","Build us a farm here","Make me a cozy cabin here"]:
     request(text,if "farm" in text:"build_farm" else:"build_house")
     doAssert lua("#(memory.get('pending_chats') or {})")=="0",text & " lost its ordinary build action"

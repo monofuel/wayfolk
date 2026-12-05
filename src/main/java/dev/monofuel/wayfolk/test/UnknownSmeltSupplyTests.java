@@ -102,7 +102,7 @@ public class UnknownSmeltSupplyTests {
                   and r.requestedCount==3 and r.requestedDestination=='Iron Order'
                   and r.delivered==3 and d.x==%d and d.y==%d and d.z==%d
                   and other.id==900 and other.status=='blocked' and other.yield.raw_iron==4
-                  and other.retryClock>wallClock() and #storage.chests('metals')==0
+                  and other.retryClock>wallClock() and #((memory.get('storage') or {}).metals or {})==0
                   and memory.get('metal_batch')==nil and memory.get('__transfer')==nil
                 """.formatted(recipient, recipient, message, delivery.getX(), delivery.getY(), delivery.getZ()))),
                 "the original request or unrelated mining custody changed");

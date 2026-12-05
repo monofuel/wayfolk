@@ -88,7 +88,7 @@ public final class LoadedDropOffTests {
             memory.set('requests',{{id=5,kind='craft',status='blocked',retryAt=tick+9000,
               outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={raw_iron=2}}}}})
             memory.set('drop_fixture_start',true)
-            return storage.workshopReserve('raw_iron')==2 and #storage.chests('inbox')==0
+            return storage.workshopReserve('raw_iron')==2 and #((memory.get('storage') or {}).inbox or {})==0
             """)), "must start with measured reserve and no inbox registration"));
 
         int[] reload = {-1};
@@ -120,7 +120,7 @@ public final class LoadedDropOffTests {
                 "true".equals(WayfolkTests.lua(name, """
                   local r=memory.get('requests')[1]
                   return r.id==5 and r.status=='blocked' and storage.workshopReserve('raw_iron')==2 and memory.get('drop_fixture_stock')==12 and
-                    #storage.chests('inbox')==0 and memory.get('__transfer')==nil
+                    #((memory.get('storage') or {}).inbox or {})==0 and memory.get('__transfer')==nil
                   """)), "unrelated carried reserve changed or a transfer remains active");
             WayfolkTests.despawn(h, name);
         });

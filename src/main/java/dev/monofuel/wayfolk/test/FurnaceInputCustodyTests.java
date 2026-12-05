@@ -61,7 +61,7 @@ public final class FurnaceInputCustodyTests {
         String location = "{x=%d,y=%d,z=%d}".formatted(at.getX(), at.getY(), at.getZ());
         String blockedBatch = "local b=memory.get('metal_batch');return b and b.remaining==2 and b.inputRemaining==0"
             + " and b.fuelRemaining==1 and b.collected==0 and memory.get('__transfer')==nil";
-        String setup = WayfolkTests.chestRegistration(h, "metals", metalsPos)
+        String setup = WayfolkTests.legacyChestHint(h, "metals", metalsPos)
             + "memory.set('furnace'," + location + ");"
             + (resume ? "memory.set('metal_batch',{furnace=" + location
                 + ",input='raw_iron',output='iron_ingot',remaining=2,inputRemaining=0,fuel='coal',fuelRemaining=1,collected=0});" : "")

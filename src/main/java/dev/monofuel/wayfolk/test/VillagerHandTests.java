@@ -36,7 +36,7 @@ public class VillagerHandTests {
         Shop trader=new Shop(h.getLevel());BlockPos p=h.absolutePos(new BlockPos(11,1,3));trader.setPos(p.getX()+.5,p.getY(),p.getZ()+.5);trader.setNoAi(true);
         trader.setVillagerData(trader.getVillagerData().setProfession(VillagerProfession.FARMER));h.getLevel().addFreshEntity(trader);
         BlockPos storage=h.absolutePos(new BlockPos(2,1,6));
-        String policy="function update() if not memory.get('ready') then return end;if not memory.get('setup') then memory.set('setup',true);storage.register('metals',{x="+storage.getX()+",y="+storage.getY()+",z="+storage.getZ()+"});memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}});end;"
+        String policy="function update() if not memory.get('ready') then return end;if not memory.get('setup') then memory.set('setup',true);" + StorageMemoryFixture.hint("metals", storage) + "memory.set('requests',{{id=34,kind='craft',status='blocked',recipient='other-owner',retryClock=999999,outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}});end;"
             +"if not memory.get('done') and not memory.get('failure') and not tasks.current() then jobs.start('trade',{id='full-hotbar',item='emerald',count=1,maxCosts={wheat=20},budget={wheat=20}}) end;tasks.step() end;"
             +"function on_task_done(name,ok,result) if ok then memory.set('done',true) else memory.set('failure',(memory.get('trade_status') or {}).blocker or tostring(result)) end end";
         String name=WayfolkTests.spawn(h,new BlockPos(3,1,3),policy);ItemStack[] original=new ItemStack[9];

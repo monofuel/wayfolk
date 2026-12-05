@@ -157,9 +157,9 @@ public class RequestedFarFarmTests {
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
             String setup = "memory.set('house',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d,wood='oak',door='east'});"
                 .formatted(home.getX(), home.getX() + 6, home.getZ(), home.getZ() + 6, home.getY())
-                + WayfolkTests.chestRegistration(h, "wood", wood)
-                + WayfolkTests.chestRegistration(h, "stone", stone)
-                + WayfolkTests.chestRegistration(h, "tools", tools)
+                + WayfolkTests.legacyChestHint(h, "wood", wood)
+                + WayfolkTests.legacyChestHint(h, "stone", stone)
+                + WayfolkTests.legacyChestHint(h, "tools", tools)
                 + """
                 memory.set('storage_labeled',true);memory.set('storage_label_style','wall')
                 local due=wallClock()+1800
@@ -241,7 +241,7 @@ public class RequestedFarFarmTests {
             }
             String receipt = WayfolkTests.lua(name, first + "return " + contract + """
                 and r.status=='done' and r.error==nil and not memory.get('__transfer')
-                and #storage.chests('food')==0
+                and #((memory.get('storage') or {}).food or {})==0
                 and rows[1].retryClock==memory.get('fixture_seed_deadline')
                 and rows[1].materials.wheat_seeds.needed==2 and rows[1].materials.wheat_seeds.used==0
                 """);

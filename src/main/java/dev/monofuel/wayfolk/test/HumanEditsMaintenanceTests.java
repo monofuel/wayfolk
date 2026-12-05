@@ -332,7 +332,7 @@ public class HumanEditsMaintenanceTests {
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12,
                     "{x=" + table.getX() + ",y=" + table.getY() + ",z=" + table.getZ() + ",item='crafting_table'}")
-                + "storage.register('wood'," + abs(h, 3, 1, 10) + ")\n"
+                + StorageMemoryFixture.hint("wood", abs(h, 3, 1, 10)) + "\n"
                 + "memory.set('stage','survey'); memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))
             .thenExecute(() -> {
@@ -427,7 +427,7 @@ public class HumanEditsMaintenanceTests {
         int generation = ReloadCoordinator.generation();
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12, "")
-                + "storage.register('wood'," + abs(h, 3, 1, 10) + ")\n"
+                + StorageMemoryFixture.hint("wood", abs(h, 3, 1, 10)) + "\n"
                 + "memory.set('stage','baseline');memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))
             .thenExecute(() -> {
@@ -492,7 +492,7 @@ public class HumanEditsMaintenanceTests {
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12,
                     "{x=" + (ox + 9) + ",y=" + (oy + 1) + ",z=" + (oz + 9) + ",item='crafting_table'}")
-                + "storage.register('wood'," + abs(h, 3, 1, 10) + "); memory.set('crafting_table'," + abs(h, 9, 1, 9) + ")\n"
+                + StorageMemoryFixture.hint("wood", abs(h, 3, 1, 10)) + " memory.set('crafting_table'," + abs(h, 9, 1, 9) + ")\n"
                 + "memory.set('stage','baseline'); memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))
             .thenExecute(() -> {
@@ -618,7 +618,7 @@ public class HumanEditsMaintenanceTests {
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name, building(h, "storage_shed", "storage shed", 1, 1, 5, 5, "")
                 + building(h, "workshop", "communal workshop", 9, 9, 13, 13, "")
-                + "storage.register('wood'," + abs(h, 7, 1, 14) + ")\n"
+                + StorageMemoryFixture.hint("wood", abs(h, 7, 1, 14)) + "\n"
                 + "memory.set('stage','baseline'); memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))
             .thenExecute(() -> {

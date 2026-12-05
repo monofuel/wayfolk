@@ -1061,49 +1061,6 @@ storage.dropOffCategory=nativeDropOffCategory
 
 storage.categoryFromText=nativeStorageLabelCategory
 
-function storage.register(category, chest)
-  assert(storage.labels[category], "unknown storage category")
-  local registry = memory.get("storage") or {}
-  local key = chest.x .. "," .. chest.y .. "," .. chest.z
-  local id=chest.storageId
-  if not id and not chest.block and coroutine.isyieldable() then
-    local legacy=category=="wood" and memory.get("chest")
-    local function same(c) return c and c.x==chest.x and c.y==chest.y and c.z==chest.z end
-    local function existing()
-      for _,list in pairs(registry) do for _,c in ipairs(list) do if same(c) then return c end end end
-    end
-    local previous=existing()
-    id=previous and previous.storageId
-    if not previous and not same(legacy) then
-      local view=inspectBlock(chest.x,chest.y,chest.z)
-      id=view and view.storageId
-      registry=memory.get("storage") or {}
-      if existing() then return end -- A designation arrived during the read.
-    end
-  end
-  for _, list in pairs(registry) do
-    for i = #list, 1, -1 do
-      local c = list[i]
-      if c.x .. "," .. c.y .. "," .. c.z == key then table.remove(list, i) end
-    end
-  end
-  registry[category] = registry[category] or {}
-  assert(#registry[category] < 16, "too many chests in storage category")
-  registry[category][#registry[category] + 1] = {x=chest.x,y=chest.y,z=chest.z,storageId=id}
-  memory.set("storage", registry)
-  memory.set("storage_labeled", nil)
-end
-
-function storage.chests(category)
-  local list = (memory.get("storage") or {})[category] or {}
-  if category == "wood" and #list == 0 then
-    local chest = memory.get("chest")
-    if chest then list = {chest} end
-  end
-  table.sort(list, function(a, b) return distanceTo(a.x, a.z) < distanceTo(b.x, b.z) end)
-  return list
-end
-
 function farmPlots()
   local plots={}
   local main=memory.get("farm")

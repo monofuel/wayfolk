@@ -75,10 +75,10 @@ public final class FurnaceOutputUpkeepTests {
         bot.getInventory().add(new ItemStack(Items.STONE_SHOVEL));
         bot.getInventory().add(new ItemStack(Items.WOODEN_HOE));
         var ovenAt = h.absolutePos(furnace);
-        String setup = WayfolkTests.chestRegistration(h, "wood", wood)
-            + WayfolkTests.chestRegistration(h, "stone", stone)
-            + WayfolkTests.chestRegistration(h, "metals", metals)
-            + WayfolkTests.chestRegistration(h, "food", food)
+        String setup = WayfolkTests.legacyChestHint(h, "wood", wood)
+            + WayfolkTests.legacyChestHint(h, "stone", stone)
+            + WayfolkTests.legacyChestHint(h, "metals", metals)
+            + WayfolkTests.legacyChestHint(h, "food", food)
             + """
             memory.set('storage_labeled',true);memory.set('storage_label_style','wall')
             memory.set('furnace',{x=%d,y=%d,z=%d})

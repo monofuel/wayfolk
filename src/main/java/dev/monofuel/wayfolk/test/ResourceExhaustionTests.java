@@ -48,7 +48,7 @@ public class ResourceExhaustionTests {
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
             var w=h.absolutePos(woodPos);var s=h.absolutePos(stonePos);var t=h.absolutePos(tablePos);
-            WayfolkTests.lua(name,"storage.register('wood',{x="+w.getX()+",y="+w.getY()+",z="+w.getZ()+"});storage.register('stone',{x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"});memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});"+
+            WayfolkTests.lua(name,StorageMemoryFixture.hint("wood", w) + StorageMemoryFixture.hint("stone", s) + "memory.set('crafting_table',{x="+t.getX()+",y="+t.getY()+",z="+t.getZ()+"});"+
                 "memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0,ingredientReserve={stick=2}}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Make one diamond pickaxe",actor);sent[0]=true;
         });

@@ -208,7 +208,7 @@ public class FieldStationTests {
             inventory.setItem(6, personalIron);
         }
         h.runAfterDelay(3, () -> {
-            String setup = sharedMetal ? "" : WayfolkTests.chestRegistration(h, "tools", delivery);
+            String setup = sharedMetal ? "" : WayfolkTests.legacyChestHint(h, "tools", delivery);
             if (protectedSite) {
                 var low = h.absolutePos(new BlockPos(2, 1, 4));
                 var high = h.absolutePos(new BlockPos(8, 1, 10));
@@ -364,7 +364,7 @@ public class FieldStationTests {
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                     local d=memory.get('requests')[2].outputs[1].destination
                     return d.x==%d and d.y==%d and d.z==%d
-                      and #storage.chests('tools')==0 and #storage.chests('metals')==0
+                      and #((memory.get('storage') or {}).tools or {})==0 and #((memory.get('storage') or {}).metals or {})==0
                       and #(memory.get('shared_storage') or {})==0
                     """.formatted(target.getX(), target.getY(), target.getZ()))),
                     "the exact destination or absence of storage registration changed");

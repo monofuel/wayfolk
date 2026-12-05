@@ -72,7 +72,7 @@ update=function()
  me.x=memory.get('cane_fixture_x');me.y=64;me.z=0.5;me.onGround=true
  tasks.step()
 end
-storage.register('food',{x=30,y=64,z=0})
+storage.loadedDestinations=function() return {{x=30,y=64,z=0}} end
 goTo=function(x,z,dist,timeout,groundY,targetY)
  memory.set('cane_fixture_calls',memory.get('cane_fixture_calls')+1)
  if scenario=='blocked' then return false,'ordinary path blocked' end
@@ -82,7 +82,7 @@ goTo=function(x,z,dist,timeout,groundY,targetY)
  memory.set('cane_fixture_x',x);me.x=x;me.z=z;return true
 end
 inspectBlock=function(x,y,z)
- if x==30 then return {block='chest',containerSlots=27,items={{slot=0,item='sugar_cane',count=memory.get('cane_fixture_stored')}}} end
+ if x==30 then return {block='chest',containerSlots=27,items={{slot=0,item='sugar_cane',count=memory.get('cane_fixture_stored'),maxCount=64,custom=false}}} end
  if math.abs(me.x-(x+0.5))>20 or scenario=='unknown' then return nil,'not observed' end
  if y==64 then return {block=scenario=='missing' and 'air' or 'sugar_cane'} end
  return {block='air'}

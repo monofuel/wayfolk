@@ -96,9 +96,9 @@ public final class FurnishingReuseTests {
         h.startSequence().thenExecuteAfter(3, () -> WayfolkTests.lua(name,
                 "memory.set('house',{x0=" + origin.getX() + ",x1=" + (origin.getX() + 6) + ",z0=" + origin.getZ() + ",z1=" + (origin.getZ() + 6)
                 + ",floorY=" + origin.getY() + ",wood='oak',door='east'}); "
-                + WayfolkTests.chestRegistration(h, "wood", wood) + WayfolkTests.chestRegistration(h, "stone", stone)
-                + WayfolkTests.chestRegistration(h, "food", food) + WayfolkTests.chestRegistration(h, "tools", tools)
-                + WayfolkTests.chestRegistration(h, "metals", metals)
+                + WayfolkTests.legacyChestHint(h, "wood", wood) + WayfolkTests.legacyChestHint(h, "stone", stone)
+                + WayfolkTests.legacyChestHint(h, "food", food) + WayfolkTests.legacyChestHint(h, "tools", tools)
+                + WayfolkTests.legacyChestHint(h, "metals", metals)
                 + "memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); "
                 // An ordinary pending craft order for two chests, held blocked so it neither runs nor expires here.
                 + "memory.set('requests',{{id=901,kind='craft',status='blocked',retryAt=900000000,message='craft two chests',"

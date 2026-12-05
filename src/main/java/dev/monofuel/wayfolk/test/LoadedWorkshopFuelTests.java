@@ -46,8 +46,8 @@ public class LoadedWorkshopFuelTests {
         var at = h.absolutePos(oven);
         h.runAfterDelay(3, () -> {
             h.assertTrue(h.getLevel().hasChunkAt(h.absolutePos(coal)), "fuel source is not loaded");
-            String setup = WayfolkTests.chestRegistration(h, "wood", wood)
-                + WayfolkTests.chestRegistration(h, "metals", metals) + """
+            String setup = WayfolkTests.legacyChestHint(h, "wood", wood)
+                + WayfolkTests.legacyChestHint(h, "metals", metals) + """
                 memory.set('house',{wood='oak'})
                 memory.set('furnace',{x=%d,y=%d,z=%d})
                 memory.set('stock_targets',{fuel=2})

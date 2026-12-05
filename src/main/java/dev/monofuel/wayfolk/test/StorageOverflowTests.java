@@ -178,7 +178,7 @@ public class StorageOverflowTests {
         String code = """
             jobs.register('deposit_check',function()
               local first,spare=%s,%s
-              storage.register('food',first);storage.register('food',spare)
+              memory.set('storage',{food={first,spare}})
               local approach,visits=approachContainer,{}
               approachContainer=function(x,y,z)
                 visits[#visits+1]=x==first.x and 'first' or x==spare.x and 'spare' or 'other'

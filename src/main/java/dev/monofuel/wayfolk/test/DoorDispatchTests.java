@@ -102,7 +102,7 @@ public class DoorDispatchTests {
         String[] side={"out"},lastState={""};
         StringBuilder roundTimes=new StringBuilder();
         h.runAfterDelay(3,()->{
-            String installed=WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",woodAt)+WayfolkTests.chestRegistration(h,"stone",stoneAt)
+            String installed=WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",woodAt)+WayfolkTests.legacyChestHint(h,"stone",stoneAt)
                 +"memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); "+settlement+observer);
             h.assertTrue(installed.equals("true"),"fixture observer/registration failed to install: "+installed);
             h.assertTrue(h.getBlockState(new BlockPos(5,1,8)).equals(door),"fixture lower door differs from live state");

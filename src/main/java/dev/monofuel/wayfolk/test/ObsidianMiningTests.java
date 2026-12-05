@@ -63,7 +63,7 @@ public class ObsidianMiningTests {
         boolean[] started={false},sent={false},mid={false},terminal={false};int[] generation={0},finalGeneration={0};
         Runnable dispatch=()->{
             BlockPos t=h.absolutePos(target),protectedBlock=h.absolutePos(new BlockPos(3,2,7));
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"stone",output)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"stone",output)+WayfolkTests.legacyChestHint(h,"tools",tools));
             WayfolkTests.lua(name,"memory.set('settlement',{schema=1,buildings={human={state='existing',footprint={x0="+protectedBlock.getX()+",x1="+protectedBlock.getX()+",z0="+protectedBlock.getZ()+",z1="+protectedBlock.getZ()+"}}},roads={}});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,actor='22222222-2222-2222-2222-222222222222',recipient='22222222-2222-2222-2222-222222222222',source={key='intent:other'},outputs={{item='obsidian',count=2,delivered=0}}}});memory.set('r102_other_clock',memory.get('requests')[1].retryClock)");
             String text=implicit ? "Please mine four obsidian and store the new material." : "Please mine four obsidian at "+t.getX()+", "+t.getY()+", "+t.getZ()+" and store the new material.";
             ReloadCoordinator.privateChat(name,42,"Alice",text,owner);

@@ -146,7 +146,7 @@ public final class GoalModelTests {
                 Thread.sleep(20);
                 var journal = remote && Files.exists(state) ? JsonParser.parseString(Files.readString(state)).getAsJsonObject() : null;
                 if (stage[0] == 0 && h.getTick() >= 4) {
-                    if (!remote) WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, switch (goal) {
+                    if (!remote) WayfolkTests.lua(name, WayfolkTests.legacyChestHint(h, switch (goal) {
                         case IRON -> "tools";
                         case DIAMONDS -> "metals";
                         default -> "inbox";

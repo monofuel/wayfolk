@@ -103,7 +103,7 @@ public class LoadedWorkshopFurnaceTests {
                   and f and f.x==%d and f.y==%d and f.z==%d
                   and r.status=='blocked' and r.retryClock==memory.get('fixture_furnace_deadline')
                   and r.outputs[1].count==1 and r.outputs[1].delivered==0
-                  and #storage.chests('stone')==0 and #(memory.get('shared_storage') or {})==0
+                  and #((memory.get('storage') or {}).stone or {})==0 and #(memory.get('shared_storage') or {})==0
                 """.formatted(at.getX(), at.getY(), at.getZ()))), "furnace site, reserve or original job did not reconcile");
             h.assertTrue(stock.getItem(1).getCount()==3 && WayfolkTests.count(name, Items.FURNACE)==2
                 && h.getBlockEntity(target) instanceof FurnaceBlockEntity,

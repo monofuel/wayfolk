@@ -60,7 +60,7 @@ public final class ContinuousForestryTests {
             memory.set('job','wood')
             memory.set('requests',{{id=40,kind='craft',status='blocked',retryAt=tick+9000,
               outputs={{item='chest',count=1,delivered=0,ingredientReserve={oak_log=2}}}}})
-            return storage.workshopReserve('oak_log')==2 and #storage.chests('wood')==0
+            return storage.workshopReserve('oak_log')==2 and #((memory.get('storage') or {}).wood or {})==0
             """)), "saved work setup must have an independent material reserve and no registry"));
 
         int[] reload = {-1};
@@ -84,7 +84,7 @@ public final class ContinuousForestryTests {
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1]
                 return r.id==40 and r.status=='blocked' and r.outputs[1].delivered==0 and
-                  storage.workshopReserve('oak_log')==2 and #storage.chests('wood')==0 and memory.get('__transfer')==nil
+                  storage.workshopReserve('oak_log')==2 and #((memory.get('storage') or {}).wood or {})==0 and memory.get('__transfer')==nil
                 """)), "ordinary forestry changed the independent order or required a registry");
             WayfolkTests.despawn(h, name);
         });

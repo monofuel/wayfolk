@@ -131,7 +131,7 @@ public class MiningRehearsalTests {
         int[] walkGeneration={0};
         long started=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"tools",tools));
             String registry=WayfolkTests.lua(name,largeRegistry(h));
             if(!registry.equals("true")) h.fail("synthetic settlement registry was not installed: "+registry);
             player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+
@@ -323,7 +323,7 @@ public class MiningRehearsalTests {
         int generation=ReloadCoordinator.generation();
         long started=System.nanoTime();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"metals",metal)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"tools",tools));
             if(repairArguments) {
                 int accepted=player.server.getCommands().performPrefixedCommand(player.server.createCommandSourceStack(),
                     "wayfolk owner "+name+" "+player.getGameProfile().getName());

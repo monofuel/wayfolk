@@ -85,9 +85,9 @@ public class SupplyObservationTests {
         server.getPlayerList().placeNewPlayer(new FolkConnection(),visitor);
         Vec3 at=h.absoluteVec(new Vec3(4.5,1,5.5));visitor.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
         BlockPos o=h.absolutePos(BlockPos.ZERO),f=h.absolutePos(oven);
-        String setup=WayfolkTests.chestRegistration(h,"metals",near)+
-            WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",stone)+
-            WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"tools",tools)+
+        String setup=WayfolkTests.legacyChestHint(h,"metals",near)+
+            WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"stone",stone)+
+            WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"tools",tools)+
             "memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+10)+",z0="+o.getZ()+",z1="+(o.getZ()+10)+",floorY="+o.getY()+"});"+
             "memory.set('furnace',"+point(f)+");local due=tick+100000;local wall=wallClock()+5000;"+
             "memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',item='raw_iron',count=4,yield={raw_iron=4},stored={},original={}},"+
@@ -114,7 +114,7 @@ public class SupplyObservationTests {
             if(WayfolkTests.stored(h,near,Items.IRON_INGOT)!=8) return;
             if(!WayfolkTests.lua(name,"memory.get('last_chore')=='smelt_metals' and memory.get('metal_batch')==nil and memory.get('__transfer')==nil").equals("true")) return;
             h.assertTrue(requested[0]&&ReloadCoordinator.generation()>before,"owned batch did not resume across reload");
-            h.assertTrue(WayfolkTests.lua(name,"return memory.get('r85_offered')==true and #storage.chests('metals')==1").equals("true"),
+            h.assertTrue(WayfolkTests.lua(name,"return memory.get('r85_offered')==true and #((memory.get('storage') or {}).metals or {})==1").equals("true"),
                 "unlabeled ore needed a storage registration");
             double startX=h.absoluteVec(new Vec3(5.5,1,5.5)).x;
             h.assertTrue(Math.abs(Double.parseDouble(WayfolkTests.lua(name,"memory.get('r85_start_x')"))-startX)<1,

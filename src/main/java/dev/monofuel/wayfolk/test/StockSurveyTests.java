@@ -110,8 +110,8 @@ public class StockSurveyTests {
         boolean[] started={false};
         h.onEachTick(()->{
             if (started[0] || WayfolkTests.lua(name,"tick").startsWith("error:")) return;
-            String setup=WayfolkTests.chestRegistration(h,"wood",lost)+WayfolkTests.chestRegistration(h,"wood",local)
-                +WayfolkTests.chestRegistration(h,"wood",new BlockPos(43,1,8))+"jobs.start('stock_fallback')";
+            String setup=WayfolkTests.legacyChestHint(h,"wood",lost)+WayfolkTests.legacyChestHint(h,"wood",local)
+                +WayfolkTests.legacyChestHint(h,"wood",new BlockPos(43,1,8))+"jobs.start('stock_fallback')";
             h.assertTrue(!WayfolkTests.lua(name,setup).startsWith("error:"),"stock fallback setup failed");
             h.setBlock(lost,Blocks.AIR);
             started[0]=true;

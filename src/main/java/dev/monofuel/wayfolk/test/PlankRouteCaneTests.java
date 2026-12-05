@@ -79,11 +79,11 @@ public class PlankRouteCaneTests {
             end
             """.formatted(origin.getX(), origin.getZ());
         var name = WayfolkTests.spawn(h, home, policy);
-        String setup = WayfolkTests.chestRegistration(h, "wood", logs)
-            + WayfolkTests.chestRegistration(h, "wood", planks)
-            + WayfolkTests.chestRegistration(h, "food", food)
-            + WayfolkTests.chestRegistration(h, "stone", stone)
-            + WayfolkTests.chestRegistration(h, "metals", metals)
+        String setup = WayfolkTests.legacyChestHint(h, "wood", logs)
+            + WayfolkTests.legacyChestHint(h, "wood", planks)
+            + WayfolkTests.legacyChestHint(h, "food", food)
+            + WayfolkTests.legacyChestHint(h, "stone", stone)
+            + WayfolkTests.legacyChestHint(h, "metals", metals)
             + "memory.set('storage_labeled',true);memory.set('storage_label_style','wall');memory.set('drop_off',{state='complete'});"
             + "memory.set('settlement',{schema=1,buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}});"
             + "memory.set('furnace'," + coordinates(h.absolutePos(furnace)) + ");"

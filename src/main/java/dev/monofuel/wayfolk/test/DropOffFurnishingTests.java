@@ -46,9 +46,9 @@ public final class DropOffFurnishingTests {
         input.setItem(18, new ItemStack(Items.BOOKSHELF, 2));
         input.setItem(20, new ItemStack(Items.RAW_IRON, 3));
 
-        String setup = WayfolkTests.chestRegistration(h, "inbox", dropOff)
-            + WayfolkTests.chestRegistration(h, "stone", building)
-            + WayfolkTests.chestRegistration(h, "metals", metals)
+        String setup = WayfolkTests.legacyChestHint(h, "inbox", dropOff)
+            + WayfolkTests.legacyChestHint(h, "stone", building)
+            + WayfolkTests.legacyChestHint(h, "metals", metals)
             + """
             memory.set('requests',{{id=71,kind='mine_ore',status='blocked',original={raw_iron=2}}})
             memory.set('drop_off_armed',true)

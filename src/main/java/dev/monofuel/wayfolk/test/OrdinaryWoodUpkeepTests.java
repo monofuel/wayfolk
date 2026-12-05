@@ -89,7 +89,7 @@ public final class OrdinaryWoodUpkeepTests {
             h.assertTrue(supplies.getItem(1).isEmpty() && ItemStack.matches(supplies.getItem(0), namedSeed)
                 && ItemStack.matches(bot.getInventory().getItem(1), namedLog) && bot.getInventory().getItem(0).getDamageValue() == 4
                 && WayfolkTests.count(name, Items.OAK_LOG) == 2, "the harvest, exact sapling or named stock did not conserve");
-            h.assertTrue("true".equals(WayfolkTests.lua(name, "return #storage.chests('wood')==0 and memory.get('__transfer')==nil")),
+            h.assertTrue("true".equals(WayfolkTests.lua(name, "return #((memory.get('storage') or {}).wood or {})==0 and memory.get('__transfer')==nil")),
                 "ordinary forestry depended on creating a chest registration");
             server.getPlayerList().remove(owner);
             WayfolkTests.despawn(h, name);

@@ -92,11 +92,11 @@ public class FarmSeedSurveyTests {
         var departure = bot.position();
         var first = h.absolutePos(wheat);
         var last = h.absolutePos(second);
-        String setup = WayfolkTests.chestRegistration(h,"food",food)
-            + WayfolkTests.chestRegistration(h,"food",seeds)
-            + WayfolkTests.chestRegistration(h,"wood",wood)
-            + WayfolkTests.chestRegistration(h,"stone",stone)
-            + WayfolkTests.chestRegistration(h,"metals",metals) + """
+        String setup = WayfolkTests.legacyChestHint(h,"food",food)
+            + WayfolkTests.legacyChestHint(h,"food",seeds)
+            + WayfolkTests.legacyChestHint(h,"wood",wood)
+            + WayfolkTests.legacyChestHint(h,"stone",stone)
+            + WayfolkTests.legacyChestHint(h,"metals",metals) + """
             memory.set('farm',{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d})
             memory.set('storage_labeled',true)
             memory.set('storage_label_style','wall')

@@ -77,7 +77,7 @@ public class CobblestoneRestockTests {
                 "wrong quarry quantity, restored soil or named stock");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 return memory.get('surface_stone_mined')==2 and not memory.get('surface_stone_batch')
-                  and not memory.get('__transfer') and #storage.chests('stone')==0
+                  and not memory.get('__transfer') and #((memory.get('storage') or {}).stone or {})==0
                 """)), "stone restocking retained a quarry or transfer receipt or required registration");
             int soil = 0;
             for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {

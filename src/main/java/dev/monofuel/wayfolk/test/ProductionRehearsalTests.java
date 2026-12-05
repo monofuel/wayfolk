@@ -39,7 +39,7 @@ public class ProductionRehearsalTests {
         String name=WayfolkTests.spawn(h,new BlockPos(4,1,4),production);
         boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"food",food)+WayfolkTests.chestRegistration(h,"inbox",inbox));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"food",food)+WayfolkTests.legacyChestHint(h,"inbox",inbox));
             server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" [Isolated rehearsal] Please craft two bookshelves for the library and put them in shared storage.");
         });
         h.succeedWhen(()->{
@@ -95,7 +95,7 @@ public class ProductionRehearsalTests {
         Folks.get(name).getInventory().setItem(0,own);
         long started=System.nanoTime();
         h.startSequence().thenExecuteAfter(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"stone",stone)+WayfolkTests.chestRegistration(h,"tools",tools));
+            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"wood",wood)+WayfolkTests.legacyChestHint(h,"stone",stone)+WayfolkTests.legacyChestHint(h,"tools",tools));
             WayfolkTests.lua(name,"local nativeSay=say; say=function(message,key) nativeSay(message,key); if key==memory.get('test_activity_key') then memory.set('test_activity_answer',message) end end; local nativeDecision=on_decision; on_decision=function(key,choice,details) if key:match('^chat_route:') and choice=='activity' then memory.set('test_activity_key',key:gsub('^chat_route:','intent:')) end return nativeDecision(key,choice,details) end");
             server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(),"tell "+name+" [Isolated rehearsal] Please craft a supply kit: two chests, four oak signs and two stone shovels. Put them in shared storage.");
         }).thenWaitUntil(()->h.assertTrue("1".equals(WayfolkTests.lua(name,"local r=memory.get('requests'); return r and #r")),"production kit not accepted"))
