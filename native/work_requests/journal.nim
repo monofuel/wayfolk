@@ -24,6 +24,13 @@ type
   DeliveryLedger* = enum
     dlCraftOutput, dlItemRequest, dlTimber, dlMining
 
+  JobPose* = object
+    x*, y*, z*: float64
+
+  StartingJob* = object
+    schema*: int
+    id*, kind*, phase*: string
+
 const QueueCapacity = 8
 
 proc terminalRequest(status: string): bool =
@@ -101,3 +108,11 @@ proc confirmedDeliveryTotal*(baseline: Option[int], moved: int): Option[int] =
   ## A repeated confirmation keeps the absolute count in the original receipt.
   if baseline.isSome: some(baseline.get() + moved)
   else: none(int)
+
+proc startingJob*(actor, kind: string, tick: int64): StartingJob =
+  ## Keep the checkpoint identity anchored to its original actor tick.
+  StartingJob(schema: 1, id: actor & ":" & $tick, kind: kind, phase: "starting")
+
+proc jobCanYield*(grounded, pending: bool): bool =
+  ## A pending physical effect must settle before a normal control handoff.
+  grounded and not pending

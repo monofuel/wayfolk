@@ -15,7 +15,7 @@ import
   terrain_skills/[lua_box, lua_pickup], tool_skills/lua_hotbar, trade_skills/lua_funds,
   tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
   upkeep/[lua_admission, lua_outcome],
-  work_requests/[lua_journal, lua_recovery]
+  work_requests/[lua_jobs, lua_journal, lua_recovery]
 
 proc numericId(L: PState, idx: cint): Option[float64] =
   ## Read the request identity using the Lua memory number representation.
@@ -871,6 +871,7 @@ proc registerGameSkills*(L: PState) =
   L.registerRecordedRoutes()
   L.registerRequestRecovery()
   L.registerAcceptedJournal()
+  L.registerJobCheckpoints()
   L.registerWalking()
   L.registerPassages()
   L.registerMiningSkills()

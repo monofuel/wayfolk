@@ -80,15 +80,9 @@ end
 -- first settles the previous checkpoint's owned blocks and receipts.
 function jobs.start(kind, payload)
   local resume = assert(jobs.resumers[kind], "unregistered job: " .. kind)
-  local record = jobRecord()
-  local previous = record
-  local same = record and record.kind == kind and
-    (payload and payload.id) == (record.payload and record.payload.id)
-  if not same then
-    record = {schema = 1, id = me.name .. ":" .. tick, kind = kind, payload = payload or {}, plan = payload or {},
-      phase = "starting", progress = {}, temporary = {}, excavations = {}}
-    if not previous then memory.set("__job", record) end
-  end
+  local previous = jobRecord()
+  local record,same = nativeStartJob(previous,kind,payload,me.name,tick)
+  if not previous then memory.set("__job", record) end
   task(kind, function()
     local owner = current
     if previous and not same then jobs.reconcile(previous) end
@@ -115,10 +109,7 @@ end
 function jobs.plan(plan)
   if not current or not current.job then return end
   local record = jobRecord()
-  plan.toolPreparation = plan.toolPreparation or (record.plan or {}).toolPreparation
-  plan.trade = plan.trade or (record.plan or {}).trade
-  plan.treeScaffold = plan.treeScaffold or (record.plan or {}).treeScaffold
-  record.plan = plan
+  nativeUpdateJobPlan(record,plan)
   memory.set("__job", record)
 end
 
@@ -142,13 +133,10 @@ function jobs.toolPreparation(value,write)
   local requestId=goalSkills.requestId(record)
   if requestId then
     local requests=memory.get('requests') or {}
-    for _,r in ipairs(requests) do
-      if r.id==requestId then
-        if write then r.toolPreparation=value;memory.set('requests',requests) end
-        return 'request:'..r.id,r.toolPreparation,r
-      end
-    end
-    return nil
+    local r=nativeReadAcceptedRequest(requests,requestId)
+    if not r then return nil end
+    if write then r.toolPreparation=value;memory.set('requests',requests) end
+    return 'request:'..r.id,r.toolPreparation,r
   end
   if record then
     record.plan=record.plan or {}
@@ -183,21 +171,20 @@ function jobs.checkpoint(progress)
   if not current or not current.job then return end
   local record = jobRecord()
   if not record then return end
-  if progress and not (survival and survival.active) then record.progress = progress; record.phase = progress.phase or record.phase end
-  record.position = {x = me.x, y = me.y, z = me.z}
+  nativeUpdateJobCheckpoint(record,progress,me,survival and survival.active)
   memory.set("__job", record)
   -- Don't pause during survival work.
-  if reloadRequested and not record.pending and me.onGround and not (survival and survival.active) then
+  if reloadRequested and nativeJobCanYield(record,me.onGround) and not (survival and survival.active) then
     jobs.paused = true
     coroutine.yield()
     jobs.paused = false
   end
-  if not record.pending and me.onGround and jobs.shouldInterrupt and jobs.shouldInterrupt(current.name) then
+  if jobs.shouldInterrupt and nativeJobCanYield(record,me.onGround) and jobs.shouldInterrupt(current.name) then
     current.interrupted = true
     jobs.paused = true
     coroutine.yield()
   end
-  if not record.pending and me.onGround and survival then survival.guard() end
+  if survival and nativeJobCanYield(record,me.onGround) then survival.guard() end
 end
 
 function jobs.intent(intent)
