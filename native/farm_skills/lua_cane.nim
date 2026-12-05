@@ -4,6 +4,7 @@ import
   std/options,
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
+  ../structure_skills/[building, lua_plan],
   ./cane
 
 proc caneCell(L: PState, ptrIndex: cint): CaneCell =
@@ -45,6 +46,39 @@ proc luaCaneStands(L: PState): cint {.cdecl.} =
   L.pushRecord(caneStands(L.readSparseCells(1), L.caneCell(2), actor, L.caneCells(4)))
   1
 
+proc luaCaneHarvestStands(L: PState): cint {.cdecl.} =
+  ## Use the known farm and rooted cane footprints while planning the approach.
+  let actor = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+  var
+    plots: seq[Footprint]
+    index = 1
+  while L.geti(5, index) == TTABLE:
+    plots.add L.footprint(-1)
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(caneHarvestStands(L.readSparseCells(1), L.caneCell(2), actor, L.caneCells(4), plots))
+  1
+
+proc luaCaneHarvestSurvey(L: PState): cint {.cdecl.} =
+  ## Read the root and each observed upper block from the existing game queries.
+  var
+    columns: seq[CaneColumnRead]
+    index = 1
+  while L.geti(1, index) == TTABLE:
+    let row = L.absIndex(-1)
+    var column = CaneColumnRead(root: L.caneCell(row))
+    for height in 0 .. column.blocks.high:
+      if L.geti(row, height + 1) == TSTRING:
+        column.blocks[height] = L.toString(-1)
+      L.pop()
+    columns.add column
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(caneHarvestSurvey(columns))
+  1
+
 proc luaCaneProgress(L: PState): cint {.cdecl.} =
   L.pushRecord(caneProgress(L.toString(2), L.toBool(3), L.boolField(1, "planted"),
     L.intField(1, "before").get(-1), L.toInt(4).int))
@@ -81,6 +115,8 @@ proc registerCane*(L: PState) =
   L.register("nativeCaneNeighbors", luaCaneNeighbors)
   L.register("nativeCaneSites", luaCaneSites)
   L.register("nativeCaneStands", luaCaneStands)
+  L.register("nativeCaneHarvestStands", luaCaneHarvestStands)
+  L.register("nativeCaneHarvestSurvey", luaCaneHarvestSurvey)
   L.register("nativeCaneProgress", luaCaneProgress)
   L.register("nativeCaneSupplyRead", luaCaneSupplyRead)
   L.register("nativeCanePlantingCount", luaCanePlantingCount)

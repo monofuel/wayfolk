@@ -39,6 +39,20 @@ assert(caneRead.changed and #caneRead.confirmed==0)
 assert(nativeCaneSupplyRead({{observed='sugar_cane',before=3}},true,3).changed)
 assert(nativeCanePlantingCount(2,2,1)==nil and nativeCanePlantingCount(nil,2,1)==1)
 assert(nativeCanePlantingCount(nil,2,2)==nil and nativeCanePlantingCount(2,2,0)==2)
+do
+  local survey=nativeCaneHarvestSurvey({
+    {x=0,y=64,z=0,'sugar_cane','sugar_cane','sugar_cane'},
+    {x=1,y=64,z=0,'sugar_cane','air','sugar_cane'},
+    {x=2,y=64,z=0,'air','sugar_cane'}
+  })
+  assert(survey.roots==2 and survey.upper==2 and #survey.cells==2 and survey.cells[2].x==1)
+  local blocks={['1,63,0']='stone',['-1,63,0']='grass_block',['0,63,-1']='farmland',
+    ['0,63,1']='water',['1,63,1']='stone'}
+  local root={x=0,y=64,z=0}
+  local stands=nativeCaneHarvestStands(blocks,root,{x=-.5,y=64,z=.5},
+    {root,{x=1,y=64,z=0}},{{x0=0,x1=0,z0=-1,z1=-1}})
+  assert(#stands==2 and stands[1].x==-.5 and stands[2].z==1.5)
+end
 local harvest={beforeHave=4,ordinaryFloor=2,expected=3,stored=1,unrecovered=1}
 local balance=nativeCaneBalance(harvest,5,2)
 assert(balance.remaining==1 and balance.required==3 and balance.missing==1)

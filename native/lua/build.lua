@@ -3343,26 +3343,22 @@ end
 -- Observe only the remembered planted roots and their two possible upper
 -- blocks. Missing observations are blockers, never proof of an empty patch.
 function inspectSugarCane(plan)
-  if not plan or not plan.cells then return {roots=0,upper=0,stalks={}} end
-  if #plan.cells>16 then return nil,"the remembered cane patch is too large" end
-  local result={roots=0,upper=0,stalks={}}
-  for _,cell in ipairs(plan.cells) do
+  local columns={}
+  for _,cell in ipairs((plan or {}).cells or {}) do
     local root=inspectBlock(cell.x,cell.y,cell.z)
     if not root then return nil,"cannot inspect the planted cane root" end
-    local upper=0
+    local column={x=cell.x,y=cell.y,z=cell.z,root.block}
     if root.block=="sugar_cane" then
-      result.roots=result.roots+1
       for height=1,2 do
         local seen=inspectBlock(cell.x,cell.y+height,cell.z)
         if not seen then return nil,"cannot inspect the upper cane" end
+        column[height+1]=seen.block
         if seen.block~="sugar_cane" then break end
-        upper=upper+1
       end
     end
-    result.upper=result.upper+upper
-    result.stalks[#result.stalks+1]={cell=cell,upper=upper,root=root.block=="sugar_cane"}
+    columns[#columns+1]=column
   end
-  return result
+  return nativeCaneHarvestSurvey(columns)
 end
 
 jobs.registerTransfer("cane_yield",function(receipt,moved)
@@ -3375,23 +3371,9 @@ end)
 local function approachCane(cell,requireUpper)
   local site=Site.new()
   if not site:scan(cell.x-2,cell.y-1,cell.z-2,cell.x+2,cell.y+2,cell.z+2) then return false end
-  local spots={}
-  local roots={}
-  for _,root in ipairs((memory.get("sugar_cane_patch") or {}).cells or {}) do roots[root.x..","..root.z]=true end
-  for dx=-2,2 do for dz=-2,2 do
-    local x,z=cell.x+dx,cell.z+dz
-    local floor=site:get(x,cell.y-1,z)
-    local crop=false
-    for _,plot in ipairs(farmPlots()) do if x>=plot.x0 and x<=plot.x1 and z>=plot.z0 and z<=plot.z1 then crop=true; break end end
-    if not crop and not roots[x..","..z] and dx*dx+dz*dz>0 and floor~="water" and floor~="lava" and site:solid(x,cell.y-1,z) and
-        passableName(site:get(x,cell.y,z) or "air") and passableName(site:get(x,cell.y+1,z) or "air") then
-      spots[#spots+1]={x=x,z=z,reach=dx*dx+dz*dz}
-    end
-  end end
-  table.sort(spots,function(a,b) if a.reach~=b.reach then return a.reach<b.reach end; return distanceTo(a.x+0.5,a.z+0.5)<distanceTo(b.x+0.5,b.z+0.5) end)
-  for i=1,#spots do
-    local s=spots[i]
-    if goTo(s.x+0.5,s.z+0.5,0.2) and eyeDistance(cell.x+0.5,cell.y+1.5,cell.z+0.5)<=REACH and
+  local roots=(memory.get("sugar_cane_patch") or {}).cells or {}
+  for _,spot in ipairs(nativeCaneHarvestStands(site.cells,cell,me,roots,farmPlots())) do
+    if goTo(spot.x,spot.z,0.2) and eyeDistance(cell.x+0.5,cell.y+1.5,cell.z+0.5)<=REACH and
         (not requireUpper or waitUntil(function() lookAt(cell.x+0.5,cell.y+1.5,cell.z+0.5); return lookingAt(cell.x,cell.y+1,cell.z) end,20)) then return true end
   end
   return false
@@ -3412,15 +3394,13 @@ function maintainSugarCane()
     local seen,why=inspectSugarCane(plan)
     if not seen then return false,why end
     if seen.upper==0 then return true end
-    local cells={}
-    for _,stalk in ipairs(seen.stalks) do if stalk.root then cells[#cells+1]=stalk.cell end end
     local ordinary=tools.observe() and crafting.plainCount("sugar_cane")
     if not ordinary then return false,"cannot confirm ordinary carried cane before harvest" end
-    batch={schema=1,cells=cells,missingRoots=#plan.cells-#cells,cursor=1,expected=0,stored=0,
+    batch={schema=1,cells=seen.cells,missingRoots=#plan.cells-seen.roots,cursor=1,expected=0,stored=0,
       beforeHave=countItem("^sugar_cane$"),ordinaryFloor=ordinary,phase="harvesting"}
     memory.set("sugar_cane_harvest",batch)
   end
-  if batch.schema~=1 or #batch.cells>16 then return false,"unsupported cane harvest receipt" end
+  if batch.schema~=1 or type(batch.cells)~="table" then return false,"unsupported cane harvest receipt" end
   jobs.plan({sugarCane=true})
   while batch.cursor<=#batch.cells do
     local cell=batch.cells[batch.cursor]

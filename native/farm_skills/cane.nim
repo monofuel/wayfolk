@@ -2,7 +2,8 @@
 
 import
   std/[algorithm, options, sets, tables],
-  ../terrain_skills
+  ../terrain_skills,
+  ../structure_skills/building
 
 type
   CaneCell* = object
@@ -14,6 +15,14 @@ type
 
   CaneStand* = object
     x*, z*: float64
+
+  CaneColumnRead* = object
+    root*: CaneCell
+    blocks*: array[3, string]
+
+  CaneHarvestSurvey* = object
+    roots*, upper*: int
+    cells*: seq[CaneCell]
 
   CaneProgress* = enum rootMissing, rootPresent, rootPlaced, rootChanged
 
@@ -82,6 +91,50 @@ proc availableCaneSites*(observations: openArray[CaneObservation]): seq[CaneCell
   ## The Minecraft adapter supplies crop survival; a guarded footprint stays untouched.
   for observation in observations:
     if observation.supported and not observation.protected: result.add observation.cell
+
+proc caneHarvestSurvey*(columns: openArray[CaneColumnRead]): CaneHarvestSurvey =
+  ## Count contiguous sugar cane only above a surviving observed root.
+  for column in columns:
+    if column.blocks[0] != "sugar_cane": continue
+    inc result.roots
+    result.cells.add column.root
+    for height in 1 .. column.blocks.high:
+      if column.blocks[height] != "sugar_cane": break
+      inc result.upper
+
+proc caneHarvestStands*(blocks: Table[TerrainCell, string]; root: CaneCell; actor: Feet;
+    patch: openArray[CaneCell]; plots: openArray[Footprint]): seq[CaneStand] =
+  ## Rank dry approaches without stepping on the known crop or cane columns.
+  type Candidate = tuple[stand: CaneStand, reach: int, travel: float]
+  var
+    candidates: seq[Candidate]
+    plantings: HashSet[(int, int)]
+  for cell in patch: plantings.incl (cell.x, cell.z)
+  for dx in -2..2:
+    for dz in -2..2:
+      let
+        (x, y, z) = (root.x + dx, root.y, root.z + dz)
+        reach = dx * dx + dz * dz
+        floor = blocks.getOrDefault((x, y - 1, z))
+        body = blocks.getOrDefault((x, y, z), "air")
+        head = blocks.getOrDefault((x, y + 1, z), "air")
+      if reach == 0 or (x, z) in plantings or floor in ["", "water", "lava"] or
+          floor.passableBody or not body.passableBody or not head.passableBody: continue
+      var inCrop = false
+      for plot in plots:
+        if x in plot.x0..plot.x1 and z in plot.z0..plot.z1:
+          inCrop = true
+          break
+      if inCrop: continue
+      let
+        stand = CaneStand(x: x.float + 0.5, z: z.float + 0.5)
+        distanceX = stand.x - actor.x
+        distanceZ = stand.z - actor.z
+      candidates.add (stand, reach, distanceX * distanceX + distanceZ * distanceZ)
+  candidates.sort(proc(a, b: Candidate): int =
+    result = cmp(a.reach, b.reach)
+    if result == 0: result = cmp(a.travel, b.travel))
+  for candidate in candidates: result.add candidate.stand
 
 proc caneStands*(blocks: Table[TerrainCell, string], root: CaneCell, actor: Feet,
     protected: openArray[CaneCell]): seq[CaneStand] =

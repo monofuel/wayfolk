@@ -24,15 +24,20 @@ public class CaneReturnTests {
     }
     @GameTest(template="empty32x16",timeoutTicks=7000,batch="cane_remote_return")
     public static void remoteDeliveryReturnsForRootsAcrossReloadWithoutRepeatedTransfer(GameTestHelper h) {
-        runCase(h,false);
+        runCase(h,false,false);
     }
 
     @GameTest(template="empty32x16",timeoutTicks=7000,batch="cane_changed_root_return")
     public static void deliveredHarvestClosesWhenAnObservedRootWasRemoved(GameTestHelper h) {
-        runCase(h,true);
+        runCase(h,true,false);
     }
 
-    private static void runCase(GameTestHelper h, boolean replaceRoot) {
+    @GameTest(template="empty32x16",timeoutTicks=7000,batch="cane_large_return")
+    public static void harvestsARealSeventeenRootPatchWithoutTouchingYoungCane(GameTestHelper h) {
+        runCase(h,false,true);
+    }
+
+    private static void runCase(GameTestHelper h, boolean replaceRoot, boolean largePatch) {
         h.getLevel().getServer().setDifficulty(net.minecraft.world.Difficulty.PEACEFUL,true);
         for(int x=0;x<32;x++) for(int z=0;z<16;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
@@ -45,6 +50,14 @@ public class CaneReturnTests {
             int z=4+i*2;h.setBlock(3,0,z,Blocks.SAND);h.setBlock(4,0,z,Blocks.WATER);
             for(int y=1;y<=i+1;y++) h.setBlock(3,y,z,Blocks.SUGAR_CANE);
         }
+        var roots = new java.util.ArrayList<String>();
+        for (int z = 4; z <= 8; z += 2) roots.add(pos(h.absolutePos(new BlockPos(3,1,z))));
+        if (largePatch) for (int x = 9; x <= 22; x++) {
+            h.setBlock(x,0,4,Blocks.SAND);
+            h.setBlock(x,0,5,Blocks.WATER);
+            h.setBlock(x,1,4,Blocks.SUGAR_CANE);
+            roots.add(pos(h.absolutePos(new BlockPos(x,1,4))));
+        }
         h.setBlock(6,0,4,Blocks.DIRT_PATH);
         BlockPos foodPos=new BlockPos(29,1,6);h.setBlock(foodPos,Blocks.CHEST);
         Container food=(Container)h.getBlockEntity(foodPos);food.setItem(0,new ItemStack(Items.SUGAR_CANE,14));
@@ -55,7 +68,7 @@ public class CaneReturnTests {
         ItemStack named=new ItemStack(Items.SUGAR_CANE,2);named.setHoverName(Component.literal("kept cane"));folk.getInventory().setItem(1,named);
         folk.getInventory().setItem(2,new ItemStack(Items.RAW_IRON,4));
         Vec3 at=Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(1,1,4)));folk.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
-        String setup="memory.set('sugar_cane_patch',{state='planted',cells={"+pos(h.absolutePos(new BlockPos(3,1,4)))+","+pos(h.absolutePos(new BlockPos(3,1,6)))+","+pos(h.absolutePos(new BlockPos(3,1,8)))+"}});"
+        String setup="memory.set('sugar_cane_patch',{state='planted',cells={"+String.join(",", roots)+"}});"
             +"storage.register('food',"+pos(h.absolutePos(foodPos))+");memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});"
             +"memory.set('sugar_cane_last_loss',{expected=5,stored=0,unrecovered=5});memory.set('sugar_cane_unrecovered_total',5);memory.set('r81_init',true);";
         String code="""
@@ -107,6 +120,12 @@ public class CaneReturnTests {
                     h.assertBlockPresent(Blocks.SAND,new BlockPos(3,0,z));h.assertBlockPresent(Blocks.WATER,new BlockPos(4,0,z));
                 }
                 h.assertBlockPresent(Blocks.DIRT_PATH,new BlockPos(6,0,4));
+                if (largePatch) for (int x = 9; x <= 22; x++) {
+                    h.assertBlockPresent(Blocks.SUGAR_CANE, new BlockPos(x,1,4));
+                    h.assertBlockPresent(Blocks.AIR, new BlockPos(x,2,4));
+                    h.assertBlockPresent(Blocks.SAND, new BlockPos(x,0,4));
+                    h.assertBlockPresent(Blocks.WATER, new BlockPos(x,0,5));
+                }
                 h.assertTrue(folk.onGround()&&folk.position().distanceTo(Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(3,1,4))))<5,"did not actually return to the planted roots");
                 h.assertTrue(folk.getInventory().getItem(0).is(Items.SUGAR_CANE)&&folk.getInventory().getItem(0).getCount()==2,"plain starting cane changed");
                 h.assertTrue(folk.getInventory().getItem(1).getCount()==2&&folk.getInventory().getItem(1).getHoverName().getString().equals("kept cane"),"named cane changed");
@@ -116,10 +135,13 @@ public class CaneReturnTests {
                 h.assertTrue(lua(name,"local b=memory.get('sugar_cane_last_harvest');local r=memory.get('requests')[1];return b and b.expected==3 and b.stored==3 and (b.missingRootsAfter or 0)=="+(replaceRoot?1:0)
                     +" and memory.get('__transfer')==nil and r.status=='parked' and r.yield.raw_iron==4 and memory.get('sugar_cane_unrecovered_total')==5").equals("true"),
                     "receipt/private/loss-history conservation failed");
+                h.assertTrue(lua(name,"#memory.get('sugar_cane_last_harvest').cells").equals(Integer.toString(roots.size())),
+                    "the completed harvest did not retain every original root");
                 if(replaceRoot) {
                     h.assertTrue(fail.contains("1 recorded cane root missing"),"changed root was not reported: "+fail);
                     System.out.println("PASS changed-root cane return stored three once, preserved two roots and the owner edit, and closed the actual receipt");
-                } else System.out.println("PASS cane-return actual3harvest/3store/3roots/remoteWalk/nativeReload/groundedReturn/plain2+named2+raw4");
+                } else System.out.println("PASS cane return with " + roots.size()
+                    + " intact roots, three upper blocks harvested and stored, and original carried stock after reload");
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }
         });
