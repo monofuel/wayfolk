@@ -17,6 +17,11 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_drop_off")
 @PrefixGameTestTemplate(false)
 public final class DropOffFurnishingTests {
+    @GameTest(template = "empty16", timeoutTicks = 6000, batch = "drop_off_creation")
+    public static void createsJoinedDropOffWithoutRegisteringIt(GameTestHelper h) {
+        WayfolkTests.doubleDropOffSortsBothHalvesAndKeepsUnknownItems(h);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 4000)
     public static void ordinaryFurnishingsReachBuildingStorageAfterReload(GameTestHelper h) {
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL, true);
@@ -118,6 +123,8 @@ public final class DropOffFurnishingTests {
                   and before.known==5 and before.unknown==33
                 """)), "retained request or transfer custody changed");
             System.out.println("PASS ordinary Drop Off furnishings and ore stored after reload, paper and named/reserved stacks preserved.");
+            // Retire this fixture's source before the next batch scans loaded labels.
+            h.setBlock(dropOff.north(), Blocks.AIR);
             WayfolkTests.despawn(h, name);
         });
     }

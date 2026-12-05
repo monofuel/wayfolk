@@ -1437,12 +1437,17 @@ public class WayfolkTests {
     public static void doubleDropOffSortsBothHalvesAndKeepsUnknownItems(GameTestHelper h) {
         floor(h);
         for(var pos:new BlockPos[]{new BlockPos(3,1,3),new BlockPos(5,1,3),new BlockPos(7,1,3)}) h.setBlock(pos,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,new BlockPos(3,1,3),"Wood");
+        NewOwnerWoodTests.label(h,new BlockPos(5,1,3),"Food & Seeds");
+        NewOwnerWoodTests.label(h,new BlockPos(7,1,3),"Ores & Metals");
         BlockPos o=h.absolutePos(new BlockPos(0,0,0));
         String body="memory.set('house',{wood='oak',x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+o.getZ()+",z1="+(o.getZ()+2)+",floorY="+o.getY()+"}); local value={schema=1,buildings={storage_shed={id='storage_shed',state='complete',plan=housePlan("+(o.getX()+5)+","+(o.getZ()+5)+","+(o.getX()+9)+","+(o.getZ()+9)+","+o.getY()+",'oak','west'),furniture={}}},roads={}}; memory.set('settlement',value)\n"
-            +"storage.register('wood',{x="+(o.getX()+3)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); storage.register('food',{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"}); storage.register('metals',{x="+(o.getX()+7)+",y="+(o.getY()+1)+",z="+(o.getZ()+3)+"})\n"
             +"local ok,reason=settlement.setupDropOff(); if not ok then memory.set('failure',reason); return false end; memory.set('input_ready',true); while not memory.get('loaded') do waitTicks(10); jobs.checkpoint({phase='waiting for loot'}) end\n"
             +"ok,reason=storage.sortDropOff(); if not ok then memory.set('failure',reason); return false end; return true";
         String name=spawn(h,new BlockPos(7,1,6),jobPolicy("drop_off",body));
+        var namedChest=new ItemStack(Items.CHEST);
+        namedChest.setHoverName(Component.literal("Keep this chest"));
+        Folks.get(name).getInventory().setItem(0,namedChest.copy());
         Folks.get(name).getInventory().add(new ItemStack(Items.CHEST,2));
         Folks.get(name).getInventory().add(new ItemStack(Items.OAK_SIGN,4));
         boolean[] loaded={false},requested={false};
@@ -1476,6 +1481,11 @@ public class WayfolkTests {
             h.assertTrue(input.getItem(53).is(Items.NAUTILUS_SHELL) && input.getItem(53).getCount()==1,"unknown item was moved or lost");
             var sign=chestSign(h,new BlockPos(7,1,8));
             h.assertTrue(sign!=null && (sign.getFrontText().getMessage(0,false).getString().equals("Drop Off") || sign.getBackText().getMessage(0,false).getString().equals("Drop Off")),"drop-off sign missing");
+            h.assertTrue("true".equals(lua(name,"next(memory.get('storage') or {})==nil")),
+                "the observed joined chest was unnecessarily registered");
+            h.assertTrue(count(name,Items.CHEST)==1 && ItemStack.matches(Folks.get(name).getInventory().getItem(0),namedChest),
+                "building the drop-off spent the named chest or left extra ordinary chests");
+            System.out.println("PASS joined labeled Drop Off built and sorted both halves across reload without registration");
             despawn(h,name);
         });
     }

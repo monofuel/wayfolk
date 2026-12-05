@@ -2100,15 +2100,31 @@ function settlement.setupDropOff()
       missing=missing+1
     end
   end
-  if countItem("^chest$")<missing then
+  local key="drop-off@"..plan.x..","..plan.y..","..plan.z
+  local retained=memory.get("furnish_stock")
+  if missing>0 and retained and retained.key~=key and (retained.left or 0)>0 then
+    return false,"another building already holds its chest materials"
+  end
+  local materials={chest=missing}
+  local ready,why=storage.fixtures(materials,key)
+  if not ready then return false,why end
+  if countItem("^chest$")<materials.chest then
     local species=p.planks:gsub("_planks$","")
-    local wanted=8*(missing-countItem("^chest$"))
+    local wanted=8*(materials.chest-countItem("^chest$"))
     storage.fetch("wood","^"..species.."_planks$",math.max(0,wanted-countItem("^"..species.."_planks$")))
     if countItem("^"..species.."_planks$")<wanted then
       storage.fetch("wood","^"..species.."_log$",math.ceil((wanted-countItem("^"..species.."_planks$"))/4))
       if not craftUpTo(species.."_planks",wanted) then return false,"need wood for the double drop-off chest" end
     end
-    if not craftItem("chest",missing) then return false,"cannot craft the drop-off chests" end
+    if not craftItem("chest",materials.chest) then return false,"cannot craft the drop-off chests" end
+  end
+  local supply
+  if missing>0 then
+    local ordinary=tools.observe() and crafting.plainCount("chest")
+    if not ordinary then return false,"cannot confirm ordinary drop-off chests" end
+    local reserved=storage.materialReserve("chest")
+    local custom=countItem("^chest$")-ordinary
+    supply={item="chest",reserved=reserved,held=math.max(reserved,materials.chest-missing-custom)}
   end
   for x=plan.x,plan.x2 do
     local site=Site.new()
@@ -2117,20 +2133,33 @@ function settlement.setupDropOff()
       if not goTo(x+0.5,plan.z-0.5,0.2,400) or not goTo(x+0.5,plan.z-0.5,0.2,100,plan.y) then
         return false,"cannot reach the front of the drop-off chest"
       end
+      local options=supply and storage.materialPlacement(supply)
+      if not options then return false,"need an ordinary unreserved drop-off chest" end
+      options.crouch,options.belowOnly=false,true
       jobs.intent({kind="place drop-off chest",x=x,y=plan.y,z=plan.z})
-      local placed=placeAt(site,x,plan.y,plan.z,"^chest$",{crouch=false,belowOnly=true})
+      local placed=placeAt(site,x,plan.y,plan.z,"^chest$",options)
       jobs.intent(nil)
       if not placed then return false,"cannot place the double drop-off chest" end
     end
     jobs.checkpoint({phase="building drop-off chest",x=x})
   end
-  if #storage.chests("inbox")==0 then
-    storage.register("inbox",{x=plan.x,y=plan.y,z=plan.z})
-    entry.furniture[#entry.furniture+1]={x=plan.x,y=plan.y,z=plan.z,item="chest",category="inbox"}
-    entry.furniture[#entry.furniture+1]={x=plan.x2,y=plan.y,z=plan.z,item="chest"}
-    saveBuilding(entry)
+  local first={x=plan.x,y=plan.y,z=plan.z,item="chest",category="inbox"}
+  local second={x=plan.x2,y=plan.y,z=plan.z,item="chest"}
+  local left=inspectBlock(first.x,first.y,first.z)
+  local right=inspectBlock(second.x,second.y,second.z)
+  if not nativeJoinedChests(left,right,first,second) then return false,"the two drop-off chests did not join" end
+  first.storageId=left.storageId
+  entry.furniture=entry.furniture or {}
+  for _,piece in ipairs({first,second}) do
+    local at
+    for i,cell in ipairs(entry.furniture) do
+      if cell.x==piece.x and cell.y==piece.y and cell.z==piece.z then at=i;break end
+    end
+    entry.furniture[at or #entry.furniture+1]=piece
   end
-  local ok,reason=labelStorage(memory.get("house"))
+  saveBuilding(entry)
+  storage.fixtures({},key)
+  local ok,reason=labelStorage(memory.get("house"),first)
   if not ok then return false,reason end
   plan.state="complete"
   memory.set("drop_off",plan)

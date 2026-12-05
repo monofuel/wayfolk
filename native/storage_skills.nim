@@ -70,6 +70,12 @@ proc inventoryRead*(key, peer: string, previous, previousPeer: Option[string]): 
   if previous.get(peer) != peer or previousPeer.get(key) != key: return connectionChanged
   if previous.isSome: alreadyCounted else: first
 
+proc joinedChests*(first, second: BlockPosition, firstPeer, secondPeer: Option[BlockPosition],
+    firstSlots, secondSlots: int): bool =
+  ## Verify both observations name the same reciprocal vanilla double chest.
+  first != second and firstSlots == 54 and secondSlots == 54 and
+    firstPeer == some(second) and secondPeer == some(first)
+
 proc availableStock*(stock, held: Table[string, int64]): int64 =
   ## Deduct each accepted reserve from the independently observed item count.
   for item, count in stock:

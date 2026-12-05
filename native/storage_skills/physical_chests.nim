@@ -5,6 +5,28 @@ import
   ../[lua53, lua_fields, lua_values, storage_skills],
   ../observations/queries
 
+proc observedPosition(L: PState, index: cint): Option[BlockPosition] =
+  ## Return an exact reported block cell, or an unavailable observation.
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome:
+    some(BlockPosition(x: x.get(), y: y.get(), z: z.get()))
+  else:
+    none(BlockPosition)
+
+proc luaJoinedChests(L: PState): cint {.cdecl.} =
+  ## Compare each chest's actual peer with the two recorded cells.
+  proc peer(index: cint): Option[BlockPosition] =
+    discard L.getfield(index, "chestPeer")
+    result = L.observedPosition(-1)
+    L.pop()
+  let first = L.observedPosition(3)
+  let second = L.observedPosition(4)
+  L.pushbool(first.isSome and second.isSome and L.kind(1) == TTABLE and L.kind(2) == TTABLE and
+    joinedChests(first.get(), second.get(), peer(1), peer(2),
+      L.intField(1, "containerSlots").get(0), L.intField(2, "containerSlots").get(0)))
+  1
+
 proc luaFirstStockRead(L: PState): cint {.cdecl.} =
   ## Keep the caller's per-pass connection map and identify newly seen inventories.
   let key = L.toString(2)
@@ -142,6 +164,7 @@ proc luaExcludeIngredientSource(L: PState): cint {.cdecl.} =
 proc registerPhysicalChests*(L: PState) =
   ## Share physical stock accounting with crafting, mining and workshop policy.
   L.register("nativeFirstStockRead", luaFirstStockRead)
+  L.register("nativeJoinedChests", luaJoinedChests)
   L.register("nativeOrdinaryChestRoom", luaOrdinaryChestRoom)
   L.register("nativeAvailableStock", luaAvailableStock)
   L.register("nativeIngredientOrder", luaIngredientOrder)

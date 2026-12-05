@@ -442,6 +442,10 @@ local bulk=nativeBulkBatches({{item='cobblestone',slot=0,count=64,custom=false},
   {item='wheat',slot=5,count=64,custom=false}})
 assert(#bulk==2 and bulk[1].item=='cobblestone' and bulk[1].count==128 and bulk[2].count==32)
 assert(nativeDropOffCategory({item='bread',slot=9,custom=false}) == 'food')
+local left,right={x=0,y=64,z=0},{x=1,y=64,z=0}
+assert(nativeJoinedChests({containerSlots=54,chestPeer=right},{containerSlots=54,chestPeer=left},left,right))
+assert(not nativeJoinedChests({containerSlots=54,chestPeer=right},{containerSlots=27},left,right))
+assert(not nativeJoinedChests({containerSlots=54,chestPeer=left},{containerSlots=54,chestPeer=left},left,right))
 assert(not nativeDropOffCategory({item='bread',slot=9,custom=true}))
 assert(not nativeDropOffCategory({item='bread',slot=9}))
 assert(nativeClosestStorageGroup({wood=false, food=3, stone=3}) == 'food')
