@@ -55,6 +55,16 @@ proc luaRetainedRecipeIngredients(L: PState): cint {.cdecl.} =
   L.pushItemMap(retainedRecipeIngredients(L.itemCounts(1), L.itemCounts(2)))
   1
 
+proc luaRecipeTimberProjection(L: PState): cint {.cdecl.} =
+  L.pushItemMap(recipeTimberProjection(L.itemCounts(1), L.toString(2), L.toInt(3).int))
+  1
+
+proc luaRecipeTimberNeed(L: PState): cint {.cdecl.} =
+  let log = L.toString(4)
+  L.pushRecord(recipeTimberNeed(L.itemCounts(1).getOrDefault(log), L.itemCounts(2).getOrDefault(log),
+    L.itemCounts(3).getOrDefault(log)))
+  1
+
 proc readBatchStock(L: PState, index: cint): Table[string, CraftBatchStock] =
   L.pushnil()
   while L.next(index) != 0:
@@ -81,6 +91,8 @@ proc registerRequestPlanning*(L: PState) =
   L.register("nativeRecipePreparation", luaRecipePreparation)
   L.register("nativeRequestRecipeStep", luaRequestRecipeStep)
   L.register("nativeRetainedRecipeIngredients", luaRetainedRecipeIngredients)
+  L.register("nativeRecipeTimberProjection", luaRecipeTimberProjection)
+  L.register("nativeRecipeTimberNeed", luaRecipeTimberNeed)
   L.register("nativeCraftBatchInputProblem", luaCraftBatchInputProblem)
   L.register("nativeDebitedCraftBatch", luaDebitedCraftBatch)
   L.register("nativePrefetchCraftSlots", luaPrefetchCraftSlots)

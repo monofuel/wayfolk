@@ -826,10 +826,10 @@ end
 
 treeHarvest.nearRoots=nativeTreeNearRoots
 
-function treeHarvest.trunkLogs(tree)
+function treeHarvest.trunkLogs(tree,item)
   local site=Site.new()
   if not site:scan(nativeTrunkBounds(tree)) then return nil end
-  return nativeRemainingTrunk(tree,site.bounds,site.cells,tree.species.."_log")
+  return nativeRemainingTrunk(tree,site.bounds,site.cells,item or tree.species.."_log")
 end
 
 function treeHarvest.aim(target, accepts)
@@ -2783,19 +2783,17 @@ local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
     local tree=candidate and forestry.inspect(candidate.x,candidate.y,candidate.z,pass)
     if tree then
       local logItem=tree.species..'_log'
-      local probe={};for name,n in pairs(available) do probe[name]=n end
       local potential=visibleOnly and math.min(8,tree.logCount or tree.height*#tree.cells) or 8
-      probe[logItem]=(probe[logItem] or 0)+potential
-      local chain=goalSkills.recipePlan(item,needed,probe)
-      local logs=0
-      for _,step in ipairs(chain or {}) do logs=logs+((step.use or {})[logItem] or 0) end
-      if chain and logs>(available[logItem] or 0) and logs<=8 then
+      local probe=nativeRecipeTimberProjection(available,logItem,potential)
+      local chain,after=goalSkills.recipePlan(item,needed,probe)
+      local demand=chain and nativeRecipeTimberNeed(available,probe,after,logItem)
+      if demand and demand.count>0 and demand.used<=8 then
         local need,sapling=forestry.need(tree)
         local plain=crafting.plainCount(sapling)
         -- Existing placement chooses by item. Mixed/custom or reserved
         -- saplings therefore cannot fund this new prerequisite.
         if plain and plain==countItem('^'..sapling..'$') and (available[sapling] or 0)>=need then
-          return {pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()},logItem,logs,sapling,need
+          return {pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()},logItem,demand.used,sapling,need
         end
       end
     end

@@ -676,12 +676,11 @@ local function prepareCraft(r,step,available,depth)
     available,reason=plainInventory()
     if not available then return nil,reason end
   end
-  local possible={}
-  for item,n in pairs(available) do possible[item]=n end
-  local logs=tree and findBlocks(tree.block,12) or {}
   local count=0
-  for _,p in ipairs(logs) do
-    if treeHarvest.trunkLog(tree,tree.block,{x=p.x,y=p.y,z=p.z,block=tree.block}) then count=count+1 end
+  if tree then
+    local logs=treeHarvest.trunkLogs(tree,tree.block)
+    if not logs then return nil,'The selected trunk could not be observed for the recipe; your goal and supplies are retained.' end
+    count=#logs
   end
   if tree and count==0 and not r.workBlock then
     r.avoidedTrees=r.avoidedTrees or {};r.avoidedTrees[tree.x..','..tree.z]=true
@@ -690,7 +689,7 @@ local function prepareCraft(r,step,available,depth)
     if not nextTree then return nil,why end
     return prepareCraft(r,step,available,depth)
   end
-  if tree then possible[tree.block]=(possible[tree.block] or 0)+count end
+  local possible=tree and nativeRecipeTimberProjection(available,tree.block,count) or available
   local missing
   chain,after,missing,permanent,plan=goalSkills.recipePlan(step.item,needed,possible)
   if not chain then
@@ -716,9 +715,9 @@ local function prepareCraft(r,step,available,depth)
     return prepareCraft(r,step,fresh,(depth or 0)+1)
   end
   if not tree then return chain end
-  local take=(possible[tree.block] or 0)-(after[tree.block] or 0)
-  if take<=0 then return nil,reason end
-  step.preparation={item=tree.block,target=(available[tree.block] or 0)+take,count=take};save(r)
+  local demand=nativeRecipeTimberNeed(available,possible,after,tree.block)
+  if demand.count==0 then return nil,reason end
+  step.preparation={item=tree.block,target=demand.target,count=demand.count};save(r)
   if not gather(r,step.preparation) then return nil,current().detail end
   local fresh,why=plainInventory()
   if not fresh then return nil,why end

@@ -39,6 +39,8 @@ public final class AutopilotClientRehearsal {
     private static final boolean TREES=Boolean.getBoolean("wayfolk.autopilot.trees");
     private static final boolean TREE_PILLAR=Boolean.getBoolean("wayfolk.autopilot.treePillar");
     private static final boolean TREE_PILLAR_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.treePillarSupply");
+    private static final boolean RECIPE_TIMBER_SHORTFALL="1".equals(System.getenv("WAYFOLK_REHEARSE_RECIPE_TIMBER"));
+    private static final String TIMBER_REQUEST="Make five crafting benches";
     private static final boolean PYRAMID_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.pyramidSupply");
     private static final boolean STATION_SITE=Boolean.getBoolean("wayfolk.autopilot.stationSite");
     private static final boolean DIRT_RESUME=Boolean.getBoolean("wayfolk.autopilot.dirtResume");
@@ -71,6 +73,10 @@ public final class AutopilotClientRehearsal {
     private static void check(boolean ok,String why) { if(!ok) throw new AssertionError(why); }
     private static int count(net.minecraft.world.item.Item item) {
         return MC.player.getInventory().items.stream().filter(s->s.is(item)&&!PilotWorld.custom(s)).mapToInt(s->s.getCount()).sum();
+    }
+    private static int namedSpruce() {
+        return MC.player.getInventory().items.stream().filter(s->s.is(Items.SPRUCE_LOG)&&s.hasCustomHoverName())
+            .mapToInt(s->s.getCount()).sum();
     }
     private static int wideLogs() {
         int count=0;
@@ -106,6 +112,7 @@ public final class AutopilotClientRehearsal {
                 if(DIRT_RESUME && (MC.player.blockPosition().getX()!=0 || MC.player.blockPosition().getZ()!=0
                     || MC.player.getInventory().items.stream().noneMatch(s->s.is(Items.DIRT)&&s.hasCustomHoverName()))) return;
                 if(PYRAMID_SUPPLY && count(Items.STONE_PICKAXE)!=1) return;
+                if(RECIPE_TIMBER_SHORTFALL && (count(Items.SPRUCE_LOG)!=1 || namedSpruce()!=2)) return;
                 GLFW.glfwFocusWindow(MC.getWindow().getWindow()); MC.setScreen(null);
                 MC.player.setYRot(CORRECTIONS?180:0); MC.player.setXRot(0);
                 startPosition=MC.player.position();
@@ -113,6 +120,12 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if(RECIPE_TIMBER_SHORTFALL) {
+                    check(count(Items.SPRUCE_PLANKS)==0&&count(Items.CRAFTING_TABLE)==0,"crafted supplies were present before the request");
+                    goal(TIMBER_REQUEST,"craft_items","{items={{item='crafting_table',count=5}},malformed=0}");
+                    acceptedKey=taskReceipt().get("key").getAsString();
+                    stage=111;return;
+                }
                 if(DIRT_RESUME) {
                     check(count(Items.DIRT)==0, "ordinary dirt must be gathered");
                     goal("Harvest three dirt","mine_resource","{items={{item='dirt',count=3}},malformed=0}");
@@ -438,6 +451,19 @@ public final class AutopilotClientRehearsal {
                 acceptedKey=taskReceipt().get("key").getAsString();
                 check(!acceptedKey.equals(oldKey),"replacement reused the cancelled goal");
                 shot=true;stage=92;
+            } else if(stage==111) {
+                var saved=taskReceipt();
+                check(pilot.goal().equals(TIMBER_REQUEST)&&saved.get("key").getAsString().equals(acceptedKey),"the timber goal changed");
+                if(pilot.phase().equals("blocked"))
+                    throw new AssertionError(pilot.detail()+" with "+count(Items.SPRUCE_LOG)+" ordinary logs, "+namedSpruce()+" named logs and "+count(Items.CRAFTING_TABLE)+" benches");
+                if(!pilot.phase().equals("done")) return;
+                for(int y=64;y<=67;y++)
+                    check(MC.level.getBlockState(new BlockPos(8,y,0)).isAir(),"part of the selected trunk remains at "+y);
+                check(count(Items.CRAFTING_TABLE)==5&&count(Items.SPRUCE_LOG)==0&&namedSpruce()==2,
+                    "ordinary recipe outputs or named inventory changed");
+                check(!pilot.control.controlling(),"completion did not return control");
+                Files.writeString(OUTPUT,"PASS the original five benches used one carried ordinary log and four fresh cuts; two named logs intact\n"+pilot.view());
+                MC.stop();stage=99;
             } else if(stage==90) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("natural wood goal: "+pilot.detail()+" "+pilot.view());
                 check(taskReceipt().get("key").getAsString().equals(acceptedKey),"wood goal switched");

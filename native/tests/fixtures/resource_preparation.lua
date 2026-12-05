@@ -139,6 +139,15 @@ do
   local retained=nativeRetainedRecipeIngredients({oak_log=2,dirt=0},{oak_log=1,iron_ingot=3,coal=-1})
   assert(retained.oak_log==3 and retained.iron_ingot==3 and retained.dirt==nil and retained.coal==nil)
 end
+do
+  local carried={spruce_log=1,birch_planks=2}
+  local projected=nativeRecipeTimberProjection(carried,'spruce_log',4)
+  assert(carried.spruce_log==1 and projected.spruce_log==5 and projected.birch_planks==2)
+  local need=nativeRecipeTimberNeed(carried,projected,{},'spruce_log')
+  assert(need.used==5 and need.count==4 and need.target==5)
+  need=nativeRecipeTimberNeed(carried,projected,{spruce_log=4},'spruce_log')
+  assert(need.used==1 and need.count==0 and need.target==1)
+end
 local roots, why = nativeTreeRoots(9, 64, 9, 'spruce_log', {
   'spruce_log', 'spruce_log', 'air', 'spruce_log', 'air', 'air', 'air', 'air'
 })
