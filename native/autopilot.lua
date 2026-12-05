@@ -559,21 +559,19 @@ end
 -- Soil uses the same observed poses, survival breaking and pickup as wood;
 -- it does not need a recipe or a pickaxe/tool-wear receipt to yield dirt.
 local function protectedDirt(r,step,tree,x,y,z)
-  local stand=step.stand
   return goalSkills.routeSupport(r,x,y,z) or (tree and treeHarvest.nearRoots(tree,x,z,0)) or
-    (stand and x==math.floor(stand.x) and y==stand.y-1 and z==math.floor(stand.z))
+    nativeDirtReturnSupport(x,y,z,step.stand)
 end
 
 local function mayDigDirt(r,step,tree,cut)
   return not protectedDirt(r,step,tree,cut.x,cut.y,cut.z) and
     not settlement.protected({x0=cut.x,x1=cut.x,z0=cut.z,z1=cut.z}) and
-    not (cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y)
+    not nativeDirtUnderfoot(cut,me)
 end
 
 local function dirtStance(r,step,tree,cut)
   local recorded=cut.approach
-  if recorded and me.onGround and math.abs(me.y-recorded.y)<.2 and
-      distanceTo(recorded.x+.5,recorded.z+.5)<.3 and mayDigDirt(r,step,tree,cut) then return recorded end
+  if nativeDirtStanceReached(recorded,me) and mayDigDirt(r,step,tree,cut) then return recorded end
   local site=Site.new()
   if not site:scan(cut.x-4,cut.y-3,cut.z-4,cut.x+4,cut.y+4,cut.z+4) then return nil end
   local spots=nativeNearestMiningStances(mining.spots(site,cut.x,cut.y,cut.z,settlement.get()),me)
@@ -588,7 +586,7 @@ gatherDirt=function(r,step,tree)
   while step.harvested<step.count do
     local cut=step.cut
     if cut and cut.stage=='breaking' and not cut.attempted and
-        (protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or cut.x==math.floor(me.x) and cut.z==math.floor(me.z) and cut.y<me.y) then
+        (protectedDirt(r,step,tree,cut.x,cut.y,cut.z) or nativeDirtUnderfoot(cut,me)) then
       step.cut=nil;cut=nil;save(r)
     end
     if not cut then
@@ -612,10 +610,10 @@ gatherDirt=function(r,step,tree)
       step.cut=cut;save(r)
     end
     if cut.stage=='breaking' then
-      local seen=inspectBlock(cut.x,cut.y,cut.z)
-      if seen and seen.block=='air' and cut.attempted then cut.stage='pickup';save(r)
+      local state=nativeDirtCutRead(cut,inspectBlock(cut.x,cut.y,cut.z),protectedDirt(r,step,tree,cut.x,cut.y,cut.z))
+      if state=='dirtPickupPending' then cut.stage='pickup';save(r)
       else
-        if not nativeOrdinarySoilCut(seen,cut.block) or protectedDirt(r,step,tree,cut.x,cut.y,cut.z) then
+        if state~='dirtReadyToBreak' then
           return false,'The selected dirt is no longer safe to dig; your goal and supplies are retained.'
         end
         local stand=dirtStance(r,step,tree,cut)

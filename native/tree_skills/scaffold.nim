@@ -1,7 +1,7 @@
 ## Shared exact observations for temporary dirt edits beside trees.
 
 import
-  std/[algorithm, options],
+  std/[algorithm, math, options],
   ../[crafting_skills, terrain_skills],
   ../mining_skills/observed_block,
   ./planting
@@ -34,6 +34,27 @@ type
     deClear = "clear"
     deLoose = "loose"
     deUnknown = "unknown"
+
+  DirtCutRead* = enum dirtPickupPending, dirtReadyToBreak, dirtCutBlocked
+
+proc dirtUnderfoot*(cut: TerrainCell, actor: Feet): bool =
+  ## Soil directly below the actor cannot become their next source block.
+  cut.x == floor(actor.x).int and cut.z == floor(actor.z).int and cut.y.float64 < actor.y
+
+proc dirtReturnSupport*(cut: TerrainCell, stand: Feet): bool =
+  ## A temporary climb needs to preserve the exact saved return footing.
+  cut.x == floor(stand.x).int and cut.z == floor(stand.z).int and cut.y.float64 == stand.y - 1.0
+
+proc dirtStanceReached*(stand, actor: Feet, grounded: bool): bool =
+  ## A retained approach counts only when the actor again stands at its current height.
+  let (dx, dz) = (stand.x + 0.5 - actor.x, stand.z + 0.5 - actor.z)
+  grounded and abs(actor.y - stand.y) < 0.2 and dx * dx + dz * dz < 0.09
+
+proc dirtCutRead*(seen: BreakObservation, expected: string, attempted, protected: bool): DirtCutRead =
+  ## Resume pickup from an attempted cut without accepting a changed or protected block.
+  if attempted and seen.blockName == "air": dirtPickupPending
+  elif not protected and seen.ordinarySoilCut(expected): dirtReadyToBreak
+  else: dirtCutBlocked
 
 proc dryScaffoldCell(seen: BreakObservation): bool =
   seen.fluidAdjacent == some(false) and seen.fallingAbove == some(false)

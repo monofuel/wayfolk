@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, lua_values],
+  ../[lua53, lua_fields, lua_values, terrain_skills],
   ../mining_skills/lua_observed_block,
   ./scaffold
 
@@ -80,6 +80,28 @@ proc luaDirtPickupConfirmed(L: PState): cint {.cdecl.} =
   L.pushbool(dirtPickupConfirmed(L.toInt(1, -1), L.toInt(2, -1)))
   1
 
+proc feet(L: PState, index: cint): Feet =
+  Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
+
+proc luaDirtUnderfoot(L: PState): cint {.cdecl.} =
+  let cut = L.readPoint(1)
+  L.pushbool(cut.isSome and dirtUnderfoot(cut.get().cell, L.feet(2)))
+  1
+
+proc luaDirtReturnSupport(L: PState): cint {.cdecl.} =
+  let cut = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  L.pushbool(L.kind(4) == TTABLE and dirtReturnSupport(cut, L.feet(4)))
+  1
+
+proc luaDirtStanceReached(L: PState): cint {.cdecl.} =
+  L.pushbool(L.kind(1) == TTABLE and dirtStanceReached(L.feet(1), L.feet(2), L.boolField(2, "onGround")))
+  1
+
+proc luaDirtCutRead(L: PState): cint {.cdecl.} =
+  L.pushRecord(dirtCutRead(L.readBreakObservation(2), L.textField(1, "block"), L.boolField(1, "attempted"),
+    L.toBool(3)))
+  1
+
 proc luaScaffoldSupport(L: PState): cint {.cdecl.} =
   L.pushbool(scaffoldSupport(L.readBreakObservation(1), L.toBool(2)))
   1
@@ -95,5 +117,9 @@ proc registerScaffold*(L: PState) =
   L.register("nativeScaffoldFooting", luaScaffoldFooting)
   L.register("nativeScaffoldOrder", luaScaffoldOrder)
   L.register("nativeDirtPickupConfirmed", luaDirtPickupConfirmed)
+  L.register("nativeDirtUnderfoot", luaDirtUnderfoot)
+  L.register("nativeDirtReturnSupport", luaDirtReturnSupport)
+  L.register("nativeDirtStanceReached", luaDirtStanceReached)
+  L.register("nativeDirtCutRead", luaDirtCutRead)
   L.register("nativeScaffoldSupport", luaScaffoldSupport)
   L.register("nativeScaffoldShaftCell", luaScaffoldShaftCell)
