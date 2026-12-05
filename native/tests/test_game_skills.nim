@@ -891,6 +891,17 @@ assert(x==2 and y==63 and z==0 and face==1 and ax==2.5 and ay==64 and az==.5 and
 local nextX,_,_,nextFace,_,_,_,nextOrder = nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,order,true,false)
 assert(nextX==3 and nextFace==4 and nextOrder==6)
 assert(nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
+do
+  local aims=nativePlacementAims(site,.5,65.27,.5,ax,ay,az,x,y,z,face,4.5)
+  assert(#aims>0 and aims[1].x==ax and aims[1].y==ay and aims[1].z==az)
+  for _,aim in ipairs(aims) do
+    assert(nativePlacementRayClear(site,.5,65.27,.5,aim.x,aim.y,aim.z,x,y,z,4.5))
+  end
+  assert(nativePlacementHit({x=x,y=y,z=z,face=face,block='stone'},2,64,0,x,y,z,face))
+  assert(not nativePlacementHit({x=x,y=y,z=z,face=face+1,block='stone'},2,64,0,x,y,z,face))
+  assert(nativePlacementHit({x=2,y=64,z=0,face=face,block='fern'},2,64,0,x,y,z,face))
+  assert(not nativePlacementHit({x=2,y=64,z=0,face=face,block='chest'},2,64,0,x,y,z,face))
+end
 site['1,64,0']='oak_leaves'
 assert(not nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
 assert(not nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true))

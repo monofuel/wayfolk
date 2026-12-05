@@ -144,29 +144,17 @@ function placeAt(site, x, y, z, pattern, options)
     sneak(crouch)
     selectSlot(slot)
     lookAt(ax,ay,az,eyeHeight)
-    local l=me.look
-    return l and ((l.x==nx and l.y==ny and l.z==nz and l.face==face) or
-      (l.x==x and l.y==y and l.z==z and replaceableSite(l.block)))
+    return nativePlacementHit(me.look,x,y,z,nx,ny,nz,face)
   end
   while nx and not aimed do
-    for _, offset in ipairs({{0, 0}, {0.25, 0}, {-0.25, 0}, {0, 0.25}, {0, -0.25}}) do
-      local ax, ay, az = px, py, pz
-      if face <= 1 then
-        ax, az = px + offset[1], pz + offset[2]
-      elseif face <= 3 then
-        ax, ay = px + offset[1], py + offset[2]
-      else
-        az, ay = pz + offset[1], py + offset[2]
-      end
-      if nativePlacementRayClear(site.cells, ex, ey, ez, ax, ay, az, nx, ny, nz, REACH) then
-        sneak(crouch)
-        selectSlot(slot)
-        lookAt(ax, ay, az, eyeHeight)
-        coroutine.yield()
-        if waitUntil(function() return aimConfirmed(ax,ay,az) end,5) then
-          aimed,axUsed,ayUsed,azUsed=true,ax,ay,az
-          break
-        end
+    for _, aim in ipairs(nativePlacementAims(site.cells,ex,ey,ez,px,py,pz,nx,ny,nz,face,REACH)) do
+      sneak(crouch)
+      selectSlot(slot)
+      lookAt(aim.x,aim.y,aim.z,eyeHeight)
+      coroutine.yield()
+      if waitUntil(function() return aimConfirmed(aim.x,aim.y,aim.z) end,5) then
+        aimed,axUsed,ayUsed,azUsed=true,aim.x,aim.y,aim.z
+        break
       end
     end
     if not aimed then

@@ -59,6 +59,29 @@ proc placementFace*(solid: SolidCell, eye: PlacementPoint, target: TerrainCell, 
         (not visible or solid.rayClear(eye, aim, support, reach)):
       return some(PlacementFace(cell: support, aim: aim, face: index xor 1, order: index + 1))
 
+proc placementAims*(solid: SolidCell; eye: PlacementPoint; support: PlacementFace;
+    reach: float): seq[PlacementPoint] =
+  ## Try the center first, then nearby points on the same reachable support face.
+  for (a, b) in [(0.0, 0.0), (0.25, 0.0), (-0.25, 0.0), (0.0, 0.25), (0.0, -0.25)]:
+    var point = support.aim
+    case support.face
+    of 0, 1:
+      point[0] += a
+      point[2] += b
+    of 2, 3:
+      point[0] += a
+      point[1] += b
+    of 4, 5:
+      point[2] += a
+      point[1] += b
+    else: return
+    if solid.rayClear(eye, point, support.cell, reach): result.add point
+
+proc placementHit*(target, support, seen: TerrainCell; wantedFace, actualFace: int;
+    replaceable: bool): bool =
+  ## Accept the actual support face or a hit on the replaceable target itself.
+  (seen == support and actualFace == wantedFace) or (seen == target and replaceable)
+
 proc bodyOverlaps*(feet: PlacementPoint, cell: TerrainCell): bool =
   ## Test the standing actor's collision box against a full block.
   cell.x.float < feet[0] + 0.3 and cell.x.float + 1 > feet[0] - 0.3 and
