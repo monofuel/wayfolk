@@ -26,6 +26,23 @@ memory.set('house',{wood='spruce'})
 memory.set('furnace',{x=3,y=64,z=0})
 chests={['2,64,0']={},['10,64,0']={},['20,64,0']={}}
 furnace={}; heat=0; visits={}; metalStores=0
+local labels={[2]='Metals',[10]='Wood',[20]='Stone & Building',[30]='Food & Seeds',[40]='Drop Off'}
+storage.loadedDestinations=function()
+  local destinations={}
+  for x,label in pairs(labels) do
+    if chests[x..',64,0'] then destinations[#destinations+1]={x=x,y=64,z=0,labels={label}} end
+  end
+  return destinations
+end
+storage.loadedIngredients=function()
+  local rows={}
+  for key,items in pairs(chests) do
+    local x=assert(tonumber(key:match('^(-?%d+),')))
+    rows[#rows+1]={x=x,y=64,z=0,items=items}
+  end
+  return nativeIngredientCensus(rows,me)
+end
+inspectSurvival=function() return {dimension='minecraft:overworld'} end
 function carry(item,n)
   for i,s in ipairs(inventory) do
     if s.item==item then s.count=s.count+n; if s.count==0 then table.remove(inventory,i) end; return end
@@ -43,8 +60,13 @@ inspectInventory=function()
 end
 local function view(items)
   local stacks={}
-  for item,n in pairs(items) do if n>0 then stacks[#stacks+1]={slot=#stacks,item=item,count=n,custom=false} end end
-  return {block='chest',items=stacks}
+  local names={}
+  for item,n in pairs(items) do if n>0 then names[#names+1]=item end end
+  table.sort(names)
+  for _,item in ipairs(names) do
+    stacks[#stacks+1]={slot=#stacks,item=item,count=items[item],maxCount=64,custom=false}
+  end
+  return {block='chest',items=stacks,containerSlots=27}
 end
 approachContainer=function(x,y,z) visits[#visits+1]=x; me.x,me.z=x,z; return true end
 ensureFurnace=function() return memory.get('furnace') end
@@ -88,10 +110,11 @@ assert(storage.sortInventory())
 assert(countItem('^raw_copper$')==8 and countItem('^spruce_planks$')==6 and countItem('^copper_ingot$')==2)
 assert(chests['2,64,0'].raw_copper==2 and chests['2,64,0'].copper_ingot==1 and chests['10,64,0'].spruce_planks==3)
 assert(table.concat(visits,',')=='2,2,10','sorting alternated storage categories: '..table.concat(visits,','))
-memory.set('shared_storage',{{x=1,y=64,z=0,label='human supplies'}})
+chests['1,64,0']={spruce_planks=5}
 me.x,me.z=0,0
-assert(storage.sources('wood')[1].x==1,'nearby authorized shared supplies were ignored')
-memory.set('shared_storage',nil)
+local spruce=assert(storage.loadedIngredients()).spruce_planks
+assert(spruce.count==8 and spruce.chests[1].x==1,'nearby unlabeled ordinary supplies were ignored')
+chests['1,64,0']=nil
 inventory={{slot=0,item='torch',count=4}}
 metalStores=0
 chests['2,64,0']={raw_copper=8}; chests['10,64,0']={spruce_planks=6}
@@ -143,7 +166,7 @@ return true
 """)
   doAssert meals=="true",meals
   let search=evalLua("Probe","""
-inventory={}; me.x,me.z=0,0
+inventory={{slot=0,item='oak_sapling',count=1}}; me.x,me.z=0,0
 local moves=0
 findBlocks=function() return {{x=moves==0 and 4 or -12,y=64,z=0}} end
 goTo=function(x,z) moves=moves+1; me.x,me.z=x,z; return true end

@@ -13,7 +13,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
-/** Actual registered private craft executor, vanilla recipes and item transfers.
+/** Private craft executor, vanilla recipes and actual item transfers.
  * Interpretation and the independent blocked receipt are controlled fixtures. */
 @GameTestHolder("wayfolk_craft_ingredients")
 @PrefixGameTestTemplate(false)
@@ -31,6 +31,8 @@ public class CraftIngredientsTests {
         WayfolkTests.floor(h);
         BlockPos source=new BlockPos(3,1,5),sink=new BlockPos(10,1,5),stone=new BlockPos(10,1,9),table=new BlockPos(7,1,8);
         h.setBlock(source,Blocks.CHEST);h.setBlock(sink,Blocks.CHEST);h.setBlock(stone,Blocks.CHEST);h.setBlock(table,Blocks.CRAFTING_TABLE);
+        NewOwnerWoodTests.label(h,sink,"Wood");
+        NewOwnerWoodTests.label(h,stone,"Stone & Building");
         var stock=(Container)h.getBlockEntity(source);var destination=(Container)h.getBlockEntity(sink);var building=(Container)h.getBlockEntity(stone);
         var namedBoards=new ItemStack(Items.OAK_PLANKS,3);namedBoards.setHoverName(Component.literal("Keep named source boards"));
         var namedLogs=new ItemStack(Items.OAK_LOG,2);namedLogs.setHoverName(Component.literal("Keep named source logs"));
@@ -38,7 +40,9 @@ public class CraftIngredientsTests {
         stock.setItem(3,namedLogs.copy());stock.setItem(4,new ItemStack(Items.OAK_LOG,16));
         var suffix=Long.toString(System.nanoTime()%1000000,36);
         var owner=NewOwnerWoodTests.player(h,"Ci"+suffix,new BlockPos(1,1,14));
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='oak_fence',count=31},{item='oak_fence_gate',count=6},{item='chest',count=1}}}) end return true end\n";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("craft_items",
+            "{items={{item='oak_fence',count=31},{item='oak_fence_gate',count=6},{item='chest',count=1}}}")
+            +"\nsurvival.poll=function() end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         var carriedBoards=new ItemStack(Items.OAK_PLANKS,2);carriedBoards.setHoverName(Component.literal("Keep carried boards"));
         var carriedFence=new ItemStack(Items.OAK_FENCE,2);carriedFence.setHoverName(Component.literal("Keep carried fences"));
@@ -47,11 +51,9 @@ public class CraftIngredientsTests {
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
-            var src=h.absolutePos(source);var dst=h.absolutePos(sink);var dstStone=h.absolutePos(stone);var station=h.absolutePos(table);
+            var station=h.absolutePos(table);
             String actor=owner.getUUID().toString();
-            WayfolkTests.lua(name,"storage.registerShared({x="+src.getX()+",y="+src.getY()+",z="+src.getZ()+"},'fixture shared ordinary sources');"+
-                "storage.register('wood',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});storage.register('stone',{x="+dstStone.getX()+",y="+dstStone.getY()+",z="+dstStone.getZ()+"});"+
-                "memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});"+
+            WayfolkTests.lua(name,"memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});"+
                 "memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',actor='"+actor+"',recipient='"+actor+"',retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,blockedAt=tick,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),"Please craft 31 oak fences, six oak fence gates and one chest, and put the finished items in shared storage.",actor);
             sent[0]=true;

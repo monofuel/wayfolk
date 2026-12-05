@@ -2279,7 +2279,7 @@ end
 
 -- Prepare observed missing recipe inputs through owned furnace/acquisition
 -- skills. They remain prerequisites of the same finished-output receipt.
-function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
+function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,declined)
   local work=output.metalPreparation
   if work and work.field then return goalSkills.fieldMetalInputs(request,output,supplies,persist) end
   local pending=memory.get('metal_batch')
@@ -2319,7 +2319,13 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist)
         return goalSkills.fieldMetalInputs(request,output,supplies,persist)
       end
       output.metalPreparation={item=ingot,count=limit};persist(request)
-      local ok,why,batches=smeltSuppliedMetals(ingot,nil,limit)
+      local unavailable=declined and {}
+      local ok,why,batches=smeltSuppliedMetals(ingot,nil,limit,nil,unavailable)
+      if not ok and unavailable and next(unavailable) and not memory.get('metal_batch') and not memory.get('__transfer') then
+        for key,source in pairs(unavailable) do declined[key]=source end
+        output.metalPreparation=nil;persist(request)
+        return false,why,true
+      end
       if not ok then output.preparationBlocker=why;persist(request);return false,why end
       if batches and batches>0 then output.metalPreparation=nil;persist(request);return true end
       return false
@@ -4310,7 +4316,7 @@ end
 
 -- Yielding: acquire ordinary material from actual loaded inventories. The
 -- task owns its transfer and determines the remaining quantity from receipt.
-function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies,eligible)
+function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,move,supplies,eligible,declined)
   local reason
   if not supplies then supplies,reason=storage.loadedIngredients() end
   if not supplies then return nil,reason end
@@ -4323,7 +4329,11 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
       view,why=inspectBlock(source.x,source.y,source.z)
       if not view or not view.items then reason=reason or why or 'cannot inspect a chest containing '..crafting.label(item) end
     else reason=reason or 'cannot reach a chest containing '..crafting.label(item) end
-    if view and view.items then
+    if not view or not view.items then
+      if declined and nativeExcludeIngredientSource(supplies,source) then
+        declined[source.x..','..source.y..','..source.z]=source
+      end
+    else
       local first,why=storage.firstStockRead(connections,source.x..','..source.y..','..source.z,view)
       if first==nil then return nil,why end
       if first then
@@ -4363,7 +4373,7 @@ function storage.withdrawLoadedOrdinary(item,deficit,keep,reservationStillHolds,
   return deficit,reason,keep
 end
 
-function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies)
+function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies,declined)
   local remaining=count
   local function move(source,take,verify)
     local moved,why=jobs.transfer(handler,source,item,"withdraw",take.count,take.slot,nil,nil,true,verify)
@@ -4371,7 +4381,7 @@ function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies
     remaining=remaining-moved
     return remaining
   end
-  return storage.withdrawLoadedOrdinary(item,remaining,keep,retained,move,supplies)
+  return storage.withdrawLoadedOrdinary(item,remaining,keep,retained,move,supplies,nil,declined)
 end
 
 function storage.furnaceFuelUnits(item)
@@ -4654,7 +4664,7 @@ local metalTransfer=storage.metalTransfer
 local carriedMetal=storage.smeltAvailable
 local metalDeposit=storage.depositMetal
 
-function smeltSuppliedMetals(wantedOutput, requestId,n,key)
+function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
   n=goalSkills.smeltLimit(n);if not n then return false,"invalid limit" end
   local resolved,transferError=jobs.resolveTransfer()
   if not resolved then return false,transferError end
@@ -4712,7 +4722,7 @@ function smeltSuppliedMetals(wantedOutput, requestId,n,key)
         item,amount=carriedItem,carriedAmount
         if not item then
           local why,code
-          item,amount,why,code=storage.fetchSmeltInput(names,n)
+          item,amount,why,code=storage.fetchSmeltInput(names,n,nil,nil,declined)
           if why then return false,why,nil,code end
           if not item then return true,nil,0,code end
           local available,why=carriedMetal(item)

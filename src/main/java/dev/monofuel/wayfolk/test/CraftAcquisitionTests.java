@@ -78,6 +78,8 @@ public class CraftAcquisitionTests {
         var source=new BlockPos(3,1,5);var tools=new BlockPos(10,1,5);var metals=new BlockPos(10,1,9);
         var table=new BlockPos(7,1,8);var furnacePos=new BlockPos(6,1,narrow?9:8);
         for(var p:new BlockPos[]{source,tools,metals})h.setBlock(p,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,tools,"Tools");
+        NewOwnerWoodTests.label(h,metals,"Metals");
         h.setBlock(table,Blocks.CRAFTING_TABLE);if(!missingFurnace)h.setBlock(furnacePos,Blocks.FURNACE);
         var stock=(Container)h.getBlockEntity(source);var destination=(Container)h.getBlockEntity(tools);
         var metalStore=(Container)h.getBlockEntity(metals);var furnace=(Container)h.getBlockEntity(furnacePos);
@@ -92,7 +94,15 @@ public class CraftAcquisitionTests {
         if(mine&&!quarryTool)destination.setItem(0,new ItemStack(Items.STONE_PICKAXE));
         var suffix=Long.toString(System.nanoTime()%1000000,36);
         var owner=NewOwnerWoodTests.player(h,"Ca"+suffix,new BlockPos(1,1,14));
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=1}}});local r=memory.get('requests')[2];memory.set('fixture_top_delivery',{has=r.delivered~=nil,value=r.delivered}) end return true end\n";
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("craft_items","{items={{item='iron_pickaxe',count=1}}}")+"""
+            survival.poll=function() end
+            local acceptedAction=on_agent_action
+            function on_agent_action(...)
+              acceptedAction(...)
+              local r=memory.get('requests')[2]
+              memory.set('fixture_top_delivery',{has=r.delivered~=nil,value=r.delivered})
+            end
+            """;
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         folk.getInventory().setItem(0,namedRaw.copy());folk.getInventory().setItem(1,namedIngots.copy());
         folk.getInventory().setItem(2,namedPick.copy());folk.getInventory().setItem(3,new ItemStack(Items.TORCH,4));
@@ -126,10 +136,10 @@ public class CraftAcquisitionTests {
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
-            var src=h.absolutePos(source);var dst=h.absolutePos(tools);var metal=h.absolutePos(metals);
+            var dst=h.absolutePos(tools);var metal=h.absolutePos(metals);
             var station=h.absolutePos(table);var oven=h.absolutePos(furnacePos);String actor=owner.getUUID().toString();
-            WayfolkTests.lua(name,"storage.registerShared({x="+src.getX()+",y="+src.getY()+",z="+src.getZ()+"},'fixture shared raw materials');"+
-                "storage.register('metals',{x="+metal.getX()+",y="+metal.getY()+",z="+metal.getZ()+"});storage.register('tools',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});"+
+            WayfolkTests.lua(name,"storage.register('metals',{x="+metal.getX()+",y="+metal.getY()+",z="+metal.getZ()+"});"+
+                "storage.register('tools',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});"+
                 "memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});memory.set('furnace',{x="+oven.getX()+",y="+oven.getY()+",z="+oven.getZ()+"});"+
                 "memory.set('house',{wood='oak'});memory.set('request_sequence',34);memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='oak_planks',count=8,delivered=0}}}});memory.set('fixture_other_clock',memory.get('requests')[1].retryClock)");
             if(missingFurnace) {

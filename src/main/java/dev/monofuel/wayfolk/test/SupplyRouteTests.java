@@ -20,7 +20,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class SupplyRouteTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
-    public static void privateCraftSurveysEachReachedStorageAreaOnce(GameTestHelper h) {
+    public static void privateCraftReadsLoadedSuppliesBeforeItsActualWithdrawalWalk(GameTestHelper h) {
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL, true);
         for (int x = 0; x < 64; x++) {
             for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
@@ -38,8 +38,9 @@ public class SupplyRouteTests {
         for (var chest : new BlockPos[]{wood, farStone, nearStone, food, metals, tools, farTools}) {
             h.setBlock(chest, Blocks.CHEST);
         }
+        NewOwnerWoodTests.label(h,tools,"Tools");
         h.setBlock(table, Blocks.CRAFTING_TABLE);
-        var woodState = h.getBlockState(wood);
+        var woodState = h.getBlockState(wood).setValue(ChestBlock.FACING, net.minecraft.core.Direction.NORTH);
         h.setBlock(wood, woodState.setValue(ChestBlock.TYPE, ChestType.LEFT));
         h.setBlock(woodPeer, woodState.setValue(ChestBlock.TYPE, ChestType.RIGHT));
         var woodStock = (ChestBlockEntity) h.getBlockEntity(wood);
@@ -56,27 +57,23 @@ public class SupplyRouteTests {
 
         var owner = NewOwnerWoodTests.player(h, "SupplyRouteOwner", new BlockPos(4, 1, 14));
         String actor = owner.getUUID().toString();
-        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 8), WayfolkTests.normalPolicy("wait") + """
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 8),
+            OrdinaryCraftSupplyTests.requestPolicy("craft_items","{items={{item='iron_pickaxe',count=1}}}") + """
             survival.poll=function() end
-            function decide(key)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='iron_pickaxe',count=1}}}) end
-              return true
-            end
-            local census,approach=storage.census,approachContainer
+            local census,approach=storage.loadedIngredients,approachContainer
             local surveying=false
             function approachContainer(...)
               if surveying then memory.set('fixture_walks',(memory.get('fixture_walks') or 0)+1) end
               return approach(...)
             end
-            function storage.census(...)
+            function storage.loadedIngredients(...)
               surveying=not memory.get('fixture_surveyed')
-              local stock,unknown,stood=census(...)
-              if surveying then memory.set('fixture_surveyed',{sticks=stock.stick.count,stickSources=#stock.stick.chests,
-                iron=stock.iron_ingot.count,unknown=#unknown,
-                stood=stood and me.onGround and math.abs(me.y-stood.y)<.2 and distanceTo(stood.x,stood.z)<.3}) end
+              local x,y,z=me.x,me.y,me.z
+              local stock,why=census(...)
+              if surveying then memory.set('fixture_surveyed',{sticks=stock.stick.count,stickSources=stock.stick.chests,
+                iron=stock.iron_ingot.count,stood=me.onGround and math.abs(me.y-y)<.2 and distanceTo(x,z)<.3}) end
               surveying=false
-              return stock,unknown,stood
+              return stock,why
             end
             """);
         var bot = Folks.get(name);
@@ -87,19 +84,8 @@ public class SupplyRouteTests {
             var server = h.getLevel().getServer();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
-            var first = h.absolutePos(wood);
             var station = h.absolutePos(table);
-            String setup = WayfolkTests.chestRegistration(h, "wood", wood)
-                + WayfolkTests.chestRegistration(h, "wood", woodPeer)
-                + WayfolkTests.chestRegistration(h, "stone", farStone)
-                + WayfolkTests.chestRegistration(h, "stone", nearStone)
-                + WayfolkTests.chestRegistration(h, "food", food)
-                + WayfolkTests.chestRegistration(h, "tools", tools)
-                + WayfolkTests.chestRegistration(h, "tools", farTools)
-                + WayfolkTests.chestRegistration(h, "metals", metals)
-                + WayfolkTests.chestRegistration(h, "metals", removed)
-                + "storage.registerShared({x=%d,y=%d,z=%d},'same authorized Wood chest');".formatted(first.getX(), first.getY(), first.getZ())
-                + "memory.set('crafting_table',{x=%d,y=%d,z=%d});".formatted(station.getX(), station.getY(), station.getZ())
+            String setup = "memory.set('crafting_table',{x=%d,y=%d,z=%d});".formatted(station.getX(), station.getY(), station.getZ())
                 + """
                 local due=tick+20000
                 memory.set('request_sequence',700)
@@ -123,20 +109,29 @@ public class SupplyRouteTests {
                 "named ingots changed");
             h.assertTrue(metalStock.getItem(1).isEmpty() && metalStock.getItem(2).getCount() == 4 && woodStock.getItem(0).isEmpty() && peerStock.getItem(0).isEmpty(),
                 "the actual recipe inputs or the other receipt's stock changed");
-            String sticks = WayfolkTests.lua(name, """
-                local scan=memory.get('fixture_surveyed');return scan.sticks..','..scan.stickSources
-                """);
-            h.assertTrue(sticks.equals("2,1"), "crafting census joined stick count,sources was " + sticks);
+            var left = h.absolutePos(wood);
+            var right = h.absolutePos(woodPeer);
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local scan=memory.get('fixture_surveyed')
+                local anchors={}
+                for _,source in ipairs(scan.stickSources) do
+                  anchors[source.x..','..source.y..','..source.z]=source.count
+                end
+                return scan.sticks==2 and #scan.stickSources==2
+                  and anchors['%d,%d,%d']==1 and anchors['%d,%d,%d']==1
+                """.formatted(left.getX(),left.getY(),left.getZ(),right.getX(),right.getY(),right.getZ()))),
+                "the two real half inventories should contribute exactly one stick each");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local scan=memory.get('fixture_surveyed');local rs=memory.get('requests')
-                return scan.sticks==2 and scan.iron==3 and scan.unknown==1 and scan.stood
+                return scan.sticks==2 and scan.iron==3 and scan.stood
                   and rs[1].id==700 and rs[1].retryClock==memory.get('fixture_other_clock')
                   and rs[1].outputs[1].delivered==0 and rs[2].id==701 and rs[2].recipient=='%s'
                   and memory.get('__transfer')==nil
                 """.formatted(actor))), "supply knowledge, recipient or recovery receipt changed");
             String walks = WayfolkTests.lua(name, "memory.get('fixture_walks')");
-            h.assertTrue("1".equals(walks), "shared supply survey used " + walks + " cross-area approaches");
-            System.out.println("PASS private pickaxe stored after one cross-area supply approach; one missing chest remained unknown.");
+            h.assertTrue("nil".equals(walks), "the loaded inventory read attempted a physical approach");
+            h.assertBlockPresent(Blocks.AIR,removed);
+            System.out.println("PASS loaded reads counted each half's stick once before the actual distant withdrawal and private pickaxe delivery.");
             WayfolkTests.despawn(h, name);
             owner.connection.disconnect(Component.literal("isolated test complete"));
         });

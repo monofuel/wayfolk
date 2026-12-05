@@ -970,8 +970,8 @@ local function surveyBlocked(category,reason)
 end
 
 -- Managed cells a new chest must never take, even while their block is
--- missing: building furniture and stations, both Drop Off halves and every
--- registered or shared chest. Values name the expected block.
+-- missing: building furniture, stations, the Drop Off and managed storage.
+-- Values name the expected block.
 local function storageReservedCells()
   local cells={}
   local function add(c,item) if c and c.x and c.y and c.z then cells[c.x..","..c.y..","..c.z]=item end end
@@ -987,7 +987,6 @@ local function storageReservedCells()
   for _,category in ipairs(storage.categories) do
     for _,chest in ipairs(storage.chests(category)) do add(chest,"chest") end
   end
-  for _,chest in ipairs(memory.get("shared_storage") or {}) do add(chest,"chest") end
   return cells
 end
 

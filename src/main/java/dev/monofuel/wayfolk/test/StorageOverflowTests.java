@@ -203,7 +203,10 @@ public class StorageOverflowTests {
         setup.append("memory.set('house',{x0=").append(o.getX()+1).append(",x1=").append(o.getX()+5).append(",z0=").append(o.getZ()+1).append(",z1=").append(o.getZ()+5).append(",floorY=").append(o.getY()).append(",wood='oak',door='west'})\n");
         setup.append("local v=settlement.get();local p=housePlan(").append(o.getX()+9).append(',').append(o.getZ()+1).append(',').append(o.getX()+13).append(',').append(o.getZ()+5).append(',').append(o.getY()).append(",'oak','west')\n");
         setup.append("v.buildings.requested_store_5={id='requested_store_5',purpose='shared storage shed',requestedKind='storage',requestedStorage=true,state='complete',plan=p,footprint={x0=p.x0,x1=p.x1,z0=p.z0,z1=p.z1},entrance=").append(pos(h.absolutePos(new BlockPos(8,1,3)))).append("};memory.set('settlement',v)\n");
-        if(stacked) setup.append("v.buildings.requested_store_5=nil;memory.set('settlement',v)\n");
+        if(stacked) {
+            setup.append("v.buildings.requested_store_5=nil;memory.set('settlement',v)\n");
+            setup.append("memory.set('shared_storage',{").append(pos(a.above())).append("})\n");
+        }
         setup.append("storage.register('food',").append(pos(a)).append(")\n");
         for(int k=1;k<kept.length;k++) setup.append("storage.register('").append(k%2==0?"stone":"wood").append("',").append(pos(h.absolutePos(kept[k]))).append(")\n");
         setup.append("memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});memory.set('r80_init',true)\n");
@@ -255,6 +258,8 @@ public class StorageOverflowTests {
                 String[] xyz=cell.split(",");BlockPos added=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
                 if(stacked) {
                     h.assertTrue(added.equals(a.above()),"capacity did not use the registered lower chest's upper tier");
+                    h.assertTrue(lua(name,"return #memory.get('shared_storage')==1").equals("true"),
+                        "placing at the actually empty cell rewrote a historical observation");
                     h.assertTrue(h.getLevel().getBlockState(a).getMenuProvider(h.getLevel(),a)!=null,"upper capacity blocked the lower lid");
                     h.assertTrue(h.getLevel().getBlockState(added).getMenuProvider(h.getLevel(),added)!=null,"upper chest cannot open");
                 } else h.assertTrue(added.getX()>o.getX()+9&&added.getX()<o.getX()+13,"capacity did not use the shared annex");

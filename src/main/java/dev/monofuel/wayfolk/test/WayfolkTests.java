@@ -898,8 +898,8 @@ public class WayfolkTests {
         });
     }
 
-    @GameTest(template = "empty16", timeoutTicks = 1600, batch = "shared_storage")
-    public static void migrateChestLabelAndUseNamedSharedSupplies(GameTestHelper h) {
+    @GameTest(template = "empty16", timeoutTicks = 1600, batch = "loaded_storage")
+    public static void migrateChestLabelAndUseLoadedSupplies(GameTestHelper h) {
         floor(h);
         h.setBlock(3,1,3,Blocks.CHEST);
         ((Container)h.getBlockEntity(new BlockPos(3,1,3))).setItem(0,new ItemStack(Items.OAK_SIGN));
@@ -915,21 +915,19 @@ public class WayfolkTests {
         supplies.setItem(0,new ItemStack(Items.OAK_LOG,3));
         supplies.setItem(1,new ItemStack(Items.RAW_IRON,2));
         supplies.setItem(2,new ItemStack(Items.COMPASS));
-        BlockPos p=h.absolutePos(new BlockPos(9,1,3));
-        String register="storage.registerShared({x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"},\"monofuel's stuff\")\n";
-        String body=chestRegistration(h,"wood",new BlockPos(3,1,3))+register+register
-            +"assert(#memory.get('shared_storage')==1); assert(assert(storage.loadedIngredients()).oak_log.count==3); assert(storage.smeltableStock()==2)\n"
+        String body=chestRegistration(h,"wood",new BlockPos(3,1,3))
+            +"assert(memory.get('shared_storage')==nil); assert(assert(storage.loadedIngredients()).oak_log.count==3); assert(storage.smeltableStock()==2)\n"
             +"assert(labelStorage({wood='oak'})); assert(storage.fetch('wood','^oak_log$',2)); assert(storage.put('wood','^oak_log$',2)); return true";
         h.setBlock(6,1,6,Blocks.CHEST);
-        String name=spawn(h,new BlockPos(6,2,6),jobPolicy("shared",body));
+        String name=spawn(h,new BlockPos(6,2,6),jobPolicy("loaded_stock",body));
         h.succeedWhen(()->{
-            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"shared supply and label migration unfinished");
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"loaded supply and label migration unfinished");
             h.assertBlockPresent(Blocks.AIR,new BlockPos(3,2,3));
             var label=chestSign(h,new BlockPos(3,1,3));
             h.assertTrue(label.getFrontText().getMessage(0,false).getString().equals("Wood"),"migrated label text missing");
             h.assertTrue(personal.getFrontText().getMessage(0,false).getString().equals("monofuel's stuff"),"personal label changed");
-            h.assertTrue(stored(h,new BlockPos(3,1,3),Items.OAK_LOG)==2 && supplies.getItem(0).getCount()==1,"shared logs lost or duplicated");
-            h.assertTrue(supplies.getItem(1).getCount()==2 && supplies.getItem(2).is(Items.COMPASS),"unrequested shared items moved");
+            h.assertTrue(stored(h,new BlockPos(3,1,3),Items.OAK_LOG)==2 && supplies.getItem(0).getCount()==1,"loaded logs lost or duplicated");
+            h.assertTrue(supplies.getItem(1).getCount()==2 && supplies.getItem(2).is(Items.COMPASS),"unrequested items moved");
             despawn(h,name);
         });
     }
@@ -2168,10 +2166,8 @@ public class WayfolkTests {
         var kit=new ItemStack(Items.COMPASS); kit.setHoverName(net.minecraft.network.chat.Component.literal("Kev's compass"));
         Folks.get(name).getInventory().setItem(0,kit);
         Folks.get(name).getInventory().setItem(1,new ItemStack(Items.TORCH,4));
-        BlockPos s=h.absolutePos(sharedAt);
         h.startSequence().thenExecuteAfter(2,()->lua(name,
             chestRegistration(h,"metals",metalsAt)+chestRegistration(h,"tools",toolsAt)
-            +"storage.registerShared({x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"},\"monofuel's stuff\"); "
             +"memory.set('capability_requests',{{sender='monofuel',text='could you make me a compass and a clock?',status='missing'}}); "
             +craftRequest("could you make me a compass and a clock?","{item='compass',count=1},{item='clock',count=1}")))
             .thenWaitUntil(()->h.assertTrue("blocked".equals(lua(name,"memory.get('requests')[1].status")),"missing ingots did not block the request"))
@@ -2225,10 +2221,8 @@ public class WayfolkTests {
         shared.setItem(2,new ItemStack(Items.MILK_BUCKET)); shared.setItem(3,new ItemStack(Items.SUGAR,2));
         shared.setItem(4,new ItemStack(Items.EGG)); shared.setItem(5,new ItemStack(Items.WHEAT,3));
         String name=spawn(h,new BlockPos(5,1,4),"");
-        BlockPos s=h.absolutePos(sharedAt);
         h.startSequence().thenExecuteAfter(2,()->lua(name,
             chestRegistration(h,"inbox",inboxAt)
-            +"storage.registerShared({x="+s.getX()+",y="+s.getY()+",z="+s.getZ()+"},\"monofuel's stuff\"); "
             +craftRequest("please bake a cake","{item='cake',count=1}")))
             .thenWaitUntil(()->h.assertTrue("done".equals(lua(name,"memory.get('requests')[1].status")),"cake request did not finish"))
             .thenExecute(()->{

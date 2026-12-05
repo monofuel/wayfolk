@@ -73,9 +73,7 @@ public class FurnaceStockTests {
             furthest[0] = Math.max(furthest[0], bot.position().distanceTo(start));
             if (started[0] || WayfolkTests.lua(name, "tick").startsWith("error:")) return;
             var at = h.absolutePos(furnace);
-            var shared = h.absolutePos(near);
-            var setup = "storage.registerShared({x=" + shared.getX() + ",y=" + shared.getY() + ",z=" + shared.getZ() + "},'authorized supplies');"
-                + WayfolkTests.chestRegistration(h, distantWood ? "wood" : "stone", distant)
+            var setup = WayfolkTests.chestRegistration(h, distantWood ? "wood" : "stone", distant)
                 + "memory.set('storage_labeled',true);"
                 + "memory.set('storage_label_style','wall');memory.set('drop_off',{state='complete'});"
                 + "memory.set('settlement',{schema=1,buildings={workshop={state='complete'},storage_shed={state='complete'}},roads={}});"

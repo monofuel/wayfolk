@@ -866,8 +866,15 @@ local function planCraft(request,output,needed,supplies,attempt)
       output.notice="I couldn't finish checking the available recipes"
       return nil
     end
-    if not chain and request.kind=="craft" and goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest) then
-      return planCraft(request,output,needed,nil,attempt)
+    if not chain and request.kind=="craft" then
+      local ready,why,reconsider=goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest,attempt and attempt.unavailable)
+      if ready then return planCraft(request,output,needed,nil,attempt) end
+      if reconsider then
+        local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
+        if restored then return planCraft(request,output,needed,supplies,attempt) end
+        output.blocked=reason or why
+        return nil
+      end
     end
     if not chain and request.kind=="craft" and not output.preparationBlocker then
       local ok,why=goalSkills.craftTimber(request,output,saveRequest,needed,available)

@@ -143,11 +143,11 @@ public class ToolUpkeepTests {
         enchanted.enchant(Enchantments.BLOCK_EFFICIENCY, 3);
         Container toolChest = chest(h, new BlockPos(10,1,5), new ItemStack(Items.STONE_AXE), enchanted,
             new ItemStack(Items.DIAMOND_SHOVEL), worn(Items.STONE_HOE,130));
-        Container privateChest = chest(h, new BlockPos(13,1,9), new ItemStack(Items.IRON_AXE));
-        BlockPos p = h.absolutePos(new BlockPos(13,1,9));
+        var namedAxe = new ItemStack(Items.IRON_AXE);
+        namedAxe.setHoverName(net.minecraft.network.chat.Component.literal("Keep this named axe"));
+        Container protectedStock = chest(h, new BlockPos(13,1,9), namedAxe.copy());
         String body = register(h,"wood",new BlockPos(4,1,5)) + register(h,"stone",new BlockPos(4,1,9))
             + register(h,"metals",new BlockPos(7,1,3)) + register(h,"tools",new BlockPos(10,1,5))
-            + "storage.registerShared({x="+p.getX()+",y="+p.getY()+",z="+p.getZ()+"},\"monofuel's stuff\")\n"
             + "assert(tools.upkeep())\n"
             + "local needs = tools.upkeepNeeds(); assert(next(needs) == nil, 'upkeep still reports work')\n"
             + "assert(tools.upkeep())\n"
@@ -178,7 +178,7 @@ public class ToolUpkeepTests {
             h.assertTrue(holds(toolChest, s -> s.is(Items.IRON_PICKAXE) && s.isEnchanted()), "enchanted pickaxe left Tools storage");
             h.assertTrue(toolChest.countItem(Items.DIAMOND_SHOVEL) == 1, "valuable diamond shovel was taken");
             h.assertTrue(holds(toolChest, s -> s.is(Items.STONE_HOE) && s.getDamageValue() == 130), "worn stored hoe was taken or changed");
-            h.assertTrue(privateChest.countItem(Items.IRON_AXE) == 1, "a tool was taken from the private shared chest");
+            h.assertTrue(ItemStack.matches(protectedStock.getItem(0), namedAxe), "the named axe was moved or changed");
             h.assertTrue(total(Items.STICK, folk, wood, stone, metals, toolChest) == 4, "six tools must consume twelve of the sixteen sticks");
             h.assertTrue(total(Items.COBBLESTONE, folk, wood, stone, metals, toolChest) == 22, "cobblestone shows extra or missing crafts");
             h.assertTrue(total(Items.IRON_INGOT, folk, wood, stone, metals, toolChest) == 0

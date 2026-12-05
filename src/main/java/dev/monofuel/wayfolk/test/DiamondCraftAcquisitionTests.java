@@ -45,11 +45,13 @@ public class DiamondCraftAcquisitionTests {
         var unstable=new BlockPos(25,1,2);h.setBlock(unstable,Blocks.DIAMOND_ORE);h.setBlock(25,2,2,Blocks.SAND);
         var source=new BlockPos(3,1,5);var tools=new BlockPos(10,1,5);var table=new BlockPos(7,1,7);
         h.setBlock(source,Blocks.CHEST);h.setBlock(tools,Blocks.CHEST);h.setBlock(table,Blocks.CRAFTING_TABLE);
+        NewOwnerWoodTests.label(h,tools,"Tools");
         var stock=(Container)h.getBlockEntity(source);var destination=(Container)h.getBlockEntity(tools);
         var namedPick=new ItemStack(Items.IRON_PICKAXE);namedPick.setHoverName(Component.literal("Keep personal pickaxe"));
         stock.setItem(0,namedPick.copy());stock.setItem(1,new ItemStack(Items.IRON_PICKAXE));
         var owner=NewOwnerWoodTests.player(h,"Dc"+Long.toString(System.nanoTime()%1000000,36),new BlockPos(1,1,14));
-        String policy=WayfolkTests.normalPolicy("wait")+"\nsurvival.poll=function() end;decide=function(key) if key:match('^chat_route:') then on_decision(key,'task') elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='diamond_pickaxe',count=1}}}) end return true end\n"+
+        String policy=OrdinaryCraftSupplyTests.requestPolicy("craft_items","{items={{item='diamond_pickaxe',count=1}}}")+
+            "\nsurvival.poll=function() end\n"+
             "local ordinaryCraft=craftRecipe;craftRecipe=function(...) local r=memory.get('requests')[2];assert(r.outputs[1].metalAcquisition.returned,'craft before material return');return ordinaryCraft(...) end\n";
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,4),policy);var folk=Folks.get(name);
         var namedDiamond=new ItemStack(Items.DIAMOND,2);namedDiamond.setHoverName(Component.literal("Keep personal diamonds"));
@@ -61,8 +63,8 @@ public class DiamondCraftAcquisitionTests {
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();String actor=owner.getUUID().toString();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
-            var src=h.absolutePos(source);var dst=h.absolutePos(tools);var station=h.absolutePos(table);
-            WayfolkTests.lua(name,"storage.registerShared({x="+src.getX()+",y="+src.getY()+",z="+src.getZ()+"},'ordinary shared tools');storage.register('tools',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});"+
+            var dst=h.absolutePos(tools);var station=h.absolutePos(table);
+            WayfolkTests.lua(name,"storage.register('tools',{x="+dst.getX()+",y="+dst.getY()+",z="+dst.getZ()+"});"+
                 "memory.set('crafting_table',{x="+station.getX()+",y="+station.getY()+",z="+station.getZ()+"});memory.set('request_sequence',34);"+
                 "memory.set('requests',{{id=34,kind='craft',status='blocked',sender='FixtureOwner',actor='"+actor+"',recipient='"+actor+"',blockedAt=tick,retryAt=tick+100000,retryClock=wallClock()+5000,retryClockTick=tick+100000,outputs={{item='clock',count=1,delivered=0,ingredientReserve={diamond=2,stick=2}}}}});memory.set('fixture_clock',memory.get('requests')[1].retryClock)");
             if(indoors) {

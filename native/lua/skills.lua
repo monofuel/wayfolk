@@ -1321,19 +1321,6 @@ function storage.discoverFarms()
   return true
 end
 
-function storage.registerShared(chest, label)
-  local list=memory.get("shared_storage") or {}
-  for i,c in ipairs(list) do
-    if c.x==chest.x and c.y==chest.y and c.z==chest.z then
-      if not chest.storageId then return end
-      table.remove(list,i);break
-    end
-  end
-  assert(#list<16,"too many shared supply chests")
-  list[#list+1]={x=chest.x,y=chest.y,z=chest.z,label=label,storageId=chest.storageId}
-  memory.set("shared_storage",list)
-end
-
 function storage.transfer(chest, item, direction, count, slot, fromSlot,requirePlain)
   if count <= 0 then return 0 end
   if not approachContainer(chest.x, chest.y, chest.z) then return 0, "cannot reach storage" end
@@ -1718,7 +1705,7 @@ jobs.registerTransfer("smelt_supply",function() end)
 
 -- Use the same loaded inventories for planning and for locating ingredients.
 -- Exact ordinary slots and current reservations are rechecked after walking.
-function storage.fetchSmeltInput(names,limit,supplies,key)
+function storage.fetchSmeltInput(names,limit,supplies,key,declined)
   limit=math.min(8,limit or 8)
   if limit<=0 then return end
   local reason
@@ -1735,7 +1722,7 @@ function storage.fetchSmeltInput(names,limit,supplies,key)
       local function keepsReserve()
         return storage.metalRetained(item,key)<=retained
       end
-      local left,why=storage.transferOrdinaryStock(item,limit,keep,keepsReserve,"smelt_supply",supplies)
+      local left,why=storage.transferOrdinaryStock(item,limit,keep,keepsReserve,"smelt_supply",supplies,declined)
       if left==nil then return nil,nil,why,"input_unavailable" end
       if left<limit then return item,limit-left end
       reason=why or reason or ("could not withdraw ordinary "..crafting.label(item).." from the observed chest stock")
