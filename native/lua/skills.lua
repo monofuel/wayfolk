@@ -4967,9 +4967,7 @@ function portal.build(r)
   end
   p.framed=true;portal.save(r);return true
 end
-function portal.usableIgnition(stack)
-  return type(stack.damage)=='number' and type(stack.maxDamage)=='number' and stack.maxDamage-stack.damage>=2
-end
+portal.usableIgnition=nativePortalIgnitionTool
 function portal.light(r)
   if portal.verify(r) then r.portal.lit=true;portal.save(r);return true end
   local p=r.portal
@@ -4979,17 +4977,25 @@ function portal.light(r)
   end end
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
   if not goTo(p.x+1.5,p.z-1.5,.15,600,nil,p.y) then return false,'cannot reach the safe portal approach' end
-  local seen=inspectInventory();local slot=seen and plainSlot(seen,'flint_and_steel',portal.usableIgnition)
-  if not slot then return false,'need an ordinary usable flint and steel' end
-  seen=inspectInventory();local tool
-  for _,s in ipairs(seen and seen.items or {}) do if s.slot==slot then tool=s end end
-  if not tool or tool.item~='flint_and_steel' or tool.custom~=false or not portal.usableIgnition(tool) then return false,'need a usable ordinary ignition tool; preserving custom or exhausted tools' end
-  jobs.checkpoint({phase='lighting the requested portal'})
-  if not waitUntil(function()
-    selectSlot(slot);lookAt(p.x+1.5,p.y+.99,p.z+.5)
-    return lookingAt(p.x+1,p.y,p.z) and me.look.face==1
-  end,40) then return false,'cannot see the portal bottom frame safely' end
-  use();waitTicks(3)
+  local deadline,lit,why
+  for _=1,2 do
+    local seen=inspectInventory()
+    local slot=seen and plainSlot(seen,'flint_and_steel',portal.usableIgnition)
+    seen=slot and inspectInventory()
+    local ignition=seen and nativePortalIgnitionSlot(seen.items,slot)
+    if not ignition then return false,'need a usable ordinary ignition tool' end
+    jobs.checkpoint({phase='lighting the requested portal'})
+    deadline=deadline or tick+40
+    if tick>=deadline or not waitUntil(function()
+      lookAt(p.x+1.5,p.y+.99,p.z+.5)
+      return lookingAt(p.x+1,p.y,p.z) and me.look.face==1
+    end,deadline-tick) then return false,'cannot see the portal bottom frame safely' end
+    if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
+    lit,why=interactBlock('ignitePortal',p.x+1,p.y,p.z,ignition)
+    if lit then break end
+    if why~='the ordinary ignition tool changed' then return false,why end
+  end
+  if not lit then return false,why end
   local ok,why=portal.verify(r)
   if not ok then return false,why end
   p.lit=true;portal.save(r);return true

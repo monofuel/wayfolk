@@ -25,6 +25,13 @@ type
     frame*: Option[PortalFrame]
     reason*: string
 
+  PortalIgnition* = object
+    ignitionSlot*, toolDamage*, toolMaxDamage*: int
+
+proc portalIgnitionTool*(item: string, custom: Option[bool], damage, maximum: int): bool =
+  ## Keep the ordinary observed working tool distinct from named or last-use copies.
+  item == "flint_and_steel" and custom == some(false) and damage >= 0 and maximum - damage >= 2
+
 proc portalAir*(name: string): bool =
   ## Recognize the ordinary empty block states in a portal opening.
   name in ["", "air", "cave_air", "void_air"]

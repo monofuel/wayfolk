@@ -8,7 +8,7 @@ import
 
 type
   BlockAction = enum
-    openDoor, setGate, transfer, harvest, sign, inspect
+    openDoor, setGate, transfer, harvest, sign, inspect, ignitePortal
 
   GatePeer = object
     x, y, z: int64
@@ -33,6 +33,8 @@ type
       requirePlain: Option[bool]
       exactStack: Option[FoodStack]
     of sign: lines: seq[string]
+    of ignitePortal:
+      ignitionSlot, toolDamage, toolMaxDamage: int64
     of openDoor, harvest, inspect: discard
 
   PendingMotion = object
@@ -154,6 +156,11 @@ proc readInteraction*(L: PState): BlockInteraction =
       if L.geti(array, i) != TSTRING: raise newException(ValueError, "sign lines must be text")
       result.lines.add L.toString(-1)
       L.pop()
+  of ignitePortal:
+    L.pop()
+    result.ignitionSlot = L.requiredInt(1, "ignitionSlot")
+    result.toolDamage = L.requiredInt(1, "toolDamage")
+    result.toolMaxDamage = L.requiredInt(1, "toolMaxDamage")
   of openDoor, harvest, inspect: discard
 
 proc isExactTransfer*(action: BlockInteraction): bool =

@@ -321,6 +321,15 @@ do
 end
 
 assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
+do
+  local ordinary={item='flint_and_steel',slot=4,damage=3,maxDamage=64,custom=false}
+  local named={item='flint_and_steel',slot=2,damage=0,maxDamage=64,custom=true}
+  local worn={item='flint_and_steel',slot=3,damage=63,maxDamage=64,custom=false}
+  local ignition=nativePortalIgnitionSlot({ordinary,named,worn},4)
+  assert(ignition.ignitionSlot==4 and ignition.toolDamage==3 and ignition.toolMaxDamage==64)
+  assert(nativePortalIgnitionSlot({ordinary,named,worn},2)==nil)
+  assert(not nativePortalIgnitionTool(worn) and not nativePortalIgnitionTool(named))
+end
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')
 assert(chooseHomesteadChore({roads=true, wait=true}) == 'roads')
 assert(chooseHomesteadChore({wait=true}) == 'wait')
@@ -780,6 +789,7 @@ proc worldActionWire() =
     query.interact({action='sign',x=5,y=64,z=4,lines={'Ores','','and Metals',''}})
     query.interact({action='inspect',x=1,y=64,z=1})
     query.interact({action='harvest',x=2,y=64,z=1})
+    query.interact({action='ignitePortal',x=2,y=64,z=1,ignitionSlot=4,toolDamage=3,toolMaxDamage=64})
     return 'passed'
     """)
   doAssert result == "passed", result
@@ -805,7 +815,8 @@ proc worldActionWire() =
         "direction":"deposit","fromSlot":8,"toSlot":0,"requirePlain":false},
       %*{"action":"sign","x":5,"y":64,"z":4,"lines":["Ores","","and Metals",""]},
       %*{"action":"inspect","x":1,"y":64,"z":1},
-      %*{"action":"harvest","x":2,"y":64,"z":1}]:
+      %*{"action":"harvest","x":2,"y":64,"z":1},
+      %*{"action":"ignitePortal","x":2,"y":64,"z":1,"ignitionSlot":4,"toolDamage":3,"toolMaxDamage":64}]:
     let query = takeQuery()
     doAssert query.kind == "interact" and parseJson(query.name) == expected
   doAssert vm.eval("query.useHeld({slot=0.5,item='bread'})").contains("expected an integer field")

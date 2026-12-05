@@ -48,6 +48,38 @@ proc luaPortalPlacement(L: PState): cint {.cdecl.} =
   of wpUnknown: L.pushnil()
   1
 
+proc ignitionTool(L: PState, index: cint): Option[PortalIgnition] =
+  ## Bind an ordinary flint and steel to its actual current slot and wear.
+  let
+    damage = L.intField(index, "damage").get(-1)
+    maximum = L.intField(index, "maxDamage").get(0)
+    custom = if L.provenFalse(index, "custom"): some(false) else: none(bool)
+  if portalIgnitionTool(L.textField(index, "item"), custom, damage, maximum):
+    result = some(PortalIgnition(ignitionSlot: L.intField(index, "slot").get(-1),
+      toolDamage: damage, toolMaxDamage: maximum))
+
+proc luaPortalIgnitionTool(L: PState): cint {.cdecl.} =
+  ## Use identical eligibility for acquisition and the final ignition receipt.
+  L.pushbool(L.ignitionTool(1).isSome)
+  1
+
+proc luaPortalIgnitionSlot(L: PState): cint {.cdecl.} =
+  ## Confirm the requested hotbar slot after any equip action has reached the game.
+  let slot = L.toInt(2).int
+  var
+    index = 1
+    tool = none(PortalIgnition)
+  while L.geti(1, index) == TTABLE:
+    let entry = L.absIndex(-1)
+    let observed = L.intField(entry, "slot")
+    if slot in 0..8 and observed == some(slot):
+      tool = L.ignitionTool(entry)
+      break
+    L.pop()
+    inc index
+  L.pushRecord(tool)
+  1
+
 proc luaInsidePortal(L: PState): cint {.cdecl.} =
   ## Compare a known block coordinate with the current frame, including its axis.
   L.pushbool(insidePortal(L.readFrame(1), (L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)))
@@ -89,6 +121,8 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalFootprint", luaPortalFootprint)
   L.register("nativePortalPlan", luaPortalPlan)
   L.register("nativePortalPlacement", luaPortalPlacement)
+  L.register("nativePortalIgnitionTool", luaPortalIgnitionTool)
+  L.register("nativePortalIgnitionSlot", luaPortalIgnitionSlot)
   L.register("nativeInsidePortal", luaInsidePortal)
   L.register("nativePortalFrameIssue", luaPortalFrameIssue)
   L.register("nativeArrivalPortal", luaArrivalPortal)

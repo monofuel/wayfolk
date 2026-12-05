@@ -56,6 +56,7 @@ import net.minecraft.world.level.block.entity.SignBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.portal.PortalShape;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
@@ -486,6 +487,24 @@ public class FolkPlayer extends ServerPlayer {
                             if (level.getBlockState(pos).getValue(net.minecraft.world.level.block.FenceGateBlock.OPEN)!=wanted)
                                 throw new IllegalStateException("the gate did not reach the requested state");
                         }
+                    }
+                    case "ignitePortal" -> {
+                        if (!state.is(Blocks.OBSIDIAN) || target.getDirection() != Direction.UP
+                            || PortalShape.findEmptyPortalShape(level, pos.above(), Direction.Axis.X).isEmpty())
+                            throw new IllegalArgumentException("the observed portal opening changed");
+                        int slot = request.get("ignitionSlot").getAsInt();
+                        if (slot < 0 || slot > 8) throw new IllegalArgumentException("ignition requires a hotbar slot");
+                        ItemStack tool = getInventory().getItem(slot);
+                        int damage = request.get("toolDamage").getAsInt();
+                        int maxDamage = request.get("toolMaxDamage").getAsInt();
+                        if (!tool.is(Items.FLINT_AND_STEEL) || Survival.custom(tool) || tool.getCount() != 1
+                            || tool.getDamageValue() != damage || tool.getMaxDamage() != maxDamage || maxDamage - damage < 2)
+                            throw new IllegalArgumentException("the ordinary ignition tool changed");
+                        getInventory().selected = slot;
+                        gameMode.useItemOn(this, level, tool, InteractionHand.MAIN_HAND, target);
+                        swing(InteractionHand.MAIN_HAND, true);
+                        if (!level.getBlockState(pos.above()).is(Blocks.NETHER_PORTAL))
+                            throw new IllegalStateException("the portal did not ignite");
                     }
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
                     case "harvest" -> {
