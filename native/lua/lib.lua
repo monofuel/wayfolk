@@ -52,19 +52,7 @@ function lookAround()
   end
 end
 
--- Blocks a folk may break to get at something behind them: leaves and
--- plants.
-local CLEARABLE = {"leaves", "grass", "fern", "flower", "tulip", "orchid",
-  "allium", "bluet", "daisy", "poppy", "dandelion", "bush", "sapling", "vine",
-  "snow"}
-
-function clearable(name)
-  if name == nil or name == "grass_block" then return false end
-  for _, part in ipairs(CLEARABLE) do
-    if name:find(part, 1, true) then return true end
-  end
-  return false
-end
+clearable=nativeClearableCover
 
 -- Spend the enclosing movement allowance on clearing and opening in order.
 function clearPathObstruction(deadline)

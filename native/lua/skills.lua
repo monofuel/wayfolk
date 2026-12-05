@@ -515,31 +515,23 @@ function mineAt(x, y, z, timeout, block, aimY, ray, beforeSwing)
     local present = blocks.name(x - math.floor(me.x), y - math.floor(me.y), z - math.floor(me.z))
     if present == "air" or (block and present and present ~= block) then return not ray or aimed end
     if not original then original = present end
-    local name = block or present
-    local height = aimY and aimY-y or name == "snow" and 0.0625 or 0.5
-    if ray then lookAt(ray.x, ray.y, ray.z) else lookAt(x + 0.5, y + height, z + 0.5) end
-    if lookingAt(x, y, z) then
-      if beforeSwing then local ok,why=beforeSwing(x,y,z);if not ok then return false,why end end
-      aimed, off = true, 0
-      mine()
-    elseif aimed then
-      -- It was in sight and now something else is: it's broken.
-      off = off + 1
-      if off >= 3 then
-        local found = regionBlocks(x, y, z, x, y, z)
-        return found ~= nil and (not found[1] or found[1].block ~= original)
+    local aim=ray or nativeBreakAim(x,y,z,block or present,aimY)
+    lookAt(aim.x,aim.y,aim.z)
+    local action=nativeBreakAction(x,y,z,me.look,ray,aimed,off)
+    aimed,off=action.state.aimed,action.state.misses
+    if action.kind=="swing" then
+      if beforeSwing then
+        local ok,why=beforeSwing(action.x,action.y,action.z)
+        if not ok then return false,why end
       end
-    elseif not ray and me.look and clearable(me.look.block) then
-      if beforeSwing then local ok,why=beforeSwing(me.look.x,me.look.y,me.look.z);if not ok then return false,why end end
-      off = 0
       mine()
-    else
-      off = off + 1
-      if off >= 20 then
-        log(string.format("mineAt %d %d %d: can't target it (looking at %s)", x, y, z,
-          me.look and (me.look.block .. " " .. me.look.x .. " " .. me.look.y .. " " .. me.look.z) or "nothing"))
-        return false
-      end
+    elseif action.kind=="inspect" then
+      local found=regionBlocks(x,y,z,x,y,z)
+      return found~=nil and (not found[1] or found[1].block~=original)
+    elseif action.kind=="missed" then
+      log(string.format("mineAt %d %d %d: can't target it (looking at %s)",x,y,z,
+        me.look and (me.look.block.." "..me.look.x.." "..me.look.y.." "..me.look.z) or "nothing"))
+      return false
     end
     coroutine.yield()
   end

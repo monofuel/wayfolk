@@ -16,12 +16,20 @@ type
     y*: int
 
 const
+  ClearableCover = ["leaves", "grass", "fern", "flower", "tulip", "orchid",
+    "allium", "bluet", "daisy", "poppy", "dandelion", "bush", "sapling", "vine", "snow"]
   Plants = ["grass", "fern", "flower", "tulip", "orchid", "allium",
     "bluet", "daisy", "poppy", "dandelion", "sapling", "vine", "bush",
     "wheat", "carrots", "potatoes", "beetroots", "_stem"]
   UnsafeSupports = ["farmland", "magma_block", "campfire", "soul_campfire",
     "cactus", "pointed_dripstone", "powder_snow", "scaffolding"]
   Neighbours* = [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
+
+proc clearableCover*(name: string): bool =
+  ## Recognize the existing thin cover that an ordinary break or walk can clear.
+  if name == "grass_block": return false
+  for cover in ClearableCover:
+    if cover in name: return true
 
 proc passableBody*(name: string): bool =
   ## Recognize space through which ordinary movement can pass.
