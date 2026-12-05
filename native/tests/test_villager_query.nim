@@ -56,6 +56,12 @@ local returned=assert(nativeConfirmTradeRefund(spent,2,2,1))
 assert(returned[1].count==0 and returned[2].count==1 and returned[2].target.x==8)
 assert(nativeConfirmTradeRefund(returned,2,2,1)[2].count==1)
 assert(nativeConfirmTradeRefund(returned,2,2,2)==nil)
+local observed={{item='emerald',slot=7,count=6,custom=false},
+  {item='emerald',slot=12,count=2,custom=true},{item='emerald',slot=13,count=1,custom=false}}
+assert(nativeCurrencySlots(observed)['7']==6 and nativeCurrencySlots(observed)['12']==nil)
+local gained=assert(nativeWithdrawnCurrency(observed,{['7']=4},3))
+assert(gained['7']==2 and gained['13']==1 and gained['12']==nil)
+assert(nativeWithdrawnCurrency(observed,{['7']=4},4)==nil)
 """)
 discard lua("""
 local trader={id=99,uuid='00000000-0000-0000-0000-000000000099'}
@@ -65,6 +71,15 @@ local wanted={item='minecraft:emerald',count=1}
 memory.set('requests',{{id=81,kind='craft',status='blocked',outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}})
 local plan=assert(trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
 assert(plan.sources[1].slot==10 and plan.sources[1].count_before==40 and plan.output_slot==0)
+local bought={operation=plan.operation,received=plan.result,paid=plan.cost,paid_b=plan.cost_b,
+  uses_before=2,uses_after=3}
+local settled=nativeTradeSettlement(plan,bought,false)
+assert(settled.issue=='' and settled.delivery.count==1 and settled.debits[1].slot==10)
+assert(nativeTradeSettlement(plan,bought,true).delivery==nil)
+bought.uses_after=4
+assert(nativeTradeSettlement(plan,bought,false).delivery==nil)
+local tombstone=nativeTradeSettlement(plan,{operation=plan.operation,cancelled=true},false)
+assert(tombstone.issue=='' and tombstone.delivery==nil and #tombstone.debits==0)
 assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},25))
 offer.index=0.5
 assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))

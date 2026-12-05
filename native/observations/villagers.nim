@@ -14,9 +14,9 @@ type
     profession: Option[string]
     level: Option[int]
 
-  TradeStack = object
-    item: string
-    count: int
+  TradeStack* = object
+    item*: string
+    count*: int
     custom: bool
     damage, maxDamage: Option[int]
 
@@ -41,10 +41,12 @@ type
     offers: Option[seq[Offer]]
 
   TradeReceipt* = object
-    ok, not_recorded, cancelled: Option[bool]
-    operation, error: Option[string]
-    paid, paid_b, received: Option[TradeStack]
-    uses_before, uses_after: Option[int]
+    ok, not_recorded: Option[bool]
+    cancelled*: Option[bool]
+    operation*: Option[string]
+    error: Option[string]
+    paid*, paid_b*, received*: Option[TradeStack]
+    uses_before*, uses_after*: Option[int]
 
 proc dumpHook(text: var string, villager: Villager) =
   ## Villager profession and level are absent for wandering traders.

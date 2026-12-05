@@ -1361,29 +1361,23 @@ end
 
 local function applyTrade(record,s,result)
   local p=assert(s.pending)
-  assert(result.operation==p.operation,'the trade result belongs to another operation')
-  if not result.cancelled then
-    assert(result.received and result.received.item==p.result.item and result.received.count==p.result.count and
-      result.paid.item==p.cost.item and result.paid.count==p.cost.count and
-      result.paid_b.item==p.cost_b.item and result.paid_b.count==p.cost_b.count and
-      result.uses_after==result.uses_before+1,'the observed trade receipt disagrees with its plan')
-    assert(not s.holding or s.holding.count==0,'the previous trade output is still in custody')
-    s.acquired=s.acquired+result.received.count
-    s.holding={item=p.result.item:sub(11),count=result.received.count,slot=p.output_slot}
+  local settled=nativeTradeSettlement(p,result,s.holding~=nil and s.holding.count~=0)
+  assert(settled.issue=='',settled.issue)
+  if settled.delivery then
+    s.acquired=s.acquired+settled.delivery.count
+    s.holding=settled.delivery
     s.operation={plan=p,result=result,storedBefore=s.stored}
     s.paid=s.paid or {}
-    for i,cost in ipairs({result.paid,result.paid_b}) do
-      if cost.count>0 then
-        local item=cost.item:sub(11);s.paid[item]=(s.paid[item] or 0)+cost.count
-        local slots=s.fundSlots and s.fundSlots[item]
-        local source=tostring(p.sources[i].slot)
-        local used=slots and math.min(slots[source] or 0,cost.count) or 0
-        if used>0 then
-          assert(s.funds[item]>=used,'the owned currency balance changed')
-          s.funds[item]=s.funds[item]-used
-          slots[source]=slots[source]-used
-          if s.fundOrigins then s.fundOrigins=assert(nativeSpendTradeFunds(s.fundOrigins,used),'the currency source changed') end
-        end
+    for _,cost in ipairs(settled.debits) do
+      local item,source=cost.item,tostring(cost.slot)
+      s.paid[item]=(s.paid[item] or 0)+cost.count
+      local slots=s.fundSlots and s.fundSlots[item]
+      local used=slots and math.min(slots[source] or 0,cost.count) or 0
+      if used>0 then
+        assert(s.funds[item]>=used,'the owned currency balance changed')
+        s.funds[item]=s.funds[item]-used
+        slots[source]=slots[source]-used
+        if s.fundOrigins then s.fundOrigins=assert(nativeSpendTradeFunds(s.fundOrigins,used),'the currency source changed') end
       end
     end
   end
@@ -1459,14 +1453,9 @@ end)
 function trading.finishFunding(record,s)
   local funding=s.funding;if not funding or funding.moved==nil then return true end
   local seen,why=inspectInventory();if not seen then return false,why end
-  local gained,total={},0
-  for _,stack in ipairs(seen.items or {}) do
-    if stack.item=='emerald' and stack.custom==false then
-      local delta=stack.count-(funding.slots[tostring(stack.slot)] or 0)
-      if delta>0 then gained[tostring(stack.slot)]=delta;total=total+delta end
-    end
-  end
-  if total~=funding.moved then return false,'the withdrawn currency needs inventory reconciliation' end
+  local gained=nativeWithdrawnCurrency(seen.items,funding.slots,funding.moved)
+  if not gained then return false,'the withdrawn currency needs inventory reconciliation' end
+  local total=funding.moved
   s.fundSlots=s.fundSlots or {};s.fundSlots.emerald=s.fundSlots.emerald or {}
   for slot,n in pairs(gained) do s.fundSlots.emerald[slot]=(s.fundSlots.emerald[slot] or 0)+n end
   if total>0 and (s.fundOrigins or s.funds.emerald==total) then
@@ -1535,10 +1524,8 @@ function trading.fetchCurrency(record,s,needed)
     local stock,why=inspectBlock(source.x,source.y,source.z)
     if not stock then return nil,why end
     local seen;seen,why=inspectInventory();if not seen then return nil,why end
-    local slots={}
-    for _,row in ipairs(seen.items or {}) do
-      if row.item=='emerald' and row.custom==false then slots[tostring(row.slot)]=row.count end
-    end
+    local slots=nativeCurrencySlots(seen.items)
+    if not slots then return nil,'cannot verify the ordinary currency slots' end
     local ready;ready,why=verify();if not ready then return nil,why end
     s=assert(jobRecord().plan.trade)
     s.fundSequence=(s.fundSequence or 0)+1
