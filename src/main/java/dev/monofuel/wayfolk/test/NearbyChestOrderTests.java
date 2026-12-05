@@ -105,6 +105,78 @@ public final class NearbyChestOrderTests {
         });
     }
 
+    @GameTest(templateNamespace = "wayfolk_chest_approach", template = "empty16", timeoutTicks = 3600)
+    public static void usesAnAccessibleChestSiteAfterCloserApproachesFail(GameTestHelper helper) {
+        var server = helper.getLevel().getServer();
+        helper.assertTrue(server instanceof net.minecraft.gametest.framework.GameTestServer, "requires an isolated test world");
+        var anchor = new BlockPos(8, 1, 8);
+        var destination = new BlockPos(12, 1, 8);
+        var source = new BlockPos(10, 1, 11);
+        var partialFloor = Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.TOP);
+        for (int x = 1; x <= 15; x++) for (int z = 1; z <= 14; z++) {
+            helper.setBlock(x, 0, z, partialFloor);
+            for (int y = 1; y <= 4; y++) helper.setBlock(x, y, z, Blocks.AIR);
+        }
+        for (int x = 3; x <= 7; x++) for (int z = 3; z <= 13; z++) {
+            helper.setBlock(x, 0, z, Blocks.STONE);
+            helper.setBlock(x, 4, z, Blocks.STONE);
+            if (x == 3 || x == 7 || z == 3 || z == 13) {
+                for (int y = 1; y <= 3; y++) helper.setBlock(x, y, z, Blocks.STONE);
+            }
+        }
+        for (var cell : new BlockPos[]{anchor, destination, destination.south(2)}) {
+            helper.setBlock(cell.below(), Blocks.STONE);
+        }
+        helper.setBlock(source, Blocks.CHEST);
+        var stock = (Container) helper.getBlockEntity(source);
+        stock.setItem(0, new ItemStack(Items.CHEST, 4));
+        var named = new ItemStack(Items.CHEST);
+        named.setHoverName(Component.literal("Keep this sample chest"));
+        stock.setItem(1, named.copy());
+        var owner = NewOwnerWoodTests.player(helper, "SiteChestOwner", new BlockPos(13, 1, 9));
+        var target = helper.absolutePos(anchor);
+        String botName = WayfolkTests.spawn(helper, new BlockPos(9, 1, 10),
+            OrdinaryCraftSupplyTests.requestPolicy("place_chests", "{items={{item='chest',count=1}}}"));
+        var bot = Folks.get(botName);
+        int[] generation = {-1};
+        helper.runAfterDelay(3, () -> {
+            helper.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + botName + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            send(owner, botName, target);
+        });
+        helper.onEachTick(() -> {
+            String status = WayfolkTests.lua(botName, "local r=(memory.get('requests') or {})[1];return r and r.status");
+            if ("blocked".equals(status)) {
+                helper.assertBlockPresent(Blocks.AIR, destination);
+                helper.fail("the reachable site was not used: " + error(botName, 1));
+            }
+            if (!"done".equals(status)) return;
+            if (generation[0] < 0) {
+                generation[0] = ReloadCoordinator.generation();
+                helper.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "checkpoint reload did not start");
+                return;
+            }
+            if (!WayfolkTests.reloaded(helper, bot, generation[0])) return;
+            assertSingle(helper, destination);
+            helper.assertTrue(stock.getItem(0).getCount() == 3 && ItemStack.matches(stock.getItem(1), named)
+                && WayfolkTests.count(botName, Items.CHEST) == 0, "placement did not spend exactly one ordinary chest");
+            for (int z = 5; z <= 11; z++) {
+                helper.assertBlockPresent(Blocks.STONE, new BlockPos(7, 1, z));
+                helper.assertBlockPresent(Blocks.AIR, new BlockPos(6, 1, z));
+            }
+            helper.assertTrue("true".equals(WayfolkTests.lua(botName, """
+                local r=memory.get('requests')[1]
+                return r.id==1 and r.recipient=='%s' and r.actor==r.recipient and r.count==1
+                  and r.target.x==%d and r.target.y==%d and r.target.z==%d
+                  and r.chestFetched==1 and r.chestConsumed==1 and not memory.get('__transfer')
+                """.formatted(owner.getStringUUID(), target.getX(), target.getY(), target.getZ()))),
+                "request site, recipient or custody changed");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(helper, botName);
+            helper.succeed();
+        });
+    }
+
     private static void send(net.minecraft.server.level.ServerPlayer owner, String bot, BlockPos target) {
         String message = "Please place one chest near coordinates %d %d %d.".formatted(
             target.getX(), target.getY(), target.getZ());

@@ -2978,24 +2978,20 @@ local function requestedChestSite(request)
   local function key(x,z) return x..","..z end
   local plan={cells={}}
   local failedApproaches={}
-  local failedCount=0
   for _,candidate in ipairs(candidates) do
     local cells=nativeAvailableChestGroup(plan.cells,candidate,request.count)
     local approachKey=key(math.floor(candidate.stand.x),math.floor(candidate.stand.z))
     local reached=false
     if #cells>0 and not failedApproaches[approachKey] then
       reached=goTo(candidate.stand.x,candidate.stand.z,0.2,300,nil,y)
-      if not reached then
-        failedApproaches[approachKey]=true
-        failedCount=failedCount+1
-        if failedCount>=3 then return nil,"the nearby chest approaches are blocked; no chests were placed" end
-      end
+      if not reached then failedApproaches[approachKey]=true end
     end
     if reached then
       for _,cell in ipairs(cells) do plan.cells[#plan.cells+1]=cell end
       if #plan.cells==request.count then return plan end
     end
   end
+  if next(failedApproaches) then return nil,"I couldn't reach enough supported places for the requested chests" end
   return nil,"the requested room has insufficient empty supported chest sites with usable access"
 end
 
