@@ -21,6 +21,9 @@ type
     count*: Option[int]
     issue*: string
 
+  HotbarSwap* = object
+    source*, hotbar*: int
+
   StoredSpare* = object
     kind*: string
     count*: int
@@ -104,6 +107,27 @@ proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
   let occupied = inventory.occupiedSlots
   for slot in 0..8:
     if slot notin occupied: return some(slot)
+
+proc parkCarriedOutput*(inventory: openArray[ObservedTool], item: string): Option[seq[HotbarSwap]] =
+  ## Move one existing copy into the highest carried slots without spending it.
+  const LastHotbarSlot = 8
+  if item.len == 0: return
+  var occupied, copies: set[0..35]
+  for stack in inventory:
+    if stack.slot notin 0..35: continue
+    if stack.slot in occupied: return
+    occupied.incl stack.slot
+    if stack.item == item: copies.incl stack.slot
+  let tail = 36 - copies.card
+  for source in copies:
+    if source >= tail: break
+    for target in countdown(35, tail):
+      if target in copies: continue
+      if source <= LastHotbarSlot:
+        return some(@[HotbarSwap(source: target, hotbar: source)])
+      return some(@[HotbarSwap(source: source, hotbar: LastHotbarSlot),
+        HotbarSwap(source: target, hotbar: LastHotbarSlot)])
+  some(newSeq[HotbarSwap]())
 
 proc ordinaryHotbarPlan*(inventory: openArray[ObservedTool], item: string,
     allowed: set[0..35]): OrdinaryHotbarPlan =

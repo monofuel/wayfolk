@@ -10,6 +10,18 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local packs={{slot=35,item='stick'},{slot=10,item='stick'},{slot=8,item='dirt'},{slot=34,item='stone'}}
+  local swaps=nativeParkCarriedOutput(packs,'stick')
+  assert(#swaps==2 and swaps[1].source==10 and swaps[1].hotbar==8 and swaps[2].source==34 and swaps[2].hotbar==8)
+  packs[2].slot=2
+  swaps=nativeParkCarriedOutput(packs,'stick')
+  assert(#swaps==1 and swaps[1].source==34 and swaps[1].hotbar==2)
+  packs[2].slot,packs[4].slot=34,2
+  assert(#nativeParkCarriedOutput(packs,'stick')==0)
+  packs[4].slot=34
+  assert(nativeParkCarriedOutput(packs,'stick')==nil)
+end
+do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
   assert(nativeRecipePreparation(work)=='freshRecipe')
   work.recipeQuarry.step.cut={x=2,y=63,z=1}

@@ -389,8 +389,14 @@ public class CraftDeliveryTests {
         var inventory=Folks.get(name).getInventory();
         var named=new ItemStack(Items.STICK,2);
         named.setHoverName(Component.literal("Personal walking sticks"));
+        var hotbarStack = new ItemStack(Items.DIRT, 2);
+        hotbarStack.setHoverName(Component.literal("Keep this hotbar stack"));
+        var tailStack = new ItemStack(Items.SAND, 3);
+        tailStack.setHoverName(Component.literal("Keep this pack stack"));
         inventory.setItem(0,new ItemStack(Items.STICK,2));
-        inventory.setItem(1,named.copy());
+        inventory.setItem(10,named.copy());
+        inventory.setItem(8, hotbarStack.copy());
+        inventory.setItem(34, tailStack.copy());
         inventory.setItem(5,new ItemStack(Items.OAK_PLANKS,2));
         inventory.setItem(6,new ItemStack(Items.RAW_GOLD,4));
 
@@ -426,6 +432,9 @@ public class CraftDeliveryTests {
                 }
                 h.assertTrue(slot>=0&&namedSlot>=0&&slot!=namedSlot&&WayfolkTests.count(name,Items.OAK_PLANKS)==0,
                     "fixture named or newly crafted sticks were missing before deposit");
+                h.assertTrue(namedSlot == 34 && ItemStack.matches(inventory.getItem(35), new ItemStack(Items.STICK, 2))
+                    && ItemStack.matches(inventory.getItem(10), hotbarStack) && ItemStack.matches(inventory.getItem(8), tailStack),
+                    "parking the two existing sticks lost or changed a displaced stack");
                 var selected=inventory.getItem(slot);
                 h.assertTrue(selected.is(Items.STICK)&&!selected.hasCustomHoverName(),"the selected stick stack was not ordinary");
                 inventory.setItem(slot,inventory.getItem(namedSlot));
@@ -454,6 +463,8 @@ public class CraftDeliveryTests {
                 "actual delivery or starting named and ordinary stick totals changed");
             h.assertTrue(WayfolkTests.count(name,Items.OAK_PLANKS)==0&&WayfolkTests.count(name,Items.RAW_GOLD)==4,
                 "recipe inputs or the other request's carried stock were not conserved");
+            h.assertTrue(ItemStack.matches(inventory.getItem(10), hotbarStack)
+                && ItemStack.matches(inventory.getItem(8), tailStack), "reload changed either displaced stack");
             var at=h.absolutePos(fallback);
             h.assertTrue("true".equals(WayfolkTests.lua(name,"""
                 local rows=memory.get('requests');local r=rows[2];local o=r.outputs[1];local d=o.destination

@@ -59,6 +59,14 @@ proc luaFreeInventorySlots(L: PState): cint {.cdecl.} =
   else: L.pushnil()
   1
 
+proc luaParkCarriedOutput(L: PState): cint {.cdecl.} =
+  let inventory = L.observedTools(false)
+  if inventory.isSome:
+    L.pushRecord(parkCarriedOutput(inventory.get(), L.toString(2)))
+  else:
+    L.pushnil()
+  1
+
 proc luaHarvestSlot(L: PState): cint {.cdecl.} =
   ## Choose a usable tool or ordinary hand for a harvest without touching a custom slot.
   let inventory = L.observedTools(false)
@@ -84,5 +92,6 @@ proc registerHotbar*(L: PState) =
   ## Install inventory selection bindings for both player adapters.
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
   L.register("nativeFreeInventorySlots", luaFreeInventorySlots)
+  L.register("nativeParkCarriedOutput", luaParkCarriedOutput)
   L.register("nativeHarvestSlot", luaHarvestSlot)
   L.register("nativeOrdinaryHotbarPlan", luaOrdinaryHotbarPlan)

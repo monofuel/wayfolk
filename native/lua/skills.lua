@@ -2314,23 +2314,13 @@ end
 -- slots and deposits, which take the lowest matching slot first, deliver them.
 function crafting.parkOwn(item)
   for _=1,72 do
-    local copies,holder={},{}
-    for _,stack in ipairs(inventory) do
-      holder[stack.slot]=stack.item
-      if stack.item==item then copies[#copies+1]=stack.slot end
-    end
-    table.sort(copies)
-    if #copies==0 or copies[1]>=36-#copies then return true end
-    local lowest,top=copies[1],nil
-    for slot=35,36-#copies,-1 do if holder[slot]~=item then top=slot; break end end
-    if lowest<=8 then
-      swapSlots(top,lowest)
-    else
-      swapSlots(lowest,8)
+    local swaps=nativeParkCarriedOutput(inventory,item)
+    if not swaps then return false end
+    if #swaps==0 then return true end
+    for _,swap in ipairs(swaps) do
+      swapSlots(swap.source,swap.hotbar)
       waitTicks(2)
-      swapSlots(top,8)
     end
-    waitTicks(2)
   end
   return false
 end
