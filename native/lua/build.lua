@@ -3043,13 +3043,23 @@ local function completeRoadStep(node,supply)
   if seen.block==node.block and seen.slabType=="double" then sneak(false); return true end
   if seen.block~=node.block or seen.slabType~="bottom" or seen.waterlogged then sneak(false); return false,"the road half-step changed before placement" end
   if not options.verify(slot) or not waitUntil(aim,5) then sneak(false);return false,"the ordinary road slab changed before placement" end
-  jobs.intent({kind="complete road half-step",x=node.x,y=node.y,z=node.z})
-  use()
+  local function placeSlab()
+    jobs.intent({kind="complete road half-step",x=node.x,y=node.y,z=node.z})
+    return options.perform(slot,node.block,node.x,node.y,node.z)
+  end
+  local used,failure=placeSlab()
+  if not used and failure=="the ordinary block supply changed" then
+    jobs.intent(nil)
+    slot=options.refreshSlot()
+    if slot and options.verify(slot) and waitUntil(aim,5) then used,failure=placeSlab() end
+  end
   waitTicks(2)
   seen,reason=inspectBlock(node.x,node.y,node.z)
   jobs.intent(nil)
   sneak(false)
-  if not seen or seen.block~=node.block or seen.slabType~="double" then return false,reason or "the road half-step was not confirmed" end
+  if not seen or seen.block~=node.block or seen.slabType~="double" then
+    return false,reason or failure or "the road half-step was not confirmed"
+  end
   jobs.checkpoint({phase="finishing road half-steps"})
   return true
 end

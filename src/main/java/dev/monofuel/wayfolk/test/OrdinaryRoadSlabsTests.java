@@ -28,7 +28,16 @@ public final class OrdinaryRoadSlabsTests {
         verifyRoad(h, "logs".equals(System.getenv("WAYFOLK_TEST_ROAD_STOCK")), false);
     }
 
+    @GameTest(templateNamespace = "wayfolk_road_half_step", template = "empty64x16", timeoutTicks = 6000)
+    public static void finishesTheRoadHalfStepWithAnOrdinarySlab(GameTestHelper h) {
+        verifyRoad(h, false, false, true);
+    }
+
     static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh) {
+        verifyRoad(h, craft, fresh, false);
+    }
+
+    private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep) {
         WayfolkTests.floor(h);
         for (int x = 2; x <= 12; x++) for (int z = 4; z <= 9; z++) {
             h.setBlock(x, -1, z, Blocks.STONE);
@@ -39,7 +48,8 @@ public final class OrdinaryRoadSlabsTests {
             h.setBlock(x, 9, z, Blocks.BEDROCK);
             for (int y = 1; y <= 8; y++) h.setBlock(x, y, z, Blocks.AIR);
         }
-        if (!fresh) h.setBlock(7, 0, 6, Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.DOUBLE));
+        if (!fresh) h.setBlock(7, 0, 6, Blocks.OAK_SLAB.defaultBlockState()
+            .setValue(SlabBlock.TYPE, halfStep ? SlabType.BOTTOM : SlabType.DOUBLE));
         var source = new BlockPos(32, 1, 6);
         h.setBlock(source, Blocks.CHEST);
         var supplied = (Container) h.getBlockEntity(source);
@@ -78,26 +88,27 @@ public final class OrdinaryRoadSlabsTests {
             """;
         boolean swapSlabs = !fresh;
         if (swapSlabs) policy += """
+            local window='%s'
+            local function atWindow()
+              local job=memory.get('__job')
+              return job and job.pending and job.pending.kind==window and not memory.get('fixture_slab_window')
+            end
+            local function swapWindow()
+              memory.set('fixture_slab_window',true)
+              waitTicks(2)
+            end
             local useBlock=use
             use=function()
-              local job=memory.get('__job')
-              if job and job.pending and job.pending.kind=='restore road surface' and
-                  not memory.get('fixture_slab_window') then
-                memory.set('fixture_slab_window',true)
-                waitTicks(2)
-              end
+              if atWindow() then swapWindow() end
               return useBlock()
             end
             local interact=interactBlock
             interactBlock=function(action,x,y,z,details)
-              if action=='placeOrdinaryBlock' and details.placement.item=='oak_slab' and
-                  not memory.get('fixture_slab_window') then
-                memory.set('fixture_slab_window',true)
-                waitTicks(2)
-              end
+              if action=='placeOrdinaryBlock' and details.placement.item=='oak_slab'
+                  and atWindow() then swapWindow() end
               return interact(action,x,y,z,details)
             end
-            """;
+            """.formatted(halfStep ? "complete road half-step" : "restore road surface");
         String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 6), policy);
         var folk = Folks.get(name);
         var namedCarried = new ItemStack(Items.OAK_SLAB, 2);
@@ -177,9 +188,12 @@ public final class OrdinaryRoadSlabsTests {
                     (x == 7 && z == 6 ? SlabType.DOUBLE : SlabType.BOTTOM), "wrong physical road at " + x + ", " + z);
             }
             if (!fresh) h.assertTrue(ItemStack.matches(supplied.getItem(0), namedSource)
-                && supplied.getItem(1).getCount() == (craft ? 1 : 9) && swappedSlot[0] >= 0
+                && swappedSlot[0] >= 0
                 && ItemStack.matches(folk.getInventory().getItem(swappedSlot[0]), namedCarried)
-                && WayfolkTests.count(name, Items.OAK_SLAB) == (craft ? 7 : 4), "road used named or reserved stock or had the wrong debit");
+                && (halfStep
+                    ? supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 12
+                    : supplied.getItem(1).getCount() == (craft ? 1 : 9) && WayfolkTests.count(name, Items.OAK_SLAB) == (craft ? 7 : 4)),
+                "road used named or reserved stock or had the wrong debit");
             if (craft) h.assertTrue(ItemStack.matches(supplied.getItem(2), namedLogs)
                 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2,
                 "the physical log-to-plank-and-slab conversion lost its material remainder");
