@@ -3110,16 +3110,15 @@ function on_agent_action(key,choice,details)
       askClarification(chat,"I need the location for the "..kind.."; I couldn't observe where you were when you asked.")
       return
     end
+    local order={kind=requestKind,target={x=target.x,y=target.y,z=target.z},material=spec.material,siteStrict=spec.strict,locationSource=locationSource,
+        source=requestSource(chat,{recoveredFrom=chat.recoveredFrom})}
     for _,request in ipairs(memory.get("requests") or {}) do
-      if request.kind==requestKind and request.sender==chat.sender and request.status~="done" and request.target and
-          (request.target.x-target.x)^2+(request.target.z-target.z)^2<=16 then
+      if sameScope(request,chat) and nativeRepeatsBuilding(request,order) then
         if request.status=="blocked" then request.retryAt=tick; saveRequest(request) end
         say("I'm already working on that "..kind.." and its road; I'll continue the same job.")
         return
       end
     end
-    local order={kind=requestKind,target={x=target.x,y=target.y,z=target.z},material=spec.material,siteStrict=spec.strict,locationSource=locationSource,
-        source=requestSource(chat,{recoveredFrom=chat.recoveredFrom})}
     if not enqueueRequest(chat,order) then return end
     order.buildingId="requested_"..(kind=="storage" and "store" or kind).."_"..order.id
     saveRequest(order)

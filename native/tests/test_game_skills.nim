@@ -67,6 +67,29 @@ end
 local chosen=nativeFurniturePoint(room,workshop[1],workshop)
 assert(chosen.x==workshop[1].x and chosen.z==workshop[1].z)
 local plan=nativeHousePlan(0,0,4,4,63,'oak','west')
+do
+  local first={kind='house_building',status='working',material='oak_planks',target={x=-.1,y=64,z=.4}}
+  local next={kind='house_building',siteStrict=true,material='oak_planks',target={x=-.8,y=64,z=.8}}
+  local anchor=nativeBuildingAnchor(first.target)
+  assert(anchor.x==-1 and anchor.y==63 and anchor.z==0 and nativeRepeatsBuilding(first,next))
+  next.target.y=65
+  assert(not nativeRepeatsBuilding(first,next))
+  next.target.y=64
+  next.target.x=0
+  assert(not nativeRepeatsBuilding(first,next))
+  next.target.x=-.8
+  next.material='cobblestone'
+  assert(not nativeRepeatsBuilding(first,next))
+  next.material='oak_planks'
+  first.status='cancelled'
+  assert(not nativeRepeatsBuilding(first,next))
+  assert(nativeBuildingAnchor({x=0,y=64})==nil)
+  local plots={{x0=0,x1=2,z0=0,z1=2}}
+  local beside={x0=4,x1=6,z0=0,z1=2}
+  assert(nativeProtectedSite(beside,{},{},nil,nil,plots))
+  assert(not nativeProtectedSite(beside,{},{},nil,nil,plots,true))
+  assert(nativeProtectedSite({x0=2,x1=4,z0=0,z1=2},{},{},nil,nil,plots,true))
+end
 local signature=nativeMaintenanceSignature(plan)
 assert(signature=='0,0,4,4,63,3,oak_planks,oak_door,0,2')
 local fixture={x=2,y=64,z=2,item='chest'}

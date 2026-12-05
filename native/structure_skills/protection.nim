@@ -8,15 +8,16 @@ type
   LandUse* = enum
     buildingGround, roadGround, caneGround, farmGround
   SurveyPurpose* = enum
-    newWork, workAtExistingSite, widenRoad
+    newWork, workAtExistingSite, widenRoad, requestedFarm
 
 proc margin*(purpose: SurveyPurpose, feature: LandUse): int =
   ## Retain the existing margins for new work, repair, and actual road widening.
   if purpose == widenRoad: return 0
   case feature
-  of buildingGround, farmGround: 2
+  of buildingGround: 2
+  of farmGround: (if purpose == requestedFarm: 0 else: 2)
   of caneGround: 1
-  of roadGround: ord(purpose == newWork)
+  of roadGround: ord(purpose in {newWork, requestedFarm})
 
 proc containsColumn*(area: HorizontalBounds, x, z: float, margin: int): bool =
   ## Compare a single column including the specified horizontal buffer.

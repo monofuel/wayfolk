@@ -82,7 +82,7 @@ proc luaProtectedSite(L: PState): cint {.cdecl.} =
   let
     plan = L.horizontalBounds(1)
     exceptId = L.readExcept(4)
-    purpose = if exceptId.isSome: workAtExistingSite else: newWork
+    purpose = if exceptId.isSome: workAtExistingSite elif L.toBool(7): requestedFarm else: newWork
   for area in L.buildingFootprints(2, exceptId):
     if plan.overlaps(area, purpose.margin(buildingGround).float):
       L.pushbool(true)

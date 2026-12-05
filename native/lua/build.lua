@@ -1483,10 +1483,10 @@ local function saveBuilding(entry)
   memory.set("settlement", value)
 end
 
-function settlement.protected(plan, except, registry)
+function settlement.protected(plan, except, registry, exactFarm)
   registry = registry or settlement.get()
   local cane=memory.get("sugar_cane_patch")
-  return nativeProtectedSite(plan,registry.buildings,registry.roads,except,cane and cane.cells,farmPlots())
+  return nativeProtectedSite(plan,registry.buildings,registry.roads,except,cane and cane.cells,farmPlots(),exactFarm)
 end
 
 local naturalFloor=nativeNaturalBuildingFloor
@@ -1681,8 +1681,10 @@ function settlement.findSite(id, purpose, anchor, material)
   if existing then return existing end
   local home = memory.get("house")
   if not home then return nil, "need a remembered home before choosing a building site" end
-  local cx, cz = anchor and math.floor(anchor.x) or math.floor((home.x0 + home.x1) / 2), anchor and math.floor(anchor.z) or math.floor((home.z0 + home.z1) / 2)
-  local floorY=anchor and math.ceil(anchor.y)-1 or home.floorY
+  local selected=anchor and nativeBuildingAnchor(anchor)
+  if anchor and not selected then return nil,"the requested building site is unavailable" end
+  local cx, cz = selected and selected.x or math.floor((home.x0 + home.x1) / 2), selected and selected.z or math.floor((home.z0 + home.z1) / 2)
+  local floorY=selected and selected.y or home.floorY
   local lastReason
   local sites={}
   if anchor and anchor.strict==false then
@@ -1946,9 +1948,11 @@ function settlement.requestedFarm(id,anchor)
   local plan
   for _,plot in ipairs(plots) do if plot.id==id then plan=plot end end
   if not plan then
-    local x,z=math.floor(anchor.x),math.floor(anchor.z)
-    plan={id=id,x0=x-1,x1=x+1,z0=z-1,z1=z+1,floorY=math.ceil(anchor.y)-1,state="reserved",requested=true}
-    if settlement.protected(plan) then return false,"the requested farm site overlaps an existing building, field or road" end
+    local selected=nativeBuildingAnchor(anchor)
+    if not selected then return false,"the requested farm site is unavailable" end
+    local x,z=selected.x,selected.z
+    plan={id=id,x0=x-1,x1=x+1,z0=z-1,z1=z+1,floorY=selected.y,state="reserved",requested=true}
+    if settlement.protected(plan,nil,nil,true) then return false,"the requested farm site overlaps an existing building, field or road" end
     if not goTo(anchor.x,anchor.z,2,1200) then return false,"cannot reach the requested farm site" end
     local observed=surveyWheatPlot(plan)
     if not observed then return false,"cannot inspect the requested farm site" end

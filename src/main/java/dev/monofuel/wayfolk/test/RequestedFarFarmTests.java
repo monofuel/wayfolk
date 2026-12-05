@@ -20,6 +20,15 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class RequestedFarFarmTests {
     @GameTest(template = "empty64x16", timeoutTicks = 10000)
     public static void privateFarmReturnsFromDistantSuppliesAfterReload(GameTestHelper h) {
+        farm(h, false);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 10000, batch = "nearby_distinct_farms")
+    public static void keepsTheSecondRequestedFarmAtItsOwnSite(GameTestHelper h) {
+        farm(h, true);
+    }
+
+    private static void farm(GameTestHelper h, boolean anotherFarm) {
         var server = h.getLevel().getServer();
         server.setDifficulty(Difficulty.PEACEFUL, true);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
@@ -28,6 +37,13 @@ public class RequestedFarFarmTests {
             h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
         }
         var field = new BlockPos(43, 1, 9);
+        var secondField = field.east(4);
+        // The isolated open-field setup can overlap generated falling gravel.
+        // Prepare the original crop cells and shield their headroom before dispatch.
+        for (int x=field.getX()-1;x<=secondField.getX()+1;x++) for (int z=field.getZ()-1;z<=field.getZ()+1;z++) {
+            for (int y=1;y<=6;y++) h.setBlock(x,y,z,Blocks.AIR);
+            h.setBlock(x,7,z,Blocks.GLASS);
+        }
         var water = new BlockPos(45, 0, 9);
         var wood = new BlockPos(7, 1, 2);
         var stone = new BlockPos(7, 1, 4);
@@ -49,7 +65,7 @@ public class RequestedFarFarmTests {
         named.setHoverName(Component.literal("Keep the owner's diamonds"));
         ((Container) h.getBlockEntity(nearby)).setItem(0, named.copy());
 
-        var owner = NewOwnerWoodTests.player(h, "FarFarmOwner", field);
+        var owner = NewOwnerWoodTests.player(h, anotherFarm ? "NearbyFarms" : "FarFarmOwner", field);
         var actor = owner.getUUID().toString();
         var name = WayfolkTests.spawn(h, new BlockPos(26, 1, 6),
             OrdinaryCraftSupplyTests.requestPolicy("build_farm", "{name='',items={}}"));
@@ -71,6 +87,8 @@ public class RequestedFarFarmTests {
         String[] job = {null};
         int[] generation = {-1};
         boolean[] restored = {false};
+        boolean[] secondSent = {false};
+        boolean[] firstChecked = {false};
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
@@ -116,16 +134,53 @@ public class RequestedFarFarmTests {
                     "reload changed the private farm request");
                 restored[0] = true;
             }
+            if (anotherFarm && restored[0] && !secondSent[0]) {
+                var at = h.absoluteVec(new net.minecraft.world.phys.Vec3(
+                    secondField.getX()+.5,secondField.getY(),secondField.getZ()+.5));
+                owner.teleportTo(h.getLevel(),at.x,at.y,at.z,0,0);
+                ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
+                    "Please build another farm here", actor);
+                secondSent[0] = true;
+            }
         });
         h.succeedWhen(() -> {
             h.assertTrue(restored[0], "the original job did not restore after the seed withdrawal");
+            if (firstChecked[0]) {
+                var site = h.absolutePos(secondField);
+                String next = WayfolkTests.lua(name, """
+                    local rows=memory.get('requests') or {}; local r=rows[3]
+                    if not r then return 'missing second request' end
+                    if r.id~=2 or r.kind~='farm_building' or r.actor~='%s' or r.recipient~=r.actor or
+                      math.floor(r.target.x)~=%d or r.target.y~=%d or math.floor(r.target.z)~=%d then
+                      return 'second request changed site or custody'
+                    end
+                    return r.status=='blocked' and ('blocked: '..tostring(r.error)) or r.status
+                    """.formatted(actor,site.getX(),site.getY(),site.getZ()));
+                if (next.equals("missing second request") || next.startsWith("blocked:"))
+                    h.fail("the nearby farm did not retain and complete its own request: "+next);
+                h.assertTrue(next.equals("done"),"the nearby farm did not retain and complete its own request: "+next);
+                for (int dx=-1;dx<=1;dx++) for (int dz=-1;dz<=1;dz++) {
+                    h.assertBlockPresent(dx==0 && dz==0 ? Blocks.TORCH : Blocks.WHEAT,secondField.offset(dx,0,dz));
+                    h.assertBlockPresent(dx==0 && dz==0 ? Blocks.TORCH : Blocks.WHEAT,field.offset(dx,0,dz));
+                }
+                h.assertTrue(ItemStack.matches(seedChest.getItem(0),namedSeeds) &&
+                    seedChest.getItem(1).getCount()+WayfolkTests.count(name,Items.WHEAT_SEEDS)==7,
+                    "the two independent farms did not conserve the sixteen ordinary planted seeds");
+                System.out.println("PASS nearby private farms: two distinct sites and eight physical plants at each site.");
+                WayfolkTests.despawn(h,name);
+                owner.connection.disconnect(Component.literal("isolated test complete"));
+                return;
+            }
             String receipt = WayfolkTests.lua(name, first + "return " + contract + """
                 and r.status=='done' and r.error==nil and not memory.get('__transfer')
-                and #rows==2 and #memory.get('farm_plots')==1 and #storage.chests('food')==0
+                and #storage.chests('food')==0
                 and rows[1].retryClock==memory.get('fixture_seed_deadline')
                 and rows[1].materials.wheat_seeds.needed==2 and rows[1].materials.wheat_seeds.used==0
                 """);
             h.assertTrue("true".equals(receipt), "the requested farm receipt did not reconcile: " + receipt);
+            if (!anotherFarm) h.assertTrue("true".equals(WayfolkTests.lua(name,
+                "return #memory.get('requests')==2 and #memory.get('farm_plots')==1")),
+                "the single farm request created other work");
             for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
                 var cell = field.offset(dx, 0, dz);
                 h.assertBlockPresent(dx == 0 && dz == 0 ? Blocks.TORCH : Blocks.WHEAT, cell);
@@ -158,6 +213,12 @@ public class RequestedFarFarmTests {
             }
             System.out.println("PASS distant private requested farm: same reload checkpoint, eight crops and two-lane road; "
                 + road.split(";").length + " verified slab cells.");
+            if (anotherFarm) {
+                firstChecked[0] = true;
+                seedChest.getItem(1).grow(8);
+                seedChest.setChanged();
+                h.assertTrue(false,"first farm complete; observing the independent second goal");
+            }
             WayfolkTests.despawn(h, name);
             owner.connection.disconnect(Component.literal("isolated test complete"));
         });

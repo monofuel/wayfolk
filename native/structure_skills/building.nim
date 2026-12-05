@@ -2,7 +2,7 @@
 
 import
   std/[math, options, tables],
-  ../terrain_skills
+  ../[request_schedule, terrain_skills]
 
 type
   Footprint* = object of RootObj
@@ -23,6 +23,21 @@ type
 
   HorizontalBounds* = object
     x0*, z0*, x1*, z1*: float64
+
+  BuildingRequest* = object
+    kind*, status*, material*: string
+    strict*: bool
+    anchor*: Option[TerrainCell]
+
+proc buildingAnchor*(feet: Feet): TerrainCell =
+  ## Use the same block column and floor for planning and repeat detection.
+  (floor(feet.x).int, ceil(feet.y).int - 1, floor(feet.z).int)
+
+proc repeatsBuilding*(retained, proposed: BuildingRequest): bool =
+  ## Adjacent or elevated requests describe their own physical sites.
+  retained.status.requestActive and retained.kind == proposed.kind and
+    retained.material == proposed.material and retained.strict == proposed.strict and
+    retained.anchor.isSome and retained.anchor == proposed.anchor
 
 proc housePlan*(area: Footprint, floorY: int, wood, entrance: string): BuildingPlan =
   ## Lay out the original floor, three wall layers and a centered door.

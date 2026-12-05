@@ -14,6 +14,38 @@ proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   StructureSpec(shape: L.textField(index, "shape"), width: L.intField(index, "width").get(0),
     height: L.intField(index, "height").get(0), depth: L.intField(index, "depth").get(0))
 
+proc anchorCoordinate(L: PState, index: cint, name: cstring): Option[float] =
+  if L.getfield(index, name) == TNUMBER: result = some(L.coordinateNumber(-1))
+  L.pop()
+
+proc readAnchor(L: PState, index: cint): Option[TerrainCell] =
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.anchorCoordinate(index, "x"), L.anchorCoordinate(index, "y"), L.anchorCoordinate(index, "z"))
+  if x.isSome and y.isSome and z.isSome:
+    result = some(buildingAnchor(Feet(x: x.get(), y: y.get(), z: z.get())))
+
+proc luaBuildingAnchor(L: PState): cint {.cdecl.} =
+  ## Give the actor the exact floor and center to survey.
+  let anchor = L.readAnchor(1)
+  if anchor.isSome:
+    let p = anchor.get()
+    L.pushRecord(BlockPosition(x: p.x, y: p.y, z: p.z))
+  else: L.pushnil()
+  1
+
+proc buildingRequest(L: PState, index: cint): BuildingRequest =
+  let strict = not L.provenFalse(index, "siteStrict")
+  discard L.getfield(index, "target")
+  let anchor = L.readAnchor(-1)
+  L.pop()
+  BuildingRequest(kind: L.textField(index, "kind"), status: L.textField(index, "status"),
+    material: L.textField(index, "material"), strict: strict, anchor: anchor)
+
+proc luaRepeatsBuilding(L: PState): cint {.cdecl.} =
+  ## Compare the retained job with a request already scoped to the same player.
+  L.pushbool(repeatsBuilding(L.buildingRequest(1), L.buildingRequest(2)))
+  1
+
 proc luaHousePlan(L: PState): cint {.cdecl.} =
   ## Create the same footprint and centered opening from actual block coordinates.
   let area = Footprint(x0: L.toInt(1).int, z0: L.toInt(2).int, x1: L.toInt(3).int, z1: L.toInt(4).int)
@@ -290,6 +322,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeFurniturePlan", luaFurniturePlan)
   L.register("nativeWorkstationSites", luaWorkstationSites)
   L.register("nativeBuildingOverlap", luaOverlaps)
+  L.register("nativeBuildingAnchor", luaBuildingAnchor)
+  L.register("nativeRepeatsBuilding", luaRepeatsBuilding)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)
