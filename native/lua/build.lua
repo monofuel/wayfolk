@@ -785,24 +785,14 @@ local function manualLabel(seen,category)
   return text~="" and storage.categoryFromText(text)==category
 end
 
--- Keep pending labels only for currently registered chest/category pairs.
 function storage.labelQueue()
-  local queue=memory.get("storage_label_retry") or {}
-  local registered={}
-  for _,category in ipairs(storage.categories) do
-    for _,c in ipairs(storage.chests(category)) do registered[c.x..","..c.y..","..c.z]=category end
-  end
-  local changed=false
-  for key,entry in pairs(queue) do
-    if registered[key]~=entry.category then queue[key]=nil; changed=true end
-  end
-  if changed then memory.set("storage_label_retry",queue) end
-  return queue
+  return memory.get("storage_label_retry") or {}
 end
 
 function storage.queueLabel(category,chest,reason)
   local queue=storage.labelQueue()
-  queue[chest.x..","..chest.y..","..chest.z]={x=chest.x,y=chest.y,z=chest.z,category=category,reason=reason,tick=tick}
+  queue[chest.x..","..chest.y..","..chest.z]={x=chest.x,y=chest.y,z=chest.z,category=category,
+    storageId=chest.storageId,reason=reason,tick=tick}
   memory.set("storage_label_retry",queue)
   memory.set("storage_labeled",nil)
 end
@@ -824,6 +814,11 @@ local function labelChest(category,chest,species,plans)
   local x,y,z=chest.x,chest.y,chest.z
   if eyeDistance(x+0.5,y+0.5,z+0.5)>20 and not approachContainer(x,y,z) then
     return false,"cannot reach the chest to inspect its label"
+  end
+  if chest.storageId then
+    local current,why=inspectBlock(x,y,z)
+    if not current then return false,why end
+    if current.storageId~=chest.storageId then return false,"the chest awaiting its label was replaced",true end
   end
   local key=x..","..y..","..z
   local lines=labelLines(category)
@@ -925,7 +920,7 @@ local function labelChest(category,chest,species,plans)
   return false,blocked,true
 end
 
--- Label registered chests; retry local failures, stop on missing materials.
+-- Finish planned labels and retry local failures without changing other signs.
 function labelStorage(house,only)
   local queue=storage.labelQueue()
   if not only and next(queue)==nil and memory.get("storage_labeled") and memory.get("storage_label_style")=="wall" then return true end
@@ -933,8 +928,20 @@ function labelStorage(house,only)
   local plans=memory.get("storage_signs") or {}
   local failed
   for _,category in ipairs(storage.categories) do
-    local chests=storage.chests(category)
-    if only then chests=category==only.category and {only} or {} end
+    local chests,seen={},{}
+    if only then
+      if category==only.category then chests[1]=only end
+    else
+      for _,chest in ipairs(storage.chests(category)) do
+        local key=chest.x..","..chest.y..","..chest.z
+        local pending=queue[key]
+        chests[#chests+1]=pending and pending.category==category and pending or chest
+        seen[key]=true
+      end
+      for key,chest in pairs(queue) do
+        if chest.category==category and not seen[key] then chests[#chests+1]=chest end
+      end
+    end
     for _,chest in ipairs(chests) do
       local ok,reason,local_=labelChest(category,chest,species,plans)
       if ok then labelDone(chest)
@@ -1016,9 +1023,9 @@ local function holdUnresolvedStorage(pending,reason)
   log("storage: "..reason)
 end
 
--- Adopt confirmed owned placement; registry/furniture updates are idempotent.
+-- Adopt confirmed placement and retain the furniture and its label.
 local function adoptStorage(pending,view)
-  storage.register(pending.category,pending)
+  pending.storageId=view.storageId
   storage.finishCapacityFixture(pending)
   storage.recordCapacityOverflow(pending)
   storage.observeCapacity(pending.category,pending,view)
@@ -1042,7 +1049,7 @@ local function adoptStorage(pending,view)
 end
 
 -- Confirm empty single-chest placement plus exactly one consumed chest.
--- Untouched plans retry; ambiguous outcomes remain unregistered and retained.
+-- Untouched plans retry; ambiguous outcomes retain their placement evidence.
 function storage.resolvePlacement()
   local pending=memory.get("storage_expansion")
   if not pending or pending.phase~="placing" then return true end
@@ -1054,7 +1061,7 @@ function storage.resolvePlacement()
   if not view then return false,reason or "cannot inspect the storage placement" end
   local carried=countItem("^chest$")
   if view.block=="chest" and carried==pending.beforeChests-1 and view.items and #view.items==0 and
-      view.containerSlots==27 and #storage.chests(pending.category)<16 then
+      view.containerSlots==27 then
     adoptStorage(pending,view)
   elseif replaceableSite(view.block) and carried==pending.beforeChests then
     pending.phase,pending.beforeChests="planned",nil
@@ -1062,7 +1069,7 @@ function storage.resolvePlacement()
   else
     holdUnresolvedStorage(pending,"storage placement at "..pending.x..","..pending.y..","..pending.z..
       " is ambiguous ("..tostring(view.block)..", "..carried.." chests carried, "..pending.beforeChests..
-      " before); preserving it unregistered")
+      " before); preserving the placement receipt")
   end
   return true
 end
@@ -1071,9 +1078,7 @@ end
 local function finishPlacedStorage(pending)
   local ok,reason=labelStorage(memory.get("house") or {wood="oak"},pending)
   if ok and pending.labelsComplete and next(storage.labelQueue())==nil then memory.set("storage_labeled",true) end
-  local needed=memory.get("storage_capacity_needed") or {}
-  needed[pending.category]=nil
-  memory.set("storage_capacity_needed",needed)
+  storage.clearCapacity(pending.category)
   memory.set("storage_expansion",nil)
   if ok then log("storage: added labeled "..pending.category.." capacity at "..pending.x..","..pending.y..","..pending.z)
   else log("storage: added "..pending.category.." capacity; its label waits for a retry: "..tostring(reason)) end
@@ -1112,14 +1117,19 @@ local function planStorageSite(category,chests)
   return nil,"no safe storage space inside managed buildings"
 end
 
-function storage.capacityFull(category, view)
+function storage.capacityFull(category, view, item)
   if not view or (view.block~="chest" and view.block~="trapped_chest") or not view.items or not view.containerSlots then return nil end
   if category == "inbox" then
     for _, stack in ipairs(view.items) do
       if storage.dropOffCategory(stack) then return false, true end
     end
   end
-  return #view.items >= view.containerSlots - 1, false
+  if item then
+    local room=nativeOrdinaryChestRoom(view,item)
+    if room==nil then return nil end
+    return not room,false
+  end
+  return #view.items >= view.containerSlots, false
 end
 
 -- Add capacity to full managed storage, retaining placement/label custody.
@@ -1148,32 +1158,34 @@ function storage.expand(category,replanned)
   local group=source and storage.capacityPool(category,source)
   local bulk=((memory.get("settlement") or {}).buildings or {}).bulk_store
   local canBalance=category=="stone" and not balancing and not pending and source and bulk and bulk.state=="complete" and group~="bulk_store"
-  local chests,why
-  if canBalance then chests,why=storage.destinations(category)
-  else chests=storage.chests(category) end
-  if not chests then return false,why end
-  if #chests==0 or (not canBalance and not pending and #chests>=16) then return false,"there is no observed storage for expansion" end
-  local needed=memory.get("storage_capacity_needed") or {}
   if not pending then
     if storage.surveyCooling(category) then return false,memory.get("storage_expansion_blocked")[category].reason end
+    local observed,why=storage.loadedDestinations()
+    if not observed then return false,why end
+    if source and #storage.destinations(category,nil,observed,source)==0 then
+      return false,"the chest that ran out of room is no longer loaded"
+    end
+    local chests=category=="inbox" and nativeDropOffChests(observed,me) or storage.destinations(category,nil,observed)
+    if #chests==0 then return false,"there is no loaded chest to inspect for expansion" end
+    local item=source and source.item
+    local unavailable
     for _,chest in ipairs(chests) do
       if not group or group==storage.capacityPool(category,chest) then
-        -- A complete read can rule out a full chest from here. A spare slot
-        -- or sortable loot is only useful after the normal reachable check.
-        local view = eyeDistance(chest.x + 0.5, chest.y + 0.5, chest.z + 0.5) <= 23 and
-          inspectBlock(chest.x, chest.y, chest.z)
-        if storage.capacityFull(category, view) ~= true then
-          if not approachContainer(chest.x,chest.y,chest.z) then return false,"cannot inspect storage capacity safely" end
-          local full, sortable = storage.capacityFull(category, inspectBlock(chest.x,chest.y,chest.z))
-          if full == nil then return false,"storage capacity observation is incomplete" end
-          if not full then
-            needed[category]=nil; memory.set("storage_capacity_needed",needed)
-            if sortable then return false,"sort recognized Drop Off loot before adding capacity" end
-            return true
+        if storage.capacityFull(category,inspectBlock(chest.x,chest.y,chest.z),item)~=true then
+          if approachContainer(chest.x,chest.y,chest.z) then
+            local full,sortable=storage.capacityFull(category,inspectBlock(chest.x,chest.y,chest.z),item)
+            if full==false then
+              storage.clearCapacity(category)
+              if sortable then return false,"sort recognized Drop Off loot before adding capacity" end
+              return true
+            elseif full==nil then unavailable="storage capacity observation is incomplete" end
+          else
+            unavailable="cannot inspect storage capacity safely"
           end
         end
       end
     end
+    if unavailable then return false,unavailable end
     if canBalance then return storage.balanceBuildingMaterials(source) end
     pending,reason=planStorageSite(category,chests)
     if not pending then
@@ -1192,11 +1204,7 @@ function storage.expand(category,replanned)
     if pending.overflowFrom and not storage.sharedCapacityBuilding(pending.building,settlement.get().buildings[pending.building]) then return nil,"the shared overflow building is no longer available",true end
     local site=Site.new()
     if pending.raised then
-      local registered=false
-      for _,c in ipairs(storage.chests(category)) do
-        if c.x==pending.x and c.y==pending.y-1 and c.z==pending.z then registered=true end
-      end
-      local lower=registered and inspectBlock(pending.x,pending.y-1,pending.z)
+      local lower=inspectBlock(pending.x,pending.y-1,pending.z)
       if not lower or lower.block~="chest" or lower.containerSlots~=27 or not lower.items then return nil,"storage support changed",true end
     end
     if not site:scan(pending.x-2,pending.raised and pending.y-2 or pending.y-1,pending.z-2,pending.x+2,pending.y+2,pending.z+2) then

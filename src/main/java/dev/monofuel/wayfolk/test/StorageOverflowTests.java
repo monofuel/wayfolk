@@ -61,8 +61,7 @@ public class StorageOverflowTests {
         String code="""
             jobs.register('check_room',function()
               local full,spare=%s,%s
-              storage.register('food',full);storage.register('food',spare)
-              storage.requestCapacity(full)
+              storage.requestCapacity(full,'wheat')
               local approach,walks=approachContainer,{}
               approachContainer=function(x,y,z)
                 walks[#walks+1]=x
@@ -181,9 +180,15 @@ public class StorageOverflowTests {
         BlockPos[] kept={food,new BlockPos(4,1,2),new BlockPos(2,1,4),new BlockPos(4,1,4),new BlockPos(10,1,2),new BlockPos(12,1,2)};
         ListTag[] original=new ListTag[kept.length];
         for(int k=0;k<kept.length;k++) {
+            // All lower lids stay clear. Other home chests have no usable upper tier.
+            if (k > 0 && k < 4) h.setBlock(kept[k].above(2),Blocks.OAK_PLANKS);
             h.setBlock(kept[k],Blocks.CHEST);Container c=(Container)h.getBlockEntity(kept[k]);
             if(k==0) for(int i=0;i<27;i++) c.setItem(i,new ItemStack(Items.WHEAT,64));
-            else { ItemStack s=new ItemStack(Items.BOOK);s.setHoverName(Component.literal("kept fixture "+k));c.setItem(0,s); }
+            else {
+                ItemStack s=new ItemStack(Items.BOOK,64);
+                s.setHoverName(Component.literal("kept fixture "+k));
+                for(int i=0;i<27;i++) c.setItem(i,s.copy());
+            }
             original[k]=items(c);
         }
         h.setBlock(3,1,3,Blocks.CRAFTING_TABLE);
@@ -207,8 +212,6 @@ public class StorageOverflowTests {
             setup.append("v.buildings.requested_store_5=nil;memory.set('settlement',v)\n");
             setup.append("memory.set('shared_storage',{").append(pos(a.above())).append("})\n");
         }
-        setup.append("storage.register('food',").append(pos(a)).append(")\n");
-        for(int k=1;k<kept.length;k++) setup.append("storage.register('").append(k%2==0?"stone":"wood").append("',").append(pos(h.absolutePos(kept[k]))).append(")\n");
         setup.append("memory.set('requests',{{id=77,kind='mine_ore',status='parked',item='raw_iron',count=4,yield={raw_iron=4},stored={},actor='other-owner',recipient='other-owner'}});memory.set('r80_init',true)\n");
         String policy="""
             jobs.register('r80_storage',function()
@@ -220,7 +223,7 @@ public class StorageOverflowTests {
               if not memory.get('r80_capacity_ready') then
                 -- This case exercises a requested new container at a full
                 -- managed storage site. Ordinary deposits can use other chests.
-                if not memory.get('storage_expansion') then storage.requestCapacity(%s) end
+                if not memory.get('storage_expansion') then storage.requestCapacity(%s,'wheat') end
                 local ok,why=storage.expand('food');if not ok then memory.set('r80_failure',tostring(why));return false end
                 memory.set('r80_capacity_ready',true)
               end
@@ -254,10 +257,12 @@ public class StorageOverflowTests {
                 h.assertTrue(count(name,Items.CHEST,true)==1&&count(name,Items.CHEST,false)==0,"capacity spent a named/reserved chest instead of its plain stack");
                 h.assertTrue(count(name,Items.RAW_IRON,false)==4&&count(name,Items.IRON_INGOT,true)==2,"other-request/custom stock changed");
                 for(int k=0;k<kept.length;k++) h.assertTrue(original[k].equals(items((Container)h.getBlockEntity(kept[k]))),"existing container contents/NBT changed: "+k);
-                String cell=lua(name,"local c=memory.get('storage').food[2];return c.x..','..c.y..','..c.z");
+                String storeId=stacked?"home":"requested_store_5";
+                String cell=lua(name,"for _,c in ipairs(settlement.get().buildings."+storeId+".furniture or {}) do "
+                    +"if c.category=='food' then return c.x..','..c.y..','..c.z end end");
                 String[] xyz=cell.split(",");BlockPos added=new BlockPos(Integer.parseInt(xyz[0]),Integer.parseInt(xyz[1]),Integer.parseInt(xyz[2]));
                 if(stacked) {
-                    h.assertTrue(added.equals(a.above()),"capacity did not use the registered lower chest's upper tier");
+                    h.assertTrue(added.equals(a.above()),"capacity did not use the lower chest's upper tier");
                     h.assertTrue(lua(name,"return #memory.get('shared_storage')==1").equals("true"),
                         "placing at the actually empty cell rewrote a historical observation");
                     h.assertTrue(h.getLevel().getBlockState(a).getMenuProvider(h.getLevel(),a)!=null,"upper capacity blocked the lower lid");
@@ -271,7 +276,7 @@ public class StorageOverflowTests {
                     label|=s.getFrontText().getMessage(0,false).getString().equals("Food & Seeds")||s.getFrontText().getMessage(0,false).getString().equals("Food &");
                 h.assertTrue(label,"new capacity lacks its actual food label");
                 String pool=stacked?"not ((memory.get('storage_overflow') or {}).food or {}).home":"memory.get('storage_overflow').food.home=='requested_store_5'";
-                h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and "+pool+" and not (memory.get('storage_capacity_needed') or {}).food and memory.get('__transfer')==nil").equals("true"),"assignment/pressure/receipt custody did not survive");
+                h.assertTrue(lua(name,"local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and "+pool+" and not (memory.get('storage_capacity_needed') or {}).food and memory.get('__transfer')==nil and next(memory.get('storage') or {})==nil").equals("true"),"assignment/pressure/receipt custody did not survive");
                 System.out.println("PASS storage-overflow actual "+(stacked?"upper tier/both lids usable":"shared annex")+"/newChest1/labeled/deposited8/reload/old containers fullNBT/raw4+named2+namedChest1 preserved");
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }

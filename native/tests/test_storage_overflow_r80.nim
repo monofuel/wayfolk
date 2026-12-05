@@ -1,4 +1,4 @@
-## Existing registered capacity executor, controlled building/container views.
+## Capacity executor with controlled loaded building and container observations.
 ## Actual placement/conservation is a separate physical rehearsal.
 import
   std/[os, osproc, strutils],
@@ -44,7 +44,9 @@ local shed={id='requested_store_5',state='complete',purpose='shared storage shed
  plan=sp,footprint={x0=10,x1=14,z0=0,z1=4},entrance={x=9,y=64,z=2}}
 if scenario=='private' or scenario=='pool-private' then shed.id='human_home';shed.requestedKind='house';shed.requestedStorage=nil;shed.purpose='player house' end
 memory.set('settlement',{schema=1,buildings={home=home,[shed.id]=shed},roads={}})
-A={x=1,y=64,z=1};storage.register('food',A)
+A={x=1,y=64,z=1}
+loaded={A}
+storage.loadedDestinations=function() return loaded end
 memory.set('storage_capacity_needed',{food=true});memory.set('storage_capacity_sources',{food=A})
 memory.set('requests',{{id=77,kind='mine_ore',item='raw_iron',status='parked',actor='other-owner',recipient='other-owner',count=4,yield={raw_iron=4},stored={}}})
 inspectBlock=function()
@@ -54,7 +56,7 @@ end
 approachContainer=function() return true end
 if scenario:match('^capacity%-') then
  local fullView=inspectBlock
- storage.register('food',{x=3,y=64,z=1})
+ loaded[#loaded+1]={x=3,y=64,z=1}
  capacityVisits={}
  local reachedFull=false
  inspectBlock=function(x)
@@ -146,7 +148,7 @@ if scenario.startsWith("chest-"):
   """)
 if scenario.startsWith("pool-"):
   discard lua("""
-  B={x=11,y=64,z=1};storage.register('food',B)
+  memory.set('overflow_fixture_other',{x=11,y=64,z=1})
   local target=scenario=='pool-private' and 'human_home' or 'requested_store_5'
   if scenario~='pool-unlinked' then
     local links={home=target}
@@ -163,14 +165,14 @@ if scenario.startsWith("pool-"):
     policy.shutdown();importState(saved)
     while not restoreStep():discard
     discard lua("inv=memory.get('overflow_fixture_inv');visits=memory.get('overflow_fixture_visits');inventory=inv;update=function() inventory=inv;tasks.step() end")
-  discard lua("local r=memory.get('storage').food[2];storage.observeCapacity('food',r,{block='chest',containerSlots=27,items={}});memory.set('result',{reason='pool observation'})")
+  discard lua("local r=memory.get('overflow_fixture_other');storage.observeCapacity('food',r,{block='chest',containerSlots=27,items={}});memory.set('result',{reason='pool observation'})")
 for _ in 0..<250:
   step()
   if lua("memory.get('result')~=nil")=="true":break
 echo scenario,": ",lua("local p=memory.get('storage_expansion');local r=memory.get('result') or {};return 'planned='..tostring(p and p.building)..'; reason='..tostring(r.reason)..'; visits='..#visits..'; need='..tostring(r.need)..'; slot='..tostring(r.slot)")
 case scenario
 of "stacked":
-  doAssert lua("local p=memory.get('storage_expansion');return p and p.x==1 and p.y==65 and p.z==1 and p.stand.y==64")=="true","full floor ignored safe capacity above its registered chest"
+  doAssert lua("local p=memory.get('storage_expansion');return p and p.x==1 and p.y==65 and p.z==1 and p.stand.y==64")=="true","full floor ignored safe capacity above its loaded chest"
 of "stack-ceiling", "stack-unknown", "stack-changed":
   doAssert lua("memory.get('storage_expansion')==nil")=="true","unknown/obstructed/changed upper storage became a placement plan"
 of "fallback", "doorway-mode":
@@ -199,7 +201,7 @@ else:
     if not scenario.startsWith("pool-"):quit("unknown scenario")
     let cleared=scenario in ["pool-linked","pool-cold"]
     doAssert lua("(memory.get('storage_capacity_needed') or {}).food==nil")==($cleared),"unproved remote capacity cleared pressure or confirmed assignment was forgotten"
-    doAssert lua("storage.capacityGroup(memory.get('storage').food[1])=='home'")=="true","logical overflow changed physical location identity"
+    doAssert lua("storage.capacityGroup({x=1,y=64,z=1})=='home'")=="true","logical overflow changed physical location identity"
 if not scenario.startsWith("pool-"):
   doAssert lua("memory.get('storage_overflow')==nil")=="true","unplaced capacity plan published an overflow assignment"
 doAssert lua("local r=memory.get('requests')[1];return r.id==77 and r.status=='parked' and r.recipient=='other-owner' and r.yield.raw_iron==4 and inventory[1].count==4 and inventory[2].customName=='kept' and memory.get('__transfer')==nil")=="true","planning changed custody/another receipt"

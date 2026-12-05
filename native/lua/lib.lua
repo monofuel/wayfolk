@@ -308,7 +308,7 @@ function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot
     blockedTransfer(receipt,error)
     return 0,error
   end
-  if not receipt.payload.exactStack and direction=="deposit" and storage and storage.afterDeposit then storage.afterDeposit(target,result.moved) end
+  if not receipt.payload.exactStack and direction=="deposit" and storage and storage.afterDeposit then storage.afterDeposit(target,result.moved,item) end
   return result.moved
 end
 
@@ -5008,7 +5008,7 @@ function storage.storeOrdinaryOutput(destinations,item,remaining,available,noRoo
   local why
   for _,chest in ipairs(destinations) do
     if noRoom and noRoom(chest,item) then
-      storage.requestCapacity(chest)
+      storage.requestCapacity(chest,item)
       goto nextChest
     end
     while remaining>0 do

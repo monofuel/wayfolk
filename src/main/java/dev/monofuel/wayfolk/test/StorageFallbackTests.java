@@ -35,7 +35,6 @@ public class StorageFallbackTests {
             "jobs.register('capacity_test',function()\n"+
             " if not memory.get('fixture_phase') then\n"+
             "  memory.set('settlement',{schema=1,buildings={home={footprint={x0="+origin.getX()+",x1="+(origin.getX()+15)+",z0="+origin.getZ()+",z1="+(origin.getZ()+15)+"}}},roads={}})\n"+
-            "  memory.set('storage',{food={"+fa+","+sb+"}})\n"+
             "  memory.set('fixture_receipt',{id=77,owner='fixture-owner',count=8,stored=0});memory.set('other_receipt',{id=78,owner='other-owner',count=3,status='parked'})\n"+
             "  assert(storage.put('food','^wheat$',8),'ordinary fallback failed');assert(not storage.pendingCategory(),'ordinary local fallback left urgent capacity')\n"+
             "  assert(jobs.transfer('capacity_fixture',"+fa+",'wheat','deposit',8)==0,'full original chest accepted stock')\n"+
@@ -72,7 +71,7 @@ public class StorageFallbackTests {
             h.assertTrue(before.equals(first.saveWithoutMetadata().getList("Items",10)),"full chest original contents/NBT changed");
             h.assertTrue(WayfolkTests.stored(h,spare,Items.WHEAT)==16 && WayfolkTests.count(name,Items.WHEAT)==0,"actual deposited stock not conserved");
             h.assertTrue(WayfolkTests.count(name,Items.OAK_LOG)==2 && bot.getInventory().getItem(1).hasCustomHoverName() && WayfolkTests.count(name,Items.STONE_AXE)==1,"personal stock/tool changed");
-            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('fixture_receipt');local o=memory.get('other_receipt');return r.id==77 and r.count==8 and r.stored==8 and o.id==78 and o.count==3 and o.status=='parked' and memory.get('__transfer')==nil and memory.get('storage_expansion')==nil and (memory.get('minecraft_navigation_metrics') or {}).paths>0")),"receipt/isolation/real navigation not preserved");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('fixture_receipt');local o=memory.get('other_receipt');return r.id==77 and r.count==8 and r.stored==8 and o.id==78 and o.count==3 and o.status=='parked' and memory.get('__transfer')==nil and memory.get('storage_expansion')==nil and next(memory.get('storage') or {})==nil and (memory.get('minecraft_navigation_metrics') or {}).paths>0")),"receipt/isolation/real navigation not preserved");
             h.assertTrue(bot.onGround() && h.relativeVec(bot.position()).x>7,"fallback did not actually walk to spare storage");
             org.slf4j.LoggerFactory.getLogger("WayfolkCapacity").info("PASS real local storage fallback: full original/NBT unchanged, deposited16, carried0, personal2/tool1 preserved, owned8/reload/other receipt conserved, no pending expansion, actual feet={}",bot.position());
             finished[0]=true;WayfolkTests.despawn(h,name);h.succeed();

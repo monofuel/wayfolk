@@ -1280,11 +1280,11 @@ function storage.transfer(chest, item, direction, count, slot, fromSlot,requireP
       {item = item, direction = direction, count = math.min(64, count - moved), slot = slot, fromSlot=fromSlot,requirePlain=requirePlain})
     if not result then return moved, error end
     moved = moved + result.moved
-    if direction=="deposit" and result.moved==0 then storage.requestCapacity(chest) end
+    if direction=="deposit" and result.moved==0 then storage.requestCapacity(chest,item) end
     if result.moved == 0 then break end
     jobs.checkpoint({phase = "transferring supplies", item = item, moved = moved})
   end
-  if direction=="deposit" and moved>0 then storage.afterDeposit(chest,moved) end
+  if direction=="deposit" and moved>0 then storage.afterDeposit(chest,moved,item) end
   return moved
 end
 
@@ -1366,32 +1366,43 @@ function storage.put(category,pattern,count)
   return true
 end
 
-function storage.requestCapacity(target)
+function storage.clearCapacity(category)
   local pending=memory.get("storage_capacity_needed") or {}
   local sources=memory.get("storage_capacity_sources") or {}
-  for _,category in ipairs(storage.categories) do
-    for _,chest in ipairs(storage.chests(category)) do
-      if chest.x==target.x and chest.y==target.y and chest.z==target.z then pending[category]=true; sources[category]=target end
-    end
-  end
+  pending[category]=nil
+  sources[category]=nil
   memory.set("storage_capacity_needed",pending)
   memory.set("storage_capacity_sources",sources)
 end
 
--- A successful fallback can settle pressure at the SAME work location.
--- Re-observe only when that group has a pending capacity request; moving
--- supplies to another building does not establish spare room at the source.
-function storage.afterDeposit(target,moved)
-  if moved==0 then storage.requestCapacity(target);return end
+local function recordCapacity(category,target,item)
+  local pending=memory.get("storage_capacity_needed") or {}
+  local sources=memory.get("storage_capacity_sources") or {}
+  pending[category]=true
+  sources[category]={x=target.x,y=target.y,z=target.z,item=item}
+  memory.set("storage_capacity_needed",pending)
+  memory.set("storage_capacity_sources",sources)
+end
+
+-- An actual observed lack of room for the item is the capacity signal.
+function storage.requestCapacity(target,item)
+  local category=item and storage.category(item)
+  if not category then return end
+  local seen=inspectBlock(target.x,target.y,target.z)
+  if nativeOrdinaryChestRoom(seen,item)==false then recordCapacity(category,target,item) end
+end
+
+function storage.afterDeposit(target,moved,item)
+  if moved==0 then storage.requestCapacity(target,item);return end
   local needed=memory.get("storage_capacity_needed") or {}
   local sources=memory.get("storage_capacity_sources") or {}
-  for _,category in ipairs(storage.categories) do
-    local source=sources[category]
-    local group=source and storage.capacityPool(category,source)
-    if needed[category] and group and group~="unhoused" and group==storage.capacityPool(category,target) then
-      local seen=inspectBlock(target.x,target.y,target.z)
-      if seen and (seen.block=="chest" or seen.block=="trapped_chest") then storage.observeCapacity(category,target,seen) end
-    end
+  local category=item and storage.category(item)
+  local source=category and sources[category]
+  local group=source and storage.capacityPool(category,source)
+  if group and group~="unhoused" and needed[category] and group==storage.capacityPool(category,target) then
+    local seen=inspectBlock(target.x,target.y,target.z)
+    local room=nativeOrdinaryChestRoom(seen,source.item or item)
+    if room==true then storage.clearCapacity(category) end
   end
 end
 
@@ -1418,7 +1429,7 @@ function storage.capacityPoolGroup(category,original)
   local edges=(memory.get("storage_overflow") or {})[category] or {}
   local buildings=(memory.get("settlement") or {}).buildings or {}
   local group,seen=original,{}
-  for _=1,#storage.chests(category)+1 do
+  while true do
     if seen[group] then return original end
     seen[group]=true
     local target=edges[group]
@@ -1426,7 +1437,6 @@ function storage.capacityPoolGroup(category,original)
     if group=="unhoused" or not buildings[group] or not storage.sharedCapacityBuilding(target,buildings[target]) then return original end
     group=target
   end
-  return original
 end
 
 function storage.capacityPool(category,chest)
@@ -1472,43 +1482,13 @@ function storage.expansionBuildings(category,chests)
 end
 
 function storage.observeCapacity(category,chest,seen)
-  if not seen.containerSlots or not seen.items then return end
-  local chests=storage.chests(category)
-  local owned=false
-  for _,c in ipairs(chests) do if c.x==chest.x and c.y==chest.y and c.z==chest.z then owned=true end end
-  if not owned then return end
-  storage.capacityObserved=storage.capacityObserved or {}
-  local usage=storage.capacityObserved
-  local full=#seen.items>=seen.containerSlots-1
-  if full and category=="inbox" then
-    -- Recognized loot can be sorted out of the Drop Off; only unknown items need capacity.
-    for _,stack in ipairs(seen.items) do if storage.dropOffCategory(stack) then full=false end end
+  local source=(memory.get("storage_capacity_sources") or {})[category]
+  local full=storage.capacityFull(category,seen,source and source.item)
+  if full==nil then return end
+  if full and not source then recordCapacity(category,chest)
+  elseif not full and source and storage.capacityPool(category,source)==storage.capacityPool(category,chest) then
+    storage.clearCapacity(category)
   end
-  usage[chest.x..","..chest.y..","..chest.z]={tick=tick,full=full}
-  local groups={}
-  for _,c in ipairs(chests) do
-    local key=storage.capacityPool(category,c)
-    groups[key]=groups[key] or {full=true,observed=true,source=c}
-    local observed=usage[c.x..","..c.y..","..c.z]
-    if not observed or observed.tick>tick or tick-observed.tick>600 then groups[key].observed=false
-    elseif not observed.full then groups[key].full=false end
-  end
-  local pending=memory.get("storage_capacity_needed") or {}
-  local sources=memory.get("storage_capacity_sources") or {}
-  local allObserved,full=true,nil
-  for _,group in pairs(groups) do
-    allObserved=allObserved and group.observed
-    if group.observed and group.full then full=group.source end
-  end
-  if full then pending[category]=true; sources[category]=full
-  elseif allObserved or (sources[category] and storage.capacityPool(category,sources[category])~="unhoused" and
-      groups[storage.capacityPool(category,sources[category])] and not groups[storage.capacityPool(category,sources[category])].full) then
-    -- One freshly observed spare chest disproves full capacity for its own
-    -- group, even when an unrelated building remains unobserved.
-    pending[category]=nil; sources[category]=nil
-  end
-  memory.set("storage_capacity_needed",pending)
-  memory.set("storage_capacity_sources",sources)
 end
 
 -- The category storage.expand should work on next: the active expansion,
@@ -2139,7 +2119,7 @@ function tools.depositSlot(chest, slot, expected)
   local result,error=interactBlock("transfer",chest.x,chest.y,chest.z,
     {item=expected.item,direction="deposit",count=1,fromSlot=slot})
   if not result or result.moved~=1 then
-    if result and result.moved==0 then storage.requestCapacity(chest) end
+    if result and result.moved==0 then storage.requestCapacity(chest,expected.item) end
     return false,error or "Tools storage is full or unreachable"
   end
   waitTicks(2)
