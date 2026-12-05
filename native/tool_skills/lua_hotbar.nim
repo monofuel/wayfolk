@@ -15,14 +15,15 @@ proc durabilityAt*(L: PState, table: cint): Durability =
   if L.getfield(index, "custom") == TBOOLEAN: result.custom = some(L.toBool(-1))
   L.pop()
 
-proc observedTools*(L: PState, nestedMetadata: bool): Option[seq[ObservedTool]] =
+proc observedTools*(L: PState, nestedMetadata: bool, table: cint = 1): Option[seq[ObservedTool]] =
   ## Decode the actual inventory slots, returning unknown for an incomplete slot list.
-  if L.kind(1) != TTABLE: return
+  if L.kind(table) != TTABLE: return
+  let items = L.absIndex(table)
   let top = L.gettop()
   defer: L.settop(top)
   var inventory: seq[ObservedTool]
   var offset = 1
-  while L.geti(1, offset) != TNIL:
+  while L.geti(items, offset) != TNIL:
     if L.kind(-1) != TTABLE: return
     let index = L.absIndex(-1)
     let slot = L.intField(index, "slot")

@@ -65,8 +65,19 @@ local wanted={item='minecraft:emerald',count=1}
 memory.set('requests',{{id=81,kind='craft',status='blocked',outputs={{item='chest',count=1,ingredientReserve={wheat=12}}}}})
 local plan=assert(trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
 assert(plan.sources[1].slot==10 and plan.sources[1].count_before==40 and plan.output_slot==0)
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},25))
+offer.index=0.5
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
+offer.index=0
 assert(not trading.prepare(trader,offer,seen,wanted,{wheat=19},'owned-job:1'))
 assert(not trading.prepare(trader,offer,seen,{item='minecraft:iron_ingot',count=1},{wheat=20},'owned-job:1'))
+offer.cost_b={item='minecraft:wheat',count=8,custom=false}
+assert(not trading.prepare(trader,offer,seen,wanted,{wheat=27},'owned-job:1'))
+local two=assert(trading.prepare(trader,offer,seen,wanted,{wheat=28},'owned-job:1'))
+assert(two.cost.count==20 and two.cost_b.count==8 and #two.sources==2 and
+  two.sources[1].slot==10 and two.sources[1].count_before==40 and
+  two.sources[2].slot==11 and two.sources[2].count_before==12)
+offer.cost_b={item='minecraft:air',count=0,custom=false}
 memory.set('requests',{{id=81,kind='craft',status='blocked',outputs={{item='chest',count=1,ingredientReserve={wheat=40}}}}})
 assert(not trading.prepare(trader,offer,seen,wanted,{wheat=20},'owned-job:1'))
 memory.set('requests',{})

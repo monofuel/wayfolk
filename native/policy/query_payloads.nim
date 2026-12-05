@@ -3,7 +3,10 @@
 import
   std/[algorithm, options, tables],
   jsony,
-  ../[lua53, lua_values, wire_fields]
+  ../[lua53, lua_values, wire_fields],
+  ../trade_skills/offers
+
+export offers.MerchantTrade, offers.dumpHook
 
 type
   BlockRead* = object
@@ -37,22 +40,6 @@ type
     recipe, output: string
     use: Table[string, int64]
 
-  MerchantStack = object
-    item: string
-    count: int64
-    custom: bool
-    damage, maxDamage: Option[int64]
-
-  MerchantPayment = object
-    slot, count_before: int64
-
-  MerchantTrade* = object
-    operation, uuid: string
-    previous_operation: Option[string]
-    id, offer, output_slot: int64
-    cost, cost_b, result: MerchantStack
-    sources: seq[MerchantPayment]
-
   MerchantRecovery* = object
     plan*: MerchantTrade
     cancel*: bool
@@ -64,14 +51,6 @@ type
     release: Option[bool]
     slot: Option[int64]
     item: Option[string]
-
-proc dumpHook(text: var string, stack: MerchantStack) =
-  ## Keep the observed durability fields on damageable trade stacks only.
-  text.dumpPresent(stack)
-
-proc dumpHook*(text: var string, trade: MerchantTrade) =
-  ## Use the same JSON fields for purchase and recovery of the retained receipt.
-  text.dumpPresent(trade)
 
 proc dumpHook*(text: var string, use: HeldUse) =
   ## Encode a release or a held slot and item without guessing missing values.
@@ -214,7 +193,7 @@ proc optionalBool*(L: PState, table: cint, key: cstring): Option[bool] =
   if kind != TBOOLEAN: raise newException(ValueError, "expected a boolean field: " & $key)
   some(L.toBool(-1))
 
-proc merchantStack(L: PState, table: cint, key: cstring): MerchantStack =
+proc merchantStack*(L: PState, table: cint, key: cstring): MerchantStack =
   ## Preserve the exact observed vanilla stack for Java's offer comparison.
   let kind = L.getfield(table, key)
   defer: L.pop()
