@@ -31,6 +31,13 @@ proc recipeReserveMode*(kind: string; tool: bool): RecipeReserveMode =
   elif kind in ["pasture", "craft", "portal"]: reserveCombined
   else: reserveCarried
 
+proc workingStockFloor*(item: string): int =
+  ## Keep these loose supplies during routine storage and background production.
+  case item
+  of "dirt", "wheat_seeds": 8
+  of "torch": 4
+  else: 0
+
 proc recipeStockBudget*(stocks: Table[string, RecipeStock]; mode: RecipeReserveMode): Table[string, int] =
   ## For each ingredient, keep the required amount outside the spendable budget.
   for item, stock in stocks:

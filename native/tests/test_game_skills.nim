@@ -707,6 +707,11 @@ do
   assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('craft',false)).iron_ingot==5)
   assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('other',false)).iron_ingot==7)
   assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('other',true)).iron_ingot==5)
+  assert(nativeWorkingStockFloor('torch')==4 and nativeWorkingStockFloor('dirt')==8 and nativeWorkingStockFloor('lantern')==0)
+  local torchStock={torch={carried=3,stored=0,retained=2}}
+  assert(nativeRecipeStockBudget(torchStock,'reserveCombined').torch==1)
+  torchStock.torch.carried=2
+  assert(nativeRecipeStockBudget(torchStock,'reserveCombined').torch==0)
 end
 do
   local rows={

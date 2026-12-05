@@ -18,6 +18,70 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_craft_delivery")
 @PrefixGameTestTemplate(false)
 public class CraftDeliveryTests {
+    @GameTest(template = "empty16", timeoutTicks = 3000, batch = "craft_lantern_working_torch")
+    public static void lanternUsesOneWorkingTorchAndKeepsAnotherRequestsStock(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        WayfolkTests.floor(h);
+        var source = new BlockPos(5, 1, 6);
+        var destination = new BlockPos(10, 1, 7);
+        h.setBlock(source, Blocks.CHEST);
+        h.setBlock(destination, Blocks.CHEST);
+        h.setBlock(new BlockPos(7, 1, 6), Blocks.CRAFTING_TABLE);
+        NewOwnerWoodTests.label(h, destination, "Lantern Order");
+        var stock = (Container) h.getBlockEntity(source);
+        var markedNuggets = new ItemStack(Items.IRON_NUGGET, 3);
+        markedNuggets.setHoverName(Component.literal("Keep the marked iron"));
+        stock.setItem(0, markedNuggets.copy());
+        stock.setItem(1, new ItemStack(Items.IRON_NUGGET, 8));
+        var owner = NewOwnerWoodTests.player(h, "LanternCheck", new BlockPos(9, 1, 12));
+        var actor = owner.getUUID().toString();
+        var name = WayfolkTests.spawn(h, new BlockPos(6, 1, 7), OrdinaryCraftSupplyTests.requestPolicy(
+            "craft_items", "{items={{item='lantern',count=1}},name='Lantern Order'}"));
+        var inventory = Folks.get(name).getInventory();
+        var markedTorches = new ItemStack(Items.TORCH, 2);
+        markedTorches.setHoverName(Component.literal("Keep the marked torches"));
+        inventory.setItem(0, markedTorches.copy());
+        inventory.setItem(1, new ItemStack(Items.TORCH, 3));
+        h.runAfterDelay(3, () -> {
+            var setup = """
+                local due=tick+24000
+                memory.set('request_sequence',920)
+                memory.set('requests',{{id=920,kind='craft',status='blocked',blockedAt=tick,
+                  retryAt=due,retryClockTick=due,retryClock=wallClock()+1200,
+                  actor='previous-owner',recipient='previous-owner',
+                  outputs={{item='lantern',count=2,delivered=0,ingredientReserve={torch=2}}}}})
+                memory.set('lantern_fixture_clock',memory.get('requests')[1].retryClock)
+                return true
+                """;
+            h.assertTrue("true".equals(WayfolkTests.lua(name, setup)), "the earlier accepted stock was not retained");
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
+                "Make one lantern and put it into Lantern Order.", actor);
+        });
+        h.succeedWhen(() -> {
+            var status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
+            if (status.equals("blocked")) h.fail(WayfolkTests.lua(name, "memory.get('requests')[2].error"));
+            h.assertTrue(status.equals("done"), "the lantern request has not finished");
+            h.assertTrue(ItemStack.matches(stock.getItem(0), markedNuggets) && stock.getItem(1).isEmpty()
+                && inventory.items.stream().anyMatch(stack -> ItemStack.matches(stack, markedTorches))
+                && WayfolkTests.count(name, Items.TORCH) == 4
+                && WayfolkTests.stored(h, destination, Items.LANTERN) == 1
+                && WayfolkTests.count(name, Items.LANTERN) == 0,
+                "the original lantern or exact ordinary and named ingredients did not reconcile");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local other,r=table.unpack(memory.get('requests'))
+                return other.id==920 and other.status=='blocked' and other.recipient=='previous-owner'
+                  and other.retryClock==memory.get('lantern_fixture_clock') and other.outputs[1].ingredientReserve.torch==2
+                  and other.outputs[1].delivered==0 and r.id==921 and r.actor=='%s' and r.recipient=='%s'
+                  and r.outputs[1].count==1 and r.outputs[1].delivered==1 and memory.get('__transfer')==nil
+                """.formatted(actor, actor))), "the private recipe made changes to the other request's stock or deadline");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 2600, batch = "craft_sticks_from_logs")
     public static void privateCraftMakesSticksFromUnlabeledLogs(GameTestHelper h) {
         var server = h.getLevel().getServer();

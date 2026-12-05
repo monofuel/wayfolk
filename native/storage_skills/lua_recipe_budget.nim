@@ -28,6 +28,10 @@ proc luaRecipeReserveMode(L: PState): cint {.cdecl.} =
   L.pushRecord(recipeReserveMode(L.toString(1), L.toBool(2)))
   1
 
+proc luaWorkingStockFloor(L: PState): cint {.cdecl.} =
+  L.pushinteger(workingStockFloor(L.toString(1)))
+  1
+
 proc luaRecipeStockBudget(L: PState): cint {.cdecl.} =
   ## Read already observed amounts and apply the recipe's reserve mode.
   var stocks: Table[string, RecipeStock]
@@ -45,4 +49,5 @@ proc registerRecipeBudget*(L: PState) =
   ## Share exact recipe inventory decisions with the actor's bindings.
   L.register("nativeCarriedStock", luaCarriedStock)
   L.register("nativeRecipeReserveMode", luaRecipeReserveMode)
+  L.register("nativeWorkingStockFloor", luaWorkingStockFloor)
   L.register("nativeRecipeStockBudget", luaRecipeStockBudget)

@@ -4647,7 +4647,7 @@ end
 
 function storage.lightingReserve()
   -- Building lights can spend working torches while keeping actual commitments.
-  return math.max(storage.reserved("torch",nil,nil,nil,true),storage.requestedOutstanding("torch",true))
+  return storage.materialCommitments("torch")
 end
 
 function storage.workshopAvailable(item,held)

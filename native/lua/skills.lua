@@ -1392,7 +1392,7 @@ end
 function storage.keep(item,exceptRequest,exceptTool,observed)
   if storage.workshopReserved(item,observed)>0 then return true end
   if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then return true end
-  if item == "dirt" or item == "torch" or item == "wheat_seeds" then return true end
+  if nativeWorkingStockFloor(item)>0 then return true end
   if storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed)>0 then return true end
   for _, kind in ipairs({"axe", "pickaxe", "hoe", "shovel", "sword"}) do
     local best = bestTool(kind)
@@ -1409,9 +1409,10 @@ function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exce
     includeIngredients,exceptRequest,exceptTool,jobs.exactStackTransfer)
 end
 
-function storage.reserved(item,exceptRequest,exceptTool,observed,spendWorkingTorches)
-  local lightFromPack=item=="torch" and spendWorkingTorches
-  local reserve = not lightFromPack and storage.keep(item,exceptRequest,exceptTool,observed) and 1 or 0
+function storage.reserved(item,exceptRequest,exceptTool,observed,spendWorkingStock)
+  local working=nativeWorkingStockFloor(item)
+  local canSpend=working>0 and spendWorkingStock
+  local reserve = not canSpend and storage.keep(item,exceptRequest,exceptTool,observed) and 1 or 0
   if item==goalSkills.reserveState("survival_weapon",observed) then reserve=math.max(reserve,1) end
   local meals=goalSkills.reserveState("survival_food",observed)
   if type(meals)=="table" then reserve=math.max(reserve,meals[item] or 0)
@@ -1432,9 +1433,12 @@ function storage.reserved(item,exceptRequest,exceptTool,observed,spendWorkingTor
   local expansion=goalSkills.reserveState("storage_expansion",observed)
   if expansion and expansion.phase~="placed" and item=="chest" then reserve=math.max(reserve,1) end
   if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then reserve=countItem("^cobblestone$") end
-  if item == "dirt" or item == "wheat_seeds" then reserve = 8
-  elseif item == "torch" and not lightFromPack then reserve = math.max(reserve,4) end
+  if not canSpend then reserve=math.max(reserve,working) end
   return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed),storage.workshopReserved(item,observed))
+end
+
+function storage.materialCommitments(item,exceptRequest)
+  return math.max(storage.reserved(item,exceptRequest,nil,nil,true),storage.requestedOutstanding(item,true,exceptRequest))
 end
 
 function storage.plainStack(item)
@@ -2352,6 +2356,7 @@ function crafting.requestBudget(request,output,supplies,toolFloor)
     if own.unverified[item] then return nil end
     local retained
     if mode=="reserveTool" then retained=toolFloor(item)
+    elseif request.kind=="craft" then retained=storage.materialCommitments(item,request.id)
     elseif mode=="reserveCombined" then
       retained=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
     else retained=storage.reserved(item) end
@@ -2371,6 +2376,9 @@ end
 
 function goalSkills.makeRequestRecipe(request,output,item,target,plan,supplies,reserve,persist,floor,toolFloor,unavailableSources)
   plan.item=item
+  if not floor and request.kind=="craft" then
+    floor=function(ingredient) return storage.materialCommitments(ingredient,request.id) end
+  end
   local function recoverStation()
     -- An ordinary craft can use a safe field table after actually trying the
     -- observed alternatives. Keep this attempt within the same recipe and
