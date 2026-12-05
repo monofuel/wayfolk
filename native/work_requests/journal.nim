@@ -26,6 +26,10 @@ const QueueCapacity = 8
 proc terminalRequest(status: string): bool =
   status in ["done", "unsupported", "rejected", "cancelled"]
 
+proc acceptsRequestCount*(active, added: int): bool =
+  ## Apply the same admission bound to one request and an entire grouped order.
+  active + added <= QueueCapacity
+
 proc acceptedQueue*(entries: openArray[AcceptedQueueEntry],
     referenced: openArray[Option[float64]]): Option[seq[int]] =
   ## Retain all active, progressed and referenced requests. Discard only
@@ -36,7 +40,7 @@ proc acceptedQueue*(entries: openArray[AcceptedQueueEntry],
   for entry in entries:
     if requestActive(entry.status): inc active
     elif entry.status == "parked" and entry.progressed: inc progressed
-  if active >= QueueCapacity: return
+  if not acceptsRequestCount(active, 1): return
 
   var needed = max(0, entries.len - progressed - QueueCapacity + 1)
   for finished in [true, false]:

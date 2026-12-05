@@ -2929,9 +2929,10 @@ function on_agent_action(key,choice,details)
     local resources=details.mining or {}
     local requestedDestination=details.destination
     if requestedDestination=="" then requestedDestination=nil end
-    local active=0
-    for _,request in ipairs(memory.get("requests") or {}) do if requestActive(request) then active=active+1 end end
-    if active+#resources>MAX_ACTIVE_REQUESTS then say("My request queue is full; please let me finish the accepted work first."); return end
+    if not nativeCanAcceptRequestCount(memory.get("requests") or {},#resources) then
+      say("My request queue is full; please let me finish the accepted work first.")
+      return
+    end
     local summary={}
     for _,resource in ipairs(resources) do
       local request={kind="mine_ore",item=resource.item,family=resource.family,count=resource.count,unit=mining.unit(resource.item),

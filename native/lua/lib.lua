@@ -2554,6 +2554,20 @@ local function accessBlock(seen)
 end
 local function airBlock(seen) return seen and (seen.block=='air' or seen.block=='cave_air' or seen.block=='void_air') end
 
+local function recordMiningUse(receipt,slot,save)
+  for _,stack in ipairs(inventory) do
+    if stack.slot==slot then
+      local ok,changed=nativeBindMiningUse(receipt,slot,tools.carried(stack))
+      if ok then
+        if changed and save then save() end
+        return true
+      end
+      break
+    end
+  end
+  return false,'the selected mining tool could not be confirmed'
+end
+
 -- Reconcile one already issued access cut before any new excavation. Access
 -- is not ore yield; desired resources still need the extraction receipt.
 function goalSkills.resolveAccess(request,search,persist)
@@ -2565,11 +2579,9 @@ function goalSkills.resolveAccess(request,search,persist)
   if view.block==cut.block then return false,'the retained access cut has not finished' end
   if not airBlock(view) then return false,'the retained access cut changed to another block' end
   local inventory=inspectInventory()
-  local used=false
-  for _,s in ipairs(inventory and inventory.items or {}) do
-    if s.item==cut.tool and s.custom==false and s.damage>cut.damage then used=true end
+  if not nativeConfirmMiningUse(cut,inventory and inventory.items) then
+    return false,'the opened access face has no confirmed tool-use receipt'
   end
-  if not used then return false,'the opened access face has no confirmed tool-use receipt' end
   dig.opened=dig.opened or {};dig.opened[#dig.opened+1]={x=cut.x,y=cut.y,z=cut.z,block=cut.block}
   dig.pending=nil;persist(request)
   collectDrops(3,40,{cobblestone=true,cobbled_deepslate=true,dirt=true},cut)
@@ -2646,15 +2658,24 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       seen=inspectBlock(p.x,p.y,p.z)
       if not seen or not accessBlock(seen) or seen.ore or mining.hazard(seen) then return false,'the access face changed during preparation' end
       local tool=mining.carriedTool(seen.requiresTool and seen.harvestTools or mining.prospectTools)
-      local meta=tool and tools.carried(tool)
-      if not meta then return false,'the ordinary access tool cannot be confirmed' end
-      if not mining.hold(tool) then return false,'the ordinary access tool is not held' end
-      dig.pending={x=p.x,y=p.y,z=p.z,block=seen.block,tool=tool.item,damage=meta.damage};persist(request)
-      local opened
-      if SEARCH_SOIL[seen.block] then opened=mineAt(p.x,p.y,p.z,300,seen.block)
-      else opened,why=mining.breakBlock(p.x,p.y,p.z,seen.block,300,seen.harvestTools,nil,'opening goal access') end
+      if not tool then return false,'the ordinary access tool cannot be confirmed' end
+      local held,selected=mining.hold(tool)
+      if not held then return false,'the ordinary access tool is not held' end
+      local cut={x=p.x,y=p.y,z=p.z,block=seen.block}
+      local bound,why=recordMiningUse(cut,selected)
+      if not bound then return false,why end
+      dig.pending=cut;persist(request)
+      local function bindTool(slot) return recordMiningUse(cut,slot,function() persist(request) end) end
+      local _,blocked
+      if SEARCH_SOIL[seen.block] then
+        local aim={x=p.x+.5,y=p.y+.5,z=p.z+.5}
+        _,blocked=mineAt(p.x,p.y,p.z,300,seen.block,nil,aim,function()
+          if me.slot~=selected then return false,'the ordinary access tool is no longer held' end
+          return bindTool(selected)
+        end)
+      else _,blocked=mining.breakBlock(p.x,p.y,p.z,seen.block,300,seen.harvestTools,nil,'opening goal access',nil,bindTool) end
       local view=inspectBlock(p.x,p.y,p.z)
-      if not airBlock(view) then return false,why or 'the natural access face did not open' end
+      if not airBlock(view) then return false,blocked or 'the natural access face did not open' end
       local resolved,why=goalSkills.resolveAccess(request,search,persist)
       if not resolved then return false,why end
       return true
@@ -3667,32 +3688,14 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
         if not aimResource(active.x,active.y,active.z,active.aimY) then
           return false,'the retained resource is no longer in clear sight; its block receipt is preserved'
         end
-        local function bindTool(slot)
-          local meta
-          for _,stack in ipairs(inventory) do
-            if stack.slot==slot then meta=tools.carried(stack);break end
-          end
-          if not meta or meta.count~=1 or meta.custom~=false or type(meta.damage)~='number' or type(meta.maxDamage)~='number' then
-            return false,'the selected mining tool could not be confirmed'
-          end
-          if active.toolSlot~=slot or active.tool~=meta.item or active.damage~=meta.damage or active.maxDamage~=meta.maxDamage then
-            active.toolSlot,active.tool,active.damage,active.maxDamage=slot,meta.item,meta.damage,meta.maxDamage
-            persist(request)
-          end
-          return true
-        end
+        local function bindTool(slot) return recordMiningUse(active,slot,function() persist(request) end) end
         local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource',nil,bindTool)
         if not ok then return false,why end
       elseif seen.block~='air' and seen.block~='cave_air' then return false,'the retained mining block changed before its break was confirmed' end
       local view=inspectInventory()
-      local worn=false
-      for _,s in ipairs(view and view.items or {}) do
-        if type(active.toolSlot)=='number' and s.slot==active.toolSlot and s.item==active.tool and s.custom==false and s.count==1 and
-            s.maxDamage==active.maxDamage and type(active.damage)=='number' and s.damage==active.damage+1 then
-          worn=true;break
-        end
+      if not nativeConfirmMiningUse(active,view and view.items) then
+        return false,'the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction'
       end
-      if not worn then return false,'the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction' end
       active.stage='pickup';step.breaks=(step.breaks or 0)+1;persist(request)
     end
     mining.collect(active,{[step.item]=true})

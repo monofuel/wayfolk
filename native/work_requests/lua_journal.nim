@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, lua_values],
+  ../[lua53, lua_fields, lua_values, request_schedule],
   ./journal
 
 proc numberAt(L: PState, index: cint): Option[float64] =
@@ -72,6 +72,19 @@ proc luaAcceptedRequestQueue(L: PState): cint {.cdecl.} =
     L.seti(-2, next + 1)
   1
 
+proc luaCanAcceptRequestCount(L: PState): cint {.cdecl.} =
+  ## Check the whole group before any of its requests is queued.
+  var
+    active: int
+    row = 1
+  while L.geti(1, row) == TTABLE:
+    if requestActive(L.textField(-1, "status")): inc active
+    L.pop()
+    inc row
+  L.pop()
+  L.pushbool(acceptsRequestCount(active, L.toInt(2).int))
+  1
+
 proc pushRequestRow(L: PState, rows, id: cint): int =
   ## Keep original Lua identity and exact request ID equality.
   result = 1
@@ -138,5 +151,6 @@ proc luaCommitAcceptedRequest(L: PState): cint {.cdecl.} =
 
 proc registerAcceptedJournal*(L: PState) =
   L.register("nativeAcceptedRequestQueue", luaAcceptedRequestQueue)
+  L.register("nativeCanAcceptRequestCount", luaCanAcceptRequestCount)
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
   L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)

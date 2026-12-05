@@ -58,6 +58,9 @@ do
   local active={}
   for id=1,8 do active[id]={id=id,status='queued'} end
   assert(nativeAcceptedRequestQueue(active,nil,nil,nil)==nil)
+  assert(not nativeCanAcceptRequestCount(active,1))
+  active[8].status='done'
+  assert(nativeCanAcceptRequestCount(active,1) and not nativeCanAcceptRequestCount(active,2))
 
   local original={id=82,status='blocked',retryAt=2402,retryClockTick=2402,retryClock=1700000120.1,
     toolPreparation=storage,actor='requester',outputs={{destination=delivery}}}

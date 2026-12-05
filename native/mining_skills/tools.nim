@@ -18,6 +18,23 @@ type
     item*, preferredAlternative*: string
     retained*: bool
 
+  MiningToolUse* = object
+    toolSlot*, damage*, maxDamage*: int
+    tool*: string
+
+proc miningToolUse*(slot: int, item: string, count: int, plain: bool,
+    damage, maximum: Option[int]): Option[MiningToolUse] =
+  ## Only a verified ordinary hotbar tool can own a break receipt.
+  if slot notin 0..8 or item == "" or count != 1 or not plain or
+      damage.isNone or maximum.isNone or damage.get() < 0 or maximum.get() <= damage.get():
+    return
+  some(MiningToolUse(toolSlot: slot, tool: item, damage: damage.get(), maxDamage: maximum.get()))
+
+proc confirmsMiningUse*(before, observed: MiningToolUse): bool =
+  ## Another worn stack or a differently damaged tool cannot confirm this action.
+  before.toolSlot == observed.toolSlot and before.tool == observed.tool and
+    before.maxDamage == observed.maxDamage and observed.damage == before.damage + 1
+
 proc miningToolOptions*(harvest: openArray[string], upkeep: Table[string, bool]): MiningToolOptions =
   ## Use the observed accepted tools; cheaper ordinary tiers get tried first when adequate.
   var grouped: Table[string, Table[string, bool]]

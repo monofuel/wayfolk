@@ -41,7 +41,53 @@ proc luaPilotMiningTool(L: PState): cint {.cdecl.} =
   L.pushRecord(pilotMiningTool(harvest, carried, pending, L.toString(4)))
   1
 
+proc observedMiningUse(L: PState, index: cint, slot: int): Option[MiningToolUse] =
+  if L.kind(index) != TTABLE: return
+  miningToolUse(slot, L.textField(index, "item"), L.intField(index, "count").get(0),
+    L.provenFalse(index, "custom"), L.intField(index, "damage"), L.intField(index, "maxDamage"))
+
+proc retainedMiningUse(L: PState, index: cint): Option[MiningToolUse] =
+  ## Older checkpoints can lack a slot or durability and are then unverified.
+  if L.kind(index) != TTABLE: return
+  miningToolUse(L.intField(index, "toolSlot").get(-1), L.textField(index, "tool"), 1, true,
+    L.intField(index, "damage"), L.intField(index, "maxDamage"))
+
+proc luaBindMiningUse(L: PState): cint {.cdecl.} =
+  ## Record observed wear on the original pending cut immediately before input.
+  let current = L.observedMiningUse(3, L.toInt(2).int)
+  if current.isNone:
+    L.pushbool(false)
+    return 1
+  let changed = current != L.retainedMiningUse(1)
+  if changed:
+    let use = current.get()
+    for key, value in use.fieldPairs:
+      L.pushRecord(value)
+      L.setfield(1, key.cstring)
+  L.pushbool(true)
+  L.pushbool(changed)
+  2
+
+proc luaConfirmMiningUse(L: PState): cint {.cdecl.} =
+  ## Recheck the same slot against the actual ordinary inventory snapshot.
+  let before = L.retainedMiningUse(1)
+  var confirmed = false
+  if before.isSome and L.kind(2) == TTABLE:
+    var row = 1
+    while L.geti(2, row) == TTABLE:
+      let observed = L.observedMiningUse(-1, L.intField(-1, "slot").get(-1))
+      L.pop()
+      if observed.isSome and confirmsMiningUse(before.get(), observed.get()):
+        confirmed = true
+        break
+      inc row
+    if not confirmed: L.pop()
+  L.pushbool(confirmed)
+  1
+
 proc registerMiningTools*(L: PState) =
   ## Bind the typed plans while each player host obtains the selected actual tool.
   L.register("nativeMiningOptions", luaMiningOptions)
   L.register("nativePilotMiningTool", luaPilotMiningTool)
+  L.register("nativeBindMiningUse", luaBindMiningUse)
+  L.register("nativeConfirmMiningUse", luaConfirmMiningUse)

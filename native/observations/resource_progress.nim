@@ -34,7 +34,7 @@ type
   AccessCut = object
     x, y, z: int
     `block`, tool: string
-    damage: int
+    damage, toolSlot, maxDamage: Option[int]
 
   AccessProgress = object
     steps, index: Option[int]
@@ -124,7 +124,7 @@ proc dumpHook*(wire: var string, point: ReachedPoint) =
   ## Preserve fractional positions and the presence of grounded evidence.
   wire.dumpPresent(point)
 
-proc dumpHook*(wire: var string, value: ReachedRoute | AccessProgress | SearchProgress | RefusedFrontier |
+proc dumpHook*(wire: var string, value: ReachedRoute | AccessCut | AccessProgress | SearchProgress | RefusedFrontier |
     ExtractionCut | ExtractionProgress | ResourceTrip | ResourceProgress) =
   ## Write saved action evidence without adding fields absent from older records.
   wire.dumpPresent(value)

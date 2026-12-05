@@ -412,6 +412,19 @@ do
   local fresh=nativePilotMiningTool(available,{},nil,'raw_iron')
   assert(fresh.item=='wooden_pickaxe' and fresh.preferredAlternative=='stone_pickaxe')
   assert(nativePilotMiningTool(available,{},nil,'cobblestone').preferredAlternative=='')
+  local pending={block='stone',x=2}
+  local tool={slot=1,item='stone_pickaxe',count=1,custom=false,damage=0,maxDamage=131}
+  local bound,changed=nativeBindMiningUse(pending,1,tool)
+  assert(bound and changed and pending.toolSlot==1 and pending.block=='stone' and pending.x==2)
+  assert(not select(2,nativeBindMiningUse(pending,1,tool)))
+  assert(not nativeConfirmMiningUse(pending,{{slot=2,item='stone_pickaxe',count=1,custom=false,damage=4,maxDamage=131}}))
+  assert(not nativeConfirmMiningUse(pending,{tool}))
+  tool.damage=1
+  assert(nativeConfirmMiningUse(pending,{tool}))
+  tool.custom=true
+  assert(not nativeConfirmMiningUse(pending,{tool}))
+  tool.custom=false
+  assert(not nativeConfirmMiningUse({tool='stone_pickaxe',damage=0},{tool}))
   local slots={
     {item='diamond_pickaxe',slot=0,metadata={custom=false,damage=0,maxDamage=1561}},
     {item='iron_pickaxe',slot=1,metadata={custom=true,damage=0,maxDamage=250}},
