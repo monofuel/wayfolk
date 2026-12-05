@@ -15,6 +15,36 @@ type
     sourceView*, targetView*: int
     sourceAfter*, targetAfter*: int
 
+  ExactFoodTransfer* = object
+    `block`*, storageId*: string
+    count*, maxCount*: int
+    restore*: bool
+
+  FoodTransferGuard* = object
+    exact*: Option[ExactFoodTransfer]
+    problem*: string
+
+  FoodTransferIdentities* = object
+    selected*, source*, target*: Option[string]
+
+proc matchesFoodChest*(chest: FoodChest, identity: Option[string]): bool =
+  ## Bind this transfer to the current physical identity at the saved cell.
+  chest.storageId.isSome and chest.storageId == identity
+
+proc guardFoodMove*(move: FoodMove, loan: FoodLoan, identities: FoodTransferIdentities,
+    actual: string, slot: Option[FoodSlotObservation], cancelled, unreserved: bool): FoodTransferGuard =
+  ## Present the exact atomic precondition after observing the selected slot and request.
+  if actual != move.blockName or not matchesFoodSlot(slot, loan.item, move.expected, loan.maxCount):
+    return FoodTransferGuard(problem: "the recorded food slot changed at " & move.chest.chestKey())
+  if not move.chest.matchesFoodChest(identities.selected):
+    return FoodTransferGuard(problem: "the requested food chest changed")
+  if not move.restore:
+    if cancelled: return FoodTransferGuard(problem: "food consolidation was cancelled")
+    if not loan.source.matchesFoodChest(identities.source) or not loan.target.matchesFoodChest(identities.target) or not unreserved:
+      return FoodTransferGuard(problem: "the requested food chests changed or the food is needed for another task")
+  FoodTransferGuard(exact: some(ExactFoodTransfer(`block`: move.blockName, storageId: move.chest.storageId.get(),
+    count: move.expected, maxCount: loan.maxCount, restore: move.restore)))
+
 proc foodMergePlans*(views: openArray[FoodChestView], sequence: int): seq[FoodMergePlan] =
   ## Bind the ordinary stack pair to its physical containers and expected stack counts.
   var slots: seq[FoodSlot]

@@ -279,6 +279,30 @@ proc luaFoodMove(L: PState): cint {.cdecl.} =
   L.pushRecord(foodMove(loan, leg))
   1
 
+proc foodIdentity(L: PState, index: cint, chest: FoodChest): Option[string] =
+  if L.kind(index) == TTABLE:
+    result = L.optionalTextField(index, chest.chestKey().cstring)
+
+proc luaFoodChestMatches(L: PState): cint {.cdecl.} =
+  let chest = L.observedChest(2)
+  L.pushbool(chest.isSome and chest.get().matchesFoodChest(L.foodIdentity(1, chest.get())))
+  1
+
+proc luaGuardFoodMove(L: PState): cint {.cdecl.} =
+  let chest = L.chestField(1, "chest")
+  if chest.isNone:
+    L.pushRecord(FoodTransferGuard(problem: "the food loan has no recorded chest"))
+    return 1
+  let move = FoodMove(chest: chest.get(), blockName: L.textField(1, "blockName"),
+    expected: L.requiredInteger(1, "expected"), restore: L.boolField(1, "restore"))
+  let loan = FoodLoan(item: L.textField(2, "item"), maxCount: L.requiredInteger(2, "maxCount"),
+    source: L.chestField(2, "source").get(FoodChest()), target: L.chestField(2, "target").get(FoodChest()))
+  let slot = if L.kind(5) == TTABLE: some(L.observedSlot(5)) else: none(FoodSlotObservation)
+  let identities = FoodTransferIdentities(selected: L.foodIdentity(3, move.chest),
+    source: L.foodIdentity(3, loan.source), target: L.foodIdentity(3, loan.target))
+  L.pushRecord(guardFoodMove(move, loan, identities, L.toString(4), slot, L.toBool(6), L.toBool(7)))
+  1
+
 proc pushTransfer(L: PState, last: FoodTransfer) =
   ## Record the exact source, destination and confirmed number of items.
   L.createtable(0, 8)
@@ -338,6 +362,8 @@ proc registerFoodGuards*(L: PState) =
   L.register("nativeFoodSlotMatches", luaFoodSlotMatches)
   L.register("nativeFoodCarry", luaFoodCarry)
   L.register("nativeFoodMove", luaFoodMove)
+  L.register("nativeFoodChestMatches", luaFoodChestMatches)
+  L.register("nativeGuardFoodMove", luaGuardFoodMove)
   L.register("nativeFoodMergePlans", luaFoodMergePlans)
   L.register("nativeFoodRecovery", luaFoodRecovery)
   L.register("nativeSettleFoodReceipt", luaSettleFoodReceipt)

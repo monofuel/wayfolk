@@ -190,3 +190,21 @@ for scenario in ["protected", "double", "replaced", "labeled-replacement", "lega
   else:
     doAssert lua("local p=memory.get('test_result').progress;return #used==0 and #inventory==0 and p.moved==0 and not p.batch and stackAt(chests[0],2).count==12 and stackAt(chests[18],1).count==50") == "true", info
   echo scenario, ": ", info
+
+discard lua("""
+  local loan={source=first,target=second,item='bread',count=12,maxCount=64,
+    sourceSlot=2,sourceBlock='chest',sourceCount=12,targetSlot=8,targetBlock='chest',targetCount=52}
+  local _,ids=nativeFoodChests({first,second})
+  local move=nativeFoodMove(loan,'merge')
+  local slot=item(8,'bread',52,64,false,true)
+  local verified=nativeGuardFoodMove(move,loan,ids,'chest',slot,false,true)
+  assert(verified.exact.storageId==second.storageId and verified.exact.count==52 and not verified.exact.restore)
+  assert(nativeGuardFoodMove(move,loan,ids,'chest',slot,true,true).problem=='food consolidation was cancelled')
+  assert(not nativeGuardFoodMove(move,loan,ids,'chest',slot,false,false).exact)
+  slot.custom=true
+  assert(not nativeGuardFoodMove(move,loan,ids,'chest',slot,false,true).exact)
+  local restore=nativeFoodMove(loan,'return')
+  assert(nativeGuardFoodMove(restore,loan,ids,'chest',nil,true,false).exact.restore)
+  ids['0,64,0']=second.storageId
+  assert(not nativeGuardFoodMove(restore,loan,ids,'chest',nil,true,false).exact)
+""")

@@ -2,7 +2,6 @@ do
   local HANDLER="food_consolidation"
   if not jobs.exactStackTransfer then return end
   local function key(p) return ("%d,%d,%d"):format(p.x,p.y,p.z) end
-  local matches=nativeFoodSlotMatches
 
   local function findRequest(id)
     local requests=memory.get("requests") or {}
@@ -64,7 +63,7 @@ do
     local selected=nativeFoodMove(b,leg)
     local p=selected.chest
     local _,identities=selectedChests(findRequest(id) or {})
-    if not identities or identities[key(p)]~=p.storageId then
+    if not nativeFoodChestMatches(identities,p) then
       return 0,"the move does not match the food chest recorded at "..key(p)
     end
     local fromSlot,why
@@ -80,22 +79,14 @@ do
         end
         local slots,actual=chestSlots(p)
         if not slots then return false,actual end
-        if actual~=selected.blockName or not matches(slots[selected.slot],b.item,selected.expected,b.maxCount) then
-          return false,"the recorded food slot changed at "..key(p)
-        end
         local live=findRequest(id)
         local _,identities=selectedChests(live or {})
-        if not identities or identities[key(p)]~=p.storageId then return false,"the requested food chest changed" end
-        if not selected.restore then
-          if live.cancelRequested then return false,"food consolidation was cancelled" end
-          if identities[key(b.source)]~=b.source.storageId or identities[key(b.target)]~=b.target.storageId or
-              not unreserved(b.item,id) then
-            return false,"the requested food chests changed or the food is needed for another task"
-          end
-        end
+        local guard=nativeGuardFoodMove(selected,b,identities,actual,slots[selected.slot],
+          live and live.cancelRequested,selected.restore or unreserved(b.item,id))
+        if not guard.exact then return false,guard.problem end
         -- Java repeats these preconditions atomically with mutation. A normal
         -- deposit must never create a stack; only an exact source return can.
-        payload.exactStack={block=selected.blockName,storageId=p.storageId,count=selected.expected,maxCount=b.maxCount,restore=selected.restore}
+        payload.exactStack=guard.exact
         return true
       end)
   end
@@ -171,7 +162,7 @@ do
 
     local function deliver(b)
       checkpoint("merging borrowed food into the requested chest")
-      local problem=invalid or (identities[key(b.source)]~=b.source.storageId or identities[key(b.target)]~=b.target.storageId) and "the requested food chests changed"
+      local problem=invalid or (not nativeFoodChestMatches(identities,b.source) or not nativeFoodChestMatches(identities,b.target)) and "the requested food chests changed"
       local moved=0
       if not problem then moved,problem=move(id,b,"merge") end
       state=findRequest(id).consolidation
@@ -180,7 +171,7 @@ do
       if memory.get("__transfer") then return false,problem end
       -- Never pick another chest as a fallback. Only restore the exact stock
       -- to its original slot if the recorded chest still matches.
-      if not invalid and identities[key(b.source)]==b.source.storageId then
+      if not invalid and nativeFoodChestMatches(identities,b.source) then
         local returned,reason=move(id,b,"return")
         state=findRequest(id).consolidation
         if returned==b.count then return false,problem.."; the borrowed food was returned to its original slot" end
