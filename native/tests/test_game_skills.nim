@@ -783,11 +783,18 @@ do
   next=nativeCraftOutputWindow(output,3)
   assert(not next.ordinary and next.retained==2 and next.needed==1 and next.deliverable==1)
 end
-local state,notice,blocked,retry = nativeFinishFoodTurn(false,true,true,'the slot changed',3,1,820)
-assert(state=='parked' and notice:find('the slot changed',1,true) and blocked==820 and retry==1420)
-state,notice,blocked,retry = nativeFinishFoodTurn(true,false,true,'nil',3,1,820)
-assert(state=='cancelled' and notice:find('1 chest slot.',1,true) and notice:find('cancelled',1,true))
-assert(blocked==nil and retry==nil)
+do
+  local work={cancelRequested=true,retryClock=54000,recipient='original',uncheckedExtension={exact=true}}
+  local progress={moved=3,freedSlots=1}
+  local notice=nativeCommitFoodTurn(work,false,true,'the slot changed',progress,820)
+  assert(work.status=='parked' and notice:find('the slot changed',1,true) and work.blockedAt==820 and work.retryAt==1420)
+  assert(work.error=='the slot changed' and work.retryClock==54000 and work.uncheckedExtension.exact)
+  notice=nativeCommitFoodTurn(work,true,true,nil,progress,840)
+  assert(work.status=='parked' and work.blockedAt==nil and work.retryAt==nil and work.error==nil)
+  assert(nativeCommitFoodTurn(work,true,true,nil,progress,840)==nil and work.recipient=='original')
+  notice=nativeCommitFoodTurn(work,true,false,nil,progress,850)
+  assert(work.status=='cancelled' and notice:find('1 chest slot.',1,true) and notice:find('cancelled',1,true))
+end
 local orders={
   {id=1,kind='road',status='queued'},
   {id=2,kind='craft',status='blocked',retryAt=31000001},

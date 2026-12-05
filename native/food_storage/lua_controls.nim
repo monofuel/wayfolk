@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, lua_values, request_schedule],
+  ../[food_storage, lua53, lua_fields, lua_values, request_schedule],
   controls
 
 proc scope(L: PState, index: cint): ConversationScope =
@@ -20,8 +20,32 @@ proc luaSameScope(L: PState): cint {.cdecl.} =
   L.pushbool(sameScope(L.scope(1), L.scope(2)))
   1
 
+proc discardProposals(L: PState, indices: openArray[int]) =
+  ## Remove the matching proposals in reverse order without replacing other rows.
+  var length = L.rawLen(1).int
+  for index in indices:
+    for i in index..<length:
+      discard L.geti(1, i + 1)
+      L.seti(1, i)
+    L.pushnil()
+    L.seti(1, length)
+    dec length
+
+proc applyCancellation(L: PState, changes: openArray[FoodCancellation]) =
+  ## Keep each original request row, setting only the accepted cancellation fields.
+  for change in changes:
+    discard L.geti(2, change.index)
+    L.pushbool(true)
+    L.setfield(-2, "cancelRequested")
+    L.pushstring(change.status)
+    L.setfield(-2, "status")
+    if change.finishedAt.isSome:
+      L.pushinteger(change.finishedAt.get())
+      L.setfield(-2, "finishedAt")
+    L.pop()
+
 proc luaInterruptFood(L: PState): cint {.cdecl.} =
-  ## Return exact list mutations without performing game I/O inside policy state inspection.
+  ## Apply the scoped request updates and tell the adapter whether to stop its current task.
   let cancel = L.toBool(4)
   var proposals: seq[ConversationScope]
   var requests: seq[ScopedFoodRequest]
@@ -48,10 +72,37 @@ proc luaInterruptFood(L: PState): cint {.cdecl.} =
       L.pop()
       inc index
     L.pop()
-  L.pushRecord(interruptFood(L.scope(3), proposals, requests, cancel, L.number(5), L.toInt(6)))
+  let plan = interruptFood(L.scope(3), proposals, requests, cancel, L.number(5), L.toInt(6))
+  L.discardProposals(plan.discardProposals)
+  L.applyCancellation(plan.requests)
+  L.pushRecord(plan)
+  1
+
+proc luaCommitFoodTurn(L: PState): cint {.cdecl.} =
+  ## Record the observation outcome in the original row and return a notice only when it changes.
+  let
+    reason = if L.kind(4) == TNIL: "nil" else: L.toString(4)
+    recovering = L.toBool(3)
+    outcome = finishFoodTurn(L.toBool(2), recovering, L.boolField(1, "cancelRequested"),
+      reason, L.intField(5, "moved").get(0), L.intField(5, "freedSlots").get(0), L.toInt(6))
+    changed = L.textField(1, "notice") != outcome.notice
+  L.pushstring($outcome.status)
+  L.setfield(1, "status")
+  L.pushvalue(4)
+  L.setfield(1, "error")
+  if outcome.blockedAt.isSome or recovering:
+    L.pushRecord(outcome.blockedAt)
+    L.setfield(1, "blockedAt")
+    L.pushRecord(outcome.retryAt)
+    L.setfield(1, "retryAt")
+  L.pushstring(outcome.notice)
+  L.setfield(1, "notice")
+  if changed: L.pushstring(outcome.notice)
+  else: L.pushnil()
   1
 
 proc registerFoodControls*(L: PState) =
   ## Share authoritative player matching with ordinary chat actions.
   L.register("nativeSameScope", luaSameScope)
   L.register("nativeInterruptFood", luaInterruptFood)
+  L.register("nativeCommitFoodTurn", luaCommitFoodTurn)

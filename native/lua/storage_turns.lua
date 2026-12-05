@@ -27,15 +27,9 @@ function makeStorageTurns(api)
     local activeId=tasks.current()=="request" and job and job.payload and job.payload.id
     local plan=nativeInterruptFood(proposals,requests,chat,cancel,activeId,tick)
     if stop then stopWork(chat) end
-    for _,index in ipairs(plan.discardProposals) do table.remove(proposals,index) end
     memory.set("storage_proposals",proposals)
     if cancel then
       if plan.stopActive then tasks.cancel() end
-      for _,change in ipairs(plan.requests) do
-        local request=requests[change.index]
-        request.cancelRequested,request.status=true,change.status
-        if change.finishedAt then request.finishedAt=change.finishedAt end
-      end
       memory.set("requests",requests)
       say(plan.notice,chat.key)
     end
@@ -47,15 +41,9 @@ function makeStorageTurns(api)
     else ok,why,progress=storage.consolidateFood(request) end
     request=load(request.id)
     progress=progress or request.consolidation or {}
-    local status,notice,blockedAt,retryAt=nativeFinishFoodTurn(ok,recovery,request.cancelRequested,tostring(why),
-      progress.moved,progress.freedSlots,tick)
-    request.status=status
-    request.error=why
-    if blockedAt or recovery then request.retryAt,request.blockedAt=retryAt,blockedAt end
-    local changed=notice~=request.notice
-    request.notice=notice
+    local notice=nativeCommitFoodTurn(request,ok,recovery,why,progress,tick)
     save(request)
-    if changed then notifyRequester(request.id,notice) end
+    if notice then notifyRequester(request.id,notice) end
     return true
   end
   return turns

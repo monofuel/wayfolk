@@ -81,16 +81,22 @@ verify("""
     local owner={actor='$1',recipient='$1',sender='Bob'}
     local other={actor='$2',recipient='$2',sender='Bob'}
     local public={actor='$1',sender='Bob'}
-    local plan=nativeInterruptFood({owner,other,public},{
+    local proposals={owner,other,public}
+    local requests={
       {id=1,actor=owner.actor,recipient=owner.recipient,kind='consolidate_food',status='working',
         consolidation={batch={}}},
       {id=2,actor=other.actor,recipient=other.recipient,kind='consolidate_food',status='working'},
-      {id=3,actor=owner.actor,recipient=owner.recipient,kind='consolidate_food',status='queued'}
-    },owner,true,1,tick)
+      {id=3,actor=owner.actor,recipient=owner.recipient,kind='consolidate_food',status='queued',other='keep'}
+    }
+    local plan=nativeInterruptFood(proposals,requests,owner,true,1,tick)
     return #plan.discardProposals==1 and plan.discardProposals[1]==1 and plan.stopActive
       and #plan.requests==2 and plan.requests[1].index==1 and plan.requests[1].status=='queued'
       and plan.requests[1].finishedAt==nil and plan.requests[2].index==3
       and plan.requests[2].status=='cancelled' and plan.requests[2].finishedAt==tick
+      and #proposals==2 and proposals[1]==other and proposals[2]==public
+      and requests[1].status=='queued' and requests[1].cancelRequested and requests[1].consolidation.batch
+      and requests[2].status=='working' and requests[2].cancelRequested==nil
+      and requests[3].status=='cancelled' and requests[3].finishedAt==tick and requests[3].other=='keep'
       and nativeSameScope({sender='Legacy'},{sender='Legacy'}) and not nativeSameScope(public,owner)
   end)()
 """ % [Player, SourceChest], "food controls must preserve the other speaker and public conversation")
