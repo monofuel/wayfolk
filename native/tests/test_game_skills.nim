@@ -94,6 +94,15 @@ do
   assert(nativeRequestedChestPlacement({block='chest',containerSlots=27},true,2,3,2)==nil)
   assert(nativeRequestedChestPlacement({block='chest',containerSlots=54},true,2,3,3)==nil)
   assert(nativeRequestedChestPlacement({block='air'},false,2,3,3)==false)
+  local pair={cells={{x=0,y=64,z=0},{x=1,y=64,z=0}},stand={x=1,y=64,z=2.5}}
+  local planned=nativeAvailableChestGroup({},pair,3)
+  assert(#planned==2 and planned[2].stand.z==2.5)
+  local single={cells={{x=3,y=64,z=0}},stand={x=3.5,y=64,z=2.5}}
+  assert(#nativeAvailableChestGroup(planned,single,3)==1)
+  single.cells[1].x=2
+  assert(#nativeAvailableChestGroup(planned,single,3)==0)
+  single.cells[1]={x=1,y=64,z=2}
+  assert(#nativeAvailableChestGroup(planned,single,3)==0)
 end
 local signature=nativeMaintenanceSignature(plan)
 assert(signature=='0,0,4,4,63,3,oak_planks,oak_door,0,2')

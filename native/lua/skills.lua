@@ -3019,17 +3019,13 @@ local function requestedChestSite(request)
   if not candidates then return nil,why end
   local function key(x,z) return x..","..z end
   local plan={cells={}}
-  local used,stands={},{}
   local failedApproaches={}
   local failedCount=0
   for _,candidate in ipairs(candidates) do
-    local take=math.min(#candidate.cells,request.count-#plan.cells)
-    local clear=true
-    for i=1,take do if used[key(candidate.cells[i].x,candidate.cells[i].z)] or stands[key(candidate.cells[i].x,candidate.cells[i].z)] then clear=false end end
-    if used[key(math.floor(candidate.stand.x),math.floor(candidate.stand.z))] then clear=false end
+    local cells=nativeAvailableChestGroup(plan.cells,candidate,request.count)
     local approachKey=key(math.floor(candidate.stand.x),math.floor(candidate.stand.z))
     local reached=false
-    if clear and not failedApproaches[approachKey] then
+    if #cells>0 and not failedApproaches[approachKey] then
       reached=goTo(candidate.stand.x,candidate.stand.z,0.2,300,nil,y)
       if not reached then
         failedApproaches[approachKey]=true
@@ -3038,14 +3034,7 @@ local function requestedChestSite(request)
       end
     end
     if reached then
-      for i=1,take do
-        local cell=candidate.cells[i]
-        cell.stand=candidate.stand
-        plan.cells[#plan.cells+1]=cell
-        used[key(cell.x,cell.z)]=true
-        for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do used[key(cell.x+d[1],cell.z+d[2])]=true end
-      end
-      stands[key(math.floor(candidate.stand.x),math.floor(candidate.stand.z))]=true
+      for _,cell in ipairs(cells) do plan.cells[#plan.cells+1]=cell end
       if #plan.cells==request.count then return plan end
     end
   end

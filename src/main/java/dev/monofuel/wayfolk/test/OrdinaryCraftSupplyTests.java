@@ -188,6 +188,71 @@ public class OrdinaryCraftSupplyTests {
         placeDoubleChest(h, true);
     }
 
+    @GameTest(template="empty64x16",timeoutTicks=4000,batch="ordinary_chest_pair_and_single")
+    public static void placesThreeChestsInTheOnlyReachablePairAndSingleSites(GameTestHelper h) {
+        var server=h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer,"requires an isolated test world");
+        var anchor=new BlockPos(8,1,8);
+        var a=new BlockPos(7,1,6);
+        var b=a.east();
+        var single=new BlockPos(10,1,8);
+        var source=new BlockPos(5,1,5);
+        var walkableSlab=Blocks.SMOOTH_STONE_SLAB.defaultBlockState().setValue(
+            net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.TOP);
+        for (int x=1;x<=15;x++) for (int z=1;z<=14;z++) {
+            h.setBlock(x,0,z,walkableSlab);
+            for (int y=1;y<=4;y++) h.setBlock(x,y,z,Blocks.AIR);
+            h.setBlock(x,5,z,Blocks.GLASS);
+        }
+        for (var cell : new BlockPos[]{anchor,a,b,single}) h.setBlock(cell.below(),Blocks.STONE);
+        h.setBlock(source,Blocks.CHEST);
+        var supplies=(Container)h.getBlockEntity(source);
+        supplies.setItem(0,new ItemStack(Items.CHEST,6));
+        var named=new ItemStack(Items.CHEST);
+        named.setHoverName(Component.literal("Keep the named spare"));
+        supplies.setItem(1,named.copy());
+        var owner=NewOwnerWoodTests.player(h,"PairAndSingle",anchor);
+        var at=owner.position();
+        var actor=owner.getStringUUID();
+        String name=WayfolkTests.spawn(h,new BlockPos(6,1,9),
+            requestPolicy("place_chests","{items={{item='chest',count=3}}}"));
+        var bot=Folks.get(name);
+        int[] generation={-1};
+        h.runAfterDelay(3,()->{
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"fixture owner setup failed");
+            ReloadCoordinator.privateChat(name,owner.getId(),"PairAndSingle","Place three chests here.",actor);
+        });
+        h.onEachTick(()->{
+            String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status");
+            if (state.equals("blocked")) h.fail("three-chest request blocked: "+WayfolkTests.lua(name,
+                "return memory.get('requests')[1].error")+"; source remaining="+supplies.getItem(0).getCount());
+            if (generation[0]<0 && WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.chestConsumed").equals("2")) {
+                generation[0]=ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"three-chest reload did not start");
+            }
+            if (!state.equals("done") || generation[0]<0 || !WayfolkTests.reloaded(h,bot,generation[0])) return;
+            for (var cell : new BlockPos[]{a,b,single}) {
+                h.assertBlockPresent(Blocks.CHEST,cell);
+                var position=h.absolutePos(cell);
+                var chest=net.minecraft.world.level.block.ChestBlock.getContainer(
+                    (net.minecraft.world.level.block.ChestBlock)Blocks.CHEST,h.getBlockState(cell),h.getLevel(),position,false);
+                h.assertTrue(chest!=null && chest.getContainerSize()==(cell.equals(single)?27:54),
+                    "the three requested chests did not form the reachable pair and single");
+            }
+            h.assertTrue(supplies.getItem(0).getCount()==3 && ItemStack.matches(supplies.getItem(1),named)
+                && WayfolkTests.count(name,Items.CHEST)==0,"physical chest acquisition and placement did not conserve stock");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];return r.count==3 "
+                +"and r.chestFetched==3 and r.chestConsumed==3 and r.recipient=='"+actor+"' and r.target.x=="+at.x
+                +" and r.target.y=="+at.y+" and r.target.z=="+at.z+" and #r.chestPlan.cells==3 and not memory.get('__transfer')")),
+                "the original request lost an exact site, quantity or custody receipt");
+            System.out.println("PASS ordinary requested chest count3: actual joined54 plus single27, exact stock and native reload.");
+            WayfolkTests.despawn(h,name);
+            server.getPlayerList().remove(owner);
+            h.succeed();
+        });
+    }
+
     private static void placeDoubleChest(GameTestHelper h, boolean swapMaterial) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");

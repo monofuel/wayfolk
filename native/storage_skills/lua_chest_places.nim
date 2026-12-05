@@ -15,6 +15,31 @@ proc cells(L: PState, list: cint): seq[TerrainCell] =
     inc row
   L.pop()
 
+proc chestStand(L: PState, index: cint): Feet =
+  Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
+
+proc luaAvailableChestGroup(L: PState): cint {.cdecl.} =
+  ## Return only the cells of this group that preserve all previous approaches.
+  var
+    row = 1
+    selected: seq[PlannedChestCell]
+    candidate: ChestCandidate
+  while L.geti(1, row) == TTABLE:
+    var cell = PlannedChestCell(x: L.intField(-1, "x").get(), y: L.intField(-1, "y").get(),
+      z: L.intField(-1, "z").get())
+    if L.getfield(-1, "stand") == TTABLE: cell.stand = L.chestStand(-1)
+    L.pop(2)
+    selected.add cell
+    inc row
+  L.pop()
+  if L.getfield(2, "cells") == TTABLE:
+    for p in L.cells(-1): candidate.cells.add ChestCell(x: p.x, y: p.y, z: p.z)
+  L.pop()
+  if L.getfield(2, "stand") == TTABLE: candidate.stand = L.chestStand(-1)
+  L.pop()
+  L.pushRecord(availableChestGroup(selected, candidate, L.toInt(3).int))
+  1
+
 proc luaChestSites(L: PState): cint {.cdecl.} =
   ## Return eligible groups without walking or placing anything in the room.
   var farms: seq[FarmBed]
@@ -25,7 +50,7 @@ proc luaChestSites(L: PState): cint {.cdecl.} =
     L.pop()
     inc row
   L.pop()
-  let anchor = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
+  let anchor = L.chestStand(2)
   let room = ChestRoom(blocks: L.readSparseCells(1), anchor: anchor, roads: L.cells(5), entrances: L.cells(6), farms: farms)
   let survey = chestSites(room, L.toInt(3).int, L.toBool(4), L.toNumber(8), L.toNumber(9))
   if survey.missingTable:
@@ -52,5 +77,6 @@ proc luaRequestedChestPlacement(L: PState): cint {.cdecl.} =
 proc registerChestPlaces*(L: PState) =
   ## Share the same observed chest layout constraints across ordinary tasks.
   L.register("nativeChestSites", luaChestSites)
+  L.register("nativeAvailableChestGroup", luaAvailableChestGroup)
   L.register("nativeRequestedChestDeficit", luaRequestedChestDeficit)
   L.register("nativeRequestedChestPlacement", luaRequestedChestPlacement)

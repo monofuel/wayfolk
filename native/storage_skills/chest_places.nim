@@ -13,6 +13,10 @@ type
     stand*: Feet
     score: float64
 
+  PlannedChestCell* = object
+    x*, y*, z*: int
+    stand*: Feet
+
   FarmBed* = object
     x0*, x1*, z0*, z1*, floorY*: int
 
@@ -39,6 +43,21 @@ proc requestedChestPlacement*(blockName: string, empty: bool, slots, index: int,
   let expectedSlots = if index mod 2 == 0: 54 else: 27
   if resultState == wpConfirmed and (not empty or slots != expectedSlots): wpUnknown
   else: resultState
+
+proc availableChestGroup*(selected: openArray[PlannedChestCell], candidate: ChestCandidate,
+    requested: int): seq[PlannedChestCell] =
+  ## Leave each chosen chest and each verified approach usable after every placement.
+  let remaining = requested - selected.len
+  if remaining <= 0 or candidate.cells.len != min(2, remaining): return
+  let (standX, standZ) = (floor(candidate.stand.x).int, floor(candidate.stand.z).int)
+  for chosen in selected:
+    if abs(standX - chosen.x) + abs(standZ - chosen.z) <= 1: return
+    let (oldX, oldZ) = (floor(chosen.stand.x).int, floor(chosen.stand.z).int)
+    for cell in candidate.cells:
+      if abs(cell.x - chosen.x) + abs(cell.z - chosen.z) <= 1 or (cell.x == oldX and cell.z == oldZ):
+        return
+  for cell in candidate.cells:
+    result.add PlannedChestCell(x: cell.x, y: cell.y, z: cell.z, stand: candidate.stand)
 
 proc usableFloor(name: string): bool =
   ## The existing layout requires a full block under chest and player cells.
@@ -92,25 +111,28 @@ proc chestSites*(room: ChestRoom, count: int, nearTable: bool, eyeHeight, reach:
     ## Match the shared placement ray's sparse site solidity.
     let name = room.blocks.getOrDefault(cell)
     name != "" and not name.passableBody
-  for x in x0 - 4..x0 + 4:
-    for z in z0 - 4..z0 + 4:
-      for i in 0..1:
-        let (dx, dz) = Directions[i]
-        if not safe(x, z) or (count > 1 and not safe(x + dx, z + dz)): continue
-        for face in [1, -1]:
-          let
-            sx = x.float + 0.5 + (if count > 1: dx.float * 0.5 else: 0.0) - (dz * face * 2).float
-            sz = z.float + 0.5 + (if count > 1: dz.float * 0.5 else: 0.0) + (dx * face * 2).float
-            fx = floor(sx).int
-            fz = floor(sz).int
-            eye = [sx, y.float + eyeHeight, sz]
-          if not room.blocks.getOrDefault((fx, y - 1, fz)).usableFloor or
-              not empty(fx, y, fz) or not empty(fx, y + 1, fz) or
-              placementFace(solid, eye, (x, y, z), reach, 0, visible = true, belowOnly = true).isNone or
-              (count > 1 and placementFace(solid, eye, (x + dx, y, z + dz), reach, 0,
-                visible = true, belowOnly = true).isNone): continue
-          var candidate = ChestCandidate(cells: @[ChestCell(x: x, y: y, z: z)],
-            stand: Feet(x: sx, y: y.float, z: sz), score: squaredDistance(x, z, reference))
-          if count > 1: candidate.cells.add ChestCell(x: x + dx, y: y, z: z + dz)
-          result.candidates.add candidate
-  result.candidates.sort(proc(a, b: ChestCandidate): int = cmp(a.score, b.score))
+  proc discover(paired: bool): seq[ChestCandidate] =
+    for x in x0 - 4..x0 + 4:
+      for z in z0 - 4..z0 + 4:
+        for i in 0..1:
+          let (dx, dz) = Directions[i]
+          if not safe(x, z) or (paired and not safe(x + dx, z + dz)): continue
+          for face in [1, -1]:
+            let
+              sx = x.float + 0.5 + (if paired: dx.float * 0.5 else: 0.0) - (dz * face * 2).float
+              sz = z.float + 0.5 + (if paired: dz.float * 0.5 else: 0.0) + (dx * face * 2).float
+              fx = floor(sx).int
+              fz = floor(sz).int
+              eye = [sx, y.float + eyeHeight, sz]
+            if not room.blocks.getOrDefault((fx, y - 1, fz)).usableFloor or
+                not empty(fx, y, fz) or not empty(fx, y + 1, fz) or
+                placementFace(solid, eye, (x, y, z), reach, 0, visible = true, belowOnly = true).isNone or
+                (paired and placementFace(solid, eye, (x + dx, y, z + dz), reach, 0,
+                  visible = true, belowOnly = true).isNone): continue
+            var candidate = ChestCandidate(cells: @[ChestCell(x: x, y: y, z: z)],
+              stand: Feet(x: sx, y: y.float, z: sz), score: squaredDistance(x, z, reference))
+            if paired: candidate.cells.add ChestCell(x: x + dx, y: y, z: z + dz)
+            result.add candidate
+    result.sort(proc(a, b: ChestCandidate): int = cmp(a.score, b.score))
+  if count > 1: result.candidates = discover(true)
+  if count mod 2 == 1: result.candidates.add discover(false)
