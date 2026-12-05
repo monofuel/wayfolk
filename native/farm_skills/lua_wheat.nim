@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields],
   ../observations/wheat_read,
   ../terrain_skills/lua_box,
-  ./[wheat, wheat_growth]
+  ./[discovery, wheat, wheat_growth]
 
 proc readWheatPlot(L: PState, index: cint): Option[WheatPlot] =
   if L.kind(index) != TTABLE: return none(WheatPlot)
@@ -19,6 +19,36 @@ proc readWheatPlot(L: PState, index: cint): Option[WheatPlot] =
   some(WheatPlot(x0: x0.get(), x1: x1.get(), z0: z0.get(), z1: z1.get(), floorY: floorY.get(),
     torchX: L.intField(index, "torchX").get(x0.get() + (x1.get() - x0.get()) div 2),
     torchZ: L.intField(index, "torchZ").get(z0.get() + (z1.get() - z0.get()) div 2)))
+
+proc readCropSoils(L: PState): seq[CropSoil] =
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    let
+      x = L.intField(-1, "x")
+      y = L.intField(-1, "y")
+      z = L.intField(-1, "z")
+    if x.isSome and y.isSome and z.isSome:
+      result.add CropSoil(position: (x.get(), y.get(), z.get()), soil: L.textField(-1, "soil"))
+    L.pop()
+    inc index
+  L.pop()
+
+proc luaObservedWheatRows(L: PState): cint {.cdecl.} =
+  let crops = L.readCropSoils()
+  var known: seq[WheatPlot]
+  var index = 1
+  while L.geti(2, index) == TTABLE:
+    let plot = L.readWheatPlot(-1)
+    if plot.isSome: known.add plot.get()
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(observedWheatRows(crops, known, L.toInt(3).int))
+  1
+
+proc luaObservedCaneRoots(L: PState): cint {.cdecl.} =
+  L.pushRecord(observedCaneRoots(L.readCropSoils()))
+  1
 
 proc luaWheatPlotStudy(L: PState): cint {.cdecl.} =
   let plan = L.readWheatPlot(3)
@@ -121,6 +151,8 @@ proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
   1
 
 proc registerWheat*(L: PState) =
+  L.register("nativeObservedWheatRows", luaObservedWheatRows)
+  L.register("nativeObservedCaneRoots", luaObservedCaneRoots)
   L.register("nativeWheatPlotStudy", luaWheatPlotStudy)
   L.register("nativeWheatGrowthScope", luaWheatGrowthScope)
   L.register("nativeWheatGrowth", luaWheatGrowth)

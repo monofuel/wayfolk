@@ -10,6 +10,20 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local wheat={
+    {x=4,y=65,z=2,soil='farmland'},{x=3,y=65,z=2,soil='farmland'},
+    {x=2,y=65,z=2},{x=1,y=65,z=2,soil='farmland'},{x=0,y=65,z=2,soil='farmland'},
+    {x=1,y=65,z=2,soil='farmland'},{x=6,y=65,z=2,soil='stone'}}
+  local rows=nativeObservedWheatRows(wheat,{{x0=0,x1=0,z0=2,z1=2,floorY=64}},0)
+  assert(#rows==2 and rows[1].x0==1 and rows[1].x1==1 and rows[1].floorY==64 and rows[1].observed)
+  assert(rows[2].x0==3 and rows[2].x1==4 and rows[2].z0==2 and rows[2].z1==2)
+  assert(#nativeObservedWheatRows(wheat,{},16)==0)
+  local roots=nativeObservedCaneRoots({
+    {x=1,y=66,z=2,soil='sugar_cane'},{x=1,y=65,z=2,soil='dirt'},
+    {x=3,y=65,z=2},{x=2,y=65,z=2,soil='air'},{x=1,y=65,z=2,soil='dirt'}})
+  assert(#roots==1 and roots[1].x==1 and roots[1].y==65 and roots[1].z==2)
+end
+do
   local packs={{slot=35,item='stick'},{slot=10,item='stick'},{slot=8,item='dirt'},{slot=34,item='stone'}}
   local swaps=nativeParkCarriedOutput(packs,'stick')
   assert(#swaps==2 and swaps[1].source==10 and swaps[1].hotbar==8 and swaps[2].source==34 and swaps[2].hotbar==8)

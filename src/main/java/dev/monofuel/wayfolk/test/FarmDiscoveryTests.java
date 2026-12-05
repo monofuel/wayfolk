@@ -30,9 +30,13 @@ public class FarmDiscoveryTests {
         for(int x=1;x<=9;x+=4) for(int z=3;z<=9;z+=2) h.setBlock(x,3,z,Blocks.SEA_LANTERN);
         h.setBlock(-3,3,-3,Blocks.SEA_LANTERN);
         // Let lighting settle before crop neighbour updates evaluate survival.
-        h.runAtTickTime(5,()->observe(h));
+        Runnable[] check = {null};
+        h.runAtTickTime(5, () -> check[0] = observe(h));
+        h.onEachTick(() -> {
+            if (check[0] != null) check[0].run();
+        });
     }
-    private static void observe(GameTestHelper h) {
+    private static Runnable observe(GameTestHelper h) {
         for(int z=3;z<=9;z+=2) for(int x=1;x<=9;x++) wheat(h,x,z);
         wheat(h,-3,-3);
         for(int x=11;x<=21;x+=2) for(int z=3;z<=9;z+=3) {
@@ -42,6 +46,16 @@ public class FarmDiscoveryTests {
         BlockPos old=h.absolutePos(new BlockPos(-3,1,-3));
         for(int z=3;z<=9;z+=2) for(int x=1;x<=9;x++) h.assertBlockPresent(Blocks.WHEAT,new BlockPos(x,1,z));
         String policy="""
+            local find=findBlocks
+            findBlocks=function(block,radius,after)
+              local cells=find(block,radius,after)
+              if block=='sugar_cane' then
+                local pages=memory.get('farm_scan_pages') or {}
+                pages[#pages+1]=tostring(cells and #cells or 'unavailable')..':'..tostring(after)
+                memory.set('farm_scan_pages',pages)
+              end
+              return cells
+            end
             jobs.register('farm_scan',function()
               if not memory.get('farm_scan_initialized') then
                 memory.set('observed_farms',{{x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d,original=true,observed=true}})
@@ -62,9 +76,14 @@ public class FarmDiscoveryTests {
         folk.getInventory().setItem(0,named);
         boolean[] requested={false};int[] generation={0};
         String coverage="local n=0;local old=false;for _,p in ipairs(memory.get('observed_farms') or {}) do n=n+(p.x1-p.x0+1)*(p.z1-p.z0+1);old=old or p.original==true end;return n==37 and old and #(memory.get('sugar_cane_patch') or {}).cells==18";
-        h.onEachTick(()->{
+        return () -> {
             if(!requested[0] && "true".equals(WayfolkTests.lua(name,"memory.get('farm_scan_done')==true and not tasks.current()"))) {
-                h.assertTrue("true".equals(WayfolkTests.lua(name,coverage)),"crop survey did not retain all37 observed cells and18 cane roots");
+                for (int x = 11; x <= 21; x += 2) for (int z = 3; z <= 9; z += 3) for (int y = 1; y <= 3; y++) {
+                    h.assertBlockPresent(Blocks.SUGAR_CANE, new BlockPos(x, y, z));
+                }
+                h.assertTrue("true".equals(WayfolkTests.lua(name,coverage)), "crop survey did not retain 37 wheat cells and 18 cane roots; pages "
+                    + WayfolkTests.lua(name, "return table.concat(memory.get('farm_scan_pages') or {}, ', ')")
+                    + "; roots " + WayfolkTests.lua(name, "local patch=memory.get('sugar_cane_patch');return patch and #patch.cells or 0"));
                 requested[0]=true;generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");
             }
             if(requested[0] && WayfolkTests.reloaded(h,folk,generation[0])) {
@@ -77,7 +96,7 @@ public class FarmDiscoveryTests {
                 System.out.println("PASS actual crop discovery:37 wheat cells incl retained plot/18 cane roots/54 cane blocks unchanged/reload/named2+private receipt retained");
                 Folks.despawn(h.getLevel().getServer(),name);h.succeed();
             }
-        });
+        };
     }
     private static void wheat(GameTestHelper h,int x,int z) {
         h.setBlock(x,0,z,Blocks.FARMLAND);

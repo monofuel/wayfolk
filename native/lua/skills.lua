@@ -1118,53 +1118,29 @@ end
 -- no unknown gaps, roads or irrigation. No crop is changed by this survey.
 function storage.discoverFarms()
   if memory.get("village_farm_observed") then return end
+  local function withSoils(crops)
+    local observations={}
+    for _,crop in ipairs(crops) do
+      local soil=inspectBlock(crop.x,crop.y-1,crop.z)
+      observations[#observations+1]={x=crop.x,y=crop.y,z=crop.z,soil=soil and soil.block}
+    end
+    return observations
+  end
   local wheat=findBlockBatch("wheat",24,64)
   if not wheat then return false,"nearby crops could not be observed" end
-  local rows={}
-  local known=farmPlots()
-  for i,crop in ipairs(wheat) do
-    if i>64 then break end
-    local soil=inspectBlock(crop.x,crop.y-1,crop.z)
-    local registered=false
-    for _,plot in ipairs(known) do
-      if crop.y==plot.floorY+1 and crop.x>=plot.x0 and crop.x<=plot.x1 and crop.z>=plot.z0 and crop.z<=plot.z1 then registered=true end
-    end
-    if soil and soil.block=="farmland" and not registered then
-      local key=crop.y..","..crop.z
-      rows[key]=rows[key] or {y=crop.y,z=crop.z,x={}}
-      rows[key].x[#rows[key].x+1]=crop.x
-    end
-  end
-  local plots=memory.get("observed_farms") or {}
-  for _,row in pairs(rows) do
-    table.sort(row.x)
-    local current
-    for _,x in ipairs(row.x) do
-      if current and x==current.x1+1 then current.x1=x
-      elseif #plots<16 then
-        current={x0=x,x1=x,z0=row.z,z1=row.z,floorY=row.y-1,state="observed",observed=true}
-        plots[#plots+1]=current
-      end
-    end
-  end
-  local patch
+  local wheatSoils=withSoils(wheat)
+  local roots
   if not memory.get("sugar_cane_patch") then
     local cane=findBlockBatch("sugar_cane",24,64)
     if not cane then return false,"nearby cane could not be observed" end
-    if cane then
-      local roots={}
-      for i,cell in ipairs(cane) do
-        if i>64 then break end
-        local below=inspectBlock(cell.x,cell.y-1,cell.z)
-        if below and below.block~="sugar_cane" and below.block~="air" then
-          roots[#roots+1]={x=cell.x,y=cell.y,z=cell.z}
-        end
-      end
-      if #roots>0 then patch={cells=roots,observed=true} end
-    end
+    roots=nativeObservedCaneRoots(withSoils(cane))
   end
+  local plots=memory.get("observed_farms") or {}
+  for _,row in ipairs(nativeObservedWheatRows(wheatSoils,farmPlots(),#plots)) do plots[#plots+1]=row end
   memory.set("observed_farms",plots)
-  if patch then memory.set("sugar_cane_patch",patch) end
+  if roots and #roots>0 and not memory.get("sugar_cane_patch") then
+    memory.set("sugar_cane_patch",{cells=roots,observed=true})
+  end
   memory.set("village_farm_observed",tick)
   return true
 end
