@@ -4956,11 +4956,7 @@ portal={}
 local function portalOrder(id)
   for _,r in ipairs(memory.get('requests') or {}) do if r.id==id and r.kind=='portal' then return r end end
 end
-local function portalAir(n) return n==nil or n=='air' or n=='cave_air' or n=='void_air' end
-local function portalCover(n) return portalAir(n) or n=='snow' or n=='grass' or n=='fern' or n=='tall_grass' or n=='large_fern' or n=='dead_bush' end
-local function portalGround(n)
-  return n=='grass_block' or n=='dirt' or n=='stone' or n=='cobblestone' or n=='deepslate' or n=='podzol'
-end
+local portalAir,portalCover,portalGround=nativePortalAir,nativePortalCover,nativePortalGround
 function portal.plan(r)
   if r.portal then return true end
   local a=r.target
@@ -4968,21 +4964,11 @@ function portal.plan(r)
     settlement.levelSites(math.floor(a.x),math.floor(a.z),math.floor(a.y)-1,portalCover,portalGround,8,
       {x0=-2,x1=5,z0=-3,z1=3,origin=a,range=48})
   for _,s in ipairs(sites) do
-    local area={x0=s.x-2,x1=s.x+5,z0=s.z-3,z1=s.z+3,y0=s.y,y1=s.y+6}
+    local area=nativePortalFootprint(s)
     if not settlement.protected(area) then
-      local map=Site.new();local safe=map:scan(area.x0,s.y,area.z0,area.x1,s.y+6,area.z1)
-      if safe then
-        for x=area.x0,area.x1 do for z=area.z0,area.z1 do
-          if not portalGround(map:get(x,s.y,z)) then safe=false end
-          for y=s.y+1,s.y+6 do if not portalCover(map:get(x,y,z)) then safe=false end end
-        end end
-      end
-      if safe then
-        local p={x=s.x,y=s.y+1,z=s.z,footprint=area,cells={}}
-        local function cell(x,y) p.cells[#p.cells+1]={x=p.x+x,y=p.y+y,z=p.z,item='obsidian'} end
-        for x=0,3 do cell(x,0) end
-        for y=1,3 do cell(0,y);cell(3,y) end
-        for x=0,3 do cell(x,4) end
+      local map=Site.new()
+      local p=map:scan(area.x0,area.y0,area.z0,area.x1,area.y1,area.z1) and nativePortalPlan(s,map.cells)
+      if p then
         r.portal=p;r.materials={};r.buildingId='portal_'..r.id
         local registry=settlement.get()
         registry.buildings[r.buildingId]={id=r.buildingId,purpose='shared Nether portal',state='planned',
@@ -5002,11 +4988,12 @@ function portal.resolvePlacement(pending)
   local v,why=inspectBlock(c.x,c.y,c.z)
   local now=tools.observe() and crafting.plainCount('obsidian')
   if not v or now==nil then return false,why or 'portal placement observation unavailable' end
-  if v.block=='obsidian' and now==pending.before-1 then
+  local placed=nativePortalPlacement(v.block,pending.before,now)
+  if placed then
     c.placed=true;r.materials.obsidian.used=r.materials.obsidian.used+1
     portal.save(r);jobs.intent(nil);return true
   end
-  if type(v.block)=='string' and portalCover(v.block) and now==pending.before then jobs.intent(nil);return true end
+  if placed==false then jobs.intent(nil);return true end
   return false,'the portal placement changed before confirmation; retaining its receipt without placing another block'
 end
 jobs.registerTransfer('portal_material',function(receipt,moved)

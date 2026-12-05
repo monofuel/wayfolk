@@ -3740,11 +3740,7 @@ function goalSkills.enterPortal(f,dimension,deadline)
       type(dimension)~='string' or type(deadline)~='number' or tick>=deadline then
     return false,'need an observed portal frame and remaining approach time'
   end
-  local function at(u,v) return f.x+(f.axis=='x' and u or 0),f.y+v,f.z+(f.axis=='z' and u or 0) end
-  local function within(x,y,z)
-    local u=f.axis=='x' and x-f.x or z-f.z
-    return (f.axis=='x' and z==f.z or f.axis=='z' and x==f.x) and u>=0 and u<=1 and y>=f.y and y<=f.y+2
-  end
+  local function within(x,y,z) return nativeInsidePortal(f,x,y,z) end
   local view,why=inspectSurvival()
   if not view or view.dimension~=dimension then return false,why or 'the portal approach dimension changed' end
   if tick>=deadline then return false,'the portal approach time expired' end
@@ -3753,13 +3749,8 @@ function goalSkills.enterPortal(f,dimension,deadline)
   if not site:scan(f.x-3,f.y-2,f.z-3,f.x+(f.axis=='x' and 4 or 3),f.y+4,f.z+(f.axis=='z' and 4 or 3)) then
     return false,'the portal frame observation is unavailable'
   end
-  for u=0,1 do
-    for v=0,2 do local x,y,z=at(u,v);if site:get(x,y,z)~='nether_portal' then return false,'the observed portal is no longer lit' end end
-    for _,v in ipairs({-1,3}) do local x,y,z=at(u,v);if site:get(x,y,z)~='obsidian' then return false,'the observed portal frame changed' end end
-  end
-  for _,u in ipairs({-1,2}) do for v=0,2 do
-    local x,y,z=at(u,v);if site:get(x,y,z)~='obsidian' then return false,'the observed portal side changed' end
-  end end
+  local issue=nativePortalFrameIssue(f,site.cells)
+  if issue then return false,issue end
   if tick>=deadline then return false,'the portal approach time expired' end
   jobs.checkpoint({phase='approaching the observed Nether portal'})
   if tick>=deadline then return false,'the portal approach time expired' end
@@ -3814,33 +3805,17 @@ end
 local function tripFrame()
   local cells,why=findBlocks('nether_portal',6)
   if not cells then return nil,why or 'the arrival portal observation is unavailable' end
-  local lo,hi
-  for _,p in ipairs(cells) do
-    if not lo then lo={x=p.x,y=p.y,z=p.z};hi={x=p.x,y=p.y,z=p.z}
-    else for _,k in ipairs({'x','y','z'}) do lo[k]=math.min(lo[k],p[k]);hi[k]=math.max(hi[k],p[k]) end end
-  end
-  if not lo or #cells~=6 or hi.y-lo.y~=2 then return nil,'need one fully observed six-cell arrival portal' end
-  local axis=hi.x-lo.x==1 and hi.z==lo.z and 'x' or hi.z-lo.z==1 and hi.x==lo.x and 'z'
-  if not axis then return nil,'the arrival portal orientation is ambiguous' end
-  lo.axis=axis;return lo
+  return nativeArrivalPortal(cells)
 end
 local function tripExit(f)
   local site=Site.new()
   if not site:scan(f.x-2,f.y-2,f.z-2,f.x+3,f.y+2,f.z+3) then return false,'the portal exit terrain is unavailable' end
   local deadline=tick+600
-  local exits=f.axis=='x' and {{f.x,f.z-1},{f.x,f.z+1},{f.x+1,f.z-1},{f.x+1,f.z+1}} or
-    {{f.x-1,f.z},{f.x+1,f.z},{f.x-1,f.z+1},{f.x+1,f.z+1}}
-  for _,p in ipairs(exits) do
-    -- A constructed frame stands one block above its surrounding floor;
-    -- a generated arrival platform may be level with the opening's feet.
-    for y=f.y,f.y-1,-1 do
+  for _,p in ipairs(nativePortalExits(f,site.bounds,site.cells)) do
     if tick>=deadline then return false,'the supported portal exit time expired' end
-    if mining.standable(site,p[1],y,p[2]) then
-      local reached=goTo(p[1]+.5,p[2]+.5,.15,deadline-tick,nil,y)
-      if reached and me.onGround and math.abs(me.y-y)<=.2 and distanceTo(p[1]+.5,p[2]+.5)<=.2 and
-          blocks.name(0,0,0)~='nether_portal' then return true end
-    end
-    end
+    local reached=goTo(p.x+.5,p.z+.5,.15,deadline-tick,nil,p.y)
+    if reached and me.onGround and math.abs(me.y-p.y)<=.2 and distanceTo(p.x+.5,p.z+.5)<=.2 and
+        blocks.name(0,0,0)~='nether_portal' then return true end
   end
   return false,'no observed supported exit from the portal was actually reached'
 end
