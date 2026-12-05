@@ -2,7 +2,7 @@
 
 import
   std/[options, sets],
-  ../[crafting_skills, lua53, lua_fields, lua_values, terrain_skills],
+  ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
   ./[portal_contact, portal_trip, portals]
 
@@ -14,6 +14,10 @@ proc readFrame(L: PState, index: cint): PortalFrame =
   ## Read the verified aperture position and its horizontal axis.
   let (x, y, z) = L.portalCell(index)
   PortalFrame(x: x, y: y, z: z, axis: L.textField(index, "axis"))
+
+proc portalPose(L: PState, index: cint): PortalPose =
+  ## Read an actor pose or a previously recorded departure coordinate.
+  PortalPose(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
 
 proc luaPortalCover(L: PState): cint {.cdecl.} =
   ## Check whether observed cover can be cleared for a new frame.
@@ -28,6 +32,11 @@ proc luaPortalGround(L: PState): cint {.cdecl.} =
 proc luaPortalFootprint(L: PState): cint {.cdecl.} =
   ## Return the exact box for the host's physical survey.
   L.pushRecord(portalFootprint(L.portalCell(1)))
+  1
+
+proc luaPortalSiteSelection(L: PState): cint {.cdecl.} =
+  ## Supply the survey origin and optional neighboring-site bounds.
+  L.pushRecord(portalSiteSelection(L.portalPose(1), L.toBool(2)))
   1
 
 proc luaPortalPlan(L: PState): cint {.cdecl.} =
@@ -70,12 +79,21 @@ proc luaPortalFrameStep(L: PState): cint {.cdecl.} =
   1
 
 proc luaPortalPlacement(L: PState): cint {.cdecl.} =
-  ## Reconcile a mutation using an observed block and ordinary carried quantity.
-  case portalPlacement(L.toString(1), L.toInt(2, -1), L.toInt(3, -1))
-  of wpConfirmed: L.pushbool(true)
-  of wpUnchanged: L.pushbool(false)
-  of wpUnknown: L.pushnil()
-  1
+  ## Update only the accepted cell and its ordinary-material receipt.
+  var used = none(int)
+  let observed = L.toString(3)
+  if L.getfield(1, "obsidian") == TTABLE:
+    used = L.intField(-1, "used")
+  let receipt = portalPlacementReceipt(L.boolField(2, "placed"), used, observed,
+    L.toInt(4, -1).int, L.toInt(5, -1).int)
+  if receipt.used.isSome:
+    L.pushbool(true)
+    L.setfield(2, "placed")
+    L.pushRecord(receipt.used.get())
+    L.setfield(-2, "used")
+  L.pushbool(receipt.settled)
+  L.pushbool(receipt.used.isSome)
+  2
 
 proc ignitionTool(L: PState, index: cint): Option[PortalIgnition] =
   ## Bind an ordinary flint and steel to its actual current slot and wear.
@@ -172,10 +190,6 @@ proc luaPortalOutsideWait(L: PState): cint {.cdecl.} =
   L.pushRecord(portalOutsideWait(L.toString(1), L.toBool(2), L.toInt(3, -1).int))
   1
 
-proc portalPose(L: PState, index: cint): PortalPose =
-  ## Read an actor pose or a previously recorded departure coordinate.
-  PortalPose(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
-
 proc luaPortalReached(L: PState): cint {.cdecl.} =
   ## Check the last grounded position against the exact destination tolerance.
   L.pushbool(portalReached(L.portalPose(1), L.portalPose(2), L.boolField(1, "onGround"),
@@ -222,6 +236,7 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalCover", luaPortalCover)
   L.register("nativePortalGround", luaPortalGround)
   L.register("nativePortalFootprint", luaPortalFootprint)
+  L.register("nativePortalSiteSelection", luaPortalSiteSelection)
   L.register("nativePortalPlan", luaPortalPlan)
   L.register("nativePortalConstruction", luaPortalConstruction)
   L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)

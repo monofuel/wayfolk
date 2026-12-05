@@ -1,7 +1,7 @@
 ## Geometry and exact placement decisions for observed Nether portals.
 
 import
-  std/[options, sets, tables],
+  std/[math, options, sets, tables],
   ../[crafting_skills, terrain_skills],
   ./[building, survey]
 
@@ -45,6 +45,18 @@ type
   PortalFrameStep* = object
     approaches*: seq[PortalPose]
     lift*: int
+
+  PortalSiteSearch* = object
+    origin*: PortalPose
+    range*, x0*, x1*, z0*, z1*: int
+
+  PortalSiteSelection* = object
+    ground*: PortalPoint
+    search*: Option[PortalSiteSearch]
+
+  PortalPlacementReceipt* = object
+    settled*: bool
+    used*: Option[int]
 
 proc portalPoint(frame: PortalFrame, u, v: int): TerrainCell =
   ## Convert an aperture-relative coordinate into an actual world position.
@@ -128,6 +140,14 @@ proc portalFootprint*(site: TerrainCell): PortalFootprint =
   PortalFootprint(x0: site.x - 2, x1: site.x + 5, y0: site.y, y1: site.y + 6,
     z0: site.z - 3, z1: site.z + 3)
 
+proc portalSiteSelection*(target: PortalPose, exact: bool): PortalSiteSelection =
+  ## Keep the accepted location and the original neighboring-site search policy.
+  result.ground = PortalPoint(x: floor(target.x).int, y: floor(target.y).int - 1, z: floor(target.z).int)
+  if not exact:
+    let relative = portalFootprint((0, 0, 0))
+    result.search = some(PortalSiteSearch(origin: target, range: 48,
+      x0: relative.x0, x1: relative.x1, z0: relative.z0, z1: relative.z1))
+
 proc portalPlan*(site: TerrainCell, observed: Table[TerrainCell, string]): Option[PortalPlan] =
   ## Verify the whole scanned site and return the full fourteen-block frame.
   let footprint = portalFootprint(site)
@@ -141,10 +161,16 @@ proc portalPlan*(site: TerrainCell, observed: Table[TerrainCell, string]): Optio
     plan.cells.add BlueprintCell(x: point.x, y: point.y, z: point.z, item: "obsidian")
   some(plan)
 
-proc portalPlacement*(observed: string, before, carried: int64): WorkstationPlacement =
+proc portalPlacementReceipt*(placed: bool, used: Option[int], observed: string,
+    before, carried: int): PortalPlacementReceipt =
   ## Reuse exact ordinary material debit while honoring the original site-cover rule.
+  if placed: return PortalPlacementReceipt(settled: true)
   let blockName = if observed.len > 0 and observed.portalCover: "air" else: observed
-  workstationPlacement("obsidian", blockName, before, carried)
+  case workstationPlacement("obsidian", blockName, before, carried)
+  of wpConfirmed:
+    if used.isSome: result = PortalPlacementReceipt(settled: true, used: some(used.get() + 1))
+  of wpUnchanged: result.settled = true
+  of wpUnknown: discard
 
 proc insidePortal*(frame: PortalFrame, at: TerrainCell): bool =
   ## Restrict a portal touch to its own two-by-three opening.

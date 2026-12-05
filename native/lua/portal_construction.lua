@@ -2,15 +2,16 @@
 -- Existing portals/structures are never adopted, mined or relit by this job.
 portal={}
 local function portalOrder(id)
-  for _,r in ipairs(memory.get('requests') or {}) do if r.id==id and r.kind=='portal' then return r end end
+  local r=nativeReadAcceptedRequest(memory.get('requests') or {},id)
+  if r and r.kind=='portal' then return r end
 end
 local portalCover,portalGround=nativePortalCover,nativePortalGround
 function portal.plan(r)
   if r.portal then return true end
-  local a=r.target
-  local sites=r.exact and {{x=math.floor(a.x),y=math.floor(a.y)-1,z=math.floor(a.z)}} or
-    settlement.levelSites(math.floor(a.x),math.floor(a.z),math.floor(a.y)-1,portalCover,portalGround,8,
-      {x0=-2,x1=5,z0=-3,z1=3,origin=a,range=48})
+  local selection=nativePortalSiteSelection(r.target,r.exact)
+  local ground=selection.ground
+  local sites=selection.search and
+    settlement.levelSites(ground.x,ground.z,ground.y,portalCover,portalGround,8,selection.search) or {ground}
   for _,s in ipairs(sites) do
     local area=nativePortalFootprint(s)
     if not settlement.protected(area) then
@@ -36,12 +37,11 @@ function portal.resolvePlacement(pending)
   local v,why=inspectBlock(c.x,c.y,c.z)
   local now=tools.observe() and crafting.plainCount('obsidian')
   if not v or now==nil then return false,why or 'portal placement observation unavailable' end
-  local placed=nativePortalPlacement(v.block,pending.before,now)
-  if placed then
-    c.placed=true;r.materials.obsidian.used=r.materials.obsidian.used+1
-    portal.save(r);jobs.intent(nil);return true
+  local settled,changed=nativePortalPlacement(r.materials,c,v.block,pending.before,now)
+  if settled then
+    if changed then portal.save(r) end
+    jobs.intent(nil);return true
   end
-  if placed==false then jobs.intent(nil);return true end
   return false,'the portal placement changed before confirmation; retaining its receipt without placing another block'
 end
 jobs.registerTransfer('portal_material',function(receipt,moved)
