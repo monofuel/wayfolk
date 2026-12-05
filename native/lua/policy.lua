@@ -1256,28 +1256,27 @@ local function deliverMined(request)
   if request.active then return request,false,"the current block's collection is still unconfirmed" end
   local owed=false
   for item in pairs(request.yield or {}) do if mineOwed(request,item)>0 then owed=true;break end end
-  if owed and memory.get("mine_exit") then
+  if not owed then return request,true end
+  if memory.get("mine_exit") then
     local returned,why=mineReturn.run()
     request=loadRequest(request.id)
     if not returned then return request,false,why end
   end
   local reason
+  local destinations,unavailable=storage.loadedDestinations()
+  if not destinations then return request,false,unavailable or "I couldn't inspect loaded chests for the mined items" end
   for _,item in ipairs(sortedKeys(request.yield)) do
     local category=storage.category(item) or "inbox"
-    local chests={}
-    for _,chest in ipairs(storage.chests(category)) do chests[#chests+1]=chest end
-    if category~="inbox" then for _,chest in ipairs(storage.chests("inbox")) do chests[#chests+1]=chest end end
+    local chests=storage.destinations(category,nil,destinations)
     for _,chest in ipairs(chests) do
       for _=1,16 do
         request=loadRequest(request.id)
+        local pending=mineOwed(request,item)
+        if pending<=0 then break end
         if not tools.observe() then return request,false,"carried mining metadata is unavailable" end
-        local stack
-        for _,candidate in ipairs(inventory) do
-          local meta=tools.carried(candidate)
-          if candidate.item==item and meta and meta.custom==false then stack=candidate; break end
-        end
-        local amount=math.min(mineOwed(request,item),stack and stack.count or 0)
-        if amount<=0 then break end
+        local stack=storage.plainStack(item)
+        if not stack then return request,false,"the mined "..crafting.label(item).." is no longer in ordinary carried inventory" end
+        local amount=math.min(pending,stack.count)
         status("storing mined "..crafting.label(item))
         local moved,error=jobs.transfer("mining_delivery",chest,item,"deposit",amount,nil,
           {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot,true)
@@ -1287,7 +1286,10 @@ local function deliverMined(request)
       end
     end
     request=loadRequest(request.id)
-    if mineOwed(request,item)>0 and not reason then reason=storage.labels[category].." storage is missing, full or out of reach" end
+    if mineOwed(request,item)>0 and not reason then
+      reason=#chests==0 and "there is no loaded chest for the mined "..crafting.label(item)
+        or "no reached chest had room for the mined "..crafting.label(item)
+    end
   end
   request=loadRequest(request.id)
   for _,item in ipairs(sortedKeys(request.yield)) do

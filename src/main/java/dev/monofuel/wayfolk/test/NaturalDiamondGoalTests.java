@@ -83,7 +83,7 @@ public class NaturalDiamondGoalTests {
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
-            WayfolkTests.lua(name, WayfolkTests.chestRegistration(h, "metals", destination) + """
+            WayfolkTests.lua(name, """
                 local deadline=wallClock()+2400
                 memory.set('fixture_other_deadline',deadline)
                 memory.set('request_sequence',1)
@@ -203,6 +203,7 @@ public class NaturalDiamondGoalTests {
                   and r.minedBlocks==4 and r.original.diamond==0 and r.yield.diamond==4 and r.stored.diamond==4
                   and r.discovery.returned and not r.discovery.step.cut and not r.toolPreparation
                   and p.x==%d and p.y==%d and p.z==%d
+                  and not next(memory.get('storage') or {})
                   and not storage.metalBatch('2:iron_pickaxe') and not memory.get('metal_batch') and not memory.get('__transfer')
                 """.formatted(actor, actor, message, chest.getX(), chest.getY(), chest.getZ()))), "accepted private order or receipts changed");
             org.slf4j.LoggerFactory.getLogger("WayfolkNaturalDiamond").info(

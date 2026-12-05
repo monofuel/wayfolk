@@ -133,7 +133,6 @@ public class RemoteBotTests {
         helper.setBlock(nearerOre, Blocks.IRON_ORE);
         helper.setBlock(requestedOre, Blocks.IRON_ORE);
         helper.setBlock(storage, Blocks.CHEST);
-        NewOwnerWoodTests.label(helper, storage, "Ores & Metals");
         var chest = (Container) helper.getBlockEntity(storage);
         chest.setItem(0, new ItemStack(Items.RAW_IRON, 4));
         String miner = "RemoteSiteMiner";
@@ -191,6 +190,8 @@ public class RemoteBotTests {
                 helper.assertBlockPresent(Blocks.IRON_ORE, nearerOre);
                 helper.assertTrue(chest.countItem(Items.RAW_IRON) == 5,
                     "the source cut did not deliver one new raw iron to storage");
+                helper.assertTrue("true".equals(WayfolkTests.lua(miner, "return not next(memory.get('storage') or {})")),
+                    "the ordinary unlabeled chest required a storage registry");
                 helper.assertTrue(WayfolkTests.count(miner, Items.RAW_IRON) == 5
                     && ItemStack.matches(folk.getInventory().getItem(5), named)
                     && folk.getInventory().getItem(0).getDamageValue() == 1,

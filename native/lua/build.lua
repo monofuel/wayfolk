@@ -5024,7 +5024,6 @@ function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
       receipt.reason=why or "mine takes a mined drop such as raw_iron, coal or diamond"
       return receipt
     end
-    if #storage.chests(receipt.destination)==0 then storage.discoverLabels() end
     local discovery=target==nil
     remoteRequest(batch,save,{kind="mine_ore",item=step.item,family=family,count=step.count,unit="items",autoDiscover=discovery,
       target=target or {x=me.x,y=me.y,z=me.z},placeName=discovery and "a safely reached source" or "the requested site",
