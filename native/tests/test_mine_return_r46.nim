@@ -100,11 +100,13 @@ goTo=function(x,z,dist,timeout,groundY,targetY)
  me.x,me.y,me.z=x,floor,z
  return true
 end
--- Actual base metadata/access, not a same-height inference. The isolated
--- ledge is deliberately unable to reach storage directly.
-storage.register('wood',{x=21,y=69,z=0})
-approachContainer=function(x,y,z)
- return scenario=='home' and pos.x==20.5 and pos.y==69 and pos.z==0.5 and x==21
+-- A real retained home has its own occupied floor. A historic chest on the
+-- ledge must not satisfy the return even when the actor can reach it.
+if scenario=='home' then
+ memory.set('house',{x0=19,x1=23,z0=-1,z1=2,floorY=68,wood='oak',door='west'})
+ inspectBlock=function(x,y,z) return {block=blockAt(x,y,z)} end
+elseif scenario=='ledge' then
+ memory.set('storage',{wood={{x=11,y=69,z=2}}})
 end
 storage.loadedIngredients=function()
  stockRead=true

@@ -3,8 +3,10 @@
 import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, terrain_skills],
+  ../observations/queries,
+  ../structure_skills/building,
   ../terrain_skills/lua_box,
-  ./[passage_search, resource_search]
+  ./[mine_return, passage_search, resource_search]
 
 proc numberAt(L: PState, index: cint, key: cstring): float64 =
   ## Read the position or count provided by the observed Lua snapshot.
@@ -129,17 +131,20 @@ proc luaPassageWalkStep(L: PState): cint {.cdecl.} =
   L.pushbool(head > tail)
   2
 
+proc passagesAt(L: PState, tableIndex: cint): seq[PassageCell] =
+  ## Decode the connected observed cells with their existing route costs.
+  L.pushnil()
+  while L.next(tableIndex) != 0:
+    let index = L.absIndex(-1)
+    let point = L.feetAt(index)
+    result.add PassageCell(cell: (point.x.int, point.y.int, point.z.int),
+      steps: L.numberAt(index, "steps").int, key: L.toString(-2))
+    L.pop()
+
 proc luaPassageFrontiers(L: PState): cint {.cdecl.} =
   ## Rank the connected passage edges with the same saved survey history.
   let bounds = L.readBounds(1)
-  var reached: seq[PassageCell]
-  L.pushnil()
-  while L.next(2) != 0:
-    let index = L.absIndex(-1)
-    let point = L.feetAt(index)
-    reached.add PassageCell(cell: (point.x.int, point.y.int, point.z.int),
-      steps: L.numberAt(index, "steps").int, key: L.toString(-2))
-    L.pop()
+  let reached = L.passagesAt(2)
   let domain = PassageDomain(center: L.feetAt(3), radius: L.toNumber(4), depth: L.toNumber(5))
   let ranked = passageFrontiers(bounds, reached, L.pointList(6), L.pointList(7), domain,
     L.toNumber(8), L.toBool(9))
@@ -181,7 +186,33 @@ proc luaResourceArrival(L: PState): cint {.cdecl.} =
   1
 
 proc luaGroundedResourcePoint(L: PState): cint {.cdecl.} =
-  L.pushbool(groundedResourcePoint(L.feetAt(2), L.feetAt(1), L.boolField(2, "onGround"), L.toNumber(3)))
+  let heightTolerance = if L.kind(4) == TNUMBER: L.toNumber(4) else: 0.2
+  L.pushbool(groundedResourcePoint(L.feetAt(2), L.feetAt(1), L.boolField(2, "onGround"),
+    L.toNumber(3), heightTolerance))
+  1
+
+proc luaAscendingMineReturn(L: PState): cint {.cdecl.} =
+  ## Present one connected ascent to the adapter that performs the actual walk.
+  L.pushRecord(ascendingMineReturn(L.passagesAt(1), L.feetAt(2), L.feetAt(3), L.pointList(4)))
+  1
+
+proc luaMineReturnBaseFloor(L: PState): cint {.cdecl.} =
+  ## Request fresh support on the recorded home floor without consulting chest state.
+  if L.kind(1) != TTABLE:
+    L.pushnil()
+    return 1
+  let (x0, x1, z0, z1, floorY) = (L.intField(1, "x0"), L.intField(1, "x1"),
+    L.intField(1, "z0"), L.intField(1, "z1"), L.intField(1, "floorY"))
+  if x0.isNone or x1.isNone or z0.isNone or z1.isNone or floorY.isNone:
+    L.pushnil()
+    return 1
+  let bounds = Footprint(x0: x0.get(), x1: x1.get(), z0: z0.get(), z1: z1.get())
+  let floor = mineReturnBaseFloor(L.feetAt(2), L.boolField(2, "onGround"), bounds, floorY.get())
+  if floor.isSome:
+    let (x, y, z) = floor.get()
+    L.pushRecord(BlockPosition(x: x, y: y, z: z))
+  else:
+    L.pushnil()
   1
 
 proc luaResourceBacktrack(L: PState): cint {.cdecl.} =
@@ -210,4 +241,6 @@ proc registerPassages*(L: PState) =
   L.register("nativeResourceLegs", luaResourceLegs)
   L.register("nativeResourceArrival", luaResourceArrival)
   L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
+  L.register("nativeAscendingMineReturn", luaAscendingMineReturn)
+  L.register("nativeMineReturnBaseFloor", luaMineReturnBaseFloor)
   L.register("nativeResourceBacktrack", luaResourceBacktrack)

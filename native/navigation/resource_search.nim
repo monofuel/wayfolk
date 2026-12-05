@@ -50,9 +50,9 @@ proc resourceLegs*(observed: openArray[Feet]; search: ResourceSearch): ResourceL
     result.needsDescent = true
   result.points.setLen(min(result.points.len, max(0, search.tries)))
 
-proc groundedResourcePoint*(actual, target: Feet; grounded: bool; radius: float): bool =
+proc groundedResourcePoint*(actual, target: Feet; grounded: bool; radius: float; heightTolerance = 0.2): bool =
   ## Verify physical arrival independently of the pathfinder's final node.
-  grounded and abs(actual.y - target.y) <= 0.2 and horizontalDistanceSquared(actual, target) <= radius * radius
+  grounded and abs(actual.y - target.y) <= heightTolerance and horizontalDistanceSquared(actual, target) <= radius * radius
 
 proc resourceArrival*(target, center, actual: Feet; grounded, reached: bool;
     flatHops, workHops: int): Option[ResourceArrival] =

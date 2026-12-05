@@ -1561,10 +1561,6 @@ local function exitClear(route)
   memory.set("mine_exit",nil)
 end
 
-local function exitDistance(p,target)
-  return math.sqrt((p.x-target.x)^2+(p.y-target.y)^2+(p.z-target.z)^2)
-end
-
 -- A legacy blocked job has only its real accepted entrance, not breadcrumbs.
 -- Observe connected ascending cells locally: a single native query cannot
 -- target a floor more than twelve blocks above the bot. No buried ore chooses
@@ -1575,23 +1571,8 @@ local function exitAscending(target,route)
   if not site:scan(x-mining.radius,y-mining.below,z-mining.radius,
       x+mining.radius,y+mining.above,z+mining.radius) then return nil,"I can't observe the passage back out of the mine" end
   local reach=mining.reachable(site)
-  local distance=exitDistance(me,target)
-  local choices={}
-  for key,p in pairs(reach) do
-    local point={x=p.x+0.5,y=p.y,z=p.z+0.5}
-    local d=exitDistance(point,target)
-    if p.y>me.y+0.5 and d<distance-0.5 then
-      local blocked=false
-      for _,old in ipairs(route.blocked or {}) do if exitDistance(point,old)<1 then blocked=true end end
-      if not blocked then choices[#choices+1]={x=point.x,y=point.y,z=point.z,distance=d,steps=p.steps,key=key} end
-    end
-  end
-  table.sort(choices,function(a,b)
-    if a.distance~=b.distance then return a.distance<b.distance end
-    if a.steps~=b.steps then return a.steps<b.steps end
-    return a.key<b.key
-  end)
-  return choices[1],#choices==0 and "I can't find a connected ascending passage back to the mine entrance" or nil
+  local nextPoint=nativeAscendingMineReturn(reach,me,target,route.blocked or {})
+  return nextPoint,not nextPoint and "I can't find a connected ascending passage back to the mine entrance" or nil
 end
 
 function mineReturn.run(returnToBase)
@@ -1625,21 +1606,21 @@ function mineReturn.run(returnToBase)
   if memory.get("__transfer") or (request and request.active and request.status~="parked") then
     return false,"I need to finish collecting or transferring the ore before leaving the mine"
   end
-  if me.onGround and distanceTo(route.entrance.x,route.entrance.z)<=0.8 and math.abs(me.y-route.entrance.y)<=0.6 then
+  if nativeGroundedResourcePoint(route.entrance,me,0.8,0.6) then
     exitClear(route)
     return true
   end
-  -- Height alone says nothing about being out of a shaft. A nearby known
-  -- shared container is already home only after real supported access; a
-  -- different ledge or a sealed chest must retain the useful exit route.
-  if me.onGround then
-    for _,category in ipairs(storage.categories) do
-      for _,chest in ipairs(storage.chests(category)) do
-        if math.abs(me.y-chest.y)<=1.2 and eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)<=REACH then
-          local reached=approachContainer(chest.x,chest.y,chest.z)
-          if not exitCurrent(route) then return false,"the mine's return route changed" end
-          if reached then exitClear(route);return true end
-        end
+  -- A chest on a lower ledge says nothing about returning to the base.
+  local home=settlement.get().buildings.home
+  if home and (home.state=="complete" or home.state=="existing" or home.state=="shell") then
+    local floor=nativeMineReturnBaseFloor(home.plan,me)
+    if floor then
+      local support=inspectBlock(floor.x,floor.y,floor.z)
+      if not exitCurrent(route) then return false,"the mine's return route changed" end
+      local current=nativeMineReturnBaseFloor(home.plan,me)
+      if support and nativeClearSupport(support.block) and current and current.x==floor.x and current.z==floor.z then
+        exitClear(route)
+        return true
       end
     end
   end
@@ -1649,7 +1630,7 @@ function mineReturn.run(returnToBase)
     if not exitCurrent(route) then return false end
     local reached=goTo(point.x,point.z,0.2,1200,nil,point.y)
     if reached and not me.onGround then waitUntil(function() return me.onGround end,20) end
-    return reached and me.onGround and distanceTo(point.x,point.z)<=0.8 and math.abs(me.y-point.y)<=0.6
+    return reached and nativeGroundedResourcePoint(point,me,0.8,0.6)
   end
   if not route.legacy then
     while route.next>0 do
