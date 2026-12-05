@@ -295,3 +295,24 @@ do
   local old=nativeMiningPickupUpdate(cut,{raw_iron=4},{raw_iron=4},{},{},true,7,64)
   assert(old.cut==nil and not old.retireOldest and old.quantities.raw_iron==1)
 end
+
+do
+  local target={x=0,y=64,z=0}
+  local view={block='chest',containerSlots=2,items={
+    {item='oak_log',count=62,maxCount=64,custom=false},
+    {item='oak_log',count=1,maxCount=64,custom=true}}}
+  local stock={{item='oak_log',carried=0,reserved=0,sources={
+    {x=0,y=64,z=0,count=62},{x=30,y=64,z=0,count=64}}}}
+  local plan=nativePlanWorksiteTimber(target,view,stock,64)
+  assert(plan.count==2 and plan.source.x==30 and plan.target.x==0)
+  stock[1].reserved=1
+  assert(nativePlanWorksiteTimber(target,view,stock,64)==nil)
+  stock[1].reserved=0
+  view.items[1].custom=true
+  assert(nativePlanWorksiteTimber(target,view,stock,64)==nil)
+  local carried={{item='oak_log',count=2,slot=0,custom=true},
+    {item='oak_log',count=1,slot=1,custom=false},{item='oak_log',count=1,slot=2,custom=false}}
+  local deposit=nativeStagedTimberDeposit(carried,'oak_log',2)
+  assert(deposit.slot==1 and deposit.count==1)
+  assert(nativeStagedTimberDeposit(carried,'oak_log',3)==nil)
+end

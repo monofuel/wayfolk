@@ -31,7 +31,15 @@ public class TimberStagingTests {
         stage(h, true);
     }
 
+    static void stageIntoPartialStack(GameTestHelper h) throws Exception {
+        stage(h, false, true);
+    }
+
     private static void stage(GameTestHelper h, boolean needsPlanks) throws Exception {
+        stage(h, needsPlanks, false);
+    }
+
+    private static void stage(GameTestHelper h, boolean needsPlanks, boolean partialRoom) throws Exception {
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL, true);
         for (int x = 0; x < 64; x++) {
             for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
@@ -49,11 +57,16 @@ public class TimberStagingTests {
         NewOwnerWoodTests.label(h, shed, "Wood");
         h.setBlock(furnace, Blocks.FURNACE);
         Item stagedItem = needsPlanks ? Items.OAK_PLANKS : Items.OAK_LOG;
-        int moved = needsPlanks ? 30 : 44;
-        int localBefore = needsPlanks ? 0 : 20;
+        int moved = partialRoom ? 2 : needsPlanks ? 30 : 44;
+        int localBefore = partialRoom ? 62 : needsPlanks ? 0 : 20;
         int remoteBefore = needsPlanks ? 30 : 64;
         var workChest = (ChestBlockEntity) h.getBlockEntity(shed);
-        workChest.setItem(0, new ItemStack(Items.OAK_LOG, needsPlanks ? 64 : 20));
+        workChest.setItem(0, new ItemStack(Items.OAK_LOG, needsPlanks ? 64 : localBefore));
+        if (partialRoom) {
+            for (int slot = 1; slot < workChest.getContainerSize(); slot++) {
+                workChest.setItem(slot, new ItemStack(Items.COBBLESTONE, 64));
+            }
+        }
         if (needsPlanks) {
             h.setBlock(mixed, Blocks.CHEST);
             ((ChestBlockEntity) h.getBlockEntity(mixed)).setItem(0, new ItemStack(Items.OAK_PLANKS, 2));
@@ -142,6 +155,10 @@ public class TimberStagingTests {
             h.assertTrue(bot.onGround() && WayfolkTests.count(name, stagedItem) == 0, "wood was not delivered from a grounded position");
             h.assertTrue(WayfolkTests.stored(h, shed, stagedItem) == localBefore + moved
                 && farChest.getItem(1).getCount() == remoteBefore - moved, "exact staged timber quantity was not conserved");
+            if (partialRoom) {
+                h.assertTrue(WayfolkTests.stored(h, shed, Items.COBBLESTONE) == 26 * 64,
+                    "workshop staging changed unrelated filled slots");
+            }
             h.assertTrue(ItemStack.isSameItemSameTags(farChest.getItem(0), named)
                 && farChest.getItem(0).getCount() == 8, "named source timber was moved");
             h.assertTrue((needsPlanks ? WayfolkTests.stored(h, mixed, Items.OAK_PLANKS) == 2

@@ -46,6 +46,10 @@ type
     maximum*: Option[int]
     custom*: Option[bool]
 
+  ChestRoomRead* = object
+    slots*: int
+    stacks*: seq[ChestStackRoom]
+
 proc ordinaryChestRoom*(slots: int, stacks: openArray[ChestStackRoom], item: string): Option[bool] =
   ## Report known capacity for an exact item or for a still-unspecified natural log.
   if slots <= 0 or stacks.len > slots: return none(bool)

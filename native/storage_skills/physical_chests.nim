@@ -55,28 +55,31 @@ proc luaFirstStockRead(L: PState): cint {.cdecl.} =
   L.pushbool(read == first)
   1
 
-proc luaOrdinaryChestRoom(L: PState): cint {.cdecl.} =
-  if L.kind(1) != TTABLE or L.textField(1, "block") notin ["chest", "trapped_chest"]:
-    L.pushnil()
-    return 1
-  if L.getfield(1, "items") != TTABLE:
+proc readChestRoom*(L: PState, index: cint): Option[ChestRoomRead] =
+  let chest = L.absIndex(index)
+  if L.kind(chest) != TTABLE or L.textField(chest, "block") notin ["chest", "trapped_chest"]: return
+  if L.getfield(chest, "items") != TTABLE:
     L.pop()
-    L.pushnil()
-    return 1
+    return
   let items = L.absIndex(-1)
-  var stacks: seq[ChestStackRoom]
-  var index = 1
-  while L.geti(items, index) == TTABLE:
+  var known = ChestRoomRead(slots: L.intField(chest, "containerSlots").get(0))
+  var i = 1
+  while L.geti(items, i) == TTABLE:
     let row = L.absIndex(-1)
     var custom: Option[bool]
     if L.getfield(row, "custom") == TBOOLEAN: custom = some(L.toBool(-1))
     L.pop()
-    stacks.add ChestStackRoom(item: L.textField(row, "item"), count: L.intField(row, "count").get(0),
+    known.stacks.add ChestStackRoom(item: L.textField(row, "item"), count: L.intField(row, "count").get(0),
       maximum: L.intField(row, "maxCount"), custom: custom)
     L.pop()
-    inc index
+    inc i
   L.pop(2)
-  L.pushRecord(ordinaryChestRoom(L.intField(1, "containerSlots").get(0), stacks, L.toString(2)))
+  some(known)
+
+proc luaOrdinaryChestRoom(L: PState): cint {.cdecl.} =
+  let known = L.readChestRoom(1)
+  if known.isNone: L.pushnil()
+  else: L.pushRecord(ordinaryChestRoom(known.get().slots, known.get().stacks, L.toString(2)))
   1
 
 proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
