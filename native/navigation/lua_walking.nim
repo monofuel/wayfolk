@@ -1,9 +1,9 @@
 ## Supply confirmed route legs to the actor's ordinary walking controls.
 
 import
-  std/options,
+  std/[options, tables],
   ../[lua53, lua_fields, lua_values, terrain_skills],
-  ./walking
+  ./[local_walk, walking]
 
 proc readFeet(L: PState, index: cint): Feet =
   ## Read the position from the latest actor snapshot.
@@ -75,9 +75,46 @@ proc luaWalkingLeg(L: PState): cint {.cdecl.} =
   L.pushRecord(walkingLeg(target, previous, last, actor))
   1
 
+proc luaLocalWalkStance(L: PState): cint {.cdecl.} =
+  L.pushbool(localWalkStance(L.toString(1), L.toString(2), L.toString(3)))
+  1
+
+proc walkingExclusion(L: PState): Option[WalkExclusion] =
+  if L.kind(5) != TTABLE: return
+  some((L.intField(5, "x0").get(), L.intField(5, "x1").get(),
+    L.intField(5, "z0").get(), L.intField(5, "z1").get()))
+
+proc luaLocalWalkStep(L: PState): cint {.cdecl.} =
+  ## Memoize only the cells the typed recovery planner needs from the actor.
+  var observed: Table[TerrainCell, string]
+  proc blockAt(cell: TerrainCell): string =
+    if cell in observed: return observed[cell]
+    L.pushvalue(4)
+    L.pushinteger(cell.x)
+    L.pushinteger(cell.y)
+    L.pushinteger(cell.z)
+    let issue = L.call(3, 1, 240)
+    if issue.len > 0: raise newException(ValueError, issue)
+    result = L.toString(-1)
+    L.pop()
+    observed[cell] = result
+  let top = L.gettop()
+  try:
+    let step = localWalkStep(L.readFeet(3), L.toNumber(1), L.toNumber(2), L.walkingExclusion(), blockAt)
+    if step.isSome:
+      let (x, y, z) = step.get()
+      L.pushRecord(@[x, y, z])
+    else: L.pushnil()
+  except ValueError:
+    L.settop(top)
+    L.pushnil()
+  1
+
 proc registerWalking*(L: PState) =
   ## Share route decisions between ordinary companions and the Autopilot adapter.
   L.register("nativeWalkWaypoints", luaWalkWaypoints)
   L.register("nativeUsesWalkSupport", luaUsesWalkSupport)
   L.register("nativeWalkingCourse", luaWalkingCourse)
   L.register("nativeWalkingLeg", luaWalkingLeg)
+  L.register("nativeLocalWalkStance", luaLocalWalkStance)
+  L.register("nativeLocalWalkStep", luaLocalWalkStep)

@@ -315,6 +315,20 @@ local resumed = nativeWheatPlotStudy(fieldBounds,soil,field)
 assert(resumed.lit and resumed.wheat==1 and resumed.missing==7 and resumed.occupied)
 assert(#resumed.cells==5 and #resumed.vegetation==1 and resumed.vegetation[1].crop=='fern')
 assert(not nativeWheatPlotStudy({-3,63,-3,-1,64,-1},soil,field).observed)
+do
+  local function observed(x,y,z)
+    if y==-1 then return 'stone' end
+    if x==1 and z==0 and (y==0 or y==1) then return 'stone' end
+    if y==0 and z==1 then return 'snow' end
+    return 'air'
+  end
+  assert(nativeLocalWalkStance('stone','snow','air'))
+  assert(not nativeLocalWalkStance(nil,'snow','air') and not nativeLocalWalkStance('water','air','air'))
+  local actor={x=.5,y=64,z=.5}
+  local step=nativeLocalWalkStep(3.5,.5,actor,observed)
+  assert(step[1]==0 and step[2]==0 and math.abs(step[3])==1)
+  assert(nativeLocalWalkStep(3.5,.5,actor,observed,{x0=1,x1=4,z0=-4,z1=4})==nil)
+end
 local ingredients = nativeIngredientCensus({
   {x=35,y=64,z=0,items={oak_log=7}}, {x=5,y=64,z=0,items={spruce_log=4}}
 },{x=0,y=64,z=0})

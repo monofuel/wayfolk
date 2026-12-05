@@ -21,6 +21,54 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_mining_approach")
 @PrefixGameTestTemplate(false)
 public class MiningApproachTests {
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "local_walking_recovery")
+    public static void localRecoveryWalksAroundAWallAndUpToSnow(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        for (int x = 2; x <= 10; x++) for (int z = 4; z <= 12; z++) {
+            for (int y = 1; y <= 4; y++) h.setBlock(x, y, z, Blocks.AIR);
+        }
+        for (int z = 7; z <= 9; z++) for (int y = 1; y <= 2; y++) h.setBlock(5, y, z, Blocks.STONE);
+        for (int x = 6; x <= 9; x++) for (int z = 6; z <= 10; z++) h.setBlock(x, 1, z, Blocks.STONE);
+        var snow = new BlockPos(8, 2, 8);
+        h.setBlock(snow, Blocks.SNOW);
+        var target = h.absolutePos(snow);
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            jobs.register('fixture_local_walk',function()
+              local x,z=%d+.5,%d+.5
+              local waypoint
+              for _=1,380 do
+                if distanceTo(x,z)<.28 and me.onGround and me.y>=%d then
+                  memory.set('fixture_walk_result','reached')
+                  return true
+                end
+                local moving
+                moving,waypoint=stepAlong(x,z,waypoint)
+                if not moving then break end
+                coroutine.yield()
+              end
+              memory.set('fixture_walk_result','blocked')
+              return false
+            end)
+            function update()
+              if not tasks.current() and not memory.get('fixture_walk_result') then jobs.start('fixture_local_walk') end
+              tasks.step()
+            end
+            """.formatted(target.getX(), target.getZ(), target.getY()));
+        var actor = Folks.get(name);
+        int firstWallZ = h.absolutePos(new BlockPos(5, 1, 7)).getZ();
+        boolean[] detoured = {false};
+        h.onEachTick(() -> detoured[0] |= actor.getZ() < firstWallZ || actor.getZ() > firstWallZ + 3);
+        h.succeedWhen(() -> {
+            var result = WayfolkTests.lua(name, "memory.get('fixture_walk_result')");
+            if (result.equals("blocked")) h.fail("local recovery could not reach the snow-covered ledge from " + actor.position());
+            h.assertTrue(result.equals("reached") && detoured[0] && actor.onGround()
+                && actor.blockPosition().equals(target), "the actor did not actually detour and reach the ledge");
+            h.assertBlockPresent(Blocks.STONE, new BlockPos(5, 2, 8));
+            h.assertBlockPresent(Blocks.SNOW, snow);
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=2200)
     public static void privateIronGoalDetoursAndResumes(GameTestHelper h) {
         ironGoal(h, false);

@@ -123,56 +123,14 @@ end
 
 -- Can a folk stand with its feet in this cell?
 function standable(dx, dy, dz)
-  if not walkingAllowed(math.floor(me.x) + dx, math.floor(me.z) + dz) then return false end
-  local support = navigationBlock(dx, dy - 1, dz)
-  return dy >= -1 and dy <= 1 and support ~= nil and support ~= "water" and support ~= "lava" and
-    not support:match("_fence$") and not support:match("_wall$") and not support:match("_fence_gate$") and
-    not passableName(support) and passableName(navigationBlock(dx, dy, dz)) and passableName(navigationBlock(dx, dy + 1, dz))
+  return dy >= -1 and dy <= 1 and walkingAllowed(math.floor(me.x) + dx, math.floor(me.z) + dz) and
+    nativeLocalWalkStance(navigationBlock(dx,dy-1,dz),navigationBlock(dx,dy,dz),navigationBlock(dx,dy+1,dz))
 end
 
 local DIRS = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}}
 
--- Breadth-first search from the feet over standable cells, stepping up one
--- block (with room to jump) or down one. Returns the first step toward the
--- reachable cell closest to world (tx, tz) as relative {dx, dy, dz}, or nil
--- if no reachable cell is closer than where we stand.
 function planStep(tx, tz)
-  local fx, fz = math.floor(me.x), math.floor(me.z)
-  local function key(c) return c[1] .. "," .. c[2] .. "," .. c[3] end
-  local function goalDist(c)
-    local dx, dz = fx + c[1] + 0.5 - tx, fz + c[3] + 0.5 - tz
-    return math.sqrt(dx * dx + dz * dz)
-  end
-  local start = {0, 0, 0}
-  local prev = {[key(start)] = false}
-  local queue, head = {start}, 1
-  local best, bestDist = start, goalDist(start)
-  while head <= #queue do
-    local c = queue[head]
-    head = head + 1
-    for _, d in ipairs(DIRS) do
-      local nx, nz = c[1] + d[1], c[3] + d[2]
-      if nx >= -4 and nx <= 4 and nz >= -4 and nz <= 4 then
-        for _, dy in ipairs({0, 1, -1}) do
-          local ny = c[2] + dy
-          local n = {nx, ny, nz}
-          local k = key(n)
-          if prev[k] == nil and standable(nx, ny, nz) and
-              (dy <= 0 or passableName(navigationBlock(c[1], c[2] + 2, c[3]))) then
-            prev[k] = c
-            queue[#queue + 1] = n
-            local gd = goalDist(n)
-            if gd < bestDist - 0.01 then best, bestDist = n, gd end
-            break
-          end
-        end
-      end
-    end
-  end
-  if best == start then return nil end
-  local step = best
-  while prev[key(step)] ~= start do step = prev[key(step)] end
-  return step
+  return nativeLocalWalkStep(tx,tz,me,navigationBlock,navigationFarm)
 end
 
 -- One tick of following a planned step. False if no route gets closer.
