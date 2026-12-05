@@ -192,7 +192,7 @@ local function houseJob()
   local plan = housePlan(h.x0, h.z0, h.x1, h.z1, h.floorY, h.wood, h.door)
   jobs.plan(plan)
   ensureAxe(memory.get("chest"))
-  local ok = buildHouse(plan, memory.get("chest"))
+  local ok = buildHouse(plan)
   local tries = (memory.get("house_tries") or 0) + 1
   if ok then
     memory.set("job", nil)

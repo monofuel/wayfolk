@@ -421,39 +421,6 @@ local function craftUpTo(name, count)
   return true
 end
 
--- Yielding: get planks and a door for what's left to build, from logs in
--- the chest. False if there isn't enough wood.
-function gatherHouseMaterials(site, plan, chest)
-  local need = nativeMissingShellBlocks(plan,site.cells)
-  local doorPresent = (site:get(plan.doorX, plan.floorY + 1, plan.doorZ) or ""):find("_door", 1, true)
-  local wantDoor = (doorPresent or countItem("^" .. plan.door .. "$") > 0) and 0 or 1
-  local planksWanted = need + wantDoor * 6 + (countItem("^dirt$") < 3 and 3 or 0)
-  local missing = planksWanted - countItem("^" .. plan.planks .. "$")
-  status("getting wood for the house (" .. need .. " blocks to place)")
-  if missing > 0 and chest then
-    -- Make room: saplings and seeds go in the chest.
-    depositInto(chest.x, chest.y, chest.z, "_sapling$")
-    depositInto(chest.x, chest.y, chest.z, "seeds$")
-    if countItem("^" .. plan.log .. "$") * 4 < missing then
-      withdrawFrom(chest.x, chest.y, chest.z, "^" .. plan.log .. "$")
-    end
-  end
-  if missing > 0 then
-    craftUpTo(plan.planks, planksWanted)
-  end
-  if wantDoor > 0 then
-    craftUpTo(plan.door, 1)
-  end
-  if chest and countItem("^" .. plan.log .. "$") > 0 then
-    depositInto(chest.x, chest.y, chest.z, "^" .. plan.log .. "$")
-  end
-  if countItem("^" .. plan.planks .. "$") < need then
-    log("house: only " .. countItem("^" .. plan.planks .. "$") .. " of " .. need .. " planks")
-    return false
-  end
-  return true
-end
-
 -- Yielding: hang the door from inside the house, on the floor block.
 function placeDoor(site, plan, options)
   local y = plan.floorY + 1
@@ -472,15 +439,17 @@ end
 
 -- Yielding: the whole job. Clear, gather, build, hang the door. Safe to
 -- rerun; it picks up wherever the world is.
-function buildHouse(plan, chest)
+function buildHouse(plan)
   local site = Site.new()
   log("house: clearing")
   if not clearSite(site, plan) then
     log("house: couldn't clear the site")
     return false
   end
-  log("house: materials")
-  if not gatherHouseMaterials(site, plan, chest) then return false end
+  local materials=plan.houseMaterials or {}
+  plan.houseMaterials=materials
+  local ready,why=settlement.buildingMaterials(site,materials,function() jobs.plan(plan) end,plan)
+  if not ready then log("house: "..tostring(why));return false end
   status("building the house")
   -- Get inside through the doorway before the walls go up around us.
   if not inside(plan, math.floor(me.x), math.floor(me.z)) then
@@ -490,13 +459,18 @@ function buildHouse(plan, chest)
   end
   if not scanSite(site, plan) then return false end
   log("house: building")
-  local ok = buildBlueprint(site, houseCells(plan), houseSpots(site, plan), plan.floorY)
+  local ok = buildBlueprint(site,houseCells(plan),houseSpots(site,plan),plan.floorY,materials.shellSupply)
   if not ok then
     log("house: blueprint unfinished")
     return false
   end
   status("hanging the door")
-  if not placeDoor(site, plan) then
+  local options
+  if not (site:get(plan.doorX,plan.floorY+1,plan.doorZ) or ""):find("_door",1,true) then
+    options=storage.materialPlacement(materials.doorSupply)
+    if not options then return false end
+  end
+  if not placeDoor(site,plan,options) then
     log("house: couldn't place the door")
     return false
   end

@@ -1,7 +1,8 @@
 ## Retain the same durable job and decide which checkpoints may yield.
 
 import
-  ../[lua53, lua_fields],
+  std/options,
+  ../[lua53, lua_fields, lua_values],
   ./journal
 
 proc pushPayloadId(L: PState, payload: cint) =
@@ -32,6 +33,15 @@ proc luaStartJob(L: PState): cint {.cdecl.} =
   L.pushbool(same)
   2
 
+proc sameHousePlan(L: PState, original, refreshed: cint): bool =
+  ## Keep materials with the same saved shell, footprint and doorway.
+  if L.textField(original, "door") == "": return false
+  for field in ["x0".cstring, "x1", "z0", "z1", "floorY", "height", "doorX", "doorZ"]:
+    if L.intField(original, field) != L.intField(refreshed, field): return false
+  for field in ["planks".cstring, "door", "log", "material"]:
+    if L.textField(original, field) != L.textField(refreshed, field): return false
+  true
+
 proc luaUpdateJobPlan(L: PState): cint {.cdecl.} =
   ## Carry interrupted tool, trade and scaffold work forward in the same plan.
   let previous = L.getfield(1, "plan")
@@ -43,6 +53,13 @@ proc luaUpdateJobPlan(L: PState): cint {.cdecl.} =
       if previous == TTABLE: discard L.getfield(-1, field)
       else: L.pushnil()
       L.setfield(2, field)
+  if previous == TTABLE and L.sameHousePlan(L.absIndex(-1), 2):
+    let oldPlan = L.absIndex(-1)
+    let keep = L.getfield(2, "houseMaterials") == TNIL
+    L.pop()
+    if keep:
+      discard L.getfield(oldPlan, "houseMaterials")
+      L.setfield(2, "houseMaterials")
   L.pushvalue(2)
   L.setfield(1, "plan")
   0

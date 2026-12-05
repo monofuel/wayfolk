@@ -3334,8 +3334,8 @@ function crafting.preparePlanks(entry,plan,wanted,save,current)
 end
 
 -- Reuse the observed recipes and ordinary loaded stock for the accepted shell.
-function settlement.buildingMaterials(site,entry,saveBuilding)
-  local plan=entry.plan
+function settlement.buildingMaterials(site,entry,saveBuilding,plan)
+  plan=plan or entry.plan
   local needed=nativeMissingShellBlocks(plan,site.cells)
   local shell=plan.material or plan.planks
   local timber=shell:match('_planks$')~=nil

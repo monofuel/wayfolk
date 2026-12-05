@@ -1,10 +1,13 @@
 package dev.monofuel.wayfolk.test;
 
 import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.ReloadCoordinator;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -31,6 +34,66 @@ public final class HouseLogClearanceTests {
         WayfolkTests.nativeReloadDuringHouse(h);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 10000, batch = "house_existing_chest_and_bench")
+    public static void ordinaryHouseCraftsMaterialsAroundTheExistingBench(GameTestHelper h) {
+        WayfolkTests.buildAroundChestAndBench(h);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_house_loaded_material", template = "empty16",
+        timeoutTicks = 4800, batch = "house_loaded_planks")
+    public static void ordinaryHouseDrawsExactPlanksFromAnUnlabeledChest(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var source = new BlockPos(3, 1, 2);
+        var neighbor = new BlockPos(3, 1, 4);
+        h.setBlock(source, Blocks.CHEST);
+        h.setBlock(neighbor, Blocks.CHEST);
+        var stock = (Container) h.getBlockEntity(source);
+        var unrelated = (Container) h.getBlockEntity(neighbor);
+        var named = new ItemStack(Items.OAK_PLANKS, 8);
+        named.setHoverName(Component.literal("Keep these boards"));
+        var carried = named.copy();
+        carried.setCount(2);
+        stock.setItem(0, named.copy());
+        stock.setItem(1, new ItemStack(Items.OAK_PLANKS, 64));
+        stock.setItem(2, new ItemStack(Items.OAK_PLANKS, 16));
+        var foreign = new ItemStack(Items.SPRUCE_PLANKS, 32);
+        unrelated.setItem(0, foreign.copy());
+
+        var corner = h.absolutePos(new BlockPos(5, 0, 5));
+        var name = WayfolkTests.spawn(h, new BlockPos(6, 1, 6), housePolicy(corner));
+        var folk = Folks.get(name);
+        var inventory = folk.getInventory();
+        inventory.setItem(0, new ItemStack(Items.OAK_DOOR));
+        inventory.setItem(1, carried.copy());
+        inventory.setItem(2, new ItemStack(Items.DIRT, 8));
+        int[] generation = {-1};
+        h.onEachTick(() -> {
+            h.assertTrue(ItemStack.matches(stock.getItem(0), named)
+                && ItemStack.matches(unrelated.getItem(0), foreign)
+                && inventory.items.stream().anyMatch(s -> ItemStack.matches(s, carried)),
+                "legacy house touched named or unrelated stock");
+            if (generation[0] < 0 && h.getBlockState(new BlockPos(6, 1, 5)).is(Blocks.OAK_PLANKS)) {
+                generation[0] = ReloadCoordinator.generation();
+                ReloadCoordinator.request("native");
+            }
+            var result = WayfolkTests.lua(name, "return memory.get('fixture_house_result')");
+            int ordinary = stock.getItem(1).getCount() + stock.getItem(2).getCount();
+            if (result.equals("blocked")) h.fail("the original house blocked with " + ordinary
+                + " ordinary planks still in the unregistered chest");
+            if (!result.equals("built") || generation[0] < 0 || !WayfolkTests.reloaded(h, folk, generation[0])) return;
+            for (int x = 5; x <= 9; x++) for (int z = 5; z <= 9; z++)
+                h.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(x, 4, z));
+            h.assertBlockPresent(Blocks.OAK_DOOR, new BlockPos(5, 1, 7));
+            h.assertTrue(ordinary == 9 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2
+                && WayfolkTests.count(name, Items.OAK_DOOR) == 0, "expected exactly 71 ordinary planks and one ordinary door");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,
+                "return not memory.get('chest') and not memory.get('storage') and not memory.get('__transfer')")),
+                "a direct loaded withdrawal created a storage registry or left a transfer");
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     private static void build(GameTestHelper h, boolean natural) {
         WayfolkTests.floor(h);
         var obstacle = new BlockPos(7, 1, 7);
@@ -46,22 +109,7 @@ public final class HouseLogClearanceTests {
             h.getLevel().setBlockAndUpdate(h.absolutePos(obstacle.east()), beam);
         }
         var corner = h.absolutePos(new BlockPos(5, 0, 5));
-        var name = WayfolkTests.spawn(h, new BlockPos(6, 1, 6), """
-            jobs.register('legacy_house_clearance',function()
-              local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
-              jobs.plan(plan)
-              local ok=buildHouse(plan,nil)
-              memory.set('fixture_house_result',ok and 'built' or 'blocked')
-              return true
-            end)
-            function update()
-              if not memory.get('fixture_house_started') then
-                memory.set('fixture_house_started',true)
-                jobs.start('legacy_house_clearance')
-              end
-              tasks.step()
-            end
-            """.formatted(corner.getX(), corner.getZ(), corner.getX()+4, corner.getZ()+4, corner.getY()));
+        var name = WayfolkTests.spawn(h, new BlockPos(6, 1, 6), housePolicy(corner));
         var inventory = Folks.get(name).getInventory();
         inventory.setItem(0, new ItemStack(Items.STONE_AXE));
         inventory.setItem(1, new ItemStack(Items.OAK_PLANKS, 64));
@@ -87,5 +135,23 @@ public final class HouseLogClearanceTests {
             WayfolkTests.despawn(h, name);
             h.succeed();
         });
+    }
+
+    private static String housePolicy(BlockPos corner) {
+        return """
+            jobs.register('legacy_house_clearance',function()
+              local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
+              jobs.plan(plan)
+              local ok=buildHouse(plan,nil)
+              memory.set('fixture_house_result',ok and 'built' or 'blocked')
+              return true
+            end)
+            function update()
+              if not memory.get('fixture_house_result') and not tasks.current() then
+                jobs.start('legacy_house_clearance')
+              end
+              tasks.step()
+            end
+            """.formatted(corner.getX(), corner.getZ(), corner.getX()+4, corner.getZ()+4, corner.getY());
     }
 }
