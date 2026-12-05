@@ -1,7 +1,7 @@
 ## Preserve starting ore, observed drops, and confirmed request quantities.
 
 import
-  std/[algorithm, tables]
+  std/[algorithm, options, tables]
 
 type
   MineCounts* = Table[string, int]
@@ -17,6 +17,22 @@ type
   MiningPickup* = object
     preexisting*: bool
     baseline*, totalBaseline*, expected*: MineCounts
+
+  MiningPickupWork* = enum
+    pickupUnknown, pickupUncut, pickupOld, pickupConfirmCut, pickupRecordedCut
+
+  MinedCell* = object
+    x*, y*, z*: int
+    `block`*: string
+    tool*: Option[string]
+    gained*: MineCounts
+
+  MiningPickupUpdate* = object
+    reason*: string
+    quantities*: MineCounts
+    cut*: Option[MinedCell]
+    minedBlocks*: int
+    retireOldest*: bool
 
   PickupDecision* = object
     gained*, quantities*: MineCounts
@@ -102,3 +118,26 @@ proc settleMiningPickup*(receipt: MiningPickup, ordinary, total, ground, previou
     return
   result.quantities = previous
   for item, gained in result.gained: result.quantities.mgetOrPut(item, 0) += gained
+
+proc miningPickupWork*(preexisting, recordedBreak: bool, expected: string,
+    observed: Option[string]): MiningPickupWork =
+  ## Distinguish old stock, an unstarted swing, and a cut whose pickup is still pending.
+  if observed.isNone: pickupUnknown
+  elif preexisting: pickupOld
+  elif recordedBreak: pickupRecordedCut
+  elif observed.get() == expected: pickupUncut
+  else: pickupConfirmCut
+
+proc miningPickupUpdate*(receipt: MiningPickup, ordinary, total, ground, previous: MineCounts,
+    complete: bool, target: MinedCell, minedBlocks, recordedCells: int): MiningPickupUpdate =
+  ## Publish one ledger update only after the shared pickup check confirms the physical result.
+  let settled = settleMiningPickup(receipt, ordinary, total, ground, previous, complete)
+  result.reason = settled.reason
+  if result.reason != "": return
+  result.quantities = settled.quantities
+  if receipt.preexisting: return
+  var cut = target
+  cut.gained = settled.gained
+  result.cut = some(cut)
+  result.minedBlocks = minedBlocks + 1
+  result.retireOldest = recordedCells >= 64

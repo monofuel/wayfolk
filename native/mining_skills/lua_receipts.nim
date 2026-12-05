@@ -74,14 +74,22 @@ proc luaMiningDropCounts(L: PState): cint {.cdecl.} =
   L.pushRecord(nearbyMiningDrops(L.intField(1, "x").get(), L.intField(1, "z").get(), wanted, drops))
   1
 
-proc luaSettleMiningPickup(L: PState): cint {.cdecl.} =
-  ## Confirm one distinct prior-stock or mined-stock receipt using actual observations.
+proc luaMiningPickupWork(L: PState): cint {.cdecl.} =
+  let observed = if L.kind(2) == TTABLE: L.optionalTextField(2, "block") else: none(string)
+  L.pushRecord(miningPickupWork(L.textField(1, "phase") == "preexisting", L.boolField(1, "broken"),
+    L.textField(1, "block"), observed))
+  1
+
+proc luaMiningPickupUpdate(L: PState): cint {.cdecl.} =
+  ## Read typed balances from the exact open receipt and return its persisted update.
   let
-    previous = L.textField(1, "phase") == "preexisting"
-    pickup = MiningPickup(preexisting: previous, baseline: L.countField(1, "baseline"),
-      totalBaseline: L.countField(1, "totalBaseline"), expected: L.countField(1, "expected"))
-  L.pushRecord(settleMiningPickup(pickup, L.mineCounts(2), L.mineCounts(3), L.mineCounts(4),
-    L.mineCounts(5), L.toBool(6)))
+    pickup = MiningPickup(preexisting: L.textField(1, "phase") == "preexisting",
+      baseline: L.countField(1, "baseline"), totalBaseline: L.countField(1, "totalBaseline"),
+      expected: L.countField(1, "expected"))
+    cell = MinedCell(x: L.intField(1, "x").get(), y: L.intField(1, "y").get(), z: L.intField(1, "z").get(),
+      `block`: L.textField(1, "block"), tool: L.optionalTextField(1, "tool"))
+  L.pushRecord(miningPickupUpdate(pickup, L.mineCounts(2), L.mineCounts(3), L.mineCounts(4),
+    L.mineCounts(5), L.toBool(6), cell, L.toInt(7).int, L.toInt(8).int))
   1
 
 proc registerMiningReceipts*(L: PState) =
@@ -92,4 +100,5 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeMiningIncidentalStock", luaMiningIncidentalStock)
   L.register("nativeReconcileMiningCarry", luaReconcileMiningCarry)
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
-  L.register("nativeSettleMiningPickup", luaSettleMiningPickup)
+  L.register("nativeMiningPickupWork", luaMiningPickupWork)
+  L.register("nativeMiningPickupUpdate", luaMiningPickupUpdate)

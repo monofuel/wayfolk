@@ -270,3 +270,28 @@ do
   local pending=nativePilotAcquisition({item="dirt",count=3,target=3,cut={}}, {},3)
   assert(pending.source=="digDirt" and pending.progress.target==3)
 end
+
+do
+  local item={oreDrops={'raw_iron','raw_iron'},oreItem='iron_ore'}
+  local loot=nativeMiningLootItems(item)
+  assert(#loot==2 and loot[1]=='raw_iron' and loot[2]=='iron_ore')
+  local cut={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=3}}
+  assert(nativeMiningPickupWork(cut,nil)=='pickupUnknown')
+  assert(nativeMiningPickupWork(cut,{})=='pickupUnknown')
+  assert(nativeMiningPickupWork(cut,{block='iron_ore'})=='pickupUncut')
+  assert(nativeMiningPickupWork(cut,{block='air'})=='pickupConfirmCut')
+  cut.broken=true
+  assert(nativeMiningPickupWork(cut,{block='air'})=='pickupRecordedCut')
+  local blocked=nativeMiningPickupUpdate(cut,{raw_iron=4},{},{raw_iron=1},{raw_iron=7},true,7,64)
+  assert(blocked.cut==nil and blocked.reason=='mined drops remain on the ground')
+  local update=nativeMiningPickupUpdate(cut,{raw_iron=4},{},{},{raw_iron=7},true,7,64)
+  assert(update.cut.x==2 and update.cut.y==64 and update.cut.z==3 and update.cut.block=='iron_ore')
+  assert(update.cut.gained.raw_iron==1 and update.cut.tool=='stone_pickaxe')
+  assert(update.quantities.raw_iron==8 and update.minedBlocks==8 and update.retireOldest)
+  cut.phase='preexisting'
+  cut.expected={raw_iron=1}
+  cut.totalBaseline={raw_iron=3}
+  assert(nativeMiningPickupWork(cut,{block='iron_ore'})=='pickupOld')
+  local old=nativeMiningPickupUpdate(cut,{raw_iron=4},{raw_iron=4},{},{},true,7,64)
+  assert(old.cut==nil and not old.retireOldest and old.quantities.raw_iron==1)
+end

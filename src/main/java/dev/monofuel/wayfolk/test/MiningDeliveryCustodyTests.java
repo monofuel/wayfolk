@@ -38,12 +38,21 @@ public class MiningDeliveryCustodyTests {
         h.setBlock(fallback, Blocks.CHEST);
         var policy = WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then assert(options.task);on_decision(key,'task')
-              elseif key:match('^intent:') then
-                assert(options.mine_ore);on_decision(key,'mine_ore',{name='',items={{item='raw_iron',count=1}}})
-              elseif key:match('^homestead_plan:') then on_decision(key,'wait') end
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.mine_ore)
+              pending=key
               return true
+            end
+            function update()
+              if pending then
+                local key=pending
+                pending=nil
+                on_agent_action(key,'mine_ore',{name='',items={{item='raw_iron',count=1}}})
+                on_agent_reply(key,{text=''})
+              end
+              return normalUpdate()
             end
             local transfer=jobs.transfer
             jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot,...)
@@ -71,10 +80,10 @@ public class MiningDeliveryCustodyTests {
         server.getPlayerList().placeNewPlayer(new FolkConnection(), owner);
         var entrance = h.absoluteVec(new Vec3(9.5, 1, 6.5));
         owner.teleportTo(h.getLevel(), entrance.x, entrance.y, entrance.z, 0, 0);
-        String request = "Mine one raw iron here and put it in shared storage.";
+        String request = "Mine one raw iron here and put it in storage.";
         h.runAfterDelay(3, () -> {
-            WayfolkTests.lua(name, WayfolkTests.legacyChestHint(h, "metals", first) +
-                WayfolkTests.legacyChestHint(h, "metals", fallback));
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
             server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "tell " + name + " " + request);
         });
 
@@ -127,6 +136,7 @@ public class MiningDeliveryCustodyTests {
             h.assertTrue("true".equals(WayfolkTests.lua(name,
                 "local rows=memory.get('requests');local r=rows[1];return #rows==1 and r.id==1 and r.item=='raw_iron'" +
                 " and r.count==1 and r.minedBlocks==1 and r.yield.raw_iron==1 and r.stored.raw_iron==1" +
+                " and #r.cells==1 and r.cells[1].block=='iron_ore' and r.cells[1].gained.raw_iron==1" +
                 " and r.actor=='" + owner.getUUID() + "' and r.recipient=='" + owner.getUUID() + "'" +
                 " and r.source.text=='" + request + "' and r.active==nil and memory.get('__transfer')==nil")),
                 "private mining delivery and exact transfer receipt did not survive reload");

@@ -49,6 +49,10 @@ proc luaMatchesMiningRequest(L: PState): cint {.cdecl.} =
   L.pushbool(L.readMineral(2).matchesMiningRequest(L.textField(1, "item"), L.textField(1, "family"), unit))
   1
 
+proc luaMiningLootItems(L: PState): cint {.cdecl.} =
+  L.pushRecord(miningLootItems(L.observedNames(1, "oreDrops"), L.optionalTextField(1, "oreItem")))
+  1
+
 proc luaResourcePatterns(L: PState): cint {.cdecl.} =
   L.pushRecord(resourcePatterns(L.toString(1)))
   1
@@ -63,5 +67,6 @@ proc registerMineralObservations*(L: PState) =
   L.register("nativeMiningBlockName", luaMiningBlockName)
   L.register("nativeMineralResource", luaMineralResource)
   L.register("nativeMatchesMiningRequest", luaMatchesMiningRequest)
+  L.register("nativeMiningLootItems", luaMiningLootItems)
   L.register("nativeResourcePatterns", luaResourcePatterns)
   L.register("nativeMatchesResourceInput", luaMatchesResourceInput)

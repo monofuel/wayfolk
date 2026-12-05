@@ -920,20 +920,21 @@ local function settleMinedBlock(request)
   if not active then return request,true end
   local seen,reason=inspectBlock(active.x,active.y,active.z)
   if not seen and goTo(active.x+0.5,active.z+0.5,3,1200,nil,active.y) then seen,reason=inspectBlock(active.x,active.y,active.z) end
-  if not seen then return request,false,"cannot observe the ore being mined: "..tostring(reason) end
   request=loadRequest(request.id)
   active=request.active
-  local preexisting=active.phase=="preexisting"
-  if not preexisting and seen.block==active.block and not active.broken then
+  local work=nativeMiningPickupWork(active,seen)
+  if work=="pickupUnknown" then return request,false,"cannot observe the ore being mined: "..tostring(reason or "the block is unavailable") end
+  if work=="pickupUncut" then
     request.active=nil
     saveRequest(request)
     return request,true
   end
-  if not preexisting and not active.broken then
+  if work=="pickupConfirmCut" then
     active.broken=true
     saveRequest(request)
   end
   local wanted={}
+  local preexisting=work=="pickupOld"
   for _,item in ipairs(active.items) do wanted[item]=true end
   if distanceTo(active.x+0.5,active.z+0.5)>3 then goTo(active.x+0.5,active.z+0.5,2.5,600,nil,active.y) end
   status(preexisting and "collecting old ore before mining" or "collecting the mined ore")
@@ -949,20 +950,21 @@ local function settleMinedBlock(request)
   local ground=nativeMiningDropCounts(active,wanted,drops)
   local previous=request.yield
   if preexisting then previous=request.preexisting end
-  local receipt=nativeSettleMiningPickup(active,ordinary,total,ground,previous,dropsComplete==true)
+  local receipt=nativeMiningPickupUpdate(active,ordinary,total,ground,previous,dropsComplete==true,
+    request.minedBlocks or 0,#(request.cells or {}))
   if receipt.reason~="" then return request,false,receipt.reason end
-  if preexisting then
+  if not receipt.cut then
     request.preexisting=receipt.quantities
     request.active=nil
     saveRequest(request)
     return request,true
   end
   request.yield=receipt.quantities
-  local gained=receipt.gained
-  request.minedBlocks=(request.minedBlocks or 0)+1
+  local gained=receipt.cut.gained
+  request.minedBlocks=receipt.minedBlocks
   request.cells=request.cells or {}
-  if #request.cells>=64 then table.remove(request.cells,1) end
-  request.cells[#request.cells+1]={x=active.x,y=active.y,z=active.z,block=active.block,tool=active.tool,gained=gained}
+  if receipt.retireOldest then table.remove(request.cells,1) end
+  request.cells[#request.cells+1]=receipt.cut
   request.active=nil
   saveRequest(request)
   log("mining request "..request.id..": mined "..active.block.." at "..active.x..","..active.y..","..active.z..
@@ -1060,9 +1062,7 @@ local function mineCandidate(request,candidate,site)
       local tool=mining.carriedTool(seen.harvestTools)
       if not tool then return false,seen.harvestTools end
       if not mining.hold(tool) then return false,nil,nil,"cannot hold the mining tool" end
-      local items,listed={},{}
-      for _,item in ipairs(seen.oreDrops or {}) do if not listed[item] then listed[item]=true; items[#items+1]=item end end
-      if type(seen.oreItem)=="string" and not listed[seen.oreItem] then items[#items+1]=seen.oreItem end
+      local items=nativeMiningLootItems(seen)
       local baseline=miningOrdinaryStock(items)
       if not baseline then return false,nil,nil,"carried mining metadata is unavailable" end
       request=loadRequest(request.id)
@@ -1104,18 +1104,19 @@ local function mineCandidate(request,candidate,site)
       local broken,breakError=mining.breakBlock(candidate.x,candidate.y,candidate.z,seen.block,300,seen.harvestTools,spot.aimY)
       local after=inspectBlock(candidate.x,candidate.y,candidate.z)
       request=loadRequest(request.id)
-      if after and after.block~=seen.block then
+      local work=nativeMiningPickupWork(request.active,after)
+      if work=="pickupConfirmCut" then
         request.active.broken=true
         saveRequest(request)
         local ok,why
         request,ok,why=settleMinedBlock(request)
         return ok,nil,why
       end
-      if after then
+      if work=="pickupUncut" then
         request.active=nil
         saveRequest(request)
       end
-      if after and breakError=="the target now supports my feet" then
+      if work=="pickupUncut" and breakError=="the target now supports my feet" then
         -- The unchanged ore and cleared swing receipt permit another already
         -- observed standing position, within the original three-position loop.
         approachError="I couldn't regain a safe mining position"

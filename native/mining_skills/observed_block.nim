@@ -25,6 +25,12 @@ proc matchesMiningRequest*(seen: MineralObservation, item, family: string, measu
   of minedBlocks: seen.blockName == item or family in seen.families
   of minedItems: item in seen.drops
 
+proc miningLootItems*(drops: openArray[string], reported: Option[string]): seq[string] =
+  ## Observe each Minecraft-reported item once, including the legacy reported ore item.
+  for item in drops:
+    if item notin result: result.add item
+  if reported.isSome and reported.get() notin result: result.add reported.get()
+
 proc matchesResourceInput*(seen: MineralObservation, item: string, requireDrop: bool): bool =
   ## The standalone client can confirm received ore tags. The server also checks actual loot.
   if requireDrop and item notin seen.drops: return false
