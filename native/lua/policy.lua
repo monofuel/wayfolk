@@ -1121,13 +1121,6 @@ local function oreLabel(request)
   return (request.family or crafting.label(request.item)).." ore"
 end
 
-local function otherRequestsActive(id)
-  for _,request in ipairs(memory.get("requests") or {}) do
-    if request.id~=id and requestActive(request) then return true end
-  end
-  return false
-end
-
 local function miningOrdinaryStock(items)
   local observed={}
   for _,item in ipairs(items) do
@@ -1929,7 +1922,6 @@ local function mineRequestJob(request)
     return finishMineRequest(request,"blocked",{reason="collected ore is no longer carried",
       friendly="Some collected ore is missing. I won't call this complete or mine extra blocks to hide the loss."},startProgress)
   end
-  local mayCraft=not otherRequestsActive(request.id)
   local outcome,detail
   local toolTrips,readRetries=0,0
   for round=1,48 do
@@ -1954,10 +1946,10 @@ local function mineRequestJob(request)
     local harvest=request.harvestTools or (memory.get("mining_tools") or {})[request.family]
     if harvest and not mining.carriedTool(harvest) then
       status("preparing a mining tool")
-      local prepared,why=mining.prepareTool(harvest,mayCraft)
+      local prepared,why=mining.prepareTool(harvest,true)
       if not prepared then
-        outcome,detail="blocked",{reason=why,friendly="I need a healthy "..mining.toolLabel(harvest).." to mine the "..oreLabel(request)..
-          ", and I couldn't find a usable one"..(mayCraft and " or make one" or "").." from our shared supplies."}
+        outcome,detail="blocked",{reason=why,friendly="I couldn't prepare a usable "..mining.toolLabel(harvest)..
+          " for the "..oreLabel(request)..". "..tostring(why).."."}
         break
       end
     elseif not harvest and not bestTool("pickaxe") then
@@ -2079,8 +2071,8 @@ local function mineRequestJob(request)
       if needed and toolTrips<1 then
         toolTrips=toolTrips+1
       elseif needed then
-        outcome,detail="blocked",{reason="need a correct mining tool",friendly="I need a healthy "..mining.toolLabel(needed).." to mine the "..
-          oreLabel(request)..", and I couldn't find a usable one from our shared supplies."}
+        outcome,detail="blocked",{reason="need a correct mining tool",friendly="I still don't have a usable "..
+          mining.toolLabel(needed).." for the "..oreLabel(request).."."}
         break
       elseif unread+approachUnread>0 and readRetries<1 and not request.active then
         -- Retry only observations made before a swing. An uncertain broken

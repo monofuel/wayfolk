@@ -2196,16 +2196,18 @@ end
 -- the crafted item name, or nil and the missing supplies.
 function tools.craftFresh(kind, order, required, declined)
   assert(TOOL_COSTS[kind], "unsupported tool kind")
+  local reason
   for _,tier in ipairs(order) do
     if tier~='iron' or required or tools.ironAllowed() then
       local name=tier..'_'..kind
       local ok,why=goalSkills.craftOrdinaryTool(name,nil,nil,declined)
       if ok then return name end
+      reason=why or reason
       local _,pending=jobs.toolPreparation()
       if pending then return nil,why end
     end
   end
-  return nil, "cannot craft a replacement "..kind
+  return nil, reason or "cannot craft a replacement "..kind
 end
 
 -- Yielding: make sure a usable working tool of a kind is carried. A missing,

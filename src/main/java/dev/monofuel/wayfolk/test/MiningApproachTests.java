@@ -31,6 +31,68 @@ public class MiningApproachTests {
         ironGoal(h, true);
     }
 
+    @GameTest(templateNamespace="wayfolk_explicit_mining_tool",template="empty16",timeoutTicks=2500)
+    public static void explicitMineCraftsItsPickWithoutSpendingAnotherRequestsStock(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var ore = new BlockPos(10,1,8);
+        var destination = new BlockPos(5,1,10);
+        h.setBlock(ore, Blocks.IRON_ORE);
+        h.setBlock(new BlockPos(6,1,7), Blocks.CRAFTING_TABLE);
+        h.setBlock(destination, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, destination, "Blue Crate");
+        var at = h.absolutePos(ore);
+        String message = "Mine one raw iron at %d %d %d and put it in Blue Crate.".formatted(at.getX(), at.getY(), at.getZ());
+        var owner = NewOwnerWoodTests.player(h, "MineToolOwner", new BlockPos(3,1,9));
+        String actor = owner.getUUID().toString();
+        var name = WayfolkTests.spawn(h, new BlockPos(4,1,7), OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
+            "{items={{item='raw_iron',count=1}},destination='Blue Crate'}"));
+        var folk = Folks.get(name);
+        var inventory = folk.getInventory();
+        inventory.setItem(0, new ItemStack(Items.COBBLESTONE, 5));
+        inventory.setItem(1, new ItemStack(Items.STICK, 4));
+        var named = new ItemStack(Items.COBBLESTONE, 2);
+        named.setHoverName(Component.literal("Keepsake cobblestone"));
+        inventory.setItem(2, named.copy());
+        h.runAfterDelay(3, () -> {
+            var server = h.getLevel().getServer();
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
+            WayfolkTests.lua(name, """
+                local clock=wallClock()+5000;memory.set('fixture_clock',clock);memory.set('request_sequence',1)
+                memory.set('requests',{{id=1,kind='craft',status='blocked',actor='%s',recipient='%s',
+                  blockedAt=tick,retryAt=tick+100000,retryClock=clock,retryClockTick=tick+100000,
+                  outputs={{item='stone_hoe',count=1,delivered=0,ingredientReserve={cobblestone=2,stick=2}}}}})
+                """.formatted(actor, actor));
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, actor);
+        });
+        h.onEachTick(() -> {
+            if ("blocked".equals(WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status"))) {
+                h.fail("explicit mining request is blocked: " + WayfolkTests.lua(name, "return memory.get('requests')[2].error")
+                    + "; ore intact=" + h.getBlockState(ore).is(Blocks.IRON_ORE)
+                    + "; stone picks=" + WayfolkTests.count(name, Items.STONE_PICKAXE));
+            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local rows=memory.get('requests') or {};local other,r=rows[1],rows[2]
+                if not r or r.status~='done' then return false end
+                local reserve=other.outputs[1].ingredientReserve
+                return r.id==2 and not r.autoDiscover and r.actor=='%s' and r.recipient=='%s'
+                  and r.target.x==%d and r.target.y==%d and r.target.z==%d and r.count==1
+                  and r.requestedDestination=='Blue Crate' and r.minedBlocks==1 and r.stored.raw_iron==1
+                  and other.status=='blocked' and other.retryClock==memory.get('fixture_clock')
+                  and reserve.cobblestone==2 and reserve.stick==2 and other.outputs[1].delivered==0
+                """.formatted(actor, actor, at.getX(), at.getY(), at.getZ()))), "the original explicit order or waiting receipt did not finish correctly");
+            h.assertBlockPresent(Blocks.AIR, ore);
+            h.assertTrue(WayfolkTests.stored(h, destination, Items.RAW_IRON) == 1, "the named destination did not receive one fresh iron");
+            h.assertTrue(inventory.items.stream().anyMatch(stack -> stack.is(Items.STONE_PICKAXE) && stack.getDamageValue() == 1),
+                "the new stone pick did not make the physical cut");
+            h.assertTrue(WayfolkTests.count(name, Items.COBBLESTONE) == 4 && WayfolkTests.count(name, Items.STICK) == 2
+                && ItemStack.matches(inventory.getItem(2), named), "named or reserved recipe stock changed");
+            Folks.despawn(h.getLevel().getServer(), name);
+        });
+    }
+
     private static void ironGoal(GameTestHelper h, boolean named) {
         WayfolkTests.floor(h);
         for(int x=4;x<=10;x++) for(int y=1;y<=3;y++) {
