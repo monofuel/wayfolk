@@ -305,6 +305,27 @@ local plan = nativeAvailableUpkeep({
 assert(plan.farm and plan.expand_farm and plan.smelt_metals and not plan.harvest_cane and not plan.wood)
 assert(nativeUrgentChore(plan,false,false)=='expand_farm')
 assert(nativeUrgentChore({wood=true,storage_capacity=true},true,false)=='wood')
+do
+  local key=nativeUpkeepResourceKey('ordinary stock')
+  local observed={stockFacts='ordinary stock',tick=12000,timberReady=true}
+  local blocked={wood={state='ordinary stock',tick=11999},stage_timber={state=key,tick=11999}}
+  local nextWork=nativeChoreAdmission({wood=true,farm=true},blocked,observed)
+  assert(nextWork.choice=='farm' and nextWork.cooling and nextWork.resources==key)
+  nextWork=nativeChoreAdmission({wood=true},blocked,observed,{choice='wait',cooling=true,resources=key})
+  assert(nextWork.choice=='wait' and nextWork.keepPlan and not nextWork.stageTimber)
+  observed.stockFacts='fresh ordinary stock'
+  assert(nativeChoreAdmission({wood=true},blocked,observed).choice=='wood')
+  assert(nativeChoreAdmission({},blocked,observed).stageTimber)
+  observed.stockFacts='ordinary stock'
+  observed.tick=17999
+  assert(nativeChoreAdmission({wood=true},blocked,observed).choice=='wood')
+  local furnace={smelt_metals={delivery='furnace-1',tick=20000}}
+  local retained=nativeRetainedChore(nil,'furnace-1',furnace,12000)
+  assert(retained.choice=='' and retained.rebase[1]=='smelt_metals')
+  assert(nativeRetainedChore(nil,'furnace-2',furnace,12000).choice=='smelt_metals')
+  assert(nativeRetainedChore('worksite_timber',nil,{},12000).choice=='stage_timber')
+  assert(nativeRetainedChore('drop_off',nil,{sort_drop_off={tick=11999}},12000).choice=='')
+end
 local unknown = nativeAvailableUpkeep({logs=64,logTarget=64,seedTarget=8,farmExpansionDue=true,
   hasAxe=true,hasHoe=true,workshopComplete=true,storageShedComplete=true,hasDropOff=true})
 assert(not unknown.farm and not unknown.expand_farm and not unknown.planks and not unknown.smelt_metals)

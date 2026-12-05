@@ -232,6 +232,12 @@ local function blockedChores()
   return blocked
 end
 
+local function recordChoreRebases(blockers,rebased)
+  if #rebased==0 then return end
+  for _,choice in ipairs(rebased) do blockers[choice].tick=tick end
+  memory.set("homestead_blocked",blockers)
+end
+
 -- How much charcoal the workshop fuel floor still needs (0 when met,
 -- unobserved, without a furnace or while a metal batch owns the furnace).
 local function fuelWanted(coal, charcoal, logs)
@@ -359,41 +365,26 @@ local function chooseHomestead(stock,loadedSupplies)
     "; pending charcoal batch: "..tostring(memory.get("charcoal_batch")~=nil).."; fuel floor shortfall: "..fuelNeed..
     "; owed saplings: "..owedSaplings.."; blocked replant debt: "..blockedStumps..
     (blockedReason and (" ("..blockedReason..")") or "").."; building upkeep due: "..tostring(upkeepDue).."; buildings: " .. settlement.summary()
-  local resources = storage.resourceKey(state)
   local blockers = blockedChores()
-  local cooling = false
   local delivery=storage.metalDelivery() or finishedMetal and ("furnace output "..finishedMetal.count.." "..finishedMetal.item)
-  for choice, blocked in pairs(blockers) do
-    local same=blocked.delivery and blocked.delivery==delivery or not blocked.delivery and
-      storage.resourceKey(blocked.state)==resources
-    if options[choice] and same then
-      if blocked.tick > tick then blocked.tick = tick; memory.set("homestead_blocked", blockers) end
-      if tick - blocked.tick < 6000 then options[choice] = nil; cooling = true end
+  local nextWork=nativeChoreAdmission(options,blockers,{stockFacts=state,tick=tick,delivery=delivery,
+    timberReady=not balance and logs>=(targets.logs or 64),pendingTimber=pendingTimber,
+    expandingFarm=expanding},memory.get("homestead_plan"))
+  recordChoreRebases(blockers,nextWork.rebase)
+  if nextWork.stageTimber then
+    local timber=storage.worksiteTimberBatch("_log$",targets.logs or 64,loadedSupplies)
+    if not timber and planks and planks>=(targets.planks or 32) then
+      timber=storage.worksiteTimberBatch("_planks$",targets.planks or 32,loadedSupplies)
+    end
+    if timber then
+      memory.set("homestead_plan",{choice="stage_timber",resources=nextWork.resources})
+      return "stage_timber",nil,timber
     end
   end
-  if next(options) == nil then
-    local blocked=blockers.stage_timber
-    if not balance and logs>=(targets.logs or 64) and
-        (not blocked or blocked.state~=resources or tick<blocked.tick or tick-blocked.tick>=6000) then
-      local timber=storage.worksiteTimberBatch("_log$",targets.logs or 64,loadedSupplies)
-      if not timber and planks and planks>=(targets.planks or 32) then
-        timber=storage.worksiteTimberBatch("_planks$",targets.planks or 32,loadedSupplies)
-      end
-      if timber then
-        memory.set("homestead_plan",{choice="stage_timber",resources=resources})
-        return "stage_timber",nil,timber
-      end
-    end
-    options.wait = true
-  end
-  local previous = memory.get("homestead_plan")
-  if options.wait and previous and storage.resourceKey(previous.resources) == resources and previous.cooling == cooling and previous.choice == "wait" then return "wait" end
-  local plan = {resources = resources, cooling = cooling,delivery=delivery}
-  local choice = nativeUrgentChore(options,pendingTimber,expanding) or chooseHomesteadChore(options)
-  if not choice or not options[choice] then return nil, "no available base chore could be selected" end
-  plan.choice = choice
-  memory.set("homestead_plan", plan)
-  return choice
+  if nextWork.keepPlan then return "wait" end
+  if nextWork.choice=="" then return nil,"no available base chore could be selected" end
+  memory.set("homestead_plan",{choice=nextWork.choice,resources=nextWork.resources,cooling=nextWork.cooling,delivery=delivery})
+  return nextWork.choice
 end
 
 local function stockFuel()
@@ -532,22 +523,16 @@ local mineReturn = {}
 
 local function observeBaseWork()
   local balance=memory.get("storage_balance")
-  if balance and balance.purpose=="worksite_timber" then
-    local blocked=blockedChores().stage_timber
-    if not blocked or tick<blocked.tick or tick-blocked.tick>=6000 then return 0,"stage_timber" end
-  end
-  if balance and balance.purpose=="drop_off" then
-    local blocked=blockedChores().sort_drop_off
-    if not blocked or tick<blocked.tick or tick-blocked.tick>=6000 then return 0,"sort_drop_off" end
-  end
   local delivery=storage.metalDelivery()
-  if delivery then
+  if balance or delivery then
     local blockers=blockedChores()
-    local b=blockers.smelt_metals
-    if b and b.delivery==delivery and b.tick>tick then b.tick=tick;memory.set("homestead_blocked",blockers) end
-    if not b or b.delivery~=delivery or tick-b.tick>=6000 then
-      memory.set("homestead_plan",{choice="smelt_metals",resources="owned metal delivery "..delivery,delivery=delivery})
-      return 0,"smelt_metals"
+    local retained=nativeRetainedChore(balance and balance.purpose,delivery,blockers,tick)
+    recordChoreRebases(blockers,retained.rebase)
+    if retained.choice~="" then
+      if retained.choice=="smelt_metals" then
+        memory.set("homestead_plan",{choice=retained.choice,resources=retained.resources,delivery=delivery})
+      end
+      return 0,retained.choice
     end
   end
   local supplies,why=storage.loadedIngredients()

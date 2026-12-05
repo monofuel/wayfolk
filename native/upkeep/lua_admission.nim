@@ -2,8 +2,8 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, upkeep],
-  ./stock_read
+  ../[lua53, lua_fields, lua_values, upkeep],
+  ./[chore_outcome, scheduling, stock_read]
 
 proc observed(L: PState): UpkeepObservations =
   ## Missing stock is unknown; explicit observational booleans use their actual value.
@@ -83,6 +83,35 @@ proc luaResourceKey(L: PState): cint {.cdecl.} =
   else: L.pushvalue(1)
   1
 
+proc choreBlockers(L: PState, index: cint): Table[string, BlockedChore] =
+  if L.kind(index) != TTABLE: return
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+      let choice = L.toString(-2)
+      let row = L.absIndex(-1)
+      result[choice] = BlockedChore(choice: choice, tick: L.intField(row, "tick").get(0),
+        state: L.optionalTextField(row, "state"), delivery: L.optionalTextField(row, "delivery"))
+    L.pop()
+
+proc luaChoreAdmission(L: PState): cint {.cdecl.} =
+  var previous: ChorePlan
+  if L.kind(4) == TTABLE:
+    previous.choice = L.textField(4, "choice")
+    previous.resources = L.optionalTextField(4, "resources")
+    if L.getfield(4, "cooling") == TBOOLEAN: previous.cooling = some(L.toBool(-1))
+    L.pop()
+  let observed = ChoreObservation(stockFacts: L.textField(3, "stockFacts"), tick: L.intField(3, "tick").get(),
+    delivery: L.optionalTextField(3, "delivery"), timberReady: L.boolField(3, "timberReady"),
+    pendingTimber: L.boolField(3, "pendingTimber"), expandingFarm: L.boolField(3, "expandingFarm"))
+  L.pushRecord(choreAdmission(L.offeredChores(), L.choreBlockers(2), observed, previous))
+  1
+
+proc luaRetainedChore(L: PState): cint {.cdecl.} =
+  let delivery = if L.kind(2) == TSTRING: some(L.toString(2)) else: none(string)
+  L.pushRecord(retainedChore(L.toString(1), delivery, L.choreBlockers(3), L.toInt(4).int))
+  1
+
 proc registerUpkeepAdmission*(L: PState) =
   L.register("nativeCaneWorkReady", luaCaneWorkReady)
   L.register("nativeCharcoalShortfall", luaCharcoalShortfall)
@@ -93,3 +122,5 @@ proc registerUpkeepAdmission*(L: PState) =
   L.register("chooseHomesteadChore", luaRoutineChore)
   L.register("nativeUrgentChore", luaUrgentChore)
   L.register("nativeUpkeepResourceKey", luaResourceKey)
+  L.register("nativeChoreAdmission", luaChoreAdmission)
+  L.register("nativeRetainedChore", luaRetainedChore)
