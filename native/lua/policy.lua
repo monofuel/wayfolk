@@ -2928,13 +2928,6 @@ function on_agent_action(key,choice,details)
     local target,locationSource,placeQuestion=requestedPlace(chat,details)
     if placeQuestion then askClarification(chat,placeQuestion); return end
     if not target then askClarification(chat,"I couldn't capture that chest location; please give its coordinates."); return end
-    for _,existing in ipairs(memory.get("requests") or {}) do
-      if existing.kind=="place_chests" and existing.actor==chat.actor and existing.recipient==chat.recipient and
-          existing.status~="done" and existing.target and (existing.target.x-target.x)^2+(existing.target.z-target.z)^2<4 then
-        say("I'm continuing the existing chest placement request.")
-        return
-      end
-    end
     local text=requestText(chat):lower()
     local order={kind="place_chests",count=outputs[1].count,target={x=target.x,y=target.y,z=target.z},
       nearTable=text:find("crafting table",1,true)~=nil,locationSource=locationSource,
