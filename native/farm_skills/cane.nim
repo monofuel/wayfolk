@@ -30,6 +30,16 @@ type
     water*: CaneCell
     roots*: seq[CaneCell]
 
+  CanePlantPlan* = object
+    cells*: seq[CaneCell]
+    water*: Option[CaneCell]
+    state*: string
+    exactRoots*: bool
+
+  CanePlannedCount* = object
+    count*: int
+    issue*: string
+
   CaneRootRead* = object
     observed*: string
     planted*: bool
@@ -109,6 +119,33 @@ proc availableCaneSites*(observations: openArray[CaneObservation]): seq[CaneCell
   ## The Minecraft adapter supplies crop survival; a guarded footprint stays untouched.
   for observation in observations:
     if observation.supported and not observation.protected: result.add observation.cell
+
+proc addCaneShore*(plan: var CanePlantPlan, water: CaneCell, observations: openArray[CaneObservation],
+    wanted: int): bool =
+  ## Keep actual supported roots and the first contributing shoreline together.
+  let roots = availableCaneSites(observations)
+  if roots.len > 0:
+    if plan.water.isNone: plan.water = some(water)
+    plan.cells.add roots
+  plan.cells.len >= wanted
+
+proc canePlannedCount*(available: int, requested: Option[int]): CanePlannedCount =
+  ## Never silently reduce an explicitly retained number of roots.
+  let count = requested.get(available)
+  if count > available:
+    result.issue = "the retained cane patch does not contain enough plantable cells"
+  elif count <= 0:
+    result.issue = "the retained cane patch has no root cells"
+  else:
+    result.count = count
+
+proc caneObservationNear*(cell: CaneCell, actor: Feet, eyeHeight: float64): bool =
+  ## Use the same observation distance before and after any material trip.
+  let
+    dx = cell.x.float64 + 0.5 - actor.x
+    dy = cell.y.float64 + 0.5 - actor.y - eyeHeight
+    dz = cell.z.float64 + 0.5 - actor.z
+  dx * dx + dy * dy + dz * dz < 144.0
 
 proc caneHarvestSurvey*(columns: openArray[CaneColumnRead]): CaneHarvestSurvey =
   ## Count contiguous sugar cane only above a surviving observed root.

@@ -23,17 +23,38 @@ proc luaCaneShores(L: PState): cint {.cdecl.} =
   L.pushRecord(caneShores(L.caneCells(1), L.caneCells(2)))
   1
 
-proc luaCaneSites(L: PState): cint {.cdecl.} =
-  var observations: seq[CaneObservation]
+proc caneRootObservations(L: PState, arg: cint): seq[CaneObservation] =
   var index = 1
-  while L.geti(1, index) == TTABLE:
+  while L.geti(arg, index) == TTABLE:
     let row = L.absIndex(-1)
-    observations.add CaneObservation(cell: L.caneCell(row), supported: L.boolField(row, "supported"),
+    result.add CaneObservation(cell: L.caneCell(row), supported: L.boolField(row, "supported"),
       protected: L.boolField(row, "protected"))
     L.pop()
     inc index
   L.pop()
-  L.pushRecord(availableCaneSites(observations))
+
+proc luaAddCaneShore(L: PState): cint {.cdecl.} =
+  var plan = CanePlantPlan(state: "planned", exactRoots: true)
+  if L.kind(1) == TTABLE:
+    if L.getfield(1, "water") == TTABLE: plan.water = some(L.caneCell(-1))
+    L.pop()
+    if L.getfield(1, "cells") == TTABLE: plan.cells = L.caneCells(L.absIndex(-1))
+    L.pop()
+  let enough = plan.addCaneShore(L.caneCell(2), L.caneRootObservations(3), L.toInt(4, 1).int)
+  L.pushRecord(plan)
+  L.pushbool(enough)
+  2
+
+proc luaCanePlannedCount(L: PState): cint {.cdecl.} =
+  let cells = if L.getfield(1, "cells") == TTABLE: L.rawLen(-1).int else: 0
+  L.pop()
+  let requested = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  L.pushRecord(canePlannedCount(cells, requested))
+  1
+
+proc luaCaneObservationNear(L: PState): cint {.cdecl.} =
+  let actor = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
+  L.pushbool(caneObservationNear(L.caneCell(1), actor, L.toNumber(3)))
   1
 
 proc luaCaneNeighbors(L: PState): cint {.cdecl.} =
@@ -129,7 +150,9 @@ proc luaCaneBalance(L: PState): cint {.cdecl.} =
 proc registerCane*(L: PState) =
   L.register("nativeCaneShores", luaCaneShores)
   L.register("nativeCaneNeighbors", luaCaneNeighbors)
-  L.register("nativeCaneSites", luaCaneSites)
+  L.register("nativeAddCaneShore", luaAddCaneShore)
+  L.register("nativeCanePlannedCount", luaCanePlannedCount)
+  L.register("nativeCaneObservationNear", luaCaneObservationNear)
   L.register("nativeCaneStands", luaCaneStands)
   L.register("nativeCaneHarvestStands", luaCaneHarvestStands)
   L.register("nativeCaneHarvestSurvey", luaCaneHarvestSurvey)

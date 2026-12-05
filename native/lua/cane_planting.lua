@@ -5,7 +5,7 @@ local function planSugarCane(wanted)
   local ice=findBlockBatch("frosted_ice",24,64)
   if not water or not ice then return nil,"cannot survey nearby water or frosted ice" end
   local occupied=settlement.roadOccupied(settlement.get())
-  local plan={cells={},state="planned",exactRoots=true}
+  local plan
   for _,shore in ipairs(nativeCaneShores(water,ice)) do
     local observations={}
     for _,cell in ipairs(shore.roots) do
@@ -15,11 +15,9 @@ local function planSugarCane(wanted)
       cell.supported=view and view.caneRootSupported==true
       observations[#observations+1]=cell
     end
-    for _,root in ipairs(nativeCaneSites(observations)) do
-      plan.water=plan.water or shore.water
-      plan.cells[#plan.cells+1]=root
-    end
-    if #plan.cells>=(wanted or 1) then return plan end
+    local enough
+    plan,enough=nativeAddCaneShore(plan,shore.water,observations,wanted)
+    if enough then return plan end
   end
   return nil,"cannot find enough plantable root cells beside observed water"
 end
@@ -110,12 +108,12 @@ function runCanePlanting(request,saveRequest)
     request.canePlan=plan
     saveRequest(request)
   end
-  local count=request.count or #plan.cells
-  if count>#plan.cells then return false,"the retained cane patch does not contain enough plantable cells" end
-  if count==0 then return false,"the retained cane patch has no root cells" end
+  local initially=nativeCanePlannedCount(plan,request.count)
+  if initially.issue~="" then return false,initially.issue end
+  local count=initially.count
   local first=plan.cells[1]
   local function approach()
-    if eyeDistance(first.x+.5,first.y+.5,first.z+.5)<12 then return true end
+    if nativeCaneObservationNear(first,me,EYE_HEIGHT) then return true end
     return goTo(first.x+.5,first.z+.5,3,600,nil,first.y)
   end
   if not approach() then return false,"cannot return to the selected cane patch" end
