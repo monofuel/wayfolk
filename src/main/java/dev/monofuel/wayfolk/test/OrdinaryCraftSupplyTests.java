@@ -180,6 +180,15 @@ public class OrdinaryCraftSupplyTests {
 
     @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "ordinary_chest_placement")
     public static void placeExistingDoubleChestFromUnlabeledStockAcrossReload(GameTestHelper h) {
+        placeDoubleChest(h, false);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 4000, batch = "ordinary_chest_changed_slot")
+    public static void placeExistingDoubleChestWithoutSpendingANamedSwap(GameTestHelper h) {
+        placeDoubleChest(h, true);
+    }
+
+    private static void placeDoubleChest(GameTestHelper h, boolean swapMaterial) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -194,29 +203,70 @@ public class OrdinaryCraftSupplyTests {
         supplies.setItem(0, named.copy());
         supplies.setItem(1, new ItemStack(Items.CHEST, 6));
         supplies.setItem(2, new ItemStack(Items.OAK_PLANKS, 16));
-        var owner = NewOwnerWoodTests.player(h, "OrdinaryChest", new BlockPos(9, 1, 10));
+        var owner = NewOwnerWoodTests.player(h, swapMaterial ? "NamedChestSwap" : "OrdinaryChest", new BlockPos(9, 1, 10));
         var recipient = owner.getUUID().toString();
         var at = owner.position();
         String message = "Place a double chest here by the crafting table using our existing chests.";
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 6),
-            requestPolicy("place_chests", "{items={{item='chest',count=2}}}"));
+        String policy = requestPolicy("place_chests", "{items={{item='chest',count=2}}}");
+        if (swapMaterial) {
+            policy += """
+                local previousPlacement=placeAt
+                placeAt=function(site,x,y,z,pattern,options)
+                  if pattern=='^chest$' and options and options.slot and not options.perform
+                      and not memory.get('fixture_chest_slot') then
+                    memory.set('fixture_chest_slot',options.slot)
+                    waitTicks(2)
+                  end
+                  return previousPlacement(site,x,y,z,pattern,options)
+                end
+                local interact=interactBlock
+                interactBlock=function(action,x,y,z,details)
+                  if action=='placeOrdinaryBlock' and details.placement.item=='chest'
+                      and not memory.get('fixture_chest_slot') then
+                    memory.set('fixture_chest_slot',details.placement.slot)
+                    waitTicks(2)
+                  end
+                  return interact(action,x,y,z,details)
+                end
+                """;
+        }
+        var name = WayfolkTests.spawn(h, new BlockPos(5,1,6),policy);
         var bot = Folks.get(name);
         bot.getInventory().setItem(0, named.copy());
         var namedStick = new ItemStack(Items.STICK);
         namedStick.setHoverName(Component.literal("Keep the hotbar contents"));
-        for (int slot = 1; slot <= 7; slot++) bot.getInventory().setItem(slot, namedStick.copy());
-        bot.getInventory().setItem(8, new ItemStack(Items.STICK, 4));
+        for (int slot=1;slot<=(swapMaterial?6:7);slot++) bot.getInventory().setItem(slot,namedStick.copy());
+        var swappedChest = new ItemStack(Items.CHEST);
+        swappedChest.setHoverName(Component.literal("Keep the chest from the swapped slot"));
+        if (swapMaterial) bot.getInventory().setItem(20,swappedChest.copy());
+        else bot.getInventory().setItem(8,new ItemStack(Items.STICK,4));
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
             ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, recipient);
         });
         int[] generation = {-1};
+        int[] changedSlot = {-1};
         h.onEachTick(() -> {
             h.assertTrue(ItemStack.matches(supplies.getItem(0), named) && ItemStack.matches(bot.getInventory().getItem(0), named),
                 "named chest moved or was consumed");
-            for (int slot = 1; slot <= 7; slot++)
+            for (int slot=1;slot<=(swapMaterial?6:7);slot++)
                 h.assertTrue(ItemStack.matches(bot.getInventory().getItem(slot), namedStick), "a named hotbar stack moved");
+            if (swapMaterial && changedSlot[0]<0) {
+                String selected = WayfolkTests.lua(name,"return memory.get('fixture_chest_slot') or 'pending'");
+                if (!selected.equals("pending") && !selected.startsWith("error:")) {
+                    int slot = Integer.parseInt(selected);
+                    var inventory = bot.getInventory();
+                    var ordinary = inventory.getItem(slot);
+                    h.assertTrue(ordinary.is(Items.CHEST) && !ordinary.hasTag() &&
+                        ItemStack.matches(inventory.getItem(20),swappedChest),"fixture could not change the selected ordinary chest");
+                    inventory.setItem(slot,swappedChest.copy());
+                    inventory.setItem(20,ordinary);
+                    changedSlot[0]=slot;
+                }
+            }
+            if (changedSlot[0]>=0) h.assertTrue(ItemStack.matches(bot.getInventory().getItem(changedSlot[0]),swappedChest),
+                "the placement used the named chest swapped into the selected slot");
             if (generation[0] >= 0 && !WayfolkTests.reloaded(h, bot, generation[0])) return;
             String status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
             if (status.equals("blocked")) h.fail("ordinary placement blocked: " + WayfolkTests.lua(name,
@@ -229,8 +279,9 @@ public class OrdinaryCraftSupplyTests {
             }
             if (!status.equals("done")) return;
             h.assertTrue(generation[0] >= 0 && supplies.getItem(1).getCount() == 4 && supplies.getItem(2).getCount() == 16
-                && WayfolkTests.count(name, Items.CHEST) == 1, "two ordinary chests were not acquired and spent exactly once");
-            h.assertTrue(bot.getInventory().items.subList(9, 36).stream().anyMatch(stack ->
+                && WayfolkTests.count(name,Items.CHEST)==(swapMaterial?2:1), "two ordinary chests were not acquired and spent exactly once");
+            if (swapMaterial) h.assertTrue(changedSlot[0]>=0,"the selected ordinary slot was not challenged");
+            else h.assertTrue(bot.getInventory().items.subList(9, 36).stream().anyMatch(stack ->
                 stack.is(Items.STICK) && stack.getCount() == 4 && !stack.hasCustomHoverName()),
                 "the chosen ordinary hotbar swap did not preserve all four displaced sticks");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """

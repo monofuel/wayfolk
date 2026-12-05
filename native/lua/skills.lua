@@ -2698,17 +2698,21 @@ function storage.resolveRequestedChestPlacement(pending)
   if cell.placed then jobs.intent(nil); return true end
   local view,reason=inspectBlock(cell.x,cell.y,cell.z)
   if not view then jobs.intent(nil); return false,reason end
-  local carried=countItem("^chest$")
-  local expected=pending.index%2==0 and 54 or 27
-  if view.block=="chest" and view.items and #view.items==0 and view.containerSlots==expected and carried==cell.beforeHave-1 then
-    cell.placed,cell.beforeHave=true,nil
+  local carried
+  if cell.beforePlain then
+    if tools.observe() then carried=crafting.plainCount("chest") end
+  else carried=countItem("^chest$") end
+  local placed=nativeRequestedChestPlacement(view,view.items and #view.items==0,pending.index,
+    cell.beforePlain or cell.beforeHave,carried)
+  if placed then
+    cell.placed,cell.beforeHave,cell.beforePlain=true,nil,nil
     request.chestConsumed=(request.chestConsumed or 0)+1
     saveRequestedChests(request)
     jobs.intent(nil)
     return true
   end
-  if view.block=="air" and carried==cell.beforeHave then
-    cell.beforeHave=nil
+  if placed==false then
+    cell.beforeHave,cell.beforePlain=nil,nil
     saveRequestedChests(request)
     jobs.intent(nil)
     return true
@@ -2934,13 +2938,19 @@ end
 local function plainChestSlot(request)
   local seen,reason,total=plainChestInventory()
   if not seen then return nil,reason end
-  if total<=request.chestPlainBaseline then return nil,"no additional ordinary chest was acquired" end
+  if total<=(request.chestPlainBaseline or request.chestBaseline) then return nil,"no additional ordinary chest was acquired" end
   return tools.plainSlot(seen,"chest")
 end
 
 local function fetchRequestedChests(request)
-  local remaining=request.count-(request.chestConsumed or 0)
-  local needed=remaining-math.max(0,countItem("^chest$")-request.chestBaseline)
+  local current,baseline
+  if request.chestPlainBaseline then
+    local seen,reason
+    seen,reason,current=plainChestInventory()
+    if not seen then return false,reason end
+    baseline=request.chestPlainBaseline
+  else current,baseline=countItem("^chest$"),request.chestBaseline end
+  local needed=nativeRequestedChestDeficit(request.count,request.chestConsumed or 0,baseline,current)
   if needed<=0 then return true end
   local supplies,reason=storage.loadedIngredients()
   if not supplies then return false,reason end
@@ -2962,6 +2972,29 @@ local function fetchRequestedChests(request)
   end
   if needed>0 then return false,blocker or "need "..needed.." more ordinary chests to place" end
   return true
+end
+
+local function placeRequestedChestCell(request,pending,site)
+  local held=request.chestPlainBaseline or request.chestBaseline
+  for _=1,2 do
+    local cell=request.chestPlan.cells[pending.index]
+    local slot,reason=plainChestSlot(request)
+    if not slot then return false,reason end
+    local before=tools.observe() and crafting.plainCount("chest")
+    if not before or before<=held then return false,"no additional ordinary chest was acquired" end
+    cell.beforePlain=before
+    saveRequestedChests(request)
+    jobs.intent(pending)
+    local _,failure=placeOrdinaryAt(site,cell.x,cell.y,cell.z,"chest",slot,held,{crouch=false,belowOnly=true})
+    local ok,error=storage.resolveRequestedChestPlacement(pending)
+    if not ok then return false,error end
+    syncRequestedChests(request)
+    if request.chestPlan.cells[pending.index].placed then return true end
+    if failure~="the ordinary block supply changed" then
+      return false,failure or "could not place the chest from its reachable approach"
+    end
+  end
+  return false,"the ordinary chest changed before placement"
 end
 
 local function requestedChestSite(request)
@@ -3043,7 +3076,7 @@ function storage.placeRequestedChests(request)
     local cell=request.chestPlan.cells[i]
     if not cell.placed then
       local pending={kind="requested chest placement",id=request.id,index=i}
-      if cell.beforeHave then
+      if cell.beforeHave or cell.beforePlain then
         local ok,reason=storage.resolveRequestedChestPlacement(pending)
         if not ok then return false,reason end
         syncRequestedChests(request)
@@ -3054,21 +3087,12 @@ function storage.placeRequestedChests(request)
         if not supplied then return false,reason end
         local stand=cell.stand
         if not goTo(stand.x,stand.z,0.2,900,nil,stand.y) then return false,"cannot reach the chest placement's approach" end
-        local slot,reason=plainChestSlot(request)
-        if not slot then return false,reason end
         local site=Site.new()
         if not site:scan(cell.x-2,cell.y-1,cell.z-2,cell.x+2,cell.y+2,cell.z+2) then return false,"cannot recheck the chest cell" end
         local base,lid=site:get(cell.x,cell.y,cell.z),site:get(cell.x,cell.y+1,cell.z)
         if (base and base~="air") or (lid and lid~="air") then return false,"the chest cell or its lid clearance is occupied" end
-        cell.beforeHave=countItem("^chest$")
-        saveRequestedChests(request)
-        jobs.intent(pending)
-        placeAt(site,cell.x,cell.y,cell.z,"^chest$",{crouch=false,belowOnly=true,slot=slot})
-        local ok,error=storage.resolveRequestedChestPlacement(pending)
-        if not ok then return false,error end
-        syncRequestedChests(request)
-        cell=request.chestPlan.cells[i]
-        if not cell.placed then return false,"could not place the chest from its reachable approach" end
+        local placed,problem=placeRequestedChestCell(request,pending,site)
+        if not placed then return false,problem end
         jobs.checkpoint({phase="placing requested chests",placed=i})
       end
     end

@@ -214,6 +214,15 @@ function placeAt(site, x, y, z, pattern, options)
   return placed
 end
 
+function placeOrdinaryAt(site,x,y,z,item,slot,held,options)
+  options.slot=slot
+  options.perform=function(selected,replaces)
+    return interactBlock("placeOrdinaryBlock",x,y,z,
+      {placement={item=item,slot=selected,held=held,replaces=replaces}})
+  end
+  return placeAt(site,x,y,z,"^"..item.."$",options)
+end
+
 -- Standing spots: {x, z, h} where h is how many pillar blocks to stand on
 -- above the ground at floorY.
 

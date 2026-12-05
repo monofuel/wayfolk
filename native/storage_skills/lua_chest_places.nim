@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, terrain_skills],
+  ../[crafting_skills, lua53, lua_fields, terrain_skills],
   ../terrain_skills/lua_box,
   chest_places
 
@@ -35,6 +35,22 @@ proc luaChestSites(L: PState): cint {.cdecl.} =
   L.pushRecord(survey.candidates)
   1
 
+proc luaRequestedChestDeficit(L: PState): cint {.cdecl.} =
+  ## Count only observed ordinary parts toward the remaining request.
+  L.pushinteger(requestedChestDeficit(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
+  1
+
+proc luaRequestedChestPlacement(L: PState): cint {.cdecl.} =
+  ## Reconcile the cell, observed container and exactly one consumed chest.
+  case requestedChestPlacement(L.textField(1, "block"), L.toBool(2),
+      L.intField(1, "containerSlots").get(0), L.toInt(3).int, L.toInt(4, -1), L.toInt(5, -1))
+  of wpUnknown: L.pushnil()
+  of wpConfirmed: L.pushbool(true)
+  of wpUnchanged: L.pushbool(false)
+  1
+
 proc registerChestPlaces*(L: PState) =
   ## Share the same observed chest layout constraints across ordinary tasks.
   L.register("nativeChestSites", luaChestSites)
+  L.register("nativeRequestedChestDeficit", luaRequestedChestDeficit)
+  L.register("nativeRequestedChestPlacement", luaRequestedChestPlacement)

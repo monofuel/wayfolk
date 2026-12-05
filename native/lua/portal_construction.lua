@@ -76,10 +76,7 @@ local function placeFrameCell(r,index,map)
     if not before or before<=held then return r,false,'need more ordinary unreserved obsidian' end
     local pending={kind='portal placement',id=r.id,index=index,before=before}
     jobs.intent(pending)
-    local _,reason=placeAt(map,c.x,c.y,c.z,'^obsidian$',{slot=slot,crouch=false,perform=function(selected,replaces)
-      return interactBlock('placeOrdinaryBlock',c.x,c.y,c.z,
-        {placement={item='obsidian',slot=selected,held=held,replaces=replaces}})
-    end})
+    local _,reason=placeOrdinaryAt(map,c.x,c.y,c.z,'obsidian',slot,held,{crouch=false})
     local ok,why=portal.resolvePlacement(pending)
     sneak(false)
     if not ok then return r,false,why end

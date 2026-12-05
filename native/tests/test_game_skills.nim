@@ -89,6 +89,11 @@ do
   assert(nativeProtectedSite(beside,{},{},nil,nil,plots))
   assert(not nativeProtectedSite(beside,{},{},nil,nil,plots,true))
   assert(nativeProtectedSite({x0=2,x1=4,z0=0,z1=2},{},{},nil,nil,plots,true))
+  assert(nativeRequestedChestDeficit(4,1,2,3)==2)
+  assert(nativeRequestedChestPlacement({block='chest',containerSlots=54},true,2,3,2))
+  assert(nativeRequestedChestPlacement({block='chest',containerSlots=27},true,2,3,2)==nil)
+  assert(nativeRequestedChestPlacement({block='chest',containerSlots=54},true,2,3,3)==nil)
+  assert(nativeRequestedChestPlacement({block='air'},false,2,3,3)==false)
 end
 local signature=nativeMaintenanceSignature(plan)
 assert(signature=='0,0,4,4,63,3,oak_planks,oak_door,0,2')

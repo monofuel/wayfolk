@@ -11,7 +11,7 @@ type
   PlacedChest* = object
     x*, y*, z*: Option[int]
     placed*: Option[bool]
-    beforeHave: Option[int]
+    beforeHave, beforePlain: Option[int]
     stand: Option[RequestTarget]
 
   ChestPlan* = object

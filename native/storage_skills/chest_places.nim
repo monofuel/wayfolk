@@ -2,7 +2,7 @@
 
 import
   std/[algorithm, math, options, sets, strutils, tables],
-  ../[placement_skills, terrain_skills]
+  ../[crafting_skills, placement_skills, terrain_skills]
 
 type
   ChestCell* = object
@@ -27,6 +27,18 @@ type
     missingTable*: bool
 
 const Directions = [(1, 0), (0, 1), (-1, 0), (0, -1)]
+
+proc requestedChestDeficit*(requested, placed, initial, carried: int): int =
+  ## Acquire the remaining ordinary parts, leaving the actor's baseline intact.
+  max(0, requested - placed - max(0, carried - initial))
+
+proc requestedChestPlacement*(blockName: string, empty: bool, slots, index: int,
+    before, carried: int64): WorkstationPlacement =
+  ## A physical single or joined chest and its ordinary debit confirm one cell.
+  let resultState = workstationPlacement("chest", blockName, before, carried)
+  let expectedSlots = if index mod 2 == 0: 54 else: 27
+  if resultState == wpConfirmed and (not empty or slots != expectedSlots): wpUnknown
+  else: resultState
 
 proc usableFloor(name: string): bool =
   ## The existing layout requires a full block under chest and player cells.
