@@ -907,18 +907,17 @@ function treeHarvest.stands(tree, from)
   return nativeTreeStands(tree,from,site.bounds,site.cells)
 end
 
--- A recipe hand cut must start within supported reach of the whole trunk.
--- Use the shared standing cells to avoid starting a cut that needs excavation
--- or emergency scaffolding partway through.
+function treeHarvest.directStands(tree,target,skipCurrent)
+  return nativeDirectTreeStands(tree,treeHarvest.stands(tree,me),target,skipCurrent and me or nil,EYE_HEIGHT,REACH-.2)
+end
+
+-- Try the surveyed positions that reach the entire trunk before scaffolding.
 function treeHarvest.approachByHand(tree)
-  local function reaches(feet)
-    return nativeWholeTrunkReach(tree,feet,EYE_HEIGHT,REACH-.2)
-  end
-  for _,spot in ipairs(treeHarvest.stands(tree,me)) do
-    if reaches(spot) then
-      if goTo(spot.x,spot.z,.2,600,nil,spot.y) and me.onGround and reaches(me) then return true end
-      break
-    end
+  local deadline=tick+600
+  for _,spot in ipairs(treeHarvest.directStands(tree)) do
+    if tick>=deadline then break end
+    if goTo(spot.x,spot.z,.2,deadline-tick,nil,spot.y) and me.onGround and
+        nativeWholeTrunkReach(tree,me,EYE_HEIGHT,REACH-.2) then return true end
   end
   return false,"there is no reachable supported position to cut the whole trunk by hand"
 end
@@ -2836,33 +2835,31 @@ local function finishRecipeTimber(work,persist,allowHand)
 end
 
 local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
-  local seen,checked={},0
-  for _,b in ipairs(findBlocks('*_log',24) or {}) do
-    local key=b.x..','..b.z
-    if not seen[key] and checked<6 then
-      seen[key]=true;checked=checked+1
-      local visible=true
-      if visibleOnly then
+  for _,column in ipairs(nativeRecipeTimberColumns(findBlocks('*_log',24) or {})) do
+    local candidate=column[1]
+    if visibleOnly then
+      candidate=nil
+      for _,b in ipairs(column) do
         local block=inspectBlock(b.x,b.y,b.z)
-        visible=block and block.visible==true
+        if block and block.visible==true then candidate=b;break end
       end
-      local tree=visible and forestry.inspect(b.x,b.y,b.z,pass)
-      if tree then
-        local logItem=tree.species..'_log'
-        local probe={};for name,n in pairs(available) do probe[name]=n end
-        local potential=visibleOnly and math.min(8,tree.logCount or tree.height*#tree.cells) or 8
-        probe[logItem]=(probe[logItem] or 0)+potential
-        local chain=goalSkills.recipePlan(item,needed,probe)
-        local logs=0
-        for _,step in ipairs(chain or {}) do logs=logs+((step.use or {})[logItem] or 0) end
-        if chain and logs>(available[logItem] or 0) and logs<=8 then
-          local need,sapling=forestry.need(tree)
-          local plain=crafting.plainCount(sapling)
-          -- Existing placement chooses by item. Mixed/custom or reserved
-          -- saplings therefore cannot fund this new prerequisite.
-          if plain and plain==countItem('^'..sapling..'$') and (available[sapling] or 0)>=need then
-            return {pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()},logItem,logs,sapling,need
-          end
+    end
+    local tree=candidate and forestry.inspect(candidate.x,candidate.y,candidate.z,pass)
+    if tree then
+      local logItem=tree.species..'_log'
+      local probe={};for name,n in pairs(available) do probe[name]=n end
+      local potential=visibleOnly and math.min(8,tree.logCount or tree.height*#tree.cells) or 8
+      probe[logItem]=(probe[logItem] or 0)+potential
+      local chain=goalSkills.recipePlan(item,needed,probe)
+      local logs=0
+      for _,step in ipairs(chain or {}) do logs=logs+((step.use or {})[logItem] or 0) end
+      if chain and logs>(available[logItem] or 0) and logs<=8 then
+        local need,sapling=forestry.need(tree)
+        local plain=crafting.plainCount(sapling)
+        -- Existing placement chooses by item. Mixed/custom or reserved
+        -- saplings therefore cannot fund this new prerequisite.
+        if plain and plain==countItem('^'..sapling..'$') and (available[sapling] or 0)>=need then
+          return {pass=pass,x=tree.x,y=tree.y,z=tree.z,origin=goalPoint()},logItem,logs,sapling,need
         end
       end
     end

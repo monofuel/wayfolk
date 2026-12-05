@@ -22,7 +22,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_bench_timber")
 @PrefixGameTestTemplate(false)
 public class BenchTimberTests {
-    private enum Scenario { AXE, ELEVATED, AZALEA, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT }
+    private enum Scenario { AXE, ELEVATED, AZALEA, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT,
+        ALTERNATE_STAND }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_axe")
     public static void privateBenchUsesNaturalTimberAndReplantsAfterReload(GameTestHelper h) {
@@ -42,6 +43,11 @@ public class BenchTimberTests {
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_hand")
     public static void privateBenchUsesBareHandAndReplantsAfterReload(GameTestHelper h) {
         request(h, Scenario.HAND);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_alternate_tree_stand", template = "empty64x16", timeoutTicks = 4200)
+    public static void privateBenchTriesAnAccessibleStandAfterTheNearestOneFails(GameTestHelper h) {
+        request(h, Scenario.ALTERNATE_STAND);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_named_axe")
@@ -76,6 +82,7 @@ public class BenchTimberTests {
         var screenLeaf = azalea ? Blocks.FLOWERING_AZALEA_LEAVES : canopy;
         boolean withAxe = scenario == Scenario.AXE || elevated;
         boolean namedAxe = scenario == Scenario.NAMED_AXE;
+        boolean alternateStand = scenario == Scenario.ALTERNATE_STAND;
         boolean highTrunk = scenario == Scenario.HIGH_TRUNK;
         boolean stay = scenario == Scenario.STAY;
         boolean looseDirt = scenario == Scenario.LOOSE_DIRT;
@@ -87,6 +94,13 @@ public class BenchTimberTests {
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         WayfolkTests.floor(h);
         var root = new BlockPos(11, elevated ? 2 : 1, 7);
+        var enclosed = root.west(2);
+        if (alternateStand) {
+            for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                h.setBlock(enclosed.relative(direction), Blocks.STONE);
+                h.setBlock(enclosed.relative(direction).above(2), Blocks.STONE);
+            }
+        }
         var screen = new BlockPos(9, 3, 7);
         if (elevated) {
             for (int x=9; x<=13; x++) for (int z=5; z<=9; z++) {
@@ -137,6 +151,21 @@ public class BenchTimberTests {
                   return ok
                 end
                 """.formatted(actual.getX(), actual.getY(), actual.getZ());
+        } else if (alternateStand) {
+            var actual = h.absolutePos(enclosed);
+            watchSource = """
+                local observedWalk=goTo
+                goTo=function(x,z,distance,timeout,ground,y,...)
+                  local ok,why=observedWalk(x,z,distance,timeout,ground,y,...)
+                  if x==%d+.5 and y==%d and z==%d+.5 then
+                    memory.set('fixture_unreachable_stand',not ok)
+                  end
+                  if distance==.2 and y and not ok and not memory.get('fixture_first_failed_stand') then
+                    memory.set('fixture_first_failed_stand',{x=x,y=y,z=z})
+                  end
+                  return ok,why
+                end
+                """.formatted(actual.getX(), actual.getY(), actual.getZ());
         }
         final Container sealedStock = unreachable;
         var named = new ItemStack(Items.OAK_LOG, 2);
@@ -151,9 +180,11 @@ public class BenchTimberTests {
             case PILLAR -> "PillarBench";
             case STAY -> "PillarStay";
             case LOOSE_DIRT -> "PillarLoose";
+            case ALTERNATE_STAND -> "AlternateStance";
         }, new BlockPos(6, 1, 11));
         var actor = owner.getUUID().toString();
-        String message = "Make one crafting bench and put it in shared storage.";
+        String message = alternateStand ? "Make one crafting bench and put it in Drop Off."
+            : "Make one crafting bench and put it in shared storage.";
         // Hold the last crown cuts until the real reload commits. A faster
         // tick rate otherwise lets the bot finish cutting while IO prepares
         // the replacement library, before the test has inspected its snapshot.
@@ -171,7 +202,8 @@ public class BenchTimberTests {
               return actualMineAt(x,y,z,timeout,block,...)
             end
             """.formatted(h.absolutePos(root).getY()+6) : "";
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
+        String destination = alternateStand ? "\nfixture_destination='Drop Off'\n" : "";
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + destination + """
             survival.poll=function() end
             local normalUpdate=update
             local nextAction
@@ -186,6 +218,7 @@ public class BenchTimberTests {
                 local turn=nextAction
                 nextAction=nil
                 local args=turn.action=='stay' and {} or {items={{item='crafting_table',count=1}}}
+                if turn.action=='craft_items' and fixture_destination then args.name=fixture_destination end
                 on_agent_action(turn.key,turn.action,args)
                 on_agent_reply(turn.key,{text=''})
               end
@@ -193,6 +226,16 @@ public class BenchTimberTests {
             end
             """ + reloadBarrier + watchSource);
         var folk = Folks.get(name);
+        if (alternateStand) {
+            BlockPos low = h.absolutePos(root);
+            BlockPos raised = h.absolutePos(root.above());
+            var lowRay = h.getLevel().clip(new ClipContext(folk.getEyePosition(), Vec3.atCenterOf(low),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, folk));
+            var raisedRay = h.getLevel().clip(new ClipContext(folk.getEyePosition(), Vec3.atCenterOf(raised),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, folk));
+            h.assertTrue(!lowRay.getBlockPos().equals(low) && raisedRay.getBlockPos().equals(raised),
+                "the starting view should obscure the lowest oak block while showing the one above it");
+        }
         if (elevated) {
             Vec3 top = Vec3.atCenterOf(h.absolutePos(root.above(2)));
             var firstHit = h.getLevel().clip(new ClipContext(folk.getEyePosition(), top,
@@ -251,12 +294,15 @@ public class BenchTimberTests {
             }
             var phase = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
             if (phase.equals("blocked")) {
-                var reason=WayfolkTests.lua(name, "return memory.get('requests')[2].outputs[1].preparationBlocker");
+                var reason=WayfolkTests.lua(name,
+                    "local r=memory.get('requests')[2]; return r.outputs[1].preparationBlocker or r.notice or r.error");
                 if (!highTrunk && !looseDirt) {
                     int actualDrops = h.getLevel().getEntitiesOfClass(ItemEntity.class,
                         folk.getBoundingBox().inflate(16), ItemEntity::isAlive).size();
                     h.fail("private bench blocked: " + reason + "; trunk intact=" + h.getBlockState(root).is(Blocks.OAK_LOG)
-                        + "; actual nearby loose items=" + actualDrops);
+                        + "; actual nearby loose items=" + actualDrops
+                        + (alternateStand ? "; enclosed stand unreachable=" + WayfolkTests.lua(name,
+                            "return memory.get('fixture_unreachable_stand')") : ""));
                 }
                 String expected = looseDirt ? "loose dirt near the proposed cut cannot be distinguished from borrowed soil"
                     : "no reachable dry natural soil column has room for a bounded dirt pillar beside this tree";
@@ -368,6 +414,19 @@ public class BenchTimberTests {
                 server.getPlayerList().remove(reloadVisitor[0]);
             }
             h.assertBlockPresent(Blocks.OAK_SAPLING, root);
+            if (alternateStand) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name, "return memory.get('fixture_unreachable_stand')")),
+                    "the physically enclosed closer stand was never attempted and refused; first failed: "
+                        + WayfolkTests.lua(name, """
+                            local s=memory.get('fixture_first_failed_stand')
+                            return s and (s.x..','..s.y..','..s.z)
+                            """));
+                for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
+                    h.assertBlockPresent(Blocks.STONE, enclosed.relative(direction));
+                    h.assertBlockPresent(Blocks.STONE, enclosed.relative(direction).above(2));
+                }
+                h.assertBlockPresent(Blocks.AIR, enclosed);
+            }
             if (elevated) {
                 h.assertTrue(reachedHigherGround[0], "the bot never reached the raised approach");
                 h.assertTrue(h.getBlockState(screen).is(screenLeaf) || h.getBlockState(screen).isAir(),

@@ -797,18 +797,32 @@ proc luaWholeTrunkReach(L: PState): cint {.cdecl.} =
   L.pushbool(wholeTrunkReach(L.readCrown(1), L.feetAt(2), L.toNumber(3), L.toNumber(4)))
   1
 
+proc readTreeStands(L: PState, index: cint): seq[TreeStand] =
+  ## Read the ordered standing positions returned by a real terrain survey.
+  var row = 1
+  while L.geti(index, row) == TTABLE:
+    let feet = L.feetAt(-1)
+    result.add TreeStand(x: feet.x, y: feet.y.int, z: feet.z, score: L.numberField(-1, "score"))
+    L.pop()
+    inc row
+  L.pop()
+
+proc luaDirectTreeStands(L: PState): cint {.cdecl.} =
+  ## Return each candidate that reaches the requested log or complete trunk.
+  let
+    target = if L.kind(3) == TTABLE: some(L.cellAt(3)) else: none(TreeCell)
+    skip = if L.kind(4) == TTABLE: some(L.feetAt(4)) else: none(Feet)
+    choices = directTreeStands(L.readCrown(1), L.readTreeStands(2), target, skip,
+      L.toNumber(5), L.toNumber(6))
+  L.createtable(choices.len.cint, 0)
+  for index, choice in choices:
+    L.pushStand(choice)
+    L.seti(-2, index + 1)
+  1
+
 proc luaScaffoldStands(L: PState): cint {.cdecl.} =
   ## Rank only the previously observed standing positions for this tree.
-  var stands: seq[TreeStand]
-  var index = 1
-  while L.geti(2, index) != TNIL:
-    let table = L.absIndex(-1)
-    let feet = L.feetAt(table)
-    stands.add TreeStand(x: feet.x, y: feet.y.int, z: feet.z, score: L.numberField(table, "score"))
-    L.pop()
-    inc index
-  L.pop()
-  let choices = scaffoldStands(L.readCrown(1), stands, L.toNumber(3), L.toNumber(4), L.toInt(5).int)
+  let choices = scaffoldStands(L.readCrown(1), L.readTreeStands(2), L.toNumber(3), L.toNumber(4), L.toInt(5).int)
   L.createtable(choices.len.cint, 0)
   for index, choice in choices:
     L.createtable(0, 2)
@@ -892,6 +906,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeTreeStands", luaTreeStands)
   L.register("nativeWholeTrunkReach", luaWholeTrunkReach)
+  L.register("nativeDirectTreeStands", luaDirectTreeStands)
   L.register("nativeScaffoldStands", luaScaffoldStands)
   L.register("nativeScaffoldSoil", luaScaffoldSoil)
   L.register("nativeClearScaffoldShaft", luaClearScaffoldShaft)

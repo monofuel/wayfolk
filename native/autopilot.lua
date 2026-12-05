@@ -134,13 +134,11 @@ local function approachTree(tree)
   end
   local lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
   if lift==0 and me.onGround then return 0 end
-  local tried=0
-  for _,spot in ipairs(treeHarvest.stands(tree,me)) do
-    if treeHarvest.lift(tree,spot,tree.top,0)==0 and (spot.x-me.x)^2+(spot.y-me.y)^2+(spot.z-me.z)^2>.0625 then
-      tried=tried+1
-      if goTo(spot.x,spot.z,.24,120,nil,spot.y) and me.onGround and treeHarvest.lift(tree,me,tree.top,0)==0 then return 0 end
-      if tried==4 then break end
-    end
+  local deadline=tick+480
+  for _,spot in ipairs(treeHarvest.directStands(tree,{x=tree.x,y=tree.top,z=tree.z},true)) do
+    if tick>=deadline then break end
+    if goTo(spot.x,spot.z,.24,math.min(120,deadline-tick),nil,spot.y) and
+        me.onGround and treeHarvest.lift(tree,me,tree.top,0)==0 then return 0 end
   end
   lift=distanceTo(x,z)<=2 and treeHarvest.lift(tree,me,tree.top,MAX_TREE_LIFT)
   if lift and lift>0 and treeClimbRoom(tree,lift) then return lift end
@@ -505,13 +503,12 @@ local function gather(r,step)
       selectSlot(slot);waitTicks(1)
       local hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen)
       if not hit and lift==0 and me.look then
-        local tried=0
-        for _,spot in ipairs(treeHarvest.stands(target,me)) do
-          if treeHarvest.lift(chosen,spot,chosen.y,0)==0 and
-              (spot.x-me.x)^2+(spot.y-me.y)^2+(spot.z-me.z)^2>.0625 then
-            tried=tried+1
-            if goTo(spot.x,spot.z,.24,120,nil,spot.y) then hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen) end
-            if hit or tried==3 then break end
+        local deadline=tick+360
+        for _,spot in ipairs(treeHarvest.directStands(target,chosen,true)) do
+          if tick>=deadline then break end
+          if goTo(spot.x,spot.z,.24,math.min(120,deadline-tick),nil,spot.y) then
+            hit,aim,reason=treeHarvest.cutRay(target,step.item,chosen)
+            if hit then break end
           end
         end
       end

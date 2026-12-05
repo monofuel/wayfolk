@@ -34,6 +34,10 @@ proc luaWoodSearchColumns(L: PState): cint {.cdecl.} =
     L.toString(5), L.toInt(6).int))
   1
 
+proc luaRecipeTimberColumns(L: PState): cint {.cdecl.} =
+  L.pushRecord(recipeTimberColumns(L.observedLogs(1)))
+  1
+
 proc luaWoodSearchViewpoint(L: PState): cint {.cdecl.} =
   proc position(index: cint): WoodViewpoint =
     WoodViewpoint(x: L.numberField(index, "x"), z: L.numberField(index, "z"))
@@ -69,6 +73,7 @@ proc luaNearbyTreeFoliage(L: PState): cint {.cdecl.} =
 proc registerWoodSearch*(L: PState) =
   ## Use live route and collection adapters for the returned actions.
   L.register("nativeWoodSearchColumns", luaWoodSearchColumns)
+  L.register("nativeRecipeTimberColumns", luaRecipeTimberColumns)
   L.register("nativeWoodSearchViewpoint", luaWoodSearchViewpoint)
   L.register("nativeWoodTripDeficit", luaWoodTripDeficit)
   L.register("nativeWoodPass", luaWoodPass)

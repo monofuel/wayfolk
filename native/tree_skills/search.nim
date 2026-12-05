@@ -36,6 +36,16 @@ proc woodColumns(logs: openArray[TreeCell]; lowest: bool): OrderedTable[string, 
     if key notin result or (lowest and cell.y < result[key].y):
       result[key] = cell
 
+proc recipeTimberColumns*(logs: openArray[TreeCell]): seq[seq[TreeCell]] =
+  ## A nearer hidden log must not exclude another observed log of that trunk.
+  var columns: OrderedTable[string, seq[TreeCell]]
+  for log in logs:
+    let key = log.woodColumnKey()
+    if key notin columns and columns.len == 6: continue
+    columns.mgetOrPut(key, @[]).add log
+  for column in columns.values:
+    result.add column
+
 proc woodSearchColumns*(logs: openArray[TreeCell]; skipped: Table[string, int];
     regrowth: Table[string, string]; unsupplied: HashSet[string]; pass: string;
     tick: int): seq[WoodSearchColumn] =

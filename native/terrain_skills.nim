@@ -132,6 +132,26 @@ proc wholeTrunkReach*(tree: TreeCrown, feet: Feet, eyeHeight, reach: float): boo
       if dx * dx + dy * dy + dz * dz > reach * reach: return false
   true
 
+proc directTreeStands*(tree: TreeCrown, stands: openArray[TreeStand], target: Option[TreeCell],
+    skip: Option[Feet], eyeHeight, reach: float): seq[TreeStand] =
+  ## Preserve the surveyed order and use the reach of the cut being planned.
+  for stand in stands:
+    let feet = Feet(x: stand.x, y: stand.y.float, z: stand.z)
+    if skip.isSome:
+      let origin = skip.get()
+      let
+        dx = feet.x - origin.x
+        dy = feet.y - origin.y
+        dz = feet.z - origin.z
+      if dx * dx + dy * dy + dz * dz <= 0.0625: continue
+    if target.isSome:
+      let cell = target.get()
+      if treeLift(cell.x, cell.y, cell.z, feet.x, feet.y, feet.z, eyeHeight, reach, 0).isNone:
+        continue
+    elif not wholeTrunkReach(tree, feet, eyeHeight, reach):
+      continue
+    result.add stand
+
 proc scaffoldStands*(tree: TreeCrown, stands: openArray[TreeStand],
     eyeHeight, reach: float, maximumLift: int): seq[ScaffoldStand] =
   ## Prefer the smallest lift that reaches all selected columns, then the nearest stance.

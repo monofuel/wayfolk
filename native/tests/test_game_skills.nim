@@ -176,6 +176,8 @@ local observedLogs={{x=4,y=70,z=8},{x=4,y=67,z=8},{x=5,y=67,z=8},
   {x=6,y=67,z=8},{x=7,y=67,z=8},{x=8,y=67,z=8}}
 local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'},{['7,8']=true},'pass',100)
 assert(#columns==2 and columns[1].cell.y==67 and columns[2].key=='8,8')
+local timberColumns=nativeRecipeTimberColumns(observedLogs)
+assert(#timberColumns==5 and #timberColumns[1]==2 and timberColumns[1][1].y==70 and timberColumns[1][2].y==67)
 local clientColumns=nativeClientTreeColumns(observedLogs,{['5,8']=true},{x=4,y=64,z=8},3,8)
 assert(#clientColumns==3 and clientColumns[1].cell.y==70 and clientColumns[2].key=='6,8')
 clientColumns=nativeClientTreeColumns(observedLogs,{},{x=4,y=64,z=8},1,4)
@@ -366,6 +368,10 @@ assert(math.type(stands[1].y) == 'integer')
 local short = {x=9,y=64,z=9,top=67,cells=roots}
 assert(nativeWholeTrunkReach(short,{x=9.5,y=64,z=11.5},1.62,4.3))
 assert(not nativeWholeTrunkReach(tree,{x=9.5,y=64,z=11.5},1.62,4.3))
+local direct = nativeDirectTreeStands(short,stands,nil,nil,1.62,4.3)
+assert(#direct==2 and direct[1].score==0 and direct[2].score==2)
+local other = nativeDirectTreeStands(short,stands,{x=9,y=67,z=9},stands[1],1.62,4.3)
+assert(#other==1 and other[1].x==8.5 and math.type(other[1].y)=='integer')
 local lifts = nativeScaffoldStands(tree,stands,1.62,4.3,4)
 assert(#lifts == 2 and lifts[1].lift < lifts[2].lift and lifts[1].stand.score == 2)
 local shaft = {8,64,10,10,68,12}
