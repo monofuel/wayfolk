@@ -2656,7 +2656,7 @@ function goalSkills.recipePlan(item,needed,available)
   if not observed then return nil,nil,why end
   local plan,why,permanent=crafting.choose(observed,needed,available,item,#candidates>0)
   if not plan then return nil,nil,why,permanent end
-  local steps,after=crafting.chain(plan,available,candidates,item)
+  local steps,after=crafting.chain(plan,available,candidates,item,nil,nil,nil,nil,observed,needed)
   return steps,after,not steps and 'missing ingredients for '..crafting.label(item) or nil,false,plan
 end
 

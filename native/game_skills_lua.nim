@@ -451,21 +451,28 @@ proc luaCraftChain(L: PState): cint {.cdecl.} =
   let recipe = L.readRecipe(-1)
   L.pop()
   let budget = L.toInt(10).int
+  let alternatives = L.readRecipeObservation(11)
   let decision = if L.boolField(1, "incomplete"):
     ChainPass(remaining: max(0, budget - 1))
   else:
     let needed = L.intField(1, "batches").get(0) * L.intField(1, "output_count").get(0)
     planChain(recipe, needed, L.toString(4), L.readProbeItems(3), L.itemCounts(2), catalog,
-      L.toBool(5), L.toInt(6).int, budget, L.toInt(8).int, visiting)
+      L.toBool(5), L.toInt(6).int, budget, L.toInt(8).int, visiting,
+      RootRecipeChoices(requested: L.toInt(12).int, alternatives: alternatives.recipes))
   if decision.chain.isSome:
     let chain = decision.chain.get()
     L.createtable(chain.steps.len.cint, 0)
     for stepIndex, step in chain.steps:
       if step.plan.isSome:
         L.pushCraftPlan(step.plan.get())
-        if step.source.item == "":
+        if step.source.item == "" and step.recipeIndex == 0:
           discard L.getfield(1, "source")
           L.setfield(-2, "source")
+        elif step.source.item == "":
+          discard L.getfield(11, "recipes")
+          discard L.geti(-1, step.recipeIndex)
+          L.setfield(-3, "source")
+          L.pop()
         else:
           discard L.geti(7, ordinals[step.source])
           discard L.getfield(-1, "observed")

@@ -18,6 +18,51 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_craft_delivery")
 @PrefixGameTestTemplate(false)
 public class CraftDeliveryTests {
+    @GameTest(template = "empty16", timeoutTicks = 2600, batch = "craft_sticks_from_logs")
+    public static void privateCraftMakesSticksFromUnlabeledLogs(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        WayfolkTests.floor(h);
+        var source = new BlockPos(10, 1, 5);
+        var destination = new BlockPos(6, 1, 11);
+        h.setBlock(source, Blocks.CHEST);
+        h.setBlock(destination, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, destination, "Stick Order");
+        var stock = (Container) h.getBlockEntity(source);
+        var marked = new ItemStack(Items.OAK_LOG, 3);
+        marked.setHoverName(Component.literal("Keep these logs"));
+        stock.setItem(0, marked.copy());
+        stock.setItem(1, new ItemStack(Items.OAK_LOG, 2));
+        var owner = NewOwnerWoodTests.player(h, "StickChainCheck", new BlockPos(11, 1, 12));
+        var actor = owner.getUUID().toString();
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 5), OrdinaryCraftSupplyTests.requestPolicy(
+            "craft_items", "{items={{item='stick',count=8}},name='Stick Order'}"));
+        h.runAfterDelay(3, () -> {
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(),
+                "Make eight sticks and put them into Stick Order.", actor);
+        });
+        h.succeedWhen(() -> {
+            var state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status or 'none'");
+            if (state.equals("blocked")) h.fail(WayfolkTests.lua(name, "memory.get('requests')[1].error"));
+            h.assertTrue(state.equals("done"), "the original request has not finished");
+            h.assertTrue(ItemStack.matches(stock.getItem(0), marked)
+                && ItemStack.matches(stock.getItem(1), new ItemStack(Items.OAK_LOG))
+                && WayfolkTests.stored(h, destination, Items.STICK) == 8
+                && WayfolkTests.stored(h, source, Items.STICK) == 0
+                && WayfolkTests.count(name, Items.STICK) == 0, "the exact ingredient and output stacks did not reconcile");
+            HarvestDepositTests.assertOrdinaryStorage(h, (Container) h.getBlockEntity(destination), "stocked a custom stick");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local r=memory.get('requests')[1]
+                return r.actor=='%s' and r.recipient=='%s' and r.outputs[1].count==8 and r.outputs[1].delivered==8
+                  and memory.get('__transfer')==nil
+                """.formatted(actor, actor))), "private receipt or custody did not follow the original request");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 2600, batch = "craft_workshop_station")
     public static void privateCraftRestoresTheOrdinaryWorkshopTable(GameTestHelper h) {
         var server = h.getLevel().getServer();

@@ -22,6 +22,9 @@ type
     chain*: Option[CraftChain]
     nextObservation*: Option[RecipeProbe]
     remaining*: int
+  RootRecipeChoices* = object
+    requested*: int
+    alternatives*: seq[CraftRecipe]
   ChainSearch = object
     catalog: Table[RecipeProbe, RecipeObservation]
     gatherStone: bool
@@ -128,11 +131,20 @@ proc tryRecipe(search: var ChainSearch, recipe: CraftRecipe, item: string, neede
 
 proc planChain*(recipe: CraftRecipe, needed: int, item: string, candidates: seq[string],
     inventory: Table[string, int], catalog: Table[RecipeProbe, RecipeObservation], gatherStone: bool,
-    maximumCandidates, remaining, depth: int, visiting: HashSet[string]): ChainPass =
+    maximumCandidates, remaining, depth: int, visiting: HashSet[string], choices = RootRecipeChoices()): ChainPass =
   ## Re-run read-only decisions as observations arrive without consuming the branch budget twice.
   var search = ChainSearch(catalog: catalog, gatherStone: gatherStone, maximumCandidates: maximumCandidates,
     remaining: remaining, visiting: visiting)
   let root: RecipeProbe = ("", @[])
   result.chain = search.tryRecipe(recipe, item, needed, inventory, candidates, depth, root, 0)
+  if result.chain.isNone and search.nextObservation.isNone:
+    for index, alternative in choices.alternatives:
+      if search.remaining <= 0: break
+      if alternative.id == recipe.id: continue
+      let plan = planCraft(alternative, choices.requested, inventory, item, true)
+      if plan.isNone: continue
+      result.chain = search.tryRecipe(alternative, item, plan.get().batches * plan.get().output_count,
+        inventory, candidates, depth, root, index + 1)
+      if result.chain.isSome or search.nextObservation.isSome: break
   result.remaining = search.remaining
   result.nextObservation = search.nextObservation

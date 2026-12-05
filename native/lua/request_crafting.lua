@@ -1,3 +1,19 @@
+-- Yielding: collect only the recipe observations requested by the shared planner.
+function crafting.chain(plan,available,candidates,item,depth,visiting,search,fieldStone,alternatives,needed)
+  search=search or {remaining=crafting.maxPlanBranches}
+  local observations={}
+  while true do
+    local gather=fieldStone or not not (gatherCobblestone and bestTool("pickaxe") and memory.get("house"))
+    local steps,remainingStock,remaining,itemQuery,probes=nativeCraftChain(plan,available,candidates,item,
+      gather,crafting.maxCandidates,observations,depth or 0,visiting,search.remaining,alternatives,needed)
+    if not itemQuery then
+      search.remaining=remaining
+      return steps,remainingStock
+    end
+    observations[#observations+1]={item=itemQuery,candidates=probes,observed=lookupRecipe(itemQuery,probes)}
+  end
+end
+
 -- Yielding: chooses a satisfiable plan for `needed` more of one output, or
 -- records why it cannot be crafted now.
 local function planCraft(request,output,needed,supplies,attempt,ops)
@@ -73,20 +89,8 @@ local function planCraft(request,output,needed,supplies,attempt,ops)
     output.notice=notices[output.blocked] or output.blocked
     return nil
   elseif recipeStep=="prepareIngredients" then
-    -- An unavailable first recipe (for example bamboo sticks) must not hide
-    -- a satisfiable alternative's ordinary prerequisites. All alternatives
-    -- share the existing bounded search allowance.
     local search={remaining=crafting.maxPlanBranches}
-    local chain=crafting.chain(plan,available,candidates,output.item,nil,nil,search,fieldStone)
-    if not chain then
-      for _,recipe in ipairs(observation.recipes or {}) do
-        if recipe.id~=plan.recipe then
-          local alternative=crafting.plan(recipe,needed,available,true,output.item)
-          local steps=alternative and crafting.chain(alternative,available,candidates,output.item,nil,nil,search,fieldStone)
-          if steps then plan,chain=alternative,steps;break end
-        end
-      end
-    end
+    local chain=crafting.chain(plan,available,candidates,output.item,nil,nil,search,fieldStone,observation,needed)
     if not chain and search.remaining<=0 then
       output.blocked="prerequisite planning limit reached"
       output.notice="I couldn't finish checking the available recipes"
