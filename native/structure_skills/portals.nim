@@ -34,6 +34,7 @@ type
   PortalConstruction* = object
     bounds*: PortalFootprint
     frame*: seq[PortalPoint]
+    opening*: PortalFrame
     approach*, aim*: PortalPose
     ignition*: PortalPoint
 
@@ -63,6 +64,7 @@ proc constructionOpening(bottom: TerrainCell): PortalFrame =
 proc portalConstruction*(bottom: TerrainCell): PortalConstruction =
   ## Derive the confirmed frame, exact survey, approach, and ignition ray together.
   let frame = bottom.constructionOpening
+  result.opening = frame
   result.bounds = PortalFootprint(x0: bottom.x, y0: bottom.y, z0: bottom.z,
     x1: bottom.x + 3, y1: bottom.y + 4, z1: bottom.z)
   for v in -1..3:

@@ -4,7 +4,7 @@ import
   std/[options, sets],
   ../[crafting_skills, lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
-  ./portals
+  ./[portal_trip, portals]
 
 proc portalCell(L: PState, index: cint): TerrainCell =
   ## Decode the three exact block coordinates.
@@ -142,6 +142,27 @@ proc luaPortalExits(L: PState): cint {.cdecl.} =
   L.pushRecord(portalExits(L.readFrame(1), L.readBox(2, 3)))
   1
 
+proc luaPortalTripAdvance(L: PState): cint {.cdecl.} =
+  ## Check the phase using the observed crossing or supported exit result.
+  let remaining = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushRecord(portalTripAdvance(L.toString(1), L.toString(2), remaining))
+  1
+
+proc luaPortalOutsideWait(L: PState): cint {.cdecl.} =
+  ## Return a durable wait slice and the resulting remaining ticks.
+  L.pushRecord(portalOutsideWait(L.toString(1), L.toBool(2), L.toInt(3, -1).int))
+  1
+
+proc portalPose(L: PState, index: cint): PortalPose =
+  ## Read an actor pose or a previously recorded departure coordinate.
+  PortalPose(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
+
+proc luaPortalReached(L: PState): cint {.cdecl.} =
+  ## Check the last grounded position against the exact destination tolerance.
+  L.pushbool(portalReached(L.portalPose(1), L.portalPose(2), L.boolField(1, "onGround"),
+    L.toNumber(3), L.toNumber(4)))
+  1
+
 proc registerPortals*(L: PState) =
   ## Expose portal decisions without performing movement or world mutations.
   L.register("nativePortalCover", luaPortalCover)
@@ -159,3 +180,6 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalFrameIssue", luaPortalFrameIssue)
   L.register("nativeArrivalPortal", luaArrivalPortal)
   L.register("nativePortalExits", luaPortalExits)
+  L.register("nativePortalTripAdvance", luaPortalTripAdvance)
+  L.register("nativePortalOutsideWait", luaPortalOutsideWait)
+  L.register("nativePortalReached", luaPortalReached)
