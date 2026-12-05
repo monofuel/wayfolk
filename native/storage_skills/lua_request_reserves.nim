@@ -86,19 +86,18 @@ proc readStockReceipt(L: PState; request: cint; item: cstring; includeFood: bool
     result.outputs = L.readOutputs(request, item)
   of other: discard
 
-proc luaRequestStockOutstanding(L: PState): cint {.cdecl.} =
-  ## Keep both the enclosing request and the already-owned tool exception.
+type StockRead = enum requestStock, loanOnly
+
+proc stockOutstanding(L: PState; mode: StockRead): int =
   let
     item = L.toString(2)
     carried = L.toInt(3).int
     ingredients = L.toBool(4)
     hasExceptRequest = L.gettop() >= 5 and L.kind(5) != TNIL
     exceptTool = L.toString(6)
-    # The previous Lua bundle counts these loans itself during a paired hot reload.
+    # The previous Lua bundle reads these loans separately during a paired hot reload.
     includeFood = L.toBool(7)
-  var
-    index = 1
-    amount = 0
+  var index = 1
   while L.geti(1, index) == TTABLE:
     let row = L.absIndex(-1)
     discard L.getfield(row, "id")
@@ -107,14 +106,27 @@ proc luaRequestStockOutstanding(L: PState): cint {.cdecl.} =
     let toolOwner = "request:" & ownerId
     L.pop()
     if not excluded:
-      let receipt = L.readStockReceipt(row, item.cstring, includeFood)
-      amount += outstandingStock(receipt, item, carried, ingredients, exceptTool == toolOwner)
+      case mode
+      of requestStock:
+        let receipt = L.readStockReceipt(row, item.cstring, includeFood)
+        result += outstandingStock(receipt, item, carried, ingredients, exceptTool == toolOwner)
+      of loanOnly:
+        result += L.foodLoanCount(row, item.cstring)
     L.pop()
     inc index
   L.pop()
-  L.pushinteger(amount)
+
+proc luaRequestStockOutstanding(L: PState): cint {.cdecl.} =
+  ## Keep both the enclosing request and the already-owned tool exception.
+  L.pushinteger(L.stockOutstanding(requestStock))
+  1
+
+proc luaFoodLoanOutstanding(L: PState): cint {.cdecl.} =
+  ## Support the previous Lua bundle's separate food read during hot reload.
+  L.pushinteger(L.stockOutstanding(loanOnly))
   1
 
 proc registerRequestReserves*(L: PState) =
   ## Supply the request-held quantity to every ordinary material caller.
   L.register("nativeRequestStockOutstanding", luaRequestStockOutstanding)
+  L.register("nativeFoodLoanOutstanding", luaFoodLoanOutstanding)

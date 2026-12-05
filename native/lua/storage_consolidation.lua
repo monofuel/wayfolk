@@ -20,6 +20,11 @@ do
     memory.set("requests",requests)
   end
 
+  -- The previous live skills bundle calls this adapter until its reload commits.
+  function storage.foodCustody(item,exceptRequest,observed)
+    return nativeFoodLoanOutstanding(goalSkills.reserveState("requests",observed) or {},item,0,false,exceptRequest)
+  end
+
   local function chestSlots(p,seen)
     local v,why=seen
     if not v then v,why=inspectBlock(p.x,p.y,p.z,p.storageId) end

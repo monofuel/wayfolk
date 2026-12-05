@@ -148,6 +148,8 @@ doAssert lua("""
     and storage.requestedOutstanding('bread',true,1,nil,observed)==0
     and storage.requestedOutstanding('bread',true,'1',nil,observed)==12
     and storage.requestedOutstanding('wheat',true,nil,nil,observed)==0
+    and storage.foodCustody('bread',nil,observed)==12
+    and storage.foodCustody('bread',1,observed)==0
     and nativeRequestStockOutstanding(requests,'bread',12,true,nil,nil)==0
   requests[1].status='working'
   memory.set('requests',requests)
