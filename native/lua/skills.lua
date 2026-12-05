@@ -952,10 +952,12 @@ function tools.carriedCondition(stack)
   return tools.condition(tools.carried(stack))
 end
 
-function tools.slotObservations()
+function tools.slotObservations(item)
   local observed={}
-  for i,stack in ipairs(inventory) do
-    observed[i]={item=stack.item,slot=stack.slot,metadata=tools.carried(stack)}
+  for _,stack in ipairs(inventory) do
+    if not item or stack.item==item then
+      observed[#observed+1]={item=stack.item,slot=stack.slot,count=stack.count,metadata=tools.carried(stack)}
+    end
   end
   return observed
 end
@@ -2507,21 +2509,22 @@ end
 
 function crafting.requestBudget(request,output,supplies,toolFloor)
   if not tools.observe() then return nil end
-  local names,available={},{}
-  for _,stack in ipairs(inventory) do names[stack.item]=true end
+  local own=nativeCarriedStock(tools.slotObservations())
+  local names,stocks={},{}
+  for item in pairs(own.counts) do names[item]=true end
   for item in pairs(supplies) do names[item]=true end
   if output then names[output.item]=nil end
+  local mode=nativeRecipeReserveMode(request.kind,not not toolFloor)
   for item in pairs(names) do
-    local carried=crafting.plainCount(item)
-    if carried==nil then return nil end
-    local stored=(supplies[item] or {}).count or 0
-    if toolFloor then available[item]=math.max(0,carried+stored-toolFloor(item))
-    elseif request.kind=='pasture' or request.kind=='craft' or request.kind=='portal' then
-      local reserve=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
-      available[item]=math.max(0,carried+stored-reserve)
-    else available[item]=math.max(0,carried-storage.reserved(item))+stored end
+    if own.unverified[item] then return nil end
+    local retained
+    if mode=="reserveTool" then retained=toolFloor(item)
+    elseif mode=="reserveCombined" then
+      retained=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
+    else retained=storage.reserved(item) end
+    stocks[item]={carried=own.counts[item] or 0,stored=(supplies[item] or {}).count or 0,retained=retained}
   end
-  return available,names
+  return nativeRecipeStockBudget(stocks,mode),names
 end
 
 function goalSkills.prepareRequestStation(request,output,plan,supplies,available,persist,walkFailed,toolFloor,unavailableSources)
@@ -4301,15 +4304,9 @@ end
 -- Count plain carried loot using inspected metadata. Unknown metadata remains
 -- unknown instead of being attributed to the new mining receipt.
 function mining.plainCount(item)
-  local total=0
-  for _,stack in ipairs(inventory) do
-    if stack.item==item then
-      local meta=tools.carried(stack)
-      if not meta or type(meta.custom)~="boolean" then return nil end
-      if not meta.custom then total=total+stack.count end
-    end
-  end
-  return total
+  local own=nativeCarriedStock(tools.slotObservations(item))
+  if own.unverified[item] then return nil end
+  return own.counts[item] or 0
 end
 
 -- Yielding: a broken bottom ore can leave its drop beneath a one-block

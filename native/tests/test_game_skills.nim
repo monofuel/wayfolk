@@ -607,6 +607,18 @@ assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,cus
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)
 assert(nativeEmptyHotbarSlot({{item='oak_log'}}) == nil)
 do
+  local own=nativeCarriedStock({
+    {item='iron_ingot',count=2,metadata={custom=false}},
+    {item='iron_ingot',count=4,metadata={custom=true}},
+    {item='oak_planks',count=8}})
+  assert(own.counts.iron_ingot==2 and not own.unverified.iron_ingot)
+  assert(own.counts.oak_planks==0 and own.unverified.oak_planks)
+  local source={iron_ingot={carried=2,stored=7,retained=4}}
+  assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('craft',false)).iron_ingot==5)
+  assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('other',false)).iron_ingot==7)
+  assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('other',true)).iron_ingot==5)
+end
+do
   local rows={
     {id=1,kind='craft',status='working',toolPreparation={reserve={iron_ingot=4}},
       outputs={{item='iron_ingot',count=5,delivered=2},{item='lever',count=1,ingredientReserve={iron_ingot=1}},

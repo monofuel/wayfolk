@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values],
-  ./[drop_off, lua_request_reserves, supply, transfer_recovery]
+  ./[drop_off, lua_recipe_budget, lua_request_reserves, supply, transfer_recovery]
 
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   var previous: MaterialSupply
@@ -102,6 +102,7 @@ proc luaRecoveryContainer(L: PState): cint {.cdecl.} =
 
 proc registerSupply*(L: PState) =
   L.registerRequestReserves()
+  L.registerRecipeBudget()
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
   L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
