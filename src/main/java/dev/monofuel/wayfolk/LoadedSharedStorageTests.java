@@ -176,7 +176,13 @@ public class LoadedSharedStorageTests {
     public static void acceptedFoodJobWalksAndVerifiesAnExactMerge(GameTestHelper h) {
         if (!(h.getLevel().getServer() instanceof GameTestServer))
             throw new IllegalStateException("isolated world only");
-        for (int x = 0; x < 20; x++) for (int z = 0; z < 12; z++) h.setBlock(x, 0, z, Blocks.STONE);
+        for (int x = 0; x < 20; x++) for (int z = 0; z < 12; z++) {
+            h.setBlock(x, 0, z, Blocks.STONE);
+            for (int y = 1; y <= 12; y++) {
+                boolean boundary = x == 0 || x == 19 || z == 0 || z == 11 || y == 12;
+                h.setBlock(x, y, z, boundary ? Blocks.GLASS : Blocks.AIR);
+            }
+        }
         BlockPos source = new BlockPos(3, 1, 4), target = new BlockPos(13, 1, 4);
         BlockPos neighbor = new BlockPos(16, 1, 4), distant = new BlockPos(40, 1, 4);
         for (BlockPos p : new BlockPos[]{source, target, neighbor, distant}) h.setBlock(p, Blocks.CHEST);
@@ -184,6 +190,7 @@ public class LoadedSharedStorageTests {
         Container to = (Container) h.getBlockEntity(target);
         Container neighboringChest = (Container) h.getBlockEntity(neighbor);
         from.setItem(0, new ItemStack(Items.BREAD, 12));
+        from.setItem(1, new ItemStack(Items.BREAD, 2));
         to.setItem(3, new ItemStack(Items.BREAD, 40));
         ItemStack custom = new ItemStack(Items.BREAD, 3);
         custom.setHoverName(Component.literal("Keep this bread"));
@@ -198,6 +205,7 @@ public class LoadedSharedStorageTests {
         folk.setPos(start.x, start.y, start.z);
         long[] readToken = {0};
         boolean[] queued = {false};
+        int[] carriedGeneration = {-1};
         String a = luaPos(h, source), b = luaPos(h, target);
         h.runAfterDelay(3, () -> {
             readToken[0] = dev.monofuel.wayfolk.nim.Wayfolk.devInspect(name, "inspect_storage",
@@ -209,7 +217,7 @@ public class LoadedSharedStorageTests {
             if (raw.isEmpty()) return;
             JsonObject observed = JsonParser.parseString(raw).getAsJsonObject();
             h.assertTrue(observed.get("complete").getAsBoolean()
-                && observed.getAsJsonObject("counts").get("bread").getAsInt() == 67,
+                && observed.getAsJsonObject("counts").get("bread").getAsInt() == 69,
                 "the loaded count omitted bread outside the job: " + observed);
             var result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
                 local a,b=%s,%s
@@ -219,14 +227,30 @@ public class LoadedSharedStorageTests {
             h.assertTrue("true".equals(result), "could not queue isolated food job: " + result);
             queued[0] = true;
         });
+        h.onEachTick(() -> {
+            if (carriedGeneration[0] >= 0 || !queued[0] || !from.getItem(1).isEmpty()
+                    || to.getItem(3).getCount() != 40) return;
+            int held = folk.getInventory().items.stream().filter(stack -> stack.is(Items.BREAD))
+                .mapToInt(ItemStack::getCount).sum();
+            h.assertTrue(held == 2 && from.getItem(0).getCount() == 12,
+                "the first exact loan did not reach custody with the later food still at its source");
+            carriedGeneration[0] = ReloadCoordinator.generation();
+            h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),
+                "could not reload with the exact food loan in custody");
+        });
         h.succeedWhen(() -> {
+            h.assertTrue(carriedGeneration[0] >= 0 && ReloadCoordinator.generation() > carriedGeneration[0]
+                && ReloadCoordinator.status().get("phase").getAsString().equals("committed"),
+                "the native reload did not commit after the first physical withdrawal");
             String report = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
                 local r=memory.get('requests')[1];local s=r.consolidation or {}
                 return r.status..':'..tostring(s.moved)..':'..tostring(s.freedSlots)..':'..tostring(r.error)..':'..
-                  tostring(not next(memory.get('storage') or {}))
+                  tostring(not next(memory.get('storage') or {}))..':'..tostring(s.sequence)..':'..
+                  tostring(s.batch==nil and memory.get('__transfer')==nil)
                 """);
-            h.assertTrue(report.equals("done:12:1:nil:true"), "food job did not verify the exact transfer: " + report);
-            h.assertTrue(from.getItem(0).isEmpty() && to.getItem(3).is(Items.BREAD) && to.getItem(3).getCount() == 52,
+            h.assertTrue(report.equals("done:14:2:nil:true:2:true"), "food job did not verify both exact transfers: " + report);
+            h.assertTrue(from.getItem(0).isEmpty() && from.getItem(1).isEmpty()
+                    && to.getItem(3).is(Items.BREAD) && to.getItem(3).getCount() == 54,
                 "actual source and destination disagree with the receipt");
             h.assertTrue(ItemStack.matches(from.getItem(5), custom) && neighboringChest.getItem(0).getCount() == 5
                     && distantChest.getItem(0).getCount() == 7, "custom or out-of-scope bread changed");

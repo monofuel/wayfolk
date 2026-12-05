@@ -40,8 +40,7 @@ type
     source*, target*: FoodChest
     item*, sourceBlock*, targetBlock*, stage*: string
     count*, sourceSlot*, sourceCount*, targetSlot*, targetCount*: int
-    maxCount: int
-    sequence*: int
+    maxCount*, sequence*: int
     fromSlot: Option[int]
 
   FoodTransfer* = object
@@ -62,6 +61,14 @@ type
     exact*: bool
     count*, sequence*, slot*: int
     target*: Option[FoodChest]
+
+  FoodStackGuard* = object
+    blockName*, storageId*: string
+    count*, maxCount*: int
+
+  FoodRecovery* = object
+    expected*: int
+    failure*: string
 
   FoodMove* = object
     chest*: FoodChest
@@ -176,6 +183,27 @@ proc foodMove*(loan: FoodLoan, leg: string): FoodMove =
       expected: loan.sourceCount - loan.count, direction: "deposit", deposit: true,
       restore: true, beforeHave: loan.count)
   else: raise newException(ValueError, "unknown food transfer leg")
+
+proc foodRecovery*(receipt: FoodReceipt, guard: Option[FoodStackGuard], moved: int): FoodRecovery =
+  ## Determine which observed slot can confirm a possibly committed food movement.
+  if guard.isNone or moved != receipt.count or moved <= 0 or
+      receipt.direction notin ["withdraw", "deposit"]:
+    result.failure = "cannot reconcile a non-exact food transfer"
+    return
+  let before = guard.get()
+  if receipt.target.isNone or before.storageId.len != 36 or
+      receipt.target.get().storageId != some(before.storageId):
+    result.failure = "the pending transfer has no matching chest identity"
+    return
+  let withdraw = receipt.direction == "withdraw"
+  if receipt.slot notin 0..26 or before.maxCount <= 0 or before.count notin 0..before.maxCount:
+    result.failure = "cannot reconcile a non-exact food transfer"
+    return
+  let room = if withdraw: before.count else: before.maxCount - before.count
+  if moved > room:
+    result.failure = "cannot reconcile a non-exact food transfer"
+  else:
+    result.expected = before.count + (if withdraw: -moved else: moved)
 
 proc dumpHook*(wire: var string, loan: FoodLoan) =
   ## Encode a loan and its available exact slot evidence.

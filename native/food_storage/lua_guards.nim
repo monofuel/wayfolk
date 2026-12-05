@@ -2,7 +2,8 @@
 
 import
   std/[options, tables],
-  ../[food_storage, lua53, lua_fields, lua_values]
+  ../[food_storage, lua53, lua_fields, lua_values],
+  ./merge_plan
 
 proc optionalFlag(L: PState, index: cint, name: cstring): Option[bool] =
   ## A missing metadata flag must remain distinct from an observed false value.
@@ -127,12 +128,6 @@ proc luaFoodSlots(L: PState): cint {.cdecl.} =
   L.pushstring(view.blockName)
   2
 
-proc luaFoodIdentity(L: PState): cint {.cdecl.} =
-  ## A retained transfer must still have its original block identity.
-  let at = L.observedChest(1)
-  L.pushbool(at.isSome and at.get().storageId.get("").len == 36)
-  1
-
 proc luaFoodSlotMatches(L: PState): cint {.cdecl.} =
   ## Confirm the real matching slot just before a write or during recovery.
   let slot = if L.kind(1) == TTABLE: some(L.observedSlot(1)) else: none(FoodSlotObservation)
@@ -169,6 +164,33 @@ proc chestField(L: PState, index: cint, key: cstring): Option[FoodChest] =
   result = L.observedChest(L.absIndex(-1))
   L.pop()
 
+proc readFoodSurvey(L: PState, index: cint): seq[FoodChestView] =
+  ## Preserve the established one-based survey rows and zero-based inventory slots.
+  var row = 1
+  while L.geti(index, row) == TTABLE:
+    let observed = L.absIndex(-1)
+    var view = FoodChestView(location: L.chestField(observed, "point").get(FoodChest()),
+      blockName: L.textField(observed, "block"))
+    if L.getfield(observed, "slots") == TTABLE:
+      let slots = L.absIndex(-1)
+      for i in 0..26:
+        if L.geti(slots, i) == TTABLE:
+          view.slots.items[i] = some(L.observedSlot(L.absIndex(-1)))
+        L.pop()
+    L.pop(2)
+    result.add view
+    inc row
+  L.pop()
+
+proc luaFoodMergePlans(L: PState): cint {.cdecl.} =
+  ## Return exact planned loans and the observed slot counts after each successful merge.
+  let plans = foodMergePlans(L.readFoodSurvey(1), L.toInt(2).int)
+  L.createtable(plans.len.cint, 0)
+  for index, plan in plans:
+    L.pushRecord(plan)
+    L.seti(-2, index + 1)
+  1
+
 proc readReceipt(L: PState, index: cint): FoodReceipt =
   ## Read the settled movement and its original bound intent.
   result = FoodReceipt(direction: L.textField(index, "direction"), item: L.textField(index, "item"),
@@ -182,6 +204,40 @@ proc readReceipt(L: PState, index: cint): FoodReceipt =
   discard L.getfield(payload, "exactStack")
   result.exact = L.toBool(-1)
   L.pop(2)
+
+proc readStackGuard(L: PState, receipt: cint): Option[FoodStackGuard] =
+  ## Treat a missing or partial guard as unverified prior slot contents.
+  if L.getfield(receipt, "payload") == TTABLE:
+    let payload = L.absIndex(-1)
+    if L.getfield(payload, "exactStack") == TTABLE:
+      let
+        guard = L.absIndex(-1)
+        count = L.exactInteger(guard, "count")
+        maximum = L.exactInteger(guard, "maxCount")
+      if count.isSome and maximum.isSome:
+        result = some(FoodStackGuard(blockName: L.textField(guard, "block"),
+          storageId: L.textField(guard, "storageId"), count: count.get(), maxCount: maximum.get()))
+    L.pop()
+  L.pop()
+
+proc luaFoodRecovery(L: PState): cint {.cdecl.} =
+  ## Load the retained receipt and compare it to the currently observed exact slot.
+  let
+    receipt = L.readReceipt(1)
+    guard = L.readStackGuard(1)
+    recovery = foodRecovery(receipt, guard, L.toInt(2).int)
+  if recovery.failure != "":
+    L.pushstring(recovery.failure)
+  elif L.kind(4) == TSTRING:
+    let slot = if L.kind(3) == TTABLE: some(L.observedSlot(3)) else: none(FoodSlotObservation)
+    if L.toString(4) != guard.get().blockName or not matchesFoodSlot(
+        slot, receipt.item, recovery.expected, guard.get().maxCount):
+      L.pushstring("the recorded food slot disagrees with the pending transfer")
+    else:
+      L.pushnil()
+  else:
+    L.pushnil()
+  1
 
 proc readProgress(L: PState, index: cint): FoodProgress =
   ## Bind counters and identity to the saved loan that actually owns the food.
@@ -206,7 +262,8 @@ proc readProgress(L: PState, index: cint): FoodProgress =
 proc luaFoodMove(L: PState): cint {.cdecl.} =
   ## Decode only the physical chest and slot needed for this transfer leg.
   let leg = L.toString(2)
-  let at = L.chestField(1, if leg == "merge": "target" else: "source")
+  let side: cstring = if leg == "merge": "target" else: "source"
+  let at = L.chestField(1, side)
   if at.isNone: raise newException(ValueError, "the food loan has no recorded chest")
   var loan = FoodLoan(count: L.requiredInteger(1, "count"))
   if leg == "merge":
@@ -268,9 +325,10 @@ proc luaSettleFoodReceipt(L: PState): cint {.cdecl.} =
 proc registerFoodGuards*(L: PState) =
   ## Expose only pure observation checks to the existing transfer executor.
   L.register("nativeFoodChests", luaFoodChests)
-  L.register("nativeFoodIdentity", luaFoodIdentity)
   L.register("nativeFoodSlots", luaFoodSlots)
   L.register("nativeFoodSlotMatches", luaFoodSlotMatches)
   L.register("nativeFoodCarry", luaFoodCarry)
   L.register("nativeFoodMove", luaFoodMove)
+  L.register("nativeFoodMergePlans", luaFoodMergePlans)
+  L.register("nativeFoodRecovery", luaFoodRecovery)
   L.register("nativeSettleFoodReceipt", luaSettleFoodReceipt)

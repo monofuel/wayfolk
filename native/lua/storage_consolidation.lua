@@ -2,7 +2,6 @@ do
   local HANDLER="food_consolidation"
   if not jobs.exactStackTransfer then return end
   local function key(p) return ("%d,%d,%d"):format(p.x,p.y,p.z) end
-  local identified=nativeFoodIdentity
   local matches=nativeFoodSlotMatches
 
   local function findRequest(id)
@@ -50,15 +49,11 @@ do
   end)
   function jobs.checkRecovery(receipt,moved,seen)
     if receipt.handler~=HANDLER then return end
-    local g=receipt.payload.exactStack
-    if not g or moved~=receipt.count then return "cannot reconcile a non-exact food transfer" end
-    if not identified(receipt.target) or g.storageId~=receipt.target.storageId then return "the pending transfer has no matching chest identity" end
+    local reason=nativeFoodRecovery(receipt,moved)
+    if reason then return reason end
     local slots,block=chestSlots(receipt.target,seen)
     if not slots then return block end
-    local expected=g.count+(receipt.direction=="withdraw" and -moved or moved)
-    if block~=g.block or not matches(slots[receipt.slot],receipt.item,expected,g.maxCount) then
-      return "the recorded food slot disagrees with the pending transfer"
-    end
+    return nativeFoodRecovery(receipt,moved,slots[receipt.slot],block)
   end
 
   local function unreserved(item,id,observed)
@@ -111,21 +106,15 @@ do
       end)
   end
 
-  local function proposal(views,id)
+  local function proposal(views,id,sequence)
     local observed=goalSkills.reservationSnapshot()
     local reserved=false
-    for _,choice in ipairs(nativeFoodMergeCandidates(views)) do
-      local item=choice.item
-      if countItem("^"..item.."$")==0 and unreserved(item,id,observed) then
-        local source,target=views[choice.sourceView],views[choice.targetView]
-        local a,b=source.slots[choice.sourceSlot],target.slots[choice.targetSlot]
-        return {item=item,count=choice.count,source=source.point,sourceSlot=choice.sourceSlot,
-          sourceBlock=source.block,sourceCount=a.count,target=target.point,targetSlot=choice.targetSlot,
-          targetBlock=target.block,targetCount=b.count,maxCount=b.maxCount,stage="planned"},source,target
-      end
+    for _,plan in ipairs(nativeFoodMergePlans(views,sequence)) do
+      local item=plan.loan.item
+      if countItem("^"..item.."$")==0 and unreserved(item,id,observed) then return plan end
       reserved=true
     end
-    return nil,nil,nil,reserved
+    return nil,reserved
   end
 
   -- Cancellation can happen with the write intent saved but the response
@@ -228,15 +217,15 @@ do
     end
 
     for _=1,12 do
-      local b,source,target,reserved=proposal(views,id)
-      if not b then
+      local plan,reserved=proposal(views,id,state.sequence+1)
+      if not plan then
         if unavailable then return finish(false,unavailable) end
         if reserved then return finish(false,"remaining matching food is reserved or already carried") end
         state.phase="food consolidation complete"
         return finish(true)
       end
-      state.sequence=state.sequence+1
-      b.sequence=state.sequence;state.batch=b
+      local b=plan.loan
+      state.sequence,state.batch=b.sequence,b
       checkpoint("collecting a partial food stack")
       local moved,why=move(id,b,"take")
       state=findRequest(id).consolidation
@@ -248,10 +237,10 @@ do
       if not ok then return finish(false,reason) end
       -- The exact server receipt proves this delta. Re-read each chosen slot
       -- just before the next mutation; this local view only selects candidates.
-      local stack=source.slots[b.sourceSlot]
-      stack.count=stack.count-moved
-      if stack.count==0 then source.slots[b.sourceSlot]=nil end
-      target.slots[b.targetSlot].count=target.slots[b.targetSlot].count+moved
+      local source,target=views[plan.sourceView].slots,views[plan.targetView].slots
+      source[b.sourceSlot].count=plan.sourceAfter
+      if plan.sourceAfter==0 then source[b.sourceSlot]=nil end
+      target[b.targetSlot].count=plan.targetAfter
     end
     return finish(false,"the bounded food consolidation pass finished; remaining stacks need a fresh check")
   end
