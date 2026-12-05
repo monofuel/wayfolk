@@ -4,7 +4,7 @@ import
   std/[options, sets],
   ../[crafting_skills, lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
-  ./[portal_trip, portals]
+  ./[portal_contact, portal_trip, portals]
 
 proc portalCell(L: PState, index: cint): TerrainCell =
   ## Decode the three exact block coordinates.
@@ -163,6 +163,41 @@ proc luaPortalReached(L: PState): cint {.cdecl.} =
     L.toNumber(3), L.toNumber(4)))
   1
 
+proc luaPortalApproach(L: PState): cint {.cdecl.} =
+  ## Choose survey bounds from the observed frame and current actor pose.
+  L.pushRecord(portalApproach(L.readFrame(1), L.portalPose(2)))
+  1
+
+proc luaPortalPathLegs(L: PState): cint {.cdecl.} =
+  ## Read actual Minecraft path nodes and classify them in traversal order.
+  var
+    nodes: seq[PortalPose]
+    index = 1
+  while L.geti(2, index) == TTABLE:
+    nodes.add L.portalPose(-1)
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(portalPathLegs(L.readFrame(1), nodes, L.readSparseCells(3)))
+  1
+
+proc luaPortalContactMotion(L: PState): cint {.cdecl.} =
+  ## Compute movement and support offsets from the latest actor snapshot.
+  let
+    (x, y, z) = L.portalCell(1)
+  if L.getfield(1, "target") != TTABLE:
+    raise newException(ValueError, "the portal step is missing its target")
+  let target = L.portalPose(-1)
+  L.pop()
+  L.pushRecord(portalContactMotion(PortalLeg(x: x, y: y, z: z, target: target),
+    L.portalPose(2), L.boolField(2, "onGround")))
+  1
+
+proc luaPortalMotionSupported(L: PState): cint {.cdecl.} =
+  ## Check the current blocks immediately before the actor moves.
+  L.pushbool(portalMotionSupported(L.toString(1), L.toString(2), L.toString(3)))
+  1
+
 proc registerPortals*(L: PState) =
   ## Expose portal decisions without performing movement or world mutations.
   L.register("nativePortalCover", luaPortalCover)
@@ -183,3 +218,7 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalTripAdvance", luaPortalTripAdvance)
   L.register("nativePortalOutsideWait", luaPortalOutsideWait)
   L.register("nativePortalReached", luaPortalReached)
+  L.register("nativePortalApproach", luaPortalApproach)
+  L.register("nativePortalPathLegs", luaPortalPathLegs)
+  L.register("nativePortalContactMotion", luaPortalContactMotion)
+  L.register("nativePortalMotionSupported", luaPortalMotionSupported)

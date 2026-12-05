@@ -12,9 +12,10 @@ function goalSkills.enterPortal(f,dimension,deadline)
   local view,why=inspectSurvival()
   if not view or view.dimension~=dimension then return false,why or 'the portal approach dimension changed' end
   if tick>=deadline then return false,'the portal approach time expired' end
-  if distanceTo(f.x+.5,f.z+.5)>6 or math.abs(me.y-f.y)>3 then return false,'need a nearby supported portal approach first' end
+  local bounds=nativePortalApproach(f,me)
+  if not bounds then return false,'need a nearby supported portal approach first' end
   local site=Site.new()
-  if not site:scan(f.x-3,f.y-2,f.z-3,f.x+(f.axis=='x' and 4 or 3),f.y+4,f.z+(f.axis=='z' and 4 or 3)) then
+  if not site:scan(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1) then
     return false,'the portal frame observation is unavailable'
   end
   local issue=nativePortalFrameIssue(f,site.cells)
@@ -25,15 +26,14 @@ function goalSkills.enterPortal(f,dimension,deadline)
   local path;path,why=minecraftPath(f.x+.5,f.z+.5,.2,nil,f.y)
   if not path or not path.reached then return false,why or 'no complete Minecraft path into the portal' end
   local contact=false
-  for _,n in ipairs(path.nodes or {}) do
+  for _,leg in ipairs(nativePortalPathLegs(f,path.nodes or {},site.cells)) do
     if tick>=deadline then return false,'the portal approach time expired' end
-    local nx,ny,nz=math.floor(n.x),math.floor(n.y+.01),math.floor(n.z)
-    if not site:get(nx,ny-1,nz) then return false,'the portal path leaves the observed approach' end
-    if site:get(nx,ny,nz)=='nether_portal' or site:get(nx,ny+1,nz)=='nether_portal' then
-      if not within(nx,ny,nz) or not within(nx,ny+1,nz) then return false,'the path touches another portal or its upper edge' end
+    if leg.kind=='blocked' then return false,leg.issue end
+    local n=leg.target
+    if leg.kind=='contact' then
       local untilTick=math.min(deadline,tick+180)
       local lastRead=tick-5
-      while distanceTo(n.x,n.z)>.2 or not me.onGround or math.abs(me.y-n.y)>.2 do
+      while not nativePortalReached(me,n,.2,.2) do
         if tick>=untilTick then return false,'the observed portal step did not finish in time' end
         local bx,by,bz=me.x,me.y,me.z
         jobs.checkpoint({phase='walking through the observed Nether portal'})
@@ -46,12 +46,13 @@ function goalSkills.enterPortal(f,dimension,deadline)
           if view.dimension~=dimension then return contact,'dimension changed during portal contact' end
         end
         if tick>=untilTick then return false,'the portal approach time expired' end
-        local dx,dy,dz=nx-math.floor(me.x),ny-math.floor(me.y),nz-math.floor(me.z)
-        if blocks.name(dx,dy-1,dz)~='obsidian' or blocks.name(dx,dy,dz)~='nether_portal' or blocks.name(dx,dy+1,dz)~='nether_portal' then
+        local step=nativePortalContactMotion(leg,me)
+        local dx,dy,dz=step.dx,step.dy,step.dz
+        if not nativePortalMotionSupported(blocks.name(dx,dy-1,dz),blocks.name(dx,dy,dz),blocks.name(dx,dy+1,dz)) then
           return false,'the portal step no longer has its observed frame and support'
         end
-        lookAt(n.x,me.y+EYE_HEIGHT,n.z);move(math.min(1,distanceTo(n.x,n.z)*2),0)
-        if n.y>me.y+.2 and me.onGround then jump() end
+        lookAt(n.x,me.y+EYE_HEIGHT,n.z);move(step.speed,0)
+        if step.jump then jump() end
         coroutine.yield()
       end
       contact=true
