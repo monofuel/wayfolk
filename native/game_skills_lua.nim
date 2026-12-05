@@ -11,7 +11,7 @@ import
   storage_skills/lua_labels,
   structure_skills/lua_maintenance,
   survival_skills/[lua_supplies, lua_survival],
-  terrain_skills/lua_box, tool_skills/lua_hotbar, trade_skills/lua_funds,
+  terrain_skills/[lua_box, lua_pickup], tool_skills/lua_hotbar, trade_skills/lua_funds,
   tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
   upkeep/[lua_admission, lua_outcome]
 
@@ -999,5 +999,6 @@ proc registerGameSkills*(L: PState) =
   L.register("bodyOverlaps", luaBodyOverlaps)
   L.register("nativeNaturalFieldGround", luaNaturalFieldGround)
   L.register("nativeFieldStationFloor", luaFieldStationFloor)
+  L.registerPickup()
   L.registerUpkeepAdmission()
   L.registerUpkeepOutcomes()

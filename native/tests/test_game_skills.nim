@@ -40,6 +40,22 @@ assert(nativeCaneSupplyRead({{observed='sugar_cane',before=3}},true,3).changed)
 assert(nativeCanePlantingCount(2,2,1)==nil and nativeCanePlantingCount(nil,2,1)==1)
 assert(nativeCanePlantingCount(nil,2,2)==nil and nativeCanePlantingCount(2,2,0)==2)
 do
+  local actor={x=.5,y=64,z=.5,onGround=true}
+  local drops={
+    {x=.6,y=64,z=.6,item='dirt'},
+    {x=1.2,y=66,z=.5,item='oak_log'},
+    {x=9.5,y=62,z=-.1,item='oak_log'}
+  }
+  local ledge=nativePickupApproach(drops,actor,6,{oak_log=true})
+  assert(ledge.mode=='jumpFromBelow' and ledge.drop.x==1.2)
+  assert(nativePickupApproach(drops,actor,6).mode=='walk')
+  actor.onGround=false
+  assert(nativePickupApproach(drops,actor,6,{oak_log=true}).mode=='approachLedge')
+  local lower=nativePickupApproach(drops,actor,2,{oak_log=true},{x=10,z=.5})
+  assert(lower.mode=='checkLowerGround' and lower.dx==9 and lower.dy==-2 and lower.dz==-1)
+  assert(nativePickupApproach(drops,actor,2,{bread=true})==nil)
+end
+do
   local survey=nativeCaneHarvestSurvey({
     {x=0,y=64,z=0,'sugar_cane','sugar_cane','sugar_cane'},
     {x=1,y=64,z=0,'sugar_cane','air','sugar_cane'},

@@ -576,27 +576,15 @@ function collectDrops(radius, timeout, wanted, source)
   local limit = radius or 6
   waitTicks(10)
   while tick < t do
-    local best, bestDist = nil, math.huge
-    for _, d in ipairs(drops) do
-      local dist = distanceTo(d.x, d.z)
-      local within = source and math.sqrt((d.x - source.x) ^ 2 + (d.z - source.z) ^ 2) or dist
-      if within <= limit and dist <= bestDist and (not wanted or wanted[d.item]) then best, bestDist = d, dist end
-    end
-    if not best then return true end
-    local dx, dy, dz = math.floor(best.x) - math.floor(me.x), math.floor(best.y) - math.floor(me.y), math.floor(best.z) - math.floor(me.z)
-    if best.y > me.y + 1.5 and best.y < me.y + 3.5 then
-      -- A dropped post component can settle on a nearby ledge above a
-      -- recessed path. Horizontal arrival alone cannot collect it.
-      if bestDist < 1.5 and me.onGround then
-        jump()
-        waitTicks(6)
-      else
-        -- The item may sit on an unclimbable block. Reach an adjacent
-        -- supported cell through Minecraft's pathfinder, then jump into
-        -- vanilla pickup reach instead of repeatedly targeting its solid cell.
-        goTo(best.x,best.z,1.2,math.max(1,t-tick))
-      end
-    elseif best.y < me.y - 0.5 and standable(dx, dy, dz) then
+    local approach=nativePickupApproach(drops,me,limit,wanted,source)
+    if not approach then return true end
+    local best=approach.drop
+    if approach.mode=="jumpFromBelow" then
+      jump()
+      waitTicks(6)
+    elseif approach.mode=="approachLedge" then
+      goTo(best.x,best.z,1.2,math.max(1,t-tick))
+    elseif approach.mode=="checkLowerGround" and standable(approach.dx,approach.dy,approach.dz) then
       goTo(math.floor(best.x) + 0.5, math.floor(best.z) + 0.5, 0.15,
         math.max(1, t - tick), math.floor(best.y))
     else
