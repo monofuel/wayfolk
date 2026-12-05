@@ -29,6 +29,28 @@ local function confirmCaneRoot(cell,persist)
   persist()
 end
 
+local function placeCaneRoot(site,cell,supply,persist)
+  local function verify()
+    local actual=inspectBlock(cell.x,cell.y,cell.z)
+    if not actual or actual.caneRootSupported~=true or not nativeReplaceableBuildingSite(actual.block) or
+        settlement.roadOccupied(settlement.get())[cell.x..","..cell.z] or
+        not tools.observe() or storage.materialReserve("sugar_cane")>supply.reserved then return false end
+    local ordinary=crafting.plainCount("sugar_cane")
+    if not ordinary or ordinary<=supply.held then return false end
+    cell.before=ordinary
+    persist()
+    return true
+  end
+  for _=1,2 do
+    local slot=goalSkills.plainSlot("sugar_cane")
+    if not slot then return false,"need an ordinary sugar cane to plant" end
+    local placed,why=placeOrdinaryAt(site,cell.x,cell.y,cell.z,"sugar_cane",slot,supply.held,
+      {belowOnly=true,crouch=false,verify=verify})
+    if placed or why~="the ordinary block supply changed" then return placed,why end
+  end
+  return false,"the ordinary sugar cane changed before planting"
+end
+
 local function plantSugarCane(plan,count,supply,persist)
   jobs.plan({sugarCane=true})
   for index=1,count do
@@ -52,30 +74,11 @@ local function plantSugarCane(plan,count,supply,persist)
       for _,neighbor in ipairs(nativeCaneNeighbors(cell)) do
         if settlement.roadProtected(neighbor.x,neighbor.z) then protected[#protected+1]=neighbor end
       end
-      local placed
+      local placed,problem
       for _,stand in ipairs(nativeCaneStands(site.cells,cell,me,protected)) do
         if goTo(stand.x,stand.z,0.2,nil,cell.y) then
-          local slot=goalSkills.plainSlot("sugar_cane")
-          if not slot then return false,"need an ordinary sugar cane to plant" end
-          local function verify(selected)
-            local actual=inspectBlock(cell.x,cell.y,cell.z)
-            if not actual or actual.caneRootSupported~=true or not nativeReplaceableBuildingSite(actual.block) or
-                settlement.roadOccupied(settlement.get())[cell.x..","..cell.z] or
-                not tools.observe() or storage.materialReserve("sugar_cane")>supply.reserved then return false end
-            local n=crafting.plainCount("sugar_cane")
-            if not n or n<=supply.held then return false end
-            for _,carried in ipairs(inventory) do
-              local meta=tools.carried(carried)
-              if carried.slot==selected and carried.item=="sugar_cane" and meta and meta.custom==false then
-                cell.before=n
-                persist()
-                return true
-              end
-            end
-            return false
-          end
-          if placeAt(site,cell.x,cell.y,cell.z,"^sugar_cane$",
-              {slot=slot,belowOnly=true,crouch=false,verify=verify}) then
+          local applied,why=placeCaneRoot(site,cell,supply,persist)
+          if applied then
             local actual=inspectBlock(cell.x,cell.y,cell.z)
             local now=tools.observe() and crafting.plainCount("sugar_cane")
             if not actual or nativeCaneProgress(cell,actual.block,true,now or -1)~="rootPlaced" then
@@ -85,9 +88,10 @@ local function plantSugarCane(plan,count,supply,persist)
             placed=true
             break
           end
+          problem=why or problem
         end
       end
-      if not placed then return false,"cannot reach and plant the selected sugar-cane cell" end
+      if not placed then return false,problem or "cannot reach and plant the selected sugar-cane cell" end
     end
     jobs.checkpoint({phase="planting sugar cane",planted=index})
   end

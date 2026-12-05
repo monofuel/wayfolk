@@ -11,6 +11,7 @@ import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -24,6 +25,7 @@ public final class OrdinaryCanePlantingTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void plantsTwoFromLoadedUnlabeledStock(GameTestHelper h) {
         boolean realModel = "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
+        boolean swapCane = !realModel;
         if (realModel) h.onEachTick(() -> java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L));
         WayfolkTests.floor(h);
         for (int x = 16; x <= 34; x++) for (int z = 3; z <= 9; z++) {
@@ -67,8 +69,53 @@ public final class OrdinaryCanePlantingTests {
               return normalUpdate()
             end
             """;
+        if (swapCane) policy += """
+            local previousUse=use
+            use=function()
+              local request=(memory.get('requests') or {})[1]
+              if request and request.canePlan and not memory.get('fixture_cane_window') then
+                for _,cell in ipairs(request.canePlan.cells) do
+                  if cell.before then
+                    memory.set('fixture_cane_window',true)
+                    waitTicks(2)
+                    break
+                  end
+                end
+              end
+              return previousUse()
+            end
+            local previousInteract=interactBlock
+            interactBlock=function(action,x,y,z,args)
+              if action=='placeOrdinaryBlock' and args.placement.item=='sugar_cane' and
+                  not memory.get('fixture_cane_window') then
+                memory.set('fixture_cane_window',true)
+                waitTicks(2)
+              end
+              return previousInteract(action,x,y,z,args)
+            end
+            """;
         String name = WayfolkTests.spawn(h, new BlockPos(3, 1, 6), policy);
         var folk = Folks.get(name);
+        var carried = folk.getInventory();
+        var namedCarried = new ItemStack(Items.SUGAR_CANE, 2);
+        namedCarried.setHoverName(Component.literal("Keep the cane in my hotbar"));
+        int reserveSlot = Inventory.getSelectionSize() - 1;
+        if (swapCane) carried.setItem(reserveSlot, namedCarried.copy());
+        int[] switched = {-1};
+        if (swapCane) h.onEachTick(() -> {
+            if (switched[0] < 0 && "true".equals(WayfolkTests.lua(name, "memory.get('fixture_cane_window')==true"))) {
+                int slot = carried.selected;
+                var ordinary = carried.getItem(slot);
+                h.assertTrue(slot != reserveSlot && ordinary.is(Items.SUGAR_CANE) && ordinary.getCount() == 2
+                    && !ordinary.hasTag() && ItemStack.matches(carried.getItem(reserveSlot), namedCarried),
+                    "fixture never reached the selected two ordinary cane");
+                carried.setItem(slot, namedCarried.copy());
+                carried.setItem(reserveSlot, ordinary);
+                switched[0] = slot;
+            }
+            if (switched[0] >= 0) h.assertTrue(ItemStack.matches(carried.getItem(switched[0]), namedCarried),
+                "planting consumed a named cane from the selected slot");
+        });
         var server = h.getLevel().getServer();
         var owner = new ServerPlayer(server, h.getLevel(), new GameProfile(UUID.randomUUID(), "CanePlanting"));
         server.getPlayerList().placeNewPlayer(new FolkConnection(), owner);
@@ -106,7 +153,8 @@ public final class OrdinaryCanePlantingTests {
             h.assertBlockPresent(Blocks.AIR, dry.above());
             h.assertTrue(ItemStack.matches(supplies.getItem(0), namedCane)
                 && supplies.getItem(1).is(Items.SUGAR_CANE) && supplies.getItem(1).getCount() == 1
-                && WayfolkTests.count(name, Items.SUGAR_CANE) == 0, "planting did not conserve the two exact physical debits");
+                && WayfolkTests.count(name, Items.SUGAR_CANE) == (swapCane ? 2 : 0)
+                && (!swapCane || switched[0] >= 0), "planting did not conserve the two exact physical debits");
             h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests');return #r==1 and r[1].actor=='"
                 + owner.getUUID() + "' and r[1].recipient=='" + owner.getUUID()
                 + "' and r[1].count==2 and r[1].planted==2 and memory.get('__transfer')==nil")),
