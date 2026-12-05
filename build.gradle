@@ -352,6 +352,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_ordinary_cane_planting/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_cane_support_change/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_ordinary_road_slabs/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {

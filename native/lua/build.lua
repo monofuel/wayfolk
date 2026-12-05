@@ -156,7 +156,8 @@ local function placeOnce(site, x, y, z, pattern, options)
   end
   if not aimed then return false end
   if options and options.verify then
-    if not options.verify(slot) then sneak(false);return false end
+    local verified,why=options.verify(slot)
+    if not verified then sneak(false);return false,why end
     -- A yielding verification can release the crouched pose and shift the ray.
     if not waitUntil(function() return aimConfirmed(axUsed,ayUsed,azUsed) end,5) then sneak(false);return false end
   end

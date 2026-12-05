@@ -31,12 +31,14 @@ end
 
 local function placeCaneRoot(site,cell,supply,persist)
   local function verify()
-    local actual=inspectBlock(cell.x,cell.y,cell.z)
-    if not actual or actual.caneRootSupported~=true or not nativeReplaceableBuildingSite(actual.block) or
-        settlement.roadOccupied(settlement.get())[cell.x..","..cell.z] or
-        not tools.observe() or storage.materialReserve("sugar_cane")>supply.reserved then return false end
+    local actual,why=inspectBlock(cell.x,cell.y,cell.z)
+    local issue=nativeCaneRootBlocker(actual,settlement.roadOccupied(settlement.get())[cell.x..","..cell.z])
+    if issue then return false,why or issue end
+    local observed,why=tools.observe()
+    if not observed then return false,why end
     local ordinary=crafting.plainCount("sugar_cane")
-    if not ordinary or ordinary<=supply.held then return false end
+    issue=nativeCaneSupplyBlocker(ordinary,supply.held,supply.reserved,storage.materialReserve("sugar_cane"))
+    if issue then return false,issue end
     cell.before=ordinary
     persist()
     return true
@@ -63,9 +65,8 @@ local function plantSugarCane(plan,count,supply,persist)
     if progress=="rootPlaced" then
       confirmCaneRoot(cell,persist)
     elseif progress=="rootMissing" then
-      if current.caneRootSupported~=true or not nativeReplaceableBuildingSite(current.block) then
-        return false,"the selected crop cell no longer supports sugar cane"
-      end
+      local issue=nativeCaneRootBlocker(current)
+      if issue then return false,issue end
       local site=Site.new()
       if not site:scan(cell.x-2,cell.y-2,cell.z-2,cell.x+2,cell.y+2,cell.z+2) then
         return false,"cannot inspect the planting approach"

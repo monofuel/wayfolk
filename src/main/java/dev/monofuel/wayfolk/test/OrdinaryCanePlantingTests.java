@@ -24,8 +24,17 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class OrdinaryCanePlantingTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void plantsTwoFromLoadedUnlabeledStock(GameTestHelper h) {
-        boolean realModel = "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
-        boolean swapCane = !realModel;
+        exercisePlanting(h, false);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_cane_support_change", template = "empty64x16", timeoutTicks = 6000)
+    public static void losingWaterKeepsTheOriginalCaneRequestAndReportsTheCause(GameTestHelper h) {
+        exercisePlanting(h, true);
+    }
+
+    private static void exercisePlanting(GameTestHelper h, boolean removeWater) {
+        boolean realModel = !removeWater && "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
+        boolean swapCane = !realModel && !removeWater;
         if (realModel) h.onEachTick(() -> java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L));
         WayfolkTests.floor(h);
         for (int x = 16; x <= 34; x++) for (int z = 3; z <= 9; z++) {
@@ -94,9 +103,28 @@ public final class OrdinaryCanePlantingTests {
               return previousInteract(action,x,y,z,args)
             end
             """;
+        if (removeWater) policy += """
+            local placeFromOrdinarySlot=placeOrdinaryAt
+            placeOrdinaryAt=function(site,x,y,z,item,...)
+              if item=='sugar_cane' and not memory.get('fixture_water_removed') then
+                memory.set('fixture_cane_support_window',true)
+                while not memory.get('fixture_water_removed') do coroutine.yield() end
+              end
+              return placeFromOrdinarySlot(site,x,y,z,item,...)
+            end
+            """;
         String name = WayfolkTests.spawn(h, new BlockPos(3, 1, 6), policy);
         var folk = Folks.get(name);
         var carried = folk.getInventory();
+        boolean[] changedWater = {false};
+        if (removeWater) h.onEachTick(() -> {
+            if (changedWater[0] || !"true".equals(WayfolkTests.lua(name, "return memory.get('fixture_cane_support_window')"))) return;
+            h.assertBlockPresent(Blocks.WATER, water);
+            h.assertTrue(WayfolkTests.count(name, Items.SUGAR_CANE) == 2, "the original ordinary cane was not fetched");
+            h.setBlock(water, Blocks.STONE);
+            WayfolkTests.lua(name, "memory.set('fixture_water_removed',true)");
+            changedWater[0] = true;
+        });
         var namedCarried = new ItemStack(Items.SUGAR_CANE, 2);
         namedCarried.setHoverName(Component.literal("Keep the cane in my hotbar"));
         int reserveSlot = Inventory.getSelectionSize() - 1;
@@ -139,6 +167,26 @@ public final class OrdinaryCanePlantingTests {
         });
         h.succeedWhen(() -> {
             String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
+            if (removeWater) {
+                h.assertTrue(changedWater[0] && state.equals("blocked"), "expected a blocker after the observed water changed");
+                String reason = WayfolkTests.lua(name, "return memory.get('requests')[1].error");
+                h.assertTrue(reason.contains("no longer supports sugar cane"), "the request reported the wrong condition: " + reason);
+                h.assertBlockPresent(Blocks.STONE, water);
+                h.assertBlockPresent(Blocks.AIR, water.east().above());
+                h.assertBlockPresent(Blocks.AIR, water.south().above());
+                h.assertTrue(WayfolkTests.count(name, Items.SUGAR_CANE) == 2 && supplies.getItem(1).getCount() == 1
+                    && ItemStack.matches(supplies.getItem(0), namedCane), "failed placement spent or moved extra cane");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local rows=memory.get('requests')
+                    local r=rows[1]
+                    return #rows==1 and r.actor=='%s' and r.recipient=='%s' and r.count==2
+                      and not r.canePlan.cells[1].planted and not r.canePlan.cells[2].planted
+                      and not memory.get('__transfer')
+                    """.formatted(owner.getUUID(), owner.getUUID()))), "the saved request or selected cells changed");
+                server.getPlayerList().remove(owner);
+                WayfolkTests.despawn(h, name);
+                return;
+            }
             if (state.equals("blocked")) {
                 String error = WayfolkTests.lua(name, "return memory.get('requests')[1].error");
                 throw new IllegalStateException("accepted planting request blocked: " + error);

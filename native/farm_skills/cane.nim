@@ -3,7 +3,7 @@
 import
   std/[algorithm, options, sets, tables],
   ../terrain_skills,
-  ../structure_skills/building
+  ../structure_skills/[building, survey]
 
 type
   CaneCell* = object
@@ -54,6 +54,24 @@ proc caneProgress*(observed: string, exact, placed: bool, before, ordinary: int)
   if placed or not exact: return rootPresent
   if before > 0 and ordinary == before - 1: return rootPlaced
   rootChanged
+
+proc caneRootBlocker*(blockName: string, supported, road: bool): string =
+  ## Explain the Minecraft observation that prevents this same root from being planted.
+  if blockName == "":
+    return "cannot inspect the selected cane root"
+  if road:
+    return "the selected crop cell is now occupied by a road"
+  if not supported or not blockName.replaceableSite:
+    return "the selected crop cell no longer supports sugar cane"
+
+proc caneSupplyBlocker*(ordinary: Option[int], held, reserved, currentReserve: int): string =
+  ## Keep the action within the verified ordinary stack and its current commitments.
+  if ordinary.isNone:
+    return "ordinary carried cane is unavailable"
+  if currentReserve > reserved:
+    return "the amount of cane committed to other work changed before planting"
+  if ordinary.get() <= held:
+    return "need an ordinary sugar cane to plant"
 
 proc caneNeighbors*(root: CaneCell): array[4, CaneCell] =
   ## Sugar cane uses the horizontally adjacent blocks at its root level.

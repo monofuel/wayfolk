@@ -84,6 +84,22 @@ proc luaCaneProgress(L: PState): cint {.cdecl.} =
     L.intField(1, "before").get(-1), L.toInt(4).int))
   1
 
+proc luaCaneRootBlocker(L: PState): cint {.cdecl.} =
+  ## Connect the guard to the live block and crop-survival facts.
+  let issue = if L.kind(1) == TTABLE:
+      caneRootBlocker(L.textField(1, "block"), L.boolField(1, "caneRootSupported"), L.toBool(2))
+    else: caneRootBlocker("", false, false)
+  if issue != "": L.pushstring(issue)
+  else: L.pushnil()
+  1
+
+proc luaCaneSupplyBlocker(L: PState): cint {.cdecl.} =
+  let ordinary = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+  let issue = caneSupplyBlocker(ordinary, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)
+  if issue != "": L.pushstring(issue)
+  else: L.pushnil()
+  1
+
 proc luaCaneSupplyRead(L: PState): cint {.cdecl.} =
   var observations: seq[CaneRootRead]
   var index = 1
@@ -118,6 +134,8 @@ proc registerCane*(L: PState) =
   L.register("nativeCaneHarvestStands", luaCaneHarvestStands)
   L.register("nativeCaneHarvestSurvey", luaCaneHarvestSurvey)
   L.register("nativeCaneProgress", luaCaneProgress)
+  L.register("nativeCaneRootBlocker", luaCaneRootBlocker)
+  L.register("nativeCaneSupplyBlocker", luaCaneSupplyBlocker)
   L.register("nativeCaneSupplyRead", luaCaneSupplyRead)
   L.register("nativeCanePlantingCount", luaCanePlantingCount)
   L.register("nativeCaneBalance", luaCaneBalance)

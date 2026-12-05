@@ -63,6 +63,11 @@ assert(caneRead.changed and #caneRead.confirmed==0)
 assert(nativeCaneSupplyRead({{observed='sugar_cane',before=3}},true,3).changed)
 assert(nativeCanePlantingCount(2,2,1)==nil and nativeCanePlantingCount(nil,2,1)==1)
 assert(nativeCanePlantingCount(nil,2,2)==nil and nativeCanePlantingCount(2,2,0)==2)
+assert(nativeCaneRootBlocker({block='air',caneRootSupported=true},false)==nil)
+assert(nativeCaneRootBlocker({block='air',caneRootSupported=false},false):find('no longer supports',1,true))
+assert(nativeCaneRootBlocker({block='air',caneRootSupported=true},true):find('occupied by a road',1,true))
+assert(nativeCaneSupplyBlocker(2,0,1,1)==nil)
+assert(nativeCaneSupplyBlocker(2,0,1,2):find('committed',1,true))
 do
   local actor={x=.5,y=64,z=.5,onGround=true}
   local drops={
