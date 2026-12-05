@@ -3,12 +3,16 @@
 import
   std/[options, sets, tables],
   ../[placement_skills, terrain_skills],
-  building
+  ./[building, placement]
 
 type
   PendingLayer* = object
     indices*: seq[int]
     remaining*: int
+
+  PlacementOffer* = object
+    index*: int
+    key*: string
 
 proc pendingLayer*(blocks: Table[TerrainCell, string], cells: openArray[TerrainCell]): PendingLayer =
   ## Choose the lowest unfilled layer within the accepted blueprint.
@@ -25,6 +29,21 @@ proc standKey*(stand: BuildingStand): string =
   ## Keep the same key used by the actor's failed reach and placement observations.
   $stand.x & "," & $stand.z & "," & $stand.h
 
+proc placementKey(stance: string, cell: TerrainCell): string =
+  ## Match the rejected-at-this-stance key across planning and physical placement.
+  stance & ":" & $cell.x & "," & $cell.y & "," & $cell.z
+
+proc immediatePlacement*(blocks: Table[TerrainCell, string], cells: openArray[TerrainCell],
+    actor: Feet, stance: string, rejected: HashSet[string], reach, eyeHeight: float): Option[PlacementOffer] =
+  ## Select the first supported lowest-layer cell for the actor's actual pose.
+  let solid: SolidCell = proc(cell: TerrainCell): bool = blocks.blueprintSolid(cell)
+  for index in pendingLayer(blocks, cells).indices:
+    let
+      cell = cells[index - 1]
+      key = placementKey(stance, cell)
+    if key notin rejected and solid.canPlaceStructure(actor, cell, eyeHeight, reach, visible = false):
+      return some(PlacementOffer(index: index, key: key))
+
 proc standScore*(blocks: Table[TerrainCell, string], stand: BuildingStand, floorY: int,
     layer: openArray[TerrainCell], failed: HashSet[string], scaffolds: int, reach, crouchedEye: float64): int =
   ## Count placements with a real support and a clear ray from the hypothetical stance.
@@ -32,18 +51,16 @@ proc standScore*(blocks: Table[TerrainCell, string], stand: BuildingStand, floor
   for y in floorY + 1..floorY + 2 + stand.h:
     if blocks.blueprintSolid((stand.x, y, stand.z)): return
   let
-    feet = [stand.x.float + 0.5, (floorY + 1 + stand.h).float, stand.z.float + 0.5]
-    eye = [feet[0], feet[1] + crouchedEye, feet[2]]
+    feet = Feet(x: stand.x.float + 0.5, y: (floorY + 1 + stand.h).float, z: stand.z.float + 0.5)
     cutoff = (reach + 1) * (reach + 1)
-    prefix = stand.standKey & ":"
+    key = stand.standKey
   let solid: SolidCell = proc(cell: TerrainCell): bool = blocks.blueprintSolid(cell)
   for cell in layer:
     let
-      dx = cell.x.float + 0.5 - eye[0]
-      dy = cell.y.float + 0.5 - eye[1]
-      dz = cell.z.float + 0.5 - eye[2]
+      dx = cell.x.float + 0.5 - feet.x
+      dy = cell.y.float + 0.5 - (feet.y + crouchedEye)
+      dz = cell.z.float + 0.5 - feet.z
       distance = dx * dx + dy * dy + dz * dz
-    if distance <= cutoff and not blocks.blueprintSolid(cell) and not feet.bodyOverlaps(cell) and
-        (prefix & $cell.x & "," & $cell.y & "," & $cell.z) notin failed and
-        placementFace(solid, eye, cell, reach, 0, visible = true, belowOnly = false).isSome:
+    if distance <= cutoff and not blocks.blueprintSolid(cell) and placementKey(key, cell) notin failed and
+        solid.canPlaceStructure(feet, cell, crouchedEye, reach):
       inc result

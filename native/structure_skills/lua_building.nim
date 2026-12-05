@@ -103,6 +103,14 @@ proc luaSiteClearanceTree(L: PState): cint {.cdecl.} =
   L.pushRecord(rootedTree(seed, L.readBox(2, 3)))
   1
 
+proc luaCanopyStances(L: PState): cint {.cdecl.} =
+  ## Decode the same observed house site and target for a better cover-removal angle.
+  let
+    cell: TerrainCell = (L.intField(3, "x").get(), L.intField(3, "y").get(), L.intField(3, "z").get())
+    actor = Feet(x: L.numberField(5, "x"), y: L.numberField(5, "y"), z: L.numberField(5, "z"))
+  L.pushRecord(canopyStances(L.readBox(1, 2), cell, L.toInt(4).int, actor, L.toNumber(6), L.toNumber(7)))
+  1
+
 proc luaNaturalFloor(L: PState): cint {.cdecl.} =
   ## Apply the same floor rule to planning and completion.
   L.pushbool(naturalFloor(L.toString(1)))
@@ -245,6 +253,18 @@ proc luaPendingLayer(L: PState): cint {.cdecl.} =
   L.pushRecord(pendingLayer(L.readSparseCells(1), L.cells(2)))
   1
 
+proc luaImmediatePlacement(L: PState): cint {.cdecl.} =
+  ## Offer the next originally ordered cell without mutating the site.
+  let feet = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+  L.pushRecord(immediatePlacement(L.readSparseCells(1), L.cells(2), feet, L.toString(4), L.declined(5),
+    L.toNumber(6), L.toNumber(7)))
+  1
+
+proc luaUnchangedShell(L: PState): cint {.cdecl.} =
+  ## Retain failed stance observations only for the same observed geometry.
+  L.pushbool(L.readSparseCells(1) == L.readSparseCells(2))
+  1
+
 proc luaBuildingFloorPath(L: PState): cint {.cdecl.} =
   ## Use only filled supports and observed headroom in the current building scan.
   let blocks = L.readSparseCells(1)
@@ -366,6 +386,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeMissingShellBlocks", luaMissingShellBlocks)
   L.register("nativeSiteClearance", luaSiteClearance)
   L.register("nativeSiteClearanceTree", luaSiteClearanceTree)
+  L.register("nativeCanopyStances", luaCanopyStances)
   L.register("nativeNaturalBuildingFloor", luaNaturalFloor)
   L.register("nativeHouseComplete", luaShellComplete)
   L.register("nativeReplaceableBuildingSite", luaReplaceableSite)
@@ -374,6 +395,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeRoadNeed", luaRoadNeed)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
+  L.register("nativeImmediatePlacement", luaImmediatePlacement)
+  L.register("nativeUnchangedShell", luaUnchangedShell)
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)
   L.register("nativeStructureStances", luaStructureStances)

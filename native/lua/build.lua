@@ -80,10 +80,6 @@ function toHotbar(pattern, keep)
   return hotbarSlot(pattern)
 end
 
-local function eyeAt(feetX, feetY, feetZ)
-  return feetX, feetY + PLACE_EYE_HEIGHT, feetZ
-end
-
 -- The support and aim point for placing at (x, y, z) from an eye position,
 -- or nil when no visible face of a solid neighbour is in reach.
 function placementFrom(site, ex, ey, ez, x, y, z, after, visible, belowOnly)
@@ -264,32 +260,20 @@ function buildBlueprint(site, cells, spots, floorY, supply)
   local failed = {}
   local unreachable = {}
   for _ = 1, 200 do
-    local progress = true
-    while progress do
-      progress = false
-      for _, c in ipairs(nextLayer(site, cells)) do
-        local key = (current and spotKey(current) or "") .. ":" .. c.x .. "," .. c.y .. "," .. c.z
-        if not site:solid(c.x, c.y, c.z) and not failed[key] then
-          local ex, ey, ez = eyeAt(me.x, me.y, me.z)
-          if not bodyOverlaps(me.x, me.y, me.z, c.x, c.y, c.z) and
-              placementFrom(site, ex, ey, ez, c.x, c.y, c.z) then
-            local options
-            if supply then
-              options=storage.materialPlacement(supply)
-              if not options then comeDown(site,pillar);return false end
-            end
-            if placeAt(site, c.x, c.y, c.z, c.item, options) then
-              progress = true
-              failed = {}
-              break
-            end
-            failed[key] = true
-            if not supply and not toHotbar(c.item, "^dirt$") then
-              log("build: out of " .. c.item)
-              comeDown(site, pillar)
-              return false
-            end
-          end
+    while true do
+      local offer=nativeImmediatePlacement(site.cells,cells,me,current and spotKey(current) or "",failed,REACH,PLACE_EYE_HEIGHT)
+      if not offer then break end
+      local c=cells[offer.index]
+      local options=supply and storage.materialPlacement(supply)
+      if supply and not options then comeDown(site,pillar);return false end
+      if placeAt(site,c.x,c.y,c.z,c.item,options) then
+        failed={}
+      else
+        failed[offer.key]=true
+        if not supply and not toHotbar(c.item,"^dirt$") then
+          log("build: out of " .. c.item)
+          comeDown(site, pillar)
+          return false
         end
       end
     end
@@ -300,12 +284,7 @@ function buildBlueprint(site, cells, spots, floorY, supply)
         comeDown(site, pillar)
         return false
       end
-      local changed = false
-      for k, v in pairs(previous) do if site.cells[k] ~= v then changed = true break end end
-      if not changed then
-        for k, v in pairs(site.cells) do if previous[k] ~= v then changed = true break end end
-      end
-      if changed then failed, unreachable = {}, {} end
+      if not nativeUnchangedShell(previous,site.cells) then failed,unreachable={},{} end
     end
     local layer,left = nextLayer(site,cells)
     log("build: choosing a spot for " .. left .. " blocks")
@@ -396,7 +375,15 @@ function clearSite(site, plan)
         if distanceTo(b.x + 0.5, b.z + 0.5) > 3 then
           goTo(b.x + 0.5, b.z + 0.5, 2.5, 200)
         end
-        if not mineAt(b.x,b.y,b.z,200,b.blockName) then
+        local cleared=mineAt(b.x,b.y,b.z,200,b.blockName)
+        if not cleared then
+          for _,stance in ipairs(nativeCanopyStances(site.bounds,site.cells,b,plan.floorY,me,EYE_HEIGHT,REACH)) do
+            if goTo(stance.x,stance.z,.3,200,nil,stance.y) and mineAt(b.x,b.y,b.z,100,b.blockName) then
+              cleared=true;break
+            end
+          end
+        end
+        if not cleared then
           unclearable[b.key]=true
           if b.x >= plan.x0 and b.x <= plan.x1 and b.z >= plan.z0 and b.z <= plan.z1 then
             log("clearSite: can't clear " .. b.x .. " " .. b.y .. " " .. b.z)

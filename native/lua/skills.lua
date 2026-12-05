@@ -628,6 +628,9 @@ function pillarStep(pattern, selected, custody, retained)
     return nil
   end
   local x0,y0,z0=column.x,nativePillarCell(me).y,column.z
+  local direct=not custody and type(autopilotControl)~='function'
+  local replaces=direct and nativePillarPlacementCover(blocks.name(0,0,0))
+  if direct and not replaces then return nil end
   if blocks.solid(0, 2, 0) then return nil end
   if not waitUntil(function()
     look(me.yaw, 90)
@@ -642,13 +645,12 @@ function pillarStep(pattern, selected, custody, retained)
     return nil
   end
   local intent={op="temporary",x=x0,y=y0,z=z0,block=material}
-  local direct=not custody and type(autopilotControl)~='function'
   if custody then
     if not custody(intent) then return nil end
   else jobs.intent(intent) end
   if direct then
     local placed,reason=interactBlock("placeOrdinaryBlock",x0,y0,z0,
-      {placement={item=material,slot=slot,held=retained(material),replaces="air"}})
+      {placement={item=material,slot=slot,held=retained(material),replaces=replaces}})
     if not placed then
       log("pillar: "..tostring(reason))
       if reason~="world request timed out" then jobs.intent(nil) end

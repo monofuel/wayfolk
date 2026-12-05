@@ -32,11 +32,12 @@ proc sideAccessStances*(target: TerrainCell; actor: Feet; access: SideAccess;
       if (body == "" or body.passableBody) and (head == "" or head.passableBody):
         result.add (x, y, z)
 
-proc canPlaceStructure*(solid: SolidCell; stance: Feet; target: TerrainCell; eyeHeight, reach: float): bool =
-  ## Confirm body clearance and a visible support face from the actual stance.
+proc canPlaceStructure*(solid: SolidCell; stance: Feet; target: TerrainCell; eyeHeight, reach: float;
+    visible = true): bool =
+  ## Check body clearance and support with the caller's ray-visibility requirement.
   let feet = [stance.x, stance.y, stance.z]
   let eye = [stance.x, stance.y + eyeHeight, stance.z]
-  not bodyOverlaps(feet, target) and placementFace(solid, eye, target, reach, 0, true, false).isSome
+  not bodyOverlaps(feet, target) and placementFace(solid, eye, target, reach, 0, visible, false).isSome
 
 proc structureStances*(survey: ObservedBox; actor: Feet; target: TerrainCell;
     eyeHeight, reach: float): seq[Feet] =

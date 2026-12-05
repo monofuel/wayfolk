@@ -37,6 +37,11 @@ proc luaPillarHeight(L: PState): cint {.cdecl.} =
   L.pushRecord(pillarHeight(L.toInt(1).int, L.readPose(2)))
   1
 
+proc luaPillarPlacementCover(L: PState): cint {.cdecl.} =
+  ## Keep the nearby observed thin cover in the real placement request.
+  L.pushRecord(pillarPlacementCover(L.toString(1)))
+  1
+
 proc luaTemporarySoilCells(L: PState): cint {.cdecl.} =
   ## Expose the cells where the actor can look for temporary soil.
   L.pushRecord(temporarySoilCells(L.readPose(1)))
@@ -62,5 +67,6 @@ proc registerPillarMotion*(L: PState) =
   L.register("nativePillarTop", luaPillarTop)
   L.register("nativePillarCenter", luaPillarCenter)
   L.register("nativePillarHeight", luaPillarHeight)
+  L.register("nativePillarPlacementCover", luaPillarPlacementCover)
   L.register("nativeTemporarySoilCells", luaTemporarySoilCells)
   L.register("nativeExcavationRestoration", luaExcavationRestoration)

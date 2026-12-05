@@ -2,6 +2,7 @@
 
 import
   std/[algorithm, math, options, sets, strutils, tables],
+  ../placement_skills,
   ../terrain_skills,
   ./building
 
@@ -28,6 +29,30 @@ proc distanceTo(cell: ClearanceCell, actor: Feet): float64 =
 
 proc within(plan: BuildingPlan, x, z: int): bool =
   x in plan.x0..plan.x1 and z in plan.z0..plan.z1
+
+proc canopyStances*(box: ObservedBox, target: TerrainCell, floorY: int, actor: Feet;
+    eyeHeight, reach: float64): seq[Feet] =
+  ## Offer actually supported feet near the leftover canopy when its first approach failed.
+  if not box.blocks.getOrDefault(target).endsWith("_leaves"): return
+  let
+    y = floorY + 1
+    targetPoint: PlacementPoint = [target.x.float64 + 0.5, target.y.float64 + 0.5, target.z.float64 + 0.5]
+  let solid: SolidCell = proc(cell: TerrainCell): bool =
+    let observed = box.blocks.getOrDefault(cell)
+    observed != "" and not observed.passableBody
+  for x in target.x - 2..target.x + 2:
+    for z in target.z - 2..target.z + 2:
+      if not box.standable((x, y, z)): continue
+      let
+        feet = Feet(x: x.float64 + 0.5, y: y.float64, z: z.float64 + 0.5)
+        eye: PlacementPoint = [feet.x, feet.y + eyeHeight, feet.z]
+      if rayClear(solid, eye, targetPoint, target, reach): result.add feet
+  result.sort(proc(a, b: Feet): int =
+    let
+      left = hypot(a.x - actor.x, a.z - actor.z)
+      right = hypot(b.x - actor.x, b.z - actor.z)
+    result = cmp(left, right)
+    if result == 0: result = cmp((a.x, a.z), (b.x, b.z)))
 
 proc siteClearance*(plan: BuildingPlan, blocks: Table[TerrainCell, string],
     skipped: HashSet[string], actor: Feet): SiteClearance =

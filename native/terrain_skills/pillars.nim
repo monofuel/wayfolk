@@ -61,6 +61,13 @@ proc pillarHeight*(reference: int, pose: PillarPose): PillarHeight =
     landedAbove: pose.grounded and floor(pose.y + 0.01).int == reference + 1,
     settledBelow: pose.grounded and pose.y <= y + 0.01)
 
+proc pillarPlacementCover*(observed: string): Option[string] =
+  ## Bind the ordinary placement to the actual replaceable block below the jump.
+  case observed
+  of "air", "cave_air", "void_air": some("air")
+  of "snow", "grass", "fern", "dead_bush": some(observed)
+  else: none(string)
+
 proc temporarySoilCells*(pose: PillarPose): seq[TemporarySoilCell] =
   ## Keep the original ring of foot-level dirt candidates away from the actor's support.
   let floor = pose.pillarCell(-1)
