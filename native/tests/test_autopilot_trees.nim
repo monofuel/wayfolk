@@ -154,3 +154,14 @@ return r.phase=='blocked' and r.detail:find('verify the last dirt placement',1,t
   and p.pending.before==13 and next(p.owned)==nil and r.plan[1].count==2
 """) == "true"
   echo "PASS cancel preserves ambiguous placement without mining or claiming the cell"
+  discard lua("""
+inspectInventory=function() return {items={{slot=0,item='dirt',count=13,custom=false}}} end
+autopilotControl('goal','Collect three logs')
+on_goal(captured,'gather_wood',{items={{item='oak_log',count=3}},malformed=0})
+""")
+  for _ in 0..10: step()
+  doAssert lua("""
+local r,p=memory.get('autopilot'),memory.get('autopilot_pillar')
+return r.phase=='blocked' and r.detail:find('verify the last dirt placement',1,true)~=nil
+  and p and p.pending and p.pending.before==13 and next(p.owned)==nil and r.plan[1].count==3
+""") == "true", "the unchanged dirt count does not make a replaced pillar cell an unchanged placement"

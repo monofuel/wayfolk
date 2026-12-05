@@ -231,6 +231,12 @@ assert(nativeScaffoldSoil('rooted_dirt') and not nativeScaffoldSoil('stone'))
 assert(nativeClearScaffoldShaft(9,64,11,4,shaft,{['9,66,10']='spruce_log'},'spruce_log'))
 assert(not nativeClearScaffoldShaft(9,64,11,4,shaft,{['9,66,10']='flowing_water'},'spruce_log'))
 assert(not nativeClearScaffoldShaft(9,64,11,4,shaft,{['9,66,11']='dirt'},'spruce_log'))
+local nearbyDirt={item='dirt',x=9.5,z=11.5}
+local cutArea={x=8.5,z=12.5}
+assert(nativeScaffoldDirtEvidence({nearbyDirt},false,cutArea)=='loose')
+assert(nativeScaffoldDirtEvidence({},false,cutArea)=='unknown')
+assert(nativeScaffoldDirtEvidence({nearbyDirt},true,{x=19.5,z=12.5})=='clear')
+assert(nativeScaffoldDirtEvidence({nearbyDirt},false)=='loose')
 
 assert(chooseHomesteadChore({wood=true, finish_charcoal=true, wait=true}) == 'finish_charcoal')
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')

@@ -164,12 +164,11 @@ local function settlePillar(record)
   local seen=inspectBlock(pending.x,pending.y,pending.z)
   local stock=plainInventory()
   if not seen or not stock then return false end
-  local count=stock.dirt or 0
-  if seen.block=='dirt' then
-    if count~=pending.before-1 then return false end
+  local receipt=nativeScaffoldReceipt('tree dirt placement',seen.block,pending.before,stock.dirt or 0)
+  if receipt=='placed' then
     record.owned[pending.x..','..pending.y..','..pending.z]=pending
     record.placed=true
-  elseif count~=pending.before then return false end
+  elseif receipt~='unchanged' then return false end
   record.pending=nil;savePillar(record)
   return true
 end
@@ -191,12 +190,9 @@ local function cleanPillar(r)
     selectSlot(tool);waitTicks(1)
   end
   if not pillarDown(owned,function() savePillar(record) end) then return false,'I could not climb down my dirt pillar safely.' end
-  local top={}
-  for key,cell in pairs(owned) do top[#top+1]={key=key,cell=cell} end
-  table.sort(top,function(a,b) return a.cell.y>b.cell.y end)
-  for _,entry in ipairs(top) do
-    if not jobs.removeOwnedTemporary(entry.cell,true) then return false,'I could not reach the remaining dirt I placed.' end
-    owned[entry.key]=nil;savePillar(record)
+  for _,key in ipairs(nativeScaffoldOrder(owned)) do
+    if not jobs.removeOwnedTemporary(owned[key],true) then return false,'I could not reach the remaining dirt I placed.' end
+    owned[key]=nil;savePillar(record)
   end
   if record.placed then collectDrops(4,100,{dirt=true},record.origin) end
   savePillar(nil)
@@ -228,9 +224,7 @@ local function climbTree(r, tree, lift)
     if not stock then return false,why or 'I could not verify my ordinary dirt.' end
     phase(r,'working','Pillaring up with dirt to reach the top of this tree.')
     local placed=pillarStep('^dirt$',slot,function(intent)
-      local hit=me.look
-      if intent.x~=x or intent.y~=y or intent.z~=z or intent.block~='dirt' or not hit or
-          hit.x~=x or hit.y~=y-1 or hit.z~=z or hit.face~=1 then return false end
+      if not nativeScaffoldFooting(intent,me.look,x,y,z) then return false end
       intent.before=stock.dirt or 0
       record.pending=intent;savePillar(record)
       return true
@@ -617,8 +611,9 @@ gatherDirt=function(r,step,tree)
       step.cut=nil;cut=nil;save(r)
     end
     if not cut then
-      if not dropsComplete then return false,'Nearby loose-item observations are incomplete; no dirt was dug.' end
-      for _,drop in ipairs(drops) do if drop.item=='dirt' then return false,'Loose dirt is already nearby; I have not counted it as newly harvested.' end end
+      local loose=nativeScaffoldDirtEvidence(drops,dropsComplete)
+      if loose=='loose' then return false,'Loose dirt is already nearby; I have not counted it as newly harvested.' end
+      if loose=='unknown' then return false,'Nearby loose-item observations are incomplete; no dirt was dug.' end
       for _,pattern in ipairs({'dirt','grass_block'}) do
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
           if goalSkills.searchInside(r.origin,p) and not protectedDirt(r,step,tree,p.x,p.y,p.z) then

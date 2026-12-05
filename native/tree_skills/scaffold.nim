@@ -1,0 +1,77 @@
+## Shared exact observations for temporary dirt edits beside trees.
+
+import
+  std/[algorithm, options],
+  ../[crafting_skills, terrain_skills]
+
+type
+  ScaffoldReceipt* = enum
+    srUnknown = "unknown"
+    srUnchanged = "unchanged"
+    srBorrowed = "borrowed"
+    srPlaced = "placed"
+    srRestored = "restored"
+
+  ScaffoldPoint* = object
+    cell*: TerrainCell
+    blockName*: string
+
+  ScaffoldFooting* = object
+    hit*: ScaffoldPoint
+    face*: int
+
+  ScaffoldEntry* = object
+    key*: string
+    height*: int
+
+  ScaffoldDrop* = object
+    item*: string
+    x*, z*: float64
+
+  DirtEvidence* = enum
+    deClear = "clear"
+    deLoose = "loose"
+    deUnknown = "unknown"
+
+proc dirtEvidence*(drops: openArray[ScaffoldDrop], complete: bool,
+    near: Option[tuple[x, z: float64]]): DirtEvidence =
+  ## A real loose item can establish a conflict even if the other drops were truncated.
+  for drop in drops:
+    if drop.item != "dirt": continue
+    if near.isNone: return deLoose
+    let
+      (x, z) = near.get()
+      dx = drop.x - x
+      dz = drop.z - z
+    if dx * dx + dz * dz <= 9: return deLoose
+  if complete: deClear else: deUnknown
+
+proc scaffoldReceipt*(kind, observed: string, before, carried: int64): ScaffoldReceipt =
+  ## Credit an exact known dirt edit and leave conflicting observations unresolved.
+  case kind
+  of "tree soil borrow":
+    case observed
+    of "air": srBorrowed
+    of "dirt": srUnchanged
+    else: srUnknown
+  of "tree dirt placement", "tree soil return":
+    case workstationPlacement("dirt", observed, before, carried)
+    of wpConfirmed:
+      if kind == "tree dirt placement": srPlaced else: srRestored
+    of wpUnchanged: srUnchanged
+    of wpUnknown: srUnknown
+  else: srUnknown
+
+proc scaffoldFooting*(intent: ScaffoldPoint, aim: ScaffoldFooting, target: TerrainCell,
+    expectedSupport: string): bool =
+  ## Bind the placement to the original feet cell and the top face of its footing.
+  intent.cell == target and intent.blockName == "dirt" and aim.face == 1 and
+    aim.hit.cell == (target.x, target.y - 1, target.z) and
+    (expectedSupport == "" or aim.hit.blockName == expectedSupport)
+
+proc scaffoldOrder*(entries: var seq[ScaffoldEntry]) =
+  ## Clear owned blocks from the highest down, keeping ties deterministic.
+  entries.sort(proc(a, b: ScaffoldEntry): int =
+    ## Compare the observed height before the retained physical key.
+    result = cmp(b.height, a.height)
+    if result == 0: result = cmp(a.key, b.key))

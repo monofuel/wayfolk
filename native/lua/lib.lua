@@ -964,17 +964,16 @@ local function settleScaffold(work)
   local seen=inspectBlock(p.x,p.y,p.z)
   if not seen then return false,'the pending tree scaffold cell cannot be observed' end
   local key=scaffoldKey(p)
-  if p.kind=='tree soil borrow' then
-    if seen.block=='air' then work.borrowed[key]=p
-    elseif seen.block~='dirt' then return false,'the borrowed soil cell changed during the cut' end
-  elseif p.kind=='tree dirt placement' or p.kind=='tree soil return' then
-    local n=dirtCount()
-    if seen.block=='dirt' and n==p.before-1 then
-      if p.kind=='tree dirt placement' then work.owned[key]=p else work.borrowed[key]=nil end
-    elseif seen.block~='air' or n~=p.before then
+  local n=p.kind~='tree soil borrow' and dirtCount()
+  local receipt=nativeScaffoldReceipt(p.kind,seen.block,p.before,n or -1)
+  if receipt=='borrowed' then work.borrowed[key]=p
+  elseif receipt=='placed' then work.owned[key]=p
+  elseif receipt=='restored' then work.borrowed[key]=nil
+  elseif receipt~='unchanged' then
+    if p.kind=='tree soil borrow' then return false,'the borrowed soil cell changed during the cut' end
+    if p.kind=='tree dirt placement' or p.kind=='tree soil return' then
       return false,'the dirt edit disagrees with its recorded cell or carried count'
     end
-  else
     return false,'another action is unsettled beside the tree scaffold'
   end
   saveScaffold(work)
@@ -1017,13 +1016,10 @@ local function borrowScaffoldSoil(tree,work)
     if dirtSpare(work,n)>=work.lift then return true end
     if cell.block=='dirt' and #work.mounds<work.lift and soilMound(tree,cell) and
         eyeDistance(cell.x+.5,cell.y+.5,cell.z+.5)<=REACH then
-      if dropsComplete~=true then return false,'the loose items near the soil cannot be verified' end
       local aim={x=cell.x+.5,y=cell.y+.5,z=cell.z+.5}
-      for _,drop in ipairs(drops) do
-        if drop.item=='dirt' and (drop.x-aim.x)^2+(drop.z-aim.z)^2<=9 then
-          return false,'loose dirt near the proposed cut cannot be distinguished from borrowed soil'
-        end
-      end
+      local loose=nativeScaffoldDirtEvidence(drops,dropsComplete,aim)
+      if loose=='loose' then return false,'loose dirt near the proposed cut cannot be distinguished from borrowed soil' end
+      if loose=='unknown' then return false,'the loose items near the soil cannot be verified' end
       local guard,why=holdTreeHand()
       if not guard then return false,why end
       local action={kind='tree soil borrow',x=cell.x,y=cell.y,z=cell.z,block='dirt'}
@@ -1101,12 +1097,11 @@ function treeHarvest.raiseScaffold(work)
     local n=slot and dirtCount()
     if not n or dirtSpare(work,n)<1 then return false,why or 'the dirt for this pillar is no longer available' end
     local placed=pillarStep('^dirt$',slot,function(intent)
-      local hit=me.look
       local count=crafting.plainCount('dirt')
       local live=blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z))
       local support=y==p.y and work.ground or work.owned[x..','..(y-1)..','..z] and 'dirt'
-      if intent.x~=x or intent.y~=y or intent.z~=z or not hit or hit.x~=x or hit.y~=y-1 or hit.z~=z or hit.face~=1 or
-          hit.block~=support or live~='air' or not scaffoldCellAllowed(x,y,z) or not count or count~=n or
+      if not support or not nativeScaffoldFooting(intent,me.look,x,y,z,support) or live~='air' or
+          not scaffoldCellAllowed(x,y,z) or not count or count~=n or
           dirtSpare(work,count)<1 or not ordinaryDirtSlot(slot) then return false end
       intent.kind='tree dirt placement';intent.before=n;saveScaffold(work,intent)
       return true
@@ -1125,28 +1120,23 @@ function treeHarvest.cleanScaffold()
   if not work then return true end
   local ok,why=settleScaffold(work)
   if not ok then return false,why end
-  local top={}
   for key,p in pairs(work.owned) do
     local seen=inspectBlock(p.x,p.y,p.z)
     if not seen or (seen.block~='air' and seen.block~='dirt') then
       return false,'an owned pillar cell cannot be verified; it was left untouched'
     end
-    if seen.block=='air' then work.owned[key]=nil
-    else top[#top+1]={key=key,cell=p} end
+    if seen.block=='air' then work.owned[key]=nil end
   end
   saveScaffold(work)
   if next(work.owned) then
     local function removed(key) work.owned[key]=nil;saveScaffold(work) end
     local ok,why=pillarDown(work.owned,removed,function() return holdTreeHand(true) end)
     if not ok then return false,why or 'cannot descend the retained tree pillar safely' end
-    table.sort(top,function(a,b) return a.cell.y>b.cell.y end)
-    for _,entry in ipairs(top) do
-      if work.owned[entry.key] then
-        local cut,blocked=holdTreeHand(true)
-        if not cut then return false,blocked end
-        if not jobs.removeOwnedTemporary(entry.cell,true,cut) then return false,'cannot reach the remaining owned dirt' end
-        removed(entry.key)
-      end
+    for _,key in ipairs(nativeScaffoldOrder(work.owned)) do
+      local cut,blocked=holdTreeHand(true)
+      if not cut then return false,blocked end
+      if not jobs.removeOwnedTemporary(work.owned[key],true,cut) then return false,'cannot reach the remaining owned dirt' end
+      removed(key)
     end
   end
   if #work.mounds>0 then collectDrops(4,140,{dirt=true},work.stand) end

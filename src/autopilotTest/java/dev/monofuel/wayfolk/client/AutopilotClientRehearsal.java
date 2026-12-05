@@ -281,7 +281,7 @@ public final class AutopilotClientRehearsal {
                 if(MODEL_TREE_WIDE && !wideTakeoverChecked && logsRemaining<16 && logsRemaining>0) {
                     AutopilotEvents.key(new net.minecraftforge.client.event.InputEvent.Key(GLFW.GLFW_KEY_F8,0,GLFW.GLFW_PRESS,0));
                     pausedAt=ticks;
-                    stage=94;
+                    stage=97;
                     return;
                 }
                 if(!pilot.phase().equals("done")) return;
@@ -305,7 +305,7 @@ public final class AutopilotClientRehearsal {
                     "activity lost a confirmed prerequisite craft");
                 Files.writeString(OUTPUT,"PASS four-column trunk with 16 survival cuts, exact four-log plus "+WIDE_TABLES+" table goal, existing log marker and ground stock preserved, confirmed craft activity, "+(wideTakeoverChecked?"configured model, F8 takeover and explicit resume":"controlled interpretation")+"\n"+String.join("\n",activity)+"\n"+pilot.view());
                 pilot.open();stage=7;started=ticks;
-            } else if(stage==94) {
+            } else if(stage==97) {
                 check(!pilot.control.controlling() && pilot.phase().equals("paused"),"F8 did not give the player control");
                 check(taskReceipt().get("key").getAsString().equals(acceptedKey),
                     "takeover changed the active goal");
