@@ -1989,6 +1989,42 @@ jobs.registerTransfer('goal_structure_supply',function(receipt,moved)
   r.materials[receipt.item].fetched=receipt.payload.before+moved;saveRequest(r)
 end)
 
+local function requestedBuildingJob(request,work)
+  request.buildingId=work.buildingId
+  saveRequest(request)
+  local ok,reason
+  if work.needsSpec then
+    local spec
+    spec,reason=settlement.buildSpec({text=request.source and request.source.text or "",
+      target=request.locationSource=="explicit coordinates" and request.target or nil})
+    if spec then
+      request.material,request.siteStrict=spec.material,spec.strict
+      work.strict=spec.strict
+      saveRequest(request)
+    end
+  end
+  if reason then ok=false
+  elseif work.roadOnly then ok=true
+  elseif work.kind=="farm" then ok,reason=settlement.requestedFarm(work.buildingId,request.target)
+  else
+    local target=request.target
+    local anchor={x=target.x,y=target.y,z=target.z,strict=work.strict}
+    ok,reason=settlement.work(work.buildingId,anchor,work.kind,request.material)
+  end
+  if ok then
+    request.phase=work.roadPhase
+    saveRequest(request)
+    jobs.checkpoint({phase="connecting the requested "..work.kind,building=work.buildingId})
+    ok,reason=settlement.buildRoad(work.buildingId)
+  end
+  local endpoint=ok and settlement.endpoints()[work.buildingId]
+  local changed=nativeFinishRequestedBuilding(request,work.kind,ok,reason,endpoint,tick)
+  if changed then say(request.sender..", "..request.notice) end
+  if request.error then log(work.kind.." request blocked: "..request.error) end
+  saveRequest(request)
+  return true
+end
+
 local function requestJob(payload)
   local request=loadRequest(payload.id)
   local work=nativeBeginAcceptedWork(request,request and storageTurns.recovering(request) and mode=="idle")
@@ -2119,42 +2155,8 @@ local function requestJob(payload)
     saveRequest(request)
     return true
   end
-  if request.kind=="storage_building" or request.kind=="house_building" or request.kind=="farm_building" then
-    local kind=request.kind=="house_building" and "house" or request.kind=="farm_building" and "farm" or "storage"
-    request.buildingId=request.buildingId or "requested_"..(kind=="storage" and "store" or kind).."_"..request.id
-    saveRequest(request)
-    local ok,reason
-    if kind~="farm" and request.siteStrict==nil and request.phase~="connecting road" then
-      local spec
-      spec,reason=settlement.buildSpec({text=request.source and request.source.text or "",target=request.locationSource=="explicit coordinates" and request.target or nil})
-      if spec then request.material,request.siteStrict=spec.material,spec.strict; saveRequest(request) end
-    end
-    local anchor={x=request.target.x,y=request.target.y,z=request.target.z,strict=request.siteStrict~=false}
-    if reason then ok=false
-    elseif request.phase=="connecting road" then ok=true
-    elseif kind=="farm" then ok,reason=settlement.requestedFarm(request.buildingId,request.target)
-    else ok,reason=settlement.work(request.buildingId,anchor,kind,request.material) end
-    if ok then
-      request.phase="connecting road"
-      saveRequest(request)
-      jobs.checkpoint({phase="connecting the requested "..kind,building=request.buildingId})
-      ok,reason=settlement.buildRoad(request.buildingId)
-    end
-    if ok then
-      nativeFinishAcceptedWork(request,true,nil,tick,600)
-      request.phase="complete"
-      local p=settlement.endpoints()[request.buildingId]
-      request.notice="the "..kind.." and its road are ready at "..p.x..", "..p.y..", "..p.z.."."
-      say(request.sender..", "..request.notice)
-    else
-      nativeFinishAcceptedWork(request,false,reason or "the "..kind.." is unfinished",tick,600)
-      local notice="The "..kind.." request is unfinished: "..request.error..". I'll keep its progress and retry."
-      if request.notice~=notice then request.notice=notice; say(request.sender..", "..notice) end
-      log(kind.." request blocked: "..request.error)
-    end
-    saveRequest(request)
-    return true
-  end
+  local building=nativeRequestedBuildingWork(request)
+  if building then return requestedBuildingJob(request,building) end
   if request.kind=="sugar_cane" then
     local ok,reason=runCanePlanting(request,saveRequest)
     if ok then
@@ -2943,7 +2945,7 @@ function on_agent_action(key,choice,details)
       end
     end
     if not enqueueRequest(chat,order) then return end
-    order.buildingId="requested_"..(kind=="storage" and "store" or kind).."_"..order.id
+    order.buildingId=nativeRequestedBuildingWork(order).buildingId
     saveRequest(order)
     local recent=memory.get("recent_construction") or {}
     recent[chat.actor or chat.sender]=order.buildingId

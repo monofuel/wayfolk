@@ -115,3 +115,25 @@ do
   nativeFinishAcceptedWork(craft,true,nil,7000,6000)
   assert(craft.status=='done' and craft.error==nil and craft.retryAt==nil and output.destination==destination)
 end
+
+do
+  local site={x=64.5,y=70,z=82.5}
+  local r={kind='storage_building',id=19,actor='owner',recipient='owner',
+    target=site,material='cobblestone',status='working',retryClock=1700000030}
+  local work=nativeRequestedBuildingWork(r)
+  assert(work.kind=='storage' and work.buildingId=='requested_store_19' and work.needsSpec and work.strict)
+  r.buildingId,r.phase,r.siteStrict='existing_store',work.roadPhase,false
+  work=nativeRequestedBuildingWork(r)
+  assert(work.roadOnly and not work.needsSpec and not work.strict and work.buildingId=='existing_store')
+  assert(nativeFinishRequestedBuilding(r,work.kind,false,'the road is obstructed',nil,884))
+  assert(r.status=='blocked' and r.phase=='connecting road' and r.retryAt==1484)
+  assert(not nativeFinishRequestedBuilding(r,work.kind,false,'the road is obstructed',nil,885))
+  assert(nativeFinishRequestedBuilding(r,work.kind,true,nil,{x=64,z=82},890))
+  assert(r.status=='blocked' and r.phase=='connecting road' and r.error:find('no recorded building endpoint'))
+  nativeBeginAcceptedWork(r,false)
+  assert(nativeFinishRequestedBuilding(r,work.kind,true,nil,{x=64,y=70,z=82},1500))
+  assert(r.status=='done' and r.phase=='complete' and r.error==nil and r.retryAt==nil)
+  assert(r.notice=='the storage and its road are ready at 64, 70, 82.')
+  assert(r.id==19 and r.target==site and r.buildingId=='existing_store' and r.material=='cobblestone')
+  assert(r.actor=='owner' and r.recipient=='owner' and r.retryClock==1700000030)
+end

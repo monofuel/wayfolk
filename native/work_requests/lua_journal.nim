@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, lua_values, request_schedule],
+  ../[lua53, lua_fields, lua_values, request_schedule, work_requests],
   ./[execution, journal]
 
 proc numberAt(L: PState, index: cint): Option[float64] =
@@ -131,10 +131,8 @@ proc luaBeginAcceptedWork(L: PState): cint {.cdecl.} =
   L.pushRecord(start)
   1
 
-proc luaFinishAcceptedWork(L: PState): cint {.cdecl.} =
+proc applyWorkOutcome(L: PState, outcome: WorkOutcome) =
   ## Apply only terminal or retry metadata before the existing save callback.
-  let reason = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
-  let outcome = acceptedWorkOutcome(L.toBool(2), reason, L.toInt(4).int, L.toInt(5).int)
   L.pushRecord(outcome.status)
   L.setfield(1, "status")
   L.pushRecord(outcome.reason)
@@ -144,6 +142,45 @@ proc luaFinishAcceptedWork(L: PState): cint {.cdecl.} =
     L.setfield(1, "retryAt")
     L.pushRecord(outcome.blockedAt)
     L.setfield(1, "blockedAt")
+
+proc luaFinishAcceptedWork(L: PState): cint {.cdecl.} =
+  let reason = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  L.applyWorkOutcome(acceptedWorkOutcome(L.toBool(2), reason, L.toInt(4).int, L.toInt(5).int))
+
+proc luaRequestedBuildingWork(L: PState): cint {.cdecl.} =
+  ## Load only the existing request's building identity and phase.
+  let kind = L.textField(1, "kind")
+  if kind notin ["storage_building", "house_building", "farm_building"]: return 0
+  let strict = if L.getfield(1, "siteStrict") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
+  L.pop()
+  L.pushRecord(requestedBuildingWork(kind, L.textField(1, "buildingId"),
+    L.textField(1, "phase"), L.intField(1, "id").get(0), strict))
+  1
+
+proc buildingEndpoint(L: PState, index: cint): Option[RequestTarget] =
+  if L.kind(index) != TTABLE: return
+  let
+    x = L.optionalNumberField(index, "x")
+    y = L.optionalNumberField(index, "y")
+    z = L.optionalNumberField(index, "z")
+  if x.isSome and y.isSome and z.isSome:
+    result = some(RequestTarget(x: RequestCoordinate(x.get()), y: RequestCoordinate(y.get()),
+      z: RequestCoordinate(z.get())))
+
+proc luaFinishRequestedBuilding(L: PState): cint {.cdecl.} =
+  ## Keep an incomplete road tied to its original structure and blocked request.
+  let blocker = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  let outcome = requestedBuildingOutcome(L.toString(2), L.toBool(3), blocker,
+    L.buildingEndpoint(5), L.toInt(6).int)
+  L.applyWorkOutcome(outcome.work)
+  if outcome.phase.isSome:
+    L.pushRecord(outcome.phase)
+    L.setfield(1, "phase")
+  let changed = outcome.notice != L.textField(1, "notice")
+  L.pushRecord(outcome.notice)
+  L.setfield(1, "notice")
+  L.pushRecord(changed)
+  1
 
 proc luaCommitAcceptedRequest(L: PState): cint {.cdecl.} =
   ## Set only lifecycle metadata and keep the executor's most recent tool receipt.
@@ -263,5 +300,7 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
   L.register("nativeBeginAcceptedWork", luaBeginAcceptedWork)
   L.register("nativeFinishAcceptedWork", luaFinishAcceptedWork)
+  L.register("nativeRequestedBuildingWork", luaRequestedBuildingWork)
+  L.register("nativeFinishRequestedBuilding", luaFinishRequestedBuilding)
   L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)
   L.register("nativeApplyRequestDelivery", luaApplyRequestDelivery)

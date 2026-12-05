@@ -1,7 +1,8 @@
 ## Plan execution metadata for an already accepted request.
 
 import
-  std/options
+  std/options,
+  ../work_requests
 
 type
   WorkEntry* = enum
@@ -15,6 +16,17 @@ type
     status*: string
     reason*: Option[string]
     retryAt*, blockedAt*: Option[int]
+
+  RequestedBuildingWork* = object
+    kind*, buildingId*, roadPhase*: string
+    needsSpec*, roadOnly*, strict*: bool
+
+  RequestedBuildingOutcome* = object
+    work*: WorkOutcome
+    phase*: Option[string]
+    notice*: string
+
+const ConnectingRoad = "connecting road"
 
 proc acceptedWorkStart*(present: bool, kind, status: string, recoverFoodOnly: bool): WorkStart =
   ## Choose whether to begin work or only settle a held food transfer in idle mode.
@@ -33,3 +45,34 @@ proc acceptedWorkOutcome*(completed: bool, reason: Option[string], tick, retryDe
     result.status = "blocked"
     result.blockedAt = some(tick)
     result.retryAt = some(tick + retryDelay)
+
+proc requestedBuildingWork*(kind, buildingId, phase: string, id: int,
+    strict: Option[bool]): Option[RequestedBuildingWork] =
+  ## Resume the retained building and road without selecting a different site.
+  let building = case kind
+    of "house_building": "house"
+    of "storage_building": "storage"
+    of "farm_building": "farm"
+    else: return
+  let
+    prefix = if building == "storage": "store" else: building
+    retainedId = if buildingId == "": "requested_" & prefix & "_" & $id else: buildingId
+    roadOnly = phase == ConnectingRoad
+  some(RequestedBuildingWork(kind: building, buildingId: retainedId, roadPhase: ConnectingRoad,
+    needsSpec: building != "farm" and not roadOnly and strict.isNone, roadOnly: roadOnly,
+    strict: strict.get(true)))
+
+proc requestedBuildingOutcome*(kind: string, roadFinished: bool, blocker: Option[string],
+    endpoint: Option[RequestTarget], tick: int): RequestedBuildingOutcome =
+  ## A finished shell or plot does not complete the request by itself.
+  if roadFinished and endpoint.isSome:
+    let cell = endpoint.get()
+    result.work = acceptedWorkOutcome(true, none(string), tick, 600)
+    result.phase = some("complete")
+    result.notice = "the " & kind & " and its road are ready at " & $cell.x & ", " & $cell.y & ", " & $cell.z & "."
+  else:
+    let fallback = if roadFinished: "the finished road has no recorded building endpoint"
+      else: "the " & kind & " is unfinished"
+    let reason = blocker.get(fallback)
+    result.work = acceptedWorkOutcome(false, some(reason), tick, 600)
+    result.notice = "The " & kind & " request is unfinished: " & reason & ". I'll keep its progress and retry."
