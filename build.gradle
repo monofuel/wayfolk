@@ -328,7 +328,7 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_ordinary_storage_sort/structures'
     }
-    ['wayfolk_loaded_drop_off', 'wayfolk_loaded_food_reserve', 'wayfolk_held_farm_wheat'].each { namespace ->
+    ['wayfolk_loaded_drop_off', 'wayfolk_loaded_food_reserve', 'wayfolk_held_farm_wheat', 'wayfolk_farm_harvest_reload'].each { namespace ->
         from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
             into "data/${namespace}/structures"
         }

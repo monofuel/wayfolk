@@ -32,6 +32,9 @@ type
     item*: string
     count*: int
 
+  WheatHarvestReceipt* = object
+    carried*, fresh*, awaiting*: int
+
 const WheatSoils = ["grass_block", "dirt", "farmland"]
 const FarmVegetation = ["grass", "fern", "tall_grass", "large_fern", "snow"]
 
@@ -64,10 +67,31 @@ proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
     else: discard
   result.ok = true
 
-proc farmWheatStorageFloor*(before: Option[int], after, harvested, physical, planned: int): int =
-  ## Keep existing held wheat while allowing confirmed new harvest to reach ordinary storage.
-  if before.isNone or harvested <= 0 or after <= before.get(): return max(physical, planned)
-  let existing = after - min(harvested, after - before.get())
+proc observeWheatHarvest*(receipt: Option[WheatHarvestReceipt], carried: int,
+    collectionEnded: bool): WheatHarvestReceipt =
+  ## Credit only observed arrivals backed by confirmed crop breaks. Treat
+  ## removals as spent harvest first so a later deposit cannot reuse credit.
+  result = receipt.get(WheatHarvestReceipt(carried: carried))
+  let change = carried - result.carried
+  if change > 0:
+    let collected = min(change, result.awaiting)
+    result.fresh += collected
+    result.awaiting -= collected
+  elif change < 0:
+    result.fresh = max(0, result.fresh + change)
+    result.awaiting = 0
+  if collectionEnded: result.awaiting = 0
+  result.carried = carried
+
+proc recordWheatCut*(receipt: WheatHarvestReceipt, harvested: int): WheatHarvestReceipt =
+  ## Retain the successful crop action until its ordinary pickup is observed.
+  result = receipt
+  result.awaiting += max(0, harvested)
+
+proc farmWheatStorageFloor*(receipt: Option[WheatHarvestReceipt], physical, planned: int): int =
+  ## Use confirmed fresh wheat for storage and respect all physical holds.
+  if receipt.isNone or receipt.get().fresh == 0: return max(physical, planned)
+  let existing = receipt.get().carried - receipt.get().fresh
   max(physical, min(planned, existing))
 
 proc farmStockOutputs*(wheat, seeds, heldWheat, heldSeeds: int): seq[FarmStockOutput] =

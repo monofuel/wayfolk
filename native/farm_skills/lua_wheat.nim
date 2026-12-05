@@ -81,11 +81,30 @@ proc luaFarmStockOutputs(L: PState): cint {.cdecl.} =
   L.pushRecord(farmStockOutputs(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
   1
 
+proc readWheatHarvest(L: PState, index: cint): Option[WheatHarvestReceipt] =
+  ## Older checkpoints have no observed wheat receipt.
+  if L.kind(index) != TTABLE: return
+  let
+    carried = L.intField(index, "carried")
+    fresh = L.intField(index, "fresh").get(0)
+    awaiting = L.intField(index, "awaiting").get(0)
+  if carried.isNone or fresh < 0 or awaiting < 0 or fresh > carried.get(): return
+  some(WheatHarvestReceipt(carried: carried.get(), fresh: fresh, awaiting: awaiting))
+
+proc luaObserveWheatHarvest(L: PState): cint {.cdecl.} =
+  ## Record a fresh ordinary inventory observation after a possible pickup or deposit.
+  L.pushRecord(observeWheatHarvest(L.readWheatHarvest(1), L.toInt(2).int, L.toBool(3)))
+  1
+
+proc luaRecordWheatCut(L: PState): cint {.cdecl.} =
+  ## Record the actual action result before yielding for physical drops.
+  let saved = L.readWheatHarvest(1)
+  if saved.isNone: return 0
+  L.pushRecord(recordWheatCut(saved.get(), L.toInt(2).int))
+  1
+
 proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
-  ## Keep unknown starting stock distinct from a verified empty inventory.
-  let before = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
-  L.pushinteger(farmWheatStorageFloor(before, L.toInt(2).int, L.toInt(3, 0).int,
-    L.toInt(4).int, L.toInt(5).int))
+  L.pushinteger(farmWheatStorageFloor(L.readWheatHarvest(1), L.toInt(2).int, L.toInt(3).int))
   1
 
 proc registerWheat*(L: PState) =
@@ -96,4 +115,6 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatSoil", luaWheatSoil)
   L.register("nativeWheatState", luaWheatState)
   L.register("nativeFarmStockOutputs", luaFarmStockOutputs)
+  L.register("nativeObserveWheatHarvest", luaObserveWheatHarvest)
+  L.register("nativeRecordWheatCut", luaRecordWheatCut)
   L.register("nativeFarmWheatStorageFloor", luaFarmWheatStorageFloor)

@@ -122,6 +122,18 @@ function jobs.plan(plan)
   memory.set("__job", record)
 end
 
+function jobs.wheatHarvest(value,write)
+  if not current then return end
+  if not current.job then
+    if write then current.wheatHarvest=value end
+    return current.wheatHarvest
+  end
+  local record=jobRecord()
+  if not record or record.id~=current.jobId then return end
+  if write then record.wheatHarvest=value;memory.set("__job",record) end
+  return record.wheatHarvest
+end
+
 -- Tool prerequisites belong to the accepted request, or to the enclosing
 -- autonomous job. An interrupted recipe must not release its future inputs.
 function jobs.toolPreparation(value,write)
@@ -4817,17 +4829,25 @@ function storage.stowWood(matches)
   return true,nil,total
 end
 
-function storage.storeFarmStock(before,harvested)
+function storage.observeFarmWheat(wheat,collectionEnded)
+  if wheat==nil then return end
+  local saved=nativeObserveWheatHarvest(jobs.wheatHarvest(),wheat,collectionEnded)
+  jobs.wheatHarvest(saved,true)
+  return saved
+end
+
+function storage.storeFarmStock()
   local settled,why=jobs.resolveTransfer()
   if not settled then return false,why end
   if not tools.observe() then return false,"cannot inspect the carried harvest" end
   local wheat,seeds=crafting.plainCount("wheat"),crafting.plainCount("wheat_seeds")
   if wheat==nil or seeds==nil then return false,"cannot verify the ordinary harvest" end
   local function wheatHeld()
-    return nativeFarmWheatStorageFloor(before,wheat,harvested,storage.reserved("wheat"),storage.workshopReserve("wheat"))
+    local receipt=jobs.wheatHarvest() and storage.observeFarmWheat(crafting.plainCount("wheat"),true)
+    return nativeFarmWheatStorageFloor(receipt,storage.reserved("wheat"),storage.workshopReserve("wheat"))
   end
   local plan=nativeFarmStockOutputs(wheat,seeds,wheatHeld(),storage.workshopReserve("wheat_seeds"))
-  if #plan==0 then return true end
+  if #plan==0 then jobs.wheatHarvest(nil,true);return true end
   local destinations,why=storage.destinations("food")
   if not destinations then return false,why end
   for _,output in ipairs(plan) do
@@ -4836,6 +4856,7 @@ function storage.storeFarmStock(before,harvested)
       function() return storage.workshopAvailable(output.item,held) end)
     if not stored then return false,why end
   end
+  jobs.wheatHarvest(nil,true)
   return true
 end
 

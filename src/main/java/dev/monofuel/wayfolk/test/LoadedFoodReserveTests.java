@@ -23,15 +23,20 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class LoadedFoodReserveTests {
     @GameTest(template = "empty64x16", timeoutTicks = 2500)
     public static void distantUnlabeledWheatSatisfiesUpkeepReserve(GameTestHelper h) throws Exception {
-        verifyUpkeepReserve(h, 0);
+        verifyUpkeepReserve(h, 0, false);
     }
 
     @GameTest(templateNamespace = "wayfolk_held_farm_wheat", template = "empty64x16", timeoutTicks = 2500)
     public static void newHarvestIsStoredWhilePreviouslyCarriedWheatStaysHeld(GameTestHelper h) throws Exception {
-        verifyUpkeepReserve(h, 2);
+        verifyUpkeepReserve(h, 2, false);
     }
 
-    private static void verifyUpkeepReserve(GameTestHelper h, int previouslyHeld) throws Exception {
+    @GameTest(templateNamespace = "wayfolk_farm_harvest_reload", template = "empty64x16", timeoutTicks = 2500)
+    public static void nativeReloadRetainsTheFirstWheatUntilBothCropsAreStored(GameTestHelper h) throws Exception {
+        verifyUpkeepReserve(h, 0, true);
+    }
+
+    private static void verifyUpkeepReserve(GameTestHelper h, int previouslyHeld, boolean interruptHarvest) throws Exception {
         var server = h.getLevel().getServer();
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         WayfolkTests.floor(h);
@@ -39,7 +44,7 @@ public final class LoadedFoodReserveTests {
         BlockPos stocked = new BlockPos(36, 1, 7);
         BlockPos left = new BlockPos(7, 1, 7);
         BlockPos gap = new BlockPos(8, 1, 7);
-        BlockPos right = new BlockPos(9, 1, 7);
+        BlockPos right = new BlockPos(interruptHarvest ? 12 : 9, 1, 7);
         h.setBlock(food, Blocks.CHEST);
         NewOwnerWoodTests.label(h, food, "Food");
         h.setBlock(stocked, Blocks.CHEST);
@@ -86,6 +91,8 @@ public final class LoadedFoodReserveTests {
         });
         int generation = ReloadCoordinator.generation();
         boolean[] reload = {false}, consumed = {false};
+        int[] harvestGeneration = {-1};
+        boolean[] harvestResumed = {false};
         h.onEachTick(() -> {
             if ("true".equals(WayfolkTests.lua(name, "return memory.get('fixture_stocked')~=nil and not tasks.current()"))
                     && !reload[0]) {
@@ -108,11 +115,40 @@ public final class LoadedFoodReserveTests {
                 consumed[0] = true;
                 WayfolkTests.lua(name, "jobs.start('loaded_food_reserve',{phase='depleted'})");
             }
+            if (!interruptHarvest || !consumed[0]) return;
+            var first = h.getBlockState(left);
+            var second = h.getBlockState(right);
+            boolean secondMature = second.is(Blocks.WHEAT) && second.getValue(CropBlock.AGE) == 7;
+            if (harvestGeneration[0] < 0 && WayfolkTests.count(name, Items.WHEAT) == previouslyHeld + 1
+                    && (!first.is(Blocks.WHEAT) || first.getValue(CropBlock.AGE) == 0)
+                    && secondMature) {
+                h.assertTrue(WayfolkTests.stored(h, food, Items.WHEAT) == 0, "harvest was already stored");
+                harvestGeneration[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "mid-harvest reload did not start");
+            }
+            if (harvestGeneration[0] >= 0 && !harvestResumed[0] && WayfolkTests.reloaded(h, folk, harvestGeneration[0])) {
+                h.assertTrue(secondMature && WayfolkTests.count(name, Items.WHEAT) == previouslyHeld + 1,
+                    "the committed reload did not interrupt between the two physical harvests");
+                String resumed = WayfolkTests.lua(name, """
+                    local job=memory.get('__job')
+                    if not job or job.kind~='loaded_food_reserve' or job.payload.phase~='depleted' then return false end
+                    if not tasks.current() then jobs.start(job.kind,job.payload) end
+                    return true
+                    """);
+                h.assertTrue("true".equals(resumed), "the original farm job was not available to resume: " + resumed);
+                harvestResumed[0] = true;
+            }
         });
         h.succeedWhen(() -> {
-            h.assertTrue(consumed[0] && "true".equals(WayfolkTests.lua(name,
-                "local r=memory.get('fixture_depleted');return r and r.ok and r.total==128 and not tasks.current()")),
-                "the same farm has not responded to ordinary consumption");
+            h.assertTrue(!interruptHarvest || harvestResumed[0], "no native reload between the two harvests");
+            String status = WayfolkTests.lua(name, """
+                local r=memory.get('fixture_depleted')
+                if not r or tasks.current() then return 'still working' end
+                if not r.ok then return r.reason end
+                if r.total~=128 then return 'unexpected loaded wheat: '..tostring(r.total) end
+                return 'done'
+                """);
+            h.assertTrue(consumed[0] && "done".equals(status), "the same farm has not responded to ordinary consumption: " + status);
             int delivered = WayfolkTests.stored(h, food, Items.WHEAT);
             int carried = WayfolkTests.count(name, Items.WHEAT);
             int leftAge = h.getBlockState(left).getValue(CropBlock.AGE);

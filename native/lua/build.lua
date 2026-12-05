@@ -653,14 +653,9 @@ function placeFurniture(site, x, y, z, pattern, feetY, allowed, options)
   return false
 end
 
-local function wheatBeforeHarvest(harvest)
-  if harvest~=false and tools.observe() then return crafting.plainCount("wheat") end
-end
-
 function maintainFarm(plan,deferStorage,harvest)
   if not plan then return false, "need a remembered farm" end
   jobs.plan(plan)
-  local beforeWheat=not deferStorage and wheatBeforeHarvest(harvest) or nil
   local harvested, planted = 0, 0
   for x = plan.x0, plan.x1 do
     for z = plan.z0, plan.z1 do
@@ -674,12 +669,14 @@ function maintainFarm(plan,deferStorage,harvest)
       -- existing transfer path has already proved unable to put away.
       if harvest~=false and nativeWheatState(crop)=="wheatMature" and not (memory.get("storage_capacity_needed") or {}).food then
         if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
+        local before=tools.observe() and storage.observeFarmWheat(crafting.plainCount("wheat"),false)
         if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
           return false, "cannot aim at mature wheat"
         end
         local result
         result, error = interactBlock("harvest", x, y, z)
         if not result then return false, error end
+        if before then jobs.wheatHarvest(nativeRecordWheatCut(before,result.harvested),true) end
         harvested = harvested + result.harvested
         memory.set("farm_harvested", (memory.get("farm_harvested") or 0) + result.harvested)
         collectDrops(3, 160)
@@ -712,19 +709,17 @@ function maintainFarm(plan,deferStorage,harvest)
     end
   end
   if deferStorage then return true,nil,harvested end
-  return storage.storeFarmStock(beforeWheat,harvested)
+  return storage.storeFarmStock()
 end
 
 function maintainAllFarms(harvest)
-  local beforeWheat,harvested=wheatBeforeHarvest(harvest),0
   for _,plot in ipairs(farmPlots()) do
     if plot.state~="reserved" then
-      local ok,why,cut=maintainFarm(plot,true,harvest)
+      local ok,why=maintainFarm(plot,true,harvest)
       if not ok then return false,why end
-      harvested=harvested+(cut or 0)
     end
   end
-  return storage.storeFarmStock(beforeWheat,harvested)
+  return storage.storeFarmStock()
 end
 
 local function labelLines(category)
