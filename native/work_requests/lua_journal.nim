@@ -3,7 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields, lua_values, request_schedule],
-  ./journal
+  ./[execution, journal]
 
 proc numberAt(L: PState, index: cint): Option[float64] =
   if L.kind(index) == TNUMBER: some(L.toNumber(index)) else: none(float64)
@@ -105,6 +105,45 @@ proc readRetry(L: PState, index: cint): AcceptedRetry =
 proc luaReadAcceptedRequest(L: PState): cint {.cdecl.} =
   if L.pushRequestRow(1, 2) == 0: return 0
   1
+
+proc resetWorkCounter(L: PState, field, counter: cstring) =
+  ## Renew only a per-run counter in an existing mining checkpoint.
+  if L.getfield(1, field) == TTABLE:
+    L.pushinteger(0)
+    L.setfield(-2, counter)
+  L.pop()
+
+proc luaBeginAcceptedWork(L: PState): cint {.cdecl.} =
+  ## Start the existing row without altering its payload, custody or wall deadline.
+  let present = L.kind(1) == TTABLE
+  let start = if present:
+      acceptedWorkStart(true, L.textField(1, "kind"), L.textField(1, "status"), L.toBool(2))
+    else: acceptedWorkStart(false, "", "", false)
+  if start.entry == runWork:
+    if start.resetMineSegment:
+      L.resetWorkCounter("explore", "workHops")
+      L.resetWorkCounter("prospect", "work")
+    L.pushstring("working")
+    L.setfield(1, "status")
+    for field in ["error".cstring, "retryAt", "blockedAt"]:
+      L.pushnil()
+      L.setfield(1, field)
+  L.pushRecord(start)
+  1
+
+proc luaFinishAcceptedWork(L: PState): cint {.cdecl.} =
+  ## Apply only terminal or retry metadata before the existing save callback.
+  let reason = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  let outcome = acceptedWorkOutcome(L.toBool(2), reason, L.toInt(4).int, L.toInt(5).int)
+  L.pushRecord(outcome.status)
+  L.setfield(1, "status")
+  L.pushRecord(outcome.reason)
+  L.setfield(1, "error")
+  if outcome.retryAt.isSome:
+    L.pushRecord(outcome.retryAt)
+    L.setfield(1, "retryAt")
+    L.pushRecord(outcome.blockedAt)
+    L.setfield(1, "blockedAt")
 
 proc luaCommitAcceptedRequest(L: PState): cint {.cdecl.} =
   ## Set only lifecycle metadata and keep the executor's most recent tool receipt.
@@ -222,5 +261,7 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeAcceptedRequestQueue", luaAcceptedRequestQueue)
   L.register("nativeCanAcceptRequestCount", luaCanAcceptRequestCount)
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
+  L.register("nativeBeginAcceptedWork", luaBeginAcceptedWork)
+  L.register("nativeFinishAcceptedWork", luaFinishAcceptedWork)
   L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)
   L.register("nativeApplyRequestDelivery", luaApplyRequestDelivery)

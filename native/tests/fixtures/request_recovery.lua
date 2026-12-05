@@ -81,3 +81,37 @@ do
   assert(nativeCommitAcceptedRequest(journal,newlyBlocked,70,1700000300,15,false)==nil)
   assert(newlyBlocked.finishedAt==400 and newlyBlocked.completionOrder==15)
 end
+
+do
+  local loan={status='parked',kind='consolidate_food',consolidation={batch={count=12}},retryAt=2402}
+  assert(nativeBeginAcceptedWork(nil,false).entry=='noWork')
+  assert(nativeBeginAcceptedWork(loan,false).entry=='noWork')
+  assert(nativeBeginAcceptedWork(loan,true).entry=='recoverFood')
+  assert(loan.status=='parked' and loan.consolidation.batch.count==12 and loan.retryAt==2402)
+
+  local origin,point,cut={x=4.5,y=64,z=8.5},{x=16.5,y=59,z=9.5},{x=17,y=58,z=9}
+  local r={id=7,kind='mine_ore',status='blocked',error='earlier blocker',blockedAt=100,retryAt=700,
+    retryClock=1700000030,retryClockTick=700,actor='owner',recipient='owner',count=4,target=origin,
+    explore={workHops=6,visited={point}},prospect={work=3,pending=cut}}
+  local start=nativeBeginAcceptedWork(r,false)
+  assert(start.entry=='runWork' and start.resetMineSegment and not start.returnFromMine)
+  assert(r.status=='working' and r.error==nil and r.blockedAt==nil and r.retryAt==nil)
+  assert(r.retryClock==1700000030 and r.retryClockTick==700)
+  assert(r.explore.workHops==0 and r.explore.visited[1]==point and r.prospect.work==0 and r.prospect.pending==cut)
+  r.explore.workHops=2
+  assert(not nativeBeginAcceptedWork(r,false).resetMineSegment and r.explore.workHops==2)
+  nativeFinishAcceptedWork(r,false,'the actual return is obstructed',801,600)
+  assert(r.status=='blocked' and r.error=='the actual return is obstructed' and r.retryAt==1401 and r.blockedAt==801)
+  assert(r.actor=='owner' and r.recipient==r.actor and r.id==7 and r.count==4 and r.target==origin)
+
+  local destination={x=82,y=64,z=5}
+  local output={item='shears',count=2,delivered=1,destination=destination}
+  local craft={id=8,kind='craft',status='queued',outputs={output}}
+  assert(nativeBeginAcceptedWork(craft,false).returnFromMine)
+  nativeFinishAcceptedWork(craft,false,'the chest is full',900,6000)
+  assert(craft.retryAt==6900 and craft.blockedAt==900 and craft.outputs[1]==output)
+  assert(nativeBeginAcceptedWork(craft,false).entry=='runWork')
+  output.delivered=2
+  nativeFinishAcceptedWork(craft,true,nil,7000,6000)
+  assert(craft.status=='done' and craft.error==nil and craft.retryAt==nil and output.destination==destination)
+end

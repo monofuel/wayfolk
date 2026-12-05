@@ -2002,17 +2002,11 @@ end)
 
 local function requestJob(payload)
   local request=loadRequest(payload.id)
-  if request and storageTurns.recovering(request) and mode=="idle" then
+  local work=nativeBeginAcceptedWork(request,request and storageTurns.recovering(request) and mode=="idle")
+  if work.entry=="noWork" then return true end
+  if work.entry=="recoverFood" then
     return storageTurns.run(request,loadRequest,saveRequest,true)
   end
-  if not request or request.status == "done" or request.status=="parked" or request.status=="cancelled" then return true end
-  if request.kind=="mine_ore" and request.status~="working" and request.explore then
-    -- This is a new bounded work segment, not a new survey or new domain.
-    request.explore.workHops=0
-  end
-  if request.kind=="mine_ore" and request.status~="working" and request.prospect then request.prospect.work=0 end
-  request.status = "working"
-  request.error,request.retryAt,request.blockedAt=nil,nil,nil
   saveRequest(request)
   if request.kind=="consolidate_food" then return storageTurns.run(request,loadRequest,saveRequest) end
   if request.kind=='structure' then
@@ -2033,18 +2027,17 @@ local function requestJob(payload)
         return goalSkills.structureSupplies(request,item,n,persist,loadRequest)
       end)
     end
-    request.status,request.error=ok and 'done' or 'blocked',why
-    if not ok then request.retryAt,request.blockedAt=tick+600,tick end
+    nativeFinishAcceptedWork(request,ok,why,tick,600)
     saveRequest(request)
     local notice=ok and ('The requested '..request.structure.shape..' is built and its actual blocks checked.') or ('The '..request.structure.shape..' is unfinished: '..tostring(why)..'.')
     if request.notice~=notice then request.notice=notice;saveRequest(request);notifyRequester(request.id,notice) end
     return true
   end
-  if ({craft=true,iron_pickaxe=true,torches=true,smelt_iron=true,survival=true,wood=true,pasture=true,portal=true})[request.kind] then
+  if work.returnFromMine then
     local returned,why=mineReturn.run()
     if not returned then
       request=loadRequest(request.id)
-      request.status,request.error,request.blockedAt,request.retryAt="blocked",why,tick,tick+600
+      nativeFinishAcceptedWork(request,false,why,tick,600)
       local notice="I can't get back through the mine to our supplies: "..tostring(why).."."
       if notice~=request.notice then
         request.notice=notice
@@ -2061,8 +2054,7 @@ local function requestJob(payload)
   if request.kind=='portal' then
     local ok,reason,blockerNotice=(request.tripRequested and goalSkills.visitPortal or portal.run)(request)
     request=loadRequest(request.id)
-    request.status,request.error=ok and 'done' or 'blocked',reason
-    if not ok then request.retryAt,request.blockedAt=tick+6000,tick end
+    nativeFinishAcceptedWork(request,ok,reason,tick,6000)
     local p=request.portal
     local notice=ok and (request.tripRequested and 'I entered the Nether and returned through the observed portal to my departure.' or ('The Nether portal is built and lit at '..p.x..', '..p.y..', '..p.z..', with its approach checked.')) or
       blockerNotice or ((request.tripRequested and 'The Nether visit and return is unfinished: ' or 'The portal is unfinished: ')..tostring(reason)..'.')
@@ -2075,8 +2067,7 @@ local function requestJob(payload)
   if request.kind=="pasture" then
     local ok,reason=pasture.run(request)
     request=loadRequest(request.id)
-    request.status,request.error=ok and 'done' or 'blocked',reason
-    if not ok then request.retryAt,request.blockedAt=tick+6000,tick end
+    nativeFinishAcceptedWork(request,ok,reason,tick,6000)
     local p=request.pasture
     local notice=ok and ('The fenced pasture has cows, sheep and chickens, closed gates and feed at '..p.x..', '..p.y..', '..p.z..'.') or
       ((p and p.enclosed) and 'The enclosure is built, but the pasture is unfinished: ' or 'The pasture is unfinished: ')..tostring(reason)..'.'
@@ -2087,12 +2078,13 @@ local function requestJob(payload)
   if request.kind=="place_chests" then
     local ok,reason=storage.placeRequestedChests(request)
     if ok then
-      request.status,request.error,request.phase="done",nil,"placed"
+      nativeFinishAcceptedWork(request,true,nil,tick,600)
+      request.phase="placed"
       local cell=request.chestPlan.cells[1]
       say(request.sender..", the "..(request.count==2 and "double chest" or crafting.quantity("chest",request.count))..
         " is placed and accessible at "..cell.x..", "..cell.y..", "..cell.z..".")
     else
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+600,tick
+      nativeFinishAcceptedWork(request,false,reason,tick,600)
       local notice="I haven't placed those chests yet: "..tostring(reason).."."
       if notice~=request.notice then request.notice=notice; say(request.sender..", "..notice) end
       log("requested chest placement blocked: "..tostring(reason))
@@ -2118,9 +2110,7 @@ local function requestJob(payload)
   if request.kind=="craft" then return craftRequestJob(request) end
   if request.kind=="survival" then
     local ok,reason=survival.prepare()
-    request.status=ok and "done" or "blocked"
-    request.error=reason
-    if not ok then request.retryAt,request.blockedAt=tick+600,tick end
+    nativeFinishAcceptedWork(request,ok,reason,tick,600)
     local notice=ok and "I'm wearing the armor and carrying a healthy weapon and food." or ("I haven't finished preparing: "..tostring(reason)..".")
     if request.notice~=notice then say(request.sender..", "..notice); request.notice=notice end
     saveRequest(request)
@@ -2129,11 +2119,11 @@ local function requestJob(payload)
   if request.kind=="road" then
     local ok,reason=settlement.buildRoad(request.destination,request.repairNetwork)
     if ok then
-      request.status,request.error="done",nil
+      nativeFinishAcceptedWork(request,true,nil,tick,600)
       local b=settlement.get().buildings[request.destination]
       say("The road to "..(b and b.purpose or "the farm").." is ready.")
     else
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",reason or "the road is unfinished",tick+600,tick
+      nativeFinishAcceptedWork(request,false,reason or "the road is unfinished",tick,600)
       local notice="The road is unfinished: "..request.error..". I'll keep its progress and retry."
       if request.notice~=notice then request.notice=notice; say(request.sender..", "..notice) end
     end
@@ -2162,13 +2152,13 @@ local function requestJob(payload)
       ok,reason=settlement.buildRoad(request.buildingId)
     end
     if ok then
-      request.status,request.error="done",nil
+      nativeFinishAcceptedWork(request,true,nil,tick,600)
       request.phase="complete"
       local p=settlement.endpoints()[request.buildingId]
       request.notice="the "..kind.." and its road are ready at "..p.x..", "..p.y..", "..p.z.."."
       say(request.sender..", "..request.notice)
     else
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",reason or "the "..kind.." is unfinished",tick+600,tick
+      nativeFinishAcceptedWork(request,false,reason or "the "..kind.." is unfinished",tick,600)
       local notice="The "..kind.." request is unfinished: "..request.error..". I'll keep its progress and retry."
       if request.notice~=notice then request.notice=notice; say(request.sender..", "..notice) end
       log(kind.." request blocked: "..request.error)
@@ -2179,12 +2169,12 @@ local function requestJob(payload)
   if request.kind=="sugar_cane" then
     local ok,reason=runCanePlanting(request,saveRequest)
     if ok then
-      request.status,request.error="done",nil
+      nativeFinishAcceptedWork(request,true,nil,tick,6000)
       local root=request.canePlan.cells[1]
       saveRequest(request)
       notifyRequester(request.id,"Planted "..request.planted.." sugar cane beside the water at "..root.x..", "..root.y..", "..root.z..".")
     else
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+6000,tick
+      nativeFinishAcceptedWork(request,false,reason,tick,6000)
       local notice="The sugar-cane planting is unfinished. "..(reason or "I could not confirm the planting.")
       local changed=request.notice~=notice
       request.notice=notice
@@ -2199,8 +2189,7 @@ local function requestJob(payload)
     request=loadRequest(request.id)
     local output=resolved and nativeSavedPickaxeOutput(request)
     if not output then
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",
-        reason or "the saved iron pickaxe quantity or delivery record is inconsistent",tick+6000,tick
+      nativeFinishAcceptedWork(request,false,reason or "the saved iron pickaxe quantity or delivery record is inconsistent",tick,6000)
       saveRequest(request)
       return true
     end
@@ -2242,7 +2231,7 @@ local function requestJob(payload)
       ok,reason=false,"more supplied iron remains for the next trip"
     end
     if ok then
-      request.status,request.error="done",nil
+      nativeFinishAcceptedWork(request,true,nil,tick,6000)
       if (request.delivered or 0)>0 then
         local destination=request.destination
         say(request.sender..", I smelted "..crafting.quantity("iron_ingot",request.delivered)..". They're in the chest at "..
@@ -2251,7 +2240,7 @@ local function requestJob(payload)
         say(request.sender..", I couldn't find ordinary raw iron or iron ore in carried or loaded chest stock.")
       end
     else
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+6000,tick
+      nativeFinishAcceptedWork(request,false,reason,tick,6000)
       log("iron request blocked: "..tostring(reason))
       say(request.sender..", the iron order is unfinished. "..(reason or "I couldn't verify the current batch."))
     end
@@ -2274,13 +2263,13 @@ local function requestJob(payload)
     end
   end
   if ok then
-    request.status,request.error="done",nil
+    nativeFinishAcceptedWork(request,true,nil,tick,6000)
     local destination=request.destination
     local message="I delivered your "..request.count.." torches"
     if destination then message=message.." to the chest at "..destination.x..", "..destination.y..", "..destination.z end
     notifyRequester(request.id,message..".")
   else
-    request.status, request.error, request.retryAt, request.blockedAt = "blocked", reason, tick + 6000, tick
+    nativeFinishAcceptedWork(request,false,reason,tick,6000)
     log("torch request blocked: " .. tostring(reason))
     notifyRequester(request.id,"Your torch request is unfinished: "..(reason or "I couldn't confirm delivery")..".")
   end
