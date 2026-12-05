@@ -16,8 +16,20 @@ proc readPoint(L: PState, index: cint): Option[ScaffoldPoint] =
     result = some(ScaffoldPoint(cell: (x.get(), y.get(), z.get()), blockName: L.textField(index, "block")))
 
 proc luaScaffoldReceipt(L: PState): cint {.cdecl.} =
-  ## Report the shared outcome before Lua changes any retained ownership records.
-  L.pushstring($scaffoldReceipt(L.toString(1), L.toString(2), L.toInt(3, -1), L.toInt(4, -1)))
+  ## Record exactly the same confirmed world edit for either actor's scaffold.
+  var receipt = scaffoldReceipt(L.toString(1), L.toString(2), L.toInt(3, -1), L.toInt(4, -1))
+  if L.kind(5) == TTABLE and receipt in {srBorrowed, srPlaced, srRestored}:
+    let point = L.readPoint(6)
+    let field = if receipt == srPlaced: "owned".cstring else: "borrowed".cstring
+    if point.isNone or L.getfield(5, field) != TTABLE:
+      receipt = srUnknown
+    else:
+      let (x, y, z) = point.get().cell
+      let key = $x & "," & $y & "," & $z
+      if receipt == srRestored: L.pushnil()
+      else: L.pushvalue(6)
+      L.setfield(-2, key.cstring)
+  L.pushstring($receipt)
   1
 
 proc luaScaffoldDirtEvidence(L: PState): cint {.cdecl.} =

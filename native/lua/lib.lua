@@ -947,13 +947,8 @@ local function settleScaffold(work)
   if not p then return true end
   local seen=inspectBlock(p.x,p.y,p.z)
   if not seen then return false,'the pending tree scaffold cell cannot be observed' end
-  local key=scaffoldKey(p)
   local n=p.kind~='tree soil borrow' and dirtCount()
-  local receipt=nativeScaffoldReceipt(p.kind,seen.block,p.before,n or -1)
-  if receipt=='borrowed' then work.borrowed[key]=p
-  elseif receipt=='placed' then work.owned[key]=p
-  elseif receipt=='restored' then work.borrowed[key]=nil
-  elseif receipt~='unchanged' then
+  if nativeScaffoldReceipt(p.kind,seen.block,p.before,n or -1,work,p)=='unknown' then
     if p.kind=='tree soil borrow' then return false,'the borrowed soil cell changed during the cut' end
     if p.kind=='tree dirt placement' or p.kind=='tree soil return' then
       return false,'the dirt edit disagrees with its recorded cell or carried count'

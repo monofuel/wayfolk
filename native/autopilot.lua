@@ -158,10 +158,8 @@ local function settlePillar(record)
   local seen=inspectBlock(pending.x,pending.y,pending.z)
   local stock=plainInventory()
   if not seen or not stock then return false end
-  local receipt=nativeScaffoldReceipt('tree dirt placement',seen.block,pending.before,stock.dirt or 0)
-  if receipt=='placed' then
-    record.owned[pending.x..','..pending.y..','..pending.z]=pending
-    record.placed=true
+  local receipt=nativeScaffoldReceipt('tree dirt placement',seen.block,pending.before,stock.dirt or 0,record,pending)
+  if receipt=='placed' then record.placed=true
   elseif receipt~='unchanged' then return false end
   record.pending=nil;savePillar(record)
   return true
