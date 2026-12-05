@@ -14,6 +14,8 @@ type
   TreeStand* = object
     x*, z*, score*: float
     y*: int
+  TreeCutReach* = enum
+    reachableCut, aboveReach, outsideReach
 
 const
   ClearableCover = ["leaves", "grass", "fern", "flower", "tulip", "orchid",
@@ -122,14 +124,21 @@ proc scaffoldSoil*(blockName: string): bool =
   ## Identify the ordinary soils used by companion tree scaffolds.
   blockName in ScaffoldSoils
 
+proc treeCutReach*(cell: TreeCell, feet: Feet, eyeHeight, reach: float): TreeCutReach =
+  ## Resolve a cut from the reached feet using the same geometry as the lift planner.
+  if treeLift(cell.x, cell.y, cell.z, feet.x, feet.y, feet.z, eyeHeight, reach, 0).isSome:
+    reachableCut
+  elif cell.y.float > feet.y:
+    aboveReach
+  else:
+    outsideReach
+
 proc wholeTrunkReach*(tree: TreeCrown, feet: Feet, eyeHeight, reach: float): bool =
-  ## Test both ends of every selected trunk column from the same standing position.
+  ## Test the actual endpoints of each column from the same standing position.
   for column in tree.columns:
-    let dx = column.base.x.float + 0.5 - feet.x
-    let dz = column.base.z.float + 0.5 - feet.z
-    for level in [tree.base.y, tree.top]:
-      let dy = level.float + 0.5 - feet.y - eyeHeight
-      if dx * dx + dy * dy + dz * dz > reach * reach: return false
+    let top = TreeCell(x: column.base.x, y: column.top.get(tree.top), z: column.base.z)
+    if treeCutReach(column.base, feet, eyeHeight, reach) != reachableCut or
+        treeCutReach(top, feet, eyeHeight, reach) != reachableCut: return false
   true
 
 proc directTreeStands*(tree: TreeCrown, stands: openArray[TreeStand], target: Option[TreeCell],
@@ -146,7 +155,7 @@ proc directTreeStands*(tree: TreeCrown, stands: openArray[TreeStand], target: Op
       if dx * dx + dy * dy + dz * dz <= 0.0625: continue
     if target.isSome:
       let cell = target.get()
-      if treeLift(cell.x, cell.y, cell.z, feet.x, feet.y, feet.z, eyeHeight, reach, 0).isNone:
+      if treeCutReach(cell, feet, eyeHeight, reach) != reachableCut:
         continue
     elif not wholeTrunkReach(tree, feet, eyeHeight, reach):
       continue
@@ -159,7 +168,7 @@ proc scaffoldStands*(tree: TreeCrown, stands: openArray[TreeStand],
     if abs(stand.y - tree.base.y) > 1: continue
     var lift = 0
     for column in tree.columns:
-      let need = treeLift(column.base.x, tree.top, column.base.z, stand.x,
+      let need = treeLift(column.base.x, column.top.get(tree.top), column.base.z, stand.x,
         stand.y.float, stand.z, eyeHeight, reach, maximumLift)
       if need.isNone:
         lift = -1

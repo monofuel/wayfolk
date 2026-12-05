@@ -47,6 +47,21 @@ assert(nativeMaterialSlotReady(slots,{item='crafting_table',held=1},3))
 assert(not nativeMaterialSlotReady(slots,{item='crafting_table',held=1},4))
 
 do
+  local uneven={x=10,y=64,z=10,top=69,cells={
+    {x=10,y=64,z=10,top=69},{x=10,y=64,z=11,top=67},
+    {x=11,y=64,z=10,top=67},{x=11,y=64,z=11,top=67}}}
+  local feet={x=9.5,y=64,z=10.5}
+  assert(nativeWholeTrunkReach(uneven,feet,1.62,4.3),
+    'the reached tall column must not impose its cap on the shorter far column')
+  assert(nativeTreeCutReach({x=10,y=69,z=10},feet,1.62,4.3)=='reachableCut')
+  assert(nativeTreeCutReach({x=11,y=69,z=11},feet,1.62,4.3)=='aboveReach')
+  assert(nativeTreeCutReach({x=11,y=59,z=11},feet,1.62,4.3)=='outsideReach')
+  assert(#nativeScaffoldStands(uneven,{{x=9.5,y=64,z=10.5,score=0}},1.62,4.3,4)==0)
+  uneven.cells[4].top=69
+  assert(not nativeWholeTrunkReach(uneven,feet,1.62,4.3))
+end
+
+do
   local home={state="existing",plan={},entrance={}}
   local shed={state="complete",plan={},entrance={}}
   local outside={state="complete",observed=true,plan={},entrance={}}

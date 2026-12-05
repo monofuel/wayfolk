@@ -802,6 +802,10 @@ proc luaWholeTrunkReach(L: PState): cint {.cdecl.} =
   L.pushbool(wholeTrunkReach(L.readCrown(1), L.feetAt(2), L.toNumber(3), L.toNumber(4)))
   1
 
+proc luaTreeCutReach(L: PState): cint {.cdecl.} =
+  L.pushstring($treeCutReach(L.cellAt(1), L.feetAt(2), L.toNumber(3), L.toNumber(4)))
+  1
+
 proc readTreeStands(L: PState, index: cint): seq[TreeStand] =
   ## Read the ordered standing positions returned by a real terrain survey.
   var row = 1
@@ -918,6 +922,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeTreeLift", luaTreeLift)
   L.register("nativeTreeStands", luaTreeStands)
   L.register("nativeWholeTrunkReach", luaWholeTrunkReach)
+  L.register("nativeTreeCutReach", luaTreeCutReach)
   L.register("nativeDirectTreeStands", luaDirectTreeStands)
   L.register("nativeScaffoldStands", luaScaffoldStands)
   L.register("nativeScaffoldSoil", luaScaffoldSoil)

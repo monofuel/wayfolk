@@ -745,14 +745,15 @@ function chopTree(x, y, z, tree)
     if #logs == 0 then trunkClear=true;break end
     local broke, above = 0, 0
     for _, b in ipairs(logs) do
-      if eyeDistance(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= REACH then
+      local reach=nativeTreeCutReach(b,me,EYE_HEIGHT,REACH)
+      if reach=="reachableCut" then
         if lifted then jobs.checkpoint({phase="cutting the upper trunk",target={x=b.x,y=b.y,z=b.z}}) end
         if not hand then equip("axe") end
         local ok,why
         if tree then ok,why=treeHarvest.companionCut(tree,b)
         else ok=mineAt(b.x,b.y,b.z) end
         if ok then broke=broke+1 elseif why then blocker=why end
-      elseif b.y > me.y then
+      elseif reach=="aboveReach" then
         above = above + 1
       end
     end
