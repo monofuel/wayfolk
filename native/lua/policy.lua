@@ -843,6 +843,14 @@ function portal.prepare(r)
   return goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,saveRequest)
 end
 
+local function craftOutputView(output,pattern)
+  local plain
+  if output.plainBaseline~=nil and tools.observe() then plain=crafting.plainCount(output.item) end
+  local view=nativeCraftOutputWindow(output,countItem(pattern),plain)
+  if not view then output.blocked="cannot verify ordinary crafted output" end
+  return view
+end
+
 local function craftRequestJob(request)
   local resolved,reason=jobs.resolveTransfer()
   request=loadRequest(request.id)
@@ -874,19 +882,21 @@ local function craftRequestJob(request)
         output.planDelivered=output.delivered
         saveRequest(request)
       end
-      local own=output.craftTarget-output.count+output.planDelivered
       for _=1,output.count+1 do
         ::replanOutputRecipe::
-        local target=output.craftTarget-(output.delivered-output.planDelivered)
-        local before,delivered=countItem(pattern),output.delivered
-        local needed=target-before
+        local window=craftOutputView(output,pattern)
+        if not window then break end
+        local before,delivered=window.carried,output.delivered
+        local needed=window.needed
         if needed>0 then
           local plan,available,refreshed=planCraft(request,output,needed,supplies,attempt)
           supplies=refreshed or supplies
           if plan then
             -- Prerequisite gathering can equip this tool again. Protect the
             -- working copies after preparation, immediately before crafting.
-            if countItem(pattern)<=own and not crafting.parkOwn(output.item) then
+            local current=craftOutputView(output,pattern)
+            if not current then break end
+            if current.carried<=current.retained and not crafting.parkOwn(output.item) then
               output.blocked="cannot set aside the bot's own "..crafting.label(output.item)
               break
             end
@@ -901,7 +911,8 @@ local function craftRequestJob(request)
             output.recipe=plan.recipe
             saveRequest(request)
             local function reserve(remaining) reserveCraftInputs(request,output,remaining) end
-            local ok,why,reconsider=goalSkills.makeRequestRecipe(request,output,output.item,before+round,
+            local target=window.ordinary and {ordinary=before+round} or before+round
+            local ok,why,reconsider=goalSkills.makeRequestRecipe(request,output,output.item,target,
               plan,supplies,reserve,saveRequest,nil,nil,attempt.unavailable)
             if reconsider then
               local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
@@ -915,7 +926,9 @@ local function craftRequestJob(request)
           end
           saveRequest(request)
         end
-        local deliverable=math.min(output.count-output.delivered,countItem(pattern)-own)
+        local after=craftOutputView(output,pattern)
+        if not after then break end
+        local deliverable=after.deliverable
         if deliverable>0 and not output.unsupported then
           local craftBlocker,craftNotice=output.blocked,output.notice
           output.blocked,output.notice=nil,nil
@@ -927,7 +940,7 @@ local function craftRequestJob(request)
           saveRequest(request)
         end
         if output.delivered>=output.count or output.blocked or output.missing or output.unsupported then break end
-        if countItem(pattern)==before and output.delivered==delivered then break end
+        if after.carried==before and output.delivered==delivered then break end
       end
     end
     ::nextOutput::

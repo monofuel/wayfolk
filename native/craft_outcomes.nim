@@ -15,6 +15,10 @@ type
   CraftOutcome* = object
     status*, blocker*, notice*: string
 
+  CraftOutputWindow* = object
+    carried*, retained*, needed*, deliverable*: int
+    ordinary*: bool
+
   SavedPickaxeOutput* = object
     item*: string
     count*, delivered*: int
@@ -23,6 +27,20 @@ type
   DeliveryGroup = object
     items: seq[string]
     count: int
+
+proc craftOutputWindow*(count, delivered, craftTarget, planDelivered, all: int,
+    plainBaseline, plainNow: Option[int]): Option[CraftOutputWindow] =
+  ## Named copies arriving during a request cannot fulfill its ordinary output.
+  if count < 1 or delivered notin 0..count or planDelivered notin 0..delivered: return
+  let ordinary = plainBaseline.isSome
+  if ordinary and plainNow.isNone: return
+  let
+    remaining = count - delivered
+    retained = plainBaseline.get(craftTarget - count + planDelivered)
+    carried = if ordinary: plainNow.get() else: all
+  if retained < 0 or carried < 0: return
+  some(CraftOutputWindow(carried: carried, retained: retained, ordinary: ordinary,
+    needed: max(0, retained + remaining - carried), deliverable: max(0, min(remaining, carried - retained))))
 
 proc savedPickaxeOutput*(count, delivered: int, craftTarget: Option[int]): Option[SavedPickaxeOutput] =
   ## Carry forward the old absolute output target and the amount already delivered.

@@ -2568,6 +2568,15 @@ end
 
 function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,reserveFloor,existingOnly,recoverStation,unavailableSources)
   local pattern="^"..item.."$"
+  local ordinaryTarget=type(target)=="table" and target.ordinary
+  target=ordinaryTarget or target
+  local function outputCount()
+    if ordinaryTarget then
+      if tools.observe() then return crafting.plainCount(item) end
+      return nil
+    end
+    return countItem(pattern)
+  end
   local function retained(ingredient)
     if reserveFloor then return reserveFloor(ingredient) end
     local n=storage.reserved(ingredient)
@@ -2628,9 +2637,10 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
   local allowance={}
   for ingredient,n in pairs(plan.use) do allowance[ingredient]=n end
   for _=1,plan.batches do
-    local have=countItem(pattern)
+    local have=outputCount()
+    if have==nil then return false,"cannot verify ordinary crafted output" end
     if have>=target then return true end
-    if not tools.observe() then return false,"carried ingredient metadata is unavailable" end
+    if not ordinaryTarget and not tools.observe() then return false,"carried ingredient metadata is unavailable" end
     for ingredient,n in pairs(allowance) do
       local plain=crafting.plainCount(ingredient)
       if plain==nil then return false,"carried ingredient metadata is unavailable" end
@@ -2640,7 +2650,12 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     for ingredient in pairs(allowance) do before[ingredient]=countItem("^"..ingredient.."$") end
     local result,reason=craftRecipe(plan.recipe,item,allowance)
     if not result then return false,reason end
-    if not waitUntil(function() return countItem(pattern)>have end,10) then
+    local confirmed
+    if ordinaryTarget then
+      local observed=outputCount()
+      confirmed=observed~=nil and observed>have
+    else confirmed=waitUntil(function() return countItem(pattern)>have end,10) end
+    if not confirmed then
       return false,"crafting "..crafting.label(item).." was not confirmed"
     end
     for ingredient,count in pairs(before) do
@@ -2649,7 +2664,8 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     if reserveInputs then reserveInputs(allowance) end
     jobs.checkpoint({phase="crafting requested items",item=item})
   end
-  if countItem(pattern)>=target then return true end
+  local observed=outputCount()
+  if observed and observed>=target then return true end
   return false,"crafting "..crafting.label(item).." stopped early"
 end
 -- Explicit container fixtures reuse shared supplies and the survival placer.

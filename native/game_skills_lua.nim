@@ -275,6 +275,14 @@ proc luaSavedPickaxeOutput(L: PState): cint {.cdecl.} =
     L.intField(1, "craftTarget")))
   1
 
+proc luaCraftOutputWindow(L: PState): cint {.cdecl.} =
+  ## Read the persisted basis and count only newly observed ordinary output.
+  let plain = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushRecord(craftOutputWindow(L.intField(1, "count").get(0), L.intField(1, "delivered").get(0),
+    L.intField(1, "craftTarget").get(0), L.intField(1, "planDelivered").get(0), L.toInt(2).int,
+    L.intField(1, "plainBaseline"), plain))
+  1
+
 proc itemCounts(L: PState, idx: cint): Table[string, int] =
   ## Read observed only item counts from a Lua ledger.
   if L.kind(idx) != TTABLE: return
@@ -950,6 +958,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeItemLabel", luaItemLabel)
   L.register("nativeQuantityLabel", luaQuantityLabel)
   L.register("nativeCraftOutcome", luaCraftOutcome)
+  L.register("nativeCraftOutputWindow", luaCraftOutputWindow)
   L.register("nativeSavedPickaxeOutput", luaSavedPickaxeOutput)
   L.register("nativeCraftPlan", luaCraftPlan)
   L.register("nativeRequiredFuel", luaRequiredFuel)

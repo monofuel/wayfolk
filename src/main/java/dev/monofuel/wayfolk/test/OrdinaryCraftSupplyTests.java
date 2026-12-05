@@ -45,6 +45,15 @@ public class OrdinaryCraftSupplyTests {
 
     @GameTest(template = "empty64x16", timeoutTicks = 2800, batch = "ordinary_craft_supply")
     public static void craftFromDistantUnlabeledStockAndDeliverToNamedChest(GameTestHelper h) {
+        craftShears(h, false);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 2800, batch = "ordinary_craft_named_output")
+    public static void namedCopiesAddedAfterCheckpointDoNotFulfillTheCraft(GameTestHelper h) {
+        craftShears(h, true);
+    }
+
+    private static void craftShears(GameTestHelper h, boolean addNamedCopies) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -60,7 +69,8 @@ public class OrdinaryCraftSupplyTests {
         var result = new BlockPos(9, 1, 8);
         var neighbor = new BlockPos(6, 1, 6);
         for (var pos : new BlockPos[]{source, result, neighbor}) h.setBlock(pos, Blocks.CHEST);
-        NewOwnerWoodTests.label(h, result, "Tool Order");
+        String destinationName = addNamedCopies ? "Fresh Tool Order" : "Tool Order";
+        NewOwnerWoodTests.label(h, result, destinationName);
         var supplies = (Container) h.getBlockEntity(source);
         var unrelated = (Container) h.getBlockEntity(neighbor);
         var protectedStock = new ItemStack(Items.IRON_INGOT, 5);
@@ -71,15 +81,33 @@ public class OrdinaryCraftSupplyTests {
         supplies.setItem(1, new ItemStack(Items.IRON_INGOT, 7));
         unrelated.setItem(0, protectedTool.copy());
         var inbox = new RemoteInboxTests.Witness();
-        var owner = RemoteInboxTests.human(server, "OrdinaryCraft", inbox);
+        var owner = RemoteInboxTests.human(server, addNamedCopies ? "NamedCraftCopies" : "OrdinaryCraft", inbox);
         var standing = Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(3, 1, 10)));
         owner.teleportTo(h.getLevel(), standing.x, standing.y, standing.z, 0, 0);
         var recipient = owner.getUUID().toString();
-        String message = "Make two shears and put them in Tool Order.";
+        String message = "Make two shears and put them in " + destinationName + ".";
         var start = new BlockPos(3, 1, 7);
-        var name = WayfolkTests.spawn(h, start,
-            requestPolicy("craft_items", "{items={{item='shears',count=2}},name='Tool Order'}"));
+        String policy = requestPolicy("craft_items", "{items={{item='shears',count=2}},name='" + destinationName + "'}");
+        if (addNamedCopies) {
+            policy += """
+                local lookup=lookupRecipe
+                lookupRecipe=function(item,candidates)
+                  if item=='shears' and not memory.get('fixture_craft_output_checkpoint') then
+                    memory.set('fixture_craft_output_checkpoint',true)
+                    waitTicks(4)
+                    jobs.checkpoint({phase='before the first requested shears recipe'})
+                  end
+                  return lookup(item,candidates)
+                end
+                """;
+        }
+        var name = WayfolkTests.spawn(h, start, policy);
         var bot = Folks.get(name);
+        var namedCopy1 = protectedTool.copy();
+        namedCopy1.setDamageValue(2);
+        var namedCopy2 = protectedTool.copy();
+        namedCopy2.setDamageValue(7);
+        int[] generation = {-1};
         h.assertTrue(bot.blockPosition().distSqr(h.absolutePos(source)) > 24 * 24,
             "the loaded supply must start outside the general block inspection radius");
         h.runAfterDelay(3, () -> {
@@ -90,6 +118,22 @@ public class OrdinaryCraftSupplyTests {
         h.onEachTick(() -> {
             h.assertTrue(ItemStack.matches(supplies.getItem(0), protectedStock)
                 && ItemStack.matches(unrelated.getItem(0), protectedTool), "unrelated or named stock changed");
+            if (addNamedCopies && generation[0]<0 && "true".equals(WayfolkTests.lua(name,
+                "memory.get('fixture_craft_output_checkpoint')==true"))) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"local o=memory.get('requests')[1].outputs[1];"
+                    +"return o.plainBaseline==0 and o.craftTarget==2 and o.delivered==0")),
+                    "ordinary output was not checkpointed before the player added named copies");
+                bot.getInventory().setItem(20,namedCopy1.copy());
+                bot.getInventory().setItem(21,namedCopy2.copy());
+                generation[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "craft reload did not start");
+            }
+            if (generation[0]>=0) {
+                h.assertTrue(bot.getInventory().items.stream().anyMatch(s->ItemStack.matches(s,namedCopy1))
+                    && bot.getInventory().items.stream().anyMatch(s->ItemStack.matches(s,namedCopy2)),
+                    "the request consumed or delivered one of the new named copies");
+                if (!WayfolkTests.reloaded(h,bot,generation[0])) return;
+            }
             var state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
             if (state.equals("blocked")) h.fail("ordinary craft blocked: " + WayfolkTests.lua(name,
                 "return memory.get('requests')[1].error") + "; ordinary iron left=" + supplies.getItem(1).getCount()
@@ -99,10 +143,12 @@ public class OrdinaryCraftSupplyTests {
                 && WayfolkTests.stored(h, result, Items.SHEARS) == 2
                 && WayfolkTests.stored(h, source, Items.SHEARS) == 0
                 && WayfolkTests.stored(h, neighbor, Items.SHEARS) == 1
-                && WayfolkTests.count(name, Items.IRON_INGOT) == 0 && WayfolkTests.count(name, Items.SHEARS) == 0,
+                && WayfolkTests.count(name, Items.IRON_INGOT) == 0
+                && WayfolkTests.count(name, Items.SHEARS) == (addNamedCopies ? 2 : 0)
+                && (!addNamedCopies || generation[0]>=0),
                 "withdrawal, ingredients or finished items did not conserve at the selected chests");
             var target = h.absolutePos(result);
-            String notice = "your 2 pairs of shears are in the chest labeled Tool Order at "
+            String notice = "your 2 pairs of shears are in the chest labeled " + destinationName + " at "
                 + target.getX() + ", " + target.getY() + ", " + target.getZ() + ".";
             var outcome = inbox.lines.stream().filter(line -> line.contains("your ") && line.contains("shears")).findFirst();
             if (outcome.isEmpty()) return;
@@ -121,7 +167,7 @@ public class OrdinaryCraftSupplyTests {
             var destination = output.getAsJsonObject("destination");
             h.assertTrue(saved.get("recipient").getAsString().equals(recipient)
                 && saved.getAsJsonObject("source").get("text").getAsString().equals(message)
-                && saved.get("destination").getAsString().equals("Tool Order")
+                && saved.get("destination").getAsString().equals(destinationName)
                 && output.get("item").getAsString().equals("shears") && output.get("delivered").getAsInt() == 2
                 && destination.get("x").getAsInt() == target.getX() && destination.get("y").getAsInt() == target.getY()
                 && destination.get("z").getAsInt() == target.getZ(),

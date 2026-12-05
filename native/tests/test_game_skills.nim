@@ -732,6 +732,15 @@ assert(result=='blocked' and blocker=='missing ingredients')
 assert(outcome=='your 2 pairs of shears are in the chest labeled Tool Order at 12, 64, -9; for an iron pickaxe I still need iron ingot ×3.')
 result,blocker,outcome = nativeCraftOutcome({{item='chest',count=1,delivered=1}})
 assert(result=='done' and blocker==nil and outcome:find('has no chest position',1,true))
+do
+  local output={count=3,delivered=1,craftTarget=5,planDelivered=0,plainBaseline=1}
+  local next=nativeCraftOutputWindow(output,5,2)
+  assert(next.ordinary and next.retained==1 and next.needed==1 and next.deliverable==1)
+  assert(nativeCraftOutputWindow(output,5)==nil)
+  output.plainBaseline=nil
+  next=nativeCraftOutputWindow(output,3)
+  assert(not next.ordinary and next.retained==2 and next.needed==1 and next.deliverable==1)
+end
 local state,notice,blocked,retry = nativeFinishFoodTurn(false,true,true,'the slot changed',3,1,820)
 assert(state=='parked' and notice:find('the slot changed',1,true) and blocked==820 and retry==1420)
 state,notice,blocked,retry = nativeFinishFoodTurn(true,false,true,'nil',3,1,820)
