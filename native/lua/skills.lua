@@ -2236,12 +2236,12 @@ end
 
 -- Yielding: craft one new tool of a kind, trying tiers in `order`. Returns
 -- the crafted item name, or nil and the missing supplies.
-function tools.craftFresh(kind, order, required)
+function tools.craftFresh(kind, order, required, declined)
   assert(TOOL_COSTS[kind], "unsupported tool kind")
   for _,tier in ipairs(order) do
     if tier~='iron' or required or tools.ironAllowed() then
       local name=tier..'_'..kind
-      local ok,why=goalSkills.craftOrdinaryTool(name)
+      local ok,why=goalSkills.craftOrdinaryTool(name,nil,nil,declined)
       if ok then return name end
       local _,pending=jobs.toolPreparation()
       if pending then return nil,why end
@@ -4358,8 +4358,8 @@ end
 -- from Tools storage, else (only when allowed) crafting a required adequate
 -- tier from unreserved plain supplies. Valuable shared tiers are fetched only when no
 -- upkeep tier can harvest the observed resource. Custom/worn tools stay put.
-function mining.prepareTool(harvest,mayCraft)
-  return goalSkills.prepareMiningTool(harvest,mayCraft)
+function mining.prepareTool(harvest,mayCraft,declined)
+  return goalSkills.prepareMiningTool(harvest,mayCraft,nil,declined)
 end
 
 -- Yielding: hold an exact carried tool stack on the hotbar and confirm it.

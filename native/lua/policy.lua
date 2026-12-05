@@ -798,9 +798,16 @@ local function planCraft(request,output,needed,supplies,attempt)
     if not supplies then output.blocked=why;return nil end
   end
   for _,source in pairs(attempt and attempt.unavailable or {}) do nativeExcludeIngredientSource(supplies,source) end
+  local function retryFromOrigin(why)
+    local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
+    if restored then return planCraft(request,output,needed,supplies,attempt) end
+    output.blocked=reason or why
+    return nil
+  end
   if output.metalPreparation and output.metalPreparation.field then
-    local ok,why=goalSkills.fieldMetalInputs(request,output,supplies,saveRequest)
+    local ok,why,reconsider=goalSkills.fieldMetalInputs(request,output,supplies,saveRequest,attempt and attempt.unavailable)
     if ok then return planCraft(request,output,needed,nil,attempt) end
+    if reconsider then return retryFromOrigin(why) end
     output.blocked=why
     return nil
   end
@@ -830,7 +837,7 @@ local function planCraft(request,output,needed,supplies,attempt)
     if plan and not plan.incomplete and #plan.missing==0 then
       acquisition.returning=true;saveRequest(request)
     end
-    local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest)
+    local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest,nil,attempt and attempt.unavailable)
     if not ok then output.blocked=why;output.preparationBlocker=why;return nil end
     return planCraft(request,output,needed,nil,attempt)
   end
@@ -869,12 +876,7 @@ local function planCraft(request,output,needed,supplies,attempt)
     if not chain and request.kind=="craft" then
       local ready,why,reconsider=goalSkills.prepareMetalInputs(request,output,plan,supplies,saveRequest,attempt and attempt.unavailable)
       if ready then return planCraft(request,output,needed,nil,attempt) end
-      if reconsider then
-        local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
-        if restored then return planCraft(request,output,needed,supplies,attempt) end
-        output.blocked=reason or why
-        return nil
-      end
+      if reconsider then return retryFromOrigin(why) end
     end
     if not chain and request.kind=="craft" and not output.preparationBlocker then
       local ok,why=goalSkills.craftTimber(request,output,saveRequest,needed,available)
@@ -899,11 +901,7 @@ local function planCraft(request,output,needed,supplies,attempt)
               reserve,saveRequest,nil,nil,attempt and attempt.unavailable)
           else ok,why=crafting.make(step.item,target,step,supplies,reserve,request.id) end
         end
-        if reconsider then
-          local restored,reason=goalSkills.reachRecipeOrigin(attempt.origin,'recipe')
-          if restored then return planCraft(request,output,needed,supplies,attempt) end
-          why=reason
-        end
+        if reconsider then return retryFromOrigin(why) end
         if not ok then output.blocked=why; output.notice=CRAFT_NOTICES[why]; return nil end
       end
       return planCraft(request,output,needed,supplies,attempt)

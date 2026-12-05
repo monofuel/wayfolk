@@ -2034,7 +2034,7 @@ local RESOURCE_SEARCH_EXHAUSTED='the finite resource search is exhausted; its re
 -- Acquisition is a substep of its original accepted request. The same bounded
 -- discovery/extraction skills serve clients and companions; only tool and
 -- movement adapters differ. No destination comes from buried ore metadata.
-function goalSkills.acquireResource(request,output,raw,count,persist,key)
+function goalSkills.acquireResource(request,output,raw,count,persist,key,declined)
   key=key or 'metalAcquisition'
   local structureStone=key=='structureAcquisition'
   local a=output[key]
@@ -2091,12 +2091,12 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key)
   end
   -- Prerequisite stone can use or fetch a tool without starting a nested tool recipe.
   local existingToolOnly=key=='toolAcquisition' or key=='stationStone'
-  local function prepare(harvest) return mining.prepareTool(harvest,not existingToolOnly) end
+  local function prepare(harvest) return mining.prepareTool(harvest,not existingToolOnly,declined) end
   -- A tool prerequisite may have walked away from the observed ore before
   -- yielding. Settle its owned recipe/return before re-entering that approach.
   local _,pending=jobs.toolPreparation()
   if pending and not existingToolOnly then
-    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade)
+    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,pending.upgrade,declined)
     if not ok then return false,why end
   end
   local function matches(seen,p,selecting)
@@ -2281,7 +2281,7 @@ end
 -- skills. They remain prerequisites of the same finished-output receipt.
 function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,declined)
   local work=output.metalPreparation
-  if work and work.field then return goalSkills.fieldMetalInputs(request,output,supplies,persist) end
+  if work and work.field then return goalSkills.fieldMetalInputs(request,output,supplies,persist,declined) end
   local pending=memory.get('metal_batch')
   local workshop=settlement.get().buildings.workshop
   local hasStation=memory.get('furnace') or memory.get('house') or workshop and workshop.plan and
@@ -2290,7 +2290,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,decl
     return false
   end
   if output.metalAcquisition and not output.metalAcquisition.returned then
-    local ok,why=goalSkills.acquireResource(request,output,nil,nil,persist)
+    local ok,why=goalSkills.acquireResource(request,output,nil,nil,persist,nil,declined)
     if not ok then output.preparationBlocker=why;persist(request) end
     return ok,why
   end
@@ -2316,7 +2316,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,decl
         output.metalPreparation={item=ingot,count=limit,field=true,prior=output.ingredientReserve or {},
           station=station,furnace=station and station.cell}
         persist(request)
-        return goalSkills.fieldMetalInputs(request,output,supplies,persist)
+        return goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
       end
       output.metalPreparation={item=ingot,count=limit};persist(request)
       local unavailable=declined and {}
@@ -2344,7 +2344,7 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,decl
         output.materialReceipts[previous.step.item]=previous
         output.metalAcquisition=nil;persist(request)
       end
-      local ok,why=goalSkills.acquireResource(request,output,missing[1],part.count,persist)
+      local ok,why=goalSkills.acquireResource(request,output,missing[1],part.count,persist,nil,declined)
       if not ok then output.preparationBlocker=why;persist(request) end
       return ok,why
     end
@@ -2917,7 +2917,7 @@ local function prepareFieldIronPick(request,work,recipe,available)
   return false
 end
 
-function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
+function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   goalSkills.settleToolPreparation()
   local owner,work,request=jobs.toolPreparation()
   if not owner then return false,'tool preparation needs an executing task' end
@@ -2929,6 +2929,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   end
   local supplies,reason=storage.loadedIngredients()
   if not supplies then return false,reason end
+  for _,source in pairs(declined or {}) do nativeExcludeIngredientSource(supplies,source) end
   if not tools.observe() then return false,'ordinary tool ingredient metadata is unavailable' end
   local plain=crafting.plainCount(item)
   if plain==nil then return false,'ordinary tool metadata is unavailable' end
@@ -2947,7 +2948,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
   if work.timber and not work.timber.returned then
     local ok,why=finishRecipeTimber(work,saveToolTimber,quarryPick)
     if not ok then return false,why end
-    return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
+    return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   end
   if work.metalPreparation then
     local function persist()
@@ -2956,12 +2957,12 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
     end
     local ok,why=goalSkills.fieldMetalInputs(request,work,supplies,persist)
     if not ok then return false,why end
-    return goalSkills.craftOrdinaryTool(item,true,upgrade)
+    return goalSkills.craftOrdinaryTool(item,true,upgrade,declined)
   end
   if work.metal then
     local ok,why=finishToolSmelting(owner,work,available)
     if not ok then return false,why end
-    return goalSkills.craftOrdinaryTool(item,true)
+    return goalSkills.craftOrdinaryTool(item,true,upgrade,declined)
   end
   local candidates=goalSkills.metalCandidates(available,crafting.candidates(available),true)
   local fieldUpgrade=item=='stone_pickaxe' and (fieldMining or request and request.kind=='craft' and not memory.get('house'))
@@ -3003,13 +3004,13 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
       if chain then acquisition.returning=true;jobs.toolPreparation(work,true) end
       local ok,why=acquireToolInput(request,work)
       if not ok then return false,why end
-      return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
+      return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
     end
   end
   if not chain and not preparedMetal then
     if fieldMining and item=='iron_pickaxe' then
       local ok,why=prepareFieldIronPick(request,work,recipe,available)
-      if ok then return goalSkills.craftOrdinaryTool(item,nil,upgrade) end
+      if ok then return goalSkills.craftOrdinaryTool(item,nil,upgrade,declined) end
       if why then return false,why end
     end
     -- One bounded existing furnace batch, then re-observe the actual ingots.
@@ -3027,7 +3028,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
         jobs.toolPreparation(work,true)
         local ok,why=finishToolSmelting(owner,work,available)
         if not ok then return false,why end
-        return goalSkills.craftOrdinaryTool(item,true)
+        return goalSkills.craftOrdinaryTool(item,true,upgrade,declined)
       end
     end
   end
@@ -3049,11 +3050,11 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
         jobs.toolPreparation(work,true)
         local ok,why=acquireToolInput(request,work,names[1],part.count)
         if not ok then return false,why end
-        return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade)
+        return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
       end
     end
     local ok,reason=prepareToolTimber(item,work,available,owner,quarryPick)
-    if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade) end
+    if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined) end
     return false,reason or 'need ordinary unreserved ingredients for '..crafting.label(item)
   end
   for _,step in ipairs(chain) do
@@ -3256,7 +3257,7 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
   return placeFieldStation(work,item,'table',retained,reserve,confirm)
 end
 
-function goalSkills.fieldMetalInputs(request,output,supplies,persist)
+function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
   local work=output.metalPreparation
   local key=tostring(request.id)..':'..output.item
   local function save() persist(request) end
@@ -3280,8 +3281,17 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
       work.station=station;save()
     end
     local recipe
-    recipe,why=storage.fieldMetalRecipe(work.item,work.count,supplies,key)
-    if not recipe then return fail(why) end
+    local unavailable=declined and {}
+    recipe,why=storage.fieldMetalRecipe(work.item,work.count,supplies,key,unavailable)
+    if not recipe then
+      if unavailable and next(unavailable) and not station.pending and not work.furnace and not memory.get('__transfer') then
+        for key,source in pairs(unavailable) do declined[key]=source end
+        output.metalPreparation=nil
+        save()
+        return false,why,true
+      end
+      return fail(why)
+    end
     local function retained(name)
       return math.max(storage.reserved(name,request.id),storage.requestedOutstanding(name,true,request.id))+(work.prior[name] or 0)
     end
@@ -3345,7 +3355,8 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist)
           if not ok then return fail(why) end
           supplies,why=storage.loadedIngredients()
           if not supplies then return fail(why) end
-          return goalSkills.fieldMetalInputs(request,output,supplies,persist)
+          for _,source in pairs(declined or {}) do nativeExcludeIngredientSource(supplies,source) end
+          return goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
         end
         local ok
         ok,why=goalSkills.makeRequestRecipe(request,output,'furnace',countItem('^furnace$')+1,step,supplies,reserve,persist,retained)
@@ -4213,11 +4224,11 @@ function goalSkills.newFurniture(entry)
 end
 
 -- Shared required-tool preparation; skills keeps the public adapter entry.
-function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
+function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading,declined)
   goalSkills.settleToolPreparation()
   local _,pending=jobs.toolPreparation()
   if mayCraft and pending and pending.upgrade and pending.item=='wooden_pickaxe' then
-    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,true)
+    local ok,why=goalSkills.craftOrdinaryTool(pending.item,nil,true,declined)
     if not ok then return false,why end
   end
   if mining.carriedTool(harvest) then return true end
@@ -4247,7 +4258,7 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
       for tier in pairs(kinds[kind]) do if tools.upkeepTiers[tier] then cheaper=true;break end end
       if not cheaper and kinds[kind].diamond then tiers[#tiers+1]='diamond' end
       if #tiers>0 then
-        local made,why=tools.craftFresh(kind,tiers,true)
+        local made,why=tools.craftFresh(kind,tiers,true,declined)
         if made and mining.carriedTool(harvest) then return true end
         reason=why or reason
       end
@@ -4260,8 +4271,8 @@ function goalSkills.prepareMiningTool(harvest,mayCraft,upgrading)
     local ready,why=tools.fetchHealthy('pickaxe',function(item)
       return item=='wooden_pickaxe' and storage.requestedOutstanding(item,true)==0
     end,{wooden=true})
-    if not ready then ready,why=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true) end
-    if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true) end
+    if not ready then ready,why=goalSkills.craftOrdinaryTool('wooden_pickaxe',nil,true,declined) end
+    if ready then return goalSkills.prepareMiningTool(harvest,mayCraft,true,declined) end
     reason=why or reason
   end
   return false,reason or "need a healthy "..mining.toolLabel(harvest).." to mine this ore"
@@ -4583,13 +4594,13 @@ function storage.carriedSmeltInput(names,key)
   end
 end
 
-function storage.fieldMetalRecipe(output,limit,supplies,key)
+function storage.fieldMetalRecipe(output,limit,supplies,key,declined)
   local names={}
   for item,result in pairs(storage.metalRecipes) do
     if result==output then names[#names+1]=item end
   end
   table.sort(names)
-  local function available(item,count)
+  local function available(item,count,rejected)
     local carried,why=storage.smeltAvailable(item,key)
     if carried==nil then return nil,why end
     local shared=(supplies[item] or {}).count or 0
@@ -4599,7 +4610,7 @@ function storage.fieldMetalRecipe(output,limit,supplies,key)
       local keep=math.max(0,retained-plain)
       if shared<=keep then return carried end
       local short=count-carried+keep
-      local _,_,blocked=storage.fetchSmeltInput({item},math.min(short,shared),supplies,key)
+      local _,_,blocked=storage.fetchSmeltInput({item},math.min(short,shared),supplies,key,rejected)
       carried,why=storage.smeltAvailable(item,key)
       if carried==nil or carried==0 and blocked then return nil,why or blocked end
     end
@@ -4607,11 +4618,11 @@ function storage.fieldMetalRecipe(output,limit,supplies,key)
   end
   local item,amount,why=storage.carriedSmeltInput(names,key)
   if item and amount<limit then
-    local n=available(item,limit)
+    local n=available(item,limit,declined)
     amount=n and math.max(amount,n) or amount
   elseif not item and not why then
     for _,source in ipairs(names) do
-      local n,blocked=available(source,limit)
+      local n,blocked=available(source,limit,declined)
       if n and n>0 then item,amount=source,n;break end
       if blocked then why=blocked end
     end
