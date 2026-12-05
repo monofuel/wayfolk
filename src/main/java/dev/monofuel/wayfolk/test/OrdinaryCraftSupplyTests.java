@@ -156,6 +156,10 @@ public class OrdinaryCraftSupplyTests {
             requestPolicy("place_chests", "{items={{item='chest',count=2}}}"));
         var bot = Folks.get(name);
         bot.getInventory().setItem(0, named.copy());
+        var namedStick = new ItemStack(Items.STICK);
+        namedStick.setHoverName(Component.literal("Keep the hotbar contents"));
+        for (int slot = 1; slot <= 7; slot++) bot.getInventory().setItem(slot, namedStick.copy());
+        bot.getInventory().setItem(8, new ItemStack(Items.STICK, 4));
         h.runAfterDelay(3, () -> {
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
                 "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
@@ -165,6 +169,8 @@ public class OrdinaryCraftSupplyTests {
         h.onEachTick(() -> {
             h.assertTrue(ItemStack.matches(supplies.getItem(0), named) && ItemStack.matches(bot.getInventory().getItem(0), named),
                 "named chest moved or was consumed");
+            for (int slot = 1; slot <= 7; slot++)
+                h.assertTrue(ItemStack.matches(bot.getInventory().getItem(slot), namedStick), "a named hotbar stack moved");
             if (generation[0] >= 0 && !WayfolkTests.reloaded(h, bot, generation[0])) return;
             String status = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[1];return r and r.status");
             if (status.equals("blocked")) h.fail("ordinary placement blocked: " + WayfolkTests.lua(name,
@@ -178,6 +184,9 @@ public class OrdinaryCraftSupplyTests {
             if (!status.equals("done")) return;
             h.assertTrue(generation[0] >= 0 && supplies.getItem(1).getCount() == 4 && supplies.getItem(2).getCount() == 16
                 && WayfolkTests.count(name, Items.CHEST) == 1, "two ordinary chests were not acquired and spent exactly once");
+            h.assertTrue(bot.getInventory().items.subList(9, 36).stream().anyMatch(stack ->
+                stack.is(Items.STICK) && stack.getCount() == 4 && !stack.hasCustomHoverName()),
+                "the chosen ordinary hotbar swap did not preserve all four displaced sticks");
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[1];local c=r.chestPlan.cells
                 return r.recipient=='%s' and r.count==2 and r.target.x==%s and r.target.z==%s

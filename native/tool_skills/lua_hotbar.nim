@@ -1,0 +1,78 @@
+## Read ordinary slot observations and expose shared hotbar decisions.
+
+import
+  std/options,
+  ../[lua53, lua_fields, lua_values, tool_skills]
+
+proc durabilityAt*(L: PState, table: cint): Durability =
+  ## Keep missing durability and custom flags distinct from ordinary stack metadata.
+  if L.kind(table) != TTABLE: return
+  let index = L.absIndex(table)
+  if L.getfield(index, "damage") == TNUMBER: result.damage = some(L.toNumber(-1))
+  L.pop()
+  if L.getfield(index, "maxDamage") == TNUMBER: result.maximum = some(L.toNumber(-1))
+  L.pop()
+  if L.getfield(index, "custom") == TBOOLEAN: result.custom = some(L.toBool(-1))
+  L.pop()
+
+proc observedTools*(L: PState, nestedMetadata: bool): Option[seq[ObservedTool]] =
+  ## Decode the actual inventory slots, returning unknown for an incomplete slot list.
+  if L.kind(1) != TTABLE: return
+  let top = L.gettop()
+  defer: L.settop(top)
+  var inventory: seq[ObservedTool]
+  var offset = 1
+  while L.geti(1, offset) != TNIL:
+    if L.kind(-1) != TTABLE: return
+    let index = L.absIndex(-1)
+    let slot = L.intField(index, "slot")
+    if slot.isNone: return
+    var metadata: Durability
+    if nestedMetadata:
+      discard L.getfield(index, "metadata")
+      metadata = L.durabilityAt(-1)
+      L.pop()
+    else:
+      metadata = L.durabilityAt(index)
+    inventory.add ObservedTool(item: L.textField(index, "item"), slot: slot.get(), durability: metadata)
+    L.pop()
+    inc offset
+  some(inventory)
+
+proc pushSlot*(L: PState, slot: Option[int]): cint =
+  ## Return the observed slot number or nil if there is no supported selection.
+  if slot.isSome: L.pushinteger(slot.get()) else: L.pushnil()
+  1
+
+proc luaEmptyHotbarSlot(L: PState): cint {.cdecl.} =
+  ## Return a physically unoccupied hotbar slot.
+  let inventory = L.observedTools(false)
+  if inventory.isNone: return L.pushSlot(none(int))
+  L.pushSlot(emptyHotbarSlot(inventory.get()))
+
+proc luaHarvestSlot(L: PState): cint {.cdecl.} =
+  ## Choose a usable tool or ordinary hand for a harvest without touching a custom slot.
+  let inventory = L.observedTools(false)
+  if inventory.isNone: return L.pushSlot(none(int))
+  L.pushSlot(harvestSlot(inventory.get(), L.toString(2)))
+
+proc luaOrdinaryHotbarPlan(L: PState): cint {.cdecl.} =
+  ## Preserve the actor's eligible slots while choosing the movement from observed stock.
+  let inventory = L.observedTools(false)
+  if inventory.isNone:
+    L.pushRecord(OrdinaryHotbarPlan(source: -1, slot: -1, issue: "cannot inspect the carried slots"))
+    return 1
+  var allowed: set[0..35] = {0..35}
+  if L.kind(3) == TTABLE:
+    allowed = {}
+    for slot in 0..35:
+      if L.geti(3, slot) == TBOOLEAN and L.toBool(-1): allowed.incl slot
+      L.pop()
+  L.pushRecord(ordinaryHotbarPlan(inventory.get(), L.toString(2), allowed))
+  1
+
+proc registerHotbar*(L: PState) =
+  ## Install inventory selection bindings for both player adapters.
+  L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
+  L.register("nativeHarvestSlot", luaHarvestSlot)
+  L.register("nativeOrdinaryHotbarPlan", luaOrdinaryHotbarPlan)

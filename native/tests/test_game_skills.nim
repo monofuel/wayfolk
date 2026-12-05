@@ -575,6 +575,19 @@ assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,cus
   {item='iron_axe',slot=2,damage=244,maxDamage=250,custom=false}},'axe') == 2)
 assert(nativeHarvestSlot({{item='diamond_axe',slot=0,damage=1,maxDamage=1561,custom=true}},'axe') == 1)
 assert(nativeEmptyHotbarSlot({{item='oak_log'}}) == nil)
+do
+  local stock={}
+  for slot=0,8 do stock[#stock+1]={slot=slot,item='chest',maxDamage=0,custom=true} end
+  stock[#stock+1]={slot=12,item='minecraft:chest',maxDamage=0,custom=false}
+  assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==-1)
+  stock[9]={slot=8,item='stick',maxDamage=0,custom=false}
+  local plan=nativeOrdinaryHotbarPlan(stock,'chest')
+  assert(plan.source==12 and plan.slot==8 and plan.issue=='')
+  assert(nativeOrdinaryHotbarPlan(stock,'chest',{[0]=true}).source==-1)
+  table.remove(stock,2)
+  assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==1)
+  assert(nativeOrdinaryHotbarPlan(nil,'chest').slot==-1)
+end
 local yield = nativeHarvestDelivery({oak_log=3}, {oak_log=8,spruce_log=9}, {oak_log=2}, {item='oak_log',count=4})
 assert(yield.oak_log==4 and not yield.spruce_log)
 local mixed = nativeHarvestDelivery({oak_log=3}, {oak_log=4,spruce_log=9,stripped_oak_log=8}, {}, {item='logs',count=4})

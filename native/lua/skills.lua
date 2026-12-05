@@ -2853,25 +2853,21 @@ end
 -- lowest plain stack up into a free or plain non-tool hotbar slot. Custom
 -- stacks are never selected or displaced.
 function tools.plainSlot(seen,item,usable)
-  local source,used=nil,{}
-  for _,stack in ipairs(seen.items) do
-    used[stack.slot]=stack
-    if stack.item:gsub("^minecraft:","")==item and stack.custom==false and (not usable or usable(stack)) and (not source or stack.slot<source.slot) then source=stack end
+  local eligible
+  if usable then
+    eligible={}
+    for _,stack in ipairs(seen.items) do eligible[stack.slot]=usable(stack) end
   end
-  if not source then return nil,"need an ordinary "..item.."; preserving named or custom items" end
-  if source.slot<9 then return source.slot end
-  local target
-  for slot=0,8 do if not used[slot] then target=slot; break end end
-  if not target then
-    for slot=8,0,-1 do
-      local stack=used[slot]
-      if stack and stack.custom==false and stack.maxDamage==0 then target=slot; break end
-    end
-  end
-  if not target then return nil,"need one free hotbar slot to place the "..item.." safely" end
-  swapSlots(source.slot,target)
+  local plan=nativeOrdinaryHotbarPlan(seen.items,item,eligible)
+  if plan.slot<0 then return nil,plan.issue end
+  if plan.source==plan.slot then return plan.slot end
+  swapSlots(plan.source,plan.slot)
   waitTicks(2)
-  return target
+  local after,why=inspectInventory()
+  if not after then return nil,why end
+  local check=nativeOrdinaryHotbarPlan(after.items,item,{[plan.slot]=true})
+  if check.slot~=plan.slot then return nil,"the selected ordinary "..item.." changed during the slot swap" end
+  return plan.slot
 end
 
 function storage.capacityFixtureKey(pending)

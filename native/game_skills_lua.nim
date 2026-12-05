@@ -11,7 +11,8 @@ import
   storage_skills/lua_labels,
   structure_skills/lua_maintenance,
   survival_skills/[lua_supplies, lua_survival],
-  terrain_skills/lua_box, trade_skills/lua_funds, tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
+  terrain_skills/lua_box, tool_skills/lua_hotbar, trade_skills/lua_funds,
+  tree_skills/[lua_crown, lua_ground, lua_planting, lua_scaffold, lua_search],
   upkeep/[lua_admission, lua_outcome]
 
 proc numericId(L: PState, idx: cint): Option[float64] =
@@ -660,46 +661,6 @@ proc luaRemainingHeat(L: PState): cint {.cdecl.} =
     L.toInt(4).int, L.toInt(5).int))
   1
 
-proc durabilityAt(L: PState, table: cint): Durability =
-  ## Keep missing durability and custom flags distinct from ordinary stack metadata.
-  if L.kind(table) != TTABLE: return
-  let index = L.absIndex(table)
-  if L.getfield(index, "damage") == TNUMBER: result.damage = some(L.toNumber(-1))
-  L.pop()
-  if L.getfield(index, "maxDamage") == TNUMBER: result.maximum = some(L.toNumber(-1))
-  L.pop()
-  if L.getfield(index, "custom") == TBOOLEAN: result.custom = some(L.toBool(-1))
-  L.pop()
-
-proc observedTools(L: PState, nestedMetadata: bool): Option[seq[ObservedTool]] =
-  ## Decode the actual inventory slots, returning unknown for an incomplete slot list.
-  if L.kind(1) != TTABLE: return
-  let top = L.gettop()
-  defer: L.settop(top)
-  var inventory: seq[ObservedTool]
-  var offset = 1
-  while L.geti(1, offset) != TNIL:
-    if L.kind(-1) != TTABLE: return
-    let index = L.absIndex(-1)
-    let slot = L.intField(index, "slot")
-    if slot.isNone: return
-    var metadata: Durability
-    if nestedMetadata:
-      discard L.getfield(index, "metadata")
-      metadata = L.durabilityAt(-1)
-      L.pop()
-    else:
-      metadata = L.durabilityAt(index)
-    inventory.add ObservedTool(item: L.textField(index, "item"), slot: slot.get(), durability: metadata)
-    L.pop()
-    inc offset
-  some(inventory)
-
-proc pushSlot(L: PState, slot: Option[int]): cint =
-  ## Return the observed slot number or nil if there is no supported selection.
-  if slot.isSome: L.pushinteger(slot.get()) else: L.pushnil()
-  1
-
 proc luaToolCondition(L: PState): cint {.cdecl.} =
   ## Classify the supplied stack using the policy's configured wear thresholds.
   L.pushstring($L.durabilityAt(1).condition(L.toNumber(2), L.toNumber(3)))
@@ -772,18 +733,6 @@ proc luaStoredSpares(L: PState): cint {.cdecl.} =
   if observed.complete: L.pushRecord(observed.counts)
   else: L.pushnil()
   1
-
-proc luaEmptyHotbarSlot(L: PState): cint {.cdecl.} =
-  ## Return a physically unoccupied hotbar slot.
-  let inventory = L.observedTools(false)
-  if inventory.isNone: return L.pushSlot(none(int))
-  L.pushSlot(emptyHotbarSlot(inventory.get()))
-
-proc luaHarvestSlot(L: PState): cint {.cdecl.} =
-  ## Choose a usable tool or ordinary hand for a harvest without touching a custom slot.
-  let inventory = L.observedTools(false)
-  if inventory.isNone: return L.pushSlot(none(int))
-  L.pushSlot(harvestSlot(inventory.get(), L.toString(2)))
 
 proc pushCategory(L: PState, category: string): cint =
   ## Return nil for a stack without a suggested category.
@@ -1021,8 +970,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeBestMiningTool", luaBestMiningTool)
   L.register("nativeBestStoredTool", luaBestStoredTool)
   L.register("nativeStoredSpares", luaStoredSpares)
-  L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
-  L.register("nativeHarvestSlot", luaHarvestSlot)
+  L.registerHotbar()
   L.register("nativeHarvestDelivery", luaHarvestDelivery)
   L.register("nativeStockCategory", luaStockCategory)
   L.register("nativeStorageLabelCategory", luaStorageLabelCategory)
