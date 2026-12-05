@@ -112,19 +112,24 @@ proc ingredientCensus*(chests: openArray[IngredientChest], x, y, z: float64): Ta
       if result == 0: result = cmp((a.cell.x, a.cell.y, a.cell.z), (b.cell.x, b.cell.y, b.cell.z)))
 
 proc plannedWithdrawals*(stock: openArray[OrdinaryStockSlot], item: string,
-    requested, keep: int): tuple[withdrawals: seq[OrdinaryWithdrawal], keep: int] =
-  ## Cover any outstanding reserve with ordinary stock before choosing exact slots.
+    requested, keep: int): tuple[withdrawals: seq[OrdinaryWithdrawal], keep, observed: int] =
+  ## Cover reserves before choosing slots and report the ordinary count just observed.
   var remaining = requested
   result.keep = keep
   for entry in stock:
-    if remaining <= 0 and result.keep <= 0: break
     if entry.item != item or entry.count <= 0: continue
+    result.observed += entry.count
+    if remaining <= 0 and result.keep <= 0: continue
     let held = min(result.keep, entry.count)
     result.keep -= held
     let count = min(remaining, entry.count - held)
     if count <= 0: continue
     result.withdrawals.add OrdinaryWithdrawal(slot: entry.slot, count: count, held: held)
     remaining -= count
+
+proc revisedIngredientTotal*(previousTotal, previousSource, currentSource: int64): int64 =
+  ## Replace one observed contribution while retaining the other loaded inventories.
+  max(0'i64, previousTotal - previousSource) + currentSource
 
 proc storageLabelCategory*(label: string): string =
   ## Recognize storage signs from their descriptive words.

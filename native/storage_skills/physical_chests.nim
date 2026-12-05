@@ -129,6 +129,18 @@ proc quantity(L: PState, index: cint): int64 =
   if L.getfield(index, "count") == TNUMBER: result = L.toNumber(-1).int64
   L.pop()
 
+proc replaceSourceCount(L: PState, entry, source: cint, count: int64) =
+  ## Update the census entry and its physical source from one observation.
+  L.pushinteger(revisedIngredientTotal(L.quantity(entry), L.quantity(source), count))
+  L.setfield(entry, "count")
+  L.pushinteger(count)
+  L.setfield(source, "count")
+
+proc luaSetIngredientSourceCount(L: PState): cint {.cdecl.} =
+  ## Keep stock from other chests available when this one changes.
+  L.replaceSourceCount(1, 2, L.toInt(3))
+  0
+
 proc removeObservedSource(L: PState, entry: cint, rejected: BlockPosition): bool =
   ## Remove only this observed source from the transient ingredient totals.
   if L.getfield(entry, "chests") == TTABLE:
@@ -139,10 +151,7 @@ proc removeObservedSource(L: PState, entry: cint, rejected: BlockPosition): bool
       if L.position(source) == rejected:
         let count = L.quantity(source)
         if count > 0:
-          L.pushinteger(max(0'i64, L.quantity(entry) - count))
-          L.setfield(entry, "count")
-          L.pushinteger(0)
-          L.setfield(source, "count")
+          L.replaceSourceCount(entry, source, 0)
           result = true
       L.pop()
       inc index
@@ -168,4 +177,5 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeOrdinaryChestRoom", luaOrdinaryChestRoom)
   L.register("nativeAvailableStock", luaAvailableStock)
   L.register("nativeIngredientOrder", luaIngredientOrder)
+  L.register("nativeSetIngredientSourceCount", luaSetIngredientSourceCount)
   L.register("nativeExcludeIngredientSource", luaExcludeIngredientSource)

@@ -53,6 +53,92 @@ public class OrdinaryCraftSupplyTests {
         craftShears(h, true);
     }
 
+    @GameTest(templateNamespace = "wayfolk_craft_stock_changed", template = "empty16",
+        timeoutTicks = 2800, batch = "craft_stock_changed")
+    public static void changedOrdinaryStockReplansTheSameRequestedBench(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        WayfolkTests.floor(h);
+        var sourceA = new BlockPos(5, 1, 5);
+        var sourceB = new BlockPos(12, 1, 5);
+        var destination = new BlockPos(8, 1, 10);
+        for (var at : new BlockPos[]{sourceA, sourceB, destination}) h.setBlock(at, Blocks.CHEST);
+        var a = (Container) h.getBlockEntity(sourceA);
+        var b = (Container) h.getBlockEntity(sourceB);
+        a.setItem(0, new ItemStack(Items.OAK_PLANKS, 4));
+        b.setItem(0, new ItemStack(Items.SPRUCE_PLANKS, 4));
+        NewOwnerWoodTests.label(h, destination, "Bench Order");
+        var owner = RemoteInboxTests.human(server, "CraftStockEdit", new RemoteInboxTests.Witness());
+        var standing = Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(3, 1, 9)));
+        owner.teleportTo(h.getLevel(), standing.x, standing.y, standing.z, 0, 0);
+        var pointA = h.absolutePos(sourceA);
+        var pointB = h.absolutePos(sourceB);
+        String policy = requestPolicy("craft_items", "{items={{item='crafting_table',count=1}},name='Bench Order'}")
+            + """
+                local approach=approachContainer
+                function approachContainer(x,y,z)
+                  if not memory.get('fixture_stock_changed') then
+                    local selected=x==%d and y==%d and z==%d and 'a'
+                      or x==%d and y==%d and z==%d and 'b'
+                    if selected then
+                      memory.set('fixture_selected_supply',selected)
+                      while not memory.get('fixture_stock_changed') do coroutine.yield() end
+                    end
+                  end
+                  return approach(x,y,z)
+                end
+                """.formatted(pointA.getX(), pointA.getY(), pointA.getZ(), pointB.getX(), pointB.getY(), pointB.getZ());
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 5), policy);
+        String message = "Make one crafting table and put it in Bench Order.";
+        String actor = owner.getUUID().toString();
+        h.runAfterDelay(3, () -> {
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner " + name + " " + owner.getGameProfile().getName()) == 1, "fixture owner setup failed");
+            ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, actor);
+        });
+        ItemStack[] displaced = {ItemStack.EMPTY};
+        ItemStack[] named = {ItemStack.EMPTY};
+        Container[] changed = {null};
+        h.onEachTick(() -> {
+            if (changed[0] == null) {
+                var selected = WayfolkTests.lua(name, "return memory.get('fixture_selected_supply')");
+                if (!selected.equals("a") && !selected.equals("b")) return;
+                changed[0] = selected.equals("a") ? a : b;
+                displaced[0] = changed[0].getItem(0).copy();
+                h.assertTrue(displaced[0].getCount() == 4, "selected ordinary stock was touched before the edit");
+                owner.getInventory().setItem(0, displaced[0].copy());
+                named[0] = displaced[0].copy();
+                named[0].setHoverName(Component.literal("Player's named planks"));
+                changed[0].setItem(0, named[0].copy());
+                WayfolkTests.lua(name, "memory.set('fixture_stock_changed',true)");
+                return;
+            }
+            var other = changed[0] == a ? b : a;
+            h.assertTrue(ItemStack.matches(changed[0].getItem(0), named[0])
+                && ItemStack.matches(owner.getInventory().getItem(0), displaced[0]), "changed stock left its actual owner or slot");
+            var status = WayfolkTests.lua(name, "local r=memory.get('requests')[1];return r.status");
+            if (status.equals("blocked")) h.fail("same bench request stopped after the observed stock edit; "
+                + WayfolkTests.lua(name, "return memory.get('requests')[1].error")
+                + "; other planks=" + other.getItem(0).getCount()
+                + "; benches delivered=" + WayfolkTests.stored(h, destination, Items.CRAFTING_TABLE));
+            if (!status.equals("done")) return;
+            var point = h.absolutePos(destination);
+            h.assertTrue(other.getItem(0).isEmpty() && WayfolkTests.stored(h, destination, Items.CRAFTING_TABLE) == 1
+                && WayfolkTests.count(name, Items.CRAFTING_TABLE) == 0, "the actual bench and its four ingredients did not conserve");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local rows=memory.get('requests');local r=rows[1];local o=r.outputs[1];local d=o.destination
+                return #rows==1 and r.id==1 and r.actor=='%s' and r.recipient==r.actor and r.source.text=='%s'
+                  and o.item=='crafting_table' and o.count==1 and o.delivered==1 and d.x==%d and d.y==%d and d.z==%d
+                  and memory.get('__transfer')==nil
+                """.formatted(actor, message, point.getX(), point.getY(), point.getZ()))),
+                "the exact private bench request or destination changed");
+            WayfolkTests.despawn(h, name);
+            server.getPlayerList().remove(owner);
+            h.succeed();
+        });
+    }
+
     private static void craftShears(GameTestHelper h, boolean addNamedCopies) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");

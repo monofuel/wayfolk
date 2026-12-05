@@ -630,7 +630,7 @@ proc luaBulkBatches(L: PState): cint {.cdecl.} =
 proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
   ## Plan exact withdrawals from the observed slots.
   let reserve = max(0, L.toInt(4).int)
-  let (choices, keep) = plannedWithdrawals(L.readOrdinaryStock(), L.toString(2), L.toInt(3).int, reserve)
+  let (choices, keep, observed) = plannedWithdrawals(L.readOrdinaryStock(), L.toString(2), L.toInt(3).int, reserve)
   L.createtable(choices.len.cint, 0)
   for i, choice in choices:
     L.createtable(0, 2)
@@ -643,7 +643,8 @@ proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
       L.setfield(-2, "held")
     L.seti(-2, i + 1)
   L.pushinteger(keep)
-  2
+  L.pushinteger(observed)
+  3
 
 proc luaRequiredFuel(L: PState): cint {.cdecl.} =
   ## Size fuel from reported game ticks rather than an item-name estimate.

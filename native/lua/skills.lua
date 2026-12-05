@@ -2549,29 +2549,29 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     for _,chest in ipairs(entry and entry.chests or {}) do
       if short<=0 then break end
       if chest.count>0 then
-        if ordinarySources then
-          local view,why
-          if approachContainer(chest.x,chest.y,chest.z) then
-            view,why=inspectBlock(chest.x,chest.y,chest.z)
-          else
-            why='cannot reach a chest containing '..crafting.label(ingredient)
-          end
-          if not view or not view.items then
-            sourceBlocker=why or 'cannot inspect the chest containing '..crafting.label(ingredient)
-            if unavailableSources and nativeExcludeIngredientSource(supplies,chest) then
-              local key=chest.x..','..chest.y..','..chest.z
-              unavailableSources[key]=chest
-              replan=true
-            end
-          end
-          for _,take in ipairs(nativeOrdinaryWithdrawals(view and view.items or {},ingredient,math.min(short,chest.count))) do
-            local moved,why=storage.transfer(chest,ingredient,'withdraw',take.count,take.slot,nil,true)
-            chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
-            if why then return false,why end
+        local view,why
+        if approachContainer(chest.x,chest.y,chest.z) then
+          view,why=inspectBlock(chest.x,chest.y,chest.z)
+        else
+          why='cannot reach a chest containing '..crafting.label(ingredient)
+        end
+        if not view or not view.items then
+          sourceBlocker=why or 'cannot inspect the chest containing '..crafting.label(ingredient)
+          if unavailableSources and nativeExcludeIngredientSource(supplies,chest) then
+            local key=chest.x..','..chest.y..','..chest.z
+            unavailableSources[key]=chest
+            replan=true
           end
         else
-        local moved=storage.transfer(chest,ingredient,"withdraw",math.min(short,chest.count))
-        chest.count,entry.count,short=chest.count-moved,entry.count-moved,short-moved
+          local takes,_,actual=nativeOrdinaryWithdrawals(view.items,ingredient,short)
+          if unavailableSources and actual<chest.count then replan=true end
+          nativeSetIngredientSourceCount(entry,chest,actual)
+          for _,take in ipairs(takes) do
+            local moved,why=storage.transfer(chest,ingredient,'withdraw',take.count,take.slot,nil,true)
+            nativeSetIngredientSourceCount(entry,chest,chest.count-moved)
+            short=short-moved
+            if why then return false,why end
+          end
         end
       end
     end
