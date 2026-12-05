@@ -77,6 +77,7 @@ proc sethook*(L: PState, fn: Hook, mask, count: cint) {.importc: "lua_sethook".}
 proc gettop*(L: PState): cint {.importc: "lua_gettop".}
 proc settop*(L: PState, idx: cint) {.importc: "lua_settop".}
 proc luaType(L: PState, idx: cint): cint {.importc: "lua_type".}
+proc luaIsInteger*(L: PState, idx: cint): cint {.importc: "lua_isinteger".}
 proc rawEqual*(L: PState, first, second: cint): cint {.importc: "lua_rawequal".}
 proc rawLen*(L: PState, idx: cint): csize_t {.importc: "lua_rawlen".}
   ## Return the length of a known Lua array without invoking its metamethods.

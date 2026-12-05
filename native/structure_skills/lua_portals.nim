@@ -19,6 +19,50 @@ proc portalPose(L: PState, index: cint): PortalPose =
   ## Read an actor pose or a previously recorded departure coordinate.
   PortalPose(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
 
+proc observedFrame(L: PState, index: cint): Option[PortalFrame] =
+  ## Reject unusable observations without raising out of the actor's task.
+  if L.kind(index) != TTABLE: return
+  let table = L.absIndex(index)
+  let top = L.gettop()
+  defer: L.settop(top)
+  for field in ["x".cstring, "y".cstring, "z".cstring]:
+    discard L.getfield(table, field)
+    if L.luaIsInteger(-1) == 0: return
+    L.pop()
+  try:
+    result = some(L.readFrame(table))
+  except LuaError:
+    discard
+
+proc luaValidPortalContact(L: PState): cint {.cdecl.} =
+  let deadline = if L.kind(3) == TNUMBER: some(L.toNumber(3)) else: none(float64)
+  let dimension = if L.kind(2) == TSTRING: L.toString(2) else: ""
+  L.pushbool(validPortalContact(L.observedFrame(1), dimension, deadline, L.toNumber(4)))
+  1
+
+proc luaPortalContactShifted(L: PState): cint {.cdecl.} =
+  L.pushbool(portalContactShifted(L.portalPose(1), L.portalPose(2)))
+  1
+
+proc luaObservedPortalContact(L: PState): cint {.cdecl.} =
+  L.pushbool(observedPortalContact(L.readFrame(1), L.portalPose(2), L.toString(3)))
+  1
+
+proc luaPortalDimensionRead(L: PState): cint {.cdecl.} =
+  L.pushRecord(portalDimensionRead(L.toString(1), L.toString(2), L.toString(3)))
+  1
+
+proc luaReusablePortalEntry(L: PState): cint {.cdecl.} =
+  let completed = L.textField(1, "kind") == "portal" and L.textField(1, "status") == "done"
+  var usable = false
+  if L.getfield(1, "portal") == TTABLE:
+    let frame = L.observedFrame(-1)
+    if frame.isSome:
+      usable = reusablePortalEntry(frame.get(), L.portalPose(2), completed, L.boolField(-1, "lit"))
+  L.pop()
+  L.pushbool(usable)
+  1
+
 proc luaPortalCover(L: PState): cint {.cdecl.} =
   ## Check whether observed cover can be cleared for a new frame.
   L.pushbool(portalCover(L.toString(1)))
@@ -232,6 +276,11 @@ proc luaPortalMotionSupported(L: PState): cint {.cdecl.} =
   1
 
 proc registerPortals*(L: PState) =
+  L.register("nativeValidPortalContact", luaValidPortalContact)
+  L.register("nativePortalContactShifted", luaPortalContactShifted)
+  L.register("nativeObservedPortalContact", luaObservedPortalContact)
+  L.register("nativePortalDimensionRead", luaPortalDimensionRead)
+  L.register("nativeReusablePortalEntry", luaReusablePortalEntry)
   ## Expose portal decisions without performing movement or world mutations.
   L.register("nativePortalCover", luaPortalCover)
   L.register("nativePortalGround", luaPortalGround)

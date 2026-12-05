@@ -3,12 +3,9 @@
 -- observed frame crossing uses normal move/jump inputs through those cells.
 
 function goalSkills.enterPortal(f,dimension,deadline)
-  if type(f)~='table' or (f.axis~='x' and f.axis~='z') or
-      math.type(f.x)~='integer' or math.type(f.y)~='integer' or math.type(f.z)~='integer' or
-      type(dimension)~='string' or type(deadline)~='number' or tick>=deadline then
+  if not nativeValidPortalContact(f,dimension,deadline,tick) then
     return false,'need an observed portal frame and remaining approach time'
   end
-  local function within(x,y,z) return nativeInsidePortal(f,x,y,z) end
   local view,why=inspectSurvival()
   if not view or view.dimension~=dimension then return false,why or 'the portal approach dimension changed' end
   if tick>=deadline then return false,'the portal approach time expired' end
@@ -35,11 +32,11 @@ function goalSkills.enterPortal(f,dimension,deadline)
       local lastRead=tick-5
       while not nativePortalReached(me,n,.2,.2) do
         if tick>=untilTick then return false,'the observed portal step did not finish in time' end
-        local bx,by,bz=me.x,me.y,me.z
+        local before={x=me.x,y=me.y,z=me.z}
         jobs.checkpoint({phase='walking through the observed Nether portal'})
         if tick>=untilTick then return false,'the portal approach time expired' end
-        if (me.x-bx)^2+(me.z-bz)^2>.2^2 or math.abs(me.y-by)>.2 then return false,'the portal path changed after a checkpoint' end
-        if blocks.name(0,0,0)=='nether_portal' and within(math.floor(me.x),math.floor(me.y),math.floor(me.z)) then contact=true end
+        if nativePortalContactShifted(before,me) then return false,'the portal path changed after a checkpoint' end
+        if nativeObservedPortalContact(f,me,blocks.name(0,0,0)) then contact=true end
         if tick-lastRead>=5 then
           view,why=inspectSurvival();lastRead=tick
           if not view then return false,why end
@@ -90,14 +87,16 @@ local function tripExit(f)
 end
 local function tripCross(f,from,to)
   local dim,why=tripDimension()
-  if dim==to then return true,nil,dim end
-  if dim~=from then return false,why or 'the trip dimension is not the expected portal side' end
+  local observed=nativePortalDimensionRead(dim,from,to)
+  if observed=='portalDestination' then return true,nil,dim end
+  if observed=='unexpectedDimension' then return false,why or 'the trip dimension is not the expected portal side' end
   local ok;ok,why=goalSkills.enterPortal(f,from,tick+600)
   if not ok then return false,why end
   for _=1,120 do
     dim,why=tripDimension()
-    if dim==to then return true,nil,dim end
-    if dim~=from then return false,why or 'the portal led to an unexpected dimension' end
+    local observed=nativePortalDimensionRead(dim,from,to)
+    if observed=='portalDestination' then return true,nil,dim end
+    if observed=='unexpectedDimension' then return false,why or 'the portal led to an unexpected dimension' end
     jobs.checkpoint({phase='waiting for the actual portal dimension transition'})
     coroutine.yield()
   end
@@ -124,8 +123,7 @@ local function findTripEntry(r)
   -- Reuse a completed portal from this bot's actual records without
   -- taking its material receipt or editing its frame.
   for _,old in ipairs(memory.get('requests') or {}) do
-    if old.id~=r.id and old.kind=='portal' and old.status=='done' and old.portal and old.portal.lit and
-        distanceTo(old.portal.x,old.portal.z)<=48 and math.abs(me.y-old.portal.y)<=12 then
+    if old.id~=r.id and nativeReusablePortalEntry(old,me) then
       local work=nativePortalConstruction(old.portal)
       local at=work.approach
       if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then

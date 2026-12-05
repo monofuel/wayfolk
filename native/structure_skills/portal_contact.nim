@@ -27,6 +27,19 @@ const
   ApproachHorizontal = 6.0
   ApproachVertical = 3.0
 
+proc validPortalContact*(frame: Option[PortalFrame], dimension: string, deadline: Option[float64], tick: float64): bool =
+  ## A crossing starts with a real frame axis, a current dimension and time to make contact.
+  frame.isSome and frame.get().axis in ["x", "z"] and dimension.len > 0 and deadline.isSome and tick < deadline.get()
+
+proc portalContactShifted*(before, after: PortalPose): bool =
+  ## A checkpoint must leave the actor at the same still-observed approach.
+  let (dx, dz) = (before.x - after.x, before.z - after.z)
+  dx * dx + dz * dz > ContactTolerance * ContactTolerance or abs(before.y - after.y) > ContactTolerance
+
+proc observedPortalContact*(frame: PortalFrame, actor: PortalPose, feet: string): bool =
+  ## Count actual contact only inside the selected lit frame.
+  feet == "nether_portal" and frame.insidePortal((floor(actor.x).int, floor(actor.y).int, floor(actor.z).int))
+
 proc portalApproach*(frame: PortalFrame, actor: PortalPose): Option[PortalFootprint] =
   ## Return the same local survey bounds when the actor is on the observed approach.
   let

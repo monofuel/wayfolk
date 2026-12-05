@@ -35,6 +35,21 @@ type
     actions*: seq[PortalTripAction]
     issue*: string
 
+  PortalDimensionRead* = enum portalOrigin, portalDestination, unexpectedDimension
+
+proc portalDimensionRead*(current, origin, destination: string): PortalDimensionRead =
+  ## An observed crossing gets credit only for its exact expected dimension.
+  if current == destination: portalDestination
+  elif current == origin: portalOrigin
+  else: unexpectedDimension
+
+proc reusablePortalEntry*(frame: PortalFrame, actor: PortalPose, completed, lit: bool): bool =
+  ## Try only an observed nearby completed frame, then let the actor verify it physically.
+  if not completed or not lit: return false
+  let dx = frame.x.float64 - actor.x
+  let dz = frame.z.float64 - actor.z
+  dx * dx + dz * dz <= 48.0 * 48.0 and abs(frame.y.float64 - actor.y) <= 12.0
+
 proc portalTripWork*(stage, dimension: string, hasArrival: bool): PortalTripWork =
   ## Issue only the effects for the retained journey phase. Transitions are
   ## still committed separately, after the actor observes their real result.
