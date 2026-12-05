@@ -12,6 +12,10 @@ type
     aim*: PlacementPoint
     face*, order*: int
 
+  SnowPlacementProbe* = object
+    x*, y*, z*: float64
+    axis*, target*, behind*: int
+
 proc rayClear*(solid: SolidCell, eye, aim: PlacementPoint, support: TerrainCell, reach: float): bool =
   ## Follow the voxel crossings up to the selected block face or first obstruction.
   let delta = [aim[0] - eye[0], aim[1] - eye[1], aim[2] - eye[2]]
@@ -87,3 +91,24 @@ proc bodyOverlaps*(feet: PlacementPoint, cell: TerrainCell): bool =
   cell.x.float < feet[0] + 0.3 and cell.x.float + 1 > feet[0] - 0.3 and
     cell.y.float < feet[1] + 1.8 and cell.y.float + 1 > feet[1] and
     cell.z.float < feet[2] + 0.3 and cell.z.float + 1 > feet[2] - 0.3
+
+proc snowPlacementProbe*(feet: PlacementPoint, cell: TerrainCell): SnowPlacementProbe =
+  ## Probe beyond a snow layer from the actor's dominant approach axis.
+  let
+    dx = feet[0] - cell.x.float64 - 0.5
+    dz = feet[2] - cell.z.float64 - 0.5
+  result = SnowPlacementProbe(x: cell.x.float64 + 0.5, y: cell.y.float64 + 0.2, z: cell.z.float64 + 0.5)
+  if abs(dx) >= abs(dz):
+    result.axis = 0
+    result.target = cell.x
+    result.behind = if dx < 0: 1 else: -1
+    result.x = cell.x.float64 + (if dx < 0: 0.99 else: 0.01)
+  else:
+    result.axis = 2
+    result.target = cell.z
+    result.behind = if dz < 0: 1 else: -1
+    result.z = cell.z.float64 + (if dz < 0: 0.99 else: 0.01)
+
+proc snowRayContinues*(probe: SnowPlacementProbe, observed: int): bool =
+  ## A hit behind the selected cell confirms the ray passed the thin layer.
+  if probe.behind > 0: observed > probe.target else: observed < probe.target

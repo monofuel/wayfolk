@@ -59,7 +59,25 @@ proc luaPlacementHit(L: PState): cint {.cdecl.} =
   1
 
 proc luaBodyOverlaps(L: PState): cint {.cdecl.} =
+  ## Check the real current actor bounds against the intended placement cell.
   L.pushbool(bodyOverlaps(L.point(1), L.position(4)))
+  1
+
+proc luaSnowPlacementProbe(L: PState): cint {.cdecl.} =
+  ## Bind the probe to the current approach and the observed snow cell.
+  L.pushRecord(snowPlacementProbe(L.point(1), L.position(4)))
+  1
+
+proc luaSnowRayContinues(L: PState): cint {.cdecl.} =
+  ## Check where the actual ray landed after aiming through the snow cell.
+  if L.kind(2) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let
+    probe = SnowPlacementProbe(axis: L.intField(1, "axis").get(),
+      target: L.intField(1, "target").get(), behind: L.intField(1, "behind").get())
+    observed = L.intField(2, if probe.axis == 0: "x" else: "z")
+  L.pushbool(observed.isSome and probe.snowRayContinues(observed.get()))
   1
 
 proc registerPlacement*(L: PState) =
@@ -68,4 +86,6 @@ proc registerPlacement*(L: PState) =
   L.register("nativePlacementRayClear", luaPlacementRayClear)
   L.register("nativePlacementAims", luaPlacementAims)
   L.register("nativePlacementHit", luaPlacementHit)
+  L.register("nativeSnowPlacementProbe", luaSnowPlacementProbe)
+  L.register("nativeSnowRayContinues", luaSnowRayContinues)
   L.register("bodyOverlaps", luaBodyOverlaps)

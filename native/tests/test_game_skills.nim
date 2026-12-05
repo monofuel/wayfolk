@@ -5,7 +5,7 @@ import
   game_skills_lua, lua53,
   policy/[actors, world_queries]
 
-const Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & """
+const Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") & """
 do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
   assert(nativeRecipePreparation(work)=='freshRecipe')

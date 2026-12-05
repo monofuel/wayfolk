@@ -110,20 +110,11 @@ local function placeOnce(site, x, y, z, pattern, options)
     coroutine.yield()
   end
   if site:get(x, y, z) == "snow" then
-    local dx, dz = me.x - x - 0.5, me.z - z - 0.5
-    local ax, az, behind = x + 0.5, z + 0.5, nil
-    if math.abs(dx) >= math.abs(dz) then
-      ax = dx < 0 and x + 0.99 or x + 0.01
-      behind = function(hit) return dx < 0 and hit.x > x or dx >= 0 and hit.x < x end
-    else
-      az = dz < 0 and z + 0.99 or z + 0.01
-      behind = function(hit) return dz < 0 and hit.z > z or dz >= 0 and hit.z < z end
-    end
+    local probe=nativeSnowPlacementProbe(me.x,me.y,me.z,x,y,z)
     sneak(crouch)
-    lookAt(ax, y + 0.2, az, eyeHeight)
+    lookAt(probe.x,probe.y,probe.z,eyeHeight)
     coroutine.yield()
-    local thin = me.look and behind(me.look)
-    if not thin then
+    if not nativeSnowRayContinues(probe,me.look) then
       sneak(false)
       coroutine.yield()
       if not mineAt(x, y, z, 60, "snow") then return false end

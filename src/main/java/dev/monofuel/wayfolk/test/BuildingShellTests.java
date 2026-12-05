@@ -11,6 +11,7 @@ import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -27,6 +28,46 @@ public final class BuildingShellTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000, batch = "unlabeled_shell_supply")
     public static void buildsWithLoadedUnlabeledStone(GameTestHelper h) {
         buildShell(h, Supply.LOADED_STONE);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 1800, batch = "snow_material_placement")
+    public static void placesOrdinaryMaterialThroughSnowWithoutChangingTheNeighbor(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var cell = new BlockPos(6, 1, 8);
+        var neighbor = cell.south();
+        h.setBlock(cell, Blocks.SNOW.defaultBlockState().setValue(SnowLayerBlock.LAYERS, 4));
+        h.setBlock(neighbor, Blocks.SNOW);
+        var at = h.absolutePos(cell);
+        var policy = WayfolkTests.normalPolicy("wait") + """
+            jobs.register('snow_placement_fixture',function()
+              local x,y,z=%d,%d,%d
+              local site=Site.new()
+              assert(site:scan(x-2,y-1,z-1,x+2,y+2,z+1))
+              assert(site:get(x,y,z)=='snow')
+              local ok,why=placeOrdinaryAt(site,x,y,z,'cobblestone',0,0,{})
+              memory.set('fixture_placed_snow',ok)
+              memory.set('fixture_snow_error',why)
+              return ok,why
+            end)
+            function update() tasks.step() end
+            """.formatted(at.getX(), at.getY(), at.getZ());
+        var name = WayfolkTests.spawn(h, new BlockPos(4, 1, 8), policy);
+        var bot = Folks.get(name);
+        bot.getInventory().setItem(0, new ItemStack(Items.COBBLESTONE, 2));
+        var named = new ItemStack(Items.COBBLESTONE);
+        named.setHoverName(Component.literal("Keep the named block"));
+        bot.getInventory().setItem(1, named.copy());
+        h.runAfterDelay(3, () -> WayfolkTests.lua(name, "jobs.start('snow_placement_fixture')"));
+        h.succeedWhen(() -> {
+            String outcome = WayfolkTests.lua(name, "return memory.get('fixture_placed_snow')");
+            if ("false".equals(outcome)) h.fail("snow placement failed: " + WayfolkTests.lua(name, "return memory.get('fixture_snow_error')"));
+            h.assertTrue("true".equals(outcome), "waiting for the ordinary placement");
+            h.assertBlockPresent(Blocks.COBBLESTONE, cell);
+            h.assertBlockPresent(Blocks.SNOW, neighbor);
+            h.assertTrue(bot.getInventory().getItem(0).getCount() == 1
+                && ItemStack.matches(bot.getInventory().getItem(1), named), "placement changed the wrong stock");
+            WayfolkTests.despawn(h, name);
+        });
     }
 
     static void buildShell(GameTestHelper h, Supply supplies) {
