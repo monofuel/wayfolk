@@ -73,6 +73,11 @@ proc luaHarvestSlot(L: PState): cint {.cdecl.} =
   if inventory.isNone: return L.pushSlot(none(int))
   L.pushSlot(harvestSlot(inventory.get(), L.toString(2)))
 
+proc luaBestWorkingTool(L: PState): cint {.cdecl.} =
+  let inventory = L.observedTools(true)
+  L.pushbool(inventory.isSome and bestWorkingTool(inventory.get(), L.toString(2), L.toNumber(3), L.toNumber(4)))
+  1
+
 proc luaOrdinaryHotbarPlan(L: PState): cint {.cdecl.} =
   ## Preserve the actor's eligible slots while choosing the movement from observed stock.
   let inventory = L.observedTools(false)
@@ -94,4 +99,5 @@ proc registerHotbar*(L: PState) =
   L.register("nativeFreeInventorySlots", luaFreeInventorySlots)
   L.register("nativeParkCarriedOutput", luaParkCarriedOutput)
   L.register("nativeHarvestSlot", luaHarvestSlot)
+  L.register("nativeBestWorkingTool", luaBestWorkingTool)
   L.register("nativeOrdinaryHotbarPlan", luaOrdinaryHotbarPlan)

@@ -2,7 +2,8 @@
 
 import
   std/options,
-  ../request_schedule
+  ../request_schedule,
+  ./recipe_budget
 
 type
   StockRequestKind* = enum other, construction, wood, mineOre, placeChests, craft
@@ -24,6 +25,31 @@ type
     pendingPickup*: bool
     count*, consumed*: int
     outputs*: seq[StockCraftOutput]
+
+  StockRecovery* = object
+    baseline*, collected*, stored*: int
+
+  CarriedStockHolds* = object
+    outstanding*, workshop*, meals*, lampMaterials*, carried*: int
+    weapon*, bestTool*, stoneBatch*, pendingChest*, spendWorking*: bool
+    cane*, shifting*: Option[StockRecovery]
+
+proc carriedStockFloor*(item: string, holds: CarriedStockHolds): int =
+  ## Protect actual material obligations. Only routine stock can be waived.
+  let
+    working = workingStockFloor(item)
+    spendWorking = holds.spendWorking and working > 0
+  if not spendWorking and (working > 0 or holds.bestTool): result = 1
+  if holds.weapon or holds.pendingChest: result = max(result, 1)
+  result = max(result, max(holds.meals, holds.lampMaterials))
+  for recovery in [holds.cane, holds.shifting]:
+    if recovery.isSome:
+      let stock = recovery.get()
+      result = max(result, stock.baseline + stock.collected - stock.stored)
+  # The active quarry owns the observed cobblestone load until it is stored.
+  if holds.stoneBatch: result = holds.carried
+  if not spendWorking: result = max(result, working)
+  result = max(result, max(holds.outstanding, holds.workshop))
 
 proc requestStockKind*(kind: string): StockRequestKind =
   ## Read the saved request kinds that retain working materials.

@@ -66,6 +66,16 @@ proc bestCarriedTool*(inventory: openArray[ObservedTool], kind: string,
         result = some(stack.slot)
         best = quality
 
+proc bestWorkingTool*(inventory: openArray[ObservedTool], item: string,
+    minimum, fraction: float64): bool =
+  ## Retain the preferred work tool for each supported tool type.
+  let kind = toolTier(item).kind
+  if kind notin ["axe", "pickaxe", "hoe", "shovel", "sword"]: return false
+  let best = bestCarriedTool(inventory, kind, minimum, fraction)
+  if best.isNone: return false
+  for stack in inventory:
+    if stack.slot == best.get(): return stack.item == item
+
 proc bestStoredTool*(inventory: openArray[ObservedTool], minimum, fraction: float64): Option[ObservedTool] =
   ## Prefer healthy lower-cost spares, then the least worn matching slot.
   const Order = ["iron", "stone", "wooden", "diamond"]

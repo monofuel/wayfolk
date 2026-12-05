@@ -126,7 +126,52 @@ proc luaFoodLoanOutstanding(L: PState): cint {.cdecl.} =
   L.pushinteger(L.stockOutstanding(loanOnly))
   1
 
+proc lampRecovery(L: PState, holds: cint; item: string): int =
+  if L.getfield(holds, "posts") == TTABLE:
+    let posts = L.absIndex(-1)
+    var index = 1
+    while L.geti(posts, index) == TTABLE:
+      let post = L.absIndex(-1)
+      if L.getfield(post, "relocation") == TTABLE:
+        if L.getfield(-1, "recovery") == TTABLE:
+          if item == "torch": result = max(result, L.intField(-1, "torch").get(0))
+          elif item == L.textField(post, "fence"): result = max(result, L.intField(-1, "fence").get(0))
+        L.pop()
+      L.pop(2)
+      inc index
+    L.pop()
+  L.pop()
+
+proc luaCarriedStockFloor(L: PState): cint {.cdecl.} =
+  ## Read the action adapter's current holds and reconcile the carried reserve.
+  let item = L.toString(1)
+  var holds = CarriedStockHolds(outstanding: L.intField(2, "outstanding").get(0),
+    workshop: L.intField(2, "workshop").get(0), carried: L.intField(2, "carried").get(0),
+    spendWorking: L.boolField(2, "spendWorking"), bestTool: L.boolField(2, "bestTool"),
+    weapon: L.textField(2, "weapon") == item, stoneBatch: item == "cobblestone" and L.boolField(2, "stone"),
+    lampMaterials: L.lampRecovery(2, item))
+  if L.getfield(2, "meals") == TTABLE:
+    holds.meals = L.intField(-1, item.cstring).get(0)
+  elif L.toString(-1) == item:
+    holds.meals = 8  # A still-loaded survival hold can predate per-item counts.
+  L.pop()
+  if item == "sugar_cane":
+    if L.getfield(2, "cane") == TTABLE:
+      holds.cane = some(StockRecovery(baseline: L.intField(-1, "beforeHave").get(0),
+        collected: L.intField(-1, "expected").get(0), stored: L.intField(-1, "stored").get(0)))
+    L.pop()
+  if L.getfield(2, "shifting") == TTABLE and L.textField(-1, "item") == item:
+    holds.shifting = some(StockRecovery(baseline: L.intField(-1, "baseline").get(0),
+      collected: L.intField(-1, "collected").get(0), stored: L.intField(-1, "stored").get(0)))
+  L.pop()
+  if item == "chest":
+    holds.pendingChest = L.getfield(2, "expansion") == TTABLE and L.textField(-1, "phase") != "placed"
+    L.pop()
+  L.pushinteger(carriedStockFloor(item, holds))
+  1
+
 proc registerRequestReserves*(L: PState) =
   ## Supply the request-held quantity to every ordinary material caller.
   L.register("nativeRequestStockOutstanding", luaRequestStockOutstanding)
   L.register("nativeFoodLoanOutstanding", luaFoodLoanOutstanding)
+  L.register("nativeCarriedStockFloor", luaCarriedStockFloor)

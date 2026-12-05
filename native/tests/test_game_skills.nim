@@ -727,6 +727,21 @@ do
   assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('other',false)).iron_ingot==7)
   assert(nativeRecipeStockBudget(source,nativeRecipeReserveMode('other',true)).iron_ingot==5)
   assert(nativeWorkingStockFloor('torch')==4 and nativeWorkingStockFloor('dirt')==8 and nativeWorkingStockFloor('lantern')==0)
+  local posts={{fence='oak_fence',relocation={recovery={torch=3,fence=2}}},{fence='spruce_fence',relocation={recovery={torch=1,fence=4}}}}
+  assert(nativeCarriedStockFloor('torch',{posts=posts})==4)
+  assert(nativeCarriedStockFloor('torch',{posts=posts,spendWorking=true,outstanding=2})==3)
+  assert(nativeCarriedStockFloor('spruce_fence',{posts=posts})==4)
+  assert(nativeCarriedStockFloor('chest',{expansion={phase='planned'}})==1)
+  assert(nativeCarriedStockFloor('chest',{expansion={phase='placed'}})==0)
+  assert(nativeCarriedStockFloor('cooked_beef',{meals='cooked_beef'})==8)
+  assert(nativeCarriedStockFloor('sugar_cane',{cane={beforeHave=2,expected=8,stored=3}})==7)
+  assert(nativeCarriedStockFloor('cobblestone',{stone=true,carried=16,shifting={item='cobblestone',collected=20,stored=1}})==16)
+  assert(nativeCarriedStockFloor('iron_ingot',{shifting={item='iron_ingot',baseline=1,collected=7,stored=4},workshop=6})==6)
+  local tools={{slot=0,item='iron_axe',metadata={custom=false,damage=0,maxDamage=250}},
+    {slot=1,item='stone_axe',metadata={custom=false,damage=0,maxDamage=131}},
+    {slot=2,item='golden_apple'}}
+  assert(nativeBestWorkingTool(tools,'iron_axe',2,.1) and not nativeBestWorkingTool(tools,'stone_axe',2,.1))
+  assert(not nativeBestWorkingTool(tools,'golden_apple',2,.1))
   local torchStock={torch={carried=3,stored=0,retained=2}}
   assert(nativeRecipeStockBudget(torchStock,'reserveCombined').torch==1)
   torchStock.torch.carried=2

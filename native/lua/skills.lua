@@ -1389,18 +1389,6 @@ function storage.workshopReserved(item,observed)
   return reserve
 end
 
-function storage.keep(item,exceptRequest,exceptTool,observed)
-  if storage.workshopReserved(item,observed)>0 then return true end
-  if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then return true end
-  if nativeWorkingStockFloor(item)>0 then return true end
-  if storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed)>0 then return true end
-  for _, kind in ipairs({"axe", "pickaxe", "hoe", "shovel", "sword"}) do
-    local best = bestTool(kind)
-    if best and best.item == item then return true end
-  end
-  return false
-end
-
 function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exceptTool,observed)
   local outstanding=jobs.toolReserved(item,exceptTool,observed)+storage.fieldMetalReserved(item,exceptRequest,observed)
   local requests=goalSkills.reserveRequests(item,observed)
@@ -1410,31 +1398,16 @@ function storage.requestedOutstanding(item,includeIngredients,exceptRequest,exce
 end
 
 function storage.reserved(item,exceptRequest,exceptTool,observed,spendWorkingStock)
-  local working=nativeWorkingStockFloor(item)
-  local canSpend=working>0 and spendWorkingStock
-  local reserve = not canSpend and storage.keep(item,exceptRequest,exceptTool,observed) and 1 or 0
-  if item==goalSkills.reserveState("survival_weapon",observed) then reserve=math.max(reserve,1) end
-  local meals=goalSkills.reserveState("survival_food",observed)
-  if type(meals)=="table" then reserve=math.max(reserve,meals[item] or 0)
-  elseif item==meals then reserve=math.max(reserve,8) end
-  local cane=goalSkills.reserveState("sugar_cane_harvest",observed)
-  if item=="sugar_cane" and cane then reserve=math.max(reserve,cane.beforeHave+cane.expected-cane.stored) end
-  for _,post in ipairs(goalSkills.reservePosts(item,observed)) do
-    local recovery=post.relocation and post.relocation.recovery
-    if recovery then
-      if item=="torch" then reserve=math.max(reserve,recovery.torch)
-      elseif item==post.fence then reserve=math.max(reserve,recovery.fence) end
-    end
-  end
-  local shifting=goalSkills.reserveState("storage_balance",observed)
-  if shifting and shifting.item==item then
-    reserve=math.max(reserve,(shifting.baseline or 0)+shifting.collected-shifting.stored)
-  end
-  local expansion=goalSkills.reserveState("storage_expansion",observed)
-  if expansion and expansion.phase~="placed" and item=="chest" then reserve=math.max(reserve,1) end
-  if item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed) then reserve=countItem("^cobblestone$") end
-  if not canSpend then reserve=math.max(reserve,working) end
-  return math.max(reserve,storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed),storage.workshopReserved(item,observed))
+  local tier=nativeToolTier(item)
+  local best=tier and nativeBestWorkingTool(tools.slotObservations(),item,tools.wornUses,tools.wornFraction)
+  local stone=item=="cobblestone" and goalSkills.reserveState("surface_stone_batch",observed)
+  return nativeCarriedStockFloor(item,{
+    outstanding=storage.requestedOutstanding(item,false,exceptRequest,exceptTool,observed),
+    workshop=storage.workshopReserved(item,observed),spendWorking=not not spendWorkingStock,
+    bestTool=best,stone=not not stone,carried=stone and countItem("^cobblestone$"),
+    weapon=goalSkills.reserveState("survival_weapon",observed),meals=goalSkills.reserveState("survival_food",observed),
+    cane=goalSkills.reserveState("sugar_cane_harvest",observed),posts=goalSkills.reservePosts(item,observed),
+    shifting=goalSkills.reserveState("storage_balance",observed),expansion=goalSkills.reserveState("storage_expansion",observed)})
 end
 
 function storage.materialCommitments(item,exceptRequest)
