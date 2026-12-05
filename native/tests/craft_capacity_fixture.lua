@@ -61,7 +61,7 @@ inspectBlock=function(x,y,z)
     local left=c.items[item]
     while left>0 do local n=math.min(64,left);items[#items+1]={slot=#items,item=item,count=n,custom=false};left=left-n end
   end
-  return {ok=true,block='chest',items=items}
+  return {ok=true,block='chest',items=items,containerSlots=27}
 end
 interactBlock=function(action,x,y,z,request)
   local c=chestAt(x,y,z)

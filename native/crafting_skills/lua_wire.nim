@@ -4,6 +4,15 @@ import
   std/tables,
   ../[crafting_skills, lua53]
 
+proc itemCounts*(L: PState; index: cint): Table[string, int] =
+  ## Read the observed item identities and integer quantities in a Lua ledger.
+  if L.kind(index) != TTABLE: return
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
+      result[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+
 proc pushItemMap*[T: bool | int | string](L: PState, items: Table[string, T]) =
   ## Write observed item identities and their typed values directly.
   L.createtable(0, items.len.cint)

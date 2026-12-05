@@ -15,7 +15,8 @@ local function planCraft(request,output,needed,supplies,attempt,ops)
     output.blocked=reason or why
     return nil
   end
-  if output.metalPreparation and output.metalPreparation.field then
+  local preparation=nativeRecipePreparation(output)
+  if preparation=="resumeFieldSmelting" then
     local ok,why,reconsider=goalSkills.fieldMetalInputs(request,output,supplies,saveRequest,attempt and attempt.unavailable)
     if ok then return planCraft(request,output,needed,nil,attempt,ops) end
     if reconsider then return retryFromOrigin(why) end
@@ -23,8 +24,7 @@ local function planCraft(request,output,needed,supplies,attempt,ops)
     return nil
   end
   local field=output.recipeQuarry
-  local exhausted=field and field.trip and field.trip.exhausted and field.trip.returned and not field.step.cut
-  if field and not field.returned and not exhausted then
+  if preparation=="resumeQuarry" then
     local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest,'recipeQuarry',attempt and attempt.unavailable)
     if not ok then output.blocked=why;return nil end
   end
@@ -49,28 +49,30 @@ local function planCraft(request,output,needed,supplies,attempt,ops)
     return nil
   end
   local plan,unsupported,permanent=crafting.choose(observation,needed,available,output.item,#candidates>0,output.recipe)
-  local acquisition=output.metalAcquisition
-  if acquisition and not acquisition.returned then
-    if plan and not plan.incomplete and #plan.missing==0 then
-      acquisition.returning=true;saveRequest(request)
+  local recipeStep=nativeRequestRecipeStep(output,plan)
+  if recipeStep=="observeTable" then recipeStep=nativeRequestRecipeStep(output,plan,not not findCraftingTable()) end
+  if recipeStep=="returnFromAcquisition" or recipeStep=="resumeAcquisition" then
+    if recipeStep=="returnFromAcquisition" then
+      output.metalAcquisition.returning=true
+      saveRequest(request)
     end
     local ok,why=goalSkills.acquireResource(request,output,nil,nil,saveRequest,nil,attempt and attempt.unavailable)
     if not ok then output.blocked=why;output.preparationBlocker=why;return nil end
     return planCraft(request,output,needed,nil,attempt,ops)
   end
-  if not plan then
+  if recipeStep=="unavailableRecipe" then
     if permanent then output.unsupported=unsupported else output.blocked=unsupported end
-  elseif plan.incomplete then
+  elseif recipeStep=="uncertainIngredients" then
     output.blocked="recipe ingredient compatibility is unavailable"
     output.notice="I couldn't confirm which materials the recipe accepts"
-  elseif (output.fieldStation and not output.fieldStation.position) or plan.table and not findCraftingTable() then
+  elseif recipeStep=="prepareTable" then
     plan.item=output.item
     local ok,why=goalSkills.prepareRequestStation(request,output,plan,supplies,available,saveRequest,nil,nil,attempt and attempt.unavailable)
     if ok then return planCraft(request,output,needed,nil,attempt,ops) end
     output.blocked=why or "need a crafting table"
     output.notice=notices[output.blocked] or output.blocked
     return nil
-  elseif #plan.missing>0 then
+  elseif recipeStep=="prepareIngredients" then
     -- An unavailable first recipe (for example bamboo sticks) must not hide
     -- a satisfiable alternative's ordinary prerequisites. All alternatives
     -- share the existing bounded search allowance.

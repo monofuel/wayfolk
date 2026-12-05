@@ -751,13 +751,7 @@ end)
 -- Keep the active recipe's remaining inputs with its existing output receipt.
 -- Defense must not eat/equip them across a checkpoint, interruption or reload.
 local function reserveCraftInputs(request,output,remaining,future)
-  output.ingredientReserve={}
-  for item,count in pairs(remaining) do
-    if count>0 then output.ingredientReserve[item]=count end
-  end
-  for item,count in pairs(future or {}) do
-    if count>0 then output.ingredientReserve[item]=(output.ingredientReserve[item] or 0)+count end
-  end
+  output.ingredientReserve=nativeRetainedRecipeIngredients(remaining,future)
   saveRequest(request)
 end
 

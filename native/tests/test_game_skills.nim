@@ -6,6 +6,28 @@ import
   policy/[actors, world_queries]
 
 const Scenario = """
+do
+  local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
+  assert(nativeRecipePreparation(work)=='freshRecipe')
+  work.recipeQuarry.step.cut={x=2,y=63,z=1}
+  assert(nativeRecipePreparation(work)=='resumeQuarry')
+  work.metalPreparation={field=true}
+  assert(nativeRecipePreparation(work)=='resumeFieldSmelting')
+  local plan={table=true,missing={}}
+  assert(nativeRequestRecipeStep({},nil)=='unavailableRecipe')
+  assert(nativeRequestRecipeStep({metalAcquisition={}},nil)=='resumeAcquisition')
+  assert(nativeRequestRecipeStep({metalAcquisition={}},plan)=='returnFromAcquisition')
+  assert(nativeRequestRecipeStep({fieldStation={}},plan)=='prepareTable')
+  assert(nativeRequestRecipeStep({},plan)=='observeTable')
+  assert(nativeRequestRecipeStep({},plan,false)=='prepareTable')
+  assert(nativeRequestRecipeStep({},plan,true)=='executeRecipe')
+  plan.missing={{count=3}}
+  assert(nativeRequestRecipeStep({},plan,true)=='prepareIngredients')
+  plan.incomplete=true
+  assert(nativeRequestRecipeStep({},plan,true)=='uncertainIngredients')
+  local retained=nativeRetainedRecipeIngredients({oak_log=2,dirt=0},{oak_log=1,iron_ingot=3,coal=-1})
+  assert(retained.oak_log==3 and retained.iron_ingot==3 and retained.dirt==nil and retained.coal==nil)
+end
 local roots, why = nativeTreeRoots(9, 64, 9, 'spruce_log', {
   'spruce_log', 'spruce_log', 'air', 'spruce_log', 'air', 'air', 'air', 'air'
 })

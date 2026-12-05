@@ -4,7 +4,7 @@ import
   std/[options, sets, tables],
   craft_outcomes, crafting_skills, food_storage, furnace_skills, lua_fields, lua53, lua_values, request_schedule,
   storage_skills, structure_skills, terrain_skills, tool_skills, tree_skills, wood_goals, work_requests,
-  crafting_skills/[chain_planner, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
+  crafting_skills/[chain_planner, lua_request_plan, lua_wire], farm_skills/[lua_cane, lua_wheat], food_storage/[lua_controls, lua_guards],
   furnace_skills/lua_batch, mining_skills/[lua_approaches, lua_receipts, lua_tools, tools],
   navigation/[passage_lua, recorded_route_lua], pasture_skills/lua_plan, pilot_goal/lua_runtime,
   placement_skills/lua_placement, structure_skills/lua_building,
@@ -283,15 +283,6 @@ proc luaCraftOutputWindow(L: PState): cint {.cdecl.} =
     L.intField(1, "craftTarget").get(0), L.intField(1, "planDelivered").get(0), L.toInt(2).int,
     L.intField(1, "plainBaseline"), plain))
   1
-
-proc itemCounts(L: PState, idx: cint): Table[string, int] =
-  ## Read observed only item counts from a Lua ledger.
-  if L.kind(idx) != TTABLE: return
-  L.pushnil()
-  while L.next(idx) != 0:
-    if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
-      result[L.toString(-2)] = L.toInt(-1).int
-    L.pop()
 
 proc luaChooseSmelting(L: PState): cint {.cdecl.} =
   ## Return the original observed recipe, keeping adapter metadata intact.
@@ -921,6 +912,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeItemLabel", luaItemLabel)
   L.register("nativeQuantityLabel", luaQuantityLabel)
   L.register("nativeCraftOutcome", luaCraftOutcome)
+  L.registerRequestPlanning()
   L.register("nativeCraftOutputWindow", luaCraftOutputWindow)
   L.register("nativeSavedPickaxeOutput", luaSavedPickaxeOutput)
   L.register("nativeCraftPlan", luaCraftPlan)
