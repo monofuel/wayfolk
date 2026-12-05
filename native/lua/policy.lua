@@ -1089,14 +1089,7 @@ local function sortedKeys(map)
   return keys
 end
 
-local function mineProgress(request)
-  if request.unit=="blocks" then return request.minedBlocks or 0 end
-  return (request.yield or {})[request.item] or 0
-end
-
-local function mineOwed(request,item)
-  return ((request.yield or {})[item] or 0)-((request.stored or {})[item] or 0)
-end
+local mineProgress,mineOwed=nativeMiningProgress,nativeMiningOwed
 
 local function minedItems(item,count)
   if item:match("_ore$") or item=="ancient_debris" or item=="diamond" or item=="emerald" or item=="gold_nugget" then
@@ -1135,26 +1128,30 @@ local function otherRequestsActive(id)
   return false
 end
 
--- Mined items the bot no longer carries (for example after a death) are no
--- longer counted as collected; progress follows the actual items.
+local function miningOrdinaryStock(items)
+  local observed={}
+  for _,item in ipairs(items) do
+    local have=mining.plainCount(item)
+    if have==nil then return nil end
+    observed[item]=have
+  end
+  return observed
+end
+
 local function reconcileMinedCarry(request)
   if not tools.observe() then return false,"carried mining metadata is unavailable" end
-  local changed=false
-  for _,item in ipairs(sortedKeys(request.yield)) do
-    local have=mining.plainCount(item)
-    if have==nil then return false,"carried mining metadata is unavailable" end
-    local old=((request.original or {})[item] or 0)+((request.preexisting or {})[item] or 0)
-    if have<old then return false,"starting or pre-existing ore is no longer carried" end
-    local missing=mineOwed(request,item)-(have-old)
-    if missing>0 then
-      request.lost=request.lost or {}
-      request.lost[item]=(request.lost[item] or 0)+missing
-      request.yield[item]=request.yield[item]-missing
+  local observed=miningOrdinaryStock(sortedKeys(request.yield))
+  if not observed then return false,"carried mining metadata is unavailable" end
+  local receipt=nativeReconcileMiningCarry(request,observed)
+  if receipt.reason~="" then return false,receipt.reason end
+  if next(receipt.missing) then
+    request.yield,request.lost=receipt.mined,receipt.lost
+    for _,item in ipairs(sortedKeys(receipt.missing)) do
+      local missing=receipt.missing[item]
       log("mining request "..request.id..": "..missing.." mined "..item.." are no longer carried")
-      changed=true
     end
+    saveRequest(request)
   end
-  if changed then saveRequest(request) end
   return true
 end
 
@@ -1188,38 +1185,23 @@ local function settleMinedBlock(request)
   if not tools.observe() then return request,false,"carried mining metadata is unavailable" end
   request=loadRequest(request.id)
   active=request.active
-  local gained,total={},0
-  for _,item in ipairs(active.items) do
-    local have=mining.plainCount(item)
-    if have==nil then return request,false,"carried mining metadata is unavailable" end
-    local count=math.max(0,have-(active.baseline[item] or 0))
-    if count>0 then
-      gained[item]=count
-      total=total+count
-    end
-  end
-  -- Retain the broken block's baseline across a blocked pickup/reload. A
-  -- timeout cannot turn uncollected loot into completed work or lost receipts.
-  for _,drop in ipairs(drops) do
-    if wanted[drop.item] and (drop.x-active.x-0.5)^2+(drop.z-active.z-0.5)^2<=16 then
-      return request,false,preexisting and "pre-existing drops remain on the ground" or "mined drops remain on the ground"
-    end
-  end
-  if dropsComplete~=true then return request,false,"the nearby dropped-item observation is incomplete" end
+  local ordinary=miningOrdinaryStock(active.items)
+  if not ordinary then return request,false,"carried mining metadata is unavailable" end
+  local total={}
+  if preexisting then for item in pairs(active.expected or {}) do total[item]=countItem("^"..item.."$") end end
+  local ground=nativeMiningDropCounts(active,wanted,drops)
+  local previous=request.yield
+  if preexisting then previous=request.preexisting end
+  local receipt=nativeSettleMiningPickup(active,ordinary,total,ground,previous,dropsComplete==true)
+  if receipt.reason~="" then return request,false,receipt.reason end
   if preexisting then
-    for item,expected in pairs(active.expected or {}) do
-      if countItem("^"..item.."$")-(active.totalBaseline[item] or 0)<expected then
-        return request,false,"the pre-existing ground stock has not all been confirmed in inventory"
-      end
-    end
-    request.preexisting=request.preexisting or {}
-    for item,count in pairs(gained) do request.preexisting[item]=(request.preexisting[item] or 0)+count end
+    request.preexisting=receipt.quantities
     request.active=nil
     saveRequest(request)
     return request,true
   end
-  if total==0 then return request,false,"the ore was broken but its drops have not been recovered" end
-  for item,count in pairs(gained) do request.yield[item]=(request.yield[item] or 0)+count end
+  request.yield=receipt.quantities
+  local gained=receipt.gained
   request.minedBlocks=(request.minedBlocks or 0)+1
   request.cells=request.cells or {}
   if #request.cells>=64 then table.remove(request.cells,1) end
@@ -1321,29 +1303,18 @@ local function mineCandidate(request,candidate,site)
       local tool=mining.carriedTool(seen.harvestTools)
       if not tool then return false,seen.harvestTools end
       if not mining.hold(tool) then return false,nil,nil,"cannot hold the mining tool" end
-      local items,listed,baseline={},{},{}
+      local items,listed={},{}
       for _,item in ipairs(seen.oreDrops or {}) do if not listed[item] then listed[item]=true; items[#items+1]=item end end
       if type(seen.oreItem)=="string" and not listed[seen.oreItem] then items[#items+1]=seen.oreItem end
-      for _,item in ipairs(items) do
-        baseline[item]=mining.plainCount(item)
-        if baseline[item]==nil then return false,nil,nil,"carried mining metadata is unavailable" end
-      end
+      local baseline=miningOrdinaryStock(items)
+      if not baseline then return false,nil,nil,"carried mining metadata is unavailable" end
       request=loadRequest(request.id)
-      request.original=request.original or {}
-      for _,item in ipairs(items) do
-        if request.original[item]==nil then
-          request.original[item]=math.max(0,baseline[item]-mineOwed(request,item)-((request.preexisting or {})[item] or 0))
-        end
-      end
+      request.original=nativeMiningStartingStock(request, baseline)
       saveRequest(request)
       if dropsComplete~=true then return false,nil,nil,"the nearby dropped-item observation is incomplete" end
-      local wanted,oldGround,totalBaseline={},{},{}
+      local wanted,totalBaseline={},{}
       for _,item in ipairs(items) do wanted[item]=true; totalBaseline[item]=countItem("^"..item.."$") end
-      for _,drop in ipairs(drops) do
-        if wanted[drop.item] and (drop.x-candidate.x-0.5)^2+(drop.z-candidate.z-0.5)^2<=16 then
-          oldGround[drop.item]=(oldGround[drop.item] or 0)+drop.count
-        end
-      end
+      local oldGround=nativeMiningDropCounts(candidate,wanted,drops)
       if next(oldGround) then
         request.active={phase="preexisting",x=candidate.x,y=candidate.y,z=candidate.z,block=seen.block,
           items=items,baseline=baseline,totalBaseline=totalBaseline,expected=oldGround}
@@ -1361,21 +1332,15 @@ local function mineCandidate(request,candidate,site)
         if not tools.observe() then return false,nil,nil,"carried mining metadata is unavailable" end
       end
       request=loadRequest(request.id)
-      request.preexisting=request.preexisting or {}
       if dropsComplete~=true then return false,nil,nil,"the nearby dropped-item observation is incomplete" end
-      for _,drop in ipairs(drops) do
-        if wanted[drop.item] and (drop.x-candidate.x-0.5)^2+(drop.z-candidate.z-0.5)^2<=16 then
-          return false,nil,nil,"old matching ore is still on the ground before mining"
-        end
+      if next(nativeMiningDropCounts(candidate,wanted,drops)) then
+        return false,nil,nil,"old matching ore is still on the ground before mining"
       end
-      for _,item in ipairs(items) do
-        baseline[item]=mining.plainCount(item)
-        if baseline[item]==nil then return false,nil,nil,"carried mining metadata is unavailable" end
-        local accounted=(request.original[item] or 0)+(request.preexisting[item] or 0)+mineOwed(request,item)
-        if baseline[item]<accounted then return false,nil,nil,"the mining stock changed during the approach" end
-        -- Incidental pickups before the first swing are also old stock.
-        request.preexisting[item]=(request.preexisting[item] or 0)+baseline[item]-accounted
-      end
+      baseline=miningOrdinaryStock(items)
+      if not baseline then return false,nil,nil,"carried mining metadata is unavailable" end
+      local receipt=nativeMiningIncidentalStock(request,baseline)
+      if receipt.reason~="" then return false,nil,nil,receipt.reason end
+      request.preexisting=receipt.quantities
       request.active={x=candidate.x,y=candidate.y,z=candidate.z,block=seen.block,items=items,baseline=baseline,tool=tool.item}
       saveRequest(request)
       status("mining "..crafting.label(seen.block))

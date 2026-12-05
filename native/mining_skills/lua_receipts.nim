@@ -1,0 +1,95 @@
+## Carry confirmed inventory, pickup, and transfer observations into the ore ledger.
+
+import
+  std/[options, tables],
+  ../[lua53, lua_fields, lua_values],
+  ./receipts
+
+proc mineCounts(L: PState, index: cint): MineCounts =
+  ## An absent map in an older saved request means no recorded quantity.
+  if L.kind(index) != TTABLE: return
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) != TSTRING:
+      raise newException(LuaError, "expected an ore item name")
+    result[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+
+proc countField(L: PState, index: cint, name: cstring): MineCounts =
+  ## Read one independent ledger map without translating the full saved request.
+  discard L.getfield(index, name)
+  result = L.mineCounts(L.absIndex(-1))
+  L.pop()
+
+proc miningStock(L: PState, index: cint): MiningStock =
+  ## Decode the stock currently bound to this request.
+  MiningStock(original: L.countField(index, "original"), preexisting: L.countField(index, "preexisting"),
+    mined: L.countField(index, "yield"), stored: L.countField(index, "stored"), lost: L.countField(index, "lost"))
+
+proc luaMiningProgress(L: PState): cint {.cdecl.} =
+  ## Preserve the user's unit of work as blocks or as collected items.
+  let amount = if L.textField(1, "unit") == "blocks": L.intField(1, "minedBlocks").get(0)
+    else: L.countField(1, "yield").getOrDefault(L.textField(1, "item"))
+  L.pushinteger(amount)
+  1
+
+proc luaMiningOwed(L: PState): cint {.cdecl.} =
+  ## Count only confirmed mined stock left to deliver.
+  let stock = MiningStock(mined: L.countField(1, "yield"), stored: L.countField(1, "stored"))
+  L.pushinteger(stock.owed(L.toString(2)))
+  1
+
+proc luaMiningStartingStock(L: PState): cint {.cdecl.} =
+  ## Record only the first physically observed baseline for each mined item.
+  L.pushRecord(accountStartingStock(L.miningStock(1), L.mineCounts(2)))
+  1
+
+proc luaMiningIncidentalStock(L: PState): cint {.cdecl.} =
+  ## Retain ordinary pickups which took place before the ore swing.
+  L.pushRecord(accountIncidentalStock(L.miningStock(1), L.mineCounts(2)))
+  1
+
+proc luaReconcileMiningCarry(L: PState): cint {.cdecl.} =
+  ## Decide which untransferred mined stock the actor no longer carries.
+  L.pushRecord(reconcileMiningCarry(L.miningStock(1), L.mineCounts(2)))
+  1
+
+proc luaMiningDropCounts(L: PState): cint {.cdecl.} =
+  ## Count the matching item entities within the observed pickup area.
+  var
+    wanted: Table[string, bool]
+    drops: seq[MiningDrop]
+    row = 1
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.kind(-2) == TSTRING: wanted[L.toString(-2)] = L.toBool(-1)
+    L.pop()
+  while L.geti(3, row) == TTABLE:
+    let index = L.absIndex(-1)
+    drops.add MiningDrop(x: L.numberField(index, "x"), z: L.numberField(index, "z"),
+      item: L.textField(index, "item"), count: L.intField(index, "count").get(0))
+    L.pop()
+    inc row
+  L.pop()
+  L.pushRecord(nearbyMiningDrops(L.intField(1, "x").get(), L.intField(1, "z").get(), wanted, drops))
+  1
+
+proc luaSettleMiningPickup(L: PState): cint {.cdecl.} =
+  ## Confirm one distinct prior-stock or mined-stock receipt using actual observations.
+  let
+    previous = L.textField(1, "phase") == "preexisting"
+    pickup = MiningPickup(preexisting: previous, baseline: L.countField(1, "baseline"),
+      totalBaseline: L.countField(1, "totalBaseline"), expected: L.countField(1, "expected"))
+  L.pushRecord(settleMiningPickup(pickup, L.mineCounts(2), L.mineCounts(3), L.mineCounts(4),
+    L.mineCounts(5), L.toBool(6)))
+  1
+
+proc registerMiningReceipts*(L: PState) =
+  ## Let the actor adapters retain queries and world actions; the ledger is shared.
+  L.register("nativeMiningProgress", luaMiningProgress)
+  L.register("nativeMiningOwed", luaMiningOwed)
+  L.register("nativeMiningStartingStock", luaMiningStartingStock)
+  L.register("nativeMiningIncidentalStock", luaMiningIncidentalStock)
+  L.register("nativeReconcileMiningCarry", luaReconcileMiningCarry)
+  L.register("nativeMiningDropCounts", luaMiningDropCounts)
+  L.register("nativeSettleMiningPickup", luaSettleMiningPickup)

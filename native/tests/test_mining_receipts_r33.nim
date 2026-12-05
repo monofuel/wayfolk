@@ -203,7 +203,7 @@ update=function()
  me.x,me.y,me.z=pos.x,pos.y,pos.z
  tasks.step()
 end
-storage.register('metals',{x=0,y=65,z=6})
+storage.loadedDestinations=function() return {{x=0,y=65,z=6}} end
 memory.set('requests',{{id=4,kind='mine_ore',status='working',item='raw_iron',family='iron',unit='items',count=4,
  target={x=2.5,y=65,z=6.5},placeName='mine entrance',sender='Alice',harvestTools={'stone_pickaxe'}}})
 jobs.start('request',{id=4})

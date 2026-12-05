@@ -26,6 +26,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -162,6 +163,10 @@ public class RemoteBotTests {
         var player = RemoteInboxTests.human(server, "SiteMiner", witness);
         player.setPos(start.x, start.y, start.z - 2);
         var position = helper.absolutePos(requestedOre);
+        var oldAt = Vec3.atBottomCenterOf(helper.absolutePos(requestedOre.south(3)));
+        var oldOre = new ItemEntity(helper.getLevel(), oldAt.x, oldAt.y, oldAt.z, new ItemStack(Items.RAW_IRON, 2));
+        oldOre.setDeltaMovement(Vec3.ZERO);
+        helper.getLevel().addFreshEntity(oldOre);
         String goal = "Mine one raw iron at %d %d %d and store it in the chest labeled Blue Crate."
             .formatted(position.getX(), position.getY(), position.getZ());
         helper.runAfterDelay(6, () -> ReloadCoordinator.privateChat(miner, player.getId(),
@@ -173,7 +178,16 @@ public class RemoteBotTests {
                 throw new IllegalStateException(e);
             }
         });
+        boolean[] sawPriorPickup = {false};
         helper.onEachTick(() -> {
+            if (!sawPriorPickup[0] && oldOre.isAlive()) {
+                sawPriorPickup[0] = "true".equals(WayfolkTests.lua(miner, """
+                    for _,r in ipairs(memory.get('requests') or {}) do
+                      if r.active and r.active.phase=='preexisting' and r.active.expected.raw_iron==2 then return true end
+                    end
+                    return false
+                    """));
+            }
             if (!result.isDone()) {
                 try {
                     Thread.sleep(12);
@@ -197,10 +211,11 @@ public class RemoteBotTests {
                     "the source cut did not deliver one new raw iron to the exact labeled chest");
                 helper.assertTrue("true".equals(WayfolkTests.lua(miner, "return not next(memory.get('storage') or {})")),
                     "the request created a storage registry");
-                helper.assertTrue(WayfolkTests.count(miner, Items.RAW_IRON) == 5
+                helper.assertTrue(sawPriorPickup[0] && !oldOre.isAlive()
+                    && WayfolkTests.count(miner, Items.RAW_IRON) == 7
                     && ItemStack.matches(folk.getInventory().getItem(5), named)
                     && folk.getInventory().getItem(0).getDamageValue() == 1,
-                    "the original carried stock or exact tool wear changed");
+                    "the prior loose stock, original carried stock or exact tool use was miscounted");
                 helper.succeed();
             } finally {
                 server.getPlayerList().remove(player);
