@@ -109,6 +109,9 @@ public final class ToolArrivalTests {
         h.setBlock(tools, Blocks.CHEST);
         h.setBlock(wood, Blocks.CHEST);
         h.setBlock(defaultWood, Blocks.CHEST);
+        var labeledEmpty = new BlockPos(11, 1, 9);
+        h.setBlock(labeledEmpty, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, labeledEmpty, "Tools");
         NewOwnerWoodTests.label(h, wood, "Log Order");
         NewOwnerWoodTests.label(h, defaultWood, "Wood");
         var toolBox = (Container) h.getBlockEntity(tools);
@@ -198,7 +201,7 @@ public final class ToolArrivalTests {
                   and r.recipient=='%s' and r.actor=='%s' and r.delivered==4
                   and r.exactWood.item=='oak_log' and r.exactWood.count==4 and r.exactWood.destination=='Log Order'
                   and r.wood.stored.oak_log==4 and not memory.get('__transfer')
-                  and #storage.chests('tools')==0
+                  and not next(memory.get('storage') or {})
                 """.formatted(actor, actor))), "same private harvest did not finish after the tool exchange and reload");
             h.assertTrue(ItemStack.isSameItemSameTags(toolBox.getItem(0), retained) && toolBox.getItem(0).getCount() == 1
                 && toolBox.getItem(1).isEmpty(), "the owner's named axe was moved");

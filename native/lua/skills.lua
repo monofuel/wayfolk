@@ -1206,56 +1206,6 @@ function storage.chests(category)
   return list
 end
 
--- Yielding: discover ordinary category signs attached to an observed chest.
--- Never infer sharing from proximity/contents or copy another bot's memory.
--- Ambiguous attachments, personal/custom labels and unreadable cells are left
--- alone. Existing registrations remain authoritative.
-function storage.discoverLabels()
-  local signs=findBlocks("*_wall_sign",24,memory.get("storage_label_cursor"))
-  if not signs then return false,"I couldn't inspect nearby storage labels" end
-  local function key(s) return s.x..","..s.y..","..s.z end
-  local found=0
-  for i,sign in ipairs(signs) do
-    if i>32 then break end
-    local view=inspectBlock(sign.x,sign.y,sign.z)
-    local category,conflict=nil,false
-    for _,side in ipairs({view and view.front or {},view and view.back or {}}) do
-      local lines={}
-      for _,line in ipairs(side) do if line~="" then lines[#lines+1]=line end end
-      local text=table.concat(lines," "):lower():gsub("%s+"," "):match("^%s*(.-)%s*$")
-      local matched=false
-      for key,label in pairs(storage.labels) do
-        if text==label:lower() then
-          matched=true
-          if category and category~=key then conflict=true end
-          category=key
-        end
-      end
-      if text~="" and not matched then conflict=true end
-    end
-    if category and not conflict and view.block and view.block:match("_wall_sign$") then
-      -- Wall-sign facing points AWAY from its support. Neighbouring walls,
-      -- doors and other chests cannot change which face it is attached to.
-      -- An older/unreadable observation without facing is unknown, not shared.
-      local d=({north={0,1},south={0,-1},east={-1,0},west={1,0}})[view.facing]
-      local chest=d and {x=sign.x+d[1],y=sign.y,z=sign.z+d[2]}
-      local seen=chest and inspectBlock(chest.x,chest.y,chest.z)
-      if seen and seen.block=="chest" and type(seen.items)=="table" then
-        local known=false
-        for _,kind in ipairs(storage.categories) do
-          for _,registered in ipairs(storage.chests(kind)) do
-            if registered.x==chest.x and registered.y==chest.y and registered.z==chest.z then known=true end
-          end
-        end
-        if not known then chest.storageId=seen.storageId;storage.register(category,chest);found=found+1 end
-      end
-    end
-    memory.set("storage_label_cursor",key(sign))
-    jobs.checkpoint({phase="finding labeled shared storage",inspected=i})
-  end
-  return found>0
-end
-
 function farmPlots()
   local plots={}
   local main=memory.get("farm")

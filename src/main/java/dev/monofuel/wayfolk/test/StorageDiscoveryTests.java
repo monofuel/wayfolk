@@ -186,60 +186,93 @@ public class StorageDiscoveryTests {
     }
 
     @GameTest(template="empty16",timeoutTicks=1600)
-    public static void laterSharedLabelsRemainDiscoverableAcrossReload(GameTestHelper h) {
+    public static void readsAllLoadedChestsAndTheirCurrentFrontLabelsAcrossReload(GameTestHelper h) {
         for(int x=-10;x<=23;x++) for(int z=-4;z<=14;z++) {
             h.setBlock(x,0,z,Blocks.STONE);
             for(int y=1;y<=3;y++) h.setBlock(x,y,z,Blocks.AIR);
         }
+        var physical = new java.util.ArrayList<Container>();
         for(int i=0;i<34;i++) {
             BlockPos chest=i<32?new BlockPos(i%8*2-8,1,i/8*2+3):new BlockPos(i==32?18:20,1,1);
             h.setBlock(chest,Blocks.CHEST);
-            NewOwnerWoodTests.label(h,chest,i==33?"Tools":"Wood");
+            NewOwnerWoodTests.label(h,chest,i==33?"Tools":i==32?"Reserve Wood":"Wood");
+            var inventory = (Container) h.getBlockEntity(chest);
+            inventory.setItem(0, new ItemStack(Items.COBBLESTONE));
+            physical.add(inventory);
             if(i<32) {
                 var sign=(SignBlockEntity)h.getBlockEntity(chest.north());
                 sign.setText(sign.getBackText().setMessage(0,Component.literal("Private")),false);
                 sign.setChanged();
             }
         }
-        String policy="""
-            jobs.register('label_fixture',function()
-              storage.discoverLabels()
-              memory.set('label_runs',(memory.get('label_runs') or 0)+1)
+        var first = h.absolutePos(new BlockPos(-8, 1, 1));
+        var last = h.absolutePos(new BlockPos(20, 1, 9));
+        var wood = h.absolutePos(new BlockPos(18, 1, 1));
+        var tools = h.absolutePos(new BlockPos(20, 1, 1));
+        String policy = """
+            jobs.register('observe_labels_fixture',function(work)
+              local view,why=storage.loadedDestinations()
+              if not view then memory.set('label_error',why or 'loaded chest observation failed');return false end
+              local count=0
+              for _,chest in ipairs(view) do
+                if chest.y==%d and chest.x>=%d and chest.x<=%d and chest.z>=%d and chest.z<=%d then
+                  count=count+1
+                end
+              end
+              local wood=storage.destinations('wood','Reserve Wood',view)
+              local oldTools=storage.destinations('tools','Tools',view)
+              local newTools=storage.destinations('tools','Workshop Tools',view)
+              local tools=work.phase==1 and oldTools or newTools
+              local matched=#wood==1 and wood[1].x==%d and wood[1].z==%d
+                and #tools==1 and tools[1].x==%d and tools[1].z==%d
+                and (work.phase==1 or #oldTools==0)
+              memory.set('label_read',{phase=work.phase,count=count,matched=matched})
               return true
             end)
             update=function()
               local phase=memory.get('label_phase') or 1
               if not tasks.current() and memory.get('label_started')~=phase then
-                memory.set('label_started',phase);jobs.start('label_fixture',{phase=phase})
+                memory.set('label_started',phase);jobs.start('observe_labels_fixture',{phase=phase})
               end
               tasks.step()
             end
-            """;
+            """.formatted(first.getY(), first.getX(), last.getX(), first.getZ(), last.getZ(),
+                wood.getX(), wood.getZ(), tools.getX(), tools.getZ());
         String name=WayfolkTests.spawn(h,new BlockPos(0,1,0),policy);
         var folk=Folks.get(name);
         var named=new ItemStack(Items.RAW_IRON,2);named.setHoverName(Component.literal("Retain personal stock"));
         folk.getInventory().setItem(0,named);
-        BlockPos wood=h.absolutePos(new BlockPos(18,1,1)),tools=h.absolutePos(new BlockPos(20,1,1));
-        boolean[] requested={false},resumed={false},third={false};int[] generation={0};
+        int[] generation={-1};
+        boolean[] resumed={false};
         h.onEachTick(()->{
-            if(!requested[0] && "true".equals(WayfolkTests.lua(name,"memory.get('label_runs')==1 and not tasks.current()"))) {
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"#storage.chests('wood')==0 and #storage.chests('tools')==0")),"first slice broadened private storage");
-                requested[0]=true;generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");
+            if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name,
+                    "local read=memory.get('label_read');return read and read.phase==1 and not tasks.current()"))) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local read=memory.get('label_read')
+                    return read.count==34 and read.matched and not next(memory.get('storage') or {})
+                    """)), "the first observation did not see the 34 loaded chests and both exact titles");
+                generation[0] = ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("lua").startsWith("reload requested"),
+                    "could not reload after the first loaded observation");
             }
-            if(requested[0]&&!resumed[0]&&WayfolkTests.reloaded(h,folk,generation[0])) {
-                resumed[0]=true;WayfolkTests.lua(name,"memory.set('label_phase',2)");
+            if (generation[0] >= 0 && !resumed[0] && WayfolkTests.reloaded(h, folk, generation[0])) {
+                var sign = (SignBlockEntity) h.getLevel().getBlockEntity(tools.north());
+                sign.setText(sign.getFrontText().setMessage(0, Component.literal("Workshop Tools")), true);
+                sign.setChanged();
+                resumed[0] = true;
+                WayfolkTests.lua(name, "memory.set('label_phase',2)");
             }
-            if(resumed[0] && "true".equals(WayfolkTests.lua(name,"memory.get('label_runs')==2 and not tasks.current()"))) {
-                h.assertTrue("true".equals(WayfolkTests.lua(name,"#storage.chests('wood')==0 and #storage.chests('tools')==0")),"second slice broadened private storage");
-                third[0]=true;WayfolkTests.lua(name,"memory.set('label_phase',3)");
-            }
-            if(third[0] && "true".equals(WayfolkTests.lua(name,"memory.get('label_runs')==3 and not tasks.current()"))) {
-                String exact="local w,t=storage.chests('wood'),storage.chests('tools');return #w==1 and #t==1 and w[1].x=="+wood.getX()+" and w[1].y=="+wood.getY()+" and w[1].z=="+wood.getZ()+" and t[1].x=="+tools.getX()+" and t[1].y=="+tools.getY()+" and t[1].z=="+tools.getZ();
-                h.assertTrue("true".equals(WayfolkTests.lua(name,exact)),"bounded repeated discovery missed the later shared chest faces");
-                h.assertTrue(WayfolkTests.count(name,Items.RAW_IRON)==2 && folk.getInventory().items.stream().anyMatch(s->ItemStack.isSameItemSameTags(s,named)&&s.getCount()==2),"discovery changed named carried stock");
-                System.out.println("PASS actual34 attached labels: private32 untouched/sharedWood+Tools2 discovered after Lua reload/named2 retained");
-                Folks.despawn(h.getLevel().getServer(),name);h.succeed();
-            }
+        });
+        h.succeedWhen(() -> {
+            h.assertTrue(resumed[0] && "true".equals(WayfolkTests.lua(name, """
+                local read=memory.get('label_read')
+                return read and read.phase==2 and read.count==34 and read.matched
+                  and not next(memory.get('storage') or {})
+                """)), "the updated actual label or the full loaded observation did not survive reload");
+            h.assertTrue(physical.stream().allMatch(chest -> chest.countItem(Items.COBBLESTONE) == 1)
+                && ItemStack.matches(folk.getInventory().getItem(0), named),
+                "the observation touched existing stored goods or named carried stock");
+            Folks.despawn(h.getLevel().getServer(),name);
         });
     }
 }

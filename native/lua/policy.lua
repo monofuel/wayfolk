@@ -339,11 +339,9 @@ local function chooseHomestead(stock,loadedSupplies)
     finishedMetal=not not finishedMetal,sortableDropOff=inbox and inbox.known>0,hasDropOff=dropOff and dropOff.state=="complete",
     roadPending=not not road,recessRoad=not not recessRoad,lightingDue=not not lighting,capacityNeeded=not not storage.pendingCategory(),
   })
-  local storageCounts={}
-  for _,category in ipairs(storage.categories) do storageCounts[#storageCounts+1]=category..":"..#storage.chests(category) end
-  local state = "Shared logs: " .. logs .. "; target: " .. (targets.logs or 64) ..
-    "; shared planks: " .. tostring(planks) .. "; shared torches: " .. tostring(torches) ..
-    "; shared fuel: " .. tostring((fuel or 0) + (charcoal or 0)) .. "; shared cobble: " .. (needsFurnace and tostring(cobble) or "not needed for furnace setup") .. "; shared seeds: " .. tostring(seeds) ..
+  local state = "Loaded logs: " .. logs .. "; target: " .. (targets.logs or 64) ..
+    "; loaded planks: " .. tostring(planks) .. "; stored torches: " .. tostring(torches) ..
+    "; loaded fuel: " .. tostring((fuel or 0) + (charcoal or 0)) .. "; stored cobble: " .. (needsFurnace and tostring(cobble) or "not needed for furnace setup") .. "; loaded seeds: " .. tostring(seeds) ..
     "; seed reserve target: " .. (targets.seeds or 8) ..
     "; pending quarry pickup: "..tostring(memory.get("surface_stone_batch") and
       memory.get("surface_stone_batch").goal-countItem("^cobblestone$"))..
@@ -354,7 +352,7 @@ local function chooseHomestead(stock,loadedSupplies)
     "; farm extension in progress: " .. tostring(expanding) ..
     "; labels done: " .. tostring(memory.get("storage_labeled")) ..
     "; axe: " .. tostring(hasAxe) .. "; hoe: " .. tostring(hasHoe) ..
-    "; tools: " .. toolSummary .. "; managed storage containers: " .. table.concat(storageCounts,",") ..
+    "; tools: " .. toolSummary ..
     "; carried supplies: " .. table.concat(carried, ",") .. "; drop-off sortable items: "..tostring(inbox and inbox.known)..
     "; drop-off retained items: "..tostring(inbox and inbox.unknown).."; ordinary smelting input: "..tostring(smeltable)..
     "; pending metal batch: "..tostring(memory.get("metal_batch")~=nil)..
@@ -2247,7 +2245,6 @@ local function woodRequestJob(request)
     if #destinations==0 then
       return blocked(destinationName and "I couldn't find a loaded chest labeled "..destinationName or "there is no loaded chest for the logs")
     end
-    if #storage.chests("tools")==0 then storage.discoverLabels() end
     storage.discoverFarms()
     if not ensureAxe(destinations[1]) then return blocked("I couldn't find or craft a usable axe") end
     local destination
