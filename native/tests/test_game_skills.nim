@@ -391,6 +391,24 @@ for x=edge.x0,edge.x1 do for z=edge.z0,edge.z1 do penBlocks[x..',63,'..z]='grass
 assert(nativePastureTerrain(penBlocks,penSite))
 penBlocks['-8,64,10']='water'
 assert(not nativePastureTerrain(penBlocks,penSite) and not nativePastureBlueprint(penSite,{stick=10}))
+do
+  local open=nativePastureGateSwitch(pen,pen.inner,true)
+  assert(#open.gates==3 and #open.closedPeers==3 and open.gates[2].z==pen.z-3
+    and open.closedPeers[2].z==pen.z-8 and open.closedPeers[2].block=='oak_fence_gate')
+  assert(#nativePastureGateSwitch(pen,pen.outer,false).closedPeers==0)
+  local legacy={cells=pen.cells,inner=pen.inner,outer=pen.outer}
+  assert(#nativePastureGateSwitch(legacy,pen.outer,true).gates==1)
+  assert(nativePastureGateSwitch(legacy,pen.chest,true)==nil)
+  local aims=nativePastureGateAims(open.gates[2])
+  assert(#aims==5 and aims[1].x==open.gates[2].x+.5 and aims[1].y==open.gates[2].y+.7)
+  assert(nativePastureGateObservation('oak_fence_gate',{block='oak_fence_gate',open=false},false)=='gateInPosition')
+  assert(nativePastureGateObservation('oak_fence_gate',{block='oak_fence_gate'},false)=='gateNeedsSwitch')
+  assert(nativePastureGateObservation('oak_fence_gate',{block='spruce_fence_gate',open=false},false)=='gateChanged')
+  assert(nativePasturePlacement('oak_fence','oak_fence',4,3)==true)
+  assert(nativePasturePlacement('oak_fence','fern',4,4)==false)
+  assert(nativePasturePlacement('oak_fence','oak_fence',4,4)==nil)
+  assert(nativePasturePlacement('oak_fence','stone',4,4)==nil)
+end
 local floorCells={}
 for x=-6,6 do for z=-6,6 do floorCells[x..',63,'..z]='stone' end end
 local floorBounds={-6,63,-6,6,65,6}

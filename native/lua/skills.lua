@@ -4473,43 +4473,43 @@ function pasture.resolvePlacement(pending)
   local view,why=inspectBlock(c.x,c.y,c.z)
   local now=tools.observe() and crafting.plainCount(c.item)
   if not view or now==nil then return false,why or 'pasture placement observation unavailable' end
-  if view.block==c.item and now==pending.before-1 then
+  local confirmed=nativePasturePlacement(c.item,view.block,pending.before,now)
+  if confirmed then
     c.placed=true;r.materials[c.item].used=(r.materials[c.item].used or 0)+1
     pastureSave(r);jobs.intent(nil);return true
   end
-  if pastureAir(view.block) and now==pending.before then jobs.intent(nil);return true end
+  if confirmed==false then jobs.intent(nil);return true end
   return false,'the pasture placement changed before confirmation; keeping its material receipt without placing another'
 end
 local function pastureGate(r,index,open,attempt)
-  local p=r.pasture
-  local target=p[index==p.inner and 'innerGroup' or 'outerGroup'] or {index}
-  local peers=p[index==p.inner and 'outerGroup' or 'innerGroup'] or {index==p.inner and p.outer or p.inner}
-  local closedPeers={}
-  if open then
-    for _,otherIndex in ipairs(peers) do
-      local other=p.cells[otherIndex];local peer=inspectBlock(other.x,other.y,other.z)
-      if not peer or peer.block~=other.item or peer.open~=false then return false,'the other airlock barrier must be confirmed closed first' end
-      closedPeers[#closedPeers+1]={x=other.x,y=other.y,z=other.z,block=other.item}
+  local plan=nativePastureGateSwitch(r.pasture,index,open)
+  if not plan then return false,'the saved pasture gate group cannot be verified' end
+  for _,other in ipairs(plan.closedPeers) do
+    local peer=inspectBlock(other.x,other.y,other.z)
+    if not peer or nativePastureGateObservation(other.block,peer,false)~='gateInPosition' then
+      return false,'the other airlock barrier must be confirmed closed first'
     end
   end
-  for _,gateIndex in ipairs(target) do
-  local c=p.cells[gateIndex];local g,why=inspectBlock(c.x,c.y,c.z)
-  if not g or g.block~=c.item then return false,why or 'the owned pasture gate changed' end
-  if g.open~=open then
-  local changed=false
-  for _,d in ipairs({{.5,.5},{.1,.5},{.9,.5},{.5,.1},{.5,.9}}) do
-    lookAt(c.x+d[1],c.y+.7,c.z+d[2]);coroutine.yield()
-    if lookingAt(c.x,c.y,c.z) then
-      local result;result,why=interactBlock('setGate',c.x,c.y,c.z,{block=c.item,open=open,closedPeers=open and closedPeers or nil})
-      if result and result.open==open then changed=true;break end
-      if not open and why=='the gate opening is occupied' and (attempt or 0)<6 then
-        waitTicks(10);return pastureGate(r,index,open,(attempt or 0)+1)
+  for _,gate in ipairs(plan.gates) do
+    local seen,why=inspectBlock(gate.x,gate.y,gate.z)
+    local position=seen and nativePastureGateObservation(gate.block,seen,open)
+    if not position or position=='gateChanged' then return false,why or 'the owned pasture gate changed' end
+    if position=='gateNeedsSwitch' then
+      local changed=false
+      for _,aim in ipairs(nativePastureGateAims(gate)) do
+        lookAt(aim.x,aim.y,aim.z);coroutine.yield()
+        if lookingAt(gate.x,gate.y,gate.z) then
+          local result;result,why=interactBlock('setGate',gate.x,gate.y,gate.z,
+            {block=gate.block,open=open,closedPeers=open and plan.closedPeers or nil})
+          if result and result.open==open then changed=true;break end
+          if not open and why=='the gate opening is occupied' and (attempt or 0)<6 then
+            waitTicks(10);return pastureGate(r,index,open,(attempt or 0)+1)
+          end
+          return false,why or 'the pasture gate did not reach its requested state'
+        end
       end
-      return false,why or 'the pasture gate did not reach its requested state'
+      if not changed then return false,'cannot see the owned pasture gate from a safe standing position' end
     end
-  end
-  if not changed then return false,'cannot see the owned pasture gate from a safe standing position' end
-  end
   end
   return true
 end
