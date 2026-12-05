@@ -39,6 +39,16 @@ public class TorchUpkeepTests {
         torchUpkeep(h, false);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 3000, batch = "ordinary_torch_delivery")
+    public static void torchDeliveryUsesAnUnlabeledChest(GameTestHelper h) {
+        WayfolkTests.coldTorchDelivery(h, false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 3000, batch = "retained_torch_destination")
+    public static void torchDeliveryKeepsItsRetainedChest(GameTestHelper h) {
+        WayfolkTests.coldTorchDelivery(h, true);
+    }
+
     static void torchUpkeep(GameTestHelper h, boolean distant) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");

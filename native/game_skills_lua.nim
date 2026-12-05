@@ -536,7 +536,11 @@ proc luaChestDestinationOrder(L: PState): cint {.cdecl.} =
   let x = L.numberField(2, "x")
   let y = L.numberField(2, "y")
   let z = L.numberField(2, "z")
-  L.pushChestOrder(chestDestinations(L.readObservedChests(), x, y, z, L.toString(3), L.toString(4)))
+  var retained = none(BlockPosition)
+  if L.kind(5) == TTABLE:
+    let cell = L.cellAt(5)
+    retained = some(BlockPosition(x: cell.x, y: cell.y, z: cell.z))
+  L.pushChestOrder(chestDestinations(L.readObservedChests(), x, y, z, L.toString(3), L.toString(4), retained))
   1
 
 proc luaDropOffChests(L: PState): cint {.cdecl.} =

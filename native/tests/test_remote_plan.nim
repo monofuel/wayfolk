@@ -186,6 +186,8 @@ suite "Wayfolk remote Lua":
     check storageLabelCategory("Ironwood") == ""
     check chestDestinations(observed, 0.5, 64, 0.5, "Ores & Metals", "") == @[metals, nearby]
     check chestDestinations(observed, 0.5, 64, 0.5, "Ores & Metals", "Iron Order").len == 0
+    check chestDestinations(observed, 0.5, 64, 0.5, "Wood", "", some(metals)) == @[metals]
+    check chestDestinations(observed, 0.5, 64, 0.5, "Wood", "", some(BlockPosition(x: 99))).len == 0
 
   test "mining and structure calls carry exact validated arguments":
     let mined = nextRemote("mine('diamond', 3)", newJArray())

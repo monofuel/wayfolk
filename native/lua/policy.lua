@@ -2631,17 +2631,15 @@ local function requestJob(payload)
     end
   end
   if ok then
-    request.status = "done"
-    say(request.sender .. ", your " .. request.count .. " torches are in the Stone & Building chest at " ..
-      request.destination.x .. ", " .. request.destination.y .. ", " .. request.destination.z .. ".")
+    request.status,request.error="done",nil
+    local destination=request.destination
+    local message="I delivered your "..request.count.." torches"
+    if destination then message=message.." to the chest at "..destination.x..", "..destination.y..", "..destination.z end
+    notifyRequester(request.id,message..".")
   else
     request.status, request.error, request.retryAt, request.blockedAt = "blocked", reason, tick + 6000, tick
     log("torch request blocked: " .. tostring(reason))
-    if reason and (reason:find("need",1,true) or reason:find("fuel",1,true)) then
-      say(request.sender .. ", I need more wood or fuel before I can finish those torches.")
-    else
-      say(request.sender .. ", I haven't finished those torches yet. I'll try again shortly.")
-    end
+    notifyRequester(request.id,"Your torch request is unfinished: "..(reason or "I couldn't confirm delivery")..".")
   end
   saveRequest(request)
   return true

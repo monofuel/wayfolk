@@ -2214,17 +2214,16 @@ local function deliverOrdinary(request,index,item,limit,available,loadRequest)
   local function deliveredOutput(value) return index and value.outputs[index] or value end
   local output=deliveredOutput(request)
   local category=storage.category(item) or "inbox"
-  local reason
   local goal=(output.delivered or 0)+limit
-  local destinations
-  if index then
-    destinations,reason=storage.destinations(category,request.destination)
-    if not destinations then return request,reason end
-    if #destinations==0 then
-      return request,request.destination and "I couldn't find a loaded chest labeled "..request.destination
-        or "there is no loaded chest to put the crafted items in"
-    end
-  else destinations=storage.chests(category) end
+  local title=index and request.destination or nil
+  local retained=not index and request.destination or nil
+  local destinations,reason=storage.destinations(category,title,nil,retained)
+  if not destinations then return request,reason end
+  if #destinations==0 then
+    if retained then return request,"the original delivery chest is no longer loaded" end
+    return request,title and "I couldn't find a loaded chest labeled "..title
+      or "there is no loaded chest to put the crafted items in"
+  end
   for _,chest in ipairs(destinations) do
     for _=1,36 do
       local delivered=output.delivered or 0
@@ -2236,7 +2235,7 @@ local function deliverOrdinary(request,index,item,limit,available,loadRequest)
       if error then reason=error end
       if moved==0 or memory.get("__transfer") then break end
     end
-    if memory.get("__transfer") then break end
+    if memory.get("__transfer") or (not index and request.destination) then break end
   end
   if (output.delivered or 0)<goal then
     return request,reason or "the destination chest has no room for the crafted items"
@@ -4252,11 +4251,11 @@ function storage.loadedDestinations()
   return view.chests
 end
 
-function storage.destinations(category,name,observed)
+function storage.destinations(category,name,observed,retained)
   local why
   if not observed then observed,why=storage.loadedDestinations() end
   if not observed then return nil,why end
-  return nativeChestDestinationOrder(observed,me,storage.labels[category],name or "")
+  return nativeChestDestinationOrder(observed,me,storage.labels[category],name or "",retained)
 end
 
 function storage.requestedMetalDestination(request)

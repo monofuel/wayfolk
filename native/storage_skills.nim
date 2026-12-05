@@ -142,14 +142,15 @@ proc labelRank(chest: ObservedChest, full, short, category: string): int =
       result = 1
 
 proc chestDestinations*(chests: openArray[ObservedChest], x, y, z: float64,
-    categoryLabel, requestedLabel: string): seq[BlockPosition] =
-  ## Rank loaded chests by their observed titles and distance. A requested title is binding.
+    categoryLabel, requestedLabel: string, retained = none(BlockPosition)): seq[BlockPosition] =
+  ## Rank loaded chests by title and distance without changing a retained destination.
   let
     title = (if requestedLabel == "": categoryLabel else: requestedLabel).toLowerAscii()
     short = if requestedLabel != "" and title.endsWith(" chest"): title[0 ..< title.len - 6] else: ""
     category = if requestedLabel == "": storageLabelCategory(title) else: ""
   var ranked: seq[RankedChest]
   for chest in chests:
+    if retained.isSome and chest.cell != retained.get(): continue
     let rank = chest.labelRank(title, short, category)
     if requestedLabel != "" and rank == 2: continue
     ranked.add RankedChest(cell: chest.cell, rank: rank, distance: chest.cell.squaredDistance(x, y, z))

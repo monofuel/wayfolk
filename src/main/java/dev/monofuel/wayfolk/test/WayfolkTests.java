@@ -7,6 +7,7 @@ import dev.monofuel.wayfolk.Wayfolk;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -1789,25 +1790,52 @@ public class WayfolkTests {
 
     @GameTest(template = "empty16", timeoutTicks = 3000, batch = "cold_torch_delivery")
     public static void coldStartupReconcilesTorchDeliveryBeforeConfirmation(GameTestHelper h) {
-        floor(h); h.setBlock(5,1,3,Blocks.CHEST);
-        String name=spawn(h,new BlockPos(5,1,4),"");
-        Folks.get(name).getInventory().add(new ItemStack(Items.TORCH,12));
+        coldTorchDelivery(h, false);
+    }
+
+    static void coldTorchDelivery(GameTestHelper h, boolean retainedDestination) {
+        floor(h);
+        var destination = new BlockPos(retainedDestination ? 10 : 5, 1, 3);
+        var closer = new BlockPos(4, 1, 4);
+        h.setBlock(destination, Blocks.CHEST);
+        if (retainedDestination) h.setBlock(closer, Blocks.CHEST);
+        var absolute = h.absolutePos(destination);
+        String saved = retainedDestination ? ",destination={x=" + absolute.getX() + ",y=" + absolute.getY()
+            + ",z=" + absolute.getZ() + "}" : "";
+        String name = spawn(h, new BlockPos(5, 1, 4), "");
+        var items = Folks.get(name).getInventory();
+        var named = new ItemStack(Items.TORCH, 2);
+        named.setHoverName(Component.literal("Keepsake torches"));
+        items.setItem(0, named.copy());
+        items.setItem(1, new ItemStack(Items.TORCH, 12));
         boolean[] interrupted={false};
         h.startSequence().thenExecuteAfter(2,()->lua(name,
-            chestRegistration(h,"stone",new BlockPos(5,1,3))
-            +"memory.set('requests',{{id=7,kind='torches',status='queued',sender='monofuel',count=8,delivered=0}})"))
+            "memory.set('requests',{{id=7,kind='torches',status='queued',sender='monofuel',count=8,delivered=0" + saved + "},"
+                + "{id=8,kind='craft',status='blocked',retryAt=tick+20000,retryClockTick=tick+20000,retryClock=wallClock()+1000,"
+                + "outputs={{item='lantern',count=4,delivered=0,ingredientReserve={torch=4}}}}})"))
             .thenWaitUntil(()->{
-                if(!interrupted[0] && stored(h,new BlockPos(5,1,3),Items.TORCH)==8) {
+                if(!interrupted[0] && stored(h,destination,Items.TORCH)==8) {
                     h.assertTrue("true".equals(lua(name,"memory.get('__transfer')~=nil")),"delivery was already confirmed before interruption");
                     interrupted[0]=true; restartNative(h,name,"");
                     h.assertTrue(false,"awaiting the first snapshot after cold startup");
                 }
-                h.assertTrue(interrupted[0],"torch delivery interruption pending");
+                String status = lua(name,"local r=(memory.get('requests') or {})[1]; return r and (r.error or r.status)");
+                h.assertTrue(interrupted[0],"torch delivery interruption pending: " + status);
                 h.assertTrue("done".equals(lua(name,"memory.get('requests')[1].status")),"cold torch request did not finish");
             }).thenExecute(()->{
-                h.assertTrue(stored(h,new BlockPos(5,1,3),Items.TORCH)==8 && count(name,Items.TORCH)==4,"cold recovery duplicated torch delivery");
+                h.assertTrue(stored(h,destination,Items.TORCH)==8 && count(name,Items.TORCH)==6,
+                    "cold recovery changed the expected eight stored, four reserved and two named torches");
+                h.assertTrue(ItemStack.matches(Folks.get(name).getInventory().getItem(0), named), "named torches changed");
+                if (retainedDestination) h.assertTrue(stored(h,closer,Items.TORCH)==0,"delivery switched to the closer chest");
                 h.assertTrue("8".equals(lua(name,"memory.get('requests')[1].delivered")),"cold torch receipt is incorrect");
-                h.assertTrue("true".equals(lua(name,"memory.get('__transfer')==nil")),"cold torch receipt was retained");
+                h.assertTrue("true".equals(lua(name,"local r=memory.get('requests'); return memory.get('__transfer')==nil and "
+                    + "r[2].outputs[1].ingredientReserve.torch==4 and r[1].destination.x==" + absolute.getX()
+                    + " and r[1].destination.y==" + absolute.getY() + " and r[1].destination.z==" + absolute.getZ())),
+                    "cold torch receipt, destination or reserved count changed");
+                System.out.println("PASS exact eight torches in the " + (retainedDestination ? "retained" : "unlabeled")
+                    + " chest across a restart, with four reserved and two named torches kept");
+                // Later GameTest batches share this server's loaded inventories.
+                ((Container) h.getBlockEntity(destination)).clearContent();
                 despawn(h,name);
             }).thenSucceed();
     }
