@@ -2,7 +2,8 @@
 
 import
   std/[options, sets, tables],
-  ../[lua53, lua_fields],
+  ../[lua53, lua_fields, terrain_skills],
+  ../crafting_skills/lua_wire,
   ../terrain_skills/lua_box,
   ./[lua_crown, planting]
 
@@ -89,6 +90,62 @@ proc luaPlantingSites(L: PState): cint {.cdecl.} =
   L.pushRecord(replacementSites(L.readBox(1, 2), L.cellAt(3), L.toInt(4).int, occupied))
   1
 
+proc saplingSite(L: PState, index: cint): SaplingSite =
+  SaplingSite(x: L.intField(index, "x").get(), z: L.intField(index, "z").get())
+
+proc saplingFeet(L: PState, index: cint): Feet =
+  Feet(x: L.numberField(index, "x"), z: L.numberField(index, "z"))
+
+proc luaRecentSaplingSites(L: PState): cint {.cdecl.} =
+  var
+    stumps: seq[FelledStump]
+    row = 1
+  while L.geti(1, row) == TTABLE:
+    let at = L.gettop()
+    if L.getfield(at, "felled") == TNUMBER:
+      stumps.add FelledStump(site: L.saplingSite(at), felled: L.toNumber(-1))
+    L.pop(2)
+    inc row
+  L.pop()
+  L.pushRecord(recentSaplingSites(stumps, L.saplingFeet(2), L.toNumber(3), L.toNumber(4)))
+  1
+
+proc luaSaplingDropNear(L: PState): cint {.cdecl.} =
+  var
+    drops: seq[SaplingDrop]
+    row = 1
+  while L.geti(2, row) == TTABLE:
+    let at = L.gettop()
+    drops.add SaplingDrop(item: L.textField(at, "item"), position: L.saplingFeet(at))
+    L.pop()
+    inc row
+  L.pop()
+  L.pushRecord(saplingDropNear(L.saplingSite(1), drops))
+  1
+
+proc luaApproachSaplingSite(L: PState): cint {.cdecl.} =
+  L.pushbool(approachSaplingSite(L.saplingSite(1), L.saplingFeet(2), L.toBool(3), L.toBool(4)))
+  1
+
+proc carriedSaplings(L: PState, index: cint): Table[string, int] =
+  var row = 1
+  while L.geti(index, row) == TTABLE:
+    let item = L.textField(-1, "item")
+    if item.saplingItem: result.mgetOrPut(item, 0) += L.intField(-1, "count").get(0)
+    L.pop()
+    inc row
+  L.pop()
+
+proc luaCarriedSaplings(L: PState): cint {.cdecl.} =
+  var count = 0
+  for quantity in L.carriedSaplings(1).values: count += quantity
+  L.pushinteger(count)
+  1
+
+proc luaSaplingsShort(L: PState): cint {.cdecl.} =
+  L.pushbool(saplingsShort(L.itemCounts(1), L.itemCounts(2), L.carriedSaplings(3)))
+  1
+
 proc registerPlanting*(L: PState) =
   ## Expose planting operations to the existing actor policies.
   L.register("nativeSaplingItem", luaSaplingItem)
@@ -100,3 +157,8 @@ proc registerPlanting*(L: PState) =
   L.register("nativePlantingSupply", luaPlantingSupply)
   L.register("nativePlantingStock", luaPlantingStock)
   L.register("nativePlantingSites", luaPlantingSites)
+  L.register("nativeRecentSaplingSites", luaRecentSaplingSites)
+  L.register("nativeSaplingDropNear", luaSaplingDropNear)
+  L.register("nativeApproachSaplingSite", luaApproachSaplingSite)
+  L.register("nativeCarriedSaplings", luaCarriedSaplings)
+  L.register("nativeSaplingsShort", luaSaplingsShort)

@@ -230,6 +230,23 @@ assert(nativeSavedPickaxeOutput({count=1,delivered=2,craftTarget=2})==nil)
 assert(nativeSavedPickaxeOutput({count=1,delivered=0}).craftTarget==nil)
 
 do
+  local sites=nativeRecentSaplingSites({{x=14,z=2,felled=950},{x=4,z=2,felled=960},
+    {x=5,z=2,felled=940},{x=2,z=1,felled=1001},{x=1,z=2,felled=800},{x=40,z=2,felled=999}},
+    {x=.5,z=.5},1000,100)
+  assert(#sites==2 and sites[1].x==4 and sites[2].x==14)
+  local site=sites[1]
+  local target=nativeSaplingDropNear(site,{{x=4.5,z=2.5,item="wheat"},{x=6,z=2.5,item="oak_sapling"},
+    {x=5,z=2.5,item="mangrove_propagule"},{x=19,z=2.5,item="oak_sapling"}})
+  assert(target.x==5 and target.z==2.5)
+  assert(not nativeApproachSaplingSite(site,{x=3,z=2.5},true,true))
+  assert(nativeApproachSaplingSite(site,{x=-9,z=2.5},false,false))
+  local carried={{item="oak_sapling",count=3},{item="mangrove_propagule",count=1},{item="wheat",count=12}}
+  assert(nativeCarriedSaplings(carried)==4)
+  assert(not nativeSaplingsShort({oak_sapling=3},{mangrove_propagule=1},carried))
+  assert(nativeSaplingsShort({oak_sapling=4},nil,carried))
+end
+
+do
   local work=nativeRecipePrerequisite({oak_log=7,spruce_log=4},
     {label="log",count=2,accepted={spruce_log=true,oak_log=true,acacia_log=false}}).work
   assert(work.item=="oak_log" and work.count==2 and work.target==9)

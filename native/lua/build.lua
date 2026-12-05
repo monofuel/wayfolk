@@ -3758,7 +3758,7 @@ forestry.scavengeTicks, forestry.recentTicks = 600, 6000
 forestry.sapling=nativeSaplingFor
 
 local function carriedSaplings()
-  return countItem("_sapling$") + countItem("^mangrove_propagule$")
+  return nativeCarriedSaplings(inventory)
 end
 
 local function protectedCell(x, z)
@@ -4143,13 +4143,7 @@ end
 -- Whether carried saplings fall short of payable debt or of `wanted`
 -- ({item = count}).
 function forestry.short(wanted)
-  for item, n in pairs(forestry.owed()) do
-    if countItem("^" .. item .. "$") < n then return true end
-  end
-  for item, n in pairs(wanted or {}) do
-    if countItem("^" .. item .. "$") < n then return true end
-  end
-  return false
+  return nativeSaplingsShort(forestry.owed(),wanted,inventory)
 end
 
 -- Yielding: pick up natural sapling drops near up to three stumps felled
@@ -4157,26 +4151,7 @@ end
 -- short, waits up to `wait` ticks in total for leaves to decay. Returns how
 -- many saplings were gathered.
 function forestry.scavenge(pass, wait, wanted)
-  local sites = {}
-  for _, r in ipairs(forestry.records()) do
-    if r.felled and r.felled <= tick and tick - r.felled <= forestry.recentTicks and
-        distanceTo(r.x + 0.5, r.z + 0.5) <= 32 then
-      local near = false
-      for _, s in ipairs(sites) do
-        if math.abs(s.x - r.x) <= 6 and math.abs(s.z - r.z) <= 6 then near = true end
-      end
-      if not near then sites[#sites + 1] = {x = r.x, z = r.z} end
-    end
-  end
-  table.sort(sites, function(a, b) return distanceTo(a.x + 0.5, a.z + 0.5) < distanceTo(b.x + 0.5, b.z + 0.5) end)
-  local function nearestDrop(s)
-    local target, best = nil, 64
-    for _, d in ipairs(drops) do
-      local dx, dz = d.x - s.x - 0.5, d.z - s.z - 0.5
-      if forestry.isSapling(d.item) and dx * dx + dz * dz <= best then target, best = d, dx * dx + dz * dz end
-    end
-    return target
-  end
+  local sites=nativeRecentSaplingSites(forestry.records(),me,tick,forestry.recentTicks)
   local receipt=memory.get("forestry_scavenge")
   if not receipt or receipt.pass~=pass then receipt={pass=pass,last=carriedSaplings()}; memory.set("forestry_scavenge",receipt) end
   local gathered, last = 0, receipt.last
@@ -4190,16 +4165,13 @@ function forestry.scavenge(pass, wait, wanted)
   end
   recordPickup()
   local deadline = tick + (wait or 0)
-  for i = 1, math.min(3, #sites) do
-    local s = sites[i]
-    -- Drops are visible within 16 blocks; skip a nearby empty site unless waiting.
-    local visible = distanceTo(s.x + 0.5, s.z + 0.5) <= 12
-    if (wait or 0) > 0 or not visible or nearestDrop(s) then
-      if distanceTo(s.x + 0.5, s.z + 0.5) > 4 then goTo(s.x + 0.5, s.z + 0.5, 3, 300) end
+  for _,s in ipairs(sites) do
+    if nativeApproachSaplingSite(s,me,(wait or 0)>0,nativeSaplingDropNear(s,drops)~=nil) then
+      goTo(s.x + 0.5, s.z + 0.5, 3, 300)
     end
     recordPickup()
     for _ = 1, 8 + math.floor((wait or 0) / 40) do
-      local target = nearestDrop(s)
+      local target = nativeSaplingDropNear(s,drops)
       if target then
         goTo(target.x, target.z, 0.75, 100)
         waitTicks(5)

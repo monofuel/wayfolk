@@ -25,6 +25,17 @@ type
 
   HorizontalCell* = tuple[x, z: int]
 
+  SaplingSite* = object
+    x*, z*: int
+
+  FelledStump* = object
+    site*: SaplingSite
+    felled*: float
+
+  SaplingDrop* = object
+    item*: string
+    position*: Feet
+
 const
   InitialRetry = 1200'i64
   MaxRetry = 24_000'i64
@@ -48,6 +59,43 @@ proc plantingNeed*(species: string, columns: int): int =
 proc rootSoil*(name: string): bool =
   ## The existing forest skill recognizes these natural root soils.
   name in ["grass_block", "dirt", "podzol", "coarse_dirt", "rooted_dirt", "mycelium", "mud", "moss_block"]
+
+proc saplingDistance(site: SaplingSite, actor: Feet): float =
+  let (dx, dz) = (site.x.float + 0.5 - actor.x, site.z.float + 0.5 - actor.z)
+  dx * dx + dz * dz
+
+proc recentSaplingSites*(stumps: openArray[FelledStump], actor: Feet, tick, recentTicks: float): seq[SaplingSite] =
+  ## Choose the closest distinct areas with newly felled trees for the current local pickup pass.
+  for stump in stumps:
+    if stump.felled > tick or tick - stump.felled > recentTicks or stump.site.saplingDistance(actor) > 32 * 32:
+      continue
+    var near = false
+    for site in result:
+      if abs(site.x - stump.site.x) <= 6 and abs(site.z - stump.site.z) <= 6:
+        near = true
+        break
+    if not near: result.add stump.site
+  result.sort(proc(a, b: SaplingSite): int = cmp(a.saplingDistance(actor), b.saplingDistance(actor)))
+  result.setLen(min(3, result.len))
+
+proc saplingDropNear*(site: SaplingSite, drops: openArray[SaplingDrop]): Option[Feet] =
+  ## Walk only toward an actually observed planting item near this stump.
+  var closest = 64.0
+  for drop in drops:
+    let distance = site.saplingDistance(drop.position)
+    if drop.item.saplingItem and distance <= closest:
+      closest = distance
+      result = some(drop.position)
+
+proc approachSaplingSite*(site: SaplingSite, actor: Feet, waiting, dropObserved: bool): bool =
+  let distance = site.saplingDistance(actor)
+  distance > 16 and (waiting or distance > 144 or dropObserved)
+
+proc saplingsShort*(owed, wanted, carried: Table[string, int]): bool =
+  for item, count in owed:
+    if carried.getOrDefault(item) < count: return true
+  for item, count in wanted:
+    if carried.getOrDefault(item) < count: return true
 
 proc constructedNearTree*(name: string): bool =
   ## Treat adjacent construction and stripped logs as evidence against natural felling.
