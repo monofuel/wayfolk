@@ -92,6 +92,22 @@ type
     notice*: string
     blockedAt*, retryAt*: Option[int64]
 
+  PendingFoodWork* = enum
+    pfSurvey = "survey"
+    pfDiscardPlan = "discard"
+    pfMerge = "merge"
+    pfReturn = "return"
+    pfUnverified = "unverified"
+
+proc pendingFoodWork*(stage: Option[string], cancelled: bool): PendingFoodWork =
+  ## Select the next action after reconciling any transfer already in flight.
+  if stage.isNone: return pfSurvey
+  case stage.get()
+  of "planned": pfDiscardPlan
+  of "carried":
+    if cancelled: pfReturn else: pfMerge
+  else: pfUnverified
+
 proc dumpHook*(wire: var string, chest: FoodChest) =
   ## Include an identity only when it was present in the saved location.
   wire.dumpPresent(chest)

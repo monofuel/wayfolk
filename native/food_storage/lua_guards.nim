@@ -322,6 +322,15 @@ proc luaSettleFoodReceipt(L: PState): cint {.cdecl.} =
   L.pushbool(changed)
   1
 
+proc luaPendingFoodWork(L: PState): cint {.cdecl.} =
+  ## Read only the retained loan stage; execution still uses observed receipts.
+  let stage = case L.kind(1)
+    of TNIL: none(string)
+    of TTABLE: some(L.textField(1, "stage"))
+    else: some("")
+  L.pushstring($pendingFoodWork(stage, L.toBool(2)))
+  1
+
 proc registerFoodGuards*(L: PState) =
   ## Expose only pure observation checks to the existing transfer executor.
   L.register("nativeFoodChests", luaFoodChests)
@@ -332,3 +341,4 @@ proc registerFoodGuards*(L: PState) =
   L.register("nativeFoodMergePlans", luaFoodMergePlans)
   L.register("nativeFoodRecovery", luaFoodRecovery)
   L.register("nativeSettleFoodReceipt", luaSettleFoodReceipt)
+  L.register("nativePendingFoodWork", luaPendingFoodWork)

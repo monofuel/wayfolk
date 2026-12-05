@@ -132,8 +132,10 @@ do
     if not ok then return result(false,why) end
     if not state then return result(true) end
     if state.schema~=1 then return result(false,"unsupported food consolidation receipt") end
-    local b=state.batch
-    if b and b.stage=="carried" then
+    local nextWork=nativePendingFoodWork(state.batch,true)
+    if nextWork=="unverified" then return result(false,"the recorded food loan stage could not be verified") end
+    if nextWork=="return" then
+      local b=state.batch
       state.phase="returning food from cancelled consolidation"
       save(id,state)
       jobs.checkpoint({phase=state.phase,moved=state.moved,freedSlots=state.freedSlots})
@@ -193,14 +195,14 @@ do
       return false,problem.."; "..b.count.." "..b.item.." remain in custody"
     end
 
-    if state.batch then
-      if state.batch.stage=="carried" then
-        local ok,reason=deliver(state.batch)
-        if not ok then return finish(false,reason) end
-      else
-        -- Nothing left the source. Forget the stale plan and survey afresh.
-        state.batch=nil
-      end
+    local nextWork=nativePendingFoodWork(state.batch,false)
+    if nextWork=="merge" then
+      local ok,reason=deliver(state.batch)
+      if not ok then return finish(false,reason) end
+    elseif nextWork=="discard" then
+      state.batch=nil
+    elseif nextWork=="unverified" then
+      return finish(false,"the recorded food loan stage could not be verified")
     end
     if invalid then return finish(false,invalid) end
     if #locations<2 then return finish(false,"the request records fewer than two distinct chests to combine") end
@@ -216,7 +218,9 @@ do
       checkpoint("checking the requested food chests")
     end
 
-    for _=1,12 do
+    -- Each confirmed Nim merge clears a source slot or fills a destination.
+    -- The number of ordinary partial stacks in this survey strictly decreases.
+    while true do
       local plan,reserved=proposal(views,id,state.sequence+1)
       if not plan then
         if unavailable then return finish(false,unavailable) end
@@ -242,6 +246,5 @@ do
       if plan.sourceAfter==0 then source[b.sourceSlot]=nil end
       target[b.targetSlot].count=plan.targetAfter
     end
-    return finish(false,"the bounded food consolidation pass finished; remaining stacks need a fresh check")
   end
 end

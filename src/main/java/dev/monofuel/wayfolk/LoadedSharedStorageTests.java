@@ -260,6 +260,71 @@ public class LoadedSharedStorageTests {
         });
     }
 
+    @GameTest(templateNamespace = "wayfolk_exact_food", template = "empty64x16",
+        timeoutTicks = 3000, batch = "requested_food_many_merges")
+    public static void acceptedFoodJobFinishesEveryCompatibleStack(GameTestHelper h) {
+        if (!(h.getLevel().getServer() instanceof GameTestServer))
+            throw new IllegalStateException("isolated world only");
+        for (int x = 1; x <= 13; x++) for (int z = 1; z <= 9; z++) {
+            h.setBlock(x, 0, z, Blocks.STONE);
+            for (int y = 1; y <= 4; y++) {
+                boolean boundary = x == 1 || x == 13 || z == 1 || z == 9 || y == 4;
+                h.setBlock(x, y, z, boundary ? Blocks.GLASS : Blocks.AIR);
+            }
+        }
+        var source = new BlockPos(4, 1, 4);
+        var target = new BlockPos(9, 1, 4);
+        var neighbor = new BlockPos(11, 1, 7);
+        for (var pos : new BlockPos[]{source, target, neighbor}) h.setBlock(pos, Blocks.CHEST);
+        var from = (Container) h.getBlockEntity(source);
+        var to = (Container) h.getBlockEntity(target);
+        var outside = (Container) h.getBlockEntity(neighbor);
+        for (int slot = 0; slot < 13; slot++) from.setItem(slot, new ItemStack(Items.BAKED_POTATO));
+        to.setItem(3, new ItemStack(Items.BAKED_POTATO, 40));
+        outside.setItem(0, new ItemStack(Items.BAKED_POTATO, 7));
+        var named = new ItemStack(Items.BAKED_POTATO, 3);
+        named.setHoverName(Component.literal("Keep these potatoes"));
+        from.setItem(26, named.copy());
+        var name = "Food" + Long.toString(System.nanoTime(), 36);
+        h.assertTrue(Folks.spawn(h.getLevel().getServer(), name), "could not spawn the food job fixture");
+        var folk = Folks.get(name);
+        var start = Vec3.atBottomCenterOf(h.absolutePos(new BlockPos(4, 1, 7)));
+        folk.setPos(start.x, start.y, start.z);
+        h.runAfterDelay(3, () -> {
+            String result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
+                local from,to=%s,%s
+                memory.set('requests',{{id=1,kind='consolidate_food',status='queued',sender='Alice',locations={from,to}}})
+                return true
+                """.formatted(luaPos(h, source), luaPos(h, target)));
+            h.assertTrue(result.equals("true"), "could not queue the accepted food request");
+        });
+        h.onEachTick(() -> {
+            String blocker = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
+                local r=(memory.get('requests') or {})[1]
+                return r and r.status=='blocked' and r.error or nil
+                """);
+            if (!blocker.equals("nil") && !blocker.startsWith("error:"))
+                h.fail("original request parked with " + to.getItem(3).getCount() + " in destination: " + blocker);
+        });
+        h.succeedWhen(() -> {
+            String result = dev.monofuel.wayfolk.nim.Wayfolk.evalLua(name, """
+                local r=(memory.get('requests') or {})[1]
+                if not r then return '' end
+                local s=r.consolidation or {}
+                return r.status..':'..tostring(s.moved)..':'..tostring(s.freedSlots)..':'..
+                  tostring(s.sequence)..':'..tostring(s.batch==nil and memory.get('__transfer')==nil)
+                """);
+            h.assertTrue(result.equals("done:13:13:13:true"), "food request did not finish: " + result);
+            h.assertTrue(to.getItem(3).is(Items.BAKED_POTATO) && to.getItem(3).getCount() == 53,
+                "the original destination lacks the exact thirteen additional potatoes");
+            for (int slot = 0; slot < 13; slot++) h.assertTrue(from.getItem(slot).isEmpty(), "food source slot " + slot + " was not freed");
+            h.assertTrue(ItemStack.matches(from.getItem(26), named) && outside.getItem(0).getCount() == 7
+                && folk.getInventory().items.stream().noneMatch(s -> s.is(Items.BAKED_POTATO)),
+                "named or unrequested stock changed, or food remains in custody");
+            Folks.despawn(h.getLevel().getServer(), name);
+        });
+    }
+
     private static String luaPos(GameTestHelper h, BlockPos at) {
         BlockPos p = h.absolutePos(at);
         return "{x=%d,y=%d,z=%d,storageId='%s'}".formatted(p.getX(), p.getY(), p.getZ(), FolkPlayer.observeStorageId(h.getLevel(), p));
