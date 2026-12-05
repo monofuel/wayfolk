@@ -2153,8 +2153,14 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     local advanced,reason,state
     local dig=a.search.dig
     local committed=dig and (dig.cells or dig.pending or (dig.steps or 0)>0)
-    local triedAccess=not exposedStone and (committed or (a.search.flatHops or 0)>=2)
-    if triedAccess and (a.search.workHops or 0)<mining.explore.hops then
+    local triedAccess=not exposedStone and committed
+    if triedAccess and nativeReachedAccessStep(dig,me) then
+      advanced,reason,state=goalSkills.searchFromAccess(a,a.search,save,move)
+      if state=='unknown' then return false,reason end
+      if state=='exhausted' then return endTrip(true) end
+      if reason=='segment' then return endTrip() end
+    end
+    if not advanced and triedAccess and (a.search.workHops or 0)<mining.explore.hops then
       advanced,reason=goalSkills.prospectLeg(a,a.search,save,prepare,move)
       dig=a.search.dig
       if not advanced and dig then
@@ -2529,12 +2535,17 @@ function goalSkills.archiveAccess(search)
   search.dig=nil
 end
 
-local SEARCH_STONE={stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
-local SEARCH_SOIL={grass_block=true,dirt=true,coarse_dirt=true,rooted_dirt=true,podzol=true,mycelium=true}
-local function accessBlock(seen)
-  return seen and (SEARCH_STONE[seen.block] or SEARCH_SOIL[seen.block] or seen.ore==true)
+function goalSkills.searchFromAccess(request,search,persist,move)
+  local advanced,why,state=goalSkills.searchHop(request,search,'ore',persist,move,false)
+  if advanced then goalSkills.archiveAccess(search);persist(request) end
+  return advanced,why,state
 end
-local function airBlock(seen) return seen and (seen.block=='air' or seen.block=='cave_air' or seen.block=='void_air') end
+
+local function accessBlock(seen)
+  local kind=nativeAccessFaceKind(seen)
+  return kind=='stoneAccess' or kind=='soilAccess' or kind=='oreAccess'
+end
+local function airBlock(seen) return nativeAccessFaceKind(seen)=='openAccess' end
 
 local function recordMiningUse(receipt,slot,save)
   for _,stack in ipairs(inventory) do
@@ -2624,11 +2635,16 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
     end
     if not dig.cells then return false,'no dry stable unprotected adjacent staircase fits the bounded search' end
   end
-  if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'the retained access standing cell is no longer reachable' end
   while dig.index<=#dig.cells do
     local p=dig.cells[dig.index]
     local seen,why=inspectBlock(p.x,p.y,p.z)
     if not seen then return false,why end
+    -- A finished stair may have already carried the actor down from its old stance.
+    if not airBlock(seen) then
+      if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'the retained access standing cell is no longer reachable' end
+      seen,why=inspectBlock(p.x,p.y,p.z)
+      if not seen then return false,why end
+    end
     if not airBlock(seen) then
       if seen.visible~=true then return false,'the next access face is not actually visible from the reached standing cell' end
       if seen.ore==true then
@@ -2653,7 +2669,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       dig.pending=cut;persist(request)
       local function bindTool(slot) return recordMiningUse(cut,slot,function() persist(request) end) end
       local _,blocked
-      if SEARCH_SOIL[seen.block] then
+      if nativeAccessFaceKind(seen)=='soilAccess' then
         local aim={x=p.x+.5,y=p.y+.5,z=p.z+.5}
         _,blocked=mineAt(p.x,p.y,p.z,300,seen.block,nil,aim,function()
           if me.slot~=selected then return false,'the ordinary access tool is no longer held' end

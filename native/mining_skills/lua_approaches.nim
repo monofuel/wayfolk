@@ -3,7 +3,7 @@
 import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
-  ../navigation/passage_search,
+  ../navigation/[passage_search, resource_search],
   ../terrain_skills/lua_box,
   ./[access, observed_block, ore_kinds]
 
@@ -84,6 +84,14 @@ proc luaOrdinarySoilCut(L: PState): cint {.cdecl.} =
   L.pushbool(L.observedBlock().ordinarySoilCut(L.toString(2)))
   1
 
+proc luaAccessFaceKind(L: PState): cint {.cdecl.} =
+  ## Bind the actual observed access block for both actor types.
+  let kind = if L.kind(1) == TTABLE:
+      accessFaceKind(L.textField(1, "block"), L.boolField(1, "ore"))
+    else: unseenAccess
+  L.pushRecord(kind)
+  1
+
 proc luaProspectCandidates(L: PState): cint {.cdecl.} =
   ## Return only fresh candidates for the actor's real world queries.
   var
@@ -104,6 +112,20 @@ proc luaProspectCandidates(L: PState): cint {.cdecl.} =
   L.pushRecord(prospectCandidates(L.feetAt(1), preferred, attempted))
   1
 
+proc luaReachedAccessStep(L: PState): cint {.cdecl.} =
+  ## Recognize a physically reached, settled step before choosing another cut.
+  let reached = L.kind(1) == TTABLE and L.intField(1, "steps").get(0) > 0
+  var confirmed = false
+  if reached:
+    let cells = L.getfield(1, "cells")
+    let pending = L.getfield(1, "pending")
+    let destination = L.getfield(1, "destination")
+    if cells == TNIL and pending == TNIL and destination == TTABLE:
+      confirmed = groundedResourcePoint(L.feetAt(2), L.feetAt(-1), L.boolField(2, "onGround"), 0.3)
+    L.pop(3)
+  L.pushbool(confirmed)
+  1
+
 proc registerMiningKinds(L: PState) =
   ## Present the same ore family names used by the typed action planner.
   L.createtable(0, MiningKinds.len.cint)
@@ -120,5 +142,7 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeNearestMiningStances", luaNearestMiningStances)
   L.register("nativeMiningBlockHazard", luaMiningBlockHazard)
   L.register("nativeOrdinarySoilCut", luaOrdinarySoilCut)
+  L.register("nativeAccessFaceKind", luaAccessFaceKind)
   L.register("nativeProspectCandidates", luaProspectCandidates)
+  L.register("nativeReachedAccessStep", luaReachedAccessStep)
   L.registerMiningKinds()

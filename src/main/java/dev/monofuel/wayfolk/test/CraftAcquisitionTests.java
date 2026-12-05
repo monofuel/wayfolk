@@ -132,7 +132,7 @@ public class CraftAcquisitionTests {
         boolean[] timberReload={false};
         boolean[] basicReload={false};
         boolean[] quarryReload={false};
-        boolean[] sent={false},reloaded={false},walkReloaded={false};int[] generation={0};
+        boolean[] sent={false},reloaded={false},walkReloaded={false};int[] generation={0},walkGeneration={-1};
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),"wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"owner assignment failed");
@@ -165,10 +165,20 @@ public class CraftAcquisitionTests {
             }
             if(!ItemStack.isSameItemSameTags(stock.getItem(0),namedSource)||stock.getItem(0).getCount()!=2)h.fail("named source ore changed");
             String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
-            if(state.equals("blocked"))h.fail("normal craft prerequisite blocked: "+WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r.error..' '..tostring(r.outputs[1].preparationBlocker)"));
-            if(mine&&!walkReloaded[0]&&"true".equals(WayfolkTests.lua(name,"local a=memory.get('requests')[2].outputs[1].metalAcquisition;return a and a.search.backtrack~=nil or false"))) {
-                ReloadCoordinator.request("lua");walkReloaded[0]=true;
+            if(state.equals("blocked")&&!"true".equals(WayfolkTests.lua(name,"""
+                local r=memory.get('requests')[2]
+                local a=r.outputs[1].metalAcquisition
+                return a and a.step.item=='raw_iron' and a.trip and a.trip.returned and not a.trip.exhausted
+                  and r.outputs[1].preparationBlocker=='the bounded resource trip ended; the same goal and reached progress are retained at base'
+                """))) h.fail("normal craft prerequisite blocked: "+WayfolkTests.lua(name,"local r=memory.get('requests')[2];return r.error..' '..tostring(r.outputs[1].preparationBlocker)"));
+            if(mine&&!quarryTool&&walkGeneration[0]<0&&"true".equals(WayfolkTests.lua(name,"""
+                local a=memory.get('requests')[2].outputs[1].metalAcquisition
+                return a and #a.search.visited>1 and not a.returned and (a.step.harvested or 0)==0 or false
+                """))) {
+                walkGeneration[0]=ReloadCoordinator.generation();
+                ReloadCoordinator.request("lua");
             }
+            if(walkGeneration[0]>=0&&!walkReloaded[0]) walkReloaded[0]=WayfolkTests.reloaded(h,folk,walkGeneration[0]);
             if(!reloaded[0]&&"true".equals(WayfolkTests.lua(name,"local b=memory.get('metal_batch');return b and not b.startup and b.inputRemaining==0 and b.remaining>0 or false"))) {
                 generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");reloaded[0]=true;
             }

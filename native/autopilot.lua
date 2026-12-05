@@ -954,14 +954,10 @@ obtain=function(r,step,depth)
       search.mineDomain=step.mineOrigin;save(r)
       local advanced,reason,state
       local dig=search.dig
-      local reached=dig and not dig.cells and not dig.pending and (dig.steps or 0)>0 and dig.destination
-      local atStep=reached and me.onGround and math.abs(me.y-reached.y)<=.2 and
-        (me.x-reached.x)^2+(me.z-reached.z)^2<=.3^2
-      -- An open continuation can become visible after a single completed
-      -- step. Recheck it before cutting again, while retaining issued work.
-      if not dig or atStep then
-        advanced,reason,state=goalSkills.searchHop(r,search,'ore',save,nil,not dig)
-        if advanced and dig then goalSkills.archiveAccess(search);save(r) end
+      if not dig then
+        advanced,reason,state=goalSkills.searchHop(r,search,'ore',save)
+      elseif nativeReachedAccessStep(dig,me) then
+        advanced,reason,state=goalSkills.searchFromAccess(r,search,save)
       end
       if not advanced then
         if search.backtrack or state=='unknown' or state=='exhausted' or reason=='segment' then return false,reason end

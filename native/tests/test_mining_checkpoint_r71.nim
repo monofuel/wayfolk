@@ -122,7 +122,7 @@ for kind in ["checkpointFloor","betweenTicksFloor","checkpointSafe","ordinary","
   jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot)
    assert(handler=='mining_delivery' and direction=='deposit' and fromSlot==1)
    inv[2].count=inv[2].count-count;stored=stored+count
-   jobs.transfers[handler]({direction=direction,item=item,target=target,payload=payload},count)
+   jobs.transfers[handler]({handler=handler,direction=direction,item=item,target=target,payload=payload},count)
    return count
   end
   storage.loadedDestinations=function() return {{x=0,y=64,z=0}} end

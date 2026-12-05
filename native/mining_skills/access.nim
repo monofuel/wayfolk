@@ -8,6 +8,9 @@ import
 type
   ProspectHeading* = array[2, int]
 
+  AccessFaceKind* = enum
+    unseenAccess, openAccess, stoneAccess, soilAccess, oreAccess, blockedAccess
+
   AccessPosition* = object
     x*, y*, z*: int
 
@@ -24,6 +27,17 @@ type
 
 const
   CardinalHeadings = [[1, 0], [0, 1], [-1, 0], [0, -1]]
+  AccessStone = ["stone", "deepslate", "granite", "diorite", "andesite", "tuff"]
+  AccessSoil = ["grass_block", "dirt", "coarse_dirt", "rooted_dirt", "podzol", "mycelium"]
+
+proc accessFaceKind*(blockName: string, ore: bool): AccessFaceKind =
+  ## Classify the accessed face from the actor's current block observation.
+  if blockName.len == 0: unseenAccess
+  elif blockName in ["air", "cave_air", "void_air"]: openAccess
+  elif ore: oreAccess
+  elif blockName in AccessStone: stoneAccess
+  elif blockName in AccessSoil: soilAccess
+  else: blockedAccess
 
 proc prospectCandidates*(actor: Feet, retained: Option[ProspectHeading],
     attempted: HashSet[string]): seq[AccessCandidate] =
