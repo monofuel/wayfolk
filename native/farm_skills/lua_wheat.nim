@@ -76,6 +76,19 @@ proc luaWheatState(L: PState): cint {.cdecl.} =
     age: L.intField(1, "age"), maxAge: L.intField(1, "maxAge"))))
   1
 
+proc luaWheatCare(L: PState): cint {.cdecl.} =
+  ## Select the action from the real crop snapshot and current storage decision.
+  let crop = WheatCellRead(`block`: L.textField(1, "block"),
+    age: L.intField(1, "age"), maxAge: L.intField(1, "maxAge"))
+  L.pushRecord(wheatCare(crop, L.toBool(2), L.toBool(3)))
+  1
+
+proc luaWheatPlanting(L: PState): cint {.cdecl.} =
+  ## Combine the observed crop cover and its exact supporting soil.
+  let soil = if L.kind(2) == TTABLE: L.textField(2, "block") else: ""
+  L.pushRecord(wheatPlanting(L.textField(1, "block"), soil))
+  1
+
 proc luaFarmStockOutputs(L: PState): cint {.cdecl.} =
   ## Select actual surplus wheat and seeds while retaining the supplied floors.
   L.pushRecord(farmStockOutputs(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
@@ -114,6 +127,8 @@ proc registerWheat*(L: PState) =
   L.register("nativeFarmGrowthBudget", luaFarmGrowthBudget)
   L.register("nativeWheatSoil", luaWheatSoil)
   L.register("nativeWheatState", luaWheatState)
+  L.register("nativeWheatCare", luaWheatCare)
+  L.register("nativeWheatPlanting", luaWheatPlanting)
   L.register("nativeFarmStockOutputs", luaFarmStockOutputs)
   L.register("nativeObserveWheatHarvest", luaObserveWheatHarvest)
   L.register("nativeRecordWheatCut", luaRecordWheatCut)

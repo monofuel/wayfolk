@@ -589,9 +589,8 @@ function maintainFarm(plan,deferStorage,harvest)
       end
       local crop, error = inspectBlock(x, y, z)
       if not crop then return false, error end
-      -- Keep replanting empty cells, but do not add to a harvest that the
-      -- existing transfer path has already proved unable to put away.
-      if harvest~=false and nativeWheatState(crop)=="wheatMature" and not (memory.get("storage_capacity_needed") or {}).food then
+      local care=nativeWheatCare(crop,harvest~=false,(memory.get("storage_capacity_needed") or {}).food)
+      if care=="harvestCrop" then
         if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
         local before=tools.observe() and storage.observeFarmWheat(crafting.plainCount("wheat"),false)
         if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
@@ -606,10 +605,11 @@ function maintainFarm(plan,deferStorage,harvest)
         collectDrops(3, 160)
         crop = inspectBlock(x, y, z)
         if not crop then return false, "cannot confirm harvest" end
+        care=nativeWheatCare(crop,false,false)
       end
-      if nativeWheatState(crop)=="wheatEmpty" then
-        local soil = inspectBlock(x, plan.floorY, z)
-        if soil and nativeWheatSoil(soil.block) then
+      if care=="checkSeedbed" then
+        local seedbed=nativeWheatPlanting(crop,inspectBlock(x,plan.floorY,z))
+        if seedbed.ready then
           if (farmSeedStock() or 0)<=farmSeedReserve() then
             local observed=surveyWheatPlot(plan,0)
             local ready,why=prepareFarmSeeds(math.max(1,observed and #observed.cells or 0))
@@ -618,8 +618,8 @@ function maintainFarm(plan,deferStorage,harvest)
             end
           end
           if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach farm cell" end
-          if crop.block == "snow" and not mineAt(x, y, z, 100, "snow") then return false, "cannot plant through snow" end
-          if soil.block ~= "farmland" then
+          if seedbed.clearSnow and not mineAt(x,y,z,100,"snow") then return false,"cannot plant through snow" end
+          if seedbed.till then
             local ok, reason = ensureTool("hoe")
             if not ok then return false, reason end
             if not goTo(x + 0.5, z + 0.5, 0.25) or

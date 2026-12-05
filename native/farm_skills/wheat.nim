@@ -28,6 +28,12 @@ type
   WheatState* = enum
     wheatUnknown, wheatOther, wheatEmpty, wheatGrowing, wheatMature
 
+  WheatCare* = enum
+    leaveCrop, harvestCrop, checkSeedbed
+
+  WheatPlanting* = object
+    ready*, clearSnow*, till*: bool
+
   FarmStockOutput* = object
     item*: string
     count*: int
@@ -51,6 +57,19 @@ proc wheatState*(cell: WheatCellRead): WheatState =
   of "air", "snow": wheatEmpty
   of "": wheatUnknown
   else: wheatOther
+
+proc wheatCare*(cell: WheatCellRead, harvest, hasStorageBlocker: bool): WheatCare =
+  ## Decide from the exact current crop without treating unknown maturity as empty.
+  case cell.wheatState
+  of wheatEmpty: checkSeedbed
+  of wheatMature:
+    if harvest and not hasStorageBlocker: harvestCrop else: leaveCrop
+  else: leaveCrop
+
+proc wheatPlanting*(crop, soil: string): WheatPlanting =
+  ## Preserve occupied cells and sow only into physically suitable soil.
+  if crop notin ["air", "snow"] or not soil.farmSoil: return
+  WheatPlanting(ready: true, clearSnow: crop == "snow", till: soil != "farmland")
 
 proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
   ## Preserve an unavailable plot or unknown maturity rather than acting on a partial count.
