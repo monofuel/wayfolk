@@ -95,7 +95,7 @@ public class FarmCapacityTests {
               else
                 local seen=assert(inspectBlock(chest.x,chest.y,chest.z))
                 storage.observeCapacity('food',chest,seen)
-                assert(not memory.get('storage_capacity_needed').food,'newly observed room was not usable')
+                assert(not (memory.get('storage_capacity_needed') or {}).food,'newly observed room was not usable')
                 assert(maintainAllFarms())
                 memory.set('r79_recovered',true)
               end
