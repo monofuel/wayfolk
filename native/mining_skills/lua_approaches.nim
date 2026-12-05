@@ -37,6 +37,11 @@ proc luaMiningApproaches(L: PState): cint {.cdecl.} =
   L.pushinteger(approach.pauseTicks)
   2
 
+proc luaObservedOreFaces(L: PState): cint {.cdecl.} =
+  ## Select candidates from the same loaded observation used for safe approaches.
+  L.pushRecord(observedOreFaces(L.readBox(1, 2), L.feetAt(3)))
+  1
+
 proc luaPickupApproaches(L: PState): cint {.cdecl.} =
   ## Read a fresh copy of the complete physical observation before a predicted cut.
   var survey = L.readBox(1, 2)
@@ -126,8 +131,10 @@ proc registerMiningKinds(L: PState) =
 
 proc registerMiningSkills*(L: PState) =
   ## Bind the same prospect aim, normal mining and projected pickup decisions for each actor.
+  L.registerMineralObservations()
   L.register("nativeMiningSight", luaMiningSight)
   L.register("nativeMiningApproaches", luaMiningApproaches)
+  L.register("nativeObservedOreFaces", luaObservedOreFaces)
   L.register("nativePickupApproaches", luaPickupApproaches)
   L.register("nativeNearestMiningStances", luaNearestMiningStances)
   L.register("nativeMiningBlockHazard", luaMiningBlockHazard)

@@ -2,6 +2,7 @@
 
 import
   std/[algorithm, math, options, sets, strutils, tables],
+  mining_skills/ore_kinds,
   navigation/passage_search,
   terrain_skills
 
@@ -13,6 +14,15 @@ type
   MiningApproach* = object
     positions*: seq[MiningStance]
     pauseTicks*: int
+
+  ObservedOreFace* = object
+    x*, y*, z*: int
+    `block`*: string
+    distance*: float64
+
+  OreFaceSurvey* = object
+    ores*, pauseTicks*: int
+    faces*: seq[ObservedOreFace]
 
 proc nearestMiningStances*(spots: var seq[MiningStance], feet: Feet) =
   ## Prefer the shortest move between the actor and the verified approach cells.
@@ -38,7 +48,27 @@ proc openMiningCell(name: string): bool =
 
 proc naturalMiningSupport(name: string): bool =
   ## Predict a drop settling on observed stone or an intact ore support.
-  name in NaturalStone or name in ["bedrock", "ancient_debris", "obsidian"] or name.endsWith("_ore")
+  name in NaturalStone or name == "bedrock" or name.miningBlockName()
+
+proc observedOreFaces*(survey: ObservedBox, actor: Feet): OreFaceSurvey =
+  ## Recognize nearby exposed mineral faces without choosing buried ore or removing protections.
+  result.pauseTicks = survey.blocks.len div 512
+  for cell, name in survey.blocks:
+    if not name.miningBlockName() or not survey.contains(cell): continue
+    inc result.ores
+    let (x, y, z) = cell
+    for (dx, dy, dz) in Neighbours:
+      let adjacent = (x + dx, y + dy, z + dz)
+      if not survey.contains(adjacent) or not survey.blocks.getOrDefault(adjacent).openMiningCell(): continue
+      let
+        awayX = x.float64 + 0.5 - actor.x
+        awayY = y.float64 + 0.5 - actor.y
+        awayZ = z.float64 + 0.5 - actor.z
+      result.faces.add ObservedOreFace(x: x, y: y, z: z, `block`: name,
+        distance: awayX*awayX + awayY*awayY + awayZ*awayZ)
+      break
+  result.faces.sort(proc(a, b: ObservedOreFace): int =
+    cmp((a.distance, a.x, a.y, a.z), (b.distance, b.x, b.y, b.z)))
 
 proc miningRayClear*(survey: ObservedBox, eye: Feet, ore: TerrainCell, height: float64, blockAt: auto): bool =
   ## Trace the established ore aim line through observed air, ending at the requested ore.

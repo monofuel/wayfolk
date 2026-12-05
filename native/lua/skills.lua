@@ -3695,18 +3695,9 @@ mining.maxInspections = 12
 mining.kinds = nativeMiningKinds
 
 -- An ore block item counts mined blocks; a drop item counts collected items.
-function mining.unit(item)
-  return (item:match("_ore$") or item=="ancient_debris") and "blocks" or "items"
-end
-
-
-local function openCell(name) return name==nil or name=="air" or name=="cave_air" end
-
-local function oreName(name) return name~=nil and (name:match("_ore$")~=nil or name=="ancient_debris" or name=="obsidian") end
-
-function mining.resource(seen)
-  return type(seen)=="table" and (seen.ore==true or seen.block=="obsidian")
-end
+mining.unit=nativeMiningMeasure
+mining.resource=nativeMineralResource
+local oreName=nativeMiningBlockName
 
 local function inside(site,x,y,z)
   local b=site.bounds
@@ -3714,16 +3705,7 @@ local function inside(site,x,y,z)
 end
 
 -- Whether a server observation of an ore block matches the request.
-function mining.matches(request,seen)
-  if not mining.resource(seen) then return false end
-  if request.unit=="blocks" then
-    if seen.block==request.item then return true end
-    for _,kind in ipairs(seen.oreKinds or {}) do if kind==request.family then return true end end
-    return false
-  end
-  for _,drop in ipairs(seen.oreDrops or {}) do if drop==request.item then return true end end
-  return false
-end
+mining.matches=nativeMatchesMiningRequest
 
 -- Why removing an observed ore is unsafe, or nil. Fluids, a falling block
 -- above, attached/partial neighbours and containers all stay untouched.
@@ -3767,33 +3749,19 @@ function mining.survey(target)
   status("surveying exposed ore at the mine")
   if not site:scan(cx-r,cy-mining.below,cz-r,cx+r,cy+mining.above,cz+r) then return nil,"the mine area is unloaded or unavailable" end
   local protection=mining.protection(site,settlement.get())
-  local found,counts={},{ores=0,exposed=0,protected=0,unreachable=0}
-  local seen,scanned=0,0
-  for key,name in pairs(site.cells) do
-    scanned=scanned+1
-    if scanned%512==0 then coroutine.yield() end
-    if oreName(name) then
-      counts.ores=counts.ores+1
-      local x,y,z=key:match("^(-?%d+),(-?%d+),(-?%d+)$")
-      x,y,z=tonumber(x),tonumber(y),tonumber(z)
-      local exposed=false
-      for _,d in ipairs(MINING_NEIGHBORS) do
-        if inside(site,x+d[1],y+d[2],z+d[3]) and openCell(site:get(x+d[1],y+d[2],z+d[3])) then exposed=true end
-      end
-      if exposed then
-        counts.exposed=counts.exposed+1
-        if settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) then counts.protected=counts.protected+1
-        else
-          local spots=mining.spots(site,x,y,z,protection)
-          if #spots==0 then counts.unreachable=counts.unreachable+1
-          else found[#found+1]={x=x,y=y,z=z,block=name,spots=spots,distance=(x+0.5-me.x)^2+(y+0.5-me.y)^2+(z+0.5-me.z)^2} end
-        end
-        seen=seen+1
-        if seen%4==0 then coroutine.yield() end
-      end
+  local survey=nativeObservedOreFaces(site.bounds,site.cells,me)
+  local found,counts={},{ores=survey.ores,exposed=#survey.faces,protected=0,unreachable=0}
+  for _=1,survey.pauseTicks do coroutine.yield() end
+  for index,ore in ipairs(survey.faces) do
+    if settlement.protectedBy(protection,{x0=ore.x,x1=ore.x,z0=ore.z,z1=ore.z}) then
+      counts.protected=counts.protected+1
+    else
+      ore.spots=mining.spots(site,ore.x,ore.y,ore.z,protection)
+      if #ore.spots==0 then counts.unreachable=counts.unreachable+1
+      else found[#found+1]=ore end
     end
+    if index%4==0 then coroutine.yield() end
   end
-  table.sort(found,function(a,b) return a.distance<b.distance end)
   return found,counts,site
 end
 

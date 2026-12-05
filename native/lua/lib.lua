@@ -1902,7 +1902,6 @@ function goalSkills.metalCandidates(available,candidates,acquire)
   return candidates
 end
 
-local RESOURCE_BLOCKS={obsidian=true,ancient_debris=true}
 -- One synchronous planning pass, never retained through recipe/world IO.
 -- Index only possible matches; the existing reservation predicates still
 -- decide every count, status and owner exception.
@@ -1960,26 +1959,8 @@ function goalSkills.reservationSnapshot()
   return observed
 end
 
-function goalSkills.resourcePatterns(item)
-  if item=='cobblestone' then return {'stone'} end
-  if RESOURCE_BLOCKS[item] then return {item} end
-  return {'*'..(mining.kinds[item] or item)..'_ore'}
-end
-
--- The client knows received block/tag facts; companions additionally know
--- observed loot identities. A non-ore resource is still its actual block.
-function goalSkills.resourceMatches(item,seen,requireDrops)
-  if type(seen)~='table' then return false end
-  if requireDrops then
-    local found=false
-    for _,drop in ipairs(seen.oreDrops or {}) do found=found or drop==item end
-    if not found then return false end
-  end
-  if item=='cobblestone' then return seen.block=='stone' end
-  if RESOURCE_BLOCKS[item] then return seen.block==item end
-  for _,kind in ipairs(seen.oreKinds or {}) do if kind==mining.kinds[item] then return true end end
-  return false
-end
+goalSkills.resourcePatterns=nativeResourcePatterns
+goalSkills.resourceMatches=nativeMatchesResourceInput
 
 local RESOURCE_SEARCH_EXHAUSTED='the finite resource search is exhausted; its reached progress is retained at the starting point'
 

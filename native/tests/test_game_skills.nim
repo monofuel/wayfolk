@@ -10,6 +10,27 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local iron={block='deepslate_iron_ore',ore=true,oreKinds={'iron'},oreDrops={'raw_iron'}}
+  assert(nativeMiningMeasure('iron_ore')=='blocks' and nativeMiningMeasure('raw_iron')=='items')
+  assert(nativeMatchesMiningRequest({item='iron_ore',family='iron',unit='blocks'},iron))
+  assert(nativeMatchesMiningRequest({item='raw_iron',family='iron',unit='items'},iron))
+  assert(not nativeMatchesMiningRequest({item='iron_ore',family='iron',unit='items'},iron))
+  assert(nativeMatchesResourceInput('raw_iron',iron,true) and nativeResourcePatterns('raw_iron')[1]=='*iron_ore')
+  iron.oreDrops=nil
+  assert(nativeMatchesResourceInput('raw_iron',iron,false) and not nativeMatchesResourceInput('raw_iron',iron,true))
+  assert(nativeResourcePatterns('cobblestone')[1]=='stone' and nativeResourcePatterns('obsidian')[1]=='obsidian')
+  assert(nativeMineralResource({block='obsidian'}) and not nativeMineralResource({block='stone'}))
+  local cells={}
+  for x=0,4 do for y=64,66 do for z=0,2 do cells[x..','..y..','..z]='stone' end end end
+  cells['0,65,1']='iron_ore'
+  cells['2,65,1']='deepslate_iron_ore'
+  cells['3,65,1']='obsidian'
+  cells['2,66,1']='air'
+  cells['4,65,1']=nil
+  local survey=nativeObservedOreFaces({0,64,0,4,66,2},cells,{x=2.5,y=64,z=1.5})
+  assert(survey.ores==3 and #survey.faces==2 and survey.faces[1].x==2 and survey.faces[2].x==3)
+end
+do
   local wheat={
     {x=4,y=65,z=2,soil='farmland'},{x=3,y=65,z=2,soil='farmland'},
     {x=2,y=65,z=2},{x=1,y=65,z=2,soil='farmland'},{x=0,y=65,z=2,soil='farmland'},
