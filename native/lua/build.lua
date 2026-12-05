@@ -205,8 +205,10 @@ end
 function placeOrdinaryAt(site,x,y,z,item,slot,held,options)
   options.slot=slot
   options.perform=function(selected,replaces)
+    -- Request custody can change while this actor approaches and aims.
+    local floor=type(held)=="function" and held() or held
     return interactBlock("placeOrdinaryBlock",x,y,z,
-      {placement={item=item,slot=selected,held=held,replaces=replaces}})
+      {placement={item=item,slot=selected,held=floor,replaces=replaces}})
   end
   return placeAt(site,x,y,z,"^"..item.."$",options)
 end

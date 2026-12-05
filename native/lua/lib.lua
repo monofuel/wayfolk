@@ -3182,11 +3182,19 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm)
   local function verify(selected)
     return fieldStationGround(c)==work.floor and goalSkills.stationSupply(item,have,retained(item),selected)
   end
-  local placed=placeAt(site,c.x,c.y,c.z,'^'..item..'$',{slot=slot,belowOnly=true,verify=verify})
+  local function reservedFloor() return retained(item) end
+  local function place(selected)
+    return placeOrdinaryAt(site,c.x,c.y,c.z,item,selected,reservedFloor,{belowOnly=true,verify=verify})
+  end
+  local placed,failure=place(slot)
+  if not placed and failure=='the ordinary block supply changed' then
+    slot,failure=goalSkills.plainSlot(item)
+    if slot then placed,failure=place(slot) end
+  end
   local seen=inspectBlock(c.x,c.y,c.z)
   local count=tools.observe() and crafting.plainCount(item)
   if placed and nativeWorkstationPlacement(item,seen and seen.block,have,count) then return confirm() end
-  return false,'the field '..label..' placement is awaiting confirmation'
+  return false,failure or ('the field '..label..' placement is awaiting confirmation')
 end
 
 -- An ordinary field table is one prerequisite of this accepted output. The

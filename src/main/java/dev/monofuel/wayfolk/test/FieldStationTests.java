@@ -128,7 +128,7 @@ public class FieldStationTests {
         String message = namedDestination ? "Make one iron pickaxe and put it in Tool Order."
             : twoBatches ? "Make three iron pickaxes and put them in shared storage."
             : "Make one iron pickaxe and put it in shared storage.";
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + """
+        var policy = WayfolkTests.normalPolicy("wait") + """
             survival.poll=function() end
             local normalUpdate=update
             local nextTurn
@@ -145,7 +145,30 @@ public class FieldStationTests {
               end
               return normalUpdate()
             end
-            """.formatted(goal, namedDestination ? "Tool Order" : ""));
+            """.formatted(goal, namedDestination ? "Tool Order" : "");
+        boolean swapTable = scenario == Scenario.STOCK;
+        if (swapTable) policy += """
+            local useBlock=use
+            use=function()
+              local r=(memory.get('requests') or {})[2]
+              local station=r and r.outputs[1].fieldStation
+              if station and station.pending and not memory.get('fixture_station_window') then
+                memory.set('fixture_station_window',true)
+                waitTicks(2)
+              end
+              return useBlock()
+            end
+            local interact=interactBlock
+            interactBlock=function(action,x,y,z,details)
+              if action=='placeOrdinaryBlock' and details.placement.item=='crafting_table'
+                  and not memory.get('fixture_station_window') then
+                memory.set('fixture_station_window',true)
+                waitTicks(2)
+              end
+              return interact(action,x,y,z,details)
+            end
+            """;
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), policy);
         var folk = Folks.get(name);
         if (sharedMetal)
             h.assertTrue(folk.blockPosition().distSqr(h.absolutePos(metals)) > 24 * 24,
@@ -157,6 +180,21 @@ public class FieldStationTests {
         inventory.setItem(0, smelting ? new ItemStack(Items.RAW_IRON, raw) : new ItemStack(Items.IRON_INGOT, 3));
         inventory.setItem(1, new ItemStack(Items.STICK, goal * 2));
         inventory.setItem(2, personalTable.copy());
+        int[] swappedSlot = {-1};
+        if (swapTable) h.onEachTick(() -> {
+            if (swappedSlot[0] < 0 && "true".equals(WayfolkTests.lua(name, "memory.get('fixture_station_window')==true"))) {
+                int slot = inventory.selected;
+                var table = inventory.getItem(slot);
+                h.assertTrue(slot != 2 && table.is(Items.CRAFTING_TABLE) && table.getCount() == 1
+                    && !table.hasTag() && ItemStack.matches(inventory.getItem(2), personalTable),
+                    "fixture did not reach the verified ordinary field table");
+                inventory.setItem(slot, personalTable.copy());
+                inventory.setItem(2, table);
+                swappedSlot[0] = slot;
+            }
+            if (swappedSlot[0] >= 0) h.assertTrue(ItemStack.matches(inventory.getItem(swappedSlot[0]), personalTable),
+                "field placement consumed the named table from the selected slot");
+        });
         inventory.setItem(3, new ItemStack(Items.OAK_PLANKS, timber ? 4 : 8));
         if (timber) {
             inventory.setItem(4, new ItemStack(Items.STONE_AXE));
@@ -284,7 +322,8 @@ public class FieldStationTests {
             h.assertTrue(!protectedSite && !removedInput, "a blocked case unexpectedly completed");
             h.assertTrue(generation[0] >= 0, "field table was not observed before reload");
             h.assertBlockPresent(Blocks.CRAFTING_TABLE, placed);
-            h.assertTrue(ItemStack.matches(inventory.getItem(2), personalTable) &&
+            h.assertTrue((!swapTable || swappedSlot[0] >= 0) &&
+                ItemStack.matches(inventory.getItem(swapTable ? swappedSlot[0] : 2), personalTable) &&
                 WayfolkTests.count(name, Items.CRAFTING_TABLE) == 1 &&
                 WayfolkTests.count(name, Items.OAK_PLANKS) == 4 && WayfolkTests.count(name, Items.IRON_INGOT) == 0 &&
                 WayfolkTests.count(name, Items.STICK) == 0 && WayfolkTests.stored(h, delivery, Items.IRON_PICKAXE) == goal,
