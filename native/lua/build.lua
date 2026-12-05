@@ -643,12 +643,9 @@ end
 
 function placeFurniture(site, x, y, z, pattern, feetY, allowed, options)
   feetY = feetY or y
-  local spots = {{x, z + 1}, {x - 1, z}, {x, z - 1}, {x + 1, z}}
-  table.sort(spots, function(a, b) return distanceTo(a[1], a[2]) < distanceTo(b[1], b[2]) end)
-  for _, spot in ipairs(spots) do
-    local sx, sz = spot[1], spot[2]
-    if (not allowed or allowed(sx, sz)) and site:solid(sx, feetY - 1, sz) and passableName(site:get(sx, feetY, sz) or "air") and
-        passableName(site:get(sx, feetY + 1, sz) or "air") and
+  for _, spot in ipairs(nativeSideAccessStances(site.cells,{x=x,y=feetY,z=z},me,"furniture")) do
+    local sx, sz = spot.x, spot.z
+    if (not allowed or allowed(sx, sz)) and
         goTo(sx + 0.5, sz + 0.5, 0.2, 400) and goTo(sx + 0.5, sz + 0.5, 0.2, 100, feetY) then
       jobs.intent({kind = "furniture placement", x = x, y = y, z = z})
       local placed = placeAt(site, x, y, z, pattern, options)
@@ -2813,21 +2810,13 @@ local function recessRoadTile(site,node,raised,supply)
     local ok,reason=ensureTool(tool)
     if not ok then return false,reason end
   end
-  local spots={{node.x-1,node.z},{node.x+1,node.z},{node.x,node.z-1},{node.x,node.z+1}}
-  table.sort(spots,function(a,b) return distanceTo(a[1]+0.5,a[2]+0.5)<distanceTo(b[1]+0.5,b[2]+0.5) end)
   local reached=false
-  for _,spot in ipairs(spots) do
-    if not roadProtected(spot[1],spot[2]) then
-      for h=0,2 do
-        local y=node.y+h
-        if site:solid(spot[1],y-1,spot[2]) and passableName(site:get(spot[1],y,spot[2]) or "air") and
-            passableName(site:get(spot[1],y+1,spot[2]) or "air") and
-            goTo(spot[1]+0.5,spot[2]+0.5,0.2,400) and goTo(spot[1]+0.5,spot[2]+0.5,0.2,120,y) then
-          reached=true; break
-        end
-      end
+  for _,spot in ipairs(nativeSideAccessStances(site.cells,node,me,"recessedRoad")) do
+    if not roadProtected(spot.x,spot.z) and
+        goTo(spot.x+0.5,spot.z+0.5,0.2,400) and goTo(spot.x+0.5,spot.z+0.5,0.2,120,spot.y) then
+      reached=true
+      break
     end
-    if reached then break end
   end
   if not reached then return false,"cannot reach a safe standing spot beside road "..node.x..","..node.y..","..node.z.."; feet "..me.x..","..me.y..","..me.z end
   if raised and above==old then
@@ -3998,15 +3987,9 @@ local function plantSapling(cell, species, pass)
   if not site:scan(cell.x - 2, cell.y - 2, cell.z - 2, cell.x + 2, cell.y + 2, cell.z + 2) then
     return false, "cannot survey the stump", true
   end
-  local spots = {{cell.x + 1, cell.z}, {cell.x - 1, cell.z}, {cell.x, cell.z + 1}, {cell.x, cell.z - 1}}
-  table.sort(spots, function(a, b) return distanceTo(a[1] + 0.5, a[2] + 0.5) < distanceTo(b[1] + 0.5, b[2] + 0.5) end)
   local placed = false
-  for _, spot in ipairs(spots) do
-    local ground = site:get(spot[1], cell.y - 1, spot[2])
-    if site:solid(spot[1], cell.y - 1, spot[2]) and ground ~= "farmland" and
-        passableName(site:get(spot[1], cell.y, spot[2]) or "air") and
-        passableName(site:get(spot[1], cell.y + 1, spot[2]) or "air") and
-        goTo(spot[1] + 0.5, spot[2] + 0.5, 0.2, 300) then
+  for _, spot in ipairs(nativeSideAccessStances(site.cells,cell,me,"sapling")) do
+    if goTo(spot.x + 0.5, spot.z + 0.5, 0.2, 300) then
       local options,reason=forestry.plantingOptions(sapling,pass)
       if not options then return false,reason,true end
       jobs.intent({kind = "plant sapling", x = cell.x, y = cell.y, z = cell.z})

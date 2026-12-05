@@ -4,6 +4,34 @@ import
   std/[algorithm, options, tables],
   ../[placement_skills, terrain_skills]
 
+type SideAccess* = enum furniture, sapling, recessedRoad
+
+proc sideAccessStances*(target: TerrainCell; actor: Feet; access: SideAccess;
+    observed: proc(cell: TerrainCell): string): seq[TerrainCell] =
+  ## Rank the usable cardinal approaches before movement from the current actor.
+  var offsets = case access
+    of furniture: [(0, 1), (-1, 0), (0, -1), (1, 0)]
+    of sapling: [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    of recessedRoad: [(-1, 0), (1, 0), (0, -1), (0, 1)]
+  let
+    centerOffset = if access == furniture: 0.0 else: 0.5
+    upperStep = if access == recessedRoad: 2 else: 0
+  proc distance(offset: (int, int)): float =
+    let
+      dx = (target.x + offset[0]).float + centerOffset - actor.x
+      dz = (target.z + offset[1]).float + centerOffset - actor.z
+    dx * dx + dz * dz
+  offsets.sort(proc(a, b: (int, int)): int = cmp(distance(a), distance(b)))
+  for (dx, dz) in offsets:
+    let (x, z) = (target.x + dx, target.z + dz)
+    for y in target.y .. target.y + upperStep:
+      let floor = observed((x, y - 1, z))
+      if floor == "" or floor.passableBody or (access == sapling and floor == "farmland"): continue
+      let body = observed((x, y, z))
+      let head = observed((x, y + 1, z))
+      if (body == "" or body.passableBody) and (head == "" or head.passableBody):
+        result.add (x, y, z)
+
 proc canPlaceStructure*(solid: SolidCell; stance: Feet; target: TerrainCell; eyeHeight, reach: float): bool =
   ## Confirm body clearance and a visible support face from the actual stance.
   let feet = [stance.x, stance.y, stance.z]

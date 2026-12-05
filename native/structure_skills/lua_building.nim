@@ -1,7 +1,7 @@
 ## Present typed house plans and observed shell geometry to the placement adapter.
 
 import
-  std/[options, sets, tables],
+  std/[options, sets, strformat, tables],
   ../[lua53, lua_fields, structure_skills, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
@@ -300,6 +300,25 @@ proc luaStructureStances(L: PState): cint {.cdecl.} =
   L.pushRecord(structureStances(L.readBox(1, 2), actor, L.surveyedCell(3), L.toNumber(5), L.toNumber(6)))
   1
 
+proc luaSideAccessStances(L: PState): cint {.cdecl.} =
+  ## Project only the nearby cells needed from the current construction map.
+  let
+    actor = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+    target = L.surveyedCell(2)
+    access = case L.toString(4)
+      of "furniture": SideAccess.furniture
+      of "sapling": SideAccess.sapling
+      of "recessedRoad": SideAccess.recessedRoad
+      else: raise newException(ValueError, "unknown placement approach")
+  proc observed(cell: TerrainCell): string =
+    let key = &"{cell.x},{cell.y},{cell.z}"
+    L.textField(1, key.cstring)
+  var positions: seq[BlockPosition]
+  for (x, y, z) in sideAccessStances(target, actor, access, observed):
+    positions.add BlockPosition(x: x, y: y, z: z)
+  L.pushRecord(positions)
+  1
+
 proc luaWorkstationSites(L: PState): cint {.cdecl.} =
   ## Use the same floor and sight geometry for companion and client placements.
   let feet = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
@@ -338,3 +357,4 @@ proc registerBuilding*(L: PState) =
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)
   L.register("nativeStructureStances", luaStructureStances)
+  L.register("nativeSideAccessStances", luaSideAccessStances)
