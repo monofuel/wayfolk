@@ -1,9 +1,9 @@
 ## Read the saved prerequisite state through the crafting policy boundary.
 
 import
-  std/options,
+  std/[options, tables],
   ../[lua53, lua_fields, lua_values],
-  ./[lua_wire, request_plan]
+  ./[execution, lua_wire, request_plan]
 
 proc pendingQuarry(L: PState): Option[QuarryPreparation] =
   if L.getfield(1, "recipeQuarry") == TTABLE:
@@ -55,8 +55,32 @@ proc luaRetainedRecipeIngredients(L: PState): cint {.cdecl.} =
   L.pushItemMap(retainedRecipeIngredients(L.itemCounts(1), L.itemCounts(2)))
   1
 
+proc readBatchStock(L: PState, index: cint): Table[string, CraftBatchStock] =
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+      result[L.toString(-2)] = CraftBatchStock(ordinary: L.intField(-1, "ordinary"),
+        carried: L.intField(-1, "carried").get(0), retained: L.intField(-1, "retained").get(0))
+    L.pop()
+
+proc luaCraftBatchInputProblem(L: PState): cint {.cdecl.} =
+  let problem = craftBatchInputProblem(L.itemCounts(1), L.readBatchStock(2))
+  if problem.len > 0: L.pushstring(problem) else: L.pushnil()
+  1
+
+proc luaDebitedCraftBatch(L: PState): cint {.cdecl.} =
+  L.pushItemMap(debitedCraftBatch(L.itemCounts(1), L.readBatchStock(2), L.itemCounts(3)))
+  1
+
+proc luaPrefetchCraftSlots(L: PState): cint {.cdecl.} =
+  L.pushinteger(prefetchCraftSlots(L.toInt(1).int, L.itemCounts(2), L.readBatchStock(3), L.itemCounts(4)))
+  1
+
 proc registerRequestPlanning*(L: PState) =
   ## Share recipe decisions while the actor runs observation, travel and crafting.
   L.register("nativeRecipePreparation", luaRecipePreparation)
   L.register("nativeRequestRecipeStep", luaRequestRecipeStep)
   L.register("nativeRetainedRecipeIngredients", luaRetainedRecipeIngredients)
+  L.register("nativeCraftBatchInputProblem", luaCraftBatchInputProblem)
+  L.register("nativeDebitedCraftBatch", luaDebitedCraftBatch)
+  L.register("nativePrefetchCraftSlots", luaPrefetchCraftSlots)

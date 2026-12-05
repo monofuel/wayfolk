@@ -2245,13 +2245,12 @@ end
 -- This estimate can size a batch before fetching. Minecraft decides whether
 -- the actual result fits in the inventory after consuming ingredients.
 function crafting.batchSpaceEstimate(item,plan)
-  local wanted=countItem("^"..item.."$")>0 and 0 or 1
-  for ingredient,n in pairs(plan.use) do
-    local short=storage.reserved(ingredient)+n-countItem("^"..ingredient.."$")
-    if short>0 then wanted=wanted+math.ceil(short/64) end
+  local carried,remainders={},{}
+  for ingredient in pairs(plan.use) do
+    carried[ingredient]={carried=countItem("^"..ingredient.."$"),retained=storage.reserved(ingredient)}
   end
-  for rest in pairs(plan.remainders) do if countItem("^"..rest.."$")==0 then wanted=wanted+1 end end
-  return wanted
+  for rest in pairs(plan.remainders) do remainders[rest]=countItem("^"..rest.."$") end
+  return nativePrefetchCraftSlots(countItem("^"..item.."$"),plan.use,carried,remainders)
 end
 
 function crafting.freeSlots()
@@ -2431,13 +2430,12 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     if have==nil then return false,"cannot verify ordinary crafted output" end
     if have>=target then return true end
     if not ordinaryTarget and not tools.observe() then return false,"carried ingredient metadata is unavailable" end
-    for ingredient,n in pairs(allowance) do
-      local plain=crafting.plainCount(ingredient)
-      if plain==nil then return false,"carried ingredient metadata is unavailable" end
-      if plain<retained(ingredient)+n then return false,"the plain ingredients do not cover the retained supplies" end
-    end
     local before={}
-    for ingredient in pairs(allowance) do before[ingredient]=countItem("^"..ingredient.."$") end
+    for ingredient in pairs(allowance) do
+      before[ingredient]={ordinary=crafting.plainCount(ingredient),retained=retained(ingredient),carried=countItem("^"..ingredient.."$")}
+    end
+    local problem=nativeCraftBatchInputProblem(allowance,before)
+    if problem then return false,problem end
     local result,reason=craftRecipe(plan.recipe,item,allowance)
     if not result then return false,reason end
     local confirmed
@@ -2448,9 +2446,9 @@ function crafting.make(item,target,plan,supplies,reserveInputs,ordinarySources,r
     if not confirmed then
       return false,"crafting "..crafting.label(item).." was not confirmed"
     end
-    for ingredient,count in pairs(before) do
-      allowance[ingredient]=math.max(0,allowance[ingredient]-(count-countItem("^"..ingredient.."$")))
-    end
+    local after={}
+    for ingredient in pairs(allowance) do after[ingredient]=countItem("^"..ingredient.."$") end
+    allowance=nativeDebitedCraftBatch(allowance,before,after)
     if reserveInputs then reserveInputs(allowance) end
     jobs.checkpoint({phase="crafting requested items",item=item})
   end

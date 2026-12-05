@@ -10,6 +10,19 @@ const
   Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & """
 do
+  local alloy={iron_ingot=3,stick=2}
+  local stock={iron_ingot={carried=6,ordinary=4,retained=1},stick={carried=8,ordinary=4,retained=2}}
+  assert(nativeCraftBatchInputProblem(alloy,stock)==nil)
+  local remaining=nativeDebitedCraftBatch(alloy,stock,{iron_ingot=4,stick=10})
+  assert(remaining.iron_ingot==1 and remaining.stick==2)
+  stock.stick.ordinary=nil
+  assert(nativeCraftBatchInputProblem(alloy,stock)=='carried ingredient metadata is unavailable')
+  stock.stick.ordinary=3
+  assert(nativeCraftBatchInputProblem(alloy,stock)=='the plain ingredients do not cover the retained supplies')
+  assert(nativePrefetchCraftSlots(0,{stone=65},{stone={carried=0,retained=0}},{bucket=0})==4)
+  assert(nativePrefetchCraftSlots(1,{stone=65},{stone={carried=2,retained=1}},{bucket=1})==1)
+end
+do
   local slots={{slot=5,item='coal',count=10,custom=false},{slot=6,item='coal',count=30,custom=true}}
   assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=5,count=6,held=4})==slots[1])
   assert(nativeConfirmedWithdrawalSlot(slots,'coal',{slot=5,count=7,held=4})==nil)
