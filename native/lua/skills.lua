@@ -2852,7 +2852,7 @@ end
 -- Yielding: a hotbar slot holding a plain carried `item` stack, swapping the
 -- lowest plain stack up into a free or plain non-tool hotbar slot. Custom
 -- stacks are never selected or displaced.
-local function plainSlot(seen,item,usable)
+function tools.plainSlot(seen,item,usable)
   local source,used=nil,{}
   for _,stack in ipairs(seen.items) do
     used[stack.slot]=stack
@@ -2897,7 +2897,7 @@ function storage.capacityFixtureSlot(pending)
   if not held or held.key~=storage.capacityFixtureKey(pending) or total<(pending.chestTarget or math.huge) then
     return nil,"need an ordinary unreserved chest for the additional storage"
   end
-  return plainSlot(seen,"chest")
+  return tools.plainSlot(seen,"chest")
 end
 
 function storage.finishCapacityFixture(pending)
@@ -2912,7 +2912,7 @@ function storage.placeFixture(site,cell)
   local slot
   if cell.item=="chest" then
     local seen=plainChestInventory()
-    slot=seen and plainSlot(seen,"chest")
+    slot=seen and tools.plainSlot(seen,"chest")
     if not slot then return false end
   end
   local placed=placeFurniture(site,cell.x,cell.y,cell.z,"^"..cell.item.."$",nil,nil,{slot=slot})
@@ -2933,7 +2933,7 @@ function storage.materialPlacement(supply)
   if not supply then return false end
   local seen=inspectInventory()
   if not seen or not seen.items then return false end
-  local slot=plainSlot(seen,supply.item)
+  local slot=tools.plainSlot(seen,supply.item)
   if not slot then return false end
   return {slot=slot,verify=function()
     local fresh=inspectInventory()
@@ -2958,7 +2958,7 @@ local function plainChestSlot(request)
   local seen,reason,total=plainChestInventory()
   if not seen then return nil,reason end
   if total<=request.chestPlainBaseline then return nil,"no additional ordinary chest was acquired" end
-  return plainSlot(seen,"chest")
+  return tools.plainSlot(seen,"chest")
 end
 
 local function fetchRequestedChests(request)
@@ -4406,7 +4406,7 @@ end
 local function pastureHold(r,food)
   local seen,why=inspectInventory()
   if not seen then return false,why end
-  local slot;slot,why=plainSlot(seen,food)
+  local slot;slot,why=tools.plainSlot(seen,food)
   if not slot then return false,why end
   local park
   for i=0,8 do
@@ -4557,7 +4557,7 @@ function pasture.build(r)
         if goTo(s[1]+.5,s[2]+.5,.2,600,nil,p.y) then
           local site=Site.new()
           if site:scan(c.x-2,c.y-1,c.z-2,c.x+2,c.y+2,c.z+2) then
-            local seen=inspectInventory();local slot=seen and plainSlot(seen,c.item)
+            local seen=inspectInventory();local slot=seen and tools.plainSlot(seen,c.item)
             if not slot then return false,'need an ordinary unreserved pasture fixture' end
             if not tools.observe() then return false,'cannot verify the ordinary pasture fixture before placement' end
             local before=crafting.plainCount(c.item)
@@ -4847,172 +4847,4 @@ function pasture.run(r)
   r.pasture.complete=true;pastureSave(r)
   local registry=settlement.get();registry.buildings[r.buildingId].state='complete';memory.set('settlement',registry)
   return true
-end
-
--- A requested new frame uses only observed empty land and ordinary supplies.
--- Existing portals/structures are never adopted, mined or relit by this job.
-portal={}
-local function portalOrder(id)
-  for _,r in ipairs(memory.get('requests') or {}) do if r.id==id and r.kind=='portal' then return r end end
-end
-local portalAir,portalCover,portalGround=nativePortalAir,nativePortalCover,nativePortalGround
-function portal.plan(r)
-  if r.portal then return true end
-  local a=r.target
-  local sites=r.exact and {{x=math.floor(a.x),y=math.floor(a.y)-1,z=math.floor(a.z)}} or
-    settlement.levelSites(math.floor(a.x),math.floor(a.z),math.floor(a.y)-1,portalCover,portalGround,8,
-      {x0=-2,x1=5,z0=-3,z1=3,origin=a,range=48})
-  for _,s in ipairs(sites) do
-    local area=nativePortalFootprint(s)
-    if not settlement.protected(area) then
-      local map=Site.new()
-      local p=map:scan(area.x0,area.y0,area.z0,area.x1,area.y1,area.z1) and nativePortalPlan(s,map.cells)
-      if p then
-        r.portal=p;r.materials={};r.buildingId='portal_'..r.id
-        local registry=settlement.get()
-        registry.buildings[r.buildingId]={id=r.buildingId,purpose='shared Nether portal',state='planned',
-          footprint=area,entrance={x=p.x+1,y=p.y,z=p.z-2},portalRequest=r.id}
-        memory.set('settlement',registry);portal.save(r);return true
-      end
-    end
-    coroutine.yield()
-  end
-  return false,'need an observed clear, supported portal site with room on both sides, away from crops, roads and existing builds'
-end
-function portal.resolvePlacement(pending)
-  local r=portalOrder(pending.id)
-  local c=r and r.portal and r.portal.cells[pending.index]
-  if not c then return false,'the portal placement has no matching accepted request' end
-  if c.placed then jobs.intent(nil);return true end
-  local v,why=inspectBlock(c.x,c.y,c.z)
-  local now=tools.observe() and crafting.plainCount('obsidian')
-  if not v or now==nil then return false,why or 'portal placement observation unavailable' end
-  local placed=nativePortalPlacement(v.block,pending.before,now)
-  if placed then
-    c.placed=true;r.materials.obsidian.used=r.materials.obsidian.used+1
-    portal.save(r);jobs.intent(nil);return true
-  end
-  if placed==false then jobs.intent(nil);return true end
-  return false,'the portal placement changed before confirmation; retaining its receipt without placing another block'
-end
-jobs.registerTransfer('portal_material',function(receipt,moved)
-  local r=assert(portalOrder(receipt.payload.id),'missing portal material request')
-  assert(receipt.direction=='withdraw','unexpected portal material direction')
-  local m=assert(r.materials[receipt.item],'unexpected portal material')
-  m.fetched=receipt.payload.fetched+moved;portal.save(r)
-end)
-function portal.verify(r)
-  local p=r.portal
-  for _,c in ipairs(p.cells) do
-    local v=inspectBlock(c.x,c.y,c.z)
-    if not c.placed or not v or v.block~='obsidian' then return false,'the confirmed portal frame changed; preserving the site instead of rebuilding an edit' end
-  end
-  for x=1,2 do for y=1,3 do
-    local v=inspectBlock(p.x+x,p.y+y,p.z)
-    if not v or v.block~='nether_portal' then return false,'the portal is not confirmed lit' end
-  end end
-  return true
-end
-function portal.build(r)
-  local p=r.portal
-  if settlement.protected(p.footprint,r.buildingId) then return false,'the portal site now overlaps protected work' end
-  for i,c in ipairs(p.cells) do
-    local v,why=inspectBlock(c.x,c.y,c.z)
-    if not v then return false,why or 'cannot inspect the portal frame cell' end
-    if c.placed then
-      if v.block~='obsidian' then return false,'a confirmed portal block changed; preserving the edit' end
-    else
-      if type(v.block)~='string' or not portalCover(v.block) then return false,'the portal site became occupied before placement' end
-      local m=r.materials.obsidian
-      if not tools.observe() or (crafting.plainCount('obsidian') or 0)<m.baseline+1 then return false,'need more ordinary unreserved obsidian' end
-      local placed=false
-      for _,dz in ipairs({-1.5,2.5}) do
-        if goTo(c.x+.5,p.z+dz,.15,600,nil,p.y) then
-          local pillar,can={},true
-          local height=math.max(0,c.y-p.y-1)
-          if height>0 then
-            for y=p.y,p.y+height+2 do
-              local v=inspectBlock(math.floor(me.x),y,math.floor(me.z))
-              if not v or type(v.block)~='string' or not portalCover(v.block) then can=false;break end
-            end
-          end
-          if can then for h=1,height do
-            local seen=inspectInventory();local slot=seen and plainSlot(seen,'dirt')
-            if not slot then can=false;break end
-            local x,y,z=pillarStep('^dirt$',slot)
-            if not x then can=false;break end
-            pillar[x..','..y..','..z]=true
-          end end
-          local map=Site.new()
-          if can and map:scan(c.x-2,c.y-1,c.z-2,c.x+2,c.y+2,c.z+2) then
-            local seen=inspectInventory();local slot=seen and plainSlot(seen,'obsidian')
-            if not slot or not tools.observe() then return false,'cannot select ordinary portal material safely' end
-            local pending={kind='portal placement',id=r.id,index=i,before=crafting.plainCount('obsidian')}
-            jobs.intent(pending)
-            placeAt(map,c.x,c.y,c.z,'^obsidian$',{slot=slot,crouch=false})
-            local ok;ok,why=portal.resolvePlacement(pending)
-            sneak(false)
-            if not ok then return false,why end
-            r=portalOrder(r.id);p=r.portal;c=p.cells[i]
-            if c.placed then placed=true end
-          end
-          if not pillarDown(pillar) then return false,'the owned portal scaffold still needs recovery' end
-          if height>0 then collectDrops(3) end
-          if placed then break end
-        end
-      end
-      if not placed then return false,'cannot reach a safe visible face for the portal frame' end
-    end
-    jobs.checkpoint({phase='building the requested portal frame',cell=i})
-  end
-  p.framed=true;portal.save(r);return true
-end
-portal.usableIgnition=nativePortalIgnitionTool
-function portal.light(r)
-  if portal.verify(r) then r.portal.lit=true;portal.save(r);return true end
-  local p=r.portal
-  for x=1,2 do for y=1,3 do
-    local v=inspectBlock(p.x+x,p.y+y,p.z)
-    if not v or type(v.block)~='string' or not portalAir(v.block) then return false,'the portal opening changed; leaving it untouched' end
-  end end
-  if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
-  if not goTo(p.x+1.5,p.z-1.5,.15,600,nil,p.y) then return false,'cannot reach the safe portal approach' end
-  local deadline,lit,why
-  for _=1,2 do
-    local seen=inspectInventory()
-    local slot=seen and plainSlot(seen,'flint_and_steel',portal.usableIgnition)
-    seen=slot and inspectInventory()
-    local ignition=seen and nativePortalIgnitionSlot(seen.items,slot)
-    if not ignition then return false,'need a usable ordinary ignition tool' end
-    jobs.checkpoint({phase='lighting the requested portal'})
-    deadline=deadline or tick+40
-    if tick>=deadline or not waitUntil(function()
-      lookAt(p.x+1.5,p.y+.99,p.z+.5)
-      return lookingAt(p.x+1,p.y,p.z) and me.look.face==1
-    end,deadline-tick) then return false,'cannot see the portal bottom frame safely' end
-    if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
-    lit,why=interactBlock('ignitePortal',p.x+1,p.y,p.z,ignition)
-    if lit then break end
-    if why~='the ordinary ignition tool changed' then return false,why end
-  end
-  if not lit then return false,why end
-  local ok,why=portal.verify(r)
-  if not ok then return false,why end
-  p.lit=true;portal.save(r);return true
-end
-function portal.run(r)
-  jobs.plan({portal=true})
-  local scene,why=inspectSurvival()
-  if not scene or scene.dimension~='minecraft:overworld' then return false,why or 'portal construction needs the known Overworld worksite' end
-  local ok;ok,why=jobs.resolveTransfer();if not ok then return false,why end
-  ok,why=portal.plan(r);if not ok then return false,why end
-  r=portalOrder(r.id)
-  local notice
-  ok,why,notice=portal.prepare(r);if not ok then return false,why,notice end
-  r=portalOrder(r.id)
-  ok,why=portal.build(r);if not ok then return false,why end
-  r=portalOrder(r.id)
-  ok,why=portal.light(r);if not ok then return false,why end
-  if not goTo(r.portal.x+1.5,r.portal.z-1.5,.15,600,nil,r.portal.y) then return false,'the lit portal still needs a verified safe approach' end
-  return portal.verify(portalOrder(r.id))
 end

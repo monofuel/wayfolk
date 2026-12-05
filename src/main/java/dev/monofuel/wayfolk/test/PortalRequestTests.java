@@ -23,13 +23,19 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_portal_request")
 @PrefixGameTestTemplate(false)
 public class PortalRequestTests {
+    private enum IgnitionChallenge { NONE, SLOT, FRAME }
+
     @GameTest(template="empty16",timeoutTicks=12000)
     public static void ordinaryPrivateRequestBuildsLightsAndRetainsPortalAcrossReload(GameTestHelper h) {
         run(h,false);
     }
     @GameTest(template="empty16",timeoutTicks=12000,batch="portal_ignition_slot")
     public static void rechecksTheOrdinaryIgnitionToolAfterItsSlotChanges(GameTestHelper h) {
-        run(h,false,false,false,false,false,false,false,true);
+        run(h,false,false,false,false,false,false,false,IgnitionChallenge.SLOT);
+    }
+    @GameTest(template="empty16",timeoutTicks=12000,batch="portal_ignition_frame")
+    public static void leavesTheApertureUnlitAfterAnAcceptedFrameCornerChanges(GameTestHelper h) {
+        run(h,false,false,false,false,false,false,false,IgnitionChallenge.FRAME);
     }
     static void snowCover(GameTestHelper h) {
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) h.setBlock(x,1,z,Blocks.SNOW);
@@ -57,9 +63,10 @@ public class PortalRequestTests {
         run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,false);
     }
     private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked) {
-        run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,restocked,false);
+        run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,restocked,IgnitionChallenge.NONE);
     }
-    private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked,boolean swapIgnition) {
+    private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked,IgnitionChallenge challenge) {
+        boolean swapIgnition = challenge == IgnitionChallenge.SLOT;
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
@@ -131,7 +138,7 @@ public class PortalRequestTests {
                 end
                 """;
         }
-        if (swapIgnition) {
+        if (challenge != IgnitionChallenge.NONE) {
             policy += """
                 local checkpoint=jobs.checkpoint
                 jobs.checkpoint=function(progress)
@@ -168,6 +175,7 @@ public class PortalRequestTests {
             folk.getInventory().setItem(9,new ItemStack(Items.STICK,4));folk.getInventory().setItem(10,personalSticks.copy());
         }
         boolean[] toolMid={false},inputMid={false};
+        boolean[] cornerChanged={false};
         int[] swappedSlot={-1};
         int initialGeneration=ReloadCoordinator.generation();
         boolean[] sent={false},mid={false},last={false},miningMid={false},entered={false},tripMid={false};int[] generation={0};
@@ -198,6 +206,20 @@ public class PortalRequestTests {
         else h.runAfterDelay(3,dispatch);
         h.onEachTick(()->{
             if(!sent[0]) return;
+            if (challenge == IgnitionChallenge.FRAME &&
+                    "true".equals(WayfolkTests.lua(name,"return memory.get('fixture_ignition_window')==true"))) {
+                if (!cornerChanged[0]) {
+                    h.assertTrue(h.getBlockState(target).is(Blocks.OBSIDIAN),"accepted corner was never placed");
+                    h.setBlock(target,Blocks.GOLD_BLOCK);
+                    cornerChanged[0]=true;
+                }
+                h.assertTrue(h.getBlockState(target).is(Blocks.GOLD_BLOCK),"ignition overwrote the changed corner");
+                for (int x=1;x<=2;x++) for (int y=1;y<=3;y++)
+                    h.assertTrue(h.getBlockState(target.offset(x,y,0)).isAir(),"the portal lit after an accepted frame corner changed");
+                h.assertTrue(folk.getInventory().items.stream().anyMatch(stack ->
+                    stack.is(Items.FLINT_AND_STEEL) && !stack.hasCustomHoverName() && stack.getDamageValue()==0),
+                    "the changed frame used the original ignition tool");
+            }
             if (swapIgnition && swappedSlot[0] < 0 &&
                     "true".equals(WayfolkTests.lua(name,"return memory.get('fixture_ignition_window')==true"))) {
                 var inventory=folk.getInventory();
@@ -221,6 +243,23 @@ public class PortalRequestTests {
             if(mineTool&&!inputMid[0]&&"true".equals(WayfolkTests.lua(name,"local w=memory.get('requests')[2].toolPreparation;local a=w and w.toolAcquisition;return a and (a.step.harvested or 0)>=1 and not a.returned or false"))) {ReloadCoordinator.request("lua");inputMid[0]=true;}
             if(craftDiamond&&!toolMid[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {ReloadCoordinator.request("lua");toolMid[0]=true;}
             String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
+            if (challenge == IgnitionChallenge.FRAME && cornerChanged[0] && status.equals("blocked")) {
+                String savedFrame = "local r=memory.get('requests')[2];local other=memory.get('requests')[1];"
+                    +"return r.id==35 and r.recipient=='"+owner+"' and r.portal.framed and not r.portal.lit "
+                    +"and r.materials.obsidian.used==14 and other.retryClock==memory.get('portal_other_clock') "
+                    +"and other.outputs[1].ingredientReserve.obsidian==2";
+                h.assertTrue("true".equals(WayfolkTests.lua(name,savedFrame)),"the changed frame lost the original construction or other request");
+                h.assertTrue(WayfolkTests.lua(name,"return memory.get('requests')[2].error").contains("frame changed"),
+                    "the blocked request did not explain the changed frame");
+                if (!last[0]) {
+                    h.getLevel().getServer().saveEverything(true,false,true);
+                    generation[0]=ReloadCoordinator.generation();
+                    ReloadCoordinator.request("native");
+                    last[0]=true;
+                } else if (ReloadCoordinator.generation()>generation[0]
+                    && ReloadCoordinator.status().get("phase").getAsString().equals("committed")) h.succeed();
+                return;
+            }
             if(status.equals("blocked")||status.equals("rejected")||status.equals("unsupported")) {
                 String stockResult=restocked ? "; ordinary obsidian remaining="+stock.getItem(0).getCount() : "";
                 h.fail("normal portal request blocked: "+WayfolkTests.lua(name,"return memory.get('requests')[2].error or ''")+stockResult);

@@ -1,7 +1,7 @@
 ## Pass observed portal volumes and saved frame coordinates to the shared skill.
 
 import
-  std/options,
+  std/[options, sets],
   ../[crafting_skills, lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
   ./portals
@@ -14,11 +14,6 @@ proc readFrame(L: PState, index: cint): PortalFrame =
   ## Read the verified aperture position and its horizontal axis.
   let (x, y, z) = L.portalCell(index)
   PortalFrame(x: x, y: y, z: z, axis: L.textField(index, "axis"))
-
-proc luaPortalAir(L: PState): cint {.cdecl.} =
-  ## Check whether the observed opening cell is empty.
-  L.pushbool(portalAir(L.toString(1)))
-  1
 
 proc luaPortalCover(L: PState): cint {.cdecl.} =
   ## Check whether observed cover can be cleared for a new frame.
@@ -38,6 +33,40 @@ proc luaPortalFootprint(L: PState): cint {.cdecl.} =
 proc luaPortalPlan(L: PState): cint {.cdecl.} =
   ## Approve a frame only from a successfully scanned site.
   L.pushRecord(portalPlan(L.portalCell(1), L.readSparseCells(2)))
+  1
+
+proc luaPortalConstruction(L: PState): cint {.cdecl.} =
+  ## Describe the exact construction survey and ignition approach.
+  L.pushRecord(portalConstruction(L.portalCell(1)))
+  1
+
+proc luaCheckPortalConstruction(L: PState): cint {.cdecl.} =
+  ## Compare the saved placement receipts with a fresh, complete sparse survey.
+  let kind = L.getfield(1, "cells")
+  var placed: HashSet[TerrainCell]
+  if kind == TTABLE:
+    let cells = L.absIndex(-1)
+    var index = 1
+    while L.geti(cells, index) == TTABLE:
+      let point = L.absIndex(-1)
+      if L.boolField(point, "placed"): placed.incl L.portalCell(point)
+      L.pop()
+      inc index
+    L.pop()
+  L.pop()
+  L.pushRecord(checkPortalConstruction(L.portalCell(1), placed, L.readSparseCells(2)))
+  1
+
+proc luaPortalFrameCellIssue(L: PState): cint {.cdecl.} =
+  ## Pass the placement receipt and live block to the frame skill.
+  let issue = portalFrameCellIssue(L.toBool(1), L.toString(2))
+  if issue == "": L.pushnil()
+  else: L.pushstring(issue)
+  1
+
+proc luaPortalFrameStep(L: PState): cint {.cdecl.} =
+  ## Supply both approach poses and required lift to the actor.
+  L.pushRecord(portalFrameStep(L.portalCell(1), L.portalCell(2)))
   1
 
 proc luaPortalPlacement(L: PState): cint {.cdecl.} =
@@ -115,11 +144,14 @@ proc luaPortalExits(L: PState): cint {.cdecl.} =
 
 proc registerPortals*(L: PState) =
   ## Expose portal decisions without performing movement or world mutations.
-  L.register("nativePortalAir", luaPortalAir)
   L.register("nativePortalCover", luaPortalCover)
   L.register("nativePortalGround", luaPortalGround)
   L.register("nativePortalFootprint", luaPortalFootprint)
   L.register("nativePortalPlan", luaPortalPlan)
+  L.register("nativePortalConstruction", luaPortalConstruction)
+  L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)
+  L.register("nativePortalFrameCellIssue", luaPortalFrameCellIssue)
+  L.register("nativePortalFrameStep", luaPortalFrameStep)
   L.register("nativePortalPlacement", luaPortalPlacement)
   L.register("nativePortalIgnitionTool", luaPortalIgnitionTool)
   L.register("nativePortalIgnitionSlot", luaPortalIgnitionSlot)

@@ -28,6 +28,53 @@ type
   PortalIgnition* = object
     ignitionSlot*, toolDamage*, toolMaxDamage*: int
 
+  PortalPose* = object
+    x*, y*, z*: float64
+
+  PortalConstruction* = object
+    bounds*: PortalFootprint
+    frame*: seq[PortalPoint]
+    approach*, aim*: PortalPose
+    ignition*: PortalPoint
+
+  PortalConstructionCheck* = object
+    lit*: bool
+    issue*: string
+
+  PortalFrameStep* = object
+    approaches*: seq[PortalPose]
+    lift*: int
+
+proc portalPoint(frame: PortalFrame, u, v: int): TerrainCell =
+  ## Convert an aperture-relative coordinate into an actual world position.
+  if frame.axis == "x": (frame.x + u, frame.y + v, frame.z)
+  else: (frame.x, frame.y + v, frame.z + u)
+
+iterator aperture(frame: PortalFrame): TerrainCell =
+  ## The opening is exactly two blocks wide and three tall on either axis.
+  for u in 0..1:
+    for v in 0..2:
+      yield frame.portalPoint(u, v)
+
+proc constructionOpening(bottom: TerrainCell): PortalFrame =
+  ## New structures keep the original X-axis orientation and bottom-left origin.
+  PortalFrame(x: bottom.x + 1, y: bottom.y + 1, z: bottom.z, axis: "x")
+
+proc portalConstruction*(bottom: TerrainCell): PortalConstruction =
+  ## Derive the confirmed frame, exact survey, approach, and ignition ray together.
+  let frame = bottom.constructionOpening
+  result.bounds = PortalFootprint(x0: bottom.x, y0: bottom.y, z0: bottom.z,
+    x1: bottom.x + 3, y1: bottom.y + 4, z1: bottom.z)
+  for v in -1..3:
+    for u in -1..2:
+      if v in [-1, 3] or u in [-1, 2]:
+        let (x, y, z) = frame.portalPoint(u, v)
+        result.frame.add PortalPoint(x: x, y: y, z: z)
+  let (x, y, z) = frame.portalPoint(0, -1)
+  result.ignition = PortalPoint(x: x, y: y, z: z)
+  result.approach = PortalPose(x: x.float64 + 0.5, y: y.float64, z: z.float64 - 1.5)
+  result.aim = PortalPose(x: x.float64 + 0.5, y: y.float64 + 0.99, z: z.float64 + 0.5)
+
 proc portalIgnitionTool*(item: string, custom: Option[bool], damage, maximum: int): bool =
   ## Keep the ordinary observed working tool distinct from named or last-use copies.
   item == "flint_and_steel" and custom == some(false) and damage >= 0 and maximum - damage >= 2
@@ -36,9 +83,39 @@ proc portalAir*(name: string): bool =
   ## Recognize the ordinary empty block states in a portal opening.
   name in ["", "air", "cave_air", "void_air"]
 
+proc checkPortalConstruction*(bottom: TerrainCell, placed: HashSet[TerrainCell],
+    observed: Table[TerrainCell, string]): PortalConstructionCheck =
+  ## Require every recorded construction debit and classify the latest visible opening.
+  for point in bottom.portalConstruction.frame:
+    let cell = (point.x, point.y, point.z)
+    if cell notin placed or observed.getOrDefault(cell) != "obsidian":
+      result.issue = "the confirmed portal frame changed; preserving the site instead of rebuilding an edit"
+      return
+  var air, lit = 0
+  for cell in bottom.constructionOpening.aperture:
+    let name = observed.getOrDefault(cell)
+    if name.portalAir: inc air
+    elif name == "nether_portal": inc lit
+  result.lit = lit == 6
+  if not result.lit and air != 6:
+    result.issue = "the portal opening changed; leaving it untouched"
+
 proc portalCover*(name: string): bool =
   ## Restrict site clearing to air and the existing removable thin vegetation.
   name.portalAir or name.replaceableSite
+
+proc portalFrameCellIssue*(placed: bool, name: string): string =
+  ## Respect confirmed edits and only propose placing in actual removable cover.
+  if placed and name != "obsidian": return "a confirmed portal block changed; preserving the edit"
+  if not placed and (name == "" or not name.portalCover):
+    return "the portal site became occupied before placement"
+
+proc portalFrameStep*(bottom, cell: TerrainCell): PortalFrameStep =
+  ## Approach the same visible frame cell from both sides, with the minimum lift.
+  for offset in [-1.5, 2.5]:
+    result.approaches.add PortalPose(x: cell.x.float64 + 0.5, y: bottom.y.float64,
+      z: bottom.z.float64 + offset)
+  result.lift = max(0, cell.y - bottom.y - 1)
 
 proc portalGround*(name: string): bool =
   ## Recognize the supported, non-falling terrain of an ordinary new site.
@@ -58,10 +135,8 @@ proc portalPlan*(site: TerrainCell, observed: Table[TerrainCell, string]): Optio
       for y in site.y + 1..footprint.y1:
         if not observed.getOrDefault((x, y, z)).portalCover: return
   var plan = PortalPlan(x: site.x, y: site.y + 1, z: site.z, footprint: footprint)
-  for y in 0..4:
-    for x in 0..3:
-      if y in [0, 4] or x in [0, 3]:
-        plan.cells.add BlueprintCell(x: plan.x + x, y: plan.y + y, z: plan.z, item: "obsidian")
+  for point in portalConstruction((plan.x, plan.y, plan.z)).frame:
+    plan.cells.add BlueprintCell(x: point.x, y: point.y, z: point.z, item: "obsidian")
   some(plan)
 
 proc portalPlacement*(observed: string, before, carried: int64): WorkstationPlacement =
@@ -69,23 +144,17 @@ proc portalPlacement*(observed: string, before, carried: int64): WorkstationPlac
   let blockName = if observed.len > 0 and observed.portalCover: "air" else: observed
   workstationPlacement("obsidian", blockName, before, carried)
 
-proc portalPoint(frame: PortalFrame, u, v: int): TerrainCell =
-  ## Convert an aperture-relative coordinate into an actual world position.
-  if frame.axis == "x": (frame.x + u, frame.y + v, frame.z)
-  else: (frame.x, frame.y + v, frame.z + u)
-
 proc insidePortal*(frame: PortalFrame, at: TerrainCell): bool =
   ## Restrict a portal touch to its own two-by-three opening.
-  for u in 0..1:
-    for v in 0..2:
-      if frame.portalPoint(u, v) == at: return true
+  for cell in frame.aperture:
+    if cell == at: return true
 
 proc portalFrameIssue*(frame: PortalFrame, observed: Table[TerrainCell, string]): string =
   ## Verify the lit opening and its actual base, roof and side columns.
+  for cell in frame.aperture:
+    if observed.getOrDefault(cell) != "nether_portal":
+      return "the observed portal is no longer lit"
   for u in 0..1:
-    for v in 0..2:
-      if observed.getOrDefault(frame.portalPoint(u, v)) != "nether_portal":
-        return "the observed portal is no longer lit"
     for v in [-1, 3]:
       if observed.getOrDefault(frame.portalPoint(u, v)) != "obsidian":
         return "the observed portal frame changed"

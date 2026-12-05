@@ -4,6 +4,7 @@ import
   std/[options, strutils],
   jsony,
   ../[lua53, lua_values, wire_fields],
+  ../structure_skills/portals,
   query_payloads
 
 type
@@ -35,6 +36,7 @@ type
     of sign: lines: seq[string]
     of ignitePortal:
       ignitionSlot, toolDamage, toolMaxDamage: int64
+      frame: seq[PortalPoint]
     of openDoor, harvest, inspect: discard
 
   PendingMotion = object
@@ -161,6 +163,15 @@ proc readInteraction*(L: PState): BlockInteraction =
     result.ignitionSlot = L.requiredInt(1, "ignitionSlot")
     result.toolDamage = L.requiredInt(1, "toolDamage")
     result.toolMaxDamage = L.requiredInt(1, "toolMaxDamage")
+    if L.getfield(1, "frame") != TTABLE: raise newException(ValueError, "ignition requires the recorded frame")
+    let frame = L.absIndex(-1)
+    if L.arrayLength(frame) != 14: raise newException(ValueError, "ignition requires fourteen frame cells")
+    for i in 1..14:
+      if L.geti(frame, i) != TTABLE: raise newException(ValueError, "expected a frame cell")
+      let point = L.absIndex(-1)
+      result.frame.add PortalPoint(x: L.requiredInt(point, "x").int, y: L.requiredInt(point, "y").int,
+        z: L.requiredInt(point, "z").int)
+      L.pop()
   of openDoor, harvest, inspect: discard
 
 proc isExactTransfer*(action: BlockInteraction): bool =

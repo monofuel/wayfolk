@@ -329,6 +329,35 @@ do
   assert(ignition.ignitionSlot==4 and ignition.toolDamage==3 and ignition.toolMaxDamage==64)
   assert(nativePortalIgnitionSlot({ordinary,named,worn},2)==nil)
   assert(not nativePortalIgnitionTool(worn) and not nativePortalIgnitionTool(named))
+  local plan={x=1,y=64,z=1,cells={}}
+  local work=nativePortalConstruction(plan)
+  local seen={}
+  for x=1,4 do for y=64,68 do
+    if x==1 or x==4 or y==64 or y==68 then
+      table.insert(plan.cells,{x=x,y=y,z=1,placed=true})
+      seen[x..','..y..',1']='obsidian'
+    end
+  end end
+  assert(#work.frame==14 and work.bounds.x1==4 and work.bounds.y1==68 and work.bounds.z1==1)
+  assert(work.ignition.x==2 and work.ignition.y==64 and work.ignition.z==1)
+  local step=nativePortalFrameStep(plan,{x=4,y=68,z=1})
+  assert(step.lift==3 and #step.approaches==2 and step.approaches[1].x==4.5)
+  assert(step.approaches[1].y==64 and step.approaches[1].z==-.5 and step.approaches[2].z==3.5)
+  assert(nativePortalFrameCellIssue(false,'air')==nil and nativePortalFrameCellIssue(false,'water')~=nil)
+  local check=nativeCheckPortalConstruction(plan,seen)
+  assert(not check.lit and check.issue=='')
+  plan.cells[1].placed=false
+  assert(nativeCheckPortalConstruction(plan,seen).issue:find('frame changed'))
+  plan.cells[1].placed=true
+  seen['1,64,1']='gold_block'
+  assert(nativeCheckPortalConstruction(plan,seen).issue:find('frame changed'))
+  seen['1,64,1']='obsidian'
+  seen['2,65,1']='water'
+  assert(nativeCheckPortalConstruction(plan,seen).issue:find('opening changed'))
+  for x=2,3 do for y=65,67 do seen[x..','..y..',1']='nether_portal' end end
+  assert(nativeCheckPortalConstruction(plan,seen).lit)
+  assert(nativeInsidePortal({x=9,y=70,z=3,axis='z'},9,72,4))
+  assert(not nativeInsidePortal({x=9,y=70,z=3,axis='z'},10,72,3))
 end
 assert(chooseHomesteadChore({wood=true, smelt_metals=false, wait=true}) == 'wood')
 assert(chooseHomesteadChore({roads=true, wait=true}) == 'roads')
@@ -770,6 +799,7 @@ proc worldActionWire() =
   let vm = newstate()
   defer: vm.close()
   vm.openSandbox()
+  vm.registerGameSkills()
   vm.registerQueries()
   let result = vm.eval("""
     local plan = {operation='next-trade',previous_operation='',id=52,
@@ -789,7 +819,8 @@ proc worldActionWire() =
     query.interact({action='sign',x=5,y=64,z=4,lines={'Ores','','and Metals',''}})
     query.interact({action='inspect',x=1,y=64,z=1})
     query.interact({action='harvest',x=2,y=64,z=1})
-    query.interact({action='ignitePortal',x=2,y=64,z=1,ignitionSlot=4,toolDamage=3,toolMaxDamage=64})
+    query.interact({action='ignitePortal',x=2,y=64,z=1,ignitionSlot=4,toolDamage=3,toolMaxDamage=64,
+      frame=nativePortalConstruction({x=1,y=64,z=1}).frame})
     return 'passed'
     """)
   doAssert result == "passed", result
@@ -808,6 +839,11 @@ proc worldActionWire() =
   doAssert held.kind == "useHeld" and parseJson(held.name) == %*{"slot":0,"item":"bread"}
   let release = takeQuery()
   doAssert release.kind == "useHeld" and parseJson(release.name) == %*{"release":true}
+  var frame = newJArray()
+  for y in 64..68:
+    for x in 1..4:
+      if x in [1,4] or y in [64,68]:
+        frame.add %*{"x":x,"y":y,"z":1}
   for expected in [
       %*{"action":"setGate","x":4,"y":64,"z":4,"block":"oak_fence_gate","open":true,
         "closedPeers":[{"x":5,"y":64,"z":4,"block":"birch_fence_gate"}]},
@@ -816,7 +852,7 @@ proc worldActionWire() =
       %*{"action":"sign","x":5,"y":64,"z":4,"lines":["Ores","","and Metals",""]},
       %*{"action":"inspect","x":1,"y":64,"z":1},
       %*{"action":"harvest","x":2,"y":64,"z":1},
-      %*{"action":"ignitePortal","x":2,"y":64,"z":1,"ignitionSlot":4,"toolDamage":3,"toolMaxDamage":64}]:
+      %*{"action":"ignitePortal","x":2,"y":64,"z":1,"ignitionSlot":4,"toolDamage":3,"toolMaxDamage":64,"frame":frame}]:
     let query = takeQuery()
     doAssert query.kind == "interact" and parseJson(query.name) == expected
   doAssert vm.eval("query.useHeld({slot=0.5,item='bread'})").contains("expected an integer field")
