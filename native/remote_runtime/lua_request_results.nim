@@ -47,6 +47,25 @@ proc luaRemoteRequestResult(L: PState): cint {.cdecl.} =
   L.pushRecord(remoteRequestResult(goal, L.requestProgress(goal), L.toBool(4)))
   1
 
+proc luaRemoteMiningRequest(L: PState): cint {.cdecl.} =
+  L.pushRecord(remoteMiningRequest(L.textField(1, "item"), L.intField(1, "count").get(0),
+    L.toBool(2), L.toString(3), L.optionalTextField(1, "destination")))
+  1
+
+proc optionalNumber(L: PState, row: cint, name: cstring): Option[float] =
+  if L.getfield(row, name) == TNUMBER: result = some(L.toNumber(-1))
+  L.pop()
+
+proc luaRemoteRetryWait(L: PState): cint {.cdecl.} =
+  let
+    skill = parseEnum[RemoteSkill](L.textField(1, "skill"))
+    request = RemoteRequestRetry(status: L.textField(2, "status"), reason: L.textField(2, "error"),
+      at: L.optionalNumber(2, "retryAt"), noProgress: L.optionalNumber(2, "noProgress"))
+  L.pushRecord(remoteRetryWait(skill, request, L.toNumber(3), L.toNumber(4)))
+  1
+
 proc registerRemoteRequestResults*(L: PState) =
   ## Use one saved-work projection for ordinary and interrupted remote outcomes.
   L.register("nativeRemoteRequestResult", luaRemoteRequestResult)
+  L.register("nativeRemoteMiningRequest", luaRemoteMiningRequest)
+  L.register("nativeRemoteRetryWait", luaRemoteRetryWait)

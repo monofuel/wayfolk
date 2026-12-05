@@ -81,6 +81,18 @@ suite "Wayfolk remote Lua":
     lua.registerRemoteRuntime()
     require lua.compile("""
       local mine={skill='mine',item='raw_iron',count=2,destination='Blue Crate'}
+      local intake=nativeRemoteMiningRequest(mine,true,'explicit coordinates')
+      assert(intake.kind=='mine_ore' and intake.unit=='items' and intake.family=='iron' and intake.count==2)
+      assert(not intake.autoDiscover and intake.requestedDestination=='Blue Crate' and intake.locationSource=='explicit coordinates')
+      assert(intake.minedBlocks==0 and next(intake.yield)==nil and next(intake.stored)==nil)
+      assert(nativeRemoteMiningRequest(mine,false,nil).autoDiscover)
+      assert(nativeRemoteMiningRequest({item='iron_ore',count=2},false,nil)==nil)
+      local retry={status='blocked',error='bounded resource work segment ended',noProgress=0,retryAt=100}
+      assert(nativeRemoteRetryWait(mine,retry,101,90)==10)
+      assert(nativeRemoteRetryWait(mine,retry,100,90)==nil)
+      assert(nativeRemoteRetryWait(mine,retry,101,100)==1)
+      retry.noProgress=1
+      assert(nativeRemoteRetryWait(mine,retry,101,90)==nil)
       local mined={status='done',yield={raw_iron=3},stored={raw_iron=1}}
       local partial=nativeRemoteRequestResult(mine,mined,'Ores & Metals',true)
       assert(partial.skill=='mine' and partial.item=='raw_iron' and partial.count==1)
@@ -102,12 +114,17 @@ suite "Wayfolk remote Lua":
       job.outputs[1].delivered=2
       assert(nativeRemoteRequestResult(craft,job,'inbox',false).ok)
       assert(not nativeRemoteRequestResult(craft,nil,'inbox',true).ok)
+      craft.destination=nil
+      assert(nativeRemoteRequestResult(craft,job,nil,false).destination=='tools')
 
       local tree={skill='gather_wood',item='spruce_log',count=4}
       local timber=nativeRemoteRequestResult(tree,{status='done',wood={stored={spruce_log=4,oak_log=2}}},'wood',false)
       assert(timber.skill=='gather_wood' and timber.count==4 and timber.ok and timber.destination=='wood')
 
       local structure={skill='build_structure',shape='wall',material='cobblestone'}
+      retry.error='some cobblestone is ready at the building site; more exposed stone is still needed'
+      assert(nativeRemoteRetryWait(structure,retry,101,96)==4)
+      assert(nativeRemoteRetryWait(mine,retry,101,96)==nil)
       local rows={status='blocked',error='no safe approach',structurePlan={placed=1,cells={{},{}}}}
       local wall=nativeRemoteRequestResult(structure,rows,nil,true)
       assert(wall.skill=='build_structure' and wall.shape=='wall' and wall.material=='cobblestone')

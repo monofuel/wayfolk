@@ -588,7 +588,7 @@ function remoteRuntime(runRequest, loadRequest)
     end
     runRequest({id=batch.request})
     local request = assert(loadRequest(batch.request))
-    return nativeRemoteRequestResult(step,request,"wood",false)
+    return nativeRemoteRequestResult(step,request,nil,false)
   end
 
   local function walk(step)
