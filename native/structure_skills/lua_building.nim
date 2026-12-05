@@ -5,7 +5,8 @@ import
   ../[lua53, lua_fields, structure_skills, terrain_skills],
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
-  ./[blueprint, building, lua_portals, lua_wide_roads, placement, road_materials, survey]
+  ../observations/queries,
+  ./[blueprint, building, furniture, lua_portals, lua_wide_roads, placement, road_materials, survey]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -91,6 +92,65 @@ proc luaReplaceableSite(L: PState): cint {.cdecl.} =
 proc surveyedCell(L: PState, index: cint): TerrainCell =
   ## Decode a single observed coordinate from the placement or sign record.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc inwardCell(L: PState, index: cint): Option[TerrainCell] =
+  ## Use the actual retained entrance and footprint when both were observed.
+  if L.kind(index) != TTABLE: return
+  let top = L.gettop()
+  defer: L.settop(top)
+  if L.getfield(index, "entrance") != TTABLE: return
+  let outer = L.surveyedCell(-1)
+  if L.getfield(index, "footprint") != TTABLE: return
+  some(insideEntrance(outer, L.footprint(-1)))
+
+proc buildingRoom(L: PState, index: cint): BuildingPlan =
+  ## Read only the footprint and floor required to arrange furniture.
+  discard L.getfield(index, "plan")
+  Footprint(result) = L.footprint(-1)
+  result.floorY = L.intField(-1, "floorY").get()
+  L.pop()
+
+proc pushBuildingCell(L: PState, cell: Option[TerrainCell]) =
+  ## Return coordinates without changing the caller's saved furniture metadata.
+  if cell.isSome:
+    let (x, y, z) = cell.get()
+    L.pushRecord(BlockPosition(x: x, y: y, z: z))
+  else:
+    L.pushnil()
+
+proc luaInsideEntrance(L: PState): cint {.cdecl.} =
+  ## Share the same doorway waypoint between navigation and layout.
+  L.pushBuildingCell(L.inwardCell(1))
+  1
+
+proc luaFurniturePoint(L: PState): cint {.cdecl.} =
+  ## Keep the preferred point unless it obstructs the way in or another fixture.
+  let entrance = L.inwardCell(1)
+  let wanted = L.surveyedCell(2)
+  if entrance.isNone:
+    L.pushBuildingCell(some(wanted))
+    return 1
+  var occupied: seq[TerrainCell]
+  if L.kind(3) == TTABLE:
+    let entry = L.toPointer(2)
+    var row = 1
+    while L.geti(3, row) == TTABLE:
+      if L.toPointer(-1) != entry: occupied.add L.surveyedCell(-1)
+      L.pop()
+      inc row
+    L.pop()
+  L.pushBuildingCell(L.buildingRoom(1).furniturePosition(entrance.get(), wanted, occupied))
+  1
+
+proc luaFurniturePlan(L: PState): cint {.cdecl.} =
+  ## Present the typed layout chosen for the existing building purpose.
+  let layout = L.buildingRoom(1).furniturePlan(L.inwardCell(1), L.textField(1, "id"),
+    L.textField(1, "requestedKind"))
+  L.pushRecord(layout)
+  if layout.isNone:
+    L.pushstring("the managed room has no furniture space outside its entrance")
+    return 2
+  1
 
 proc luaSurveyBuilding(L: PState): cint {.cdecl.} =
   ## Keep slab shape observations and world scanning in the host adapter.
@@ -235,6 +295,9 @@ proc registerBuilding*(L: PState) =
   L.register("nativeHousePlan", luaHousePlan)
   L.register("nativeHouseInside", luaInside)
   L.register("nativeHouseDoorInward", luaDoorInward)
+  L.register("nativeInsideEntrance", luaInsideEntrance)
+  L.register("nativeFurniturePoint", luaFurniturePoint)
+  L.register("nativeFurniturePlan", luaFurniturePlan)
   L.register("nativeBuildingOverlap", luaOverlaps)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)

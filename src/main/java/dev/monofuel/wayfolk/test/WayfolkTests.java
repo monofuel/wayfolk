@@ -1086,30 +1086,96 @@ public class WayfolkTests {
     }
 
     @GameTest(template = "empty16", timeoutTicks = 1800)
-    public static void craftSharedStorage(GameTestHelper h) {
+    public static void craftAndLabelBuildingStorage(GameTestHelper h) {
         floor(h);
         h.setBlock(7, 1, 7, Blocks.CHEST);
         h.setBlock(7, 1, 6, Blocks.CRAFTING_TABLE);
         h.setBlock(5, 1, 5, Blocks.TORCH);
+        var signPos=new BlockPos(8,1,7);
+        h.setBlock(signPos,Blocks.OAK_WALL_SIGN.defaultBlockState().setValue(
+            net.minecraft.world.level.block.WallSignBlock.FACING,net.minecraft.core.Direction.EAST));
+        var woodSign=(net.minecraft.world.level.block.entity.SignBlockEntity)h.getBlockEntity(signPos);
+        woodSign.setText(woodSign.getFrontText().setMessage(0,Component.literal("Wood")),true);
         BlockPos origin = h.absolutePos(new BlockPos(4,0,4));
-        BlockPos wood = h.absolutePos(new BlockPos(7,1,7));
-        String body = "memory.set('chest', {x=" + wood.getX() + ",y=" + wood.getY() + ",z=" + wood.getZ() + "})\n"
-            + "assert(setupStorage({x0=" + origin.getX() + ",x1=" + (origin.getX()+6)
-            + ",z0=" + origin.getZ() + ",z1=" + (origin.getZ()+6) + ",floorY=" + origin.getY() + ",wood='oak'}))\n"
-            + "assert(storage.sortInventory())";
+        var cells=new BlockPos[]{new BlockPos(6,1,5),new BlockPos(8,1,5),new BlockPos(9,1,7),new BlockPos(8,1,9)};
+        var categories=new String[]{"food","tools","stone","metals"};
+        var pieces=new java.util.StringJoiner(",");
+        for(int i=0;i<cells.length;i++) {
+            var pos=h.absolutePos(cells[i]);
+            pieces.add("{item='chest',category='"+categories[i]+"',x="+pos.getX()+",y="+pos.getY()+",z="+pos.getZ()+"}");
+        }
+        String body = """
+            local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
+            local buildings=settlement.get()
+            local entry={id='fixture_storage_shed',state='complete',purpose='storage shed',plan=plan,
+              footprint=plan,entrance={x=plan.x0-1,y=plan.floorY+1,z=plan.doorZ},furniture={%s}}
+            buildings.buildings[entry.id]=entry
+            memory.set('settlement',buildings)
+            local ok,why=settlement.furnish(entry)
+            if not ok then memory.set('failure',tostring(why));return false end
+            assert(storage.sortInventory())
+            """.formatted(origin.getX(),origin.getZ(),origin.getX()+6,origin.getZ()+6,origin.getY(),pieces);
         String name = spawn(h, new BlockPos(6,1,5), jobPolicy("storage", body));
         Folks.get(name).getInventory().add(new ItemStack(Items.OAK_PLANKS, 40));
         Folks.get(name).getInventory().add(new ItemStack(Items.OAK_LOG, 12));
+        Folks.get(name).getInventory().add(new ItemStack(Items.OAK_SIGN,4));
         h.succeedWhen(() -> {
+            String failure=lua(name,"memory.get('failure')");
+            if (!failure.equals("nil")) h.fail(failure);
             h.assertTrue("true".equals(lua(name, "memory.get('done')")), "storage construction unfinished");
-            for (BlockPos pos : new BlockPos[] {new BlockPos(6,1,5),new BlockPos(8,1,5),new BlockPos(9,1,7),new BlockPos(8,1,9)}) {
+            for (BlockPos pos : cells) {
                 h.assertBlockPresent(Blocks.CHEST, pos);
+                h.assertTrue(chestSign(h,pos)!=null,"ordinary chest has no descriptive sign at "+pos);
             }
             h.assertBlockPresent(Blocks.CRAFTING_TABLE, new BlockPos(7,1,6));
             h.assertBlockPresent(Blocks.TORCH, new BlockPos(5,1,5));
             h.assertTrue(stored(h, new BlockPos(7,1,7), Items.OAK_PLANKS) == 8
                 && stored(h, new BlockPos(7,1,7), Items.OAK_LOG) == 12, "storage materials were lost");
+            h.assertTrue("true".equals(lua(name,"next(memory.get('storage') or {})==nil")),
+                "furnishing added an unnecessary storage registration");
+            System.out.println("PASS four crafted chest furnishings and labels, exact plank and log stock preserved");
             despawn(h, name);
+        });
+    }
+
+    static void furnishesWorkshopFromItsLayout(GameTestHelper h) {
+        floor(h);
+        var origin=h.absolutePos(new BlockPos(4,0,4));
+        var body="""
+            local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
+            local value=settlement.get()
+            local entry={id='workshop',state='shell',plan=plan,footprint=plan,
+              entrance={x=plan.x0-1,y=plan.floorY+1,z=plan.doorZ}}
+            value.buildings.workshop=entry
+            memory.set('settlement',value)
+            local ok,why=settlement.furnish(entry)
+            if not ok then memory.set('failure',tostring(why)) end
+            return ok
+            """.formatted(origin.getX(),origin.getZ(),origin.getX()+6,origin.getZ()+6,origin.getY());
+        var name=spawn(h,new BlockPos(6,1,6),jobPolicy("furnish_workshop",body));
+        var slots=Folks.get(name).getInventory();
+        slots.add(new ItemStack(Items.CRAFTING_TABLE));
+        slots.add(new ItemStack(Items.CHEST,2));
+        slots.add(new ItemStack(Items.FURNACE));
+        slots.add(new ItemStack(Items.TORCH));
+        slots.add(new ItemStack(Items.OAK_SIGN,2));
+        h.succeedWhen(()->{
+            var failure=lua(name,"memory.get('failure')");
+            if (!failure.equals("nil")) h.fail(failure);
+            h.assertTrue("true".equals(lua(name,"memory.get('done')")), "workshop layout unfinished");
+            h.assertBlockPresent(Blocks.CRAFTING_TABLE,new BlockPos(5,1,5));
+            h.assertBlockPresent(Blocks.FURNACE,new BlockPos(7,1,5));
+            h.assertBlockPresent(Blocks.TORCH,new BlockPos(5,1,9));
+            h.assertBlockPresent(Blocks.AIR,new BlockPos(5,1,7));
+            for(var pos:new BlockPos[]{new BlockPos(9,1,5),new BlockPos(9,1,9)}) {
+                h.assertBlockPresent(Blocks.CHEST,pos);
+                h.assertTrue(chestSign(h,pos)!=null,"workshop chest label missing");
+            }
+            h.assertTrue("true".equals(lua(name,"next(memory.get('storage') or {})==nil and #settlement.get().buildings.workshop.furniture==5")),
+                "layout changed or created a storage registration");
+            h.assertTrue(count(name,Items.CHEST)==0 && count(name,Items.OAK_SIGN)==0,"workshop spent the wrong number of supplies");
+            System.out.println("PASS planned and furnished actual workshop with clear entrance, two named categories, table and furnace");
+            despawn(h,name);
         });
     }
 

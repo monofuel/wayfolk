@@ -160,6 +160,9 @@ minecraft.runs.gameTestServer {
 }
 
 tasks.named('processResources') {
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_fresh_furnishing/structures'
+    }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_goal_model/structures'
     }

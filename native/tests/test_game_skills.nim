@@ -47,6 +47,21 @@ harvest.ordinaryFloor=nil
 assert(nativeCaneBalance(harvest,5,-1).missing==0)
 harvest.stored=3
 assert(nativeCaneBalance(harvest,5,-1)==nil)
+local room={id='workshop',plan={x0=-4,x1=2,z0=-4,z1=2,floorY=63},
+  footprint={x0=-4,x1=2,z0=-4,z1=2},entrance={x=-5,y=64,z=-3}}
+local doorway=nativeInsideEntrance(room)
+assert(doorway.x==-3 and doorway.y==64 and doorway.z==-3)
+local workshop=nativeFurniturePlan(room)
+assert(#workshop==5 and workshop[1].item=='crafting_table' and workshop[5].item=='furnace')
+local occupied={}
+for _,cell in ipairs(workshop) do
+  assert(cell.y==64 and (cell.x~=doorway.x or cell.z~=doorway.z))
+  local key=cell.x..','..cell.z
+  assert(not occupied[key])
+  occupied[key]=true
+end
+local chosen=nativeFurniturePoint(room,workshop[1],workshop)
+assert(chosen.x==workshop[1].x and chosen.z==workshop[1].z)
 local observedLogs={{x=4,y=70,z=8},{x=4,y=67,z=8},{x=5,y=67,z=8},
   {x=6,y=67,z=8},{x=7,y=67,z=8},{x=8,y=67,z=8}}
 local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'},{['7,8']=true},'pass',100)

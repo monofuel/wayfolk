@@ -644,50 +644,6 @@ function placeFurniture(site, x, y, z, pattern, feetY, allowed, options)
   return false
 end
 
-function setupStorage(house)
-  if not house or house.x1 - house.x0 < 6 or house.z1 - house.z0 < 6 then
-    return false, "need a house with room for shared storage"
-  end
-  local wood = storage.chests("wood")[1]
-  if not wood then return false, "need a designated wood chest" end
-  if #((memory.get("storage") or {}).wood or {}) == 0 then storage.register("wood", wood) end
-  local y = house.floorY + 1
-  local plan = {
-    {category = "food", x = house.x0 + 2, z = house.z0 + 1},
-    {category = "tools", x = house.x1 - 2, z = house.z0 + 1},
-    {category = "stone", x = house.x1 - 1, z = math.floor((house.z0 + house.z1) / 2)},
-    {category = "metals", x = house.x1 - 2, z = house.z1 - 1},
-  }
-  for _, cell in ipairs(plan) do
-    if #storage.chests(cell.category) == 0 then
-      local site = Site.new()
-      if not goTo(cell.x + 0.5, cell.z + 0.5, 2.5, 400) or
-          not site:scan(house.x0, house.floorY, house.z0, house.x1, y + 1, house.z1) then
-        return false, "cannot reach storage site"
-      end
-      if site:get(cell.x, y, cell.z) ~= nil then return false, "storage site is occupied" end
-      if site:get(cell.x, y + 1, cell.z) ~= nil then return false, "storage chest needs clear space above it" end
-      if countItem("^chest$") == 0 then
-        local species = house.wood or "oak"
-        if countItem("^" .. species .. "_planks$") < 8 then
-          if countItem("^" .. species .. "_log$") == 0 and
-              not storage.fetch("wood", "^" .. species .. "_log$", 2) then return false, "need wood for storage chests" end
-          if not craftItem(species .. "_planks", 8) then return false, "cannot craft chest planks" end
-        end
-        if not craftItem("chest", 1) then return false, "cannot craft a chest" end
-      end
-      if not placeFurniture(site, cell.x, y, cell.z, "^chest$") then return false, "cannot place storage chest" end
-      local observed = regionBlocks(cell.x, y, cell.z, cell.x, y, cell.z)
-      if not observed or not observed[1] or observed[1].block ~= "chest" then return false, "storage placement was not confirmed" end
-      storage.register(cell.category, {x = cell.x, y = y, z = cell.z})
-      jobs.intent(nil)
-      log("storage: " .. storage.labels[cell.category] .. " at " .. cell.x .. " " .. y .. " " .. cell.z)
-      jobs.checkpoint({phase = "setting up storage", category = cell.category})
-    end
-  end
-  return true
-end
-
 function maintainFarm(plan,deferStorage,harvest)
   if not plan then return false, "need a remembered farm" end
   jobs.plan(plan)
@@ -1954,15 +1910,12 @@ function settlement.furnish(entry)
       if not seen or seen.block ~= cell.item then return false, reason or "building furniture was not confirmed" end
     end
     if cell.category then
-      local registered = false
-      for _, chest in ipairs(storage.chests(cell.category)) do
-        if chest.x == cell.x and chest.y == cell.y and chest.z == cell.z then registered = true end
-      end
-      if not registered then storage.register(cell.category, {x = cell.x, y = cell.y, z = cell.z}) end
+      cell.storageId=seen.storageId
     elseif cell.item == "furnace" then memory.set("furnace", {x = cell.x, y = cell.y, z = cell.z})
     elseif cell.item == "crafting_table" and not entry.requestedKind then memory.set("crafting_table", {x = cell.x, y = cell.y, z = cell.z}) end
     jobs.checkpoint({phase = "furnishing building", building = entry.id, item = cell.item})
   end
+  saveBuilding(entry)
   for _, cell in ipairs(entry.furniture) do
     if cell.category then
       local ok, reason = labelStorage(memory.get("house"), cell)
