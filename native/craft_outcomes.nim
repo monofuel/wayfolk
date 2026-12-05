@@ -15,9 +15,23 @@ type
   CraftOutcome* = object
     status*, blocker*, notice*: string
 
+  SavedPickaxeOutput* = object
+    item*: string
+    count*, delivered*: int
+    craftTarget*, planDelivered*: Option[int]
+
   DeliveryGroup = object
     items: seq[string]
     count: int
+
+proc savedPickaxeOutput*(count, delivered: int, craftTarget: Option[int]): Option[SavedPickaxeOutput] =
+  ## Carry forward the old absolute output target and the amount already delivered.
+  if count < 1 or delivered < 0 or delivered > count or craftTarget.get(count) < count - delivered:
+    return none(SavedPickaxeOutput)
+  var output = SavedPickaxeOutput(item: "iron_pickaxe", count: count, delivered: delivered,
+    craftTarget: craftTarget)
+  if craftTarget.isSome: output.planDelivered = some(max(0, count - craftTarget.get()))
+  some(output)
 
 proc joinedItems(parts: openArray[string]): string =
   ## List item descriptions in the accepted order.

@@ -2529,46 +2529,24 @@ local function requestJob(payload)
     return true
   end
   if request.kind=="iron_pickaxe" then
-    local delivered=request.delivered or 0
-    if not request.craftTarget then
-      request.craftTarget=countItem("^iron_pickaxe$")+request.count-delivered
+    -- Recover any transfer recorded with the old receipt shape before changing it.
+    local resolved,reason=jobs.resolveTransfer()
+    request=loadRequest(request.id)
+    local output=resolved and nativeSavedPickaxeOutput(request)
+    if not output then
+      request.status,request.error,request.retryAt,request.blockedAt="blocked",
+        reason or "the saved iron pickaxe quantity or delivery record is inconsistent",tick+6000,tick
       saveRequest(request)
+      return true
     end
-    local ok,reason=true,nil
-    if delivered<request.count then ok,reason=makeIronPickaxe(request.craftTarget) end
-    if ok then
-      for _,chest in ipairs(storage.chests("tools")) do
-        if delivered<request.count then
-          local moved,error=jobs.transfer("request_delivery",chest,"iron_pickaxe","deposit",request.count-delivered,nil,
-            {id=request.id,delivered=delivered})
-          delivered=delivered+moved
-          request.delivered=delivered
-          if moved>0 then request.destination=chest end
-          saveRequest(request)
-          if error then reason=error end
-          if memory.get("__transfer") then break end
-        end
-      end
-      ok=delivered>=request.count
-      if not ok and not reason then reason="Tools storage is missing, full or unreachable" end
+    if type(request.destination)=="table" then
+      request.deliveryCell=request.destination
+      if output.delivered>0 then output.destination=request.destination end
+      request.destination=nil
     end
-    if ok then
-      request.status,request.error="done",nil
-      say(request.sender..", your iron pickaxe is in the Tools chest at "..
-        request.destination.x..", "..request.destination.y..", "..request.destination.z..".")
-    else
-      request.status,request.error,request.retryAt,request.blockedAt="blocked",reason,tick+6000,tick
-      log("pickaxe request blocked: "..tostring(reason))
-      if reason and reason:find("need three iron",1,true) then
-        say(request.sender..", I need three iron ingots to make your pickaxe.")
-      elseif reason and reason:find("need sticks",1,true) then
-        say(request.sender..", I need some sticks or wood to make your pickaxe.")
-      else
-        say(request.sender..", I haven't finished your pickaxe yet. I'll try again shortly.")
-      end
-    end
+    request.kind,request.outputs,request.craftTarget="craft",{output},nil
     saveRequest(request)
-    return true
+    return craftRequestJob(request)
   end
   if request.kind=="smelt_iron" then
     local ok,reason
@@ -3455,7 +3433,7 @@ function on_agent_action(key,choice,details)
       return
     end
     if choice=="craft_iron_pickaxe" then
-      say("I'll make you an iron pickaxe and put it in the Tools chest.")
+      say("I'll make you an iron pickaxe and put it in a chest.")
     else
       say("I'll make more torches and put them in the Stone & Building chest.")
     end

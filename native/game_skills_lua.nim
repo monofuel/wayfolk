@@ -266,6 +266,12 @@ proc luaCraftOutcome(L: PState): cint {.cdecl.} =
   L.pushstring(outcome.notice)
   3
 
+proc luaSavedPickaxeOutput(L: PState): cint {.cdecl.} =
+  ## Decode only the known fields of an already accepted legacy craft job.
+  L.pushRecord(savedPickaxeOutput(L.intField(1, "count").get(0), L.intField(1, "delivered").get(0),
+    L.intField(1, "craftTarget")))
+  1
+
 proc itemCounts(L: PState, idx: cint): Table[string, int] =
   ## Read observed only item counts from a Lua ledger.
   if L.kind(idx) != TTABLE: return
@@ -969,6 +975,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeItemLabel", luaItemLabel)
   L.register("nativeQuantityLabel", luaQuantityLabel)
   L.register("nativeCraftOutcome", luaCraftOutcome)
+  L.register("nativeSavedPickaxeOutput", luaSavedPickaxeOutput)
   L.register("nativeCraftPlan", luaCraftPlan)
   L.register("nativeRequiredFuel", luaRequiredFuel)
   L.register("nativeRemainingHeat", luaRemainingHeat)

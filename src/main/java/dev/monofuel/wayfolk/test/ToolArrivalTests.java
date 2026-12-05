@@ -19,6 +19,64 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_tool_arrival")
 @PrefixGameTestTemplate(false)
 public final class ToolArrivalTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 3000, batch = "saved_iron_pick_request")
+    public static void savedIronPickRequestCraftsIntoAnUnlabeledChest(GameTestHelper h) {
+        savedIronPick(h, false);
+    }
+
+    @GameTest(template = "empty64x16", timeoutTicks = 3000, batch = "retained_iron_pick_delivery")
+    public static void savedPickAlreadyCraftedKeepsItsDestination(GameTestHelper h) {
+        savedIronPick(h, true);
+    }
+
+    private static void savedIronPick(GameTestHelper h, boolean retainedOutput) {
+        WayfolkTests.floor(h);
+        var near=new BlockPos(4,1,6);
+        var destination=new BlockPos(10,1,6);
+        h.setBlock(destination,Blocks.CHEST);
+        if (retainedOutput) h.setBlock(near,Blocks.CHEST);
+        else h.setBlock(6,1,5,Blocks.CRAFTING_TABLE);
+        var name=WayfolkTests.spawn(h,new BlockPos(5,1,6),"");
+        var items=Folks.get(name).getInventory();
+        var named=new ItemStack(Items.IRON_PICKAXE);
+        named.setHoverName(Component.literal("Keep this pick"));
+        named.setDamageValue(2);
+        var point=h.absolutePos(destination);
+        String saved;
+        if (retainedOutput) {
+            items.add(new ItemStack(Items.IRON_PICKAXE));
+            saved=",craftTarget=1,destination={x="+point.getX()+",y="+point.getY()+",z="+point.getZ()+"}";
+        } else {
+            items.setItem(0,named.copy());
+            items.add(new ItemStack(Items.IRON_INGOT,3));
+            items.add(new ItemStack(Items.STICK,2));
+            saved="";
+        }
+        var recipient="00000000-0000-4000-8000-000000000084";
+        h.runAfterDelay(3,()->WayfolkTests.lua(name,"memory.set('requests',{{id=84,kind='iron_pickaxe',status='queued',count=1,"
+            +"delivered=0,sender='FixtureOwner',actor='"+recipient+"',recipient='"+recipient+"'"+saved+"}})"));
+        h.succeedWhen(()->{
+            var status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and (r.error or r.status)");
+            h.assertTrue(status.equals("done"),"saved iron-pick request unfinished: "+status);
+            h.assertTrue(WayfolkTests.stored(h,destination,Items.IRON_PICKAXE)==1 &&
+                !((Container)h.getBlockEntity(destination)).getItem(0).hasCustomHoverName(),"the exact ordinary pick did not reach its destination");
+            if (retainedOutput) {
+                h.assertTrue(WayfolkTests.stored(h,near,Items.IRON_PICKAXE)==0 && WayfolkTests.count(name,Items.IRON_PICKAXE)==0,
+                    "recovery moved the pick to another chest or produced an extra copy");
+            } else {
+                h.assertTrue(items.items.stream().anyMatch(stack->ItemStack.matches(stack,named)) && WayfolkTests.count(name,Items.IRON_PICKAXE)==1
+                    && WayfolkTests.count(name,Items.IRON_INGOT)==0 && WayfolkTests.count(name,Items.STICK)==0,
+                    "crafting spent the named tool, duplicated it or used the wrong ingredients");
+            }
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[1];local o=r.outputs and r.outputs[1] or r;"
+                +"return r.id==84 and r.actor=='"+recipient+"' and r.recipient=='"+recipient+"' and o.delivered==1 "
+                +"and memory.get('__transfer')==nil and (o.destination or {}).x=="+point.getX()+" and next(memory.get('storage') or {})==nil")),
+                "saved owner, delivery receipt or unregistered storage changed");
+            System.out.println("PASS original iron pick "+(retainedOutput?"retained ready delivery":"crafted from three ingots and two sticks")+" in the exact unlabeled chest");
+            WayfolkTests.despawn(h,name);
+        });
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 4500, batch = "ordinary_tool_spare")
     public static void stocksOnlyOneFreshAxeInOrdinaryLoadedStorage(GameTestHelper h) {
         WayfolkTests.floor(h);

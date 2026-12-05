@@ -47,6 +47,10 @@ harvest.ordinaryFloor=nil
 assert(nativeCaneBalance(harvest,5,-1).missing==0)
 harvest.stored=3
 assert(nativeCaneBalance(harvest,5,-1)==nil)
+local restored=nativeSavedPickaxeOutput({count=1,delivered=0,craftTarget=1})
+assert(restored.item=='iron_pickaxe' and restored.count==1 and restored.delivered==0 and restored.craftTarget==1)
+assert(nativeSavedPickaxeOutput({count=1,delivered=2,craftTarget=2})==nil)
+assert(nativeSavedPickaxeOutput({count=1,delivered=0}).craftTarget==nil)
 local room={id='workshop',plan={x0=-4,x1=2,z0=-4,z1=2,floorY=63},
   footprint={x0=-4,x1=2,z0=-4,z1=2},entrance={x=-5,y=64,z=-3}}
 local doorway=nativeInsideEntrance(room)

@@ -2332,28 +2332,6 @@ function tools.upkeep()
   return true
 end
 
-function makeIronPickaxe(target)
-  if countItem("^iron_pickaxe$")>=target then return true end
-  local needed=target-countItem("^iron_pickaxe$")
-  local missing=3*needed-countItem("^iron_ingot$")
-  if missing>0 then storage.fetch("metals","^iron_ingot$",missing) end
-  if countItem("^iron_ingot$")<3*needed then return false,"need three iron ingots per pickaxe" end
-  if not ensureSticks(2*needed) then return false,"need sticks or wood for the pickaxe" end
-  local table=findCraftingTable()
-  if not table or not goTo(table.x+0.5,table.z+0.5,2.5) then return false,"cannot reach a crafting table" end
-  local occupied={}
-  for _,stack in ipairs(inventory) do occupied[stack.slot]=true end
-  if occupied[0] then
-    local empty
-    for slot=1,35 do if not occupied[slot] then empty=slot; break end end
-    if not empty then return false,"need a free inventory slot for the pickaxe" end
-    swapSlots(empty,0)
-    coroutine.yield()
-  end
-  if not craftItem("iron_pickaxe",target) then return false,"cannot craft the iron pickaxe" end
-  return true
-end
-
 -- Requested crafting is grounded in the server's recipe manager. Execution
 -- needs bridge metadata for candidate membership and crafting remainders.
 crafting={maxOutputs=4,maxCandidates=96,maxPlanBranches=64}

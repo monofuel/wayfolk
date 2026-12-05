@@ -2216,7 +2216,7 @@ local function deliverOrdinary(request,index,item,limit,available,loadRequest)
   local category=storage.category(item) or "inbox"
   local goal=(output.delivered or 0)+limit
   local title=index and request.destination or nil
-  local retained=not index and request.destination or nil
+  local retained=index and request.deliveryCell or not index and request.destination or nil
   local destinations,reason=storage.destinations(category,title,nil,retained)
   if not destinations then return request,reason end
   if #destinations==0 then
