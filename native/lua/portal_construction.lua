@@ -65,6 +65,31 @@ function portal.verify(r)
   if not observed.lit then return false,'the portal is not confirmed lit' end
   return true
 end
+
+local function placeFrameCell(r,index,map)
+  local c=r.portal.cells[index]
+  for _=1,2 do
+    local seen=inspectInventory()
+    local slot=seen and tools.plainSlot(seen,'obsidian')
+    local before=slot and tools.observe() and crafting.plainCount('obsidian')
+    local held=r.materials.obsidian.baseline
+    if not before or before<=held then return r,false,'need more ordinary unreserved obsidian' end
+    local pending={kind='portal placement',id=r.id,index=index,before=before}
+    jobs.intent(pending)
+    local _,reason=placeAt(map,c.x,c.y,c.z,'^obsidian$',{slot=slot,crouch=false,perform=function(selected,replaces)
+      return interactBlock('placeOrdinaryBlock',c.x,c.y,c.z,
+        {placement={item='obsidian',slot=selected,held=held,replaces=replaces}})
+    end})
+    local ok,why=portal.resolvePlacement(pending)
+    sneak(false)
+    if not ok then return r,false,why end
+    r=portalOrder(r.id)
+    if r.portal.cells[index].placed then return r,true end
+    if reason~='the ordinary block supply changed' then return r,false,reason end
+  end
+  return r,false,'the ordinary obsidian changed before placement'
+end
+
 function portal.build(r)
   local p=r.portal
   if settlement.protected(p.footprint,r.buildingId) then return false,'the portal site now overlaps protected work' end
@@ -77,6 +102,7 @@ function portal.build(r)
       local m=r.materials.obsidian
       if not tools.observe() or (crafting.plainCount('obsidian') or 0)<m.baseline+1 then return false,'need more ordinary unreserved obsidian' end
       local placed=false
+      local problem
       local step=nativePortalFrameStep(p,c)
       for _,approach in ipairs(step.approaches) do
         if goTo(approach.x,approach.z,.15,600,nil,approach.y) then
@@ -97,19 +123,12 @@ function portal.build(r)
           end end
           local map=Site.new()
           if can and map:scan(c.x-2,c.y-1,c.z-2,c.x+2,c.y+2,c.z+2) then
-            local seen=inspectInventory();local slot=seen and tools.plainSlot(seen,'obsidian')
-            if not slot or not tools.observe() then return false,'cannot select ordinary portal material safely' end
-            local pending={kind='portal placement',id=r.id,index=i,before=crafting.plainCount('obsidian')}
-            jobs.intent(pending)
-            placeAt(map,c.x,c.y,c.z,'^obsidian$',{slot=slot,crouch=false})
-            local ok;ok,why=portal.resolvePlacement(pending)
-            sneak(false)
-            if not ok then return false,why end
-            r=portalOrder(r.id);p=r.portal;c=p.cells[i]
-            if c.placed then placed=true end
+            r,placed,problem=placeFrameCell(r,i,map)
+            p,c=r.portal,r.portal.cells[i]
           end
           if not pillarDown(pillar) then return false,'the owned portal scaffold still needs recovery' end
           if height>0 then collectDrops(3) end
+          if not placed and problem then return false,problem end
           if placed then break end
         end
       end

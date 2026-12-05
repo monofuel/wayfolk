@@ -904,6 +904,8 @@ proc worldActionWire() =
     query.interact({action='harvest',x=2,y=64,z=1})
     query.interact({action='ignitePortal',x=2,y=64,z=1,ignitionSlot=4,toolDamage=3,toolMaxDamage=64,
       frame=nativePortalConstruction({x=1,y=64,z=1}).frame})
+    query.interact({action='placeOrdinaryBlock',x=2,y=64,z=1,
+      placement={item='obsidian',replaces='air',slot=2,held=2}})
     return 'passed'
     """)
   doAssert result == "passed", result
@@ -935,13 +937,18 @@ proc worldActionWire() =
       %*{"action":"sign","x":5,"y":64,"z":4,"lines":["Ores","","and Metals",""]},
       %*{"action":"inspect","x":1,"y":64,"z":1},
       %*{"action":"harvest","x":2,"y":64,"z":1},
-      %*{"action":"ignitePortal","x":2,"y":64,"z":1,"ignitionSlot":4,"toolDamage":3,"toolMaxDamage":64,"frame":frame}]:
+      %*{"action":"ignitePortal","x":2,"y":64,"z":1,"ignitionSlot":4,"toolDamage":3,"toolMaxDamage":64,"frame":frame},
+      %*{"action":"placeOrdinaryBlock","x":2,"y":64,"z":1,
+        "placement":{"item":"obsidian","replaces":"air","slot":2,"held":2}}]:
     let query = takeQuery()
     doAssert query.kind == "interact" and parseJson(query.name) == expected
   doAssert vm.eval("query.useHeld({slot=0.5,item='bread'})").contains("expected an integer field")
   let missingPeer = vm.eval("""query.interact({action='setGate',x=4,y=64,z=4,block='oak_fence_gate',open=true,
     closedPeers={[2]={x=5,y=64,z=4,block='birch_fence_gate'}}})""")
   doAssert missingPeer.contains("action list has missing entries")
+  let invalidPlacement = vm.eval("""query.interact({action='placeOrdinaryBlock',x=2,y=64,z=1,
+    placement={item='obsidian',replaces='air',slot=9,held=2}})""")
+  doAssert invalidPlacement.contains("invalid placement slot")
   doAssert pendingQueries() == 0
 
 when isMainModule:

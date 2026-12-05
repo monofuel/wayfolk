@@ -434,8 +434,10 @@ public class FolkPlayer extends ServerPlayer {
             }
             if (kind.equals("interact")) {
                 BlockHitResult target = Bridge.lookTarget(this, Bridge.FOLK_REACH);
-                if (target == null || !target.getBlockPos().equals(pos)) throw new IllegalArgumentException("interaction target is not in sight and reach");
-                switch (request.get("action").getAsString()) {
+                String action = request.get("action").getAsString();
+                if (target == null || (!action.equals("placeOrdinaryBlock") && !target.getBlockPos().equals(pos)))
+                    throw new IllegalArgumentException("interaction target is not in sight and reach");
+                switch (action) {
                     case "openDoor" -> {
                         if (!(state.getBlock() instanceof net.minecraft.world.level.block.DoorBlock)) {
                             throw new IllegalArgumentException("door is missing");
@@ -487,6 +489,7 @@ public class FolkPlayer extends ServerPlayer {
                         }
                     }
                     case "ignitePortal" -> PortalInteraction.ignite(this, level, target, request);
+                    case "placeOrdinaryBlock" -> PlacementInteraction.place(this, level, target, pos, request.getAsJsonObject("placement"));
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
                     case "harvest" -> {
                         if (!(state.getBlock() instanceof CropBlock crop) || !crop.isMaxAge(state)) {

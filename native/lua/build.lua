@@ -182,8 +182,13 @@ function placeAt(site, x, y, z, pattern, options)
     if not waitUntil(function() return aimConfirmed(axUsed,ayUsed,azUsed) end,5) then sneak(false);return false end
   end
   sneak(crouch)
-  use()
-  coroutine.yield()
+  if options and options.perform then
+    local ok,reason=options.perform(slot,site:get(x,y,z) or "air")
+    if not ok then return false,reason end
+  else
+    use()
+    coroutine.yield()
+  end
   local placedName
   local placed = waitUntil(function()
     sneak(crouch)

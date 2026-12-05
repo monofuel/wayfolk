@@ -23,7 +23,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_portal_request")
 @PrefixGameTestTemplate(false)
 public class PortalRequestTests {
-    private enum IgnitionChallenge { NONE, SLOT, FRAME }
+    private enum PortalChallenge { NONE, IGNITION_SLOT, FRAME, MATERIAL_SLOT }
 
     @GameTest(template="empty16",timeoutTicks=12000)
     public static void ordinaryPrivateRequestBuildsLightsAndRetainsPortalAcrossReload(GameTestHelper h) {
@@ -31,11 +31,15 @@ public class PortalRequestTests {
     }
     @GameTest(template="empty16",timeoutTicks=12000,batch="portal_ignition_slot")
     public static void rechecksTheOrdinaryIgnitionToolAfterItsSlotChanges(GameTestHelper h) {
-        run(h,false,false,false,false,false,false,false,IgnitionChallenge.SLOT);
+        run(h,false,false,false,false,false,false,false,PortalChallenge.IGNITION_SLOT);
     }
     @GameTest(template="empty16",timeoutTicks=12000,batch="portal_ignition_frame")
     public static void leavesTheApertureUnlitAfterAnAcceptedFrameCornerChanges(GameTestHelper h) {
-        run(h,false,false,false,false,false,false,false,IgnitionChallenge.FRAME);
+        run(h,false,false,false,false,false,false,false,PortalChallenge.FRAME);
+    }
+    @GameTest(template="empty16",timeoutTicks=12000,batch="portal_material_slot")
+    public static void retainsNamedObsidianSwappedIntoThePlacementSlot(GameTestHelper h) {
+        run(h,false,false,false,false,false,false,false,PortalChallenge.MATERIAL_SLOT);
     }
     static void snowCover(GameTestHelper h) {
         for(int x=0;x<16;x++) for(int z=0;z<16;z++) h.setBlock(x,1,z,Blocks.SNOW);
@@ -63,10 +67,11 @@ public class PortalRequestTests {
         run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,false);
     }
     private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked) {
-        run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,restocked,IgnitionChallenge.NONE);
+        run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,restocked,PortalChallenge.NONE);
     }
-    private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked,IgnitionChallenge challenge) {
-        boolean swapIgnition = challenge == IgnitionChallenge.SLOT;
+    private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked,PortalChallenge challenge) {
+        boolean swapIgnition = challenge == PortalChallenge.IGNITION_SLOT;
+        boolean swapMaterial = challenge == PortalChallenge.MATERIAL_SLOT;
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
@@ -138,7 +143,7 @@ public class PortalRequestTests {
                 end
                 """;
         }
-        if (challenge != IgnitionChallenge.NONE) {
+        if (swapIgnition || challenge == PortalChallenge.FRAME) {
             policy += """
                 local checkpoint=jobs.checkpoint
                 jobs.checkpoint=function(progress)
@@ -147,6 +152,26 @@ public class PortalRequestTests {
                     memory.set('fixture_ignition_window',true)
                     coroutine.yield()
                   end
+                end
+                """;
+        }
+        if (swapMaterial) {
+            policy += """
+                local beginPlacement=placeAt
+                placeAt=function(site,x,y,z,pattern,options)
+                  if pattern=='^obsidian$' and not options.perform and not memory.get('fixture_material_window') then
+                    memory.set('fixture_material_window',options.slot)
+                    waitTicks(2)
+                  end
+                  return beginPlacement(site,x,y,z,pattern,options)
+                end
+                local interact=interactBlock
+                interactBlock=function(action,x,y,z,details)
+                  if action=='placeOrdinaryBlock' and not memory.get('fixture_material_window') then
+                    memory.set('fixture_material_window',details.placement.slot)
+                    waitTicks(2)
+                  end
+                  return interact(action,x,y,z,details)
                 end
                 """;
         }
@@ -162,6 +187,9 @@ public class PortalRequestTests {
         var swappedTool = new ItemStack(Items.FLINT_AND_STEEL);
         swappedTool.setHoverName(net.minecraft.network.chat.Component.literal("Preserve the swapped tool"));
         if (swapIgnition) folk.getInventory().setItem(7, swappedTool.copy());
+        var swappedObsidian = new ItemStack(Items.OBSIDIAN, 2);
+        swappedObsidian.setHoverName(net.minecraft.network.chat.Component.literal("Preserve the swapped obsidian"));
+        if (swapMaterial) folk.getInventory().setItem(7, swappedObsidian.copy());
         if(mineSupplies) {
             var workingPick=new ItemStack(Items.IRON_PICKAXE);if(!mineTool)workingPick.setDamageValue(workingPick.getMaxDamage()-1);
             folk.getInventory().setItem(6,workingPick);
@@ -177,6 +205,7 @@ public class PortalRequestTests {
         boolean[] toolMid={false},inputMid={false};
         boolean[] cornerChanged={false};
         int[] swappedSlot={-1};
+        int[] materialSlot={-1};
         int initialGeneration=ReloadCoordinator.generation();
         boolean[] sent={false},mid={false},last={false},miningMid={false},entered={false},tripMid={false};int[] generation={0};
         String owner="11111111-1111-1111-1111-111111111111";
@@ -206,7 +235,7 @@ public class PortalRequestTests {
         else h.runAfterDelay(3,dispatch);
         h.onEachTick(()->{
             if(!sent[0]) return;
-            if (challenge == IgnitionChallenge.FRAME &&
+            if (challenge == PortalChallenge.FRAME &&
                     "true".equals(WayfolkTests.lua(name,"return memory.get('fixture_ignition_window')==true"))) {
                 if (!cornerChanged[0]) {
                     h.assertTrue(h.getBlockState(target).is(Blocks.OBSIDIAN),"accepted corner was never placed");
@@ -240,10 +269,29 @@ public class PortalRequestTests {
                 h.assertTrue(ItemStack.matches(folk.getInventory().getItem(swappedSlot[0]),swappedTool),
                     "the changed slot used or displaced the named flint and steel");
             }
+            if (swapMaterial) {
+                var inventory=folk.getInventory();
+                if (materialSlot[0]<0) {
+                    String selected = WayfolkTests.lua(name,"return memory.get('fixture_material_window') or 'pending'");
+                    if (!selected.equals("pending") && !selected.equals("error: no snapshot yet")) {
+                        int slot = Integer.parseInt(selected);
+                        var material = inventory.getItem(slot);
+                        h.assertTrue(material.is(Items.OBSIDIAN) && !material.hasTag()
+                            && ItemStack.matches(inventory.getItem(7),swappedObsidian),"fixture had no exact ordinary hotbar selection to change");
+                        inventory.setItem(slot,swappedObsidian.copy());
+                        inventory.setItem(7,material);
+                        materialSlot[0]=slot;
+                    }
+                }
+                if (materialSlot[0]>=0) {
+                    h.assertTrue(ItemStack.matches(inventory.getItem(materialSlot[0]),swappedObsidian),
+                        "a frame placement consumed the named stack selected after planning");
+                }
+            }
             if(mineTool&&!inputMid[0]&&"true".equals(WayfolkTests.lua(name,"local w=memory.get('requests')[2].toolPreparation;local a=w and w.toolAcquisition;return a and (a.step.harvested or 0)>=1 and not a.returned or false"))) {ReloadCoordinator.request("lua");inputMid[0]=true;}
             if(craftDiamond&&!toolMid[0]&&folk.getInventory().items.stream().anyMatch(s->s.is(Items.DIAMOND_PICKAXE)&&!s.hasCustomHoverName()&&s.getDamageValue()==0)) {ReloadCoordinator.request("lua");toolMid[0]=true;}
             String status=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
-            if (challenge == IgnitionChallenge.FRAME && cornerChanged[0] && status.equals("blocked")) {
+            if (challenge == PortalChallenge.FRAME && cornerChanged[0] && status.equals("blocked")) {
                 String savedFrame = "local r=memory.get('requests')[2];local other=memory.get('requests')[1];"
                     +"return r.id==35 and r.recipient=='"+owner+"' and r.portal.framed and not r.portal.lit "
                     +"and r.materials.obsidian.used==14 and other.retryClock==memory.get('portal_other_clock') "
@@ -297,6 +345,7 @@ public class PortalRequestTests {
             }
             h.assertTrue(frame==14&&opening==6,"independent frame/opening count changed");
             if (swapIgnition) h.assertTrue(swappedSlot[0]>=0,"the exact ignition slot change did not occur");
+            if (swapMaterial) h.assertTrue(materialSlot[0]>=0,"the exact portal material slot change did not occur");
             var signals = JsonParser.parseString(Wayfolk.devSignals()).getAsJsonObject().getAsJsonObject(name);
             var saved = signals.getAsJsonArray("requests").get(1).getAsJsonObject();
             h.assertTrue(saved.get("recipient").getAsString().equals(owner)

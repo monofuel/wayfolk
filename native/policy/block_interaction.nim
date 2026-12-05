@@ -9,7 +9,7 @@ import
 
 type
   BlockAction = enum
-    openDoor, setGate, transfer, harvest, sign, inspect, ignitePortal
+    openDoor, setGate, transfer, harvest, sign, inspect, ignitePortal, placeOrdinaryBlock
 
   GatePeer = object
     x, y, z: int64
@@ -19,6 +19,10 @@ type
     `block`, storageId: string
     count, maxCount: int64
     restore: bool
+
+  PlacementUse = object
+    item, replaces: string
+    slot, held: int64
 
   BlockInteraction* = object
     x, y, z: int64
@@ -37,6 +41,8 @@ type
     of ignitePortal:
       ignitionSlot, toolDamage, toolMaxDamage: int64
       frame: seq[PortalPoint]
+    of placeOrdinaryBlock:
+      placement: PlacementUse
     of openDoor, harvest, inspect: discard
 
   PendingMotion = object
@@ -172,6 +178,16 @@ proc readInteraction*(L: PState): BlockInteraction =
       result.frame.add PortalPoint(x: L.requiredInt(point, "x").int, y: L.requiredInt(point, "y").int,
         z: L.requiredInt(point, "z").int)
       L.pop()
+  of placeOrdinaryBlock:
+    L.pop()
+    if L.getfield(1, "placement") != TTABLE:
+      raise newException(ValueError, "placement needs the observed cell and selected material")
+    let placement = L.absIndex(-1)
+    result.placement = PlacementUse(item: L.stringField(placement, "item"),
+      replaces: L.stringField(placement, "replaces"), slot: L.requiredInt(placement, "slot"),
+      held: L.requiredInt(placement, "held"))
+    if result.placement.slot notin 0'i64..8'i64 or result.placement.held < 0:
+      raise newException(ValueError, "invalid placement slot or retained quantity")
   of openDoor, harvest, inspect: discard
 
 proc isExactTransfer*(action: BlockInteraction): bool =
