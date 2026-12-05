@@ -1142,9 +1142,20 @@ public class WayfolkTests {
         });
     }
 
-    static void furnishesWorkshopFromItsLayout(GameTestHelper h) {
+    static void furnishesWorkshopFromItsLayout(GameTestHelper h, boolean namedTable) {
         floor(h);
         var origin=h.absolutePos(new BlockPos(4,0,4));
+        var stockAt = new BlockPos(13, 1, 4);
+        var table = new ItemStack(Items.CRAFTING_TABLE);
+        var namedPlanks = new ItemStack(Items.OAK_PLANKS, 2);
+        namedPlanks.setHoverName(Component.literal("Keep the marked boards"));
+        if (namedTable) {
+            table.setHoverName(Component.literal("Keep the travelling table"));
+            h.setBlock(stockAt, Blocks.CHEST);
+            var stock = (Container) h.getBlockEntity(stockAt);
+            stock.setItem(0, namedPlanks.copy());
+            stock.setItem(1, new ItemStack(Items.OAK_PLANKS, 6));
+        }
         var body="""
             local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
             local value=settlement.get()
@@ -1158,7 +1169,7 @@ public class WayfolkTests {
             """.formatted(origin.getX(),origin.getZ(),origin.getX()+6,origin.getZ()+6,origin.getY());
         var name=spawn(h,new BlockPos(6,1,6),jobPolicy("furnish_workshop",body));
         var slots=Folks.get(name).getInventory();
-        slots.add(new ItemStack(Items.CRAFTING_TABLE));
+        slots.add(table.copy());
         slots.add(new ItemStack(Items.CHEST,2));
         slots.add(new ItemStack(Items.FURNACE));
         slots.add(new ItemStack(Items.TORCH));
@@ -1171,6 +1182,15 @@ public class WayfolkTests {
             h.assertBlockPresent(Blocks.FURNACE,new BlockPos(7,1,5));
             h.assertBlockPresent(Blocks.TORCH,new BlockPos(5,1,9));
             h.assertBlockPresent(Blocks.AIR,new BlockPos(5,1,7));
+            if (namedTable) {
+                h.assertTrue(slots.items.stream().anyMatch(stack -> ItemStack.matches(stack, table)),
+                    "the workshop used the named travelling table");
+                var stock = (Container) h.getBlockEntity(stockAt);
+                h.assertTrue(ItemStack.matches(stock.getItem(0), namedPlanks)
+                    && stock.getItem(1).is(Items.OAK_PLANKS) && stock.getItem(1).getCount() == 2
+                    && count(name, Items.CRAFTING_TABLE) == 1,
+                    "the workshop did not craft and place exactly one ordinary table from the loaded stock");
+            }
             for(var pos:new BlockPos[]{new BlockPos(9,1,5),new BlockPos(9,1,9)}) {
                 h.assertBlockPresent(Blocks.CHEST,pos);
                 h.assertTrue(chestSign(h,pos)!=null,"workshop chest label missing");

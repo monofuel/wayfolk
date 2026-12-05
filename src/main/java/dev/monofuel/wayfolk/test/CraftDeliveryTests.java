@@ -29,6 +29,8 @@ public class CraftDeliveryTests {
         var station = new BlockPos(7, 1, 6);
         h.setBlock(wood, Blocks.CHEST);
         h.setBlock(stone, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, wood, "Wood");
+        NewOwnerWoodTests.label(h, stone, "Stone & Building");
         var woodStock = (Container) h.getBlockEntity(wood);
         var namedPlanks = new ItemStack(Items.OAK_PLANKS, 8);
         namedPlanks.setHoverName(Component.literal("Personal workshop planks"));
@@ -37,16 +39,8 @@ public class CraftDeliveryTests {
         var owner = NewOwnerWoodTests.player(h, "WorkshopCheck", new BlockPos(11, 1, 11));
         var actor = owner.getUUID().toString();
         String request = "Make one chest and put it in shared storage.";
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 6), WayfolkTests.normalPolicy("wait") + """
-            survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='chest',count=1}}})
-              else return normalDecide(key,instructions,options) end
-              return true
-            end
-            """);
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 6),
+            OrdinaryCraftSupplyTests.requestPolicy("craft_items", "{items={{item='chest',count=1}}}"));
         var bot = Folks.get(name);
         var inventory = bot.getInventory();
         var namedTable = new ItemStack(Items.CRAFTING_TABLE);
@@ -56,7 +50,7 @@ public class CraftDeliveryTests {
         inventory.setItem(2, new ItemStack(Items.OAK_PLANKS, 4));
         var cell = h.absolutePos(station);
         h.runAfterDelay(3, () -> {
-            String setup = WayfolkTests.chestRegistration(h, "wood", wood) + WayfolkTests.chestRegistration(h, "stone", stone) + """
+            String setup = """
                 local s=settlement.get()
                 s.buildings.workshop={id='workshop',purpose='communal workshop',state='complete',
                   furniture={{item='crafting_table',x=%d,y=%d,z=%d}}}
@@ -122,6 +116,8 @@ public class CraftDeliveryTests {
         var partial = new BlockPos(9, 1, 6);
         h.setBlock(near, Blocks.CHEST);
         h.setBlock(partial, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, near, "Stone & Building");
+        NewOwnerWoodTests.label(h, partial, "Stone & Building");
         var nearStock = (Container) h.getBlockEntity(near);
         var partialStock = (Container) h.getBlockEntity(partial);
         partialStock.setItem(0, new ItemStack(Items.TORCH, 62));
@@ -131,15 +127,8 @@ public class CraftDeliveryTests {
         var owner = NewOwnerWoodTests.player(h, "TorchStockCheck", new BlockPos(6, 1, 12));
         var actor = owner.getUUID().toString();
         String request = "Make five torches and put them in shared storage.";
-        var name = WayfolkTests.spawn(h, new BlockPos(4, 1, 6), WayfolkTests.normalPolicy("wait") + """
-            survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'craft_torches',{items={{item='torch',count=5}}})
-              else return normalDecide(key,instructions,options) end
-              return true
-            end
+        var name = WayfolkTests.spawn(h, new BlockPos(4, 1, 6),
+            OrdinaryCraftSupplyTests.requestPolicy("craft_items", "{items={{item='torch',count=5}}}") + """
             local transfer=jobs.transfer
             jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot,...)
               if handler~='request_delivery' then return transfer(handler,target,item,direction,count,slot,payload,fromSlot,...) end
@@ -167,8 +156,7 @@ public class CraftDeliveryTests {
         inventory.setItem(2, new ItemStack(Items.COAL, 2));
         inventory.setItem(3, new ItemStack(Items.STICK, 2));
         h.runAfterDelay(3, () -> {
-            var setup = WayfolkTests.chestRegistration(h, "stone", near)
-                + WayfolkTests.chestRegistration(h, "stone", partial) + """
+            var setup = """
                 local due=tick+20000
                 memory.set('request_sequence',800)
                 memory.set('requests',{{id=800,kind='craft',status='blocked',blockedAt=tick,
@@ -191,10 +179,14 @@ public class CraftDeliveryTests {
                 if (slotText.equals("-1") || slotText.equals("error: no snapshot yet")) return;
                 int slot = (int) Double.parseDouble(slotText);
                 var selected = inventory.getItem(slot);
-                h.assertTrue(slot != 1 && selected.is(Items.TORCH) && !selected.hasTag()
-                    && ItemStack.matches(inventory.getItem(1), named), "fixture expected a selected ordinary torch slot");
-                inventory.setItem(slot, inventory.getItem(1));
-                inventory.setItem(1, selected);
+                int namedSlot = -1;
+                for (int i = 0; i < inventory.items.size(); i++) {
+                    if (ItemStack.matches(inventory.getItem(i), named)) namedSlot = i;
+                }
+                h.assertTrue(namedSlot >= 0 && slot != namedSlot && selected.is(Items.TORCH) && !selected.hasTag(),
+                    "fixture expected a selected ordinary torch stack and the original named stack");
+                inventory.setItem(slot, inventory.getItem(namedSlot));
+                inventory.setItem(namedSlot, selected);
                 WayfolkTests.lua(name, "memory.set('fixture_swap_done',true)");
                 swapped[0] = true;
                 return;
@@ -205,7 +197,7 @@ public class CraftDeliveryTests {
                 if (!WayfolkTests.reloaded(h, bot, generation[0])) return;
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                     local r=memory.get('requests')[2]
-                    if r.id~=801 or r.kind~='torches' or r.delivered~=2 or memory.get('__transfer')~=nil then return false end
+                    if r.id~=801 or r.kind~='craft' or r.outputs[1].delivered~=2 or memory.get('__transfer')~=nil then return false end
                     memory.set('fixture_resume',true)
                     return true
                     """)), "reload lost the two confirmed torches or changed the request");
@@ -216,7 +208,7 @@ public class CraftDeliveryTests {
             if (state.equals("blocked")) h.fail("private torch request blocked: " + WayfolkTests.lua(name, "memory.get('requests')[2].error"));
             if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name, """
                 local r=memory.get('requests')[2];local first=memory.get('fixture_first')
-                return r and r.delivered==2 and first and first.moved==0
+                return r and r.outputs[1].delivered==2 and first and first.moved==0
                   and first.why:find('the selected ordinary source changed',1,true)~=nil
                   and memory.get('__transfer')==nil
                 """))) {
@@ -240,8 +232,8 @@ public class CraftDeliveryTests {
                 && WayfolkTests.count(name, Items.STICK) == 0, "ordinary reserve, named stack or recipe inputs disagreed");
             var destination = h.absolutePos(near);
             h.assertTrue("true".equals(WayfolkTests.lua(name, """
-                local rows=memory.get('requests');local r=rows[2];local d=r.destination;local other=rows[1]
-                return #rows==2 and r.id==801 and r.kind=='torches' and r.count==5 and r.delivered==5
+                local rows=memory.get('requests');local r=rows[2];local o=r.outputs[1];local d=o.destination;local other=rows[1]
+                return #rows==2 and r.id==801 and r.kind=='craft' and o.count==5 and o.delivered==5
                   and r.source.text=='%s' and r.actor=='%s' and r.recipient=='%s'
                   and d.x==%d and d.y==%d and d.z==%d and other.id==800 and other.status=='blocked'
                   and other.retryClock==memory.get('fixture_clock') and other.outputs[1].ingredientReserve.torch==6
@@ -265,20 +257,15 @@ public class CraftDeliveryTests {
         var fallback=new BlockPos(2,1,11);
         h.setBlock(wood,Blocks.CHEST);
         h.setBlock(fallback,Blocks.CHEST);
+        NewOwnerWoodTests.label(h, wood, "Wood");
+        NewOwnerWoodTests.label(h, fallback, "Wood");
         var container=(Container)h.getBlockEntity(wood);
         var fallbackContainer=(Container)h.getBlockEntity(fallback);
         var owner=NewOwnerWoodTests.player(h,"CraftStockCheck",new BlockPos(6,1,12));
         var actor=owner.getUUID().toString();
         var request="Make four sticks and put them in shared storage.";
-        var name=WayfolkTests.spawn(h,new BlockPos(4,1,6),WayfolkTests.normalPolicy("wait")+"""
-            survival.poll=function() end
-            local normalDecide=decide
-            decide=function(key,instructions,options)
-              if key:match('^chat_route:') then on_decision(key,'task')
-              elseif key:match('^intent:') then on_decision(key,'craft_items',{items={{item='stick',count=4}}})
-              else return normalDecide(key,instructions,options) end
-              return true
-            end
+        var name=WayfolkTests.spawn(h,new BlockPos(4,1,6),
+            OrdinaryCraftSupplyTests.requestPolicy("craft_items", "{items={{item='stick',count=4}}}") + """
             local transfer=jobs.transfer
             jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot,...)
               if handler=='request_delivery' and not memory.get('fixture_swap_done') then
@@ -299,7 +286,7 @@ public class CraftDeliveryTests {
         inventory.setItem(6,new ItemStack(Items.RAW_GOLD,4));
 
         h.runAfterDelay(3,()->{
-            var setup=WayfolkTests.chestRegistration(h,"wood",wood)+WayfolkTests.chestRegistration(h,"wood",fallback)+"""
+            var setup="""
                 local due=tick+20000
                 memory.set('request_sequence',700)
                 memory.set('requests',{{id=700,kind='craft',status='blocked',blockedAt=tick,retryAt=due,

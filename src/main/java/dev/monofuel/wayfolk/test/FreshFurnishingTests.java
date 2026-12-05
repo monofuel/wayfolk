@@ -15,6 +15,11 @@ public final class FreshFurnishingTests {
 
     @GameTest(template = "empty16", timeoutTicks = 1800, batch = "workshop_furnishings")
     public static void plannedWorkshopKeepsTheEntranceClear(GameTestHelper h) {
-        WayfolkTests.furnishesWorkshopFromItsLayout(h);
+        WayfolkTests.furnishesWorkshopFromItsLayout(h, false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1800, batch = "ordinary_workshop_table")
+    public static void workshopCraftsAnOrdinaryTableAndKeepsTheNamedOne(GameTestHelper h) {
+        WayfolkTests.furnishesWorkshopFromItsLayout(h, true);
     }
 }
