@@ -13,6 +13,11 @@ public final class BuildingMaintenanceFocusTests {
         HumanEditsMaintenanceTests.lateDoorEditDuringRepairIsPreserved(h);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 3500, batch = "named_repair_material")
+    public static void wallRepairUsesUnlabeledOrdinaryStockAndKeepsNamedPlank(GameTestHelper h) {
+        HumanEditsMaintenanceTests.lateDoorEditDuringRepairIsPreserved(h, true);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 600)
     public static void inspectsLoadedIntactBuildingWithoutWalking(GameTestHelper h) {
         HumanEditsMaintenanceTests.inspectIntactBuildingFromHere(h);

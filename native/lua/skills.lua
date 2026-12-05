@@ -3044,7 +3044,7 @@ function storage.rememberMaterials(entry,field,item,saveBuilding)
   if carried==nil then return nil,'ordinary building inventory is unavailable' end
   local supply=nativeMaterialSupply(item,carried,storage.materialReserve(item),entry[field])
   entry[field]=supply
-  saveBuilding(entry)
+  if saveBuilding then saveBuilding(entry) end
   return supply
 end
 

@@ -11,6 +11,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
@@ -404,6 +405,10 @@ public class HumanEditsMaintenanceTests {
     }
 
     static void lateDoorEditDuringRepairIsPreserved(GameTestHelper h) {
+        lateDoorEditDuringRepairIsPreserved(h, false);
+    }
+
+    static void lateDoorEditDuringRepairIsPreserved(GameTestHelper h, boolean namedPlank) {
         floor(h);
         shell(h, 8, 8, 12, 12);
         var supply = new BlockPos(3, 1, 10);
@@ -422,12 +427,15 @@ public class HumanEditsMaintenanceTests {
         String name = spawn(h, new BlockPos(5, 1, 10), policy(MAINTAIN_WORKSHOP) + "\n" + gate);
         FolkPlayer folk = Folks.get(name);
         ServerPlayer player = human(h);
+        var keepsake = new ItemStack(Items.OAK_PLANKS);
+        keepsake.setHoverName(Component.literal("Keep this plank"));
+        if (namedPlank) folk.getInventory().setItem(0, keepsake.copy());
         folk.getInventory().add(new ItemStack(Items.OAK_DOOR));
         folk.getInventory().add(new ItemStack(Items.DIRT, 8));
         int generation = ReloadCoordinator.generation();
         h.startSequence()
             .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12, "")
-                + StorageMemoryFixture.hint("wood", abs(h, 3, 1, 10)) + "\n"
+                + (namedPlank ? "" : StorageMemoryFixture.hint("wood", abs(h, 3, 1, 10))) + "\n"
                 + "memory.set('stage','baseline');memory.set('go',true)"))
             .thenWaitUntil(() -> assertDone(h, name))
             .thenExecute(() -> {
@@ -440,6 +448,8 @@ public class HumanEditsMaintenanceTests {
                 "repair has not walked in to hang the door"))
             .thenExecute(() -> {
                 h.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(12, 3, 11));
+                if (namedPlank) h.assertTrue(ItemStack.matches(keepsake, folk.getInventory().getItem(0)),
+                    "wall repair spent the named plank instead of withdrawing one ordinary unlabeled plank");
                 humanPlaceOnTop(h, player, Items.OAK_DOOR, 12, 0, 10);
                 h.assertBlockPresent(Blocks.OAK_DOOR, new BlockPos(12, 1, 10));
                 humanBreak(h, player, 12, 1, 10);
@@ -459,8 +469,14 @@ public class HumanEditsMaintenanceTests {
                     && "workshop|break|0".equals(edit(name, h, 12, 1, 10)), "door opening or human edit lost after reload");
                 h.assertBlockPresent(Blocks.OAK_PLANKS, new BlockPos(12, 3, 11));
                 h.assertTrue(count(name, Items.OAK_DOOR) == 1 && count(name, Items.DIRT) == 8
-                    && stored(h, supply, Items.OAK_PLANKS) + count(name, Items.OAK_PLANKS) == 15,
+                    && stored(h, supply, Items.OAK_PLANKS) + count(name, Items.OAK_PLANKS) == (namedPlank ? 16 : 15),
                     "repair did not spend only the one eligible plank");
+                if (namedPlank) {
+                    h.assertTrue(ItemStack.matches(keepsake, folk.getInventory().getItem(0)),
+                        "named plank changed across native reload");
+                    h.assertTrue(stored(h, supply, Items.OAK_PLANKS) == 15,
+                        "exactly one ordinary plank was not withdrawn from the unlabeled chest");
+                }
                 h.assertTrue("nil".equals(lua(name, "memory.get('due_after')")), "completed maintenance was left pending");
                 assertNoScaffold(h);
                 System.out.println("PASS performed the real wall repair and preserved the late player doorway edit and spare door after native reload");

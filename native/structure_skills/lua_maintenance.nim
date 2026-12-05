@@ -6,12 +6,17 @@ import
   ../terrain_skills/lua_box,
   ./[building, lua_plan, maintenance, survey]
 
+proc truthy(L: PState, index: cint, field: cstring): bool =
+  discard L.getfield(index, field)
+  result = L.toBool(-1)
+  L.pop()
+
 proc furnishings(L: PState, index: cint): seq[FurnishedCell] =
   var row = 1
   while L.geti(index, row) == TTABLE:
     let at = L.absIndex(-1)
     result.add FurnishedCell(x: L.intField(at, "x").get(), y: L.intField(at, "y").get(),
-      z: L.intField(at, "z").get(), item: L.textField(at, "item"))
+      z: L.intField(at, "z").get(), item: L.textField(at, "item"), hasLabel: L.truthy(at, "category"))
     L.pop()
     inc row
   L.pop()
@@ -63,11 +68,6 @@ proc luaMergeBuildingBaseline(L: PState): cint {.cdecl.} =
     L.stringMapField(3, "observedFurniture"), knownDoor, tick, L.toInt(5).int))
   1
 
-proc truthy(L: PState, index: cint, field: cstring): bool =
-  discard L.getfield(index, field)
-  result = L.toBool(-1)
-  L.pop()
-
 proc maintainedBuilding(L: PState, index: cint, id: string): MaintainedBuilding =
   result.id = id
   if L.kind(index) != TTABLE: return
@@ -106,9 +106,9 @@ proc luaBuildingMaintenanceDue(L: PState): cint {.cdecl.} =
   L.pushRecord(maintenanceDue(entries, L.toBool(4), L.toNumber(5)))
   1
 
-proc repairCells(L: PState, limit: int): seq[BlueprintCell] =
+proc repairCells(L: PState, index: cint, limit: int): seq[BlueprintCell] =
   for row in 1..limit:
-    if L.geti(1, row) != TTABLE:
+    if L.geti(index, row) != TTABLE:
       L.pop()
       break
     let at = L.gettop()
@@ -119,11 +119,21 @@ proc repairCells(L: PState, limit: int): seq[BlueprintCell] =
     L.pop()
 
 proc luaBuildingRepairCells(L: PState): cint {.cdecl.} =
-  L.pushRecord(L.repairCells(RepairsPerPass))
+  L.pushRecord(L.repairCells(1, RepairsPerPass))
   1
 
 proc luaBuildingRepairTargets(L: PState): cint {.cdecl.} =
-  L.pushRecord(buildingRepairTargets(L.repairCells(RepairsPerPass), L.readSparseCells(2), L.readSparseCells(3)))
+  L.pushRecord(buildingRepairTargets(L.repairCells(1, RepairsPerPass), L.readSparseCells(2), L.readSparseCells(3)))
+  1
+
+proc luaBuildingRepairMaterials(L: PState): cint {.cdecl.} =
+  L.pushRecord(repairMaterials(L.plan(1), L.repairCells(2, RepairsPerPass), L.furnishings(3)))
+  1
+
+proc luaBuildingRepairPlankTarget(L: PState): cint {.cdecl.} =
+  let need = RepairMaterials(plankCells: L.intField(1, "plankCells").get(0), high: L.boolField(1, "high"))
+  L.pushinteger(repairPlankTarget(need, L.furnishings(2), L.toInt(3).int, L.toInt(4).int,
+    L.toInt(5).int, L.toInt(6).int))
   1
 
 proc registerBuildingMaintenance*(L: PState) =
@@ -135,3 +145,5 @@ proc registerBuildingMaintenance*(L: PState) =
   L.register("nativeBuildingMaintenanceDue", luaBuildingMaintenanceDue)
   L.register("nativeBuildingRepairCells", luaBuildingRepairCells)
   L.register("nativeBuildingRepairTargets", luaBuildingRepairTargets)
+  L.register("nativeBuildingRepairMaterials", luaBuildingRepairMaterials)
+  L.register("nativeBuildingRepairPlankTarget", luaBuildingRepairPlankTarget)

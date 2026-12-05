@@ -70,6 +70,13 @@ do
   observed['3,64,1']='glass'
   repair=nativeBuildingRepairTargets(bounded,observed,edits)
   assert(#repair.cells==0 and repair.problem:find("changed before repair",1,true))
+  local plan={x0=0,x1=4,z0=0,z1=4,floorY=63,height=3,doorX=0,doorZ=2,
+    planks="oak_planks",door="oak_door",log="oak_log"}
+  local furniture={{x=1,y=64,z=2,item="chest",category="wood"},{x=3,y=64,z=2,item="crafting_table"}}
+  local needed=nativeBuildingRepairMaterials(plan,{{x=1,y=66,z=1,item="oak_planks"}},furniture)
+  assert(needed.shell=="oak_planks" and needed.sign=="oak_sign" and needed.labels==1 and needed.high)
+  assert(nativeBuildingRepairPlankTarget(needed,furniture,6,2,0,0)==22)
+  assert(nativeBuildingRepairPlankTarget(needed,furniture,0,3,1,1)==1)
 end
 
 local site = {['2,63,0']='dirt', ['3,64,0']='stone', ['1,64,0']='snow'}

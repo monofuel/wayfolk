@@ -30,6 +30,11 @@ type
     cells*: seq[BlueprintCell]
     problem*: string
 
+  RepairMaterials* = object
+    shell*, sign*: string
+    labels*, plankCells*: int
+    high*: bool
+
 const
   MaintenanceInterval = 24000
   RepairsPerPass* = 16
@@ -58,6 +63,26 @@ proc buildingRepairTargets*(planned: openArray[BlueprintCell], observed, edits: 
     if name.replaceableSite: result.cells.add cell
     elif not name.contains(cell.item):
       return BuildingRepairTargets(problem: "a missing building cell changed before repair")
+
+proc repairMaterials*(plan: BuildingPlan, cells: openArray[BlueprintCell],
+    furniture: openArray[FurnishedCell]): RepairMaterials =
+  result.shell = plan.material.get(plan.planks)
+  result.sign = if plan.planks.endsWith("_planks"): plan.planks[0..^8] & "_sign" else: plan.planks
+  if result.shell == plan.planks: result.plankCells = cells.len
+  for cell in cells:
+    if cell.y > plan.floorY + 2: result.high = true
+  for cell in furniture:
+    if cell.item == "chest" and cell.hasLabel: inc result.labels
+
+proc repairPlankTarget*(need: RepairMaterials, furniture: openArray[FurnishedCell],
+    doorRecipe, dirt, chests, tables: int): int =
+  ## Stage shell, joinery and the remaining familiar furniture for a single repair pass.
+  result = need.plankCells + doorRecipe
+  if need.high and dirt < 3: result += 3
+  for cell in furniture:
+    if cell.item == "chest" and chests == 0: result += 8
+    elif cell.item == "crafting_table" and tables == 0: result += 4
+  result = min(result, 64)
 
 proc key(cell: TerrainCell): string =
   $cell.x & "," & $cell.y & "," & $cell.z

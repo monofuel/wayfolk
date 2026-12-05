@@ -4487,42 +4487,49 @@ local function leaveOtherBuilding(target)
 end
 
 local function repairMaterials(plan, cells, door, furniture)
-  local high = false
-  for _, cell in ipairs(cells) do if cell.y > plan.floorY + 2 then high = true end end
-  local labels = 0
-  for _, cell in ipairs(furniture or {}) do
-    if cell.item == "chest" and cell.category then labels = labels + 1 end
+  local required=nativeBuildingRepairMaterials(plan,cells,furniture)
+  local signs=required.labels-countItem("^"..required.sign.."$")
+  if signs>0 then storage.fetch(nil,"^"..required.sign.."$",signs) end
+
+  local work={}
+  local why
+  if #cells>0 and required.shell~=plan.planks then
+    local source
+    source,why=storage.rememberMaterials(work,"shellSupply",required.shell)
+    if not source then return nil,why end
+    local missing
+    missing,why=storage.acquireMaterials(source,#cells)
+    if missing==nil then return nil,why end
+    if missing>0 then return nil,why or ("need "..missing.." more ordinary "..crafting.label(required.shell).." for the repair") end
   end
-  local sign = plan.planks:gsub("_planks$", "_sign")
-  if labels > countItem("^" .. sign .. "$") then
-    storage.fetch("wood", "^" .. sign .. "$", labels - countItem("^" .. sign .. "$"))
-  end
-  local makeDoor = door and countItem("^" .. plan.door .. "$") == 0
-  local shell=plan.material or plan.planks
-  if shell~=plan.planks then
-    local missing=math.max(0,#cells-countItem("^"..shell.."$"))
-    if missing>0 then storage.fetch(storage.category(shell),"^"..shell.."$",missing) end
-    if countItem("^"..shell.."$")<#cells then return false,"need shared "..shell.." for the repair" end
-  end
-  local planks = (shell==plan.planks and #cells or 0) + (makeDoor and 6 or 0) + ((high and countItem("^dirt$") < 3) and 3 or 0)
-  -- Leave storage with the wood for this repair pass's missing furniture,
-  -- instead of repeatedly leaving a cramped workshop between placements.
-  for _, cell in ipairs(furniture or {}) do
-    if countItem("^" .. cell.item .. "$") == 0 then
-      if cell.item == "chest" then planks = planks + 8
-      elseif cell.item == "crafting_table" then planks = planks + 4 end
+  local recipe,units=nil,0
+  if door then
+    local supply
+    supply,why=storage.rememberMaterials(work,"doorSupply",plan.door)
+    if not supply then return nil,why end
+    local missing
+    missing,why=storage.acquireMaterials(supply,1)
+    if missing==nil then return nil,why end
+    if missing>0 then
+      recipe,units,why=crafting.materialRecipe(plan.door,plan.planks,1)
+      if not recipe then return nil,why end
+      findCraftingTable()
     end
   end
-  planks = math.min(planks, 64)
-  local missing = math.max(0, planks - countItem("^" .. plan.planks .. "$"))
-  if missing > 0 then storage.fetch("wood", "^" .. plan.planks .. "$", missing) end
-  missing = math.max(0, planks - countItem("^" .. plan.planks .. "$"))
-  if missing > 0 then
-    storage.fetch("wood", "^" .. plan.log .. "$", math.max(0, math.ceil(missing / 4) - countItem("^" .. plan.log .. "$")))
-    if not craftUpTo(plan.planks, planks) then return false, "need " .. plan.planks .. " to repair the building" end
+  local target=nativeBuildingRepairPlankTarget(required,furniture,units,
+    countItem("^dirt$"),countItem("^chest$"),countItem("^crafting_table$"))
+  if target>0 then
+    local field=required.shell==plan.planks and "shellSupply" or "joinerySupply"
+    local supply
+    supply,why=crafting.preparePlanks(work,{planks=plan.planks,ingredient=plan.log,field=field,logField="logSupply"},target)
+    if not supply then return nil,why end
+    if recipe then
+      local made
+      made,why=crafting.makeMaterials(recipe,plan.door,1,supply,units,target-units)
+      if not made then return nil,why end
+    end
   end
-  if makeDoor and not craftUpTo(plan.door, 1) then return false, "cannot craft a replacement door" end
-  return true
+  return work
 end
 
 local function dropOffCell(cell)
@@ -4617,9 +4624,9 @@ function settlement.maintain(id)
   local plan = entry.plan
   local carriedPlanks = countItem("^" .. plan.planks .. "$")
   local materialCells=nativeBuildingRepairCells(report.cells)
-  local materialsReady
-  materialsReady, reason = repairMaterials(plan, materialCells, report.door, report.furniture)
-  if not materialsReady then return false, reason end
+  local materials
+  materials, reason = repairMaterials(plan, materialCells, report.door, report.furniture)
+  if not materials then return false, reason end
   if #report.cells > 0 or report.door then
     recordMaintenanceProgress(id, {cells = #report.cells, door = report.door, furniture = #report.furniture})
     local ok
@@ -4631,13 +4638,17 @@ function settlement.maintain(id)
     -- Human edits can arrive while the bot gathers materials and walks in.
     local repair=nativeBuildingRepairTargets(materialCells,site.cells,humanEdits())
     if repair.problem~="" then return false,repair.problem end
-    if #repair.cells > 0 and not buildBlueprint(site, repair.cells, houseSpots(site, plan), plan.floorY) then
+    if #repair.cells > 0 and not buildBlueprint(site, repair.cells, houseSpots(site, plan), plan.floorY,materials.shellSupply) then
       return false, "cannot reach the missing building cells"
     end
     if report.door then
       local function eligible() return not doorEdited(plan, humanEdits()) end
-      if eligible() and not placeDoor(site,plan,{verify=eligible}) and eligible() then
-        return false, "cannot rehang the building door"
+      if eligible() then
+        local options=storage.materialPlacement(materials.doorSupply)
+        if not options then return false,"no ordinary door is available to rehang" end
+        local ordinary=options.verify
+        options.verify=function(slot) return eligible() and ordinary(slot) end
+        if not placeDoor(site,plan,options) and eligible() then return false,"cannot rehang the building door" end
       end
     end
     jobs.checkpoint({phase = "repaired building shell", building = id})
