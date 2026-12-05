@@ -1747,13 +1747,9 @@ end
 local function furnishMaterials(cell, plan, wanted)
   wanted=wanted or 1
   if cell.item=="crafting_table" then return crafting.prepareTable() end
+  if cell.item=="furnace" then return goalSkills.prepareFurnace() end
   if countItem("^" .. cell.item .. "$") >= wanted then return true end
-  if cell.item == "furnace" then
-    storage.fetch("stone", "^furnace$", 1)
-    if countItem("^furnace$") > 0 then return true end
-    storage.fetch("stone", "^cobblestone$", math.max(0, 8 - countItem("^cobblestone$")))
-    if not craftItem("furnace", 1) then return false, "need eight cobblestone for the workshop furnace" end
-  elseif cell.item == "torch" then
+  if cell.item == "torch" then
     storage.fetch("stone", "^torch$", 1)
     return makeTorches(1)
   else

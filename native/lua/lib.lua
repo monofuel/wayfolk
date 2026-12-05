@@ -3813,6 +3813,46 @@ end
 
 -- Workshop setup shares ordinary recipes and exact-slot material selection
 -- with requested crafting. A named workstation is never a spare to place.
+-- Yielding: obtain one ordinary furnace for the caller's already chosen cell.
+function goalSkills.prepareFurnace()
+  local retained=storage.workshopReserve
+  local free,why=storage.workshopAvailable('furnace')
+  if free==nil then return false,why end
+  if free>0 then return true end
+  local supplies
+  supplies,why=storage.loadedIngredients()
+  if not supplies then return false,why end
+  if supplies.furnace then
+    local reserve=retained('furnace')
+    local keep=math.max(0,reserve-(crafting.plainCount('furnace') or 0))
+    local function keepsReserve() return retained('furnace')<=reserve end
+    local left
+    left,why=storage.transferOrdinaryStock('furnace',1,keep,keepsReserve,"ordinary_supply",supplies)
+    if left==nil then return false,why end
+    free,why=storage.workshopAvailable('furnace')
+    if free==nil then return false,why end
+    if free>0 then return true end
+  end
+  local available=crafting.requestBudget({kind='craft'},nil,supplies,retained)
+  if not available then return false,'ordinary furnace ingredient metadata is unavailable' end
+  local candidates=crafting.candidates(available)
+  if #candidates>crafting.maxCandidates then return false,'too many furnace ingredient alternatives to verify' end
+  local observation
+  observation,why=lookupRecipe('furnace',candidates)
+  if not observation or observation.complete==false or observation.remainders_reported~=true then
+    return false,why or 'the furnace recipe observation is incomplete'
+  end
+  local recipe
+  recipe,why=crafting.choose(observation,1,available,'furnace',true)
+  if not recipe or recipe.incomplete or #recipe.missing>0 then
+    return false,why or 'need ordinary unreserved materials for a furnace'
+  end
+  local before=crafting.plainCount('furnace')
+  if before==nil then return false,'cannot confirm the ordinary furnace output' end
+  local target={ordinary=before+recipe.batches*recipe.output_count}
+  return crafting.make('furnace',target,recipe,supplies,nil,true,retained,true)
+end
+
 function goalSkills.ensureFurnace(house,approach)
   local furnace=memory.get('furnace')
   if furnace then
@@ -3860,56 +3900,23 @@ function goalSkills.ensureFurnace(house,approach)
   local seen,why=inspectSite()
   if not seen then return nil,why end
   if seen.block~='air' then return nil,'furnace site is occupied' end
-  local retained=storage.workshopReserve
-  local function ordinary() return storage.workshopAvailable('furnace') end
-  local free;free,why=ordinary()
-  if free==nil then return nil,why end
-  if free<1 then
-    local supplies,why=storage.loadedIngredients()
-    if not supplies then return nil,why end
-    if supplies.furnace then
-      local reserve=retained('furnace')
-      local keep=math.max(0,reserve-(crafting.plainCount('furnace') or 0))
-      local function keepsReserve() return retained('furnace')<=reserve end
-      local left;left,why=storage.transferOrdinaryStock('furnace',1,keep,keepsReserve,"ordinary_supply",supplies)
-      if left==nil then return nil,why end
-      free,why=ordinary()
-      if free==nil then return nil,why end
-    end
-    if free<1 then
-      if not tools.observe() then return nil,'cannot inspect ordinary furnace ingredients' end
-      local available,names={},{}
-      for _,stack in ipairs(inventory) do names[stack.item]=true end
-      for item in pairs(supplies) do names[item]=true end
-      for item in pairs(names) do
-        local plain=crafting.plainCount(item)
-        if plain==nil then return nil,'ordinary furnace ingredient metadata is unavailable' end
-        available[item]=math.max(0,plain+(supplies[item] and supplies[item].count or 0)-retained(item))
-      end
-      local candidates=crafting.candidates(available)
-      if #candidates>crafting.maxCandidates then return nil,'too many furnace ingredient alternatives to verify' end
-      local observation;observation,why=lookupRecipe('furnace',candidates)
-      if not observation or observation.complete==false or observation.remainders_reported~=true then return nil,why or 'the furnace recipe observation is incomplete' end
-      local recipe;recipe,why=crafting.choose(observation,1,available,'furnace',true)
-      if not recipe or recipe.incomplete or #recipe.missing>0 then
-        return nil,why or 'need ordinary unreserved materials for a furnace'
-      end
-      local ok;ok,why=crafting.make('furnace',countItem('^furnace$')+recipe.batches*recipe.output_count,recipe,supplies,nil,true)
-      if not ok then return nil,why end
-    end
-  end
-  free,why=ordinary();if not free or free<1 then return nil,why or 'the prepared ordinary furnace is reserved or unavailable' end
+  local prepared
+  prepared,why=goalSkills.prepareFurnace()
+  if not prepared then return nil,why end
   seen,why=inspectSite()
   if not seen then return nil,why end
   if seen.block~='air' then return nil,'furnace site is occupied' end
-  local slot;slot,why=goalSkills.plainSlot('furnace');if not slot then return nil,why end
+  local function chooseSlot() return goalSkills.plainSlot('furnace') end
+  local slot;slot,why=chooseSlot();if not slot then return nil,why end
+  local function held() return storage.workshopReserve('furnace') end
   local function verify(selected)
     local observed=inspectInventory()
-    return observed and nativeMaterialSlotReady(observed.items,{item='furnace',held=retained('furnace')},selected)
+    return observed and nativeMaterialSlotReady(observed.items,{item='furnace',held=held()},selected)
   end
   local site=Site.new()
+  local options=ordinaryPlacementOptions('furnace',held,{slot=slot,verify=verify,refreshSlot=chooseSlot})
   if not site:scan(furnace.x-2,plan.floorY,furnace.z-2,furnace.x+2,furnace.y+1,furnace.z+2) or
-      not placeFurniture(site,furnace.x,furnace.y,furnace.z,'^furnace$',nil,nil,{slot=slot,verify=verify}) then return nil,'cannot safely place the ordinary furnace' end
+      not placeFurniture(site,furnace.x,furnace.y,furnace.z,'^furnace$',nil,nil,options) then return nil,'cannot safely place the ordinary furnace' end
   memory.set('furnace',furnace)
   jobs.checkpoint({phase='setting up furnace'})
   return furnace

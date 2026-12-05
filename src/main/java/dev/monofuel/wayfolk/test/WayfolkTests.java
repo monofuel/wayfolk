@@ -1142,19 +1142,31 @@ public class WayfolkTests {
         });
     }
 
-    static void furnishesWorkshopFromItsLayout(GameTestHelper h, boolean namedTable) {
+    static void furnishesWorkshopFromItsLayout(GameTestHelper h, Item namedFixture) {
         floor(h);
         var origin=h.absolutePos(new BlockPos(4,0,4));
         var stockAt = new BlockPos(13, 1, 4);
         var table = new ItemStack(Items.CRAFTING_TABLE);
+        var furnace = new ItemStack(Items.FURNACE);
+        boolean namedTable = namedFixture == Items.CRAFTING_TABLE;
+        boolean namedFurnace = namedFixture == Items.FURNACE;
         var namedPlanks = new ItemStack(Items.OAK_PLANKS, 2);
         namedPlanks.setHoverName(Component.literal("Keep the marked boards"));
+        var namedStone = new ItemStack(Items.COBBLESTONE, 3);
+        namedStone.setHoverName(Component.literal("Keep the marked cobblestone"));
         if (namedTable) {
             table.setHoverName(Component.literal("Keep the travelling table"));
             h.setBlock(stockAt, Blocks.CHEST);
             var stock = (Container) h.getBlockEntity(stockAt);
             stock.setItem(0, namedPlanks.copy());
             stock.setItem(1, new ItemStack(Items.OAK_PLANKS, 6));
+        }
+        if (namedFurnace) {
+            furnace.setHoverName(Component.literal("Keep the travelling furnace"));
+            h.setBlock(stockAt, Blocks.CHEST);
+            var stock = (Container) h.getBlockEntity(stockAt);
+            stock.setItem(0, namedStone.copy());
+            stock.setItem(1, new ItemStack(Items.COBBLESTONE, 10));
         }
         var body="""
             local plan=housePlan(%d,%d,%d,%d,%d,'oak','west')
@@ -1171,7 +1183,7 @@ public class WayfolkTests {
         var slots=Folks.get(name).getInventory();
         slots.add(table.copy());
         slots.add(new ItemStack(Items.CHEST,2));
-        slots.add(new ItemStack(Items.FURNACE));
+        slots.add(furnace.copy());
         slots.add(new ItemStack(Items.TORCH));
         slots.add(new ItemStack(Items.OAK_SIGN,2));
         h.succeedWhen(()->{
@@ -1190,6 +1202,15 @@ public class WayfolkTests {
                     && stock.getItem(1).is(Items.OAK_PLANKS) && stock.getItem(1).getCount() == 2
                     && count(name, Items.CRAFTING_TABLE) == 1,
                     "the workshop did not craft and place exactly one ordinary table from the loaded stock");
+            }
+            if (namedFurnace) {
+                h.assertTrue(slots.items.stream().anyMatch(stack -> ItemStack.matches(stack, furnace)),
+                    "the workshop used the named travelling furnace");
+                var stock = (Container) h.getBlockEntity(stockAt);
+                h.assertTrue(ItemStack.matches(stock.getItem(0), namedStone)
+                    && stock.getItem(1).is(Items.COBBLESTONE) && stock.getItem(1).getCount() == 2
+                    && count(name, Items.FURNACE) == 1,
+                    "the workshop did not craft and place exactly one ordinary furnace from the loaded stock");
             }
             for(var pos:new BlockPos[]{new BlockPos(9,1,5),new BlockPos(9,1,9)}) {
                 h.assertBlockPresent(Blocks.CHEST,pos);

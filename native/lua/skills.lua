@@ -2798,7 +2798,7 @@ end
 -- placed chest retires one chest of the current `furnish_stock` batch.
 function storage.placeFixture(site,cell)
   local pattern="^"..cell.item.."$"
-  if cell.item~="chest" and cell.item~="crafting_table" then
+  if cell.item~="chest" and cell.item~="crafting_table" and cell.item~="furnace" then
     return placeFurniture(site,cell.x,cell.y,cell.z,pattern)
   end
   local function chooseSlot()
@@ -2807,7 +2807,7 @@ function storage.placeFixture(site,cell)
   local slot=chooseSlot()
   if not slot then return false end
   local function held()
-    if cell.item=="crafting_table" then return storage.workshopReserve(cell.item) end
+    if cell.item~="chest" then return storage.workshopReserve(cell.item) end
     local current=storage.reserved(cell.item)
     local receipt=memory.get("furnish_stock")
     if not receipt or receipt.ordinaryHeld==nil then return current end
