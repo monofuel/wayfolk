@@ -2,12 +2,16 @@
 
 import
   std/options,
+  ../crafting_skills,
   ../observations/queries
 
 type
   TableObservation* = object
     present*: Option[bool]
     forget*: bool
+
+  StationRecovery* = enum
+    stationConfirmed, stationRetry, stationUnconfirmed
 
   TableChoice* = object
     cell*: Option[BlockPosition]
@@ -32,3 +36,16 @@ proc alternateTables*(preferred: Option[BlockPosition], found: openArray[BlockPo
   for cell in found:
     if some(cell) != preferred and cell notin result:
       result.add cell
+
+proc recoverStation*(item, observed: string, settled, pending: bool,
+                     before, carried: int64): StationRecovery =
+  ## A saved placement is reusable only when its current block or exact debit confirms it.
+  if item == "": return stationUnconfirmed
+  if settled:
+    if observed == item: return stationConfirmed
+    return stationUnconfirmed
+  if not pending: return stationRetry
+  case workstationPlacement(item, observed, before, carried)
+  of wpConfirmed: stationConfirmed
+  of wpUnchanged: stationRetry
+  of wpUnknown: stationUnconfirmed

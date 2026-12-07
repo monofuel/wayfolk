@@ -39,8 +39,15 @@ proc luaAlternateTables(L: PState): cint {.cdecl.} =
   L.pushRecord(alternateTables(L.tableCell(1), L.tableCells(2)))
   1
 
+proc luaRecoverStation(L: PState): cint {.cdecl.} =
+  let before = if L.kind(5) == TNUMBER: L.toInt(5) else: -1
+  let carried = if L.kind(6) == TNUMBER: L.toInt(6) else: -1
+  L.pushRecord(recoverStation(L.toString(1), L.toString(2), L.toBool(3), L.toBool(4), before, carried))
+  1
+
 proc registerCraftingStations*(L: PState) =
   ## Expose the same station decisions to Wayfarer and the Autopilot client.
   L.register("nativeTableObservation", luaTableObservation)
   L.register("nativeChooseTable", luaChooseTable)
   L.register("nativeAlternateTables", luaAlternateTables)
+  L.register("nativeRecoverStation", luaRecoverStation)

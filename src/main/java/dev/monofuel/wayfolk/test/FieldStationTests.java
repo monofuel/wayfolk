@@ -286,7 +286,14 @@ public class FieldStationTests {
                 h.succeed();
                 return;
             }
-            var placed = new BlockPos(7, 1, 7);
+            var tableCoordinates = WayfolkTests.lua(name, """
+                local r=(memory.get('requests') or {})[2]
+                local w=r and r.outputs[1].fieldStation
+                local c=w and w.cell
+                return c and (c.x..','..c.y..','..c.z)
+                """).split(",");
+            BlockPos placed = tableCoordinates.length == 3 ? new BlockPos(Integer.parseInt(tableCoordinates[0]),
+                Integer.parseInt(tableCoordinates[1]), Integer.parseInt(tableCoordinates[2])) : null;
             if (smelting && generation[0] < 0) {
                 var coordinates = WayfolkTests.lua(name, """
                     local b=storage.metalBatch('2:iron_pickaxe')
@@ -310,7 +317,8 @@ public class FieldStationTests {
                     }
                 }
             }
-            boolean readyForReload = smelting ? furnace[0] != null : h.getBlockState(placed).is(Blocks.CRAFTING_TABLE);
+            boolean readyForReload = smelting ? furnace[0] != null
+                : placed != null && h.getLevel().getBlockState(placed).is(Blocks.CRAFTING_TABLE);
             if (generation[0] < 0 && readyForReload) {
                 h.assertTrue(WayfolkTests.stored(h, delivery, Items.IRON_PICKAXE) == 0, "pick delivered before the station reload");
                 server.saveEverything(true, false, true);
@@ -321,7 +329,9 @@ public class FieldStationTests {
             if (!phase.equals("done")) return;
             h.assertTrue(!protectedSite && !removedInput, "a blocked case unexpectedly completed");
             h.assertTrue(generation[0] >= 0, "field table was not observed before reload");
-            h.assertBlockPresent(Blocks.CRAFTING_TABLE, placed);
+            h.assertTrue(placed != null && !placed.equals(furnace[0])
+                && h.getLevel().getBlockState(placed).is(Blocks.CRAFTING_TABLE),
+                "the request did not place its table at the retained local cell, separate from the furnace");
             h.assertTrue((!swapTable || swappedSlot[0] >= 0) &&
                 ItemStack.matches(inventory.getItem(swapTable ? swappedSlot[0] : 2), personalTable) &&
                 WayfolkTests.count(name, Items.CRAFTING_TABLE) == 1 &&
@@ -380,8 +390,7 @@ public class FieldStationTests {
                   and o.item=='iron_pickaxe' and o.count==%d and o.delivered==%d
                   and t and t.x==%d and t.y==%d and t.z==%d and w.pending==nil
                   and not (settlement.get().buildings or {}).workshop and memory.get('__transfer')==nil
-                """.formatted(actor, actor, message, goal, goal, h.absolutePos(placed).getX(), h.absolutePos(placed).getY(),
-                    h.absolutePos(placed).getZ()))), "private receipt, field station or other reservation changed");
+                """.formatted(actor, actor, message, goal, goal, placed.getX(), placed.getY(), placed.getZ()))), "private receipt, field station or other reservation changed");
             org.slf4j.LoggerFactory.getLogger("WayfolkFieldStation").info(
                 "PASS private iron pick with one actual field table across reload; timber prerequisite={}; smelting={}", timber, smelting);
             server.getPlayerList().remove(owner);

@@ -3130,10 +3130,10 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
   if work.position or work.pending then
     local seen=inspectBlock(c.x,c.y,c.z)
     local have=tools.observe() and crafting.plainCount(item)
-    if work.position and seen and seen.block==item then return confirm() end
-    local checked=work.pending and nativeWorkstationPlacement(item,seen and seen.block,work.pending.before,have)
-    if checked then return confirm() end
-    if work.position or checked==nil then
+    local recovery=nativeRecoverStation(item,seen and seen.block,not not work.position,not not work.pending,
+      work.pending and work.pending.before,have)
+    if recovery=="stationConfirmed" then return confirm() end
+    if recovery=="stationUnconfirmed" then
       return false,'the retained field table cannot be confirmed'
     end
   end
@@ -3254,10 +3254,10 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
     if not work.furnace and station.pending then
       local seen=inspectBlock(c.x,c.y,c.z)
       local have=tools.observe() and crafting.plainCount('furnace')
-      local checked=nativeWorkstationPlacement('furnace',seen and seen.block,station.pending.before,have)
-      if checked then
+      local recovery=nativeRecoverStation('furnace',seen and seen.block,false,true,station.pending.before,have)
+      if recovery=="stationConfirmed" then
         confirm()
-      elseif checked==nil then
+      elseif recovery=="stationUnconfirmed" then
         return fail('the retained field furnace placement cannot be confirmed')
       end
     end

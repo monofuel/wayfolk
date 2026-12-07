@@ -738,7 +738,7 @@ station=function(r,item,depth)
     local p=work.position
     if not goTo(p.x+.5,p.z+.5,2,900,nil,p.y) then return nil,'the retained workstation has no currently supported return route' end
     local seen=inspectBlock(work.position.x,work.position.y,work.position.z)
-    if seen and seen.block==item then return work.position end
+    if nativeRecoverStation(item,seen and seen.block,true,false)=="stationConfirmed" then return work.position end
     return nil,'the retained '..crafting.label(item)..' is missing or unavailable'
   end
   local available,why=plainInventory()
@@ -752,13 +752,13 @@ station=function(r,item,depth)
   if pending then
     local view=inspectBlock(pending.x,pending.y,pending.z)
     local carried=plainInventory()
-    local checked=nativeWorkstationPlacement(item,view and view.block,pending.before,carried and (carried[item] or 0))
-    if checked then
+    local recovery=nativeRecoverStation(item,view and view.block,false,true,pending.before,carried and (carried[item] or 0))
+    if recovery=="stationConfirmed" then
       work.position={x=pending.x,y=pending.y,z=pending.z};work.pending=nil;save(r)
       if item=='crafting_table' then memory.set(item,work.position) end
       return work.position
     end
-    if checked==nil then return nil,'the workstation placement receipt changed' end
+    if recovery=="stationUnconfirmed" then return nil,'the workstation placement receipt changed' end
   end
   local site,cells=goalSkills.stationSites(me,pending)
   if not site then return nil,'the nearby workstation site is unavailable' end
