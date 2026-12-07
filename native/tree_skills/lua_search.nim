@@ -13,6 +13,13 @@ proc observedLogs(L: PState, rows: cint): seq[TreeCell] =
     inc index
   L.pop()
 
+proc checkedColumns(L: PState, index: cint): HashSet[string] =
+  if L.kind(index) != TTABLE: return
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.toBool(-1): result.incl L.toString(-2)
+    L.pop()
+
 proc luaWoodSearchColumns(L: PState): cint {.cdecl.} =
   var
     skipped: Table[string, int]
@@ -35,7 +42,7 @@ proc luaWoodSearchColumns(L: PState): cint {.cdecl.} =
   1
 
 proc luaRecipeTimberColumns(L: PState): cint {.cdecl.} =
-  L.pushRecord(recipeTimberColumns(L.observedLogs(1)))
+  L.pushRecord(recipeTimberColumns(L.observedLogs(1), L.checkedColumns(2)))
   1
 
 proc luaWoodSearchViewpoint(L: PState): cint {.cdecl.} =
@@ -57,13 +64,8 @@ proc luaWoodPass(L: PState): cint {.cdecl.} =
   1
 
 proc luaClientTreeColumns(L: PState): cint {.cdecl.} =
-  var avoided: HashSet[string]
-  L.pushnil()
-  while L.next(2) != 0:
-    if L.toBool(-1): avoided.incl L.toString(-2)
-    L.pop()
   let origin = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
-  L.pushRecord(clientTreeColumns(L.observedLogs(1), avoided, origin, L.toNumber(4), L.toNumber(5)))
+  L.pushRecord(clientTreeColumns(L.observedLogs(1), L.checkedColumns(2), origin, L.toNumber(4), L.toNumber(5)))
   1
 
 proc luaNearbyTreeFoliage(L: PState): cint {.cdecl.} =

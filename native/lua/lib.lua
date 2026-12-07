@@ -2742,8 +2742,8 @@ local function finishRecipeTimber(work,persist,allowHand)
   return returnRecipeTimber(work,persist)
 end
 
-local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
-  for _,column in ipairs(nativeRecipeTimberColumns(findBlocks('*_log',24) or {})) do
+local function inspectRecipeTimberCandidates(columns,item,needed,available,pass,visibleOnly,checked)
+  for _,column in ipairs(columns) do
     local candidate=column[1]
     if visibleOnly then
       candidate=nil
@@ -2752,6 +2752,7 @@ local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
         if block and block.visible==true then candidate=b;break end
       end
     end
+    if candidate then checked[candidate.x..','..candidate.z]=true end
     local tree=candidate and forestry.inspect(candidate.x,candidate.y,candidate.z,pass)
     if tree then
       local logItem=tree.species..'_log'
@@ -2769,6 +2770,17 @@ local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
         end
       end
     end
+  end
+end
+
+local function chooseRecipeTimber(item,needed,available,pass,visibleOnly)
+  local checked={}
+  -- Prefer ordinary nearby work. If it can't supply the recipe, keep looking
+  -- in loaded terrain, with the same visibility, trunk and replant checks.
+  for _,radius in ipairs({24,0}) do
+    local columns=nativeRecipeTimberColumns(findBlocks('*_log',radius) or {},checked)
+    local tree,log,logs,sapling,need=inspectRecipeTimberCandidates(columns,item,needed,available,pass,visibleOnly,checked)
+    if tree then return tree,log,logs,sapling,need end
   end
 end
 

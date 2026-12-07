@@ -85,6 +85,8 @@ local columns=nativeWoodSearchColumns(observedLogs,{['5,8']=110},{['6,8']='pass'
 assert(#columns==2 and columns[1].cell.y==67 and columns[2].key=='8,8')
 local timberColumns=nativeRecipeTimberColumns(observedLogs)
 assert(#timberColumns==5 and #timberColumns[1]==2 and timberColumns[1][1].y==70 and timberColumns[1][2].y==67)
+timberColumns=nativeRecipeTimberColumns(observedLogs,{['4,8']=true,['5,8']=false})
+assert(#timberColumns==4 and timberColumns[1][1].x==5 and timberColumns[4][1].x==8)
 local clientColumns=nativeClientTreeColumns(observedLogs,{['5,8']=true},{x=4,y=64,z=8},3,8)
 assert(#clientColumns==3 and clientColumns[1].cell.y==70 and clientColumns[2].key=='6,8')
 clientColumns=nativeClientTreeColumns(observedLogs,{},{x=4,y=64,z=8},1,4)

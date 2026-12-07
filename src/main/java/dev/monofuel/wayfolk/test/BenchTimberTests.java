@@ -23,7 +23,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @PrefixGameTestTemplate(false)
 public class BenchTimberTests {
     private enum Scenario { AXE, ELEVATED, AZALEA, HAND, NAMED_AXE, HIGH_TRUNK, PILLAR, STAY, LOOSE_DIRT,
-        ALTERNATE_STAND }
+        ALTERNATE_STAND, DISTANT }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_axe")
     public static void privateBenchUsesNaturalTimberAndReplantsAfterReload(GameTestHelper h) {
@@ -48,6 +48,11 @@ public class BenchTimberTests {
     @GameTest(templateNamespace = "wayfolk_alternate_tree_stand", template = "empty64x16", timeoutTicks = 4200)
     public static void privateBenchTriesAnAccessibleStandAfterTheNearestOneFails(GameTestHelper h) {
         request(h, Scenario.ALTERNATE_STAND);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_distant_bench_timber", template = "empty64x16", timeoutTicks = 4200)
+    public static void privateBenchFindsTheLoadedTreeBeyondTheLocalView(GameTestHelper h) {
+        request(h, Scenario.DISTANT);
     }
 
     @GameTest(template = "empty64x16", timeoutTicks = 4200, batch = "bench_timber_named_axe")
@@ -83,6 +88,7 @@ public class BenchTimberTests {
         boolean withAxe = scenario == Scenario.AXE || elevated;
         boolean namedAxe = scenario == Scenario.NAMED_AXE;
         boolean alternateStand = scenario == Scenario.ALTERNATE_STAND;
+        boolean distant = scenario == Scenario.DISTANT;
         boolean highTrunk = scenario == Scenario.HIGH_TRUNK;
         boolean stay = scenario == Scenario.STAY;
         boolean looseDirt = scenario == Scenario.LOOSE_DIRT;
@@ -93,7 +99,13 @@ public class BenchTimberTests {
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
         WayfolkTests.floor(h);
-        var root = new BlockPos(11, elevated ? 2 : 1, 7);
+        if (distant) {
+            for (int x = 16; x <= 42; x++) for (int z = 3; z <= 11; z++) {
+                h.setBlock(x, 0, z, Blocks.GRASS_BLOCK);
+                for (int y = 1; y <= 3; y++) h.setBlock(x, y, z, Blocks.AIR);
+            }
+        }
+        var root = new BlockPos(distant ? 38 : 11, elevated ? 2 : 1, 7);
         var enclosed = root.west(2);
         if (alternateStand) {
             for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {
@@ -181,9 +193,10 @@ public class BenchTimberTests {
             case STAY -> "PillarStay";
             case LOOSE_DIRT -> "PillarLoose";
             case ALTERNATE_STAND -> "AlternateStance";
+            case DISTANT -> "DistantBench";
         }, new BlockPos(6, 1, 11));
         var actor = owner.getUUID().toString();
-        String message = alternateStand ? "Make one crafting bench and put it in Drop Off."
+        String message = alternateStand || distant ? "Make one crafting bench and put it in Drop Off."
             : "Make one crafting bench and put it in shared storage.";
         // Hold the last crown cuts until the real reload commits. A faster
         // tick rate otherwise lets the bot finish cutting while IO prepares
@@ -202,7 +215,7 @@ public class BenchTimberTests {
               return actualMineAt(x,y,z,timeout,block,...)
             end
             """.formatted(h.absolutePos(root).getY()+6) : "";
-        String destination = alternateStand ? "\nfixture_destination='Drop Off'\n" : "";
+        String destination = alternateStand || distant ? "\nfixture_destination='Drop Off'\n" : "";
         var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), WayfolkTests.normalPolicy("wait") + destination + """
             survival.poll=function() end
             local normalUpdate=update
@@ -226,6 +239,15 @@ public class BenchTimberTests {
             end
             """ + reloadBarrier + watchSource);
         var folk = Folks.get(name);
+        if (distant) {
+            var actual = h.absolutePos(root);
+            h.assertTrue(folk.blockPosition().distSqr(actual) > 24 * 24
+                && h.getLevel().getChunkSource().getChunkNow(actual.getX() >> 4, actual.getZ() >> 4) != null,
+                "the fixture tree must be loaded beyond the old local scan");
+            var visible = h.getLevel().clip(new ClipContext(folk.getEyePosition(), Vec3.atCenterOf(actual.above()),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, folk));
+            h.assertTrue(visible.getBlockPos().equals(actual.above()), "the distant trunk must be visible from the starting eyes");
+        }
         if (alternateStand) {
             BlockPos low = h.absolutePos(root);
             BlockPos raised = h.absolutePos(root.above());
