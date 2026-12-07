@@ -92,11 +92,12 @@ proc answerKind*(query: string): WorldReplyKind =
 
 proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   ## Decode an observed reply by its original query, preserving legacy sentinels.
-  if expected == wrBlockScan and not encoded.startsWith("{"):
+  if expected == wrBlockScan:
     return WorldReply(kind: wrBlockScan, scan: readBlockScan(encoded))
   if not encoded.startsWith("{"): return WorldReply(kind: wrLegacy, legacy: encoded)
   case expected
-  of wrLegacy, wrBlockScan: WorldReply(kind: wrLegacy, legacy: encoded)
+  of wrLegacy: WorldReply(kind: wrLegacy, legacy: encoded)
+  of wrBlockScan: raiseAssert "block scans are decoded above"
   of wrPath: WorldReply(kind: wrPath, path: fromJson(encoded, PathAnswer))
   of wrInventory: WorldReply(kind: wrInventory, inventory: fromJson(encoded, InventoryAnswer))
   of wrIngredients: WorldReply(kind: wrIngredients, ingredients: fromJson(encoded, IngredientAnswer))

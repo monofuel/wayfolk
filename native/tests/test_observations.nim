@@ -373,6 +373,9 @@ let traderView = %*{"ok":true,"radius":24,"villagers":[],"truncated":false,"offe
 traders.recordAnswer(0, $traderView)
 let emptyTraders=finishObservation(traders,300)
 doAssert emptyTraders["complete"].getBool and emptyTraders["villagers"].len==0
+traderView["complete"] = %false
+traders.recordAnswer(0, $traderView)
+doAssert not finishObservation(traders, 300)["complete"].getBool
 doAssert not emptyTraders["offers_known"].getBool and emptyTraders["offers"].kind==JNull
 traderView["truncated"]= %true
 traders.recordAnswer(0, $traderView)
@@ -385,3 +388,20 @@ var rejectedTraderArgs=false
 try: discard observation("inspect_villagers","{\"radius\":10000}")
 except ValueError: rejectedTraderArgs=true
 doAssert rejectedTraderArgs
+let cattle = observation("inspect_livestock", """{"scope":"nearby"}""")
+doAssert cattle.queryKind == "visibleLivestock" and cattle.queries[0].radius() == 24
+doAssert traders.queries[0].radius() == 0
+cattle.recordAnswer(0, """{"ok":true,"animals":[],"truncated":false,"complete":false,"scope":"visible tracked entities"}""")
+let partialCattle = finishObservation(cattle, 303)
+doAssert not partialCattle["complete"].getBool and partialCattle["animals"].len == 0
+cattle.request.id = 1
+let localSight = finishObservation(cattle, 304)
+doAssert not localSight["complete"].getBool and not localSight["looked_farther"].getBool
+doAssert localSight["nearby"].len == 0 and not localSight.hasKey("farther") and not localSight.hasKey("radius")
+traders.request.id = 2
+traders.recordAnswer(0, """{"ok":true,"complete":true,"truncated":false,"offers_known":false,"villagers":[{"type":"villager","distance":39.5,"visible":true}]}""")
+let farSight = finishObservation(traders, 305)
+doAssert farSight["looked_farther"].getBool and farSight["farther"]["villager"].getInt == 1
+doAssert not farSight.hasKey("villagers") and not farSight.hasKey("observed_at_tick")
+traders.request.read = readCall("inspect_villagers", """{"include_details":true}""")
+doAssert finishObservation(traders, 306)["villagers"][0]["distance"].getFloat == 39.5

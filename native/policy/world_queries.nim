@@ -13,9 +13,6 @@ type
     folk*: string
     response*: WorldReplyKind
 
-const
-  MaxQueryRadius = 24
-
 var
   worldRequests*: seq[QueryReq]
   nextQueryId* = 1
@@ -25,6 +22,7 @@ var
 
 proc luaFindBlocks(L: PState): cint {.cdecl.} =
   ## query.findBlocks(name, radius, after=nil) -> request id; on_query reply.
+  ## A zero radius discovers matches in resident chunks.
   ## `after` is a previously observed "x,y,z" cursor, not a query centre.
   if L.kind(1) != TSTRING or L.toString(1).len > 256 or worldRequests.len >= 64:
     raise newException(ValueError, "invalid block query or too many queued queries")
@@ -40,11 +38,12 @@ proc luaFindBlocks(L: PState): cint {.cdecl.} =
     let page=BlockSearchPage(pattern: payload.text, after: after)
     payload=QueryPayload(shape: searchPage, page: page)
     if payload.encoded.len>256:raise newException(ValueError,"block query exceeds payload limit")
+  let requestedRadius = L.toInt(2, 16).int
+  let radius = if requestedRadius == 0: 0 else: clamp(requestedRadius, 1, int32.high.int)
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "findBlocks",
-      payload: payload, radius: clamp(L.toInt(2, 16).int, 1, MaxQueryRadius))
+    worldRequests.add QueryReq(id: id, folk: cur.name, kind: "findBlocks", payload: payload, radius: radius)
     outstanding[id] = AwaitedQuery(folk: cur.name, response: wrBlockScan)
   L.pushinteger(id)
   1
@@ -64,14 +63,14 @@ proc luaRegion(L: PState): cint {.cdecl.} =
   L.pushinteger(id)
   1
 
-proc enqueueInteraction(L: PState, kind: string, payload: QueryPayload): cint =
+proc enqueueInteraction(L: PState, kind: string, payload: QueryPayload, radius = 0): cint =
   ## Queue a bounded world request without waiting for Java on the game tick.
   if worldRequests.len >= 64 or payload.encoded.len > 4096:
     raise newException(ValueError, "world interaction exceeds queue or payload limit")
   let id = nextQueryId
   inc nextQueryId
   withLock eventLock:
-    worldRequests.add QueryReq(id: id, folk: cur.name, kind: kind, payload: payload)
+    worldRequests.add QueryReq(id: id, folk: cur.name, kind: kind, payload: payload, radius: radius)
     outstanding[id] = AwaitedQuery(folk: cur.name, response: answerKind(kind))
   L.pushinteger(id)
   1
@@ -108,11 +107,11 @@ proc luaSurvival(L:PState):cint {.cdecl.} =
 
 proc luaLivestock(L:PState):cint {.cdecl.} =
   ## Observe bounded loaded cows, sheep and chickens without claiming ownership.
-  L.enqueueInteraction("livestock", QueryPayload(shape: noPayload))
+  L.enqueueInteraction("livestock", QueryPayload(shape: noPayload), if L.toBool(1): 0 else: NearbyEntityRadius)
 
 proc luaVillagers(L:PState):cint {.cdecl.} =
   ## Observe visible loaded villagers without opening or generating trades.
-  L.enqueueInteraction("villagers", QueryPayload(shape: noPayload))
+  L.enqueueInteraction("villagers", QueryPayload(shape: noPayload), if L.toBool(1): 0 else: NearbyEntityRadius)
 
 proc luaVillagerOffers(L:PState):cint {.cdecl.} =
   ## Explicit ordinary menu interaction, not a passive or remote observation.

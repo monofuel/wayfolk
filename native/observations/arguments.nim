@@ -18,16 +18,21 @@ type
     item*: OptionalItem
     include_layout*: OptionalLayout
 
+  EntityReadArguments* = object
+    scope*: Option[string]
+    include_details*: OptionalLayout
+
   NoReadArguments* = object
 
   ReadToolKind* = enum
-    readStockTool, readRecipeTool, readFarmTool, readVillagersTool, readSelfTool, readSettlementTool
+    readStockTool, readRecipeTool, readFarmTool, readVillagersTool, readLivestockTool, readSelfTool, readSettlementTool
 
   ReadCall* = object
     case kind*: ReadToolKind
     of readStockTool: stock*: StorageReadArguments
     of readRecipeTool: recipe*: RecipeReadArguments
-    of readFarmTool, readVillagersTool, readSelfTool, readSettlementTool: discard
+    of readVillagersTool, readLivestockTool: entities*: EntityReadArguments
+    of readFarmTool, readSelfTool, readSettlementTool: discard
 
 const
   ChestReadTool* = "inspect_chests"
@@ -63,6 +68,10 @@ proc renameHook*(args: var RecipeReadArguments, key: var string) =
   if key notin ["item", "include_layout"]:
     raise newException(ValueError, "unsupported read tool argument: " & key)
 
+proc renameHook*(args: var EntityReadArguments, key: var string) =
+  ## Scope selects a nearby or a wider discovery read.
+  if key notin ["scope", "include_details"]: raise newException(ValueError, "unsupported entity read argument: " & key)
+
 proc renameHook*(args: var NoReadArguments, key: var string) =
   ## This read takes its entire context from the current game state.
   raise newException(ValueError, "unsupported read tool argument: " & key)
@@ -74,10 +83,15 @@ proc readCall*(name, wire: string): ReadCall =
     return ReadCall(kind: readStockTool, stock: fromJson(wire, StorageReadArguments))
   of "lookup_recipe":
     return ReadCall(kind: readRecipeTool, recipe: fromJson(wire, RecipeReadArguments))
+  of "inspect_villagers", "inspect_livestock":
+    let args = fromJson(wire, EntityReadArguments)
+    if args.scope.get("visible") notin ["visible", "nearby"]:
+      raise newException(ValueError, "entity observation scope must be visible or nearby")
+    if name == "inspect_villagers": return ReadCall(kind: readVillagersTool, entities: args)
+    return ReadCall(kind: readLivestockTool, entities: args)
   else: discard
   let kind = case name
     of "inspect_farm": readFarmTool
-    of "inspect_villagers": readVillagersTool
     of "inspect_self": readSelfTool
     of "inspect_settlement": readSettlementTool
     else: raise newException(ValueError, "unknown read tool")
@@ -91,5 +105,7 @@ proc dumpHook*(wire: var string, call: ReadCall) =
     wire.dumpPresent((item: Option[string](call.stock.item), category: Option[string](call.stock.category)))
   of readRecipeTool:
     wire.dumpPresent((item: Option[string](call.recipe.item), include_layout: Option[bool](call.recipe.include_layout)))
-  of readFarmTool, readVillagersTool, readSelfTool, readSettlementTool:
+  of readVillagersTool, readLivestockTool:
+    wire.dumpPresent((scope: call.entities.scope, include_details: Option[bool](call.entities.include_details)))
+  of readFarmTool, readSelfTool, readSettlementTool:
     wire.dumpHook(NoReadArguments())

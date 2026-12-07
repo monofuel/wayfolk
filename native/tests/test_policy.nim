@@ -244,7 +244,7 @@ doAssert setPolicy("Wayfarer", "function update() end function on_query(id, r) m
 let qid = evalLua("Wayfarer", "query.findBlocks('*_log', 99)")
 doAssert pendingQueries() == 1
 let q = takeQuery()
-doAssert $q.id == qid and q.name == "*_log" and q.radius == 24 and q.folk == "Wayfarer"
+doAssert $q.id == qid and q.name == "*_log" and q.radius == 99 and q.folk == "Wayfarer"
 queryResult(q.id, "Wayfarer", "1,64,2;3,65,4")
 step()
 doAssert evalLua("Wayfarer", "memory.get('found')") == "2"

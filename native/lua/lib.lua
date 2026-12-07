@@ -716,6 +716,7 @@ local function awaitQuery(id,exact)
 end
 
 -- Nearest matching blocks; an observed "x,y,z" cursor continues the same search.
+-- An explicit zero asks the server to look in loaded terrain.
 function findBlocks(name, radius, after)
   return awaitQuery(query.findBlocks(name, radius or 16, after)) or nil
 end
@@ -1239,6 +1240,11 @@ local function observeCraftingTable(t)
   return false
 end
 
+local function craftingTableCandidates()
+  local radius = type(autopilotControl) == "function" and 12 or 0
+  return findBlocks("crafting_table", radius) or {}
+end
+
 function findCraftingTable()
   local remembered=memory.get("crafting_table")
   local observed
@@ -1246,7 +1252,7 @@ function findCraftingTable()
     observed=observeCraftingTable(remembered)
     if observed then return remembered end
   end
-  local found=findBlocks("crafting_table",24)
+  local found=craftingTableCandidates()
   if found and found[1] then
     local t={x=found[1].x,y=found[1].y,z=found[1].z}
     memory.set("crafting_table",t)
@@ -1267,7 +1273,7 @@ function approachCraftingTable(preferred,travelBudget)
   end
   local reached=reach(preferred)
   if reached then return reached end
-  for _,t in ipairs(findBlocks("crafting_table",24) or {}) do
+  for _,t in ipairs(craftingTableCandidates()) do
     if not sameTableCell(t,preferred) then
       reached=reach({x=t.x,y=t.y,z=t.z})
       if reached then return reached end
@@ -1280,14 +1286,14 @@ function inspectSurvival()
   return worldResult(query.survival())
 end
 
-function inspectLivestock()
+function inspectLivestock(discover)
   if not query.livestock then return nil,"livestock observations need the updated server" end
-  return worldResult(query.livestock())
+  return worldResult(query.livestock(discover))
 end
 
-function inspectVillagers()
+function inspectVillagers(discover)
   if not query.villagers then return nil,"villager observations need the updated server" end
-  return worldResult(query.villagers())
+  return worldResult(query.villagers(discover))
 end
 
 -- An explicit reached-NPC interaction: opens/closes a vanilla shop, but never
@@ -1652,7 +1658,7 @@ local function tradeWork(goal)
       s=assert(jobRecord().plan.trade);s.complete=true;s.retryClock=nil;saveTrade(record,s);return true
     end
     jobs.checkpoint({phase='finding a useful reachable trade'})
-    local view;view,why=inspectVillagers();if not view then return false,why end
+    local view;view,why=inspectVillagers(true);if not view then return false,why end
     local selected,shop
     for _,v in ipairs(view.villagers or {}) do
       if not v.baby and not v.busy and not v.named and goTo(v.x,v.z,2.5,240,nil,v.y) then

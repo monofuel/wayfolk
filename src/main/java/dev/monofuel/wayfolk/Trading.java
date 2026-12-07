@@ -4,7 +4,6 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import java.util.Comparator;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.npc.AbstractVillager;
 import net.minecraft.world.entity.npc.Villager;
@@ -201,17 +200,16 @@ final class Trading {
         }
     }
 
-    static String inspect(FolkPlayer folk) {
+    static String inspect(FolkPlayer folk, int radius) {
         try {
-            JsonObject out=new JsonObject();out.addProperty("ok",true);out.addProperty("radius",24);
-            out.addProperty("scope","visible loaded villagers within 24 blocks; not a whole-world census");
+            JsonObject out=new JsonObject();out.addProperty("ok",true);
             out.addProperty("dimension",folk.serverLevel().dimension().location().toString());
-            var visible=folk.serverLevel().getEntitiesOfClass(AbstractVillager.class,folk.getBoundingBox().inflate(24),
-                trader->trader.isAlive() && folk.distanceToSqr(trader)<=24*24 && folk.hasLineOfSight(trader));
-            visible.sort(Comparator.comparingDouble((AbstractVillager trader)->folk.distanceToSqr(trader)));
+            var view = EntityObservation.inspect(folk, AbstractVillager.class, radius, true, trader -> true);
+            view.describe(out, radius, true);
             JsonArray villagers=new JsonArray();
-            for(int i=0;i<Math.min(16,visible.size());i++) {
-                var trader=visible.get(i);JsonObject row=new JsonObject();
+            for (var seen : view.rows()) {
+                var trader = seen.entity();
+                JsonObject row=new JsonObject();
                 row.addProperty("id",trader.getId());row.addProperty("uuid",trader.getUUID().toString());
                 row.addProperty("type",BuiltInRegistries.ENTITY_TYPE.getKey(trader.getType()).getPath());
                 row.addProperty("x",trader.getX());row.addProperty("y",trader.getY());row.addProperty("z",trader.getZ());
@@ -224,8 +222,7 @@ final class Trading {
                 }
                 villagers.add(row);
             }
-            out.add("villagers",villagers);out.addProperty("truncated",visible.size()>16);
-            out.addProperty("complete",visible.size()<=16);
+            out.add("villagers",villagers);
             out.addProperty("offers_known",false);out.add("offers",JsonNull.INSTANCE);
             // getOffers() (including through MerchantMenu) can lazily create
             // trades. Observation alone must never open or generate a shop.

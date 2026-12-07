@@ -2,7 +2,6 @@ package dev.monofuel.wayfolk;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import java.util.Comparator;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.Animal;
@@ -11,8 +10,8 @@ import net.minecraft.world.entity.animal.Animal;
 final class Livestock {
     private Livestock() {}
 
-    static String inspect(FolkPlayer folk) {
-        try {return inspectCurrent(folk);}
+    static String inspect(FolkPlayer folk, int radius, boolean visibleOnly) {
+        try {return inspectCurrent(folk, radius, visibleOnly);}
         catch(RuntimeException error) {
             JsonObject result=new JsonObject();result.addProperty("ok",false);
             result.addProperty("error",error.getMessage()==null?"livestock observation unavailable":error.getMessage());
@@ -20,25 +19,24 @@ final class Livestock {
         }
     }
 
-    private static String inspectCurrent(FolkPlayer folk) {
+    private static String inspectCurrent(FolkPlayer folk, int radius, boolean visibleOnly) {
         JsonObject result=new JsonObject();
         result.addProperty("ok",true);
-        result.addProperty("radius",24);
         result.addProperty("dimension",folk.serverLevel().dimension().location().toString());
-        var nearby=folk.serverLevel().getEntitiesOfClass(Animal.class,folk.getBoundingBox().inflate(24),
-            animal->animal.isAlive() && folk.distanceToSqr(animal)<=24*24 &&
-                (animal.getType()==EntityType.COW || animal.getType()==EntityType.SHEEP || animal.getType()==EntityType.CHICKEN));
-        nearby.sort(Comparator.comparingDouble((Animal animal)->folk.distanceToSqr(animal)));
+        var view = EntityObservation.inspect(folk, Animal.class, radius, visibleOnly,
+            animal -> animal.getType() == EntityType.COW || animal.getType() == EntityType.SHEEP
+                || animal.getType() == EntityType.CHICKEN);
+        view.describe(result, radius, visibleOnly);
         JsonArray animals=new JsonArray();
-        for(int i=0;i<Math.min(16,nearby.size());i++) {
-            Animal animal=nearby.get(i);
+        for (var row : view.rows()) {
+            Animal animal = row.entity();
             JsonObject seen=new JsonObject();
             seen.addProperty("id",animal.getId());
             seen.addProperty("uuid",animal.getUUID().toString());
             seen.addProperty("type",BuiltInRegistries.ENTITY_TYPE.getKey(animal.getType()).getPath());
             seen.addProperty("x",animal.getX());seen.addProperty("y",animal.getY());seen.addProperty("z",animal.getZ());
             seen.addProperty("distance",folk.distanceTo(animal));
-            seen.addProperty("visible",folk.hasLineOfSight(animal));
+            seen.addProperty("visible",row.visible());
             seen.addProperty("named",animal.hasCustomName());
             seen.addProperty("leashed",animal.isLeashed());
             seen.addProperty("passenger",animal.isPassenger() || animal.isVehicle());
@@ -47,7 +45,6 @@ final class Livestock {
             animals.add(seen);
         }
         result.add("animals",animals);
-        result.addProperty("truncated",nearby.size()>16);
         return result.toString();
     }
 }

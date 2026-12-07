@@ -37,7 +37,7 @@ proc fakeModel() {.thread.} =
     let request=parseJson(body)
     var tools:seq[string]
     for tool in request["tools"]: tools.add tool["name"].getStr
-    doAssert tools== @["inspect_chests","inspect_farm","inspect_self","inspect_villagers",
+    doAssert tools== @["inspect_chests","inspect_farm","inspect_self","inspect_villagers","inspect_livestock",
       "inspect_settlement","lookup_recipe","lookup_minecraft_fact"]
     doAssert request["tool_choice"].getStr==(if (round<9 and round mod 2==0) or (round in [9,11,13]) or (round>=16 and round mod 2==0):"required" else:"auto")
     var output=newJArray()

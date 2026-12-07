@@ -48,8 +48,15 @@ proc definitions*(): seq[FunctionTool] =
       "Read your current task, mode, position, carried inventory and queued player requests. Distinguish active work, paused work, requests in the queue, pending interpretations and completed work. Your position is the bot's position.",
       [], []),
     functionTool("inspect_villagers",
-      "Read nearby loaded villagers, their positions, professions and busy state. This observation does not open trading or generate offers.",
-      [], []),
+      "Look for visible villagers and wandering traders without starting a trade.",
+      [("scope", stringArgument("Use nearby for the immediate surroundings. Use visible (default) to look farther from your current position.")),
+       ("include_details", ArgumentSchema(`type`: "boolean", description: some(
+         "True when the player needs exact positions, distances or entity details. Omit for ordinary sightings.")))], []),
+    functionTool("inspect_livestock",
+      "Look for visible cows, sheep and chickens from where you are.",
+      [("scope", stringArgument("Use nearby for the immediate surroundings. Use visible (default) to look farther from your current position.")),
+       ("include_details", ArgumentSchema(`type`: "boolean", description: some(
+         "True when the player needs exact positions, distances or entity details. Omit for ordinary sightings.")))], []),
     functionTool("inspect_settlement",
       "Read known buildings and their materials, entrances, road progress, storage labels and player-requested buildings. Labels describe organization. Distinguish requested materials and unfinished work from actual buildings.",
       [], []),

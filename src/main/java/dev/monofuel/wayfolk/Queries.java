@@ -8,9 +8,6 @@ import com.mojang.logging.LogUtils;
 import dev.monofuel.wayfolk.nim.Query;
 import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.util.ArrayList;
-import java.util.BitSet;
-import java.util.Collections;
-import java.util.Comparator;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -20,10 +17,11 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.phys.Vec3;
 
 /** Answers world queries that Lua policies send through Nim. */
 public final class Queries {
-    private static final int MAX_RESULTS = 16;
     private static final int MAX_QUERIES_PER_TICK = 2;
     private static final int MAX_RECIPES = 16;
     private static final int MAX_RECIPE_SCAN = 4096;
@@ -39,7 +37,7 @@ public final class Queries {
                 FolkPlayer folk = Folks.get(q.getFolk());
                 String result = "";
                 if (folk != null && q.getKind().equals("findBlocks")) {
-                    result = findBlocks(folk, q.getName(), (int) q.getRadius());
+                    result = BlockDiscovery.find(folk, q.getName(), (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("region")) {
                     result = region(folk, q.getName());
                 } else if (folk != null && q.getKind().equals("recipe")) {
@@ -68,9 +66,11 @@ public final class Queries {
                 } else if (folk != null && q.getKind().equals("survival")) {
                     result=Survival.inspect(folk);
                 } else if (folk != null && q.getKind().equals("livestock")) {
-                    result=Livestock.inspect(folk);
+                    result=Livestock.inspect(folk, (int) q.getRadius(), q.getRadius() == 0);
+                } else if (folk != null && q.getKind().equals("visibleLivestock")) {
+                    result=Livestock.inspect(folk, (int) q.getRadius(), true);
                 } else if (folk != null && q.getKind().equals("villagers")) {
-                    result=Trading.inspect(folk);
+                    result=Trading.inspect(folk, (int) q.getRadius());
                 } else if (folk != null && q.getKind().equals("villagerOffers")) {
                     result=Trading.offers(folk,q.getName());
                 } else if (folk != null && q.getKind().equals("villagerTrade")) {
@@ -352,19 +352,7 @@ public final class Queries {
             BuiltInRegistries.ITEM.getKey(rest.getItem()).toString());
     }
 
-    /** Block ids whose registry path matches a name with `*` wildcards. */
-    private static BitSet matchingBlocks(String name) {
-        String glob = name.contains(":") ? name : "minecraft:" + name;
-        BitSet ids = new BitSet();
-        for (var entry : BuiltInRegistries.BLOCK.entrySet()) {
-            if (globMatches(glob, entry.getKey().location().toString())) {
-                ids.set(BuiltInRegistries.BLOCK.getId(entry.getValue()));
-            }
-        }
-        return ids;
-    }
-
-    private static boolean globMatches(String pattern, String value) {
+    static boolean globMatches(String pattern, String value) {
         int p = 0, v = 0, star = -1, matched = 0;
         while (v < value.length()) {
             if (p < pattern.length() && pattern.charAt(p) == value.charAt(v)) { p++; v++; }
@@ -374,6 +362,16 @@ public final class Queries {
         }
         while (p < pattern.length() && pattern.charAt(p) == '*') p++;
         return p == pattern.length();
+    }
+
+    /** A passive line of sight must never make Minecraft load an intervening chunk. */
+    static boolean loadedSightPath(ServerLevel level, Vec3 start, Vec3 end) {
+        int[] visited = {0};
+        return BlockGetter.traverseBlocks(new Vec3(start.x / 16, .5, start.z / 16),
+            new Vec3(end.x / 16, .5, end.z / 16), level,
+            (world, pos) -> ++visited[0] > 64 || world.getChunkSource().getChunkNow(pos.getX(), pos.getZ()) == null
+                ? Boolean.FALSE : null,
+            world -> Boolean.TRUE);
     }
 
     private static final int MAX_REGION_SIDE = 16;
@@ -426,58 +424,4 @@ public final class Queries {
         return out.toString();
     }
 
-    /** Nearest matching blocks within radius, as "x,y,z;x,y,z". */
-    static String findBlocks(FolkPlayer folk, String name, int radius) {
-        if (radius < 1 || radius > 24 || name.length() > 256) return "";
-        BlockPos after = null;
-        if (name.startsWith("{")) {
-            var request = JsonParser.parseString(name).getAsJsonObject();
-            name = request.get("pattern").getAsString();
-            var point = request.get("after").getAsString().split(",", -1);
-            if (point.length != 3) return "";
-            after = new BlockPos(Integer.parseInt(point[0]), Integer.parseInt(point[1]), Integer.parseInt(point[2]));
-        }
-        BitSet ids = matchingBlocks(name);
-        if (ids.isEmpty()) {
-            return "";
-        }
-        ServerLevel level = folk.serverLevel();
-        BlockPos center = folk.blockPosition();
-        List<BlockPos> found = new ArrayList<>();
-        BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-        int minY = Math.max(level.getMinBuildHeight(), center.getY() - radius);
-        int maxY = Math.min(level.getMaxBuildHeight() - 1, center.getY() + radius);
-        for (int x = -radius; x <= radius; x++) {
-            for (int z = -radius; z <= radius; z++) {
-                if (!level.hasChunkAt(cursor.set(center.getX() + x, center.getY(), center.getZ() + z))) {
-                    continue;
-                }
-                for (int y = minY; y <= maxY; y++) {
-                    cursor.set(center.getX() + x, y, center.getZ() + z);
-                    if (ids.get(Bridge.blockId(level.getBlockState(cursor)))) {
-                        found.add(cursor.immutable());
-                    }
-                }
-            }
-        }
-        Comparator<BlockPos> order = Comparator.comparingDouble((BlockPos p) -> p.distSqr(center))
-            .thenComparingInt(BlockPos::getX).thenComparingInt(BlockPos::getZ).thenComparingInt(BlockPos::getY);
-        found.sort(order);
-        // Continue after the observed coordinate even if its block changed between pages.
-        int start = 0;
-        if (after != null) {
-            int cursorIndex = Collections.binarySearch(found, after, order);
-            start = cursorIndex >= 0 ? cursorIndex + 1 : -cursorIndex - 1;
-        }
-        if (!found.isEmpty()) start %= found.size();
-        StringBuilder out = new StringBuilder();
-        for (int i = 0; i < Math.min(found.size(), MAX_RESULTS); i++) {
-            BlockPos p = found.get((start + i) % found.size());
-            if (i > 0) {
-                out.append(';');
-            }
-            out.append(p.getX()).append(',').append(p.getY()).append(',').append(p.getZ());
-        }
-        return out.toString();
-    }
 }

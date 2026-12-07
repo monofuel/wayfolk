@@ -3,7 +3,8 @@
 import
   std/options,
   jsony,
-  ../wire_fields
+  ../wire_fields,
+  entity_sight
 
 type
   Villager = object
@@ -79,6 +80,16 @@ proc villagerAnswer*(read: VillagerRead, tick: int64): VillagerRead =
     return VillagerRead(complete: some(false), offers_known: some(false),
       error: some("villager observations are unavailable"))
   var observed = read
-  observed.complete = some(not read.truncated.get())
+  observed.complete = some(read.complete.get(true) and not read.truncated.get())
   observed.observed_at_tick = some(tick)
   observed
+
+proc sightAnswer*(read: VillagerRead, farther: bool): SightAnswer =
+  ## Summarize visible villagers and wandering traders by their actual types.
+  if not read.ok or read.villagers.isNone:
+    return unavailableSight(read.error.get("villager observations are unavailable"))
+  var sightings: seq[Sighting]
+  for villager in read.villagers.get():
+    if villager.visible:
+      sightings.add Sighting(kind: villager.`type`, distance: some(villager.distance))
+  sightAnswer(sightings, read.complete.get(false), farther)

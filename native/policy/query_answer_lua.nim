@@ -39,4 +39,11 @@ proc pushWorldReply*(L: PState, reply: WorldReply) =
   of wrName: L.pushRecord(reply.name)
   of wrBlockScan:
     if reply.scan.error.isSome: L.pushbool(false)
-    else: L.pushRecord(reply.scan.rows)
+    else:
+      L.pushRecord(reply.scan.rows)
+      if reply.scan.complete.isSome:
+        L.pushbool(reply.scan.complete.get()); L.setfield(-2, "complete")
+      if reply.scan.truncated.isSome:
+        L.pushbool(reply.scan.truncated.get()); L.setfield(-2, "truncated")
+      if reply.scan.scope.isSome:
+        L.pushstring(reply.scan.scope.get()); L.setfield(-2, "scope")

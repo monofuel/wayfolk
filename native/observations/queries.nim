@@ -6,6 +6,8 @@ import
 
 export wheat_read
 
+const NearbyEntityRadius* = 24
+
 type
   BlockPosition* = object
     x*, y*, z*: int
@@ -14,13 +16,13 @@ type
     item*: string
 
   ObservationQueryKind* = enum
-    oqBlock, oqItem, oqVillagers, oqWheatPlot
+    oqBlock, oqItem, oqVillagers, oqLivestock, oqWheatPlot
 
   ObservationQuery* = object
     case kind*: ObservationQueryKind
     of oqBlock: cell*: BlockPosition
     of oqItem: item*: InspectItem
-    of oqVillagers: discard
+    of oqVillagers, oqLivestock: nearby*: bool
     of oqWheatPlot: wheat*: WheatPlotReadRequest
 
 proc dumpHook*(text: var string, query: ObservationQuery) =
@@ -28,5 +30,9 @@ proc dumpHook*(text: var string, query: ObservationQuery) =
   case query.kind
   of oqBlock: text.dumpHook(query.cell)
   of oqItem: text.dumpHook(query.item)
-  of oqVillagers: text.add "{}"
+  of oqVillagers, oqLivestock: text.add "{}"
   of oqWheatPlot: text.dumpHook(query.wheat)
+
+proc radius*(query: ObservationQuery): int =
+  ## Zero requests discovery through the current observation scope.
+  if query.kind in {oqVillagers, oqLivestock} and query.nearby: NearbyEntityRadius else: 0

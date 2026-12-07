@@ -2,6 +2,8 @@
 
 import
   std/[options, strutils],
+  jsony,
+  ../wire_fields,
   ../observations/queries
 
 type
@@ -14,6 +16,8 @@ type
 
   BlockScan* = object
     error*: Option[string]
+    complete*, truncated*: Option[bool]
+    scope*: Option[string]
     rows*: seq[BlockObservation]
 
 proc regionArguments*(region: RegionBox): string =
@@ -29,6 +33,7 @@ proc regionArguments*(region: RegionBox): string =
 
 proc readBlockScan*(wire: string): BlockScan =
   ## Keep an unavailable region distinct from a successful observation of no blocks.
+  if wire.startsWith("{"): return fromJson(wire, BlockScan)
   if wire.startsWith("error:"):
     result.error = some(wire)
     return
@@ -44,6 +49,9 @@ proc readBlockScan*(wire: string): BlockScan =
 proc blockScanWire*(scan: BlockScan): string =
   ## Keep the same checkpoint payload used by the prior native generation.
   if scan.error.isSome: return scan.error.get()
+  if scan.scope.isSome:
+    result.dumpPresent(scan)
+    return
   for row in scan.rows:
     if result.len > 0: result.add ';'
     result.add $row.x & "," & $row.y & "," & $row.z

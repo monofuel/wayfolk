@@ -18,7 +18,7 @@ type
     progress: Option[int]
 
   BlockAnswer* = object
-    ok, visible, open, powered, waterlogged, exactStackTransfer, containerProtected: Option[bool]
+    ok, visible, visibilityKnown, open, powered, waterlogged, exactStackTransfer, containerProtected: Option[bool]
     chestLabelObserved, ore, requiresTool, fluidAdjacent, fallingAbove, neighborsStable: Option[bool]
     caneRootSupported: Option[bool]
     `block`, error, axis, facing, slabType, storageId, chestLabel, oreItem: Option[string]

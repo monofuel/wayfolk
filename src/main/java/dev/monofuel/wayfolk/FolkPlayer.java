@@ -420,8 +420,8 @@ public class FolkPlayer extends ServerPlayer {
                 throw new IllegalArgumentException("block is outside the loaded world");
             }
             BlockState state = level.getBlockState(pos);
-            boolean chestObservation = kind.equals("inspect") && state.getBlock() instanceof ChestBlock;
-            if (!chestObservation && pos.distSqr(blockPosition()) > 24 * 24) {
+            // Inspection uses resident chunks; writes still need the same real reach below.
+            if (!kind.equals("inspect") && pos.distSqr(blockPosition()) > 24 * 24) {
                 throw new IllegalArgumentException("block is outside observation range");
             }
             if (kind.equals("inspect") && request.has("storageId")) {
@@ -549,9 +549,17 @@ public class FolkPlayer extends ServerPlayer {
                 result.addProperty("age", crop.getAge(state));
                 result.addProperty("maxAge", crop.getMaxAge());
             }
-            var sight=level.clip(new net.minecraft.world.level.ClipContext(getEyePosition(),net.minecraft.world.phys.Vec3.atCenterOf(pos),
-                net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,this));
-            result.addProperty("visible",sight.getType()==net.minecraft.world.phys.HitResult.Type.MISS||sight.getBlockPos().equals(pos));
+            var eyes = getEyePosition();
+            var targetPoint = net.minecraft.world.phys.Vec3.atCenterOf(pos);
+            boolean visibilityKnown = Queries.loadedSightPath(level, eyes, targetPoint);
+            result.addProperty("visibilityKnown", visibilityKnown);
+            if (visibilityKnown) {
+                var sight = level.clip(new net.minecraft.world.level.ClipContext(eyes, targetPoint,
+                    net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, this));
+                result.addProperty("visible", sight.getType() == net.minecraft.world.phys.HitResult.Type.MISS || sight.getBlockPos().equals(pos));
+            } else {
+                result.addProperty("visible", false);
+            }
             if (state.isAir()) BlockHazards.observe(result, level, pos, state);
             if (state.is(net.minecraftforge.common.Tags.Blocks.ORES) || state.is(Blocks.OBSIDIAN) ||
                     state.is(Blocks.STONE)||state.is(Blocks.DEEPSLATE)||state.is(Blocks.GRANITE)||state.is(Blocks.DIORITE)||

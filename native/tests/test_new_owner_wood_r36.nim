@@ -33,7 +33,7 @@ if paramCount()>0 and paramStr(1)=="query":
   discard lua("tasks.cancel();update=function() end;on_query=function(_,r) memory.set('query_count',#r) end")
   let original=lua("query.findBlocks('*_log',99)")
   let first=takeQuery()
-  doAssert $first.id==original and first.name=="*_log" and first.radius==24
+  doAssert $first.id==original and first.name=="*_log" and first.radius==99
   queryResult(first.id,"Probe","1,64,2;3,65,4");step()
   doAssert lua("memory.get('query_count')")=="2"
   let id=lua("query.findBlocks('*_wall_sign',24,'1,64,-2')")

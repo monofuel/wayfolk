@@ -2,7 +2,8 @@
 
 import
   std/options,
-  ../wire_fields
+  ../wire_fields,
+  entity_sight
 
 type
   ObservedEntity = object of RootObj
@@ -37,8 +38,9 @@ type
     hostiles*: Option[seq[Hostile]]
 
   LivestockRead* = object
-    ok, truncated: Option[bool]
-    dimension, error: Option[string]
+    ok*, complete, truncated: Option[bool]
+    dimension, scope, error: Option[string]
+    observed_at_tick: Option[int64]
     radius: Option[int]
     animals: Option[seq[Animal]]
 
@@ -56,10 +58,33 @@ type
     ok: Option[bool]
     name, error: Option[string]
 
-proc dumpHook*(wire: var string, observed: Animal | Hostile | EquipmentStack | SurvivalRead | LivestockRead | HeldUse | AttackRead | NameRead) =
+proc dumpHook*(wire: var string, observed: Animal | Hostile | EquipmentStack | SurvivalRead | HeldUse | AttackRead | NameRead) =
   ## Preserve absent observations and action fields without manufacturing values.
   wire.dumpPresent(observed)
 
 proc dumpHook*(wire: var string, equipment: Equipment) =
   ## Vanilla publishes all six equipment cells; empty slots are explicit nulls.
   wire.dumpPresent(equipment, ["mainhand", "offhand", "feet", "legs", "chest", "head"])
+
+proc dumpHook*(wire: var string, read: LivestockRead) =
+  ## An unavailable group is distinct from an observed empty group.
+  wire.dumpPresent(read, ["animals"])
+
+proc livestockAnswer*(read: LivestockRead, tick: int64): LivestockRead =
+  ## Preserve the adapter's scope and explicit incompleteness.
+  if not read.ok.get(false) or read.animals.isNone or read.truncated.isNone:
+    return LivestockRead(ok: some(false), complete: some(false),
+      error: some("livestock observations are unavailable"))
+  result = read
+  result.complete = some(read.complete.get(true) and not read.truncated.get())
+  result.observed_at_tick = some(tick)
+
+proc sightAnswer*(read: LivestockRead, farther: bool): SightAnswer =
+  ## Summarize only the visible livestock returned by the server.
+  if not read.ok.get(false) or read.animals.isNone:
+    return unavailableSight(read.error.get("livestock observations are unavailable"))
+  var sightings: seq[Sighting]
+  for animal in read.animals.get():
+    if animal.visible.get(false):
+      sightings.add Sighting(kind: animal.`type`.get(""), distance: animal.distance)
+  sightAnswer(sightings, read.complete.get(false), farther)

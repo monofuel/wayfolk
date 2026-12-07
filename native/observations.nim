@@ -4,13 +4,13 @@ import
   std/[json, options, strutils],
   jsony,
   chattools,
-  observations/[actor_status, arguments, farms, loaded_chests, outcomes, queries, recipes, settlement, villagers]
+  observations/[actor_status, arguments, entities, farms, loaded_chests, outcomes, queries, recipes, settlement, villagers]
 
 export actor_status, queries
 
 type
   ObservationKind = enum
-    obStock, obFarm, obRecipe, obVillagers, obSelf, obSettlement
+    obStock, obFarm, obRecipe, obVillagers, obLivestock, obSelf, obSettlement
 
   Observation* = ref object
     request*: ToolRequest
@@ -25,6 +25,7 @@ type
       includeLayout: bool
       recipe: RecipeRead
     of obVillagers: villagers: VillagerRead
+    of obLivestock: livestock: LivestockRead
     of obSelf: self: ActorStatus
     of obSettlement: settlement: SettlementRead
 
@@ -72,7 +73,11 @@ proc beginObservation*(request: ToolRequest, memory: JsonNode, snapshot: ActorSn
     for p in farm.positions:
       result.queries.add ObservationQuery(kind: oqBlock, cell: p)
   of readVillagersTool:
-    result = Observation(kind: obVillagers, request: request, queries: @[ObservationQuery(kind: oqVillagers)])
+    let query = ObservationQuery(kind: oqVillagers, nearby: request.read.entities.scope.get("") == "nearby")
+    result = Observation(kind: obVillagers, request: request, queries: @[query])
+  of readLivestockTool:
+    let query = ObservationQuery(kind: oqLivestock, nearby: request.read.entities.scope.get("") == "nearby")
+    result = Observation(kind: obLivestock, request: request, queries: @[query])
   of readSelfTool:
     result = Observation(kind: obSelf, request: request,
       self: actorStatus(memory, snapshot, request.folk, request.recipient, tick))
@@ -86,6 +91,7 @@ proc queryKind*(observation: Observation): string =
   of obFarm: "inspect"
   of obRecipe: "recipe"
   of obVillagers: "villagers"
+  of obLivestock: "visibleLivestock"
   of obSelf, obSettlement: ""
 
 proc queryKind*(observation: Observation, index: int): string =
@@ -102,6 +108,7 @@ proc recordAnswer*(observation: Observation, index: int, encoded: string) =
   of obFarm: observation.farm.answers[index] = fromJson(encoded, CropBlock)
   of obRecipe: observation.recipe = decodeRecipeRead(encoded)
   of obVillagers: observation.villagers = fromJson(encoded, VillagerRead)
+  of obLivestock: observation.livestock = fromJson(encoded, LivestockRead)
   of obSelf, obSettlement: discard
 
 proc recordInvalidAnswer*(observation: Observation, index: int) =
@@ -113,6 +120,7 @@ proc recordInvalidAnswer*(observation: Observation, index: int) =
   of obFarm: observation.farm.answers[index] = CropBlock()
   of obRecipe: observation.recipe = RecipeRead()
   of obVillagers: observation.villagers = VillagerRead()
+  of obLivestock: observation.livestock = LivestockRead()
   of obSelf, obSettlement: discard
 
 proc observationFailureWire*(detail: string): string =
@@ -127,7 +135,18 @@ proc completeObservation*(observation: Observation, tick: int64): ReadOutcome =
   of obFarm: ReadOutcome(kind: readFarm, farm: farmAnswer(observation.farm, tick))
   of obRecipe:
     ReadOutcome(kind: readRecipe, recipe: recipeAnswer(observation.recipe, observation.includeLayout, tick))
-  of obVillagers: ReadOutcome(kind: readVillagers, villagers: villagerAnswer(observation.villagers, tick))
+  of obVillagers:
+    let villagers = villagerAnswer(observation.villagers, tick)
+    let args = observation.request.read.entities
+    if observation.request.id > 0 and not Option[bool](args.include_details).get(false):
+      ReadOutcome(kind: readEntitySight, sight: sightAnswer(villagers, not observation.queries[0].nearby))
+    else: ReadOutcome(kind: readVillagers, villagers: villagers)
+  of obLivestock:
+    let livestock = livestockAnswer(observation.livestock, tick)
+    let args = observation.request.read.entities
+    if observation.request.id > 0 and not Option[bool](args.include_details).get(false):
+      ReadOutcome(kind: readEntitySight, sight: sightAnswer(livestock, not observation.queries[0].nearby))
+    else: ReadOutcome(kind: readLivestock, livestock: livestock)
   of obSelf: ReadOutcome(kind: readSelf, self: actorStatusAnswer(observation.self, tick))
   of obSettlement: ReadOutcome(kind: readSettlement, settlement: settlementAnswer(observation.settlement, tick))
 
