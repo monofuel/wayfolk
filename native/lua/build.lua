@@ -3418,7 +3418,7 @@ function maintainSugarCane()
   return true
 end
 
-installFarmExpansion(roadNodes,farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
+installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
 
 -- Yielding: prepare one ordinary table for a new or retained furniture cell.
 function crafting.prepareTable(supplies,followingPlan,requestId)

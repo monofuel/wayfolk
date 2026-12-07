@@ -1,38 +1,13 @@
-function installFarmExpansion(roadNodes,farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
+function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,useOnTop)
   -- Farm enlargement. The remembered farm stays one rectangle so every reader
   -- (upkeep, protection, roads, navigation masking, inspect_farm) sees the
   -- enlarged bounds; inspect_farm observes at most 8x8 cells.
   -- Cells the farm must leave alone: road tiles, entrances, endpoints and torch
   -- posts, a walkway around each building, the cane patch and its water, and
   -- the shoulders of roads that may still be widened.
-  local function farmClaims(exceptPlot)
-    local value=settlement.get()
-    local plots=memory.get("farm_plots") or {}
-    local claimed=settlement.roadOccupied(value)
-    for _,road in pairs(value.roads) do
-      if road.state~="complete" or road.width~=2 then
-        for _,n in ipairs(roadNodes(road)) do
-          for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do claimed[(n.x+d[1])..","..(n.z+d[2])]=true end
-        end
-      end
-    end
-    for _,p in ipairs(value.streetlights or {}) do
-      claimed[p.x..","..p.z]=true
-      if p.relocation then claimed[p.relocation.x..","..p.relocation.z]=true end
-    end
-    local cane=memory.get("sugar_cane_patch")
-    for _,cell in ipairs(cane and cane.cells or {}) do claimed[cell.x..","..cell.z]=true end
-    if cane and cane.water then claimed[cane.water.x..","..cane.water.z]=true end
-    return function(x,z)
-      if claimed[x..","..z] then return true end
-      for _,plot in ipairs(plots) do
-        if plot.id~=exceptPlot and x>=plot.x0 and x<=plot.x1 and z>=plot.z0 and z<=plot.z1 then return true end
-      end
-      for _,building in pairs(value.buildings) do
-        if nativeBuildingOverlap({x0=x,x1=x,z0=z,z1=z},building.footprint,1) then return true end
-      end
-      return false
-    end
+  local function farmClaims(cells,exceptPlot)
+    return nativeFarmGrowthClaims(settlement.get(),settlement.endpoints(),memory.get("farm_plots") or {},
+      memory.get("sugar_cane_patch"),cells,exceptPlot)
   end
 
   function farmExpansionDue(farm)
@@ -60,13 +35,7 @@ function installFarmExpansion(roadNodes,farmSeedStock,farmSeedReserve,prepareFar
     if not goTo(torchX+0.5,torchZ+0.5,3,600) then return nil,"cannot reach the farm to survey it" end
     local site=Site.new()
     if not site:scan(scope.x0,y,scope.z0,scope.x1,y+2,scope.z1) then return nil,"cannot survey around the farm" end
-    local claimed,claims=farmClaims(),{}
-    for x=scope.x0,scope.x1 do
-      for z=scope.z0,scope.z1 do
-        if claimed(x,z) then claims[#claims+1]={x=x,z=z} end
-      end
-      coroutine.yield()
-    end
+    local claims=farmClaims(scope)
     local chosen=nativeWheatGrowth(site.bounds,site.cells,farm,claims,seeds,#(memory.get("farm_plots") or {})==0,me)
     if #chosen.cells==0 then
       if chosen.blocked then
@@ -113,7 +82,7 @@ function installFarmExpansion(roadNodes,farmSeedStock,farmSeedReserve,prepareFar
     end
     jobs.plan(memory.get("farm"))
     local y=plan.floorY
-    local claimed=farmClaims(plan.extra)
+    local _,claimed=farmClaims(plan.cells,plan.extra)
     local todo,confirmed,tilling={},0,false
     local function observe(cell)
       local crop,why=inspectBlock(cell.x,y+1,cell.z)
@@ -125,7 +94,7 @@ function installFarmExpansion(roadNodes,farmSeedStock,farmSeedReserve,prepareFar
         above,why=inspectBlock(cell.x,y+2,cell.z)
         if not above then return nil,why end
       end
-      local work=nativeWheatGrowthWork(crop.block,soil and soil.block,above and above.block,claimed(cell.x,cell.z))
+      local work=nativeWheatGrowthWork(crop.block,soil and soil.block,above and above.block,claimed[cell.x..","..cell.z])
       if work.state=="growthUnknown" then return nil,"cannot observe the reserved extension cell" end
       if work.state=="growthOccupied" then
         cell.skipped=true
@@ -190,7 +159,7 @@ function installFarmExpansion(roadNodes,farmSeedStock,farmSeedReserve,prepareFar
       jobs.checkpoint({phase="enlarging farm",x=x,z=z,planted=planted})
       return true
     end
-    claimed=farmClaims(plan.extra)
+    _,claimed=farmClaims(plan.cells,plan.extra)
     for _,cell in ipairs(todo) do
       local work,why=observe(cell)
       if not work then return false,why end

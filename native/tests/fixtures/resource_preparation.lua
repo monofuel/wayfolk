@@ -218,6 +218,23 @@ assert(nativeCaneRootBlocker({block='air',caneRootSupported=true},true):find('oc
 assert(nativeCaneSupplyBlocker(2,0,1,1)==nil)
 assert(nativeCaneSupplyBlocker(2,0,1,2):find('committed',1,true))
 do
+  local settlement={
+    roads={first={block='stone_slab',route='3,64,5',source={x=3,z=3},target={x=3,z=7},state='complete',width=1}},
+    streetlights={{x=9,z=4,relocation={x=9,z=5}}},
+    buildings={shed={footprint={x0=11,x1=13,z0=6,z1=8}}}
+  }
+  local plots={{id='reserved',x0=6,x1=7,z0=7,z1=8},{id='other',x0=7,x1=8,z0=10,z1=11}}
+  local cane={cells={{x=5,z=3}},water={x=5,z=4}}
+  local _,blocked=nativeFarmGrowthClaims(settlement,{gate={x=3,z=9}},plots,cane,
+    {x0=0,x1=14,z0=0,z1=12},'reserved')
+  assert(blocked['4,5'] and not blocked['4,6'] and blocked['3,7'] and blocked['3,9'])
+  assert(blocked['9,4'] and blocked['9,5'] and blocked['5,3'] and blocked['5,4'])
+  assert(blocked['10,5'] and blocked['7,10'] and not blocked['6,7'])
+  settlement.roads.first.width=2
+  local _,remaining=nativeFarmGrowthClaims(settlement,{},plots,cane,{{x=3,z=5},{x=4,z=5}},'reserved')
+  assert(remaining['3,5'] and not remaining['4,5'])
+end
+do
   local actor={x=.5,y=64,z=.5,onGround=true}
   local drops={
     {x=.6,y=64,z=.6,item='dirt'},

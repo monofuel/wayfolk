@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, terrain_skills],
   ../observations/wheat_read,
   ../terrain_skills/lua_box,
-  ./[discovery, wheat, wheat_growth]
+  ./[discovery, lua_growth_claims, wheat, wheat_growth]
 
 proc readWheatPlot(L: PState, index: cint): Option[WheatPlot] =
   if L.kind(index) != TTABLE: return none(WheatPlot)
@@ -200,6 +200,7 @@ proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
   1
 
 proc registerWheat*(L: PState) =
+  L.registerFarmGrowthClaims()
   L.register("nativeObservedCropSoil", luaObservedCropSoil)
   L.register("nativeObservedWheatRows", luaObservedWheatRows)
   L.register("nativeObservedCaneRoots", luaObservedCaneRoots)
