@@ -16,6 +16,27 @@ do
   assert(finish.delivered==6 and finish.blocker=='')
 end
 do
+  local request={id=7,requestedDestination="Log Order",destination="Old chest",
+    exactWood={item="spruce_log",count=6,destination="Fallback"}}
+  local order=nativeBeginWoodOrder(request,64)
+  assert(order.stage=="prepareWood" and order.destination=="Log Order" and order.pattern=="^spruce_log$" and order.requested==6)
+  local spot={x=33,y=64,z=9}
+  local work=request.wood
+  nativePrepareWoodHarvest(work,{spruce_log=2},4,order.requested,3,spot,"saved-pass")
+  assert(work.phase=="harvesting" and work.goal==10 and work.original.spruce_log==2
+    and work.anchor.x==33 and work.felledBefore==3 and work.pass=="saved-pass")
+  assert(not nativeRecordWoodHarvest(work,{oak_log=12,spruce_log=2},request.exactWood,false) and work.phase=="harvesting")
+  assert(nativeRecordWoodHarvest(work,{oak_log=12,spruce_log=10},request.exactWood,true))
+  assert(work.phase=="delivering" and work.yield.spruce_log==6 and work.yield.oak_log==nil)
+  work.stored.spruce_log=4
+  order=nativeBeginWoodOrder(request,64)
+  local deliveries=nativePlanWoodDelivery(request.wood)
+  assert(order.stage=="deliverWood" and order.destination=="Log Order"
+    and #deliveries==1 and deliveries[1].item=="spruce_log" and deliveries[1].count==2)
+  assert(nativeBeginWoodOrder({destination="Old chest"},64).requested==64)
+  assert(nativeBeginWoodOrder({exactWood={item="oak_log",count=0}},64).requested==0)
+end
+do
   assert(nativeTrunkState(nil,8)==nil)
   assert(nativeTrunkState({},8)=='clear')
   assert(nativeTrunkState({{}},1)=='standing')

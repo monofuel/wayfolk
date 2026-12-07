@@ -159,8 +159,13 @@ public class UnevenCrownTests {
             int stored = WayfolkTests.stored(h, destination, Items.SPRUCE_LOG);
             if (status.equals("blocked")) {
                 String reason = WayfolkTests.lua(name, "memory.get('requests')[1].error");
+                var loose = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(h.absolutePos(stump)).inflate(6),
+                    item -> item.getItem().is(Items.SPRUCE_LOG));
+                var remainingDrops = loose.stream()
+                    .map(item -> item.getItem().getCount() + " at " + item.position()).toList();
                 h.fail("uneven tree blocked with " + standing + " logs still standing and " + stored + " delivered: "
-                    + reason + (catchDrop ? "; caught drop=" + (caught[0] != null && caught[0].isAlive()) : ""));
+                    + reason + "; loose spruce logs=" + remainingDrops
+                    + (catchDrop ? "; caught drop=" + (caught[0] != null && caught[0].isAlive()) : ""));
             }
             if (!status.equals("done")) return;
             h.assertTrue(reload[0] >= 0 && ReloadCoordinator.generation() > reload[0],
