@@ -3342,14 +3342,8 @@ function goalSkills.structure(request,persist,provide,returnToSite)
   local function count(slot)
     local seen,why=inspectInventory()
     if not seen then return nil,why end
-    local n,selected=0,false
-    for _,s in ipairs(seen.items or {}) do
-      if s.item==material and s.custom==false then
-        n=n+s.count
-        if s.slot==slot then selected=true end
-      end
-    end
-    return n,nil,selected
+    local held=nativeStructureInventory(seen.items or {},material,slot)
+    return held.count,nil,held.selected
   end
   if not request.structurePlan then
     local p=request.target or request.origin or me
@@ -3367,13 +3361,7 @@ function goalSkills.structure(request,persist,provide,returnToSite)
   end
   local plan=request.structurePlan
   local function confirmPlacement(cell,observed,have,allowUnchanged)
-    local result=nativeWorkstationPlacement(material,observed.block,cell.before,have)
-    if result==true then
-      cell.placed,cell.before=true,nil
-      plan.placed=plan.placed+1
-    elseif result==false and allowUnchanged then
-      cell.before=nil
-    else return false end
+    if not nativeSettleStructurePlacement(plan,cell,material,observed,have,allowUnchanged) then return false end
     persist(request)
     return true
   end

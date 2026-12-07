@@ -6,6 +6,7 @@ import
   ../terrain_skills/lua_box,
   ../navigation/passage_search,
   ../observations/queries,
+  ../storage_skills/physical_chests,
   ../tree_skills/ground,
   ./[blueprint, building, clearance, furniture, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_wide_roads,
     placement, request_sites, road_materials, survey, workstation_site]
@@ -360,6 +361,27 @@ proc luaClearStructurePlan(L: PState): cint {.cdecl.} =
   L.pushRecord(plan)
   1
 
+proc luaStructureInventory(L: PState): cint {.cdecl.} =
+  ## Report only ordinary carried stock that can physically serve this placement.
+  L.pushRecord(structureInventory(L.readOrdinaryStock(1), L.toString(2),
+    if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)))
+  1
+
+proc luaSettleStructurePlacement(L: PState): cint {.cdecl.} =
+  ## Apply a proven edit or an observed retry to the existing durable placement journal.
+  let disposition = settleStructurePlacement(L.toString(3), L.textField(4, "block"),
+    L.intField(2, "before").get(-1), L.toInt(5).int, L.toBool(6))
+  if disposition != retainedPlacement:
+    L.pushnil()
+    L.setfield(2, "before")
+    if disposition == settledPlacement and not L.boolField(2, "placed"):
+      L.pushbool(true)
+      L.setfield(2, "placed")
+      L.pushinteger(L.intField(1, "placed").get(0) + 1)
+      L.setfield(1, "placed")
+  L.pushbool(disposition != retainedPlacement)
+  1
+
 proc luaSideAccessStances(L: PState): cint {.cdecl.} =
   ## Project only the nearby cells needed from the current construction map.
   let
@@ -456,4 +478,6 @@ proc registerBuilding*(L: PState) =
   L.register("nativeStructureStances", luaStructureStances)
   L.register("nativeStructureSiteCandidates", luaStructureSiteCandidates)
   L.register("nativeClearStructurePlan", luaClearStructurePlan)
+  L.register("nativeStructureInventory", luaStructureInventory)
+  L.register("nativeSettleStructurePlacement", luaSettleStructurePlacement)
   L.register("nativeSideAccessStances", luaSideAccessStances)

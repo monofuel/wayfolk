@@ -1,10 +1,34 @@
-## Choose physically supported stances for a requested structure cell.
+## Verify requested structure placements against the observed world and inventory.
 
 import
   std/[algorithm, options, tables],
-  ../[placement_skills, terrain_skills]
+  ../[crafting_skills, placement_skills, storage_skills, terrain_skills]
 
-type SideAccess* = enum furniture, sapling, recessedRoad
+type
+  SideAccess* = enum furniture, sapling, recessedRoad
+
+  StructureInventory* = object
+    count*: int
+    selected*: bool
+
+  StructurePlacement* = enum retainedPlacement, settledPlacement, retryPlacement
+
+proc structureInventory*(ordinary: openArray[OrdinaryStockSlot], material: string,
+    selected: Option[int]): StructureInventory =
+  ## Count ordinary material and verify the exact selected placement slot.
+  for stack in ordinary:
+    if stack.item != material: continue
+    result.count += stack.count
+    if selected == some(stack.slot): result.selected = true
+
+proc settleStructurePlacement*(material, observed: string, before, carried: int,
+    allowRetry: bool): StructurePlacement =
+  ## Retain uncertain debits and retry only a physically unchanged cell during recovery.
+  case workstationPlacement(material, observed, before, carried)
+  of wpConfirmed: settledPlacement
+  of wpUnchanged:
+    if allowRetry: retryPlacement else: retainedPlacement
+  of wpUnknown: retainedPlacement
 
 proc sideAccessStances*(target: TerrainCell; actor: Feet; access: SideAccess;
     observed: proc(cell: TerrainCell): string): seq[TerrainCell] =

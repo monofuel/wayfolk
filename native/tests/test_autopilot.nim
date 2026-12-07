@@ -186,6 +186,21 @@ doAssert setPolicy("Pilot",PilotPolicy)==""
 check("#assert(goalSkills.geometry({shape='pyramid',width=5,height=3,depth=5}))==35")
 check("goalSkills.geometry({shape='pyramid',width=4,height=3,depth=4})==nil")
 check("""
+local material='cobblestone'
+local carried={{slot=0,item=material,count=2,custom=true},{slot=2,item=material,count=35,custom=false}}
+local supply=nativeStructureInventory(carried,material,0)
+assert(supply.count==35 and not supply.selected and nativeStructureInventory(carried,material,2).selected)
+local cell,plan={before=35},{placed=0}
+assert(not nativeSettleStructurePlacement(plan,cell,material,{block='stone'},34,true))
+assert(cell.before==35 and plan.placed==0)
+assert(nativeSettleStructurePlacement(plan,cell,material,{block='air'},35,true) and not cell.before)
+cell.before=35
+assert(nativeSettleStructurePlacement(plan,cell,material,{block=material},34,true))
+assert(cell.placed and not cell.before and plan.placed==1)
+assert(not nativeSettleStructurePlacement(plan,cell,material,{block=material},34,true))
+return plan.placed==1
+""")
+check("""
 local shape={shape='pyramid',width=5,height=3,depth=5}
 local candidate=nativeStructureSiteCandidates({x=-1.5,y=64,z=-1.5},shape)[1]
 local origin,bounds=candidate.origin,candidate.bounds
