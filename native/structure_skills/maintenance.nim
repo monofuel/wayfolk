@@ -30,6 +30,25 @@ type
     cells*: seq[BlueprintCell]
     problem*: string
 
+  PendingBuildingRepairs* = object
+    cells*, furniture*: int
+    door*: bool
+
+  BuildingMaintenanceStatus* = object
+    id*: string
+    purpose*, state*, review*: Option[string]
+    pending*: Option[PendingBuildingRepairs]
+    inspected*: Option[int]
+    maintained*, baseline*, staleBaseline*: bool
+    humanEdits*, overflow*: int
+
+  BuildingInspectionSummary* = object
+    wouldRepair*, missingCells*, present*, total*, openings*: int
+    humanProtected*, foreign*, unclaimedFurniture*: int
+    wouldReview*: Option[string]
+    missingCellSample*, missingFurniture*: seq[string]
+    door*: string
+
   RepairMaterials* = object
     shell*, sign*: string
     labels*, plankCells*: int
@@ -37,7 +56,15 @@ type
 
 const
   MaintenanceInterval = 24000
+  DefaultMaintainedBuildings = ["home", "storage_shed", "workshop", "bulk_store"]
+  BaselineCellLimit* = 1024
+  UnexplainedRepairLimit = 32
+  InspectionSampleSize = 16
   RepairsPerPass* = 16
+
+proc maintenanceIds*(requested: openArray[string]): seq[string] =
+  result = @DefaultMaintainedBuildings
+  result.add requested
 
 proc maintainedBuilding*(entry: MaintainedBuilding, hasHome: bool): bool =
   if entry.observed or not entry.hasPlan or not entry.hasEntrance: return false
@@ -86,6 +113,31 @@ proc repairPlankTarget*(need: RepairMaterials, furniture: openArray[FurnishedCel
 
 proc key(cell: TerrainCell): string =
   $cell.x & "," & $cell.y & "," & $cell.z
+
+proc maintenanceReview*(total, missing: int; door: bool; overflow: int): Option[string] =
+  if overflow > 0:
+    return some("more human edits than the maintenance record can hold; accept the current building state after review")
+  if total > BaselineCellLimit: return some("the building is too large for automatic maintenance")
+  let unexplained = missing + (if door: 2 else: 0)
+  if unexplained > UnexplainedRepairLimit:
+    return some($unexplained & " previously observed blocks are missing without recorded human edits")
+
+proc inspectionSummary*(report: BuildingAssessment, furniture: openArray[FurnishedCell],
+    overflow: int): BuildingInspectionSummary =
+  ## Summarize one real scan without inventing damage in a first inspection.
+  result = BuildingInspectionSummary(
+    missingCells: report.cells.len, present: report.present, total: report.total, openings: report.openings,
+    humanProtected: report.human, foreign: report.foreign, unclaimedFurniture: report.unclaimed)
+  result.door = if report.door: "missing" elif report.doorPresent: "present" else: "not repaired"
+  if report.baseline:
+    result.wouldRepair = report.cells.len + furniture.len + (if report.door: 2 else: 0)
+    result.wouldReview = maintenanceReview(report.total, report.cells.len, report.door, overflow)
+  for i in 0 ..< min(report.cells.len, InspectionSampleSize):
+    let cell = report.cells[i]
+    result.missingCellSample.add key((cell.x, cell.y, cell.z))
+  for i in 0 ..< min(furniture.len, InspectionSampleSize):
+    let cell = furniture[i]
+    result.missingFurniture.add cell.item & "@" & key((cell.x, cell.y, cell.z))
 
 proc planSignature*(plan: BuildingPlan): string =
   ## Keep existing saved signatures compatible with the typed building plan.

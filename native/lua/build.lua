@@ -3976,18 +3976,10 @@ end
 -- loss, or more human edits than the record can hold, leaves the building
 -- awaiting human review while the other managed buildings stay maintained.
 
-local MAINTAINED = {"home", "storage_shed", "workshop", "bulk_store"}
 local function maintainedIds()
-  local ids={table.unpack(MAINTAINED)}
-  for id,entry in pairs(settlement.get().buildings) do
-    if entry.requestedStorage then ids[#ids+1]=id end
-  end
-  return ids
+  return nativeMaintainedIds(settlement.get().buildings)
 end
-local MAX_MISSING = 32
-local MAX_BASELINE_CELLS = 1024
 local MAX_BASELINE_FURNITURE = 64
-local SURVEY_SAMPLE = 16
 
 local function maintenanceState()
   local state = memory.get("building_maintenance") or {}
@@ -4059,14 +4051,7 @@ end
 
 -- The reason a building must wait for human review, or nil.
 local function reviewReason(entry, report, overflow)
-  if (overflow[entry.id] or 0) > 0 then
-    return "more human edits than the maintenance record can hold; accept the current building state after review"
-  end
-  if report.total > MAX_BASELINE_CELLS then return "the building is too large for automatic maintenance" end
-  local missing = #report.cells + (report.door and 2 or 0)
-  if missing > MAX_MISSING then
-    return missing .. " previously observed blocks are missing without recorded human edits"
-  end
+  return nativeBuildingMaintenanceReview(report.total,#report.cells,report.door,overflow[entry.id] or 0)
 end
 
 local function setReview(id, reason)
@@ -4109,7 +4094,8 @@ function settlement.captureBaseline(id, force)
   if not scanSite(site, entry.plan) then return false, "building survey is unavailable" end
   local edits = humanEdits()
   local report = observeBuilding(entry, site, nil, edits)
-  if report.total > MAX_BASELINE_CELLS then return false, "the building is too large for automatic maintenance" end
+  local outsideBaseline=nativeBuildingMaintenanceReview(report.total,0,false,0)
+  if outsideBaseline then return false,outsideBaseline end
   saveBaseline(entry, report, nil)
   log("maintenance: recorded the baseline of " .. entry.purpose .. ": " .. report.present .. " of " ..
     report.total .. " blueprint cells present, " .. report.openings .. " openings kept")
@@ -4139,22 +4125,9 @@ end
 -- Non-yielding summary of baselines, review blockers, pending repairs and
 -- recorded human edits, per managed building.
 function settlement.maintenanceStatus()
-  local state = maintenanceState()
   local edits, overflow = humanEdits()
-  local result = {}
-  for _, id in ipairs(maintainedIds()) do
-    local entry = settlement.get().buildings[id]
-    if entry then
-      local baseline, stale = nil, false
-      if entry.plan then baseline, stale = baselineFor(entry) end
-      local count = 0
-      for _, edit in pairs(edits) do if edit:match("^([^|]*)") == id then count = count + 1 end end
-      result[#result + 1] = {id = id, purpose = entry.purpose, state = entry.state, maintained = maintainedEntry(id, entry),
-        baseline = baseline ~= nil, staleBaseline = stale or false, review = state.review[id] and state.review[id].reason,
-        pending = state.pending[id], inspected = state.inspected[id], humanEdits = count, overflow = overflow[id] or 0}
-    end
-  end
-  return result
+  return nativeBuildingMaintenanceStatus(maintainedIds(),settlement.get().buildings,maintenanceState(),
+    memory.get("building_baseline") or {},edits,overflow,memory.get("house")~=nil)
 end
 
 -- Yielding and read-only for the world: inspect every managed building
@@ -4167,23 +4140,9 @@ function settlement.surveyBuildings()
     if status.maintained then
       local report, reason = settlement.inspectBuilding(entry)
       if report then
-        local sample = {}
-        for i = 1, math.min(#report.cells, SURVEY_SAMPLE) do
-          local cell = report.cells[i]
-          sample[i] = cellKey(cell)
-        end
-        local furniture = {}
-        for i = 1, math.min(#report.furniture, SURVEY_SAMPLE) do
-          local cell = report.furniture[i]
-          furniture[i] = cell.item .. "@" .. cellKey(cell)
-        end
         local _, overflow = humanEdits()
-        status.wouldRepair = report.baseline and #report.cells + (report.door and 2 or 0) + #report.furniture or 0
-        status.wouldReview = report.baseline and reviewReason(entry, report, overflow) or nil
-        status.missingCells, status.missingCellSample, status.missingFurniture = #report.cells, sample, furniture
-        status.door = report.door and "missing" or report.doorPresent and "present" or "not repaired"
-        status.present, status.total, status.openings = report.present, report.total, report.openings
-        status.humanProtected, status.foreign, status.unclaimedFurniture = report.human, report.foreign, report.unclaimed
+        local facts=nativeBuildingInspectionSummary(report,report.furniture,overflow[entry.id] or 0)
+        for field,value in pairs(facts) do status[field]=value end
       else status.error = reason end
     end
     buildings[#buildings + 1] = status

@@ -1,7 +1,7 @@
 ## Connect the typed repair assessment to existing inspection and placement calls.
 
 import
-  std/[options, tables],
+  std/[options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ../terrain_skills/lua_box,
   ./[building, lua_plan, maintenance, survey]
@@ -80,6 +80,69 @@ proc luaMaintainedBuilding(L: PState): cint {.cdecl.} =
   L.pushbool(L.maintainedBuilding(2, L.toString(1)).maintainedBuilding(L.toBool(3)))
   1
 
+proc luaMaintainedIds(L: PState): cint {.cdecl.} =
+  var requested: seq[string]
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-1) == TTABLE and L.truthy(L.gettop(), "requestedStorage"):
+      requested.add L.toString(-2)
+    L.pop()
+  L.pushRecord(maintenanceIds(requested))
+  1
+
+proc buildingMaintenanceStatus(L: PState, id: string, entry: cint): BuildingMaintenanceStatus =
+  result = BuildingMaintenanceStatus(id: id, purpose: L.optionalTextField(entry, "purpose"),
+    state: L.optionalTextField(entry, "state"), maintained: L.maintainedBuilding(entry, id).maintainedBuilding(L.toBool(7)),
+    overflow: L.intField(6, id.cstring).get(0))
+  if L.getfield(4, id.cstring) == TTABLE:
+    let savedSignature = L.textField(L.gettop(), "plan")
+    if L.getfield(entry, "plan") == TTABLE:
+      result.baseline = L.plan(L.gettop()).planSignature() == savedSignature
+      result.staleBaseline = not result.baseline
+    L.pop()
+  L.pop()
+  if L.getfield(3, "review") == TTABLE:
+    if L.getfield(-1, id.cstring) == TTABLE:
+      result.review = L.optionalTextField(L.gettop(), "reason")
+    L.pop()
+  L.pop()
+  if L.getfield(3, "pending") == TTABLE:
+    if L.getfield(-1, id.cstring) == TTABLE:
+      let pending = L.gettop()
+      result.pending = some(PendingBuildingRepairs(cells: L.intField(pending, "cells").get(0),
+        furniture: L.intField(pending, "furniture").get(0), door: L.boolField(pending, "door")))
+    L.pop()
+  L.pop()
+  if L.getfield(3, "inspected") == TTABLE: result.inspected = L.intField(L.gettop(), id.cstring)
+  L.pop()
+
+proc luaBuildingMaintenanceStatus(L: PState): cint {.cdecl.} =
+  ## Join existing inspection records by building without observing or modifying the world.
+  var
+    statuses: seq[BuildingMaintenanceStatus]
+    humanEdits: CountTable[string]
+    row = 1
+  L.pushnil()
+  while L.next(5) != 0:
+    humanEdits.inc L.toString(-1).split('|', maxsplit = 1)[0]
+    L.pop()
+  while L.geti(1, row) == TSTRING:
+    let id = L.toString(-1)
+    L.pop()
+    if L.getfield(2, id.cstring) == TTABLE:
+      var status = L.buildingMaintenanceStatus(id, L.gettop())
+      status.humanEdits = humanEdits.getOrDefault(id)
+      statuses.add status
+    L.pop()
+    inc row
+  L.pop()
+  L.pushRecord(statuses)
+  1
+
+proc luaBuildingMaintenanceReview(L: PState): cint {.cdecl.} =
+  L.pushRecord(maintenanceReview(L.toInt(1).int, L.toInt(2).int, L.toBool(3), L.toInt(4).int))
+  1
+
 proc maintenanceFlag(L: PState, field: cstring, id: string): bool =
   if L.getfield(3, field) == TTABLE: result = L.truthy(L.gettop(), id.cstring)
   L.pop()
@@ -122,6 +185,19 @@ proc luaBuildingRepairCells(L: PState): cint {.cdecl.} =
   L.pushRecord(L.repairCells(1, RepairsPerPass))
   1
 
+proc luaBuildingInspectionSummary(L: PState): cint {.cdecl.} =
+  var report = BuildingAssessment(baseline: L.boolField(1, "baseline"), door: L.boolField(1, "door"),
+    doorPresent: L.boolField(1, "doorPresent"), total: L.intField(1, "total").get(0),
+    present: L.intField(1, "present").get(0), openings: L.intField(1, "openings").get(0),
+    human: L.intField(1, "human").get(0), foreign: L.intField(1, "foreign").get(0),
+    unclaimed: L.intField(1, "unclaimed").get(0))
+  discard L.getfield(1, "cells")
+  let cells = L.gettop()
+  report.cells = L.repairCells(cells, L.rawLen(cells).int)
+  L.pop()
+  L.pushRecord(inspectionSummary(report, L.furnishings(2), L.toInt(3).int))
+  1
+
 proc luaBuildingRepairTargets(L: PState): cint {.cdecl.} =
   L.pushRecord(buildingRepairTargets(L.repairCells(1, RepairsPerPass), L.readSparseCells(2), L.readSparseCells(3)))
   1
@@ -142,6 +218,10 @@ proc registerBuildingMaintenance*(L: PState) =
   L.register("nativeBuildingAssessment", luaBuildingAssessment)
   L.register("nativeMergeBuildingBaseline", luaMergeBuildingBaseline)
   L.register("nativeMaintainedBuilding", luaMaintainedBuilding)
+  L.register("nativeMaintainedIds", luaMaintainedIds)
+  L.register("nativeBuildingMaintenanceStatus", luaBuildingMaintenanceStatus)
+  L.register("nativeBuildingMaintenanceReview", luaBuildingMaintenanceReview)
+  L.register("nativeBuildingInspectionSummary", luaBuildingInspectionSummary)
   L.register("nativeBuildingMaintenanceDue", luaBuildingMaintenanceDue)
   L.register("nativeBuildingRepairCells", luaBuildingRepairCells)
   L.register("nativeBuildingRepairTargets", luaBuildingRepairTargets)
