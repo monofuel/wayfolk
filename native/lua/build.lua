@@ -657,34 +657,8 @@ function maintainAllFarms(harvest)
   return storage.storeFarmStock()
 end
 
-local function labelLines(category)
-  if category=="stone" then return {"Stone &","Building","",""} end
-  if category=="food" then return {"Food &","Seeds","",""} end
-  if category=="metals" then return {"Ores &","Metals","",""} end
-  return {storage.labels[category],"","",""}
-end
-
-local function signMatches(seen,lines)
-  for _,side in ipairs({seen.front or {},seen.back or {}}) do
-    local same=true
-    for i=1,4 do if side[i]~=lines[i] then same=false end end
-    if same then return true end
-  end
-  return false
-end
-
-local function signText(seen)
-  local parts={}
-  for _,side in ipairs({seen.front or {},seen.back or {}}) do
-    for _,line in ipairs(side) do if line~="" then parts[#parts+1]=line end end
-  end
-  return table.concat(parts," ")
-end
-
--- A player-written sign that names the chest's own category is its label.
-local function manualLabel(seen,category)
-  local text=signText(seen)
-  return text~="" and storage.categoryFromText(text)==category
+local function readLabel(seen,category)
+  return nativeLabelState(seen,category,storage.labels[category] or "")
 end
 
 function storage.labelQueue()
@@ -723,28 +697,24 @@ local function labelChest(category,chest,species,plans)
   if chest.storageId and current.storageId~=chest.storageId then return false,"the chest awaiting its label was replaced",true end
   chest.storageId=current.storageId
   local key=x..","..y..","..z
-  local lines=labelLines(category)
+  local lines=nativeLabelLines(category,storage.labels[category] or "")
   local tried={}
   local blocked
   for _=1,2 do
     local site=Site.new()
     if not site:scan(x-2,y-2,z-2,x+2,y+2,z+2) then return false,"cannot survey chest label" end
     if site:get(x,y,z)~="chest" then return false,"labeled chest is missing",true end
-    local sides=nativeLabelStances(site.bounds,site.cells,chest,me)
     local saved=plans[key]
-    if saved then
-      for i,side in ipairs(sides) do
-        if side.face==saved.face then table.insert(sides,1,table.remove(sides,i));break end
-      end
-    end
+    local sides=nativeLabelStances(site.bounds,site.cells,chest,me,saved)
     local p
     for _,side in ipairs(sides) do
       local block=site:get(side.x,y,side.z)
       local usable=true
       if block and block:match("_wall_sign$") then
         local seen=inspectBlock(side.x,y,side.z)
+        local label=readLabel(seen,category)
         usable=seen and seen.facing==side.facing and
-          (signMatches(seen,lines) or manualLabel(seen,category) or saved and saved.face==side.face and signText(seen)=="")
+          (label=="labelExact" or label=="labelCustom" or label=="labelEmpty" and saved and saved.face==side.face)
       end
       if not tried[side.face] and usable and goTo(side.x+0.5,side.z+0.5,0.2,600,nil,side.standY) then
         p=side
@@ -804,9 +774,9 @@ local function labelChest(category,chest,species,plans)
     elseif seen.facing~=p.facing then
       blocked="the sign is attached to a different block"
     end
-    if not blocked and not signMatches(seen,lines) and not manualLabel(seen,category) then
-      if signText(seen)~="" then blocked="chest label was changed by a player"
-      else
+    local label=readLabel(seen,category)
+    if not blocked and label~="labelExact" and label~="labelCustom" then
+      if label=="labelEmpty" then
         if not waitUntil(function()
           lookAt(p.x+0.5-p.dx*0.4375,y+0.5,p.z+0.5-p.dz*0.4375)
           return lookingAt(p.x,p.y,p.z)
@@ -814,11 +784,12 @@ local function labelChest(category,chest,species,plans)
         local result
         result,reason=interactBlock("sign",p.x,p.y,p.z,{lines=lines})
         if not result then return false,reason end
-      end
+      elseif label=="labelUnknown" then blocked="cannot read the chest sign"
+      else blocked="chest label was changed by a player" end
     end
     if not blocked then
       local above=inspectBlock(x,y+1,z)
-      if above and above.block:match("_sign$") and not above.block:match("_wall_sign$") and signMatches(above,lines) then
+      if above and above.block:match("_sign$") and not above.block:match("_wall_sign$") and readLabel(above,category)=="labelExact" then
         jobs.intent({kind="remove old chest label",x=x,y=y+1,z=z})
         if not mineAt(x,y+1,z,100,above.block) then jobs.intent(nil); return false,"cannot remove old chest label",true end
         jobs.intent(nil)
@@ -1761,7 +1732,8 @@ function settlement.furnish(entry)
     if cell.category then
       local p=signs[cell.x..","..cell.y..","..cell.z]
       local seen=p and inspectBlock(p.x,p.y,p.z)
-      if not seen or not (signMatches(seen,labelLines(cell.category)) or manualLabel(seen,cell.category)) then signNeed=signNeed+1 end
+      local label=readLabel(seen,cell.category)
+      if label~="labelExact" and label~="labelCustom" then signNeed=signNeed+1 end
     end
   end
   if signNeed>countItem("^"..signItem.."$") then storage.fetch("wood","^"..signItem.."$",signNeed-countItem("^"..signItem.."$")) end

@@ -835,6 +835,16 @@ local categories = nativeStorageGroups({{item='wheat'}, {item='cooked_beef'},
 assert(table.concat(categories.food,' ') == 'cooked_beef wheat')
 assert(table.concat(categories.metals,' ') == 'redstone' and categories.wood[1] == 'spruce_fence_gate')
 assert(not nativeStockCategory('nautilus_shell') and nativeStockCategory('stone_pickaxe') == 'tools')
+do
+  local lines=nativeLabelLines('stone','Stone & Building')
+  local blank={'','','',''}
+  assert(#lines==4 and lines[1]=='Stone &' and lines[2]=='Building')
+  assert(nativeLabelState({front=blank},'stone','Stone & Building')=='labelUnknown')
+  assert(nativeLabelState({front=blank,back=blank},'stone','Stone & Building')=='labelEmpty')
+  assert(nativeLabelState({front=blank,back=lines},'stone','Stone & Building')=='labelExact')
+  assert(nativeLabelState({front={'Extra stone','for the bridge','',''},back=blank},'stone','Stone & Building')=='labelCustom')
+  assert(nativeLabelState({front=blank,back={'Family papers','','',''}},'stone','Stone & Building')=='labelOther')
+end
 local bulk=nativeBulkBatches({{item='cobblestone',slot=0,count=64,custom=false},
   {item='cobblestone',slot=1,count=64,custom=false},{item='cobblestone',slot=2,count=64,custom=true},
   {item='stone',slot=3,count=32,custom=false},{item='stone',slot=4,count=64},
