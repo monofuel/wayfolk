@@ -3414,7 +3414,9 @@ function goalSkills.structure(request,persist,provide,returnToSite)
         local options={slot=slot}
         local materials=request.materials and request.materials[material]
         if materials then
-          if nativeStructureSupply(materials,before)<=0 then return false,'the accepted structure has no verified material left to place' end
+          if not nativeStructureSupplyRead(materials,before,1).ready then
+            return false,'the accepted structure has no verified material left to place'
+          end
           options.verify=function()
             local actual,_,selected=count(slot)
             return actual==before and selected
@@ -3582,11 +3584,9 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
   local saved=load(request.id)
   request.materials=saved.materials
   local m=request.materials[item]
-  local function shortfall()
+  local function observeSupply()
     local have=tools.observe() and mining.plainCount(item)
-    if type(have)~='number' then return nil,'ordinary building inventory is unavailable' end
-    if have<m.baseline then return nil,'the original carried building stock changed' end
-    return needed-nativeStructureSupply(m,have)
+    return nativeStructureSupplyRead(m,have,needed)
   end
   local function quarry(count)
     return goalSkills.acquireResource(request,m,item,count,function(r)
@@ -3594,15 +3594,14 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
       persist(r)
     end,'structureAcquisition')
   end
-  local work=m.structureAcquisition
-  local exhausted=work and work.trip and work.trip.exhausted and work.trip.returned and not work.step.cut
-  if work and not work.returned and not exhausted then
+  local state=nativeStructureQuarryState(m.structureAcquisition)
+  if state=='resumeQuarry' then
     local mined,why=quarry(0)
     if not mined then return false,why end
   end
-  local deficit,why=shortfall()
-  if not deficit then return false,why end
-  if deficit<=0 then return true end
+  local supply=observeSupply()
+  if not supply.deficit then return false,supply.reason end
+  if supply.ready then return true end
   m.supplyAt=m.supplyAt or goalPoint()
   persist(request)
   local reserved=math.max(storage.reserved(item,request.id),storage.requestedOutstanding(item,true,request.id))
@@ -3614,26 +3613,28 @@ function goalSkills.structureSupplies(request,item,needed,persist,load)
       {id=request.id,before=m.fetched},nil,true,verify)
     request.materials=load(request.id).materials;m=request.materials[item]
     if why or memory.get('__transfer') then return nil,why or 'the building supply transfer is still pending' end
-    return shortfall()
+    local read=observeSupply()
+    return read.deficit,read.reason
   end
-  local reason
-  deficit,reason=storage.withdrawLoadedOrdinary(item,deficit,math.max(0,reserved-m.baseline),reservationStillHolds,move)
+  local deficit,reason=storage.withdrawLoadedOrdinary(item,supply.deficit,math.max(0,reserved-m.baseline),reservationStillHolds,move)
   if deficit==nil then return false,reason end
   local p=m.supplyAt
   if not goTo(p.x,p.z,.3,900,nil,p.y) then return false,'the original building supply approach is no longer reachable' end
-  if deficit<=0 then return true end
-  if item~='cobblestone' then return false,reason or 'need '..deficit..' more ordinary '..crafting.label(item) end
-  if exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
-  for _=1,2 do
+  local previous,passes=nil,0
+  while true do
+    local plan=nativeStructureQuarryPlan(item,state=='exhaustedQuarry',deficit,passes,previous)
+    if plan.action=='suppliesReady' then return true end
+    if plan.action=='ordinaryStockNeeded' then
+      return false,reason or 'need '..deficit..' more ordinary '..crafting.label(item)
+    end
+    if plan.action=='quarrySearchExhausted' then return false,RESOURCE_SEARCH_EXHAUSTED end
+    if plan.action=='quarryBlocked' then return false,plan.reason end
     local mined,why=quarry(deficit)
     if not mined then return false,why end
-    local remaining,why=shortfall()
-    if not remaining then return false,why end
-    if remaining>=deficit then return false,'the acquired cobblestone was not confirmed in ordinary inventory' end
-    if remaining<=0 then return true end
-    deficit=remaining
+    local read=observeSupply()
+    if not read.deficit then return false,read.reason end
+    previous,deficit,passes=deficit,read.deficit,passes+1
   end
-  return false,'some cobblestone is ready at the building site; more exposed stone is still needed'
 end
 local function stockKey(c) return c.x..","..c.y..","..c.z end
 

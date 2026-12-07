@@ -876,7 +876,23 @@ assert(#retained==0 and keep==2)
 local surplus, remaining = nativeOrdinaryWithdrawals({{item='cobblestone',slot=2,count=6,custom=false}},
   'cobblestone',3,keep)
 assert(#surplus==1 and surplus[1].count==3 and surplus[1].held==2 and remaining==0)
-assert(nativeStructureSupply({baseline=4,fetched=3,mined=7,used=2},10)==6)
+local buildingLedger={baseline=4,fetched=3,mined=7,used=2}
+assert(nativeStructureSupplyRead(buildingLedger,10,9).deficit==3)
+assert(nativeStructureSupplyRead(buildingLedger,14,9).deficit==1)
+assert(nativeStructureSupplyRead(buildingLedger,3,9).reason=='the original carried building stock changed')
+assert(nativeStructureSupplyRead(buildingLedger,nil,9).deficit==nil)
+assert(nativeStructureQuarryState(nil)=='noQuarry')
+assert(nativeStructureQuarryState({returned=true,step={}})=='returnedQuarry')
+local exhaustedQuarry={trip={exhausted=true,returned=true},step={}}
+assert(nativeStructureQuarryState(exhaustedQuarry)=='exhaustedQuarry')
+exhaustedQuarry.step.cut={stage='pickup'}
+assert(nativeStructureQuarryState(exhaustedQuarry)=='resumeQuarry')
+assert(nativeStructureQuarryPlan('cobblestone',true,0,0).action=='suppliesReady')
+assert(nativeStructureQuarryPlan('cobblestone',true,2,0).action=='quarrySearchExhausted')
+assert(nativeStructureQuarryPlan('oak_planks',false,2,0).action=='ordinaryStockNeeded')
+assert(nativeStructureQuarryPlan('cobblestone',false,2,1,5).action=='quarryMore')
+assert(nativeStructureQuarryPlan('cobblestone',false,5,1,5).reason:find('not confirmed'))
+assert(nativeStructureQuarryPlan('cobblestone',false,2,2,5).reason:find('more exposed stone'))
 local structureGround={}
 for x=-2,2 do for z=-2,2 do structureGround[x..',63,'..z]='grass_block' end end
 structureGround['1,64,0']='water'

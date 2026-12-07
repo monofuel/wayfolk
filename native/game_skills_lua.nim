@@ -515,17 +515,45 @@ proc luaStructureGeometry(L: PState): cint {.cdecl.} =
     L.pushstring(error.msg)
     return 2
 
-proc luaStructureSupply(L: PState): cint {.cdecl.} =
+proc luaStructureSupplyRead(L: PState): cint {.cdecl.} =
   ## Combine the live ordinary count with the saved building material ledger.
   let
+    carried = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
     baseline = L.intField(1, "baseline")
     fetched = L.intField(1, "fetched")
     used = L.intField(1, "used")
   if baseline.isNone or fetched.isNone or used.isNone:
-    raise newException(ValueError, "building material ledger is unavailable")
-  let remaining = confirmedStructureSupply(L.toInt(2).int, baseline.get(), fetched.get(),
-    L.intField(1, "mined").get(0), used.get())
-  L.pushinteger(remaining)
+    L.pushRecord(StructureSupplyRead(reason: "building material ledger is unavailable"))
+  else:
+    let ledger = StructureSupplyLedger(baseline: baseline.get(), fetched: fetched.get(), used: used.get(),
+      mined: L.intField(1, "mined").get(0))
+    L.pushRecord(structureSupplyRead(ledger, carried, L.toInt(3).int))
+  1
+
+proc luaStructureQuarryState(L: PState): cint {.cdecl.} =
+  ## Read only the retained extraction and return receipts used by the material plan.
+  var state = noQuarry
+  if L.kind(1) == TTABLE:
+    var pendingCut: bool
+    if L.getfield(1, "step") == TTABLE:
+      pendingCut = L.getfield(-1, "cut") == TTABLE
+      L.pop()
+    L.pop()
+    var tripExhausted, tripReturned: bool
+    if L.getfield(1, "trip") == TTABLE:
+      tripExhausted = L.boolField(-1, "exhausted")
+      tripReturned = L.boolField(-1, "returned")
+    L.pop()
+    state = structureQuarryState(true, L.boolField(1, "returned"), tripExhausted, tripReturned, pendingCut)
+  L.pushRecord(state)
+  1
+
+proc luaStructureQuarryPlan(L: PState): cint {.cdecl.} =
+  ## Decide whether a fresh inventory observation supports another quarry pass.
+  let
+    state = if L.toBool(2): exhaustedQuarry else: returnedQuarry
+    previous = if L.kind(5) == TNUMBER: some(L.toInt(5).int) else: none(int)
+  L.pushRecord(structureQuarryPlan(L.toString(1), state, L.toInt(3).int, L.toInt(4).int, previous))
   1
 
 proc readObservedChests(L: PState): seq[ObservedChest] =
@@ -938,7 +966,9 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeCraftChain", luaCraftChain)
   L.register("nativeStructureGeometry", luaStructureGeometry)
-  L.register("nativeStructureSupply", luaStructureSupply)
+  L.register("nativeStructureSupplyRead", luaStructureSupplyRead)
+  L.register("nativeStructureQuarryState", luaStructureQuarryState)
+  L.register("nativeStructureQuarryPlan", luaStructureQuarryPlan)
   L.register("nativeChestDestinationOrder", luaChestDestinationOrder)
   L.register("nativeStorageAddress", luaStorageAddress)
   L.register("nativeDropOffChests", luaDropOffChests)
