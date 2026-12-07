@@ -44,20 +44,30 @@ public class UnevenCrownTests {
     }
 
     private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery, boolean catchDrop) {
+        completeCrown(h, fetchSapling, distantDelivery, catchDrop, false);
+    }
+
+    static void completeDistantCrown(GameTestHelper h) {
+        completeCrown(h, false, false, false, true);
+    }
+
+    private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery,
+            boolean catchDrop, boolean distantTree) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
-        if (fetchSapling || distantDelivery) {
-            for (int x = 1; x < 39; x++) for (int z = 2; z < 14; z++) {
+        if (fetchSapling || distantDelivery || distantTree) {
+            int eastWall = distantTree ? 43 : 38;
+            for (int x = 1; x <= eastWall; x++) for (int z = 2; z < 14; z++) {
                 h.setBlock(x, 0, z, Blocks.STONE);
                 for (int y = 1; y <= 8; y++) {
-                    boolean edge = x == 1 || x == 38 || z == 2 || z == 13 || y == 8;
+                    boolean edge = x == 1 || x == eastWall || z == 2 || z == 13 || y == 8;
                     h.setBlock(x, y, z, edge ? Blocks.GLASS : Blocks.AIR);
                 }
             }
         } else WayfolkTests.floor(h);
-        var stump = new BlockPos(distantDelivery ? 22 : 12, 1, 7);
+        var stump = new BlockPos(distantTree ? 38 : distantDelivery ? 22 : 12, 1, 7);
         var destination = new BlockPos(distantDelivery ? 36 : 5, 1, 10);
         var otherChest = new BlockPos(4, 1, 8);
         h.setBlock(destination, Blocks.CHEST);
@@ -96,6 +106,14 @@ public class UnevenCrownTests {
             var target = h.absolutePos(destination);
             h.assertTrue(h.getLevel().hasChunkAt(target) && Folks.get(name).blockPosition().distSqr(target) > 24 * 24,
                 "the exact named destination must be loaded beyond the old observation radius");
+        }
+        if (distantTree) {
+            var target = h.absolutePos(stump);
+            var bot = Folks.get(name);
+            var from = h.absolutePos(destination);
+            h.assertTrue(h.getLevel().getChunkSource().getChunkNow(target.getX() >> 4, target.getZ() >> 4) != null
+                && bot.blockPosition().distSqr(target) > 24 * 24 && from.distSqr(target) > 24 * 24,
+                "the source tree must be loaded beyond the local search from both the bot and the destination");
         }
         var inventory = Folks.get(name).getInventory();
         var named = new ItemStack(Items.SPRUCE_LOG, 2);

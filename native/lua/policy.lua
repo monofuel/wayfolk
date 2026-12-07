@@ -85,7 +85,7 @@ end
 -- replanting each stump. Sapling drops are gathered at recent stumps. True
 -- if the goal was reached or any log was gained; false if no tree could be
 -- chopped, with the sapling supply blocker when that prevented felling.
-local function chopRound(goal, pass, anchor, item)
+local function chopRound(goal, pass, anchor, item, discover)
   local gained, moves, supply = false, 0, nil
   local unsupplied, wanted = {}, {}
   local pattern = item and ("^"..item.."$") or "_log$"
@@ -99,6 +99,10 @@ local function chopRound(goal, pass, anchor, item)
     if countItem(pattern) >= goal then break end
     local logs = findBlocks(item or "*_log", 24) or {}
     local tree = pickTree(logs, pass, unsupplied)
+    if not tree and discover then
+      local farther = findBlocks(item or "*_log", 0) or {}
+      tree = pickTree(farther, pass, unsupplied)
+    end
     if not tree then
       -- Protected building logs can dominate a short result too. A sparse
       -- result is local evidence, so try the same bounded nearby vantages
@@ -1931,7 +1935,7 @@ local function woodRequestJob(request)
   end
   if work.phase=="harvesting" then
     jobs.checkpoint({phase="harvesting and replanting trees"})
-    local found,why=chopRound(work.goal,work.pass,work.anchor,species)
+    local found,why=chopRound(work.goal,work.pass,work.anchor,species,true)
     if not tools.observe() then return blocked("carried harvest metadata is unavailable") end
     local carried=nativeObservedTimber(nativeCarriedStock(tools.slotObservations()),species)
     if not carried then return blocked("carried harvest metadata is unavailable") end

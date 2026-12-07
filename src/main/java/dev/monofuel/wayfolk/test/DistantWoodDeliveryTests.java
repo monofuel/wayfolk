@@ -12,4 +12,9 @@ public class DistantWoodDeliveryTests {
     public static void harvestsAndDeliversSixteenLogsToTheDistantNamedChest(GameTestHelper h) {
         UnevenCrownTests.completeCrown(h, false, true);
     }
+
+    @GameTest(templateNamespace = "wayfolk_distant_wood_source", template = "empty64x16", timeoutTicks = 3500)
+    public static void harvestsTheLoadedTreeBeyondTheLocalSearch(GameTestHelper h) {
+        UnevenCrownTests.completeDistantCrown(h);
+    }
 }
