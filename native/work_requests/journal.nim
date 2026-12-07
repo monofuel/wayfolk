@@ -40,6 +40,18 @@ type
   JobConclusion* = object
     success*, clearJob*: bool
 
+  JobRecoveryAction* = enum
+    recoverTransfer, recoverScaffold, recoverTrade, recoverStorageExpansion, recoverRequestedChest,
+    recoverPasture, recoverPortal, recoveryPending, recoveryReady
+
+  JobRecoveryRead* = object
+    transfer*, scaffold*, trade*, pending*, storageHandler*, requestedChestHandler*: bool
+    pendingKind*: string
+
+  JobRecoveryStep* = object
+    action*: JobRecoveryAction
+    order*: int
+
 const QueueCapacity = 8
 
 proc terminalRequest(status: string): bool =
@@ -133,3 +145,19 @@ proc jobConclusion*(ok, returnedFalse, durable: bool, id, kind: string, saved: J
   result.clearJob = result.success or (kind == "trade" and saved.cancelledTrade and saved.tradeComplete and
     saved.acquired.isSome and saved.acquired == saved.stored and not saved.tradePending and
     not saved.holding and not saved.pending and not saved.transfer)
+
+proc nextJobRecovery*(read: JobRecoveryRead, after: int): JobRecoveryStep =
+  ## Resolve earlier effects first, then consider the pending edit from the refreshed checkpoint.
+  for action in recoverTransfer..recoverPortal:
+    if action.ord <= after: continue
+    let needed = case action
+      of recoverTransfer: read.transfer
+      of recoverScaffold: read.scaffold
+      of recoverTrade: read.trade
+      of recoverStorageExpansion: read.pendingKind == "storage expansion placement" and read.storageHandler
+      of recoverRequestedChest: read.pendingKind == "requested chest placement" and read.requestedChestHandler
+      of recoverPasture: read.pendingKind == "pasture placement"
+      of recoverPortal: read.pendingKind == "portal placement"
+      else: false
+    if needed: return JobRecoveryStep(action: action, order: action.ord)
+  JobRecoveryStep(action: (if read.pending: recoveryPending else: recoveryReady))

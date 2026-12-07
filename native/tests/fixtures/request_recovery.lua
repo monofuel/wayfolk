@@ -137,3 +137,19 @@ do
   assert(r.id==19 and r.target==site and r.buildingId=='existing_store' and r.material=='cobblestone')
   assert(r.actor=='owner' and r.recipient=='owner' and r.retryClock==1700000030)
 end
+do
+  local job={plan={treeScaffold={},trade={}},pending={kind='container transfer'}}
+  local transfer=nativeNextJobRecovery(job,true,-1,true,true)
+  assert(transfer.action=='recoverTransfer')
+  job.pending={kind='requested chest placement'}
+  local scaffold=nativeNextJobRecovery(job,false,transfer.order,true,true)
+  assert(scaffold.action=='recoverScaffold')
+  local trade=nativeNextJobRecovery(job,false,scaffold.order,true,true)
+  assert(trade.action=='recoverTrade')
+  assert(nativeNextJobRecovery(job,false,trade.order,true,false).action=='recoveryPending')
+  local placement=nativeNextJobRecovery(job,false,trade.order,true,true)
+  assert(placement.action=='recoverRequestedChest')
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryPending')
+  job.pending=nil
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryReady')
+end

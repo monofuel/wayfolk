@@ -114,6 +114,21 @@ proc luaJobConclusion(L: PState): cint {.cdecl.} =
     L.textField(3, "jobId"), L.textField(3, "name"), L.readJobCustody(4, L.toBool(5))))
   1
 
+proc luaNextJobRecovery(L: PState): cint {.cdecl.} =
+  var state = JobRecoveryRead(transfer: L.toBool(2), storageHandler: L.toBool(4),
+    requestedChestHandler: L.toBool(5))
+  if L.getfield(1, "plan") == TTABLE:
+    let plan = L.gettop()
+    state.scaffold = L.fieldPresent(plan, "treeScaffold")
+    state.trade = L.fieldPresent(plan, "trade")
+  L.pop()
+  let kind = L.getfield(1, "pending")
+  state.pending = L.toBool(-1)
+  if kind == TTABLE: state.pendingKind = L.textField(-1, "kind")
+  L.pop()
+  L.pushRecord(nextJobRecovery(state, L.toInt(3).int))
+  1
+
 proc registerJobCheckpoints*(L: PState) =
   ## Support the shared actor task runner without moving game inputs into the journal.
   L.register("nativeStartJob", luaStartJob)
@@ -121,3 +136,4 @@ proc registerJobCheckpoints*(L: PState) =
   L.register("nativeUpdateJobCheckpoint", luaUpdateJobCheckpoint)
   L.register("nativeJobCanYield", luaJobCanYield)
   L.register("nativeJobConclusion", luaJobConclusion)
+  L.register("nativeNextJobRecovery", luaNextJobRecovery)

@@ -351,45 +351,39 @@ function jobs.removeOwnedTemporary(b,strict,beforeSwing)
   return false
 end
 
-function jobs.reconcile(record, depth)
-  assert(record.schema == 1, "unsupported job checkpoint schema")
-  if memory.get("__transfer") then
-    local ok,reason=jobs.resolveTransfer()
-    assert(ok,reason)
-    record=jobRecord() or record
-  end
-  if (record.plan or {}).treeScaffold then
-    local ok,reason=treeHarvest.cleanScaffold()
-    assert(ok,reason)
-    record=jobRecord()
-  end
-  if (record.plan or {}).trade then
-    local ok,reason=trading.reconcile(record,current and current.jobId~=record.id)
-    assert(ok,reason);record=jobRecord() or record
-  end
-  if record.pending and record.pending.kind=="storage expansion placement" and storage and storage.resolvePlacement then
+local recoveryActions={
+  recoverTransfer=function() return jobs.resolveTransfer() end,
+  recoverScaffold=function() return treeHarvest.cleanScaffold() end,
+  recoverTrade=function(record) return trading.reconcile(record,current and current.jobId~=record.id) end,
+  recoverStorageExpansion=function()
     -- The storage receipt records the intended cell and carried chests, so
     -- it can settle this action without assuming ownership of the cell.
     local ok,reason=storage.resolvePlacement()
-    assert(ok,reason)
-    jobs.intent(nil)
-    record=jobRecord() or record
-  end
-  if record.pending and record.pending.kind=="requested chest placement" and storage and storage.resolveRequestedChestPlacement then
+    if ok then jobs.intent(nil) end
+    return ok,reason
+  end,
+  recoverRequestedChest=function(record)
     local ok,reason=storage.resolveRequestedChestPlacement(record.pending)
     if not ok then log("requested chest placement held: "..tostring(reason)) end
-    record=jobRecord() or record
-  end
-  if record.pending and record.pending.kind=="pasture placement" then
-    local ok,reason=pasture.resolvePlacement(record.pending)
+    return true
+  end,
+  recoverPasture=function(record) return pasture.resolvePlacement(record.pending) end,
+  recoverPortal=function(record) return portal.resolvePlacement(record.pending) end,
+}
+
+function jobs.reconcile(record, depth)
+  assert(record.schema == 1, "unsupported job checkpoint schema")
+  local position=-1
+  while true do
+    local nextAction=nativeNextJobRecovery(record,memory.get("__transfer")~=nil,position,
+      storage and storage.resolvePlacement,storage and storage.resolveRequestedChestPlacement)
+    if nextAction.action=="recoveryReady" then break end
+    assert(nextAction.action~="recoveryPending","job has an unconfirmed action; refusing to invent ownership")
+    local ok,reason=recoveryActions[nextAction.action](record)
     assert(ok,reason)
+    position=nextAction.order
     record=jobRecord() or record
   end
-  if record.pending and record.pending.kind=='portal placement' then
-    local ok,reason=portal.resolvePlacement(record.pending)
-    assert(ok,reason);record=jobRecord() or record
-  end
-  assert(not record.pending, "job has an unconfirmed action; refusing to invent ownership")
   local temporary = {}
   for key, b in pairs(record.temporary) do
     local found = regionBlocks(b.x, b.y, b.z, b.x, b.y, b.z)
