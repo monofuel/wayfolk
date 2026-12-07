@@ -19,9 +19,7 @@ end
 local function chestAt(x,y,z) for _,c in pairs(chests) do if c.x==x and c.y==y and c.z==z then return c end end end
 -- These fixture source maps contain explicitly plain items. Model the actual
 -- bridge's slot/custom fields; absent production metadata remains unknown.
-inspectBlock=function(x,y,z)
-  if x==2 and y==64 and z==2 then return {ok=true,block='crafting_table'} end
-  local c=chestAt(x,y,z);if not c then return nil,'fixture source unavailable' end
+local function chestItems(c)
   local names,items={},{}
   for item,count in pairs(c.items) do if count>0 then names[#names+1]=item end end
   table.sort(names)
@@ -29,7 +27,12 @@ inspectBlock=function(x,y,z)
     local left=c.items[item]
     while left>0 do local n=math.min(64,left);items[#items+1]={slot=#items,item=item,count=n,custom=false};left=left-n end
   end
-  return {ok=true,block='chest',items=items,containerSlots=27}
+  return items
+end
+inspectBlock=function(x,y,z)
+  if x==2 and y==64 and z==2 then return {ok=true,block='crafting_table'} end
+  local c=chestAt(x,y,z);if not c then return nil,'fixture source unavailable' end
+  return {ok=true,block='chest',items=chestItems(c),containerSlots=27}
 end
 storage.transfer=function(chest,item,direction,count)
   local c=chestAt(chest.x,chest.y,chest.z)
@@ -40,8 +43,18 @@ storage.transfer=function(chest,item,direction,count)
 end
 approachContainer=function() return true end
 interactBlock=function(action,x,y,z,request)
-  assert(action=='transfer' and request.direction=='deposit')
+  assert(action=='transfer')
   local c=chestAt(x,y,z)
+  if request.direction=='withdraw' then
+    assert(request.requirePlain and request.slot~=nil,'ordinary withdrawal needs the observed slot')
+    local stack=chestItems(c)[request.slot+1]
+    if not stack or stack.item~=request.item then return {ok=true,moved=0} end
+    local moved=math.min(request.count,stack.count)
+    c.items[stack.item]=c.items[stack.item]-moved
+    carry(stack.item,moved)
+    return {ok=true,moved=moved}
+  end
+  assert(request.direction=='deposit')
   if c.full then return {ok=true,moved=0} end
   local moved=0
   assert(not request.requirePlain or request.fromSlot~=nil,'ordinary transfer needs a source slot')

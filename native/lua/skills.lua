@@ -1969,93 +1969,24 @@ function crafting.requested(details)
   return nativeRequestedCraftOutputs(details,crafting.maxOutputs)
 end
 
-crafting.maxSkills=16
-
-local function skillKey(name)
-  if type(name)~="string" then return nil end
-  name=name:match("^%s*(.-)%s*$")
-  if #name<1 or #name>48 or name:find("[^%w _%-]") then return nil end
-  local key=name:lower():gsub("[_%-]"," "):gsub("%s+","_")
-  if not key:find("%w") then return nil end
-  return key,name
-end
-
--- Private procedures are visible only in their owner's private conversation.
 function crafting.visibleSkills(actor,privateChannel)
-  local visible={}
-  for _,skill in ipairs(memory.get("craft_skills") or {}) do
-    if skill.scope=="shared" or privateChannel and skill.owner==actor then visible[#visible+1]=skill end
-  end
-  return visible
+  return nativeVisibleRoutines(memory.get("craft_skills"),actor,privateChannel)
 end
 
 function crafting.findSkill(name,actor,privateChannel)
-  local key=skillKey(name)
-  if not key then return nil,"use a routine name of 1-48 letters, numbers, spaces, underscores or hyphens" end
-  local shared
-  for _,skill in ipairs(crafting.visibleSkills(actor,privateChannel)) do
-    if skill.key==key then
-      if skill.scope=="private" then return skill end
-      shared=skill
-    end
-  end
-  if shared then return shared end
-  return nil,"I haven't learned a routine by that name"
+  return nativeFindRoutine(memory.get("craft_skills"),name,actor,privateChannel)
 end
 
--- Stage a data-only procedure. It is learned only after every output is delivered.
 function crafting.newSkill(name,outputs,actor,source,privateChannel)
-  local key,label=skillKey(name)
-  if not key then return nil,"use a routine name of 1-48 letters, numbers, spaces, underscores or hyphens" end
-  if type(actor)~="string" or #actor~=36 then return nil,"I couldn't identify who is teaching the routine" end
-  local scope=privateChannel and "private" or "shared"
-  local library=memory.get("craft_skills") or {}
-  local previous
-  for _,skill in ipairs(library) do
-    if skill.key==key and skill.scope==scope and (scope=="shared" or skill.owner==actor) then
-      if skill.owner~=actor then return nil,"only the player who taught that routine can replace it" end
-      previous=skill
-    end
-  end
-  if not previous and #library>=crafting.maxSkills then return nil,"my routine library is full" end
-  local saved={}
-  for _,output in ipairs(outputs) do saved[#saved+1]={item=output.item,count=output.count} end
-  return {key=key,name=label,owner=actor,source=source,scope=scope,outputs=saved,baseVersion=previous and previous.version or 0}
+  return nativeDraftRoutine(memory.get("craft_skills"),name,outputs,actor,source,privateChannel)
 end
 
--- Record verified completion without copying plans, coordinates or transfer state.
 function crafting.completeSkill(request)
-  if not request.skill or request.skillRecorded then return end
-  for _,output in ipairs(request.outputs) do
-    if output.unsupported or output.delivered<output.count then return "I couldn't finish the whole routine, so I haven't learned it yet." end
-  end
-  local spec=request.skill
   local library=memory.get("craft_skills") or {}
-  local index,previous
-  for i,skill in ipairs(library) do
-    if skill.key==spec.key and skill.scope==spec.scope and (spec.scope=="shared" or skill.owner==spec.owner) then
-      index,previous=i,skill
-      break
-    end
-  end
-  if request.learnSkill then
-    if previous and previous.owner~=spec.owner or (previous and previous.version or 0)~=spec.baseVersion then
-      return "The stored routine changed while I was working; I haven't replaced it."
-    end
-    if not previous and #library>=crafting.maxSkills then return "My routine library filled up while I was working; I haven't saved this one." end
-    local record={key=spec.key,name=spec.name,owner=spec.owner,source=spec.source,scope=spec.scope,
-      outputs=spec.outputs,version=spec.baseVersion+1,successes=1,lastRequest=request.id}
-    library[index or #library+1]=record
-    memory.set("craft_skills",library)
-    request.skillRecorded=true
-    return "I've learned the '"..spec.name.."' routine for next time."
-  end
-  if previous and previous.version==spec.version and previous.lastRequest~=request.id then
-    previous.successes=(previous.successes or 0)+1
-    previous.lastRequest=request.id
-    memory.set("craft_skills",library)
-  end
-  request.skillRecorded=true
+  local notice,recorded,changed=nativeCompleteRoutine(library,request)
+  if changed then memory.set("craft_skills",library) end
+  if recorded then request.skillRecorded=true end
+  return notice
 end
 
 crafting.ingredients=nativeCraftIngredients

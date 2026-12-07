@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[crafting_skills, lua53, lua_fields, lua_values],
-  ./[execution, lua_wire, request_plan]
+  ./[execution, lua_routines, lua_wire, request_plan]
 
 proc pendingQuarry(L: PState): Option[QuarryPreparation] =
   if L.getfield(1, "recipeQuarry") == TTABLE:
@@ -105,6 +105,7 @@ proc luaPrefetchCraftSlots(L: PState): cint {.cdecl.} =
 
 proc registerRequestPlanning*(L: PState) =
   ## Share recipe decisions while the actor runs observation, travel and crafting.
+  L.registerCraftRoutines()
   L.register("nativeRecipePreparation", luaRecipePreparation)
   L.register("nativeRequestRecipeStep", luaRequestRecipeStep)
   L.register("nativeRetainedRecipeIngredients", luaRetainedRecipeIngredients)

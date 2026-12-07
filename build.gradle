@@ -383,6 +383,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_craft_stock_changed/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_craft_routine/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_house_log_clearance/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {

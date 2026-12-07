@@ -4,6 +4,7 @@ import
   std/[json, options, tables],
   jsony,
   ../[game_actions, wire_fields],
+  ../crafting_skills/routines,
   ./[lua_lists, request_wire]
 
 type
@@ -197,7 +198,7 @@ proc actorStatus*(memory: JsonNode, snapshot: ActorSnapshot, folk, recipient: st
   if result.pending_interpretations.len > 0 and memo.checkpoint.isNone and mode == "idle":
     result.mode = some(if retrying: "thinking" else: "waiting for clarification")
   for skill in seq[SavedRoutine](memo.craft_skills):
-    if skill.scope.get("") == "shared" or (recipient != "" and skill.owner == recipient):
+    if routineVisible(skill.scope.get(""), skill.owner, recipient, recipient != ""):
       result.crafting_routines.add Routine(name: skill.name, scope: skill.scope, source: skill.source,
         outputs: skill.outputs, successful_runs: skill.successes)
 
