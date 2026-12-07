@@ -873,6 +873,20 @@ do
   assert(nativeConfirmedMovement(batch,receipt,22).stored==32)
 end
 assert(nativeDropOffCategory({item='bread',slot=9,custom=false}) == 'food')
+do
+  local source={x=4,y=64,z=-1}
+  local wallet={acquired=1,paid={emerald=2},funds={emerald=3},
+    fundSlots={emerald={['2']=2,['3']=1}},fundOrigins={{target=source,count=3}}}
+  local payment=nativeConfirmTradeDebit(wallet,{{item='emerald',slot=2,count=3},{item='paper',slot=5,count=1}},1)
+  assert(payment.issue=='' and payment.acquired==2 and payment.paid.emerald==5 and payment.paid.paper==1)
+  assert(payment.funds.emerald==1 and payment.fundSlots.emerald['2']==0 and payment.fundSlots.emerald['3']==1)
+  assert(payment.origins[1].count==1 and payment.origins[1].target.z==-1)
+  assert(wallet.funds.emerald==3 and wallet.fundOrigins[1].count==3)
+  wallet.fundOrigins[1].count=1
+  assert(nativeConfirmTradeDebit(wallet,{{item='emerald',slot=2,count=3}},1).issue=='the currency source changed')
+  local unowned=nativeConfirmTradeDebit({acquired=0},{{item='wheat',slot=5,count=8}},1)
+  assert(unowned.issue=='' and unowned.paid.wheat==8 and unowned.funds==nil and unowned.origins==nil)
+end
 local left,right={x=0,y=64,z=0},{x=1,y=64,z=0}
 assert(nativeJoinedChests({containerSlots=54,chestPeer=right},{containerSlots=54,chestPeer=left},left,right))
 assert(not nativeJoinedChests({containerSlots=54,chestPeer=right},{containerSlots=27},left,right))

@@ -2,7 +2,7 @@
 import
   std/[options, strutils, tables],
   ../observations/villagers,
-  ../tool_skills,
+  ../[tool_skills, trade_skills],
   ./offers
 
 type
@@ -13,6 +13,20 @@ type
   TradeSettlement* = object
     delivery*: Option[TradeSlot]
     debits*: seq[TradeSlot]
+    issue*: string
+
+  TradeDebitState* = object
+    acquired*: int
+    paid*, funds*: Table[string, int]
+    fundSlots*: Table[string, Table[string, int]]
+    origins*: Option[seq[TradeFundsSource]]
+
+  TradeDebitPatch* = object
+    acquired*: int
+    paid*: Table[string, int]
+    funds*: Option[Table[string, int]]
+    fundSlots*: Option[Table[string, Table[string, int]]]
+    origins*: Option[seq[TradeFundsSource]]
     issue*: string
 
 proc samePayment(did: Option[TradeStack], expected: MerchantStack): bool =
@@ -40,6 +54,33 @@ proc tradeSettlement*(plan: MerchantTrade, receipt: TradeReceipt, holding: bool)
     if index >= plan.sources.len or not cost.item.startsWith("minecraft:"):
       return TradeSettlement(issue: "the observed trade receipt disagrees with its plan")
     result.debits.add TradeSlot(item: cost.item[10 .. ^1], slot: plan.sources[index].slot.int, count: cost.count.int)
+
+proc confirmedTradeDebit*(saved: TradeDebitState; debits: openArray[TradeSlot]; received: int): TradeDebitPatch =
+  ## Update the payment and refund balances together from one validated merchant receipt.
+  if saved.acquired < 0 or received <= 0: return TradeDebitPatch(issue: "the retained trade quantity changed")
+  var state = saved
+  var usedFunds = false
+  for cost in debits:
+    if cost.item == "" or cost.slot < 0 or cost.count <= 0:
+      return TradeDebitPatch(issue: "the observed trade debit is unavailable")
+    state.paid[cost.item] = state.paid.getOrDefault(cost.item) + cost.count
+    let slot = $cost.slot
+    let tracked = state.fundSlots.getOrDefault(cost.item).getOrDefault(slot)
+    let used = min(tracked, cost.count)
+    if used <= 0: continue
+    if state.funds.getOrDefault(cost.item) < used:
+      return TradeDebitPatch(issue: "the owned currency balance changed")
+    if state.origins.isSome and not state.origins.get().spendTradeFunds(used):
+      return TradeDebitPatch(issue: "the currency source changed")
+    state.funds[cost.item] -= used
+    state.fundSlots[cost.item][slot] -= used
+    usedFunds = true
+  result.acquired = state.acquired + received
+  result.paid = state.paid
+  if usedFunds:
+    result.funds = some(state.funds)
+    result.fundSlots = some(state.fundSlots)
+    result.origins = state.origins
 
 proc currencySlots*(inventory: openArray[ObservedTool]): Table[string, int] =
   ## Read only ordinary emeralds in the actor's actual slots.

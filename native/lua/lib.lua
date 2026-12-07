@@ -1285,22 +1285,13 @@ local function applyTrade(record,s,result)
   local settled=nativeTradeSettlement(p,result,s.holding~=nil and s.holding.count~=0)
   assert(settled.issue=='',settled.issue)
   if settled.delivery then
-    s.acquired=s.acquired+settled.delivery.count
+    local payment=nativeConfirmTradeDebit(s,settled.debits,settled.delivery.count)
+    assert(payment.issue=='',payment.issue)
+    s.acquired,s.paid=payment.acquired,payment.paid
+    if payment.funds then s.funds,s.fundSlots=payment.funds,payment.fundSlots end
+    if payment.origins then s.fundOrigins=payment.origins end
     s.holding=settled.delivery
     s.operation={plan=p,result=result,storedBefore=s.stored}
-    s.paid=s.paid or {}
-    for _,cost in ipairs(settled.debits) do
-      local item,source=cost.item,tostring(cost.slot)
-      s.paid[item]=(s.paid[item] or 0)+cost.count
-      local slots=s.fundSlots and s.fundSlots[item]
-      local used=slots and math.min(slots[source] or 0,cost.count) or 0
-      if used>0 then
-        assert(s.funds[item]>=used,'the owned currency balance changed')
-        s.funds[item]=s.funds[item]-used
-        slots[source]=slots[source]-used
-        if s.fundOrigins then s.fundOrigins=assert(nativeSpendTradeFunds(s.fundOrigins,used),'the currency source changed') end
-      end
-    end
   end
   s.lastOperation=p.operation;s.lastReceipt=result;s.pending=nil;s.reserve={}
   record.pending=nil;saveTrade(record,s)

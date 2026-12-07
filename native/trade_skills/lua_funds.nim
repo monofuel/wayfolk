@@ -1,17 +1,18 @@
 ## Bind trade currency receipts from the actor's existing saved job.
 
 import
-  std/options,
+  std/[options, tables],
   ../[lua53, lua_fields, trade_skills],
-  ../observations/queries
+  ../observations/queries,
+  ./receipts
 
 proc cell(L: PState, index: cint): BlockPosition =
   BlockPosition(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(),
     z: L.intField(index, "z").get())
 
-proc readFunds(L: PState): seq[TradeFundsSource] =
+proc readFunds(L: PState, index: cint): seq[TradeFundsSource] =
   var row = 1
-  while L.geti(1, row) == TTABLE:
+  while L.geti(index, row) == TTABLE:
     let entry = L.gettop()
     var source = TradeFundsSource(count: L.intField(entry, "count").get())
     discard L.getfield(entry, "target")
@@ -24,18 +25,55 @@ proc readFunds(L: PState): seq[TradeFundsSource] =
   L.pop()
 
 proc luaSpendTradeFunds(L: PState): cint {.cdecl.} =
-  var origins = L.readFunds()
+  var origins = L.readFunds(1)
   if origins.spendTradeFunds(L.toInt(2).int): L.pushRecord(origins)
   else: L.pushnil()
   1
 
 proc luaConfirmTradeRefund(L: PState): cint {.cdecl.} =
-  var origins = L.readFunds()
+  var origins = L.readFunds(1)
   if origins.confirmTradeRefund(L.toInt(2).int - 1, L.toInt(3).int, L.toInt(4).int):
     L.pushRecord(origins)
   else: L.pushnil()
   1
 
+proc readCounts(L: PState, index: cint): Table[string, int] =
+  L.pushnil()
+  while L.next(index) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TNUMBER:
+      result[L.toString(-2)] = L.toInt(-1).int
+    L.pop()
+
+proc countField(L: PState, field: cstring): Table[string, int] =
+  if L.getfield(1, field) == TTABLE: result = L.readCounts(L.gettop())
+  L.pop()
+
+proc luaConfirmTradeDebit(L: PState): cint {.cdecl.} =
+  var state = TradeDebitState(acquired: L.intField(1, "acquired").get(-1),
+    paid: L.countField("paid"), funds: L.countField("funds"))
+  if L.getfield(1, "fundSlots") == TTABLE:
+    let index = L.gettop()
+    L.pushnil()
+    while L.next(index) != 0:
+      if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+        state.fundSlots[L.toString(-2)] = L.readCounts(L.gettop())
+      L.pop()
+  L.pop()
+  if L.getfield(1, "fundOrigins") == TTABLE: state.origins = some(L.readFunds(L.gettop()))
+  L.pop()
+  var debits: seq[TradeSlot]
+  var row = 1
+  while L.geti(2, row) == TTABLE:
+    let entry = L.gettop()
+    debits.add TradeSlot(item: L.textField(entry, "item"), slot: L.intField(entry, "slot").get(-1),
+      count: L.intField(entry, "count").get(0))
+    L.pop()
+    inc row
+  L.pop()
+  L.pushRecord(confirmedTradeDebit(state, debits, L.toInt(3).int))
+  1
+
 proc registerTradeFunds*(L: PState) =
   L.register("nativeSpendTradeFunds", luaSpendTradeFunds)
   L.register("nativeConfirmTradeRefund", luaConfirmTradeRefund)
+  L.register("nativeConfirmTradeDebit", luaConfirmTradeDebit)
