@@ -27,7 +27,7 @@ type
     ptBeginOutsideWait = "beginOutsideWait"
     ptWaitOutside = "waitOutside"
     ptCrossReturn = "crossReturn"
-    ptExitEntry = "exitEntry"
+    ptExitReturn = "exitReturn"
     ptReachDeparture = "reachDeparture"
     ptAdvance = "advance"
 
@@ -36,6 +36,15 @@ type
     issue*: string
 
   PortalDimensionRead* = enum portalOrigin, portalDestination, unexpectedDimension
+
+  PortalReturnStep* = enum returnPositionUnknown, leaveReturnPortal, continueHome
+
+proc portalReturnStep*(feet: string): PortalReturnStep =
+  ## Minecraft can return the player through a different lit portal.
+  case feet
+  of "": returnPositionUnknown
+  of "nether_portal": leaveReturnPortal
+  else: continueHome
 
 proc portalDimensionRead*(current, origin, destination: string): PortalDimensionRead =
   ## An observed crossing gets credit only for its exact expected dimension.
@@ -76,7 +85,7 @@ proc portalTripWork*(stage, dimension: string, hasArrival: bool): PortalTripWork
     result.actions = @[ptCrossReturn, ptAdvance]
   of "home":
     if dimension != Overworld: result.issue = "the return dimension is not the Overworld"
-    else: result.actions = @[ptExitEntry, ptReachDeparture, ptAdvance]
+    else: result.actions = @[ptExitReturn, ptReachDeparture, ptAdvance]
   else: discard
 
 proc portalTripPending*(stage: string, entered, returned: bool): bool =

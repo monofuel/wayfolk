@@ -73,6 +73,14 @@ local function tripFrame()
   if not cells then return nil,why or 'the arrival portal observation is unavailable' end
   return nativeArrivalPortal(cells)
 end
+local function observedPortal(point)
+  local bounds=nativePortalDiscoveryBounds(point)
+  local site=Site.new()
+  if not site:scan(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1) then
+    return nil,nil
+  end
+  return nativeExactObservedPortal(point,site.cells)
+end
 local function portalStanding(f)
   local site=Site.new()
   if not site:scan(f.x-2,f.y-2,f.z-2,f.x+3,f.y+2,f.z+3) then return false,'the portal exit terrain is unavailable' end
@@ -122,16 +130,12 @@ local function findTripEntry(r)
   local t=r.trip
   if t.entry then return r end
   if r.exact and r.target then
-    local bounds=nativePortalDiscoveryBounds(r.target)
-    local site=Site.new()
-    if site:scan(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1) then
-      local opening,why=nativeExactObservedPortal(r.target,site.cells)
-      if why then return nil,why end
-      if opening then
-        t.entry=opening
-        portal.save(r)
-        return r
-      end
+    local opening,why=observedPortal(r.target)
+    if why then return nil,why end
+    if opening then
+      t.entry=opening
+      portal.save(r)
+      return r
     end
   end
   -- Reuse a completed portal from this bot's actual records without
@@ -203,7 +207,16 @@ function goalSkills.visitPortal(r)
       return true
     end,
     crossReturn=function() return cross(t.arrival,'minecraft:the_nether','minecraft:overworld') end,
-    exitEntry=function() return portalStanding(t.entry) end,
+    exitReturn=function()
+      local step=nativePortalReturnStep(blocks.name(0,0,0))
+      if step=='continueHome' then return true end
+      if step=='returnPositionUnknown' then return false,'the Overworld return position is not observable yet' end
+      local actual,issue=observedPortal({x=me.x,y=me.y,z=me.z})
+      if not actual then return false,issue or 'I could not see a complete frame at the portal I returned through' end
+      t.returnArrival=actual
+      portal.save(r)
+      return portalStanding(actual)
+    end,
     reachDeparture=function()
       return goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) and nativePortalReached(me,t.home,.35,.3),
         'the final supported route back to the recorded departure is blocked'

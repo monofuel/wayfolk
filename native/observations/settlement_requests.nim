@@ -50,7 +50,7 @@ type
   PortalTrip = object
     stage: string
     home: ReachedPoint
-    entry, arrival: Option[PortalFrame]
+    entry, arrival, returnArrival: Option[PortalFrame]
     entered, returned: Option[bool]
     remaining: Option[int]
 

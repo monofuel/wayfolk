@@ -127,7 +127,11 @@ minecraft {
         // The gametest system is also enabled by default for other run configs under the /test command.
         gameTestServer {
             workingDirectory project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
-            property 'forge.enabledGameTestNamespaces', providers.gradleProperty('wayfolkTestNamespace').getOrElse(mod_id + ',wayfolk_onboarding')
+            def namespaces = providers.gradleProperty('wayfolkTestNamespace').getOrElse(mod_id + ',wayfolk_onboarding').tokenize(',')
+            if ('wayfolk_portal_alternate_return' in namespaces && !('wayfolk_portal_travel' in namespaces)) {
+                namespaces.add('wayfolk_portal_travel')
+            }
+            property 'forge.enabledGameTestNamespaces', namespaces.join(',')
             environment 'WAYFOLK_DEV_NATIVE', project.file('build/reload-v1/current.json').absolutePath
         }
 
@@ -315,7 +319,7 @@ tasks.named('processResources') {
             into "data/${namespace}/structures"
         }
     }
-    ['wayfolk_distant_portal_visit', 'wayfolk_unrecorded_portal_visit'].each { namespace ->
+    ['wayfolk_distant_portal_visit', 'wayfolk_unrecorded_portal_visit', 'wayfolk_portal_alternate_return'].each { namespace ->
         from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
             into "data/${namespace}/structures"
         }
@@ -1201,10 +1205,20 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
         environment 'WAYFOLK_REMOTE_TEST_CONTROLLER', file('build/wayfolk-remote').absolutePath
     }
     doFirst {
+        def testDirectory = project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run'))
+        def namespaces = providers.gradleProperty('wayfolkTestNamespace').getOrElse('').tokenize(',')
+        if ('wayfolk_portal_alternate_return' in namespaces) {
+            // Replay the failed regression's world generation in a fresh test directory.
+            def testProperties = new File(testDirectory, 'server.properties')
+            if (!testProperties.exists()) {
+                testDirectory.mkdirs()
+                testProperties.text = 'level-seed=-3354186358207265835\n'
+            }
+        }
         copy {
             from providers.gradleProperty('wayfolkLuaDir').getOrElse('native/lua')
             include 'lib.lua', 'skills.lua', 'build.lua', 'policy.lua'
-            into project.file(providers.gradleProperty('wayfolkTestDirectory').getOrElse('build/gametest-run') + '/wayfolk/lua')
+            into new File(testDirectory, 'wayfolk/lua')
         }
     }
 }

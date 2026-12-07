@@ -281,6 +281,11 @@ proc luaPortalTripWork(L: PState): cint {.cdecl.} =
   L.pushRecord(portalTripWork(L.toString(1), L.toString(2), L.toBool(3)))
   1
 
+proc luaPortalReturnStep(L: PState): cint {.cdecl.} =
+  let feet = if L.kind(1) == TSTRING: L.toString(1) else: ""
+  L.pushRecord(portalReturnStep(feet))
+  1
+
 proc luaPortalTripPending(L: PState): cint {.cdecl.} =
   ## Preserve a journey's return responsibility until its receipt is complete.
   var row = 1
@@ -372,6 +377,7 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalExits", luaPortalExits)
   L.register("nativePortalTripAdvance", luaPortalTripAdvance)
   L.register("nativePortalTripWork", luaPortalTripWork)
+  L.register("nativePortalReturnStep", luaPortalReturnStep)
   L.register("nativePortalTripPending", luaPortalTripPending)
   L.register("nativePortalOutsideWait", luaPortalOutsideWait)
   L.register("nativePortalReached", luaPortalReached)
