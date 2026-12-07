@@ -2,10 +2,11 @@
 
 import
   std/[algorithm, options, tables],
-  ../[crafting_skills, placement_skills, storage_skills, terrain_skills]
+  ../[crafting_skills, placement_skills, storage_skills, terrain_skills],
+  ./survey
 
 type
-  SideAccess* = enum furniture, sapling, recessedRoad
+  SideAccess* = enum furniture, sapling, recessedRoad, dirtPath
 
   StructureInventory* = object
     count*: int
@@ -36,9 +37,10 @@ proc sideAccessStances*(target: TerrainCell; actor: Feet; access: SideAccess;
   var offsets = case access
     of furniture: [(0, 1), (-1, 0), (0, -1), (1, 0)]
     of sapling: [(1, 0), (-1, 0), (0, 1), (0, -1)]
-    of recessedRoad: [(-1, 0), (1, 0), (0, -1), (0, 1)]
+    of recessedRoad, dirtPath: [(-1, 0), (1, 0), (0, -1), (0, 1)]
   let
     centerOffset = if access == furniture: 0.0 else: 0.5
+    lowerStep = if access == dirtPath: 1 else: 0
     upperStep = if access == recessedRoad: 2 else: 0
   proc distance(offset: (int, int)): float =
     let
@@ -48,12 +50,14 @@ proc sideAccessStances*(target: TerrainCell; actor: Feet; access: SideAccess;
   offsets.sort(proc(a, b: (int, int)): int = cmp(distance(a), distance(b)))
   for (dx, dz) in offsets:
     let (x, z) = (target.x + dx, target.z + dz)
-    for y in target.y .. target.y + upperStep:
+    for y in target.y + lowerStep .. target.y + lowerStep + upperStep:
       let floor = observed((x, y - 1, z))
       if floor == "" or floor.passableBody or (access == sapling and floor == "farmland"): continue
       let body = observed((x, y, z))
       let head = observed((x, y + 1, z))
-      if (body == "" or body.passableBody) and (head == "" or head.passableBody):
+      if access == dirtPath:
+        if body.replaceableSite and head.replaceableSite: result.add (x, y, z)
+      elif (body == "" or body.passableBody) and (head == "" or head.passableBody):
         result.add (x, y, z)
 
 proc canPlaceStructure*(solid: SolidCell; stance: Feet; target: TerrainCell; eyeHeight, reach: float;

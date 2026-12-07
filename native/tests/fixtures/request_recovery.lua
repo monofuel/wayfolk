@@ -158,6 +158,8 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryPending')
   job.pending.original='dirt'
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
+  job.pending={kind='flattening road soil',x=1,y=2,z=3}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
   job.pending={kind='restore excavated surface'}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverExcavationRefill')
 end
@@ -179,6 +181,14 @@ do
   assert(nativeRoadFloorReceipt('dirt','air')=='roadFloorOpening')
   assert(nativeRoadFloorReceipt('dirt','polished_andesite')=='roadFloorChanged')
   assert(nativeRoadFloorReceipt('dirt',nil)=='roadFloorUncertain')
+  road.shoulder='1,2,4,dirt_path'
+  assert(nativeRoadFloorMatches(road,{x=1,y=2,z=4,material='dirt_path'}))
+  assert(nativeRoadSoilReceipt('dirt','snow','dirt_path','air')=='roadFloorComplete')
+  assert(nativeRoadSoilReceipt('dirt','snow','dirt','air')=='roadFloorUnchanged')
+  assert(nativeRoadSoilReceipt('dirt','air','podzol','air')=='roadFloorChanged')
+  assert(nativeRoadSoilReceipt('dirt','air','dirt','grass')=='roadFloorChanged')
+  assert(nativeRoadSoilReceipt('dirt','air','dirt',nil)=='roadFloorUncertain')
+  assert(nativeRoadSoilReceipt(nil,nil,'dirt_path','air')=='roadFloorComplete')
 end
 
 do

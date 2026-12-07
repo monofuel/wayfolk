@@ -404,7 +404,13 @@ proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
   1
 
 proc luaRoadFloorReceipt(L: PState): cint {.cdecl.} =
+  ## Classify the fresh observed change at a previously planned road cell.
   L.pushRecord(roadFloorReceipt(L.toString(1), L.toString(2)))
+  1
+
+proc luaRoadSoilReceipt(L: PState): cint {.cdecl.} =
+  ## Classify the original shovel action from the current soil and its cover.
+  L.pushRecord(roadSoilReceipt(L.toString(1), L.toString(2), L.toString(3), L.toString(4)))
   1
 
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
@@ -497,6 +503,7 @@ proc luaSideAccessStances(L: PState): cint {.cdecl.} =
       of "furniture": SideAccess.furniture
       of "sapling": SideAccess.sapling
       of "recessedRoad": SideAccess.recessedRoad
+      of "dirtPath": SideAccess.dirtPath
       else: raise newException(ValueError, "unknown placement approach")
   proc observed(cell: TerrainCell): string =
     let key = &"{cell.x},{cell.y},{cell.z}"
@@ -583,6 +590,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
+  L.register("nativeRoadSoilReceipt", luaRoadSoilReceipt)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)

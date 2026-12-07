@@ -481,7 +481,7 @@ local function prepareFarmSeeds(wanted)
   return false,why or ("need %d more ordinary wheat seeds for these cells"):format(wanted-math.max(0,carried-farmSeedReserve()))
 end
 
-local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed)
+local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed, original)
   for _=1,ordinarySeed and 2 or 1 do
     local slot
     if ordinarySeed then slot=goalSkills.plainSlot(WheatSeeds)
@@ -490,7 +490,7 @@ local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed)
     if not waitUntil(function()
       selectSlot(slot)
       lookAt(x + 0.5, y + 0.9, z + 0.5)
-      return lookingAt(x, y, z) and me.look.face == 1
+      return lookingAt(x, y, z) and me.look.face == 1 and (not original or me.look.block==original)
     end, 20) then
       local hit = me.look
       log("planting aim failed: target " .. x .. "," .. y .. "," .. z .. " feet " .. me.x .. "," .. me.y .. "," .. me.z ..
@@ -2657,13 +2657,24 @@ local function rememberRoadFloorChange(road,pending)
   jobs.intent(nil)
 end
 
+local function observeRoadFloor(edit)
+  local x,y,z=edit.x,edit.y,edit.z
+  local seen,why=inspectBlock(x,y,z)
+  if not seen then return nil,why end
+  if edit.material=="dirt_path" then
+    local above
+    above,why=inspectBlock(x,y+1,z)
+    if not above then return nil,why end
+    return nativeRoadSoilReceipt(edit.original,edit.cover,seen.block,above.block)
+  end
+  return seen.block==edit.material and "roadFloorComplete" or nativeRoadFloorReceipt(edit.original,seen.block)
+end
+
 local function roadFloorAvailable(road)
-  local conflict=road.floorConflict
-  if not conflict then return true end
-  local seen,why=inspectBlock(conflict.x,conflict.y,conflict.z)
-  if not seen then return false,why end
-  local receipt=nativeRoadFloorReceipt(conflict.original,seen.block)
-  if seen.block~=conflict.material and receipt~="roadFloorOpening" and receipt~="roadFloorUnchanged" then
+  if not road.floorConflict then return true end
+  local receipt,why=observeRoadFloor(road.floorConflict)
+  if not receipt then return false,why end
+  if receipt=="roadFloorChanged" or receipt=="roadFloorUncertain" then
     return false,"the road floor changed; preserving the new block"
   end
   road.floorConflict=nil
@@ -2673,15 +2684,15 @@ end
 
 function settlement.recoverRoadFloor(record)
   local pending=record.pending
+  if pending.kind=="flattening road soil" then pending.material="dirt_path" end
   local road=settlement.get().roads[(record.plan or {}).road]
   if not road or not nativeRoadFloorMatches(road,pending) then
     return false,"the opening no longer matches the recorded road floor"
   end
   local x,y,z=pending.x,pending.y,pending.z
-  local floor,why=inspectBlock(x,y,z)
-  if not floor then return false,why end
-  local receipt=nativeRoadFloorReceipt(pending.original,floor.block)
-  if receipt=="roadFloorUnchanged" then jobs.intent(nil);return true end
+  local receipt,why=observeRoadFloor(pending)
+  if not receipt then return false,why end
+  if receipt=="roadFloorUnchanged" or receipt=="roadFloorComplete" then jobs.intent(nil);return true end
   if receipt=="roadFloorChanged" then rememberRoadFloorChange(road,pending);return true end
   if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
   local site=Site.new()
@@ -2786,15 +2797,9 @@ local function recessRoadTile(site,node,road)
   return true
 end
 
-local function flattenRoadTile(site, node)
-  local protection = {buildings = settlement.get().buildings, farm = memory.get("farm")}
-  local spots = {{node.x - 1, node.z}, {node.x + 1, node.z}, {node.x, node.z - 1}, {node.x, node.z + 1}}
-  table.sort(spots, function(a,b) return distanceTo(a[1] + 0.5, a[2] + 0.5) < distanceTo(b[1] + 0.5, b[2] + 0.5) end)
-  for _, spot in ipairs(spots) do
-    local sx, sz = spot[1], spot[2]
-    if not roadProtected(sx, sz, protection) and site:solid(sx, node.y, sz) and
-        replaceableSite(site:get(sx, node.y + 1, sz)) and replaceableSite(site:get(sx, node.y + 2, sz)) and
-        goTo(sx + 0.5, sz + 0.5, 0.2, 400) then
+local function flattenRoadTile(site,node,road)
+  for _,spot in ipairs(nativeSideAccessStances(site.cells,node,me,"dirtPath")) do
+    if not roadProtected(spot.x,spot.z) and goTo(spot.x+.5,spot.z+.5,.2,400) then
       for attempt = 1, 3 do
         local ground = inspectBlock(node.x, node.y, node.z)
         local above = inspectBlock(node.x, node.y + 1, node.z)
@@ -2802,11 +2807,19 @@ local function flattenRoadTile(site, node)
         local action=nativeRoadFlattenStep(ground.block,above.block)
         if action=="flattenComplete" then return true end
         if action=="flattenBlocked" then return false end
-        jobs.intent({kind = "flattening road soil", x = node.x, y = node.y, z = node.z})
+        local pending={kind="flattening road soil",x=node.x,y=node.y,z=node.z,
+          material="dirt_path",original=ground.block,cover=above.block}
+        jobs.intent(pending)
         local cleared = action=="flattenSoil" or mineAt(node.x, node.y + 1, node.z, 60, above.block)
-        local flattened = cleared and useOnTop(node.x, node.y, node.z, "_shovel$", node.y, "dirt_path")
+        if cleared then useOnTop(node.x,node.y,node.z,"_shovel$",node.y,"dirt_path",false,ground.block) end
+        local receipt,why=observeRoadFloor(pending)
+        if not receipt or receipt=="roadFloorUncertain" then return false,why or "the shovel result is unavailable" end
+        if receipt=="roadFloorChanged" then
+          rememberRoadFloorChange(road,pending)
+          return false,"the road floor changed; preserving the new block"
+        end
         jobs.intent(nil)
-        if flattened then return true end
+        if receipt=="roadFloorComplete" then return true end
         coroutine.yield()
       end
     end
@@ -3110,7 +3123,8 @@ function settlement.buildRoad(destination,repairNetwork)
         ok, reason = ensureTool("shovel")
         if not ok then return false, reason end
         status("making the dirt path to " .. (road.label or destination))
-        if not flattenRoadTile(site, node) then return false, "cannot flatten a road tile" end
+        ok,reason=flattenRoadTile(site,node,road)
+        if not ok then return false,reason or "cannot flatten a road tile" end
       elseif node.block:match("_planks$") then
       if not replaceableSite(seen) or not naturalFloor(site:get(node.x, node.y - 1, node.z)) or
           not replaceableSite(site:get(node.x, node.y + 1, node.z)) or not replaceableSite(site:get(node.x, node.y + 2, node.z)) then

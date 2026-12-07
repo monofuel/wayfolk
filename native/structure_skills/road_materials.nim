@@ -36,11 +36,12 @@ type
 
   RoadHalfStepReceipt* = enum roadSlabUncertain, roadSlabUnchanged, roadSlabApplied
 
-  RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged
+  RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged,
+    roadFloorComplete
 
 proc roadFloorMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
   ## Match the retained road cell and replacement together.
-  if not material.endsWith("_slab"): return false
+  if material != "dirt_path" and not material.endsWith("_slab"): return false
   for tile in tiles:
     if (tile.x, tile.y, tile.z) == cell and tile.block == material: return true
 
@@ -130,6 +131,14 @@ proc roadFlattenStep*(floor, cover: string): RoadFlattenStep =
   if floor == "dirt_path": return flattenComplete
   if not floor.pathSoil or not cover.replaceableSite: return flattenBlocked
   if cover == "air": flattenSoil else: flattenClear
+
+proc roadSoilReceipt*(original, originalCover, observed, cover: string): RoadFloorReceipt =
+  ## Accept a completed path or an unchanged surface, including cover already cleared by the original pass.
+  if observed == "dirt_path": return roadFloorComplete
+  if observed == "" or cover == "" or not original.pathSoil: return roadFloorUncertain
+  if observed == original and (cover == "air" or cover == originalCover and cover.replaceableSite):
+    return roadFloorUnchanged
+  roadFloorChanged
 
 proc roadNeed*(planned: RoadSurface, material: string): RoadNeed =
   ## Keep actual placed slabs and report conflicts before digging any terrain.

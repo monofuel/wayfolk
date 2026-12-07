@@ -160,7 +160,8 @@ proc nextJobRecovery*(read: JobRecoveryRead, after: int): JobRecoveryStep =
       of recoverPasture: read.pendingKind == "pasture placement"
       of recoverPortal: read.pendingKind == "portal placement"
       of recoverRoadHalfStep: read.pendingKind == "complete road half-step"
-      of recoverRoadFloor: read.pendingKind == "replace road ground" and read.pendingOriginal != ""
+      of recoverRoadFloor: read.pendingKind == "flattening road soil" or
+        (read.pendingKind == "replace road ground" and read.pendingOriginal != "")
       of recoverExcavationRefill: read.pendingKind == "restore excavated surface"
       else: false
     if needed: return JobRecoveryStep(action: action, order: action.ord)
