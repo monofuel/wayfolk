@@ -2850,13 +2850,8 @@ end
 -- half step of every neighbouring tile of this road once levelled. Returns
 -- the blocker, or nil and the set of kept cells.
 function settlement.gradeBlocker(road,floor)
-  local cells,height={},{}
   local nodes=settlement.recordedRoadNodes(road)
-  for _,n in ipairs(nodes) do
-    if n.y<floor then cells[#cells+1]=n end
-    height[n.x..","..n.z]=math.max(n.y,floor)
-  end
-  for _,cell in pairs(road.grade or {}) do cells[#cells+1]=cell end
+  local cells=nativeLowerRoadCells(nodes,road.grade,floor)
   if #cells==0 then return nil,{} end
   local shared,steps,count={},{},0
   for _,other in pairs(settlement.get().roads) do if other.id~=road.id then
@@ -2869,46 +2864,27 @@ function settlement.gradeBlocker(road,floor)
     end
     coroutine.yield()
   end end
-  local kept={}
-  for _,cell in ipairs(cells) do
+  local kept,confirmed={},{}
+  for _,check in ipairs(nativeRoadGradeChecks(cells,shared,steps,road.grade,floor)) do
+    local cell=check.cell
     local key=cell.x..","..cell.y..","..cell.z
-    local owner=shared[key]
-    if owner and not kept[key] then
-      local seen
-      if steps[key] and cell.y==floor-1 and not (road.grade and road.grade[key]) then
-        if distanceTo(cell.x,cell.z)>20 and not goTo(cell.x+0.5,cell.z+0.5,3,1200) then return "cannot approach the shared road step" end
-        local reason
-        seen,reason=inspectBlock(cell.x,cell.y,cell.z)
-        if not seen then return reason end
-      end
-      if not seen or seen.block~=cell.block or seen.slabType~="double" or seen.waterlogged~=false then
-        log("road grade for "..road.id..": "..key.." belongs to "..owner)
-        return "levelling the road would replace another road's tile at "..cell.x..", "..cell.z.."; preserving it"
-      end
-      kept[key]=true
-      height[cell.x..","..cell.z]=cell.y
+    local seen
+    if check.canObserve then
+      if distanceTo(cell.x,cell.z)>20 and not goTo(cell.x+0.5,cell.z+0.5,3,1200) then return "cannot approach the shared road step" end
+      local reason
+      seen,reason=inspectBlock(cell.x,cell.y,cell.z)
+      if not seen then return reason or "cannot inspect the shared road step" end
     end
-  end
-  for _,n in ipairs(cells) do
-    if floor-n.y>1 then return "the road needs more than one block of grading at "..n.x..", "..n.z end
-  end
-  -- A levelled neighbour becomes a full slab when it rises to a higher tile,
-  -- which would leave a full block between it and the kept step.
-  local function at(x,z) return height[x..","..z] end
-  for key in pairs(kept) do
-    local x,y,z=key:match("^(-?%d+),(-?%d+),(-?%d+)$")
-    x,y,z=tonumber(x),tonumber(y),tonumber(z)
-    for _,d in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-      local nx,nz=x+d[1],z+d[2]
-      local h=at(nx,nz)
-      local raised=h==floor and (steps[nx..","..h..","..nz] or road.steps and road.steps[nx..","..h..","..nz])
-      for _,e in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do if h==floor and at(nx+e[1],nz+e[2])==floor+1 then raised=true end end
-      if h and h>y and (h>floor or raised) then
-        log("road grade for "..road.id..": kept step "..key.." is a full block below "..nx..","..h..","..nz)
-        return "the shared road step at "..x..", "..z.." would be a full block below this road; preserving it"
-      end
+    local problem=nativeRoadGradeStepProblem(cell,seen)
+    if problem~="" then
+      log("road grade for "..road.id..": "..key.." belongs to "..check.owner)
+      return problem
     end
+    kept[key]=true
+    confirmed[#confirmed+1]=cell
   end
+  local problem=nativeRoadGradeSlope(nodes,cells,confirmed,steps,road.steps,floor)
+  if problem~="" then return problem end
   return nil,kept
 end
 

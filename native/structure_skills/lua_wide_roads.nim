@@ -4,7 +4,7 @@ import
   std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../terrain_skills/lua_box,
-  ./[building, lua_plan, road_records, road_traversal, wide_roads]
+  ./[building, lua_plan, road_grade, road_records, road_traversal, wide_roads]
 
 proc readRoadSteps(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
   if L.kind(index) != TTABLE: return
@@ -141,6 +141,65 @@ proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
   L.pushstring(choice.blocked)
   2
 
+proc roadKeySet(L: PState, row: cint): HashSet[string] =
+  ## Keep exact cell keys from a retained working or shared road.
+  if L.kind(row) != TTABLE: return
+  L.pushnil()
+  while L.next(row) != 0:
+    if L.toBool(-1): result.incl L.toString(-2)
+    L.pop()
+
+proc luaLowerRoadCells(L: PState): cint {.cdecl.} =
+  ## Read each previously journaled floor cell alongside the current route.
+  var saved: seq[SavedRoadTile]
+  if L.kind(2) == TTABLE:
+    L.pushnil()
+    while L.next(2) != 0:
+      let (x, y, z) = L.roadPosition(-1)
+      saved.add SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(-1, "block"))
+      L.pop()
+  L.pushRecord(lowerRoadCells(L.observedRoadTiles(1), saved, L.toInt(3).int))
+  1
+
+proc luaRoadGradeChecks(L: PState): cint {.cdecl.} =
+  ## Identify the exact shared tiles that need comparison with vanilla's dry slab state.
+  var shared: Table[string, string]
+  L.pushnil()
+  while L.next(2) != 0:
+    shared[L.toString(-2)] = L.toString(-1)
+    L.pop()
+  L.pushRecord(roadGradeChecks(L.observedRoadTiles(1), shared, L.roadKeySet(3), L.roadKeySet(4), L.toInt(5).int))
+  1
+
+proc luaRoadGradeStepProblem(L: PState): cint {.cdecl.} =
+  ## Confirm the original dry full slab by its actual observed identifying fields.
+  let (x, y, z) = L.roadPosition(1)
+  let cell = SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(1, "block"))
+  var issue: string
+  if L.kind(2) == TTABLE:
+    issue = roadGradeStepProblem(cell, L.textField(2, "block"), L.textField(2, "slabType"),
+      L.provenFalse(2, "waterlogged"))
+  else:
+    issue = roadGradeStepProblem(cell, "", "", false)
+  L.pushstring(issue)
+  1
+
+proc luaRoadGradeSlope(L: PState): cint {.cdecl.} =
+  ## Validate height transitions only after the physical shared steps have been observed.
+  L.pushstring(roadGradeSlope(L.observedRoadTiles(1), L.observedRoadTiles(2),
+    L.observedRoadTiles(3), L.roadKeySet(4), L.roadKeySet(5), L.toInt(6).int))
+  1
+
+proc luaPlanRoadGrade(L: PState): cint {.cdecl.} =
+  ## Create the exact initial floor-restoration journal.
+  L.pushRecord(planRoadGrade(L.observedRoadTiles(1), L.roadKeySet(2), L.toInt(3).int))
+  1
+
+proc luaLevelRoadTiles(L: PState): cint {.cdecl.} =
+  ## Return the adjusted route without rewriting the shared physical steps.
+  L.pushRecord(levelRoadTiles(L.observedRoadTiles(1), L.roadKeySet(2), L.toInt(3).int))
+  1
+
 proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
@@ -153,3 +212,9 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)
   L.register("nativeRoadWalkCells", luaRoadWalkCells)
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
+  L.register("nativeLowerRoadCells", luaLowerRoadCells)
+  L.register("nativeRoadGradeChecks", luaRoadGradeChecks)
+  L.register("nativeRoadGradeStepProblem", luaRoadGradeStepProblem)
+  L.register("nativeRoadGradeSlope", luaRoadGradeSlope)
+  L.register("nativePlanRoadGrade", luaPlanRoadGrade)
+  L.register("nativeLevelRoadTiles", luaLevelRoadTiles)

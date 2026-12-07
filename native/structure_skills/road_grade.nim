@@ -1,0 +1,82 @@
+## Preserve existing physical road surfaces before levelling a recorded route.
+
+import
+  std/[sets, tables],
+  ./road_records
+
+type
+  RoadGradeCheck* = object
+    cell*: SavedRoadTile
+    owner*: string
+    canObserve*: bool
+
+  RoadGradeCell* = object
+    x*, y*, z*: int
+
+const CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+
+proc lowerRoadCells*(nodes, saved: openArray[SavedRoadTile]; floor: int): seq[SavedRoadTile] =
+  ## Preserve the cells already journaled even if the original route has since changed.
+  for cell in nodes:
+    if cell.y < floor: result.add cell
+  result.add saved
+
+proc roadGradeChecks*(cells: openArray[SavedRoadTile]; shared: Table[string, string];
+    steps, saved: HashSet[string]; floor: int): seq[RoadGradeCheck] =
+  ## Only a distinct ungraded shared step immediately below the floor can be kept.
+  var issued: HashSet[string]
+  for cell in cells:
+    let key = cell.positionKey()
+    let owner = shared.getOrDefault(key)
+    if owner == "" or key in issued: continue
+    issued.incl key
+    result.add RoadGradeCheck(cell: cell, owner: owner,
+      canObserve: key in steps and cell.y == floor - 1 and key notin saved)
+
+proc roadGradeStepProblem*(cell: SavedRoadTile; blockName, slabType: string; dry: bool): string =
+  ## Refuse to replace a shared surface unless the observed full slab is still in place.
+  if cell.`block` == "" or cell.`block` != blockName or slabType != "double" or not dry:
+    return "levelling the road would replace another road's tile at " & $cell.x & ", " & $cell.z & "; preserving it"
+
+proc roadGradeSlope*(nodes, cells, kept: openArray[SavedRoadTile];
+    steps, ownSteps: HashSet[string]; floor: int): string =
+  ## Test the final walk heights before fetching dirt or recording any elevation change.
+  for cell in cells:
+    if floor - cell.y > 1:
+      return "the road needs more than one block of grading at " & $cell.x & ", " & $cell.z
+  var height: Table[(int, int), int]
+  for node in nodes: height[(node.x, node.z)] = max(node.y, floor)
+  for node in kept: height[(node.x, node.z)] = node.y
+  for point in kept:
+    for (dx, dz) in CardinalOffsets:
+      let
+        x = point.x + dx
+        z = point.z + dz
+      if (x, z) notin height: continue
+      let y = height[(x, z)]
+      if y <= point.y: continue
+      var raised = y > floor
+      if y == floor:
+        let key = SavedRoadTile(x: x, y: y, z: z).positionKey()
+        raised = key in steps or key in ownSteps
+        for (nx, nz) in CardinalOffsets:
+          if height.getOrDefault((x + nx, z + nz), int.low) == floor + 1: raised = true
+      if raised:
+        return "the shared road step at " & $point.x & ", " & $point.z &
+          " would be a full block below this road; preserving it"
+
+proc planRoadGrade*(nodes: openArray[SavedRoadTile]; kept: HashSet[string];
+    floor: int): Table[string, RoadGradeCell] =
+  ## Prepare a durable journal only for this route's lower, unshared cells.
+  for node in nodes:
+    let key = node.positionKey()
+    if node.y < floor and key notin kept:
+      result[key] = RoadGradeCell(x: node.x, y: node.y, z: node.z)
+
+proc levelRoadTiles*(nodes: openArray[SavedRoadTile]; kept: HashSet[string];
+    floor: int): seq[SavedRoadTile] =
+  ## Raise only this route's cells after their checked physical restoration.
+  for observed in nodes:
+    var node = observed
+    if node.positionKey() notin kept: node.y = max(node.y, floor)
+    result.add node

@@ -20,6 +20,31 @@ do
 end
 
 do
+  local low={x=-1,y=63,z=4,block='oak_slab'}
+  local own={x=0,y=63,z=4,block='oak_slab'}
+  local roof={x=1,y=65,z=4,block='oak_slab'}
+  local nodes={low,own}
+  local shared={['-1,63,4']='mill'}
+  local steps={['-1,63,4']=true}
+  local kept={['-1,63,4']=true}
+  local cells=nativeLowerRoadCells(nodes,nil,64)
+  local allowed=nativeRoadGradeChecks(cells,shared,steps,nil,64)
+  assert(#allowed==1 and allowed[1].owner=='mill' and allowed[1].canObserve)
+  assert(not nativeRoadGradeChecks(cells,shared,steps,kept,64)[1].canObserve)
+  assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=false})=='')
+  assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=true})~='')
+  assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='bottom',waterlogged=false})~='')
+  assert(nativeRoadGradeSlope(nodes,cells,{low},steps,nil,64)=='')
+  assert(nativeRoadGradeSlope({low,own,roof},cells,{low},steps,nil,64):find('full block below'))
+  local deeper={x=0,y=61,z=4,block='oak_slab'}
+  assert(nativeRoadGradeSlope(nodes,{low,deeper},{low},steps,nil,64):find('more than one block'))
+  local grade=nativePlanRoadGrade(nodes,kept,64)
+  assert(grade['-1,63,4']==nil and grade['0,63,4'].y==63)
+  local levelled=nativeLevelRoadTiles(nodes,kept,64)
+  assert(levelled[1].y==63 and levelled[2].y==64)
+end
+
+do
   local road={id='branch',block='oak_slab',route='0,63,0;1,64,0',
     shoulder='0,63,1;1,64,1',offset={x=1,z=1}}
   local steps=nativePlanRoadSteps(road,{branch=road})

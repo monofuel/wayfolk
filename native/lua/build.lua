@@ -2852,13 +2852,7 @@ function settlement.levelRoad(road)
   local blocked,kept=settlement.gradeBlocker(road,floor)
   if blocked then return false,blocked end
   if not road.grade then
-    road.grade={}
-    for _,node in ipairs(roadNodes(road)) do
-      local key=node.x..","..node.y..","..node.z
-      if node.y<floor and not kept[key] then
-        road.grade[key]={x=node.x,y=node.y,z=node.z}
-      end
-    end
+    road.grade=nativePlanRoadGrade(roadNodes(road),kept,floor)
     saveRoad(road)
   end
   local needed=0
@@ -2881,8 +2875,7 @@ function settlement.levelRoad(road)
   end
   for _,field in ipairs({"route","shoulder","retained"}) do
     local nodes=decodeRoadNodes(road[field],road.block)
-    for _,node in ipairs(nodes) do if not kept[node.x..","..node.y..","..node.z] then node.y=math.max(node.y,floor) end end
-    road[field]=encodeRoadNodes(nodes)
+    road[field]=encodeRoadNodes(nativeLevelRoadTiles(nodes,kept,floor))
   end
   road.levelled,road.progress=true,0
   saveRoad(road)
