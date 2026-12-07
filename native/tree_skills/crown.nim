@@ -12,6 +12,18 @@ type
     top*, height*, logCount*, leafCount*: int
     cells*: seq[ObservedTrunk]
 
+  CrownBlockRead* = enum crownUnrequested, crownUnavailable, crownLog, crownEnd
+
+  CrownColumnRead* = object
+    top*: Option[int]
+    next*: Option[TreeCell]
+    unknown*: bool
+
+  ClientCrownRead* = object
+    next*: Option[TreeCell]
+    profile*: Option[CrownProfile]
+    problem*: string
+
   TrunkState* = enum
     trunkClear = "clear"
     trunkStanding = "standing"
@@ -70,17 +82,49 @@ proc profileCrown*(tree: TreeCrown): CrownProfile =
     result.cells.add ObservedTrunk(x: column.base.x, y: column.base.y, z: column.base.z, top: top)
   result.height = result.top - tree.base.y + 1
 
+proc readCrownColumn*(base: TreeCell, highest, minimumHeight: int,
+    observe: proc(cell: TreeCell): CrownBlockRead): CrownColumnRead =
+  ## Confirm a contiguous trunk only when its terminating cell has been observed.
+  for y in base.y..highest:
+    let cell = TreeCell(x: base.x, y: y, z: base.z)
+    case observe(cell)
+    of crownLog: discard
+    of crownEnd:
+      if y - base.y >= minimumHeight: result.top = some(y - 1)
+      return
+    of crownUnavailable:
+      result.unknown = true
+      return
+    of crownUnrequested:
+      result.next = some(cell)
+      return
+
+proc clientCrownRead*(tree: TreeCrown,
+    observe: proc(cell: TreeCell): CrownBlockRead): ClientCrownRead =
+  ## Request a missing client block or report the independently verified trunk caps.
+  const MaxObservedColumnHeight = 16
+  var crown = tree
+  let minimumHeight = if crown.columns.len > 1: 2 else: 1
+  for column in crown.columns.mitems:
+    let read = readCrownColumn(column.base, tree.base.y + MaxObservedColumnHeight - 1, minimumHeight, observe)
+    if read.next.isSome: return ClientCrownRead(next: read.next)
+    if read.unknown:
+      return ClientCrownRead(problem: "The top of this tree is outside the observed area.")
+    if read.top.isNone:
+      return ClientCrownRead(problem: "I could not verify the whole rooted trunk.")
+    column.top = read.top
+  ClientCrownRead(profile: some(crown.profileCrown()))
+
 proc observeCrown*(tree: var TreeCrown, survey: ObservedBox, log: string): bool =
   ## Read all rooted columns within a complete sparse region, including each terminating cell.
   for column in tree.columns.mitems:
     let (x, y, z) = (column.base.x, column.base.y, column.base.z)
     if x notin survey.low.x..survey.high.x or z notin survey.low.z..survey.high.z or y < survey.low.y:
       return false
-    var top = y
-    while top <= survey.high.y and survey.blocks.getOrDefault((x, top, z)) == log:
-      inc top
-    if top == y or top > survey.high.y: return false
-    column.top = some(top - 1)
+    let read = readCrownColumn(column.base, survey.high.y, 1, proc(cell: TreeCell): CrownBlockRead =
+      if survey.blocks.getOrDefault((cell.x, cell.y, cell.z)) == log: crownLog else: crownEnd)
+    if read.top.isNone: return false
+    column.top = read.top
   true
 
 proc countCrownLeaves*(survey: ObservedBox, log: string): int =

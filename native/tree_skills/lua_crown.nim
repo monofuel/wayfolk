@@ -56,6 +56,25 @@ proc luaTreeProfile(L: PState): cint {.cdecl.} =
     L.pushRecord(tree.profileCrown())
   1
 
+proc luaClientCrownRead(L: PState): cint {.cdecl.} =
+  ## Resume the same column scan with axis-aware observations the client has actually received.
+  let
+    tree = L.recordedCrown(1)
+    expected = L.textField(1, "block")
+  let scan = clientCrownRead(tree, proc(cell: TreeCell): CrownBlockRead =
+    let key = $cell.x & "," & $cell.y & "," & $cell.z
+    let kind = L.getfield(2, key.cstring)
+    case kind
+    of TNIL: result = crownUnrequested
+    of TTABLE:
+      result = if L.textField(-1, "block") == expected and L.textField(-1, "axis") == "y":
+        crownLog
+      else: crownEnd
+    else: result = crownUnavailable
+    L.pop())
+  L.pushRecord(scan)
+  1
+
 proc luaTreeSpecies(L: PState): cint {.cdecl.} =
   ## Identify a natural log from the observed vanilla block name.
   let species = logSpecies(L.toString(1))
@@ -168,6 +187,7 @@ proc luaCanopySupports(L: PState): cint {.cdecl.} =
 proc registerCrown*(L: PState) =
   ## Expose the same measured trunk profile and cut scope to both actor adapters.
   L.register("nativeTreeProfile", luaTreeProfile)
+  L.register("nativeClientCrownRead", luaClientCrownRead)
   L.register("nativeTreeSpecies", luaTreeSpecies)
   L.register("nativeTreeFoliage", luaTreeFoliage)
   L.register("nativeTrunkCells", luaTrunkCells)

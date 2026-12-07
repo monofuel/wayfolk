@@ -258,16 +258,13 @@ local function inspectTreeColumns(x,y,z,item,origin)
   if not ground.observed then return nil,'I could not see the ground around the whole trunk.' end
   if not ground.rooted then return nil,'I could not confirm that every trunk column is rooted in soil.' end
   if ground.foreignLogs then return nil,'This trunk joins other logs, so I left it alone.' end
-  for _,root in ipairs(cells) do
-    for cy=y,y+15 do
-      local seen=read(root.x,cy,root.z)
-      if not seen then return nil,'The top of this tree is outside the observed area.' end
-      if seen.block~=item or seen.axis~='y' then root.top=cy-1;break end
-    end
-    if not root.top or root.top<y or #cells>1 and root.top==y then return nil,'I could not verify the whole rooted trunk.' end
+  local scan=nativeClientCrownRead(tree,observed)
+  while scan.next do
+    read(scan.next.x,scan.next.y,scan.next.z)
+    scan=nativeClientCrownRead(tree,observed)
   end
-  local profile=nativeTreeProfile(tree)
-  tree.top,tree.logs=profile.top,profile.logCount
+  if not scan.profile then return nil,scan.problem end
+  tree.cells,tree.top,tree.logs=scan.profile.cells,scan.profile.top,scan.profile.logCount
   return tree
 end
 

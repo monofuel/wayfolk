@@ -36,7 +36,8 @@ public class UnevenCrownTests {
         completeCrown(h, false, false, false, DropSetup.CANOPY);
     }
 
-    @GameTest(templateNamespace = "wayfolk_crowded_crown", template = "empty64x16", timeoutTicks = 3500)
+    @GameTest(templateNamespace = "wayfolk_crowded_crown", template = "empty64x16",
+        timeoutTicks = 3500, batch = "crowded_crown")
     public static void collectsCrownAndGroundLogsAmongUnrelatedDrops(GameTestHelper h) {
         completeCrown(h, false, false, false, DropSetup.CROWDED_CANOPY);
     }

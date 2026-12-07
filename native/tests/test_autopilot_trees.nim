@@ -42,6 +42,16 @@ for kind in ["raised", "finish", "too_tall", "occluded", "wide", "unknown_ground
   if selected != "" and selected != kind: continue
   doAssert setPolicy("Pilot", source) == ""
   step()
+  discard lua("""
+local tree={x=1,y=64,z=1,block='oak_log',cells={{x=1,y=64,z=1}}}
+local observed={['1,64,1']={block='oak_log',axis='y'}}
+assert(nativeClientCrownRead(tree,observed).next.y==65)
+observed['1,65,1']=false
+assert(nativeClientCrownRead(tree,observed).problem:find('outside the observed area',1,true))
+observed['1,65,1']={block='oak_log',axis='x'}
+local profile=nativeClientCrownRead(tree,observed).profile
+assert(profile.top==64 and profile.logCount==1)
+""")
   discard lua("fixture_kind=" & $(%kind))
   discard lua("""
 cutCount=nil;approachCount=nil
