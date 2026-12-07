@@ -755,10 +755,11 @@ function chopTree(x, y, z, tree)
   end
   -- Walking to one part of the drop cloud must not exclude the opposite part.
   local pickupOrigin={x=x+0.5,z=z+0.5}
-  collectDrops(4,nil,nil,pickupOrigin)
+  local products=tree and {[tree.species.."_log"]=true,[nativeSaplingFor(tree.species)]=true} or nil
+  collectDrops(4,nil,products,pickupOrigin)
   if #pits > 0 then refillPits(pits) end
   log("chopTree: climbed " .. climbed .. ", gained " .. (countItem("_log$") - before))
-  collectDrops(6,nil,nil,pickupOrigin)
+  collectDrops(6,nil,products,pickupOrigin)
   return countItem("_log$") - before,blocker
 end
 

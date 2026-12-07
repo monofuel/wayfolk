@@ -24,6 +24,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_uneven_crown")
 @PrefixGameTestTemplate(false)
 public class UnevenCrownTests {
+    private enum DropSetup { NONE, CANOPY, GROUND, CROWDED_CANOPY }
+
     @GameTest(template = "empty64x16", timeoutTicks = 3500)
     public static void completesAllColumnsBeforeDeliveringTheHarvest(GameTestHelper h) {
         completeCrown(h, false, false);
@@ -31,7 +33,12 @@ public class UnevenCrownTests {
 
     @GameTest(template = "empty64x16", timeoutTicks = 3500, batch = "crown_drop")
     public static void collectsALogCaughtInTheSelectedCrown(GameTestHelper h) {
-        completeCrown(h, false, false, true);
+        completeCrown(h, false, false, false, DropSetup.CANOPY);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_crowded_crown", template = "empty64x16", timeoutTicks = 3500)
+    public static void collectsCrownAndGroundLogsAmongUnrelatedDrops(GameTestHelper h) {
+        completeCrown(h, false, false, false, DropSetup.CROWDED_CANOPY);
     }
 
     @GameTest(templateNamespace = "wayfolk_loaded_wood_saplings", template = "empty64x16", timeoutTicks = 3500)
@@ -40,11 +47,7 @@ public class UnevenCrownTests {
     }
 
     static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery) {
-        completeCrown(h, fetchSapling, distantDelivery, false);
-    }
-
-    private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery, boolean catchDrop) {
-        completeCrown(h, fetchSapling, distantDelivery, catchDrop, false, false);
+        completeCrown(h, fetchSapling, distantDelivery, false, DropSetup.NONE);
     }
 
     static void completeDistantCrown(GameTestHelper h) {
@@ -52,11 +55,13 @@ public class UnevenCrownTests {
     }
 
     static void completeDistantCrown(GameTestHelper h, boolean looseGroundDrop) {
-        completeCrown(h, false, false, false, true, looseGroundDrop);
+        completeCrown(h, false, false, true, looseGroundDrop ? DropSetup.GROUND : DropSetup.NONE);
     }
 
     private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery,
-            boolean catchDrop, boolean distantTree, boolean looseGroundDrop) {
+            boolean distantTree, DropSetup drops) {
+        boolean catchDrop = drops == DropSetup.CANOPY || drops == DropSetup.CROWDED_CANOPY;
+        boolean looseGroundDrop = drops == DropSetup.GROUND;
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -102,6 +107,8 @@ public class UnevenCrownTests {
             h.setBlock(stump.offset(dx, 5, dz), leaves);
         var shelf = stump.offset(-1, 3, 0);
         if (catchDrop) h.setBlock(shelf, leaves);
+        var litter = drops == DropSetup.CROWDED_CANOPY ? MiningApproachTests.putPickupClutter(h, 10.5, 6.5)
+            : java.util.List.<ItemEntity>of();
         var owner = NewOwnerWoodTests.player(h, catchDrop ? "CrownDropOwner" : "CrownOwner", new BlockPos(6, 1, 12));
         String ownerId = owner.getUUID().toString();
         var policy = OrdinaryCraftSupplyTests.requestPolicy("gather_wood",
@@ -213,6 +220,8 @@ public class UnevenCrownTests {
             }
             if (looseGroundDrop) h.assertTrue(caught[0] != null && !caught[0].isAlive(),
                 "the actual settled ground log was not collected");
+            h.assertTrue(litter.stream().allMatch(ItemEntity::isAlive)
+                && WayfolkTests.count(name, Items.STICK) == 0, "harvest moved unrelated items");
             h.assertBlockPresent(Blocks.SPRUCE_SAPLING, stump);
             if (fetchSapling) {
                 var source = (Container) h.getBlockEntity(supply);

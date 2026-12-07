@@ -17,6 +17,25 @@ function pickup.oreDrops(cell,wanted)
   return nativeMiningDropCounts(cell,wanted,rows),complete
 end
 
+function pickup.dirtEvidence(aim)
+  local evidence=nativeScaffoldDirtEvidence(drops,dropsComplete,aim)
+  if evidence~="unknown" then return evidence end
+  -- Survey the cut's pickup area when unrelated entities fill the snapshot.
+  local rows,complete=observe(4,{dirt=true},aim)
+  return nativeScaffoldDirtEvidence(rows,complete,aim)
+end
+
+function treeHarvest.canopySupport(tree,item)
+  local rows,complete=observe(6,{[item]=true},{x=tree.x+.5,z=tree.z+.5})
+  for _,cell in ipairs(nativeCanopySupports(tree,item,me.y,rows,complete)) do
+    local seen=inspectBlock(cell.x,cell.y,cell.z)
+    if seen then
+      cell.block=seen.block
+      if treeHarvest.crownLeaf(tree,item,cell) then return cell end
+    end
+  end
+end
+
 -- The optional source keeps the radius centered on the original broken block.
 function pickup.collect(radius,timeout,wanted,source,walkingAllowed)
   local deadline=tick+(timeout or 200)

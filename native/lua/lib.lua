@@ -974,7 +974,7 @@ local function borrowScaffoldSoil(tree,work)
     if cell.block=='dirt' and #work.mounds<work.lift and soilMound(tree,cell) and
         eyeDistance(cell.x+.5,cell.y+.5,cell.z+.5)<=REACH then
       local aim={x=cell.x+.5,y=cell.y+.5,z=cell.z+.5}
-      local loose=nativeScaffoldDirtEvidence(drops,dropsComplete,aim)
+      local loose=pickup.dirtEvidence(aim)
       if loose=='loose' then return false,'loose dirt near the proposed cut cannot be distinguished from borrowed soil' end
       if loose=='unknown' then return false,'the loose items near the soil cannot be verified' end
       local guard,why=holdTreeHand()
@@ -1124,16 +1124,6 @@ end
 
 treeHarvest.dropFootprint=nativeTreeDropFootprint
 
-function treeHarvest.canopySupport(tree,item)
-  for _,cell in ipairs(nativeCanopySupports(tree,item,me.y,drops,dropsComplete==true)) do
-    local seen=inspectBlock(cell.x,cell.y,cell.z)
-    if seen then
-      cell.block=seen.block
-      if treeHarvest.crownLeaf(tree,item,cell) then return cell end
-    end
-  end
-end
-
 function treeHarvest.clearDropSupport(tree,item,support,beforeSwing)
   for _=1,5 do
     local hit,aim=treeHarvest.aim(support,function(ray)
@@ -1150,7 +1140,7 @@ end
 
 function treeHarvest.companionCanopyPickup(tree)
   local item=tree.species.."_log"
-  if #nativeCanopySupports(tree,item,me.y,drops,dropsComplete==true)==0 then return true end
+  if not treeHarvest.canopySupport(tree,item) then return true end
   waitTicks(12)
   for _=1,8 do
     local support=treeHarvest.canopySupport(tree,item)

@@ -598,7 +598,7 @@ gatherDirt=function(r,step,tree)
       step.cut=nil;cut=nil;save(r)
     end
     if not cut then
-      local loose=nativeScaffoldDirtEvidence(drops,dropsComplete)
+      local loose=pickup.dirtEvidence()
       if loose=='loose' then return false,'Loose dirt is already nearby; I have not counted it as newly harvested.' end
       if loose=='unknown' then return false,'Nearby loose-item observations are incomplete; no dirt was dug.' end
       for _,pattern in ipairs({'dirt','grass_block'}) do
@@ -630,7 +630,7 @@ gatherDirt=function(r,step,tree)
           return false,'The selected dirt changed before digging.'
         end
         local aim={x=cut.x+.5,y=stand.aimY,z=cut.z+.5}
-        local loose=nativeScaffoldDirtEvidence(drops,dropsComplete,aim)
+        local loose=pickup.dirtEvidence(aim)
         if loose~='clear' then return false,'I could not distinguish a new dirt drop from other loose items at this cut.' end
         local carried,why=plainInventory()
         if not carried then return false,why end
