@@ -1651,11 +1651,6 @@ end
 
 local TOOL_COSTS = {axe = 3, pickaxe = 3, hoe = 2, shovel = 1, sword = 2}
 
-local function toolKind(item)
-  local _, kind = tools.parse(item)
-  return kind
-end
-
 local function stackAt(slot)
   for _, s in ipairs(inventory) do
     if s.slot == slot then return s end
@@ -1663,17 +1658,9 @@ local function stackAt(slot)
   return nil
 end
 
--- Healthy plain carried copies of a kind, excluding `except`, as a list.
-local function healthyCarried(kind, except, upkeepOnly)
-  local list = {}
-  for _, s in ipairs(inventory) do
-    local tier, k = tools.parse(s.item)
-    if k == kind and s ~= except and (not except or s.slot ~= except.slot) and
-        (not upkeepOnly or tools.upkeepTiers[tier]) and tools.carriedCondition(s) == "healthy" then
-      list[#list + 1] = s
-    end
-  end
-  return list
+local function carriedUpkeep(kind,wornOnly)
+  return nativeToolUpkeepPlan(tools.slotObservations(),kind,tools.upkeepTiers,
+    tools.wornUses,tools.wornFraction,wornOnly)
 end
 
 -- The server reads loaded inventories directly. Withdrawal still requires approach.
@@ -1743,7 +1730,7 @@ function tools.withdrawHealthy(chest, kind, allowItem, tiers)
   if not choose(seen) then return false,"no healthy "..kind.." is stored" end
   if not approachContainer(chest.x, chest.y, chest.z) then return false,"cannot reach the tool chest" end
   if not tools.observe() then return false,"cannot inspect the carried tools" end
-  local before=#healthyCarried(kind)
+  local before=carriedUpkeep(kind).healthyCount
   seen,reason=toolChestView(chest)
   if not seen then return false,reason end
   local item,slot=choose(seen)
@@ -1751,7 +1738,7 @@ function tools.withdrawHealthy(chest, kind, allowItem, tiers)
   local moved,error=storage.transfer(chest,item,"withdraw",1,slot,nil,true)
   if moved~=1 then return false,error or "cannot take the stored "..kind end
   waitTicks(2)
-  if not tools.observe() or #healthyCarried(kind)<=before then
+  if not tools.observe() or carriedUpkeep(kind).healthyCount<=before then
     return false,"the withdrawn "..kind.." was not the observed healthy tool"
   end
   return true
@@ -1803,22 +1790,9 @@ end
 -- or custom copy of its kind, so hotbar lookups select it.
 function tools.arrange(kind)
   tools.observe()
-  local work = bestTool(kind)
-  if not work or tools.carriedCondition(work) ~= "healthy" then return end
-  local target
-  for _, s in ipairs(inventory) do
-    if s.slot < 9 and s.slot ~= work.slot and toolKind(s.item) == kind and
-        tools.carriedCondition(s) ~= "healthy" and (not target or s.slot < target) then target = s.slot end
-  end
-  if not target and work.slot >= 9 then
-    local used = {}
-    for _, s in ipairs(inventory) do used[s.slot] = true end
-    for i = 0, 8 do
-      if not used[i] then target = i break end
-    end
-  end
-  if target and (work.slot >= 9 or target < work.slot) then
-    swapSlots(work.slot, target)
+  local swap=carriedUpkeep(kind).arrangement
+  if swap then
+    swapSlots(swap.source,swap.hotbar)
     waitTicks(2)
     tools.observe()
   end
@@ -1830,16 +1804,7 @@ function tools.retire(kind,wornOnly,locations)
   local ok, reason = true, nil
   for _ = 1, 6 do
     tools.observe()
-    local work = bestTool(kind)
-    if not work or tools.carriedCondition(work) ~= "healthy" then break end
-    local victim
-    for _, s in ipairs(inventory) do
-      local condition = tools.carriedCondition(s)
-      if s.slot ~= work.slot and toolKind(s.item) == kind and (condition == "worn" or not wornOnly and condition == "custom") then
-        victim = s
-        break
-      end
-    end
+    local victim=stackAt(carriedUpkeep(kind,wornOnly).retireSlot)
     if not victim then break end
     local expected=tools.carried(victim)
     local stored = false
@@ -1913,24 +1878,15 @@ function tools.stockSpare(kind, stored)
   local chests,why=storage.destinations("tools")
   if not chests or #chests==0 then return false,why or "there is no loaded chest for spare tools" end
   tools.observe()
-  local work = bestTool(kind)
-  if not work or tools.carriedCondition(work) ~= "healthy" then return false, "need a healthy working " .. kind .. " first" end
-  local function freshestExtra()
-    local pick
-    local current=bestTool(kind)
-    for _, s in ipairs(healthyCarried(kind,nil,true)) do
-      if tools.carried(s).damage==0 and #healthyCarried(kind,s,false)>0 and
-          (not pick or (pick.slot==current.slot and s.slot~=current.slot)) then pick=s end
-    end
-    return pick
-  end
-  local extra = freshestExtra()
+  local plan=carriedUpkeep(kind)
+  if plan.condition~="healthy" then return false, "need a healthy working " .. kind .. " first" end
+  local extra=stackAt(plan.spareSlot)
   if not extra then
     local made, reason = tools.craftFresh(kind, {"stone", "iron", "wooden"})
     if not made then return false, reason end
     waitTicks(2)
     tools.observe()
-    extra = freshestExtra()
+    extra=stackAt(carriedUpkeep(kind).spareSlot)
     if not extra then return false, "the crafted spare " .. kind .. " was not confirmed" end
   end
   local reason
@@ -1954,22 +1910,11 @@ function tools.upkeepNeeds()
   local hasStorage = #(storage.destinations("tools") or {}) > 0
   local needs, parts = {}, {}
   for _, kind in ipairs(tools.kinds) do
-    local work = bestTool(kind)
-    local condition = work and tools.carriedCondition(work) or "missing"
-    if condition=="unknown" then
-      needs[kind]="verify carried durability"
-    elseif condition == "missing" or condition == "worn" or condition == "custom" then
-      needs[kind] = "replace " .. condition
-    elseif condition == "healthy" then
-      for _, s in ipairs(inventory) do
-        local other = tools.carriedCondition(s)
-        if hasStorage and s.slot ~= work.slot and toolKind(s.item) == kind and (other == "worn" or other == "custom") then
-          needs[kind] = "store retired"
-        end
-      end
-      if not needs[kind] and spares and (spares[kind] or 0) < tools.spares then needs[kind] = "spare" end
-    end
-    parts[#parts + 1] = kind .. " " .. condition .. " spares " .. tostring(spares and (spares[kind] or 0))
+    local plan=carriedUpkeep(kind)
+    local stored=spares and (spares[kind] or 0)
+    local need=nativeToolUpkeepNeed(plan,hasStorage,stored,tools.spares)
+    if need~="" then needs[kind]=need end
+    parts[#parts + 1] = kind .. " " .. plan.condition .. " spares " .. tostring(stored)
   end
   return needs, table.concat(parts, ", ")
 end

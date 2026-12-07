@@ -1,7 +1,7 @@
 ## Read ordinary slot observations and expose shared hotbar decisions.
 
 import
-  std/options,
+  std/[options, tables],
   ../[lua53, lua_fields, lua_values, tool_skills]
 
 proc durabilityAt*(L: PState, table: cint): Durability =
@@ -107,6 +107,30 @@ proc luaPatternHotbarSwap(L: PState): cint {.cdecl.} =
   L.pushRecord(patternHotbarSwap(slots))
   1
 
+proc luaToolUpkeepPlan(L: PState): cint {.cdecl.} =
+  ## Decide which exact observed carried slots can move while a work tool stays available.
+  let inventory = L.observedTools(true)
+  if inventory.isNone:
+    L.pushRecord(ToolUpkeepPlan(condition: "missing"))
+    return 1
+  var tiers: Table[string, bool]
+  if L.kind(3) == TTABLE:
+    L.pushnil()
+    while L.next(3) != 0:
+      if L.kind(-2) == TSTRING and L.kind(-1) == TBOOLEAN:
+        tiers[L.toString(-2)] = L.toBool(-1)
+      L.pop()
+  L.pushRecord(toolUpkeepPlan(inventory.get(), L.toString(2), tiers, L.toNumber(4), L.toNumber(5), L.toBool(6)))
+  1
+
+proc luaToolUpkeepNeed(L: PState): cint {.cdecl.} =
+  ## Select the next kind of upkeep without confusing unknown stored stock with zero.
+  let
+    plan = ToolUpkeepPlan(condition: L.textField(1, "condition"), retireSlot: L.intField(1, "retireSlot"))
+    count = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushstring(toolUpkeepNeed(plan, L.toBool(2), count, L.toInt(4).int))
+  1
+
 proc registerHotbar*(L: PState) =
   ## Install inventory selection bindings for both player adapters.
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
@@ -116,3 +140,5 @@ proc registerHotbar*(L: PState) =
   L.register("nativeBestWorkingTool", luaBestWorkingTool)
   L.register("nativeOrdinaryHotbarPlan", luaOrdinaryHotbarPlan)
   L.register("nativePatternHotbarSwap", luaPatternHotbarSwap)
+  L.register("nativeToolUpkeepPlan", luaToolUpkeepPlan)
+  L.register("nativeToolUpkeepNeed", luaToolUpkeepNeed)

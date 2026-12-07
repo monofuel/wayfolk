@@ -624,6 +624,20 @@ local tools = {{item='diamond_axe',slot=0,metadata=custom},
   {item='iron_axe',slot=2,metadata=worn},{item='wooden_axe',slot=9,metadata=healthy}}
 assert(nativeBestCarriedTool(tools,'axe',16,.1) == 9)
 assert(nativeBestCarriedTool(tools,'shovel',16,.1) == nil)
+do
+  local plan=nativeToolUpkeepPlan(tools,'axe',{wooden=true,iron=true},16,.1,false)
+  assert(plan.condition=='healthy' and plan.arrangement.source==9 and plan.arrangement.hotbar==0)
+  assert(plan.retireSlot==0 and plan.spareSlot==nil and plan.healthyCount==1)
+  assert(nativeToolUpkeepNeed(plan,true,nil,1)=='store retired')
+  assert(nativeToolUpkeepNeed(plan,false,nil,1)=='')
+  plan=nativeToolUpkeepPlan(tools,'axe',{wooden=true,iron=true},16,.1,true)
+  assert(plan.retireSlot==2)
+  local copies={{item='stone_axe',slot=6,metadata={damage=0,maxDamage=131,custom=false}},tools[3]}
+  plan=nativeToolUpkeepPlan(copies,'axe',{stone=true,wooden=true},16,.1,false)
+  assert(plan.spareSlot==6 and plan.healthyCount==2)
+  local unknown=nativeToolUpkeepPlan({{item='stone_axe',slot=6}},'axe',{stone=true},16,.1,false)
+  assert(nativeToolUpkeepNeed(unknown,true,0,1)=='verify carried durability')
+end
 local spare,slot = nativeBestStoredTool({
   {item='iron_axe',slot=0,damage=0,maxDamage=250,custom=true},
   {item='iron_axe',slot=1,damage=245,maxDamage=250,custom=false},

@@ -115,6 +115,12 @@ public final class ToolArrivalTests {
         var working = new ItemStack(Items.WOODEN_AXE);
         working.setDamageValue(5);
         bot.getInventory().setItem(0, working.copy());
+        var keptNamed = new ItemStack(Items.GOLDEN_AXE);
+        keptNamed.setHoverName(Component.literal("Keep the old gold axe"));
+        bot.getInventory().setItem(3, keptNamed.copy());
+        var retired = new ItemStack(Items.WOODEN_AXE);
+        retired.setDamageValue(55);
+        bot.getInventory().setItem(4, retired.copy());
         double start = bot.getX();
         double[] farthest = {0};
         int[] generation = {-1};
@@ -143,6 +149,13 @@ public final class ToolArrivalTests {
             h.assertTrue(ItemStack.matches(bot.getInventory().getItem(0), working)
                 && "true".equals(WayfolkTests.lua(name, "return not next(memory.get('storage') or {})")),
                 "the working axe changed or storage required registration");
+            h.assertTrue(java.util.stream.IntStream.range(0, storage.getContainerSize())
+                .anyMatch(slot -> ItemStack.matches(storage.getItem(slot), keptNamed))
+                && java.util.stream.IntStream.range(0, storage.getContainerSize())
+                .anyMatch(slot -> ItemStack.matches(storage.getItem(slot), retired))
+                && WayfolkTests.count(name, Items.GOLDEN_AXE) == 0
+                && WayfolkTests.count(name, Items.WOODEN_AXE) == 1,
+                "upkeep did not preserve both retired tools while retaining the working axe");
             WayfolkTests.despawn(h, name);
         });
     }

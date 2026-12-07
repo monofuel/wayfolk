@@ -37,6 +37,12 @@ type
     counts*: Table[string, int]
     complete*: bool
 
+  ToolUpkeepPlan* = object
+    condition*: string
+    arrangement*: Option[HotbarSwap]
+    retireSlot*, spareSlot*: Option[int]
+    healthyCount*: int
+
 const Tiers = ["netherite", "diamond", "iron", "stone", "golden", "wooden"]
 
 proc condition*(metadata: Durability, minimum, fraction: float64): ToolCondition =
@@ -124,6 +130,51 @@ proc firstOpenHotbar(occupied: set[0..35]): Option[int] =
 proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
   ## Return the first unoccupied hotbar slot from a complete carried inventory.
   firstOpenHotbar(inventory.occupiedSlots)
+
+proc toolUpkeepPlan*(inventory: openArray[ObservedTool]; kind: string;
+    tiers: Table[string, bool]; minimum, fraction: float64; wornOnly: bool): ToolUpkeepPlan =
+  ## Retain the best working copy and identify the exact other slots to arrange, store, or spare.
+  let working = bestCarriedTool(inventory, kind, minimum, fraction)
+  result.condition = "missing"
+  if working.isNone: return
+  let worker = working.get()
+  var
+    swapTarget = none(int)
+    fresh = none(int)
+  for entry in inventory:
+    let parsed = entry.item.toolTier()
+    if parsed.kind != kind: continue
+    let quality = entry.durability.condition(minimum, fraction)
+    if entry.slot == worker: result.condition = $quality
+    if quality == healthy:
+      inc result.healthyCount
+      if tiers.getOrDefault(parsed.tier) and entry.durability.damage.get() == 0 and
+          (fresh.isNone or (fresh.get() == worker and entry.slot != worker)):
+        fresh = some(entry.slot)
+    elif entry.slot != worker:
+      if entry.slot < 9 and (swapTarget.isNone or entry.slot < swapTarget.get()):
+        swapTarget = some(entry.slot)
+      if result.retireSlot.isNone and (quality == worn or (not wornOnly and quality == custom)):
+        result.retireSlot = some(entry.slot)
+  if result.condition != "healthy":
+    result.retireSlot = none(int)
+    return
+  if result.healthyCount > 1: result.spareSlot = fresh
+  if swapTarget.isNone and worker >= 9: swapTarget = inventory.emptyHotbarSlot()
+  if swapTarget.isSome and (worker >= 9 or swapTarget.get() < worker):
+    result.arrangement = some(HotbarSwap(source: worker, hotbar: swapTarget.get()))
+
+proc toolUpkeepNeed*(plan: ToolUpkeepPlan; hasStorage: bool; spares: Option[int];
+    target: int): string =
+  ## Select one upkeep operation from the live work tool, retired slots, and observed spare count.
+  case plan.condition
+  of "unknown": "verify carried durability"
+  of "missing", "worn", "custom": "replace " & plan.condition
+  of "healthy":
+    if hasStorage and plan.retireSlot.isSome: "store retired"
+    elif spares.isSome and spares.get() < target: "spare"
+    else: ""
+  else: ""
 
 proc patternHotbarSwap*(slots: openArray[PatternInventorySlot]): Option[HotbarSwap] =
   ## Keep an existing hotbar match, or move the first bag match to a replaceable slot.
