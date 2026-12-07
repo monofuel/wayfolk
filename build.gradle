@@ -321,8 +321,10 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
         into 'data/wayfolk_bench_replant_supply/structures'
     }
-    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
-        into 'data/wayfolk_natural_iron_goal/structures'
+    ['wayfolk_natural_iron_goal', 'wayfolk_natural_iron_wood_fuel'].each { namespace ->
+        from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+            into "data/${namespace}/structures"
+        }
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_natural_iron_stock/structures'

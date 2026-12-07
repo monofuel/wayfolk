@@ -1967,7 +1967,7 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     if not a.trip then a.trip={point={x=me.x,y=me.y,z=me.z,grounded=me.onGround},job=job};save() end
     if exhausted then a.trip.exhausted=true;save() end
     local p=a.returnTo
-    if not a.trip.returned or not me.onGround or math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>.3^2 then
+    if not a.trip.returned or not nativeResourceReturnReached(me,p) then
       local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
       if not ok then return false,why or 'the known resource trip return is blocked' end
     end
@@ -1975,10 +1975,12 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
     if a.trip.exhausted then return false,RESOURCE_SEARCH_EXHAUSTED end
     return false,'the bounded resource trip ended; the same goal and reached progress are retained at base'
   end
-  if a.trip and a.trip.returned and a.returning then a.trip=nil;save() end
-  if a.trip then
-    if a.trip.exhausted then return endTrip(true) end
-    if not a.trip.returned or a.trip.job and a.trip.job==job then return endTrip() end
+  local tripWork=nativeResourceTripAction(a.trip,a.returning,a.trip and a.trip.job and a.trip.job==job)
+  if tripWork=='finishRecordedReturn' then
+    a.trip=nil;save()
+  elseif tripWork=='returnExhausted' then return endTrip(true)
+  elseif tripWork=='returnToOrigin' then return endTrip()
+  elseif tripWork=='reenterFrontier' then
     local p=a.trip.point
     local ok,why=move(p.x,p.z,.3,1800,nil,p.y)
     if not ok then return false,why or 'the known resource trip re-entry is blocked' end
@@ -2026,13 +2028,14 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
   -- Enclosing work may approach its own site again after a reload. Resume
   -- the reached source through recorded walking legs before surveying anew.
   local centre=a.step.mineOrigin
-  if not a.returning and centre and (a.step.harvested or 0)<a.step.count and
-      (math.abs(me.y-centre.y)>.2 or (me.x-centre.x)^2+(me.z-centre.z)^2>1) then
+  if centre and nativeResourceSourceReentry(a.returning,a.step,me,centre) then
     local ok,why=move(centre.x,centre.z,.3,1800,nil,centre.y)
     if not ok then return false,why or 'the known resource re-entry route is blocked' end
   end
   while not a.returning do
-    local ok,why,kind=goalSkills.extract(a,a.step,save,matches,prepare,move)
+    -- A server-side tool prerequisite may use a distant loaded worksite.
+    -- Re-observe the path to the saved source pose with ordinary server walking.
+    local ok,why,kind=goalSkills.extract(a,a.step,save,matches,prepare,move,goTo)
     if ok then a.returning=true;save();break end
     if kind~='source_missing' then return false,why end
     a.search.mineDomain=a.step.mineOrigin;save()
@@ -2776,18 +2779,18 @@ end
 
 local function saveToolTimber(work) jobs.toolPreparation(work,true) end
 
-local function prepareToolTimber(item,work,available,owner,allowHand)
+local function prepareToolTimber(item,work,available,owner)
   -- The first quarry tool needs timber before it can obtain stone.
   if item~='wooden_pickaxe' or work.timber then return false end
   if forestry.pendingCut() then return false,'another forestry cut is unfinished' end
   local axe=bestTool('axe')
   local axeReady=axe and tools.carriedCondition(axe)=='healthy' and storage.requestedOutstanding(axe.item,true)==0
   local t,logItem,logs,sapling,need=chooseRecipeTimber(item,math.max(1,work.target-countItem('^'..item..'$')),
-    available,owner..':tool-timber:'..tick,allowHand and not axeReady)
+    available,owner..':tool-timber:'..tick,not axeReady)
   if not t then return false,'need reachable natural timber and ordinary unreserved replant saplings for the basic tool' end
   work.reserve={[logItem]=logs,[sapling]=need}
   work.timber=t;saveToolTimber(work)
-  return finishRecipeTimber(work,saveToolTimber,allowHand)
+  return finishRecipeTimber(work,saveToolTimber,true)
 end
 
 function goalSkills.craftTimber(request,output,persist,needed,available)
@@ -2852,6 +2855,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   if work and work.item~=item then return false,'another tool recipe is still unfinished' end
   local fieldMining=request and request.kind=='mine_ore' and not memory.get('house')
   local quarryPick=item=='wooden_pickaxe' and (fieldMining or request and request.kind=='structure' and request.material=='cobblestone')
+  local requestStation=request and (request.kind=='craft' or fieldMining or quarryPick)
   local function retained(name,observed)
     return math.max(storage.reserved(name,nil,owner,observed),storage.requestedOutstanding(name,true,nil,owner,observed))
   end
@@ -2874,7 +2878,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
     end
   end
   if work.timber and not work.timber.returned then
-    local ok,why=finishRecipeTimber(work,saveToolTimber,quarryPick)
+    local ok,why=finishRecipeTimber(work,saveToolTimber,item=='wooden_pickaxe')
     if not ok then return false,why end
     return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   end
@@ -2981,7 +2985,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
         return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
       end
     end
-    local ok,reason=prepareToolTimber(item,work,available,owner,quarryPick)
+    local ok,reason=prepareToolTimber(item,work,available,owner)
     if ok then return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined) end
     return false,reason or 'need ordinary unreserved ingredients for '..crafting.label(item)
   end
@@ -3004,7 +3008,7 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
     else
       local target=countItem('^'..step.item..'$')+step.batches*step.output_count
       local function floor(name) return retained(name)+(future[name] or 0) end
-      if (quarryPick or fieldMining) and step.item==item and step.table then
+      if requestStation and step.item==item and step.table then
         ok,why=goalSkills.makeRequestRecipe(request,work,item,target,step,supplies,reserve,
           function() jobs.toolPreparation(work,true) end,floor,retained)
       else ok,why=crafting.make(step.item,target,step,supplies,reserve,true,floor) end
@@ -3454,11 +3458,15 @@ local function aimResource(x,y,z,height)
   return false
 end
 
-function goalSkills.extract(request,step,persist,match,prepare,move)
+function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterTool)
   move=move or goTo
   step.harvested=step.harvested or 0
-  local function approach(p,radius,timeout,ore)
+  local function approach(p,radius,timeout,ore,walk)
     local avoidSupport={x=ore.x,y=ore.y,z=ore.z}
+    local feet=walk and goalPoint()
+    if feet and not localLeg(feet,p) and (not request.travel or not nativeRecordedReturn(request.travel,feet,p)) then
+      return walk(p.x,p.z,radius,timeout,nil,p.y,nil,nil,nil,avoidSupport)
+    end
     return move(p.x,p.z,radius,timeout,nil,p.y,nil,nil,nil,avoidSupport)
   end
   local function plain()
@@ -3474,7 +3482,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       if retained then
         local p=retained.feet
         if math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>1 then
-          local ok,why=approach(p,.3,900,retained)
+          local ok,why=approach(p,.3,900,retained,returnAfterTool)
           if not ok then return false,why or 'the retained observed resource approach is blocked' end
         end
         local seen=inspectBlock(retained.x,retained.y,retained.z)
@@ -3498,7 +3506,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
                 local prepared,reason=prepare(seen.harvestTools)
                 if not prepared then return false,reason end
                 if math.abs(me.y-sourceFeet.y)>.2 or (me.x-sourceFeet.x)^2+(me.z-sourceFeet.z)^2>1 then
-                  local returned,why=approach(sourceFeet,.3,900,p)
+                  local returned,why=approach(sourceFeet,.3,900,p,returnAfterTool)
                   if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
                 end
                 step.sourceApproach=nil;persist(request)

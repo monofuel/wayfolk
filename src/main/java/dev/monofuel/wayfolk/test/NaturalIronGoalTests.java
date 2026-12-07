@@ -26,7 +26,9 @@ public class NaturalIronGoalTests {
         privateIronPick(h, true, false, true);
     }
 
-    @GameTest(template = "empty64x16", timeoutTicks = 5200, batch = "natural_iron_wood_fuel")
+    // Run in its own disposable world so it cannot borrow the other test's table.
+    @GameTest(templateNamespace = "wayfolk_natural_iron_wood_fuel", template = "empty64x16",
+        timeoutTicks = 5200, batch = "natural_iron_wood_fuel")
     public static void privateIronPickPreparesFuelFromHarvestedWood(GameTestHelper h) {
         privateIronPick(h, false, false);
     }

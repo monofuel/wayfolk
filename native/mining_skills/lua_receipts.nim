@@ -2,8 +2,8 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, lua_values],
-  ./receipts
+  ../[lua53, lua_fields, lua_values, terrain_skills],
+  ./[receipts, resource_trip]
 
 proc mineCounts(L: PState, index: cint): MineCounts =
   ## An absent map in an older saved request means no recorded quantity.
@@ -103,6 +103,31 @@ proc luaMiningPickupUpdate(L: PState): cint {.cdecl.} =
     L.mineCounts(5), L.toBool(6), cell, L.toInt(7).int, L.toInt(8).int))
   1
 
+proc luaResourceTripAction(L: PState): cint {.cdecl.} =
+  ## Choose a retained trip action without renewing its search or job identity.
+  var state = ResourceTripState(finishing: L.toBool(2), sameJob: L.toBool(3))
+  if L.kind(1) == TTABLE:
+    state.exists = true
+    state.returned = L.boolField(1, "returned")
+    state.exhausted = L.boolField(1, "exhausted")
+  L.pushRecord(resourceTripAction(state))
+  1
+
+proc resourceFeet(L: PState, index: cint): Feet =
+  ## Read one actual or persisted feet position.
+  Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
+
+proc luaResourceReturnReached(L: PState): cint {.cdecl.} =
+  ## Require a grounded arrival at the saved material origin.
+  L.pushbool(L.boolField(1, "onGround") and resourcePositionNear(L.resourceFeet(1), L.resourceFeet(2), 0.3))
+  1
+
+proc luaResourceSourceReentry(L: PState): cint {.cdecl.} =
+  ## Read the original source only while additional extraction is still owed.
+  L.pushbool(resourceSourceReentry(L.toBool(1), L.intField(2, "harvested").get(0),
+    L.intField(2, "count").get(), L.resourceFeet(3), L.resourceFeet(4)))
+  1
+
 proc registerMiningReceipts*(L: PState) =
   ## Let the actor adapters retain queries and world actions; the ledger is shared.
   L.register("nativeMiningProgress", luaMiningProgress)
@@ -113,5 +138,8 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
   L.register("nativePickupGroundState", luaPickupGroundState)
   L.register("nativeConfirmResourcePickup", luaConfirmResourcePickup)
+  L.register("nativeResourceTripAction", luaResourceTripAction)
+  L.register("nativeResourceReturnReached", luaResourceReturnReached)
+  L.register("nativeResourceSourceReentry", luaResourceSourceReentry)
   L.register("nativeMiningPickupWork", luaMiningPickupWork)
   L.register("nativeMiningPickupUpdate", luaMiningPickupUpdate)
