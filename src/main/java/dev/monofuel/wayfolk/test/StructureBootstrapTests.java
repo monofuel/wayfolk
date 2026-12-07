@@ -5,6 +5,7 @@ import dev.monofuel.wayfolk.FolkConnection;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -13,6 +14,7 @@ import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
@@ -29,7 +31,16 @@ public class StructureBootstrapTests {
         privatePyramid(h, false);
     }
 
+    @GameTest(templateNamespace = "wayfolk_crowded_quarry", template = "empty64x16", timeoutTicks = 6000)
+    public static void privatePyramidStillMinesFreshStoneAroundUnrelatedDrops(GameTestHelper h) {
+        privatePyramid(h, false, true);
+    }
+
     static void privatePyramid(GameTestHelper h, boolean fromStorage) {
+        privatePyramid(h, fromStorage, false);
+    }
+
+    private static void privatePyramid(GameTestHelper h, boolean fromStorage, boolean crowded) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -47,6 +58,8 @@ public class StructureBootstrapTests {
             quarry.add(cell);
             h.setBlock(cell, Blocks.STONE);
         }
+        var litter = crowded ? MiningApproachTests.putPickupClutter(h, 10.5, 6.1)
+            : List.<ItemEntity>of();
         var root = new BlockPos(11, 1, 12);
         var supply = new BlockPos(8, 1, 11);
         var namedPlanks = new ItemStack(Items.OAK_PLANKS, 4);
@@ -175,6 +188,8 @@ public class StructureBootstrapTests {
             }
             if (generation[0] >= 0 && !WayfolkTests.reloaded(h, folk, generation[0])) return;
             if (!phase.equals("done")) return;
+            h.assertTrue(litter.stream().allMatch(ItemEntity::isAlive),
+                "the structure request moved unrelated quarry items");
             h.assertTrue(generation[0] >= 0, "the same request must recover from an in-progress quarry reload");
             h.assertTrue(restedBetweenBatches[0], "expected the normal quarry work boundary before completing all 35");
             for (int y = 0; y < 3; y++) for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) {

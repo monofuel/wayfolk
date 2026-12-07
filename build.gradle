@@ -287,6 +287,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_structure_bootstrap/structures'
     }
     from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
+        into 'data/wayfolk_crowded_quarry/structures'
+    }
+    from('src/main/resources/data/wayfolk_stock_survey/structures/empty64x16.nbt') {
         into 'data/wayfolk_loaded_tool_ingredients/structures'
     }
     from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {

@@ -38,6 +38,12 @@ type
     gained*, quantities*: MineCounts
     reason*: string
 
+  PickupGroundState* = enum clearGround, remainingDrops, unobservedDrops
+
+  ResourcePickup* = object
+    harvested*: int
+    reason*: string
+
   CarryDecision* = object
     mined*, lost*, missing*: MineCounts
     reason*: string
@@ -95,19 +101,40 @@ proc nearbyMiningDrops*(x, z: int, wanted: Table[string, bool], drops: openArray
     if wanted.getOrDefault(drop.item) and dx * dx + dz * dz <= 16:
       result.mgetOrPut(drop.item, 0) += drop.count
 
+proc pickupGroundState*(ground: MineCounts, complete: bool): PickupGroundState =
+  ## A matching loose item is positive evidence even in an incomplete view.
+  if ground.len > 0: remainingDrops
+  elif not complete: unobservedDrops
+  else: clearGround
+
+proc confirmResourcePickup*(before, carried: Option[int]; ground: MineCounts;
+    complete: bool; harvested: int): ResourcePickup =
+  ## Advance a retained extraction only once its ordinary carried gain is observed.
+  result.harvested = harvested
+  case pickupGroundState(ground, complete)
+  of remainingDrops: result.reason = "Some of the requested drops are still at the last cut."
+  of unobservedDrops: result.reason = "I couldn't check for the drops at the last cut."
+  of clearGround:
+    if before.isSome and carried.isSome and carried.get() > before.get():
+      result.harvested += carried.get() - before.get()
+    else:
+      result.reason = "The last mined drop has not reached ordinary inventory."
+
 proc settleMiningPickup*(receipt: MiningPickup, ordinary, total, ground, previous: MineCounts,
     complete: bool): PickupDecision =
   ## Confirm the carried gain and prior stock before granting mined or old-stock credit.
   for item, have in ordinary:
     let change = have - receipt.baseline.getOrDefault(item)
     if change > 0: result.gained[item] = change
-  if ground.len > 0:
+  case pickupGroundState(ground, complete)
+  of remainingDrops:
     result.reason = if receipt.preexisting: "pre-existing drops remain on the ground"
       else: "mined drops remain on the ground"
     return
-  if not complete:
+  of unobservedDrops:
     result.reason = "the nearby dropped-item observation is incomplete"
     return
+  of clearGround: discard
   if receipt.preexisting:
     for item, expected in receipt.expected:
       if total.getOrDefault(item) - receipt.totalBaseline.getOrDefault(item) < expected:

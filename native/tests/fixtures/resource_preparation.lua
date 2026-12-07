@@ -327,6 +327,12 @@ do
   cut.broken=true
   assert(nativeMiningPickupWork(cut,{block='air'})=='pickupRecordedCut')
   local blocked=nativeMiningPickupUpdate(cut,{raw_iron=4},{},{raw_iron=1},{raw_iron=7},true,7,64)
+  assert(nativePickupGroundState({raw_iron=1},false)=='remainingDrops')
+  assert(nativePickupGroundState({},false)=='unobservedDrops')
+  assert(nativeConfirmResourcePickup(2,4,{},true,3).harvested==5)
+  assert(nativeConfirmResourcePickup(2,4,{raw_iron=1},true,3).harvested==3)
+  assert(nativeConfirmResourcePickup(2,4,{},false,3).harvested==3)
+  assert(nativeConfirmResourcePickup(2,nil,{},true,3).reason~='')
   assert(blocked.cut==nil and blocked.reason=='mined drops remain on the ground')
   local update=nativeMiningPickupUpdate(cut,{raw_iron=4},{},{},{raw_iron=7},true,7,64)
   assert(update.cut.x==2 and update.cut.y==64 and update.cut.z==3 and update.cut.block=='iron_ore')

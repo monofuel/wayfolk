@@ -3489,11 +3489,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
     if not tools.observe() then return nil end
     return mining.plainCount(step.item)
   end
-  local function oldDrops()
-    if not dropsComplete then return true end
-    for _,drop in ipairs(drops) do if drop.item==step.item then return true end end
-    return false
-  end
+  local wanted={[step.item]=true}
   for _=1,step.count+1 do
     if step.harvested>=step.count then return true end
     local active=step.cut
@@ -3553,7 +3549,10 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
         if selected then break end
       end
       if not selected then return false,rejected or 'no visible safely reachable source of '..crafting.label(step.item)..' was found in the received nearby world','source_missing' end
-      if oldDrops() then return false,'existing loose '..crafting.label(step.item)..' makes fresh mining yield ambiguous; no new block was broken' end
+      local ground,complete=pickup.oreDrops(selected,wanted)
+      local evidence=nativePickupGroundState(ground,complete)
+      if evidence=='remainingDrops' then return false,'existing loose '..crafting.label(step.item)..' makes fresh mining yield ambiguous; no new block was broken' end
+      if evidence=='unobservedDrops' then return false,'I could not check for old drops at the selected cut; the block was left alone.' end
       selected.before=plain()
       if selected.before==nil then return false,'ordinary mining inventory metadata is unavailable' end
       if not mining.carriedTool(selected.harvest) then return false,'the required mining tool cannot be observed' end
@@ -3585,10 +3584,11 @@ function goalSkills.extract(request,step,persist,match,prepare,move)
       end
       active.stage='pickup';step.breaks=(step.breaks or 0)+1;persist(request)
     end
-    mining.collect(active,{[step.item]=true})
-    local after=plain()
-    if not after or after<=active.before then return false,'the last mined drop has not reached ordinary inventory; its pickup receipt is retained' end
-    step.harvested=step.harvested+after-active.before
+    mining.collect(active,wanted)
+    local ground,complete=pickup.oreDrops(active,wanted)
+    local receipt=nativeConfirmResourcePickup(active.before,plain(),ground,complete,step.harvested)
+    if receipt.reason~='' then return false,receipt.reason..' The pickup is saved.' end
+    step.harvested=receipt.harvested
     step.cut=nil;persist(request)
     jobs.checkpoint({phase='collecting requested resource',item=step.item,confirmed=step.harvested})
   end

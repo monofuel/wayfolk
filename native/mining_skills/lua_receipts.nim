@@ -80,6 +80,17 @@ proc luaMiningPickupWork(L: PState): cint {.cdecl.} =
     L.textField(1, "block"), observed))
   1
 
+proc luaPickupGroundState(L: PState): cint {.cdecl.} =
+  L.pushRecord(pickupGroundState(L.mineCounts(1), L.toBool(2)))
+  1
+
+proc luaConfirmResourcePickup(L: PState): cint {.cdecl.} =
+  let
+    before = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
+    carried = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
+  L.pushRecord(confirmResourcePickup(before, carried, L.mineCounts(3), L.toBool(4), L.toInt(5).int))
+  1
+
 proc luaMiningPickupUpdate(L: PState): cint {.cdecl.} =
   ## Read typed balances from the exact open receipt and return its persisted update.
   let
@@ -100,5 +111,7 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeMiningIncidentalStock", luaMiningIncidentalStock)
   L.register("nativeReconcileMiningCarry", luaReconcileMiningCarry)
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
+  L.register("nativePickupGroundState", luaPickupGroundState)
+  L.register("nativeConfirmResourcePickup", luaConfirmResourcePickup)
   L.register("nativeMiningPickupWork", luaMiningPickupWork)
   L.register("nativeMiningPickupUpdate", luaMiningPickupUpdate)
