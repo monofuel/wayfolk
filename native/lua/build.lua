@@ -614,14 +614,20 @@ function maintainFarm(plan,deferStorage,harvest)
       if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
         return false, "cannot aim at mature wheat"
       end
-      local result
-      result, error = interactBlock("harvest", x, y, z)
-      if not result then return false, error end
-      if before then jobs.wheatHarvest(nativeRecordWheatCut(before,result.harvested),true) end
-      harvested = harvested + result.harvested
-      memory.set("farm_harvested", (memory.get("farm_harvested") or 0) + result.harvested)
-      collectDrops(3, 160)
-      crop = inspectBlock(x, y, z)
+      local result,why=interactBlock("harvest",x,y,z)
+      local after,readError
+      if not result then after,readError=inspectBlock(x,y,z) end
+      local cut=nativeSettleWheatCut(result,after)
+      if not cut.resolved then return false,readError or why or "cannot confirm what happened to the wheat" end
+      if cut.confirmed>0 then
+        if before then jobs.wheatHarvest(nativeRecordWheatCut(before,cut.confirmed),true) end
+        harvested=harvested+cut.confirmed
+        memory.set("farm_harvested",(memory.get("farm_harvested") or 0)+cut.confirmed)
+      end
+      if cut.collect then
+        collectDrops(3,160,{wheat=true,wheat_seeds=true},{x=x+.5,z=z+.5})
+        crop=inspectBlock(x,y,z)
+      else crop=after end
       if not crop then return false, "cannot confirm harvest" end
       care=nativeWheatCare(crop,false,false)
     end

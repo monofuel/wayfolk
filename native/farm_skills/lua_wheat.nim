@@ -198,16 +198,24 @@ proc luaFarmGrowthBudget(L: PState): cint {.cdecl.} =
   L.pushinteger(farmGrowthBudget(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
   1
 
+proc readWheatCell(L: PState, index: cint): WheatCellRead =
+  if L.kind(index) == TTABLE:
+    WheatCellRead(`block`: L.textField(index, "block"),
+      age: L.intField(index, "age"), maxAge: L.intField(index, "maxAge"))
+  else: WheatCellRead()
+
 proc luaWheatState(L: PState): cint {.cdecl.} =
-  L.pushRecord(wheatState(WheatCellRead(`block`: L.textField(1, "block"),
-    age: L.intField(1, "age"), maxAge: L.intField(1, "maxAge"))))
+  L.pushRecord(wheatState(L.readWheatCell(1)))
   1
 
 proc luaWheatCare(L: PState): cint {.cdecl.} =
   ## Select the action from the real crop snapshot and current storage decision.
-  let crop = WheatCellRead(`block`: L.textField(1, "block"),
-    age: L.intField(1, "age"), maxAge: L.intField(1, "maxAge"))
-  L.pushRecord(wheatCare(crop, L.toBool(2), L.toBool(3)))
+  L.pushRecord(wheatCare(L.readWheatCell(1), L.toBool(2), L.toBool(3)))
+  1
+
+proc luaSettleWheatCut(L: PState): cint {.cdecl.} =
+  let reported = if L.kind(1) == TTABLE: L.intField(1, "harvested") else: none(int)
+  L.pushRecord(settleWheatCut(reported, L.readWheatCell(2)))
   1
 
 proc luaWheatPlanting(L: PState): cint {.cdecl.} =
@@ -294,6 +302,7 @@ proc registerWheat*(L: PState) =
   L.register("nativeFarmGrowthBudget", luaFarmGrowthBudget)
   L.register("nativeWheatState", luaWheatState)
   L.register("nativeWheatCare", luaWheatCare)
+  L.register("nativeSettleWheatCut", luaSettleWheatCut)
   L.register("nativeWheatPlanting", luaWheatPlanting)
   L.register("nativeWheatPlantActions", luaWheatPlantActions)
   L.register("nativeCombineWheatCounts", luaCombineWheatCounts)

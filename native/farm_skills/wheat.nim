@@ -32,6 +32,10 @@ type
   WheatCare* = enum
     leaveCrop, harvestCrop, checkSeedbed
 
+  WheatCutResult* = object
+    resolved*, collect*: bool
+    confirmed*: int
+
   WheatPlanting* = object
     ready*, clearSnow*, till*: bool
 
@@ -68,6 +72,15 @@ proc wheatCare*(cell: WheatCellRead, harvest, hasStorageBlocker: bool): WheatCar
   of wheatMature:
     if harvest and not hasStorageBlocker: harvestCrop else: leaveCrop
   else: leaveCrop
+
+proc settleWheatCut*(reported: Option[int]; after: WheatCellRead): WheatCutResult =
+  ## Use the confirmed count, or recover the current crop without attributing an unconfirmed cut.
+  let count = reported.get(0)
+  if count > 0: return WheatCutResult(resolved: true, collect: true, confirmed: count)
+  case after.wheatState
+  of wheatEmpty: WheatCutResult(resolved: true, collect: true)
+  of wheatGrowing, wheatOther: WheatCutResult(resolved: true)
+  else: WheatCutResult()
 
 proc wheatPlanting*(crop, soil: string): WheatPlanting =
   ## Preserve occupied cells and sow only into physically suitable soil.
