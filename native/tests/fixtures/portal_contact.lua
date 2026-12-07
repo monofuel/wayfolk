@@ -15,4 +15,10 @@ do
   assert(nativePortalDimensionRead('minecraft:the_end','minecraft:overworld','minecraft:the_nether')=='unexpectedDimension')
   assert(nativeReusablePortalEntry({kind='portal',status='done',portal=frame},feet))
   assert(not nativeReusablePortalEntry({kind='portal',status='working',portal=frame},feet))
+  local distant={kind='portal',status='done',portal={x=155,y=64,z=7,lit=true}}
+  assert(not nativeReusablePortalEntry(distant,feet))
+  assert(nativeReusablePortalEntry(distant,feet,{exact=true,target={x=155,y=64,z=7}}))
+  assert(nativeReusablePortalEntry(distant,feet,{exact=true,target={x=156.5,y=65,z=7.5}}))
+  assert(not nativeReusablePortalEntry(distant,feet,{exact=true,target={x=155,y=64,z=8}}))
+  assert(not nativeReusablePortalEntry({kind='portal',status='done',portal=frame},feet,{exact=true}))
 end

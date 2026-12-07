@@ -54,11 +54,19 @@ proc luaPortalDimensionRead(L: PState): cint {.cdecl.} =
 
 proc luaReusablePortalEntry(L: PState): cint {.cdecl.} =
   let completed = L.textField(1, "kind") == "portal" and L.textField(1, "status") == "done"
+  var requested: Option[PortalPose]
+  if L.kind(3) == TTABLE and L.boolField(3, "exact"):
+    let kind = L.getfield(3, "target")
+    if kind == TTABLE: requested = some(L.portalPose(-1))
+    L.pop()
+    if requested.isNone:
+      L.pushbool(false)
+      return 1
   var usable = false
   if L.getfield(1, "portal") == TTABLE:
     let frame = L.observedFrame(-1)
     if frame.isSome:
-      usable = reusablePortalEntry(frame.get(), L.portalPose(2), completed, L.boolField(-1, "lit"))
+      usable = reusablePortalEntry(frame.get(), L.portalPose(2), completed, L.boolField(-1, "lit"), requested)
   L.pop()
   L.pushbool(usable)
   1

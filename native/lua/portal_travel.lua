@@ -123,7 +123,7 @@ local function findTripEntry(r)
   -- Reuse a completed portal from this bot's actual records without
   -- taking its material receipt or editing its frame.
   for _,old in ipairs(memory.get('requests') or {}) do
-    if old.id~=r.id and nativeReusablePortalEntry(old,me) then
+    if old.id~=r.id and nativeReusablePortalEntry(old,me,r) then
       local work=nativePortalConstruction(old.portal)
       local at=work.approach
       if goTo(at.x,at.z,.15,600,nil,at.y) and portal.verify(old) then
