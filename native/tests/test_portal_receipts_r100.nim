@@ -40,6 +40,26 @@ w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");addFolk("Probe",7);step();setup()
 discard lua("""
+local work={trip={exhausted=true,returned=true},step={item='obsidian'}}
+assert(nativePortalSupplyRecovery(nil,nil,nil,nil)=='readSupplies')
+assert(nativePortalSupplyRecovery(work,nil,nil,nil)=='restockAfterReturn')
+assert(nativePortalSupplyRecovery(work,{},nil,nil)=='resumeObsidian')
+assert(nativePortalSupplyRecovery(work,nil,{},nil)=='resumeObsidian')
+assert(nativePortalSupplyRecovery(work,nil,nil,{})=='resumeObsidian')
+for _,field in ipairs({'cut','sourceApproach'}) do
+  work.step[field]={}
+  assert(nativePortalSupplyRecovery(work,nil,nil,nil)=='resumeObsidian')
+  work.step[field]=nil
+end
+work.search={dig={pending={}}}
+assert(nativePortalSupplyRecovery(work,nil,nil,nil)=='resumeObsidian')
+local materials=nativePortalMaterialNeeds()
+assert(#materials==3 and materials[1].item=='obsidian' and materials[1].count==14)
+local ledger=nativePortalMaterialLedger(materials[1].count,17,16)
+ledger.used=2
+assert(nativePortalMaterialTarget(ledger)==28 and ledger.baseline==16 and ledger.fetched==0)
+""")
+discard lua("""
 local done=scenario=='replay'
 memory.set('requests',{
  {id=34,kind='craft',status='blocked',blockedAt=tick,retryAt=tick+48000,retryClock=wallClock()+2400,retryClockTick=tick+48000,

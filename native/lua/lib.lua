@@ -3657,23 +3657,16 @@ local function portalHave(item)
 end
 function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,saveRequest)
   if not tools.observe() then return false,'cannot inspect the portal supplies' end
-  local miningWork=r.portalMining
-  local dig=miningWork and miningWork.search and miningWork.search.dig
-  -- A verified, exhausted return can use newly available supplies without
-  -- renewing the mine search or claiming its shortfall as mined output.
-  local returnedExhausted=miningWork and not miningWork.returned and miningWork.trip and
-    miningWork.trip.exhausted and miningWork.trip.returned and not miningWork.returning and
-    miningWork.step and miningWork.step.item=='obsidian' and not miningWork.step.cut and not miningWork.step.sourceApproach and
-    not (dig and dig.pending) and not r.toolPreparation and not memory.get('mine_exit') and not memory.get('__transfer')
-  if miningWork and not miningWork.returned and not returnedExhausted then
+  local recovery=nativePortalSupplyRecovery(r.portalMining,r.toolPreparation,memory.get('mine_exit'),memory.get('__transfer'))
+  if recovery=='resumeObsidian' then
     local ok,why,notice=goalSkills.portalObsidian(r,0)
     if not ok then return false,'obsidian acquisition is unfinished: '..tostring(why),notice end
     r=loadRequest(r.id)
     if not tools.observe() then return false,'cannot verify the acquired portal supplies' end
   end
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
-  for _,item in ipairs({'obsidian','dirt','flint_and_steel'}) do
-    local need=item=='obsidian' and 14 or item=='dirt' and 3 or 1
+  for _,need in ipairs(nativePortalMaterialNeeds()) do
+    local item=need.item
     local function retained()
       return math.max(storage.reserved(item,r.id),storage.requestedOutstanding(item,true,r.id))
     end
@@ -3682,11 +3675,11 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     if have==nil then return false,'ordinary portal supply metadata is unavailable' end
     local m=r.materials[item]
     if not m then
-      m={needed=need,used=0,fetched=0,baseline=math.min(have,reserve)}
+      m=nativePortalMaterialLedger(need.count,have,reserve)
       r.materials[item]=m;saveRequest(r)
     end
     if item=='flint_and_steel' and portal.verify(r) then r.portal.lit=true;saveRequest(r);return true end
-    local target=m.baseline+m.needed-m.used
+    local target=nativePortalMaterialTarget(m)
     if have<target then
       local function move(source,take,verify)
         local _,why=jobs.transfer('portal_material',source,item,'withdraw',take.count,take.slot,
@@ -3704,7 +3697,7 @@ function goalSkills.preparePortal(r,loadRequest,planCraft,reserveCraftInputs,sav
     end
     if have<target then
       if item=='obsidian' then
-        if returnedExhausted then return false,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
+        if recovery=='restockAfterReturn' then return false,'obsidian acquisition is unfinished: '..RESOURCE_SEARCH_EXHAUSTED end
         for _=1,2 do
           local before=have
           local ok,why,notice=goalSkills.portalObsidian(r,target-have)

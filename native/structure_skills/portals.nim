@@ -58,6 +58,43 @@ type
     settled*: bool
     used*: Option[int]
 
+  PortalSupplyState* = object
+    active*, returned*, returning*, exhaustedTrip*, returnedTrip*: bool
+    pendingCut*, pendingApproach*, pendingDig*, pendingTool*, pendingExit*, pendingTransfer*: bool
+    item*: string
+
+  PortalSupplyRecovery* = enum readSupplies, resumeObsidian, restockAfterReturn
+
+  PortalMaterialNeed* = object
+    item*: string
+    count*: int
+
+  PortalMaterialLedger* = object
+    needed*, used*, fetched*, baseline*: int
+
+const PortalMaterialNeeds* = [
+  PortalMaterialNeed(item: "obsidian", count: 14),
+  PortalMaterialNeed(item: "dirt", count: 3),
+  PortalMaterialNeed(item: "flint_and_steel", count: 1)
+]
+
+proc portalSupplyRecovery*(state: PortalSupplyState): PortalSupplyRecovery =
+  ## Resume pending physical work before admitting stock after a completed finite return.
+  if not state.active or state.returned: return readSupplies
+  if state.exhaustedTrip and state.returnedTrip and not state.returning and state.item == "obsidian" and
+      not (state.pendingCut or state.pendingApproach or state.pendingDig or state.pendingTool or
+      state.pendingExit or state.pendingTransfer):
+    return restockAfterReturn
+  resumeObsidian
+
+proc portalMaterialLedger*(needed, carried, reserved: int): PortalMaterialLedger =
+  ## Hold original reserved inventory when recording a newly prepared material.
+  PortalMaterialLedger(needed: needed, baseline: min(carried, reserved))
+
+proc portalMaterialTarget*(ledger: PortalMaterialLedger): int =
+  ## Keep the reserved baseline and the exact remaining placement quantity together.
+  ledger.baseline + ledger.needed - ledger.used
+
 proc portalPoint(frame: PortalFrame, u, v: int): TerrainCell =
   ## Convert an aperture-relative coordinate into an actual world position.
   if frame.axis == "x": (frame.x + u, frame.y + v, frame.z)
