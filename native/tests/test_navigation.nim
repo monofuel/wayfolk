@@ -1,6 +1,21 @@
 import
-  std/[os, strutils],
-  bridge, policy
+  std/[options, os, strutils, tables],
+  bridge, navigation, navigation/survey_walk, policy, terrain_skills
+
+block surveyedWalk:
+  let actor = Feet(x: -0.5, y: 64, z: -0.5)
+  let window = surveyWalkWindow(actor, 6.5, -0.5)
+  doAssert window.pieces.len == 4 and window.bounds.low.x == -13 and window.bounds.low.z == -17
+  let farther = surveyWalkWindow(actor, 40.5, -0.5)
+  doAssert farther.onward.get().x == 19.5 and farther.pieces.len == 0
+  var terrain = Terrain(low: (-2, 62, -3), high: (8, 66, 2))
+  for x in -2..8:
+    for z in -3..2:
+      terrain.blocks[(x, 63, z)] = "stone"
+  let course = surveyWalkCourse(terrain, some((x0: 1, x1: 3, z0: -1, z1: -1)),
+    (-1, 64, -1), 6.5, -0.5, 0.2, 0)
+  doAssert course.rawSteps == 9 and course.lastY == 64
+  doAssert course.legs.len in 3..8 and course.legs[^1].target.x == 6 and course.legs[^1].target.z == -1
 
 var
   worldBytes = newSeq[byte](WorldBufferSize)

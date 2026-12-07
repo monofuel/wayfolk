@@ -155,6 +155,15 @@ public class MiningApproachTests {
 
     @GameTest(template = "empty16", timeoutTicks = 600, batch = "local_walking_recovery")
     public static void localRecoveryWalksAroundAWallAndUpToSnow(GameTestHelper h) {
+        walkAroundWallToSnow(h, false);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "surveyed_walking_recovery")
+    public static void surveyedRecoveryWalksAroundAWallAndUpToSnow(GameTestHelper h) {
+        walkAroundWallToSnow(h, true);
+    }
+
+    private static void walkAroundWallToSnow(GameTestHelper h, boolean surveyed) {
         WayfolkTests.floor(h);
         for (int x = 2; x <= 10; x++) for (int z = 4; z <= 12; z++) {
             for (int y = 1; y <= 4; y++) h.setBlock(x, y, z, Blocks.AIR);
@@ -164,8 +173,11 @@ public class MiningApproachTests {
         var snow = new BlockPos(8, 2, 8);
         h.setBlock(snow, Blocks.SNOW);
         var target = h.absolutePos(snow);
-        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 8), WayfolkTests.normalPolicy("wait") + """
-            jobs.register('fixture_local_walk',function()
+        String action = surveyed ? """
+              local reached=surveyRouteTo(%d+.5,%d+.5,.2,tick+380)
+              memory.set('fixture_walk_result',reached and 'reached' or 'blocked')
+              return reached
+            """.formatted(target.getX(), target.getZ()) : """
               local x,z=%d+.5,%d+.5
               local waypoint
               for _=1,380 do
@@ -180,12 +192,16 @@ public class MiningApproachTests {
               end
               memory.set('fixture_walk_result','blocked')
               return false
+            """.formatted(target.getX(), target.getZ(), target.getY());
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            jobs.register('fixture_local_walk',function()
+            %s
             end)
             function update()
               if not tasks.current() and not memory.get('fixture_walk_result') then jobs.start('fixture_local_walk') end
               tasks.step()
             end
-            """.formatted(target.getX(), target.getZ(), target.getY()));
+            """.formatted(action));
         var actor = Folks.get(name);
         int firstWallZ = h.absolutePos(new BlockPos(5, 1, 7)).getZ();
         boolean[] detoured = {false};
@@ -195,6 +211,12 @@ public class MiningApproachTests {
             if (result.equals("blocked")) h.fail("local recovery could not reach the snow-covered ledge from " + actor.position());
             h.assertTrue(result.equals("reached") && detoured[0] && actor.onGround()
                 && actor.blockPosition().equals(target), "the actor did not actually detour and reach the ledge");
+            if (surveyed) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local m=memory.get('navigation_metrics')
+                    return m and m.surveys==1 and m.lastRawSteps>m.lastLegs and m.lastLegs>1
+                    """)), "walking the observed route did not combine its straight runs");
+            }
             h.assertBlockPresent(Blocks.STONE, new BlockPos(5, 2, 8));
             h.assertBlockPresent(Blocks.SNOW, snow);
             WayfolkTests.despawn(h, name);

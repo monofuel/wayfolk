@@ -148,47 +148,28 @@ end
 -- planned route (stairs, around obstacles). False on timeout.
 function surveyRouteTo(x, z, dist, deadline)
   if distanceTo(x, z) <= (dist or 1) then return true end
-  if not planRoute then return false end
-  local span = math.max(math.abs(x - me.x), math.abs(z - me.z))
-  if span > 24 then
-    local wx, wz = me.x + (x - me.x) * 20 / span, me.z + (z - me.z) * 20 / span
-    if not surveyRouteTo(wx, wz, 1, deadline) then return false end
+  local window=nativeSurveyWalkWindow(me,x,z)
+  if window.onward then
+    if not surveyRouteTo(window.onward.x,window.onward.z,1,deadline) then return false end
     return goTo(x, z, dist, math.max(1, deadline - tick))
   end
-  local x0 = math.floor((me.x + x) / 2) - 16
-  local z0 = math.floor((me.z + z) / 2) - 16
-  -- Include the supporting floor beneath a safe three-block descent.
-  local y0 = math.floor(me.y) - 4
   local terrain = {}
   status("finding a route around the terrain")
-  for bx = x0, x0 + 16, 16 do
-    for bz = z0, z0 + 16, 16 do
-      if tick >= deadline then return false end
-      local result = regionBlocks(bx, y0, bz, bx + 15, y0 + 15, bz + 15)
-      if not result then return false end
-      for _, b in ipairs(result) do terrain[#terrain + 1] = b end
-      coroutine.yield()
-    end
+  for _,piece in ipairs(window.pieces) do
+    if tick >= deadline then return false end
+    local low,high=piece.low,piece.high
+    local observed=regionBlocks(low.x,low.y,low.z,high.x,high.y,high.z)
+    if not observed then return false end
+    terrain[#terrain+1]=observed
+    coroutine.yield()
   end
-  if navigationFarm then
-    local masked = {}
-    for _, block in ipairs(terrain) do masked[block.x .. "," .. block.y .. "," .. block.z] = block end
-    for bx = math.max(x0, navigationFarm.x0), math.min(x0 + 31, navigationFarm.x1) do
-      for bz = math.max(z0, navigationFarm.z0), math.min(z0 + 31, navigationFarm.z1) do
-        for by = y0, y0 + 15 do masked[bx .. "," .. by .. "," .. bz] = {x = bx, y = by, z = bz, block = "bedrock"} end
-      end
-    end
-    terrain = {}
-    for _, block in pairs(masked) do terrain[#terrain + 1] = block end
-  end
-  local route = planRoute({{x0, y0, z0}, {x0 + 31, y0 + 15, z0 + 31}}, terrain,
-    {math.floor(me.x), navigationFeetY(), math.floor(me.z)}, x, z,
-    math.max(0.15, (dist or 1) - math.sqrt(0.5)), countItem("^dirt$"))
-  if not route then
+  local route=nativeSurveyWalkCourse(window.bounds,terrain,me,navigationFeetY(),x,z,
+    dist or 1,navigationFarm,countItem("^dirt$"))
+  if route.rawSteps==0 then
     log("navigation: no supported route in the surveyed terrain")
     return false
   end
-  log(string.format("navigation: %d supported steps, %d climbing blocks", #route.steps, route.climb))
+  log(string.format("navigation: %d supported steps, %d climbing blocks", route.rawSteps, route.climb))
   for _ = 1, route.climb do
     if tick >= deadline then return false end
     local fx, fy, fz = math.floor(me.x), math.floor(me.y + 0.01), math.floor(me.z)
@@ -200,42 +181,27 @@ function surveyRouteTo(x, z, dist, deadline)
     end
     if not pillarStep("^dirt$") then return false end
   end
-  local started,legs=tick,0
-  local i=1
-  while i<=#route.steps do
-    local step=route.steps[i]
+  local started=tick
+  for _,leg in ipairs(route.legs) do
     if tick >= deadline then return false end
-    for _, b in ipairs(step.clear) do
-      local name = blocks.name(b[1] - math.floor(me.x), b[2] - math.floor(me.y), b[3] - math.floor(me.z))
-      if name ~= "air" and not mineAt(b[1], b[2], b[3], 100) then return false end
+    for _,b in ipairs(leg.clear) do
+      local name=blocks.name(b.x-math.floor(me.x),b.y-math.floor(me.y),b.z-math.floor(me.z))
+      if name~="air" and not mineAt(b.x,b.y,b.z,100) then return false end
     end
-    local last=i
-    if #step.clear==0 and i<#route.steps then
-      local next=route.steps[i+1]
-      local dx,dz=next.x-step.x,next.z-step.z
-      if next.y==step.y and math.abs(dx)+math.abs(dz)==1 then
-        while last<#route.steps do
-          local a,b=route.steps[last],route.steps[last+1]
-          if b.y~=step.y or b.x-a.x~=dx or b.z-a.z~=dz or #b.clear>0 then break end
-          last=last+1
-        end
-      end
-    end
-    local target=route.steps[last]
+    local target=leg.target
     if not goTo(target.x+0.5,target.z+0.5,0.2,
-        math.min(160*math.max(1,last-i+1),deadline-tick),target.y) then return false end
-    legs=legs+1
-    i=last+1
+        math.min(leg.ticks,deadline-tick),target.y) then return false end
   end
+  local legs=#route.legs
   local metrics=memory.get("navigation_metrics") or {surveys=0,rawSteps=0,legs=0,elapsedTicks=0}
   metrics.surveys=metrics.surveys+1
-  metrics.rawSteps=metrics.rawSteps+#route.steps
+  metrics.rawSteps=metrics.rawSteps+route.rawSteps
   metrics.legs=metrics.legs+legs
   metrics.elapsedTicks=metrics.elapsedTicks+tick-started
-  metrics.lastRawSteps,metrics.lastLegs,metrics.lastTicks=#route.steps,legs,tick-started
+  metrics.lastRawSteps,metrics.lastLegs,metrics.lastTicks=route.rawSteps,legs,tick-started
   memory.set("navigation_metrics",metrics)
-  log("navigation: walked "..#route.steps.." supported steps in "..legs.." legs, "..(tick-started).." ticks")
-  return goTo(x, z, dist, math.max(1, deadline - tick), route.steps[#route.steps].y)
+  log("navigation: walked "..route.rawSteps.." supported steps in "..legs.." legs, "..(tick-started).." ticks")
+  return goTo(x,z,dist,math.max(1,deadline-tick),route.lastY)
 end
 
 function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprintOnLevel, avoidSupport)

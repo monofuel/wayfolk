@@ -1,9 +1,9 @@
 ## Supply confirmed route legs to the actor's ordinary walking controls.
 
 import
-  std/[options, tables],
-  ../[lua53, lua_fields, lua_values, terrain_skills],
-  ./[local_walk, lua_motion, walking]
+  std/[math, options, tables],
+  ../[lua53, lua_fields, lua_values, navigation, terrain_skills],
+  ./[local_walk, lua_motion, survey_walk, walking]
 
 proc readFeet(L: PState, index: cint): Feet =
   ## Read the position from the latest actor snapshot.
@@ -79,10 +79,54 @@ proc luaLocalWalkStance(L: PState): cint {.cdecl.} =
   L.pushbool(localWalkStance(L.toString(1), L.toString(2), L.toString(3)))
   1
 
-proc walkingExclusion(L: PState): Option[WalkExclusion] =
-  if L.kind(5) != TTABLE: return
-  some((L.intField(5, "x0").get(), L.intField(5, "x1").get(),
-    L.intField(5, "z0").get(), L.intField(5, "z1").get()))
+proc walkingExclusion(L: PState, index: cint): Option[WalkExclusion] =
+  ## Decode the optional crop footprint for the current walking job.
+  if L.kind(index) != TTABLE: return
+  some((L.intField(index, "x0").get(), L.intField(index, "x1").get(),
+    L.intField(index, "z0").get(), L.intField(index, "z1").get()))
+
+proc luaSurveyWalkWindow(L: PState): cint {.cdecl.} =
+  ## Return the block observations needed for this recovery leg.
+  L.pushRecord(surveyWalkWindow(L.readFeet(1), L.toNumber(2), L.toNumber(3)))
+  1
+
+proc surveyCoordinate(L: PState, index: cint): RouteCell =
+  ## Read an exact observed block coordinate.
+  (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc surveyCorner(L: PState, bounds: cint, side: cstring): RouteCell =
+  ## Read one named corner of the retained survey.
+  discard L.getfield(bounds, side)
+  result = L.surveyCoordinate(L.absIndex(-1))
+  L.pop()
+
+proc readSurveyTerrain(L: PState, bounds, batches: cint): Terrain =
+  ## Keep the separate observed boxes and their real block names.
+  result.low = L.surveyCorner(bounds, "low")
+  result.high = L.surveyCorner(bounds, "high")
+  for batchIndex in 1..SurveyPieceCount:
+    if L.geti(batches, batchIndex) != TTABLE:
+      raise newException(ValueError, "the walking terrain observation is incomplete")
+    let batch = L.absIndex(-1)
+    for row in 1..SurveyPieceSize ^ 3:
+      let kind = L.geti(batch, row)
+      if kind == TTABLE:
+        let point = L.surveyCoordinate(L.absIndex(-1))
+        result.blocks[point] = L.textField(-1, "block")
+        if L.boolField(-1, "preferred"): result.preferred[point] = true
+      L.pop()
+      if kind != TTABLE: break
+    L.pop()
+
+proc luaSurveyWalkCourse(L: PState): cint {.cdecl.} =
+  ## Produce supported movement legs from the completed actor observations.
+  var terrain = L.readSurveyTerrain(1, 2)
+  let actor = L.readFeet(3)
+  let start: RouteCell = (floor(actor.x).int, L.toInt(4).int, floor(actor.z).int)
+  let course = surveyWalkCourse(terrain, L.walkingExclusion(8), start,
+    L.toNumber(5), L.toNumber(6), L.toNumber(7), L.toInt(9).int)
+  L.pushRecord(course)
+  1
 
 proc luaLocalWalkStep(L: PState): cint {.cdecl.} =
   ## Memoize only the cells the typed recovery planner needs from the actor.
@@ -100,7 +144,7 @@ proc luaLocalWalkStep(L: PState): cint {.cdecl.} =
     observed[cell] = result
   let top = L.gettop()
   try:
-    let step = localWalkStep(L.readFeet(3), L.toNumber(1), L.toNumber(2), L.walkingExclusion(), blockAt)
+    let step = localWalkStep(L.readFeet(3), L.toNumber(1), L.toNumber(2), L.walkingExclusion(5), blockAt)
     if step.isSome:
       let (x, y, z) = step.get()
       L.pushRecord(@[x, y, z])
@@ -117,5 +161,7 @@ proc registerWalking*(L: PState) =
   L.register("nativeUsesWalkSupport", luaUsesWalkSupport)
   L.register("nativeWalkingCourse", luaWalkingCourse)
   L.register("nativeWalkingLeg", luaWalkingLeg)
+  L.register("nativeSurveyWalkWindow", luaSurveyWalkWindow)
+  L.register("nativeSurveyWalkCourse", luaSurveyWalkCourse)
   L.register("nativeLocalWalkStance", luaLocalWalkStance)
   L.register("nativeLocalWalkStep", luaLocalWalkStep)
