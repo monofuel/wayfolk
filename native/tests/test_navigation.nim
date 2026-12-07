@@ -45,6 +45,35 @@ proc setup() =
 policy.start(dir / "lua")
 setNames(0, "minecraft:air\nminecraft:stone\nminecraft:dirt_path\nminecraft:farmland\nminecraft:oak_slab\nminecraft:chest\nminecraft:water")
 addFolk("Wayfarer", 7)
+doAssert setPolicy("Wayfarer", "function update() end") == ""
+setup()
+policy.tick(world, actions)
+let surveyResult = evalLua("Wayfarer", """
+local actual=regionBlocks
+local calls=0
+regionBlocks=function(x,y,z,x1,y1,z1)
+  calls=calls+1
+  assert(y==60 and y1==60 and z==3 and z1==3)
+  if calls==1 then
+    assert(x==-4 and x1==11)
+    return {{x=-3,y=60,z=3,block='stone'}}
+  end
+  assert(calls==2 and x==12 and x1==12)
+  return {}
+end
+local site=Site.new()
+site:set(-4,60,3,'dirt')
+site:set(12,60,3,'dirt')
+site:set(30,60,3,'oak_log')
+assert(site:scan(-4,60,3,12,60,3))
+assert(not site:get(-4,60,3) and not site:get(12,60,3))
+assert(site:get(-3,60,3)=='stone' and site:get(30,60,3)=='oak_log')
+regionBlocks=function() return nil end
+assert(not site:scan(-4,60,3,12,60,3) and site:get(-3,60,3)=='stone')
+regionBlocks=actual
+return true
+""")
+doAssert surveyResult == "true", surveyResult
 
 for surface in [2'i32,3'i32,4'i32,5'i32]:
   setup()

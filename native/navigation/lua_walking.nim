@@ -3,6 +3,7 @@
 import
   std/[math, options, tables],
   ../[lua53, lua_fields, lua_values, navigation, terrain_skills],
+  ../terrain_skills/survey_windows,
   ./[local_walk, lua_motion, survey_walk, walking]
 
 proc readFeet(L: PState, index: cint): Feet =
@@ -108,7 +109,7 @@ proc readSurveyTerrain(L: PState, bounds, batches: cint): Terrain =
     if L.geti(batches, batchIndex) != TTABLE:
       raise newException(ValueError, "the walking terrain observation is incomplete")
     let batch = L.absIndex(-1)
-    for row in 1..SurveyPieceSize ^ 3:
+    for row in 1..SurveyTileEdge ^ 3:
       let kind = L.geti(batch, row)
       if kind == TTABLE:
         let point = L.surveyCoordinate(L.absIndex(-1))

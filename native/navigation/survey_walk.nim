@@ -3,6 +3,7 @@
 import
   std/[math, options, tables],
   ../[navigation, terrain_skills],
+  ../terrain_skills/survey_windows,
   ./local_walk
 
 type
@@ -32,7 +33,6 @@ type
 const
   MaxRecoverySpan = 24
   OnwardLegSpan = 20
-  SurveyPieceSize* = 16
   SurveyPieceCount* = 4
   RecoveryFloorDepth = 4
   TicksPerRecoveryStep = 160
@@ -49,17 +49,18 @@ proc surveyWalkWindow*(actor: Feet, x, z: float): SurveyWalkWindow =
       z: actor.z + (z - actor.z) * OnwardLegSpan / span))
     return
   let
-    x0 = floor((actor.x + x) / 2).int - SurveyPieceSize
-    z0 = floor((actor.z + z) / 2).int - SurveyPieceSize
+    x0 = floor((actor.x + x) / 2).int - SurveyTileEdge
+    z0 = floor((actor.z + z) / 2).int - SurveyTileEdge
     y0 = floor(actor.y).int - RecoveryFloorDepth
-    horizontalOffset = SurveyPieceSize * 2 - 1
-    pieceOffset = SurveyPieceSize - 1
-  result.bounds = SurveyWalkBox(low: surveyCell((x0, y0, z0)),
-    high: surveyCell((x0 + horizontalOffset, y0 + pieceOffset, z0 + horizontalOffset)))
-  for bx in [x0, x0 + SurveyPieceSize]:
-    for bz in [z0, z0 + SurveyPieceSize]:
-      result.pieces.add SurveyWalkBox(low: surveyCell((bx, y0, bz)),
-        high: surveyCell((bx + pieceOffset, y0 + pieceOffset, bz + pieceOffset)))
+    edge = SurveyTileEdge - 1
+    horizontalOffset = SurveyTileEdge + edge
+    bounds = SurveyWindow(low: (x0, y0, z0), high: (x0 + horizontalOffset, y0 + edge, z0 + horizontalOffset))
+  result.bounds = SurveyWalkBox(low: surveyCell(bounds.low), high: surveyCell(bounds.high))
+  var piece = nextSurveyWindow(bounds, none(TerrainCell))
+  while piece.isSome:
+    let window = piece.get()
+    result.pieces.add SurveyWalkBox(low: surveyCell(window.low), high: surveyCell(window.high))
+    piece = nextSurveyWindow(bounds, some(window.low))
 
 proc surveyWalkCourse*(terrain: var Terrain, farm: Option[WalkExclusion], start: RouteCell,
     x, z, distance: float; dirt: int): SurveyWalkCourse =

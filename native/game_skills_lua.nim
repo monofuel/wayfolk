@@ -863,6 +863,7 @@ proc luaFieldStationFloor(L: PState): cint {.cdecl.} =
 
 proc registerGameSkills*(L: PState) =
   ## Expose common skill decisions to both engine policies.
+  L.registerSiteSurvey()
   L.registerRecordedRoutes()
   L.registerRequestRecovery()
   L.registerAcceptedJournal()

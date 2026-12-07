@@ -1,8 +1,9 @@
 ## Read the sparse block observations shared by the survival Lua adapters.
 
 import
-  std/[parseutils, tables],
-  ../[lua53, terrain_skills]
+  std/[options, parseutils, tables],
+  ../[lua53, lua_fields, terrain_skills],
+  ./survey_windows
 
 proc readBounds*(L: PState, bounds: cint): ObservedBox =
   ## Read the six coordinates bounding the current observed volume.
@@ -40,3 +41,37 @@ proc readBox*(L: PState, bounds, blocks: cint): ObservedBox =
   ## Decode names and the volume they describe.
   result = L.readBounds(bounds)
   result.blocks = L.readSparseCells(blocks)
+
+proc luaNextSiteWindow(L: PState): cint {.cdecl.} =
+  ## Supply one exact bounded observation, leaving the actor to request it.
+  let
+    bounds = L.readBounds(1)
+    previous = if L.kind(2) == TTABLE: some(L.readBounds(2).low) else: none(TerrainCell)
+    piece = nextSurveyWindow(SurveyWindow(low: bounds.low, high: bounds.high), previous)
+  if piece.isNone:
+    L.pushnil()
+  else:
+    let (low, high) = (piece.get().low, piece.get().high)
+    L.pushRecord(@[low.x, low.y, low.z, high.x, high.y, high.z])
+  1
+
+proc luaApplySiteWindow(L: PState): cint {.cdecl.} =
+  ## Replace only this successfully observed tile, including newly empty cells.
+  let bounds = L.readBounds(2)
+  for cell in SurveyWindow(low: bounds.low, high: bounds.high).surveyCells():
+    L.pushnil()
+    L.setfield(1, cell.surveyCellKey().cstring)
+  var row = 1
+  while L.geti(3, row) == TTABLE:
+    let cell: TerrainCell = (L.intField(-1, "x").get(), L.intField(-1, "y").get(), L.intField(-1, "z").get())
+    discard L.getfield(-1, "block")
+    L.setfield(1, cell.surveyCellKey().cstring)
+    L.pop()
+    inc row
+  L.pop()
+  0
+
+proc registerSiteSurvey*(L: PState) =
+  ## Bind survey planning and sparse snapshots for all actors.
+  L.register("nativeNextSiteWindow", luaNextSiteWindow)
+  L.register("nativeApplySiteWindow", luaApplySiteWindow)

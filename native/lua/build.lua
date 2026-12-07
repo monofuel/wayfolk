@@ -34,20 +34,12 @@ end
 -- Yielding: (re)scan a box into the map. False if a query timed out.
 function Site:scan(x1, y1, z1, x2, y2, z2)
   self.bounds = {x1, y1, z1, x2, y2, z2}
-  for bx = x1, x2, 16 do
-    for by = y1, y2, 16 do
-      for bz = z1, z2, 16 do
-        local ex, ey, ez = math.min(bx + 15, x2), math.min(by + 15, y2), math.min(bz + 15, z2)
-        local r = regionBlocks(bx, by, bz, ex, ey, ez)
-        if not r then return false end
-        for x = bx, ex do
-          for y = by, ey do
-            for z = bz, ez do self:set(x, y, z, nil) end
-          end
-        end
-        for _, b in ipairs(r) do self:set(b.x, b.y, b.z, b.block) end
-      end
-    end
+  local piece=nativeNextSiteWindow(self.bounds)
+  while piece do
+    local observed=regionBlocks(table.unpack(piece))
+    if not observed then return false end
+    nativeApplySiteWindow(self.cells,piece,observed)
+    piece=nativeNextSiteWindow(self.bounds,piece)
   end
   return true
 end
