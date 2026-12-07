@@ -162,12 +162,12 @@ do
 
     local function deliver(b)
       checkpoint("merging borrowed food into the requested chest")
-      local problem=invalid or (not nativeFoodChestMatches(identities,b.source) or not nativeFoodChestMatches(identities,b.target)) and "the requested food chests changed"
+      local endpoints=nativeFoodMergeEndpoints(b,identities,invalid)
+      local problem=endpoints.problem
       local moved=0
       if not problem then moved,problem=move(id,b,"merge") end
       state=findRequest(id).consolidation
-      local outcome=nativeFoodMergeDelivery(b,moved,memory.get("__transfer"),
-        not invalid and nativeFoodChestMatches(identities,b.source),problem)
+      local outcome=nativeFoodMergeDelivery(b,moved,memory.get("__transfer"),endpoints.sourceIntact,problem)
       if outcome.delivered then return true end
       -- Never pick another chest as a fallback. Only restore the exact stock
       -- to its original slot if the recorded chest still matches.
@@ -225,10 +225,7 @@ do
       if not ok then return finish(false,reason) end
       -- The exact server receipt proves this delta. Re-read each chosen slot
       -- just before the next mutation; this local view only selects candidates.
-      local source,target=views[plan.sourceView].slots,views[plan.targetView].slots
-      source[b.sourceSlot].count=plan.sourceAfter
-      if plan.sourceAfter==0 then source[b.sourceSlot]=nil end
-      target[b.targetSlot].count=plan.targetAfter
+      nativeConfirmFoodMergeView(views,plan)
     end
   end
 end

@@ -329,6 +329,48 @@ proc luaChooseFoodMerge(L: PState): cint {.cdecl.} =
 proc foodIssue(L: PState, index: cint): Option[string] =
   if L.kind(index) == TSTRING: some(L.toString(index)) else: none(string)
 
+proc luaFoodMergeEndpoints(L: PState): cint {.cdecl.} =
+  let loan = FoodLoan(source: L.chestField(1, "source").get(FoodChest()),
+    target: L.chestField(1, "target").get(FoodChest()))
+  let identities = FoodTransferIdentities(source: L.foodIdentity(2, loan.source),
+    target: L.foodIdentity(2, loan.target))
+  L.pushRecord(foodMergeEndpoints(loan, identities, L.foodIssue(3)))
+  1
+
+proc plannedFoodSlots(L: PState, views: cint, row: int): cint =
+  if L.geti(views, row) != TTABLE or L.getfield(-1, "slots") != TTABLE:
+    raise newException(ValueError, "the confirmed food transfer has no planning view")
+  L.absIndex(-1)
+
+proc plannedFoodSlot(L: PState, slots: cint, index: int): Option[FoodSlotObservation] =
+  if L.geti(slots, index) == TTABLE: result = some(L.observedSlot(L.absIndex(-1)))
+  L.pop()
+
+proc writeFoodSlot(L: PState, slots: cint, index: int, stack: Option[FoodSlotObservation]) =
+  if stack.isSome: L.pushSlot(stack.get())
+  else: L.pushnil()
+  L.seti(slots, index)
+
+proc luaConfirmFoodMergeView(L: PState): cint {.cdecl.} =
+  ## Apply the exact confirmed transfer to the next planning pass, never to the live container.
+  if L.getfield(2, "loan") != TTABLE:
+    raise newException(ValueError, "the confirmed food transfer has no plan")
+  let
+    batch = L.absIndex(-1)
+    loan = FoodLoan(item: L.textField(batch, "item"), count: L.requiredInteger(batch, "count"),
+      maxCount: L.requiredInteger(batch, "maxCount"), sourceCount: L.requiredInteger(batch, "sourceCount"),
+      targetCount: L.requiredInteger(batch, "targetCount"), sourceSlot: L.requiredInteger(batch, "sourceSlot"),
+      targetSlot: L.requiredInteger(batch, "targetSlot"))
+    source = L.plannedFoodSlots(1, L.requiredInteger(2, "sourceView"))
+    target = L.plannedFoodSlots(1, L.requiredInteger(2, "targetView"))
+    sourceAfter = foodSlotAfterMerge(L.plannedFoodSlot(source, loan.sourceSlot),
+      loan, loan.sourceCount, loan.sourceCount - loan.count)
+    targetAfter = foodSlotAfterMerge(L.plannedFoodSlot(target, loan.targetSlot),
+      loan, loan.targetCount, loan.targetCount + loan.count)
+  L.writeFoodSlot(source, loan.sourceSlot, sourceAfter)
+  L.writeFoodSlot(target, loan.targetSlot, targetAfter)
+  0
+
 proc luaFoodMergeDelivery(L: PState): cint {.cdecl.} =
   let count = L.requiredInteger(1, "count")
   L.pushRecord(foodMergeDelivery(L.textField(1, "item"), count, L.toInt(2).int,
@@ -411,6 +453,8 @@ proc registerFoodGuards*(L: PState) =
   L.register("nativeFoodChestMatches", luaFoodChestMatches)
   L.register("nativeGuardFoodMove", luaGuardFoodMove)
   L.register("nativeChooseFoodMerge", luaChooseFoodMerge)
+  L.register("nativeFoodMergeEndpoints", luaFoodMergeEndpoints)
+  L.register("nativeConfirmFoodMergeView", luaConfirmFoodMergeView)
   L.register("nativeFoodMergeDelivery", luaFoodMergeDelivery)
   L.register("nativeFoodMergeRestoreNotice", luaFoodMergeRestoreNotice)
   L.register("nativeFoodCustodyNotice", luaFoodCustodyNotice)

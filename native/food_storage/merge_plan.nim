@@ -13,7 +13,6 @@ type
   FoodMergePlan* = object
     loan*: FoodLoan
     sourceView*, targetView*: int
-    sourceAfter*, targetAfter*: int
 
   ExactFoodTransfer* = object
     `block`*, storageId*: string
@@ -30,6 +29,10 @@ type
   FoodMergeDelivery* = object
     delivered*, restore*: bool
     problem*: string
+
+  FoodMergeEndpoints* = object
+    sourceIntact*: bool
+    problem*: Option[string]
 
 proc matchesFoodChest*(chest: FoodChest, identity: Option[string]): bool =
   ## Bind this transfer to the current physical identity at the saved cell.
@@ -53,6 +56,24 @@ proc chooseFoodMerge*(offers: openArray[string], carried, available: HashSet[str
   ## Keep the planned order while leaving held stock and carried lookalikes alone.
   for index, item in offers:
     if item in available and item notin carried: return some(index + 1)
+
+proc foodMergeEndpoints*(loan: FoodLoan, identities: FoodTransferIdentities,
+    unavailable: Option[string]): FoodMergeEndpoints =
+  ## A failed destination allows return only to the original confirmed source.
+  if unavailable.isSome: return FoodMergeEndpoints(problem: unavailable)
+  result.sourceIntact = loan.source.matchesFoodChest(identities.source)
+  if not result.sourceIntact or not loan.target.matchesFoodChest(identities.target):
+    result.problem = some("the requested food chests changed")
+
+proc foodSlotAfterMerge*(before: Option[FoodSlotObservation], loan: FoodLoan,
+    expected, count: int): Option[FoodSlotObservation] =
+  ## Update the planning view only after a confirmed transfer, retaining its observed slot metadata.
+  if not matchesFoodSlot(before, loan.item, expected, loan.maxCount):
+    raise newException(ValueError, "the confirmed food transfer no longer matches its planning view")
+  if count > 0:
+    var stack = before.get()
+    stack.count = some(count)
+    result = some(stack)
 
 proc foodCustodyNotice*(item: string, count: int, problem: string): string =
   problem & "; " & $count & " " & item & " remain in custody"
@@ -103,5 +124,4 @@ proc foodMergePlans*(views: openArray[FoodChestView], sequence: int): seq[FoodMe
         targetCount: choice.destination.count, maxCount: choice.source.maximum
       )
     result.add FoodMergePlan(loan: loan, sourceView: choice.source.view + 1,
-      targetView: choice.destination.view + 1, sourceAfter: loan.sourceCount - loan.count,
-      targetAfter: loan.targetCount + loan.count)
+      targetView: choice.destination.view + 1)

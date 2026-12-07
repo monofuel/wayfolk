@@ -829,17 +829,20 @@ local function food(slot, item, count, custom)
 end
 local first={x=1,y=64,z=2,storageId='11111111-1111-4111-8111-111111111111'}
 local second={x=12,y=64,z=2,storageId='22222222-2222-4222-8222-222222222222'}
-local merges = nativeFoodMergePlans({
+local survey = {
   {point=first,block='chest',
     slots={[0]=food(0,'bread',12,false),[1]=food(1,'bread',13,false),[2]=food(2,'apple',1,true)}},
   {point=second,block='trapped_chest',slots={[5]=food(5,'bread',54,false),[6]=food(6,'apple',8,false)}}
-}, 8)
+}
+local merges = nativeFoodMergePlans(survey, 8)
 local plan = merges[1]
 assert(#merges == 1 and plan.loan.item == 'bread' and plan.loan.count == 10 and plan.loan.sequence == 8)
 assert(plan.sourceView == 1 and plan.loan.sourceSlot == 0 and plan.loan.source.storageId == first.storageId)
 assert(plan.targetView == 2 and plan.loan.targetSlot == 5 and plan.loan.target.storageId == second.storageId)
 assert(plan.loan.targetBlock == 'trapped_chest' and plan.loan.maxCount == 64)
-assert(plan.sourceAfter == 2 and plan.targetAfter == 64)
+nativeConfirmFoodMergeView(survey,plan)
+assert(survey[1].slots[0].count == 2 and survey[2].slots[5].count == 64)
+assert(survey[1].slots[2].custom and survey[2].slots[6].count == 8)
 assert(#nativeFoodMergePlans({{point=first,block='chest',slots={[0]=food(0,'bread',12,false),
   [1]=food(1,'bread',54,false)}}}, 8) == 0)
 """ & staticRead("fixtures/placement_verification.lua") & """
