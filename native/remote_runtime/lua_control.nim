@@ -29,6 +29,52 @@ proc luaRemoteWalkResult(L: PState): cint {.cdecl.} =
   L.pushRecord(remoteWalkResult(L.position(1), L.position(2), L.toBool(3), L.boolField(2, "onGround"), failure))
   1
 
+proc remoteLook(L: PState, actor: cint): Option[RemoteLook] =
+  if L.getfield(actor, "look") == TTABLE:
+    let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
+    let name = L.optionalTextField(-1, "block")
+    if x.isSome and y.isSome and z.isSome and name.isSome:
+      result = some(RemoteLook(x: x.get(), y: y.get(), z: z.get(), `block`: name.get(), face: L.intField(-1, "face")))
+  L.pop()
+
+proc remoteInventory(L: PState, view: cint): Option[seq[RemoteStack]] =
+  if L.kind(view) != TTABLE: return
+  if L.getfield(view, "items") == TTABLE:
+    let items = L.gettop()
+    let size = try: L.remoteListSize(items, 4096)
+      except ValueError:
+        L.pop()
+        return
+    var stacks: seq[RemoteStack]
+    for index in 1..size:
+      if L.geti(items, index) != TTABLE:
+        L.pop(2)
+        return
+      let row = L.gettop()
+      let
+        item = L.optionalTextField(row, "item")
+        slot = L.intField(row, "slot")
+        count = L.intField(row, "count")
+        custom = if L.getfield(row, "custom") == TBOOLEAN: some(L.toBool(-1)) else: none(bool)
+      L.pop(2)
+      if item.isNone or slot.isNone or count.isNone:
+        L.pop()
+        return
+      stacks.add RemoteStack(item: item.get(), slot: slot.get(), count: count.get(), custom: custom)
+    result = some(stacks)
+  L.pop()
+
+proc luaRemoteObservation(L: PState): cint {.cdecl.} =
+  let health = if L.getfield(1, "health") == TNUMBER: some(L.toNumber(-1)) else: none(float)
+  L.pop()
+  L.pushRecord(remoteObservation(L.position(1), L.boolField(1, "onGround"), health, L.remoteLook(1), L.remoteInventory(2)))
+  1
+
+proc luaRemoteSpeechResult(L: PState): cint {.cdecl.} =
+  let sent = if L.kind(1) == TBOOLEAN: some(L.toBool(1)) else: none(bool)
+  L.pushRecord(remoteSpeechResult(sent))
+  1
+
 proc setNote(L: PState, note: Option[string]) =
   L.pushRecord(note)
   L.setfield(1, "blocked")
@@ -132,6 +178,8 @@ proc registerRemoteRuntime*(L: PState) =
   L.register("nativeRemoteDecision", luaRemoteDecision)
   L.register("nativeRemoteCompletion", luaRemoteCompletion)
   L.register("nativeRemoteWalkResult", luaRemoteWalkResult)
+  L.register("nativeRemoteObservation", luaRemoteObservation)
+  L.register("nativeRemoteSpeechResult", luaRemoteSpeechResult)
   L.register("nativeRemoteLeg", luaRemoteLeg)
   L.register("nativeRecordRemoteLeg", luaRecordRemoteLeg)
   L.register("nativeRemoteTimeToClean", luaRemoteTimeToClean)

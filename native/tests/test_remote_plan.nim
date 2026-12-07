@@ -35,6 +35,30 @@ suite "Wayfolk remote Lua":
     check parseJson(toJson(lua.readHostReply(-1))) == %*{"id":"job","state":"running","version":1,
       "results":[{"skill":"observe","ok":true},{"skill":"walk_to","ok":false,"reason":"path obstructed"}]}
 
+  test "remote receipts distinguish fresh stock, unavailable stock and uncertain speech":
+    let lua = newstate()
+    require lua != nil
+    defer: lua.close()
+    lua.openlibs()
+    lua.registerRemoteRuntime()
+    require lua.compile("""
+      local actor={x=2.5,y=64,z=3.1,onGround=true,health=18,look={x=3,y=64,z=4,face=1,block='chest'}}
+      local empty=nativeRemoteObservation(actor,{items={}})
+      assert(empty.ok and empty.inventoryKnown and #empty.inventory==0 and empty.onGround)
+      assert(empty.position.x==2.5 and empty.health==18 and empty.look.face==1 and empty.look.block=='chest')
+      local unavailable=nativeRemoteObservation(actor)
+      assert(unavailable.ok and not unavailable.inventoryKnown and unavailable.inventory==nil)
+      assert(not nativeRemoteObservation(actor,{items={true}}).inventoryKnown)
+      local view=nativeRemoteObservation(actor,{items={
+        {item='oak_log',slot=8,count=2,custom=true},{item='oak_log',slot=3,count=5,custom=false}}})
+      assert(view.inventoryKnown and view.inventory[1].slot==8 and view.inventory[1].custom)
+      assert(view.inventory[2].count==5 and view.inventory[2].custom==false)
+      assert(nativeRemoteSpeechResult(nil).reason=='chat delivery was not confirmed')
+      assert(nativeRemoteSpeechResult(false).reason=='chat is rate limited or unavailable')
+      assert(nativeRemoteSpeechResult(true).ok and nativeRemoteSpeechResult(true).reason==nil)
+      """, "remote observation and speech") == ""
+    check lua.call(0, 0) == ""
+
   test "retained legacy and adaptive skills advance only after confirmed receipts":
     let lua = newstate()
     require lua != nil

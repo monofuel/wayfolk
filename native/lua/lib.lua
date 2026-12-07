@@ -590,17 +590,8 @@ function remoteRuntime(runRequest, loadRequest)
   end
 
   local function observe()
-    local known=not not tools.observe()
-    local view={skill="observe",ok=true,onGround=me.onGround,health=me.health,inventoryKnown=known,
-      position={x=me.x,y=me.y,z=me.z},look=me.look}
-    if known then
-      view.inventory={}
-      for _,stack in ipairs(inventory) do
-        local meta=tools.carried(stack)
-        view.inventory[#view.inventory+1]={item=stack.item,count=stack.count,slot=stack.slot,custom=meta and meta.custom}
-      end
-    end
-    return view
+    local inventoryView=inspectInventory()
+    return nativeRemoteObservation(me,inventoryView)
   end
 
   local function execute(step,batch)
@@ -612,10 +603,10 @@ function remoteRuntime(runRequest, loadRequest)
     if step.skill=="observe" then return observe() end
     if step.skill=="say" then
       -- Mark intent before the side effect. A restored intent never resends.
-      if batch.speaking then return {skill="say",ok=false,reason="chat delivery was not confirmed"} end
+      if batch.speaking then return nativeRemoteSpeechResult(nil) end
       batch.speaking=true;save(batch)
       local sent=remoteSay(step.text,batch.event and batch.event.recipient,batch.event~=nil)
-      return {skill="say",ok=not not sent,reason=not sent and "chat is rate limited or unavailable" or nil}
+      return nativeRemoteSpeechResult(not not sent)
     end
     error("unrecognized remote skill")
   end

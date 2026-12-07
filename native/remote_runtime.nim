@@ -44,3 +44,16 @@ proc remoteWalkResult*(target, actual: RemotePosition, reached, grounded: bool, 
       abs(actual.y - target.y) <= 0.6
   RemoteResult(skill: some("walk_to"), ok: arrived,
     reason: if arrived: none(string) else: some(failure.get("I couldn't reach the requested position safely")))
+
+proc remoteObservation*(position: RemotePosition, grounded: bool, health: Option[float],
+    look: Option[RemoteLook], inventory: Option[seq[RemoteStack]]): RemoteResult =
+  ## An unavailable inventory is distinct from a measured empty inventory.
+  RemoteResult(skill: some("observe"), ok: true, position: some(position), onGround: some(grounded),
+    health: health, look: look, inventoryKnown: some(inventory.isSome), inventory: inventory)
+
+proc remoteSpeechResult*(sent: Option[bool]): RemoteResult =
+  ## An interrupted speech attempt has uncertain delivery and must not be replayed.
+  let reason = if sent.isNone: some("chat delivery was not confirmed")
+    elif not sent.get(): some("chat is rate limited or unavailable")
+    else: none(string)
+  RemoteResult(skill: some("say"), ok: sent.get(false), reason: reason)
