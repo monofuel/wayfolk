@@ -2956,11 +2956,10 @@ local function prepareRoadSlabs(road,needed,save)
   local missing;missing,why=storage.acquireMaterials(supply,needed)
   if missing==nil then return false,why end
   if missing==0 then return true end
-  local planks=road.block:gsub("_slab$","_planks")
-  local recipe,plankCount,why=crafting.materialRecipe(road.block,planks,missing)
+  local inputs=nativeRoadTimber(road.block)
+  local recipe,plankCount,why=crafting.materialRecipe(road.block,inputs.planks,missing)
   if not recipe then return false,why end
   findCraftingTable()
-  local inputs={planks=planks,ingredient=planks:gsub("_planks$","_log"),field="slabPlanks",logField="slabLogs"}
   local wood;wood,why=crafting.preparePlanks(road,inputs,plankCount,save)
   if not wood then return false,why end
   return crafting.makeMaterials(recipe,road.block,missing,wood,plankCount,0)
@@ -3016,29 +3015,28 @@ function settlement.buildRoad(destination,repairNetwork)
     local middle=route[math.ceil(#route/2)]
     if not middle or not goTo(middle.x+0.5,middle.z+0.5,1,1200) then return false,"cannot approach the road step survey" end
   end
-  local needed = 0
-  local needsShovel = false
+  local demand = {}
   for _, node in ipairs(nodes) do
     local observed=regionBlocks(node.x,node.y,node.z,node.x,node.y,node.z)
     if not observed then return false,"road terrain is unavailable" end
-    local seen={block=observed[1] and observed[1].block or "air"}
-    if node.double and seen.block==node.block then
+    local shared=protectedSteps[node.x..","..node.y..","..node.z]==true
+    demand=nativeRoadMaterialSurvey(demand,node,observed[1] and observed[1].block or "air",road.block,shared)
+    if demand.inspect then
+      local seen
       seen,reason=inspectBlock(node.x,node.y,node.z)
       if not seen then return false,reason end
+      demand=nativeRoadMaterialSurvey(demand,node,seen,road.block,shared)
     end
-    local demand=nativeRoadNeed(node,seen,road.block,protectedSteps[node.x..","..node.y..","..node.z]==true)
     if demand.reason~="" then return false,demand.reason end
-    needed=needed+demand.slabs
-    needsShovel=needsShovel or demand.shovel
   end
-  if needsShovel then
+  if demand.shovel then
     local ok
     ok, reason = ensureTool("shovel")
     if not ok then return false, reason end
   end
-  if needed>0 then
+  if (demand.slabs or 0)>0 then
     local ok
-    ok,reason=prepareRoadSlabs(road,needed,saveRoad)
+    ok,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
     if not ok then return false,reason end
   end
   road.state = "building"

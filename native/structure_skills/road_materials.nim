@@ -15,6 +15,14 @@ type
     shovel*: bool
     reason*: string
 
+  RoadMaterialSurvey* = object
+    slabs*: int
+    shovel*, inspect*: bool
+    reason*: string
+
+  RoadTimber* = object
+    planks*, ingredient*, field*, logField*: string
+
   RoadStock* = object
     carried*, stored*, reserved*: int
 
@@ -103,3 +111,23 @@ proc roadNeed*(planned: RoadSurface, material: string): RoadNeed =
       return RoadNeed(slabs: if planned.double: 2 else: 1)
     return RoadNeed(reason: "planned road cell is occupied")
   RoadNeed(reason: "existing road or natural support has changed")
+
+proc roadMaterialSurvey*(previous: RoadMaterialSurvey, surface: RoadSurface,
+    material: string, detailed: bool): RoadMaterialSurvey =
+  ## A region read does not distinguish slab halves. Observe those before counting.
+  result = previous
+  result.inspect = false
+  if previous.reason != "": return
+  if surface.double and surface.actual == surface.material and not detailed:
+    result.inspect = true
+    return
+  let demand = roadNeed(surface, material)
+  result.reason = demand.reason
+  result.slabs += demand.slabs
+  result.shovel = result.shovel or demand.shovel
+
+proc roadTimber*(slab: string): RoadTimber =
+  ## Retain the input receipts for the same chosen road material.
+  let planks = if slab.endsWith("_slab"): slab[0..^6] & "_planks" else: slab
+  let log = if planks.endsWith("_planks"): planks[0..^8] & "_log" else: planks
+  RoadTimber(planks: planks, ingredient: log, field: "slabPlanks", logField: "slabLogs")

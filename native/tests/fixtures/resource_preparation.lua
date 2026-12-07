@@ -197,6 +197,22 @@ do
   assert(plan.deliver==2 and plan.produce==1)
 end
 do
+  local slab={block='oak_slab',double=true}
+  local plan=nativeRoadMaterialSurvey({},slab,'air','oak_slab',false)
+  assert(plan.slabs==2 and not plan.inspect)
+  plan=nativeRoadMaterialSurvey(plan,{block='dirt_path'},'grass_block','oak_slab',false)
+  assert(plan.slabs==2 and plan.shovel)
+  plan=nativeRoadMaterialSurvey(plan,slab,'oak_slab','oak_slab',false)
+  assert(plan.inspect and plan.slabs==2 and plan.shovel)
+  plan=nativeRoadMaterialSurvey(plan,slab,{block='oak_slab',slabType='bottom'},'oak_slab',false)
+  assert(plan.slabs==3 and not plan.inspect and plan.reason=='')
+  plan=nativeRoadMaterialSurvey(plan,slab,{block='oak_slab',slabType='bottom'},'oak_slab',true)
+  assert(plan.slabs==3 and plan.reason~='')
+  local timber=nativeRoadTimber('dark_oak_slab')
+  assert(timber.planks=='dark_oak_planks' and timber.ingredient=='dark_oak_log'
+    and timber.field=='slabPlanks' and timber.logField=='slabLogs')
+end
+do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
   assert(nativeRecipePreparation(work)=='freshRecipe')
   work.recipeQuarry.step.cut={x=2,y=63,z=1}

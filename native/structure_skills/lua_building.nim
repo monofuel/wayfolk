@@ -366,11 +366,26 @@ proc luaRoadSurface(L: PState): cint {.cdecl.} =
     L.roadStock(6), L.roadStock(7), L.roadStock(8)))
   1
 
+proc roadSurfaceRead(L: PState, node, observed, shared: cint): RoadSurface =
+  let detailed = L.kind(observed) == TTABLE
+  RoadSurface(material: L.textField(node, "block"),
+    actual: (if detailed: L.textField(observed, "block") else: L.toString(observed)),
+    slabType: (if detailed: L.textField(observed, "slabType") else: ""),
+    double: L.boolField(node, "double"), sharedStep: L.toBool(shared),
+    waterlogged: detailed and L.boolField(observed, "waterlogged"))
+
 proc luaRoadNeed(L: PState): cint {.cdecl.} =
-  let read = RoadSurface(material: L.textField(1, "block"), actual: L.textField(2, "block"),
-    slabType: L.textField(2, "slabType"), double: L.boolField(1, "double"),
-    sharedStep: L.toBool(4), waterlogged: L.boolField(2, "waterlogged"))
-  L.pushRecord(roadNeed(read, L.toString(3)))
+  L.pushRecord(roadNeed(L.roadSurfaceRead(1, 2, 4), L.toString(3)))
+  1
+
+proc luaRoadMaterialSurvey(L: PState): cint {.cdecl.} =
+  let previous = RoadMaterialSurvey(slabs: L.intField(1, "slabs").get(0),
+    shovel: L.boolField(1, "shovel"), reason: L.textField(1, "reason"))
+  L.pushRecord(roadMaterialSurvey(previous, L.roadSurfaceRead(2, 3, 5), L.toString(4), L.kind(3) == TTABLE))
+  1
+
+proc luaRoadTimber(L: PState): cint {.cdecl.} =
+  L.pushRecord(roadTimber(L.toString(1)))
   1
 
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
@@ -544,6 +559,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadSoil", luaRoadSoil)
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeRoadNeed", luaRoadNeed)
+  L.register("nativeRoadMaterialSurvey", luaRoadMaterialSurvey)
+  L.register("nativeRoadTimber", luaRoadTimber)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)
