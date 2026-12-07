@@ -21,6 +21,11 @@ type
     fuel*: Option[FurnaceStack]
     problem*: string
 
+  CharcoalRead* = object
+    hasInput*, hasOutput*: bool
+    available*: int
+    problem*: string
+
 const
   MetalRecipes* = [
     ("raw_iron", "iron_ingot"), ("iron_ore", "iron_ingot"), ("deepslate_iron_ore", "iron_ingot"),
@@ -89,3 +94,21 @@ proc workshopCollection*(contents: FurnaceContents, batch: FurnaceBatch, startup
   if batch.remaining <= 0: return
   if not output.ordinary: return WorkshopCollection(problem: ProtectedOutput)
   result.count = min(output.count, batch.remaining)
+
+proc charcoalRead*(contents: FurnaceContents; expectedInput: string; wanted: int): CharcoalRead =
+  ## Read the existing fuel upkeep batch without crediting unrelated or custom output.
+  result.hasInput = contents.input.isSome
+  result.hasOutput = contents.output.isSome
+  if expectedInput != "" and result.hasInput and contents.input.get().item != expectedInput:
+    result.problem = "the furnace input changed during charcoal smelting"
+    return
+  if result.hasOutput:
+    let output = contents.output.get()
+    if output.item != "charcoal" or not output.ordinary:
+      result.problem = "the furnace has other or protected output; I left it in place"
+      return
+    result.available = min(output.count, max(0, wanted))
+
+proc workshopFurnaceDeadline*(now: int64; remaining: int): int64 =
+  ## Keep the existing workshop observation margin for charcoal and metals.
+  now + 300'i64 * remaining.int64 + 200

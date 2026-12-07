@@ -16,6 +16,7 @@ type
   CharcoalFuel* = object
     needed*: int
     slotItem*: string
+    canLoad*: bool
 
 proc workshopHeatSufficient*(heat: FurnaceHeat, amount: int): bool =
   ## An empty input slot has no partial recipe progress to credit.
@@ -40,3 +41,4 @@ proc charcoalFuel*(heat: FurnaceHeat, count: int, started: bool): CharcoalFuel =
   let uncovered = remainingHeat(count - completed, heat.cookingTicks, progress, heat.activeTicks, heat.storedTicks)
   result.needed = requiredFuel(uncovered, 1, 100).get(0)
   if heat.fuel.isSome: result.slotItem = heat.fuel.get().item
+  result.canLoad = result.slotItem in ["", "stick"]

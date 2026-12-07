@@ -131,5 +131,5 @@ proc confirmFurnaceTransfer*(batch: FurnaceBatch, receipt: FurnaceTransfer, move
       return FurnaceTransferPatch(collected: some(receipt.collected - moved),
         requestDelivered: some(receipt.delivered + moved), recordDestination: moved > 0)
   else:
-    return FurnaceTransferPatch(problem: "unknown metal transfer operation")
-  FurnaceTransferPatch(problem: &"the confirmed {receipt.operation} transfer does not match the retained metal batch")
+    return FurnaceTransferPatch(problem: "unknown furnace transfer operation")
+  FurnaceTransferPatch(problem: &"the confirmed {receipt.operation} transfer does not match the retained furnace batch")

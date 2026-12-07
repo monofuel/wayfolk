@@ -88,7 +88,18 @@ do
     {slot=0,item='oak_log',count=2,custom=false},{slot=1,item='oak_planks',count=1,custom=false},
     {slot=2,item='charcoal',count=1,custom=false}}}
   local charcoal=nativeCharcoalFuel(furnace,3,true)
-  assert(charcoal.needed==2 and charcoal.slotItem=='oak_planks')
+  assert(charcoal.needed==2 and charcoal.slotItem=='oak_planks' and not charcoal.canLoad)
+  local current=nativeCharcoalRead(furnace,'oak_log',2)
+  assert(current.hasInput and current.available==1 and current.problem=='')
+  assert(nativeCharcoalRead(furnace,'spruce_log',2).problem~='')
+  local charcoalBatch={input='oak_log',remaining=0,inputRemaining=2,fuelRemaining=4}
+  local load={item='oak_log',direction='deposit',payload={operation='load',remaining=0,inputRemaining=2}}
+  local confirm=nativeConfirmCharcoalTransfer(charcoalBatch,load,2)
+  assert(confirm.problem=='' and confirm.remaining==2 and confirm.inputRemaining==0)
+  assert(nativeConfirmCharcoalTransfer(charcoalBatch,load,3).problem~='')
+  local fuel={item='stick',direction='deposit',payload={operation='fuel',fuelRemaining=4}}
+  assert(nativeConfirmCharcoalTransfer(charcoalBatch,fuel,2).fuelRemaining==2)
+  assert(nativeWorkshopFurnaceDeadline(3000000000,2)==3000000800)
   assert(nativeWorkshopHeatSufficient(furnace,1) and not nativeWorkshopHeatSufficient(furnace,2))
   local batch={remaining=2,fuel='coal',output='iron_ingot'}
   assert(nativeMetalFuelStep(furnace,batch)=='waitForFuel')

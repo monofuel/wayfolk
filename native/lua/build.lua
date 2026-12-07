@@ -1226,32 +1226,20 @@ end
 
 jobs.registerTransfer("charcoal",function(receipt,moved)
   local batch=assert(memory.get("charcoal_batch"),"charcoal transfer has no batch")
-  local p=receipt.payload
-  if p.operation=="load" then
-    assert(receipt.item==batch.input and receipt.direction=="deposit")
-    batch.remaining=p.remaining+moved
-    batch.inputRemaining=p.inputRemaining-moved
-  elseif p.operation=="fuel" then
-    assert(receipt.item==(batch.fuel or "stick") and receipt.direction=="deposit")
-    batch.fuelRemaining=p.fuelRemaining-moved
-  elseif p.operation=="collect" then
-    assert(receipt.item=="charcoal" and receipt.direction=="withdraw")
-    batch.remaining=p.remaining-moved
-  else error("unknown charcoal transfer operation") end
+  local patch=nativeConfirmCharcoalTransfer(batch,receipt,moved)
+  assert(patch.problem=="",patch.problem)
+  batch.remaining=patch.remaining or batch.remaining
+  batch.inputRemaining=patch.inputRemaining or batch.inputRemaining
+  batch.fuelRemaining=patch.fuelRemaining or batch.fuelRemaining
   memory.set("charcoal_batch",batch)
 end)
 
-local function charcoalView(furnace,batch)
+local function charcoalView(furnace,batch,wanted)
   local seen,why=storage.checkFurnaceFuel(furnace)
   if not seen then return nil,why end
-  if seen.block~="furnace" or type(seen.items)~="table" then return nil,"cannot verify the charcoal furnace" end
-  for _,stack in ipairs(seen.items) do
-    if stack.slot==0 and batch and stack.item~=batch.input then return nil,"the furnace input changed during charcoal smelting" end
-    if stack.slot==2 and (stack.item~="charcoal" or stack.custom~=false) then
-      return nil,"the furnace has other or protected output; I left it in place"
-    end
-  end
-  return seen
+  local state=nativeCharcoalRead(seen,batch and batch.input or "",wanted or 0)
+  if state.problem~="" then return nil,state.problem end
+  return seen,nil,state
 end
 
 local function charcoalTransfer(operation,target,item,direction,count,slot,fromSlot)
@@ -1283,26 +1271,23 @@ local function smeltCharcoalBatch(count, house)
   local furnace, error = ensureFurnace(house)
   if not furnace then return false, error end
   local batch = memory.get("charcoal_batch")
-  local seen,why=charcoalView(furnace,batch)
+  local seen,why,state=charcoalView(furnace,batch,count)
   if not seen then return false,why end
   if not batch then
-    for _, stack in ipairs(seen.items or {}) do
-      if stack.slot == 2 and stack.item == "charcoal" then
-        local moved,why = storage.transfer(furnace, "charcoal", "withdraw", math.min(count, stack.count), 2,nil,true)
-        if why then return false,why end
-        count = count - moved
-        if count <= 0 then return true end
-      elseif stack.slot == 0 then return false, "furnace is already smelting community supplies" end
+    if state.hasInput then return false,"the furnace already contains another batch" end
+    if state.available>0 then
+      local moved,why=storage.transfer(furnace,"charcoal","withdraw",state.available,2,nil,true)
+      if why then return false,why end
+      count=count-moved
+      if count<=0 then return true end
     end
     local input,available,why=storage.prepareCharcoalLogs(math.min(8,count))
     if not input then return false,why or "need ordinary unreserved logs to make charcoal" end
     count=available
     if not approachFurnace(furnace) then return false,"cannot reach the furnace" end
-    local fresh,why=charcoalView(furnace)
+    local fresh,why,state=charcoalView(furnace)
     if not fresh then return false,why end
-    for _,stack in ipairs(fresh.items) do
-      if stack.slot==0 or stack.slot==2 then return false,"the furnace changed while collecting charcoal materials" end
-    end
+    if state.hasInput or state.hasOutput then return false,"the furnace changed while collecting charcoal materials" end
     local fuelRemaining=nativeCharcoalFuel(fresh,count,false).needed
     local fuel="stick"
     if fuelRemaining>0 then
@@ -1320,7 +1305,7 @@ local function smeltCharcoalBatch(count, house)
     if not loaded then return false,reason end
     batch=memory.get("charcoal_batch")
   end
-  local fuelDeadline=tick+300*batch.remaining+200
+  local fuelDeadline=nativeWorkshopFurnaceDeadline(tick,batch.remaining)
   while tick<fuelDeadline do
     local current,why=charcoalView(furnace,batch)
     if not current then return false,why end
@@ -1329,7 +1314,7 @@ local function smeltCharcoalBatch(count, house)
     batch.fuel,batch.fuelRemaining="stick",needed
     memory.set("charcoal_batch",batch)
     if needed==0 then break end
-    if fuel.slotItem=="" or fuel.slotItem=="stick" then
+    if fuel.canLoad then
       local ready,why=storage.prepareWorkshopSticks(needed)
       if not ready then return false,why end
       local fueled,reason=depositCharcoalInput("fuel",furnace,"stick",1,"fuelRemaining")
@@ -1341,17 +1326,14 @@ local function smeltCharcoalBatch(count, house)
     jobs.checkpoint({phase="waiting for the charcoal fuel slot",furnace=furnace})
   end
   if (batch.fuelRemaining or 0)>0 then return false,"the charcoal fuel slot remains occupied" end
-  local deadline = tick + 300 * batch.remaining + 200
+  local deadline=nativeWorkshopFurnaceDeadline(tick,batch.remaining)
   while tick < deadline do
-    local output
-    output, error = charcoalView(furnace,batch)
-    if not output then return false, error end
-    for _, stack in ipairs(output.items or {}) do
-      if stack.slot == 2 and stack.item == "charcoal" then
-        local _,reason=charcoalTransfer("collect",furnace,"charcoal","withdraw",math.min(batch.remaining,stack.count),2)
-        batch=memory.get("charcoal_batch")
-        if reason then return false,reason end
-      end
+    local output,why,state=charcoalView(furnace,batch,batch.remaining)
+    if not output then return false,why end
+    if state.available>0 then
+      local _,reason=charcoalTransfer("collect",furnace,"charcoal","withdraw",state.available,2)
+      batch=memory.get("charcoal_batch")
+      if reason then return false,reason end
     end
     if batch.remaining <= 0 then memory.set("charcoal_batch", nil); return true end
     waitTicks(20)

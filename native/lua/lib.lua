@@ -4091,7 +4091,7 @@ end
 -- enter its slot. Keep the owned input/transfer receipt while yielding.
 function storage.fuelMetalBatch(furnace,key)
   local batch=assert(storage.metalBatch(key))
-  local deadline=tick+300*batch.remaining+200
+  local deadline=nativeWorkshopFurnaceDeadline(tick,batch.remaining)
   while tick<deadline do
     local seen,reason
     if key then seen,reason=fieldMetalView(batch)
@@ -4345,7 +4345,7 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
     batch=storage.metalBatch(key)
     if not fueled then return false,why end
   end
-  local deadline=tick+300*batch.remaining+200
+  local deadline=nativeWorkshopFurnaceDeadline(tick,batch.remaining)
   while tick<deadline do
     local seen
     if key then seen,reason=fieldMetalView(batch)

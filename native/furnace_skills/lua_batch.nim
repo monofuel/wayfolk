@@ -157,6 +157,18 @@ proc luaCharcoalFuel(L: PState): cint {.cdecl.} =
   L.pushRecord(charcoalFuel(L.readFurnaceHeat(1), L.toInt(2).int, L.toBool(3)))
   1
 
+proc luaCharcoalRead(L: PState): cint {.cdecl.} =
+  let hasItems = L.getfield(1, "items") == TTABLE
+  L.pop()
+  let read = if hasItems: charcoalRead(L.readFurnaceContents(1), L.toString(2), L.toInt(3).int)
+    else: CharcoalRead(problem: "cannot verify the charcoal furnace")
+  L.pushRecord(read)
+  1
+
+proc luaWorkshopFurnaceDeadline(L: PState): cint {.cdecl.} =
+  L.pushinteger(workshopFurnaceDeadline(L.toNumber(1).int64, L.toInt(2).int))
+  1
+
 proc luaReadFieldFurnace(L: PState): cint {.cdecl.} =
   if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
     L.pushRecord(FieldFurnaceRead(problem: "the field furnace inventory is unavailable"))
@@ -201,13 +213,13 @@ proc luaRecoverPlayerFurnace(L: PState): cint {.cdecl.} =
     L.intField(1, "before").get(0), L.toInt(2).int))
   1
 
-proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
+proc pushFurnaceConfirmation(L: PState; batch: FurnaceBatch): cint =
   if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
     L.pushRecord(FurnaceTransferPatch(problem: "the retained furnace transfer is unavailable"))
     return 1
   if L.getfield(2, "payload") != TTABLE:
     L.pop()
-    L.pushRecord(FurnaceTransferPatch(problem: "metal transfer payload is unavailable"))
+    L.pushRecord(FurnaceTransferPatch(problem: "furnace transfer payload is unavailable"))
     return 1
   let payload = L.gettop()
   discard L.getfield(payload, "key")
@@ -218,8 +230,19 @@ proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
     inputRemaining: L.intField(payload, "inputRemaining").get(0), fuelRemaining: L.intField(payload, "fuelRemaining").get(0),
     collected: L.intField(payload, "collected").get(0), delivered: L.intField(payload, "delivered").get(0))
   L.pop()
-  L.pushRecord(confirmFurnaceTransfer(L.furnaceBatch(1), receipt, L.toInt(3).int))
+  L.pushRecord(confirmFurnaceTransfer(batch, receipt, L.toInt(3).int))
   1
+
+proc luaConfirmFurnaceTransfer(L: PState): cint {.cdecl.} =
+  L.pushFurnaceConfirmation(if L.kind(1) == TTABLE: L.furnaceBatch(1) else: FurnaceBatch())
+
+proc luaConfirmCharcoalTransfer(L: PState): cint {.cdecl.} =
+  var batch: FurnaceBatch
+  if L.kind(1) == TTABLE:
+    batch = L.furnaceBatch(1)
+    batch.output = "charcoal"
+    if batch.fuel == "": batch.fuel = "stick"
+  L.pushFurnaceConfirmation(batch)
 
 proc registerFurnaceBatch*(L: PState) =
   L.pushRecord(MetalRecipes.toTable())
@@ -240,10 +263,13 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeObservedFuelNeeds", luaObservedFuelNeeds)
   L.register("nativePrepareMetalBatch", luaPrepareMetalBatch)
   L.register("nativeCharcoalFuel", luaCharcoalFuel)
+  L.register("nativeCharcoalRead", luaCharcoalRead)
+  L.register("nativeWorkshopFurnaceDeadline", luaWorkshopFurnaceDeadline)
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
   L.register("nativeWorkshopHeldStock", luaWorkshopHeldStock)
   L.register("nativeReadFieldFurnace", luaReadFieldFurnace)
   L.register("nativeConfirmFurnaceTransfer", luaConfirmFurnaceTransfer)
+  L.register("nativeConfirmCharcoalTransfer", luaConfirmCharcoalTransfer)
   L.register("nativePlayerFurnaceStep", luaPlayerFurnaceStep)
   L.register("nativeFurnaceDeadline", luaFurnaceDeadline)
   L.register("nativeRecoverPlayerFurnace", luaRecoverPlayerFurnace)
