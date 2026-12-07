@@ -211,7 +211,7 @@ local function climbTree(r, tree, lift)
       if not cell then return false,'I could not see above the dirt pillar.' end
       if cell.block~='air' then
         local overhead={x=x,y=y+dy,z=z,block=cell.block}
-        local hit,aim=treeHarvest.aim(overhead,function(ray)
+        local hit,aim=aimBlockFace(overhead,function(ray)
           return ray.x==x and ray.y==overhead.y and ray.z==z and treeHarvest.crownLeaf(tree,tree.block,ray)
         end)
         if not hit or not mineAt(x,overhead.y,z,100,hit.block,nil,aim) then

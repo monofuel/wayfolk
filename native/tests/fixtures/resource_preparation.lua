@@ -58,6 +58,22 @@ do
   assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='y'},true)=='cutPresent')
   assert(nativeTreePickupCount(3,2)==0 and nativeTreePickupCount(3,6)==3)
 end
+
+do
+  local site=nativePortalSiteSelection({x=1.5,y=65,z=.5},false)
+  local p=site.ground
+  local rows={}
+  for x=p.x+site.search.x0,p.x+site.search.x1 do
+    for z=p.z+site.search.z0,p.z+site.search.z1 do
+      rows[#rows+1]={x=x,y=p.y,z=z,block='cobblestone'}
+    end
+  end
+  rows[#rows+1]={x=p.x,y=p.y+1,z=p.z,block='snow'}
+  local windows,paths=nativeLevelSiteWindows('portal',p,site.search,{rows})
+  assert(#windows==1 and windows[1].x==p.x and windows[1].z==p.z and paths==8)
+  rows[#rows+1]={x=p.x,y=p.y+2,z=p.z,block='glass'}
+  assert(#nativeLevelSiteWindows('portal',p,site.search,{rows})==0)
+end
 do
   local furnace={cookTotalTicks=200,cookTicks=30,burnTicks=70,storedFuelTicks=100,items={
     {slot=0,item='oak_log',count=2,custom=false},{slot=1,item='oak_planks',count=1,custom=false},

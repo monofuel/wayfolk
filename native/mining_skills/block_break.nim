@@ -35,6 +35,11 @@ proc breakAim*(at: TerrainCell, blockName: string, aimY: Option[float64]): Feet 
   let height = if blockName == "snow": SnowAimHeight else: NormalAimHeight
   Feet(x: at.x.float64 + 0.5, y: aimY.get(at.y.float64 + height), z: at.z.float64 + 0.5)
 
+proc breakAimSamples*(at: TerrainCell): seq[Feet] =
+  ## Observe the center and exposed upper or lower portions of a block face.
+  for height in [NormalAimHeight, 0.15, 0.85]:
+    result.add breakAim(at, "", some(at.y.float64 + height))
+
 proc breakAction*(target: TerrainCell, hit: Option[BreakHit], exactRay: bool,
     attempt: BreakAttempt): BreakAction =
   ## Confirm an aimed break before credit and retain ordinary swing targets for the executor.

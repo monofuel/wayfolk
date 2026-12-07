@@ -802,9 +802,8 @@ function treeHarvest.trunkLogs(tree,item)
   return nativeRemainingTrunk(tree,site.bounds,site.cells,item or tree.species.."_log")
 end
 
-function treeHarvest.aim(target, accepts)
-  for _, height in ipairs({.5,.15,.85}) do
-    local point = {x=target.x+.5,y=target.y+height,z=target.z+.5}
+function aimBlockFace(target, accepts)
+  for _, point in ipairs(nativeBreakAimSamples(target)) do
     lookAt(point.x,point.y,point.z)
     coroutine.yield()
     local hit=me.look
@@ -824,7 +823,7 @@ end
 -- A leaf only becomes a cut target when it actually blocks this trunk's ray.
 function treeHarvest.cutRay(tree,item,target,beforeSwing)
   for _=1,7 do
-    local hit,aim=treeHarvest.aim(target,function(candidate)
+    local hit,aim=aimBlockFace(target,function(candidate)
       return nativeTreeRay(tree,item,candidate)~=0
     end)
     if not hit or hit.block==item then return hit,aim end
@@ -1118,7 +1117,7 @@ treeHarvest.dropFootprint=nativeTreeDropFootprint
 
 function treeHarvest.clearDropSupport(tree,item,support,beforeSwing)
   for _=1,5 do
-    local hit,aim=treeHarvest.aim(support,function(ray)
+    local hit,aim=aimBlockFace(support,function(ray)
       return ray.x==support.x and ray.z==support.z and ray.y<=support.y and treeHarvest.crownLeaf(tree,item,ray)
     end)
     if not hit then return false,"cannot see the leaf holding the dropped log" end

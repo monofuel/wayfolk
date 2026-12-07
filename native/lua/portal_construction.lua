@@ -5,13 +5,13 @@ local function portalOrder(id)
   local r=nativeReadAcceptedRequest(memory.get('requests') or {},id)
   if r and r.kind=='portal' then return r end
 end
-local portalCover,portalGround=nativePortalCover,nativePortalGround
+local portalCover=nativePortalCover
 function portal.plan(r)
   if r.portal then return true end
   local selection=nativePortalSiteSelection(r.target,r.exact)
   local ground=selection.ground
   local sites=selection.search and
-    settlement.levelSites(ground.x,ground.z,ground.y,portalCover,portalGround,8,selection.search) or {ground}
+    settlement.levelSites(ground.x,ground.z,ground.y,'portal',8,selection.search) or {ground}
   for _,s in ipairs(sites) do
     local area=nativePortalFootprint(s)
     if not settlement.protected(area) then

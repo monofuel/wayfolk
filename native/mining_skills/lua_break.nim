@@ -18,6 +18,12 @@ proc luaBreakAim(L: PState): cint {.cdecl.} =
   L.pushRecord(breakAim(at, L.toString(4), aimY))
   1
 
+proc luaBreakAimSamples(L: PState): cint {.cdecl.} =
+  ## Give tree and construction adapters the same exact face probes.
+  let at = (L.intField(1, "x").get(), L.intField(1, "y").get(), L.intField(1, "z").get())
+  L.pushRecord(breakAimSamples(at))
+  1
+
 proc luaBreakAction(L: PState): cint {.cdecl.} =
   ## Choose the next step from the actor's current ray hit.
   let at = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -36,4 +42,5 @@ proc registerBlockBreaking*(L: PState) =
   ## Share aim, permitted cover and swing classification across all actor adapters.
   L.register("nativeClearableCover", luaClearableCover)
   L.register("nativeBreakAim", luaBreakAim)
+  L.register("nativeBreakAimSamples", luaBreakAimSamples)
   L.register("nativeBreakAction", luaBreakAction)

@@ -89,11 +89,8 @@ public final class RequestedSiteTests {
         ((Container) h.getBlockEntity(metals)).setItem(0, new ItemStack(Items.COAL, 16));
         h.setBlock(6, 1, 2, Blocks.CRAFTING_TABLE);
         visitor.teleportTo(h.getLevel(), target.x, target.y, target.z, 0, 0);
-        String policy = WayfolkTests.normalPolicy("wait") + "\ndecide=function(key,instructions,options) "
-            + "if key:match('^chat_route:') then on_decision(key,'task') "
-            + "elseif key:match('^intent:') then on_decision(key,'build_storage',{name='',items={}}) "
-            + "elseif key:match('^road_surface:') then on_decision(key,'boardwalk') "
-            + "elseif key:match('^homestead_plan:') then on_decision(key,options.wait and 'wait' or next(options)) end; return true end\n";
+        String policy = OrdinaryCraftSupplyTests.requestPolicy("build_storage",
+            "{name='',items={{item='cobblestone',count=1}}}");
         String name = WayfolkTests.spawn(h, new BlockPos(8, 1, 4), policy);
         var bot = Folks.get(name);
         bot.getInventory().add(new ItemStack(Items.STONE_AXE));
@@ -108,7 +105,7 @@ public final class RequestedSiteTests {
             + ",floorY=" + origin.getY() + ",wood='oak',door='east'}); "
             + WayfolkTests.legacyChestHint(h, "wood", wood) + WayfolkTests.legacyChestHint(h, "stone", stone) + WayfolkTests.legacyChestHint(h, "food", food)
             + WayfolkTests.legacyChestHint(h, "tools", tools) + WayfolkTests.legacyChestHint(h, "metals", metals)
-            + "memory.set('storage_labeled',true); memory.set('storage_label_style','wall'); memory.set('job','homestead'); jobs.start('homestead')"));
+            + "memory.set('storage_labeled',true); memory.set('storage_label_style','wall')"));
         h.runAfterDelay(6, () -> server.getCommands().performPrefixedCommand(visitor.createCommandSourceStack(), "tell " + name + " " + message));
         return name;
     }

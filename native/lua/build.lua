@@ -1630,7 +1630,7 @@ function settlement.findSite(id, purpose, anchor, material)
   local lastReason
   local sites={}
   if anchor and anchor.strict==false then
-    sites=settlement.levelSites(cx,cz,floorY,replaceableSite,naturalFloor)
+    sites=settlement.levelSites(cx,cz,floorY,'building')
     lastReason="no reachable, unprotected level ground was observed nearby"
   else
     for _, radius in ipairs(anchor and {0} or {10,14,18}) do
@@ -2707,15 +2707,14 @@ local function recessRoadTile(site,node,raised,supply)
     local ok,reason=ensureTool(plan.tool)
     if not ok then return false,reason end
   end
-  local reached=false
-  for _,spot in ipairs(nativeSideAccessStances(site.cells,node,me,"recessedRoad")) do
-    if not roadProtected(spot.x,spot.z) and
-        goTo(spot.x+0.5,spot.z+0.5,0.2,400) and goTo(spot.x+0.5,spot.z+0.5,0.2,120,spot.y) then
-      reached=true
-      break
-    end
+  local stances=nativeSideAccessStances(site.cells,node,me,"recessedRoad")
+  local function reach(spot)
+    return not roadProtected(spot.x,spot.z) and
+      goTo(spot.x+0.5,spot.z+0.5,0.2,400) and goTo(spot.x+0.5,spot.z+0.5,0.2,120,spot.y)
   end
-  if not reached then return false,"cannot reach a safe standing spot beside road "..node.x..","..node.y..","..node.z.."; feet "..me.x..","..me.y..","..me.z end
+  local standing
+  for i,spot in ipairs(stances) do if reach(spot) then standing=i;break end end
+  if not standing then return false,"cannot reach a safe standing spot beside road "..node.x..","..node.y..","..node.z.."; feet "..me.x..","..me.y..","..me.z end
   if old~="" then
     local fresh,reason=inspectBlock(node.x,node.y+1,node.z)
     if not fresh then return false,reason end
@@ -2748,8 +2747,22 @@ local function recessRoadTile(site,node,raised,supply)
       if not toolSlot then return false,"need a usable "..tool.." for the road ground" end
       selectSlot(toolSlot)
       waitTicks(2)
+      local function groundHit(hit)
+        return hit.x==node.x and hit.y==node.y and hit.z==node.z and hit.block==ground.block
+      end
+      local _,aim=aimBlockFace(node,groundHit)
+      if not aim then
+        for i,spot in ipairs(stances) do
+          if i~=standing and reach(spot) then
+            _,aim=aimBlockFace(node,groundHit)
+            if aim then break end
+          end
+        end
+      end
+      if not aim then return false,"the recorded road floor is hidden from the safe standing spots I reached" end
+      if not options.verify(options.slot) then return false,"need an ordinary slab to restore the road surface" end
       jobs.intent({kind="replace road ground",x=node.x,y=node.y,z=node.z})
-      if not mineAt(node.x,node.y,node.z,200,ground.block) then jobs.intent(nil); return false,"cannot open the recorded road floor at "..node.x..","..node.y..","..node.z end
+      if not mineAt(node.x,node.y,node.z,200,ground.block,nil,aim) then jobs.intent(nil); return false,"cannot open the recorded road floor at "..node.x..","..node.y..","..node.z end
       local opened=inspectBlock(node.x,node.y,node.z)
       if not opened or opened.block~="air" then jobs.intent(nil); return false,"road floor opening was not confirmed" end
     end

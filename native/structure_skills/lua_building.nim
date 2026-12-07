@@ -8,7 +8,7 @@ import
   ../observations/queries,
   ../storage_skills/physical_chests,
   ../tree_skills/ground,
-  ./[blueprint, building, clearance, furniture, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_wide_roads,
+  ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_wide_roads,
     placement, request_sites, road_materials, survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
@@ -131,6 +131,46 @@ proc luaReplaceableSite(L: PState): cint {.cdecl.} =
 proc surveyedCell(L: PState, index: cint): TerrainCell =
   ## Decode a single observed coordinate from the placement or sign record.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc siteSurveyShape(L: PState, index: cint): Option[LevelSiteShape] =
+  ## Read the original footprint and optional distance from the player's anchor.
+  if L.kind(index) != TTABLE: return
+  var shape = LevelSiteShape(footprint: L.footprint(index), range: L.numberField(index, "range"))
+  if L.getfield(index, "origin") == TTABLE:
+    shape.origin = some(Feet(x: L.numberField(-1, "x"), z: L.numberField(-1, "z")))
+  L.pop()
+  some(shape)
+
+proc luaLevelSiteRegions(L: PState): cint {.cdecl.} =
+  ## Request bounded terrain pages through the existing actor observation adapter.
+  L.pushRecord(levelSiteRegions(L.surveyedCell(1), L.siteSurveyShape(2)))
+  1
+
+proc levelSiteBlocks(L: PState, pages: cint): seq[LevelSiteBlock] =
+  ## Decode returned pages without filling unavailable columns.
+  var page = 1
+  while L.geti(pages, page) == TTABLE:
+    let index = L.gettop()
+    var row = 1
+    while L.geti(index, row) == TTABLE:
+      let (x, y, z) = L.surveyedCell(-1)
+      result.add LevelSiteBlock(x: x, y: y, z: z, name: L.textField(-1, "block"))
+      L.pop()
+      inc row
+    L.pop(2)
+    inc page
+  L.pop()
+
+proc luaLevelSiteWindows(L: PState): cint {.cdecl.} =
+  ## Return only full windows with the right actual support and headroom.
+  let kind = case L.toString(1)
+    of "building": buildingSite
+    of "pasture": pastureSite
+    of "portal": portalSite
+    else: raise newException(ValueError, "unknown level site kind")
+  L.pushRecord(levelSiteCandidates(kind, L.surveyedCell(2), L.siteSurveyShape(3), L.levelSiteBlocks(4)))
+  L.pushinteger(LevelSitePathChecks)
+  2
 
 proc inwardCell(L: PState, index: cint): Option[TerrainCell] =
   ## Use the actual retained entrance and footprint when both were observed.
@@ -488,6 +528,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeLevelWorkstationStance", luaLevelWorkstationStance)
   L.register("nativeBuildingOverlap", luaOverlaps)
   L.register("nativeBuildingAnchor", luaBuildingAnchor)
+  L.register("nativeLevelSiteRegions", luaLevelSiteRegions)
+  L.register("nativeLevelSiteWindows", luaLevelSiteWindows)
   L.register("nativeRepeatsBuilding", luaRepeatsBuilding)
   L.register("nativeHouseCells", luaShellCells)
   L.register("nativeHouseSpots", luaShellStands)

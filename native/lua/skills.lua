@@ -2708,62 +2708,26 @@ settlement=settlement or {}
 -- headroom; unloaded or unknown columns never qualify. The nearest unprotected
 -- windows reachable by Minecraft's PathFinder come first. settlement.reserve
 -- still performs the authoritative survey.
-local LevelSiteRadius,LevelSiteDrop,LevelSiteRise,LevelSiteHeadroom,LevelSitePaths=14,4,4,5,8
-function settlement.levelSites(cx,cz,y,open,ground,limit,shape)
-  local r=LevelSiteRadius+(shape and math.max(math.abs(shape.x0),math.abs(shape.x1),math.abs(shape.z0),math.abs(shape.z1)) or 3)
-  local x0,z0,w=cx-r,cz-r,2*r+1
-  local top,name,floor={},{},{}
-  for bx=x0,x0+w-1,16 do
-    for bz=z0,z0+w-1,16 do
-      local found=regionBlocks(bx,y-LevelSiteDrop,bz,math.min(bx+15,x0+w-1),y+LevelSiteRise+LevelSiteHeadroom,math.min(bz+15,z0+w-1))
-      for _,b in ipairs(found or {}) do
-        local k=(b.x-x0)*w+b.z-z0
-        if not open(b.block) and (top[k]==nil or b.y>top[k]) then top[k],name[k]=b.y,b.block end
-      end
-      coroutine.yield()
-    end
+function settlement.levelSites(cx,cz,y,kind,limit,shape)
+  local center={x=cx,y=y,z=cz}
+  local pages={}
+  for _,r in ipairs(nativeLevelSiteRegions(center,shape)) do
+    local found=regionBlocks(r.x0,r.y0,r.z0,r.x1,r.y1,r.z1)
+    if found then pages[#pages+1]=found end
+    coroutine.yield()
   end
-  for k,h in pairs(top) do
-    if h<=y+LevelSiteRise and ground(name[k]) then floor[k]=h end
-  end
-  local function level(x,z)
-    if shape and shape.origin and (x+.5-shape.origin.x)^2+(z+.5-shape.origin.z)^2>shape.range^2 then return nil end
-    local h=floor[(x-x0)*w+z-z0]
-    if not h then return nil end
-    for dx=shape and shape.x0 or -3,shape and shape.x1 or 3 do
-      for dz=shape and shape.z0 or -3,shape and shape.z1 or 3 do
-        if floor[(x+dx-x0)*w+z+dz-z0]~=h then return nil end
-      end
-    end
-    return h
-  end
-  -- Squared-distance buckets give nearest-first order without a large sort.
-  local buckets,count={},0
-  for x=cx-LevelSiteRadius,cx+LevelSiteRadius do
-    for z=cz-LevelSiteRadius,cz+LevelSiteRadius do
-      local h=level(x,z)
-      if h then
-        local d=(x-cx)*(x-cx)+(z-cz)*(z-cz)
-        buckets[d]=buckets[d] or {}
-        table.insert(buckets[d],{x=x,z=z,y=h,d=d})
-        count=count+1
-      end
+  local windows,pathLimit=nativeLevelSiteWindows(kind,center,shape,pages)
+  local out,paths={},0
+  for _,s in ipairs(windows) do
+    if #out>=(limit or 4) or paths>=pathLimit then break end
+    if not settlement.protected(s.protection) then
+      paths=paths+1
+      local path=minecraftPath(s.x+0.5,s.z+0.5,1.5,nil,s.y+1)
+      if path and path.reached then out[#out+1]={x=s.x,y=s.y,z=s.z,d=s.d} end
     end
     coroutine.yield()
   end
-  local out,paths={},0
-  for d=0,2*LevelSiteRadius*LevelSiteRadius do
-    for _,s in ipairs(buckets[d] or {}) do
-      if #out>=(limit or 4) or paths>=LevelSitePaths then break end
-      if not settlement.protected({x0=s.x+(shape and shape.x0 or -2),x1=s.x+(shape and shape.x1 or 2),z0=s.z+(shape and shape.z0 or -2),z1=s.z+(shape and shape.z1 or 2)}) then
-        paths=paths+1
-        local path=minecraftPath(s.x+0.5,s.z+0.5,1.5,nil,s.y+1)
-        if path and path.reached then out[#out+1]=s end
-      end
-      coroutine.yield()
-    end
-  end
-  log("building site survey near "..cx..","..y..","..cz..": "..count.." level windows, "..paths.." path checks, "..#out.." reachable")
+  log("building site survey near "..cx..","..y..","..cz..": "..#windows.." level windows, "..paths.." path checks, "..#out.." reachable")
   return out
 end
 
@@ -3857,7 +3821,7 @@ local function pastureOrder(id)
 end
 pasture.order=pastureOrder
 local function pastureSave(r) pasture.save(r) end
-local pastureAir,pastureGround,pastureInside=nativePastureAir,nativePastureGround,nativePastureInside
+local pastureInside=nativePastureInside
 pasture.inside=pastureInside
 function pasture.stopHolding()
   local held=memory.get('pasture_luring')
@@ -3896,7 +3860,7 @@ function pasture.plan(r)
   for _,center in ipairs(centers) do
   local sites
   if r.exact then sites={{x=math.floor(anchor.x),z=math.floor(anchor.z),y=math.floor(anchor.y)-1}}
-  else sites=settlement.levelSites(center.x,center.z,math.floor(anchor.y)-1,pastureAir,pastureGround,8,{x0=-4,x1=6,z0=-9,z1=4,origin=anchor,range=48}) end
+  else sites=settlement.levelSites(center.x,center.z,math.floor(anchor.y)-1,'pasture',8,{x0=-4,x1=6,z0=-9,z1=4,origin=anchor,range=48}) end
   r.siteSurvey[#r.siteSurvey+1]={x=center.x,y=math.floor(anchor.y)-1,z=center.z,candidateWindows=#sites}
   pastureSave(r)
   for _,s in ipairs(sites) do
@@ -4005,7 +3969,7 @@ function pasture.build(r)
     if c.placed then
       if view.block~=c.item then return false,'a confirmed pasture block changed; preserving the site instead of rebuilding a human edit' end
     else
-      if not pastureAir(view.block) then return false,'the pasture site became occupied before placement' end
+      if not nativePastureAir(view.block) then return false,'the pasture site became occupied before placement' end
       local m=r.materials[c.item]
       if not tools.observe() or (crafting.plainCount(c.item) or 0)<m.baseline+1 then return false,'the ordinary pasture materials are no longer carried' end
       local spots={{c.x,c.z-1},{c.x,c.z+1}}

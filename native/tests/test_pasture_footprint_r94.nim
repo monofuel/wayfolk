@@ -55,11 +55,9 @@ task('pasture_footprint_observation',function()
  if scenario=='outer' then
   searchOK,searchWhy=pasture.plan(memory.get('requests')[2])
  else
-  local air=function(n) return n==nil or n=='air' or n=='grass' end
-  local ground=function(n) return n=='grass_block' end
   local shape=scenario~='legacy' and {x0=-4,x1=6,z0=-9,z1=4,origin={x=0,z=0},range=48} or nil
   local c=scenario=='outside' and 32 or 0
-  sites=settlement.levelSites(c,c,63,air,ground,8,shape)
+  sites=settlement.levelSites(c,c,63,scenario=='legacy' and 'building' or 'pasture',8,shape)
   searchOK=#sites>0
  end
  searchDone=true
