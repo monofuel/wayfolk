@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  ../[remote_wire, storage_skills],
+  ../[crafting_skills, game_actions, remote_wire, storage_skills, structure_skills],
   ../mining_skills/ore_kinds
 
 type
@@ -28,6 +28,46 @@ type
   RemoteRequestRetry* = object
     status*, reason*: string
     at*, noProgress*: Option[float]
+
+  RemoteCraftOutput* = object
+    item*: string
+    count*, delivered*: int
+
+  RemoteCraftRequest* = object
+    kind*: string
+    outputs*: seq[RemoteCraftOutput]
+    destination*: Option[string]
+
+  RemoteStructureRequest* = object
+    kind*, material*: string
+    structure*: StructureSpec
+
+  RemoteStructureAdmission* = object
+    request*: Option[RemoteStructureRequest]
+    reason*: string
+
+proc exactRemoteOutput(item: string; count: int; registry: Table[string, int32]): bool =
+  ## Use the ordinary recipe intake without accepting any substitution or resized batch.
+  let checked = requestedCraftOutputs([RequestedItem(item: item, count: count)], false, registry, 1)
+  checked.unknown.len == 0 and checked.excessive.len == 0 and checked.items.len == 1 and
+    checked.items[0].item == item and checked.items[0].count == count
+
+proc remoteCraftRequest*(item: string; count: int; destination: Option[string];
+    registry: Table[string, int32]): Option[RemoteCraftRequest] =
+  ## Bind the controller's exact valid craft to the ordinary retained output ledger.
+  if not exactRemoteOutput(item, count, registry): return
+  some(RemoteCraftRequest(kind: "craft", outputs: @[RemoteCraftOutput(item: item, count: count)],
+    destination: destination))
+
+proc remoteStructureRequest*(spec: StructureSpec; material: string;
+    registry: Table[string, int32]): RemoteStructureAdmission =
+  ## Validate the original shape and exact material before the adapter binds a site.
+  result.reason = spec.structureProblem()
+  if result.reason != "": return
+  if not exactRemoteOutput(material, 1, registry):
+    result.reason = "the requested building material could not be confirmed"
+    return
+  result.request = some(RemoteStructureRequest(kind: "structure", structure: spec, material: material))
 
 proc remoteMiningRequest*(item: string, count: int, located: bool, source: string,
     destination: Option[string]): Option[RemoteMiningRequest] =

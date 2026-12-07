@@ -1,7 +1,7 @@
 import
-  std/[json, options, unittest],
-  jsony, lua53, lua_values, remote_lua_wire, remote_runtime, remote_wire, remoteplan, storage_skills,
-  observations/queries, remote_runtime/lua_control
+  std/[json, options, tables, unittest],
+  jsony, lua53, lua_values, remote_lua_wire, remote_runtime, remote_wire, remoteplan, storage_skills, structure_skills,
+  observations/queries, remote_runtime/[lua_control, request_results]
 
 proc nextRemote(code: string, history: JsonNode): JsonNode =
   ## Observe JSON only where the serialized round crosses the Lua adapter.
@@ -96,6 +96,21 @@ suite "Wayfolk remote Lua":
       assert(not nativeRemoteTimeToClean(batch,501))
       """, "remote receipt checkpoint") == ""
     check lua.call(0, 0) == ""
+
+  test "remote intake keeps the exact craft item, count, destination and structure":
+    let registry = {"shears": 1'i32, "chest": 2, "cobblestone": 3}.toTable()
+    let craft = remoteCraftRequest("shears", 2, some("Tool Order"), registry).get()
+    check craft.outputs == @[RemoteCraftOutput(item: "shears", count: 2)]
+    check craft.destination == some("Tool Order")
+    check remoteCraftRequest("double_chest", 1, none(string), registry).isNone
+    check remoteCraftRequest("shears", 65, none(string), registry).isNone
+    let spec = StructureSpec(shape: "pyramid", width: 5, height: 3, depth: 5)
+    let structure = remoteStructureRequest(spec, "cobblestone", registry)
+    check structure.request.get().structure == spec
+    check structure.reason == ""
+    check remoteStructureRequest(spec, "copper_pickaxe", registry).request.isNone
+    check remoteStructureRequest(StructureSpec(shape: "wall", width: 3, depth: 3, height: 1),
+      "cobblestone", registry).reason == "a wall needs a one-block thickness"
 
   test "remote request receipts keep the accepted quantity and destination across interruption":
     let lua = newstate()

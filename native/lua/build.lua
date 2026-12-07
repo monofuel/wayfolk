@@ -4350,24 +4350,31 @@ function goalSkills.bindRemoteRequest(batch,save,request,retain)
   save(batch)
 end
 
--- Craft uses the ordinary request executor and retains its ingredients on failure.
+local function runRemoteRequest(step,batch,runRequest,loadRequest)
+  while true do
+    runRequest({id=batch.request})
+    local request=assert(loadRequest(batch.request))
+    local delay=nativeRemoteRetryWait(step,request,batch.deadline,tick)
+    if not delay then
+      local receipt=nativeRemoteRequestResult(step,request,nil,false)
+      batch.keepRequest=not receipt.ok
+      return receipt
+    end
+    waitTicks(delay)
+  end
+end
+
 function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
   if not batch.request then
-    local details={items={{item=step.item,count=step.count}}}
-    local outputs,unknown,excessive=crafting.requested(details)
-    if #unknown>0 or #excessive>0 or #outputs~=1 or
-        outputs[1].count~=step.count or outputs[1].item~=step.item then
+    local request=nativeRemoteCraftRequest(step)
+    if not request then
       local receipt=nativeRemoteRequestResult(step,nil,nil,true)
       receipt.reason="the requested item or quantity could not be confirmed"
       return receipt
     end
-    goalSkills.bindRemoteRequest(batch,save,{kind="craft",outputs=outputs,destination=step.destination},true)
+    goalSkills.bindRemoteRequest(batch,save,request,true)
   end
-  runRequest({id=batch.request})
-  local request=assert(loadRequest(batch.request))
-  local receipt=nativeRemoteRequestResult(step,request,nil,false)
-  batch.keepRequest=not receipt.ok
-  return receipt
+  return runRemoteRequest(step,batch,runRequest,loadRequest)
 end
 
 function goalSkills.requestId(record)
@@ -4376,16 +4383,6 @@ function goalSkills.requestId(record)
   if record.kind=="remote" then
     local batch=memory.get("__remote_batch")
     return batch and batch.request
-  end
-end
-
-local function runRemoteRequest(step,batch,runRequest,loadRequest)
-  while true do
-    runRequest({id=batch.request})
-    local request=assert(loadRequest(batch.request))
-    local delay=nativeRemoteRetryWait(step,request,batch.deadline,tick)
-    if not delay then return request end
-    waitTicks(delay)
   end
 end
 
@@ -4403,22 +4400,18 @@ function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
     request.target=target or {x=me.x,y=me.y,z=me.z}
     goalSkills.bindRemoteRequest(batch,save,request,true)
   end
-  local request=runRemoteRequest(step,batch,runRequest,loadRequest)
-  local receipt=nativeRemoteRequestResult(step,request,nil,false)
-  batch.keepRequest=not receipt.ok
-  return receipt
+  return runRemoteRequest(step,batch,runRequest,loadRequest)
 end
 
 -- A remote structure uses the accepted geometry at its explicit origin and
 -- the shared ordinary-material executor; it never moves to another site.
 function goalSkills.remoteStructure(step,batch,runRequest,loadRequest,save)
-  local spec={shape=step.shape,width=step.width,height=step.height,depth=step.depth}
   if not batch.request then
-    local cells,why=goalSkills.geometry(spec)
-    local outputs,unknown,excessive=crafting.requested({items={{item=step.material,count=1}}})
-    if not cells or #unknown>0 or #excessive>0 or #outputs~=1 or outputs[1].item~=step.material then
+    local admitted=nativeRemoteStructureRequest(step)
+    local request=admitted.request
+    if not request then
       local receipt=nativeRemoteRequestResult(step,nil,nil,true)
-      receipt.reason=why or "the requested building material could not be confirmed"
+      receipt.reason=admitted.reason
       return receipt
     end
     local target,reason
@@ -4428,12 +4421,10 @@ function goalSkills.remoteStructure(step,batch,runRequest,loadRequest,save)
       receipt.reason=reason
       return receipt
     end
-    goalSkills.bindRemoteRequest(batch,save,{kind="structure",structure=spec,material=step.material,target=target},true)
+    request.target=target
+    goalSkills.bindRemoteRequest(batch,save,request,true)
   end
-  local request=runRemoteRequest(step,batch,runRequest,loadRequest)
-  local receipt=nativeRemoteRequestResult(step,request,nil,false)
-  batch.keepRequest=not receipt.ok
-  return receipt
+  return runRemoteRequest(step,batch,runRequest,loadRequest)
 end
 
 function goalSkills.remotePartial(step,request)

@@ -283,6 +283,13 @@ public class RemoteBotTests {
         var named = new ItemStack(Items.COBBLESTONE, 2);
         named.setHoverName(Component.literal("Keep these stones"));
         supplies.setItem(1, named.copy());
+        supplies.setItem(2, new ItemStack(Items.OAK_LOG));
+        var namedLogs = new ItemStack(Items.OAK_LOG, 2);
+        namedLogs.setHoverName(Component.literal("Keep these logs"));
+        supplies.setItem(3, namedLogs.copy());
+        var benchOrder = new BlockPos(4, 1, 10);
+        helper.setBlock(benchOrder, Blocks.CHEST);
+        NewOwnerWoodTests.label(helper, benchOrder, "Bench Order");
 
         String builder = "RemoteBuilder";
         String token = UUID.randomUUID().toString();
@@ -310,8 +317,12 @@ public class RemoteBotTests {
                 var controller = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
                 var job = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port
                     + "/v1/bots/" + builder + "/jobs/00000000000000000000000000000018");
-                String program = "local built = build_structure('pyramid', 5, 3, 5, 'cobblestone', %d, %d, %d); return built.ok"
-                    .formatted(at.getX(), at.getY(), at.getZ());
+                String program = """
+                    local built = build_structure('pyramid', 5, 3, 5, 'cobblestone', %d, %d, %d)
+                    if not built.ok then return false, built.reason end
+                    local crafted = craft('crafting_table', 1, 'Bench Order')
+                    return crafted.ok, crafted.reason
+                    """.formatted(at.getX(), at.getY(), at.getZ());
                 var admitted = request(controller, job, "PUT", token, program);
                 require(admitted.statusCode() == 202, "remote building task was not admitted: " + admitted.body());
                 var completed = terminal(controller, job, token);
@@ -350,6 +361,16 @@ public class RemoteBotTests {
                 helper.assertTrue(supplies.getItem(0).isEmpty() && ItemStack.matches(supplies.getItem(1), named)
                     && WayfolkTests.count(builder, Items.COBBLESTONE) == 3,
                     "building used custom or prior carried stock instead of exactly 35 loaded materials");
+                var crafted = reply.getAsJsonArray("results").get(1).getAsJsonObject();
+                helper.assertTrue(crafted.get("ok").getAsBoolean()
+                    && crafted.get("item").getAsString().equals("crafting_table")
+                    && crafted.get("count").getAsInt() == 1
+                    && crafted.get("destination").getAsString().equals("Bench Order"),
+                    "remote craft lost the requested item, count or destination");
+                helper.assertTrue(WayfolkTests.stored(helper, benchOrder, Items.CRAFTING_TABLE) == 1
+                    && WayfolkTests.count(builder, Items.CRAFTING_TABLE) == 0
+                    && supplies.getItem(2).isEmpty() && ItemStack.matches(supplies.getItem(3), namedLogs),
+                    "remote craft did not deliver the bench from exactly one ordinary log");
                 helper.succeed();
             } finally {
                 RemoteBots.stop();

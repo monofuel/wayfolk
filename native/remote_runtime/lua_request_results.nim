@@ -3,6 +3,8 @@
 import
   std/[options, strutils],
   ../[lua53, lua_fields, remote_wire],
+  ../policy/actors,
+  ../structure_skills/lua_building,
   request_results
 
 proc storedItem(L: PState; row: cint; item: string): int =
@@ -52,6 +54,17 @@ proc luaRemoteMiningRequest(L: PState): cint {.cdecl.} =
     L.toBool(2), L.toString(3), L.optionalTextField(1, "destination")))
   1
 
+proc luaRemoteCraftRequest(L: PState): cint {.cdecl.} =
+  ## Bind a validated craft to the normal actor request format.
+  L.pushRecord(remoteCraftRequest(L.textField(1, "item"), L.intField(1, "count").get(0),
+    L.optionalTextField(1, "destination"), itemIds))
+  1
+
+proc luaRemoteStructureRequest(L: PState): cint {.cdecl.} =
+  ## Bind the valid original structure before performing any physical site observation.
+  L.pushRecord(remoteStructureRequest(L.readStructureSpec(1), L.textField(1, "material"), itemIds))
+  1
+
 proc optionalNumber(L: PState, row: cint, name: cstring): Option[float] =
   if L.getfield(row, name) == TNUMBER: result = some(L.toNumber(-1))
   L.pop()
@@ -68,4 +81,6 @@ proc registerRemoteRequestResults*(L: PState) =
   ## Use one saved-work projection for ordinary and interrupted remote outcomes.
   L.register("nativeRemoteRequestResult", luaRemoteRequestResult)
   L.register("nativeRemoteMiningRequest", luaRemoteMiningRequest)
+  L.register("nativeRemoteCraftRequest", luaRemoteCraftRequest)
+  L.register("nativeRemoteStructureRequest", luaRemoteStructureRequest)
   L.register("nativeRemoteRetryWait", luaRemoteRetryWait)
