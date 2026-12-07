@@ -18,6 +18,7 @@ type
 
   PlantingHistoryRow* = object
     stump*: TreeCell
+    replacement*: Option[TreeCell]
     state*: string
     currentPass*: bool
     felled*: Option[float]
@@ -69,6 +70,22 @@ proc saplingFor*(species: string): string =
 proc plantingNeed*(species: string, columns: int): int =
   ## Dark oak regrows from all four roots. Other crowns use one stump.
   if species == "dark_oak": columns else: 1
+
+proc replantRoots*(species: string, roots: openArray[TreeCell]): seq[TreeCell] =
+  ## Replant every dark-oak root and the first observed root for other trees.
+  let count = min(roots.len, plantingNeed(species, roots.len))
+  for index in 0..<count: result.add roots[index]
+
+proc samePassGrowth*(records: openArray[PlantingHistoryRow], root: TreeCell): bool =
+  ## Protect a new tree from felling in the pass that planted or moved its sapling.
+  for row in records:
+    if not row.currentPass: continue
+    if row.state == "planted" and row.stump == root: return true
+    if row.state == "replaced" and row.replacement.get(row.stump) == root: return true
+
+proc unsettledPlantingState*(retryable: bool): string =
+  ## Keep recoverable replanting owed and an occupied or invalid site blocked.
+  if retryable: "owed" else: "blocked"
 
 proc rootSoil*(name: string): bool =
   ## The existing forest skill recognizes these natural root soils.

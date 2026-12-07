@@ -45,6 +45,7 @@ proc luaPlantingWork(L: PState): cint {.cdecl.} =
   1
 
 proc readHistory(L: PState, passIndex: cint): seq[PlantingHistoryRow] =
+  ## Decode both the original stump and each recorded relocation on the current pass.
   let passKind = L.kind(passIndex)
   let pass = L.toString(passIndex)
   var index = 1
@@ -54,22 +55,49 @@ proc readHistory(L: PState, passIndex: cint): seq[PlantingHistoryRow] =
     let state = L.textField(at, "state")
     let samePass = L.getfield(at, "pass") == passKind and L.toString(-1) == pass
     L.pop()
+    var replacement = none(TreeCell)
+    if state == "replaced":
+      if L.getfield(at, "to") == TTABLE:
+        let dest = L.gettop()
+        let (x, y, z) = (L.intField(dest, "x"), L.intField(dest, "y"), L.intField(dest, "z"))
+        if x.isSome and y.isSome and z.isSome:
+          replacement = some(TreeCell(x: x.get(), y: y.get(), z: z.get()))
+      L.pop()
     let felled = if L.getfield(at, "felled") == TNUMBER: some(L.toNumber(-1)) else: none(float)
-    result.add PlantingHistoryRow(stump: stump, state: state, currentPass: samePass, felled: felled)
+    result.add PlantingHistoryRow(stump: stump, replacement: replacement,
+      state: state, currentPass: samePass, felled: felled)
     L.pop(2)
     inc index
   L.pop()
 
-proc luaPlantingHistoryRoom(L: PState): cint {.cdecl.} =
-  let records = L.readHistory(3)
-  var roots: seq[TreeCell]
-  var index = 1
-  while L.geti(2, index) == TTABLE:
-    roots.add L.cellAt(-1)
+proc plantingRoots(L: PState, index: cint): seq[TreeCell] =
+  ## Preserve the exact rooted footprint and recorded corner order.
+  var row = 1
+  while L.geti(index, row) == TTABLE:
+    result.add L.cellAt(-1)
     L.pop()
-    inc index
+    inc row
   L.pop()
-  L.pushbool(plantingHistoryRoom(records, roots, L.toInt(4).int))
+
+proc luaPlantingHistoryRoom(L: PState): cint {.cdecl.} =
+  L.pushbool(plantingHistoryRoom(L.readHistory(3), L.plantingRoots(2), L.toInt(4).int))
+  1
+
+proc luaSamePassGrowth(L: PState): cint {.cdecl.} =
+  ## Match an observed root against its own current-pass planted location.
+  let root = L.cellAt(2)
+  let observed = TreeCell(x: root.x, y: L.toInt(3).int, z: root.z)
+  L.pushbool(L.toBool(4) and samePassGrowth(L.readHistory(4), observed))
+  1
+
+proc luaReplantRoots(L: PState): cint {.cdecl.} =
+  ## Return only the roots used by this species' real replanting skill.
+  L.pushRecord(replantRoots(L.toString(1), L.plantingRoots(2)))
+  1
+
+proc luaUnsettledPlantingState(L: PState): cint {.cdecl.} =
+  ## Select the durable state from an observed failed attempt.
+  L.pushstring(unsettledPlantingState(L.toBool(1)))
   1
 
 proc luaEditPlantingHistory(L: PState): cint {.cdecl.} =
@@ -191,6 +219,9 @@ proc registerPlanting*(L: PState) =
   L.register("nativeTreeRootSoil", luaRootSoil)
   L.register("nativePlantingWork", luaPlantingWork)
   L.register("nativePlantingHistoryRoom", luaPlantingHistoryRoom)
+  L.register("nativeSamePassGrowth", luaSamePassGrowth)
+  L.register("nativeReplantRoots", luaReplantRoots)
+  L.register("nativeUnsettledPlantingState", luaUnsettledPlantingState)
   L.register("nativeEditPlantingHistory", luaEditPlantingHistory)
   L.register("nativePlantingAttempt", luaPlantingAttempt)
   L.register("nativePlantingRetry", luaPlantingRetry)

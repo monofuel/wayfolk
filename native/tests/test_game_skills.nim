@@ -244,6 +244,17 @@ local count, item = nativePlantingNeed({x=9,y=64,z=9,species='dark_oak',cells=ro
 assert(count==4 and item=='dark_oak_sapling')
 count, item = nativePlantingNeed({x=9,y=64,z=9,species='spruce',cells=roots})
 assert(count==1 and item=='spruce_sapling')
+assert(#nativeReplantRoots('dark_oak',roots)==4 and #nativeReplantRoots('spruce',roots)==1)
+assert((function()
+  local stump={x=1,y=64,z=2}
+  local moved={x=3,y=65,z=4}
+  local history={{x=1,y=64,z=2,state='replaced',pass='today',to=moved}}
+  assert(nativeSamePassGrowth(history,moved,65,'today'))
+  assert(not nativeSamePassGrowth(history,stump,64,'today'))
+  assert(not nativeSamePassGrowth(history,moved,65,'later'))
+  history[1].to=nil
+  return nativeSamePassGrowth(history,stump,64,'today')
+end)())
 local observed = {}
 for index, root in ipairs(roots) do
   for y=64,64+index do observed[root.x..','..y..','..root.z]='spruce_log' end

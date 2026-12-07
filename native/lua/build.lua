@@ -3591,12 +3591,8 @@ function forestry.inspect(x, y, z, pass)
   for _, c in ipairs(tree.cells) do
     coroutine.yield()
     if protectedCell(c.x, c.z) then return nil, "tree is inside a protected building, road, farm or crop buffer" end
-    for _, r in ipairs(forestry.records()) do
-      local at = r.state == "replaced" and r.to or r
-      if pass and r.pass == pass and (r.state == "planted" or r.state == "replaced") and
-          at.x == c.x and at.y == tree.y and at.z == c.z then
-        return nil, "tree grew from a sapling planted on this pass", true
-      end
+    if nativeSamePassGrowth(forestry.records(),c,tree.y,pass) then
+      return nil, "tree grew from a sapling planted on this pass", true
     end
   end
   coroutine.yield()
@@ -3651,7 +3647,7 @@ end
 -- other species regrow from one corner. Safe stumps without a sapling
 -- become owed; stumps the world occupies become blocked.
 function forestry.replant(tree, pass)
-  local cells = tree.species == "dark_oak" and tree.cells or {tree.cells[1]}
+  local cells = nativeReplantRoots(tree.species,tree.cells)
   local planted, reason = 0, nil
   for _, cell in ipairs(cells) do
     local ok, why, retry, fresh = plantSapling(cell, tree.species, pass)
@@ -3662,7 +3658,7 @@ function forestry.replant(tree, pass)
       jobs.checkpoint({phase = "replanting a tree", x = cell.x, z = cell.z})
     else
       reason = why
-      forestry.remember(cell, tree.species, pass, retry and "owed" or "blocked", why, nil, {felled = tree.felled or tick})
+      forestry.remember(cell, tree.species, pass, nativeUnsettledPlantingState(retry), why, nil, {felled = tree.felled or tick})
     end
   end
   return planted == #cells, reason
