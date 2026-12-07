@@ -1,29 +1,33 @@
 local function planSugarCane(wanted)
   local existing=memory.get("sugar_cane_patch")
   if existing and not wanted then return existing end
-  local seen={}
-  local complete=true
-  for _,probe in ipairs(nativeCaneShoreProbes()) do
-    local rows,finished=findBlockBatch(probe.block,probe.radius,probe.limit)
-    seen[probe.block]=rows
-    complete=complete and finished==true
-  end
   local occupied=settlement.roadOccupied(settlement.get())
   local plan
-  for _,shore in ipairs(nativeCaneShores(seen.water or {},seen.frosted_ice or {})) do
-    local observations={}
-    for _,cell in ipairs(shore.roots) do
-      local x,y,z=cell.x,cell.y,cell.z
-      cell.protected=occupied[x..","..z] or settlement.roadProtected(x,z)
-      local view=not cell.protected and inspectBlock(x,y,z)
-      cell.supported=view and view.caneRootSupported==true
-      observations[#observations+1]=cell
-    end
-    local enough
-    plan,enough=nativeAddCaneShore(plan,shore.water,observations,wanted)
-    if enough then return plan end
+  local observed,complete=false,true
+  for _,probe in ipairs(nativeCaneShoreProbes()) do
+    local cursor,seen=nil,{}
+    repeat
+      local rows=findBlocks(probe.block,probe.radius,cursor)
+      if not rows then complete=false;break end
+      local page=nativeCaneShorePage(rows,seen)
+      observed,complete=true,complete and page.complete
+      for _,shore in ipairs(page.shores) do
+        local observations={}
+        for _,cell in ipairs(shore.roots) do
+          local x,y,z=cell.x,cell.y,cell.z
+          cell.protected=occupied[x..","..z] or settlement.roadProtected(x,z)
+          local view=not cell.protected and inspectBlock(x,y,z)
+          cell.supported=view and view.caneRootSupported==true
+          observations[#observations+1]=cell
+        end
+        local enough
+        plan,enough=nativeAddCaneShore(plan,shore.water,observations,wanted)
+        if enough then return plan end
+      end
+      cursor=not page.done and page.after
+    until not cursor
   end
-  return nil,nativeCaneShoreBlocker(next(seen)~=nil,complete)
+  return nil,nativeCaneShoreBlocker(observed,complete)
 end
 
 local function confirmCaneRoot(cell,persist)

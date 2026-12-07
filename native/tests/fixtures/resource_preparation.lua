@@ -227,7 +227,7 @@ assert(held.missing==2 and held.keepStored==0)
 local stored = nativePlantingSupply(0,2,2)
 assert(stored.missing==4 and stored.keepStored==2)
 assert(nativePlantingSupply(4,2,2).missing==0)
-local shores=nativeCaneShores({{x=0,y=63,z=0}},{{x=2,y=63,z=0},{x=0,y=63,z=0}})
+local shores=nativeCaneShorePage({{x=0,y=63,z=0},{x=2,y=63,z=0},{x=0,y=63,z=0},truncated=true},{}).shores
 assert(#shores==2 and #shores[1].roots==4 and #shores[2].roots==3)
 assert(shores[1].roots[1].x==1 and shores[1].roots[1].y==64 and shores[2].water.x==2)
 local caneRead=nativeCaneSupplyRead({{observed='sugar_cane',before=3},{observed='air'}},true,2)

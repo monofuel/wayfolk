@@ -1,7 +1,7 @@
 ## Bind cane placement planning to observed Minecraft facts.
 
 import
-  std/options,
+  std/[options, sets],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
   ../structure_skills/[building, lua_plan],
@@ -19,8 +19,17 @@ proc caneCells(L: PState, arg: cint): seq[CaneCell] =
     inc index
   L.pop()
 
-proc luaCaneShores(L: PState): cint {.cdecl.} =
-  L.pushRecord(caneShores(L.caneCells(1), L.caneCells(2)))
+proc luaCaneShorePage(L: PState): cint {.cdecl.} =
+  ## Decode this page and retain its actual visited coordinates for the next one.
+  let cells = L.caneCells(1)
+  var seen: HashSet[CaneCell]
+  for cell in cells:
+    if L.boolField(2, cell.caneShoreKey().cstring): seen.incl cell
+  let page = caneShorePage(cells, seen, not L.provenFalse(1, "complete"), L.boolField(1, "truncated"))
+  for cell in seen:
+    L.pushbool(true)
+    L.setfield(2, cell.caneShoreKey().cstring)
+  L.pushRecord(page)
   1
 
 proc luaCaneShoreProbes(L: PState): cint {.cdecl.} =
@@ -158,7 +167,7 @@ proc luaCaneBalance(L: PState): cint {.cdecl.} =
   1
 
 proc registerCane*(L: PState) =
-  L.register("nativeCaneShores", luaCaneShores)
+  L.register("nativeCaneShorePage", luaCaneShorePage)
   L.register("nativeCaneShoreProbes", luaCaneShoreProbes)
   L.register("nativeCaneShoreBlocker", luaCaneShoreBlocker)
   L.register("nativeCaneNeighbors", luaCaneNeighbors)

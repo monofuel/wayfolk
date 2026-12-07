@@ -22,22 +22,31 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_ordinary_cane_planting")
 @PrefixGameTestTemplate(false)
 public final class OrdinaryCanePlantingTests {
+    private enum Shore { NEAR, DRAINED, FAR, PAGED }
+
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void plantsTwoFromLoadedUnlabeledStock(GameTestHelper h) {
-        exercisePlanting(h, false, false);
+        exercisePlanting(h, Shore.NEAR);
     }
 
     @GameTest(templateNamespace = "wayfolk_cane_support_change", template = "empty64x16", timeoutTicks = 6000)
     public static void losingWaterKeepsTheOriginalCaneRequestAndReportsTheCause(GameTestHelper h) {
-        exercisePlanting(h, true, false);
+        exercisePlanting(h, Shore.DRAINED);
     }
 
     @GameTest(templateNamespace = "wayfolk_loaded_cane_shore", template = "empty64x16", timeoutTicks = 6000)
     public static void plantsTheOriginalTwoAtAGenuinelyLoadedFarShore(GameTestHelper h) {
-        exercisePlanting(h, false, true);
+        exercisePlanting(h, Shore.FAR);
     }
 
-    private static void exercisePlanting(GameTestHelper h, boolean removeWater, boolean farWater) {
+    @GameTest(templateNamespace = "wayfolk_cane_shore_pages", template = "empty64x16", timeoutTicks = 6000)
+    public static void plantsBeyondTheNearerStoneLinedPond(GameTestHelper h) {
+        exercisePlanting(h, Shore.PAGED);
+    }
+
+    private static void exercisePlanting(GameTestHelper h, Shore shore) {
+        boolean removeWater = shore == Shore.DRAINED;
+        boolean farWater = shore == Shore.FAR || shore == Shore.PAGED;
         boolean realModel = !removeWater && !farWater && "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
         boolean swapCane = !realModel && !removeWater;
         if (realModel) h.onEachTick(() -> java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L));
@@ -55,6 +64,13 @@ public final class OrdinaryCanePlantingTests {
         h.setBlock(water.south(), Blocks.GRASS_BLOCK);
         h.setBlock(water.north(), Blocks.DIRT);
         h.setBlock(water.west(), Blocks.STONE);
+        if (shore == Shore.PAGED) {
+            for (int x = 4; x <= 16; x++) for (int z = 0; z <= 7; z++) {
+                boolean bank = x == 4 || x == 16 || z == 0 || z == 7;
+                h.setBlock(x, -1, z, Blocks.STONE);
+                h.setBlock(x, 0, z, bank ? Blocks.STONE : Blocks.WATER);
+            }
+        }
         var source = new BlockPos(32, 1, 6);
         h.setBlock(source, Blocks.CHEST);
         var supplies = (Container) h.getBlockEntity(source);
@@ -204,6 +220,12 @@ public final class OrdinaryCanePlantingTests {
             h.assertBlockPresent(Blocks.DIRT, water.north());
             h.assertBlockPresent(Blocks.AIR, water.north().above());
             h.assertBlockPresent(Blocks.AIR, dry.above());
+            if (shore == Shore.PAGED) {
+                for (int x = 5; x <= 15; x++) for (int z = 1; z <= 6; z++) {
+                    h.assertBlockPresent(Blocks.WATER, new BlockPos(x, 0, z));
+                    h.assertBlockPresent(Blocks.AIR, new BlockPos(x, 1, z));
+                }
+            }
             h.assertTrue(ItemStack.matches(supplies.getItem(0), namedCane)
                 && supplies.getItem(1).is(Items.SUGAR_CANE) && supplies.getItem(1).getCount() == 1
                 && WayfolkTests.count(name, Items.SUGAR_CANE) == (swapCane ? 2 : 0)

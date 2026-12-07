@@ -32,7 +32,12 @@ type
 
   CaneShoreProbe* = object
     `block`*: string
-    radius*, limit*: int
+    radius*: int
+
+  CaneShorePage* = object
+    shores*: seq[CaneShore]
+    after*: Option[string]
+    done*, complete*: bool
 
   CanePlantPlan* = object
     cells*: seq[CaneCell]
@@ -94,8 +99,7 @@ proc caneNeighbors*(root: CaneCell): array[4, CaneCell] =
 
 proc caneShoreProbes*(): seq[CaneShoreProbe] =
   ## Discover suitable shore material from the actual loaded area, nearest observations first.
-  @[CaneShoreProbe(`block`: "water", radius: 0, limit: 64),
-    CaneShoreProbe(`block`: "frosted_ice", radius: 0, limit: 64)]
+  @[CaneShoreProbe(`block`: "water", radius: 0), CaneShoreProbe(`block`: "frosted_ice", radius: 0)]
 
 proc caneShoreBlocker*(observed, complete: bool): string =
   ## Distinguish an unavailable observation from a shore whose surveyed roots were insufficient.
@@ -103,16 +107,34 @@ proc caneShoreBlocker*(observed, complete: bool): string =
   if not complete: return "I couldn't find enough room along the water I could check"
   "cannot find enough plantable root cells beside observed water"
 
-proc caneShores*(water, frostedIce: openArray[CaneCell]): seq[CaneShore] =
+proc caneShores(water: openArray[CaneCell]): seq[CaneShore] =
   ## Survey each possible root once, retaining the actual observed adjacent water or ice.
   var seen: HashSet[CaneCell]
-  for edge in @water & @frostedIce:
+  for edge in water:
     var shore = CaneShore(water: edge)
     for cell in caneNeighbors(CaneCell(x: edge.x, y: edge.y + 1, z: edge.z)):
       if cell in seen: continue
       seen.incl cell
       shore.roots.add cell
     if shore.roots.len > 0: result.add shore
+
+proc caneShoreKey*(cell: CaneCell): string =
+  ## Address the same block as the rotating loaded-block query.
+  $cell.x & "," & $cell.y & "," & $cell.z
+
+proc caneShorePage*(blocks: openArray[CaneCell], seen: var HashSet[CaneCell],
+    covered, truncated: bool): CaneShorePage =
+  ## Stop on an actual wrapped coordinate while preserving the host's coverage.
+  result.complete = covered
+  result.done = not truncated or blocks.len == 0
+  var fresh: seq[CaneCell]
+  for cell in blocks:
+    if seen.containsOrIncl(cell):
+      result.done = true
+      break
+    fresh.add cell
+    result.after = some(cell.caneShoreKey())
+  result.shores = caneShores(fresh)
 
 proc caneSupplyRead*(observations: openArray[CaneRootRead]; exact: bool; ordinary: int): CaneSupplyRead =
   ## Reconcile completed roots in their saved order before requesting more inventory.
@@ -139,9 +161,10 @@ proc addCaneShore*(plan: var CanePlantPlan, water: CaneCell, observations: openA
     wanted: int): bool =
   ## Keep actual supported roots and the first contributing shoreline together.
   let roots = availableCaneSites(observations)
-  if roots.len > 0:
+  for root in roots:
+    if root in plan.cells: continue
     if plan.water.isNone: plan.water = some(water)
-    plan.cells.add roots
+    plan.cells.add root
   plan.cells.len >= wanted
 
 proc canePlannedCount*(available: int, requested: Option[int]): CanePlannedCount =
