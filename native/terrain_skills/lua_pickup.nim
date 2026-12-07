@@ -1,7 +1,7 @@
 ## Project actual item entities and actor position into the shared pickup skill.
 
 import
-  std/options,
+  std/[options, sets],
   ../[lua53, lua_fields, terrain_skills],
   pickup
 
@@ -29,8 +29,16 @@ proc luaPickupApproach(L: PState): cint {.cdecl.} =
     L.pop()
     inc index
   L.pop()
-  L.pushRecord(pickupApproach(drops, actor, L.boolField(2, "onGround"), L.toNumber(3), source))
-  1
+  var unreachable: HashSet[string]
+  if L.kind(6) == TTABLE:
+    L.pushnil()
+    while L.next(6) != 0:
+      if L.toBool(-1): unreachable.incl L.toString(-2)
+      L.pop()
+  let selection = pickupApproach(drops, actor, L.boolField(2, "onGround"), L.toNumber(3), source, unreachable)
+  L.pushRecord(selection.approach)
+  L.pushbool(selection.observed)
+  2
 
 proc registerPickup*(L: PState) =
   ## Share item selection and reach decisions across the companion and client.

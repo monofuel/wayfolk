@@ -200,6 +200,11 @@ do
   assert(nativePickupApproach(drops,actor,6,{oak_log=true}).mode=='approachLedge')
   local lower=nativePickupApproach(drops,actor,2,{oak_log=true},{x=10,z=.5})
   assert(lower.mode=='checkLowerGround' and lower.dx==9 and lower.dy==-2 and lower.dz==-1)
+  local other,seen=nativePickupApproach(drops,actor,10,{oak_log=true},nil,{[ledge.cellKey]=true})
+  assert(other.cellKey==lower.cellKey and seen)
+  local blocked,stillThere=nativePickupApproach(drops,actor,10,{oak_log=true},nil,
+    {[ledge.cellKey]=true,[lower.cellKey]=true})
+  assert(not blocked and stillThere)
   assert(nativePickupApproach(drops,actor,2,{bread=true})==nil)
 end
 do

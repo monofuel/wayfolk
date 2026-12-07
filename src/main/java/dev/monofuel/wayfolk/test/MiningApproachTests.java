@@ -12,15 +12,67 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.Container;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
 @GameTestHolder("wayfolk_mining_approach")
 @PrefixGameTestTemplate(false)
 public class MiningApproachTests {
+    @GameTest(templateNamespace = "wayfolk_drop_pickup", template = "empty16", timeoutTicks = 560)
+    public static void collectsReachableLogsWhenTheNearestDropIsSealed(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var center = new BlockPos(6, 1, 8);
+        for (int x = 5; x <= 7; x++) for (int z = 7; z <= 9; z++) for (int y = 1; y <= 4; y++) {
+            if (x != 6 || z != 8 || y == 4) h.setBlock(x, y, z, Blocks.STONE);
+        }
+        var enclosed = fixtureLogDrop(h, 6.5, 8.5, 2);
+        var reachable = fixtureLogDrop(h, 10.125, 4.55, 2);
+        var outside = fixtureLogDrop(h, 14.5, 14.5, 1);
+        var source = h.absolutePos(center);
+        var name = WayfolkTests.spawn(h, new BlockPos(2, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            jobs.register('fixture_pickup',function()
+              local finished=collectDrops(7,200,{oak_log=true},{x=%d+.5,z=%d+.5})
+              memory.set('fixture_pickup_result',finished and 'complete' or 'incomplete')
+              return finished
+            end)
+            function update()
+              if not tasks.current() and not memory.get('fixture_pickup_result') then jobs.start('fixture_pickup') end
+              tasks.step()
+            end
+            """.formatted(source.getX(), source.getZ()));
+        h.onEachTick(() -> {
+            var result = WayfolkTests.lua(name, "return memory.get('fixture_pickup_result')");
+            if (!result.equals("complete") && !result.equals("incomplete")) return;
+            var logs = WayfolkTests.count(name, Items.OAK_LOG);
+            org.slf4j.LoggerFactory.getLogger(MiningApproachTests.class).info(
+                "pickup fixture native={} result={} carried={} sealed={} reachable={} distant={}",
+                ReloadCoordinator.status().get("buildId").getAsString(), result, logs,
+                enclosed.isAlive(), reachable.isAlive(), outside.isAlive());
+            h.assertTrue(!reachable.isAlive() && logs == 2,
+                "the sealed drop prevented collection of the reachable logs, carried=" + logs);
+            h.assertTrue(result.equals("incomplete") && enclosed.isAlive() && enclosed.getItem().getCount() == 2
+                && outside.isAlive() && outside.getItem().getCount() == 1,
+                "pickup claimed completion or moved the sealed or distant logs");
+            h.assertBlockPresent(Blocks.STONE, center.west());
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
+    private static ItemEntity fixtureLogDrop(GameTestHelper h, double x, double z, int count) {
+        var point = h.absoluteVec(new Vec3(x, 1, z));
+        var drop = new ItemEntity(h.getLevel(), point.x, point.y, point.z, new ItemStack(Items.OAK_LOG, count));
+        drop.setDeltaMovement(Vec3.ZERO);
+        drop.setNoGravity(true);
+        h.getLevel().addFreshEntity(drop);
+        return drop;
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 600, batch = "local_walking_recovery")
     public static void localRecoveryWalksAroundAWallAndUpToSnow(GameTestHelper h) {
         WayfolkTests.floor(h);
