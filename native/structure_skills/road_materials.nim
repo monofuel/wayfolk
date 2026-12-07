@@ -117,13 +117,26 @@ proc roadGroundTool*(blockName: string): string =
   else:
     "pickaxe"
 
+proc roadRaisedMaterial(surface: string): string =
+  ## Recover the original raised boardwalk material from the retained road surface.
+  if surface.endsWith("_slab"): surface[0..^6] & "_planks" else: surface
+
 proc roadRecession*(slab, above, floor: string, raised: bool): RoadRecession =
   ## Identify the original raised plank, finished surface, and required floor tool.
-  let old = if slab.endsWith("_slab"): slab[0..^6] & "_planks" else: slab
+  let old = roadRaisedMaterial(slab)
   if raised and above == old: result.raisedMaterial = old
   result.finished = floor == slab and above.roadClearance and above != "snow"
   result.blocked = not above.roadClearance and result.raisedMaterial == ""
   if floor != slab and floor notin ["", "snow"]: result.tool = floor.roadGroundTool()
+
+proc roadRaisedReceipt*(surface, original, observed: string): RoadFloorReceipt =
+  ## Continue after the actual cut, or retry only the expected old road plank.
+  if not surface.endsWith("_slab") or observed == "": return roadFloorUncertain
+  let plank = roadRaisedMaterial(surface)
+  if original != "" and original != plank: return roadFloorUncertain
+  if observed == "air": return roadFloorComplete
+  if observed == plank: return roadFloorUnchanged
+  roadFloorChanged
 
 proc roadFlattenStep*(floor, cover: string): RoadFlattenStep =
   ## Only observed path soil and replaceable cover permit flattening or clearing.

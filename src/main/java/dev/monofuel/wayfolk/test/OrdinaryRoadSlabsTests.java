@@ -26,7 +26,8 @@ public final class OrdinaryRoadSlabsTests {
     private enum InterruptedEdit {
         NONE(""), HALF_STEP("complete road half-step"), FLOOR_OPENING("replace road ground"),
         FLOOR_REPLACED("replace road ground"), REFILL("restore excavated surface"),
-        PATH_SOIL("flattening road soil"), PATH_REPLACED("flattening road soil");
+        PATH_SOIL("flattening road soil"), PATH_REPLACED("flattening road soil"),
+        RAISED_REMOVAL("remove raised road"), RAISED_REPLACED("remove raised road");
 
         final String pendingKind;
 
@@ -80,6 +81,18 @@ public final class OrdinaryRoadSlabsTests {
         verifyRoad(h, false, false, false, InterruptedEdit.PATH_REPLACED);
     }
 
+    @GameTest(templateNamespace = "wayfolk_raised_road_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "raised_road_interrupted_removal")
+    public static void completesTheSameRoadAfterRemovingTheRaisedPlank(GameTestHelper h) {
+        verifyRoad(h, false, false, false, InterruptedEdit.RAISED_REMOVAL);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_raised_road_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "raised_road_replaced_plank")
+    public static void preservesADifferentBlockAboveTheInterruptedRoad(GameTestHelper h) {
+        verifyRoad(h, false, false, false, InterruptedEdit.RAISED_REPLACED);
+    }
+
     static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh) {
         verifyRoad(h, craft, fresh, false);
     }
@@ -91,6 +104,7 @@ public final class OrdinaryRoadSlabsTests {
     private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep,
                                    InterruptedEdit interruptedEdit) {
         boolean dirtPath = interruptedEdit == InterruptedEdit.PATH_SOIL || interruptedEdit == InterruptedEdit.PATH_REPLACED;
+        boolean raised = interruptedEdit == InterruptedEdit.RAISED_REMOVAL || interruptedEdit == InterruptedEdit.RAISED_REPLACED;
         String material = dirtPath ? "dirt_path" : "oak_slab";
         WayfolkTests.floor(h);
         for (int x = 2; x <= 12; x++) for (int z = 4; z <= 9; z++) {
@@ -104,6 +118,7 @@ public final class OrdinaryRoadSlabsTests {
         }
         if (!fresh && !dirtPath) h.setBlock(7, 0, 6, Blocks.OAK_SLAB.defaultBlockState()
             .setValue(SlabBlock.TYPE, halfStep ? SlabType.BOTTOM : SlabType.DOUBLE));
+        if (raised) h.setBlock(3, 1, 6, Blocks.OAK_PLANKS);
         var source = new BlockPos(32, 1, 6);
         h.setBlock(source, Blocks.CHEST);
         var supplied = (Container) h.getBlockEntity(source);
@@ -226,6 +241,18 @@ public final class OrdinaryRoadSlabsTests {
               end
             end
             """;
+        if (raised) policy += """
+            local actual=mineAt
+            mineAt=function(x,y,z,...)
+              local removed,why=actual(x,y,z,...)
+              local job=memory.get('__job')
+              local pending=job and job.pending
+              if removed and pending and pending.kind=='remove raised road' and not memory.get('fixture_lost_road_edit') then
+                pauseAfterEdit(job)
+              end
+              return removed,why
+            end
+            """;
         String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 6), policy);
         var folk = Folks.get(name);
         var namedCarried = new ItemStack(Items.OAK_SLAB, 2);
@@ -233,6 +260,7 @@ public final class OrdinaryRoadSlabsTests {
         folk.getInventory().setItem(0, namedCarried.copy());
         folk.getInventory().setItem(1, new ItemStack(Items.OAK_SLAB, 2));
         folk.getInventory().setItem(2, new ItemStack(Items.STONE_SHOVEL));
+        if (raised) folk.getInventory().setItem(3, new ItemStack(Items.STONE_AXE));
         int[] swappedSlot = {-1};
         if (swapSlabs) h.onEachTick(() -> {
             var inventory = folk.getInventory();
@@ -260,14 +288,14 @@ public final class OrdinaryRoadSlabsTests {
                 v.buildings.home={id='home',purpose='home',state='existing',entrance=%s,footprint=%s}
                 v.buildings.workshop={id='workshop',purpose='Workshop',state='existing',entrance=%s,footprint=%s}
                 if not %s then v.roads.fixture={id='fixture',destination='workshop',source=%s,target=%s,block='%s',
-                  surface='%s',route='%s',shoulder='%s',retained='',offset={x=1,z=1},recessed=true,
+                  surface='%s',route='%s',shoulder='%s',retained='',offset={x=1,z=1},recessed=true,raised=%s,
                   widthPlan=2,stepsPlanned=true,steps=%s,endpointPaved=true,levelled=true,networkRouting=2} end
                 memory.set('settlement',v)
                 memory.set('requests',{{id=1,kind='craft',actor='other',recipient='other',status='blocked',
                   retryAt=tick+90000,outputs={{item='oak_slab',count=6,delivered=0}}}})
                 memory.set('request_sequence',1)
                 """.formatted(point(h, 2, 1, 6), fixtureFootprint(h, 0, 1), point(h, 7, 1, 6), fixtureFootprint(h, 8, 12),
-                    fresh, point(h, 2, 1, 6), point(h, 7, 1, 6), material, dirtPath ? "dirt_path" : "boardwalk", road, shoulder,
+                    fresh, point(h, 2, 1, 6), point(h, 7, 1, 6), material, dirtPath ? "dirt_path" : "boardwalk", road, shoulder, raised,
                     dirtPath ? "{}" : "{['%d,%d,%d']=true}".formatted(endpoint.getX(), endpoint.getY(), endpoint.getZ())));
             server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "tell " + name + " Please finish the road to the Workshop.");
         });
@@ -287,6 +315,9 @@ public final class OrdinaryRoadSlabsTests {
                     }
                     if (interruptedEdit == InterruptedEdit.PATH_REPLACED) {
                         h.setBlock(3, 0, 6, Blocks.PODZOL);
+                    }
+                    if (interruptedEdit == InterruptedEdit.RAISED_REPLACED) {
+                        h.setBlock(3, 1, 6, Blocks.SPRUCE_PLANKS);
                     }
                     WayfolkTests.lua(name, "memory.set('fixture_resume_road_edit',true)");
                     released[0]=true;
@@ -308,6 +339,11 @@ public final class OrdinaryRoadSlabsTests {
                             local x,y,z=job.pending.x,job.pending.y,job.pending.z
                             return job.excavations[x..','..y..','..z].replacement=='oak_slab'
                             """)), "the original open-and-refill plan lost its owned excavation before reload");
+                    } else if (raised) {
+                        h.assertBlockPresent(Blocks.AIR, new BlockPos(3, 1, 6));
+                        h.assertBlockPresent(Blocks.DIRT, new BlockPos(3, 0, 6));
+                        h.assertTrue(folk.getInventory().getItem(3).getDamageValue() == 1,
+                            "the old plank was not removed by exactly one axe use");
                     } else if (dirtPath) {
                         h.assertBlockPresent(Blocks.DIRT_PATH, new BlockPos(3, 0, 6));
                         h.assertTrue(folk.getInventory().getItem(2).getDamageValue() == 1,
@@ -333,13 +369,20 @@ public final class OrdinaryRoadSlabsTests {
         });
         h.succeedWhen(() -> {
             String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
-            if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED || interruptedEdit == InterruptedEdit.PATH_REPLACED) {
+            if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED || interruptedEdit == InterruptedEdit.PATH_REPLACED
+                || interruptedEdit == InterruptedEdit.RAISED_REPLACED) {
                 h.assertTrue(released[0] && state.equals("blocked"), "the original road did not report the changed floor");
                 h.assertTrue(WayfolkTests.lua(name, "return memory.get('requests')[2].error")
                     .contains("the road floor changed; preserving the new block"), "the original road reported the wrong blocker");
-                h.assertBlockPresent(dirtPath ? Blocks.PODZOL : Blocks.POLISHED_ANDESITE, new BlockPos(3, 0, 6));
+                BlockPos replaced = new BlockPos(3, raised ? 1 : 0, 6);
+                h.assertBlockPresent(raised ? Blocks.SPRUCE_PLANKS : dirtPath ? Blocks.PODZOL : Blocks.POLISHED_ANDESITE, replaced);
                 if (dirtPath) h.assertTrue(folk.getInventory().getItem(2).getDamageValue() == 1,
                     "another shovel use changed the replacement soil");
+                if (raised) {
+                    h.assertTrue(folk.getInventory().getItem(3).getDamageValue() == 1,
+                        "another axe use changed the replacement plank");
+                    h.assertBlockPresent(Blocks.DIRT, new BlockPos(3, 0, 6));
+                }
                 h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 22
                     && ItemStack.matches(supplied.getItem(0), namedSource)
                     && ItemStack.matches(folk.getInventory().getItem(0), namedCarried),
@@ -349,7 +392,8 @@ public final class OrdinaryRoadSlabsTests {
                     + "return #r==2 and r[1].outputs[1].count==6 and r[1].outputs[1].delivered==0"
                     + " and r[2].actor=='" + owner.getUUID() + "' and r[2].recipient=='" + owner.getUUID()
                     + "' and r[2].destination=='workshop' and (not job or not job.pending)"
-                    + " and road.floorConflict.original=='dirt' and road.floorConflict.material=='" + material + "'")),
+                    + " and road.floorConflict.original=='" + (raised ? "oak_planks" : "dirt")
+                    + "' and road.floorConflict.material=='" + material + "'")),
                     "the blocked work lost its original owner, destination, reserve or floor conflict");
                 server.getPlayerList().remove(owner);
                 WayfolkTests.despawn(h, name);
@@ -405,6 +449,13 @@ public final class OrdinaryRoadSlabsTests {
                     + supplied.getItem(1).getCount() + ", carried slabs=" + WayfolkTests.count(name, Items.OAK_SLAB)
                     + ", swapped slot=" + swappedSlot[0]
                     + ", named source retained=" + ItemStack.matches(supplied.getItem(0), namedSource));
+            if (raised) {
+                h.assertBlockPresent(Blocks.AIR, new BlockPos(3, 1, 6));
+                h.assertTrue(folk.getInventory().getItem(3).getDamageValue() == 1,
+                    "the recovered road cut the raised material twice");
+                h.assertTrue(WayfolkTests.count(name, Items.OAK_PLANKS) == 1,
+                    "the cut's one ordinary plank did not reach the bot's inventory");
+            }
             if (craft) h.assertTrue(ItemStack.matches(supplied.getItem(2), namedLogs)
                 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2,
                 "the physical log-to-plank-and-slab conversion lost its material remainder");

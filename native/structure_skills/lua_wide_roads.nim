@@ -91,9 +91,12 @@ proc recordedRoad(L: PState, value: cint, includeRetained = true): seq[SavedRoad
   L.pop()
 
 proc luaRoadFloorMatches(L: PState): cint {.cdecl.} =
+  ## Bind a floor edit or its raised plank to one recorded road tile.
   let (x, y, z) = (L.intField(2, "x"), L.intField(2, "y"), L.intField(2, "z"))
-  L.pushbool(x.isSome and y.isSome and z.isSome and
-    roadFloorMatches(L.recordedRoad(1), (x.get(), y.get(), z.get()), L.textField(2, "material")))
+  let removingRaised = L.textField(2, "kind") == "remove raised road"
+  let height = if removingRaised: 1 else: 0
+  L.pushbool(x.isSome and y.isSome and z.isSome and (not removingRaised or L.boolField(1, "raised")) and
+    roadFloorMatches(L.recordedRoad(1), (x.get(), y.get() - height, z.get()), L.textField(2, "material")))
   1
 
 proc roadPointField(L: PState, index: cint, name: cstring): Option[RouteCell] =

@@ -2661,6 +2661,7 @@ local function observeRoadFloor(edit)
   local x,y,z=edit.x,edit.y,edit.z
   local seen,why=inspectBlock(x,y,z)
   if not seen then return nil,why end
+  if edit.kind=="remove raised road" then return nativeRoadRaisedReceipt(edit.material,edit.original,seen.block) end
   if edit.material=="dirt_path" then
     local above
     above,why=inspectBlock(x,y+1,z)
@@ -2684,8 +2685,9 @@ end
 
 function settlement.recoverRoadFloor(record)
   local pending=record.pending
-  if pending.kind=="flattening road soil" then pending.material="dirt_path" end
   local road=settlement.get().roads[(record.plan or {}).road]
+  if pending.kind=="flattening road soil" then pending.material="dirt_path"
+  elseif road and pending.kind=="remove raised road" and not pending.material then pending.material=road.block end
   if not road or not nativeRoadFloorMatches(road,pending) then
     return false,"the opening no longer matches the recorded road floor"
   end
@@ -2742,10 +2744,17 @@ local function recessRoadTile(site,node,road)
     if not slot then return false,"need an axe to recover the raised road" end
     selectSlot(slot)
     waitTicks(2)
-    jobs.intent({kind="remove raised road",x=node.x,y=node.y+1,z=node.z})
-    local removed=mineAt(node.x,node.y+1,node.z,200,old)
+    local pending={kind="remove raised road",x=node.x,y=node.y+1,z=node.z,material=node.block,original=old}
+    jobs.intent(pending)
+    mineAt(node.x,node.y+1,node.z,200,old)
+    local receipt,why=observeRoadFloor(pending)
+    if not receipt or receipt=="roadFloorUncertain" then return false,why or "the raised road cut is unavailable" end
+    if receipt=="roadFloorChanged" then
+      rememberRoadFloorChange(road,pending)
+      return false,"the raised road changed; preserving the new block"
+    end
     jobs.intent(nil)
-    if not removed then return false,"cannot remove the recorded raised road tile" end
+    if receipt~="roadFloorComplete" then return false,"cannot remove the recorded raised road tile" end
     above="air"
   elseif above=="snow" then
     if not mineAt(node.x,node.y+1,node.z,100,"snow") then return false,"cannot clear target road snow" end

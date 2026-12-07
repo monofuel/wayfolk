@@ -160,6 +160,8 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
   job.pending={kind='flattening road soil',x=1,y=2,z=3}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
+  job.pending={kind='remove raised road',x=1,y=3,z=3}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
   job.pending={kind='restore excavated surface'}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverExcavationRefill')
 end
@@ -189,6 +191,17 @@ do
   assert(nativeRoadSoilReceipt('dirt','air','dirt','grass')=='roadFloorChanged')
   assert(nativeRoadSoilReceipt('dirt','air','dirt',nil)=='roadFloorUncertain')
   assert(nativeRoadSoilReceipt(nil,nil,'dirt_path','air')=='roadFloorComplete')
+  local raised={kind='remove raised road',x=1,y=3,z=3,material='oak_slab'}
+  assert(not nativeRoadFloorMatches(road,raised))
+  road.raised=true
+  assert(nativeRoadFloorMatches(road,raised))
+  raised.y=2
+  assert(not nativeRoadFloorMatches(road,raised))
+  assert(nativeRoadRaisedReceipt('oak_slab','oak_planks','air')=='roadFloorComplete')
+  assert(nativeRoadRaisedReceipt('oak_slab','oak_planks','oak_planks')=='roadFloorUnchanged')
+  assert(nativeRoadRaisedReceipt('oak_slab','oak_planks','spruce_planks')=='roadFloorChanged')
+  assert(nativeRoadRaisedReceipt('oak_slab','spruce_planks','air')=='roadFloorUncertain')
+  assert(nativeRoadRaisedReceipt('oak_slab',nil,'air')=='roadFloorComplete')
 end
 
 do

@@ -413,6 +413,11 @@ proc luaRoadSoilReceipt(L: PState): cint {.cdecl.} =
   L.pushRecord(roadSoilReceipt(L.toString(1), L.toString(2), L.toString(3), L.toString(4)))
   1
 
+proc luaRoadRaisedReceipt(L: PState): cint {.cdecl.} =
+  ## Reconcile the original raised plank against its actual current block.
+  L.pushRecord(roadRaisedReceipt(L.toString(1), L.toString(2), L.toString(3)))
+  1
+
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
   ## Test clearance against a single received block name.
   L.pushbool(roadClearance(L.toString(1)))
@@ -591,6 +596,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
   L.register("nativeRoadSoilReceipt", luaRoadSoilReceipt)
+  L.register("nativeRoadRaisedReceipt", luaRoadRaisedReceipt)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)

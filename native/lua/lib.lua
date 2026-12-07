@@ -439,7 +439,8 @@ function reload_validate()
   if pending and pending.kind=="complete road half-step" then
     assert(settlement and type(settlement.recoverHalfStep)=="function","the pending road half-step has no compatible handler")
   end
-  if pending and (pending.kind=="flattening road soil" or pending.kind=="replace road ground" and pending.original) then
+  if pending and (pending.kind=="flattening road soil" or pending.kind=="remove raised road" or
+      pending.kind=="replace road ground" and pending.original) then
     assert(settlement and type(settlement.recoverRoadFloor)=="function","the pending road opening has no compatible handler")
   end
   if pending and pending.kind=="restore excavated surface" then
