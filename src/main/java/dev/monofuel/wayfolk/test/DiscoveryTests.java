@@ -65,7 +65,7 @@ public final class DiscoveryTests {
 
     static void checkSight(GameTestHelper h, String name, Sites sites) {
         var folk = Folks.get(name);
-        h.assertTrue(folk.distanceTo(sites.cow) > 24 && folk.hasLineOfSight(sites.cow), "far cow is not visible");
+        h.assertTrue(folk.distanceTo(sites.cow) > 24 && folk.hasLineOfSight(sites.cow), "far cow is not visible from " + folk.blockPosition() + " to " + sites.cow.blockPosition());
         h.assertTrue(sites.villager.isAlive() && folk.distanceTo(sites.villager) > 24 && folk.hasLineOfSight(sites.villager),
             "far villager is not visible from " + folk.blockPosition() + " to " + sites.villager.blockPosition());
         h.assertTrue(!folk.hasLineOfSight(sites.hiddenCow) && !folk.hasLineOfSight(sites.hiddenVillager),

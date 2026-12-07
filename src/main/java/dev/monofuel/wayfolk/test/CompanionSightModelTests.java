@@ -2,6 +2,8 @@ package dev.monofuel.wayfolk.test;
 
 import java.util.List;
 import java.util.Locale;
+import dev.monofuel.wayfolk.Folks;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -26,6 +28,14 @@ public final class CompanionSightModelTests {
         var sites = DiscoveryTests.setUp(h, BOT);
         var inbox = new RemoteInboxTests.Witness();
         var player = RemoteInboxTests.human(server, "SightPlayer", inbox);
+        h.runAfterDelay(5, () -> {
+            var folk = Folks.get(BOT);
+            var viewpoint = Vec3.atBottomCenterOf(sites.start());
+            folk.teleportTo(h.getLevel(), viewpoint.x, viewpoint.y, viewpoint.z, 0, 0);
+            folk.setNoGravity(true);
+            String frozen = WayfolkTests.lua(BOT, "update=function() end; return true");
+            h.assertTrue("true".equals(frozen), "could not hold the test viewpoint: " + frozen);
+        });
         int[] stage = {0};
         long[] sentAt = {-1};
         h.onEachTick(() -> {
@@ -37,6 +47,8 @@ public final class CompanionSightModelTests {
             }
             if (sentAt[0] < 0) {
                 if (h.getTick() < 10) return;
+                h.assertTrue(Folks.get(BOT).distanceToSqr(Vec3.atBottomCenterOf(sites.start())) < .04,
+                    "companion left the test viewpoint");
                 DiscoveryTests.checkSight(h, BOT, sites);
                 inbox.lines.clear();
                 h.assertTrue(server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),
