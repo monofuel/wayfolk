@@ -721,22 +721,15 @@ function findBlocks(name, radius, after)
   return awaitQuery(query.findBlocks(name, radius or 16, after)) or nil
 end
 
--- Survey bounded pages; failure leaves the result unknown.
+-- Each page is a real observation. The native batch retains progress and coverage.
 function findBlockBatch(name,radius,limit)
-  limit=math.floor(math.max(0,math.min(64,limit or 16)))
-  local found,seen,after={},{},nil
-  for _=1,math.ceil(limit/16) do
-    local page=findBlocks(name,radius,after)
+  local batch=query.blockBatch(nil,limit)
+  while not batch.done do
+    local page=findBlocks(name,radius,batch.after)
     if not page then return nil end
-    for _,p in ipairs(page) do
-      local key=p.x..","..p.y..","..p.z
-      if seen[key] then return found end
-      seen[key]=true;found[#found+1]=p;after=key
-      if #found>=limit then return found end
-    end
-    if #page<16 then return found end
+    batch=query.blockBatch(batch,page)
   end
-  return found
+  return batch.rows,batch.complete
 end
 
 function countItem(pattern)

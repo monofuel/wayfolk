@@ -4,7 +4,7 @@ import
   std/[json, locks, options, strutils, tables],
   ../lua53,
   ../observations/queries,
-  ./[actors, block_interaction, exact_transfer_reply, query_answers, query_payloads, query_wire]
+  ./[actors, block_interaction, block_pages, exact_transfer_reply, query_answers, query_payloads, query_wire]
 
 export query_wire
 
@@ -209,6 +209,7 @@ proc registerQueries*(L: PState) =
   ## Expose the host's observed world and interaction callbacks to an actor.
   L.createtable(0, 4)
   L.setFn("findBlocks", luaFindBlocks)
+  L.setFn("blockBatch", luaBlockBatch)
   L.setFn("region", luaRegion)
   L.setFn("inspect", luaInspect)
   L.setFn("chestDestinations", luaChestDestinations)

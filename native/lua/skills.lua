@@ -1083,13 +1083,15 @@ function storage.discoverFarms()
     end
     return observations
   end
-  local wheat=findBlockBatch("wheat",24,64)
+  local wheat,wheatComplete=findBlockBatch("wheat",24,64)
   if not wheat then return false,"nearby crops could not be observed" end
+  if #wheat==0 and wheatComplete==false then return false,"part of the nearby wheat area is still out of view" end
   local wheatSoils=withSoils(wheat,"wheat")
   local roots
   if not memory.get("sugar_cane_patch") then
-    local cane=findBlockBatch("sugar_cane",24,64)
+    local cane,caneComplete=findBlockBatch("sugar_cane",24,64)
     if not cane then return false,"nearby cane could not be observed" end
+    if #cane==0 and caneComplete==false then return false,"part of the nearby cane area is still out of view" end
     roots=nativeObservedCaneRoots(withSoils(cane,"sugar_cane"))
   end
   local plots=memory.get("observed_farms") or {}

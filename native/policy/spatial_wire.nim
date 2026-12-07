@@ -10,9 +10,9 @@ type
   RegionBox* = object
     low*, high*: BlockPosition
 
-  BlockObservation = object
-    x, y, z: int
-    `block`: Option[string]
+  BlockObservation* = object
+    x*, y*, z*: int
+    `block`*: Option[string]
 
   BlockScan* = object
     error*: Option[string]

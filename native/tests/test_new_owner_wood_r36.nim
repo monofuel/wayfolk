@@ -48,6 +48,7 @@ if paramCount()>0 and paramStr(1)=="query":
   policy.shutdown();echo "PASS legacy/paged bounded block query binding and malformed-cursor refusals";quit(0)
 if paramCount()>0 and paramStr(1).startsWith("farm"):
   discard lua("failCane=" & (if paramStr(1)=="farm-unknown":"true" else:"false"))
+  discard lua("partialWheat=" & (if paramStr(1)=="farm-partial":"true" else:"false"))
   discard lua("farmRows=" & (if paramStr(1)=="farm-cap":"9" elif paramStr(1)=="farm-empty":"0" else:"4"))
   discard lua("""
   tasks.cancel();update=function() end
@@ -61,6 +62,7 @@ if paramCount()>0 and paramStr(1).startsWith("farm"):
    assert(radius==24)
    cropQueries[name]=(cropQueries[name] or 0)+1
    if failCane and name=='sugar_cane' and cropQueries[name]==2 then return nil end
+   if partialWheat and name=="wheat" then return {complete=false} end
    local list=crops[name] or {};local start=1
    for i,p in ipairs(list) do if p.x..','..p.y..','..p.z==after then start=i%#list+1;break end end
    local page={}
@@ -76,6 +78,10 @@ if paramCount()>0 and paramStr(1).startsWith("farm"):
    local ok,why=coroutine.resume(c);assert(ok,why);return why
   end
   local original=failCane
+  if partialWheat then
+   assert(scan()==false and memory.get("village_farm_observed")==nil,"partial empty observations were treated as complete")
+   partialWheat=false;cropQueries={}
+  end
   if failCane then
    assert(scan()==false and memory.get('village_farm_observed')==nil and memory.get('sugar_cane_patch')==nil,'unknown page was published as completed farm discovery')
    local old=memory.get('observed_farms');assert(#old==1 and old[1].original and old[1].x0==-9,'failed discovery replaced retained observations')
