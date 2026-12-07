@@ -2857,15 +2857,40 @@ end
 -- Complete a persisted full slab between the lower and upper half-height
 -- walking surfaces. A confirmed double slab survives retries without spending
 -- another item; only the actual top-face survival click performs placement.
+local function observeHalfStepReceipt(pending,material)
+  local seen,why=inspectBlock(pending.x,pending.y,pending.z)
+  if not seen then return nil,why end
+  local carried
+  if pending.before~=nil then
+    if not tools.observe() then return nil,"cannot inspect the carried road slabs" end
+    carried=crafting.plainCount(material)
+  end
+  local receipt=nativeRoadHalfStepReceipt(material,seen,pending.before,carried)
+  if receipt=="roadSlabUncertain" then return nil,"the road half-step or its slab debit could not be confirmed" end
+  jobs.intent(nil)
+  return receipt
+end
+
+function settlement.recoverHalfStep(record)
+  local pending=record.pending
+  local road=settlement.get().roads[(record.plan or {}).road]
+  local key=pending.x..","..pending.y..","..pending.z
+  if not road or not (road.steps or {})[key] or pending.material and pending.material~=road.block then
+    return false,"the pending slab no longer matches the recorded road half-step"
+  end
+  local receipt,why=observeHalfStepReceipt(pending,road.block)
+  return receipt~=nil,why
+end
+
 local function completeRoadStep(node,supply)
   if distanceTo(node.x,node.z)>20 and not goTo(node.x+0.5,node.z+0.5,3,1200) then
     return false,"cannot approach the road half-step"
   end
   local seen,reason=inspectBlock(node.x,node.y,node.z)
   if not seen then return false,reason end
-  if seen.block~=node.block or seen.waterlogged then return false,"the road step changed" end
-  if seen.slabType=="double" then return true end
-  if seen.slabType~="bottom" then return false,"the road step needs a lower slab" end
+  local state=nativeRoadHalfStepState(node.block,seen)
+  if state=="halfStepDouble" then return true end
+  if state~="halfStepBottom" then return false,"the road step changed" end
   local reached=false
   for _,d in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
     if not roadProtected(node.x+d[1],node.z+d[2]) and goTo(node.x+d[1]+0.5,node.z+d[2]+0.5,0.2,400) and
@@ -2885,24 +2910,30 @@ local function completeRoadStep(node,supply)
   if not waitUntil(aim,30) then sneak(false); return false,"cannot reach the top of the road half-step" end
   seen,reason=inspectBlock(node.x,node.y,node.z)
   if not seen then sneak(false); return false,reason end
-  if seen.block==node.block and seen.slabType=="double" then sneak(false); return true end
-  if seen.block~=node.block or seen.slabType~="bottom" or seen.waterlogged then sneak(false); return false,"the road half-step changed before placement" end
+  state=nativeRoadHalfStepState(node.block,seen)
+  if state=="halfStepDouble" then sneak(false);return true end
+  if state~="halfStepBottom" then sneak(false);return false,"the road half-step changed before placement" end
   if not options.verify(slot) or not waitUntil(aim,5) then sneak(false);return false,"the ordinary road slab changed before placement" end
+  local pending
   local function placeSlab()
-    jobs.intent({kind="complete road half-step",x=node.x,y=node.y,z=node.z})
+    local before,why=goalSkills.stationInventory(node.block,supply.held,slot)
+    if before==nil or not waitUntil(aim,5) then return nil,why or "the ordinary road slab changed before placement" end
+    pending={kind="complete road half-step",x=node.x,y=node.y,z=node.z,material=node.block,before=before}
+    jobs.intent(pending)
     return options.perform(slot,node.block,node.x,node.y,node.z)
   end
   local used,failure=placeSlab()
   if not used and failure=="the ordinary block supply changed" then
     jobs.intent(nil)
+    pending=nil
     slot=options.refreshSlot()
     if slot and options.verify(slot) and waitUntil(aim,5) then used,failure=placeSlab() end
   end
   waitTicks(2)
-  seen,reason=inspectBlock(node.x,node.y,node.z)
-  jobs.intent(nil)
   sneak(false)
-  if not seen or seen.block~=node.block or seen.slabType~="double" then
+  local receipt
+  if pending then receipt,reason=observeHalfStepReceipt(pending,node.block) end
+  if receipt~="roadSlabApplied" then
     return false,reason or failure or "the road half-step was not confirmed"
   end
   jobs.checkpoint({phase="finishing road half-steps"})

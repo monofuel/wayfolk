@@ -42,7 +42,7 @@ type
 
   JobRecoveryAction* = enum
     recoverTransfer, recoverScaffold, recoverTrade, recoverStorageExpansion, recoverRequestedChest,
-    recoverPasture, recoverPortal, recoveryPending, recoveryReady
+    recoverPasture, recoverPortal, recoverRoadHalfStep, recoveryPending, recoveryReady
 
   JobRecoveryRead* = object
     transfer*, scaffold*, trade*, pending*, storageHandler*, requestedChestHandler*: bool
@@ -148,7 +148,7 @@ proc jobConclusion*(ok, returnedFalse, durable: bool, id, kind: string, saved: J
 
 proc nextJobRecovery*(read: JobRecoveryRead, after: int): JobRecoveryStep =
   ## Resolve earlier effects first, then consider the pending edit from the refreshed checkpoint.
-  for action in recoverTransfer..recoverPortal:
+  for action in recoverTransfer..recoverRoadHalfStep:
     if action.ord <= after: continue
     let needed = case action
       of recoverTransfer: read.transfer
@@ -158,6 +158,7 @@ proc nextJobRecovery*(read: JobRecoveryRead, after: int): JobRecoveryStep =
       of recoverRequestedChest: read.pendingKind == "requested chest placement" and read.requestedChestHandler
       of recoverPasture: read.pendingKind == "pasture placement"
       of recoverPortal: read.pendingKind == "portal placement"
+      of recoverRoadHalfStep: read.pendingKind == "complete road half-step"
       else: false
     if needed: return JobRecoveryStep(action: action, order: action.ord)
   JobRecoveryStep(action: (if read.pending: recoveryPending else: recoveryReady))

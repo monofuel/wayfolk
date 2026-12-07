@@ -152,6 +152,21 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryPending')
   job.pending=nil
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryReady')
+  job.pending={kind='complete road half-step'}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadHalfStep')
+end
+
+do
+  local bottom={block='oak_slab',slabType='bottom',waterlogged=false}
+  local filled={block='oak_slab',slabType='double',waterlogged=false}
+  assert(nativeRoadHalfStepState('oak_slab',bottom)=='halfStepBottom')
+  assert(nativeRoadHalfStepReceipt('oak_slab',bottom,7,7)=='roadSlabUnchanged')
+  assert(nativeRoadHalfStepReceipt('oak_slab',filled,7,6)=='roadSlabApplied')
+  assert(nativeRoadHalfStepReceipt('oak_slab',filled,7,7)=='roadSlabUncertain')
+  assert(nativeRoadHalfStepReceipt('oak_slab',bottom,7,6)=='roadSlabUncertain')
+  assert(nativeRoadHalfStepReceipt('oak_slab',filled)== 'roadSlabApplied')
+  filled.waterlogged=true
+  assert(nativeRoadHalfStepReceipt('oak_slab',filled,7,6)=='roadSlabUncertain')
 end
 
 do

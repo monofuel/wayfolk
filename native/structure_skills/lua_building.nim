@@ -388,6 +388,21 @@ proc luaRoadTimber(L: PState): cint {.cdecl.} =
   L.pushRecord(roadTimber(L.toString(1)))
   1
 
+proc halfStepState(L: PState): RoadHalfStepState =
+  if L.kind(2) != TTABLE: return halfStepUnknown
+  roadHalfStepState(L.toString(1), L.textField(2, "block"), L.textField(2, "slabType"),
+    L.boolField(2, "waterlogged"))
+
+proc luaRoadHalfStepState(L: PState): cint {.cdecl.} =
+  L.pushRecord(L.halfStepState())
+  1
+
+proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
+  let before = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  let carried = if L.kind(4) == TNUMBER: some(L.toInt(4).int) else: none(int)
+  L.pushRecord(roadHalfStepReceipt(L.halfStepState(), before, carried))
+  1
+
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
   ## Test clearance against a single received block name.
   L.pushbool(roadClearance(L.toString(1)))
@@ -561,6 +576,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadNeed", luaRoadNeed)
   L.register("nativeRoadMaterialSurvey", luaRoadMaterialSurvey)
   L.register("nativeRoadTimber", luaRoadTimber)
+  L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
+  L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)

@@ -369,6 +369,7 @@ local recoveryActions={
   end,
   recoverPasture=function(record) return pasture.resolvePlacement(record.pending) end,
   recoverPortal=function(record) return portal.resolvePlacement(record.pending) end,
+  recoverRoadHalfStep=function(record) return settlement.recoverHalfStep(record) end,
 }
 
 function jobs.reconcile(record, depth)
@@ -432,6 +433,9 @@ function reload_validate()
   if pending and pending.kind=="requested chest placement" then
     assert(storage and type(storage.resolveRequestedChestPlacement)=="function",
       "the pending requested chest placement has no compatible handler")
+  end
+  if pending and pending.kind=="complete road half-step" then
+    assert(settlement and type(settlement.recoverHalfStep)=="function","the pending road half-step has no compatible handler")
   end
   local receipt=memory.get("__transfer")
   if receipt then

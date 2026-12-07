@@ -1,7 +1,7 @@
 ## Determine the materials still needed by a recorded road from actual surfaces.
 
 import
-  std/strutils,
+  std/[options, strutils],
   ../terrain_skills,
   ./[building, survey]
 
@@ -31,6 +31,30 @@ type
     raisedMaterial*, tool*: string
 
   RoadFlattenStep* = enum flattenComplete, flattenBlocked, flattenClear, flattenSoil
+
+  RoadHalfStepState* = enum halfStepUnknown, halfStepChanged, halfStepBottom, halfStepDouble
+
+  RoadHalfStepReceipt* = enum roadSlabUncertain, roadSlabUnchanged, roadSlabApplied
+
+proc roadHalfStepState*(material, actual, slabType: string; waterlogged: bool): RoadHalfStepState =
+  ## Distinguish a proven dry slab from an altered or unreadable cell.
+  if actual == "": return halfStepUnknown
+  if actual == material and material.endsWith("_slab") and not waterlogged:
+    if slabType == "bottom": return halfStepBottom
+    if slabType == "double": return halfStepDouble
+  halfStepChanged
+
+proc roadHalfStepReceipt*(state: RoadHalfStepState; before, carried: Option[int]): RoadHalfStepReceipt =
+  ## A current receipt must reconcile both the actual slab and its ordinary material debit.
+  ## Older pending edits only identified the exact recorded road cell.
+  case state
+  of halfStepBottom:
+    if before.isNone or before == carried: return roadSlabUnchanged
+  of halfStepDouble:
+    if before.isNone or (before.get() > 0 and carried == some(before.get() - 1)):
+      return roadSlabApplied
+  else: discard
+  roadSlabUncertain
 
 proc available(stock: RoadStock): int =
   max(0, stock.carried + stock.stored - stock.reserved)
