@@ -25,7 +25,7 @@ proc observedDrops(L: PState; rows, wantedItems: cint): seq[Feet] =
     inc index
   L.pop()
 
-proc luaPickupApproach(L: PState): cint {.cdecl.} =
+proc readSelection(L: PState): PickupSelection =
   ## Filter the snapshot before ranking the positions in Nim.
   let
     source = if L.kind(5) == TTABLE: some(L.feet(5)) else: none(Feet)
@@ -38,11 +38,19 @@ proc luaPickupApproach(L: PState): cint {.cdecl.} =
     while L.next(6) != 0:
       if L.toBool(-1): unreachable.incl L.toString(-2)
       L.pop()
-  let selection = pickupApproach(drops, actor, L.boolField(2, "onGround"), L.toNumber(3), source, unreachable, contact)
+  pickupApproach(drops, actor, L.boolField(2, "onGround"), L.toNumber(3), source, unreachable, contact)
+
+proc luaPickupApproach(L: PState): cint {.cdecl.} =
+  let selection = L.readSelection()
   L.pushRecord(selection.approach)
   L.pushbool(selection.observed)
   L.pushRecord(selection.stalledCell)
   3
+
+proc luaPickupStep(L: PState): cint {.cdecl.} =
+  ## Return a move, scoped re-observation, or authoritative terminal result.
+  L.pushRecord(pickupStep(L.readSelection(), L.toBool(8), L.toBool(9)))
+  1
 
 proc luaPickupMotion(L: PState): cint {.cdecl.} =
   let mode = parseEnum[PickupMode](L.textField(1, "mode"))
@@ -62,5 +70,6 @@ proc luaPickupInReach(L: PState): cint {.cdecl.} =
 proc registerPickup*(L: PState) =
   ## Share item selection and reach decisions across the companion and client.
   L.register("nativePickupApproach", luaPickupApproach)
+  L.register("nativePickupStep", luaPickupStep)
   L.register("nativePickupMotion", luaPickupMotion)
   L.register("nativePickupInReach", luaPickupInReach)

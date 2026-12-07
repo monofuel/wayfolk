@@ -42,21 +42,21 @@ function pickup.collect(radius,timeout,wanted,source,walkingAllowed)
   local limit=radius or 6
   local unreachable={}
   local contact
-  local function select(rows)
-    local approach,observed,stalled=nativePickupApproach(rows,me,limit,wanted,source,unreachable,contact)
-    if stalled then unreachable[stalled]=true end
-    return approach,observed
+  local function select(rows,complete,canSurvey)
+    local selected=nativePickupStep(rows,me,limit,wanted,source,unreachable,contact,complete,canSurvey)
+    if selected.stalledCell then unreachable[selected.stalledCell]=true end
+    return selected
   end
   waitTicks(10)
   while tick<deadline do
-    local approach,observed=select(drops)
-    if not approach and dropsComplete==false then
+    local selected=select(drops,dropsComplete,true)
+    if selected.action=="pickupSurvey" then
       local rows,complete=observe(limit,wanted,source,math.min(40,deadline-tick))
       if tick>=deadline then return false end
-      approach,observed=select(rows)
-      if not approach then return complete and not observed end
+      selected=select(rows,complete,false)
     end
-    if not approach then return not observed end
+    if selected.action~="pickupMove" then return selected.action=="pickupDone" end
+    local approach=selected.approach
     local lower=approach.mode=="checkLowerGround" and standable(approach.dx,approach.dy,approach.dz)
     local motion=nativePickupMotion(approach,lower)
     contact=nil

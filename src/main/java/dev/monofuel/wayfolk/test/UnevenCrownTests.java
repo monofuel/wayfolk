@@ -195,7 +195,12 @@ public class UnevenCrownTests {
                     caught[0] = loose.get(0);
                     caught[0].setPos(root.getX() + 2.653774417448325, root.getY(), root.getZ() + 2.947964696276163);
                     caught[0].setDeltaMovement(Vec3.ZERO);
-                    if (delayedPickup) caught[0].setPickUpDelay(600);
+                    if (delayedPickup) {
+                        // Pause this one vanilla drop without merging other harvested logs into it.
+                        var delayed = caught[0];
+                        delayed.setNeverPickUp();
+                        h.runAfterDelay(600, delayed::setNoPickUpDelay);
+                    }
                 }
             }
             String status = WayfolkTests.lua(name,

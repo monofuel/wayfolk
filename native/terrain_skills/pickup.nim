@@ -18,6 +18,13 @@ type
     stalledCell*: Option[string]
     observed*: bool
 
+  PickupAction* = enum pickupMove, pickupSurvey, pickupDone, pickupBlocked
+
+  PickupStep* = object
+    action*: PickupAction
+    approach*: Option[PickupApproach]
+    stalledCell*: Option[string]
+
   PickupMotion* = object
     x*, z*, distance*: float
     y*: Option[int]
@@ -90,6 +97,16 @@ proc pickupApproach*(drops: openArray[Feet]; actor: Feet; grounded: bool;
     approach.dy = floor(drop.y).int - floor(actor.y).int
     approach.dz = floor(drop.z).int - floor(actor.z).int
   result.approach = some(approach)
+
+proc pickupStep*(selection: PickupSelection; complete, canSurvey: bool): PickupStep =
+  ## A partial empty snapshot cannot confirm that the targeted drops are gone.
+  result.approach = selection.approach
+  result.stalledCell = selection.stalledCell
+  result.action =
+    if selection.approach.isSome: pickupMove
+    elif not complete and canSurvey: pickupSurvey
+    elif complete and not selection.observed: pickupDone
+    else: pickupBlocked
 
 proc pickupMotion*(approach: PickupApproach, lowerStand: bool): PickupMotion =
   ## Give the actor its actual walk or jump. Ledge approaches only stage a later pickup.

@@ -368,6 +368,13 @@ do
   local blocked,stillThere=nativePickupApproach(drops,actor,10,{oak_log=true},nil,
     {[ledge.cellKey]=true,[lower.cellKey]=true})
   assert(not blocked and stillThere)
+  assert(nativePickupStep({},actor,10,{oak_log=true},nil,{},nil,false,true).action=='pickupSurvey')
+  assert(nativePickupStep({},actor,10,{oak_log=true},nil,{},nil,false,false).action=='pickupBlocked')
+  assert(nativePickupStep({},actor,10,{oak_log=true},nil,{},nil,true,false).action=='pickupDone')
+  assert(nativePickupStep(drops,actor,10,{oak_log=true},nil,{[ledge.cellKey]=true,[lower.cellKey]=true},
+    nil,true,true).action=='pickupBlocked')
+  local nextStep=nativePickupStep(drops,actor,10,{oak_log=true},nil,{},ledge.drop,false,true)
+  assert(nextStep.action=='pickupMove' and nextStep.approach.cellKey==lower.cellKey and nextStep.stalledCell==ledge.cellKey)
   assert(nativePickupApproach(drops,actor,2,{bread=true})==nil)
   local stand={x=4,y=60,z=5}
   local source={x=5.5,z=5.5}
