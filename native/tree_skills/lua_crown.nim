@@ -203,19 +203,30 @@ proc luaTreePickupCount(L: PState): cint {.cdecl.} =
   L.pushRecord(treePickupCount(L.toInt(1).int, L.toInt(2).int))
   1
 
+proc treeDrops(L: PState, list: cint): seq[TreeDrop] =
+  ## Decode only the actually observed positions and species.
+  if L.kind(list) != TTABLE: return
+  var i = 1
+  while L.geti(list, i) == TTABLE:
+    let index = L.absIndex(-1)
+    result.add TreeDrop(x: L.numberField(index, "x"), y: L.numberField(index, "y"),
+      z: L.numberField(index, "z"), item: L.textField(index, "item"))
+    L.pop()
+    inc i
+  L.pop()
+
+proc luaTreePickupState(L: PState): cint {.cdecl.} =
+  ## Distinguish confirmed inventory from a visible drop and an unreadable retained pickup.
+  let carried = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
+  L.pushRecord(treePickupState(L.toString(1), L.intField(2, "pickupBefore"), carried,
+    L.intField(2, "trunkLogs"), L.treeDrops(4), L.toBool(5)))
+  1
+
 proc luaCanopySupports(L: PState): cint {.cdecl.} =
   ## Project actual observed drops onto possible support blocks for either adapter.
-  var drops: seq[TreeDrop]
-  let complete = L.toBool(5)
-  if complete:
-    var i = 1
-    while L.geti(4, i) == TTABLE:
-      let index = L.absIndex(-1)
-      drops.add TreeDrop(x: L.numberField(index, "x"), y: L.numberField(index, "y"),
-        z: L.numberField(index, "z"), item: L.textField(index, "item"))
-      L.pop()
-      inc i
-    L.pop()
+  let
+    complete = L.toBool(5)
+    drops = if complete: L.treeDrops(4) else: @[]
   L.pushRecord(canopySupports(L.recordedCrown(1), L.toString(2), L.toNumber(3), drops, complete))
   1
 
@@ -237,4 +248,5 @@ proc registerCrown*(L: PState) =
   L.register("nativeForestryTally", luaForestryTally)
   L.register("nativeRetainedCutRead", luaRetainedCutRead)
   L.register("nativeTreePickupCount", luaTreePickupCount)
+  L.register("nativeTreePickupState", luaTreePickupState)
   L.register("nativeCanopySupports", luaCanopySupports)

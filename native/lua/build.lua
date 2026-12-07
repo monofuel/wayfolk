@@ -3657,6 +3657,12 @@ function forestry.pendingCut()
   return memory.get("forestry_cut")
 end
 
+local function retainTreePickup(cut,reason)
+  cut.phase,cut.pickupProblem="collecting",reason
+  memory.set("forestry_cut",cut)
+  return nativeTreePickupCount(cut.logs,countItem("_log$")),reason,true,false
+end
+
 -- Yielding: finish the recorded cut. Chops whatever remains of that trunk
 -- and collects its drops, confirms its cells hold no logs, accounts the
 -- felling once and replants through forestry.replant, whose failures become
@@ -3682,7 +3688,31 @@ function forestry.finishCut()
     cut.phase, cut.felled = "replanting", tick
     memory.set("forestry_cut", cut)
   end
-  local ok, reason = forestry.replant(cut, cut.pass)
+  local item=cut.species.."_log"
+  local source={x=cut.x+.5,z=cut.z+.5}
+  local resumed=cut.phase=="collecting"
+  local ok,reason=true,nil
+  if resumed then
+    if distanceTo(source.x,source.z)>3 and not goTo(source.x,source.z,2.5,600,nil,cut.y) then
+      return retainTreePickup(cut,"I couldn't walk back to the fallen tree to collect its remaining logs")
+    end
+    local released,why=treeHarvest.companionCanopyPickup(cut)
+    if not released then return retainTreePickup(cut,why) end
+    collectDrops(6,140,{[item]=true},source)
+  else
+    ok,reason=forestry.replant(cut,cut.pass)
+  end
+  local carried=tools.observe() and crafting.plainCount(item)
+  local pickup=nativeTreePickupState(item,cut,carried)
+  if pickup=="treePickupUnknown" then
+    local survey=inspectPickupDrops(6,{[item]=true},source)
+    pickup=nativeTreePickupState(item,cut,carried,survey and survey.drops,survey and survey.complete)
+  end
+  if pickup=="treePickupWaiting" then
+    return retainTreePickup(cut,"There are still loose logs near the fallen tree")
+  elseif resumed and pickup=="treePickupUnknown" then
+    return retainTreePickup(cut,"I couldn't check the remaining log pickup near the fallen tree")
+  end
   memory.set("forestry_cut", nil)
   return nativeTreePickupCount(cut.logs,countItem("_log$")), (not ok) and reason or nil, false, true
 end
@@ -3700,6 +3730,7 @@ function forestry.fell(tree, pass, hand)
   local expected=nativeOpeningTrunkCount(treeHarvest.trunkLogs(cut))
   if not expected then return 0, "the inspected trunk is unavailable or already gone", false, false, false end
   cut.trunkLogs = expected
+  if tools.observe() then cut.pickupBefore=crafting.plainCount(tree.species.."_log") end
   memory.set("forestry_cut", cut)
   local gained, reason, pending, felled = forestry.finishCut()
   return gained, reason, false, pending, felled

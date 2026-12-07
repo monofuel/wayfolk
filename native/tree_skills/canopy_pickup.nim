@@ -1,7 +1,7 @@
 ## Locate possible leaf supports below a log observed in the selected crown.
 
 import
-  std/math,
+  std/[math, options],
   ../tree_skills
 
 type
@@ -12,9 +12,22 @@ type
   DropColumn* = object
     x*, z*: int
 
+  TreePickupState* = enum
+    treePickupClear, treePickupWaiting, treePickupUnknown
+
 proc treePickupCount*(before, carried: int): int =
   ## Credit only increases from the retained pickup baseline.
   max(0, carried - before)
+
+proc treePickupState*(item: string, before, carried, expected: Option[int], drops: openArray[TreeDrop],
+    complete: bool): TreePickupState =
+  ## Keep a short harvest attached to nearby matching drops without crediting them before pickup.
+  if before.isSome and carried.isSome and expected.isSome and
+      treePickupCount(before.get(), carried.get()) >= expected.get():
+    return treePickupClear
+  for drop in drops:
+    if drop.item == item: return treePickupWaiting
+  if complete: treePickupClear else: treePickupUnknown
 
 proc dropFootprint*(x, z: float): seq[DropColumn] =
   ## Vanilla item entities can rest on a neighboring block at the edge of their hitbox.

@@ -134,6 +134,8 @@ public class BenchTimberTests {
         var looseAt = h.absolutePos(dirtNorth.above());
         var loose = new ItemEntity(h.getLevel(), looseAt.getX() + .5, looseAt.getY(), looseAt.getZ() + .5, new ItemStack(Items.DIRT));
         if (looseDirt) {
+            // Keep the unrelated item beside both possible soil cuts as it falls.
+            loose.setDeltaMovement(Vec3.ZERO);
             loose.setPickUpDelay(3000);
             h.getLevel().addFreshEntity(loose);
         }
@@ -340,6 +342,7 @@ public class BenchTimberTests {
                         """.formatted(actor, actor, message))), "high-trunk safety refusal changed the tree, supplies or private goal");
                 if (looseDirt) {
                     h.assertTrue(loose.isAlive() && loose.getItem().is(Items.DIRT) && loose.getItem().getCount() == 1 &&
+                        Math.abs(loose.getZ() - (looseAt.getZ() + .5)) < .01 &&
                         ItemStack.matches(inventory.getItem(4), namedDirt) && WayfolkTests.count(name, Items.DIRT) == 4,
                         "the refused dirt was taken or another stock was spent");
                     h.assertBlockPresent(Blocks.DIRT, dirtNorth);

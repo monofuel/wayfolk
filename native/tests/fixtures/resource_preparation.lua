@@ -57,6 +57,15 @@ do
   assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='x'},true)=='cutChanged')
   assert(nativeRetainedCutRead('spruce_log',{block='spruce_log',axis='y'},true)=='cutPresent')
   assert(nativeTreePickupCount(3,2)==0 and nativeTreePickupCount(3,6)==3)
+  local cut={pickupBefore=2,trunkLogs=16}
+  local rows={{item='spruce_log',x=3,y=64,z=1}}
+  assert(nativeTreePickupState('spruce_log',cut,17,rows,true)=='treePickupWaiting')
+  assert(nativeTreePickupState('spruce_log',cut,18,rows,true)=='treePickupClear')
+  assert(nativeTreePickupState('spruce_log',cut,17,{},false)=='treePickupUnknown')
+  assert(nativeTreePickupState('spruce_log',cut,17,{},true)=='treePickupClear')
+  local partial=nativeFinishHarvest({spruce_log=15},{item='spruce_log',count=16},{
+    carried=0,replants=0,pendingCut=true,pickupIssue='loose pickup',felledBefore=0,felledNow=1})
+  assert(partial.delivered==15 and partial.retryHarvest and partial.retryGoal==1 and partial.blocker=='loose pickup')
 end
 
 do

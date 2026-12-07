@@ -24,7 +24,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_uneven_crown")
 @PrefixGameTestTemplate(false)
 public class UnevenCrownTests {
-    private enum DropSetup { NONE, CANOPY, GROUND, CROWDED_CANOPY }
+    private enum DropSetup { NONE, CANOPY, GROUND, CROWDED_CANOPY, DELAYED_GROUND }
 
     @GameTest(template = "empty64x16", timeoutTicks = 3500)
     public static void completesAllColumnsBeforeDeliveringTheHarvest(GameTestHelper h) {
@@ -59,10 +59,15 @@ public class UnevenCrownTests {
         completeCrown(h, false, false, true, looseGroundDrop ? DropSetup.GROUND : DropSetup.NONE);
     }
 
+    static void completeDistantCrownWithDelayedPickup(GameTestHelper h) {
+        completeCrown(h, false, false, true, DropSetup.DELAYED_GROUND);
+    }
+
     private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery,
             boolean distantTree, DropSetup drops) {
         boolean catchDrop = drops == DropSetup.CANOPY || drops == DropSetup.CROWDED_CANOPY;
-        boolean looseGroundDrop = drops == DropSetup.GROUND;
+        boolean delayedPickup = drops == DropSetup.DELAYED_GROUND;
+        boolean looseGroundDrop = drops == DropSetup.GROUND || delayedPickup;
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -162,6 +167,7 @@ public class UnevenCrownTests {
         });
         int[] reload = {-1};
         boolean[] finished = {false};
+        boolean[] retainedPickup = {false};
         ItemEntity[] caught = {null};
         h.onEachTick(() -> {
             if (finished[0]) return;
@@ -189,6 +195,7 @@ public class UnevenCrownTests {
                     caught[0] = loose.get(0);
                     caught[0].setPos(root.getX() + 2.653774417448325, root.getY(), root.getZ() + 2.947964696276163);
                     caught[0].setDeltaMovement(Vec3.ZERO);
+                    if (delayedPickup) caught[0].setPickUpDelay(600);
                 }
             }
             String status = WayfolkTests.lua(name,
@@ -201,6 +208,15 @@ public class UnevenCrownTests {
             int stored = WayfolkTests.stored(h, destination, Items.SPRUCE_LOG);
             if (status.equals("blocked")) {
                 String reason = WayfolkTests.lua(name, "memory.get('requests')[1].error");
+                if (delayedPickup && !retainedPickup[0]) {
+                    h.assertTrue(standing == 0 && caught[0] != null && caught[0].isAlive() && stored == 15,
+                        "the real delayed drop and fifteen delivered logs were not observed");
+                    h.assertTrue("true".equals(WayfolkTests.lua(name,
+                        "local cut=forestry.pendingCut();return cut and cut.phase=='collecting' and cut.pickupProblem~=nil")),
+                        "the unfinished pickup was forgotten after felling the tree: " + reason);
+                    retainedPickup[0] = true;
+                }
+                if (delayedPickup && retainedPickup[0]) return;
                 var loose = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(h.absolutePos(stump)).inflate(6),
                     item -> item.getItem().is(Items.SPRUCE_LOG));
                 var remainingDrops = loose.stream()
@@ -221,6 +237,7 @@ public class UnevenCrownTests {
             }
             if (looseGroundDrop) h.assertTrue(caught[0] != null && !caught[0].isAlive(),
                 "the actual settled ground log was not collected");
+            if (delayedPickup) h.assertTrue(retainedPickup[0], "the case did not cross a retained pickup");
             h.assertTrue(litter.stream().allMatch(ItemEntity::isAlive)
                 && WayfolkTests.count(name, Items.STICK) == 0, "harvest moved unrelated items");
             h.assertBlockPresent(Blocks.SPRUCE_SAPLING, stump);

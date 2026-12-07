@@ -90,8 +90,10 @@ function makeWoodRequest(api)
     end
     forestry.settle(work.pass,4)
     local due,waiting,plantingIssue=forestry.debt()
+    local cut=forestry.pendingCut()
     local finish=nativeFinishHarvest(work.stored,request.exactWood,{carried=countItem(order.pattern),replants=due+waiting,
-      pendingCut=not not forestry.pendingCut(),plantingIssue=plantingIssue,felledBefore=work.felledBefore,felledNow=felled()})
+      pendingCut=not not cut,plantingIssue=plantingIssue,pickupIssue=cut and cut.pickupProblem,
+      felledBefore=work.felledBefore,felledNow=felled()})
     if finish.blocker~="" then
       if finish.retryHarvest then
         work.phase="harvesting"

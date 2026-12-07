@@ -102,7 +102,8 @@ proc luaFinishHarvest(L: PState): cint {.cdecl.} =
   let before = L.intField(3, "felledBefore")
   let now = L.intField(3, "felledNow").get(0)
   L.pushRecord(finishHarvest(L.itemCounts(1), L.readGoal(2), L.intField(3, "carried").get(0),
-    L.intField(3, "replants").get(0), now, before, L.boolField(3, "pendingCut"), L.textField(3, "plantingIssue")))
+    L.intField(3, "replants").get(0), now, before, L.boolField(3, "pendingCut"),
+    L.textField(3, "plantingIssue"), L.textField(3, "pickupIssue")))
   1
 
 proc registerTimberRequest*(L: PState) =

@@ -60,10 +60,14 @@ proc observedTimber*(stock: CarriedStock, species: string): Option[Table[string,
   some(carried)
 
 proc finishHarvest*(stored: Table[string, int], goal: HarvestGoal, carried, replants, felledNow: int;
-    felledBefore: Option[int]; pendingCut: bool; plantingIssue: string): HarvestFinish =
+    felledBefore: Option[int]; pendingCut: bool; plantingIssue: string; pickupIssue = ""): HarvestFinish =
   ## Finish the same goal only after delivery and completing its physical replant obligations.
   for count in stored.values: result.delivered += count
-  if pendingCut or replants > 0:
+  if pickupIssue != "":
+    result.blocker = pickupIssue
+    result.retryHarvest = true
+    if goal.count > result.delivered: result.retryGoal = some(carried + goal.count - result.delivered)
+  elif pendingCut or replants > 0:
     result.blocker = if plantingIssue != "": plantingIssue else: "the harvested trees still need replanting"
   elif result.delivered < goal.count:
     result.retryHarvest = true
