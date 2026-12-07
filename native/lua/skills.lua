@@ -2773,71 +2773,32 @@ end
 -- slabs and roads starting elsewhere never qualify. The nearest candidates are
 -- confirmed in the world and by Minecraft's PathFinder, and the choice is kept
 -- until the road record that stores it exists.
-local RoadSourceRange,RoadSourceRise,RoadSourceChecks=24,8,4
 function settlement.connectedRoadSource(value,destination,home,target)
-  local function connected(road,depth)
-    if not road or road.state~="complete" or depth>8 then return false end
-    if road.sourceRoad then return connected(value.roads[road.sourceRoad],depth+1) end
-    local s=road.source
-    return s~=nil and s.x==home.x and s.y==home.y and s.z==home.z
+  local plan=nativeRoadSourcePlan(value.roads,home,target,destination,memory.get("road_source_choice"))
+  if plan.source then return plan.source,plan.road end
+  if plan.count==0 then
+    log("road source for "..destination..": "..plan.roads.." connected roads, none within the local survey range")
+    return nil,"no completed road connected to home comes within the local survey range of the destination"
   end
-  local saved=memory.get("road_source_choice")
-  if saved and saved.destination==destination and saved.target.x==target.x and saved.target.y==target.y and
-      saved.target.z==target.z and connected(value.roads[saved.road],0) then return saved.source,saved.road end
-  local ids={}
-  for id,road in pairs(value.roads) do if connected(road,0) then ids[#ids+1]=id end end
-  table.sort(ids)
-  local buckets,seen,count={},{},0
-  for _,id in ipairs(ids) do
-    local road=value.roads[id]
-    -- Retained tiles from an older alignment need not touch the current lanes.
-    local lanes={route=road.route,shoulder=road.shoulder,block=road.block,steps=road.steps}
-    for i,n in ipairs(settlement.recordedRoadNodes(lanes)) do
-      local key=n.x..","..n.y..","..n.z
-      local dx,dz=n.x-target.x,n.z-target.z
-      if not seen[key] and math.abs(dx)<=RoadSourceRange and math.abs(dz)<=RoadSourceRange and
-          math.abs(n.y+1-target.y)<=RoadSourceRise then
-        seen[key]=true
-        local d=dx*dx+dz*dz
-        buckets[d]=buckets[d] or {}
-        table.insert(buckets[d],{node=n,road=id})
-        count=count+1
+  if distanceTo(target.x+0.5,target.z+0.5)>plan.approachRange and not goTo(target.x+0.5,target.z+0.5,2,600) then
+    return nil,"cannot reach the destination to choose its road connection"
+  end
+  for checks,c in ipairs(plan.candidates) do
+    local n=c.node
+    local ground,body,head=inspectBlock(n.x,n.y,n.z),inspectBlock(n.x,n.y+1,n.z),inspectBlock(n.x,n.y+2,n.z)
+    if nativeRoadSourceStandable(n,ground,body,head) then
+      local path=minecraftPath(n.x+0.5,n.z+0.5,1,nil,n.y+1)
+      if path and path.reached then
+        local source={x=n.x,y=n.y+1,z=n.z}
+        memory.set("road_source_choice",{destination=destination,target=target,source=source,road=c.road})
+        log("road source for "..destination..": "..c.road.." tile "..n.x..","..n.y..","..n.z.." after "..checks.." checks of "..plan.count)
+        return source,c.road
       end
-      if i%64==0 then coroutine.yield() end
     end
     coroutine.yield()
   end
-  if count==0 then
-    log("road source for "..destination..": "..#ids.." connected roads, none within the local survey range")
-    return nil,"no completed road connected to home comes within the local survey range of the destination"
-  end
-  if distanceTo(target.x+0.5,target.z+0.5)>24 and not goTo(target.x+0.5,target.z+0.5,2,600) then
-    return nil,"cannot reach the destination to choose its road connection"
-  end
-  local checks=0
-  for d=0,2*RoadSourceRange*RoadSourceRange do
-    for _,c in ipairs(buckets[d] or {}) do
-      if checks>=RoadSourceChecks then break end
-      checks=checks+1
-      local n=c.node
-      local ground,body,head=inspectBlock(n.x,n.y,n.z),inspectBlock(n.x,n.y+1,n.z),inspectBlock(n.x,n.y+2,n.z)
-      local surface=ground and ground.block==n.block and (not n.block:match("_slab$") or
-        ground.slabType==(n.double and "double" or "bottom") and not ground.waterlogged)
-      if surface and body and head and passableName(body.block) and passableName(head.block) then
-        local path=minecraftPath(n.x+0.5,n.z+0.5,1,nil,n.y+1)
-        if path and path.reached then
-          local source={x=n.x,y=n.y+1,z=n.z}
-          memory.set("road_source_choice",{destination=destination,target=target,source=source,road=c.road})
-          log("road source for "..destination..": "..c.road.." tile "..n.x..","..n.y..","..n.z.." after "..checks.." checks of "..count)
-          return source,c.road
-        end
-      end
-      coroutine.yield()
-    end
-    if checks>=RoadSourceChecks then break end
-  end
-  log("road source for "..destination..": "..checks.." of "..count.." connected road tiles checked, none observed intact and reachable")
-  return nil,"no nearby tile of the road network connected to home is intact and reachable"
+  log("road source for "..destination..": "..#plan.candidates.." of "..plan.count.." connected road tiles checked, none observed intact and reachable")
+  return nil,"I couldn't find an intact reachable connection among the nearby road tiles I checked"
 end
 
 -- Levelling replaces each lower cell with dirt and raises this road's record.

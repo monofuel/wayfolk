@@ -3,8 +3,15 @@
 import
   std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
+  ../observations/queries,
   ../terrain_skills/lua_box,
   ./[building, lua_plan, road_grade, road_records, road_traversal, wide_roads]
+
+type RoadSourcePlan = object
+  source: Option[BlockPosition]
+  road: string
+  roads, count, approachRange: int
+  candidates: seq[RoadSourceCandidate]
 
 proc readRoadSteps(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
   if L.kind(index) != TTABLE: return
@@ -73,15 +80,68 @@ proc luaRetainRoadSurfaces(L: PState): cint {.cdecl.} =
   L.pushstring(writeRoadTiles(retainRoadSurfaces(kept, L.observedRoadTiles(3), centre, observed)))
   1
 
-proc recordedRoad(L: PState, value: cint): seq[SavedRoadTile] =
+proc recordedRoad(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
   let
     index = L.absIndex(value)
     material = L.optionalTextField(index, "block")
-  result = readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"),
-    L.textField(index, "retained")], material)
+  let retained = if includeRetained: L.textField(index, "retained") else: ""
+  result = readRoadTiles([L.textField(index, "route"), L.textField(index, "shoulder"), retained], material)
   discard L.getfield(index, "steps")
   L.readRoadSteps(L.absIndex(-1), result)
   L.pop()
+
+proc roadPointField(L: PState, index: cint, name: cstring): Option[RouteCell] =
+  ## Preserve an unavailable road link or source instead of guessing coordinates.
+  if L.getfield(index, name) == TTABLE:
+    let (x, y, z) = (L.intField(-1, "x"), L.intField(-1, "y"), L.intField(-1, "z"))
+    if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
+  L.pop()
+
+proc luaRoadSourcePlan(L: PState): cint {.cdecl.} =
+  ## Decode the retained network and give the actor only the stances to check.
+  let
+    home = L.roadPosition(2)
+    target = L.roadPosition(3)
+    destination = L.toString(4)
+  var links: Table[string, RoadSourceLink]
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+      let id = L.toString(-2)
+      links[id] = RoadSourceLink(complete: L.textField(-1, "state") == "complete",
+        source: L.roadPointField(-1, "source"), parent: L.optionalTextField(-1, "sourceRoad"))
+    L.pop()
+  let connected = links.connectedRoadSources(home)
+  if L.kind(5) == TTABLE and L.textField(5, "destination") == destination and
+      L.roadPointField(5, "target") == some(target):
+    let
+      road = L.textField(5, "road")
+      source = L.roadPointField(5, "source")
+    if road in connected and source.isSome:
+      let (x, y, z) = source.get()
+      L.pushRecord(RoadSourcePlan(source: some(BlockPosition(x: x, y: y, z: z)), road: road))
+      return 1
+  var lanes: seq[RoadSourceLanes]
+  for id in connected:
+    discard L.getfield(1, id.cstring)
+    lanes.add RoadSourceLanes(id: id, tiles: L.recordedRoad(-1, includeRetained = false))
+    L.pop()
+  let survey = lanes.roadSourceSurvey(target)
+  L.pushRecord(RoadSourcePlan(roads: connected.len, count: survey.count, candidates: survey.candidates,
+    approachRange: RoadSourceRange))
+  1
+
+proc luaRoadSourceStandable(L: PState): cint {.cdecl.} =
+  ## Check the freshly observed lane cell without changing the saved source.
+  for index in 1.cint..4.cint:
+    if L.kind(index) != TTABLE:
+      L.pushbool(false)
+      return 1
+  let tile = SavedRoadTile(y: L.intField(1, "y").get(), `block`: L.textField(1, "block"),
+    double: some(L.boolField(1, "double")))
+  L.pushbool(roadSourceStandable(tile, L.textField(2, "block"), L.textField(2, "slabType"),
+    L.textField(3, "block"), L.textField(4, "block"), L.boolField(2, "waterlogged")))
+  1
 
 proc otherRoads(L: PState, index: cint, id: string): seq[SavedRoadTile] =
   if L.kind(index) != TTABLE: return
@@ -212,6 +272,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)
   L.register("nativeRoadWalkCells", luaRoadWalkCells)
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
+  L.register("nativeRoadSourcePlan", luaRoadSourcePlan)
+  L.register("nativeRoadSourceStandable", luaRoadSourceStandable)
   L.register("nativeLowerRoadCells", luaLowerRoadCells)
   L.register("nativeRoadGradeChecks", luaRoadGradeChecks)
   L.register("nativeRoadGradeStepProblem", luaRoadGradeStepProblem)

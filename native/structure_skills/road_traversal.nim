@@ -1,7 +1,8 @@
 ## Verify both lanes using retained road cells and newly observed surfaces.
 
 import
-  std/[options, sets, strutils, tables],
+  std/[algorithm, options, sets, strutils, tables],
+  ../terrain_skills,
   ./road_records
 
 type
@@ -12,6 +13,74 @@ type
   RoadStepPlan* = object
     steps*: seq[string]
     replan*: bool
+
+  RoadSourceLink* = object
+    complete*: bool
+    source*: Option[TerrainCell]
+    parent*: Option[string]
+
+  RoadSourceLanes* = object
+    id*: string
+    tiles*: seq[SavedRoadTile]
+
+  RoadSourceCandidate* = object
+    road*: string
+    node*: SavedRoadTile
+
+  RoadSourceSurvey* = object
+    count*: int
+    candidates*: seq[RoadSourceCandidate]
+
+const
+  RoadSourceRange* = 24
+  RoadSourceRise = 8
+  RoadSourceChecks = 4
+
+proc connectedRoadSources*(links: Table[string, RoadSourceLink], home: TerrainCell): seq[string] =
+  ## Only follow completed recorded links that eventually reach the home door.
+  var known: Table[string, bool]
+  for id in links.keys:
+    var
+      cursor = id
+      path: seq[string]
+      visiting: HashSet[string]
+      connected = false
+    while cursor in links and cursor notin visiting:
+      if cursor in known:
+        connected = known[cursor]
+        break
+      let link = links[cursor]
+      if not link.complete: break
+      visiting.incl cursor
+      path.add cursor
+      if link.parent.isNone:
+        connected = link.source == some(home)
+        break
+      cursor = link.parent.get()
+    for entry in path: known[entry] = connected
+    if connected: result.add id
+  result.sort()
+
+proc roadSourceSurvey*(lanes: openArray[RoadSourceLanes], target: TerrainCell): RoadSourceSurvey =
+  ## Rank actual recorded lane positions within one road survey, retaining tie order.
+  var seen: HashSet[TerrainCell]
+  for lane in lanes:
+    for tile in lane.tiles:
+      let
+        cell: TerrainCell = (tile.x, tile.y, tile.z)
+        dx = tile.x - target.x
+        dz = tile.z - target.z
+      if cell in seen or abs(dx) > RoadSourceRange or abs(dz) > RoadSourceRange or
+          abs(tile.y + 1 - target.y) > RoadSourceRise:
+        continue
+      seen.incl cell
+      result.candidates.add RoadSourceCandidate(road: lane.id, node: tile)
+  result.count = result.candidates.len
+  proc distance(candidate: RoadSourceCandidate): int =
+    let (dx, dz) = (candidate.node.x - target.x, candidate.node.z - target.z)
+    dx * dx + dz * dz
+  result.candidates.sort(proc(a, b: RoadSourceCandidate): int = cmp(a.distance(), b.distance()))
+  if result.count > RoadSourceChecks: result.candidates.setLen(RoadSourceChecks)
 
 proc protectedRoadSteps*(shared: openArray[SavedRoadTile]): HashSet[string] =
   ## A doubly laid step from an existing road must stay undisturbed.
@@ -56,3 +125,8 @@ proc roadWalkingHeight*(surface: SavedRoadTile, actual, slabType: string, waterl
   let double = surface.double.get(false)
   if waterlogged or slabType != (if double: "double" else: "bottom"): return
   some(surface.y.float64 + (if double: 1.0 else: 0.5))
+
+proc roadSourceStandable*(surface: SavedRoadTile, actual, slabType, body, head: string,
+    waterlogged: bool): bool =
+  ## Recheck the exact surface and clearance before requesting a path to it.
+  roadWalkingHeight(surface, actual, slabType, waterlogged).isSome and body.passableBody and head.passableBody

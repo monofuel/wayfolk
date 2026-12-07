@@ -90,3 +90,32 @@ do
     {plannedFence='spruce_fence',fence='air',lamp='torch'}})
   assert(#needs.fences==1 and needs.fences[1].item=='spruce_fence' and needs.fences[1].count==2 and needs.torches==2)
 end
+
+do
+  local home={x=0,y=64,z=0}
+  local target={x=32,y=64,z=0}
+  local roads={
+    first={state='complete',source=home,route='0,63,0;11,63,0',block='oak_slab',retained='32,63,0'},
+    orphan={state='complete',sourceRoad='missing',route='32,63,0',block='oak_slab'},
+    cycle={state='complete',sourceRoad='loop',route='32,63,0',block='oak_slab'},
+    loop={state='complete',sourceRoad='cycle',block='oak_slab'},
+    unfinished={state='building',source=home,route='32,63,0',block='oak_slab'},
+  }
+  local previous='first'
+  for x=12,30 do
+    local id='link'..x
+    roads[id]={state='complete',sourceRoad=previous,route=x..',63,0',block='oak_slab'}
+    previous=id
+  end
+  roads.link30.steps={['30,63,0']=true}
+  local choice=nativeRoadSourcePlan(roads,home,target,'store')
+  assert(choice.roads==20 and choice.count==20 and #choice.candidates==4)
+  local chosen=choice.candidates[1]
+  assert(chosen.road=='link30' and chosen.node.double and chosen.node.x==30)
+  local source={x=30,y=64,z=0}
+  local retained=nativeRoadSourcePlan(roads,home,target,'store',{destination='store',target=target,road=chosen.road,source=source})
+  assert(retained.source.x==30 and retained.road=='link30')
+  assert(nativeRoadSourceStandable(chosen.node,{block='oak_slab',slabType='double',waterlogged=false},{block='snow'},{block='air'}))
+  assert(not nativeRoadSourceStandable(chosen.node,{block='oak_slab',slabType='bottom'},{block='air'},{block='air'}))
+  assert(not nativeRoadSourceStandable(chosen.node,{block='oak_slab',slabType='double'},nil,{block='air'}))
+end
