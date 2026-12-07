@@ -48,6 +48,23 @@ proc luaTemporarySoilCells(L: PState): cint {.cdecl.} =
   L.pushRecord(temporarySoilCells(L.readPose(1)))
   1
 
+proc excavationCell(L: PState, index: cint): Option[PillarCell] =
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome: result = some(pillarCell(x.get(), y.get(), z.get()))
+
+proc luaPendingExcavation(L: PState): cint {.cdecl.} =
+  ## Keep recovery bound to the job's original owned cell even if other openings exist.
+  let pending = L.excavationCell(2)
+  if pending.isNone or L.kind(1) != TTABLE:
+    L.pushnil()
+    return 1
+  discard L.getfield(1, pending.get().key.cstring)
+  if L.excavationCell(-1) != pending:
+    L.pop()
+    L.pushnil()
+  1
+
 proc luaExcavationRestoration(L: PState): cint {.cdecl.} =
   ## Read the existing excavation and distinguish an absent block from a failed survey.
   let cell = pillarCell(L.intField(1, "x").get(), L.intField(1, "y").get(), L.intField(1, "z").get())
@@ -80,6 +97,7 @@ proc registerPillarMotion*(L: PState) =
   L.register("nativePillarHeight", luaPillarHeight)
   L.register("nativePillarPlacementCover", luaPillarPlacementCover)
   L.register("nativeTemporarySoilCells", luaTemporarySoilCells)
+  L.register("nativePendingExcavation", luaPendingExcavation)
   L.register("nativeExcavationRestoration", luaExcavationRestoration)
   L.register("nativeTemporaryBlockMatches", luaTemporaryBlockMatches)
   L.register("nativeTemporaryRecoveryStances", luaTemporaryRecoveryStances)

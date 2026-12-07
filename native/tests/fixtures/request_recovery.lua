@@ -158,6 +158,16 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryPending')
   job.pending.original='dirt'
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
+  job.pending={kind='restore excavated surface'}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverExcavationRefill')
+end
+
+do
+  local pending={x=-2,y=64,z=1}
+  local excavation={x=-2,y=64,z=1,replacement='oak_slab'}
+  assert(nativePendingExcavation({['-2,64,1']=excavation},pending)==excavation)
+  assert(nativePendingExcavation({['-2,64,1']={x=-2,y=63,z=1}},pending)==nil)
+  assert(nativePendingExcavation({},pending)==nil)
 end
 
 do

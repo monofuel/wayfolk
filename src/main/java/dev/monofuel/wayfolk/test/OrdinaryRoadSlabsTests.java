@@ -25,7 +25,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class OrdinaryRoadSlabsTests {
     private enum InterruptedEdit {
         NONE(""), HALF_STEP("complete road half-step"), FLOOR_OPENING("replace road ground"),
-        FLOOR_REPLACED("replace road ground");
+        FLOOR_REPLACED("replace road ground"), REFILL("restore excavated surface");
 
         final String pendingKind;
 
@@ -60,6 +60,11 @@ public final class OrdinaryRoadSlabsTests {
         batch = "road_replaced_floor")
     public static void preservesAReplacementInAnInterruptedRoadOpening(GameTestHelper h) {
         verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_REPLACED);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_refill_recovery", template = "empty64x16", timeoutTicks = 6000)
+    public static void resumesAfterAnOwnedRefillAlreadyUsedTheOrdinarySlab(GameTestHelper h) {
+        verifyRoad(h, false, false, false, InterruptedEdit.REFILL);
     }
 
     static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh) {
@@ -168,18 +173,18 @@ public final class OrdinaryRoadSlabsTests {
               return actualUpdate()
             end
             """;
-        if (interruptedEdit == InterruptedEdit.HALF_STEP) policy += """
+        if (interruptedEdit == InterruptedEdit.HALF_STEP || interruptedEdit == InterruptedEdit.REFILL) policy += """
             local actual=interactBlock
             interactBlock=function(action,x,y,z,details)
               local result,why=actual(action,x,y,z,details)
               local job=memory.get('__job')
               if action=='placeOrdinaryBlock' and result and job and job.pending
-                  and job.pending.kind=='complete road half-step' and not memory.get('fixture_lost_road_edit') then
+                  and job.pending.kind=='%s' and not memory.get('fixture_lost_road_edit') then
                 pauseAfterEdit(job)
               end
               return result,why
             end
-            """;
+            """.formatted(interruptedEdit.pendingKind);
         if (interruptedEdit == InterruptedEdit.FLOOR_OPENING || interruptedEdit == InterruptedEdit.FLOOR_REPLACED) policy += """
             local actual=inspectBlock
             inspectBlock=function(x,y,z,...)
@@ -260,6 +265,17 @@ public final class OrdinaryRoadSlabsTests {
                             "the original half-step was not applied before the interrupted reply");
                         h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 12,
                             "the original half-step did not consume exactly one slab");
+                    } else if (interruptedEdit == InterruptedEdit.REFILL) {
+                        var actual = h.getBlockState(new BlockPos(3, 0, 6));
+                        h.assertTrue(actual.is(Blocks.OAK_SLAB) && actual.getValue(SlabBlock.TYPE) == SlabType.BOTTOM,
+                            "the original refill did not place the actual slab before interruption");
+                        h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 21,
+                            "the original refill did not consume one slab");
+                        h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                            local job=memory.get('__job')
+                            local x,y,z=job.pending.x,job.pending.y,job.pending.z
+                            return job.excavations[x..','..y..','..z].replacement=='oak_slab'
+                            """)), "the original open-and-refill plan lost its owned excavation before reload");
                     } else {
                         h.assertBlockPresent(Blocks.AIR, new BlockPos(3, 0, 6));
                         h.assertBlockPresent(Blocks.STONE, new BlockPos(3, -1, 6));

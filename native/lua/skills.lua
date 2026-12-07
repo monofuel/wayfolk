@@ -631,6 +631,16 @@ local function restoreOpening(p,work,site)
 end
 
 -- Yielding: recover an exact opening while preserving any intervening edit.
+function jobs.recoverExcavationRefill(record)
+  local p=nativePendingExcavation(record.excavations,record.pending)
+  if not p then return false,"the pending refill no longer matches the recorded excavation" end
+  local work=nativeExcavationRestoration(p,regionBlocks(p.x,p.y,p.z,p.x,p.y,p.z))
+  if work.disposition=="unavailable" then return false,"the excavated surface is unavailable" end
+  if work.disposition=="alreadyFilled" then jobs.forgetExcavation(work.cell.key)
+  else jobs.intent(nil) end
+  return true
+end
+
 function refillPits(pits,site)
   for _,p in ipairs(pits) do
     local work=nativeExcavationRestoration(p,regionBlocks(p.x,p.y,p.z,p.x,p.y,p.z))
