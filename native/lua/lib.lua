@@ -1219,18 +1219,11 @@ function inspectInventory()
   return worldResult(query.inventory())
 end
 
-local function sameTableCell(a,b)
-  return a and b and a.x==b.x and a.y==b.y and a.z==b.z
-end
-
--- An unreadable table is still a navigation hint. A confirmed replacement
--- invalidates only the matching remembered cell.
 local function observeCraftingTable(t)
   local seen=inspectBlock(t.x,t.y,t.z)
-  if not seen then return nil end
-  if seen.block=="crafting_table" then return true end
-  if sameTableCell(memory.get("crafting_table"),t) then memory.set("crafting_table",nil) end
-  return false
+  local sight=nativeTableObservation(t,seen and seen.block,memory.get("crafting_table"))
+  if sight.forget then memory.set("crafting_table",nil) end
+  return sight.present
 end
 
 local function craftingTableCandidates()
@@ -1245,13 +1238,9 @@ function findCraftingTable()
     observed=observeCraftingTable(remembered)
     if observed then return remembered end
   end
-  local found=craftingTableCandidates()
-  if found and found[1] then
-    local t={x=found[1].x,y=found[1].y,z=found[1].z}
-    memory.set("crafting_table",t)
-    return t
-  end
-  if observed==nil then return remembered end
+  local selected=nativeChooseTable(remembered,observed,craftingTableCandidates())
+  if selected.remember then memory.set("crafting_table",selected.cell) end
+  return selected.cell
 end
 
 -- Arrival alone does not establish that the table survived the approach.
@@ -1266,11 +1255,9 @@ function approachCraftingTable(preferred,travelBudget)
   end
   local reached=reach(preferred)
   if reached then return reached end
-  for _,t in ipairs(craftingTableCandidates()) do
-    if not sameTableCell(t,preferred) then
-      reached=reach({x=t.x,y=t.y,z=t.z})
-      if reached then return reached end
-    end
+  for _,t in ipairs(nativeAlternateTables(preferred,craftingTableCandidates())) do
+    reached=reach(t)
+    if reached then return reached end
   end
 end
 

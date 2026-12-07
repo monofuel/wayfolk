@@ -18,6 +18,18 @@ proc main() =
   addFolk("Probe", 7)
   policy.tick(world, actions)
   let result = evalLua("Probe", """
+local remembered={x=3,y=64,z=2}
+local farther={x=36,y=64,z=4}
+local unknown=nativeTableObservation(remembered,nil,remembered)
+assert(unknown.present==nil and not unknown.forget)
+local replaced=nativeTableObservation(remembered,"air",remembered)
+assert(replaced.present==false and replaced.forget)
+local choice=nativeChooseTable(remembered,nil,{farther})
+assert(choice.remember and choice.cell.x==36)
+assert(nativeChooseTable(remembered,nil,{}).cell.x==3)
+assert(nativeChooseTable(remembered,false,{}).cell==nil)
+assert(#nativeAlternateTables(remembered,{remembered,farther,farther})==1)
+
 local function ingredient(item,n)
   local result={}
   for _=1,n do result[#result+1]={constraint={item='minecraft:'..item},candidates={'minecraft:'..item},remainders={}} end
