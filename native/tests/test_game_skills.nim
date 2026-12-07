@@ -840,6 +840,28 @@ local bulk=nativeBulkBatches({{item='cobblestone',slot=0,count=64,custom=false},
   {item='stone',slot=3,count=32,custom=false},{item='stone',slot=4,count=64},
   {item='wheat',slot=5,count=64,custom=false}})
 assert(#bulk==2 and bulk[1].item=='cobblestone' and bulk[1].count==128 and bulk[2].count==32)
+do
+  local source,target,alternate={x=1,y=64,z=0},{x=5,y=64,z=0},{x=7,y=64,z=0}
+  local batch={item='stone',count=64,collected=0,stored=0,source=source,target=target}
+  local receipt={item='stone',direction='withdraw',target=source,payload={before=0}}
+  assert(not nativeConfirmedMovement(batch,receipt,65))
+  local part=nativeConfirmedMovement(batch,receipt,32)
+  assert(part.collected==32 and part.stored==0)
+  batch.collected=part.collected
+  assert(nativeConfirmedMovement(batch,receipt,32).collected==32)
+  assert(not nativeConfirmedMovement(batch,receipt,8))
+  receipt.direction='deposit'
+  assert(not nativeConfirmedMovement(batch,receipt,10))
+  receipt.target=alternate
+  assert(not nativeConfirmedMovement(batch,receipt,10))
+  batch.purpose='drop_off'
+  batch.target=nil
+  assert(not nativeConfirmedMovement(batch,receipt,33))
+  assert(nativeConfirmedMovement(batch,receipt,10).stored==10)
+  batch.stored,receipt.payload.before=10,10
+  receipt.target=target
+  assert(nativeConfirmedMovement(batch,receipt,22).stored==32)
+end
 assert(nativeDropOffCategory({item='bread',slot=9,custom=false}) == 'food')
 local left,right={x=0,y=64,z=0},{x=1,y=64,z=0}
 assert(nativeJoinedChests({containerSlots=54,chestPeer=right},{containerSlots=54,chestPeer=left},left,right))

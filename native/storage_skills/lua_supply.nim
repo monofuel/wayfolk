@@ -3,7 +3,9 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values],
-  ./[drop_off, lua_recipe_budget, lua_request_reserves, lua_worksite_timber, supply, transfer_recovery]
+  ../observations/queries,
+  ./[bulk_transfer, drop_off, lua_recipe_budget, lua_request_reserves, lua_worksite_timber, physical_chests,
+    supply, transfer_recovery]
 
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
   var previous: MaterialSupply
@@ -187,6 +189,27 @@ proc luaRecoveryContainerIssue(L: PState): cint {.cdecl.} =
     L.optionalTextField(1, "storageId"), L.optionalTextField(2, "storageId")))
   1
 
+proc movementCell(L: PState, index: cint, field: cstring): Option[BlockPosition] =
+  discard L.getfield(index, field)
+  result = L.observedPosition(-1)
+  L.pop()
+
+proc luaConfirmedMovement(L: PState): cint {.cdecl.} =
+  if L.kind(1) != TTABLE or L.kind(2) != TTABLE:
+    L.pushnil()
+    return 1
+  let batch = StorageMovement(item: L.textField(1, "item"), purpose: L.textField(1, "purpose"),
+    source: L.movementCell(1, "source"), target: L.movementCell(1, "target"),
+    count: L.intField(1, "count").get(-1),
+    progress: MovementProgress(collected: L.intField(1, "collected").get(-1), stored: L.intField(1, "stored").get(-1)))
+  var receipt = MovementReceipt(item: L.textField(2, "item"), direction: L.textField(2, "direction"),
+    target: L.movementCell(2, "target"), before: -1, moved: -1)
+  if L.getfield(2, "payload") == TTABLE: receipt.before = L.intField(-1, "before").get(-1)
+  L.pop()
+  if L.kind(3) == TNUMBER: receipt.moved = L.toInt(3).int
+  L.pushRecord(confirmedMovement(batch, receipt))
+  1
+
 proc registerSupply*(L: PState) =
   L.registerRequestReserves()
   L.registerRecipeBudget()
@@ -213,3 +236,4 @@ proc registerSupply*(L: PState) =
   L.register("nativeTransferGate", luaTransferGate)
   L.register("nativeValidTransferConfirmation", luaValidTransferConfirmation)
   L.register("nativeRecoveryContainerIssue", luaRecoveryContainerIssue)
+  L.register("nativeConfirmedMovement", luaConfirmedMovement)

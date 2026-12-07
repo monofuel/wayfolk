@@ -1210,9 +1210,8 @@ end
 
 jobs.registerTransfer("storage_balance",function(receipt,moved)
   local batch=assert(memory.get("storage_balance"),"storage movement has no receipt")
-  assert(batch.item==receipt.item)
-  if receipt.direction=="withdraw" then batch.collected=receipt.payload.before+moved
-  else batch.stored=receipt.payload.before+moved end
+  local progress=assert(nativeConfirmedMovement(batch,receipt,moved),"the transfer does not match the retained storage movement")
+  batch.collected,batch.stored=progress.collected,progress.stored
   memory.set("storage_balance",batch)
 end)
 
