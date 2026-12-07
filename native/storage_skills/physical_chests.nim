@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, lua_values, storage_skills],
   ../observations/queries
 
-proc observedPosition(L: PState, index: cint): Option[BlockPosition] =
+proc observedPosition*(L: PState, index: cint): Option[BlockPosition] =
   ## Return an exact reported block cell, or an unavailable observation.
   if L.kind(index) != TTABLE: return
   let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
@@ -14,17 +14,26 @@ proc observedPosition(L: PState, index: cint): Option[BlockPosition] =
   else:
     none(BlockPosition)
 
+proc observedChestPeer*(L: PState, index: cint): Option[BlockPosition] =
+  ## Read the other lid of the observed physical container, if present.
+  if L.kind(index) != TTABLE: return
+  discard L.getfield(index, "chestPeer")
+  result = L.observedPosition(-1)
+  L.pop()
+
 proc luaJoinedChests(L: PState): cint {.cdecl.} =
   ## Compare each chest's actual peer with the two recorded cells.
-  proc peer(index: cint): Option[BlockPosition] =
-    discard L.getfield(index, "chestPeer")
-    result = L.observedPosition(-1)
-    L.pop()
   let first = L.observedPosition(3)
   let second = L.observedPosition(4)
   L.pushbool(first.isSome and second.isSome and L.kind(1) == TTABLE and L.kind(2) == TTABLE and
-    joinedChests(first.get(), second.get(), peer(1), peer(2),
+    joinedChests(first.get(), second.get(), L.observedChestPeer(1), L.observedChestPeer(2),
       L.intField(1, "containerSlots").get(0), L.intField(2, "containerSlots").get(0)))
+  1
+
+proc luaSameStorageCell(L: PState): cint {.cdecl.} =
+  ## Compare two known chest positions without using their signs as identity.
+  let first = L.observedPosition(1)
+  L.pushbool(first.isSome and first == L.observedPosition(2))
   1
 
 proc luaFirstStockRead(L: PState): cint {.cdecl.} =
@@ -98,6 +107,20 @@ proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
   L.pop()
   L.pushnil()
   1
+
+proc readOrdinaryStock*(L: PState, items: cint): seq[OrdinaryStockSlot] =
+  ## Decode only freshly observed, explicitly ordinary slots.
+  var index = 1
+  while L.geti(items, index) == TTABLE:
+    let
+      row = L.absIndex(-1)
+      slot = L.intField(row, "slot")
+      count = L.intField(row, "count")
+    if slot.isSome and count.isSome and L.provenFalse(row, "custom"):
+      result.add OrdinaryStockSlot(item: L.textField(row, "item"), slot: slot.get(), count: count.get())
+    L.pop()
+    inc index
+  L.pop()
 
 proc counts(L: PState, index: cint): Table[string, int64] =
   ## Read exact item names and quantities from a transient stock or reserve table.
@@ -191,6 +214,7 @@ proc luaExcludeIngredientSource(L: PState): cint {.cdecl.} =
   1
 
 proc registerPhysicalChests*(L: PState) =
+  L.register("nativeSameStorageCell", luaSameStorageCell)
   ## Share physical stock accounting with crafting, mining and workshop policy.
   L.register("nativeFirstStockRead", luaFirstStockRead)
   L.register("nativeJoinedChests", luaJoinedChests)

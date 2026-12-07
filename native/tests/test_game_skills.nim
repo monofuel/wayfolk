@@ -845,6 +845,19 @@ assert(survey[1].slots[0].count == 2 and survey[2].slots[5].count == 64)
 assert(survey[1].slots[2].custom and survey[2].slots[6].count == 8)
 assert(#nativeFoodMergePlans({{point=first,block='chest',slots={[0]=food(0,'bread',12,false),
   [1]=food(1,'bread',54,false)}}}, 8) == 0)
+assert((function()
+  local source={block='chest',items={
+    {slot=0,item='oak_log',count=64,custom=true},{slot=3,item='oak_log',count=8,custom=false}}}
+  local timber={item='oak_log',count=12,target=second}
+  local planned=nativeWorksiteWithdrawal(source,timber,true)
+  assert(planned.slot==3 and planned.count==8 and not nativeWorksiteWithdrawal(source,timber,false))
+  timber.slot=planned.slot
+  assert(not nativeWorksiteSourceIssue(source,source,timber,8,true))
+  assert(nativeWorksiteSourceIssue(source,{items=source.items,chestPeer=second},timber,8,true)=='the timber source changed')
+  assert(nativeWorksiteSourceIssue(source,source,timber,9,true)=='the ordinary timber slot changed')
+  assert(nativeWorksiteSourceIssue(source,source,timber,8,false)=='other timber work changed')
+  return true
+end)())
 """ & staticRead("fixtures/placement_verification.lua") & """
 local gold = {constraint={item='minecraft:gold_ingot'}, candidates={'minecraft:gold_ingot'}}
 local dust = {constraint={item='minecraft:redstone'}, candidates={'minecraft:redstone'}}

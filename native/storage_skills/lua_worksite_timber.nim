@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields, lua_values],
+  ../[lua53, lua_fields, lua_values, storage_skills],
   ../observations/queries,
   ./[physical_chests, worksite_timber]
 
@@ -37,5 +37,41 @@ proc luaPlanWorksiteTimber(L: PState): cint {.cdecl.} =
   L.pushRecord(planWorksiteTimber(target, room.get(), stocks, L.toInt(4).int))
   1
 
+proc luaWorksiteWithdrawal(L: PState): cint {.cdecl.} =
+  ## Select an ordinary slot from the freshly reached source container.
+  var stock: seq[OrdinaryStockSlot]
+  if L.kind(1) == TTABLE and L.textField(1, "block") in ["chest", "trapped_chest"]:
+    if L.getfield(1, "items") == TTABLE: stock = L.readOrdinaryStock(L.absIndex(-1))
+    L.pop()
+  L.pushRecord(worksiteWithdrawal(stock, L.textField(2, "item"), L.intField(2, "count").get(0),
+    L.intField(2, "slot"), L.toBool(3)))
+  1
+
+proc luaWorksiteSourceIssue(L: PState): cint {.cdecl.} =
+  ## Preserve the observed peer and recheck exactly the saved quantity and slot.
+  var
+    observed = false
+    confirmed = false
+  if L.kind(2) == TTABLE:
+    if L.getfield(2, "items") == TTABLE:
+      observed = true
+      let planned = OrdinaryWithdrawal(slot: L.intField(3, "slot").get(-1), count: L.toInt(4).int)
+      let item = L.textField(3, "item")
+      for stack in L.readOrdinaryStock(L.absIndex(-1)):
+        if confirmsWithdrawalSlot(stack, item, planned):
+          confirmed = true
+          break
+    L.pop()
+  discard L.getfield(3, "target")
+  let target = L.observedPosition(-1)
+  L.pop()
+  let issue = worksiteSourceIssue(observed, L.observedChestPeer(1),
+    L.observedChestPeer(2), target, L.toBool(5), confirmed)
+  if issue == "": L.pushnil()
+  else: L.pushstring(issue)
+  1
+
 proc registerWorksiteTimber*(L: PState) =
   L.register("nativePlanWorksiteTimber", luaPlanWorksiteTimber)
+  L.register("nativeWorksiteWithdrawal", luaWorksiteWithdrawal)
+  L.register("nativeWorksiteSourceIssue", luaWorksiteSourceIssue)

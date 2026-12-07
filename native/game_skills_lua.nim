@@ -613,28 +613,15 @@ proc luaIngredientCensus(L: PState): cint {.cdecl.} =
     L.setfield(-2, item.cstring)
   1
 
-proc readOrdinaryStock(L: PState): seq[OrdinaryStockSlot] =
-  ## Decode only freshly observed, explicitly ordinary slots.
-  var index = 1
-  while L.geti(1, index) == TTABLE:
-    let row = L.absIndex(-1)
-    let slot = L.intField(row, "slot")
-    let count = L.intField(row, "count")
-    if slot.isSome and count.isSome and L.provenFalse(row, "custom"):
-      result.add OrdinaryStockSlot(item: L.textField(row, "item"), slot: slot.get(), count: count.get())
-    L.pop()
-    inc index
-  L.pop()
-
 proc luaBulkBatches(L: PState): cint {.cdecl.} =
   ## Rank ordinary stone stocks before testing the current reserve and route.
-  L.pushRecord(bulkBatches(L.readOrdinaryStock()))
+  L.pushRecord(bulkBatches(L.readOrdinaryStock(1)))
   1
 
 proc luaOrdinaryWithdrawals(L: PState): cint {.cdecl.} =
   ## Plan exact withdrawals from the observed slots.
   let reserve = max(0, L.toInt(4).int)
-  let (choices, keep, observed) = plannedWithdrawals(L.readOrdinaryStock(), L.toString(2), L.toInt(3).int, reserve)
+  let (choices, keep, observed) = plannedWithdrawals(L.readOrdinaryStock(1), L.toString(2), L.toInt(3).int, reserve)
   L.createtable(choices.len.cint, 0)
   for i, choice in choices:
     L.createtable(0, 2)

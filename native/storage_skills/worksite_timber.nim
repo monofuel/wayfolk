@@ -53,3 +53,24 @@ proc planWorksiteTimber*(target: BlockPosition, room: ChestRoomRead, stocks: ope
       if source.count > 0 and not source.nearWorksite(target):
         return some(TimberBatch(schema: 1, purpose: "worksite_timber", item: stock.item, target: target,
           source: source, count: min(amount, source.count)))
+
+proc worksiteWithdrawal*(stock: openArray[OrdinaryStockSlot], item: string,
+    requested: int, recordedSlot: Option[int], available: bool): Option[OrdinaryWithdrawal] =
+  ## Continue the saved slot or choose the first free ordinary source slot.
+  if not available: return
+  if recordedSlot.isSome:
+    let planned = OrdinaryWithdrawal(slot: recordedSlot.get(), count: 1)
+    for stack in stock:
+      if confirmsWithdrawalSlot(stack, item, planned):
+        return some(OrdinaryWithdrawal(slot: stack.slot, count: min(requested, stack.count)))
+  else:
+    let (choices, _, _) = plannedWithdrawals(stock, item, requested, 0)
+    if choices.len > 0: return some(choices[0])
+
+proc worksiteSourceIssue*(observed: bool, retainedPeer, livePeer, target: Option[BlockPosition],
+    available, slotConfirmed: bool): string =
+  ## Recheck the physical source continuity, held stock and exact slot before moving it.
+  if not observed or livePeer != retainedPeer or (target.isSome and livePeer == target):
+    return "the timber source changed"
+  if not available: return "other timber work changed"
+  if not slotConfirmed: return "the ordinary timber slot changed"

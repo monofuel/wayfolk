@@ -4500,9 +4500,7 @@ function storage.smeltableStock(supplies)
   if count>0 or not furnace or known then return count,finished end
 end
 
-local function sameStorageCell(a,b)
-  return a and b and a.x==b.x and a.y==b.y and a.z==b.z
-end
+local sameStorageCell=nativeSameStorageCell
 
 function storage.workshopReserve(item)
   return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
@@ -4977,37 +4975,24 @@ function storage.stageWorksiteTimber(proposal)
     if sameStorageCell(batch.source,batch.target) or not
         approachContainer(batch.source.x,batch.source.y,batch.source.z) then return false,"cannot reach the observed timber source" end
     local seen=inspectBlock(batch.source.x,batch.source.y,batch.source.z)
-    local source
-    if seen and (seen.block=="chest" or seen.block=="trapped_chest") then
-      if batch.slot==nil then
-        source=nativeOrdinaryWithdrawals(seen.items or {},batch.item,batch.count)[1]
-      else
-        source=nativeConfirmedWithdrawalSlot(seen.items or {},batch.item,{slot=batch.slot,count=1})
-      end
+    local function available()
+      return countItem("^"..batch.item.."$")==0 and storage.reserved(batch.item)==0 and
+        storage.requestedOutstanding(batch.item,true)==0
     end
-    if not source or countItem("^"..batch.item.."$")~=0 or storage.reserved(batch.item)>0 or
-        storage.requestedOutstanding(batch.item,true)>0 then
+    local source=nativeWorksiteWithdrawal(seen,batch,available())
+    if not source then
       memory.set("storage_balance",nil)
       return false,"the observed ordinary timber is no longer free to move"
     end
     batch.slot=source.slot
     memory.set("storage_balance",batch)
-    local count=math.min(source.count,batch.count)
     local function verifySource()
       local current=inspectBlock(batch.source.x,batch.source.y,batch.source.z)
-      if not current or not current.items or sameStorageCell(current.chestPeer,batch.target) or
-          (seen.chestPeer or current.chestPeer) and not sameStorageCell(seen.chestPeer,current.chestPeer) then
-        return false,"the timber source changed"
-      end
-      if countItem("^"..batch.item.."$")~=0 or storage.reserved(batch.item)>0 or
-          storage.requestedOutstanding(batch.item,true)>0 then return false,"other timber work changed" end
-      if not nativeConfirmedWithdrawalSlot(current.items,batch.item,{slot=batch.slot,count=count}) then
-        return false,"the ordinary timber slot changed"
-      end
-      return true
+      local issue=nativeWorksiteSourceIssue(seen,current,batch,source.count,available())
+      return not issue,issue
     end
     local moved
-    moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",count,
+    moved,why=jobs.transfer("storage_balance",batch.source,batch.item,"withdraw",source.count,
       batch.slot,{before=0},nil,true,verifySource)
     if moved==0 then
       if not memory.get("__transfer") then memory.set("storage_balance",nil) end
