@@ -1,7 +1,8 @@
 ## Keep the active Autopilot goal and its receipts across explicit handovers.
 
 import
-  std/[options, strutils],
+  std/[math, options, strutils],
+  ../terrain_skills,
   ../furnace_skills/workshop,
   ../mining_skills/ore_kinds
 
@@ -32,6 +33,16 @@ type
     progress*: PilotOutputProgress
     source*: PilotResourceSource
     shortfall*: int
+
+  PilotSupplyWork* = object
+    acquire*, newBatch*: bool
+    count*: int
+
+  PilotTurn* = enum
+    idle, waitForPlan, planUnavailable, startTask, stepTask
+
+  PilotCell* = object
+    x*, y*, z*: int
 
 const MaxGoalLength = 1000
 
@@ -93,3 +104,29 @@ proc pilotAcquisition*(item: string, receipt: PilotStepReceipt, carried: int): P
       elif item.miningFamily() != "": extractMineral
       elif item.isWorkshopMetal(): smeltMetal
       else: craftRecipe
+
+proc pilotSupplyWork*(hasBatch, pendingCut: bool, requested, harvested, target, carried: int): PilotSupplyWork =
+  ## Keep an unsettled cut even when an inventory observation meets the target.
+  if carried >= target and not pendingCut: return
+  result.acquire = true
+  result.newBatch = not hasBatch or (not pendingCut and harvested >= requested)
+  if result.newBatch: result.count = max(0, target - carried)
+
+proc farthestBuildCell*(low, high: PilotCell, feet: Feet): PilotCell =
+  ## Use the opposite corner to confirm that the entire original worksite can be read.
+  proc far(a, b: int, at: float): int =
+    if abs(b.float - at) > abs(a.float - at): b else: a
+  PilotCell(x: far(low.x, high.x, feet.x), y: far(low.y, high.y, feet.y), z: far(low.z, high.z, feet.z))
+
+proc recordedWalkSupport*(feet: Feet): string =
+  ## Keep the exact support coordinate used by the walking adapter.
+  $floor(feet.x).int & "," & $(floor(feet.y + 0.05).int - 1) & "," & $floor(feet.z).int
+
+proc pilotTurn*(phase: string, awaitingPlan, hasTask: bool): PilotTurn =
+  ## Advance only after explicit activation and while the original goal is working.
+  case phase
+  of "planning":
+    if awaitingPlan: waitForPlan else: planUnavailable
+  of "working":
+    if hasTask: stepTask else: startTask
+  else: idle

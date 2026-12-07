@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../[lua53, lua_fields],
+  ../[lua53, lua_fields, terrain_skills],
   ./runtime
 
 proc truthyField(L: PState, index: cint, key: cstring): bool =
@@ -43,7 +43,41 @@ proc luaPilotAcquisition(L: PState): cint {.cdecl.} =
   L.pushRecord(pilotAcquisition(L.textField(1, "item"), receipt, L.toInt(3).int))
   1
 
+proc feet(L: PState, row: cint): Feet =
+  Feet(x: L.numberField(row, "x"), y: L.numberField(row, "y"), z: L.numberField(row, "z"))
+
+proc luaPilotSupplyWork(L: PState): cint {.cdecl.} =
+  let hasBatch = L.kind(1) == TTABLE
+  let pending = hasBatch and L.truthyField(1, "cut")
+  let requested = if hasBatch: L.intField(1, "count").get(0) else: 0
+  let harvested = if hasBatch: L.intField(1, "harvested").get(0) else: 0
+  L.pushRecord(pilotSupplyWork(hasBatch, pending, requested, harvested, L.toInt(2).int, L.toInt(3).int))
+  1
+
+proc luaFarthestBuildCell(L: PState): cint {.cdecl.} =
+  var coordinates: array[6, int]
+  for i in 0..<coordinates.len:
+    discard L.geti(1, i + 1)
+    coordinates[i] = L.toInt(-1).int
+    L.pop()
+  let low = PilotCell(x: coordinates[0], y: coordinates[1], z: coordinates[2])
+  let high = PilotCell(x: coordinates[3], y: coordinates[4], z: coordinates[5])
+  L.pushRecord(farthestBuildCell(low, high, L.feet(2)))
+  1
+
+proc luaRecordedWalkSupport(L: PState): cint {.cdecl.} =
+  L.pushstring(recordedWalkSupport(L.feet(1)))
+  1
+
+proc luaPilotTurn(L: PState): cint {.cdecl.} =
+  L.pushRecord(pilotTurn(L.toString(1), L.toBool(2), L.toBool(3)))
+  1
+
 proc registerPilotRuntime*(L: PState) =
   L.register("nativePilotControlDecision", luaPilotControlDecision)
   L.register("nativePilotOutputProgress", luaPilotOutputProgress)
   L.register("nativePilotAcquisition", luaPilotAcquisition)
+  L.register("nativePilotSupplyWork", luaPilotSupplyWork)
+  L.register("nativeFarthestBuildCell", luaFarthestBuildCell)
+  L.register("nativeRecordedWalkSupport", luaRecordedWalkSupport)
+  L.register("nativePilotTurn", luaPilotTurn)

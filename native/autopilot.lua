@@ -994,10 +994,9 @@ local function run()
     local ok,why=goalSkills.structure(r,save,function(item,n)
       local have,why=plainInventory()
       if not have then return false,why end
-      if (have[item] or 0)<n or (r.buildSupply and r.buildSupply.cut) then
-        if not r.buildSupply or r.buildSupply.harvested and r.buildSupply.harvested>=r.buildSupply.count then
-          r.buildSupply={item=item,target=n,count=n-(have[item] or 0)}
-        end
+      local supply=nativePilotSupplyWork(r.buildSupply,n,have[item] or 0)
+      if supply.acquire then
+        if supply.newBatch then r.buildSupply={item=item,count=supply.count} end
         r.buildSupply.target=n;save(r)
         local ok,why=obtain(r,r.buildSupply,0)
         if not ok then return false,why end
@@ -1005,11 +1004,8 @@ local function run()
       if r.buildSupply then
         -- Test the farthest corner with the same loaded-world observation
         -- used by the builder. A quarry trip can leave its whole site out of range.
-        local b=r.structurePlan.bounds
-        local function far(lo,hi,at)
-          return math.abs(hi-at)>math.abs(lo-at) and hi or lo
-        end
-        if not inspectBlock(far(b[1],b[4],me.x),far(b[2],b[5],me.y),far(b[3],b[6],me.z)) then
+        local cell=nativeFarthestBuildCell(r.structurePlan.bounds,me)
+        if not inspectBlock(cell.x,cell.y,cell.z) then
           local origin=r.origin
           phase(r,'working','Returning to the original build site with the supplies.')
           if not goTo(origin.x,origin.z,1,900,nil,origin.y) then
@@ -1073,15 +1069,17 @@ end
 
 function update()
   local r=current()
-  if not active then return end
-  if r and r.phase=='working' and walkingTask and executing and me.onGround then
-    local key=math.floor(me.x)..','..(math.floor(me.y+.05)-1)..','..math.floor(me.z)
+  if not active or not r then return end
+  local turn=nativePilotTurn(r.phase,r.phase=='planning' and goalTurn and agentPending(goalTurn),tasks.current())
+  if turn=='planUnavailable' then
+    goalTurn=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
+  end
+  if turn~='startTask' and turn~='stepTask' then return end
+  if walkingTask and executing and me.onGround then
+    local key=nativeRecordedWalkSupport(me)
     executing.walkedSupports=executing.walkedSupports or {}
     if not executing.walkedSupports[key] then executing.walkedSupports[key]=true;save(executing) end
   end
-  if r and r.phase=='planning' and (not goalTurn or not agentPending(goalTurn)) then
-    goalTurn=nil; block(r,'The configured model has not returned a plan. Resume to retry; no work was claimed.'); return
-  end
-  if r and r.phase=='working' and not tasks.current() then task('autopilot',run) end
-  if r and r.phase=='working' then tasks.step() end
+  if turn=='startTask' then task('autopilot',run) end
+  tasks.step()
 end
