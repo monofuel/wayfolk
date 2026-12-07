@@ -41,35 +41,41 @@ function pickup.collect(radius,timeout,wanted,source,walkingAllowed)
   local deadline=tick+(timeout or 200)
   local limit=radius or 6
   local unreachable={}
+  local contact
+  local function select(rows)
+    local approach,observed,stalled=nativePickupApproach(rows,me,limit,wanted,source,unreachable,contact)
+    if stalled then unreachable[stalled]=true end
+    return approach,observed
+  end
   waitTicks(10)
   while tick<deadline do
-    local approach,observed=nativePickupApproach(drops,me,limit,wanted,source,unreachable)
+    local approach,observed=select(drops)
     if not approach and dropsComplete==false then
       local rows,complete=observe(limit,wanted,source,math.min(40,deadline-tick))
       if tick>=deadline then return false end
-      approach,observed=nativePickupApproach(rows,me,limit,wanted,source,unreachable)
+      approach,observed=select(rows)
       if not approach then return complete and not observed end
     end
     if not approach then return not observed end
-    local best=approach.drop
-    local reached
-    if approach.mode=="jumpFromBelow" then
+    local lower=approach.mode=="checkLowerGround" and standable(approach.dx,approach.dy,approach.dz)
+    local motion=nativePickupMotion(approach,lower)
+    contact=nil
+    if motion.jumpTicks>0 then
       jump()
-      waitTicks(6)
-    elseif approach.mode=="approachLedge" then
-      reached=goTo(best.x,best.z,1.2,math.max(1,deadline-tick))
-    elseif approach.mode=="checkLowerGround" and standable(approach.dx,approach.dy,approach.dz) then
-      reached=goTo(math.floor(best.x)+0.5,math.floor(best.z)+0.5,0.15,
-        math.max(1,deadline-tick),math.floor(best.y))
+      waitTicks(motion.jumpTicks)
     else
-      reached=goTo(best.x,best.z,0.35,math.max(1,deadline-tick))
+      local reached=goTo(motion.x,motion.z,motion.distance,math.max(1,deadline-tick),nil,motion.y)
       -- Use vanilla pickup reach from beside protected crops.
-      if not reached and not walkingAllowed(math.floor(best.x),math.floor(best.z)) and tick<deadline then
-        reached=goTo(best.x,best.z,1.2,math.max(1,deadline-tick))
+      if not reached and motion.cropEdgeDistance and
+          not walkingAllowed(math.floor(motion.x),math.floor(motion.z)) and tick<deadline then
+        reached=goTo(motion.x,motion.z,motion.cropEdgeDistance,math.max(1,deadline-tick))
+      end
+      if reached and motion.contact then
+        contact=approach.drop
         waitTicks(2)
       end
+      if reached==false then unreachable[approach.cellKey]=true end
     end
-    if reached==false then unreachable[approach.cellKey]=true end
     coroutine.yield()
   end
   return false

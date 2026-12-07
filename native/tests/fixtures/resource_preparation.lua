@@ -226,11 +226,18 @@ do
   }
   local ledge=nativePickupApproach(drops,actor,6,{oak_log=true})
   assert(ledge.mode=='jumpFromBelow' and ledge.drop.x==1.2)
+  assert(nativePickupMotion(ledge,false).jumpTicks==6)
   assert(nativePickupApproach(drops,actor,6).mode=='walk')
   actor.onGround=false
   assert(nativePickupApproach(drops,actor,6,{oak_log=true}).mode=='approachLedge')
   local lower=nativePickupApproach(drops,actor,2,{oak_log=true},{x=10,z=.5})
   assert(lower.mode=='checkLowerGround' and lower.dx==9 and lower.dy==-2 and lower.dz==-1)
+  local lowered=nativePickupMotion(lower,true)
+  assert(lowered.y==62 and lowered.z==-.5 and lowered.contact and not lowered.cropEdgeDistance)
+  local regular=nativePickupMotion(lower,false)
+  assert(regular.y==nil and regular.cropEdgeDistance==1.2 and regular.contact)
+  local alternate,observed,stalled=nativePickupApproach(drops,actor,10,{oak_log=true},nil,{},ledge.drop)
+  assert(alternate.cellKey==lower.cellKey and observed and stalled==ledge.cellKey)
   local other,seen=nativePickupApproach(drops,actor,10,{oak_log=true},nil,{[ledge.cellKey]=true})
   assert(other.cellKey==lower.cellKey and seen)
   local blocked,stillThere=nativePickupApproach(drops,actor,10,{oak_log=true},nil,

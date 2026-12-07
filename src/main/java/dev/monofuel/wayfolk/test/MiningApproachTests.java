@@ -64,6 +64,36 @@ public class MiningApproachTests {
         });
     }
 
+    @GameTest(templateNamespace = "wayfolk_drop_pickup", template = "empty16", timeoutTicks = 560)
+    public static void goesForOtherLogsWhenAReachedDropCannotBePickedUp(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var stationary = fixtureLogDrop(h, 5.5, 8.5, 1);
+        stationary.setPickUpDelay(Short.MAX_VALUE);
+        var reachable = fixtureLogDrop(h, 10.654, 8.948, 2);
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            jobs.register('fixture_stationary_pickup',function()
+              local x,z=me.x,me.z
+              local complete=collectDrops(8,200,{oak_log=true},{x=x,z=z})
+              memory.set('fixture_stationary_pickup',complete and 'complete' or 'incomplete')
+              return complete
+            end)
+            function update()
+              if not tasks.current() and not memory.get('fixture_stationary_pickup') then jobs.start('fixture_stationary_pickup') end
+              tasks.step()
+            end
+            """);
+        h.onEachTick(() -> {
+            var result = WayfolkTests.lua(name, "return memory.get('fixture_stationary_pickup')");
+            if (!result.equals("complete") && !result.equals("incomplete")) return;
+            int count = WayfolkTests.count(name, Items.OAK_LOG);
+            h.assertTrue(result.equals("incomplete") && count == 2 && !reachable.isAlive()
+                && stationary.isAlive() && stationary.getItem().getCount() == 1,
+                "reached an uncollectible log and left reachable wood behind; carried=" + count + "; result=" + result);
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     @GameTest(templateNamespace = "wayfolk_crowded_pickup", template = "empty16", timeoutTicks = 560)
     public static void aCrowdedSnapshotDoesNotHideTheRequestedLooseLogs(GameTestHelper h) {
         WayfolkTests.floor(h);
