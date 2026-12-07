@@ -330,53 +330,22 @@ end
 
 -- Yielding: remove an owned block from a supported position in actual
 -- eye reach. Horizontal proximity alone is insufficient on a steep bank.
-local function temporaryMatches(b, block)
-  return block==b.block or (b.block=="dirt" and block=="grass_block")
-end
-
 function jobs.removeOwnedTemporary(b,strict,beforeSwing)
   local function remove()
     local found=regionBlocks(b.x,b.y,b.z,b.x,b.y,b.z)
     if not found then return false end
-    if strict and found[1] and found[1].block~=b.block then return true end
-    if not found[1] or not temporaryMatches(b,found[1].block) then return true end
+    if not found[1] or not nativeTemporaryBlockMatches(b.block,found[1].block,strict) then return true end
     local aim=strict and {x=b.x+.5,y=b.y+.5,z=b.z+.5} or nil
     return eyeDistance(b.x+0.5,b.y+0.5,b.z+0.5)<=REACH and
-      mineAt(b.x,b.y,b.z,200,strict and found[1].block or nil,nil,aim,beforeSwing)
+      mineAt(b.x,b.y,b.z,200,found[1].block,nil,aim,beforeSwing)
   end
   if remove() then return true end
-  local found=regionBlocks(b.x-2,b.y-1,b.z-2,b.x+2,b.y+4,b.z+2)
-  if not found then return false end
-  local cells={}
-  for _,c in ipairs(found) do cells[c.x..","..c.y..","..c.z]=c.block end
-  local function at(x,y,z) return cells[x..","..y..","..z] or "air" end
-  local function clearRay(x,y,z)
-    for step=1,24 do
-      local t=step/24
-      local rx=math.floor(x+0.5+(b.x-x)*t)
-      local ry=math.floor(y+EYE_HEIGHT+(b.y+0.5-y-EYE_HEIGHT)*t)
-      local rz=math.floor(z+0.5+(b.z-z)*t)
-      if rx==b.x and ry==b.y and rz==b.z then return true end
-      if not passableName(at(rx,ry,rz)) then return false end
-    end
-    return true
-  end
-  local spots={}
-  for dx=-2,2 do for dz=-2,2 do for dy=0,3 do
-    local x,y,z=b.x+dx,b.y+dy,b.z+dz
-    local support=at(x,y-1,z)
-    local eye=dy+EYE_HEIGHT-0.5
-    if dx*dx+dz*dz+eye*eye<=(REACH-0.15)^2 and
-        support~="water" and support~="lava" and not support:match("_fence$") and
-        not support:match("_wall$") and not support:match("_fence_gate$") and
-        not passableName(support) and passableName(at(x,y,z)) and passableName(at(x,y+1,z)) and clearRay(x,y,z) then
-      spots[#spots+1]={x=x,y=y,z=z,score=(x+0.5-me.x)^2+(z+0.5-me.z)^2+4*(y-me.y)^2}
-    end
-  end end; coroutine.yield() end
-  table.sort(spots,function(a,b) return a.score<b.score end)
+  local site=Site.new()
+  if not site:scan(b.x-2,b.y-1,b.z-2,b.x+2,b.y+4,b.z+2) then return false end
+  local spots=nativeTemporaryRecoveryStances(site.bounds,site.cells,b,me,EYE_HEIGHT,REACH)
   for i=1,math.min(3,#spots) do
     local s=spots[i]
-    if goTo(s.x+0.5,s.z+0.5,0.2,400) and
+    if goTo(s.x+0.5,s.z+0.5,0.2,400,nil,s.y) and
         waitUntil(function() return me.onGround and math.abs(me.y-s.y)<0.2 end,40) and remove() then return true end
   end
   return false
@@ -425,7 +394,7 @@ function jobs.reconcile(record, depth)
   for key, b in pairs(record.temporary) do
     local found = regionBlocks(b.x, b.y, b.z, b.x, b.y, b.z)
     if found == nil then error("could not reconcile temporary blocks") end
-    if found[1] and temporaryMatches(b,found[1].block) then temporary[key] = true
+    if found[1] and nativeTemporaryBlockMatches(b.block,found[1].block,false) then temporary[key] = true
     else jobs.forgetTemporary(key) end
   end
   if next(temporary) and not pillarDown(temporary) then error("could not descend owned pillar") end
@@ -434,7 +403,7 @@ function jobs.reconcile(record, depth)
     if not goTo(b.x + 0.5, b.z + 0.5, 2.5, 200) then error("could not reach owned temporary block") end
     local found = regionBlocks(b.x, b.y, b.z, b.x, b.y, b.z)
     if found == nil then error("could not inspect owned temporary block") end
-    if found[1] and temporaryMatches(b,found[1].block) and not jobs.removeOwnedTemporary(b) then
+    if found[1] and nativeTemporaryBlockMatches(b.block,found[1].block,false) and not jobs.removeOwnedTemporary(b) then
       error("could not remove owned temporary block")
     end
     jobs.forgetTemporary(key)

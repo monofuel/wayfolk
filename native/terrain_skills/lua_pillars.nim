@@ -3,7 +3,8 @@
 import
   std/[options, strutils],
   ../[lua53, lua_fields],
-  ./[pillars, restoration]
+  ../terrain_skills,
+  ./[lua_box, pillars, restoration]
 
 proc readPose(L: PState, index: cint): PillarPose =
   ## Read the actual current feet and horizontal movement.
@@ -61,6 +62,16 @@ proc luaExcavationRestoration(L: PState): cint {.cdecl.} =
   L.pushRecord(excavationRestoration(cell, L.textField(1, "replacement"), observed))
   1
 
+proc luaTemporaryBlockMatches(L: PState): cint {.cdecl.} =
+  L.pushbool(temporaryBlockMatches(L.toString(1), L.toString(2), L.toBool(3)))
+  1
+
+proc luaTemporaryRecoveryStances(L: PState): cint {.cdecl.} =
+  let target: TerrainCell = (L.intField(3, "x").get(), L.intField(3, "y").get(), L.intField(3, "z").get())
+  let feet = Feet(x: L.numberField(4, "x"), y: L.numberField(4, "y"), z: L.numberField(4, "z"))
+  L.pushRecord(temporaryRecoveryStances(L.readBox(1, 2), target, feet, L.toNumber(5), L.toNumber(6)))
+  1
+
 proc registerPillarMotion*(L: PState) =
   ## Expose geometry and input decisions alongside the existing settlement receipts.
   L.register("nativePillarCell", luaPillarCell)
@@ -70,3 +81,5 @@ proc registerPillarMotion*(L: PState) =
   L.register("nativePillarPlacementCover", luaPillarPlacementCover)
   L.register("nativeTemporarySoilCells", luaTemporarySoilCells)
   L.register("nativeExcavationRestoration", luaExcavationRestoration)
+  L.register("nativeTemporaryBlockMatches", luaTemporaryBlockMatches)
+  L.register("nativeTemporaryRecoveryStances", luaTemporaryRecoveryStances)

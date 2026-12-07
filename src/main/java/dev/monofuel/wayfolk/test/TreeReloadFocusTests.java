@@ -22,6 +22,54 @@ public class TreeReloadFocusTests {
         WayfolkTests.nativeReloadOnTreePillar(h);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 2400, batch = "owned_dirt_around_wall")
+    public static void recoversOwnedDirtFromAnotherStanceWithoutBreakingTheWall(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var start = new BlockPos(5, 1, 7);
+        var target = new BlockPos(8, 1, 7);
+        var wall = new BlockPos(7, 1, 7);
+        var otherDirt = target.south();
+        h.setBlock(target, Blocks.DIRT);
+        h.setBlock(otherDirt, Blocks.DIRT);
+        h.setBlock(wall, Blocks.GLASS);
+        h.setBlock(wall.above(), Blocks.GLASS);
+        var actual = h.absolutePos(target);
+        var name = WayfolkTests.spawn(h, start, WayfolkTests.normalPolicy("wait") + """
+            jobs.register('retained_dirt_fixture',function()
+              local target={x=%d,y=%d,z=%d,block='dirt'}
+              jobs.confirmTemporary(target.x,target.y,target.z,target.block)
+              if not jobs.removeOwnedTemporary(target,true) then
+                memory.set('fixture_dirt_result','could not find a clear stance');return false
+              end
+              memory.set('fixture_dirt_stance',{x=me.x,z=me.z})
+              jobs.forgetTemporary(nativePillarCell(target,0).key)
+              collectDrops(4,120,{dirt=true},{x=target.x+.5,z=target.z+.5})
+              memory.set('fixture_dirt_result','done')
+              return true
+            end)
+            update=function()
+              if not memory.get('fixture_dirt_result') and not tasks.current() then jobs.start('retained_dirt_fixture') end
+              tasks.step()
+            end
+            """.formatted(actual.getX(), actual.getY(), actual.getZ()));
+        var at = h.absolutePos(start);
+        h.succeedWhen(() -> {
+            String outcome = WayfolkTests.lua(name, "memory.get('fixture_dirt_result')");
+            if (!outcome.equals("nil") && !outcome.equals("done") && !outcome.startsWith("error:")) h.fail(outcome);
+            h.assertTrue(outcome.equals("done"), "owned dirt recovery has not completed");
+            h.assertBlockPresent(Blocks.AIR, target);
+            h.assertBlockPresent(Blocks.DIRT, otherDirt);
+            h.assertBlockPresent(Blocks.GLASS, wall);
+            h.assertBlockPresent(Blocks.GLASS, wall.above());
+            h.assertTrue(WayfolkTests.count(name, Items.DIRT) == 1, "the one owned dirt item was not collected");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                local pose=memory.get('fixture_dirt_stance')
+                return (pose.x-%f)^2+(pose.z-%f)^2>1 and memory.get('__job')==nil
+                """.formatted(at.getX() + 0.5, at.getZ() + 0.5))), "the actor did not move to another stance and settle the journal");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(templateNamespace = "wayfolk_pillar_stock", template = "empty16", timeoutTicks = 3200, batch = "restore_owned_soil")
     public static void restoresOnlyAnOpenOwnedPitUsingOrdinaryDirt(GameTestHelper h) {
         WayfolkTests.floor(h);
