@@ -1063,8 +1063,9 @@ local function run()
       end
       local observed,why=plainInventory()
       if not observed then return block(r,why) end
-      if (observed[step.item] or 0)<step.target then return block(r,'The requested '..step.item..' amount was not confirmed in your inventory.') end
-      step.confirmed=observed[step.item]; r.index=r.index+1; save(r)
+      local issue=nativeSettlePilotOutput(step,r,observed)
+      if issue then return block(r,issue) end
+      save(r)
     end
   end
   for _,search in pairs(r.searches or {}) do

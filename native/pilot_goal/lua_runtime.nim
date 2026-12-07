@@ -38,6 +38,20 @@ proc luaPilotOutputProgress(L: PState): cint {.cdecl.} =
   L.pushRecord(pilotOutputProgress(receipt, L.toInt(3).int))
   1
 
+proc luaSettlePilotOutput(L: PState): cint {.cdecl.} =
+  let item = L.textField(1, "item")
+  let confirmation = pilotOutputConfirmation(item, L.intField(1, "target"),
+    L.intField(3, item.cstring).get(0), L.intField(2, "index").get())
+  if confirmation.count.isNone:
+    L.pushstring(confirmation.problem)
+    return 1
+  L.pushinteger(confirmation.count.get())
+  L.setfield(1, "confirmed")
+  L.pushinteger(confirmation.index)
+  L.setfield(2, "index")
+  L.pushnil()
+  1
+
 proc luaPilotAcquisition(L: PState): cint {.cdecl.} =
   let receipt = L.pilotReceipt(L.truthyField(1, "extractOnly"))
   L.pushRecord(pilotAcquisition(L.textField(1, "item"), receipt, L.toInt(3).int))
@@ -76,6 +90,7 @@ proc luaPilotTurn(L: PState): cint {.cdecl.} =
 proc registerPilotRuntime*(L: PState) =
   L.register("nativePilotControlDecision", luaPilotControlDecision)
   L.register("nativePilotOutputProgress", luaPilotOutputProgress)
+  L.register("nativeSettlePilotOutput", luaSettlePilotOutput)
   L.register("nativePilotAcquisition", luaPilotAcquisition)
   L.register("nativePilotSupplyWork", luaPilotSupplyWork)
   L.register("nativeFarthestBuildCell", luaFarthestBuildCell)

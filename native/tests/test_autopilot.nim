@@ -48,6 +48,13 @@ w.write(folkSlot(0)+FolkPosY,64.0)
 addFolk("Pilot",7)
 doAssert setPolicy("Pilot",PilotPolicy)==""
 step()
+check("""
+local step, goal = {item='crafting_table',target=7}, {index=1}
+local missing=nativeSettlePilotOutput(step,goal,{crafting_table=6})
+assert(type(missing)=='string' and goal.index==1 and step.confirmed==nil)
+assert(nativeSettlePilotOutput(step,goal,{crafting_table=7})==nil)
+return goal.index==2 and step.confirmed==7 and step.target==7
+""")
 discard lua("pilotGoal=function(key) captured=key;return true end; agentPending=function(key) return key==captured end")
 discard lua("autopilotControl('goal','I already have six crafting tables. Make one more.')")
 step()

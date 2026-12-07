@@ -26,6 +26,11 @@ type
     target*: int
     needsBaseline*, needsWork*: bool
 
+  PilotOutputConfirmation* = object
+    index*: int
+    count*: Option[int]
+    problem*: string
+
   PilotResourceSource* = enum
     carriedStock, discoverTree, harvestLog, digDirt, extractMineral, smeltMetal, craftRecipe
 
@@ -89,6 +94,16 @@ proc pilotOutputProgress*(receipt: PilotStepReceipt, carried: int): PilotOutputP
   result.target = receipt.target.get(carried + receipt.requested)
   result.needsWork = carried < result.target or receipt.treeStarted or receipt.cutPending or receipt.furnacePending or
     (receipt.extracting and receipt.harvested < receipt.requested)
+
+proc pilotOutputConfirmation*(item: string, target: Option[int],
+    carried, currentIndex: int): PilotOutputConfirmation =
+  ## Advance the saved goal only after a fresh reading meets its original target.
+  result.index = currentIndex
+  if target.isNone or carried < target.get():
+    result.problem = "The requested " & item & " amount was not confirmed in your inventory."
+    return
+  result.count = some(carried)
+  inc result.index
 
 proc pilotAcquisition*(item: string, receipt: PilotStepReceipt, carried: int): PilotAcquisition =
   ## Use the same retained target for the final output and for in-flight prerequisites.
