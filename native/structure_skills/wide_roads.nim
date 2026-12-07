@@ -1,8 +1,9 @@
 ## Plan two-wide roads using observed, supported columns and existing road surfaces.
 
 import
-  std/[options, sets, strutils, tables],
-  ../navigation
+  std/[math, options, sets, strutils, tables],
+  ../navigation,
+  ./[building, road_records]
 
 type
   RoadTile* = object
@@ -21,6 +22,75 @@ type
   WideRoadChoice* = object
     plan*: Option[WideRoadPlan]
     blocked*: string
+
+  RoadSurveyPoint* = object
+    x*, y*, z*: int
+
+  WideRoadSurveyPlan* = object
+    targets*: seq[RoadSurveyPoint]
+    x0*, x1*, z0*, z1*, lowFloor*, highFloor*: int
+    middle*: RoadSurveyPoint
+    problem*: string
+
+  WideRoadAttempt* = object
+    target*: RoadSurveyPoint
+    dx*, dz*: int
+    reroute*: bool
+
+const
+  SurveyMargin = 3
+  MaxSurveySpan = 31
+  RoadAlignments = [(-1, 1), (-1, -1), (1, 1), (1, -1)]
+
+proc surveyPoint(point: RouteCell): RoadSurveyPoint =
+  RoadSurveyPoint(x: point.x, y: point.y, z: point.z)
+
+proc wideRoadSurveyPlan*(source, target: RouteCell; original: openArray[RouteCell];
+    farm: Option[Footprint]; farmFloor: int): WideRoadSurveyPlan =
+  ## Describe the same observed work area and potential exits before walking.
+  if original.len == 0:
+    result.problem = "cannot widen an empty road"
+    return
+  result.lowFloor = min(source.y, target.y) - 2
+  result.highFloor = max(source.y, target.y)
+  result.middle = original[(original.len - 1) div 2].surveyPoint()
+  var targets = @[target]
+  if farm.isSome:
+    let site = farm.get()
+    let x = floorDiv(site.x0 + site.x1, 2)
+    let z = floorDiv(site.z0 + site.z1, 2)
+    targets.add [(x, farmFloor + 1, site.z1 + 1), (x, farmFloor + 1, site.z0 - 1),
+      (site.x1 + 1, farmFloor + 1, z)]
+  var
+    lowX = source.x
+    highX = source.x
+    lowZ = source.z
+    highZ = source.z
+  for points in [@original, targets]:
+    for point in points:
+      lowX = min(lowX, point.x)
+      highX = max(highX, point.x)
+      lowZ = min(lowZ, point.z)
+      highZ = max(highZ, point.z)
+  for point in targets: result.targets.add point.surveyPoint()
+  (result.x0, result.x1, result.z0, result.z1) =
+    (lowX - SurveyMargin, highX + SurveyMargin, lowZ - SurveyMargin, highZ + SurveyMargin)
+  if result.x1 - result.x0 > MaxSurveySpan or result.z1 - result.z0 > MaxSurveySpan:
+    result.problem = "wider road exceeds the local survey range"
+
+proc wideRoadAttempts*(targets: openArray[RouteCell], reroute: bool): seq[WideRoadAttempt] =
+  ## Keep alignment precedence so equally good plans preserve their prior selection.
+  for target in targets:
+    for (dx, dz) in RoadAlignments:
+      result.add WideRoadAttempt(target: target.surveyPoint(), dx: dx, dz: dz, reroute: reroute)
+
+proc retainRoadSurfaces*(retained, original: openArray[SavedRoadTile];
+    centre, observed: HashSet[string]): seq[SavedRoadTile] =
+  ## Keep physical tiles of the original route even when they fall off its new center.
+  result = @retained
+  for tile in original:
+    let key = tile.positionKey()
+    if key in observed and key notin centre: result.add tile
 
 proc position(tile: RoadTile): RouteCell =
   ## Address one physical road surface at its exact elevation.

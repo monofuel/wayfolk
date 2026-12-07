@@ -45,3 +45,9 @@ proc readRoadTiles*(segments: openArray[string], fallback: Option[string]): seq[
 proc positionKey*(tile: SavedRoadTile): string =
   ## Address a saved full slab step using its original three-coordinate key.
   $tile.x & "," & $tile.y & "," & $tile.z
+
+proc writeRoadTiles*(tiles: openArray[SavedRoadTile]): string =
+  ## Preserve the published three-coordinate and material format and list order.
+  var rows: seq[string]
+  for tile in tiles: rows.add tile.positionKey() & "," & tile.`block`
+  rows.join(";")

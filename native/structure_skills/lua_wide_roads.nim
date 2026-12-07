@@ -4,7 +4,7 @@ import
   std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../terrain_skills/lua_box,
-  ./[road_records, road_traversal, wide_roads]
+  ./[building, lua_plan, road_records, road_traversal, wide_roads]
 
 proc readRoadSteps(L: PState, index: cint, tiles: var seq[SavedRoadTile]) =
   if L.kind(index) != TTABLE: return
@@ -27,6 +27,51 @@ proc luaRoadTiles(L: PState): cint {.cdecl.} =
 proc roadPosition(L: PState, index: cint): RouteCell =
   ## Decode the exact retained road or observed floor position.
   (L.intField(index, "x").get(), L.intField(index, "y").get(), L.intField(index, "z").get())
+
+proc roadPositions(L: PState, list: cint): seq[RouteCell] =
+  var row = 1
+  while L.geti(list, row) == TTABLE:
+    result.add L.roadPosition(L.gettop())
+    L.pop()
+    inc row
+  L.pop()
+
+proc observedRoadTiles(L: PState, list: cint): seq[SavedRoadTile] =
+  var row = 1
+  while L.geti(list, row) == TTABLE:
+    let
+      index = L.gettop()
+      (x, y, z) = L.roadPosition(index)
+    result.add SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(index, "block"))
+    L.pop()
+    inc row
+  L.pop()
+
+proc luaRoadEncoding(L: PState): cint {.cdecl.} =
+  L.pushstring(writeRoadTiles(L.observedRoadTiles(1)))
+  1
+
+proc luaWideRoadSurveyPlan(L: PState): cint {.cdecl.} =
+  let farm = if L.kind(4) == TTABLE: some(L.footprint(4)) else: none(Footprint)
+  let floor = if farm.isSome: L.intField(4, "floorY").get() else: 0
+  L.pushRecord(wideRoadSurveyPlan(L.roadPosition(1), L.roadPosition(2), L.roadPositions(3), farm, floor))
+  1
+
+proc luaWideRoadAttempts(L: PState): cint {.cdecl.} =
+  L.pushRecord(wideRoadAttempts(L.roadPositions(1), L.toBool(2)))
+  1
+
+proc luaRetainRoadSurfaces(L: PState): cint {.cdecl.} =
+  let material = if L.kind(2) == TSTRING: some(L.toString(2)) else: none(string)
+  let kept = readRoadTiles([L.toString(1)], material)
+  var centre, observed: HashSet[string]
+  for tile in L.observedRoadTiles(4): centre.incl tile.positionKey()
+  L.pushnil()
+  while L.next(5) != 0:
+    if L.toBool(-1): observed.incl L.toString(-2)
+    L.pop()
+  L.pushstring(writeRoadTiles(retainRoadSurfaces(kept, L.observedRoadTiles(3), centre, observed)))
+  1
 
 proc recordedRoad(L: PState, value: cint): seq[SavedRoadTile] =
   let
@@ -79,7 +124,6 @@ proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
   let bounds = L.readBounds(1)
   var
     survey = WideRoadSurvey(low: bounds.low, high: bounds.high)
-    original: seq[RouteCell]
     row = 1
   while L.geti(2, row) == TTABLE:
     let
@@ -91,13 +135,7 @@ proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
     L.pop()
     inc row
   L.pop()
-  row = 1
-  while L.geti(5, row) == TTABLE:
-    original.add L.roadPosition(L.absIndex(-1))
-    L.pop()
-    inc row
-  L.pop()
-  let choice = wideRoadChoice(survey, L.roadPosition(3), L.roadPosition(4), original,
+  let choice = wideRoadChoice(survey, L.roadPosition(3), L.roadPosition(4), L.roadPositions(5),
     L.toInt(6).int, L.toInt(7).int, L.toBool(8))
   L.pushRecord(choice.plan)
   L.pushstring(choice.blocked)
@@ -106,6 +144,10 @@ proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
 proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
+  L.register("nativeRoadEncoding", luaRoadEncoding)
+  L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
+  L.register("nativeWideRoadAttempts", luaWideRoadAttempts)
+  L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)

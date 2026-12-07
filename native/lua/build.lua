@@ -2243,42 +2243,24 @@ local function recessibleGround(site,x,y,z)
 end
 
 local function encodeRoadNodes(nodes)
-  local rows={}
-  for _,n in ipairs(nodes) do rows[#rows+1]=n.x..","..n.y..","..n.z..","..n.block end
-  return table.concat(rows,";")
+  return nativeRoadEncoding(nodes)
 end
 
 function settlement.planWideRoad(road)
   if road.widthPlan==2 or road.width==2 then return true end
   local original=decodeRoadNodes(road.route,road.block)
-  if #original==0 then return false,"cannot widen an empty road" end
+  local survey=nativeWideRoadSurveyPlan(road.source,road.target,original,
+    road.destination=="farm" and memory.get("farm") or nil)
+  if survey.problem~="" then return false,survey.problem end
   local floor=road.source.y-1
-  local lowFloor=math.min(road.source.y,road.target.y)-2
-  local highFloor=math.max(road.source.y,road.target.y)
-  local targets={road.target}
-  if road.destination=="farm" then
-    local farm=memory.get("farm")
-    if farm then
-      targets[#targets+1]={x=math.floor((farm.x0+farm.x1)/2),y=farm.floorY+1,z=farm.z1+1}
-      targets[#targets+1]={x=math.floor((farm.x0+farm.x1)/2),y=farm.floorY+1,z=farm.z0-1}
-      targets[#targets+1]={x=farm.x1+1,y=farm.floorY+1,z=math.floor((farm.z0+farm.z1)/2)}
-    end
-  end
-  local x0,x1,z0,z1=road.source.x,road.source.x,road.source.z,road.source.z
-  for _,n in ipairs(original) do
-    x0,x1,z0,z1=math.min(x0,n.x),math.max(x1,n.x),math.min(z0,n.z),math.max(z1,n.z)
-  end
-  for _,n in ipairs(targets) do
-    x0,x1,z0,z1=math.min(x0,n.x),math.max(x1,n.x),math.min(z0,n.z),math.max(z1,n.z)
-  end
-  x0,x1,z0,z1=x0-3,x1+3,z0-3,z1+3
-  if x1-x0>31 or z1-z0>31 then return false,"wider road exceeds the local survey range" end
+  local lowFloor,highFloor=survey.lowFloor,survey.highFloor
+  local x0,x1,z0,z1=survey.x0,survey.x1,survey.z0,survey.z1
   if not goTo(road.source.x+0.5,road.source.z+0.5,0.2,600) then return false,"cannot reach the road starting point" end
   local site=Site.new()
   if not site:scan(x0,lowFloor-3,z0,x1,highFloor+2,z1) then return false,"cannot survey the wider road" end
   local surveyRadius=math.max(distanceTo(x0,z0),distanceTo(x1,z0),distanceTo(x0,z1),distanceTo(x1,z1))
   if surveyRadius>23 then
-    local middle=original[math.ceil(#original/2)]
+    local middle=survey.middle
     if not goTo(middle.x+0.5,middle.z+0.5,0.2,600) then return false,"cannot reach the road survey midpoint" end
   end
   local value=settlement.get()
@@ -2353,7 +2335,8 @@ function settlement.planWideRoad(road)
   end
   local best
   local originalBlockers={}
-  local function compare(target,dx,dz,reroute)
+  local function compare(attempt)
+    local target,dx,dz,reroute=attempt.target,attempt.dx,attempt.dz,attempt.reroute
     local plan,blocked=nativeWideRoadChoice(bounds,surfaces,road.source,target,original,dx,dz,reroute)
     if not plan then
       if not reroute then originalBlockers[#originalBlockers+1]=dx..","..dz.." at "..(blocked~="" and blocked or "nil") end
@@ -2362,25 +2345,16 @@ function settlement.planWideRoad(road)
     end
     coroutine.yield()
   end
-  local alignments={{-1,1},{-1,-1},{1,1},{1,-1}}
-  for _,d in ipairs(alignments) do compare(road.target,d[1],d[2],false) end
+  for _,attempt in ipairs(nativeWideRoadAttempts({road.target},false)) do compare(attempt) end
   if not best then
-    for _,target in ipairs(targets) do
-      for _,d in ipairs(alignments) do compare(target,d[1],d[2],true) end
-    end
+    for _,attempt in ipairs(nativeWideRoadAttempts(survey.targets,true)) do compare(attempt) end
   end
   if not best then
     log("road widening blocked: "..road.id.."; "..table.concat(originalBlockers,"; "))
     return false,"no supported two-wide corridor preserves buildings and farmland"
   end
-  local centerKeys={}
-  for _,n in ipairs(best.route) do centerKeys[n.x..","..n.y..","..n.z]=true end
-  local retained=decodeRoadNodes(road.retained,road.block)
-  for _,n in ipairs(original) do
-    local key=n.x..","..n.y..","..n.z
-    if existing[key] and not centerKeys[key] then retained[#retained+1]=n end
-  end
-  road.route,road.shoulder,road.retained=encodeRoadNodes(best.route),encodeRoadNodes(best.shoulder),encodeRoadNodes(retained)
+  road.retained=nativeRetainRoadSurfaces(road.retained,road.block,original,best.route,existing)
+  road.route,road.shoulder=encodeRoadNodes(best.route),encodeRoadNodes(best.shoulder)
   road.target,road.offset,road.widthPlan=best.target,{x=best.dx,z=best.dz},2
   road.state,road.progress="widening",0
   saveRoad(road)
