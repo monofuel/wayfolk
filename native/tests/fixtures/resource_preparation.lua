@@ -174,6 +174,19 @@ do
   assert(nativeParkCarriedOutput(packs,'stick')==nil)
 end
 do
+  local inventory={
+    {item='crafting_table',slot=1,count=3,custom=false},
+    {item='crafting_table',slot=2,count=1,custom=false},
+    {item='crafting_table',slot=3,count=2,custom=true},
+    {item='crafting_table',slot=4,count=1}
+  }
+  assert(nativeMaterialSlotCount(inventory,'crafting_table',2,3)==4)
+  assert(nativeMaterialSlotCount(inventory,'crafting_table',2,4)==nil)
+  assert(nativeMaterialSlotCount(inventory,'crafting_table',3,0)==nil)
+  assert(nativeMaterialSlotCount(inventory,'crafting_table',4,0)==nil)
+  assert(nativeMaterialSlotReady(inventory,{item='crafting_table',held=3},2))
+end
+do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
   assert(nativeRecipePreparation(work)=='freshRecipe')
   work.recipeQuarry.step.cut={x=2,y=63,z=1}

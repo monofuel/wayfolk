@@ -28,6 +28,10 @@ proc luaMaterialSlotReady(L: PState): cint {.cdecl.} =
     L.intField(2, "held").get(0)))
   1
 
+proc luaMaterialSlotCount(L: PState): cint {.cdecl.} =
+  L.pushRecord(materialSlotCount(L.readMaterialStacks(), L.toString(2), L.toInt(3).int, L.toInt(4).int))
+  1
+
 proc luaOrdinaryInventory(L: PState): cint {.cdecl.} =
   ## Return the carried quantity by item from the current physical slots.
   let counts = L.readMaterialStacks().ordinaryStockCounts()
@@ -172,6 +176,7 @@ proc registerSupply*(L: PState) =
   L.registerWorksiteTimber()
   L.register("nativeMaterialSupply", luaMaterialSupply)
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
+  L.register("nativeMaterialSlotCount", luaMaterialSlotCount)
   L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
   L.register("nativePillarMaterial", luaPillarMaterial)
   L.register("nativeStockRestock", luaStockRestock)

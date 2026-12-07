@@ -33,15 +33,19 @@ proc materialSupply*(item: string, carried, reserved: int, previous: MaterialSup
   if previous.item == item:
     result.held = min(result.held, previous.held + max(0, reserved - previous.reserved))
 
-proc materialSlotReady*(stacks: openArray[MaterialStack], item: string, slot, held: int): bool =
-  ## Confirm the exact ordinary slot and leave the retained quantity carried.
+proc materialSlotCount*(stacks: openArray[MaterialStack], item: string, slot, held: int): Option[int] =
+  ## Observe the ordinary total and the exact usable slot together.
   var found = false
   var ordinary = 0
   for stack in stacks:
     if stack.item != item or not stack.plain or stack.count <= 0: continue
     ordinary += stack.count
     if stack.slot == slot: found = true
-  found and ordinary > held
+  if found and ordinary > held: some(ordinary) else: none(int)
+
+proc materialSlotReady*(stacks: openArray[MaterialStack], item: string, slot, held: int): bool =
+  ## Leave the retained quantity carried when using the selected slot.
+  materialSlotCount(stacks, item, slot, held).isSome
 
 proc stockRestock*(target, stored, available: int): StockRestock =
   ## Fill the observed shortage using ordinary surplus before producing more.

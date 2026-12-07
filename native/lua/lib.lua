@@ -2998,10 +2998,14 @@ function goalSkills.stationSites(stand,preferred,excluded,bounds)
   return site,nativeWorkstationSites(site.bounds,site.cells,stand,REACH,preferred,excluded,bounds)
 end
 
+function goalSkills.stationInventory(item,held,slot)
+  local live,why=inspectInventory()
+  if not live or type(live.items)~="table" then return nil,why end
+  return nativeMaterialSlotCount(live.items,item,slot,held)
+end
+
 function goalSkills.stationSupply(item,count,held,slot)
-  local live=inspectInventory()
-  return live and (nativeOrdinaryInventory(live.items)[item] or 0)==count and
-    nativeMaterialSlotReady(live.items,{item=item,held=held},slot)
+  return count~=nil and goalSkills.stationInventory(item,held,slot)==count
 end
 
 local function findFieldStation(label,heldCell,bounds)
@@ -3037,8 +3041,8 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm)
   end
   local slot,why=goalSkills.plainSlot(item)
   if not slot then return false,why end
-  local have=tools.observe() and crafting.plainCount(item)
-  if type(have)~='number' or have<=retained(item) then return false,'no ordinary unreserved field '..label..' is confirmed' end
+  local have,why=goalSkills.stationInventory(item,retained(item),slot)
+  if not have then return false,why or 'no ordinary unreserved field '..label..' is confirmed' end
   work.pending={before=have};reserve({[item]=1})
   local function verify(selected)
     return fieldStationGround(c)==work.floor and goalSkills.stationSupply(item,have,retained(item),selected)

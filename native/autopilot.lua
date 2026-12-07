@@ -767,14 +767,9 @@ station=function(r,item,depth)
   if not selected then return nil,'no empty supported nearby site fits the '..crafting.label(item) end
   local slot,why=goalSkills.plainSlot(item)
   if not slot then return nil,why end
-  if not tools.observe() then return nil,'ordinary workstation item metadata is unavailable' end
-  local stack
-  for _,s in ipairs(inventory) do if s.slot==slot then stack=s end end
-  if not stack or not tools.carried(stack) or tools.carried(stack).custom~=false then return nil,'the ordinary workstation stack changed' end
-  local carried,why=plainInventory()
-  if not carried then return nil,why end
-  if not carried[item] or carried[item]<1 then return nil,'no ordinary workstation item is confirmed' end
-  selected.before=carried[item]
+  local before,why=goalSkills.stationInventory(item,0,slot)
+  if not before then return nil,why or 'the ordinary workstation stack changed' end
+  selected.before=before
   work.pending=selected;save(r)
   phase(r,'working','Setting up a '..crafting.label(item)..' for this goal.')
   local function verify(chosen)
@@ -784,7 +779,7 @@ station=function(r,item,depth)
   if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',
       {slot=slot,belowOnly=true,verify=verify}) then return nil,'the workstation placement is not confirmed' end
   local seen=inspectBlock(selected.x,selected.y,selected.z)
-  carried=plainInventory()
+  local carried=plainInventory()
   if not nativeWorkstationPlacement(item,seen and seen.block,selected.before,carried and (carried[item] or 0)) then
     return nil,'the workstation world/inventory receipt is not confirmed'
   end
