@@ -2649,9 +2649,55 @@ function settlement.planRoad(destination, repair)
   return road
 end
 
-local function recessRoadTile(site,node,raised,supply)
+-- Keep an intervening block on a planned floor out of both cleanup and the
+-- next construction attempt until the cell actually becomes usable again.
+local function rememberRoadFloorChange(road,pending)
+  road.floorConflict=pending
+  saveRoad(road)
+  jobs.intent(nil)
+end
+
+local function roadFloorAvailable(road)
+  local conflict=road.floorConflict
+  if not conflict then return true end
+  local seen,why=inspectBlock(conflict.x,conflict.y,conflict.z)
+  if not seen then return false,why end
+  local receipt=nativeRoadFloorReceipt(conflict.original,seen.block)
+  if seen.block~=conflict.material and receipt~="roadFloorOpening" and receipt~="roadFloorUnchanged" then
+    return false,"the road floor changed; preserving the new block"
+  end
+  road.floorConflict=nil
+  saveRoad(road)
+  return true
+end
+
+function settlement.recoverRoadFloor(record)
+  local pending=record.pending
+  local road=settlement.get().roads[(record.plan or {}).road]
+  if not road or not nativeRoadFloorMatches(road,pending) then
+    return false,"the opening no longer matches the recorded road floor"
+  end
+  local x,y,z=pending.x,pending.y,pending.z
+  local floor,why=inspectBlock(x,y,z)
+  if not floor then return false,why end
+  local receipt=nativeRoadFloorReceipt(pending.original,floor.block)
+  if receipt=="roadFloorUnchanged" then jobs.intent(nil);return true end
+  if receipt=="roadFloorChanged" then rememberRoadFloorChange(road,pending);return true end
+  if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
+  local site=Site.new()
+  if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then return false,"cannot inspect the opened road floor and its support" end
+  if roadProtected(x,z) or not recessibleGround(site,x,y,z) then return false,"the road opening no longer has safe dry support" end
+  if not road.slabSupply or road.slabSupply.item~=pending.material then
+    return false,"the recorded ordinary road slab supply is unavailable"
+  end
+  jobs.confirmExcavation(x,y,z,pending.material,road.slabSupply)
+  return true
+end
+
+local function recessRoadTile(site,node,road)
+  local supply=road.slabSupply
   local above=site:get(node.x,node.y+1,node.z) or "air"
-  local plan=nativeRoadRecession(node.block,above,site:get(node.x,node.y,node.z),raised)
+  local plan=nativeRoadRecession(node.block,above,site:get(node.x,node.y,node.z),road.raised)
   if plan.finished then return true end
   if plan.blocked then
     return false,"road has an unexpected "..above.." above "..node.x..","..node.y..","..node.z
@@ -2720,10 +2766,18 @@ local function recessRoadTile(site,node,raised,supply)
       end
       if not aim then return false,"the recorded road floor is hidden from the safe standing spots I reached" end
       if not options.verify(options.slot) then return false,"need an ordinary slab to restore the road surface" end
-      jobs.intent({kind="replace road ground",x=node.x,y=node.y,z=node.z})
-      if not mineAt(node.x,node.y,node.z,200,ground.block,nil,aim) then jobs.intent(nil); return false,"cannot open the recorded road floor at "..node.x..","..node.y..","..node.z end
-      local opened=inspectBlock(node.x,node.y,node.z)
-      if not opened or opened.block~="air" then jobs.intent(nil); return false,"road floor opening was not confirmed" end
+      local pending={kind="replace road ground",x=node.x,y=node.y,z=node.z,original=ground.block,material=node.block}
+      jobs.intent(pending)
+      mineAt(node.x,node.y,node.z,200,ground.block,nil,aim)
+      local opened,why=inspectBlock(node.x,node.y,node.z)
+      if not opened then return false,why end
+      local receipt=nativeRoadFloorReceipt(ground.block,opened.block)
+      if receipt=="roadFloorUnchanged" then jobs.intent(nil);return false,"cannot open the recorded road floor" end
+      if receipt=="roadFloorChanged" then
+        rememberRoadFloorChange(road,pending)
+        return false,"the road floor changed; preserving the new block"
+      end
+      if receipt~="roadFloorOpening" then return false,"cannot determine what happened at the recorded road floor" end
     end
     jobs.confirmExcavation(node.x,node.y,node.z,node.block,supply)
     if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block,supply=supply}},site) then return false,"cannot restore the owned road opening" end
@@ -2959,6 +3013,9 @@ function settlement.buildRoad(destination,repairNetwork)
   if not destination then return true end
   local road, reason = settlement.planRoad(destination)
   if not road then return false, reason end
+  local available
+  available,reason=roadFloorAvailable(road)
+  if not available then return false,reason end
   jobs.plan({road=road.id})
   local wide
   wide,reason=settlement.planWideRoad(road)
@@ -3039,7 +3096,7 @@ function settlement.buildRoad(destination,repairNetwork)
     local seen = site:get(node.x, node.y, node.z)
     if node.block:match("_slab$") then
       local ok
-      ok,reason=recessRoadTile(site,node,road.raised,road.slabSupply)
+      ok,reason=recessRoadTile(site,node,road)
       if not ok then return false,reason end
       if node.double and not protectedSteps[node.x..","..node.y..","..node.z] then
         ok,reason=completeRoadStep(node,road.slabSupply)

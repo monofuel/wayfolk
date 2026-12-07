@@ -154,6 +154,21 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryReady')
   job.pending={kind='complete road half-step'}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadHalfStep')
+  job.pending={kind='replace road ground'}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryPending')
+  job.pending.original='dirt'
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
+end
+
+do
+  local road={block='oak_slab',route='1,2,3,oak_slab'}
+  assert(nativeRoadFloorMatches(road,{x=1,y=2,z=3,material='oak_slab'}))
+  assert(not nativeRoadFloorMatches(road,{x=1,y=2,z=4,material='oak_slab'}))
+  assert(not nativeRoadFloorMatches(road,{x=1,y=2,z=3,material='stone_slab'}))
+  assert(nativeRoadFloorReceipt('dirt','dirt')=='roadFloorUnchanged')
+  assert(nativeRoadFloorReceipt('dirt','air')=='roadFloorOpening')
+  assert(nativeRoadFloorReceipt('dirt','polished_andesite')=='roadFloorChanged')
+  assert(nativeRoadFloorReceipt('dirt',nil)=='roadFloorUncertain')
 end
 
 do

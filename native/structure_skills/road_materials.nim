@@ -3,7 +3,7 @@
 import
   std/[options, strutils],
   ../terrain_skills,
-  ./[building, survey]
+  ./[building, road_records, survey]
 
 type
   RoadSurface* = object
@@ -35,6 +35,21 @@ type
   RoadHalfStepState* = enum halfStepUnknown, halfStepChanged, halfStepBottom, halfStepDouble
 
   RoadHalfStepReceipt* = enum roadSlabUncertain, roadSlabUnchanged, roadSlabApplied
+
+  RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged
+
+proc roadFloorMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
+  ## Match the retained road cell and replacement together.
+  if not material.endsWith("_slab"): return false
+  for tile in tiles:
+    if (tile.x, tile.y, tile.z) == cell and tile.block == material: return true
+
+proc roadFloorReceipt*(original, observed: string): RoadFloorReceipt =
+  ## Recognize an open planned floor or an unchanged original without adopting another edit.
+  if not original.naturalFloor and original != "dirt_path": return roadFloorUncertain
+  if observed == original: return roadFloorUnchanged
+  if observed == "air": return roadFloorOpening
+  if observed != "": roadFloorChanged else: roadFloorUncertain
 
 proc roadHalfStepState*(material, actual, slabType: string; waterlogged: bool): RoadHalfStepState =
   ## Distinguish a proven dry slab from an altered or unreadable cell.

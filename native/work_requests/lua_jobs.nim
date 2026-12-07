@@ -124,7 +124,9 @@ proc luaNextJobRecovery(L: PState): cint {.cdecl.} =
   L.pop()
   let kind = L.getfield(1, "pending")
   state.pending = L.toBool(-1)
-  if kind == TTABLE: state.pendingKind = L.textField(-1, "kind")
+  if kind == TTABLE:
+    state.pendingKind = L.textField(-1, "kind")
+    state.pendingOriginal = L.textField(-1, "original")
   L.pop()
   L.pushRecord(nextJobRecovery(state, L.toInt(3).int))
   1

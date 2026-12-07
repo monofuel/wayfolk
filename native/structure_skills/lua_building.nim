@@ -403,6 +403,10 @@ proc luaRoadHalfStepReceipt(L: PState): cint {.cdecl.} =
   L.pushRecord(roadHalfStepReceipt(L.halfStepState(), before, carried))
   1
 
+proc luaRoadFloorReceipt(L: PState): cint {.cdecl.} =
+  L.pushRecord(roadFloorReceipt(L.toString(1), L.toString(2)))
+  1
+
 proc luaRoadClearance(L: PState): cint {.cdecl.} =
   ## Test clearance against a single received block name.
   L.pushbool(roadClearance(L.toString(1)))
@@ -578,6 +582,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadTimber", luaRoadTimber)
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
+  L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
   L.register("nativeRoadClearance", luaRoadClearance)
   L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
   L.register("nativeRoadRecession", luaRoadRecession)

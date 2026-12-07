@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
   ../terrain_skills/lua_box,
-  ./[building, lua_plan, road_grade, road_records, road_traversal, wide_roads]
+  ./[building, lua_plan, road_grade, road_materials, road_records, road_traversal, wide_roads]
 
 type RoadSourcePlan = object
   source: Option[BlockPosition]
@@ -89,6 +89,12 @@ proc recordedRoad(L: PState, value: cint, includeRetained = true): seq[SavedRoad
   discard L.getfield(index, "steps")
   L.readRoadSteps(L.absIndex(-1), result)
   L.pop()
+
+proc luaRoadFloorMatches(L: PState): cint {.cdecl.} =
+  let (x, y, z) = (L.intField(2, "x"), L.intField(2, "y"), L.intField(2, "z"))
+  L.pushbool(x.isSome and y.isSome and z.isSome and
+    roadFloorMatches(L.recordedRoad(1), (x.get(), y.get(), z.get()), L.textField(2, "material")))
+  1
 
 proc roadPointField(L: PState, index: cint, name: cstring): Option[RouteCell] =
   ## Preserve an unavailable road link or source instead of guessing coordinates.
@@ -263,6 +269,7 @@ proc luaLevelRoadTiles(L: PState): cint {.cdecl.} =
 proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
+  L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
   L.register("nativeRoadEncoding", luaRoadEncoding)
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)

@@ -23,6 +23,17 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_ordinary_road_slabs")
 @PrefixGameTestTemplate(false)
 public final class OrdinaryRoadSlabsTests {
+    private enum InterruptedEdit {
+        NONE(""), HALF_STEP("complete road half-step"), FLOOR_OPENING("replace road ground"),
+        FLOOR_REPLACED("replace road ground");
+
+        final String pendingKind;
+
+        InterruptedEdit(String pendingKind) {
+            this.pendingKind = pendingKind;
+        }
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void finishesTheRetainedRoadFromLoadedOrdinarySlabs(GameTestHelper h) {
         verifyRoad(h, "logs".equals(System.getenv("WAYFOLK_TEST_ROAD_STOCK")), false);
@@ -37,7 +48,18 @@ public final class OrdinaryRoadSlabsTests {
     @GameTest(templateNamespace = "wayfolk_road_half_step", template = "empty64x16", timeoutTicks = 6000,
         batch = "road_interrupted_half_step")
     public static void resumesAfterTheLastHalfStepAlreadyChangedInTheWorld(GameTestHelper h) {
-        verifyRoad(h, false, false, true, true);
+        verifyRoad(h, false, false, true, InterruptedEdit.HALF_STEP);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_floor_recovery", template = "empty64x16", timeoutTicks = 6000)
+    public static void fillsAnActualRoadOpeningAfterNativeReload(GameTestHelper h) {
+        verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_OPENING);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_floor_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "road_replaced_floor")
+    public static void preservesAReplacementInAnInterruptedRoadOpening(GameTestHelper h) {
+        verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_REPLACED);
     }
 
     static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh) {
@@ -45,10 +67,11 @@ public final class OrdinaryRoadSlabsTests {
     }
 
     private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep) {
-        verifyRoad(h, craft, fresh, halfStep, false);
+        verifyRoad(h, craft, fresh, halfStep, InterruptedEdit.NONE);
     }
 
-    private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep, boolean lostStep) {
+    private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep,
+                                   InterruptedEdit interruptedEdit) {
         WayfolkTests.floor(h);
         for (int x = 2; x <= 12; x++) for (int z = 4; z <= 9; z++) {
             h.setBlock(x, -1, z, Blocks.STONE);
@@ -134,22 +157,40 @@ public final class OrdinaryRoadSlabsTests {
               return interact(action,x,y,z,details)
             end
             """.formatted(halfStep ? "complete road half-step" : "restore excavated surface");
-        if (lostStep) policy += """
+        if (interruptedEdit != InterruptedEdit.NONE) policy += """
+            local function pauseAfterEdit(job)
+              memory.set('fixture_lost_road_edit',job.id)
+              coroutine.yield()
+            end
+            local actualUpdate=update
+            function update()
+              if memory.get('fixture_lost_road_edit') and not memory.get('fixture_resume_road_edit') then return end
+              return actualUpdate()
+            end
+            """;
+        if (interruptedEdit == InterruptedEdit.HALF_STEP) policy += """
             local actual=interactBlock
             interactBlock=function(action,x,y,z,details)
               local result,why=actual(action,x,y,z,details)
               local job=memory.get('__job')
               if action=='placeOrdinaryBlock' and result and job and job.pending
-                  and job.pending.kind=='complete road half-step' and not memory.get('fixture_lost_step') then
-                memory.set('fixture_lost_step',job.id)
-                coroutine.yield()
+                  and job.pending.kind=='complete road half-step' and not memory.get('fixture_lost_road_edit') then
+                pauseAfterEdit(job)
               end
               return result,why
             end
-            local actualUpdate=update
-            function update()
-              if memory.get('fixture_lost_step') and not memory.get('fixture_resume_step') then return end
-              return actualUpdate()
+            """;
+        if (interruptedEdit == InterruptedEdit.FLOOR_OPENING || interruptedEdit == InterruptedEdit.FLOOR_REPLACED) policy += """
+            local actual=inspectBlock
+            inspectBlock=function(x,y,z,...)
+              local result,why=actual(x,y,z,...)
+              local job=memory.get('__job')
+              local pending=job and job.pending
+              if result and result.block=='air' and pending and pending.kind=='replace road ground'
+                  and pending.x==x and pending.y==y and pending.z==z and not memory.get('fixture_lost_road_edit') then
+                pauseAfterEdit(job)
+              end
+              return result,why
             end
             """;
         String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 6), policy);
@@ -200,24 +241,34 @@ public final class OrdinaryRoadSlabsTests {
         boolean[] reloaded = {false};
         boolean[] released = {false};
         h.onEachTick(() -> {
-            if (lostStep) {
+            if (interruptedEdit != InterruptedEdit.NONE) {
                 if (reloaded[0] && !released[0]) {
                     if (!WayfolkTests.reloaded(h, folk, previous)) return;
                     h.assertTrue("true".equals(WayfolkTests.lua(name, """
                         local j=memory.get('__job')
-                        return j and j.id==memory.get('fixture_lost_step') and j.pending.kind=='complete road half-step'
-                        """)), "the actual pending half-step job did not survive native reload");
-                    WayfolkTests.lua(name, "memory.set('fixture_resume_step',true)");
+                        return j and j.id==memory.get('fixture_lost_road_edit') and j.pending.kind=='%s'
+                        """.formatted(interruptedEdit.pendingKind))), "the actual pending road edit did not survive native reload");
+                    if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED) {
+                        h.setBlock(3, 0, 6, Blocks.POLISHED_ANDESITE);
+                    }
+                    WayfolkTests.lua(name, "memory.set('fixture_resume_road_edit',true)");
                     released[0]=true;
-                } else if (!reloaded[0] && "true".equals(WayfolkTests.lua(name,"memory.get('fixture_lost_step')~=nil"))) {
-                    var actual=h.getBlockState(new BlockPos(7,0,6));
-                    h.assertTrue(actual.is(Blocks.OAK_SLAB) && actual.getValue(SlabBlock.TYPE)==SlabType.DOUBLE,
-                        "the original world edit was not applied before the interrupted reply");
-                    h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name,Items.OAK_SLAB)==12,
-                        "the original half-step did not consume exactly one slab");
+                } else if (!reloaded[0] && "true".equals(WayfolkTests.lua(name,"memory.get('fixture_lost_road_edit')~=nil"))) {
+                    if (interruptedEdit == InterruptedEdit.HALF_STEP) {
+                        var actual = h.getBlockState(new BlockPos(7, 0, 6));
+                        h.assertTrue(actual.is(Blocks.OAK_SLAB) && actual.getValue(SlabBlock.TYPE) == SlabType.DOUBLE,
+                            "the original half-step was not applied before the interrupted reply");
+                        h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 12,
+                            "the original half-step did not consume exactly one slab");
+                    } else {
+                        h.assertBlockPresent(Blocks.AIR, new BlockPos(3, 0, 6));
+                        h.assertBlockPresent(Blocks.STONE, new BlockPos(3, -1, 6));
+                        h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 22,
+                            "opening the road floor consumed an ordinary slab before the refill");
+                    }
                     WayfolkTests.lua(name,"tasks.cancel()");
                     server.saveEverything(true,false,true);
-                    h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"half-step reload not admitted");
+                    h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"road recovery reload not admitted");
                     reloaded[0]=true;
                 }
                 return;
@@ -230,6 +281,26 @@ public final class OrdinaryRoadSlabsTests {
         });
         h.succeedWhen(() -> {
             String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
+            if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED) {
+                h.assertTrue(released[0] && state.equals("blocked"), "the original road did not report the changed floor");
+                h.assertTrue(WayfolkTests.lua(name, "return memory.get('requests')[2].error")
+                    .contains("the road floor changed; preserving the new block"), "the original road reported the wrong blocker");
+                h.assertBlockPresent(Blocks.POLISHED_ANDESITE, new BlockPos(3, 0, 6));
+                h.assertTrue(supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 22
+                    && ItemStack.matches(supplied.getItem(0), namedSource)
+                    && ItemStack.matches(folk.getInventory().getItem(0), namedCarried),
+                    "the blocked road spent ordinary or named materials");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests');"
+                    + "local _,road=next(settlement.get().roads);local job=memory.get('__job');"
+                    + "return #r==2 and r[1].outputs[1].count==6 and r[1].outputs[1].delivered==0"
+                    + " and r[2].actor=='" + owner.getUUID() + "' and r[2].recipient=='" + owner.getUUID()
+                    + "' and r[2].destination=='workshop' and (not job or not job.pending)"
+                    + " and road.floorConflict.original=='dirt' and road.floorConflict.material=='oak_slab'")),
+                    "the blocked work lost its original owner, destination, reserve or floor conflict");
+                server.getPlayerList().remove(owner);
+                WayfolkTests.despawn(h, name);
+                return;
+            }
             if (state.equals("blocked")) throw new IllegalStateException("accepted road blocked: "
                 + WayfolkTests.lua(name, "return memory.get('requests')[2].error")
                 + "; actual lost-reply slab count="
@@ -244,7 +315,7 @@ public final class OrdinaryRoadSlabsTests {
                 && "true".equals(WayfolkTests.lua(name, "memory.get('__transfer')==nil")),
                 "the nine-slab lost-response case did not settle its original transfer");
             h.assertTrue(reloaded[0] && WayfolkTests.reloaded(h, folk, previous), "road reload did not commit");
-            if (lostStep) h.assertTrue(released[0], "the actual interrupted half-step was never resumed");
+            if (interruptedEdit != InterruptedEdit.NONE) h.assertTrue(released[0], "the actual interrupted edit was never resumed");
             if (fresh) {
                 h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(7, 0, 6));
                 int blocks = freshSlabs(h);
