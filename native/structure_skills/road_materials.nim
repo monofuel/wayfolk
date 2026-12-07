@@ -2,6 +2,7 @@
 
 import
   std/strutils,
+  ../terrain_skills,
   ./[building, survey]
 
 type
@@ -16,6 +17,12 @@ type
 
   RoadStock* = object
     carried*, stored*, reserved*: int
+
+  RoadRecession* = object
+    finished*, blocked*: bool
+    raisedMaterial*, tool*: string
+
+  RoadFlattenStep* = enum flattenComplete, flattenBlocked, flattenClear, flattenSoil
 
 proc available(stock: RoadStock): int =
   max(0, stock.carried + stock.stored - stock.reserved)
@@ -34,6 +41,48 @@ proc roadSurface*(existing: string, soil: int, hasShovel: bool, fromX, fromZ, to
 proc pathSoil*(blockName: string): bool =
   ## Match the soils an ordinary shovel can flatten along the existing plan.
   blockName in ["grass_block", "dirt", "podzol"]
+
+proc roadClearance*(blockName: string): bool =
+  ## Keep the existing road markers and blocks that permit walking clearance.
+  blockName.replaceableSite or blockName == "wall_torch" or blockName.endsWith("_wall_sign")
+
+proc roadRecessibleGround*(cell: TerrainCell; blockAt: proc(cell: TerrainCell): string): bool =
+  ## Require observed foundation under at most two falling blocks and dry sides.
+  var supported = false
+  for depth in 1..3:
+    let below = blockAt((cell.x, cell.y - depth, cell.z))
+    if below == "" or below.passableBody or below in ["water", "lava"]: return false
+    if below notin ["sand", "gravel"]:
+      supported = true
+      break
+  if not supported: return false
+  for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+    for height in 0..1:
+      if blockAt((cell.x + dx, cell.y + height, cell.z + dz)) in ["water", "lava"]:
+        return false
+  true
+
+proc roadGroundTool*(blockName: string): string =
+  ## Match the tool used for the observed road floor during preparation and digging.
+  if blockName.pathSoil or blockName in ["dirt_path", "gravel", "sand", "snow_block"]:
+    "shovel"
+  else:
+    "pickaxe"
+
+proc roadRecession*(slab, above, floor: string, raised: bool): RoadRecession =
+  ## Identify the original raised plank, finished surface, and required floor tool.
+  let old = if slab.endsWith("_slab"): slab[0..^6] & "_planks" else: slab
+  if raised and above == old: result.raisedMaterial = old
+  result.finished = floor == slab and above.roadClearance and above != "snow"
+  result.blocked = not above.roadClearance and result.raisedMaterial == ""
+  if floor != slab and floor notin ["", "snow"]: result.tool = floor.roadGroundTool()
+
+proc roadFlattenStep*(floor, cover: string): RoadFlattenStep =
+  ## Only observed path soil and replaceable cover permit flattening or clearing.
+  if floor == "" or cover == "": return flattenBlocked
+  if floor == "dirt_path": return flattenComplete
+  if not floor.pathSoil or not cover.replaceableSite: return flattenBlocked
+  if cover == "air": flattenSoil else: flattenClear
 
 proc roadNeed*(planned: RoadSurface, material: string): RoadNeed =
   ## Keep actual placed slabs and report conflicts before digging any terrain.

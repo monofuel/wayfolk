@@ -333,6 +333,38 @@ proc luaRoadNeed(L: PState): cint {.cdecl.} =
   L.pushRecord(roadNeed(read, L.toString(3)))
   1
 
+proc luaRoadClearance(L: PState): cint {.cdecl.} =
+  ## Test clearance against a single received block name.
+  L.pushbool(roadClearance(L.toString(1)))
+  1
+
+proc luaRoadRecessibleGround(L: PState): cint {.cdecl.} =
+  ## Query only the required cells from the current sparse site observation.
+  let target: TerrainCell = (L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)
+  proc observed(cell: TerrainCell): string =
+    ## Read a single surveyed block. An absent entry provides no support.
+    let key = &"{cell.x},{cell.y},{cell.z}"
+    discard L.getfield(1, key.cstring)
+    result = L.toString(-1)
+    L.pop()
+  L.pushbool(roadRecessibleGround(target, observed))
+  1
+
+proc luaRoadRecession(L: PState): cint {.cdecl.} =
+  ## Return the retained slab conversion plan before any digging.
+  L.pushRecord(roadRecession(L.toString(1), L.toString(2), L.toString(3), L.toBool(4)))
+  1
+
+proc luaRoadGroundTool(L: PState): cint {.cdecl.} =
+  ## Select the cut tool from the freshly observed floor.
+  L.pushstring(roadGroundTool(L.toString(1)))
+  1
+
+proc luaRoadFlattenStep(L: PState): cint {.cdecl.} =
+  ## Decide whether these observed crop-independent path cells can be flattened.
+  L.pushRecord(roadFlattenStep(L.toString(1), L.toString(2)))
+  1
+
 proc luaStructureStances(L: PState): cint {.cdecl.} =
   ## Plan from the observed box without driving or updating the player's position.
   let actor = Feet(x: L.numberField(4, "x"), y: L.numberField(4, "y"), z: L.numberField(4, "z"))
@@ -470,6 +502,11 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadSoil", luaRoadSoil)
   L.register("nativeRoadSurface", luaRoadSurface)
   L.register("nativeRoadNeed", luaRoadNeed)
+  L.register("nativeRoadClearance", luaRoadClearance)
+  L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
+  L.register("nativeRoadRecession", luaRoadRecession)
+  L.register("nativeRoadGroundTool", luaRoadGroundTool)
+  L.register("nativeRoadFlattenStep", luaRoadFlattenStep)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
   L.register("nativeImmediatePlacement", luaImmediatePlacement)
   L.register("nativeUnchangedShell", luaUnchangedShell)

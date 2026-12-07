@@ -1,4 +1,25 @@
 do
+  local base={['1,62,2']='gravel',['1,61,2']='sand',['1,60,2']='stone'}
+  assert(nativeRoadRecessibleGround(base,1,63,2))
+  base['2,64,2']='water'
+  assert(not nativeRoadRecessibleGround(base,1,63,2))
+  base['2,64,2']=nil;base['1,60,2']=nil
+  assert(not nativeRoadRecessibleGround(base,1,63,2))
+  assert(nativeRoadClearance('spruce_wall_sign') and nativeRoadClearance(nil))
+  assert(not nativeRoadClearance('oak_planks'))
+  local raised=nativeRoadRecession('oak_slab','oak_planks','stone',true)
+  assert(raised.raisedMaterial=='oak_planks' and raised.tool=='pickaxe' and not raised.blocked)
+  assert(nativeRoadRecession('oak_slab','oak_planks','stone',false).blocked)
+  assert(nativeRoadRecession('oak_slab','air','oak_slab',false).finished)
+  assert(not nativeRoadRecession('oak_slab','snow','oak_slab',false).finished)
+  assert(nativeRoadGroundTool('podzol')=='shovel')
+  assert(nativeRoadFlattenStep('dirt','snow')=='flattenClear')
+  assert(nativeRoadFlattenStep('dirt','air')=='flattenSoil')
+  assert(nativeRoadFlattenStep('dirt','oak_planks')=='flattenBlocked')
+  assert(nativeRoadFlattenStep('dirt_path','air')=='flattenComplete')
+end
+
+do
   local road={id='branch',block='oak_slab',route='0,63,0;1,64,0',
     shoulder='0,63,1;1,64,1',offset={x=1,z=1}}
   local steps=nativePlanRoadSteps(road,{branch=road})

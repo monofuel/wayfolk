@@ -2202,25 +2202,10 @@ end
 
 local pathSoil=nativeRoadSoil
 
-local function roadClearance(block)
-  return replaceableSite(block) or block=="wall_torch" or block and block:match("_wall_sign$")~=nil
-end
+local roadClearance=nativeRoadClearance
 
 local function recessibleGround(site,x,y,z)
-  local supported=false
-  for depth=1,3 do
-    local below=site:get(x,y-depth,z)
-    if not below or passableName(below) or below=="water" or below=="lava" then return false end
-    if below~="sand" and below~="gravel" then supported=true; break end
-  end
-  if not supported then return false end
-  for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-    for h=0,1 do
-      local n=site:get(x+d[1],y+h,z+d[2])
-      if n=="water" or n=="lava" then return false end
-    end
-  end
-  return true
+  return nativeRoadRecessibleGround(site.cells,x,y,z)
 end
 
 local function encodeRoadNodes(nodes)
@@ -2695,20 +2680,19 @@ end
 
 local function recessRoadTile(site,node,raised,supply)
   local above=site:get(node.x,node.y+1,node.z) or "air"
-  local old=node.block:gsub("_slab$","_planks")
-  if site:get(node.x,node.y,node.z)==node.block and roadClearance(above) and above~="snow" then return true end
-  if not roadClearance(above) and not (raised and above==old) then
+  local plan=nativeRoadRecession(node.block,above,site:get(node.x,node.y,node.z),raised)
+  if plan.finished then return true end
+  if plan.blocked then
     return false,"road has an unexpected "..above.." above "..node.x..","..node.y..","..node.z
   end
-  if raised and above==old then
+  local old=plan.raisedMaterial
+  if old~="" then
     local ok,reason=ensureTool("axe")
     if not ok then return false,reason end
   end
   if not recessibleGround(site,node.x,node.y,node.z) then return false,"road replacement needs dry support and no adjacent fluid" end
-  local floor=site:get(node.x,node.y,node.z)
-  if floor~=node.block and floor and floor~="snow" then
-    local tool=(pathSoil(floor) or floor=="dirt_path" or floor=="gravel" or floor=="sand" or floor=="snow_block") and "shovel" or "pickaxe"
-    local ok,reason=ensureTool(tool)
+  if plan.tool~="" then
+    local ok,reason=ensureTool(plan.tool)
     if not ok then return false,reason end
   end
   local reached=false
@@ -2720,13 +2704,13 @@ local function recessRoadTile(site,node,raised,supply)
     end
   end
   if not reached then return false,"cannot reach a safe standing spot beside road "..node.x..","..node.y..","..node.z.."; feet "..me.x..","..me.y..","..me.z end
-  if raised and above==old then
+  if old~="" then
     local fresh,reason=inspectBlock(node.x,node.y+1,node.z)
     if not fresh then return false,reason end
     if fresh.block~=old and not replaceableSite(fresh.block) then return false,"the raised road changed; preserving the new block" end
     above=fresh.block
   end
-  if raised and above==old then
+  if old~="" and above==old then
     local slot=toHotbar("_axe$")
     if not slot then return false,"need an axe to recover the raised road" end
     selectSlot(slot)
@@ -2747,7 +2731,7 @@ local function recessRoadTile(site,node,raised,supply)
     if not options or not options.verify(options.slot) then return false,"need an ordinary slab to restore the road surface" end
     if ground.block~="air" and ground.block~="snow" then
       if not naturalFloor(ground.block) and ground.block~="dirt_path" then return false,"road replacement would remove an unexpected block" end
-      local tool=(pathSoil(ground.block) or ground.block=="dirt_path" or ground.block=="gravel" or ground.block=="sand" or ground.block=="snow_block") and "shovel" or "pickaxe"
+      local tool=nativeRoadGroundTool(ground.block)
       local toolSlot=toHotbar("_"..tool.."$")
       if not toolSlot then return false,"need a usable "..tool.." for the road ground" end
       selectSlot(toolSlot)
@@ -2777,10 +2761,11 @@ local function flattenRoadTile(site, node)
         local ground = inspectBlock(node.x, node.y, node.z)
         local above = inspectBlock(node.x, node.y + 1, node.z)
         if not ground or not above then return false end
-        if ground.block == "dirt_path" then return true end
-        if not pathSoil(ground.block) or not replaceableSite(above.block) then return false end
+        local action=nativeRoadFlattenStep(ground.block,above.block)
+        if action=="flattenComplete" then return true end
+        if action=="flattenBlocked" then return false end
         jobs.intent({kind = "flattening road soil", x = node.x, y = node.y, z = node.z})
-        local cleared = above.block == "air" or mineAt(node.x, node.y + 1, node.z, 60, above.block)
+        local cleared = action=="flattenSoil" or mineAt(node.x, node.y + 1, node.z, 60, above.block)
         local flattened = cleared and useOnTop(node.x, node.y, node.z, "_shovel$", node.y, "dirt_path")
         jobs.intent(nil)
         if flattened then return true end
