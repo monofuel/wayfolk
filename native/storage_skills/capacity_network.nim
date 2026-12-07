@@ -40,6 +40,13 @@ proc worksite*(network: StorageNetwork, x, z: int): string =
     if x in bounds.x0..bounds.x1 and z in bounds.z0..bounds.z1: return site.id
   "unhoused"
 
+proc ordinaryDepositWorksite*(network: StorageNetwork; category, item: string): string =
+  ## Use the completed bulk store for building goods, with furnaces staying in the workshop.
+  if category == "stone" and network.byId.getOrDefault("bulk_store").state == "complete" and item != "torch":
+    if item == "furnace": "workshop" else: "bulk_store"
+  else:
+    ""
+
 proc storagePool*(network: StorageNetwork, fromSite: string): string =
   ## Only a recorded chain of usable overflow sites can share capacity pressure.
   var current = fromSite

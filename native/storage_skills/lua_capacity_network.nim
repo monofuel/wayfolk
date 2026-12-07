@@ -67,6 +67,11 @@ proc luaStorageDepositPreference(L: PState): cint {.cdecl.} =
   L.pushRecord(preferred)
   1
 
+proc luaOrdinaryDepositWorksite(L: PState): cint {.cdecl.} =
+  ## Resolve the ordinary building-material destination group from the current settlement.
+  L.pushstring(L.readNetwork(1).ordinaryDepositWorksite(L.toString(2), L.toString(3)))
+  1
+
 proc luaStorageOverflowSite(L: PState): cint {.cdecl.} =
   L.pushbool(L.worksite(2, L.toString(1)).overflowSite())
   1
@@ -97,6 +102,7 @@ proc luaStorageCapacityObservation(L: PState): cint {.cdecl.} =
 proc registerStorageNetwork*(L: PState) =
   L.register("nativeStorageWorksite", luaStorageWorksite)
   L.register("nativeStorageDepositPreference", luaStorageDepositPreference)
+  L.register("nativeOrdinaryDepositWorksite", luaOrdinaryDepositWorksite)
   L.register("nativeStorageOverflowSite", luaStorageOverflowSite)
   L.register("nativeStoragePool", luaStoragePool)
   L.register("nativeLinkStorageOverflow", luaLinkStorageOverflow)

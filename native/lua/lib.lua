@@ -741,14 +741,13 @@ end
 function ordinaryItems(pattern)
   local seen,reason=inspectInventory()
   if not seen or not seen.items then return nil,reason or "carried inventory is unavailable" end
-  local rows,total={},0
+  local matching={}
   for _,s in ipairs(seen.items) do
-    if s.item:match(pattern) then
-      if type(s.custom)~="boolean" or type(s.slot)~="number" then return nil,"carried item metadata is unavailable" end
-      if not s.custom and s.count>0 then rows[#rows+1]=s;total=total+s.count end
-    end
+    if s.item:match(pattern) then matching[#matching+1]=s end
   end
-  return rows,total
+  local observed=nativeSelectOrdinaryInventory(matching)
+  if not observed.complete then return nil,"carried item metadata is unavailable" end
+  return observed.rows,observed.total
 end
 
 function lookingAt(x, y, z)
@@ -4579,8 +4578,10 @@ jobs.registerTransfer("workshop_restock",function() end)
 function storage.storeOrdinaryOutput(destinations,item,remaining,available,noRoom)
   local why
   for _,chest in ipairs(destinations) do
-    if noRoom and noRoom(chest,item) then
-      storage.requestCapacity(chest,item)
+    local full,seen
+    if noRoom then full,seen=noRoom(chest,item) end
+    if full then
+      storage.requestCapacity(chest,item,seen)
       goto nextChest
     end
     while remaining>0 do

@@ -19,6 +19,65 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_supply_route")
 @PrefixGameTestTemplate(false)
 public class SupplyRouteTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 2400, batch = "distant_deposit_capacity")
+    public static void skipsKnownFullLoadedChestBeyondTheOldReadDistance(GameTestHelper h) {
+        for (int x = 0; x < 64; x++) {
+            for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
+        }
+        var first = new BlockPos(33, 1, 8);
+        var spare = new BlockPos(45, 1, 8);
+        h.setBlock(first, Blocks.CHEST);
+        h.setBlock(spare, Blocks.CHEST);
+        NewOwnerWoodTests.label(h, first, "Food");
+        NewOwnerWoodTests.label(h, spare, "Food");
+        var filled = (ChestBlockEntity) h.getBlockEntity(first);
+        for (int slot = 0; slot < filled.getContainerSize(); slot++) {
+            filled.setItem(slot, new ItemStack(Items.WHEAT, 64));
+        }
+        var custom = new ItemStack(Items.WHEAT, 60);
+        custom.setHoverName(Component.literal("Keep the named wheat"));
+        filled.setItem(0, custom.copy());
+        var before = filled.saveWithoutMetadata().getList("Items", 10).copy();
+        var fullAt = h.absolutePos(first);
+        var spareAt = h.absolutePos(spare);
+        String bot = WayfolkTests.spawn(h, new BlockPos(5, 1, 8), """
+            jobs.register('distant_capacity',function()
+              local first={x=%d,y=%d,z=%d}
+              local spare={x=%d,y=%d,z=%d}
+              local start=eyeDistance(first.x+.5,first.y+.5,first.z+.5)
+              local seen=inspectBlock(first.x,first.y,first.z)
+              assert(start>24 and seen and nativeOrdinaryChestRoom(seen,'wheat')==false,
+                'the loaded full chest was not observed beyond 24 blocks')
+              local approach,visits=approachContainer,{}
+              approachContainer=function(x,y,z)
+                visits[#visits+1]=x==first.x and 'full' or x==spare.x and 'spare' or 'other'
+                return approach(x,y,z)
+              end
+              local ok,why=storage.put('food','^wheat$',8)
+              approachContainer=approach
+              memory.set('fixture_deposit', {ok=ok,reason=why,visits=table.concat(visits,',')})
+              return ok
+            end)
+            function update()
+              if not started then started=true;jobs.start('distant_capacity') end
+              tasks.step()
+            end
+            """.formatted(fullAt.getX(), fullAt.getY(), fullAt.getZ(), spareAt.getX(), spareAt.getY(), spareAt.getZ()));
+        var held = Folks.get(bot).getInventory();
+        held.setItem(0, new ItemStack(Items.WHEAT, 8));
+        var namedCarried = new ItemStack(Items.WHEAT, 2);
+        namedCarried.setHoverName(Component.literal("Keep this carried batch"));
+        held.setItem(1, namedCarried.copy());
+        h.succeedWhen(() -> {
+            String result = WayfolkTests.lua(bot, "local r=memory.get('fixture_deposit');return r and (r.ok and 'ok' or r.reason)..'/'..r.visits");
+            h.assertTrue(result.equals("ok/spare"), "ordinary deposit used an unnecessary full-chest approach: " + result);
+            h.assertTrue(WayfolkTests.stored(h, spare, Items.WHEAT) == 8 && held.getItem(0).isEmpty()
+                && ItemStack.matches(held.getItem(1), namedCarried) && filled.saveWithoutMetadata().getList("Items", 10).equals(before),
+                "deposit changed exact quantity, occupied chest contents or named custody");
+            WayfolkTests.despawn(h, bot);
+        });
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void privateCraftReadsLoadedSuppliesBeforeItsActualWithdrawalWalk(GameTestHelper h) {
         h.getLevel().getServer().setDifficulty(Difficulty.PEACEFUL, true);

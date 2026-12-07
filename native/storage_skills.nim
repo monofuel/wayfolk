@@ -37,6 +37,16 @@ type
     item*: string
     slot*, count*: int
 
+  ObservedStockSlot* = object
+    item*: string
+    slot*, count*: Option[int]
+    custom*: Option[bool]
+
+  OrdinaryInventorySelection* = object
+    rows*: seq[ObservedStockSlot]
+    total*: int
+    complete*: bool
+
   OrdinaryWithdrawal* = object
     slot*, count*, held*: int
 
@@ -49,6 +59,16 @@ type
   ChestRoomRead* = object
     slots*: int
     stacks*: seq[ChestStackRoom]
+
+proc selectOrdinaryInventory*(stacks: openArray[ObservedStockSlot]): OrdinaryInventorySelection =
+  ## Retain the exact matching ordinary slots, refusing an incomplete matching observation.
+  result.complete = true
+  for stack in stacks:
+    if stack.custom.isNone or stack.slot.isNone or stack.count.isNone:
+      return OrdinaryInventorySelection()
+    if not stack.custom.get() and stack.count.get() > 0:
+      result.rows.add stack
+      result.total += stack.count.get()
 
 proc ordinaryChestRoom*(slots: int, stacks: openArray[ChestStackRoom], item: string): Option[bool] =
   ## Report known capacity for an exact item or for a still-unspecified natural log.

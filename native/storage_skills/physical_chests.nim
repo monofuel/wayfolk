@@ -108,19 +108,35 @@ proc luaConfirmedWithdrawalSlot(L: PState): cint {.cdecl.} =
   L.pushnil()
   1
 
-proc readOrdinaryStock*(L: PState, items: cint): seq[OrdinaryStockSlot] =
-  ## Decode only freshly observed, explicitly ordinary slots.
+iterator observedStock(L: PState, items: cint): ObservedStockSlot =
+  ## Decode observed inventory rows without defaulting unknown stack metadata.
   var index = 1
   while L.geti(items, index) == TTABLE:
     let
       row = L.absIndex(-1)
       slot = L.intField(row, "slot")
       count = L.intField(row, "count")
-    if slot.isSome and count.isSome and L.provenFalse(row, "custom"):
-      result.add OrdinaryStockSlot(item: L.textField(row, "item"), slot: slot.get(), count: count.get())
+    var custom: Option[bool]
+    if L.getfield(row, "custom") == TBOOLEAN: custom = some(L.toBool(-1))
     L.pop()
+    let stock = ObservedStockSlot(item: L.textField(row, "item"), slot: slot, count: count, custom: custom)
+    L.pop()
+    yield stock
     inc index
   L.pop()
+
+proc readOrdinaryStock*(L: PState, items: cint): seq[OrdinaryStockSlot] =
+  ## Decode only freshly observed, explicitly ordinary slots.
+  for row in L.observedStock(items):
+    if row.slot.isSome and row.count.isSome and row.custom == some(false):
+      result.add OrdinaryStockSlot(item: row.item, slot: row.slot.get(), count: row.count.get())
+
+proc luaSelectOrdinaryInventory(L: PState): cint {.cdecl.} =
+  ## Select exact slots from the adapter's matching inventory observation.
+  var items: seq[ObservedStockSlot]
+  for stock in L.observedStock(1): items.add stock
+  L.pushRecord(selectOrdinaryInventory(items))
+  1
 
 proc counts(L: PState, index: cint): Table[string, int64] =
   ## Read exact item names and quantities from a transient stock or reserve table.
@@ -219,6 +235,7 @@ proc registerPhysicalChests*(L: PState) =
   L.register("nativeFirstStockRead", luaFirstStockRead)
   L.register("nativeJoinedChests", luaJoinedChests)
   L.register("nativeOrdinaryChestRoom", luaOrdinaryChestRoom)
+  L.register("nativeSelectOrdinaryInventory", luaSelectOrdinaryInventory)
   L.register("nativeConfirmedWithdrawalSlot", luaConfirmedWithdrawalSlot)
   L.register("nativeAvailableStock", luaAvailableStock)
   L.register("nativeIngredientOrder", luaIngredientOrder)

@@ -1088,9 +1088,9 @@ end
 -- and a compatible partial stack. Unknown slots still need a real attempt.
 local function noOrdinaryDepositRoom(chest,item)
   local distance=eyeDistance(chest.x+0.5,chest.y+0.5,chest.z+0.5)
-  if distance<=4 or distance>23 then return false end
+  if distance<=4 then return false end
   local seen=inspectBlock(chest.x,chest.y,chest.z)
-  return nativeOrdinaryChestRoom(seen,item)==false
+  return nativeOrdinaryChestRoom(seen,item)==false,seen
 end
 
 -- Prefer actual storage signs, then use reachable loaded storage.
@@ -1104,9 +1104,8 @@ end
 
 local function rankDepositTargets(category,item,targets)
   local buildings=(memory.get("settlement") or {}).buildings or {}
-  local bulk=buildings.bulk_store
-  if category~="stone" or not bulk or bulk.state~="complete" or item=="torch" then return targets end
-  local group=item=="furnace" and "workshop" or "bulk_store"
+  local group=nativeOrdinaryDepositWorksite(buildings,category,item)
+  if group=="" then return targets end
   return nativePreferDepositGroup(targets,nativeStorageDepositPreference(buildings,targets,group))
 end
 
@@ -1154,10 +1153,10 @@ local function recordCapacity(category,target,item)
 end
 
 -- An actual observed lack of room for the item is the capacity signal.
-function storage.requestCapacity(target,item)
+function storage.requestCapacity(target,item,observed)
   local category=item and storage.category(item)
   if not category then return end
-  local seen=inspectBlock(target.x,target.y,target.z)
+  local seen=observed or inspectBlock(target.x,target.y,target.z)
   local source=(memory.get("storage_capacity_sources") or {})[category]
   local full=nativeOrdinaryChestRoom(seen,item)==false
   if nativeStorageCapacityObservation(full,source,false)=="capacityRecord" then recordCapacity(category,target,item) end

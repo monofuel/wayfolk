@@ -108,6 +108,23 @@ local deposit=nativeStockDepositPlan(carried,{raw_iron=2},8)
 assert(#deposit==2 and deposit[1].item=='raw_iron' and deposit[1].count==3)
 assert(deposit[2].item=='bread' and deposit[2].count==5)
 assert(#nativeStockDepositPlan(carried,{raw_iron=5,bread=7})==0)
+do
+  local selected=nativeSelectOrdinaryInventory({
+    {item='iron_ingot',slot=0,count=3,custom=false},
+    {item='iron_ingot',slot=1,count=8,custom=true},
+    {item='iron_ingot',slot=3,count=5,custom=false},
+  })
+  assert(selected.complete and selected.total==8 and #selected.rows==2)
+  assert(selected.rows[1].slot==0 and selected.rows[2].slot==3 and selected.rows[2].count==5)
+  assert(selected.rows[1].custom==false and selected.rows[2].custom==false)
+  assert(nativeStockDepositPlan(selected.rows,{},8)[1].count==8)
+  assert(not nativeSelectOrdinaryInventory({{item='iron_ingot',slot=0,count=2}}).complete)
+  local home={bulk_store={state='complete'}}
+  assert(nativeOrdinaryDepositWorksite(home,'stone','furnace')=='workshop')
+  assert(nativeOrdinaryDepositWorksite(home,'stone','cobblestone')=='bulk_store')
+  assert(nativeOrdinaryDepositWorksite(home,'stone','torch')=='')
+  assert(nativeOrdinaryDepositWorksite({},'stone','cobblestone')=='')
+end
 local ranked=nativePreferDepositGroup({'near','bulk','other bulk','far'},{false,true,true,false})
 assert(table.concat(ranked,',')=='bulk,other bulk,near,far')
 local drop=nativeDropOffChests({{x=1,y=64,z=1,labels={'Food'}},{x=31,y=64,z=2,labels={'Drop-Off'}}},{x=1,y=64,z=1})
