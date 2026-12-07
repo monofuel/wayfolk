@@ -20,9 +20,17 @@ import static dev.monofuel.wayfolk.test.WayfolkTests.*;
 @GameTestHolder("wayfolk_road_post_action")
 @PrefixGameTestTemplate(false)
 public final class RoadPostRelocationTests {
+    private enum Interruption { NONE, PLACEMENT, REMOVAL }
+
     @GameTest(template = "empty16", timeoutTicks = 12000, batch = "relocated_torch_lost_reply")
     public static void recoversTheRelocatedTorchAfterAnActualPlacementAndReload(GameTestHelper h) {
         verify(h, true);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_post_removal", template = "empty16", timeoutTicks = 12000,
+        batch = "old_torch_cut_then_reload")
+    public static void recoversTheOldTorchAndFenceAfterAnActualCutAndReload(GameTestHelper h) {
+        verify(h, Interruption.REMOVAL);
     }
 
     private static String loseTorchReply() {
@@ -48,6 +56,34 @@ public final class RoadPostRelocationTests {
     }
 
     static void verify(GameTestHelper h, boolean interrupted) {
+        verify(h, interrupted ? Interruption.PLACEMENT : Interruption.NONE);
+    }
+
+    private static String loseOldTorchReply() {
+        return """
+            local actual=mineAt
+            mineAt=function(x,y,z,timeout,block,...)
+              local result,why=actual(x,y,z,timeout,block,...)
+              local j=memory.get('__job')
+              local p=j and j.pending
+              if result and block=='torch' and p and p.kind=='recovering owned torch post'
+                  and not memory.get('fixture_post_acted') then
+                memory.set('fixture_post_acted',{id=j.id,x=x,y=y,z=z})
+                coroutine.yield()
+              end
+              return result,why
+            end
+            local actualUpdate=update
+            function update()
+              if memory.get('fixture_post_acted') and not memory.get('fixture_post_resumed') then return end
+              actualUpdate()
+            end
+            """;
+    }
+
+    private static void verify(GameTestHelper h, Interruption interruption) {
+        boolean interrupted = interruption != Interruption.NONE;
+        boolean atPlacement = interruption == Interruption.PLACEMENT;
         floor(h);
         var slab = Blocks.OAK_SLAB.defaultBlockState().setValue(SlabBlock.TYPE, SlabType.BOTTOM);
         int[][] route = {{4, 5}, {5, 5}, {6, 5}, {7, 5}, {7, 6}, {7, 7}};
@@ -84,7 +120,8 @@ public final class RoadPostRelocationTests {
                 o.getX()+7, o.getX()+9, o.getZ()+9, o.getZ()+11, o.getX()+7, o.getY()+1, o.getZ()+8,
                 o.getX()+4, o.getX()+8, o.getZ()+3, o.getZ()+4, o.getX()+5, o.getY()+1, o.getZ()+6, nodes);
         var policy = jobPolicy("widen", body);
-        if (interrupted) policy += RoadLightingQueueTests.swapAtClick("torch") + loseTorchReply();
+        if (atPlacement) policy += RoadLightingQueueTests.swapAtClick("torch") + loseTorchReply();
+        if (interruption == Interruption.REMOVAL) policy += loseOldTorchReply();
         String name = spawn(h, new BlockPos(3, 1, 5), policy);
         var folk = Folks.get(name);
         var inventory = folk.getInventory();
@@ -103,9 +140,10 @@ public final class RoadPostRelocationTests {
                 if (!reloaded(h, folk, before)) return;
                 h.assertTrue("true".equals(lua(name, """
                     local j=memory.get('__job')
-                    return j and j.pending and j.pending.kind=='road post placement'
+                    return j and j.pending and j.pending.kind=='%s'
                         and j.id==memory.get('fixture_post_acted').id
-                    """)), "native reload lost the actual torch placement journal");
+                    """.formatted(atPlacement ? "road post placement" : "recovering owned torch post"))),
+                    "native reload lost the actual torch edit journal");
                 lua(name, "memory.set('fixture_post_resumed',true)");
                 resumed[0] = true;
             }
@@ -113,7 +151,7 @@ public final class RoadPostRelocationTests {
                 despawn(h, name);
                 h.fail("relocating the lamp physically spent a carried named torch");
             }
-            if (swappedSlot[0] < 0) {
+            if (atPlacement && swappedSlot[0] < 0) {
                 String requestedSlot = lua(name, "memory.get('fixture_slot') or -1");
                 if (!requestedSlot.isEmpty() && !requestedSlot.startsWith("error:")) {
                     int slot = (int)Double.parseDouble(requestedSlot);
@@ -127,7 +165,7 @@ public final class RoadPostRelocationTests {
                         lua(name, "memory.set('fixture_swapped',true)");
                     }
                 }
-            } else if (!restored[0] && "refused".equals(lua(name, "memory.get('fixture_result')"))) {
+            } else if (atPlacement && !restored[0] && "refused".equals(lua(name, "memory.get('fixture_result')"))) {
                 inventory.setItem(swappedSlot[0], inventory.getItem(namedSlot));
                 inventory.setItem(namedSlot, named.copy());
                 restored[0] = true;
@@ -136,10 +174,15 @@ public final class RoadPostRelocationTests {
             if (!requested[0] && "true".equals(lua(name, "memory.get('fixture_post_acted')~=nil"))) {
                 String[] pos = lua(name, "local p=memory.get('fixture_post_acted');return p.x..','..p.y..','..p.z").split(",");
                 var target = new BlockPos(Integer.parseInt(pos[0]), Integer.parseInt(pos[1]), Integer.parseInt(pos[2]));
-                h.assertTrue(h.getLevel().getBlockState(target).is(Blocks.TORCH) && count(name, Items.TORCH) == 6,
-                    "the actual replacement torch and single debit were missing before reload");
+                if (atPlacement) {
+                    h.assertTrue(h.getLevel().getBlockState(target).is(Blocks.TORCH) && count(name, Items.TORCH) == 6,
+                        "the actual replacement torch and single debit were missing before reload");
+                    h.assertBlockPresent(Blocks.TORCH, new BlockPos(5, 2, 6));
+                } else {
+                    h.assertTrue(h.getLevel().getBlockState(target).isAir()
+                        && target.equals(h.absolutePos(new BlockPos(5, 2, 6))), "the exact old torch was not physically removed");
+                }
                 h.assertBlockPresent(Blocks.OAK_FENCE, new BlockPos(5, 1, 6));
-                h.assertBlockPresent(Blocks.TORCH, new BlockPos(5, 2, 6));
                 lua(name, "tasks.cancel()");
                 h.getLevel().getServer().saveEverything(true, false, true);
                 h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"), "torch recovery reload not admitted");
@@ -155,7 +198,7 @@ public final class RoadPostRelocationTests {
                 ReloadCoordinator.request("native");
             }
             h.assertTrue(requested[0] && reloaded(h, folk, before), "post relocation reload pending");
-            if (interrupted) h.assertTrue(restored[0] && resumed[0], "late slot refusal or placement resume did not occur");
+            if (interrupted) h.assertTrue((!atPlacement || restored[0]) && resumed[0], "late slot refusal or torch edit resume did not occur");
             h.assertTrue("true".equals(lua(name, "memory.get('done')")), "two-wide road unfinished");
             h.assertTrue("true".equals(lua(name, """
                 local v=settlement.get()

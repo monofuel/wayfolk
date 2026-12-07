@@ -259,6 +259,9 @@ tasks.named('processResources') {
         into 'data/wayfolk_road_post_action/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
+        into 'data/wayfolk_road_post_removal/structures'
+    }
+    from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_furnace_output/structures'
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {

@@ -2370,6 +2370,33 @@ local function placeRoadPostItem(site,post,index,relocation,item,allowed)
   return placed,failure or why
 end
 
+function settlement.recoverOldRoadPost(record)
+  local pending=record.pending
+  local value=settlement.get()
+  local post=(value.streetlights or {})[pending.post]
+  local other=post and post.relocation
+  local target=post and nativeRoadPostTarget(post,post.fence,pending.original)
+  if not value.roads[(record.plan or {}).road] or not other or not other.lit or not other.recovery or
+      not target or not nativeSameStorageCell(target,pending) then
+    return false,"the pending cut no longer matches the recorded old road post"
+  end
+  local seen,why=inspectBlock(pending.x,pending.y,pending.z)
+  if not seen then return false,why end
+  if nativeOldPostComponent(pending.original,seen.block)=="oldPostUnknown" then
+    return false,"cannot confirm the old road-post component"
+  end
+  jobs.intent(nil)
+  return true
+end
+
+local function observeRoadPostStock(fence,recovery)
+  -- Older saved targets counted all carried items. Do not rebase them from ordinary counts.
+  if recovery and not recovery.ordinary then return countItem("^torch$"),countItem("^"..fence.."$") end
+  local ok,why=tools.observe()
+  if not ok then return nil,nil,why end
+  return crafting.plainCount("torch"),crafting.plainCount(fence)
+end
+
 local function relocateRoadLights(road)
   local value=settlement.get()
   local occupied=roadOccupied(value)
@@ -2434,25 +2461,11 @@ local function relocateRoadLights(road)
       local oldFence=inspectBlock(p.x,p.y,p.z)
       local oldTorch=inspectBlock(p.x,p.y+1,p.z)
       if not oldFence or not oldTorch then return false,"old torch post is unavailable" end
-      if not next.recovery then
-        if oldFence.block~=p.fence and oldFence.block~="air" or oldTorch.block~="torch" and oldTorch.block~="air" then
-          return false,"the old torch post changed during recovery"
-        end
-        -- A legacy checkpoint may already have removed a component without
-        -- retaining its inventory observation. Keep that uncertainty explicit;
-        -- never claim those materials were recovered or invent their quantity.
-        next.recovery={torch=countItem("^torch$")+(oldTorch.block=="torch" and 1 or 0),
-          fence=countItem("^"..p.fence.."$")+(oldFence.block==p.fence and 1 or 0),
-          unknownTorch=oldTorch.block=="air" and 1 or 0,unknownFence=oldFence.block=="air" and 1 or 0}
-        memory.set("settlement",value)
-      end
-      if next.recovery.remainingTorch~=nil then
-        -- A completed failed attempt records only the unconfirmed components.
-        -- Other legitimate jobs may use/deposit the old carried stock before
-        -- retry. Rebase that stock once, retaining confirmed recovery progress.
-        next.recovery.torch=countItem("^torch$")+next.recovery.remainingTorch
-        next.recovery.fence=countItem("^"..p.fence.."$")+next.recovery.remainingFence
-        next.recovery.remainingTorch,next.recovery.remainingFence=nil,nil
+      if not next.recovery or next.recovery.remainingTorch~=nil then
+        local torches,fences,why=observeRoadPostStock(p.fence,next.recovery)
+        if torches==nil or fences==nil then return false,why or "cannot inspect the retained road-post supplies" end
+        next.recovery=nativePlanRoadPostRecovery(next.recovery,p.fence,oldFence.block,oldTorch.block,torches,fences)
+        if not next.recovery then return false,"the old torch post changed during recovery" end
         memory.set("settlement",value)
       end
       if oldFence.block==p.fence then
@@ -2463,8 +2476,9 @@ local function relocateRoadLights(road)
       for _,cell in ipairs({{y=p.y+1,block="torch"},{y=p.y,block=p.fence}}) do
         local seen=inspectBlock(p.x,cell.y,p.z)
         if not seen then return false,"old torch post is unavailable" end
-        if seen.block~="air" then
-          if seen.block~=cell.block then return false,"old torch post was changed during relocation" end
+        local component=nativeOldPostComponent(cell.block,seen.block)
+        if component~="oldPostCleared" then
+          if component~="oldPostPresent" then return false,"old torch post was changed during relocation" end
           if cell.block==p.fence then
             tools.observe()
             local work=bestTool("axe")
@@ -2473,18 +2487,21 @@ local function relocateRoadLights(road)
             if slot>=9 then swapSlots(slot,8); waitTicks(2); slot=8 end
             selectSlot(slot); waitTicks(2)
           end
-          jobs.intent({kind="recovering owned torch post",x=p.x,y=cell.y,z=p.z})
-          local removed=false
+          jobs.intent({kind="recovering owned torch post",post=index,original=cell.block,x=p.x,y=cell.y,z=p.z})
           local oldSite=Site.new()
           if not oldSite:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+2,p.z+2) then jobs.intent(nil); return false,"cannot survey old torch recovery" end
           for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
             local x,z=p.x+d[1],p.z+d[2]
             if not roadProtected(x,z) and oldSite:solid(x,p.y-1,z) and
                 replaceableSite(oldSite:get(x,p.y,z)) and replaceableSite(oldSite:get(x,p.y+1,z)) and
-                goTo(x+0.5,z+0.5,0.2,300) and mineAt(p.x,cell.y,p.z,200,cell.block) then removed=true; break end
+                goTo(x+0.5,z+0.5,0.2,300) and mineAt(p.x,cell.y,p.z,200,cell.block) then break end
           end
-          if not removed then jobs.intent(nil); return false,"cannot recover the old torch post" end
+          local after,why=inspectBlock(p.x,cell.y,p.z)
+          if not after then return false,why end
           jobs.intent(nil)
+          if nativeOldPostComponent(cell.block,after.block)~="oldPostCleared" then
+            return false,"cannot recover the old torch post"
+          end
         end
       end
       -- The torch pops inside the fence's taller collision box and vanilla
@@ -2492,11 +2509,12 @@ local function relocateRoadLights(road)
       local dropZone=6
       collectDrops(dropZone,120,{torch=true,[p.fence]=true},{x=p.x+0.5,z=p.z+0.5})
       local recovery=next.recovery
-      local missingTorch=math.max(0,recovery.torch-countItem("^torch$"))
-      local missingFence=math.max(0,recovery.fence-countItem("^"..p.fence.."$"))
-      if missingTorch>0 or missingFence>0 or (recovery.unknownTorch or 0)>0 or (recovery.unknownFence or 0)>0 then
+      local torches,fences,why=observeRoadPostStock(p.fence,recovery)
+      if torches==nil or fences==nil then return false,why or "cannot confirm recovered road-post materials" end
+      local balance=nativeRoadPostShortfall(recovery,torches,fences)
+      if balance.pending then
         if not recovery.failedAt or recovery.failedAt>tick then recovery.failedAt=tick end
-        recovery.remainingTorch,recovery.remainingFence=math.min(1,missingTorch),math.min(1,missingFence)
+        recovery.remainingTorch,recovery.remainingFence=balance.missingTorch,balance.missingFence
         memory.set("settlement",value)
         if tick-recovery.failedAt<6000 then return false,"old torch-post materials still need recovery" end
         -- Revisit the source before treating absent observations as unavailable.
@@ -2513,12 +2531,12 @@ local function relocateRoadLights(road)
         local base=inspectBlock(p.x,p.y,p.z)
         local top=inspectBlock(p.x,p.y+1,p.z)
         if not base or not top or base.block~="air" or top.block~="air" then return false,"cannot confirm the old torch post is clear" end
-        missingTorch=math.max(0,recovery.torch-countItem("^torch$"))
-        missingFence=math.max(0,recovery.fence-countItem("^"..p.fence.."$"))
+        torches,fences,why=observeRoadPostStock(p.fence,recovery)
+        if torches==nil or fences==nil then return false,why or "cannot confirm recovered road-post materials" end
+        balance=nativeRoadPostShortfall(recovery,torches,fences)
       end
-      if missingTorch>0 or missingFence>0 or (recovery.unknownTorch or 0)>0 or (recovery.unknownFence or 0)>0 then
-        local unconfirmedTorch=math.min(1,math.max(recovery.unknownTorch or 0,missingTorch))
-        local unconfirmedFence=math.min(1,math.max(recovery.unknownFence or 0,missingFence))
+      if balance.pending then
+        local unconfirmedTorch,unconfirmedFence=balance.unconfirmedTorch,balance.unconfirmedFence
         p.unconfirmedTorch=(p.unconfirmedTorch or 0)+unconfirmedTorch
         p.unconfirmedFence=(p.unconfirmedFence or 0)+unconfirmedFence
         p.recoveryIssue={at=tick,torchShortfall=unconfirmedTorch,fenceShortfall=unconfirmedFence,

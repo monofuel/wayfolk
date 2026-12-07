@@ -26,6 +26,17 @@ type
     torches*: int
     reason*: string
 
+  RoadPostRecovery* = object
+    torch*, fence*, unknownTorch*, unknownFence*: int
+    failedAt*, remainingTorch*, remainingFence*: Option[int]
+    ordinary*: bool
+
+  RoadPostShortfall* = object
+    missingTorch*, missingFence*, unconfirmedTorch*, unconfirmedFence*: int
+    pending*: bool
+
+  OldPostComponent* = enum oldPostUnknown, oldPostCleared, oldPostPresent, oldPostChanged
+
 const
   LightStride = 6
   TorchLight = 14
@@ -42,6 +53,37 @@ proc roadPostReceipt*(item, replaced, observed: string; before, after: int): Wor
   let blockName = if observed == replaced: "air" else: observed
   if observed != replaced and observed != item: return wpUnknown
   workstationPlacement(item, blockName, before, after)
+
+proc oldPostComponent*(original, observed: string): OldPostComponent =
+  ## Distinguish an observed cut from an untouched component and an intervening edit.
+  if original == "" or observed == "": return oldPostUnknown
+  if observed == "air": return oldPostCleared
+  if observed == original: return oldPostPresent
+  oldPostChanged
+
+proc planRoadPostRecovery*(previous: Option[RoadPostRecovery]; fence, base, top: string;
+    torches, fences: int): Option[RoadPostRecovery] =
+  ## Preserve the original material balance or re-anchor only a saved unresolved remainder.
+  if torches < 0 or fences < 0: return
+  if previous.isSome:
+    var recovery = previous.get()
+    if recovery.remainingTorch.isSome:
+      recovery.torch = torches + recovery.remainingTorch.get()
+      recovery.fence = fences + recovery.remainingFence.get(0)
+      recovery.remainingTorch = none(int)
+      recovery.remainingFence = none(int)
+    return some(recovery)
+  if base notin [fence, "air"] or top notin ["torch", "air"]: return
+  some(RoadPostRecovery(torch: torches + ord(top == "torch"), fence: fences + ord(base == fence),
+    unknownTorch: ord(top == "air"), unknownFence: ord(base == "air"), ordinary: true))
+
+proc roadPostShortfall*(recovery: RoadPostRecovery; torches, fences: int): RoadPostShortfall =
+  ## Report confirmed deficits without crediting unobserved old materials.
+  result.missingTorch = min(1, max(0, recovery.torch - torches))
+  result.missingFence = min(1, max(0, recovery.fence - fences))
+  result.unconfirmedTorch = min(1, max(recovery.unknownTorch, result.missingTorch))
+  result.unconfirmedFence = min(1, max(recovery.unknownFence, result.missingFence))
+  result.pending = result.unconfirmedTorch > 0 or result.unconfirmedFence > 0
 
 proc pendingLighting*(roads: openArray[LightingRoad]): Option[string] =
   ## A finished two-lane road can be lit while another road is under construction.

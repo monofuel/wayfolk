@@ -80,6 +80,30 @@ proc luaRoadPostReceipt(L: PState): cint {.cdecl.} =
     observed, L.intField(1, "before").get(-1), after))
   1
 
+proc readRoadPostRecovery(L: PState, index: cint): RoadPostRecovery =
+  ## Preserve persisted balances, unknowns and the original retry epoch.
+  RoadPostRecovery(torch: L.intField(index, "torch").get(0), fence: L.intField(index, "fence").get(0),
+    unknownTorch: L.intField(index, "unknownTorch").get(0), unknownFence: L.intField(index, "unknownFence").get(0),
+    failedAt: L.intField(index, "failedAt"), remainingTorch: L.intField(index, "remainingTorch"),
+    remainingFence: L.intField(index, "remainingFence"), ordinary: L.boolField(index, "ordinary"))
+
+proc luaOldPostComponent(L: PState): cint {.cdecl.} =
+  ## Compare an actual block with the retained old road-post component.
+  L.pushRecord(oldPostComponent(L.toString(1), L.toString(2)))
+  1
+
+proc luaPlanRoadPostRecovery(L: PState): cint {.cdecl.} =
+  ## Journal the two old components using the actor's physical inventory observation.
+  let previous = if L.kind(1) == TTABLE: some(L.readRoadPostRecovery(1)) else: none(RoadPostRecovery)
+  L.pushRecord(planRoadPostRecovery(previous, L.toString(2), L.toString(3), L.toString(4),
+    L.toInt(5).int, L.toInt(6).int))
+  1
+
+proc luaRoadPostShortfall(L: PState): cint {.cdecl.} =
+  ## Present the exact physical recovery deficit to the movement adapter.
+  L.pushRecord(roadPostShortfall(L.readRoadPostRecovery(1), L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc registerRoadLighting*(L: PState) =
   L.register("nativePendingLighting", luaPendingLighting)
   L.register("nativeRoadLightAnchors", luaRoadLightAnchors)
@@ -88,3 +112,6 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)
   L.register("nativeRoadPostReceipt", luaRoadPostReceipt)
+  L.register("nativeOldPostComponent", luaOldPostComponent)
+  L.register("nativePlanRoadPostRecovery", luaPlanRoadPostRecovery)
+  L.register("nativeRoadPostShortfall", luaRoadPostShortfall)

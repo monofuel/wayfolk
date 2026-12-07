@@ -168,6 +168,8 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverExcavationRefill')
   job.pending={kind='road post placement',x=1,y=3,z=4,item='torch'}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadPost')
+  job.pending={kind='recovering owned torch post',x=1,y=3,z=4,original='torch'}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverOldRoadPost')
 end
 
 do
@@ -182,6 +184,18 @@ do
   assert(nativeRoadPostReceipt(receipt,{block='torch'},4)=='wpUnknown')
   assert(nativeRoadPostReceipt(receipt,{block='air'},4)=='wpUnknown')
   assert(nativeRoadPostReceipt(receipt,nil,nil)=='wpUnknown')
+  assert(nativeOldPostComponent('torch','air')=='oldPostCleared')
+  assert(nativeOldPostComponent('torch','torch')=='oldPostPresent')
+  assert(nativeOldPostComponent('torch','lantern')=='oldPostChanged')
+  local recovery=nativePlanRoadPostRecovery(nil,'oak_fence','oak_fence','torch',4,0)
+  assert(recovery.ordinary and recovery.torch==5 and recovery.fence==1)
+  assert(nativeRoadPostShortfall(recovery,4,1).missingTorch==1)
+  assert(not nativeRoadPostShortfall(recovery,5,1).pending)
+  recovery.failedAt=18;recovery.remainingTorch=1;recovery.remainingFence=0
+  local rebased=nativePlanRoadPostRecovery(recovery,'oak_fence','air','air',1,0)
+  assert(rebased.failedAt==18 and rebased.torch==2 and rebased.fence==0 and rebased.remainingTorch==nil)
+  local unknown=nativePlanRoadPostRecovery(nil,'oak_fence','oak_fence','air',2,0)
+  assert(nativeRoadPostShortfall(unknown,3,1).unconfirmedTorch==1)
 end
 
 do

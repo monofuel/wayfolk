@@ -373,6 +373,7 @@ local recoveryActions={
   recoverRoadFloor=function(record) return settlement.recoverRoadFloor(record) end,
   recoverExcavationRefill=function(record) return jobs.recoverExcavationRefill(record) end,
   recoverRoadPost=function(record) return settlement.recoverRoadPost(record) end,
+  recoverOldRoadPost=function(record) return settlement.recoverOldRoadPost(record) end,
 }
 
 function jobs.reconcile(record, depth)
@@ -450,6 +451,9 @@ function reload_validate()
   end
   if pending and pending.kind=="road post placement" then
     assert(settlement and type(settlement.recoverRoadPost)=="function","the pending road-post placement has no compatible handler")
+  end
+  if pending and pending.kind=="recovering owned torch post" and pending.original then
+    assert(settlement and type(settlement.recoverOldRoadPost)=="function","the pending road-post cut has no compatible handler")
   end
   local receipt=memory.get("__transfer")
   if receipt then
