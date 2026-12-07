@@ -4,6 +4,7 @@ import
   std/[options, tables],
   ../[lua53, lua_fields, trade_skills],
   ../observations/queries,
+  ../storage_skills/physical_chests,
   ../tool_skills/lua_hotbar,
   ./receipts
 
@@ -15,7 +16,8 @@ proc readFunds(L: PState, index: cint): seq[TradeFundsSource] =
   var row = 1
   while L.geti(index, row) == TTABLE:
     let entry = L.gettop()
-    var source = TradeFundsSource(count: L.intField(entry, "count").get())
+    var source = TradeFundsSource(count: L.intField(entry, "count").get(),
+      storageId: L.optionalTextField(entry, "storageId"))
     discard L.getfield(entry, "target")
     source.target = L.cell(-1)
     L.pop()
@@ -90,9 +92,39 @@ proc luaConfirmTradeFunding(L: PState): cint {.cdecl.} =
       L.toInt(4).int, L.toInt(5).int, L.toBool(6)))
   1
 
+proc currencyChest(L: PState, index: cint): TradeCurrencyChest =
+  if L.kind(index) != TTABLE: return
+  result.storageId = L.optionalTextField(index, "storageId")
+  let field = L.getfield(index, "chestPeer")
+  result.peer = L.observedPosition(-1)
+  L.pop()
+  result.peerKnown = field == TNIL or result.peer.isSome
+  result.observed = L.getfield(index, "items") == TTABLE and
+    L.textField(index, "block") in ["chest", "trapped_chest"]
+  L.pop()
+
+proc luaCurrencySourceIssue(L: PState): cint {.cdecl.} =
+  let live = L.currencyChest(1)
+  let field = L.getfield(2, "peer")
+  let peer = L.observedPosition(-1)
+  L.pop()
+  let saved = TradeCurrencyChest(peer: peer, peerKnown: field == TNIL or peer.isSome,
+    storageId: L.optionalTextField(2, "storageId"))
+  L.pushstring(currencySourceIssue(saved, live))
+  1
+
+proc luaNextTradeRefund(L: PState): cint {.cdecl.} =
+  var origins: Option[seq[TradeFundsSource]]
+  if L.kind(2) == TTABLE: origins = some(L.readFunds(2))
+  let owned = if L.kind(3) == TTABLE: L.readCounts(3) else: initTable[string, int]()
+  L.pushRecord(nextTradeRefund(L.toInt(1).int, origins, owned, L.toInt(4).int, L.toInt(5).int))
+  1
+
 proc registerTradeFunds*(L: PState) =
   L.register("nativeSpendTradeFunds", luaSpendTradeFunds)
   L.register("nativeConfirmTradeRefund", luaConfirmTradeRefund)
   L.register("nativeConfirmTradeDebit", luaConfirmTradeDebit)
   L.register("nativeConfirmCurrencyTransfer", luaConfirmCurrencyTransfer)
   L.register("nativeConfirmTradeFunding", luaConfirmTradeFunding)
+  L.register("nativeCurrencySourceIssue", luaCurrencySourceIssue)
+  L.register("nativeNextTradeRefund", luaNextTradeRefund)

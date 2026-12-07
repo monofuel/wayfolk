@@ -3,6 +3,7 @@ package dev.monofuel.wayfolk.test;
 import dev.monofuel.wayfolk.Folks;
 import dev.monofuel.wayfolk.ReloadCoordinator;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.network.chat.Component;
@@ -15,7 +16,9 @@ import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.item.trading.MerchantOffers;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ChestBlock;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.state.properties.ChestType;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
 
@@ -59,6 +62,12 @@ public class VillagerJobTests {
     }
 
     static void currency(GameTestHelper h,boolean cancel,boolean loaded) {
+        currency(h, cancel, loaded, SourceEdit.NONE);
+    }
+
+    enum SourceEdit { NONE, REPLACE, JOIN }
+
+    static void currency(GameTestHelper h, boolean cancel, boolean loaded, SourceEdit edit) {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);h.setBlock(2,1,6,Blocks.CHEST);h.setBlock(4,1,7,Blocks.CHEST);
         var tools=(ChestBlockEntity)h.getBlockEntity(new BlockPos(2,1,6));var metals=(ChestBlockEntity)h.getBlockEntity(new BlockPos(4,1,7));
@@ -87,13 +96,62 @@ public class VillagerJobTests {
         var namedCarried=new ItemStack(Items.EMERALD,3);namedCarried.setHoverName(Component.literal("Private carried gems"));Folks.get(name).getInventory().setItem(9,namedCarried);
         ready(h,name,trader);
         boolean[] boundary={false};int generation=ReloadCoordinator.generation();
+        int[] refundReload={-1};
+        BlockPos currencyPos=new BlockPos(4,1,7);
+        BlockPos peerPos=currencyPos.east();
         h.succeedWhen(()->{
-            var folk=Folks.get(name);String failure=WayfolkTests.lua(name,"memory.get('failure')");if(!failure.equals("nil"))h.fail(failure);
+            var folk=Folks.get(name);
+            if (refundReload[0]>=0) h.assertTrue(WayfolkTests.reloaded(h,folk,refundReload[0]),"retained refund reload pending");
+            String failure=WayfolkTests.lua(name,"memory.get('failure')");
             if(!boundary[0]&&"true".equals(WayfolkTests.lua(name,"local j=memory.get('__job');local s=j and j.plan.trade;return s and s.funds and s.funds.emerald==1 and not s.pending"))) {
                 boundary[0]=true;h.assertTrue(trader.getOffers().get(0).getUses()==2,"currency boundary was after purchase");
+                h.assertTrue(metals.getItem(0).getCount()==3,"the original source did not fund exactly one emerald");
+                if (edit==SourceEdit.REPLACE) {
+                    var other=(ChestBlockEntity)h.getBlockEntity(otherPos);
+                    other.setItem(2,metals.getItem(0).copy());
+                    other.setItem(3,metals.getItem(1).copy());
+                    metals.clearContent();
+                    h.setBlock(currencyPos,Blocks.AIR);
+                    h.setBlock(currencyPos,Blocks.CHEST);
+                    ((ChestBlockEntity)h.getBlockEntity(currencyPos)).setItem(0,new ItemStack(Items.GOLD_INGOT));
+                } else if (edit==SourceEdit.JOIN) {
+                    var left=Blocks.CHEST.defaultBlockState().setValue(ChestBlock.FACING,Direction.NORTH).setValue(ChestBlock.TYPE,ChestType.LEFT);
+                    h.setBlock(currencyPos,left);
+                    h.setBlock(peerPos,left.setValue(ChestBlock.TYPE,ChestType.RIGHT));
+                    ((ChestBlockEntity)h.getBlockEntity(peerPos)).setItem(0,new ItemStack(Items.GOLD_INGOT));
+                }
                 if(cancel)WayfolkTests.lua(name,"trading.cancel();tasks.cancel()");else ReloadCoordinator.request("native");
             }
             h.assertTrue(boundary[0],"did not acquire exact shared payment currency");
+            if (edit!=SourceEdit.NONE) {
+                BlockPos editedChest=edit==SourceEdit.REPLACE?currencyPos:peerPos;
+                int refundInEditedChest=WayfolkTests.stored(h,editedChest,Items.EMERALD);
+                h.assertTrue(refundInEditedChest==0 && !"true".equals(WayfolkTests.lua(name,"memory.get('done')")),
+                    "the changed currency source received the refund or the job claimed delivery; edited chest emeralds="+refundInEditedChest);
+                String blocker=edit==SourceEdit.REPLACE?"the currency source chest was replaced":"the currency source chest connection changed";
+                h.assertTrue(failure.contains(blocker),"waiting for the exact currency source blocker: "+failure);
+                h.assertTrue(WayfolkTests.count(name,Items.EMERALD)==6 && ItemStack.matches(folk.getInventory().getItem(9),namedCarried)
+                    && trader.getOffers().get(0).getUses()==2,
+                    "the retained refund, other carried stock or offer changed");
+                h.assertTrue(WayfolkTests.stored(h,editedChest,Items.GOLD_INGOT)==1
+                    && WayfolkTests.stored(h,edit==SourceEdit.REPLACE?otherPos:currencyPos,Items.EMERALD)==(edit==SourceEdit.REPLACE?10:5),
+                    "the moved or neighboring stock changed");
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"""
+                    local j=memory.get('__job');local s=j and j.plan.trade;local r=memory.get('requests')[1]
+                    return s and s.cancelled and not s.complete and s.funds.emerald==1 and s.fundOrigins[1].count==1
+                      and r.recipient=='other-owner' and r.retryClock==999999 and r.outputs[1].ingredientReserve.emerald==2
+                      and not memory.get('__transfer')
+                    """)),"the retained refund or another request changed");
+                if (refundReload[0]<0) {
+                    h.getLevel().getServer().saveEverything(true,false,true);
+                    refundReload[0]=ReloadCoordinator.generation();
+                    h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"refund reload not admitted");
+                    h.assertTrue(false,"waiting for the retained refund reload");
+                }
+                trader.discard();WayfolkTests.despawn(h,name);
+                return;
+            }
+            if(!failure.equals("nil"))h.fail(failure);
             if(!cancel)h.assertTrue(WayfolkTests.reloaded(h,folk,generation),"currency reload pending");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"memory.get('done')")),"currency/spare settlement unfinished");
             h.assertTrue(metals.getItem(0).getCount()==(cancel?4:3)&&metals.getItem(1).getCount()==2&&ItemStack.isSameItemSameTags(namedCash,metals.getItem(1)),"shared payment/change or named cash changed");

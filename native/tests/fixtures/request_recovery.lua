@@ -153,3 +153,25 @@ do
   job.pending=nil
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoveryReady')
 end
+
+do
+  local peer={x=8,y=64,z=1}
+  local other={x=6,y=64,z=1}
+  local view={block='chest',items={},chestPeer=peer,storageId='original'}
+  local saved={target={x=7,y=64,z=1},peer=peer,storageId='original',count=2}
+  assert(nativeCurrencySourceIssue(view,saved)=='')
+  assert(nativeCurrencySourceIssue(view,{peer=peer})=='')
+  assert(nativeCurrencySourceIssue(view,{peer=other}):find('connection changed'))
+  assert(nativeCurrencySourceIssue(view,{peer=peer,storageId='replaced'}):find('was replaced'))
+  assert(nativeCurrencySourceIssue(nil,saved):find('unavailable'))
+  local sources={saved,{target={x=12,y=64,z=1},count=3}}
+  local first=nativeNextTradeRefund(5,sources,{['11']=3,['2']=2},0,-1)
+  assert(first.origin==1 and first.slot==2 and first.count==2 and first.slotBefore==2)
+  sources[1].count=0
+  local second=nativeNextTradeRefund(3,sources,{['11']=3,['2']=0},first.origin,first.slot)
+  assert(second.origin==2 and second.slot==11 and second.count==3)
+  assert(nativeNextTradeRefund(0,nil,nil,0,-1).complete)
+  assert(nativeNextTradeRefund(1,nil,{['11']=1},0,-1).issue:find('no recorded source'))
+  local confirmed=nativeConfirmTradeRefund({saved},1,0,0)
+  assert(confirmed and confirmed[1].storageId=='original' and confirmed[1].peer.x==8)
+end

@@ -17,4 +17,14 @@ public final class LoadedVillagerFundsTests {
     public static void refundsOnlyToTheOriginalUnlabeledChest(GameTestHelper h) {
         VillagerJobTests.currency(h, true, true);
     }
+
+    @GameTest(template = "empty16", timeoutTicks = 1800, batch = "loaded_replaced_currency_source")
+    public static void holdsRefundWhenTheSourceChestIsReplaced(GameTestHelper h) {
+        VillagerJobTests.currency(h, true, true, VillagerJobTests.SourceEdit.REPLACE);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 1800, batch = "loaded_joined_currency_source")
+    public static void holdsRefundWhenTheSourceJoinsAnotherChest(GameTestHelper h) {
+        VillagerJobTests.currency(h, true, true, VillagerJobTests.SourceEdit.JOIN);
+    }
 }

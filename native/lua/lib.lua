@@ -1328,7 +1328,7 @@ function trading.reconcile(record,retiring)
   end
   if retiring then
     local ok,why=trading.deliver(record,s);if not ok then return false,why end
-    ok,why=trading.returnFunds(record,assert((jobRecord().plan or {}).trade))
+    ok,why=trading.returnFunds(record)
     if ok then
       s=assert(jobRecord().plan.trade)
       if s.cancelled or s.stored>=s.goal.count then s.complete=true;saveTrade(record,s) end
@@ -1376,20 +1376,16 @@ function trading.finishFunding(record,s)
   s.fundSlots.emerald=patch.slots
   if patch.recordOrigin then
     s.fundOrigins=s.fundOrigins or {}
-    s.fundOrigins[#s.fundOrigins+1]={target=funding.target,peer=funding.peer,count=funding.moved}
+    s.fundOrigins[#s.fundOrigins+1]={target=funding.target,peer=funding.peer,storageId=funding.storageId,count=funding.moved}
   end
   s.funding=nil;saveTrade(record,s);return true
 end
 
-local function tradeCurrencySource(target,peer)
+local function tradeCurrencySource(source)
+  local target=source.target
   local seen,why=inspectBlock(target.x,target.y,target.z)
-  if not seen or not seen.items or (seen.block~='chest' and seen.block~='trapped_chest') then
-    return nil,why or 'the currency source chest is unavailable'
-  end
-  local live=seen.chestPeer
-  if (live==nil)~=(peer==nil) or live and (live.x~=peer.x or live.y~=peer.y or live.z~=peer.z) then
-    return nil,'the currency source chest connection changed'
-  end
+  local issue=nativeCurrencySourceIssue(seen,source)
+  if issue~='' then return nil,why or issue end
   return seen
 end
 
@@ -1405,11 +1401,9 @@ function trading.fetchCurrency(record,s,needed)
     local f=s.funding
     local function verify()
       if not stillReserved() then return nil,'another emerald reservation changed' end
-      local stock,why=tradeCurrencySource(f.target,f.peer)
+      local stock,why=tradeCurrencySource(f)
       if not stock then return nil,why end
-      for _,row in ipairs(stock.items) do
-        if row.slot==f.slot and row.item=='emerald' and row.custom==false and row.count>=f.count+(f.held or 0) then return true end
-      end
+      if nativeConfirmedWithdrawalSlot(stock.items,'emerald',f) then return true end
       return nil,'the ordinary emerald stack changed before payment'
     end
     if f.moved==nil then
@@ -1445,7 +1439,7 @@ function trading.fetchCurrency(record,s,needed)
     local ready;ready,why=verify();if not ready then return nil,why end
     s=assert(jobRecord().plan.trade)
     s.fundSequence=(s.fundSequence or 0)+1
-    s.funding={id=record.id..':fund:'..s.fundSequence,target=source,peer=stock.chestPeer,slot=take.slot,
+    s.funding={id=record.id..':fund:'..s.fundSequence,target=source,peer=stock.chestPeer,storageId=stock.storageId,slot=take.slot,
       count=take.count,held=take.held,slots=slots}
     saveTrade(record,s)
     local moved
@@ -1459,27 +1453,30 @@ function trading.fetchCurrency(record,s,needed)
   return false,why or 'need more ordinary emeralds in reachable loaded chests'
 end
 
-function trading.returnFunds(record,s)
-  if ((s.funds or {}).emerald or 0)==0 then return true end
-  if not s.fundOrigins then return false,'the earlier withdrawal has no recorded source chest; unspent emeralds are retained' end
-  for i=1,#s.fundOrigins do
-    local origin=s.fundOrigins[i]
-    for slot,owned in pairs(s.fundSlots.emerald) do
-      if owned>0 and origin.count>0 then
-        local seen,why=inspectInventory();if not seen then return false,why end
-        local source;for _,stack in ipairs(seen.items or {}) do if stack.slot==tonumber(slot) then source=stack end end
-        if not source or source.item~='emerald' or source.custom~=false or source.count<owned then return false,'the unspent emeralds need reconciliation' end
-        local function verify() return tradeCurrencySource(origin.target,origin.peer) end
-        local _,why=jobs.transfer('trade_funds',origin.target,'emerald','deposit',math.min(owned,origin.count),nil,
-          {job=record.id,before=s.funds.emerald,slotBefore=owned,origin=i,originBefore=origin.count},tonumber(slot),true,verify)
-        s=assert(jobRecord().plan.trade)
-        origin=s.fundOrigins[i]
-        if why then return false,why end
+function trading.returnFunds(record)
+  local resolved,why=jobs.resolveTransfer()
+  if not resolved then return false,why end
+  local afterOrigin,afterSlot=0,-1
+  while true do
+    local s=assert(jobRecord().plan.trade)
+    local step=nativeNextTradeRefund((s.funds or {}).emerald or 0,s.fundOrigins,
+      (s.fundSlots or {}).emerald,afterOrigin,afterSlot)
+    if step.complete then return true end
+    if step.issue~='' then return false,step.issue end
+    local origin=s.fundOrigins[step.origin]
+    local function verify()
+      local seen,why=inspectInventory()
+      if not seen then return false,why end
+      if not nativeConfirmedWithdrawalSlot(seen.items or {},'emerald',{slot=step.slot,count=step.slotBefore}) then
+        return false,'the unspent emeralds need reconciliation'
       end
+      return tradeCurrencySource(origin)
     end
-    if s.funds.emerald==0 then return true end
+    local _,why=jobs.transfer('trade_funds',origin.target,'emerald','deposit',step.count,nil,
+      {job=record.id,before=step.balance,slotBefore=step.slotBefore,origin=step.origin,originBefore=step.originBefore},step.slot,true,verify)
+    if why then return false,why end
+    afterOrigin,afterSlot=step.origin,step.slot
   end
-  return false,'the original currency chests could not accept all unspent emeralds'
 end
 
 jobs.registerTransfer('villager_trade',function(receipt,moved)
@@ -1570,7 +1567,7 @@ local function tradeWork(goal)
   ok,why=trading.deliver(record,s);if not ok then return false,why end
   s=assert((jobRecord().plan or {}).trade)
   if s.cancelled then
-    ok,why=trading.returnFunds(record,s);if not ok then return false,why end
+    ok,why=trading.returnFunds(record);if not ok then return false,why end
     s=assert(jobRecord().plan.trade);s.complete=true;saveTrade(record,s);return false,'trade cancelled; purchased output and unspent currency are stored'
   end
   if s.retryClock and s.retryClock>wallClock() then
@@ -1580,7 +1577,7 @@ local function tradeWork(goal)
   s.retryClock=nil
   for _=1,8 do
     if s.stored>=s.goal.count then
-      ok,why=trading.returnFunds(record,s);if not ok then return false,why end
+      ok,why=trading.returnFunds(record);if not ok then return false,why end
       s=assert(jobRecord().plan.trade);s.complete=true;s.retryClock=nil;saveTrade(record,s);return true
     end
     jobs.checkpoint({phase='finding a useful reachable trade'})
@@ -1660,7 +1657,7 @@ local function tradeWork(goal)
     jobs.checkpoint({phase='trade output stored',stored=s.stored})
   end
   if s.stored>=s.goal.count then
-    ok,why=trading.returnFunds(record,s);if not ok then return false,why end
+    ok,why=trading.returnFunds(record);if not ok then return false,why end
     s=assert(jobRecord().plan.trade);s.complete=true;saveTrade(record,s);return true
   end
   s.blocker='the bounded trade batch is stored; the remaining goal is retained';s.retryClock=wallClock()+300;saveTrade(record,s)
