@@ -1015,17 +1015,12 @@ local function run()
         local ok,why=obtain(r,r.buildSupply,0)
         if not ok then return false,why end
       end
-      if r.buildSupply then
-        -- Test the farthest corner with the same loaded-world observation
-        -- used by the builder. A quarry trip can leave its whole site out of range.
-        local cell=nativeFarthestBuildCell(r.structurePlan.bounds,me)
-        if not inspectBlock(cell.x,cell.y,cell.z) then
-          local origin=r.origin
-          phase(r,'working','Returning to the original build site with the supplies.')
-          if not goTo(origin.x,origin.z,1,900,nil,origin.y) then
-            return false,'I collected the building supplies but could not walk back to the original site.'
-          end
-        end
+      return true
+    end,function()
+      local origin=r.origin
+      phase(r,'working','Returning to the original build site with the supplies.')
+      if not goTo(origin.x,origin.z,1,900,nil,origin.y) then
+        return false,'I collected the building supplies but could not walk back to the original site.'
       end
       phase(r,'working',building)
       return true

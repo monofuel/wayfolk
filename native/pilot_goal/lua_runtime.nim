@@ -68,17 +68,6 @@ proc luaPilotSupplyWork(L: PState): cint {.cdecl.} =
   L.pushRecord(pilotSupplyWork(hasBatch, pending, requested, harvested, L.toInt(2).int, L.toInt(3).int))
   1
 
-proc luaFarthestBuildCell(L: PState): cint {.cdecl.} =
-  var coordinates: array[6, int]
-  for i in 0..<coordinates.len:
-    discard L.geti(1, i + 1)
-    coordinates[i] = L.toInt(-1).int
-    L.pop()
-  let low = PilotCell(x: coordinates[0], y: coordinates[1], z: coordinates[2])
-  let high = PilotCell(x: coordinates[3], y: coordinates[4], z: coordinates[5])
-  L.pushRecord(farthestBuildCell(low, high, L.feet(2)))
-  1
-
 proc luaRecordedWalkSupport(L: PState): cint {.cdecl.} =
   L.pushstring(recordedWalkSupport(L.feet(1)))
   1
@@ -93,6 +82,5 @@ proc registerPilotRuntime*(L: PState) =
   L.register("nativeSettlePilotOutput", luaSettlePilotOutput)
   L.register("nativePilotAcquisition", luaPilotAcquisition)
   L.register("nativePilotSupplyWork", luaPilotSupplyWork)
-  L.register("nativeFarthestBuildCell", luaFarthestBuildCell)
   L.register("nativeRecordedWalkSupport", luaRecordedWalkSupport)
   L.register("nativePilotTurn", luaPilotTurn)

@@ -3332,7 +3332,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
   return true
 end
 
-function goalSkills.structure(request,persist,provide)
+function goalSkills.structure(request,persist,provide,returnToSite)
   local shape,why=goalSkills.geometry(request.structure)
   if not shape then return false,why end
   local material=request.material
@@ -3390,7 +3390,14 @@ function goalSkills.structure(request,persist,provide)
   local supplied,why=provide(material,#plan.cells-plan.placed)
   if not supplied then return false,why end
   local site=Site.new()
-  if not site:scan(table.unpack(plan.bounds)) then return false,'the building site is unavailable' end
+  if not site:scan(table.unpack(plan.bounds)) then
+    if not returnToSite then return false,'the building site is unavailable' end
+    local reached,why=returnToSite()
+    if not reached then return false,why end
+    if not site:scan(table.unpack(plan.bounds)) then
+      return false,'I returned to the original site, but could not observe the full build area.'
+    end
+  end
   for _,c in ipairs(plan.cells) do
     if not c.placed then
       local have,why=count()

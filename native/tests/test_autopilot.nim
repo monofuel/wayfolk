@@ -242,9 +242,26 @@ check("memory.get('fixture_stock')==34 and memory.get('autopilot').structurePlan
 discard lua("autopilotControl('pause','manual takeover during placement')")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua(BuildStubs)
+discard lua("""
+local origin=memory.get('autopilot').origin
+local scan,walk=regionBlocks,goTo
+local needsReturn=true
+regionBlocks=function(...)
+  if needsReturn then return nil end
+  return scan(...)
+end
+goTo=function(x,z,...)
+  if needsReturn then
+    assert(x==origin.x and z==origin.z,'must return to the original site before surveying')
+    needsReturn=false
+    fixtureSiteReturns=(fixtureSiteReturns or 0)+1
+  end
+  return walk(x,z,...)
+end
+""")
 discard lua("autopilotControl('resume','')")
 for _ in 0..300:step()
-check("memory.get('autopilot').phase=='done' and memory.get('autopilot').goal=='Make a pyramid of cobblestone' and memory.get('fixture_stock')==0 and memory.get('autopilot').structurePlan.placed==35")
+check("memory.get('autopilot').phase=='done' and memory.get('autopilot').goal=='Make a pyramid of cobblestone' and memory.get('fixture_stock')==0 and memory.get('autopilot').structurePlan.placed==35 and fixtureSiteReturns==1")
 doAssert setPolicy("Pilot",PilotPolicy)==""
 discard lua("""
 pilotGoal=function(key) captured=key;return true end
