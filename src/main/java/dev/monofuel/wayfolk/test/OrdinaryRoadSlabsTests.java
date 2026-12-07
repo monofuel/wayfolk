@@ -87,6 +87,20 @@ public final class OrdinaryRoadSlabsTests {
               return normalUpdate()
             end
             """;
+        boolean losesWithdrawalReply = !craft && !fresh && !halfStep
+            && "1".equals(System.getenv("WAYFOLK_TEST_ROAD_LOST_WITHDRAWAL"));
+        if (losesWithdrawalReply) policy += """
+            local transfer=interactBlock
+            interactBlock=function(action,x,y,z,details)
+              local result,why=transfer(action,x,y,z,details)
+              if action=='transfer' and details.direction=='withdraw' and details.item=='oak_slab'
+                  and result and result.moved>0 and not memory.get('fixture_lost_road_withdrawal') then
+                memory.set('fixture_lost_road_withdrawal',result.moved)
+                return nil,'world request timed out after the actual ordinary slab withdrawal'
+              end
+              return result,why
+            end
+            """;
         boolean swapSlabs = !fresh;
         if (swapSlabs) policy += """
             local window='%s'
@@ -166,12 +180,18 @@ public final class OrdinaryRoadSlabsTests {
         h.succeedWhen(() -> {
             String state = WayfolkTests.lua(name, "local r=(memory.get('requests') or {})[2];return r and r.status");
             if (state.equals("blocked")) throw new IllegalStateException("accepted road blocked: "
-                + WayfolkTests.lua(name, "return memory.get('requests')[2].error"));
+                + WayfolkTests.lua(name, "return memory.get('requests')[2].error")
+                + "; actual lost-reply slab count="
+                + WayfolkTests.lua(name, "memory.get('fixture_lost_road_withdrawal')"));
             if (fresh) {
                 String surface = WayfolkTests.lua(name, "for _,r in pairs(settlement.get().roads) do return r.surface end");
                 if (surface.equals("dirt_path")) h.fail("new road ignored ordinary loaded oak slabs and planned a dirt path");
             }
             h.assertTrue(state.equals("done"), "the road is still working");
+            if (losesWithdrawalReply) h.assertTrue("9".equals(WayfolkTests.lua(name,
+                "memory.get('fixture_lost_road_withdrawal')"))
+                && "true".equals(WayfolkTests.lua(name, "memory.get('__transfer')==nil")),
+                "the nine-slab lost-response case did not settle its original transfer");
             h.assertTrue(reloaded[0] && WayfolkTests.reloaded(h, folk, previous), "road reload did not commit");
             if (fresh) {
                 h.assertBlockPresent(Blocks.OAK_SLAB, new BlockPos(7, 0, 6));

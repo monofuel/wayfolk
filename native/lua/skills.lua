@@ -2756,25 +2756,24 @@ end
 
 -- Only an actual inventory receipt can reduce the outstanding material count.
 function storage.acquireMaterials(supply,wanted)
+  local settled,why=jobs.resolveTransfer()
+  if not settled then return nil,why end
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local item=supply.item
-  local carried=crafting.plainCount(item)
-  if carried==nil or carried<supply.held then return nil,'the retained building supplies changed' end
+  local missing=nativeMaterialShortfall(supply,wanted,crafting.plainCount(item))
+  if missing==nil then return nil,'the retained building supplies changed' end
+  if missing==0 then return 0 end
   local function reservationStillHolds()
     return storage.materialReserve(item)<=supply.reserved
   end
   local function move(source,take,verify)
-    local ok,why=verify()
-    if not ok then return nil,why end
-    local _,error=storage.transfer(source,item,'withdraw',take.count,take.slot,nil,true)
+    local _,error=jobs.transfer("ordinary_supply",source,item,'withdraw',take.count,take.slot,nil,nil,true,verify)
     if error then return nil,error end
     if not tools.observe() then return nil,'cannot confirm the withdrawn building materials' end
-    local now=crafting.plainCount(item)
-    if not now or now<supply.held then return nil,'the retained building supplies changed' end
-    return math.max(0,wanted-(now-supply.held))
+    local remaining=nativeMaterialShortfall(supply,wanted,crafting.plainCount(item))
+    if remaining==nil then return nil,'the retained building supplies changed' end
+    return remaining
   end
-  local missing=math.max(0,wanted-(carried-supply.held))
-  if missing==0 then return 0 end
   return storage.withdrawLoadedOrdinary(item,missing,supply.reserved-supply.held,reservationStillHolds,move)
 end
 

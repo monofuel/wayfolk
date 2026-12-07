@@ -185,6 +185,10 @@ do
   assert(nativeMaterialSlotCount(inventory,'crafting_table',3,0)==nil)
   assert(nativeMaterialSlotCount(inventory,'crafting_table',4,0)==nil)
   assert(nativeMaterialSlotReady(inventory,{item='crafting_table',held=3},2))
+  assert(nativeMaterialShortfall({held=3},9,3)==9)
+  assert(nativeMaterialShortfall({held=3},9,12)==0)
+  assert(nativeMaterialShortfall({held=3},9,2)==nil)
+  assert(nativeMaterialShortfall({held=3},9,nil)==nil)
 end
 do
   local bins={spruce_planks={count=2},oak_planks={count=4},oak_log={count=19},cobblestone={count=7},torch={count=2}}

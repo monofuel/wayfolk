@@ -51,6 +51,11 @@ proc materialSlotReady*(stacks: openArray[MaterialStack], item: string, slot, he
   ## Leave the retained quantity carried when using the selected slot.
   materialSlotCount(stacks, item, slot, held).isSome
 
+proc materialShortfall*(wanted, carried, held: int): Option[int] =
+  ## A new pickup cannot cover construction until the retained stock is observed.
+  if held < 0 or carried < held: return none(int)
+  some(max(0, wanted - (carried - held)))
+
 proc stockRestock*(target, stored, available: int): StockRestock =
   ## Fill the observed shortage using ordinary surplus before producing more.
   result.deliver = max(0, target - stored)
