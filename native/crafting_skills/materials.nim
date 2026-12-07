@@ -1,0 +1,77 @@
+## Choose an actual recipe prerequisite from ordinary inventory observations.
+
+import
+  std/[algorithm, options, sets, strutils, tables],
+  ../crafting_skills,
+  ../furnace_skills/[batch, workshop],
+  ../mining_skills/ore_kinds,
+  ./request_plan
+
+type
+  MaterialWork* = object
+    item*: string
+    count*: int
+    smelt*: bool
+
+proc materialProbes*(ordinary: Table[string, int], observed: seq[string], acquire: bool): seq[string] =
+  ## Add supported recipe probes without crediting them as carried or stored.
+  result = observed
+  var named = observed.toHashSet()
+  for (input, output) in MetalRecipes:
+    if (acquire or ordinary.getOrDefault(input) > 0) and output notin named:
+      result.add output
+      named.incl output
+  if acquire:
+    var minerals: seq[string]
+    for (item, _) in MiningKinds:
+      if item notin named: minerals.add item
+    minerals.sort()
+    result.add minerals
+
+proc recipeMetalInputs*(part: MissingIngredient): seq[string] =
+  ## Ask the actor to count only inputs that could make an accepted ingredient.
+  for (input, output) in MetalRecipes:
+    if part.accepted.getOrDefault(output): result.add input
+
+proc recipeMineralInput*(part: MissingIngredient, quarry: bool): string =
+  ## Choose a stable supported extraction candidate from the recipe observation.
+  if quarry and part.accepted.getOrDefault("cobblestone"): result = "cobblestone"
+  for item, accepted in part.accepted:
+    if accepted and item.miningFamily().len > 0 and (result == "" or item < result):
+      result = item
+
+proc recipeMaterialWork*(part: MissingIngredient, ordinary: Table[string, int],
+    pendingOutput: string): Option[MaterialWork] =
+  ## Reuse ordinary smeltable inputs before committing the retained recipe to a trip.
+  if part.count < 1: return
+  var
+    quantities: Table[string, int]
+    raw: string
+  for (input, output) in MetalRecipes:
+    if not part.accepted.getOrDefault(output): continue
+    let count = ordinary.getOrDefault(input)
+    if count > 0 or pendingOutput == output: quantities.mgetOrPut(output, 0) += count
+    if input.startsWith("raw_") and (raw == "" or input < raw): raw = input
+  var ingot: string
+  for item, count in quantities:
+    if ingot == "" or count > quantities[ingot] or (count == quantities[ingot] and item < ingot):
+      ingot = item
+  if ingot != "":
+    return some(MaterialWork(item: ingot, count: min(SmeltBatchCapacity, part.count), smelt: true))
+  let item = if raw != "": raw else: recipeMineralInput(part, false)
+  if item != "": some(MaterialWork(item: item, count: part.count)) else: none(MaterialWork)
+
+proc toolMetalBatch*(part: MissingIngredient, ordinary: Table[string, int]): Option[RecipeInputTarget] =
+  ## Prepare a full ordinary input batch for the existing tool request.
+  if part.count notin 1..SmeltBatchCapacity: return
+  var
+    raw: string
+    ingot: string
+  for (input, output) in MetalRecipes:
+    if part.accepted.getOrDefault(output) and ordinary.getOrDefault(input) >= part.count and
+        (raw == "" or input < raw):
+      raw = input
+      ingot = output
+  if ingot != "":
+    some(RecipeInputTarget(item: ingot, count: part.count, target: ordinary.getOrDefault(ingot) + part.count))
+  else: none(RecipeInputTarget)

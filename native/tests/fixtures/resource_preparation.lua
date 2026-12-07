@@ -196,6 +196,23 @@ do
   assert(retained.oak_log==3 and retained.iron_ingot==3 and retained.dirt==nil and retained.coal==nil)
 end
 do
+  local iron={count=11,accepted={iron_ingot=true,diamond=true}}
+  local supplied=nativeRecipeMaterialWork(iron,{raw_iron=3,raw_gold=40},nil)
+  assert(supplied.smelt and supplied.item=='iron_ingot' and supplied.count==8)
+  local missing=nativeRecipeMaterialWork(iron,{},nil)
+  assert(not missing.smelt and missing.item=='raw_iron' and missing.count==11)
+  assert(nativeRecipeMaterialWork(iron,{},'iron_ingot').smelt)
+  local ore={count=3,accepted={diamond=true,emerald=true,oak_log=true,cobblestone=true}}
+  assert(nativeRecipeMaterialWork(ore,{},nil).item=='diamond')
+  assert(nativeRecipeMineralInput(ore,false)=='diamond' and nativeRecipeMineralInput(ore,true)=='cobblestone')
+  local batch=nativeToolMetalBatch({count=3,accepted={iron_ingot=true}},{raw_iron=3,iron_ingot=2})
+  assert(batch.item=='iron_ingot' and batch.count==3 and batch.target==5)
+  assert(not nativeToolMetalBatch({count=3,accepted={iron_ingot=true}},{raw_iron=2,iron_ore=1}))
+  local probes=nativeMaterialProbes({raw_iron=3},{'stick','iron_ingot'},false)
+  assert(#probes==2 and probes[1]=='stick' and probes[2]=='iron_ingot')
+  assert(#nativeRecipeMetalInputs(iron)==3)
+end
+do
   local carried={spruce_log=1,birch_planks=2}
   local projected=nativeRecipeTimberProjection(carried,'spruce_log',4)
   assert(carried.spruce_log==1 and projected.spruce_log==5 and projected.birch_planks==2)

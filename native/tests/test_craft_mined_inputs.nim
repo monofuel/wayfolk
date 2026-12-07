@@ -16,10 +16,18 @@ let a=cast[Buffer](ab[0].addr)
 var ticks:int64
 proc step() =
   ## Advance one deterministic tick using the fixture's current world snapshot.
- inc ticks;w.write(HeaderTick,ticks);policy.tick(w,a)
+  inc ticks
+  w.write(HeaderTick,ticks)
+  policy.tick(w,a)
+  while policy.pendingQueries() > 0:
+    let query = policy.takeQuery()
+    if query.kind == "chestDestinations":
+      policy.queryResult(query.id, query.folk,
+        """{"ok":true,"chests":[{"x":3,"y":64,"z":1,"labels":["Tools"]}]}""")
 proc lua(s:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
- result=evalLua("Probe",s);doAssert not result.startsWith("error:"),result
+  result=evalLua("Probe",s)
+  doAssert not result.startsWith("error:"),result
 w.write(HeaderFolkCount,1'i32);w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0);w.write(folkSlot(0)+FolkOnGround,1'u8)
 policy.start("");setNames(1,"minecraft:air\nminecraft:diamond_pickaxe\nminecraft:diamond\nminecraft:stick\nminecraft:torch\nminecraft:chest");addFolk("Probe",7);step()

@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[crafting_skills, lua53, lua_fields, lua_values],
-  ./[execution, lua_routines, lua_wire, request_plan]
+  ./[execution, lua_routines, lua_wire, materials, request_plan]
 
 proc pendingQuarry(L: PState): Option[QuarryPreparation] =
   if L.getfield(1, "recipeQuarry") == TTABLE:
@@ -65,21 +65,49 @@ proc luaRecipeTimberNeed(L: PState): cint {.cdecl.} =
     L.itemCounts(3).getOrDefault(log)))
   1
 
-proc luaRecipePrerequisite(L: PState): cint {.cdecl.} =
-  if L.kind(2) != TTABLE:
-    L.pushnil()
-    return 1
+proc missingIngredient(L: PState, index: cint): MissingIngredient =
   let row = L.gettop()
-  var missing = MissingIngredient(label: L.textField(2, "label"), count: L.intField(2, "count").get(0))
-  if L.getfield(2, "accepted") == TTABLE:
+  result = MissingIngredient(label: L.textField(index, "label"), count: L.intField(index, "count").get(0))
+  if L.getfield(index, "accepted") == TTABLE:
     let names = L.gettop()
     L.pushnil()
     while L.next(names) != 0:
       if L.kind(-2) == TSTRING and L.kind(-1) == TBOOLEAN and L.toBool(-1):
-        missing.accepted[L.toString(-2)] = true
+        result.accepted[L.toString(-2)] = true
       L.pop()
   L.settop(row)
-  L.pushRecord(recipePrerequisite(missing, L.itemCounts(1)))
+proc luaRecipePrerequisite(L: PState): cint {.cdecl.} =
+  if L.kind(2) != TTABLE: L.pushnil()
+  else: L.pushRecord(recipePrerequisite(L.missingIngredient(2), L.itemCounts(1)))
+  1
+
+proc luaMaterialProbes(L: PState): cint {.cdecl.} =
+  var observed: seq[string]
+  var index = 1
+  while L.geti(2, index) == TSTRING:
+    observed.add L.toString(-1)
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(materialProbes(L.itemCounts(1), observed, L.toBool(3)))
+  1
+
+proc luaRecipeMetalInputs(L: PState): cint {.cdecl.} =
+  L.pushRecord(recipeMetalInputs(L.missingIngredient(1)))
+  1
+
+proc luaRecipeMaterialWork(L: PState): cint {.cdecl.} =
+  let pending = if L.kind(3) == TSTRING: L.toString(3) else: ""
+  L.pushRecord(recipeMaterialWork(L.missingIngredient(1), L.itemCounts(2), pending))
+  1
+
+proc luaRecipeMineralInput(L: PState): cint {.cdecl.} =
+  let item = recipeMineralInput(L.missingIngredient(1), L.toBool(2))
+  if item == "": L.pushnil() else: L.pushstring(item)
+  1
+
+proc luaToolMetalBatch(L: PState): cint {.cdecl.} =
+  L.pushRecord(toolMetalBatch(L.missingIngredient(1), L.itemCounts(2)))
   1
 
 proc readBatchStock(L: PState, index: cint): Table[string, CraftBatchStock] =
@@ -112,6 +140,11 @@ proc registerRequestPlanning*(L: PState) =
   L.register("nativeRecipeTimberProjection", luaRecipeTimberProjection)
   L.register("nativeRecipeTimberNeed", luaRecipeTimberNeed)
   L.register("nativeRecipePrerequisite", luaRecipePrerequisite)
+  L.register("nativeMaterialProbes", luaMaterialProbes)
+  L.register("nativeRecipeMetalInputs", luaRecipeMetalInputs)
+  L.register("nativeRecipeMaterialWork", luaRecipeMaterialWork)
+  L.register("nativeRecipeMineralInput", luaRecipeMineralInput)
+  L.register("nativeToolMetalBatch", luaToolMetalBatch)
   L.register("nativeCraftBatchInputProblem", luaCraftBatchInputProblem)
   L.register("nativeDebitedCraftBatch", luaDebitedCraftBatch)
   L.register("nativePrefetchCraftSlots", luaPrefetchCraftSlots)

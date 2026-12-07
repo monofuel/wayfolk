@@ -1841,24 +1841,7 @@ goalSkills.smeltLimit=nativeSmeltBatchLimit
 
 -- Tagged recipes report membership only for submitted candidates. Probe
 -- supported acquisition inputs too, without adding them to owned supplies.
-function goalSkills.metalCandidates(available,candidates,acquire)
-  local seen={}
-  for _,item in ipairs(candidates) do seen[item]=true end
-  for raw,ingot in pairs(storage.metalRecipes) do
-    if (acquire or (available[raw] or 0)>0) and not seen[ingot] then
-      candidates[#candidates+1]=ingot;seen[ingot]=true
-    end
-  end
-  if acquire then
-    local items={}
-    for item in pairs(mining.kinds) do items[#items+1]=item end
-    table.sort(items)
-    for _,item in ipairs(items) do
-      if not seen[item] then candidates[#candidates+1]=item;seen[item]=true end
-    end
-  end
-  return candidates
-end
+goalSkills.metalCandidates=nativeMaterialProbes
 
 -- One synchronous planning pass, never retained through recipe/world IO.
 -- Index only possible matches; the existing reservation predicates still
@@ -2194,22 +2177,15 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,decl
     return ok,why
   end
   for _,part in ipairs(plan.missing or {}) do
-    local choices,missing={},{}
-    for raw,ingot in pairs(storage.metalRecipes) do
-      if part.accepted[ingot] then
-        local plain=crafting.plainCount(raw)
-        if plain==nil then return false,'I could not check the carried smelting supplies' end
-        local n=plain+(supplies[raw] and supplies[raw].count or 0)
-        if n>0 or pending and pending.output==ingot then choices[ingot]=(choices[ingot] or 0)+n end
-        if raw:match('^raw_') then missing[#missing+1]=raw end
-      end
+    local observed={}
+    for _,item in ipairs(nativeRecipeMetalInputs(part)) do
+      local plain=crafting.plainCount(item)
+      if plain==nil then return false,'I could not check the carried smelting supplies' end
+      observed[item]=plain+(supplies[item] and supplies[item].count or 0)
     end
-    local names={}
-    for ingot in pairs(choices) do names[#names+1]=ingot end
-    table.sort(names,function(a,b) if choices[a]~=choices[b] then return choices[a]>choices[b] end;return a<b end)
-    local ingot=names[1]
-    if ingot then
-      local limit=math.min(8,part.count)
+    local selected=nativeRecipeMaterialWork(part,observed,pending and pending.output)
+    if selected and selected.smelt then
+      local ingot,limit=selected.item,selected.count
       if not hasStation or output.fieldFurnace then
         local station=output.fieldFurnace
         output.metalPreparation={item=ingot,count=limit,field=true,prior=output.ingredientReserve or {},
@@ -2229,21 +2205,14 @@ function goalSkills.prepareMetalInputs(request,output,plan,supplies,persist,decl
       if batches and batches>0 then output.metalPreparation=nil;persist(request);return true end
       return false
     end
-    table.sort(missing)
-    if not missing[1] then
-      for item in pairs(part.accepted) do
-        if mining.kinds[item] then missing[#missing+1]=item end
-      end
-      table.sort(missing)
-    end
-    if missing[1] then
+    if selected then
       local previous=output.metalAcquisition
-      if previous and previous.returned and previous.step.item~=missing[1] then
+      if previous and previous.returned and previous.step.item~=selected.item then
         output.materialReceipts=output.materialReceipts or {}
         output.materialReceipts[previous.step.item]=previous
         output.metalAcquisition=nil;persist(request)
       end
-      local ok,why=goalSkills.acquireResource(request,output,missing[1],part.count,persist,nil,declined)
+      local ok,why=goalSkills.acquireResource(request,output,selected.item,selected.count,persist,nil,declined)
       if not ok then output.preparationBlocker=why;persist(request) end
       return ok,why
     end
@@ -2944,15 +2913,9 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
     -- One bounded existing furnace batch, then re-observe the actual ingots.
     -- Do not credit its output as delivery of the enclosing mining goal.
     for _,part in ipairs(recipe.missing or {}) do
-      local choices={}
-      for raw,ingot in pairs(storage.metalRecipes) do
-        if part.accepted[ingot] and (available[raw] or 0)>=part.count and part.count<=8 then
-          choices[#choices+1]={raw=raw,item=ingot,count=part.count}
-        end
-      end
-      table.sort(choices,function(a,b) return a.raw<b.raw end)
-      if choices[1] then
-        work.reserve=recipe.use;work.metal={item=choices[1].item,count=choices[1].count,target=(available[choices[1].item] or 0)+choices[1].count}
+      local batch=nativeToolMetalBatch(part,available)
+      if batch then
+        work.reserve=recipe.use;work.metal=batch
         jobs.toolPreparation(work,true)
         local ok,why=finishToolSmelting(owner,work,available)
         if not ok then return false,why end
@@ -2962,21 +2925,20 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   end
   if not chain then
     for _,part in ipairs(recipe.missing or {}) do
-      local names={}
-      for name in pairs(part.accepted) do if mining.kinds[name] then names[#names+1]=name end end
+      local quarry=false
       if fieldUpgrade and part.accepted.cobblestone and mining.carriedTool(mining.prospectTools) then
         local projected={}
         for name,n in pairs(available) do projected[name]=n end
         projected.cobblestone=(projected.cobblestone or 0)+part.count
-        if crafting.chain(recipe,projected,candidates,item) then names[#names+1]='cobblestone' end
+        quarry=crafting.chain(recipe,projected,candidates,item)~=nil
       end
-      table.sort(names)
-      if names[1] then
+      local mineral=nativeRecipeMineralInput(part,quarry)
+      if mineral then
         work.reserve={}
         for name,n in pairs(recipe.use) do work.reserve[name]=n end
-        work.reserve[names[1]]=(work.reserve[names[1]] or 0)+part.count
+        work.reserve[mineral]=(work.reserve[mineral] or 0)+part.count
         jobs.toolPreparation(work,true)
-        local ok,why=acquireToolInput(request,work,names[1],part.count)
+        local ok,why=acquireToolInput(request,work,mineral,part.count)
         if not ok then return false,why end
         return goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
       end
