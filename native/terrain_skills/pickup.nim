@@ -50,6 +50,10 @@ type
     drops*: seq[PickupDrop]
     error*: string
 
+const
+  PickupStandRadius = 0.15
+  StandingHeightTolerance = 0.3
+
 proc horizontalDistance(a, b: Feet): float =
   let (dx, dz) = (a.x - b.x, a.z - b.z)
   sqrt(dx * dx + dz * dz)
@@ -65,6 +69,18 @@ proc pickupInReach*(drops: openArray[Feet]; stance, source: Feet; radius: float)
         abs(drop.x - stance.x) <= HorizontalReach and abs(drop.z - stance.z) <= HorizontalReach and
         drop.y >= stance.y - ReachBelow and drop.y <= stance.y + ReachAbove:
       return true
+
+proc pickupStanceMotion*(drops: openArray[Feet]; stance, source: Feet; radius: float): Option[PickupMotion] =
+  ## Approach a previously surveyed standing cell only if a matching drop is within pickup reach.
+  let center = Feet(x: stance.x + 0.5, y: stance.y, z: stance.z + 0.5)
+  if pickupInReach(drops, center, source, radius):
+    some(PickupMotion(x: center.x, z: center.z, y: some(stance.y.int), distance: PickupStandRadius))
+  else: none(PickupMotion)
+
+proc pickupStanceReached*(actor, stance: Feet; grounded: bool): bool =
+  ## Confirm actual feet at the intended height and column, independently of a path response.
+  grounded and floor(actor.x) == floor(stance.x) and floor(actor.z) == floor(stance.z) and
+    abs(actor.y - stance.y) < StandingHeightTolerance
 
 proc pickupCell(drop: Feet): string =
   $floor(drop.x).int & "," & $floor(drop.y).int & "," & $floor(drop.z).int

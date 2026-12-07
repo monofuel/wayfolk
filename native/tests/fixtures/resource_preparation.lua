@@ -380,6 +380,13 @@ do
   local source={x=5.5,z=5.5}
   local underLedge={{item='raw_iron',x=5.8,y=60,z=5.5}}
   assert(nativePickupInReach(underLedge,stand,{raw_iron=true},source,4))
+  local motion=nativePickupStance(underLedge,stand,{raw_iron=true},source,4)
+  assert(motion.x==4.5 and motion.y==60 and motion.z==5.5 and motion.distance==.15)
+  assert(nativePickupStanceReached({x=4.5,y=60,z=5.5,onGround=true},stand))
+  assert(not nativePickupStanceReached({x=4.5,y=60,z=5.5,onGround=false},stand))
+  assert(not nativePickupStanceReached({x=4.5,y=61,z=5.5,onGround=true},stand))
+  assert(nativePickupGroundState({},false)=='unobservedDrops')
+  assert(nativePickupGroundState({},true)=='clearGround')
   assert(not nativePickupInReach(underLedge,stand,{diamond=true},source,4))
   assert(not nativePickupInReach(underLedge,stand,{raw_iron=true},{x=10,z=5.5},4))
   underLedge[1].x=6

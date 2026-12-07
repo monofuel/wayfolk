@@ -60,11 +60,24 @@ proc luaPickupMotion(L: PState): cint {.cdecl.} =
   L.pushRecord(pickupMotion(PickupApproach(drop: drop, mode: mode), L.toBool(2)))
   1
 
-proc luaPickupInReach(L: PState): cint {.cdecl.} =
+proc pickupStance(L: PState): Option[PickupMotion] =
+  ## Match real scoped drops to the supported cell supplied by the caller.
   let drops = L.observedDrops(1, 3)
-  let stance = L.feet(2)
-  let center = Feet(x: stance.x + 0.5, y: stance.y, z: stance.z + 0.5)
-  L.pushbool(pickupInReach(drops, center, L.feet(4), L.toNumber(5)))
+  pickupStanceMotion(drops, L.feet(2), L.feet(4), L.toNumber(5))
+
+proc luaPickupInReach(L: PState): cint {.cdecl.} =
+  ## Expose the same pickup range check to existing Lua callers.
+  L.pushbool(L.pickupStance().isSome)
+  1
+
+proc luaPickupStance(L: PState): cint {.cdecl.} =
+  ## Supply the movement target for the alternate pickup approach.
+  L.pushRecord(L.pickupStance())
+  1
+
+proc luaPickupStanceReached(L: PState): cint {.cdecl.} =
+  ## Check the actor's fresh observed grounding after moving to a planned stance.
+  L.pushbool(pickupStanceReached(L.feet(1), L.feet(2), L.boolField(1, "onGround")))
   1
 
 proc registerPickup*(L: PState) =
@@ -73,3 +86,5 @@ proc registerPickup*(L: PState) =
   L.register("nativePickupStep", luaPickupStep)
   L.register("nativePickupMotion", luaPickupMotion)
   L.register("nativePickupInReach", luaPickupInReach)
+  L.register("nativePickupStance", luaPickupStance)
+  L.register("nativePickupStanceReached", luaPickupStanceReached)

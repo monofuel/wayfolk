@@ -12,8 +12,8 @@ local function oreDropSource(cell)
   return {x=cell.x+.5,z=cell.z+.5}
 end
 
-function pickup.oreDrops(cell,wanted)
-  local rows,complete=observe(4,wanted,oreDropSource(cell))
+function pickup.oreDrops(cell,wanted,timeout)
+  local rows,complete=observe(4,wanted,oreDropSource(cell),timeout)
   return nativeMiningDropCounts(cell,wanted,rows),complete
 end
 
@@ -91,12 +91,15 @@ function mining.collect(active,wanted)
   for _,spot in ipairs(mining.spots(site,active.x,active.y,active.z,settlement.get(),true)) do
     if tick>=deadline then break end
     local rows=observe(4,wanted,source,math.min(40,deadline-tick))
-    if tick<deadline and nativePickupInReach(rows,spot,wanted,source,4) and
-        goTo(spot.x+.5,spot.z+.5,.15,math.max(1,deadline-tick),nil,spot.y) then
+    local motion=nativePickupStance(rows,spot,wanted,source,4)
+    if tick<deadline and motion and
+        goTo(motion.x,motion.z,motion.distance,math.max(1,deadline-tick),nil,motion.y) then
       waitTicks(6)
       if tick>=deadline then break end
-      local remaining,complete=observe(4,wanted,source,math.min(40,deadline-tick))
-      if complete and not next(nativeMiningDropCounts(active,wanted,remaining)) then return true end
+      if nativePickupStanceReached(me,spot) and
+          nativePickupGroundState(pickup.oreDrops(active,wanted,math.min(40,deadline-tick)))=="clearGround" then
+        return true
+      end
     end
   end
   return false

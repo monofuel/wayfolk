@@ -16,6 +16,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
@@ -23,6 +24,49 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_mining_approach")
 @PrefixGameTestTemplate(false)
 public class MiningApproachTests {
+    @GameTest(template = "empty16", timeoutTicks = 600, batch = "ore_pickup_stance")
+    public static void collectsOreFromBesideAOneBlockHighPocket(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var pocket = new BlockPos(8, 1, 8);
+        var roof = pocket.above();
+        h.setBlock(roof, Blocks.STONE);
+        var at = h.absolutePos(pocket);
+        var ore = new ItemEntity(h.getLevel(), at.getX() + .5, at.getY(), at.getZ() + .5, new ItemStack(Items.RAW_IRON));
+        ore.setDeltaMovement(Vec3.ZERO);
+        h.getLevel().addFreshEntity(ore);
+        var outside = fixtureLogDrop(h, 14.5, 14.5, 1);
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            local reached=nativePickupStanceReached
+            nativePickupStanceReached=function(actor,spot)
+              local ok=reached(actor,spot)
+              if ok then memory.set('fixture_grounded_stance',spot) end
+              return ok
+            end
+            jobs.register('fixture_ore_pocket',function()
+              local finished=mining.collect({x=%d,y=%d,z=%d},{raw_iron=true})
+              memory.set('fixture_ore_pocket',finished and 'complete' or 'incomplete')
+              return finished
+            end)
+            function update()
+              if not tasks.current() and not memory.get('fixture_ore_pocket') then jobs.start('fixture_ore_pocket') end
+              tasks.step()
+            end
+            """.formatted(at.getX(), at.getY(), at.getZ()));
+        h.onEachTick(() -> {
+            var result = WayfolkTests.lua(name, "return memory.get('fixture_ore_pocket')");
+            if (!result.equals("complete") && !result.equals("incomplete")) return;
+            h.assertTrue(result.equals("complete") && !ore.isAlive() && WayfolkTests.count(name, Items.RAW_IRON) == 1,
+                "the real ore under the low ceiling was not collected");
+            h.assertTrue("true".equals(WayfolkTests.lua(name, "return memory.get('fixture_grounded_stance')~=nil")),
+                "the low pocket did not exercise the alternative grounded stance");
+            h.assertTrue(outside.isAlive() && outside.getItem().getCount() == 1, "pickup moved unrelated stock");
+            h.assertBlockPresent(Blocks.STONE, roof);
+            h.assertBlockPresent(Blocks.AIR, pocket);
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     @GameTest(templateNamespace = "wayfolk_drop_pickup", template = "empty16", timeoutTicks = 560)
     public static void collectsReachableLogsWhenTheNearestDropIsSealed(GameTestHelper h) {
         WayfolkTests.floor(h);
@@ -392,8 +436,20 @@ public class MiningApproachTests {
             }
             var state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];return r and r.status or 'none'");
             if(state.equals("blocked")) h.fail("ordinary raw iron goal blocked: "+WayfolkTests.lua(name,"memory.get('requests')[2].error"));
-            if(!reload[0] && WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[2];local s=r and r.discovery and r.discovery.step;return s and s.cut and s.cut.stage=='breaking' or false").equals("true")) {
-                ReloadCoordinator.request("lua");reload[0]=true;
+            var cutStage = WayfolkTests.lua(name, """
+                local r=(memory.get('requests') or {})[2];local s=r and r.discovery and r.discovery.step
+                return s and s.cut and s.cut.stage
+                """);
+            if (!reload[0] && cutStage.equals(named ? "pickup" : "breaking")) {
+                if (named) {
+                    var fresh = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(target).inflate(2),
+                        item -> item.getItem().is(Items.RAW_IRON) && item.getItem().getCount() == 1);
+                    h.assertTrue(h.getLevel().getBlockState(target).isAir() && fresh.size() == 1
+                        && WayfolkTests.count(name, Items.RAW_IRON) == 4, "reload did not catch the real uncollected ore");
+                }
+                h.assertTrue(ReloadCoordinator.request(named ? "native" : "lua").startsWith("reload requested"),
+                    "mining recovery reload did not start");
+                reload[0] = true;
             }
         });
         h.succeedWhen(()->{
@@ -433,6 +489,7 @@ public class MiningApproachTests {
                 h.assertTrue(saved.has("requestedDestination") && saved.get("requestedDestination").getAsString().equals("Blue Crate")
                     && p.get("x").getAsInt()==at.getX() && p.get("y").getAsInt()==at.getY() && p.get("z").getAsInt()==at.getZ(),
                     "the exact destination is missing from the typed receipt");
+                System.out.println("PASS fresh raw iron recovered after post-cut native reload and delivered to Blue Crate");
             }
             System.out.println("PASS companion private iron detour, actual reload, exact fresh break and storage, protected floor and old stock retained");
             Folks.despawn(h.getLevel().getServer(),name);
