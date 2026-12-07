@@ -17,4 +17,9 @@ public class DistantWoodDeliveryTests {
     public static void harvestsTheLoadedTreeBeyondTheLocalSearch(GameTestHelper h) {
         UnevenCrownTests.completeDistantCrown(h);
     }
+
+    @GameTest(templateNamespace = "wayfolk_loose_timber_pickup", template = "empty64x16", timeoutTicks = 3500)
+    public static void recoversTheActualFarGroundDropBeforeDelivery(GameTestHelper h) {
+        UnevenCrownTests.completeDistantCrown(h, true);
+    }
 }

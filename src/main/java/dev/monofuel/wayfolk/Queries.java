@@ -65,6 +65,8 @@ public final class Queries {
                     reply.addProperty("ok", true);
                     reply.add("items", items);
                     result = reply.toString();
+                } else if (folk != null && q.getKind().equals("pickupDrops")) {
+                    result = PickupSurvey.observe(folk.serverLevel(), folk, Bridge.DROP_RANGE, q.getName());
                 } else if (folk != null && q.getKind().equals("survival")) {
                     result=Survival.inspect(folk);
                 } else if (folk != null && q.getKind().equals("livestock")) {

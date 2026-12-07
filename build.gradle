@@ -275,7 +275,7 @@ tasks.named('processResources') {
     ['wayfolk_explicit_mining_tool', 'wayfolk_field_craft_stone', 'wayfolk_full_pack_craft', 'wayfolk_structure_supply',
      'wayfolk_loaded_structure_supply', 'wayfolk_workshop_stock', 'wayfolk_remote_mine_site',
      'wayfolk_travel', 'wayfolk_travel_action', 'wayfolk_nearby_chest_orders', 'wayfolk_chest_approach',
-     'wayfolk_drop_pickup'].each { namespace ->
+     'wayfolk_drop_pickup', 'wayfolk_crowded_pickup'].each { namespace ->
         from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
             into "data/${namespace}/structures"
         }
@@ -301,8 +301,10 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
         into 'data/wayfolk_distant_wood_delivery/structures'
     }
-    from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
-        into 'data/wayfolk_distant_wood_source/structures'
+    ['wayfolk_distant_wood_source', 'wayfolk_loose_timber_pickup'].each { namespace ->
+        from('src/main/resources/data/wayfolk_loaded_storage/structures/empty64x16.nbt') {
+            into "data/${namespace}/structures"
+        }
     }
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_loaded_farm_expansion/structures'

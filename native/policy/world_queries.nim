@@ -2,8 +2,9 @@
 
 import
   std/[json, locks, options, strutils, tables],
-  ../lua53,
+  ../[lua53, lua_fields],
   ../observations/queries,
+  ../terrain_skills/pickup,
   ./[actors, block_interaction, block_pages, exact_transfer_reply, query_answers, query_payloads, query_wire]
 
 export query_wire
@@ -85,6 +86,19 @@ proc luaInspect(L: PState): cint {.cdecl.} =
 proc luaInspectInventory(L: PState): cint {.cdecl.} =
   ## Request current carried stack metadata without changing the snapshot ABI.
   L.enqueueInteraction("inventory", QueryPayload(shape: noPayload))
+
+proc luaPickupDrops(L: PState): cint {.cdecl.} =
+  ## Let the host filter observed item entities before applying its snapshot capacity.
+  var request = PickupRead(radius: L.toNumber(1))
+  if L.kind(2) == TTABLE:
+    L.pushnil()
+    while L.next(2) != 0:
+      if L.kind(-2) == TSTRING and L.toBool(-1):
+        request.items.add L.toString(-2)
+      L.pop()
+  if L.kind(3) == TTABLE:
+    request.source = some(PickupSource(x: L.numberField(3, "x"), z: L.numberField(3, "z")))
+  L.enqueueInteraction("pickupDrops", QueryPayload(shape: pickupRead, pickup: request))
 
 proc luaChestDestinations(L: PState): cint {.cdecl.} =
   ## Request loaded chest coordinates and any titles from Minecraft.
@@ -221,6 +235,7 @@ proc registerQueries*(L: PState) =
   L.setFn("craft", luaCraftRecipe)
   L.setFn("chooseName",luaChooseName)
   L.setFn("inventory",luaInspectInventory)
+  L.setFn("pickupDrops",luaPickupDrops)
   L.setFn("survival",luaSurvival)
   L.setFn("livestock",luaLivestock)
   L.setFn("villagers",luaVillagers)

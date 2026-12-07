@@ -17,6 +17,24 @@ type
     approach*: Option[PickupApproach]
     observed*: bool
 
+  PickupSource* = object
+    x*, z*: float64
+
+  PickupRead* = object
+    radius*: float64
+    source*: Option[PickupSource]
+    items*: seq[string]
+
+  PickupDrop* = object
+    x*, y*, z*: float64
+    item*: string
+    count*: int
+
+  PickupAnswer* = object
+    ok*, complete*: bool
+    drops*: seq[PickupDrop]
+    error*: string
+
 proc horizontalDistance(a, b: Feet): float =
   let (dx, dz) = (a.x - b.x, a.z - b.z)
   sqrt(dx * dx + dz * dz)

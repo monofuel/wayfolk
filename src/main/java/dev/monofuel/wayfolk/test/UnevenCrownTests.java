@@ -44,15 +44,19 @@ public class UnevenCrownTests {
     }
 
     private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery, boolean catchDrop) {
-        completeCrown(h, fetchSapling, distantDelivery, catchDrop, false);
+        completeCrown(h, fetchSapling, distantDelivery, catchDrop, false, false);
     }
 
     static void completeDistantCrown(GameTestHelper h) {
-        completeCrown(h, false, false, false, true);
+        completeDistantCrown(h, false);
+    }
+
+    static void completeDistantCrown(GameTestHelper h, boolean looseGroundDrop) {
+        completeCrown(h, false, false, false, true, looseGroundDrop);
     }
 
     private static void completeCrown(GameTestHelper h, boolean fetchSapling, boolean distantDelivery,
-            boolean catchDrop, boolean distantTree) {
+            boolean catchDrop, boolean distantTree, boolean looseGroundDrop) {
         var server = h.getLevel().getServer();
         h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
         h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
@@ -100,8 +104,27 @@ public class UnevenCrownTests {
         if (catchDrop) h.setBlock(shelf, leaves);
         var owner = NewOwnerWoodTests.player(h, catchDrop ? "CrownDropOwner" : "CrownOwner", new BlockPos(6, 1, 12));
         String ownerId = owner.getUUID().toString();
-        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), OrdinaryCraftSupplyTests.requestPolicy("gather_wood",
-            "{name='Log Order',items={{item='spruce_log',count=16}}}"));
+        var policy = OrdinaryCraftSupplyTests.requestPolicy("gather_wood",
+            "{name='Log Order',items={{item='spruce_log',count=16}}}");
+        if (looseGroundDrop) policy += """
+            local actualPickup=collectDrops
+            function collectDrops(radius,timeout,wanted,source)
+              local started=tick
+              local before=countItem('^spruce_log$')
+              local ok=actualPickup(radius,timeout,wanted,source)
+              local observed={}
+              for _,drop in ipairs(drops) do
+                if drop.item=='spruce_log' then
+                  observed[#observed+1]=string.format('%.3f,%.3f,%.3f x%d',drop.x,drop.y,drop.z,drop.count)
+                end
+              end
+              log(string.format('fixture pickup: %s ticks=%d gained=%d feet=%.3f,%.3f,%.3f complete=%s drops=%s',
+                tostring(ok),tick-started,countItem('^spruce_log$')-before,me.x,me.y,me.z,tostring(dropsComplete),
+                table.concat(observed,';')))
+              return ok
+            end
+            """;
+        var name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), policy);
         if (distantDelivery) {
             var target = h.absolutePos(destination);
             h.assertTrue(h.getLevel().hasChunkAt(target) && Folks.get(name).blockPosition().distSqr(target) > 24 * 24,
@@ -149,6 +172,17 @@ public class UnevenCrownTests {
                     caught[0].setDeltaMovement(Vec3.ZERO);
                 }
             }
+            if (looseGroundDrop && caught[0] == null && standing == 0) {
+                var root = h.absolutePos(stump);
+                var loose = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(root).inflate(6),
+                    item -> item.getItem().is(Items.SPRUCE_LOG) && item.getItem().getCount() == 1);
+                if (!loose.isEmpty()) {
+                    // Re-create the saved landing with an item the actual tree dropped.
+                    caught[0] = loose.get(0);
+                    caught[0].setPos(root.getX() + 2.653774417448325, root.getY(), root.getZ() + 2.947964696276163);
+                    caught[0].setDeltaMovement(Vec3.ZERO);
+                }
+            }
             String status = WayfolkTests.lua(name,
                 "local r=(memory.get('requests') or {})[1];return r and r.status");
             if (reload[0] < 0 && standing > 0 && standing < logs.size() && status.equals("working")) {
@@ -177,6 +211,8 @@ public class UnevenCrownTests {
                 h.assertBlockPresent(Blocks.AIR, shelf);
                 h.assertBlockPresent(Blocks.SPRUCE_LEAVES, stump.offset(2, 5, 2));
             }
+            if (looseGroundDrop) h.assertTrue(caught[0] != null && !caught[0].isAlive(),
+                "the actual settled ground log was not collected");
             h.assertBlockPresent(Blocks.SPRUCE_SAPLING, stump);
             if (fetchSapling) {
                 var source = (Container) h.getBlockEntity(supply);

@@ -707,9 +707,9 @@ function on_query(id, results)
   queryResults[id] = results
 end
 
-local function awaitQuery(id,exact)
+local function awaitQuery(id,exact,timeout)
   if exact then return waitUntil(exact,40) and exact(id) or nil end
-  if not waitUntil(function() return queryResults[id]~=nil end,40) then return nil end
+  if not waitUntil(function() return queryResults[id]~=nil end,timeout or 40) then return nil end
   local result=queryResults[id]
   queryResults[id]=nil
   return result
@@ -1184,8 +1184,8 @@ function regionBlocks(x1, y1, z1, x2, y2, z2)
   return awaitQuery(query.region(x1, y1, z1, x2, y2, z2)) or nil
 end
 
-local function worldResult(id,exact)
-  local result=awaitQuery(id,exact)
+local function worldResult(id,exact,timeout)
+  local result=awaitQuery(id,exact,timeout)
   if result==nil then return nil,"world request timed out" end
   if type(result) ~= "table" or result.ok == nil then return nil, "world interaction needs the updated Java bridge" end
   if not result.ok then return nil, result.error or "world interaction failed" end
@@ -1217,6 +1217,10 @@ end
 
 function inspectInventory()
   return worldResult(query.inventory())
+end
+
+function inspectPickupDrops(radius,wanted,source,timeout)
+  return worldResult(query.pickupDrops(radius,wanted,source),nil,timeout)
 end
 
 local function observeCraftingTable(t)

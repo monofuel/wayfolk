@@ -64,6 +64,51 @@ public class MiningApproachTests {
         });
     }
 
+    @GameTest(templateNamespace = "wayfolk_crowded_pickup", template = "empty16", timeoutTicks = 560)
+    public static void aCrowdedSnapshotDoesNotHideTheRequestedLooseLogs(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        var litter = new java.util.ArrayList<ItemEntity>();
+        for (int i = 0; i < 18; i++) {
+            var at = h.absoluteVec(new Vec3(3.5 + .1 * (i % 3), 1, 5.5 + .1 * (i / 3)));
+            var stack = new ItemStack(Items.STICK);
+            stack.setHoverName(Component.literal("Fixture marker " + i));
+            var drop = new ItemEntity(h.getLevel(), at.x, at.y, at.z, stack);
+            drop.setDeltaMovement(Vec3.ZERO);
+            drop.setNoGravity(true);
+            drop.setPickUpDelay(Short.MAX_VALUE);
+            h.getLevel().addFreshEntity(drop);
+            litter.add(drop);
+        }
+        var recovered = fixtureLogDrop(h, 10.654, 8.948, 2);
+        var outside = fixtureLogDrop(h, 14.5, 14.5, 1);
+        var source = h.absolutePos(new BlockPos(8, 1, 8));
+        var name = WayfolkTests.spawn(h, new BlockPos(3, 1, 8), WayfolkTests.normalPolicy("wait") + """
+            jobs.register('fixture_crowded_pickup',function()
+              if dropsComplete then return false end
+              for _,drop in ipairs(drops) do assert(drop.item~='oak_log','fixture log is already visible') end
+              local finished=collectDrops(4,200,{oak_log=true},{x=%d+.5,z=%d+.5})
+              memory.set('fixture_crowded_pickup',finished and 'complete' or 'incomplete')
+              return finished
+            end)
+            function update()
+              if not tasks.current() and not memory.get('fixture_crowded_pickup') then jobs.start('fixture_crowded_pickup') end
+              tasks.step()
+            end
+            """.formatted(source.getX(), source.getZ()));
+        h.onEachTick(() -> {
+            var result = WayfolkTests.lua(name, "return memory.get('fixture_crowded_pickup')");
+            if (!result.equals("complete") && !result.equals("incomplete")) return;
+            var count = WayfolkTests.count(name, Items.OAK_LOG);
+            h.assertTrue(result.equals("complete") && count == 2 && !recovered.isAlive(),
+                "crowded pickup returned " + result + " with " + count + " of 2 logs recovered");
+            h.assertTrue(outside.isAlive() && outside.getItem().getCount() == 1
+                && litter.stream().allMatch(ItemEntity::isAlive)
+                && WayfolkTests.count(name, Items.STICK) == 0, "pickup moved unrelated items");
+            WayfolkTests.despawn(h, name);
+            h.succeed();
+        });
+    }
+
     private static ItemEntity fixtureLogDrop(GameTestHelper h, double x, double z, int count) {
         var point = h.absoluteVec(new Vec3(x, 1, z));
         var drop = new ItemEntity(h.getLevel(), point.x, point.y, point.z, new ItemStack(Items.OAK_LOG, count));

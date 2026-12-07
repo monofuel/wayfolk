@@ -3,13 +3,14 @@
 import
   jsony,
   ../observations/queries,
+  ../terrain_skills/pickup,
   ./[block_interaction, query_payloads, spatial_wire]
 
 type
   QueryPayloadShape* = enum
     noPayload, emptyPayload, plainName, searchPage, regionBox, blockRead, blockAction,
     entityRead, merchantTrade, merchantRecovery, latestMerchantReceipt, heldUse, pathRead,
-    recipeRead, recipeCraft, observationRead
+    recipeRead, recipeCraft, observationRead, pickupRead
 
   QueryPayload* = object
     case shape*: QueryPayloadShape
@@ -28,6 +29,7 @@ type
     of recipeRead: recipe*: RecipeRead
     of recipeCraft: craft*: RecipeCraft
     of observationRead: observation*: ObservationQuery
+    of pickupRead: pickup*: PickupRead
 
   QueryReq* = object
     id*: int
@@ -54,6 +56,7 @@ proc encoded*(payload: QueryPayload): string =
   of recipeRead: toJson(payload.recipe)
   of recipeCraft: toJson(payload.craft)
   of observationRead: toJson(payload.observation)
+  of pickupRead: toJson(payload.pickup)
 
 proc name*(request: QueryReq): string =
   ## Present the payload under the established host's query name field.

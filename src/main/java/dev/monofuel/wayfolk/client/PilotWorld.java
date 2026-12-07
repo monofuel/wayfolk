@@ -3,6 +3,7 @@ package dev.monofuel.wayfolk.client;
 import com.google.gson.*;
 import dev.monofuel.wayfolk.BlockHazards;
 import dev.monofuel.wayfolk.BlockDiscovery;
+import dev.monofuel.wayfolk.PickupSurvey;
 import dev.monofuel.wayfolk.Queries;
 import dev.monofuel.wayfolk.client.nim.Wayfolk;
 import java.nio.*;
@@ -23,6 +24,7 @@ import static dev.monofuel.wayfolk.client.nim.Wayfolk.*;
 
 /** Converts only locally received world data into the shared skill ABI. */
 final class PilotWorld {
+    private static final double DROP_RANGE = 12;
     final ByteBuffer world = ByteBuffer.allocateDirect((int) WORLD_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     final ByteBuffer actions = ByteBuffer.allocateDirect((int) ACTION_BUFFER_SIZE).order(ByteOrder.LITTLE_ENDIAN);
     private final Minecraft mc;
@@ -62,7 +64,7 @@ final class PilotWorld {
             world.putInt(at(FOLK_LOOK_BLOCK),id(pos)); world.put(at(FOLK_LOOK_FACE),(byte)h.getDirection().get3DDataValue());
         }
         for(int i=0;i<36;i++) { var s=p.getInventory().getItem(i); world.putInt(at(FOLK_INVENTORY+i*8),BuiltInRegistries.ITEM.getId(s.getItem())); world.putInt(at(FOLK_INVENTORY+i*8+4),s.getCount()); }
-        var drops=mc.level.getEntitiesOfClass(ItemEntity.class,p.getBoundingBox().inflate(12),e->e.isAlive());
+        var drops=mc.level.getEntitiesOfClass(ItemEntity.class,p.getBoundingBox().inflate(DROP_RANGE),e->e.isAlive());
         drops.sort(Comparator.comparingDouble(p::distanceToSqr));
         int count=Math.min((int)MAX_DROPS,drops.size()); world.putInt(at(FOLK_DROP_COUNT),count);
         for(int i=0;i<count;i++) {
@@ -194,6 +196,7 @@ final class PilotWorld {
     String query(String kind,String args,int radius) {
         return switch(kind) {
             case "inventory" -> inventory().toString();
+            case "pickupDrops" -> PickupSurvey.observe(mc.level,mc.player,DROP_RANGE,args);
             case "findBlocks" -> find(args,radius);
             case "region" -> region(args);
             case "inspect" -> inspect(JsonParser.parseString(args).getAsJsonObject()).toString();

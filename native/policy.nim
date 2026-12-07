@@ -31,6 +31,7 @@ const
   PortalTravelModule = ("portal_travel.lua", staticRead("lua/portal_travel.lua"))
   RequestCraftingModule = ("request_crafting.lua", staticRead("lua/request_crafting.lua"))
   WoodRequestModule = ("wood_request.lua", staticRead("lua/wood_request.lua"))
+  PickupModule = ("pickup.lua", staticRead("lua/pickup.lua"))
 
 var
   luaDir: string
@@ -329,6 +330,7 @@ proc newState(folk: Folk, bundle = none(LuaBundle)): (PState, string) =
         sources.add PortalTravelModule
         sources.add RequestCraftingModule
         sources.add WoodRequestModule
+        sources.add PickupModule
         sources.add FarmExpansionModule
       elif file == lfBuild:
         sources.add CaneModule

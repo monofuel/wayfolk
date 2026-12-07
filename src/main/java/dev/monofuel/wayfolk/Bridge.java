@@ -109,7 +109,7 @@ public final class Bridge {
     /** Survival block reach. */
     static final double FOLK_REACH = 4.5;
     private static final double PLAYER_LOOK_RANGE = 6.0;
-    private static final double DROP_RANGE = 16.0;
+    static final double DROP_RANGE = 16.0;
     private static final int STATS_WINDOW = 1200;
 
     private static ByteBuffer world;

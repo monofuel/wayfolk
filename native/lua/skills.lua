@@ -461,43 +461,8 @@ function mineAt(x, y, z, timeout, block, aimY, ray, beforeSwing)
   return false
 end
 
--- Yielding: walk over nearby dropped items until none are left in radius.
--- With a source {x, z}, the radius is measured from that broken block rather
--- than from where the folk stood: a block's drop can be pushed out of a
--- neighbouring collision box several blocks away from the working position.
 function collectDrops(radius, timeout, wanted, source)
-  local t = tick + (timeout or 200)
-  local limit = radius or 6
-  local unreachable={}
-  waitTicks(10)
-  while tick < t do
-    local approach,observed=nativePickupApproach(drops,me,limit,wanted,source,unreachable)
-    if not approach then return not observed end
-    local best=approach.drop
-    local reached
-    if approach.mode=="jumpFromBelow" then
-      jump()
-      waitTicks(6)
-    elseif approach.mode=="approachLedge" then
-      reached=goTo(best.x,best.z,1.2,math.max(1,t-tick))
-    elseif approach.mode=="checkLowerGround" and standable(approach.dx,approach.dy,approach.dz) then
-      reached=goTo(math.floor(best.x) + 0.5, math.floor(best.z) + 0.5, 0.15,
-        math.max(1, t - tick), math.floor(best.y))
-    else
-      reached=goTo(best.x,best.z,0.35,math.max(1,t-tick))
-      -- A drop on protected crops may be collected from the neighbouring
-      -- cell using vanilla pickup reach, without pathing into the field.
-      local x,z=math.floor(best.x),math.floor(best.z)
-      if not reached and navigationFarm and x>=navigationFarm.x0 and x<=navigationFarm.x1 and
-          z>=navigationFarm.z0 and z<=navigationFarm.z1 and tick<t then
-        reached=goTo(best.x,best.z,1.2,math.max(1,t-tick))
-        waitTicks(2)
-      end
-    end
-    if reached==false then unreachable[approach.cellKey]=true end
-    coroutine.yield()
-  end
-  return false
+  return pickup.collect(radius,timeout,wanted,source,walkingAllowed)
 end
 
 local function temporaryMaterialHeld(item)

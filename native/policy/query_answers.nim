@@ -5,6 +5,7 @@ import
   jsony,
   ../wire_fields,
   ../observations/[entities, recipes, villagers, wheat_read],
+  ../terrain_skills/pickup,
   ./[block_answers, spatial_wire]
 
 export spatial_wire
@@ -12,7 +13,8 @@ export spatial_wire
 type
   WorldReplyKind* = enum
     wrLegacy, wrPath, wrInventory, wrIngredients, wrDestinations, wrBlock, wrCraft, wrRecipe,
-    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName, wrBlockScan, wrWheatPlot
+    wrSurvival, wrLivestock, wrVillagers, wrOffers, wrTrade, wrHeldUse, wrAttack, wrName, wrBlockScan, wrWheatPlot,
+    wrPickupDrops
 
   PathNode = object
     x, y, z: Option[float64]
@@ -67,12 +69,14 @@ type
     of wrName: name*: NameRead
     of wrBlockScan: scan*: BlockScan
     of wrWheatPlot: wheat*: WheatPlotRead
+    of wrPickupDrops: pickup*: PickupAnswer
 
 proc answerKind*(query: string): WorldReplyKind =
   ## Identify observations with fixed server and client reply fields.
   case query
   of "path": wrPath
   of "inventory": wrInventory
+  of "pickupDrops": wrPickupDrops
   of "craftIngredients": wrIngredients
   of "chestDestinations": wrDestinations
   of "wheatPlot": wrWheatPlot
@@ -100,6 +104,7 @@ proc decodeWorldReply*(encoded: string, expected = wrLegacy): WorldReply =
   of wrBlockScan: raiseAssert "block scans are decoded above"
   of wrPath: WorldReply(kind: wrPath, path: fromJson(encoded, PathAnswer))
   of wrInventory: WorldReply(kind: wrInventory, inventory: fromJson(encoded, InventoryAnswer))
+  of wrPickupDrops: WorldReply(kind: wrPickupDrops, pickup: fromJson(encoded, PickupAnswer))
   of wrIngredients: WorldReply(kind: wrIngredients, ingredients: fromJson(encoded, IngredientAnswer))
   of wrDestinations: WorldReply(kind: wrDestinations, destinations: fromJson(encoded, DestinationAnswer))
   of wrWheatPlot: WorldReply(kind: wrWheatPlot, wheat: fromJson(encoded, WheatPlotRead))
@@ -149,6 +154,7 @@ proc worldReplyWire*(reply: WorldReply): string =
   of wrLegacy: reply.legacy
   of wrPath: toJson(reply.path)
   of wrInventory: toJson(reply.inventory)
+  of wrPickupDrops: toJson(reply.pickup)
   of wrIngredients: toJson(reply.ingredients)
   of wrDestinations: toJson(reply.destinations)
   of wrWheatPlot: toJson(reply.wheat)

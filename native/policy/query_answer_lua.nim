@@ -23,6 +23,7 @@ proc pushWorldReply*(L: PState, reply: WorldReply) =
   of wrLegacy: L.pushLegacy(reply.legacy)
   of wrPath: L.pushRecord(reply.path)
   of wrInventory: L.pushRecord(reply.inventory)
+  of wrPickupDrops: L.pushRecord(reply.pickup)
   of wrIngredients: L.pushRecord(reply.ingredients)
   of wrDestinations: L.pushRecord(reply.destinations)
   of wrWheatPlot: L.pushRecord(cropCounts(reply.wheat))
