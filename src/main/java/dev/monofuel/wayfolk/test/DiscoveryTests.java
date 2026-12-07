@@ -3,6 +3,7 @@ package dev.monofuel.wayfolk.test;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.monofuel.wayfolk.Folks;
+import dev.monofuel.wayfolk.Queries;
 import dev.monofuel.wayfolk.nim.Wayfolk;
 import java.util.List;
 import net.minecraft.core.BlockPos;
@@ -10,6 +11,7 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
@@ -152,6 +154,87 @@ public final class DiscoveryTests {
             sites.remove();
             WayfolkTests.despawn(h, name);
         });
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 480, batch = "unloaded_entity_sight_gap")
+    public static void trackedEntitiesAcrossAnUnloadedGapAreUnknownUntilSightOpens(GameTestHelper h) {
+        var level = h.getLevel();
+        var isolated = h.absolutePos(new BlockPos(7, 1, 7)).east(4096);
+        var start = new BlockPos(isolated.getX(), 128, isolated.getZ());
+        var cowCell = start.east(96);
+        var traderCell = cowCell.south();
+        var gap = new ChunkPos(start.east(48));
+        var forced = new java.util.LinkedHashSet<ChunkPos>();
+        java.util.function.Consumer<BlockPos> loadForFixture = cell -> {
+            var chunk = new ChunkPos(cell);
+            if (forced.add(chunk)) {
+                level.setChunkForced(chunk.x, chunk.z, true);
+                level.getChunk(chunk.x, chunk.z);
+            }
+        };
+        loadForFixture.accept(start);
+        loadForFixture.accept(cowCell);
+        level.setBlockAndUpdate(start.below(), Blocks.STONE.defaultBlockState());
+        Mob[] animals = {null, null};
+        var name = "UnloadedSight";
+        h.assertTrue(Folks.spawn(level.getServer(), name), "could not spawn the unloaded-gap observer");
+        var eyeBase = Vec3.atBottomCenterOf(start);
+        var folk = Folks.get(name);
+        folk.teleportTo(level, eyeBase.x, eyeBase.y, eyeBase.z, 0, 0);
+        folk.setNoGravity(true);
+        WayfolkTests.lua(name, "function update() end");
+        long[] ids = new long[4];
+        String[] replies = new String[ids.length];
+        h.succeedWhen(() -> {
+            if (ids[0] == 0) {
+                h.assertTrue(folk.isAlive() && folk.distanceToSqr(eyeBase) < .04, "the observer left the test viewpoint");
+                h.assertTrue(level.isPositionEntityTicking(cowCell), "the far chunk has not begun ticking entities");
+                if (animals[0] == null) {
+                    animals[0] = spawn(h, EntityType.COW, cowCell);
+                    animals[1] = spawn(h, EntityType.VILLAGER, traderCell);
+                }
+                h.assertTrue(level.getEntity(animals[0].getUUID()) == animals[0]
+                    && level.getEntity(animals[1].getUUID()) == animals[1], "the far entities are not tracked yet");
+                for (var animal : animals) {
+                    h.assertTrue(folk.distanceTo(animal) > 24 && folk.distanceTo(animal) < 128,
+                        "the tracked animal moved outside the intended sight test: " + animal.position());
+                    h.assertTrue(!Queries.loadedSightPath(level, folk.getEyePosition(), animal.getEyePosition()),
+                        "the sight ray missed the unloaded gap");
+                }
+                h.assertTrue(level.getChunkSource().getChunkNow(gap.x, gap.z) == null,
+                    "the intervening chunk must be absent before the sight query");
+                ids[0] = Wayfolk.devInspect(name, "inspect_livestock", "{}");
+                ids[1] = Wayfolk.devInspect(name, "inspect_villagers", "{}");
+            }
+            receive(h, ids, replies, 0);
+            receive(h, ids, replies, 1);
+            if (ids[2] == 0) {
+                checkUnknownSight(h, json(replies[0]), "animals");
+                checkUnknownSight(h, json(replies[1]), "villagers");
+                h.assertTrue(level.getChunkSource().getChunkNow(gap.x, gap.z) == null,
+                    "entity observation loaded the intervening chunk");
+                for (int dx = 16; dx < 96; dx += 16) loadForFixture.accept(start.east(dx));
+                h.assertTrue(folk.hasLineOfSight(animals[0]) && folk.hasLineOfSight(animals[1]),
+                    "the loaded test ray is obstructed");
+                ids[2] = Wayfolk.devInspect(name, "inspect_livestock", "{}");
+                ids[3] = Wayfolk.devInspect(name, "inspect_villagers", "{}");
+            }
+            receive(h, ids, replies, 2);
+            receive(h, ids, replies, 3);
+            checkOnly(h, json(replies[2]), "animals", animals[0]);
+            checkOnly(h, json(replies[3]), "villagers", animals[1]);
+            h.assertTrue(json(replies[2]).get("complete").getAsBoolean() && json(replies[3]).get("complete").getAsBoolean(),
+                "the now-observable sight line was still marked incomplete");
+            for (var animal : animals) animal.discard();
+            WayfolkTests.despawn(h, name);
+            for (var chunk : forced) level.setChunkForced(chunk.x, chunk.z, false);
+        });
+    }
+
+    private static void checkUnknownSight(GameTestHelper h, JsonObject result, String key) {
+        h.assertTrue(result.get("ok").getAsBoolean() && result.getAsJsonArray(key).isEmpty()
+            && !result.get("complete").getAsBoolean() && !result.get("truncated").getAsBoolean(),
+            "the " + key + " behind an unloaded gap must remain unconfirmed: " + result);
     }
 
     private static JsonObject json(String result) {
