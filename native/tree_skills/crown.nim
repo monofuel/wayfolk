@@ -20,11 +20,37 @@ type
   RetainedCutRead* = enum
     cutUnknown, cutPickup, cutPresent, cutChanged
 
+  ForestryCutAction* = enum
+    retainForestryCut, releaseUntouchedTree, recordFelledTree
+
+  ForestryCutResolution* = object
+    action*: ForestryCutAction
+    problem*: Option[string]
+
 proc trunkState*(left: int, original: Option[int]): TrunkState =
   ## Compare the currently observed trunk with this cut's own baseline.
   if left == 0: trunkClear
   elif original == some(left): trunkStanding
   else: trunkPartial
+
+proc forestryCutResolution*(left, original: Option[int]; base: TreeCell; cleanup, hand: bool;
+    blocker: Option[string]): ForestryCutResolution =
+  ## Settle the recorded tree only after its observed trunk and temporary work agree.
+  if cleanup:
+    return ForestryCutResolution(action: retainForestryCut, problem: blocker)
+  let handProblem = if hand: blocker else: none(string)
+  if left.isNone:
+    return ForestryCutResolution(action: retainForestryCut,
+      problem: some(handProblem.get("cannot confirm the felled trunk")))
+  case trunkState(left.get(), original)
+  of trunkClear:
+    ForestryCutResolution(action: recordFelledTree)
+  of trunkStanding:
+    ForestryCutResolution(action: releaseUntouchedTree,
+      problem: some(handProblem.get("could not fell the tree")))
+  of trunkPartial:
+    ForestryCutResolution(action: retainForestryCut,
+      problem: some(handProblem.get("the tree at " & $base.x & " " & $base.z & " is only partly felled")))
 
 proc retainedCutRead*(expected: string, seen: Option[string], axis: string, attempted: bool): RetainedCutRead =
   ## Settle an interrupted exact cell before allowing another log to be hit.

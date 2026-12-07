@@ -3719,16 +3719,14 @@ function forestry.finishCut()
   if not cut then return 0, nil, false, false end
   if cut.phase == "cutting" then
     local _,blocker,cleanup=chopTree(cut.x, cut.y, cut.z, cut)
-    if cleanup then return nativeTreePickupCount(cut.logs,countItem("_log$")),blocker,true,false end
-    local state = trunkState(cut)
-    if state == "standing" then
+    local observed=not cleanup and treeHarvest.trunkLogs(cut) or nil
+    local resolution=nativeForestryCutResolution(cut,observed,blocker,cleanup)
+    if resolution.action=="releaseUntouchedTree" then
       memory.set("forestry_cut", nil)
-      return 0, (cut.hand and blocker) or "could not fell the tree", false, false
+      return 0,resolution.problem,false,false
     end
-    if state ~= "clear" then
-      return nativeTreePickupCount(cut.logs,countItem("_log$")),
-        (cut.hand and blocker) or (state and "the tree at " .. cut.x .. " " .. cut.z .. " is only partly felled" or "cannot confirm the felled trunk"),
-        true, false
+    if resolution.action=="retainForestryCut" then
+      return nativeTreePickupCount(cut.logs,countItem("_log$")),resolution.problem,true,false
     end
     forestry.tally(cut.pass, "felled", 1)
     forestry.tally(cut.pass, "gathered", carriedSaplings() - cut.saplings)

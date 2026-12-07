@@ -132,6 +132,13 @@ proc luaTrunkState(L: PState): cint {.cdecl.} =
   L.pushinteger(left)
   2
 
+proc luaForestryCutResolution(L: PState): cint {.cdecl.} =
+  let left = if L.kind(2) == TTABLE: some(L.rawLen(2).int) else: none(int)
+  let blocker = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  L.pushRecord(forestryCutResolution(left, L.intField(1, "trunkLogs"), L.cellAt(1),
+    L.toBool(4), L.boolField(1, "hand"), blocker))
+  1
+
 proc luaRetainedCutRead(L: PState): cint {.cdecl.} =
   let seen = if L.kind(2) == TTABLE: L.optionalTextField(2, "block") else: none(string)
   let axis = if L.kind(2) == TTABLE: L.textField(2, "axis") else: ""
@@ -169,6 +176,7 @@ proc registerCrown*(L: PState) =
   L.register("nativeLocalTrunkLogs", luaLocalTrunkLogs)
   L.register("nativeTreeDropFootprint", luaDropFootprint)
   L.register("nativeTrunkState", luaTrunkState)
+  L.register("nativeForestryCutResolution", luaForestryCutResolution)
   L.register("nativeRetainedCutRead", luaRetainedCutRead)
   L.register("nativeTreePickupCount", luaTreePickupCount)
   L.register("nativeCanopySupports", luaCanopySupports)
