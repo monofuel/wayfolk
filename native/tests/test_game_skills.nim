@@ -280,6 +280,23 @@ assert(count==4 and item=='dark_oak_sapling')
 count, item = nativePlantingNeed({x=9,y=64,z=9,species='spruce',cells=roots})
 assert(count==1 and item=='spruce_sapling')
 assert(#nativeReplantRoots('dark_oak',roots)==4 and #nativeReplantRoots('spruce',roots)==1)
+do
+  local tree={x=9,y=64,z=9,height=6,top=69,species='dark_oak',
+    cells={{x=9,y=64,z=9,top=69},{x=10,y=64,z=9,top=68}}}
+  local owed=nativePrepareForestryCut(tree,'original','dark_oak_sapling',4,3,12,3,true)
+  assert(not owed.cut and owed.problem=='need 4 dark_oak_sapling carried to replant before felling')
+  local ready=nativePrepareForestryCut(tree,'original','dark_oak_sapling',4,4,12,4,true).cut
+  assert(ready.phase=='cutting' and ready.pass=='original' and ready.logs==12 and ready.hand)
+  assert(ready.cells[1].x==9 and ready.cells[2].x==10 and ready.cells[2].top==68)
+  assert(5-ready.saplings==1 and ready.trunkLogs==nil)
+  assert(nativeOpeningTrunkCount({{}, {}})==2 and nativeOpeningTrunkCount({})==nil
+    and nativeOpeningTrunkCount(nil)==nil)
+  local tally=nativeForestryTally('new','old',5,12,2,42)
+  assert(tally.restarted and tally.count==2 and tally.total==14 and tally.at==42)
+  tally=nativeForestryTally('new','new',2,14,1,43)
+  assert(not tally.restarted and tally.count==3 and tally.total==15)
+  assert(nativeForestryTally('new','new',3,15,0,43)==nil)
+end
 assert((function()
   local stump={x=1,y=64,z=2}
   local moved={x=3,y=65,z=4}

@@ -4,7 +4,7 @@ import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, tree_skills],
   ../terrain_skills/lua_box,
-  ./[canopy_pickup, crown]
+  ./[canopy_pickup, crown, cut_ledger, ground]
 
 proc cellAt*(L: PState, idx: cint): TreeCell =
   ## Read the coordinates of a game block observation.
@@ -158,6 +158,41 @@ proc luaForestryCutResolution(L: PState): cint {.cdecl.} =
     L.toBool(4), L.boolField(1, "hand"), blocker))
   1
 
+proc luaPrepareForestryCut(L: PState): cint {.cdecl.} =
+  ## Preserve the originally selected species and complete ordered trunk footprint.
+  let
+    base = L.cellAt(1)
+    height = L.intField(1, "height").get(1)
+  var tree = RootedTree(x: base.x, y: base.y, z: base.z, species: L.textField(1, "species"),
+    height: height, top: L.intField(1, "top").get(base.y + height - 1))
+  if L.getfield(1, "cells") == TTABLE:
+    let rows = L.gettop()
+    var index = 1
+    while L.geti(rows, index) == TTABLE:
+      let cell = L.cellAt(-1)
+      tree.cells.add ObservedTrunk(x: cell.x, y: cell.y, z: cell.z,
+        top: L.intField(-1, "top").get(tree.top))
+      L.pop()
+      inc index
+    L.pop()
+  L.pop()
+  let hand = if L.kind(8) == TBOOLEAN: some(L.toBool(8)) else: none(bool)
+  L.pushRecord(prepareForestryCut(tree, L.toString(2), L.toString(3), L.toInt(4).int,
+    L.toInt(5).int, L.toInt(6).int, L.toInt(7).int, hand))
+  1
+
+proc luaOpeningTrunkCount(L: PState): cint {.cdecl.} =
+  ## Bind only extant, currently observed trunk blocks.
+  let count = if L.kind(1) == TTABLE: some(L.rawLen(1).int) else: none(int)
+  L.pushRecord(openingTrunkCount(count))
+  1
+
+proc luaForestryTally(L: PState): cint {.cdecl.} =
+  ## Project a confirmed delta into the current and cumulative forestry totals.
+  L.pushRecord(forestryTally(L.toString(1), L.toString(2), L.toInt(3, 0).int,
+    L.toInt(4, 0).int, L.toInt(5, 0).int, L.toInt(6).int))
+  1
+
 proc luaRetainedCutRead(L: PState): cint {.cdecl.} =
   let seen = if L.kind(2) == TTABLE: L.optionalTextField(2, "block") else: none(string)
   let axis = if L.kind(2) == TTABLE: L.textField(2, "axis") else: ""
@@ -197,6 +232,9 @@ proc registerCrown*(L: PState) =
   L.register("nativeTreeDropFootprint", luaDropFootprint)
   L.register("nativeTrunkState", luaTrunkState)
   L.register("nativeForestryCutResolution", luaForestryCutResolution)
+  L.register("nativePrepareForestryCut", luaPrepareForestryCut)
+  L.register("nativeOpeningTrunkCount", luaOpeningTrunkCount)
+  L.register("nativeForestryTally", luaForestryTally)
   L.register("nativeRetainedCutRead", luaRetainedCutRead)
   L.register("nativeTreePickupCount", luaTreePickupCount)
   L.register("nativeCanopySupports", luaCanopySupports)

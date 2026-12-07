@@ -3541,13 +3541,14 @@ end
 -- Add `n` to this pass's sapling ledger field and its running total.
 -- Fields: felled, gathered, planted, replaced.
 function forestry.tally(pass, field, n)
-  if not n or n <= 0 then return end
   local ledger = memory.get("forestry_ledger") or {}
   pass = tostring(pass)
-  if ledger.pass ~= pass then ledger = {pass = pass, total = ledger.total or {}} end
-  ledger[field] = (ledger[field] or 0) + n
-  ledger.total[field] = (ledger.total[field] or 0) + n
-  ledger.at = tick
+  local total=ledger.total or {}
+  local patch=nativeForestryTally(pass,ledger.pass,ledger[field],total[field],n,tick)
+  if not patch then return end
+  if patch.restarted then ledger={pass=pass,total=total} end
+  ledger.total=total
+  ledger[field],total[field],ledger.at=patch.count,patch.total,patch.at
   memory.set("forestry_ledger", ledger)
 end
 
@@ -3650,12 +3651,6 @@ function forestry.pendingCut()
   return memory.get("forestry_cut")
 end
 
--- Yielding: whether the recorded trunk cells still hold the tree's logs:
--- "clear", "standing" (untouched) or "partial"; nil if unobservable.
-local function trunkState(cut)
-  return nativeTrunkState(treeHarvest.trunkLogs(cut),cut.trunkLogs)
-end
-
 -- Yielding: finish the recorded cut. Chops whatever remains of that trunk
 -- and collects its drops, confirms its cells hold no logs, accounts the
 -- felling once and replants through forestry.replant, whose failures become
@@ -3692,14 +3687,12 @@ end
 -- and whether the tree was felled.
 function forestry.fell(tree, pass, hand)
   local need, item = forestry.need(tree)
-  if (forestry.availableSaplings(item,pass) or 0) < need then
-    return 0, "need " .. need .. " " .. item .. " carried to replant before felling", true, false, false
-  end
-  local cut = {x = tree.x, y = tree.y, z = tree.z, species = tree.species, cells = tree.cells,
-    height = tree.height, top = tree.top, pass = pass, logs = countItem("_log$"),
-    saplings = carriedSaplings(), phase = "cutting", hand = hand}
-  local state, expected = trunkState(cut)
-  if not state or state == "clear" then return 0, "the inspected trunk is unavailable or already gone", false, false, false end
+  local supplied=forestry.availableSaplings(item,pass) or 0
+  local plan=nativePrepareForestryCut(tree,pass,item,need,supplied,countItem("_log$"),carriedSaplings(),hand)
+  local cut=plan.cut
+  if not cut then return 0,plan.problem,true,false,false end
+  local expected=nativeOpeningTrunkCount(treeHarvest.trunkLogs(cut))
+  if not expected then return 0, "the inspected trunk is unavailable or already gone", false, false, false end
   cut.trunkLogs = expected
   memory.set("forestry_cut", cut)
   local gained, reason, pending, felled = forestry.finishCut()
