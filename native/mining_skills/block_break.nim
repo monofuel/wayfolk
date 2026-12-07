@@ -1,7 +1,7 @@
 ## Select the next ordinary break action from the actual hit and prior aiming.
 
 import
-  std/options,
+  std/[math, options],
   ../terrain_skills
 
 type
@@ -39,6 +39,17 @@ proc breakAimSamples*(at: TerrainCell): seq[Feet] =
   ## Observe the center and exposed upper or lower portions of a block face.
   for height in [NormalAimHeight, 0.15, 0.85]:
     result.add breakAim(at, "", some(at.y.float64 + height))
+
+proc oreBreakAim*(at: TerrainCell; height: Option[float64]): Option[Feet] =
+  ## Preserve a surveyed aim height only when the point lies inside the original ore cell.
+  let y = height.get(at.y.float64 + NormalAimHeight)
+  if y > at.y.float64 and y < at.y.float64 + 1:
+    some(breakAim(at, "", some(y)))
+  else: none(Feet)
+
+proc oreBelowFeet*(ore: TerrainCell; feet: Feet): bool =
+  ## Protect the actor's standing column before an approach or a resumed swing.
+  ore.x.float64 == floor(feet.x) and ore.z.float64 == floor(feet.z) and ore.y.float64 < feet.y
 
 proc breakAction*(target: TerrainCell, hit: Option[BreakHit], exactRay: bool,
     attempt: BreakAttempt): BreakAction =

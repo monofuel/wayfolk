@@ -3691,8 +3691,8 @@ end
 -- the line of sight is cleared; an obstructed target is left alone.
 -- An owning receipt can confirm the selected slot immediately before a swing.
 function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,beforeSwing)
-  aimY=aimY or y+0.5
-  if type(aimY)~="number" or aimY<=y or aimY>=y+1 then return false,"the ore aiming point is invalid" end
+  local aim=nativeOreBreakAim(x,y,z,aimY or nil)
+  if not aim then return false,"the ore aiming point is invalid" end
   local deadline=tick+(timeout or 300)
   local off=0
   local nextCheck=tick
@@ -3706,13 +3706,11 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,befor
     if tick>=nextCheck then
       jobs.checkpoint({phase=phase or "mining exposed ore",target={x=x,y=y,z=z}})
       if validate then local safe,why=validate(true);if not safe then return false,why end end
-      if eyeDistance(x+0.5,aimY,z+0.5)>REACH then return false,"I moved out of mining reach" end
+      if eyeDistance(aim.x,aim.y,aim.z)>REACH then return false,"I moved out of mining reach" end
       local current
       for _,stack in ipairs(inventory) do if stack.slot==selected then current=stack; break end end
-      -- Reuse the observed tool while this block is being broken. Re-querying
-      -- and waiting to select it every ten ticks releases the mining input,
-      -- which vanilla correctly treats as cancelling all breaking progress.
-      -- A defensive action/reload/changed stack still forces fresh inspection.
+      -- Reuse the observed tool so a periodic re-selection does not cancel
+      -- vanilla break progress. A changed stack still forces fresh inspection.
       if me.slot~=selected or not current or not allowed[current.item] or
           tools.carriedCondition(current)~="healthy" or storage.requestedOutstanding(current.item,true)>0 then
         tool=mining.carriedTool(harvest)
@@ -3724,21 +3722,21 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,befor
     end
     -- A checkpoint or the previous tick can move us onto this block. Retain
     -- the approach's floor refusal immediately before every resumed swing.
-    if x==math.floor(me.x) and z==math.floor(me.z) and y<me.y then
+    if nativeOreBelowFeet(x,y,z,me) then
       return false,"the target now supports my feet"
     end
     selectSlot(selected)
     if validate then local safe,why=validate(false);if not safe then return false,why end end
     local present=blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z))
     if present~=nil and present~=block then return true end
-    lookAt(x+0.5,aimY,z+0.5)
-    if lookingAt(x,y,z) then
+    lookAt(aim.x,aim.y,aim.z)
+    local action=nativeBreakAction(x,y,z,me.look,true,false,off)
+    off=action.state.misses
+    if action.kind=="swing" then
       if beforeSwing then local ok,why=beforeSwing(selected);if not ok then return false,why end end
-      off=0
       mine()
-    else
-      off=off+1
-      if off>=20 then return false,"the ore is not in clear sight" end
+    elseif action.kind=="missed" then
+      return false,"the ore is not in clear sight"
     end
     coroutine.yield()
   end

@@ -24,6 +24,22 @@ proc luaBreakAimSamples(L: PState): cint {.cdecl.} =
   L.pushRecord(breakAimSamples(at))
   1
 
+proc luaOreBreakAim(L: PState): cint {.cdecl.} =
+  ## Decode the optional exact ore height and preserve invalid observations as a missing aim.
+  let at: TerrainCell = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+  if L.kind(4) == TNUMBER: L.pushRecord(oreBreakAim(at, some(L.toNumber(4))))
+  elif L.gettop() < 4 or L.kind(4) == TNIL: L.pushRecord(oreBreakAim(at, none(float64)))
+  else: L.pushnil()
+  1
+
+proc luaOreBelowFeet(L: PState): cint {.cdecl.} =
+  ## Compare the exact cut against fractional feet in the current actor observation.
+  let
+    ore: TerrainCell = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
+    feet = Feet(x: L.numberField(4, "x"), y: L.numberField(4, "y"), z: L.numberField(4, "z"))
+  L.pushbool(oreBelowFeet(ore, feet))
+  1
+
 proc luaBreakAction(L: PState): cint {.cdecl.} =
   ## Choose the next step from the actor's current ray hit.
   let at = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
@@ -43,4 +59,6 @@ proc registerBlockBreaking*(L: PState) =
   L.register("nativeClearableCover", luaClearableCover)
   L.register("nativeBreakAim", luaBreakAim)
   L.register("nativeBreakAimSamples", luaBreakAimSamples)
+  L.register("nativeOreBreakAim", luaOreBreakAim)
+  L.register("nativeOreBelowFeet", luaOreBelowFeet)
   L.register("nativeBreakAction", luaBreakAction)

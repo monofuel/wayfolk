@@ -3,6 +3,12 @@ do
   local snow=nativeBreakAim(1,64,2,'snow')
   assert(center.x==1.5 and center.y==64.5 and center.z==2.5)
   assert(snow.y==64.0625 and nativeBreakAim(1,64,2,'snow',64.25).y==64.25)
+  assert(nativeOreBreakAim(-1,64,2).x==-.5 and nativeOreBreakAim(-1,64,2).y==64.5)
+  assert(nativeOreBreakAim(-1,64,2,64.1).y==64.1)
+  assert(not nativeOreBreakAim(-1,64,2,65) and not nativeOreBreakAim(-1,64,2,'64.1'))
+  assert(nativeOreBelowFeet(-1,64,2,{x=-.1,y=65,z=2.6}))
+  assert(not nativeOreBelowFeet(-1,64,2,{x=.1,y=65,z=2.6}))
+  assert(not nativeOreBelowFeet(-1,64,2,{x=-.1,y=64,z=2.6}))
   assert(nativeClearableCover('spruce_leaves') and not nativeClearableCover('grass_block'))
   assert(not nativeClearableCover(nil))
   local leaf={x=1,y=64,z=1,block='spruce_leaves'}

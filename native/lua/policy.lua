@@ -1056,14 +1056,14 @@ local function mineCandidate(request,candidate,site)
   local approachError
   for i=1,math.min(3,#candidate.spots) do
     local spot=candidate.spots[i]
-    local ownFloor=spot.x==candidate.x and spot.z==candidate.z and spot.y>candidate.y
+    local ownFloor=nativeOreBelowFeet(candidate.x,candidate.y,candidate.z,spot)
     if not ownFloor then status("walking to exposed "..oreLabel(request)) end
     if not ownFloor and goTo(spot.x+0.5,spot.z+0.5,0.25,600,nil,spot.y) and nativePickupStanceReached(me,spot) then
       local seen=inspectBlock(candidate.x,candidate.y,candidate.z)
       if not seen then return false,nil,nil,nil,true end
       if mining.resource(seen) and type(seen.oreDrops)~="table" then return false,nil,nil,ORE_DROPS_INCOMPLETE end
       if not mining.matches(request,seen) or mining.hazard(seen) then return false end
-      if candidate.x==math.floor(me.x) and candidate.z==math.floor(me.z) and candidate.y<me.y then return false end
+      if nativeOreBelowFeet(candidate.x,candidate.y,candidate.z,me) then return false end
       local tool=mining.carriedTool(seen.harvestTools)
       if not tool then return false,seen.harvestTools end
       if not mining.hold(tool) then return false,nil,nil,"cannot hold the mining tool" end
