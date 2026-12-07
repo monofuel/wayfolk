@@ -1184,16 +1184,17 @@ function inspectBlock(x,y,z,id)
 end
 
 function inspectWheatPlot(plot)
-  local mature,empty=0,0
   local y=plot.floorY+1
-  for x=plot.x0,plot.x1,16 do
-    for z=plot.z0,plot.z1,16 do
-      local counts,why=worldResult(query.wheatPlot(x,math.min(x+15,plot.x1),y,z,math.min(z+15,plot.z1)))
-      if not counts then return nil,why end
-      mature,empty=mature+counts.mature,empty+counts.empty
-    end
+  local bounds={plot.x0,y,plot.z0,plot.x1,y,plot.z1}
+  local total={ok=true,mature=0,empty=0}
+  local piece=nativeNextSiteWindow(bounds)
+  while piece do
+    local counts,why=worldResult(query.wheatPlot(piece[1],piece[4],y,piece[3],piece[6]))
+    if not counts then return nil,why end
+    total=nativeCombineWheatCounts(total,counts)
+    piece=nativeNextSiteWindow(bounds,piece)
   end
-  return {mature=mature,empty=empty}
+  return total
 end
 
 function minecraftPath(x,z,radius,avoid,targetY,avoidSupport)

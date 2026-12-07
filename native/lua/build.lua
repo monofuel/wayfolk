@@ -524,6 +524,24 @@ local function surveyWheatPlot(plan,margin)
   if observed.observed then return observed,site end
 end
 
+local function plantWheatCell(x,y,z,seedbed,supplyHoe,radius,timeout)
+  if not goTo(x+.5,z+.5,radius,timeout) then return false,"cannot reach farm cell" end
+  for _,action in ipairs(nativeWheatPlantActions(seedbed,supplyHoe)) do
+    if action=="clearSeedbed" then
+      if not mineAt(x,y+1,z,100,"snow") then return false,"cannot plant through snow" end
+    elseif action=="prepareHoe" then
+      local ok,reason=ensureTool("hoe")
+      if not ok then return false,reason end
+      if not goTo(x+.5,z+.5,radius,timeout) then return false,"cannot prepare farm soil" end
+    elseif action=="tillSeedbed" then
+      if not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false,"cannot prepare farm soil" end
+    elseif action=="sowWheat" and not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then
+      return false,"cannot replant farm cell"
+    end
+  end
+  return true
+end
+
 function beginFarm(plan)
   jobs.plan(plan)
   local y = plan.floorY
@@ -548,11 +566,8 @@ function beginFarm(plan)
   local planted=observed.wheat
   for _,cell in ipairs(observed.cells) do
     if (farmSeedStock() or 0)<=farmSeedReserve() then break end
-    local x,z=cell.x,cell.z
-    if not goTo(x+.5,z+.5,2,300) then return false end
-    if cell.clearSnow and not mineAt(x,y+1,z,100,"snow") then return false end
-    if cell.till and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false end
-    if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then return false end
+    local ok,why=plantWheatCell(cell.x,y,cell.z,cell,false,2,300)
+    if not ok then return false,why end
     planted=planted+1
     jobs.checkpoint({phase="planting",planted=planted})
   end
@@ -616,15 +631,8 @@ function maintainFarm(plan,deferStorage,harvest)
               return false,why or "need ordinary seeds to replant this farm"
             end
           end
-          if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach farm cell" end
-          if seedbed.clearSnow and not mineAt(x,y,z,100,"snow") then return false,"cannot plant through snow" end
-          if seedbed.till then
-            local ok, reason = ensureTool("hoe")
-            if not ok then return false, reason end
-            if not goTo(x + 0.5, z + 0.5, 0.25) or
-                not useOnTop(x, plan.floorY, z, "_hoe$", plan.floorY, "farmland") then return false, "cannot prepare farm soil" end
-          end
-          if not useOnTop(x, plan.floorY, z, "^wheat_seeds$", y, "wheat",true) then return false, "cannot replant farm cell" end
+          local ok,why=plantWheatCell(x,plan.floorY,z,seedbed,true,.25)
+          if not ok then return false,why end
           planted = planted + 1
         end
       end

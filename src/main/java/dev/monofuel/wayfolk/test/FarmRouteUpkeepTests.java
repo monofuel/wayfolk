@@ -60,6 +60,10 @@ public class FarmRouteUpkeepTests {
             jobs.register('farm_route',function(payload)
               local x,z=me.x,me.z
               if payload.pass==1 then
+                local plot=memory.get('farm')
+                local loaded=inspectWheatPlot({x0=plot.x0,x1=plot.x0+16,z0=plot.z0,z1=plot.z1,floorY=plot.floorY})
+                assert(loaded and loaded.mature==2 and loaded.empty==15,
+                  'the two loaded crop windows did not contain two mature and fifteen empty cells')
                 local unseen,why=inspectWheatPlot({x0=200000,x1=200000,z0=200000,z1=200000,floorY=math.floor(me.y)-1})
                 assert(not unseen and why=='part of the wheat plot is in an unloaded chunk',
                   'unloaded crop observation fabricated an empty plot')

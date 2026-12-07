@@ -35,6 +35,8 @@ type
   WheatPlanting* = object
     ready*, clearSnow*, till*: bool
 
+  WheatPlantAction* = enum clearSeedbed, prepareHoe, tillSeedbed, sowWheat
+
   FarmStockOutput* = object
     item*: string
     count*: int
@@ -71,6 +73,22 @@ proc wheatPlanting*(crop, soil: string): WheatPlanting =
   ## Preserve occupied cells and sow only into physically suitable soil.
   if crop notin ["air", "snow"] or not soil.farmSoil: return
   WheatPlanting(ready: true, clearSnow: crop == "snow", till: soil != "farmland")
+
+proc wheatPlantActions*(seedbed: WheatPlanting; supplyHoe: bool): seq[WheatPlantAction] =
+  ## List the actions for an eligible seedbed, including any required hoe acquisition.
+  if not seedbed.ready: return
+  if seedbed.clearSnow: result.add clearSeedbed
+  if seedbed.till:
+    if supplyHoe: result.add prepareHoe
+    result.add tillSeedbed
+  result.add sowWheat
+
+proc combineWheatCounts*(accumulated, observed: WheatCropCounts): WheatCropCounts =
+  ## Merge only completely observed windows of the original plot.
+  if not accumulated.ok: return accumulated
+  if not observed.ok: return observed
+  WheatCropCounts(ok: true, mature: accumulated.mature + observed.mature,
+    empty: accumulated.empty + observed.empty)
 
 proc cropCounts*(observed: WheatPlotRead): WheatCropCounts =
   ## Preserve an unavailable plot or unknown maturity rather than acting on a partial count.

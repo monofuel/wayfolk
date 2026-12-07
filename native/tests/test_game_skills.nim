@@ -202,6 +202,16 @@ soil['-3,63,-3']='farmland'
 soil['-3,64,-3']='snow'
 local lightSnow = nativeWheatPlotStudy(fieldBounds,soil,field)
 assert(lightSnow.cells[1].clearSnow and not lightSnow.cells[1].till)
+do
+  assert(table.concat(nativeWheatPlantActions(empty.cells[1],true),',')=='prepareHoe,tillSeedbed,sowWheat')
+  assert(table.concat(nativeWheatPlantActions(empty.cells[1],false),',')=='tillSeedbed,sowWheat')
+  assert(table.concat(nativeWheatPlantActions(lightSnow.cells[1],true),',')=='clearSeedbed,sowWheat')
+  local a={ok=true,mature=3,empty=6}
+  local b={ok=true,mature=0,empty=1}
+  local combined=nativeCombineWheatCounts(a,b)
+  assert(combined.ok and combined.mature==3 and combined.empty==7)
+  assert(nativeCombineWheatCounts(combined,{ok=false,error='unloaded'}).error=='unloaded')
+end
 soil['-3,63,-3']='dirt'
 soil['-3,64,-3']=nil
 do

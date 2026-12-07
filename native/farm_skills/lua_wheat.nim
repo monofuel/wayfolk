@@ -247,6 +247,22 @@ proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
   L.pushinteger(farmWheatStorageFloor(L.readWheatHarvest(1), L.toInt(2).int, L.toInt(3).int))
   1
 
+proc luaWheatPlantActions(L: PState): cint {.cdecl.} =
+  ## Decode an already eligible seedbed from the current crop or plot study.
+  let seedbed = WheatPlanting(ready: true, clearSnow: L.boolField(1, "clearSnow"), till: L.boolField(1, "till"))
+  L.pushRecord(wheatPlantActions(seedbed, L.toBool(2)))
+  1
+
+proc readWheatCounts(L: PState, row: cint): WheatCropCounts =
+  ## Read the Native query result previously issued for one loaded plot window.
+  WheatCropCounts(ok: L.boolField(row, "ok"), mature: L.intField(row, "mature").get(0),
+    empty: L.intField(row, "empty").get(0), error: L.optionalTextField(row, "error"))
+
+proc luaCombineWheatCounts(L: PState): cint {.cdecl.} =
+  ## Keep the crop totals in a typed receipt across the block-query yields.
+  L.pushRecord(combineWheatCounts(L.readWheatCounts(1), L.readWheatCounts(2)))
+  1
+
 proc registerWheat*(L: PState) =
   L.registerFarmGrowthClaims()
   L.register("nativeObservedCropSoil", luaObservedCropSoil)
@@ -264,6 +280,8 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatState", luaWheatState)
   L.register("nativeWheatCare", luaWheatCare)
   L.register("nativeWheatPlanting", luaWheatPlanting)
+  L.register("nativeWheatPlantActions", luaWheatPlantActions)
+  L.register("nativeCombineWheatCounts", luaCombineWheatCounts)
   L.register("nativeFarmStockOutputs", luaFarmStockOutputs)
   L.register("nativeObserveWheatHarvest", luaObserveWheatHarvest)
   L.register("nativeRecordWheatCut", luaRecordWheatCut)
