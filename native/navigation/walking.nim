@@ -2,7 +2,7 @@
 
 import
   std/[math, options],
-  ../terrain_skills
+  ../terrain_skills, recorded_routes
 
 type
   WalkNode* = object
@@ -34,8 +34,8 @@ const
   CrossTrackTolerance = 0.2
   WalkNodeTolerance = 0.18
   LocalPathSpan = 40.0
-  IntermediateLengths = [32.0, 24.0, 16.0]
-  IntermediateSides = [0.0, 8.0, -8.0]
+  IntermediateLengths = [0.8, 0.6, 0.4]
+  IntermediateSides = [0.0, 0.2, -0.2]
 
 proc walkingDistance(x, z: float64, at: Feet): float64 =
   ## Measure horizontal distance from the actor's current feet.
@@ -44,17 +44,18 @@ proc walkingDistance(x, z: float64, at: Feet): float64 =
     dz = z - at.z
   sqrt(dx * dx + dz * dz)
 
-proc walkWaypoints*(x, z: float64, at: Feet): seq[WalkNode] =
+proc walkWaypoints*(x, z: float64, at: Feet, client = false): seq[WalkNode] =
   ## Try reachable forward and offset legs for the same faraway destination.
-  if abs(x - at.x) <= LocalPathSpan and abs(z - at.z) <= LocalPathSpan: return
+  let span = if client: RecordedLocalSpan else: LocalPathSpan
+  if abs(x - at.x) <= span and abs(z - at.z) <= span: return
   let
     distance = walkingDistance(x, z, at)
     dx = (x - at.x) / distance
     dz = (z - at.z) / distance
   for length in IntermediateLengths:
     for side in IntermediateSides:
-      result.add WalkNode(x: at.x + dx * length - dz * side,
-        z: at.z + dz * length + dx * side)
+      result.add WalkNode(x: at.x + (dx * length - dz * side) * span,
+        z: at.z + (dz * length + dx * side) * span)
 
 proc usesWalkSupport*(at: Feet, avoid: TerrainCell): bool =
   ## Identify exactly when the actor or a path node stands on a protected support.

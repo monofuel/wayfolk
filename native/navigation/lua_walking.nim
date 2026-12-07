@@ -25,7 +25,7 @@ proc readSupport(L: PState, index: cint): Option[TerrainCell] =
 
 proc luaWalkWaypoints(L: PState): cint {.cdecl.} =
   ## Return candidate query waypoints toward the original destination.
-  L.pushRecord(walkWaypoints(L.toNumber(1), L.toNumber(2), L.readFeet(3)))
+  L.pushRecord(walkWaypoints(L.toNumber(1), L.toNumber(2), L.readFeet(3), L.toBool(4)))
   1
 
 proc luaUsesWalkSupport(L: PState): cint {.cdecl.} =

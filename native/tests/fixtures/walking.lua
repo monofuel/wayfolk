@@ -4,6 +4,12 @@ do
   assert(#waypoints==9 and waypoints[1].x==32.5 and waypoints[1].z==0.5)
   assert(waypoints[2].z==8.5 and waypoints[3].z==-7.5 and waypoints[4].x==24.5)
   assert(#nativeWalkWaypoints(40.5,0.5,actor)==0)
+  assert(#nativeWalkWaypoints(33.5,0.5,actor)==0)
+  local clientWaypoints=nativeWalkWaypoints(33.5,0.5,actor,true)
+  assert(#clientWaypoints==9 and clientWaypoints[1].x>8.5 and clientWaypoints[1].x<12.5)
+  for _,step in ipairs(clientWaypoints) do
+    assert(math.abs(step.x-actor.x)<12 and math.abs(step.z-actor.z)<12)
+  end
   assert(nativeUsesWalkSupport(.5,63.95,.5,{x=0,y=63,z=0}))
   assert(not nativeUsesWalkSupport(.5,63.9,.5,{x=0,y=63,z=0}))
 

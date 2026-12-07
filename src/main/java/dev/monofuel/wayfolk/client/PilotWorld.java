@@ -2,6 +2,7 @@ package dev.monofuel.wayfolk.client;
 
 import com.google.gson.*;
 import dev.monofuel.wayfolk.BlockHazards;
+import dev.monofuel.wayfolk.BlockDiscovery;
 import dev.monofuel.wayfolk.Queries;
 import dev.monofuel.wayfolk.client.nim.Wayfolk;
 import java.nio.*;
@@ -14,6 +15,8 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.ChunkStatus;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.*;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import static dev.monofuel.wayfolk.client.nim.Wayfolk.*;
@@ -84,9 +87,11 @@ final class PilotWorld {
     }
     JsonObject inspect(JsonObject args) {
         var p=new BlockPos(args.get("x").getAsInt(),args.get("y").getAsInt(),args.get("z").getAsInt());
-        if(!mc.level.hasChunkAt(p) || p.distSqr(mc.player.blockPosition())>24*24) return error("That block is outside the loaded nearby world.");
+        if (!mc.level.hasChunkAt(p) || mc.level.isOutsideBuildHeight(p)) return error("That block has not been received.");
         var out=new JsonObject(); out.addProperty("ok",true); var state=known(p);out.addProperty("block",name(state));
-        out.addProperty("visible",visible(p));
+        var sight = sight(p);
+        out.addProperty("visible", sight == BlockDiscovery.Sight.VISIBLE);
+        out.addProperty("visibilityKnown", sight != BlockDiscovery.Sight.UNKNOWN);
         if(state.hasProperty(net.minecraft.world.level.block.RotatedPillarBlock.AXIS)) out.addProperty("axis",state.getValue(net.minecraft.world.level.block.RotatedPillarBlock.AXIS).getName());
         // Tool/tag/collision facts are available in the received client world.
         // Loot tables are server-only: do not invent oreDrops observations.
@@ -104,14 +109,35 @@ final class PilotWorld {
         BlockHazards.observe(out, mc.level, p, state);
         return out;
     }
+    private BlockDiscovery.Sight sight(BlockPos pos) {
+        var eyes = mc.player.getEyePosition();
+        var center = Vec3.atCenterOf(pos);
+        if (!Queries.loadedSightPath(mc.level, eyes, center)) return BlockDiscovery.Sight.UNKNOWN;
+        var hit = mc.level.clip(new net.minecraft.world.level.ClipContext(eyes, center,
+            net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, mc.player));
+        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(pos)
+            ? BlockDiscovery.Sight.VISIBLE : BlockDiscovery.Sight.OCCLUDED;
+    }
     private boolean visible(BlockPos pos) {
-        var eyes=mc.player.getEyePosition();
-        var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eyes,Vec3.atCenterOf(pos),net.minecraft.world.level.ClipContext.Block.COLLIDER,net.minecraft.world.level.ClipContext.Fluid.NONE,mc.player));
-        return hit.getType()==HitResult.Type.MISS || hit.getBlockPos().equals(pos);
+        return sight(pos) == BlockDiscovery.Sight.VISIBLE;
+    }
+    private String discover(String pattern, int radius) {
+        var center = mc.player.chunkPosition();
+        int view = mc.options.getEffectiveRenderDistance();
+        int columns = radius == 0 ? view : Math.min(view, (int) ((radius + 15L) / 16));
+        var chunks = new ArrayList<LevelChunk>();
+        for (int x = center.x - columns; x <= center.x + columns; x++) {
+            for (int z = center.z - columns; z <= center.z + columns; z++) {
+                var chunk = mc.level.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
+                if (chunk != null) chunks.add(chunk);
+            }
+        }
+        return BlockDiscovery.findReceived(mc.level, mc.player.blockPosition(), chunks, pattern, radius, this::sight);
     }
     String find(String pattern,int radius) {
+        if (radius == 0 || radius > 12 || pattern.startsWith("{")) return discover(pattern, radius);
         if(!pattern.matches("[a-z0-9_*]+")) return "";
-        var regex=java.util.regex.Pattern.compile(pattern.replace("*",".*")); int r=Math.min(12,Math.max(1,radius)); var origin=mc.player.blockPosition();
+        var regex=java.util.regex.Pattern.compile(pattern.replace("*",".*")); int r=radius; var origin=mc.player.blockPosition();
         var result=new ArrayList<BlockPos>();
         for(var pos:BlockPos.betweenClosed(origin.offset(-r,-Math.min(r,8),-r),origin.offset(r,Math.min(r,8),r)))
             if(mc.level.hasChunkAt(pos) && regex.matcher(name(known(pos))).matches() && visible(pos)) result.add(pos.immutable());

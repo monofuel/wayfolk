@@ -18,6 +18,8 @@ import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.ChunkStatus;
 import net.minecraft.world.phys.Vec3;
 
 /** Answers world queries that Lua policies send through Nim. */
@@ -365,12 +367,17 @@ public final class Queries {
     }
 
     /** A passive line of sight must never make Minecraft load an intervening chunk. */
-    static boolean loadedSightPath(ServerLevel level, Vec3 start, Vec3 end) {
+    public static boolean loadedSightPath(Level level, Vec3 start, Vec3 end) {
         int[] visited = {0};
         return BlockGetter.traverseBlocks(new Vec3(start.x / 16, .5, start.z / 16),
             new Vec3(end.x / 16, .5, end.z / 16), level,
-            (world, pos) -> ++visited[0] > 64 || world.getChunkSource().getChunkNow(pos.getX(), pos.getZ()) == null
-                ? Boolean.FALSE : null,
+            (world, pos) -> {
+                if (++visited[0] > 64) return Boolean.FALSE;
+                int x = pos.getX(), z = pos.getZ();
+                var chunk = world instanceof ServerLevel server ? server.getChunkSource().getChunkNow(x, z)
+                    : world.getChunkSource().getChunk(x, z, ChunkStatus.FULL, false);
+                return chunk == null ? Boolean.FALSE : null;
+            },
             world -> Boolean.TRUE);
     }
 

@@ -9,6 +9,8 @@ type
     nodes*: OrderedTable[string, RoutePoint]
     edges*: Table[string, seq[string]]
 
+const RecordedLocalSpan* = 12.0
+
 proc routeKey*(point: RoutePoint): string =
   ## Preserve the persisted key used by actual walking and prospecting.
   $(floor(point.x).int) & "," & $(floor(point.y + 0.05).int) & "," & $(floor(point.z).int)
@@ -22,7 +24,7 @@ proc reachedRouteEndpoint*(feet, target: RoutePoint, radius: float64, grounded, 
 
 proc localRouteLeg*(fromPoint, toPoint: RoutePoint, margin = 0.0): bool =
   ## The local snapshot needs room for the destination, its floor and headroom.
-  let reach = 12.0 - margin
+  let reach = RecordedLocalSpan - margin
   abs(fromPoint.x - toPoint.x) <= reach and abs(fromPoint.z - toPoint.z) <= reach and
     abs(fromPoint.y - toPoint.y) <= 3.0
 

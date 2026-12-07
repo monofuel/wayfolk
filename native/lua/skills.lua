@@ -249,7 +249,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
   navigationFarm = record and record.plan and (record.plan.road or record.plan.quarry or record.plan.sugarCane or record.plan.pasture) and memory.get("farm") or nil
   if not groundY and query.path then
     local deadline=tick+(timeout or 600)
-    local waypoints=nativeWalkWaypoints(x,z,me)
+    local waypoints=nativeWalkWaypoints(x,z,me,type(autopilotControl)=="function")
     while #waypoints>0 do
       local before=distanceTo(x,z)
       local progressed=false
@@ -269,7 +269,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
         memory.set("navigation_blocker",{x=x,z=z,reason="no reachable intermediate Minecraft path toward the destination",at=tick})
         return false
       end
-      waypoints=nativeWalkWaypoints(x,z,me)
+      waypoints=nativeWalkWaypoints(x,z,me,type(autopilotControl)=="function")
     end
     timeout=math.max(1,deadline-tick)
   end

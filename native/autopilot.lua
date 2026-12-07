@@ -17,6 +17,14 @@ function goTo(...)
   return ok,why
 end
 local sharedApproachTable=approachCraftingTable
+local function walkToObservedTable(x,z,radius,budget,groundY,y)
+  local deadline=tick+(budget or 600)
+  local ok,why=goTo(x,z,radius,deadline-tick,groundY,y)
+  if ok or tick>=deadline or nativeLocalRouteLeg({x=me.x,y=me.y,z=me.z},{x=x,y=y,z=z}) then return ok,why end
+  -- Only a current observed table may use new approach legs. Retained mining
+  -- returns and unknown workstation hints still follow the recorded route.
+  return sharedWalk(x,z,radius,deadline-tick,groundY,y)
+end
 function approachCraftingTable(preferred)
   local station=executing and executing.stations and executing.stations.crafting_table
   local recorded=station and station.position
@@ -24,7 +32,7 @@ function approachCraftingTable(preferred)
     -- Give a return to this goal's recorded workstation the same finite
     -- allowance as a retained resource trip. Other tables keep ordinary travel.
     if recorded and t.x==recorded.x and t.y==recorded.y and t.z==recorded.z then return 1800 end
-  end)
+  end,walkToObservedTable)
 end
 local function phase(r,state,detail)
   r.phase,r.detail=state,detail
@@ -969,10 +977,14 @@ obtain=function(r,step,depth)
   end
   local chain,why=prepareCraft(r,step,available,depth)
   if not chain then return false,why end
+  local function prepareLocalTable()
+    return station(r,'crafting_table',depth+1)
+  end
   for _,part in ipairs(chain) do
     if part.gather then return false,'the requested recipe needs an unavailable gathering adapter' end
     phase(r,'working','Crafting '..crafting.label(part.item)..' for your original goal.')
-    local ok,why=crafting.make(part.item,countItem('^'..part.item..'$')+part.batches*part.output_count,part,{})
+    local ok,why=crafting.make(part.item,countItem('^'..part.item..'$')+part.batches*part.output_count,part,
+      {},nil,nil,nil,nil,prepareLocalTable)
     if not ok then return false,why end
   end
   local final,why=plainInventory()

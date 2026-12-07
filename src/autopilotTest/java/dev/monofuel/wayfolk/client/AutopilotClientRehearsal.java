@@ -42,6 +42,12 @@ public final class AutopilotClientRehearsal {
     private static final boolean RECIPE_TIMBER_SHORTFALL="1".equals(System.getenv("WAYFOLK_REHEARSE_RECIPE_TIMBER"));
     private static final String TIMBER_REQUEST="Make five crafting benches";
     private static final boolean PYRAMID_SUPPLY=Boolean.getBoolean("wayfolk.autopilot.pyramidSupply");
+    private static final String FAR_TABLE_SCENE=System.getenv().getOrDefault("WAYFOLK_REHEARSE_FAR_TABLE", "");
+    private static final boolean FAR_TABLE=FAR_TABLE_SCENE.equals("1") || FAR_TABLE_SCENE.equals("sealed");
+    private static final boolean SEALED_FAR_TABLE=FAR_TABLE_SCENE.equals("sealed");
+    private static final BlockPos FAR_WORKSTATION = new BlockPos(33, 64, 0);
+    private static final BlockPos HIDDEN_WORKSTATION = new BlockPos(18, 64, -4);
+    private static boolean reachedFarWorkstation;
     private static final boolean STATION_SITE=Boolean.getBoolean("wayfolk.autopilot.stationSite");
     private static final boolean DIRT_RESUME=Boolean.getBoolean("wayfolk.autopilot.dirtResume");
     private static BlockPos interruptedDirt;
@@ -107,6 +113,11 @@ public final class AutopilotClientRehearsal {
                 MC.options.getSoundSourceOptionInstance(net.minecraft.sounds.SoundSource.MASTER).set(0.0);
                 if(!RESUME_GOALS && (count(Items.OAK_LOG)!=(STATION_SITE||DIRT_RESUME||MODEL_TREE_WIDE?0:ACQUISITION?0:GOALS?3:CORRECTIONS?0:2) || MC.player.getY()<63.9 || MC.player.getY()>64.1) ||
                     !MC.level.getBlockState(new BlockPos(-3,64,2)).is(net.minecraft.world.level.block.Blocks.GOLD_BLOCK)) return;
+                if (FAR_TABLE && (count(Items.IRON_INGOT) != 3 || countNamedIronIngots() != 1 || count(Items.STICK) != 2
+                    || count(Items.OAK_PLANKS) != (SEALED_FAR_TABLE ? 4 : 0)
+                    || MC.player.blockPosition().getX() != 0 || MC.player.blockPosition().getZ() != 0
+                    || !MC.level.getBlockState(FAR_WORKSTATION).is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE)
+                    || !MC.level.getBlockState(HIDDEN_WORKSTATION).is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE))) return;
                 if(STATION_SITE && (count(Items.OAK_PLANKS)!=7 || count(Items.STICK)!=2
                     || MC.player.blockPosition().getX()!=0 || MC.player.blockPosition().getZ()!=0)) return;
                 if(DIRT_RESUME && (MC.player.blockPosition().getX()!=0 || MC.player.blockPosition().getZ()!=0
@@ -120,6 +131,28 @@ public final class AutopilotClientRehearsal {
             } else if(stage==2 && pilot.ready() && ticks-started>20) {
                 var f=Autopilot.class.getDeclaredField("actor"); f.setAccessible(true);actor=(String)f.get(pilot);
                 check(MC.getSingleplayerServer()==null,"rehearsal must use remote vanilla authority");
+                if (FAR_TABLE) {
+                    check(FAR_WORKSTATION.distSqr(MC.player.blockPosition()) > 24 * 24, "table is within the old observation limit");
+                    String instrumented = Wayfolk.evalLua(actor, """
+                        local scan=findBlocks
+                        function findBlocks(name,radius,after)
+                          local rows=scan(name,radius,after)
+                          if name=='crafting_table' and not memory.get('fixture_first_station_scan') then
+                            local far,hidden=false,false
+                            for _,p in ipairs(rows or {}) do
+                              if p.x==33 and p.y==64 and p.z==0 then far=true end
+                              if p.x==18 and p.y==64 and p.z==-4 then hidden=true end
+                            end
+                            memory.set('fixture_first_station_scan',{far=far,hidden=hidden})
+                          end
+                          return rows
+                        end
+                        return true
+                        """);
+                    check(instrumented.equals("true"), instrumented);
+                    goal("Make one iron pickaxe", "craft_items", "{items={{item='iron_pickaxe',count=1}},malformed=0}");
+                    stage=108;return;
+                }
                 if(RECIPE_TIMBER_SHORTFALL) {
                     check(count(Items.SPRUCE_PLANKS)==0&&count(Items.CRAFTING_TABLE)==0,"crafted supplies were present before the request");
                     goal(TIMBER_REQUEST,"craft_items","{items={{item='crafting_table',count=5}},malformed=0}");
@@ -311,6 +344,27 @@ public final class AutopilotClientRehearsal {
                 check(!pilot.control.controlling(),"completion did not return control");
                 photo("autopilot-harvest-complete.png");
                 tool();
+            } else if (stage == 108) {
+                if (MC.player.distanceToSqr(net.minecraft.world.phys.Vec3.atBottomCenterOf(FAR_WORKSTATION)) <= 9) reachedFarWorkstation = true;
+                if (pilot.phase().equals("blocked")) throw new AssertionError("far table: " + pilot.detail());
+                if (!pilot.phase().equals("done")) return;
+                check(Wayfolk.evalLua(actor, "local s=memory.get('fixture_first_station_scan');return s and s.far and not s.hidden").equals("true"),
+                    "the first view missed the visible table or exposed the hidden one");
+                check(pilot.goal().equals("Make one iron pickaxe"), "the original recipe was replaced");
+                check(reachedFarWorkstation != SEALED_FAR_TABLE, "the recipe used the wrong workstation approach");
+                if (SEALED_FAR_TABLE) {
+                    var table = pilot.view().workstation();
+                    check(table != null && table.x() < 12 && count(Items.OAK_PLANKS) == 0
+                        && MC.level.getBlockState(new BlockPos(table.x(), table.y(), table.z()))
+                            .is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE), "the safe local table was not placed and used");
+                }
+                check(count(Items.IRON_PICKAXE) == 1 && count(Items.IRON_INGOT) == 0 && count(Items.STICK) == 0
+                    && countNamedIronIngots() == 1, "far recipe inventory or named stock changed");
+                check(MC.level.getBlockState(FAR_WORKSTATION).is(net.minecraft.world.level.block.Blocks.CRAFTING_TABLE),
+                    "the existing workstation changed");
+                Files.writeString(OUTPUT, (SEALED_FAR_TABLE ? "PASS safe local table after refusing the distant approach"
+                    : "PASS the visible table 33 blocks away supplied the original physical iron pickaxe recipe") + "\n" + pilot.view());
+                MC.stop();stage=99;return;
             } else if(stage==95) {
                 if(pilot.phase().equals("blocked")) throw new AssertionError("wide tree: "+pilot.detail()+" "+pilot.view());
                 var receipt=taskReceipt();

@@ -1227,8 +1227,7 @@ local function observeCraftingTable(t)
 end
 
 local function craftingTableCandidates()
-  local radius = type(autopilotControl) == "function" and 12 or 0
-  return findBlocks("crafting_table", radius) or {}
+  return findBlocks("crafting_table", 0) or {}
 end
 
 function findCraftingTable()
@@ -1245,10 +1244,13 @@ end
 
 -- Arrival alone does not establish that the table survived the approach.
 -- Try other observed stations through the same existing walking bounds.
-function approachCraftingTable(preferred,travelBudget)
+function approachCraftingTable(preferred,travelBudget,walkObserved)
   local function reach(t)
-    if not t or observeCraftingTable(t)==false then return nil end
-    if not approachBuilding(t.x,t.z) or not goTo(t.x+.5,t.z+.5,2.5,travelBudget and travelBudget(t),nil,t.y) then return nil end
+    if not t then return nil end
+    local present=observeCraftingTable(t)
+    if present==false or not approachBuilding(t.x,t.z) then return nil end
+    local move=present and walkObserved or goTo
+    if not move(t.x+.5,t.z+.5,2.5,travelBudget and travelBudget(t),nil,t.y) then return nil end
     if not observeCraftingTable(t) then return nil end
     memory.set("crafting_table",t)
     return t

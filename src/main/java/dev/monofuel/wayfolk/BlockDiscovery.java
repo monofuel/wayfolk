@@ -6,21 +6,42 @@ import com.google.gson.JsonParser;
 import java.util.BitSet;
 import java.util.Comparator;
 import java.util.PriorityQueue;
+import java.util.Objects;
+import java.util.function.Function;
+import java.util.stream.StreamSupport;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 
 /** Searches resident chunk sections without requesting any missing terrain. */
-final class BlockDiscovery {
+public final class BlockDiscovery {
     private static final int PAGE_SIZE = 16;
     private static final int MAX_SECTIONS = 4096;
     private static final int MAX_CELLS = 196608;
+    private static final int MAX_SIGHT_CHECKS = 128;
+
+    public enum Sight { VISIBLE, OCCLUDED, UNKNOWN }
 
     private record Section(LevelChunkSection blocks, int x, int y, int z, double distance) {}
 
     private BlockDiscovery() {}
 
     static String find(FolkPlayer folk, String pattern, int radius) {
+        var level = folk.serverLevel();
+        Iterable<LevelChunk> chunks = () -> StreamSupport.stream(level.getChunkSource().chunkMap.getChunks().spliterator(), false)
+            .map(holder -> holder.getFullChunk()).filter(Objects::nonNull).iterator();
+        return search(level, folk.blockPosition(), chunks, pattern, radius, null);
+    }
+
+    public static String findReceived(Level level, BlockPos origin, Iterable<LevelChunk> chunks,
+                                      String pattern, int radius, Function<BlockPos, Sight> sight) {
+        return search(level, origin, chunks, pattern, radius, sight);
+    }
+
+    private static String search(Level level, BlockPos center, Iterable<LevelChunk> chunks,
+                                 String pattern, int radius, Function<BlockPos, Sight> sight) {
         BlockPos after = null;
         if (pattern.startsWith("{")) {
             var request = JsonParser.parseString(pattern).getAsJsonObject();
@@ -36,8 +57,6 @@ final class BlockDiscovery {
             }
         }
 
-        var level = folk.serverLevel();
-        BlockPos center = folk.blockPosition();
         // Minecraft's horizontal world bounds also keep requested-coordinate arithmetic safe.
         int minX = low(center.getX(), radius, -30_000_000);
         int maxX = high(center.getX(), radius, 29_999_999);
@@ -49,11 +68,9 @@ final class BlockDiscovery {
             .thenComparingInt(Section::x).thenComparingInt(Section::z).thenComparingInt(Section::y);
         var sections = new PriorityQueue<Section>(MAX_SECTIONS + 1, nearest.reversed());
         long loaded = 0;
-        for (var holder : level.getChunkSource().chunkMap.getChunks()) {
-            var pos = holder.getPos();
+        for (var chunk : chunks) {
+            var pos = chunk.getPos();
             if (pos.x < (minX >> 4) || pos.x > (maxX >> 4) || pos.z < (minZ >> 4) || pos.z > (maxZ >> 4)) continue;
-            var chunk = holder.getFullChunk();
-            if (chunk == null) continue;
             loaded++;
             if (ids.isEmpty()) continue;
             for (int y = minY >> 4; y <= maxY >> 4; y++) {
@@ -70,7 +87,9 @@ final class BlockDiscovery {
         var previous = new PriorityQueue<BlockPos>(PAGE_SIZE + 1, order.reversed());
         int checked = 0;
         int cells = 0;
+        int sightChecks = 0;
         boolean limited = false;
+        boolean unavailable = false;
         var cell = new BlockPos.MutableBlockPos();
         scan:
         for (var section : sections.stream().sorted(nearest).toList()) {
@@ -89,6 +108,15 @@ final class BlockDiscovery {
                         }
                         if (!ids.get(Bridge.blockId(section.blocks.getBlockState(x & 15, y & 15, z & 15)))) continue;
                         cell.set(x, y, z);
+                        if (sight != null) {
+                            if (++sightChecks > MAX_SIGHT_CHECKS) {
+                                limited = true;
+                                break scan;
+                            }
+                            var view = sight.apply(cell);
+                            if (view == Sight.UNKNOWN) unavailable = true;
+                            if (view != Sight.VISIBLE) continue;
+                        }
                         var page = after == null || order.compare(cell, after) > 0 ? following : previous;
                         if (page.size() <= PAGE_SIZE || order.compare(cell, page.element()) < 0) {
                             page.add(cell.immutable());
@@ -101,9 +129,10 @@ final class BlockDiscovery {
 
         long requested = ((maxX >> 4) - (minX >> 4) + 1L) * ((maxZ >> 4) - (minZ >> 4) + 1L);
         var out = new JsonObject();
-        out.addProperty("complete", !limited && (radius == 0 || requested == loaded));
+        out.addProperty("complete", !limited && !unavailable && (radius == 0 || requested == loaded));
         out.addProperty("truncated", limited || following.size() + previous.size() > PAGE_SIZE);
-        out.addProperty("scope", radius == 0 ? "loaded chunks in this dimension" : "loaded chunks within the requested area");
+        out.addProperty("scope", sight != null ? "visible blocks in received chunks"
+            : radius == 0 ? "loaded chunks in this dimension" : "loaded chunks within the requested area");
         var rows = new JsonArray();
         addRows(rows, following, order);
         // Preserve the rotation used by Lua's paginated local lookups.
