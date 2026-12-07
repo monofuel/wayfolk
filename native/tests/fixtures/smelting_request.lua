@@ -1,4 +1,20 @@
 do
+  local sources=nativeMetalRecipeInputs('iron_ingot')
+  assert(table.concat(sources,',')=='deepslate_iron_ore,iron_ore,raw_iron')
+  assert(#nativeMetalRecipeInputs(nil)==9 and #nativeMetalRecipeInputs('coal')==0)
+  assert(nativeSmeltSupplyNeed(3,1,8,6,4)==4)
+  assert(nativeSmeltSupplyNeed(3,1,2,6,4)==0)
+  local fuels=nativeFieldWoodFuelNames({'spruce_log','oak_planks','spruce_planks','warped_planks','coal'})
+  assert(table.concat(fuels,',')=='oak_planks,spruce_planks')
+  local needs=nativeObservedFuelNeeds(fuels,{oak_planks=300,spruce_planks=0},3,200)
+  assert(#needs==1 and needs[1].item=='oak_planks' and needs[1].count==2)
+  local field=nativePrepareMetalBatch('raw_iron','iron_ingot','oak_planks',3,2,false)
+  assert(field.inputRemaining==3 and field.remaining==0 and field.fuelRemaining==2)
+  local workshop=nativePrepareMetalBatch('iron_ore','iron_ingot','coal',3,0,true)
+  assert(workshop.inputRemaining==0 and workshop.remaining==3 and workshop.fuelRemaining==0)
+end
+
+do
   local order={requestedCount=11,delivered=8}
   local next=nativeRequestedSmeltStep(order,true,1)
   assert(next.nextBatch and not next.ok)

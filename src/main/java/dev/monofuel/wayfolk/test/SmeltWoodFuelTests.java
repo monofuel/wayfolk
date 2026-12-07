@@ -57,9 +57,28 @@ public class SmeltWoodFuelTests {
         woodSource.setItem(1,new ItemStack(woodItem,logs?2:6));
         ((FurnaceBlockEntity)h.getBlockEntity(oven)).setItem(2,new ItemStack(Items.IRON_INGOT));
         String production=Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua"));
-        production+="\nlocal normalUpdate=update;function update() if memory.get('fixture_ready') then normalUpdate() end end\n"+
-            "decide=function(key) fixtureDecision=key;return true end\n"+
-            "function fixtureSmelt() for _,r in ipairs(memory.get('requests') or {}) do if r.kind=='smelt_iron' then return r end end end\n";
+        production += """
+            local normalUpdate=update
+            local pending
+            agentTurn=function(key,_,_,actions)
+              assert(actions.smelt_iron)
+              pending=key
+              return true
+            end
+            function update()
+              if pending then
+                local key=pending;pending=nil
+                on_agent_action(key,'smelt_iron',{})
+                on_agent_reply(key,{text=''})
+              end
+              if memory.get('fixture_ready') then normalUpdate() end
+            end
+            function fixtureSmelt()
+              for _,r in ipairs(memory.get('requests') or {}) do
+                if r.kind=='smelt_iron' then return r end
+              end
+            end
+            """;
         final String policy=production;
         String name=WayfolkTests.spawn(h,new BlockPos(5,1,5),policy);
         var bot=Folks.get(name);
@@ -82,7 +101,7 @@ public class SmeltWoodFuelTests {
             "memory.set('house',{wood='oak'});memory.set('furnace',"+point(f)+");"+
             "local due=tick+100000;local wall=wallClock()+5000;memory.set('request_sequence',0);memory.set('requests',{{id=900,kind='mine_ore',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',item='raw_iron',family='iron',unit='items',count=4,minedBlocks=4,yield={raw_iron=4},stored={},original={},target={x="+(origin.getX()+5.5)+",y="+(origin.getY()+1)+",z="+(origin.getZ()+5.5)+"}},"+
             "{id=901,kind='craft',status='blocked',blockedAt=tick,retryAt=due,retryClockTick=due,retryClock=wall,recipient='00000000-0000-0000-0000-000000000043',sender='Bob',outputs={{item='iron_pickaxe',count=1,delivered=0,ingredientReserve={iron_ingot=3}}}}});memory.set('fixture_ready',true)";
-        boolean[] configured={false},routed={false},interpreted={false},finished={false};
+        boolean[] configured={false},finished={false};
         Set<String> restarted=new HashSet<>();
         h.onEachTick(()->{
             if(finished[0]) return;
@@ -94,18 +113,6 @@ public class SmeltWoodFuelTests {
                 configured[0]=true;
                 owner.server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(),"tell "+name+" please smelt the iron");
                 return;
-            }
-            if(!routed[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                WayfolkTests.lua(name,"on_decision('"+key.replace("intent:","chat_route:")+"','task')");
-                routed[0]=true;return;
-            }
-            if(!interpreted[0]) {
-                String key=WayfolkTests.lua(name,"local p=memory.get('pending_chats') or {};return p[1] and p[1].key or ''");
-                if(!key.startsWith("intent:")) return;
-                WayfolkTests.lua(name,"on_decision('"+key+"','smelt_iron')");
-                interpreted[0]=true;return;
             }
             String operation=WayfolkTests.lua(name,"local r=memory.get('__transfer');return r and r.handler=='metal' and r.payload.operation or ''");
             if(logs&&!restarted.contains("conversion")&&plain(name,Items.OAK_PLANKS)>=8&&
@@ -119,7 +126,8 @@ public class SmeltWoodFuelTests {
                 case "load" -> WayfolkTests.stored(h,oven,Items.RAW_IRON)>0;
                 case "fuel" -> plain(name,Items.OAK_PLANKS)<6;
                 case "collect" -> WayfolkTests.count(name,Items.IRON_INGOT)>6;
-                case "store" -> WayfolkTests.stored(h,near,Items.IRON_INGOT)>1;
+                case "store" -> WayfolkTests.stored(h,near,Items.IRON_INGOT)
+                    + WayfolkTests.stored(h,wood,Items.IRON_INGOT)>1;
                 default -> false;
             };
             if(applied && restarted.add(operation)) {
@@ -134,16 +142,25 @@ public class SmeltWoodFuelTests {
                 org.slf4j.LoggerFactory.getLogger("WayfolkSmeltWoodFuel").info("blocked wood custody: conversion={}, sharedNamed={}, sharedPlain={}, carriedNamedLogs={}, carriedNamedPlanks={}, delivered={}",logs,woodSource.getItem(0).getCount(),woodSource.getItem(1).getCount(),custom(name,Items.OAK_LOG),custom(name,Items.OAK_PLANKS),delivered);
                 h.fail("smelt blocked before useful batch: "+WayfolkTests.lua(name,"fixtureSmelt().error"));
             }
-            if(!state.equals("blocked") || !delivered.equals("8")) return;
+            if(!state.equals("done")) return;
+            h.assertTrue(delivered.equals("8"), "accepted request finished without delivering eight new ingots");
             h.assertTrue(restarted.containsAll(Set.of("load","fuel","collect","store")),"not all four owned transfer boundaries restarted");
-            h.assertTrue(WayfolkTests.stored(h,near,Items.IRON_INGOT)==9,"expected1existing+8new stored, separate from delivered8");
+            int nearIngots = WayfolkTests.stored(h, near, Items.IRON_INGOT);
+            int woodIngots = WayfolkTests.stored(h, wood, Items.IRON_INGOT);
+            h.assertTrue(nearIngots + woodIngots == 9, "expected one existing and eight newly smelted ingots in loaded storage");
+            String destination = WayfolkTests.lua(name, "local d=fixtureSmelt().destination;return d.x..','..d.y..','..d.z");
+            BlockPos stocked = h.absolutePos(nearIngots >= 8 ? near : wood);
+            h.assertTrue(destination.equals(stocked.getX() + "," + stocked.getY() + "," + stocked.getZ())
+                && Math.max(nearIngots, woodIngots) >= 8, "receipt does not name the physical destination of the eight ingots");
             h.assertTrue(plain(name,Items.RAW_IRON)==4 && custom(name,Items.RAW_IRON)==2,"mining reserve or named ore consumed");
             var protectedOre=((ChestBlockEntity)h.getBlockEntity(near)).getItem(0);
             h.assertTrue(protectedOre.is(Items.RAW_IRON) && protectedOre.getCount()==3 && protectedOre.hasCustomHoverName() && protectedOre.getHoverName().getString().equals("Preserve shared named ore"),"named shared ore moved or changed");
             h.assertTrue(WayfolkTests.stored(h,near,Items.RAW_IRON)==3,"ordinary shared input not actually consumed or extra ore created");
             h.assertTrue(plain(name,Items.IRON_INGOT)==3 && custom(name,Items.IRON_INGOT)==3,"other ingredient reserve or named ingots moved");
             h.assertTrue(custom(name,Items.COAL)==1 && plain(name,Items.COAL)==0 && WayfolkTests.count(name,Items.STONE_PICKAXE)==1,"custom fuel/tool or actual plain fuel consumption changed");
-            h.assertTrue(woodSource.getItem(0).is(woodItem)&&woodSource.getItem(0).getCount()==1&&woodSource.getItem(0).hasCustomHoverName()&&woodSource.getItem(1).isEmpty(),"shared named wood moved or ordinary wood not consumed");
+            h.assertTrue(ItemStack.matches(woodSource.getItem(0), named(woodItem, 1, "Preserve shared named wood"))
+                && WayfolkTests.stored(h, wood, woodItem) == 1,
+                "shared named wood moved or ordinary wood was not consumed");
             if(logs) {
                 h.assertTrue(restarted.contains("conversion"),"new fuel before batch creation not cold-restored");
                 h.assertTrue(custom(name,Items.OAK_LOG)==1&&custom(name,Items.OAK_PLANKS)==2,"personal named conversion stock changed");

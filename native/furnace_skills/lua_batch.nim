@@ -4,7 +4,7 @@ import
   std/[options, tables],
   ../[lua53, lua_fields],
   ../observations/queries,
-  ./[batch, heat, player_batch, workshop]
+  ./[batch, heat, player_batch, supplies, workshop]
 
 proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
   FurnaceBatch(input: L.textField(index, "input"), output: L.textField(index, "output"),
@@ -111,6 +111,48 @@ proc luaMetalFuelStep(L: PState): cint {.cdecl.} =
     L.textField(2, "fuel"), L.textField(2, "output")))
   1
 
+proc luaMetalRecipeInputs(L: PState): cint {.cdecl.} =
+  ## List ordered raw inputs for the requested metal, or for any workshop batch.
+  L.pushRecord(metalRecipeInputs(L.toString(1)))
+  1
+
+proc luaSmeltSupplyNeed(L: PState): cint {.cdecl.} =
+  ## Apply the observed carried count, stored stock, and reserve to the next fetch.
+  L.pushinteger(smeltSupplyNeed(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int,
+    L.toInt(4).int, L.toInt(5).int))
+  1
+
+proc furnaceNames(L: PState): seq[string] =
+  ## Read the Lua adapter's ordered list of observed item identifiers.
+  var index = 1
+  while L.geti(1, index) == TSTRING:
+    result.add L.toString(-1)
+    L.pop()
+    inc index
+  L.pop()
+
+proc luaFieldWoodFuelNames(L: PState): cint {.cdecl.} =
+  ## Present field fuel candidates derived from observed ordinary materials.
+  L.pushRecord(fieldWoodFuelNames(L.furnaceNames()))
+  1
+
+proc luaObservedFuelNeeds(L: PState): cint {.cdecl.} =
+  ## Convert the recipe adapter's reported burn times into whole-item requirements.
+  let names = L.furnaceNames()
+  var burnTicks: Table[string, int]
+  if L.kind(2) == TTABLE:
+    for name in names:
+      let ticks = L.intField(2, name.cstring)
+      if ticks.isSome: burnTicks[name] = ticks.get()
+  L.pushRecord(observedFuelNeeds(names, burnTicks, L.toInt(3).int, L.toInt(4).int))
+  1
+
+proc luaPrepareMetalBatch(L: PState): cint {.cdecl.} =
+  ## Return the input and fuel receipt before the first owned deposit.
+  L.pushRecord(prepareMetalBatch(L.toString(1), L.toString(2), L.toString(3),
+    L.toInt(4).int, L.toInt(5).int, L.toBool(6)))
+  1
+
 proc luaCharcoalFuel(L: PState): cint {.cdecl.} =
   L.pushRecord(charcoalFuel(L.readFurnaceHeat(1), L.toInt(2).int, L.toBool(3)))
   1
@@ -192,6 +234,11 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeWorkshopCollection", luaWorkshopCollection)
   L.register("nativeWorkshopHeatSufficient", luaWorkshopHeatSufficient)
   L.register("nativeMetalFuelStep", luaMetalFuelStep)
+  L.register("nativeMetalRecipeInputs", luaMetalRecipeInputs)
+  L.register("nativeSmeltSupplyNeed", luaSmeltSupplyNeed)
+  L.register("nativeFieldWoodFuelNames", luaFieldWoodFuelNames)
+  L.register("nativeObservedFuelNeeds", luaObservedFuelNeeds)
+  L.register("nativePrepareMetalBatch", luaPrepareMetalBatch)
   L.register("nativeCharcoalFuel", luaCharcoalFuel)
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
   L.register("nativeWorkshopHeldStock", luaWorkshopHeldStock)

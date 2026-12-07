@@ -4174,11 +4174,7 @@ function storage.carriedSmeltInput(names,key)
 end
 
 function storage.fieldMetalRecipe(output,limit,supplies,key,declined)
-  local names={}
-  for item,result in pairs(storage.metalRecipes) do
-    if result==output then names[#names+1]=item end
-  end
-  table.sort(names)
+  local names=nativeMetalRecipeInputs(output)
   local function available(item,count,rejected)
     local carried,why=storage.smeltAvailable(item,key)
     if carried==nil then return nil,why end
@@ -4186,10 +4182,9 @@ function storage.fieldMetalRecipe(output,limit,supplies,key,declined)
     if carried<count and shared>0 then
       local retained=storage.metalRetained(item,key)
       local plain=mining.plainCount(item)
-      local keep=math.max(0,retained-plain)
-      if shared<=keep then return carried end
-      local short=count-carried+keep
-      local _,_,blocked=storage.fetchSmeltInput({item},math.min(short,shared),supplies,key,rejected)
+      local fetch=nativeSmeltSupplyNeed(count,carried,shared,retained,plain)
+      if fetch==0 then return carried end
+      local _,_,blocked=storage.fetchSmeltInput({item},fetch,supplies,key,rejected)
       carried,why=storage.smeltAvailable(item,key)
       if carried==nil or carried==0 and blocked then return nil,why or blocked end
     end
@@ -4208,24 +4203,17 @@ function storage.fieldMetalRecipe(output,limit,supplies,key,declined)
   end
   if not item then return nil,why or "need ordinary unreserved raw metal for the field furnace" end
   amount=math.min(limit,amount)
-  local function batch(fuel,need)
-    return {input=item,output=output,inputRemaining=amount,remaining=0,
-      fuel=fuel,fuelCount=need,fuelRemaining=need,collected=0}
-  end
   local observed,reason=lookupRecipe(output,{item,"coal","charcoal"})
   if not observed then return nil,reason end
   local recipe,input=goalSkills.cooking(observed,{[item]=amount})
   if not recipe or input~=item then return nil,"the ordinary furnace recipe could not be confirmed" end
-  for _,fuel in ipairs({"coal","charcoal"}) do
-    local need=nativeRequiredFuel(amount,recipe.cooking_ticks,(observed.fuels or {})[fuel])
-    if need then
-      local n,why=available(fuel,need)
-      if n==nil then return nil,why end
-      if n>=need then return batch(fuel,need) end
-    end
+  for _,fuel in ipairs(nativeObservedFuelNeeds({"coal","charcoal"},observed.fuels,amount,recipe.cooking_ticks)) do
+    local n,why=available(fuel.item,fuel.count)
+    if n==nil then return nil,why end
+    if n>=fuel.count then return nativePrepareMetalBatch(item,output,fuel.item,amount,fuel.count,false) end
   end
   local fuel,need,blocked=storage.fieldWoodFuel(amount,supplies,key,recipe.cooking_ticks,output)
-  if fuel then return batch(fuel,need) end
+  if fuel then return nativePrepareMetalBatch(item,output,fuel,amount,need,false) end
   return nil,blocked
 end
 
@@ -4294,11 +4282,7 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
       local hasInput=current.input~=""
       local item,amount=current.input,current.amount
       if not hasInput then
-        local names={}
-        for name,outputName in pairs(storage.metalRecipes) do
-          if not wantedOutput or outputName==wantedOutput then names[#names+1]=name end
-        end
-        table.sort(names)
+        local names=nativeMetalRecipeInputs(wantedOutput)
         local carriedItem,carriedAmount,why=storage.carriedSmeltInput(names)
         if why then return false,why end
         item,amount=carriedItem,carriedAmount
@@ -4335,8 +4319,8 @@ function smeltSuppliedMetals(wantedOutput,requestId,n,key,declined)
         local ready,why=storage.prepareWoodFuel(fuel,fuelCount)
         if not ready then return false,why end
       end
-      batch={furnace=furnace,input=item,output=storage.metalRecipes[item],remaining=hasInput and amount or 0,
-        inputRemaining=hasInput and 0 or amount,fuel=fuel,fuelRemaining=fuelCount,collected=0}
+      batch=nativePrepareMetalBatch(item,storage.metalRecipes[item],fuel,amount,fuelCount,hasInput)
+      batch.furnace=furnace
       if requestId and batch.output==wantedOutput then batch.requestId=requestId end
       memory.set("metal_batch",batch)
     end

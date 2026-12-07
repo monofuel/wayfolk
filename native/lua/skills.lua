@@ -1413,35 +1413,25 @@ function storage.prepareWoodFuel(fuel,count,key)
   return available>=count,available<count and "need ordinary unreserved wood fuel" or nil
 end
 
-local fuelWoods={oak=true,spruce=true,birch=true,jungle=true,acacia=true,dark_oak=true,mangrove=true,cherry=true,bamboo=true}
-
 function storage.fieldWoodFuel(amount,supplies,key,cookingTicks,output)
   local observed,why=tools.observe()
   if not observed then return nil,nil,why end
-  local seen,fuels={},{}
-  local function consider(item)
-    local species=item:match("^([a-z_]+)_log$") or item:match("^([a-z_]+)_planks$")
-    if species and fuelWoods[species] and not seen[species] then
-      seen[species]=true
-      fuels[#fuels+1]=species.."_planks"
-    end
-  end
+  local materials={}
   for _,stack in ipairs(inventory) do
     local meta=tools.carried(stack)
-    if meta and meta.custom==false then consider(stack.item) end
+    if meta and meta.custom==false then materials[#materials+1]=stack.item end
   end
-  for item,supply in pairs(supplies) do if supply.count>0 then consider(item) end end
-  table.sort(fuels)
+  for item,supply in pairs(supplies) do
+    if supply.count>0 then materials[#materials+1]=item end
+  end
+  local fuels=nativeFieldWoodFuelNames(materials)
   if #fuels==0 then return nil,nil,"need ordinary unreserved fuel for the field furnace" end
   local observed,reason=lookupRecipe(output,fuels)
   if not observed then return nil,nil,reason end
-  for _,fuel in ipairs(fuels) do
-    local count=nativeRequiredFuel(amount,cookingTicks,(observed.fuels or {})[fuel])
-    if count then
-      local ok,reason=storage.prepareWoodFuel(fuel,count,key)
-      if ok then return fuel,count end
-      why=reason or why
-    end
+  for _,fuel in ipairs(nativeObservedFuelNeeds(fuels,observed.fuels,amount,cookingTicks)) do
+    local ok,reason=storage.prepareWoodFuel(fuel.item,fuel.count,key)
+    if ok then return fuel.item,fuel.count end
+    why=reason or why
   end
   return nil,nil,why or "need ordinary unreserved fuel for the field furnace"
 end
