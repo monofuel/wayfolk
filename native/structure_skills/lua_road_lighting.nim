@@ -1,13 +1,45 @@
 ## Adapt retained roads and observed blocks without making world edits.
 
 import
-  std/options,
+  std/[options, sets],
   ../[lua53, lua_fields],
   ../terrain_skills/lua_box,
-  ./[road_lighting, road_records]
+  ./[lua_wide_roads, road_lighting, road_records]
 
 proc readPost(L: PState, index: cint): RoadPost =
   RoadPost(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(), z: L.intField(index, "z").get())
+
+proc includeEndpoint(L: PState, index: cint, columns: var HashSet[RoadColumn]) =
+  ## Read a recorded entrance as a column, independent of its height.
+  let (x, z) = (L.intField(index, "x"), L.intField(index, "z"))
+  if x.isNone or z.isNone: raise newException(ValueError, "invalid road endpoint")
+  columns.incl (x.get(), z.get())
+
+proc luaRoadOccupied(L: PState): cint {.cdecl.} =
+  ## Expose one occupied-column map for both road and planting callers.
+  var columns: HashSet[RoadColumn]
+  try:
+    L.pushnil()
+    while L.next(1) != 0:
+      let road = L.gettop()
+      columns.includeRoadTiles(L.recordedRoad(road))
+      for field in ["source", "target"]:
+        if L.getfield(road, field.cstring) == TTABLE: L.includeEndpoint(-1, columns)
+        L.pop()
+      L.pop()
+    L.pushnil()
+    while L.next(2) != 0:
+      L.includeEndpoint(-1, columns)
+      L.pop()
+    L.createtable(0, columns.len.cint)
+    for column in columns:
+      L.pushbool(true)
+      L.setfield(-2, column.columnKey().cstring)
+    1
+  except ValueError as failure:
+    L.pushnil()
+    L.pushstring(failure.msg)
+    2
 
 proc luaPendingLighting(L: PState): cint {.cdecl.} =
   var roads: seq[LightingRoad]
@@ -46,6 +78,28 @@ proc luaExistingLightPost(L: PState): cint {.cdecl.} =
 proc luaRoadLightSites(L: PState): cint {.cdecl.} =
   try:
     L.pushRecord(roadLightSites(L.readBox(1, 2), L.readPost(3)))
+  except ValueError:
+    L.pushRecord(newSeq[RoadPost]())
+  1
+
+proc luaRoadPostRelocationSites(L: PState): cint {.cdecl.} =
+  ## Read the observed ground and other posts without changing the retained ledger.
+  proc occupied(column: RoadColumn): bool =
+    discard L.getfield(5, column.columnKey().cstring)
+    result = L.toBool(-1)
+    L.pop()
+
+  try:
+    var posts: seq[RoadPostSites]
+    var row = 1
+    while L.geti(3, row) == TTABLE:
+      let current = L.readPost(-1)
+      let relocation = if L.getfield(-1, "relocation") == TTABLE: some(L.readPost(-1)) else: none(RoadPost)
+      L.pop(2)
+      posts.add RoadPostSites(current: current, relocation: relocation)
+      inc row
+    L.pop()
+    L.pushRecord(roadPostRelocationSites(L.readBox(1, 2), posts, L.toInt(4).int - 1, occupied))
   except ValueError:
     L.pushRecord(newSeq[RoadPost]())
   1
@@ -105,10 +159,12 @@ proc luaRoadPostShortfall(L: PState): cint {.cdecl.} =
   1
 
 proc registerRoadLighting*(L: PState) =
+  L.register("nativeRoadOccupied", luaRoadOccupied)
   L.register("nativePendingLighting", luaPendingLighting)
   L.register("nativeRoadLightAnchors", luaRoadLightAnchors)
   L.register("nativeExistingLightPost", luaExistingLightPost)
   L.register("nativeRoadLightSites", luaRoadLightSites)
+  L.register("nativeRoadPostRelocationSites", luaRoadPostRelocationSites)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)
   L.register("nativeRoadPostReceipt", luaRoadPostReceipt)

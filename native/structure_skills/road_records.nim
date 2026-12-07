@@ -1,12 +1,15 @@
 ## Decode the original compact road format retained in settlement saves.
 
 import
-  std/[options, strutils]
+  std/[options, sets, strutils]
 
-type SavedRoadTile* = object
-  x*, y*, z*: int
-  `block`*: string
-  double*: Option[bool]
+type
+  RoadColumn* = tuple[x, z: int]
+
+  SavedRoadTile* = object
+    x*, y*, z*: int
+    `block`*: string
+    double*: Option[bool]
 
 proc roadCoordinate(row: string, cursor: var int): int =
   ## Read one signed decimal coordinate without consuming the next field.
@@ -41,6 +44,14 @@ proc readRoadTiles*(segments: openArray[string], fallback: Option[string]): seq[
   for segment in segments:
     for row in segment.split(';'):
       if row.len > 0: result.add readRoadTile(row, fallback)
+
+proc includeRoadTiles*(columns: var HashSet[RoadColumn]; tiles: openArray[SavedRoadTile]) =
+  ## All lanes and retained surfaces occupy their columns at every grade.
+  for tile in tiles: columns.incl (tile.x, tile.z)
+
+proc columnKey*(column: RoadColumn): string =
+  ## Keep the settlement occupancy map's coordinate format for Lua callers.
+  $column.x & "," & $column.z
 
 proc positionKey*(tile: SavedRoadTile): string =
   ## Address a saved full slab step using its original three-coordinate key.

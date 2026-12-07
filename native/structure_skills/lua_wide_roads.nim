@@ -80,7 +80,8 @@ proc luaRetainRoadSurfaces(L: PState): cint {.cdecl.} =
   L.pushstring(writeRoadTiles(retainRoadSurfaces(kept, L.observedRoadTiles(3), centre, observed)))
   1
 
-proc recordedRoad(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
+proc recordedRoad*(L: PState, value: cint, includeRetained = true): seq[SavedRoadTile] =
+  ## Decode the lanes and optional retained surfaces of a saved road.
   let
     index = L.absIndex(value)
     material = L.optionalTextField(index, "block")

@@ -92,6 +92,32 @@ do
 end
 
 do
+  local roads={wide={block='oak_slab',route='-1,63,0;-1,64,0',
+    shoulder='-3,64,0,oak_slab',retained='0,62,3,oak_slab',
+    source={x=-5,y=70,z=1},target={x=5,y=66,z=-1}}}
+  local columns=assert(nativeRoadOccupied(roads,{workshop={x=6,y=65,z=1}}))
+  local count=0
+  for _ in pairs(columns) do count=count+1 end
+  assert(count==6 and columns['-1,0'] and columns['-3,0'] and columns['0,3'] and
+    columns['-5,1'] and columns['5,-1'] and columns['6,1'])
+  local bounds={-3,61,-3,3,66,3}
+  local cells={}
+  for _,column in ipairs({{-1,0},{1,0},{0,-1},{-2,0},{2,0},{0,-2},{0,2}}) do
+    local x,z=table.unpack(column)
+    cells[x..',63,'..z]='dirt'
+    cells[x..',62,'..z]='stone'
+  end
+  cells['0,63,1']='dirt'
+  cells['3,63,0']='water'
+  cells['0,66,-2']='bricks'
+  cells['0,64,2']='snow'
+  local posts={{x=0,y=64,z=0},{x=1,y=65,z=0,relocation={x=0,y=65,z=-1}}}
+  local sites=nativeRoadPostRelocationSites(bounds,cells,posts,1,columns)
+  assert(#sites==2 and sites[1].x==-2 and sites[1].y==64 and sites[1].z==0 and
+    sites[2].x==0 and sites[2].y==64 and sites[2].z==2)
+end
+
+do
   local home={x=0,y=64,z=0}
   local target={x=32,y=64,z=0}
   local roads={

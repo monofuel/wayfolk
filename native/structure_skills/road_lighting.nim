@@ -1,9 +1,9 @@
 ## Select and budget roadside torch posts from road geometry and actual blocks.
 
 import
-  std/[options, tables],
+  std/[options, sets, tables],
   ../[crafting_skills, terrain_skills],
-  ./[building, road_records, survey]
+  ./[building, road_materials, road_records, survey]
 
 type
   LightingRoad* = object
@@ -13,6 +13,10 @@ type
 
   RoadPost* = object
     x*, y*, z*: int
+
+  RoadPostSites* = object
+    current*: RoadPost
+    relocation*: Option[RoadPost]
 
   RoadPostRead* = object
     plannedFence*, fence*, lamp*: string
@@ -118,6 +122,35 @@ proc roadLightSites*(box: ObservedBox, anchor: RoadPost): seq[RoadPost] =
         box.blocks.getOrDefault((x, y + 2, z)).replaceableSite and
         box.blocks.getOrDefault((x, y + 3, z)).replaceableSite:
       result.add RoadPost(x: x, y: y + 1, z: z)
+
+proc roadPostRelocationSites*(box: ObservedBox; posts: openArray[RoadPostSites]; moving: int;
+    occupied: proc(column: RoadColumn): bool): seq[RoadPost] =
+  ## Preserve the old post's height and nearest cardinal preference.
+  if moving notin 0..posts.high: return
+  let old = posts[moving].current
+  var blocked: HashSet[RoadColumn]
+  for i, post in posts:
+    if i == moving: continue
+    blocked.incl (post.current.x, post.current.z)
+    if post.relocation.isSome:
+      let pending = post.relocation.get()
+      blocked.incl (pending.x, pending.z)
+
+  let y = old.y
+  if y - 1 < box.low.y or y + 2 > box.high.y: return
+  proc observed(cell: TerrainCell): string =
+    ## Missing observations supply no foundation.
+    box.blocks.getOrDefault(cell)
+
+  for radius in 1..3:
+    for (dx, dz) in [(-radius, 0), (radius, 0), (0, -radius), (0, radius)]:
+      let (x, z) = (old.x + dx, old.z + dz)
+      if (x, z) in blocked or occupied((x, z)) or
+          x notin box.low.x..box.high.x or z notin box.low.z..box.high.z: continue
+      if observed((x, y - 1, z)).naturalFloor and observed((x, y, z)).replaceableSite and
+          observed((x, y + 1, z)).replaceableSite and observed((x, y + 2, z)).replaceableSite and
+          roadRecessibleGround((x, y - 1, z), observed):
+        result.add RoadPost(x: x, y: y, z: z)
 
 proc roadLightNeeds*(observed: openArray[RoadPostRead]): RoadLightNeeds =
   ## Retain already built parts, and request only the missing components in observed order.

@@ -2302,15 +2302,7 @@ function settlement.planWideRoad(road)
 end
 
 local function roadOccupied(value)
-  local occupied={}
-  for _,r in pairs(value.roads) do
-    for _,n in ipairs(roadNodes(r)) do occupied[n.x..","..n.z]=true end
-    for _,endpoint in ipairs({r.source or false,r.target or false}) do
-      if endpoint then occupied[endpoint.x..","..endpoint.z]=true end
-    end
-  end
-  for _,endpoint in pairs(settlement.endpoints()) do occupied[endpoint.x..","..endpoint.z]=true end
-  return occupied
+  return assert(nativeRoadOccupied(value.roads,settlement.endpoints()))
 end
 settlement.roadOccupied=roadOccupied
 settlement.roadProtected=roadProtected
@@ -2410,20 +2402,8 @@ local function relocateRoadLights(road)
         local site=Site.new()
         if not site:scan(p.x-3,p.y-3,p.z-3,p.x+3,p.y+2,p.z+3) then return false,"cannot survey a replacement torch post" end
         local chosen
-        for radius=1,3 do
-          for _,d in ipairs({{-radius,0},{radius,0},{0,-radius},{0,radius}}) do
-            local x,z=p.x+d[1],p.z+d[2]
-            local free=not occupied[x..","..z] and not roadProtected(x,z)
-            for _,other in ipairs(value.streetlights) do
-              if other~=p and (other.x==x and other.z==z or other.relocation and other.relocation.x==x and other.relocation.z==z) then free=false end
-            end
-            if free and naturalFloor(site:get(x,p.y-1,z)) and
-                replaceableSite(site:get(x,p.y,z)) and replaceableSite(site:get(x,p.y+1,z)) and
-                replaceableSite(site:get(x,p.y+2,z)) and recessibleGround(site,x,p.y-1,z) then
-              chosen={x=x,y=p.y,z=z}; break
-            end
-          end
-          if chosen then break end
+        for _,candidate in ipairs(nativeRoadPostRelocationSites(site.bounds,site.cells,value.streetlights,index,occupied)) do
+          if not roadProtected(candidate.x,candidate.z) then chosen=candidate; break end
         end
         if not chosen then return false,"no clear supported place beside the wider road for its torch post" end
         p.relocation=chosen

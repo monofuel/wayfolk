@@ -223,6 +223,8 @@ public final class RoadPostRelocationTests {
             h.assertTrue(posts == 1 && count(name, Items.OAK_FENCE) == 1 && count(name, Items.TORCH) == (interrupted ? 7 : 5),
                 "relocation material balance changed");
             h.assertBlockPresent(Blocks.AIR, new BlockPos(5, 1, 6));
+            h.assertBlockPresent(Blocks.OAK_FENCE, new BlockPos(5, 1, 7));
+            h.assertBlockPresent(Blocks.TORCH, new BlockPos(5, 2, 7));
             h.assertBlockPresent(Blocks.BRICKS, new BlockPos(4, 1, 7));
             h.assertBlockPresent(Blocks.WALL_TORCH, new BlockPos(4, 2, 6));
             despawn(h, name);
