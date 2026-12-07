@@ -100,7 +100,7 @@ proc luaSiteClearance(L: PState): cint {.cdecl.} =
 proc luaSiteClearanceTree(L: PState): cint {.cdecl.} =
   ## Resolve the chosen log against the current trunk, canopy and surrounding ground.
   let seed = TreeCell(x: L.intField(1, "x").get(), y: L.intField(1, "y").get(), z: L.intField(1, "z").get())
-  L.pushRecord(rootedTree(seed, L.readBox(2, 3)))
+  L.pushRecord(inspectRootedTree(seed, L.readBox(2, 3)).tree)
   1
 
 proc luaCanopyStances(L: PState): cint {.cdecl.} =

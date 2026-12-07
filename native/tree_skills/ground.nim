@@ -15,6 +15,10 @@ type
     cells*: seq[ObservedTrunk]
     top*, height*, logCount*: int
 
+  RootedTreeInspection* = object
+    tree*: Option[RootedTree]
+    problem*: string
+
 proc rootSurveyBounds*(tree: TreeCrown): tuple[low, high: TerrainCell] =
   ## Observe the roots, their support and the neighboring base of the trunk.
   let (low, high) = tree.trunkBounds()
@@ -45,15 +49,17 @@ proc rootedGround*(tree: TreeCrown, survey: ObservedBox): CrownGround =
           if dy <= 1 and name.endsWith("_log"): result.foreignLogs = true
           if (dx == 0 or dz == 0) and name.constructedNearTree: result.construction = true
 
-proc rootedTree*(seed: TreeCell, survey: ObservedBox): Option[RootedTree] =
-  ## Identify an actual log column and crown before construction can use it as a tree.
+proc inspectRootedTree*(seed: TreeCell, survey: ObservedBox; requireTallSeed = false): RootedTreeInspection =
+  ## Verify the same natural trunk and crown for harvesting and site clearance.
   let
     name = survey.blocks.getOrDefault((seed.x, seed.y, seed.z))
     species = name.logSpecies()
-  if species == "": return
+  if species == "": return RootedTreeInspection(problem: "not an unstripped log")
   var base = seed
-  while base.y > survey.low.y and survey.blocks.getOrDefault((base.x, base.y - 1, base.z)) == name:
+  while base.y > survey.low.y + 1 and survey.blocks.getOrDefault((base.x, base.y - 1, base.z)) == name:
     dec base.y
+  if base.y <= survey.low.y or survey.blocks.getOrDefault((base.x, base.y - 1, base.z)) == name:
+    return RootedTreeInspection(problem: "trunk base is out of view")
   var
     neighbours: array[8, string]
     index: int
@@ -65,15 +71,24 @@ proc rootedTree*(seed: TreeCell, survey: ObservedBox): Option[RootedTree] =
         neighbours[index] = survey.blocks.getOrDefault((x, base.y, z), "air")
       inc index
   var tree = TreeCrown(base: base, top: base.y)
-  for cell in trunkFootprint(base, name, neighbours).cells:
+  let footprint = trunkFootprint(base, name, neighbours)
+  if footprint.cells.len == 0: return RootedTreeInspection(problem: footprint.reason)
+  for cell in footprint.cells:
     tree.columns.add TrunkColumn(base: cell)
   let ground = tree.rootedGround(survey)
-  if not ground.observed or not ground.rooted or ground.foreignLogs or ground.construction or
-      not tree.observeCrown(survey, name) or countCrownLeaves(survey, name) < 4:
-    return
+  if not ground.observed: return RootedTreeInspection(problem: "tree survey is unavailable")
+  if not ground.rooted: return RootedTreeInspection(problem: "trunk is not rooted in soil")
+  if ground.foreignLogs or ground.construction:
+    return RootedTreeInspection(problem: "trunk adjoins built or foreign blocks")
+  for cell in footprint.cells:
+    if survey.blocks.getOrDefault((cell.x, cell.y + 1, cell.z)) != name:
+      return RootedTreeInspection(problem: "trunk is too short")
+  if requireTallSeed and survey.blocks.getOrDefault((base.x, base.y + 2, base.z)) != name:
+    return RootedTreeInspection(problem: "trunk is too short")
+  if not tree.observeCrown(survey, name):
+    return RootedTreeInspection(problem: "the top of a trunk column is outside the surveyed blocks")
   let crown = tree.profileCrown()
-  if crown.height < 3: return
-  for column in crown.cells:
-    if column.top < column.y + 1: return
-  some(RootedTree(x: base.x, y: base.y, z: base.z, species: species,
+  if crown.height < 3: return RootedTreeInspection(problem: "trunk is too short")
+  if countCrownLeaves(survey, name) < 4: return RootedTreeInspection(problem: "no living canopy")
+  result.tree = some(RootedTree(x: base.x, y: base.y, z: base.z, species: species,
     cells: crown.cells, top: crown.top, height: crown.height, logCount: crown.logCount))

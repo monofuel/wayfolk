@@ -26,6 +26,11 @@ proc luaTreeGround(L: PState): cint {.cdecl.} =
   L.pushRecord(tree.rootedGround(survey))
   1
 
+proc luaInspectRootedTree(L: PState): cint {.cdecl.} =
+  L.pushRecord(inspectRootedTree(L.cellAt(1), L.readBox(2, 3), L.toBool(4)))
+  1
+
 proc registerTreeGround*(L: PState) =
   L.register("nativeTreeGroundBounds", luaTreeGroundBounds)
   L.register("nativeTreeGround", luaTreeGround)
+  L.register("nativeInspectRootedTree", luaInspectRootedTree)

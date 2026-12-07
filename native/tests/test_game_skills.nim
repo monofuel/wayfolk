@@ -258,6 +258,24 @@ observed['8,67,8']='spruce_log'
 observed['8,64,8']=nil
 local remaining=nativeRemainingTrunk(selected,{8,64,8,9,69,9},observed,'spruce_log')
 assert(#remaining==13 and remaining[1].y==64 and remaining[13].y==68)
+do
+  local seed={x=2,y=66,z=2}
+  local bounds={0,63,0,4,71,4}
+  local survey={['2,63,2']='grass_block',['1,67,2']='oak_leaves',['3,67,2']='oak_leaves',
+    ['2,67,1']='oak_leaves',['2,67,3']='oak_leaves'}
+  for y=64,67 do survey['2,'..y..',2']='oak_log' end
+  local natural=nativeInspectRootedTree(seed,bounds,survey,true).tree
+  local site=nativeSiteClearanceTree(seed,bounds,survey)
+  assert(natural and site and natural.y==64 and site.y==64 and natural.logCount==4 and site.logCount==4)
+  local clipped=nativeInspectRootedTree(seed,{0,63,0,4,67,4},survey,true)
+  assert(not clipped.tree and clipped.problem:find('outside',1,true))
+  survey['2,63,2']='stone'
+  assert(nativeInspectRootedTree(seed,bounds,survey,true).problem=='trunk is not rooted in soil')
+  assert(not nativeSiteClearanceTree(seed,bounds,survey))
+  survey['2,63,2']='grass_block'
+  survey['2,67,3']=nil
+  assert(nativeInspectRootedTree(seed,bounds,survey,true).problem=='no living canopy')
+end
 local dues = nativePlantingWork({
   {state='owed',species='oak'},
   {state='blocked',species='spruce',retryAt=4000,reason='stump is occupied'},

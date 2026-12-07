@@ -3608,39 +3608,25 @@ forestry.need=nativePlantingNeed
 function forestry.inspect(x, y, z, pass)
   local site = Site.new()
   if not site:scan(x - 3, y - 3, z - 3, x + 4, y + 12, z + 4) then return nil, "tree survey is unavailable" end
-  local name = site:get(x, y, z)
-  local species = nativeTreeSpecies(name)
-  if not species then return nil, "not an unstripped log" end
-  while y > site.bounds[2] + 1 and site:get(x, y - 1, z) == name do y = y - 1 end
-  if site:get(x, y - 1, z) == name then return nil, "trunk base is out of view" end
-  local cells,why=treeHarvest.roots(x,y,z,name,function(cx,cy,cz) return site:get(cx,cy,cz) or "air" end)
-  if not cells then return nil,why end
-  local tree={x=x,y=y,z=z,cells=cells}
-  local ground=nativeTreeGround(tree,site.bounds,site.cells)
-  if not ground.observed then return nil, "tree survey is unavailable" end
-  if not ground.rooted then return nil, "trunk is not rooted in soil" end
-  if ground.foreignLogs or ground.construction then return nil, "trunk adjoins built or foreign blocks" end
-  if not nativePlantingHistoryRoom(forestry.records(),cells,pass,forestry.maxRecords) then
+  local observed=nativeInspectRootedTree({x=x,y=y,z=z},site.bounds,site.cells,true)
+  local tree=observed.tree
+  if not tree then return nil,observed.problem end
+  if not nativePlantingHistoryRoom(forestry.records(),tree.cells,pass,forestry.maxRecords) then
     return nil,"settle existing replant debt before cutting more trees"
   end
-  for _, c in ipairs(cells) do
+  for _, c in ipairs(tree.cells) do
     coroutine.yield()
-    if site:get(c.x, y + 1, c.z) ~= name then return nil, "trunk is too short" end
     if protectedCell(c.x, c.z) then return nil, "tree is inside a protected building, road, farm or crop buffer" end
     for _, r in ipairs(forestry.records()) do
       local at = r.state == "replaced" and r.to or r
       if pass and r.pass == pass and (r.state == "planted" or r.state == "replaced") and
-          at.x == c.x and at.y == y and at.z == c.z then
+          at.x == c.x and at.y == tree.y and at.z == c.z then
         return nil, "tree grew from a sapling planted on this pass", true
       end
     end
   end
-  if site:get(x, y + 2, z) ~= name then return nil, "trunk is too short" end
-  local profile = nativeTreeProfile(tree,site.bounds,site.cells,name)
-  if not profile then return nil, "the top of a trunk column is outside the surveyed blocks" end
   coroutine.yield()
-  if profile.leafCount < 4 then return nil, "no living canopy" end
-  return {x=x,y=y,z=z,species=species,cells=profile.cells,height=profile.height,top=profile.top,logCount=profile.logCount}
+  return tree
 end
 
 local function occupiedByPlayer(cell)
