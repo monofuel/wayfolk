@@ -30,6 +30,10 @@ type
     water*: CaneCell
     roots*: seq[CaneCell]
 
+  CaneShoreProbe* = object
+    `block`*: string
+    radius*, limit*: int
+
   CanePlantPlan* = object
     cells*: seq[CaneCell]
     water*: Option[CaneCell]
@@ -87,6 +91,17 @@ proc caneNeighbors*(root: CaneCell): array[4, CaneCell] =
   ## Sugar cane uses the horizontally adjacent blocks at its root level.
   for index, (dx, dz) in [(1, 0), (0, 1), (0, -1), (-1, 0)]:
     result[index] = CaneCell(x: root.x + dx, y: root.y, z: root.z + dz)
+
+proc caneShoreProbes*(): seq[CaneShoreProbe] =
+  ## Discover suitable shore material from the actual loaded area, nearest observations first.
+  @[CaneShoreProbe(`block`: "water", radius: 0, limit: 64),
+    CaneShoreProbe(`block`: "frosted_ice", radius: 0, limit: 64)]
+
+proc caneShoreBlocker*(observed, complete: bool): string =
+  ## Distinguish an unavailable observation from a shore whose surveyed roots were insufficient.
+  if not observed: return "cannot survey loaded water or frosted ice"
+  if not complete: return "I couldn't find enough room along the water I could check"
+  "cannot find enough plantable root cells beside observed water"
 
 proc caneShores*(water, frostedIce: openArray[CaneCell]): seq[CaneShore] =
   ## Survey each possible root once, retaining the actual observed adjacent water or ice.

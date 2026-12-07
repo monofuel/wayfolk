@@ -1,12 +1,16 @@
 local function planSugarCane(wanted)
   local existing=memory.get("sugar_cane_patch")
   if existing and not wanted then return existing end
-  local water=findBlockBatch("water",24,64)
-  local ice=findBlockBatch("frosted_ice",24,64)
-  if not water or not ice then return nil,"cannot survey nearby water or frosted ice" end
+  local seen={}
+  local complete=true
+  for _,probe in ipairs(nativeCaneShoreProbes()) do
+    local rows,finished=findBlockBatch(probe.block,probe.radius,probe.limit)
+    seen[probe.block]=rows
+    complete=complete and finished==true
+  end
   local occupied=settlement.roadOccupied(settlement.get())
   local plan
-  for _,shore in ipairs(nativeCaneShores(water,ice)) do
+  for _,shore in ipairs(nativeCaneShores(seen.water or {},seen.frosted_ice or {})) do
     local observations={}
     for _,cell in ipairs(shore.roots) do
       local x,y,z=cell.x,cell.y,cell.z
@@ -19,7 +23,7 @@ local function planSugarCane(wanted)
     plan,enough=nativeAddCaneShore(plan,shore.water,observations,wanted)
     if enough then return plan end
   end
-  return nil,"cannot find enough plantable root cells beside observed water"
+  return nil,nativeCaneShoreBlocker(next(seen)~=nil,complete)
 end
 
 local function confirmCaneRoot(cell,persist)

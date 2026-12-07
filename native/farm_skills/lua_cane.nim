@@ -23,6 +23,16 @@ proc luaCaneShores(L: PState): cint {.cdecl.} =
   L.pushRecord(caneShores(L.caneCells(1), L.caneCells(2)))
   1
 
+proc luaCaneShoreProbes(L: PState): cint {.cdecl.} =
+  ## Supply the game's existing loaded water and ice observation requests.
+  L.pushRecord(caneShoreProbes())
+  1
+
+proc luaCaneShoreBlocker(L: PState): cint {.cdecl.} =
+  ## Explain an unfinished discovery without an unsupported absence claim.
+  L.pushstring(caneShoreBlocker(L.toBool(1), L.toBool(2)))
+  1
+
 proc caneRootObservations(L: PState, arg: cint): seq[CaneObservation] =
   var index = 1
   while L.geti(arg, index) == TTABLE:
@@ -149,6 +159,8 @@ proc luaCaneBalance(L: PState): cint {.cdecl.} =
 
 proc registerCane*(L: PState) =
   L.register("nativeCaneShores", luaCaneShores)
+  L.register("nativeCaneShoreProbes", luaCaneShoreProbes)
+  L.register("nativeCaneShoreBlocker", luaCaneShoreBlocker)
   L.register("nativeCaneNeighbors", luaCaneNeighbors)
   L.register("nativeAddCaneShore", luaAddCaneShore)
   L.register("nativeCanePlannedCount", luaCanePlannedCount)

@@ -1,4 +1,12 @@
 do
+  local probes=nativeCaneShoreProbes()
+  assert(#probes==2 and probes[1].block=='water' and probes[2].block=='frosted_ice')
+  assert(probes[1].radius==0 and probes[2].radius==0)
+  assert(nativeCaneShoreBlocker(true,false):find('water I could check'))
+  assert(nativeCaneShoreBlocker(false,false):find('cannot survey loaded'))
+end
+
+do
   local water={x=10,y=63,z=0}
   local protected={x=9,y=64,z=0,supported=true,protected=true}
   local plan,enough=nativeAddCaneShore(nil,water,{protected},2)

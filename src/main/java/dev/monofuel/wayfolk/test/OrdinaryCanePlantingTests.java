@@ -24,25 +24,30 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class OrdinaryCanePlantingTests {
     @GameTest(template = "empty64x16", timeoutTicks = 6000)
     public static void plantsTwoFromLoadedUnlabeledStock(GameTestHelper h) {
-        exercisePlanting(h, false);
+        exercisePlanting(h, false, false);
     }
 
     @GameTest(templateNamespace = "wayfolk_cane_support_change", template = "empty64x16", timeoutTicks = 6000)
     public static void losingWaterKeepsTheOriginalCaneRequestAndReportsTheCause(GameTestHelper h) {
-        exercisePlanting(h, true);
+        exercisePlanting(h, true, false);
     }
 
-    private static void exercisePlanting(GameTestHelper h, boolean removeWater) {
-        boolean realModel = !removeWater && "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
+    @GameTest(templateNamespace = "wayfolk_loaded_cane_shore", template = "empty64x16", timeoutTicks = 6000)
+    public static void plantsTheOriginalTwoAtAGenuinelyLoadedFarShore(GameTestHelper h) {
+        exercisePlanting(h, false, true);
+    }
+
+    private static void exercisePlanting(GameTestHelper h, boolean removeWater, boolean farWater) {
+        boolean realModel = !removeWater && !farWater && "1".equals(System.getenv("WAYFOLK_TEST_REAL_CANE"));
         boolean swapCane = !realModel && !removeWater;
         if (realModel) h.onEachTick(() -> java.util.concurrent.locks.LockSupport.parkNanos(50_000_000L));
         WayfolkTests.floor(h);
-        for (int x = 16; x <= 34; x++) for (int z = 3; z <= 9; z++) {
+        for (int x = 16; x <= (farWater ? 49 : 34); x++) for (int z = 3; z <= 9; z++) {
             h.setBlock(x, 0, z, Blocks.STONE);
             h.setBlock(x, 9, z, Blocks.BEDROCK);
             for (int y = 1; y <= 8; y++) h.setBlock(x, y, z, Blocks.AIR);
         }
-        var water = new BlockPos(9, 0, 6);
+        var water = new BlockPos(farWater ? 40 : 9, 0, 6);
         h.setBlock(water.below(), Blocks.STONE);
         h.setBlock(water, Blocks.WATER);
         h.setBlock(water.east().below(), Blocks.STONE);
