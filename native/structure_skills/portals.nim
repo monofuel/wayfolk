@@ -110,6 +110,22 @@ proc constructionOpening(bottom: TerrainCell): PortalFrame =
   ## New structures keep the original X-axis orientation and bottom-left origin.
   PortalFrame(x: bottom.x + 1, y: bottom.y + 1, z: bottom.z, axis: "x")
 
+proc portalTargetCell*(point: PortalPose): TerrainCell =
+  ## Match the same world block when the request names a fractional position.
+  (floor(point.x).int, floor(point.y).int, floor(point.z).int)
+
+proc portalTargetMatches*(frame: PortalFrame, point: TerrainCell): bool =
+  ## Include the aperture and its adjacent frame on the same plane.
+  let (x, y, z) = point
+  if y notin frame.y - 1..frame.y + 3: return false
+  if frame.axis == "x": z == frame.z and x in frame.x - 1..frame.x + 2
+  else: x == frame.x and z in frame.z - 1..frame.z + 2
+
+proc portalDiscoveryBounds*(target: TerrainCell): PortalFootprint =
+  ## A two-by-three opening and its frame fit on either axis within these offsets.
+  let (x, y, z) = target
+  PortalFootprint(x0: x - 3, x1: x + 3, y0: y - 4, y1: y + 4, z0: z - 3, z1: z + 3)
+
 proc portalConstruction*(bottom: TerrainCell): PortalConstruction =
   ## Derive the confirmed frame, exact survey, approach, and ignition ray together.
   let frame = bottom.constructionOpening
@@ -227,6 +243,17 @@ proc portalFrameIssue*(frame: PortalFrame, observed: Table[TerrainCell, string])
     for v in 0..2:
       if observed.getOrDefault(frame.portalPoint(u, v)) != "obsidian":
         return "the observed portal side changed"
+
+proc exactObservedPortal*(target: TerrainCell, observed: Table[TerrainCell, string]): PortalArrival =
+  ## Require a complete lit frame matching the requested block, on either real axis.
+  for cell, blockName in observed:
+    if blockName != "nether_portal": continue
+    for axis in ["x", "z"]:
+      let frame = PortalFrame(x: cell.x, y: cell.y, z: cell.z, axis: axis)
+      if not frame.portalTargetMatches(target) or frame.portalFrameIssue(observed) != "": continue
+      if result.frame.isSome:
+        return PortalArrival(reason: "two lit portals share the requested frame block; specify an opening")
+      result.frame = some(frame)
 
 proc arrivalPortal*(cells: openArray[TerrainCell]): PortalArrival =
   ## Describe only a single, fully observed opening with six distinct cells.

@@ -239,6 +239,16 @@ proc luaPortalFrameIssue(L: PState): cint {.cdecl.} =
   else: L.pushstring(issue)
   1
 
+proc luaPortalDiscoveryBounds(L: PState): cint {.cdecl.} =
+  L.pushRecord(portalDiscoveryBounds(L.portalPose(1).portalTargetCell))
+  1
+
+proc luaExactObservedPortal(L: PState): cint {.cdecl.} =
+  let observation = exactObservedPortal(L.portalPose(1).portalTargetCell, L.readSparseCells(2))
+  L.pushRecord(observation.frame)
+  if observation.reason == "": L.pushnil() else: L.pushstring(observation.reason)
+  2
+
 proc luaArrivalPortal(L: PState): cint {.cdecl.} =
   ## Recognize the observable arrival shape without choosing a hidden destination.
   var
@@ -356,6 +366,8 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalIgnitionSlot", luaPortalIgnitionSlot)
   L.register("nativeInsidePortal", luaInsidePortal)
   L.register("nativePortalFrameIssue", luaPortalFrameIssue)
+  L.register("nativePortalDiscoveryBounds", luaPortalDiscoveryBounds)
+  L.register("nativeExactObservedPortal", luaExactObservedPortal)
   L.register("nativeArrivalPortal", luaArrivalPortal)
   L.register("nativePortalExits", luaPortalExits)
   L.register("nativePortalTripAdvance", luaPortalTripAdvance)

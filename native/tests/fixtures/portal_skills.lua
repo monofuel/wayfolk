@@ -33,6 +33,20 @@ do
   assert(nativeCheckPortalConstruction(plan,seen).issue:find('opening changed'))
   for x=2,3 do for y=65,67 do seen[x..','..y..',1']='nether_portal' end end
   assert(nativeCheckPortalConstruction(plan,seen).lit)
+  local discovered=nativeExactObservedPortal({x=1.5,y=64,z=1.3},seen)
+  assert(discovered and discovered.axis=='x' and discovered.x==2 and discovered.y==65)
+  assert(not nativeExactObservedPortal({x=1,y=64,z=2},seen))
+  local rotated={}
+  for z=-4,-1 do for y=64,68 do
+    rotated['9,'..y..','..z]=(z==-4 or z==-1 or y==64 or y==68) and 'obsidian' or 'nether_portal'
+  end end
+  local target={x=9,y=64,z=-3.2}
+  local scan=nativePortalDiscoveryBounds(target)
+  assert(scan.z0==-7 and scan.y0==60 and scan.x1==12)
+  local east=nativeExactObservedPortal(target,rotated)
+  assert(east and east.axis=='z' and east.z==-3 and east.y==65)
+  rotated['9,64,-3']=nil
+  assert(not nativeExactObservedPortal(target,rotated))
   assert(nativeInsidePortal({x=9,y=70,z=3,axis='z'},9,72,4))
   assert(not nativeInsidePortal({x=9,y=70,z=3,axis='z'},10,72,3))
   local aperture={x=2,y=65,z=1,axis='x'}

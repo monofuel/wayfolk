@@ -1,7 +1,7 @@
 ## Record a short Nether visit only after its observed Minecraft actions finish.
 
 import
-  std/[math, options],
+  std/options,
   ./portals
 
 const
@@ -48,11 +48,8 @@ proc reusablePortalEntry*(frame: PortalFrame, actor: PortalPose, completed, lit:
   ## An explicitly requested existing frame is eligible before any attempt to build another.
   if not completed or not lit: return false
   if requested.isSome:
-    let
-      point = requested.get()
-      bounds = portalConstruction((frame.x, frame.y, frame.z)).bounds
-    return floor(point.x).int in bounds.x0..bounds.x1 and floor(point.y).int in bounds.y0..bounds.y1 and
-      floor(point.z).int in bounds.z0..bounds.z1
+    let opening = portalConstruction((frame.x, frame.y, frame.z)).opening
+    return opening.portalTargetMatches(requested.get().portalTargetCell)
   let dx = frame.x.float64 - actor.x
   let dz = frame.z.float64 - actor.z
   dx * dx + dz * dz <= 48.0 * 48.0 and abs(frame.y.float64 - actor.y) <= 12.0

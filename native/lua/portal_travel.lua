@@ -73,7 +73,7 @@ local function tripFrame()
   if not cells then return nil,why or 'the arrival portal observation is unavailable' end
   return nativeArrivalPortal(cells)
 end
-local function tripExit(f)
+local function portalStanding(f)
   local site=Site.new()
   if not site:scan(f.x-2,f.y-2,f.z-2,f.x+3,f.y+2,f.z+3) then return false,'the portal exit terrain is unavailable' end
   local deadline=tick+600
@@ -120,6 +120,20 @@ local function advanceTrip(r,dim)
 end
 local function findTripEntry(r)
   local t=r.trip
+  if t.entry then return r end
+  if r.exact and r.target then
+    local bounds=nativePortalDiscoveryBounds(r.target)
+    local site=Site.new()
+    if site:scan(bounds.x0,bounds.y0,bounds.z0,bounds.x1,bounds.y1,bounds.z1) then
+      local opening,why=nativeExactObservedPortal(r.target,site.cells)
+      if why then return nil,why end
+      if opening then
+        t.entry=opening
+        portal.save(r)
+        return r
+      end
+    end
+  end
   -- Reuse a completed portal from this bot's actual records without
   -- taking its material receipt or editing its frame.
   for _,old in ipairs(memory.get('requests') or {}) do
@@ -166,10 +180,7 @@ function goalSkills.visitPortal(r)
       r,t=next,next.trip
       return true
     end,
-    approachEntry=function()
-      local f=t.entry
-      return goTo(f.x+.5,f.z-1.5,.15,600,nil,f.y-1),'the recorded portal approach is not reachable'
-    end,
+    approachEntry=function() return portalStanding(t.entry) end,
     crossOutbound=function() return cross(t.entry,'minecraft:overworld','minecraft:the_nether') end,
     observeArrival=function()
       t.arrival,why=tripFrame()
@@ -177,7 +188,7 @@ function goalSkills.visitPortal(r)
       portal.save(r)
       return true
     end,
-    exitArrival=function() return tripExit(t.arrival) end,
+    exitArrival=function() return portalStanding(t.arrival) end,
     beginOutsideWait=advance,
     waitOutside=function()
       -- Count only confirmed time spent outside the frame in the correct dimension.
@@ -192,7 +203,7 @@ function goalSkills.visitPortal(r)
       return true
     end,
     crossReturn=function() return cross(t.arrival,'minecraft:the_nether','minecraft:overworld') end,
-    exitEntry=function() return tripExit(t.entry) end,
+    exitEntry=function() return portalStanding(t.entry) end,
     reachDeparture=function()
       return goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) and nativePortalReached(me,t.home,.35,.3),
         'the final supported route back to the recorded departure is blocked'
