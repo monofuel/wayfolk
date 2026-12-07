@@ -35,6 +35,18 @@ public final class RoadLightingQueueTests {
         lightCompletedRoad(h, Supplies.FENCE);
     }
 
+    @GameTest(templateNamespace = "wayfolk_road_post_action", template = "empty16", timeoutTicks = 6000,
+        batch = "road_torch_action_slot")
+    public static void postDoesNotUseANamedTorchSwappedAfterTheFinalObservation(GameTestHelper h) {
+        lightCompletedRoad(h, Supplies.TORCH, false, true);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_post_action", template = "empty16", timeoutTicks = 6000,
+        batch = "road_fence_action_slot")
+    public static void postDoesNotUseANamedFenceSwappedAfterTheFinalObservation(GameTestHelper h) {
+        lightCompletedRoad(h, Supplies.FENCE, false, true);
+    }
+
     private static void lightCompletedRoad(GameTestHelper h, Supplies supplies) {
         lightCompletedRoad(h, supplies, false);
     }
@@ -44,6 +56,50 @@ public final class RoadLightingQueueTests {
     }
 
     private static void lightCompletedRoad(GameTestHelper h, Supplies supplies, boolean higherLevel) {
+        lightCompletedRoad(h, supplies, higherLevel, false);
+    }
+
+    static String swapAtClick(String item) {
+        return """
+            local placedItem='%s'
+            local active
+            local function swap(slot)
+              if memory.get('fixture_slot') then return false end
+              memory.set('fixture_slot',slot)
+              while not memory.get('fixture_swapped') do coroutine.yield() end
+              return true
+            end
+            local function finish(ok)
+              memory.set('fixture_result',ok and 'placed' or 'refused')
+              while not memory.get('fixture_restored') do coroutine.yield() end
+            end
+            local actualPlace=placeAt
+            placeAt=function(site,x,y,z,pattern,options)
+              active=pattern=='^'..placedItem..'$' and options and {x=x,y=y,z=z,slot=options.slot} or nil
+              local ok,why=actualPlace(site,x,y,z,pattern,options)
+              active=nil
+              return ok,why
+            end
+            local actualUse=use
+            use=function()
+              local current=active
+              if not current or not swap(current.slot) then return actualUse() end
+              actualUse()
+              coroutine.yield()
+              local seen=inspectBlock(current.x,current.y,current.z)
+              finish(seen and seen.block==placedItem)
+            end
+            local actualInteract=interactBlock
+            interactBlock=function(action,x,y,z,args)
+              local late=active and action=='placeOrdinaryBlock' and args.placement.item==placedItem and swap(args.placement.slot)
+              local result,why=actualInteract(action,x,y,z,args)
+              if late then finish(result~=nil) end
+              return result,why
+            end
+            """.formatted(item);
+    }
+
+    private static void lightCompletedRoad(GameTestHelper h, Supplies supplies, boolean higherLevel, boolean atClick) {
         boolean protectedTorches = supplies == Supplies.TORCH;
         boolean protectedFences = supplies == Supplies.FENCE;
         boolean protectedStock = supplies != Supplies.ORDINARY;
@@ -53,7 +109,10 @@ public final class RoadLightingQueueTests {
         var server = h.getLevel().getServer();
         server.setDifficulty(Difficulty.PEACEFUL, true);
         h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
-        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++) {
+            h.setBlock(x, 0, z, Blocks.STONE);
+            if (atClick) for (int y = 1; y <= 3; y++) h.setBlock(x, y, z, Blocks.AIR);
+        }
         for (int x = 4; x <= 11; x++) for (int z = 5; z <= 6; z++) h.setBlock(x, 0, z, Blocks.OAK_SLAB);
         h.setBlock(8, 0, 4, Blocks.OAK_SLAB);
         var wood = new BlockPos(1, 1, 2);
@@ -98,7 +157,7 @@ public final class RoadLightingQueueTests {
             h.setBlock(higherPost, Blocks.OAK_FENCE);
             h.setBlock(higherPost.above(), Blocks.TORCH);
         }
-        String changedSlot = protectedStock ? """
+        String changedSlot = atClick ? swapAtClick(guardedName) : protectedStock ? """
             local place=placeAt
             placeAt=function(site,x,y,z,pattern,options)
               if pattern=='^%s$' and options and options.slot and not memory.get('fixture_slot') then
@@ -112,7 +171,7 @@ public final class RoadLightingQueueTests {
               return place(site,x,y,z,pattern,options)
             end
             """.formatted(guardedName) : "";
-        String choose = higherLevel ? "assert(settlement.pendingLighting()=='boardwalk'); local choice='road_lights'" : """
+        String choose = higherLevel || atClick ? "assert(settlement.pendingLighting()=='boardwalk'); local choice='road_lights'" : """
             local _,choice=observeBaseWork()
             assert(choice=='road_lights','completed boardwalk lighting omitted while another road is unfinished')
             """;
@@ -148,7 +207,7 @@ public final class RoadLightingQueueTests {
         namedCarried.setHoverName(Component.literal("Personal lighting material"));
         if (protectedStock) {
             bot.getInventory().setItem(namedSlot, namedCarried.copy());
-            bot.getInventory().setItem(10, new ItemStack(guardedItem, protectedFences ? 2 : 6));
+            bot.getInventory().setItem(10, new ItemStack(guardedItem, protectedFences ? (atClick ? 4 : 2) : 6));
         }
         if (protectedFences) {
             bot.getInventory().setItem(6, keptSticks.copy());
@@ -211,8 +270,10 @@ public final class RoadLightingQueueTests {
             }
             if (protectedStock) {
                 var items = bot.getInventory();
-                h.assertTrue(items.items.stream().anyMatch(stack -> ItemStack.matches(stack, namedCarried)),
-                    "road lighting used a carried named " + guardedName);
+                if (items.items.stream().noneMatch(stack -> ItemStack.matches(stack, namedCarried))) {
+                    WayfolkTests.despawn(h, name);
+                    h.fail("road lighting physically spent a carried named " + guardedName);
+                }
                 var stocked = protectedFences ? woodStock.getItem(2) : stoneStock.getItem(0);
                 h.assertTrue(ItemStack.matches(stocked, namedStored), "road lighting withdrew named shared stock");
                 if (selected[0] < 0) {
@@ -267,7 +328,7 @@ public final class RoadLightingQueueTests {
                     && !(x >= 8 && x <= 11 && z == 4), "a post obstructed a current or planned lane");
                 posts++;
             }
-            h.assertTrue(posts >= 2 && WayfolkTests.count(name, Items.OAK_FENCE) + posts == (protectedFences ? 8 : 6)
+            h.assertTrue(posts >= 2 && WayfolkTests.count(name, Items.OAK_FENCE) + posts == (protectedFences && !atClick ? 8 : 6)
                 && WayfolkTests.count(name, Items.TORCH) + WayfolkTests.stored(h, stone, Items.TORCH) + posts
                     == (protectedTorches ? 21 : 40),
                 "post and torch materials did not reconcile");
@@ -280,7 +341,11 @@ public final class RoadLightingQueueTests {
             }
             if (protectedStock) {
                 h.assertTrue(slotRestored[0] && posts == 2, "the changed slot refusal and two posts were not observed");
-                if (protectedFences) {
+                if (protectedFences && atClick) {
+                    h.assertTrue(woodStock.getItem(1).getCount() == 4 && woodStock.getItem(3).getCount() == 1
+                        && woodStock.getItem(4).getCount() == 2 && ItemStack.matches(woodStock.getItem(2), namedStored)
+                        && ItemStack.matches(woodStock.getItem(5), keptPlanks), "the action-time test spent unrelated storage stock");
+                } else if (protectedFences) {
                     h.assertTrue(woodStock.getItem(1).isEmpty() && woodStock.getItem(3).isEmpty() && woodStock.getItem(4).isEmpty()
                         && ItemStack.matches(woodStock.getItem(2), namedStored) && ItemStack.matches(woodStock.getItem(5), keptPlanks)
                         && woodStock.getItem(0).getCount() == 64 && WayfolkTests.count(name, Items.STICK) == 4

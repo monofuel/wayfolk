@@ -578,14 +578,16 @@ end
 
 function placeFurniture(site, x, y, z, pattern, feetY, allowed, options)
   feetY = feetY or y
+  local ownsIntent=options and options.ownsIntent
   for _, spot in ipairs(nativeSideAccessStances(site.cells,{x=x,y=feetY,z=z},me,"furniture")) do
     local sx, sz = spot.x, spot.z
     if (not allowed or allowed(sx, sz)) and
         goTo(sx + 0.5, sz + 0.5, 0.2, 400) and goTo(sx + 0.5, sz + 0.5, 0.2, 100, feetY) then
-      jobs.intent({kind = "furniture placement", x = x, y = y, z = z})
-      local placed = placeAt(site, x, y, z, pattern, options)
-      jobs.intent(nil)
+      if not ownsIntent then jobs.intent({kind="furniture placement",x=x,y=y,z=z}) end
+      local placed,why=placeAt(site,x,y,z,pattern,options)
+      if not ownsIntent then jobs.intent(nil) end
       if placed then return true end
+      if ownsIntent and options.pending then return false,why end
     end
   end
   return false
@@ -2313,30 +2315,59 @@ end
 settlement.roadOccupied=roadOccupied
 settlement.roadProtected=roadProtected
 
--- Walking and aiming can yield after selecting a post component. Check its actual
--- slot and the retained floor again at the existing placement boundary.
-local function placeRoadPostItem(site,x,y,z,item,feetY,allowed)
-  local slot,reason=goalSkills.plainSlot(item)
-  if not slot then return false,reason end
-  local function verify(selected)
-    local available,why=storage.workshopAvailable(item)
-    if not available or available<1 then
-      reason=why or "need ordinary unreserved supplies for the road post"
-      return false
-    end
-    for _,stack in ipairs(inventory) do
-      if stack.slot==selected and me.slot==selected and stack.item==item then
-        local meta=tools.carried(stack)
-        if meta and meta.custom==false then return true end
-        break
-      end
-    end
-    reason="the selected ordinary road-post item changed"
-    return false
+local function observeRoadPost(pending)
+  local seen,why=inspectBlock(pending.x,pending.y,pending.z)
+  if not seen then return "wpUnknown",why end
+  local carried=tools.observe() and crafting.plainCount(pending.item)
+  return nativeRoadPostReceipt(pending,seen,carried)
+end
+
+function settlement.recoverRoadPost(record)
+  local pending=record.pending
+  local value=settlement.get()
+  local road=value.roads[(record.plan or {}).road]
+  local post=(value.streetlights or {})[pending.post]
+  local base=post and (pending.relocation and post.relocation or not pending.relocation and post)
+  local target=base and nativeRoadPostTarget(base,post.fence,pending.item)
+  if not road or not target or not nativeSameStorageCell(target,pending) then
+    return false,"the pending component no longer matches the recorded road post"
   end
-  local placed=placeFurniture(site,x,y,z,"^"..item.."$",feetY,allowed,{slot=slot,crouch=item~="torch",verify=verify})
-  if placed then return true end
-  return false,reason
+  local receipt,why=observeRoadPost(pending)
+  if receipt=="wpUnknown" then return false,why or "the road post placement or its material debit is unconfirmed" end
+  jobs.intent(nil)
+  return true
+end
+
+local function placeRoadPostItem(site,post,index,relocation,item,allowed)
+  local base=relocation and post.relocation or post
+  local target=nativeRoadPostTarget(base,post.fence,item)
+  if not target then return false,"the recorded road-post target is unavailable" end
+  local function held() return storage.workshopReserve(item) end
+  local options,why=ordinaryFixtureOptions(item,held)
+  if not options then return false,why end
+  local perform=options.perform
+  local before
+  options.ownsIntent=true
+  options.crouch=item~="torch"
+  options.verify=function(slot)
+    before,why=goalSkills.stationInventory(item,held(),slot)
+    return before~=nil,why
+  end
+  options.perform=function(slot,replaces,x,y,z)
+    local pending={kind="road post placement",post=index,relocation=relocation,item=item,replaced=replaces,
+      before=before,x=x,y=y,z=z}
+    options.pending=true
+    jobs.intent(pending)
+    local result,failure=perform(slot,replaces,x,y,z)
+    local receipt,observed
+    if result or failure~="the ordinary block supply changed" then receipt,observed=observeRoadPost(pending) end
+    if receipt=="wpUnknown" then return nil,observed or failure or "the road post placement is unconfirmed" end
+    options.pending=false
+    jobs.intent(nil)
+    return receipt=="wpConfirmed",failure
+  end
+  local placed,failure=placeFurniture(site,target.x,target.y,target.z,"^"..item.."$",base.y,allowed,options)
+  return placed,failure or why
 end
 
 local function relocateRoadLights(road)
@@ -2380,7 +2411,7 @@ local function relocateRoadLights(road)
         if not ok then return false,reason end
         local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
         if not replaceableSite(site:get(next.x,next.y,next.z)) then return false,"cannot place the replacement torch post" end
-        ok,reason=placeRoadPostItem(site,next.x,next.y,next.z,p.fence,next.y,allowed)
+        ok,reason=placeRoadPostItem(site,p,index,true,p.fence,allowed)
         if not ok then return false,reason or "cannot place the replacement torch post" end
       end
       next.fencePlaced=true
@@ -2391,7 +2422,7 @@ local function relocateRoadLights(road)
         if not ok then return false,reason end
         local allowed=function(x,z) return not roadProtected(x,z) and not occupied[x..","..z] end
         if not replaceableSite(site:get(next.x,next.y+1,next.z)) then return false,"cannot light the replacement torch post" end
-        ok,reason=placeRoadPostItem(site,next.x,next.y+1,next.z,"torch",next.y,allowed)
+        ok,reason=placeRoadPostItem(site,p,index,true,"torch",allowed)
         if not ok then return false,reason or "cannot light the replacement torch post" end
       end
       local torch=inspectBlock(next.x,next.y+1,next.z)
@@ -3267,12 +3298,12 @@ function settlement.lightRoad(id)
     end
     if site:get(p.x,p.y,p.z)~=p.fence then
       if not replaceableSite(site:get(p.x,p.y,p.z)) then return false,"cannot place a roadside torch post" end
-      ok,reason=placeRoadPostItem(site,p.x,p.y,p.z,p.fence,p.y,allowed)
+      ok,reason=placeRoadPostItem(site,p,k,false,p.fence,allowed)
       if not ok then return false,reason or "cannot place a roadside torch post" end
     end
     if site:get(p.x,p.y+1,p.z)~="torch" then
       if not replaceableSite(site:get(p.x,p.y+1,p.z)) then return false,"cannot light a roadside torch post" end
-      ok,reason=placeRoadPostItem(site,p.x,p.y+1,p.z,"torch",p.y,allowed)
+      ok,reason=placeRoadPostItem(site,p,k,false,"torch",allowed)
       if not ok then return false,reason or "cannot light a roadside torch post" end
     end
     local seen=inspectBlock(p.x,p.y+1,p.z)

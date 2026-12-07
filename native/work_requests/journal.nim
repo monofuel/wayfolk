@@ -42,7 +42,7 @@ type
 
   JobRecoveryAction* = enum
     recoverTransfer, recoverScaffold, recoverTrade, recoverStorageExpansion, recoverRequestedChest,
-    recoverPasture, recoverPortal, recoverRoadHalfStep, recoverRoadFloor, recoverExcavationRefill,
+    recoverPasture, recoverPortal, recoverRoadHalfStep, recoverRoadFloor, recoverExcavationRefill, recoverRoadPost,
     recoveryPending, recoveryReady
 
   JobRecoveryRead* = object
@@ -149,7 +149,7 @@ proc jobConclusion*(ok, returnedFalse, durable: bool, id, kind: string, saved: J
 
 proc nextJobRecovery*(read: JobRecoveryRead, after: int): JobRecoveryStep =
   ## Resolve earlier effects first, then consider the pending edit from the refreshed checkpoint.
-  for action in recoverTransfer..recoverExcavationRefill:
+  for action in recoverTransfer..recoverRoadPost:
     if action.ord <= after: continue
     let needed = case action
       of recoverTransfer: read.transfer
@@ -163,6 +163,7 @@ proc nextJobRecovery*(read: JobRecoveryRead, after: int): JobRecoveryStep =
       of recoverRoadFloor: read.pendingKind in ["flattening road soil", "remove raised road", "restore lower road floor"] or
         (read.pendingKind == "replace road ground" and read.pendingOriginal != "")
       of recoverExcavationRefill: read.pendingKind == "restore excavated surface"
+      of recoverRoadPost: read.pendingKind == "road post placement"
       else: false
     if needed: return JobRecoveryStep(action: action, order: action.ord)
   JobRecoveryStep(action: (if read.pending: recoveryPending else: recoveryReady))

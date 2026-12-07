@@ -166,6 +166,22 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
   job.pending={kind='restore excavated surface'}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverExcavationRefill')
+  job.pending={kind='road post placement',x=1,y=3,z=4,item='torch'}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadPost')
+end
+
+do
+  local post={x=1,y=2,z=4}
+  assert(nativeRoadPostTarget(post,'oak_fence','torch').y==3)
+  assert(nativeRoadPostTarget(post,'oak_fence','oak_fence').y==2)
+  assert(nativeRoadPostTarget(post,'oak_fence','spruce_fence')==nil)
+  assert(nativeRoadPostTarget(nil,'oak_fence','torch')==nil)
+  local receipt={item='torch',replaced='snow',before=4}
+  assert(nativeRoadPostReceipt(receipt,{block='torch'},3)=='wpConfirmed')
+  assert(nativeRoadPostReceipt(receipt,{block='snow'},4)=='wpUnchanged')
+  assert(nativeRoadPostReceipt(receipt,{block='torch'},4)=='wpUnknown')
+  assert(nativeRoadPostReceipt(receipt,{block='air'},4)=='wpUnknown')
+  assert(nativeRoadPostReceipt(receipt,nil,nil)=='wpUnknown')
 end
 
 do

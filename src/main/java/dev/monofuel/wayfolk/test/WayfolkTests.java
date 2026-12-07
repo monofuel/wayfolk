@@ -66,7 +66,7 @@ public class WayfolkTests {
             + "function on_task_done(name, ok) done = ok end\n";
     }
 
-    private static String jobPolicy(String kind, String body) {
+    static String jobPolicy(String kind, String body) {
         return "jobs.register('" + kind + "', function(payload, progress)\n" + body + "\nend)\n"
             + "function update() if not memory.get('done') and not memory.get('failure') and not tasks.current() then jobs.start('" + kind + "') end tasks.step() end\n"
             + "function on_task_done(name, ok) memory.set('done', ok) end\n";
@@ -1732,47 +1732,7 @@ public class WayfolkTests {
 
     @GameTest(template = "empty16", timeoutTicks = 12000, batch = "wide_post")
     public static void widenRoadAndRelocateOwnedLightAcrossReload(GameTestHelper h) {
-        floor(h);
-        var slab=Blocks.OAK_SLAB.defaultBlockState().setValue(net.minecraft.world.level.block.SlabBlock.TYPE,net.minecraft.world.level.block.state.properties.SlabType.BOTTOM);
-        int[][] route={{4,5},{5,5},{6,5},{7,5},{7,6},{7,7}};
-        for(var p:route) h.setBlock(p[0],0,p[1],slab);
-        h.setBlock(4,0,6,slab); h.setBlock(6,0,6,slab);
-        for(int x=4;x<=8;x++) h.setBlock(x,1,4,Blocks.BRICKS);
-        h.setBlock(4,1,7,Blocks.BRICKS);
-        h.setBlock(4,2,7,Blocks.BRICKS); h.setBlock(4,2,6,Blocks.WALL_TORCH);
-        h.setBlock(5,1,6,Blocks.OAK_FENCE); h.setBlock(5,2,6,Blocks.TORCH);
-        BlockPos o=h.absolutePos(new BlockPos(0,0,0));
-        String body="if not memory.get('wide_fixture_ready') then memory.set('house',{x0="+o.getX()+",x1="+(o.getX()+2)+",z0="+(o.getZ()+4)+",z1="+(o.getZ()+6)+",floorY="+o.getY()+",wood='oak',door='east'}); local v=settlement.get(); v.buildings.workshop={id='workshop',purpose='workshop',state='existing',footprint={x0="+(o.getX()+7)+",x1="+(o.getX()+9)+",z0="+(o.getZ()+9)+",z1="+(o.getZ()+11)+"},entrance={x="+(o.getX()+7)+",y="+(o.getY()+1)+",z="+(o.getZ()+8)+"}}; v.buildings.north={footprint={x0="+(o.getX()+4)+",x1="+(o.getX()+8)+",z0="+(o.getZ()+3)+",z1="+(o.getZ()+4)+"}}; local nodes={};";
-        for(var p:route) body+="nodes[#nodes+1]='"+(o.getX()+p[0])+","+o.getY()+","+(o.getZ()+p[1])+",oak_slab';";
-        body+="v.streetlights={{x="+(o.getX()+5)+",y="+(o.getY()+1)+",z="+(o.getZ()+6)+",fence='oak_fence',state='complete'}}; v.roads.example={id='example',source=v.buildings.home.entrance,target=v.buildings.workshop.entrance,destination='workshop',route=table.concat(nodes,';'),block='oak_slab',surface='boardwalk',state='complete',progress=6,lit=true,lights={1}}; memory.set('settlement',v); memory.set('wide_fixture_ready',true); end; local ok,reason=settlement.buildRoad('workshop'); if not ok then memory.set('failure',reason) end; return ok";
-        String name=spawn(h,new BlockPos(3,1,5),jobPolicy("widen",body));
-        for(ItemStack item:new ItemStack[]{new ItemStack(Items.OAK_SLAB,32),new ItemStack(Items.OAK_FENCE),new ItemStack(Items.TORCH,5),new ItemStack(Items.STONE_AXE),new ItemStack(Items.STONE_PICKAXE),new ItemStack(Items.STONE_SHOVEL)}) Folks.get(name).getInventory().add(item);
-        boolean[] requested={false}; int before=dev.monofuel.wayfolk.ReloadCoordinator.generation();
-        h.succeedWhen(()->{
-            String failure=lua(name,"memory.get('failure')"); if(!failure.equals("nil")) h.fail(failure);
-            if(!requested[0] && "true".equals(lua(name,"local p=settlement.get().streetlights[1]; return p.relocation and p.relocation.fencePlaced or false"))) {
-                requested[0]=true; dev.monofuel.wayfolk.ReloadCoordinator.request("native");
-            }
-            h.assertTrue(requested[0] && reloaded(h,Folks.get(name),before),"post relocation reload pending");
-            h.assertTrue("true".equals(lua(name,"memory.get('done')")),"two-wide road unfinished");
-            h.assertTrue("true".equals(lua(name,"local v=settlement.get(); return v.roads.example.width==2 and v.roads.example.state=='complete' and v.streetlights[1].state=='complete' and v.streetlights[1].relocation==nil")),"widening or relocation receipt incomplete");
-            int tiles=0,posts=0;
-            for(int x=0;x<16;x++) for(int z=0;z<16;z++) {
-                if(h.getBlockState(new BlockPos(x,0,z)).is(Blocks.OAK_SLAB)) {
-                    tiles++; h.assertTrue(h.getBlockState(new BlockPos(x,1,z)).isAir(),"widened road has blocked headroom");
-                    h.assertTrue(h.getBlockState(new BlockPos(x,0,z)).getValue(net.minecraft.world.level.block.SlabBlock.TYPE)==net.minecraft.world.level.block.state.properties.SlabType.BOTTOM,"widening made a top slab");
-                }
-                if(h.getBlockState(new BlockPos(x,1,z)).is(Blocks.OAK_FENCE)) { posts++; h.assertBlockPresent(Blocks.TORCH,new BlockPos(x,2,z)); }
-            }
-            for(int x=4;x<=6;x++) for(int z:new int[]{5,6}) h.assertBlockPresent(Blocks.OAK_SLAB,new BlockPos(x,0,z));
-            h.assertTrue(tiles+count(name,Items.OAK_SLAB)==40,"widening duplicated or lost slabs");
-            h.assertTrue(posts==1 && count(name,Items.OAK_FENCE)==1 && count(name,Items.TORCH)==5,
-                "post relocation materials: posts="+posts+", fences="+count(name,Items.OAK_FENCE)+", torches="+count(name,Items.TORCH));
-            h.assertTrue(h.getBlockState(new BlockPos(5,1,6)).isAir(),"old post still blocks the road");
-            h.assertBlockPresent(Blocks.BRICKS,new BlockPos(4,1,7));
-            h.assertBlockPresent(Blocks.WALL_TORCH,new BlockPos(4,2,6));
-            despawn(h,name);
-        });
+        RoadPostRelocationTests.verify(h, false);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 10000, batch = "wide_farm")

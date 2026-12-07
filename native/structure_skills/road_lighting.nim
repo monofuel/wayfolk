@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  ../terrain_skills,
+  ../[crafting_skills, terrain_skills],
   ./[building, road_records, survey]
 
 type
@@ -29,6 +29,19 @@ type
 const
   LightStride = 6
   TorchLight = 14
+
+proc roadPostTarget*(base: RoadPost; fence, item: string): Option[RoadPost] =
+  ## Address the recorded fence cell or the standing torch immediately above it.
+  if fence == "": return
+  if item == fence: return some(base)
+  if item == "torch": return some(RoadPost(x: base.x, y: base.y + 1, z: base.z))
+
+proc roadPostReceipt*(item, replaced, observed: string; before, after: int): WorkstationPlacement =
+  ## Recognize the exact ordinary debit or the unchanged replaceable cell.
+  if replaced == "" or not replaced.replaceableSite: return wpUnknown
+  let blockName = if observed == replaced: "air" else: observed
+  if observed != replaced and observed != item: return wpUnknown
+  workstationPlacement(item, blockName, before, after)
 
 proc pendingLighting*(roads: openArray[LightingRoad]): Option[string] =
   ## A finished two-lane road can be lit while another road is under construction.

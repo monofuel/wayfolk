@@ -62,9 +62,29 @@ proc luaRoadLightNeeds(L: PState): cint {.cdecl.} =
   L.pushRecord(roadLightNeeds(observed))
   1
 
+proc luaRoadPostTarget(L: PState): cint {.cdecl.} =
+  ## Decode an actual saved post without inventing a location for a missing entry.
+  if L.kind(1) != TTABLE:
+    L.pushnil()
+    return 1
+  let (x, y, z) = (L.intField(1, "x"), L.intField(1, "y"), L.intField(1, "z"))
+  if x.isNone or y.isNone or z.isNone: L.pushnil()
+  else: L.pushRecord(roadPostTarget(RoadPost(x: x.get(), y: y.get(), z: z.get()), L.toString(2), L.toString(3)))
+  1
+
+proc luaRoadPostReceipt(L: PState): cint {.cdecl.} =
+  ## Apply the shared exact placement receipt to the retained roadside target.
+  let after = if L.kind(3) == TNUMBER: L.toInt(3).int else: -1
+  let observed = if L.kind(2) == TTABLE: L.textField(2, "block") else: ""
+  L.pushRecord(roadPostReceipt(L.textField(1, "item"), L.textField(1, "replaced"),
+    observed, L.intField(1, "before").get(-1), after))
+  1
+
 proc registerRoadLighting*(L: PState) =
   L.register("nativePendingLighting", luaPendingLighting)
   L.register("nativeRoadLightAnchors", luaRoadLightAnchors)
   L.register("nativeExistingLightPost", luaExistingLightPost)
   L.register("nativeRoadLightSites", luaRoadLightSites)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
+  L.register("nativeRoadPostTarget", luaRoadPostTarget)
+  L.register("nativeRoadPostReceipt", luaRoadPostReceipt)
