@@ -29,6 +29,15 @@ type
     origins*: Option[seq[TradeFundsSource]]
     issue*: string
 
+  CurrencyTransferPatch* = object
+    balance*: int
+    slotCount*: Option[int]
+    issue*: string
+
+  TradeFundingPatch* = object
+    slots*: Table[string, int]
+    recordOrigin*: bool
+
 proc samePayment(did: Option[TradeStack], expected: MerchantStack): bool =
   did.isSome and did.get().item == expected.item and did.get().count.int64 == expected.count
 
@@ -98,3 +107,30 @@ proc withdrawnCurrency*(current, before: Table[string, int], expected: int): Opt
       gained[slot] = added
       total += added
   if total == expected: some(gained) else: none(Table[string, int])
+
+proc confirmedCurrencyTransfer*(direction: string; saved, before, moved: int;
+    storedSlot, beforeSlot: Option[int]): CurrencyTransferPatch =
+  ## Use absolute confirmed quantities so re-reading one banked transfer cannot debit it twice.
+  if before < 0 or moved < 0: return CurrencyTransferPatch(issue: "the currency transfer quantity is unavailable")
+  case direction
+  of "withdraw":
+    let balance = before + moved
+    if saved in [before, balance]: return CurrencyTransferPatch(balance: balance)
+  of "deposit":
+    let balance = before - moved
+    if balance >= 0 and saved in [before, balance] and beforeSlot.isSome and storedSlot.isSome:
+      let remaining = beforeSlot.get() - moved
+      if remaining >= 0 and storedSlot.get() in [beforeSlot.get(), remaining]:
+        return CurrencyTransferPatch(balance: balance, slotCount: some(remaining))
+  else: discard
+  CurrencyTransferPatch(issue: "the confirmed transfer disagrees with the retained currency")
+
+proc confirmedTradeFunding*(stock, before, owned: Table[string, int]; moved, balance: int;
+    knownOrigins: bool): Option[TradeFundingPatch] =
+  ## Assign the new funds only to slots with the exact measured increase.
+  let gained = withdrawnCurrency(stock, before, moved)
+  if gained.isNone: return
+  var slots = owned
+  for slot, count in gained.get():
+    slots[slot] = slots.getOrDefault(slot) + count
+  some(TradeFundingPatch(slots: slots, recordOrigin: moved > 0 and (knownOrigins or balance == moved)))

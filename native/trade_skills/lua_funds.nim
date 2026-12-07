@@ -4,6 +4,7 @@ import
   std/[options, tables],
   ../[lua53, lua_fields, trade_skills],
   ../observations/queries,
+  ../tool_skills/lua_hotbar,
   ./receipts
 
 proc cell(L: PState, index: cint): BlockPosition =
@@ -73,7 +74,25 @@ proc luaConfirmTradeDebit(L: PState): cint {.cdecl.} =
   L.pushRecord(confirmedTradeDebit(state, debits, L.toInt(3).int))
   1
 
+proc luaConfirmCurrencyTransfer(L: PState): cint {.cdecl.} =
+  let storedSlot = if L.kind(5) == TNUMBER: some(L.toInt(5).int) else: none(int)
+  let beforeSlot = if L.kind(6) == TNUMBER: some(L.toInt(6).int) else: none(int)
+  L.pushRecord(confirmedCurrencyTransfer(L.toString(1), L.toInt(2).int, L.toInt(3).int, L.toInt(4).int,
+    storedSlot, beforeSlot))
+  1
+
+proc luaConfirmTradeFunding(L: PState): cint {.cdecl.} =
+  let stock = L.observedTools(false)
+  if stock.isNone or L.kind(2) != TTABLE or L.kind(3) != TTABLE:
+    L.pushnil()
+  else:
+    L.pushRecord(confirmedTradeFunding(currencySlots(stock.get()), L.readCounts(2), L.readCounts(3),
+      L.toInt(4).int, L.toInt(5).int, L.toBool(6)))
+  1
+
 proc registerTradeFunds*(L: PState) =
   L.register("nativeSpendTradeFunds", luaSpendTradeFunds)
   L.register("nativeConfirmTradeRefund", luaConfirmTradeRefund)
   L.register("nativeConfirmTradeDebit", luaConfirmTradeDebit)
+  L.register("nativeConfirmCurrencyTransfer", luaConfirmCurrencyTransfer)
+  L.register("nativeConfirmTradeFunding", luaConfirmTradeFunding)

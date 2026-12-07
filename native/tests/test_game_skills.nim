@@ -886,6 +886,15 @@ do
   assert(nativeConfirmTradeDebit(wallet,{{item='emerald',slot=2,count=3}},1).issue=='the currency source changed')
   local unowned=nativeConfirmTradeDebit({acquired=0},{{item='wheat',slot=5,count=8}},1)
   assert(unowned.issue=='' and unowned.paid.wheat==8 and unowned.funds==nil and unowned.origins==nil)
+  local refund=nativeConfirmCurrencyTransfer('deposit',3,3,2,3,3)
+  assert(refund.issue=='' and refund.balance==1 and refund.slotCount==1)
+  assert(nativeConfirmCurrencyTransfer('deposit',1,3,2,1,3).balance==1)
+  assert(nativeConfirmCurrencyTransfer('deposit',3,3,2,2,3).issue~='')
+  local observed={{item='emerald',slot=5,count=5,custom=false}}
+  local funded=nativeConfirmTradeFunding(observed,{['5']=2},{['5']=1},3,4,true)
+  assert(funded.recordOrigin and funded.slots['5']==4)
+  assert(not nativeConfirmTradeFunding(observed,{['5']=2},{['5']=1},3,4,false).recordOrigin)
+  assert(not nativeConfirmTradeFunding(observed,{['5']=2},{['5']=1},4,4,true))
 end
 local left,right={x=0,y=64,z=0},{x=1,y=64,z=0}
 assert(nativeJoinedChests({containerSlots=54,chestPeer=right},{containerSlots=54,chestPeer=left},left,right))

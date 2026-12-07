@@ -1348,31 +1348,35 @@ end
 jobs.registerTransfer('trade_funds',function(receipt,moved)
   local record=assert(jobRecord());local s=assert(record.plan.trade);local p=receipt.payload
   assert(record.id==p.job and receipt.item=='emerald','the owned currency receipt changed')
-  s.funds=s.funds or {};s.fundSlots=s.fundSlots or {emerald={}}
+  s.funds=s.funds or {};s.fundSlots=s.fundSlots or {};s.fundSlots.emerald=s.fundSlots.emerald or {}
+  local slot=tostring(receipt.fromSlot)
+  local patch=nativeConfirmCurrencyTransfer(receipt.direction,s.funds.emerald or 0,p.before,moved,
+    s.fundSlots.emerald[slot],p.slotBefore)
+  assert(patch.issue=='',patch.issue)
   if receipt.direction=='withdraw' then
     assert(s.funding and s.funding.id==p.operation,'the currency acquisition changed')
-    s.funds.emerald=p.before+moved;s.funding.moved=moved
+    s.funding.moved=moved
   else
-    assert(p.before>=moved and (s.funds.emerald==p.before or s.funds.emerald==p.before-moved),'the returned currency changed')
-    s.funds.emerald=p.before-moved;s.fundSlots.emerald[tostring(receipt.fromSlot)]=p.slotBefore-moved
     if p.origin then
       s.fundOrigins=assert(nativeConfirmTradeRefund(s.fundOrigins,p.origin,p.originBefore,moved),'the currency source changed')
     end
+    s.fundSlots.emerald[slot]=patch.slotCount
   end
+  s.funds.emerald=patch.balance
   saveTrade(record,s)
 end)
 
 function trading.finishFunding(record,s)
   local funding=s.funding;if not funding or funding.moved==nil then return true end
   local seen,why=inspectInventory();if not seen then return false,why end
-  local gained=nativeWithdrawnCurrency(seen.items,funding.slots,funding.moved)
-  if not gained then return false,'the withdrawn currency needs inventory reconciliation' end
-  local total=funding.moved
-  s.fundSlots=s.fundSlots or {};s.fundSlots.emerald=s.fundSlots.emerald or {}
-  for slot,n in pairs(gained) do s.fundSlots.emerald[slot]=(s.fundSlots.emerald[slot] or 0)+n end
-  if total>0 and (s.fundOrigins or s.funds.emerald==total) then
+  s.fundSlots=s.fundSlots or {}
+  local patch=nativeConfirmTradeFunding(seen.items,funding.slots,s.fundSlots.emerald or {},funding.moved,
+    s.funds.emerald or 0,not not s.fundOrigins)
+  if not patch then return false,'the withdrawn currency needs inventory reconciliation' end
+  s.fundSlots.emerald=patch.slots
+  if patch.recordOrigin then
     s.fundOrigins=s.fundOrigins or {}
-    s.fundOrigins[#s.fundOrigins+1]={target=funding.target,peer=funding.peer,count=total}
+    s.fundOrigins[#s.fundOrigins+1]={target=funding.target,peer=funding.peer,count=funding.moved}
   end
   s.funding=nil;saveTrade(record,s);return true
 end
