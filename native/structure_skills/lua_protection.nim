@@ -119,26 +119,29 @@ proc luaIndexProtectedRoad(L: PState): cint {.cdecl.} =
   L.pushinteger(tiles.len)
   1
 
-proc luaProtectedBySurvey(L: PState): cint {.cdecl.} =
-  ## Ask for current saved features when the cached geometry does not cover the query.
-  let plan = L.horizontalBounds(2)
-  if not plan.wholeColumns() or
-      (L.getfield(1, "bounds") == TTABLE and not L.horizontalBounds(L.absIndex(-1)).covers(plan)):
-    L.pushnil()
-    return 1
+proc protectionAt*(L: PState, lookup: cint, plan: HorizontalBounds): Option[bool] =
+  ## Return unknown outside the cached whole-column survey.
+  if not plan.wholeColumns(): return
+  let covered = L.getfield(lookup, "bounds") != TTABLE or L.horizontalBounds(L.absIndex(-1)).covers(plan)
   L.pop()
-  discard L.getfield(1, "except")
+  if not covered: return
+  discard L.getfield(lookup, "except")
   let purpose = if L.readExcept(L.absIndex(-1)).isSome: workAtExistingSite else: newWork
   L.pop()
-  discard L.getfield(1, "buildings")
-  discard L.getfield(1, "roads")
-  discard L.getfield(1, "cane")
-  discard L.getfield(1, "farms")
+  discard L.getfield(lookup, "buildings")
+  discard L.getfield(lookup, "roads")
+  discard L.getfield(lookup, "cane")
+  discard L.getfield(lookup, "farms")
   let fields = L.absIndex(-1)
-  L.pushbool(L.sawFields(fields - 3, plan, purpose.margin(buildingGround)) or
+  result = some(L.sawFields(fields - 3, plan, purpose.margin(buildingGround)) or
     L.sawCachedRoads(fields - 2, plan, purpose.margin(roadGround)) or
     L.sawCane(fields - 1, plan, purpose.margin(caneGround)) or
     L.sawFields(fields, plan, purpose.margin(farmGround)))
+  L.pop(4)
+
+proc luaProtectedBySurvey(L: PState): cint {.cdecl.} =
+  ## Ask for current saved features when the cached geometry does not cover the query.
+  L.pushRecord(L.protectionAt(1, L.horizontalBounds(2)))
   1
 
 proc luaRoadWideningProtected(L: PState): cint {.cdecl.} =

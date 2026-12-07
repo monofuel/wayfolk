@@ -8,7 +8,7 @@ import
   ../observations/queries,
   ../tree_skills/ground,
   ./[blueprint, building, clearance, furniture, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_wide_roads,
-    placement, road_materials, survey, workstation_site]
+    placement, request_sites, road_materials, survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -338,6 +338,28 @@ proc luaStructureStances(L: PState): cint {.cdecl.} =
   L.pushRecord(structureStances(L.readBox(1, 2), actor, L.surveyedCell(3), L.toNumber(5), L.toNumber(6)))
   1
 
+proc luaStructureSiteCandidates(L: PState): cint {.cdecl.} =
+  ## Supply bounded candidate survey boxes around the original site hint.
+  let anchor = Feet(x: L.numberField(1, "x"), y: L.numberField(1, "y"), z: L.numberField(1, "z"))
+  L.pushRecord(structureSiteCandidates(anchor, L.readStructureSpec(2)))
+  1
+
+proc luaClearStructurePlan(L: PState): cint {.cdecl.} =
+  ## Bind the build to one complete observed and unoccupied footprint.
+  discard L.getfield(1, "origin")
+  let origin = L.surveyedCell(L.gettop())
+  L.pop()
+  discard L.getfield(1, "bounds")
+  let observed = L.readBox(L.gettop(), 3)
+  L.pop()
+  let candidate = StructureSiteCandidate(origin: BlockPosition(x: origin.x, y: origin.y, z: origin.z),
+    bounds: @[observed.low.x, observed.low.y, observed.low.z, observed.high.x, observed.high.y, observed.high.z])
+  let spec = L.readStructureSpec(2)
+  let plan = clearStructurePlan(candidate, spec, observed, proc(x, z: int): bool =
+    L.protectionAt(4, HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)).get(true))
+  L.pushRecord(plan)
+  1
+
 proc luaSideAccessStances(L: PState): cint {.cdecl.} =
   ## Project only the nearby cells needed from the current construction map.
   let
@@ -432,4 +454,6 @@ proc registerBuilding*(L: PState) =
   L.register("nativeBuildingFloorPath", luaBuildingFloorPath)
   L.register("nativeBestShellStand", luaBestShellStand)
   L.register("nativeStructureStances", luaStructureStances)
+  L.register("nativeStructureSiteCandidates", luaStructureSiteCandidates)
+  L.register("nativeClearStructurePlan", luaClearStructurePlan)
   L.register("nativeSideAccessStances", luaSideAccessStances)

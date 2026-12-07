@@ -3333,8 +3333,8 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
 end
 
 function goalSkills.structure(request,persist,provide)
-  local relative,why=goalSkills.geometry(request.structure)
-  if not relative then return false,why end
+  local shape,why=goalSkills.geometry(request.structure)
+  if not shape then return false,why end
   local material=request.material
   if type(material)~='string' or not material:match('^[a-z0-9_]+$') then return false,'missing exact building material' end
   local definition,why=lookupRecipe(material)
@@ -3353,27 +3353,12 @@ function goalSkills.structure(request,persist,provide)
   end
   if not request.structurePlan then
     local p=request.target or request.origin or me
-    local w,h,d=request.structure.width,request.structure.height,request.structure.depth
     local plan
-    for _,offset in ipairs({{4,0},{-4,0},{0,4},{0,-4}}) do
-      local x,y,z=math.floor(p.x)+offset[1]-math.floor(w/2),math.floor(p.y),math.floor(p.z)+offset[2]-math.floor(d/2)
+    for _,candidate in ipairs(nativeStructureSiteCandidates(p,request.structure)) do
       local site=Site.new()
-      local safe=site:scan(x-1,y-1,z-1,x+w,y+h+1,z+d)
-      local protection=mining.protection(site,settlement.get())
-      for dx=-1,w do for dz=-1,d do
-        local ground=site:get(x+dx,y-1,z+dz)
-        local natural=nativeNaturalFieldGround(ground)
-        if not mining.standable(site,x+dx,y,z+dz) or
-            not natural or settlement.protectedBy(protection,{x0=x+dx,x1=x+dx,z0=z+dz,z1=z+dz}) then safe=false end
-      end end
-      for _,c in ipairs(relative) do if site:get(x+c.x,y+c.y,z+c.z) then safe=false end end
-      if safe then
-        local cells,spots={},{}
-        for _,c in ipairs(relative) do cells[#cells+1]={x=x+c.x,y=y+c.y,z=z+c.z} end
-        for dx=-1,w do for dz=-1,d do
-          if dx==-1 or dx==w or dz==-1 or dz==d then spots[#spots+1]={x=x+dx+.5,y=y,z=z+dz+.5} end
-        end end
-        plan={cells=cells,spots=spots,bounds=site.bounds,placed=0};break
+      if site:scan(table.unpack(candidate.bounds)) then
+        plan=nativeClearStructurePlan(candidate,request.structure,site.cells,mining.protection(site,settlement.get()))
+        if plan then break end
       end
       coroutine.yield()
     end

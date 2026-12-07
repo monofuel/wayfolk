@@ -186,6 +186,22 @@ doAssert setPolicy("Pilot",PilotPolicy)==""
 check("#assert(goalSkills.geometry({shape='pyramid',width=5,height=3,depth=5}))==35")
 check("goalSkills.geometry({shape='pyramid',width=4,height=3,depth=4})==nil")
 check("""
+local shape={shape='pyramid',width=5,height=3,depth=5}
+local candidate=nativeStructureSiteCandidates({x=-1.5,y=64,z=-1.5},shape)[1]
+local origin,bounds=candidate.origin,candidate.bounds
+local observed={}
+for x=bounds[1],bounds[4] do for z=bounds[3],bounds[6] do observed[x..',63,'..z]='stone' end end
+local protection={roads={},buildings={},farms={}}
+local plan=nativeClearStructurePlan(candidate,shape,observed,protection)
+assert(plan and #plan.cells==35 and plan.cells[1].x==origin.x and plan.cells[35].y==66)
+local key=origin.x..',64,'..origin.z
+observed[key]='torch'
+assert(not nativeClearStructurePlan(candidate,shape,observed,protection))
+observed[key]=nil
+protection.farms={{x0=origin.x,x1=origin.x,z0=origin.z,z1=origin.z}}
+return not nativeClearStructurePlan(candidate,shape,observed,protection)
+""")
+check("""
 local function recipe(item)
  return {id=item,type='minecraft:smelting',output_count=1,cooking_ticks=200,ingredients_complete=true,
  slots={{constraint={item=item},candidates={item}}}}
