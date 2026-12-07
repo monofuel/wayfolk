@@ -2595,11 +2595,8 @@ local function enqueueRequest(chat,request)
   local requests=nativeAcceptedRequestQueue(memory.get("requests") or {},memory.get("__transfer"),
     memory.get("__job"),memory.get("background_job"))
   if not requests then say("My request queue is full; please give me a moment.");return false end
-  local sequence = (memory.get("request_sequence") or 0) + 1
+  local sequence=nativeBindAcceptedRequest(request,memory.get("request_sequence"),chat,"monofuel",true)
   memory.set("request_sequence", sequence)
-  request.id,request.status,request.sender,request.delivered=sequence,"queued",chat and chat.sender or "monofuel",0
-  request.recipient=chat and chat.recipient or nil
-  request.actor=chat and chat.actor or nil
   requests[#requests + 1] = request
   memory.set("requests", requests)
   if heldByStop(chat) then

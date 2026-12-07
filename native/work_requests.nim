@@ -41,6 +41,21 @@ type
     message*: Option[string]
     source*: Option[RequestSource]
 
+  AcceptedWorkIdentity* = object
+    id*: int
+    status*, sender*: string
+    actor*, recipient*: Option[string]
+    delivered*: Option[int]
+    source*: Option[RequestSource]
+
+proc acceptedWorkIdentity*(sequence: int; fallback: string; sender, actor, recipient, text: Option[string];
+    initializesDelivery: bool): AcceptedWorkIdentity =
+  ## Bind an admitted action to its original player independently of the actor adapter.
+  result = AcceptedWorkIdentity(id: sequence + 1, status: "queued",
+    sender: sender.get(fallback), actor: actor, recipient: recipient)
+  if initializesDelivery: result.delivered = some(0)
+  if text.isSome: result.source = some(RequestSource(text: text))
+
 proc savedDecimal(value: float64): string =
   ## Preserve integral JSON values and retain fractions where saved.
   if abs(value) < 1e15 and float64(int64(value)) == value: $int64(value)

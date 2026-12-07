@@ -44,6 +44,15 @@ public class RemoteBotTests {
 
     @GameTest(template="empty16", timeoutTicks=4500, batch="remote")
     public static void remoteControllerDeliversEightSpruceLogsAcrossReconnect(GameTestHelper helper) throws Exception {
+        remoteWoodDelivery(helper, false);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_remote_wood_owner", template = "empty16", timeoutTicks = 4500)
+    public static void remoteWoodKeepsTheOriginalPrivateRequester(GameTestHelper helper) throws Exception {
+        remoteWoodDelivery(helper, true);
+    }
+
+    private static void remoteWoodDelivery(GameTestHelper helper, boolean addressed) throws Exception {
         WayfolkTests.floor(helper);
         extendDryArena(helper);
         var server = helper.getLevel().getServer();
@@ -85,11 +94,34 @@ public class RemoteBotTests {
         var firstLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(31, 1, 9)));
         var secondLeg = Vec3.atBottomCenterOf(helper.absolutePos(new BlockPos(9, 1, 9)));
         helper.assertTrue(start.distanceTo(firstLeg) > 24, "the first walk must cross the former cutoff");
+        var owner = addressed ? RemoteInboxTests.human(server, "TimberRequester", new RemoteInboxTests.Witness()) : null;
+        if (owner != null) {
+            owner.setPos(start.x, start.y, start.z - 2);
+            helper.runAfterDelay(6, () -> ReloadCoordinator.privateChat(BOT, owner.getId(),
+                owner.getGameProfile().getName(), GOAL, owner.getUUID().toString()));
+        }
         var result = CompletableFuture.supplyAsync(() -> {
-            try { return checkWire(root, port, token, firstLeg, secondLeg); }
+            try {
+                if (addressed) return boundJob(BOT, GOAL, "00000000000000000000000000000026", port, token,
+                    "local result = gather_wood('spruce', 8, 'Timber Drop'); return result.ok, result.reason");
+                return checkWire(root, port, token, firstLeg, secondLeg);
+            }
             catch (Exception e) { throw new IllegalStateException(e); }
         });
+        boolean[] sawRequest = {false};
+        boolean[] boundRequester = {false};
         helper.onEachTick(() -> {
+            if (owner != null && !boundRequester[0]) {
+                var binding = WayfolkTests.lua(BOT, """
+                    local r=(memory.get('requests') or {})[1]
+                    if not r or r.kind~='wood' then return 'waiting' end
+                    return r.actor=='%s' and r.recipient=='%s' and r.sender=='TimberRequester'
+                      and r.exactWood.item=='spruce_log' and r.exactWood.count==8 and r.destination=='Timber Drop'
+                      and r.source and r.source.text=='%s'
+                    """.formatted(owner.getStringUUID(), owner.getStringUUID(), GOAL));
+                sawRequest[0] |= !binding.equals("waiting");
+                boundRequester[0] = binding.equals("true");
+            }
             if (!result.isDone()) {
                 try { Thread.sleep(15); }
                 catch (InterruptedException e) { Thread.currentThread().interrupt(); throw new IllegalStateException(e); }
@@ -114,8 +146,11 @@ public class RemoteBotTests {
                     for (int y=2; y<=4; y++) helper.assertTrue(helper.getBlockState(new BlockPos(12, y, z)).isAir(), "left part of a trunk");
                 }
                 helper.assertTrue(helper.getBlockState(new BlockPos(8, 1, 3)).is(Blocks.OAK_LOG), "wrong species harvested");
+                if (owner != null) helper.assertTrue(sawRequest[0] && boundRequester[0],
+                    "the physically delivered remote wood request did not preserve its addressed requester");
                 helper.succeed();
             } finally {
+                if (owner != null) server.getPlayerList().remove(owner);
                 RemoteBots.stop();
                 Folks.despawn(server, BOT);
             }
@@ -325,9 +360,15 @@ public class RemoteBotTests {
 
     private static JsonObject mineAtBoundSite(String miner, String goal, String jobId, int port, String token)
         throws Exception {
+        return boundJob(miner, goal, jobId, port, token,
+            "local result = mine('raw_iron', 1, 'Blue Crate'); return result.ok, result.reason");
+    }
+
+    private static JsonObject boundJob(String actor, String goal, String jobId, int port, String token, String script)
+        throws Exception {
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         URI endpoint = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port
-            + "/v1/bots/" + miner);
+            + "/v1/bots/" + actor);
         URI inbox = URI.create(endpoint + "?inbox=1");
         String event = null;
         for (int i = 0; i < 250 && event == null; i++) {
@@ -343,18 +384,17 @@ public class RemoteBotTests {
             }
             if (event == null) Thread.sleep(20);
         }
-        require(event != null, "the authenticated controller did not receive the original mine goal");
+        require(event != null, "the authenticated controller did not receive the original goal");
         URI job = URI.create(endpoint + "/jobs/" + jobId);
-        String script = "local result = mine('raw_iron', 1, 'Blue Crate'); return result.ok, result.reason";
         var submission = HttpRequest.newBuilder(job).timeout(Duration.ofSeconds(5))
             .header("Authorization", "Bearer " + token).header("X-Wayfolk-Event", event)
             .PUT(HttpRequest.BodyPublishers.ofString(script)).build();
         var admitted = client.send(submission, HttpResponse.BodyHandlers.ofString());
-        require(admitted.statusCode() == 202, "mine was not admitted: " + admitted.body());
+        require(admitted.statusCode() == 202, "bound request was not admitted: " + admitted.body());
         var completed = terminal(client, job, token);
         var retry = client.send(submission, HttpResponse.BodyHandlers.ofString());
         require(retry.statusCode() == 200 && completed.equals(JsonParser.parseString(retry.body())),
-            "reconnect changed the original mine receipt");
+            "reconnect changed the original bound receipt");
         return completed;
     }
 

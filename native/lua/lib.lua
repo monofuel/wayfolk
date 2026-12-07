@@ -573,11 +573,7 @@ function remoteRuntime(runRequest, loadRequest)
 
   local function wood(step, batch)
     if not batch.request then
-      local id = (memory.get("request_sequence") or 0) + 1
-      memory.set("request_sequence", id)
-      memory.set("requests", {{id=id, kind="wood", status="queued", exactWood=step, destination=step.destination}})
-      batch.request = id
-      save(batch)
+      goalSkills.bindRemoteRequest(batch,save,{kind="wood",exactWood=step,destination=step.destination})
     end
     runRequest({id=batch.request})
     local request = assert(loadRequest(batch.request))

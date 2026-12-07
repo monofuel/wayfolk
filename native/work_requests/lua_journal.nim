@@ -51,6 +51,27 @@ proc payloadId(L: PState, index: cint, needsRequest: bool): Option[float64] =
   if L.getfield(index, "payload") == TTABLE: result = L.optionalNumberField(-1, "id")
   L.pop()
 
+proc luaBindAcceptedRequest(L: PState): cint {.cdecl.} =
+  ## Set only known identity fields on the already built operation.
+  let hasSource = L.kind(3) == TTABLE
+  let
+    localRequest = L.toBool(5)
+    sender = if hasSource: L.optionalTextField(3, "sender") else: none(string)
+    actor = if hasSource: L.optionalTextField(3, "actor") else: none(string)
+    recipient = if hasSource: L.optionalTextField(3, "recipient") else: none(string)
+    text = if hasSource and not localRequest: L.optionalTextField(3, "text") else: none(string)
+    identity = acceptedWorkIdentity(L.toInt(2).int, L.toString(4), sender, actor, recipient, text, localRequest)
+  for field, value in identity.fieldPairs:
+    when value is Option:
+      if value.isSome or field in ["actor", "recipient"]:
+        L.pushRecord(value)
+        L.setfield(1, field.cstring)
+    else:
+      L.pushRecord(value)
+      L.setfield(1, field.cstring)
+  L.pushinteger(identity.id)
+  1
+
 proc luaAcceptedRequestQueue(L: PState): cint {.cdecl.} =
   ## Return the existing row references in the scheduler's retained order.
   var
@@ -295,6 +316,7 @@ proc luaApplyRequestDelivery(L: PState): cint {.cdecl.} =
   1
 
 proc registerAcceptedJournal*(L: PState) =
+  L.register("nativeBindAcceptedRequest", luaBindAcceptedRequest)
   L.register("nativeAcceptedRequestQueue", luaAcceptedRequestQueue)
   L.register("nativeCanAcceptRequestCount", luaCanAcceptRequestCount)
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)

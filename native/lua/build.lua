@@ -4397,13 +4397,12 @@ function goalSkills.plainSlot(item)
 end
 
 -- Persist the job using its original addressed event.
-local function remoteRequest(batch,save,request)
-  local event=batch.event or {}
-  local id=(memory.get("request_sequence") or 0)+1
-  request.id,request.status,request.sender,request.actor,request.recipient=id,"queued",event.sender or me.name,event.actor,event.recipient
+function goalSkills.bindRemoteRequest(batch,save,request,retain)
+  local id=nativeBindAcceptedRequest(request,memory.get("request_sequence"),batch.event,me.name,false)
   memory.set("request_sequence",id)
   memory.set("requests",{request})
-  batch.request,batch.keepRequest=id,true
+  batch.request=id
+  if retain then batch.keepRequest=true end
   save(batch)
 end
 
@@ -4418,7 +4417,7 @@ function goalSkills.remoteCraft(step,batch,runRequest,loadRequest,save)
       receipt.reason="the requested item or quantity could not be confirmed"
       return receipt
     end
-    remoteRequest(batch,save,{kind="craft",outputs=outputs,destination=step.destination})
+    goalSkills.bindRemoteRequest(batch,save,{kind="craft",outputs=outputs,destination=step.destination},true)
   end
   runRequest({id=batch.request})
   local request=assert(loadRequest(batch.request))
@@ -4458,7 +4457,7 @@ function goalSkills.remoteMine(step,batch,runRequest,loadRequest,save)
       return receipt
     end
     request.target=target or {x=me.x,y=me.y,z=me.z}
-    remoteRequest(batch,save,request)
+    goalSkills.bindRemoteRequest(batch,save,request,true)
   end
   local request=runRemoteRequest(step,batch,runRequest,loadRequest)
   local receipt=nativeRemoteRequestResult(step,request,nil,false)
@@ -4485,7 +4484,7 @@ function goalSkills.remoteStructure(step,batch,runRequest,loadRequest,save)
       receipt.reason=reason
       return receipt
     end
-    remoteRequest(batch,save,{kind="structure",structure=spec,material=step.material,target=target})
+    goalSkills.bindRemoteRequest(batch,save,{kind="structure",structure=spec,material=step.material,target=target},true)
   end
   local request=runRemoteRequest(step,batch,runRequest,loadRequest)
   local receipt=nativeRemoteRequestResult(step,request,nil,false)
