@@ -8,11 +8,12 @@ import
     supply, transfer_recovery]
 
 proc luaMaterialSupply(L: PState): cint {.cdecl.} =
+  ## Retain an existing material reservation and its working-stock policy.
   var previous: MaterialSupply
   if L.kind(4) == TTABLE:
     previous = MaterialSupply(item: L.textField(4, "item"),
       reserved: L.intField(4, "reserved").get(0), held: L.intField(4, "held").get(0))
-  L.pushRecord(materialSupply(L.toString(1), L.toInt(2).int, L.toInt(3).int, previous))
+  L.pushRecord(materialSupply(L.toString(1), L.toInt(2).int, L.toInt(3).int, previous, L.toBool(5)))
   1
 
 proc readMaterialStacks(L: PState): seq[MaterialStack] =

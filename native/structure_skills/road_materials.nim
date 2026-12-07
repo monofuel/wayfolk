@@ -39,11 +39,15 @@ type
   RoadFloorReceipt* = enum roadFloorUncertain, roadFloorUnchanged, roadFloorOpening, roadFloorChanged,
     roadFloorComplete
 
-proc roadFloorMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
-  ## Match the retained road cell and replacement together.
-  if material != "dirt_path" and not material.endsWith("_slab"): return false
+proc roadTileMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
+  ## Match the position and exact recorded material of a road surface.
+  if material == "": return false
   for tile in tiles:
     if (tile.x, tile.y, tile.z) == cell and tile.block == material: return true
+
+proc roadFloorMatches*(tiles: openArray[SavedRoadTile]; cell: TerrainCell; material: string): bool =
+  ## Match the retained road cell and proposed slab or path surface together.
+  (material == "dirt_path" or material.endsWith("_slab")) and roadTileMatches(tiles, cell, material)
 
 proc roadFloorReceipt*(original, observed: string): RoadFloorReceipt =
   ## Recognize an open planned floor or an unchanged original without adopting another edit.
@@ -151,6 +155,16 @@ proc roadSoilReceipt*(original, originalCover, observed, cover: string): RoadFlo
   if observed == "" or cover == "" or not original.pathSoil: return roadFloorUncertain
   if observed == original and (cover == "air" or cover == originalCover and cover.replaceableSite):
     return roadFloorUnchanged
+  roadFloorChanged
+
+proc roadRestorationReceipt*(original, shape, actual, actualShape: string; wet: bool): RoadFloorReceipt =
+  ## Reconcile the retired material, its opening, or dirt already restoring that cell.
+  if original == "" or actual == "": return roadFloorUncertain
+  let slab = original.endsWith("_slab")
+  if slab and shape notin ["bottom", "top", "double"]: return roadFloorUncertain
+  if actual == "dirt": return roadFloorComplete
+  if actual == "air": return roadFloorOpening
+  if actual == original and (not slab or actualShape == shape and not wet): return roadFloorUnchanged
   roadFloorChanged
 
 proc roadNeed*(planned: RoadSurface, material: string): RoadNeed =

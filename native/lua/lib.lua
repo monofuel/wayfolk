@@ -304,10 +304,10 @@ function jobs.confirmTemporary(x, y, z, block)
   memory.set("__job", record)
 end
 
-function jobs.confirmExcavation(x, y, z, replacement, supply)
+function jobs.confirmExcavation(x, y, z, replacement, supply, reclaim)
   if not current or not current.job then return end
   local record = jobRecord()
-  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z, replacement = replacement, supply = supply}
+  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z, replacement = replacement, supply = supply, reclaim = reclaim}
   record.pending = nil
   memory.set("__job", record)
 end
@@ -440,6 +440,7 @@ function reload_validate()
     assert(settlement and type(settlement.recoverHalfStep)=="function","the pending road half-step has no compatible handler")
   end
   if pending and (pending.kind=="flattening road soil" or pending.kind=="remove raised road" or
+      pending.kind=="restore lower road floor" or
       pending.kind=="replace road ground" and pending.original) then
     assert(settlement and type(settlement.recoverRoadFloor)=="function","the pending road opening has no compatible handler")
   end

@@ -162,6 +162,8 @@ do
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
   job.pending={kind='remove raised road',x=1,y=3,z=3}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
+  job.pending={kind='restore lower road floor',x=1,y=2,z=3,material='dirt'}
+  assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverRoadFloor')
   job.pending={kind='restore excavated surface'}
   assert(nativeNextJobRecovery(job,false,placement.order,true,true).action=='recoverExcavationRefill')
 end
@@ -202,6 +204,28 @@ do
   assert(nativeRoadRaisedReceipt('oak_slab','oak_planks','spruce_planks')=='roadFloorChanged')
   assert(nativeRoadRaisedReceipt('oak_slab','spruce_planks','air')=='roadFloorUncertain')
   assert(nativeRoadRaisedReceipt('oak_slab',nil,'air')=='roadFloorComplete')
+  local lower={x=1,y=2,z=3,original='oak_slab',slabType='bottom'}
+  road.grade={['1,2,3']={x=1,y=2,z=3}}
+  assert(nativeRoadRestorationMatches(road,{road},lower))
+  assert(not nativeRoadRestorationMatches(road,{road,{block='oak_slab',route='1,2,3,oak_slab'}},lower))
+  assert(nativeRoadRestorationReceipt(lower,{block='air'})=='roadFloorOpening')
+  assert(nativeRoadRestorationReceipt(lower,{block='dirt'})=='roadFloorComplete')
+  assert(nativeRoadRestorationReceipt(lower,{block='oak_slab',slabType='bottom',waterlogged=false})=='roadFloorUnchanged')
+  assert(nativeRoadRestorationReceipt(lower,{block='oak_slab',slabType='double',waterlogged=false})=='roadFloorChanged')
+  assert(nativeRoadRestorationReceipt(lower,{block='oak_slab',slabType='bottom',waterlogged=true})=='roadFloorChanged')
+  assert(nativeRoadRestorationReceipt(lower,{block='polished_andesite'})=='roadFloorChanged')
+  assert(nativeRoadRestorationReceipt({original='oak_planks'},{block='oak_planks'})=='roadFloorUnchanged')
+  road.grade['1,2,3'].done=true
+  assert(not nativeRoadRestorationMatches(road,{road},lower))
+  road.previousRoute='1,2,3,oak_slab;1,2,5,oak_slab;1,2,5,oak_slab'
+  local spur=nativeRoadRestorations(road,{road},true)
+  assert(#spur==1 and spur[1].z==5)
+  assert(nativeRoadRestoreStep('oak_slab','oak_slab',true)=='restoreCut')
+  assert(nativeRoadRestoreStep('oak_slab','air',false)=='restoreComplete')
+  assert(nativeRoadRestoreStep('oak_slab','polished_andesite',false)=='restorePreserve')
+  local ordinary=nativeMaterialSupply('dirt',3,2,nil,true)
+  assert(ordinary.spendWorking==true and ordinary.held==2 and nativeMaterialShortfall(ordinary,1,3)==0)
+  assert(nativeMaterialSupply('dirt',3,8).spendWorking==nil)
 end
 
 do

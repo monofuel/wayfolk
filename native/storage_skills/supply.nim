@@ -7,6 +7,7 @@ type
   MaterialSupply* = object
     item*: string
     reserved*, held*: int
+    spendWorking*: Option[bool]
 
   MaterialStack* = object
     item*: string
@@ -31,9 +32,11 @@ type
     item*: string
     slot*, held*: int
 
-proc materialSupply*(item: string, carried, reserved: int, previous: MaterialSupply): MaterialSupply =
+proc materialSupply*(item: string, carried, reserved: int, previous: MaterialSupply,
+    spendWorking = false): MaterialSupply =
   ## Keep the prior carried reserve when additional ordinary stock arrives.
   result = MaterialSupply(item: item, reserved: reserved, held: min(carried, reserved))
+  if spendWorking: result.spendWorking = some(true)
   if previous.item == item:
     result.held = min(result.held, previous.held + max(0, reserved - previous.reserved))
 

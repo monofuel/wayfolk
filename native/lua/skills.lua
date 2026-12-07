@@ -636,7 +636,7 @@ function jobs.recoverExcavationRefill(record)
   if not p then return false,"the pending refill no longer matches the recorded excavation" end
   local work=nativeExcavationRestoration(p,regionBlocks(p.x,p.y,p.z,p.x,p.y,p.z))
   if work.disposition=="unavailable" then return false,"the excavated surface is unavailable" end
-  if work.disposition=="alreadyFilled" then jobs.forgetExcavation(work.cell.key)
+  if work.disposition=="alreadyFilled" and not p.reclaim then jobs.forgetExcavation(work.cell.key)
   else jobs.intent(nil) end
   return true
 end
@@ -652,6 +652,7 @@ function refillPits(pits,site)
       area.bounds=bounds or area.bounds
       if not surveyed or not restoreOpening(p,work,area) then return false end
     end
+    if p.reclaim then collectDrops(3,120,{[p.reclaim]=true},{x=p.x+.5,z=p.z+.5}) end
     jobs.forgetExcavation(work.cell.key)
     if work.disposition=="fillOpening" then jobs.checkpoint({phase="restoring excavated surface"}) end
   end
@@ -2452,8 +2453,8 @@ function storage.placeFixture(site,cell)
   return placed
 end
 
-function storage.materialReserve(item)
-  return math.max(storage.reserved(item),storage.requestedOutstanding(item,true))
+function storage.materialReserve(item,spendWorking)
+  return math.max(storage.reserved(item,nil,nil,nil,spendWorking),storage.requestedOutstanding(item,true))
 end
 
 -- Inspect the exact ordinary slot again after walking and aiming.
@@ -2467,7 +2468,7 @@ function storage.materialPlacement(supply)
   if not slot then return false end
   local function verify(selected)
     local fresh=inspectInventory()
-    if not fresh or not fresh.items or storage.materialReserve(supply.item)>supply.reserved then return false end
+    if not fresh or not fresh.items or storage.materialReserve(supply.item,supply.spendWorking)>supply.reserved then return false end
     return nativeMaterialSlotReady(fresh.items,supply,selected)
   end
   return ordinaryPlacementOptions(supply.item,supply.held,{slot=slot,verify=verify,refreshSlot=chooseSlot})
@@ -2754,11 +2755,11 @@ function settlement.gradeBlocker(road,floor)
   return nil,kept
 end
 
-function storage.rememberMaterials(entry,field,item,saveBuilding)
+function storage.rememberMaterials(entry,field,item,saveBuilding,spendWorking)
   if not tools.observe() then return nil,'cannot inspect the carried building materials' end
   local carried=crafting.plainCount(item)
   if carried==nil then return nil,'ordinary building inventory is unavailable' end
-  local supply=nativeMaterialSupply(item,carried,storage.materialReserve(item),entry[field])
+  local supply=nativeMaterialSupply(item,carried,storage.materialReserve(item,spendWorking),entry[field],spendWorking)
   entry[field]=supply
   if saveBuilding then saveBuilding(entry) end
   return supply
@@ -2774,7 +2775,7 @@ function storage.acquireMaterials(supply,wanted)
   if missing==nil then return nil,'the retained building supplies changed' end
   if missing==0 then return 0 end
   local function reservationStillHolds()
-    return storage.materialReserve(item)<=supply.reserved
+    return storage.materialReserve(item,supply.spendWorking)<=supply.reserved
   end
   local function move(source,take,verify)
     local _,error=jobs.transfer("ordinary_supply",source,item,'withdraw',take.count,take.slot,nil,nil,true,verify)

@@ -269,10 +269,72 @@ proc luaLevelRoadTiles(L: PState): cint {.cdecl.} =
   L.pushRecord(levelRoadTiles(L.observedRoadTiles(1), L.roadKeySet(2), L.toInt(3).int))
   1
 
+proc roadRestorations(L: PState, road, allRoads: cint, spur: bool): seq[SavedRoadTile] =
+  ## Decode the current grade journal or the no-longer-used part of a prior route.
+  let material = L.textField(road, "block")
+  if spur:
+    if L.boolField(road, "spurRetired"): return
+    let previous = readRoadTiles([L.textField(road, "previousRoute"), L.textField(road, "previousShoulder"),
+      L.textField(road, "previousRetained")], some(material))
+    var kept: seq[SavedRoadTile]
+    if L.kind(allRoads) == TTABLE:
+      L.pushnil()
+      while L.next(allRoads) != 0:
+        kept.add L.recordedRoad(-1)
+        L.pop()
+    discard L.getfield(road, "retired")
+    let retired = L.roadKeySet(L.absIndex(-1))
+    L.pop()
+    return pendingRoadSpur(previous, kept, retired)
+  var cells: seq[RoadGradeCell]
+  if L.getfield(road, "grade") == TTABLE:
+    let grade = L.absIndex(-1)
+    L.pushnil()
+    while L.next(grade) != 0:
+      let (x, y, z) = L.roadPosition(-1)
+      cells.add RoadGradeCell(x: x, y: y, z: z, done: L.boolField(-1, "done"))
+      L.pop()
+  L.pop()
+  result = pendingRoadGrade(cells, material)
+
+proc luaRoadRestorations(L: PState): cint {.cdecl.} =
+  ## Present pending cells in the original grade or spur to the executor.
+  L.pushRecord(L.roadRestorations(1, 2, L.toBool(3)))
+  1
+
+proc luaRoadRestorationMatches(L: PState): cint {.cdecl.} =
+  ## Match both the retained cell and the original slab, leaving shared roads alone.
+  let (x, y, z) = (L.intField(3, "x"), L.intField(3, "y"), L.intField(3, "z"))
+  if x.isNone or y.isNone or z.isNone:
+    L.pushbool(false)
+    return 1
+  let
+    position = (x.get(), y.get(), z.get())
+    spur = L.boolField(3, "spur")
+  var matches = roadTileMatches(
+    L.roadRestorations(1, 2, spur), position, L.textField(3, "original"))
+  if matches and not spur and L.kind(2) == TTABLE:
+    L.pushnil()
+    while L.next(2) != 0:
+      if L.rawEqual(-1, 1) == 0:
+        for tile in L.recordedRoad(-1):
+          if (tile.x, tile.y, tile.z) == position: matches = false
+      L.pop()
+  L.pushbool(matches)
+  1
+
+proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
+  ## Classify current terrain before withdrawing or spending any dirt.
+  L.pushRecord(roadRestoreStep(L.toString(1), L.toString(2), L.toBool(3)))
+  1
+
 proc registerWideRoads*(L: PState) =
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
+  L.register("nativeRoadRestorations", luaRoadRestorations)
+  L.register("nativeRoadRestorationMatches", luaRoadRestorationMatches)
+  L.register("nativeRoadRestoreStep", luaRoadRestoreStep)
   L.register("nativeRoadEncoding", luaRoadEncoding)
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)

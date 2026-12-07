@@ -2661,6 +2661,7 @@ local function observeRoadFloor(edit)
   local x,y,z=edit.x,edit.y,edit.z
   local seen,why=inspectBlock(x,y,z)
   if not seen then return nil,why end
+  if edit.kind=="restore lower road floor" then return nativeRoadRestorationReceipt(edit,seen) end
   if edit.kind=="remove raised road" then return nativeRoadRaisedReceipt(edit.material,edit.original,seen.block) end
   if edit.material=="dirt_path" then
     local above
@@ -2685,10 +2686,14 @@ end
 
 function settlement.recoverRoadFloor(record)
   local pending=record.pending
-  local road=settlement.get().roads[(record.plan or {}).road]
+  local roads=settlement.get().roads
+  local road=roads[(record.plan or {}).road]
   if pending.kind=="flattening road soil" then pending.material="dirt_path"
   elseif road and pending.kind=="remove raised road" and not pending.material then pending.material=road.block end
-  if not road or not nativeRoadFloorMatches(road,pending) then
+  local restoring=pending.kind=="restore lower road floor"
+  local matches=road and (restoring and nativeRoadRestorationMatches(road,roads,pending)
+    or not restoring and nativeRoadFloorMatches(road,pending))
+  if not matches then
     return false,"the opening no longer matches the recorded road floor"
   end
   local x,y,z=pending.x,pending.y,pending.z
@@ -2700,10 +2705,11 @@ function settlement.recoverRoadFloor(record)
   local site=Site.new()
   if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then return false,"cannot inspect the opened road floor and its support" end
   if roadProtected(x,z) or not recessibleGround(site,x,y,z) then return false,"the road opening no longer has safe dry support" end
-  if not road.slabSupply or road.slabSupply.item~=pending.material then
-    return false,"the recorded ordinary road slab supply is unavailable"
+  local supply=restoring and road.restorationSupply or road.slabSupply
+  if not supply or supply.item~=pending.material then
+    return false,"the recorded ordinary road refill supply is unavailable"
   end
-  jobs.confirmExcavation(x,y,z,pending.material,road.slabSupply)
+  jobs.confirmExcavation(x,y,z,pending.material,supply,restoring and pending.original or nil)
   return true
 end
 
@@ -2838,57 +2844,91 @@ end
 
 -- Keep equal-height endpoints level instead of following shallow terrain dips.
 -- Old lower slabs are recovered and their owned floor cells restored first.
-local function restoreRoadFloor(site,cell,blockName)
-        local ok,reason=ensureTool("axe")
-        if not ok then return false,reason end
-        local reached=false
-        for _,d in ipairs({{-1,0},{1,0},{0,-1},{0,1}}) do
-          if not roadProtected(cell.x+d[1],cell.z+d[2]) and goTo(cell.x+d[1]+0.5,cell.z+d[2]+0.5,0.2,600) and
-              not bodyOverlaps(me.x,me.y,me.z,cell.x,cell.y,cell.z) then reached=true; break end
-        end
-        if not reached then return false,"cannot safely stand beside the road grading site" end
-        local slot=toHotbar("_axe$")
-        if not slot then return false,"need an axe to recover the lower road slabs" end
-        selectSlot(slot)
-        waitTicks(2)
-        jobs.intent({kind="replace road ground",x=cell.x,y=cell.y,z=cell.z})
-        if not mineAt(cell.x,cell.y,cell.z,200,blockName) then jobs.intent(nil); return false,"cannot recover a lower road slab" end
-        jobs.confirmExcavation(cell.x,cell.y,cell.z,"dirt")
-        if not refillPits({{x=cell.x,y=cell.y,z=cell.z,replacement="dirt"}},site) then return false,"cannot restore the owned road floor" end
-        collectDrops(3,120)
+local function restoreRoadFloor(road,cell,spur)
+  local ok,why=ensureTool("axe")
+  if not ok then return false,why end
+  local x,y,z=cell.x,cell.y,cell.z
+  local site=Site.new()
+  if not site:scan(x-2,y-3,z-2,x+2,y+3,z+2) then return false,"cannot inspect the lower road floor" end
+  if not recessibleGround(site,x,y,z) then return false,"the lower road floor needs dry support" end
+  local reached
+  for _,stand in ipairs(nativeSideAccessStances(site.cells,cell,me,"recessedRoad")) do
+    if not roadProtected(stand.x,stand.z) and goTo(stand.x+.5,stand.z+.5,.2,600,stand.y) and
+        not bodyOverlaps(me.x,me.y,me.z,x,y,z) then reached=true;break end
+  end
+  if not reached then return false,"cannot safely stand beside the lower road floor" end
+  local supply=road.restorationSupply
+  local options=storage.materialPlacement(supply)
+  if not options or not options.verify(options.slot) then return false,"need ordinary dirt to restore the lower road floor" end
+  local seen
+  seen,why=inspectBlock(x,y,z)
+  if not seen then return false,why end
+  local pending={kind="restore lower road floor",x=x,y=y,z=z,original=cell.block,material="dirt",
+    slabType=seen.slabType,spur=spur}
+  if nativeRoadRestorationReceipt(pending,seen)~="roadFloorUnchanged" then
+    return false,"the lower road slab changed before the cut"
+  end
+  local slot=toHotbar("_axe$")
+  if not slot then return false,"need an axe to recover the lower road slab" end
+  selectSlot(slot);waitTicks(2);jobs.intent(pending)
+  mineAt(x,y,z,200,cell.block)
+  local receipt
+  receipt,why=observeRoadFloor(pending)
+  if not receipt or receipt=="roadFloorUncertain" then return false,why or "the lower road cut is unavailable" end
+  if receipt=="roadFloorChanged" then
+    rememberRoadFloorChange(road,pending)
+    return false,"the road floor changed; preserving the new block"
+  end
+  if receipt~="roadFloorOpening" then
+    jobs.intent(nil)
+    return receipt=="roadFloorComplete","cannot recover a lower road slab"
+  end
+  jobs.confirmExcavation(x,y,z,"dirt",supply,cell.block)
+  if not refillPits({{x=x,y=y,z=z,replacement="dirt",supply=supply,reclaim=cell.block}},site) then
+    return false,"cannot restore the owned road floor"
+  end
+  return true
+end
+
+local function restoreRoadCells(road,spur)
+  local cuts={}
+  local function finish(cell)
+    local key=cell.x..","..cell.y..","..cell.z
+    if spur then road.retired[key]=true else road.grade[key].done=true end
+    saveRoad(road)
+    jobs.checkpoint({phase=spur and "recovering the redundant road spur" or "levelling the connecting road",road=road.id})
+  end
+  for _,cell in ipairs(nativeRoadRestorations(road,settlement.get().roads,spur)) do
+    if not roadProtected(cell.x,cell.z) then
+      local seen,why=inspectBlock(cell.x,cell.y,cell.z)
+      if not seen then return false,why end
+      local step=nativeRoadRestoreStep(cell.block,seen.block,spur)
+      if step=="restoreComplete" then finish(cell)
+      elseif step=="restoreCut" then cuts[#cuts+1]=cell
+      else return false,"the lower road cell changed; preserving it" end
+    elseif not spur then return false,"the lower road cell now intersects a building or farm" end
+  end
+  if #cuts>0 then
+    local supply,why=storage.rememberMaterials(road,"restorationSupply","dirt",saveRoad,true)
+    if not supply then return false,why end
+    local missing
+    missing,why=storage.acquireMaterials(supply,#cuts)
+    if missing~=0 then return false,why or "need ordinary dirt to restore the lower road floor" end
+    for _,cell in ipairs(cuts) do
+      local ok
+      ok,why=restoreRoadFloor(road,cell,spur)
+      if not ok then return false,why end
+      finish(cell)
+    end
+  end
   return true
 end
 
 local function retireRoadSpur(road)
   if not road.previousRoute or road.spurRetired then return true end
-  local keep={}
-  for _,current in pairs(settlement.get().roads) do
-    for _,node in ipairs(roadNodes(current)) do keep[node.x..","..node.y..","..node.z]=true end
-  end
   road.retired=road.retired or {}
-  local previous={route=road.previousRoute,shoulder=road.previousShoulder,retained=road.previousRetained,block=road.block}
-  local needed=0
-  for _,node in ipairs(roadNodes(previous)) do
-    local key=node.x..","..node.y..","..node.z
-    if not keep[key] and not road.retired[key] and not roadProtected(node.x,node.z) then needed=needed+1 end
-  end
-  if countItem("^dirt$")<needed then storage.fetch("stone","^dirt$",needed-countItem("^dirt$")) end
-  for _,node in ipairs(roadNodes(previous)) do
-    local key=node.x..","..node.y..","..node.z
-    if not keep[key] and not road.retired[key] and not roadProtected(node.x,node.z) then
-      local site=Site.new()
-      if not site:scan(node.x-2,node.y-1,node.z-2,node.x+2,node.y+3,node.z+2) then return false,"cannot inspect the redundant road spur" end
-      if site:get(node.x,node.y,node.z)==node.block then
-        if countItem("^dirt$")==0 then storage.fetch("stone","^dirt$",8) end
-        if countItem("^dirt$")==0 then return false,"need dirt to restore the redundant road's ground" end
-        local ok,reason=restoreRoadFloor(site,node,node.block)
-        if not ok then return false,reason end
-      end
-      road.retired[key]=true
-      saveRoad(road)
-      jobs.checkpoint({phase="recovering the redundant road spur",road=road.id})
-    end
-  end
+  local ok,why=restoreRoadCells(road,true)
+  if not ok then return false,why end
   road.spurRetired=true
   saveRoad(road)
   return true
@@ -2903,24 +2943,8 @@ function settlement.levelRoad(road)
     road.grade=nativePlanRoadGrade(roadNodes(road),kept,floor)
     saveRoad(road)
   end
-  local needed=0
-  for _,cell in pairs(road.grade) do if not cell.done then needed=needed+1 end end
-  if countItem("^dirt$")<needed then storage.fetch("stone","^dirt$",needed-countItem("^dirt$")) end
-  if countItem("^dirt$")<needed then return false,"need "..needed.." dirt to level the road" end
-  for _,cell in pairs(road.grade) do
-    if not cell.done then
-      local site=Site.new()
-      if not site:scan(cell.x-2,cell.y-1,cell.z-2,cell.x+2,cell.y+3,cell.z+2) then return false,"cannot inspect the road grading site" end
-      local block=site:get(cell.x,cell.y,cell.z)
-      if block==road.block then
-        local ok,reason=restoreRoadFloor(site,cell,road.block)
-        if not ok then return false,reason end
-      elseif block and not naturalFloor(block) then return false,"the lower road cell changed; preserving it" end
-      cell.done=true
-      saveRoad(road)
-      jobs.checkpoint({phase="levelling the connecting road",road=road.id})
-    end
-  end
+  local ok,why=restoreRoadCells(road,false)
+  if not ok then return false,why end
   for _,field in ipairs({"route","shoulder","retained"}) do
     local nodes=decodeRoadNodes(road[field],road.block)
     road[field]=encodeRoadNodes(nativeLevelRoadTiles(nodes,kept,floor))
@@ -3168,6 +3192,7 @@ function settlement.buildRoad(destination,repairNetwork)
   road.width=2
   road.raised=nil
   road.slabSupply,road.slabPlanks,road.slabLogs=nil,nil,nil
+  road.restorationSupply=nil
   saveRoad(road)
   log("road complete: "..road.id..", both lanes walked")
   return true

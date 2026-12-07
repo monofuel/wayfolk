@@ -1,8 +1,8 @@
 ## Preserve existing physical road surfaces before levelling a recorded route.
 
 import
-  std/[sets, tables],
-  ./road_records
+  std/[algorithm, sets, tables],
+  ./[building, road_records]
 
 type
   RoadGradeCheck* = object
@@ -12,6 +12,9 @@ type
 
   RoadGradeCell* = object
     x*, y*, z*: int
+    done*: bool
+
+  RoadRestoreStep* = enum restoreUnreadable, restorePreserve, restoreCut, restoreComplete
 
 const CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
 
@@ -80,3 +83,28 @@ proc levelRoadTiles*(nodes: openArray[SavedRoadTile]; kept: HashSet[string];
     var node = observed
     if node.positionKey() notin kept: node.y = max(node.y, floor)
     result.add node
+
+proc pendingRoadGrade*(cells: openArray[RoadGradeCell]; material: string): seq[SavedRoadTile] =
+  ## Keep the original lower positions that have not been restored.
+  for cell in cells:
+    if not cell.done:
+      result.add SavedRoadTile(x: cell.x, y: cell.y, z: cell.z, `block`: material)
+  result.sort(proc(a, b: SavedRoadTile): int = cmp((a.x, a.y, a.z), (b.x, b.y, b.z)))
+
+proc pendingRoadSpur*(previous, kept: openArray[SavedRoadTile]; retired: HashSet[string]): seq[SavedRoadTile] =
+  ## Restore an obsolete surface once, excluding every still-used road tile.
+  var excluded = retired
+  for node in kept: excluded.incl node.positionKey()
+  for node in previous:
+    let key = node.positionKey()
+    if key notin excluded:
+      excluded.incl key
+      result.add node
+
+proc roadRestoreStep*(material, actual: string; spur: bool): RoadRestoreStep =
+  ## Repair only the previous material, leaving a different terrain edit intact.
+  if actual == "": return restoreUnreadable
+  if actual == "dirt": return restoreComplete
+  if actual == material: return restoreCut
+  if spur or actual == "air" or actual.naturalFloor: return restoreComplete
+  restorePreserve
