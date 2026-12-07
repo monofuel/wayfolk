@@ -325,7 +325,7 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
     if me.onGround then
       local beforeX,beforeY,beforeZ=me.x,me.y,me.z
       jobs.checkpoint({phase = "moving", target = {x = x, z = z}})
-      if groundY and ((me.x-beforeX)^2+(me.z-beforeZ)^2>1 or math.abs(me.y-beforeY)>0.5) then
+      if groundY and nativeMovementInvalidatesPath(beforeX,beforeY,beforeZ,me) then
         -- A recovery/defense checkpoint may have walked away from this node's
         -- corridor. Let the enclosing Minecraft path restart at the real feet.
         return false,"replan after checkpoint movement"
@@ -333,13 +333,14 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
     end
     if tick >= t then return false end
     local d = distanceTo(x, z)
-    if d < bestDist - 0.3 then
+    if nativeWalkingProgressed(bestDist,d) then
       bestDist, lastProgress = d, tick
     end
     local collided = me.blocked
     if me.blocked and not clearPathObstruction(t) then return false end
-    if tick - lastProgress > 10 then planning = 40 end
-    if tick - lastProgress > 60 then return recover() end
+    local stall=nativeWalkingStall(lastProgress,tick)
+    if stall=="walkingRecover" then return recover() end
+    if stall=="walkingTryDetour" then planning=40 end
     local motion=groundY and nativeWalkingMotion(me,x,groundY,z,d,blocks.name(0,0,0),waterStep,gateCell,collided)
     if motion and motion.kind=="blocked" then return false end
     if motion and motion.kind=="gate" then
@@ -364,14 +365,15 @@ function goTo(x, z, dist, timeout, groundY, targetY, waterStep, gateCell, sprint
       local tx, tz = math.floor(x), math.floor(z)
       local cellY=math.ceil(groundY)
       local support, body, head = inspectBlock(tx, cellY - 1, tz), inspectBlock(tx, cellY, tz), inspectBlock(tx, cellY + 1, tz)
-      if tick>=t or not support or not body or not head or support.block == "water" or support.block == "lava" or
-          passableName(support.block) or not passableName(body.block) or not passableName(head.block) then return false end
+      if tick>=t then return false end
+      local rise=nativeWalkingRiseStep(support,body,head,motion.jump,wasBlocked or me.blocked)
+      if rise=="riseBlocked" then return false end
       lookAt(motion.x, me.y + EYE_HEIGHT, motion.z)
       move(motion.speed, 0)
-      if motion.jump or (body.block=="snow" and (wasBlocked or me.blocked)) then
+      if rise=="riseJump" then
         local currentTop=inspectBlock(math.floor(me.x),math.ceil(me.y)+2,math.floor(me.z))
         local targetTop=body.block=="snow" and inspectBlock(tx,cellY+2,tz) or head
-        if tick>=t or not currentTop or not targetTop or not passableName(currentTop.block) or not passableName(targetTop.block) then return false end
+        if tick>=t or not nativeWalkingJumpClear(currentTop,targetTop) then return false end
         jump()
       end
     elseif motion and motion.kind=="descent" then

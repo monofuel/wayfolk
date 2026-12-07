@@ -1,4 +1,19 @@
 do
+  local air,stone,snow={block='air'},{block='stone'},{block='snow'}
+  assert(nativeWalkingRiseStep(stone,air,air,false,false)=='riseWalk')
+  assert(nativeWalkingRiseStep(stone,snow,air,false,true)=='riseJump')
+  assert(nativeWalkingRiseStep(nil,snow,air,true,true)=='riseBlocked')
+  assert(nativeWalkingRiseStep(stone,air,stone,true,true)=='riseBlocked')
+  assert(nativeWalkingJumpClear(air,snow) and not nativeWalkingJumpClear(air,nil))
+  assert(not nativeMovementInvalidatesPath(0,64,0,{x=1,y=64.5,z=0}))
+  assert(nativeMovementInvalidatesPath(0,64,0,{x=.9,y=64,z=.9}))
+  assert(nativeWalkingProgressed(2,1.6) and not nativeWalkingProgressed(2,1.9))
+  assert(nativeWalkingStall(90,100)=='walkingProgressing')
+  assert(nativeWalkingStall(90,150)=='walkingTryDetour')
+  assert(nativeWalkingStall(90,151)=='walkingRecover')
+end
+
+do
   local actor={x=0.5,y=64,z=0.5}
   local waypoints=nativeWalkWaypoints(50.5,0.5,actor)
   assert(#waypoints==9 and waypoints[1].x==32.5 and waypoints[1].z==0.5)

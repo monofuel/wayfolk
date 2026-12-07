@@ -15,6 +15,10 @@ type
     x*, z*, speed*: float64
     jump*: bool
 
+  WalkingRiseStep* = enum riseBlocked, riseWalk, riseJump
+
+  WalkingStall* = enum walkingProgressing, walkingTryDetour, walkingRecover
+
 proc walkingFeetLevel*(at: Feet, onGround: bool, blockName: string): int =
   ## Minecraft reports feet inside the cell of partial-height supports.
   let
@@ -71,3 +75,32 @@ proc gateWalkable*(gate, support, body, head: string, opened, bodyAtGate: bool):
     not support.passableBody and support notin ["water", "lava"] and
     not support.endsWith("_fence") and not support.endsWith("_wall") and not support.endsWith("_fence_gate") and
     body.len > 0 and (body.passableBody or bodyAtGate) and head.passableBody
+
+proc walkingRiseStep*(support, body, head: string; jumpPreferred, collided: bool): WalkingRiseStep =
+  ## Require current foot support and body clearance before walking or jumping onto a rise.
+  if support == "" or support in ["water", "lava"] or support.passableBody or
+      not body.passableBody or not head.passableBody:
+    return riseBlocked
+  if jumpPreferred or (body == "snow" and collided): riseJump else: riseWalk
+
+proc walkingJumpClear*(current, target: string): bool =
+  ## Confirm the player's and the destination's actual extra headroom immediately before jumping.
+  current.passableBody and target.passableBody
+
+proc movementInvalidatesPath*(before, after: Feet): bool =
+  ## Replan when another physical action has moved the actor out of the current path leg.
+  let
+    dx = after.x - before.x
+    dz = after.z - before.z
+  dx * dx + dz * dz > 1.0 or abs(after.y - before.y) > 0.5
+
+proc walkingProgressed*(best, observed: float): bool =
+  ## Require sustained horizontal progress before refreshing the stall timer.
+  observed < best - 0.3
+
+proc walkingStall*(since, tick: int64): WalkingStall =
+  ## Keep the existing detour and recovery deadlines tied to actual progress.
+  let elapsed = tick - since
+  if elapsed > 60: walkingRecover
+  elif elapsed > 10: walkingTryDetour
+  else: walkingProgressing
