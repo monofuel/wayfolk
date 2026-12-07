@@ -24,6 +24,10 @@ type
   HotbarSwap* = object
     source*, hotbar*: int
 
+  PatternInventorySlot* = object
+    slot*: int
+    matching*, retained*: bool
+
   StoredSpare* = object
     kind*: string
     count*: int
@@ -112,11 +116,32 @@ proc freeInventorySlots*(inventory: openArray[ObservedTool]): int =
   ## Count observed empty inventory slots without counting armor or the offhand.
   36 - inventory.occupiedSlots.card
 
-proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
-  ## Return the first unoccupied hotbar slot from a complete carried inventory.
-  let occupied = inventory.occupiedSlots
+proc firstOpenHotbar(occupied: set[0..35]): Option[int] =
+  ## Keep the first available hotbar slot in inventory order.
   for slot in 0..8:
     if slot notin occupied: return some(slot)
+
+proc emptyHotbarSlot*(inventory: openArray[ObservedTool]): Option[int] =
+  ## Return the first unoccupied hotbar slot from a complete carried inventory.
+  firstOpenHotbar(inventory.occupiedSlots)
+
+proc patternHotbarSwap*(slots: openArray[PatternInventorySlot]): Option[HotbarSwap] =
+  ## Keep an existing hotbar match, or move the first bag match to a replaceable slot.
+  var
+    source = none(int)
+    occupied, retained: set[0..35]
+  for entry in slots:
+    if entry.slot notin 0..35: continue
+    occupied.incl entry.slot
+    if entry.retained: retained.incl entry.slot
+    if not entry.matching: continue
+    if entry.slot < 9: return some(HotbarSwap(source: entry.slot, hotbar: entry.slot))
+    if source.isNone: source = some(entry.slot)
+  if source.isNone: return
+  let empty = firstOpenHotbar(occupied)
+  if empty.isSome: return some(HotbarSwap(source: source.get(), hotbar: empty.get()))
+  for slot in countdown(8, 0):
+    if slot notin retained: return some(HotbarSwap(source: source.get(), hotbar: slot))
 
 proc parkCarriedOutput*(inventory: openArray[ObservedTool], item: string): Option[seq[HotbarSwap]] =
   ## Move one existing copy into the highest carried slots without spending it.

@@ -709,6 +709,15 @@ do
   table.remove(stock,2)
   assert(nativeOrdinaryHotbarPlan(stock,'chest').slot==1)
   assert(nativeOrdinaryHotbarPlan(nil,'chest').slot==-1)
+  local slots={{slot=12,matching=true},{slot=10,matching=true}}
+  for slot=0,8 do slots[#slots+1]={slot=slot,retained=slot~=4} end
+  local swap=nativePatternHotbarSwap(slots)
+  assert(swap.source==12 and swap.hotbar==4)
+  slots[7].retained=true
+  assert(not nativePatternHotbarSwap(slots))
+  table.remove(slots,7)
+  swap=nativePatternHotbarSwap(slots)
+  assert(swap.source==12 and swap.hotbar==4)
   assert(nativeCapacityChestFloor(4,5,3)==1)
   local chest={block='chest',containerSlots=27}
   local placement={beforeChests=3,beforePlain=2}

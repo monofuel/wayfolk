@@ -93,6 +93,20 @@ proc luaOrdinaryHotbarPlan(L: PState): cint {.cdecl.} =
   L.pushRecord(ordinaryHotbarPlan(inventory.get(), L.toString(2), allowed))
   1
 
+proc luaPatternHotbarSwap(L: PState): cint {.cdecl.} =
+  ## Preserve the caller's Lua pattern matches and select the actual hotbar movement.
+  var
+    slots: seq[PatternInventorySlot]
+    row = 1
+  while L.geti(1, row) == TTABLE:
+    slots.add PatternInventorySlot(slot: L.intField(-1, "slot").get(-1),
+      matching: L.boolField(-1, "matching"), retained: L.boolField(-1, "retained"))
+    L.pop()
+    inc row
+  L.pop()
+  L.pushRecord(patternHotbarSwap(slots))
+  1
+
 proc registerHotbar*(L: PState) =
   ## Install inventory selection bindings for both player adapters.
   L.register("nativeEmptyHotbarSlot", luaEmptyHotbarSlot)
@@ -101,3 +115,4 @@ proc registerHotbar*(L: PState) =
   L.register("nativeHarvestSlot", luaHarvestSlot)
   L.register("nativeBestWorkingTool", luaBestWorkingTool)
   L.register("nativeOrdinaryHotbarPlan", luaOrdinaryHotbarPlan)
+  L.register("nativePatternHotbarSwap", luaPatternHotbarSwap)

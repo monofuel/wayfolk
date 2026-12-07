@@ -49,25 +49,14 @@ end
 function toHotbar(pattern, keep)
   local slot = hotbarSlot(pattern)
   if slot then return slot end
-  local from = nil
-  for _, s in ipairs(inventory) do
-    if s.slot >= 9 and s.item:match(pattern) then from = s.slot break end
+  local slots={}
+  for _,s in ipairs(inventory) do
+    slots[#slots+1]={slot=s.slot,matching=not not s.item:match(pattern),
+      retained=not not (s.item:match("_axe$") or keep and s.item:match(keep))}
   end
-  if not from then return nil end
-  local used = {}
-  for _, s in ipairs(inventory) do used[s.slot] = s end
-  local to = nil
-  for i = 0, 8 do
-    if not used[i] then to = i break end
-  end
-  if not to then
-    for i = 8, 0, -1 do
-      local s = used[i]
-      if not (s.item:match("_axe$") or (keep and s.item:match(keep))) then to = i break end
-    end
-  end
-  if not to then return nil end
-  swapSlots(from, to)
+  local swap=nativePatternHotbarSwap(slots)
+  if not swap then return nil end
+  swapSlots(swap.source,swap.hotbar)
   waitTicks(2)
   return hotbarSlot(pattern)
 end

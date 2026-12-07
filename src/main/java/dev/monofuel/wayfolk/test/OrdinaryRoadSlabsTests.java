@@ -28,7 +28,8 @@ public final class OrdinaryRoadSlabsTests {
         verifyRoad(h, "logs".equals(System.getenv("WAYFOLK_TEST_ROAD_STOCK")), false);
     }
 
-    @GameTest(templateNamespace = "wayfolk_road_half_step", template = "empty64x16", timeoutTicks = 6000)
+    @GameTest(templateNamespace = "wayfolk_road_half_step", template = "empty64x16", timeoutTicks = 6000,
+        batch = "road_half_step")
     public static void finishesTheRoadHalfStepWithAnOrdinarySlab(GameTestHelper h) {
         verifyRoad(h, false, false, true);
     }
@@ -108,7 +109,7 @@ public final class OrdinaryRoadSlabsTests {
                   and atWindow() then swapWindow() end
               return interact(action,x,y,z,details)
             end
-            """.formatted(halfStep ? "complete road half-step" : "restore road surface");
+            """.formatted(halfStep ? "complete road half-step" : "restore excavated surface");
         String name = WayfolkTests.spawn(h, new BlockPos(2, 1, 6), policy);
         var folk = Folks.get(name);
         var namedCarried = new ItemStack(Items.OAK_SLAB, 2);
@@ -193,7 +194,10 @@ public final class OrdinaryRoadSlabsTests {
                 && (halfStep
                     ? supplied.getItem(1).getCount() + WayfolkTests.count(name, Items.OAK_SLAB) == 12
                     : supplied.getItem(1).getCount() == (craft ? 1 : 9) && WayfolkTests.count(name, Items.OAK_SLAB) == (craft ? 7 : 4)),
-                "road used named or reserved stock or had the wrong debit");
+                "road used named or reserved stock or had the wrong debit: source count="
+                    + supplied.getItem(1).getCount() + ", carried slabs=" + WayfolkTests.count(name, Items.OAK_SLAB)
+                    + ", swapped slot=" + swappedSlot[0]
+                    + ", named source retained=" + ItemStack.matches(supplied.getItem(0), namedSource));
             if (craft) h.assertTrue(ItemStack.matches(supplied.getItem(2), namedLogs)
                 && WayfolkTests.count(name, Items.OAK_PLANKS) == 2,
                 "the physical log-to-plank-and-slab conversion lost its material remainder");
