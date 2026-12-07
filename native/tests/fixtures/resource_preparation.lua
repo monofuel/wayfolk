@@ -233,6 +233,18 @@ do
   settlement.roads.first.width=2
   local _,remaining=nativeFarmGrowthClaims(settlement,{},plots,cane,{{x=3,z=5},{x=4,z=5}},'reserved')
   assert(remaining['3,5'] and not remaining['4,5'])
+  local farm={x0=1,x1=2,z0=3,z1=4,floorY=64,torchX=2,torchZ=4,irrigation='existing'}
+  local selection={x0=6,x1=8,z0=7,z1=9,wet=8,separate=true,irrigated=false,cells={{x=6,z=7}}}
+  local reservation=nativeReserveWheatGrowth(farm,selection,false)
+  assert(farm.x0==1 and farm.irrigation=='existing' and reservation.plot.wet==8)
+  assert(reservation.plan.extra==reservation.plot.id and reservation.plan.state=='reserved')
+  local plots={reservation.plot,{id='other',state='reserved'}}
+  assert(not nativeCompleteWheatGrowth(reservation.plan,plots,0) and plots[1].state=='reserved')
+  assert(nativeCompleteWheatGrowth(reservation.plan,plots,1))
+  assert(reservation.plan.state=='complete' and plots[1].state=='complete' and plots[2].state=='reserved')
+  selection.separate=false
+  local attached=nativeReserveWheatGrowth(farm,selection,true)
+  assert(not attached.plot and farm.x0==6 and farm.torchX==2 and farm.irrigation=='existing')
 end
 do
   local actor={x=.5,y=64,z=.5,onGround=true}

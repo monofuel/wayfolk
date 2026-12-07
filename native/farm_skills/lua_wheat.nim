@@ -120,6 +120,54 @@ proc luaWheatGrowthWork(L: PState): cint {.cdecl.} =
   L.pushRecord(growthWork(L.toString(1), L.toString(2), L.toString(3), L.toBool(4)))
   1
 
+proc luaReserveWheatGrowth(L: PState): cint {.cdecl.} =
+  ## Preserve unrelated farm memory while applying the chosen physical bounds.
+  let plot = L.readWheatPlot(1).get()
+  var chosen = WheatGrowth(x0: L.intField(2, "x0").get(), x1: L.intField(2, "x1").get(),
+    z0: L.intField(2, "z0").get(), z1: L.intField(2, "z1").get(), wet: L.intField(2, "wet").get(0),
+    separate: L.boolField(2, "separate"), irrigated: L.boolField(2, "irrigated"))
+  let cells = L.getfield(2, "cells")
+  if cells == TTABLE:
+    let list = L.gettop()
+    var index = 1
+    while L.geti(list, index) == TTABLE:
+      chosen.cells.add WheatGrowthCell(x: L.intField(-1, "x").get(), z: L.intField(-1, "z").get())
+      L.pop()
+      inc index
+    L.pop()
+  L.pop()
+  let update = reserveWheatGrowth(plot, chosen)
+  if update.plot.isNone:
+    for (field, value) in [("x0", chosen.x0), ("x1", chosen.x1), ("z0", chosen.z0), ("z1", chosen.z1)]:
+      L.pushinteger(value)
+      L.setfield(1, field.cstring)
+    if L.toBool(3):
+      L.pushinteger(plot.torchX)
+      L.setfield(1, "torchX")
+      L.pushinteger(plot.torchZ)
+      L.setfield(1, "torchZ")
+  L.pushRecord(update)
+  1
+
+proc luaCompleteWheatGrowth(L: PState): cint {.cdecl.} =
+  let state = wheatGrowthCompletion(L.toInt(3).int)
+  if state.isSome:
+    let extra = L.optionalTextField(1, "extra")
+    L.pushRecord(state)
+    L.setfield(1, "state")
+    if extra.isSome:
+      var index = 1
+      while L.geti(2, index) == TTABLE:
+        let plot = L.gettop()
+        if L.optionalTextField(plot, "id") == extra:
+          L.pushRecord(state)
+          L.setfield(plot, "state")
+        L.pop()
+        inc index
+      L.pop()
+  L.pushbool(state.isSome)
+  1
+
 proc luaWheatGrowth(L: PState): cint {.cdecl.} =
   let plan = L.readWheatPlot(3)
   if L.kind(1) != TTABLE or L.kind(2) != TTABLE or plan.isNone:
@@ -209,6 +257,8 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatGrowthKey", luaWheatGrowthKey)
   L.register("nativeWheatGrowthRetry", luaWheatGrowthRetry)
   L.register("nativeWheatGrowthWork", luaWheatGrowthWork)
+  L.register("nativeReserveWheatGrowth", luaReserveWheatGrowth)
+  L.register("nativeCompleteWheatGrowth", luaCompleteWheatGrowth)
   L.register("nativeWheatGrowth", luaWheatGrowth)
   L.register("nativeFarmGrowthBudget", luaFarmGrowthBudget)
   L.register("nativeWheatState", luaWheatState)

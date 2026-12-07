@@ -28,7 +28,23 @@ type
   WheatGrowthWork* = object
     state*: WheatGrowthWorkState
     cover*: string
-    till*: bool
+    till*, clearCover*, clearSnow*: bool
+
+  WheatGrowthReservation* = object
+    schema*, floorY*: int
+    state*: string
+    cells*: seq[WheatGrowthCell]
+    irrigated*: bool
+    extra*: Option[string]
+
+  NewWheatPlot* = object
+    x0*, x1*, z0*, z1*, floorY*, wet*: int
+    id*, state*: string
+
+  WheatGrowthUpdate* = object
+    plan*: WheatGrowthReservation
+    plot*: Option[NewWheatPlot]
+    message*: string
 
   WheatGrowthRetry* = object
     due*, resetTick*: bool
@@ -42,6 +58,26 @@ const
   Hydration = 4
   MinSeeds = 3
   SeparateSide = 3
+  SeparatePlotId = "second_plot"
+
+proc reserveWheatGrowth*(farm: WheatPlot, chosen: WheatGrowth): WheatGrowthUpdate =
+  ## Keep the existing plan receipt, including the independent plot identity.
+  result.plan = WheatGrowthReservation(schema: 1, state: "reserved", floorY: farm.floorY,
+    cells: chosen.cells, irrigated: chosen.irrigated)
+  if chosen.separate:
+    result.plan.extra = some(SeparatePlotId)
+    result.plot = some(NewWheatPlot(x0: chosen.x0, x1: chosen.x1, z0: chosen.z0, z1: chosen.z1,
+      floorY: farm.floorY, wet: chosen.wet, id: SeparatePlotId, state: "reserved"))
+    result.message = "reserved a second nine-cell plot at " & $chosen.x0 & "," & $farm.floorY &
+      "," & $chosen.z0 & "; hydrated " & $chosen.wet & "/9"
+  else:
+    let width = chosen.x1 - chosen.x0 + 1
+    let depth = chosen.z1 - chosen.z0 + 1
+    result.message = "reserved " & $chosen.cells.len & " cells to enlarge the farm to " & $width & "x" & $depth
+
+proc wheatGrowthCompletion*(confirmed: int): Option[string] =
+  ## No expansion is complete until wheat has actually been observed.
+  if confirmed > 0: some("complete") else: none(string)
 
 proc growthScope*(plot: WheatPlot): Option[WheatGrowthScope] =
   ## Include the irrigation survey outside the largest candidate extension.
@@ -73,7 +109,8 @@ proc growthWork*(cover, soil, above: string, claimed: bool): WheatGrowthWork =
   if cover == "" or soil == "" or above == "": return
   if claimed or not farmSoil(soil) or not cover.replaceableSite or not above.replaceableSite:
     return WheatGrowthWork(state: growthOccupied)
-  WheatGrowthWork(state: growthReady, cover: cover, till: soil != "farmland")
+  WheatGrowthWork(state: growthReady, cover: cover, till: soil != "farmland",
+    clearCover: cover notin ["air", "snow"], clearSnow: cover == "snow")
 
 proc inside(plot: WheatPlot, x, z: int): bool =
   x in plot.x0..plot.x1 and z in plot.z0..plot.z1

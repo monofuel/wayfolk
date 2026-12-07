@@ -43,18 +43,11 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
       end
       return nil,chosen.reason
     end
-    local plan={schema=1,state="reserved",floorY=y,cells=chosen.cells,irrigated=chosen.irrigated}
-    if chosen.separate then
-      plan.extra="second_plot"
-      memory.set("farm_plots",{{id=plan.extra,state="reserved",floorY=y,wet=chosen.wet,
-        x0=chosen.x0,x1=chosen.x1,z0=chosen.z0,z1=chosen.z1}})
-      log("farm: reserved a second nine-cell plot at "..chosen.x0..","..y..","..chosen.z0.."; hydrated "..chosen.wet.."/9")
-    else
-      farm.x0,farm.x1,farm.z0,farm.z1=chosen.x0,chosen.x1,chosen.z0,chosen.z1
-      if site:get(torchX,y+1,torchZ)=="torch" then farm.torchX,farm.torchZ=torchX,torchZ end
-      memory.set("farm",farm)
-      log("farm: reserved "..#plan.cells.." cells to enlarge the farm to "..(farm.x1-farm.x0+1).."x"..(farm.z1-farm.z0+1))
-    end
+    local update=nativeReserveWheatGrowth(farm,chosen,site:get(torchX,y+1,torchZ)=="torch")
+    local plan=update.plan
+    if update.plot then memory.set("farm_plots",{update.plot})
+    else memory.set("farm",farm) end
+    log("farm: "..update.message)
     memory.set("farm_expansion",plan)
     memory.set("farm_expansion_blocked",nil)
     jobs.checkpoint({phase="reserved farm extension",cells=#plan.cells})
@@ -133,7 +126,7 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
       if not available or available<=farmSeedReserve() then
         return false,supplyReason or "need ordinary wheat seeds to finish the farm extension"
       end
-      if work.cover~="air" and work.cover~="snow" then
+      if work.clearCover then
         local near=goTo(x+0.5,z+0.5,2,300)
         local why
         work,why=observe(cell)
@@ -149,7 +142,7 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
       if not work then return false,why end
       if work.state~="growthReady" then return true end
       if not arrived then return false,"cannot reach the farm extension" end
-      if work.cover=="snow" and not mineAt(x,y+1,z,100,"snow") then return false,"cannot clear snow from the farm extension" end
+      if work.clearSnow and not mineAt(x,y+1,z,100,"snow") then return false,"cannot clear snow from the farm extension" end
       if work.till and not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false,"cannot till the farm extension" end
       if not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then return false,"cannot plant the farm extension" end
       local seen=inspectBlock(x,y+1,z)
@@ -169,14 +162,12 @@ function installFarmExpansion(farmSeedStock,farmSeedReserve,prepareFarmSeeds,use
         if not ok then return false,why end
       end
     end
-    if confirmed==0 then return false,"all planned extension cells are occupied; preserving the pending farm plan" end
-    plan.state="complete"
-    memory.set("farm_expansion",plan)
-    if plan.extra then
-      local plots=memory.get("farm_plots") or {}
-      for _,plot in ipairs(plots) do if plot.id==plan.extra then plot.state="complete" end end
-      memory.set("farm_plots",plots)
+    local plots=memory.get("farm_plots") or {}
+    if not nativeCompleteWheatGrowth(plan,plots,confirmed) then
+      return false,"all planned extension cells are occupied; preserving the pending farm plan"
     end
+    memory.set("farm_expansion",plan)
+    if plan.extra then memory.set("farm_plots",plots) end
     local farm=memory.get("farm")
     log("farm: enlarged to "..(farm.x1-farm.x0+1).."x"..(farm.z1-farm.z0+1).."; planted "..planted.." new wheat crops")
     return true
