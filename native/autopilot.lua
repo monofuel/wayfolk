@@ -969,7 +969,9 @@ obtain=function(r,step,depth)
   end
   if source=='smeltMetal' then return smelt(r,step,depth) end
   local _,_,_,_,plan=goalSkills.recipePlan(step.item,step.target-(available[step.item] or 0),available)
-  if plan and plan.table and not findCraftingTable() then
+  local tableWork=r.stations and r.stations.crafting_table
+  -- The new block can be visible before the retained placement is confirmed.
+  if (tableWork and tableWork.pending) or (plan and plan.table and not findCraftingTable()) then
     local p,why=station(r,'crafting_table',depth+1)
     if not p then return false,why end
     available,why=plainInventory()
