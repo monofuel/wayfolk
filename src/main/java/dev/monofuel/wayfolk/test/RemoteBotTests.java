@@ -125,6 +125,16 @@ public class RemoteBotTests {
     @GameTest(templateNamespace = "wayfolk_remote_mine_site", template = "empty16",
         timeoutTicks = 3000, batch = "remote_mine_site")
     public static void boundMiningUsesTheRequestedSite(GameTestHelper helper) throws Exception {
+        mineAtRequestedSite(helper, false);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_remote_mine_crowded", template = "empty16",
+        timeoutTicks = 3000, batch = "remote_mine_crowded")
+    public static void boundMiningSeparatesOldOreAndFreshLootAmongClutter(GameTestHelper helper) throws Exception {
+        mineAtRequestedSite(helper, true);
+    }
+
+    private static void mineAtRequestedSite(GameTestHelper helper, boolean crowded) throws Exception {
         WayfolkTests.floor(helper);
         extendDryArena(helper);
         var server = helper.getLevel().getServer();
@@ -139,7 +149,7 @@ public class RemoteBotTests {
         NewOwnerWoodTests.label(helper, storage, "Blue Crate");
         var chest = (Container) helper.getBlockEntity(storage);
         chest.setItem(0, new ItemStack(Items.RAW_IRON, 4));
-        String miner = "RemoteSiteMiner";
+        String miner = crowded ? "CrowdedSiteMiner" : "RemoteSiteMiner";
         Path root = server.getWorldPath(LevelResource.ROOT);
         Files.createDirectories(root);
         String token = UUID.randomUUID().toString();
@@ -160,20 +170,23 @@ public class RemoteBotTests {
         named.setHoverName(Component.literal("Original raw iron"));
         folk.getInventory().setItem(5, named);
         var witness = new RemoteInboxTests.Witness();
-        var player = RemoteInboxTests.human(server, "SiteMiner", witness);
+        var player = RemoteInboxTests.human(server, crowded ? "ClutterMiner" : "SiteMiner", witness);
         player.setPos(start.x, start.y, start.z - 2);
         var position = helper.absolutePos(requestedOre);
         var oldAt = Vec3.atBottomCenterOf(helper.absolutePos(requestedOre.south(3)));
         var oldOre = new ItemEntity(helper.getLevel(), oldAt.x, oldAt.y, oldAt.z, new ItemStack(Items.RAW_IRON, 2));
         oldOre.setDeltaMovement(Vec3.ZERO);
         helper.getLevel().addFreshEntity(oldOre);
+        var litter = crowded ? MiningApproachTests.putPickupClutter(helper, 27.5, 7.5)
+            : java.util.List.<ItemEntity>of();
         String goal = "Mine one raw iron at %d %d %d and store it in the chest labeled Blue Crate."
             .formatted(position.getX(), position.getY(), position.getZ());
+        String jobId = crowded ? "00000000000000000000000000000018" : "00000000000000000000000000000017";
         helper.runAfterDelay(6, () -> ReloadCoordinator.privateChat(miner, player.getId(),
             player.getGameProfile().getName(), goal, player.getUUID().toString()));
         var result = CompletableFuture.supplyAsync(() -> {
             try {
-                return mineAtBoundSite(miner, goal, port, token);
+                return mineAtBoundSite(miner, goal, jobId, port, token);
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }
@@ -213,6 +226,8 @@ public class RemoteBotTests {
                     && carried == 7 && namedIntact && wear == 1,
                     "wrong mining custody: sawPriorPickup=" + sawPriorPickup[0] + ", oldDropAlive="
                         + oldOre.isAlive() + ", carried=" + carried + ", namedIntact=" + namedIntact + ", toolWear=" + wear);
+                helper.assertTrue(litter.stream().allMatch(ItemEntity::isAlive)
+                    && WayfolkTests.count(miner, Items.STICK) == 0, "mining moved unrelated items");
                 helper.succeed();
             } finally {
                 server.getPlayerList().remove(player);
@@ -308,7 +323,8 @@ public class RemoteBotTests {
         });
     }
 
-    private static JsonObject mineAtBoundSite(String miner, String goal, int port, String token) throws Exception {
+    private static JsonObject mineAtBoundSite(String miner, String goal, String jobId, int port, String token)
+        throws Exception {
         var client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
         URI endpoint = URI.create("http://" + InetAddress.getLoopbackAddress().getHostName() + ":" + port
             + "/v1/bots/" + miner);
@@ -328,7 +344,7 @@ public class RemoteBotTests {
             if (event == null) Thread.sleep(20);
         }
         require(event != null, "the authenticated controller did not receive the original mine goal");
-        URI job = URI.create(endpoint + "/jobs/00000000000000000000000000000017");
+        URI job = URI.create(endpoint + "/jobs/" + jobId);
         String script = "local result = mine('raw_iron', 1, 'Blue Crate'); return result.ok, result.reason";
         var submission = HttpRequest.newBuilder(job).timeout(Duration.ofSeconds(5))
             .header("Authorization", "Bearer " + token).header("X-Wayfolk-Event", event)

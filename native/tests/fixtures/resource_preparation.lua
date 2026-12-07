@@ -237,6 +237,14 @@ do
     {[ledge.cellKey]=true,[lower.cellKey]=true})
   assert(not blocked and stillThere)
   assert(nativePickupApproach(drops,actor,2,{bread=true})==nil)
+  local stand={x=4,y=60,z=5}
+  local source={x=5.5,z=5.5}
+  local underLedge={{item='raw_iron',x=5.8,y=60,z=5.5}}
+  assert(nativePickupInReach(underLedge,stand,{raw_iron=true},source,4))
+  assert(not nativePickupInReach(underLedge,stand,{diamond=true},source,4))
+  assert(not nativePickupInReach(underLedge,stand,{raw_iron=true},{x=10,z=5.5},4))
+  underLedge[1].x=6
+  assert(not nativePickupInReach(underLedge,stand,{raw_iron=true},source,4))
 end
 do
   local survey=nativeCaneHarvestSurvey({

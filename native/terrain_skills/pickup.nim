@@ -39,6 +39,18 @@ proc horizontalDistance(a, b: Feet): float =
   let (dx, dz) = (a.x - b.x, a.z - b.z)
   sqrt(dx * dx + dz * dz)
 
+proc pickupInReach*(drops: openArray[Feet]; stance, source: Feet; radius: float): bool =
+  ## Use the vanilla pickup box from a verified standing cell beside an overhang.
+  const
+    HorizontalReach = 1.4
+    ReachBelow = 0.5
+    ReachAbove = 2.3
+  for drop in drops:
+    if horizontalDistance(drop, source) <= radius and
+        abs(drop.x - stance.x) <= HorizontalReach and abs(drop.z - stance.z) <= HorizontalReach and
+        drop.y >= stance.y - ReachBelow and drop.y <= stance.y + ReachAbove:
+      return true
+
 proc pickupCell(drop: Feet): string =
   $floor(drop.x).int & "," & $floor(drop.y).int & "," & $floor(drop.z).int
 

@@ -1,6 +1,22 @@
 -- Execute the shared Nim pickup approach with this actor's movement adapter.
 pickup={}
 
+local function observe(radius,wanted,source,timeout)
+  if dropsComplete==true then return drops,true end
+  local survey=inspectPickupDrops(radius,wanted,source,timeout)
+  if not survey then return {},false end
+  return survey.drops,survey.complete
+end
+
+local function oreDropSource(cell)
+  return {x=cell.x+.5,z=cell.z+.5}
+end
+
+function pickup.oreDrops(cell,wanted)
+  local rows,complete=observe(4,wanted,oreDropSource(cell))
+  return nativeMiningDropCounts(cell,wanted,rows),complete
+end
+
 -- The optional source keeps the radius centered on the original broken block.
 function pickup.collect(radius,timeout,wanted,source,walkingAllowed)
   local deadline=tick+(timeout or 200)
@@ -10,10 +26,10 @@ function pickup.collect(radius,timeout,wanted,source,walkingAllowed)
   while tick<deadline do
     local approach,observed=nativePickupApproach(drops,me,limit,wanted,source,unreachable)
     if not approach and dropsComplete==false then
-      local survey=inspectPickupDrops(limit,wanted,source,math.min(40,deadline-tick))
-      if not survey or tick>=deadline then return false end
-      approach,observed=nativePickupApproach(survey.drops,me,limit,wanted,source,unreachable)
-      if not approach then return survey.complete and not observed end
+      local rows,complete=observe(limit,wanted,source,math.min(40,deadline-tick))
+      if tick>=deadline then return false end
+      approach,observed=nativePickupApproach(rows,me,limit,wanted,source,unreachable)
+      if not approach then return complete and not observed end
     end
     if not approach then return not observed end
     local best=approach.drop
@@ -36,6 +52,27 @@ function pickup.collect(radius,timeout,wanted,source,walkingAllowed)
     end
     if reached==false then unreachable[approach.cellKey]=true end
     coroutine.yield()
+  end
+  return false
+end
+
+-- Collect from a neighboring verified stance if the item cell is too short.
+function mining.collect(active,wanted)
+  local source=oreDropSource(active)
+  if collectDrops(4,30,wanted,source) then return true end
+  local site=Site.new()
+  if not site:scan(active.x-4,active.y-3,active.z-4,active.x+4,active.y+4,active.z+4) then return false end
+  local deadline=tick+240
+  for _,spot in ipairs(mining.spots(site,active.x,active.y,active.z,settlement.get(),true)) do
+    if tick>=deadline then break end
+    local rows=observe(4,wanted,source,math.min(40,deadline-tick))
+    if tick<deadline and nativePickupInReach(rows,spot,wanted,source,4) and
+        goTo(spot.x+.5,spot.z+.5,.15,math.max(1,deadline-tick),nil,spot.y) then
+      waitTicks(6)
+      if tick>=deadline then break end
+      local remaining,complete=observe(4,wanted,source,math.min(40,deadline-tick))
+      if complete and not next(nativeMiningDropCounts(active,wanted,remaining)) then return true end
+    end
   end
   return false
 end

@@ -67,18 +67,7 @@ public class MiningApproachTests {
     @GameTest(templateNamespace = "wayfolk_crowded_pickup", template = "empty16", timeoutTicks = 560)
     public static void aCrowdedSnapshotDoesNotHideTheRequestedLooseLogs(GameTestHelper h) {
         WayfolkTests.floor(h);
-        var litter = new java.util.ArrayList<ItemEntity>();
-        for (int i = 0; i < 18; i++) {
-            var at = h.absoluteVec(new Vec3(3.5 + .1 * (i % 3), 1, 5.5 + .1 * (i / 3)));
-            var stack = new ItemStack(Items.STICK);
-            stack.setHoverName(Component.literal("Fixture marker " + i));
-            var drop = new ItemEntity(h.getLevel(), at.x, at.y, at.z, stack);
-            drop.setDeltaMovement(Vec3.ZERO);
-            drop.setNoGravity(true);
-            drop.setPickUpDelay(Short.MAX_VALUE);
-            h.getLevel().addFreshEntity(drop);
-            litter.add(drop);
-        }
+        var litter = putPickupClutter(h, 3.5, 5.5);
         var recovered = fixtureLogDrop(h, 10.654, 8.948, 2);
         var outside = fixtureLogDrop(h, 14.5, 14.5, 1);
         var source = h.absolutePos(new BlockPos(8, 1, 8));
@@ -107,6 +96,22 @@ public class MiningApproachTests {
             WayfolkTests.despawn(h, name);
             h.succeed();
         });
+    }
+
+    static java.util.List<ItemEntity> putPickupClutter(GameTestHelper h, double x, double z) {
+        var litter = new java.util.ArrayList<ItemEntity>();
+        for (int i = 0; i < 18; i++) {
+            var at = h.absoluteVec(new Vec3(x + .1 * (i % 3), 1, z + .1 * (i / 3)));
+            var stack = new ItemStack(Items.STICK);
+            stack.setHoverName(Component.literal("Fixture marker " + i));
+            var drop = new ItemEntity(h.getLevel(), at.x, at.y, at.z, stack);
+            drop.setDeltaMovement(Vec3.ZERO);
+            drop.setNoGravity(true);
+            drop.setPickUpDelay(Short.MAX_VALUE);
+            h.getLevel().addFreshEntity(drop);
+            litter.add(drop);
+        }
+        return litter;
     }
 
     private static ItemEntity fixtureLogDrop(GameTestHelper h, double x, double z, int count) {

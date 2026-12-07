@@ -8,27 +8,29 @@ import
 proc feet(L: PState; index: cint): Feet =
   Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
 
-proc luaPickupApproach(L: PState): cint {.cdecl.} =
-  ## Filter the snapshotted item entities before ranking the positions in Nim.
-  let
-    source = if L.kind(5) == TTABLE: some(L.feet(5)) else: none(Feet)
-    filterItems = L.kind(4) == TTABLE
-    actor = L.feet(2)
-  var
-    drops: seq[Feet]
-    index = 1
-  while L.geti(1, index) == TTABLE:
+proc observedDrops(L: PState; rows, wantedItems: cint): seq[Feet] =
+  ## Match the item before using an entity's position for pickup decisions.
+  let filterItems = L.kind(wantedItems) == TTABLE
+  var index = 1
+  while L.geti(rows, index) == TTABLE:
     let row = L.gettop()
     var wanted = true
     if filterItems:
       let item = L.textField(row, "item")
-      discard L.getfield(4, item.cstring)
+      discard L.getfield(wantedItems, item.cstring)
       wanted = L.toBool(-1)
       L.pop()
-    if wanted: drops.add L.feet(row)
+    if wanted: result.add L.feet(row)
     L.pop()
     inc index
   L.pop()
+
+proc luaPickupApproach(L: PState): cint {.cdecl.} =
+  ## Filter the snapshot before ranking the positions in Nim.
+  let
+    source = if L.kind(5) == TTABLE: some(L.feet(5)) else: none(Feet)
+    actor = L.feet(2)
+    drops = L.observedDrops(1, 4)
   var unreachable: HashSet[string]
   if L.kind(6) == TTABLE:
     L.pushnil()
@@ -40,6 +42,14 @@ proc luaPickupApproach(L: PState): cint {.cdecl.} =
   L.pushbool(selection.observed)
   2
 
+proc luaPickupInReach(L: PState): cint {.cdecl.} =
+  let drops = L.observedDrops(1, 3)
+  let stance = L.feet(2)
+  let center = Feet(x: stance.x + 0.5, y: stance.y, z: stance.z + 0.5)
+  L.pushbool(pickupInReach(drops, center, L.feet(4), L.toNumber(5)))
+  1
+
 proc registerPickup*(L: PState) =
   ## Share item selection and reach decisions across the companion and client.
   L.register("nativePickupApproach", luaPickupApproach)
+  L.register("nativePickupInReach", luaPickupInReach)
