@@ -118,6 +118,54 @@ proc luaRecoveryContainer(L: PState): cint {.cdecl.} =
     L.intField(2, "containerSlots"), hasItems))
   1
 
+proc luaTransferAdmission(L: PState): cint {.cdecl.} =
+  ## Bound the submitted count while validating the effective handler.
+  let plan = if L.kind(2) == TNUMBER: transferAdmission(L.toString(1), L.toInt(2).int, L.toBool(3))
+    else: TransferAdmission(problem: "invalid container transfer quantity")
+  L.pushRecord(plan)
+  1
+
+proc luaTransferHeader(L: PState): cint {.cdecl.} =
+  ## Bind observed slots without carrying a reference to actor-specific payloads.
+  let
+    slot = if L.kind(6) == TNUMBER: some(L.toInt(6).int) else: none(int)
+    source = if L.kind(7) == TNUMBER: some(L.toInt(7).int) else: none(int)
+    ordinary = if L.kind(8) == TBOOLEAN: some(L.toBool(8)) else: none(bool)
+  L.pushRecord(transferHeader(L.toString(1), L.toString(2), L.toString(3), L.toInt(4).int,
+    L.toInt(5).int, slot, source, ordinary, L.kind(9) > TNIL))
+  1
+
+proc luaTransferRetryAt(L: PState): cint {.cdecl.} =
+  ## Use the actual current tick without treating it as a world coordinate.
+  L.pushinteger(transferRetryAt(L.toNumber(1).int64))
+  1
+
+proc luaTransferGate(L: PState): cint {.cdecl.} =
+  ## Preserve the persisted cooldown and validate the current handler before checking stock.
+  var deadline: Option[float64]
+  if L.getfield(1, "retryAt") == TNUMBER: deadline = some(L.toNumber(-1))
+  L.pop()
+  let supported = L.getfield(1, "schema") == TNUMBER and L.toNumber(-1) == 1
+  L.pop()
+  L.pushRecord(transferGate(supported, L.toBool(2), deadline, L.toNumber(3),
+    L.optionalTextField(1, "error")))
+  1
+
+proc luaValidTransferConfirmation(L: PState): cint {.cdecl.} =
+  ## Confirm that the returned quantity corresponds to the exact submitted action.
+  L.pushbool(L.kind(1) == TNUMBER and L.kind(2) == TNUMBER and
+    validTransferConfirmation(L.toInt(1).int, L.toInt(2).int))
+  1
+
+proc luaRecoveryContainerIssue(L: PState): cint {.cdecl.} =
+  ## Test inventory availability and any actual retained container identity.
+  let hasItems = L.getfield(2, "items") == TTABLE
+  L.pop()
+  L.pushstring(recoveryContainerIssue(L.textField(1, "block"), L.textField(2, "block"),
+    L.intField(2, "containerSlots"), hasItems, L.toBool(3),
+    L.optionalTextField(1, "storageId"), L.optionalTextField(2, "storageId")))
+  1
+
 proc registerSupply*(L: PState) =
   L.registerRequestReserves()
   L.registerRecipeBudget()
@@ -135,3 +183,9 @@ proc registerSupply*(L: PState) =
   L.register("nativeStagedTimberDeposit", luaOrdinaryDepositSlot)
   L.register("nativeRecoverTransfer", luaRecoverTransfer)
   L.register("nativeRecoveryContainer", luaRecoveryContainer)
+  L.register("nativeTransferAdmission", luaTransferAdmission)
+  L.register("nativeTransferHeader", luaTransferHeader)
+  L.register("nativeTransferRetryAt", luaTransferRetryAt)
+  L.register("nativeTransferGate", luaTransferGate)
+  L.register("nativeValidTransferConfirmation", luaValidTransferConfirmation)
+  L.register("nativeRecoveryContainerIssue", luaRecoveryContainerIssue)

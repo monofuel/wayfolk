@@ -199,7 +199,7 @@ function jobs.registerTransfer(kind, confirm)
 end
 
 local function confirmTransfer(receipt,moved)
-  assert(moved>=0 and moved<=receipt.count,"invalid confirmed container transfer")
+  assert(nativeValidTransferConfirmation(moved,receipt.count),"invalid confirmed container transfer")
   local confirm=assert(jobs.transfers[receipt.handler],"unknown container transfer handler")
   receipt.confirmed=moved
   memory.set("__transfer",receipt)
@@ -215,7 +215,7 @@ local function confirmTransfer(receipt,moved)
 end
 
 local function blockedTransfer(receipt,reason)
-  receipt.error,receipt.retryAt=reason,tick+600
+  receipt.error,receipt.retryAt=reason,nativeTransferRetryAt(tick)
   memory.set("__transfer",receipt)
   return false,reason
 end
@@ -229,8 +229,9 @@ function jobs.resolveTransfer()
     receipt=memory.get("__transfer")
     if not receipt then return true end
   end
-  if receipt.retryAt and receipt.retryAt>tick then return false,receipt.error end
-  if receipt.schema~=1 or not jobs.transfers[receipt.handler] then return blockedTransfer(receipt,"unsupported container transfer receipt") end
+  local gate=nativeTransferGate(receipt,not not jobs.transfers[receipt.handler],tick)
+  if gate.action=="transferDelay" then return false,gate.issue end
+  if gate.action=="transferRefuse" then return blockedTransfer(receipt,gate.issue) end
   local dimension=(receipt.payload or {}).dimension
   if dimension then
     local current,why=inspectSurvival()
@@ -247,12 +248,8 @@ function jobs.resolveTransfer()
     local p=receipt.target
     local seen,reason=inspectBlock(p.x,p.y,p.z,exact and (p.storageId or ""))
     if not seen then return blockedTransfer(receipt,reason) end
-    if not nativeRecoveryContainer(p,seen) then
-      return blockedTransfer(receipt,"the pending transfer's container is unavailable or changed")
-    end
-    if dimension and p.storageId and p.storageId~=seen.storageId then
-      return blockedTransfer(receipt,"the pending container was replaced")
-    end
+    local issue=nativeRecoveryContainerIssue(p,seen,not not dimension)
+    if issue~="" then return blockedTransfer(receipt,issue) end
     local why=jobs.checkRecovery and jobs.checkRecovery(receipt,moved,seen)
     if why then return blockedTransfer(receipt,why) end
     if exact and countItem(pattern)~=current then
@@ -265,9 +262,9 @@ function jobs.resolveTransfer()
 end
 
 function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot,requirePlain,verify)
-  if count<=0 then return 0 end
-  assert(direction=="deposit" or direction=="withdraw","invalid container transfer direction")
-  assert(jobs.transfers[handler],"unregistered container transfer handler")
+  local admitted=nativeTransferAdmission(direction,count,not not jobs.transfers[handler])
+  assert(admitted.problem=="",admitted.problem)
+  if admitted.count==0 then return 0 end
   local resolved,reason=jobs.resolveTransfer()
   if not resolved then return 0,reason end
   if not approachContainer(target.x,target.y,target.z) then return 0,"cannot reach storage" end
@@ -275,10 +272,10 @@ function jobs.transfer(handler,target,item,direction,count,slot,payload,fromSlot
     local ok,why=verify()
     if not ok then return 0,why end
   end
-  local receipt={schema=1,handler=handler,target=target,item=item,direction=direction,
-    count=math.min(64,count),slot=slot,fromSlot=fromSlot,requirePlain=requirePlain,payload=payload or {},
-    beforeHave=payload and payload.beforeHave or countItem("^"..item.."$")}
-  receipt.exactMoved=receipt.payload.exactStack and false
+  local before=payload and payload.beforeHave or countItem("^"..item.."$")
+  local receipt=nativeTransferHeader(handler,item,direction,admitted.count,before,slot,fromSlot,requirePlain,
+    payload and payload.exactStack)
+  receipt.target,receipt.payload=target,payload or {}
   memory.set("__transfer",receipt)
   jobs.intent({kind="container transfer"})
   local result,error=interactBlock("transfer",target.x,target.y,target.z,

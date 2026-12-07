@@ -573,6 +573,27 @@ local barrel={block='barrel',containerSlots=27,items={}}
 assert(nativeRecoveryContainer({block='barrel'},barrel))
 assert(not nativeRecoveryContainer({block='chest'},barrel))
 assert(not nativeRecoveryContainer({},{block='locked_chest'}))
+do
+  local admitted=nativeTransferAdmission('deposit',127,true)
+  assert(admitted.count==64 and admitted.problem=='')
+  assert(nativeTransferAdmission('withdraw',1,false).problem=='unregistered container transfer handler')
+  assert(nativeTransferAdmission('withdraw',0,false).problem=='')
+  local entry=nativeTransferHeader('food','bread','deposit',8,14,nil,2,true,{})
+  assert(entry.schema==1 and entry.count==8 and entry.beforeHave==14 and entry.fromSlot==2 and entry.slot==nil)
+  assert(entry.requirePlain==true and entry.exactMoved==false)
+  local legacy=nativeTransferHeader('ordinary','bread','deposit',8,14)
+  assert(legacy.exactMoved==nil and legacy.requirePlain==nil)
+  entry.retryAt=nativeTransferRetryAt(35000000)
+  entry.error='still waiting'
+  assert(entry.retryAt==35000600 and nativeTransferGate(entry,true,35000599).issue=='still waiting')
+  assert(nativeTransferGate(entry,true,35000600).action=='transferReconcile')
+  assert(nativeTransferGate({schema='1'},true,35000600).action=='transferRefuse')
+  assert(nativeValidTransferConfirmation(0,8) and not nativeValidTransferConfirmation(nil,8))
+  assert(not nativeValidTransferConfirmation(9,8))
+  local view={block='chest',containerSlots=27,items={},storageId='current'}
+  assert(nativeRecoveryContainerIssue({block='chest',storageId='before'},view,true)=='the pending container was replaced')
+  assert(nativeRecoveryContainerIssue({block='chest',storageId='before'},view,false)=='')
+end
 assert(nativeRequiredFuel(3, 200, 300) == 2)
 assert(nativeRequiredFuel(3, 201, 300) == 3)
 assert(nativeRequiredFuel(3, 200, 0) == nil)
