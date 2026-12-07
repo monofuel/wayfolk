@@ -228,6 +228,14 @@ do
   local combined=nativeCombineWheatCounts(a,b)
   assert(combined.ok and combined.mature==3 and combined.empty==7)
   assert(nativeCombineWheatCounts(combined,{ok=false,error='unloaded'}).error=='unloaded')
+  local small={x0=-1,x1=0,z0=1,z1=2,floorY=63}
+  local cursor,coordinates=nativeNextWheatCell(small),{}
+  while cursor do
+    coordinates[#coordinates+1]=cursor.x..':'..cursor.y..':'..cursor.z
+    cursor=nativeNextWheatCell(small,cursor)
+  end
+  assert(table.concat(coordinates,',')=='-1:64:1,-1:64:2,0:64:1,0:64:2')
+  assert(nativeNextWheatCell(small,{x=0,y=65,z=1})==nil)
 end
 soil['-3,63,-3']='dirt'
 soil['-3,64,-3']=nil

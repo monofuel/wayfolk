@@ -22,6 +22,44 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_farm_route")
 @PrefixGameTestTemplate(false)
 public class FarmRouteUpkeepTests {
+    @GameTest(template = "empty64x16", timeoutTicks = 1800, batch = "loaded_crop_read")
+    public static void observedGrowingWheatNeedsNoPhysicalTrip(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.getLevel().getGameRules().getRule(GameRules.RULE_RANDOMTICKING).set(0, server);
+        for (int x = 0; x < 64; x++) for (int z = 0; z < 16; z++) h.setBlock(x, 0, z, Blocks.STONE);
+        var growing = new BlockPos(39, 1, 7);
+        var crop = Blocks.WHEAT.defaultBlockState().setValue(CropBlock.AGE, 2);
+        h.setBlock(growing.below(), Blocks.FARMLAND);
+        h.setBlock(growing.below().north(), Blocks.WATER);
+        h.setBlock(growing, crop);
+        var cell = h.absolutePos(growing);
+        String name = WayfolkTests.spawn(h, new BlockPos(5, 1, 7), """
+            jobs.register('read_growing_crop',function()
+              local plot={x0=%d,x1=%d,z0=%d,z1=%d,floorY=%d}
+              local x,z=me.x,me.z
+              local view=inspectBlock(plot.x0,plot.floorY+1,plot.z0)
+              assert(view and view.block=='wheat' and view.age==2 and distanceTo(plot.x0,plot.z0)>24,
+                'growing wheat was not observed from outside the former local range')
+              local ok,why=maintainFarm(plot,true,false)
+              memory.set('quiet_crop', {ok=ok,why=why,distance=distanceTo(x,z)})
+              return ok
+            end)
+            local started=false
+            function update()
+              if not started then started=true;jobs.start('read_growing_crop') end
+              tasks.step()
+            end
+            """.formatted(cell.getX(), cell.getX(), cell.getZ(), cell.getZ(), cell.getY() - 1));
+        h.succeedWhen(() -> {
+            String status = WayfolkTests.lua(name, "local r=memory.get('quiet_crop');return r and (r.ok and 'read' or r.why)..'/'..r.distance");
+            h.assertTrue(status.startsWith("read/") && Double.parseDouble(status.substring(5)) < .1,
+                "observing intact growing wheat caused a physical trip: " + status);
+            h.assertTrue(h.getBlockState(growing).equals(crop) && WayfolkTests.count(name, Items.WHEAT) == 0,
+                "a read of a growing crop changed the block or credited a harvest");
+            WayfolkTests.despawn(h, name);
+        });
+    }
+
     @GameTest(template = "empty64x16", timeoutTicks = 4800, batch = "farm_outbound_stock")
     public static void returnsFromDistantStorageToReplantAndSupplyWheat(GameTestHelper h) throws Exception {
         var server = h.getLevel().getServer();

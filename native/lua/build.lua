@@ -591,53 +591,57 @@ function placeFurniture(site, x, y, z, pattern, feetY, allowed, options)
   return false
 end
 
+local function observeCropForUpkeep(x,y,z)
+  local crop,why=inspectBlock(x,y,z)
+  if crop or eyeDistance(x+.5,y+.5,z+.5)<=23 then return crop,why end
+  if not goTo(x+.5,z+.5,5,600,nil,y) then return nil,"cannot reach the farm to inspect its crops" end
+  return inspectBlock(x,y,z)
+end
+
 function maintainFarm(plan,deferStorage,harvest)
   if not plan then return false, "need a remembered farm" end
   jobs.plan(plan)
   local harvested, planted = 0, 0
-  for x = plan.x0, plan.x1 do
-    for z = plan.z0, plan.z1 do
-      local y = plan.floorY + 1
-      if eyeDistance(x+0.5,y+0.5,z+0.5)>23 and not goTo(x+0.5,z+0.5,5,600,nil,y) then
-        return false, "cannot reach the farm to inspect its crops"
+  local cell=nativeNextWheatCell(plan)
+  while cell do
+    local x,y,z=cell.x,cell.y,cell.z
+    local crop, error = observeCropForUpkeep(x, y, z)
+    if not crop then return false, error end
+    local care=nativeWheatCare(crop,harvest~=false,(memory.get("storage_capacity_needed") or {}).food)
+    if care=="harvestCrop" then
+      if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
+      local before=tools.observe() and storage.observeFarmWheat(crafting.plainCount("wheat"),false)
+      if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
+        return false, "cannot aim at mature wheat"
       end
-      local crop, error = inspectBlock(x, y, z)
-      if not crop then return false, error end
-      local care=nativeWheatCare(crop,harvest~=false,(memory.get("storage_capacity_needed") or {}).food)
-      if care=="harvestCrop" then
-        if not goTo(x + 0.5, z + 0.5, 0.25) then return false, "cannot reach mature wheat" end
-        local before=tools.observe() and storage.observeFarmWheat(crafting.plainCount("wheat"),false)
-        if not waitUntil(function() lookAt(x + 0.5, y + 0.45, z + 0.5); return lookingAt(x, y, z) end, 20) then
-          return false, "cannot aim at mature wheat"
-        end
-        local result
-        result, error = interactBlock("harvest", x, y, z)
-        if not result then return false, error end
-        if before then jobs.wheatHarvest(nativeRecordWheatCut(before,result.harvested),true) end
-        harvested = harvested + result.harvested
-        memory.set("farm_harvested", (memory.get("farm_harvested") or 0) + result.harvested)
-        collectDrops(3, 160)
-        crop = inspectBlock(x, y, z)
-        if not crop then return false, "cannot confirm harvest" end
-        care=nativeWheatCare(crop,false,false)
-      end
-      if care=="checkSeedbed" then
-        local seedbed=nativeWheatPlanting(crop,inspectBlock(x,plan.floorY,z))
-        if seedbed.ready then
-          if (farmSeedStock() or 0)<=farmSeedReserve() then
-            local observed=surveyWheatPlot(plan,0)
-            local ready,why=prepareFarmSeeds(math.max(1,observed and #observed.cells or 0))
-            if not ready and (memory.get("__transfer") or (farmSeedStock() or 0)<=farmSeedReserve()) then
-              return false,why or "need ordinary seeds to replant this farm"
-            end
-          end
-          local ok,why=plantWheatCell(x,plan.floorY,z,seedbed,true,.25)
-          if not ok then return false,why end
-          planted = planted + 1
-        end
-      end
-      jobs.checkpoint({phase = "maintaining farm", x = x, z = z, harvested = harvested, planted = planted})
+      local result
+      result, error = interactBlock("harvest", x, y, z)
+      if not result then return false, error end
+      if before then jobs.wheatHarvest(nativeRecordWheatCut(before,result.harvested),true) end
+      harvested = harvested + result.harvested
+      memory.set("farm_harvested", (memory.get("farm_harvested") or 0) + result.harvested)
+      collectDrops(3, 160)
+      crop = inspectBlock(x, y, z)
+      if not crop then return false, "cannot confirm harvest" end
+      care=nativeWheatCare(crop,false,false)
     end
+    if care=="checkSeedbed" then
+      local seedbed=nativeWheatPlanting(crop,inspectBlock(x,plan.floorY,z))
+      if seedbed.ready then
+        if (farmSeedStock() or 0)<=farmSeedReserve() then
+          local observed=surveyWheatPlot(plan,0)
+          local ready,why=prepareFarmSeeds(math.max(1,observed and #observed.cells or 0))
+          if not ready and (memory.get("__transfer") or (farmSeedStock() or 0)<=farmSeedReserve()) then
+            return false,why or "need ordinary seeds to replant this farm"
+          end
+        end
+        local ok,why=plantWheatCell(x,plan.floorY,z,seedbed,true,.25)
+        if not ok then return false,why end
+        planted = planted + 1
+      end
+    end
+    jobs.checkpoint({phase = "maintaining farm", x = x, z = z, harvested = harvested, planted = planted})
+    cell=nativeNextWheatCell(plan,cell)
   end
   if deferStorage then return true,nil,harvested end
   return storage.storeFarmStock()

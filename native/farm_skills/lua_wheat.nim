@@ -3,7 +3,7 @@
 import
   std/[options, sets, tables],
   ../[lua53, lua_fields, terrain_skills],
-  ../observations/wheat_read,
+  ../observations/[queries, wheat_read],
   ../terrain_skills/lua_box,
   ./[discovery, lua_growth_claims, wheat, wheat_growth]
 
@@ -263,6 +263,21 @@ proc luaCombineWheatCounts(L: PState): cint {.cdecl.} =
   L.pushRecord(combineWheatCounts(L.readWheatCounts(1), L.readWheatCounts(2)))
   1
 
+proc luaNextWheatCell(L: PState): cint {.cdecl.} =
+  ## Keep the coordinate cursor bound to the same accepted plot.
+  let plot = L.readWheatPlot(1)
+  let previous = if L.kind(2) == TTABLE: L.cropCell(2) else: none(TerrainCell)
+  if plot.isNone or (L.kind(2) == TTABLE and previous.isNone):
+    L.pushnil()
+    return 1
+  let current = nextWheatCell(plot.get(), previous)
+  if current.isSome:
+    let point = current.get()
+    L.pushRecord(BlockPosition(x: point.x, y: point.y, z: point.z))
+  else:
+    L.pushnil()
+  1
+
 proc registerWheat*(L: PState) =
   L.registerFarmGrowthClaims()
   L.register("nativeObservedCropSoil", luaObservedCropSoil)
@@ -282,6 +297,7 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatPlanting", luaWheatPlanting)
   L.register("nativeWheatPlantActions", luaWheatPlantActions)
   L.register("nativeCombineWheatCounts", luaCombineWheatCounts)
+  L.register("nativeNextWheatCell", luaNextWheatCell)
   L.register("nativeFarmStockOutputs", luaFarmStockOutputs)
   L.register("nativeObserveWheatHarvest", luaObserveWheatHarvest)
   L.register("nativeRecordWheatCut", luaRecordWheatCut)

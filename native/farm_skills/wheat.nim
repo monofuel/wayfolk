@@ -83,6 +83,23 @@ proc wheatPlantActions*(seedbed: WheatPlanting; supplyHoe: bool): seq[WheatPlant
     result.add tillSeedbed
   result.add sowWheat
 
+proc nextWheatCell*(plot: WheatPlot; previous: Option[TerrainCell]): Option[TerrainCell] =
+  ## Visit the original plot one column at a time, preserving its x-then-z order.
+  if plot.x0 > plot.x1 or plot.z0 > plot.z1: return
+  var next: TerrainCell = (plot.x0, plot.floorY + 1, plot.z0)
+  if previous.isSome:
+    let current = previous.get()
+    if current.y != next.y or current.x notin plot.x0..plot.x1 or current.z notin plot.z0..plot.z1:
+      return
+    next = current
+    if next.z < plot.z1: inc next.z
+    elif next.x < plot.x1:
+      inc next.x
+      next.z = plot.z0
+    else:
+      return
+  some(next)
+
 proc combineWheatCounts*(accumulated, observed: WheatCropCounts): WheatCropCounts =
   ## Merge only completely observed windows of the original plot.
   if not accumulated.ok: return accumulated
