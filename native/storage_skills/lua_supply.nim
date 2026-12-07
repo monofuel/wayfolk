@@ -59,6 +59,16 @@ proc luaStockRestock(L: PState): cint {.cdecl.} =
   L.pushRecord(stockRestock(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int))
   1
 
+proc luaWorkshopStock(L: PState): cint {.cdecl.} =
+  var ordinary: Table[string, int]
+  L.pushnil()
+  while L.next(1) != 0:
+    if L.kind(-2) == TSTRING and L.kind(-1) == TTABLE:
+      ordinary[L.toString(-2)] = L.intField(-1, "count").get(0)
+    L.pop()
+  L.pushRecord(workshopStock(L.toString(2), L.toInt(3).int, ordinary))
+  1
+
 proc luaStockDepositPlan(L: PState): cint {.cdecl.} =
   var reserves: Table[string, int]
   L.pushnil()
@@ -180,6 +190,7 @@ proc registerSupply*(L: PState) =
   L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
   L.register("nativePillarMaterial", luaPillarMaterial)
   L.register("nativeStockRestock", luaStockRestock)
+  L.register("nativeWorkshopStock", luaWorkshopStock)
   L.register("nativeStockDepositPlan", luaStockDepositPlan)
   L.register("nativePreferDepositGroup", luaPreferDepositGroup)
   L.register("nativeDropOffLoads", luaDropOffLoads)

@@ -187,6 +187,16 @@ do
   assert(nativeMaterialSlotReady(inventory,{item='crafting_table',held=3},2))
 end
 do
+  local bins={spruce_planks={count=2},oak_planks={count=4},oak_log={count=19},cobblestone={count=7},torch={count=2}}
+  local wood=nativeWorkshopStock(bins,'oak_planks',8)
+  assert(wood.stored==6 and wood.needed==2 and wood.category=='wood')
+  local stone=nativeWorkshopStock(bins,'cobblestone',6)
+  assert(stone.stored==7 and stone.needed==0 and stone.category=='stone')
+  assert(nativeWorkshopStock(bins,'torch',8).needed==6)
+  local plan=nativeStockRestock(8,wood.stored,1)
+  assert(plan.deliver==2 and plan.produce==1)
+end
+do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}
   assert(nativeRecipePreparation(work)=='freshRecipe')
   work.recipeQuarry.step.cut={x=2,y=63,z=1}

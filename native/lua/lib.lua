@@ -4624,56 +4624,46 @@ function storage.storeWorkshopCharcoal()
   return storage.storeOrdinaryOutput(destinations,"charcoal",remaining,available)
 end
 
-function storage.restockPlanks(species,target)
+local function restockWorkshopStock(item,target,produce,resume)
   local resolved,why=jobs.resolveTransfer()
   if not resolved then return false,why end
-  local supplies
-  supplies,why=storage.loadedIngredients()
-  if not supplies then return false,why end
-  local item,stored=species.."_planks",0
-  for name,supply in pairs(supplies) do
-    if name:match("_planks$") then stored=stored+supply.count end
+  if resume then
+    local ok,why=resume()
+    if not ok then return false,why end
   end
+  local supplies,why=storage.loadedIngredients()
+  if not supplies then return false,why end
+  local stock=nativeWorkshopStock(supplies,item,target)
+  if stock.needed==0 then return true end
   local function available() return storage.workshopAvailable(item) end
-  local have;have,why=available()
+  local have,why=available()
   if not have then return false,why end
-  local plan=nativeStockRestock(target,stored,have)
-  if plan.deliver==0 then return true end
-  local destinations
-  destinations,why=storage.destinations("wood")
+  local plan=nativeStockRestock(target,stock.stored,have)
+  local destinations,why=storage.destinations(stock.category)
   if not destinations then return false,why end
-  if #destinations==0 then return false,"there is no loaded chest for the building planks" end
+  if #destinations==0 then return false,stock.unavailable end
   if plan.produce>0 then
-    local made,why=craftWorkshopWood(item,plan.deliver,supplies)
+    local made,why=produce(plan,supplies)
     if not made then return false,why end
   end
   return storage.storeOrdinaryOutput(destinations,item,plan.deliver,available)
 end
 
+function storage.restockPlanks(species,target)
+  local item=species.."_planks"
+  return restockWorkshopStock(item,target,function(plan,supplies)
+    return craftWorkshopWood(item,plan.deliver,supplies)
+  end)
+end
+
 function storage.restockCobblestone(target)
-  local settled,why=jobs.resolveTransfer()
-  if not settled then return false,why end
-  local batch=memory.get("surface_stone_batch")
-  if batch then
-    local recovered,why=gatherCobblestone(batch.goal)
-    if not recovered then return false,why end
-  end
-  local supplies,why=storage.loadedIngredients()
-  if not supplies then return false,why end
-  local stored=(supplies.cobblestone or {}).count or 0
-  if stored>=target then return true end
-  local function available() return storage.workshopAvailable("cobblestone") end
-  local have,why=available()
-  if not have then return false,why end
-  local plan=nativeStockRestock(target,stored,have)
-  local destinations,why=storage.destinations("stone")
-  if not destinations then return false,why end
-  if #destinations==0 then return false,"there is no loaded chest for cobblestone" end
-  if plan.produce>0 then
-    local gathered,why=gatherCobblestone(countItem("^cobblestone$")+plan.produce)
-    if not gathered then return false,why end
-  end
-  return storage.storeOrdinaryOutput(destinations,"cobblestone",plan.deliver,available)
+  return restockWorkshopStock("cobblestone",target,function(plan)
+    return gatherCobblestone(countItem("^cobblestone$")+plan.produce)
+  end,function()
+    local batch=memory.get("surface_stone_batch")
+    if batch then return gatherCobblestone(batch.goal) end
+    return true
+  end)
 end
 
 function storage.prepareWorkshopSticks(wanted,input,inputCount)
@@ -4745,26 +4735,9 @@ function makeTorches(count)
 end
 
 function storage.restockTorches(target)
-  local resolved,why=jobs.resolveTransfer()
-  if not resolved then return false,why end
-  local supplies
-  supplies,why=storage.loadedIngredients()
-  if not supplies then return false,why end
-  local function available() return storage.workshopAvailable("torch") end
-  local have
-  have,why=available()
-  if not have then return false,why end
-  local plan=nativeStockRestock(target,(supplies.torch or {}).count or 0,have)
-  if plan.deliver==0 then return true end
-  local destinations
-  destinations,why=storage.destinations("stone")
-  if not destinations then return false,why end
-  if #destinations==0 then return false,"there is no loaded chest for the torches" end
-  if plan.produce>0 then
-    local made,why=makeTorches(plan.deliver+storage.workshopReserve("torch"))
-    if not made then return false,why end
-  end
-  return storage.storeOrdinaryOutput(destinations,"torch",plan.deliver,available)
+  return restockWorkshopStock("torch",target,function(plan)
+    return makeTorches(plan.deliver+storage.workshopReserve("torch"))
+  end)
 end
 
 function storage.prepareTorches(wanted,held)

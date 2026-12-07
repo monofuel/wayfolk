@@ -1,7 +1,7 @@
 ## Account for carried and stored portions of an existing material reservation.
 
 import
-  std/[options, tables]
+  std/[options, strutils, tables]
 
 type
   MaterialSupply* = object
@@ -15,6 +15,10 @@ type
 
   StockRestock* = object
     produce*, deliver*: int
+
+  WorkshopStock* = object
+    stored*, needed*: int
+    category*, unavailable*: string
 
   StockDeposit* = object
     item*: string
@@ -51,6 +55,20 @@ proc stockRestock*(target, stored, available: int): StockRestock =
   ## Fill the observed shortage using ordinary surplus before producing more.
   result.deliver = max(0, target - stored)
   result.produce = max(0, result.deliver - available)
+
+proc workshopStock*(item: string, target: int, ordinary: Table[string, int]): WorkshopStock =
+  ## Count the stock the chore replenishes from the real loaded inventories.
+  if item.endsWith("_planks"):
+    result.category = "wood"
+    result.unavailable = "there is no loaded chest for the building planks"
+    for name, count in ordinary:
+      if name.endsWith("_planks"): result.stored += count
+  else:
+    result.category = "stone"
+    result.unavailable = if item == "torch": "there is no loaded chest for the torches"
+      else: "there is no loaded chest for cobblestone"
+    result.stored = ordinary.getOrDefault(item)
+  result.needed = max(0, target - result.stored)
 
 proc ordinaryStockCounts*(stacks: openArray[MaterialStack]): OrderedTable[string, int] =
   ## Count observed ordinary items without treating unconfirmed metadata as stock.
