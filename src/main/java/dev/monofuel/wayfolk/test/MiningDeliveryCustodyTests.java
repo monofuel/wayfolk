@@ -24,7 +24,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_mining_delivery_custody")
 @PrefixGameTestTemplate(false)
 public class MiningDeliveryCustodyTests {
-    @GameTest(template = "empty16", timeoutTicks = 3000)
+    @GameTest(template = "empty16", timeoutTicks = 3000, batch = "mining_delivery_custody")
     public static void privateMiningPreservesChangedSlotAndStoresFreshOre(GameTestHelper h) {
         var server = h.getLevel().getServer();
         if (!(server instanceof GameTestServer)) throw new IllegalStateException("requires an isolated test world");

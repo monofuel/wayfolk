@@ -343,6 +343,25 @@ do
   assert(not attached.plot and farm.x0==6 and farm.torchX==2 and farm.irrigation=='existing')
 end
 do
+  local plain={damage=0,maxDamage=250,custom=false}
+  local named={damage=0,maxDamage=250,custom=true}
+  local bag={slot=9,item='iron_pickaxe',count=1,metadata=plain}
+  local slots={bag,{slot=0,item='iron_pickaxe',count=1,metadata=named}}
+  local harvest={'iron_pickaxe'}
+  assert(nativeCarriedMiningSlot(slots,harvest,{iron_pickaxe=0},16,.1)==9)
+  assert(not nativeCarriedMiningSlot(slots,harvest,{iron_pickaxe=1},16,.1))
+  assert(not nativeCarriedMiningSlot(slots,harvest,{},16,.1))
+  assert(nativeMiningToolHotbar(slots,9)==1 and nativeMiningToolHotbar(slots,0)==0)
+  for slot=1,8 do slots[#slots+1]={slot=slot,item='dirt',count=1} end
+  assert(nativeMiningToolHotbar(slots,9)==8)
+  local held={slot=8,item='iron_pickaxe',count=1}
+  assert(nativeHeldMiningTool(held,plain,8,8,harvest,0,16,.1))
+  assert(not nativeHeldMiningTool(held,named,8,8,harvest,0,16,.1))
+  assert(not nativeHeldMiningTool(held,nil,8,8,harvest,0,16,.1))
+  assert(not nativeHeldMiningTool(held,plain,8,7,harvest,0,16,.1))
+  assert(not nativeHeldMiningTool(held,plain,8,8,harvest,1,16,.1))
+end
+do
   local actor={x=.5,y=64,z=.5,onGround=true}
   local drops={
     {x=.6,y=64,z=.6,item='dirt'},

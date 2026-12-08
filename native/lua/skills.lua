@@ -3638,15 +3638,9 @@ end
 -- adequate tier first. Worn, custom and unobserved stacks are never used.
 function mining.carriedTool(harvest)
   if not tools.observe() then return nil end
-  local accepted,eligible={},{}
-  for _,item in ipairs(harvest or {}) do accepted[item]=true end
-  local observed=tools.slotObservations()
-  for _,slot in ipairs(observed) do
-    if accepted[slot.item] and eligible[slot.item]==nil then
-      eligible[slot.item]=storage.requestedOutstanding(slot.item,true)==0
-    end
-  end
-  local slot=nativeBestMiningTool(observed,eligible,tools.wornUses,tools.wornFraction)
+  local outstanding={}
+  for _,item in ipairs(harvest or {}) do outstanding[item]=storage.requestedOutstanding(item,true) end
+  local slot=nativeCarriedMiningSlot(tools.slotObservations(),harvest,outstanding,tools.wornUses,tools.wornFraction)
   return slot and stackAt(slot)
 end
 
@@ -3666,25 +3660,23 @@ function mining.prepareTool(harvest,mayCraft,declined)
   return goalSkills.prepareMiningTool(harvest,mayCraft,nil,declined)
 end
 
+local function observedMiningToolHeld(slot,harvest)
+  local stack=stackAt(slot)
+  return stack and nativeHeldMiningTool(stack,tools.carried(stack),slot,me.slot,harvest,
+    storage.requestedOutstanding(stack.item,true),tools.wornUses,tools.wornFraction)
+end
+
 -- Yielding: hold an exact carried tool stack on the hotbar and confirm it.
 function mining.hold(stack)
-  local slot=stack.slot
-  if slot>=9 then
-    local used={}
-    for _,s in ipairs(inventory) do used[s.slot]=true end
-    local target=8
-    for i=0,8 do if not used[i] then target=i; break end end
-    swapSlots(slot,target)
+  local slot=nativeMiningToolHotbar(inventory,stack.slot)
+  if slot==nil then return false end
+  if slot~=stack.slot then
+    swapSlots(stack.slot,slot)
     waitTicks(2)
-    slot=target
   end
   selectSlot(slot)
   waitTicks(2)
-  tools.observe()
-  for _,s in ipairs(inventory) do
-    if s.slot==slot then return me.slot==slot and s.item==stack.item and tools.carriedCondition(s)=="healthy" and storage.requestedOutstanding(s.item,true)==0,slot end
-  end
-  return false
+  return tools.observe() and observedMiningToolHeld(slot,{stack.item}) or false,slot
 end
 
 -- Yielding: break one in-sight block with survival timing. Nothing else in
@@ -3700,19 +3692,14 @@ function mining.breakBlock(x,y,z,block,timeout,harvest,aimY,phase,validate,befor
   if not tool then return false,"the correct unreserved tool is no longer available" end
   local held,selected=mining.hold(tool)
   if not held then return false,"the mining tool is no longer on the hotbar" end
-  local allowed={}
-  for _,item in ipairs(harvest or {}) do allowed[item]=true end
   while tick<deadline do
     if tick>=nextCheck then
       jobs.checkpoint({phase=phase or "mining exposed ore",target={x=x,y=y,z=z}})
       if validate then local safe,why=validate(true);if not safe then return false,why end end
       if eyeDistance(aim.x,aim.y,aim.z)>REACH then return false,"I moved out of mining reach" end
-      local current
-      for _,stack in ipairs(inventory) do if stack.slot==selected then current=stack; break end end
       -- Reuse the observed tool so a periodic re-selection does not cancel
       -- vanilla break progress. A changed stack still forces fresh inspection.
-      if me.slot~=selected or not current or not allowed[current.item] or
-          tools.carriedCondition(current)~="healthy" or storage.requestedOutstanding(current.item,true)>0 then
+      if not observedMiningToolHeld(selected,harvest) then
         tool=mining.carriedTool(harvest)
         if not tool then return false,"the correct unreserved tool is no longer available" end
         held,selected=mining.hold(tool)

@@ -72,6 +72,26 @@ proc bestMiningTool*(inventory: openArray[ObservedTool], allowed: Table[string, 
       best = rank
       result = some(stack.slot)
 
+proc miningToolHotbar*(inventory: openArray[ObservedTool]; source: int): Option[int] =
+  ## Keep the chosen tool in the hotbar or swap it into the first empty slot, then the last slot.
+  const LastHotbarSlot = 8
+  if source notin 0..35: return
+  if source <= LastHotbarSlot: return some(source)
+  some(inventory.emptyHotbarSlot().get(LastHotbarSlot))
+
+proc carriedMiningSlot*(inventory: openArray[ObservedTool]; harvest: openArray[string];
+    outstanding: Table[string, int]; minimum, fraction: float): Option[int] =
+  ## Rank adequate tools for which the request ledger reports no outstanding commitment.
+  var allowed: Table[string, bool]
+  for item in harvest: allowed[item] = outstanding.getOrDefault(item, -1) == 0
+  bestMiningTool(inventory, allowed, minimum, fraction)
+
+proc heldMiningTool*(stack: ObservedTool; slot, selected: int; harvest: openArray[string];
+    outstanding: int; minimum, fraction: float): bool =
+  ## Confirm the ordinary tool in the exact selected hotbar slot without reselecting it.
+  slot in 0..8 and stack.slot == slot and selected == slot and stack.item in harvest and outstanding == 0 and
+    stack.count.get(0) == 1 and stack.durability.condition(minimum, fraction) == healthy
+
 proc pilotMiningTool*(harvest: openArray[string], carried, pending: Table[string, int],
     resource: string): PilotMiningTool =
   ## Keep the accepted client-side prerequisite until its exact quantity is confirmed.

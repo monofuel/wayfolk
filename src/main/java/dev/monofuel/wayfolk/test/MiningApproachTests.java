@@ -401,6 +401,12 @@ public class MiningApproachTests {
         folk.getInventory().setItem(0,new ItemStack(Items.RAW_IRON,2));
         folk.getInventory().setItem(1,personal.copy());
         folk.getInventory().setItem(9,new ItemStack(Items.IRON_PICKAXE));
+        var personalPick = new ItemStack(Items.IRON_PICKAXE);
+        personalPick.setHoverName(Component.literal("Keep this personal pickaxe"));
+        if (named) {
+            for (int slot = 2; slot < 8; slot++) folk.getInventory().setItem(slot, new ItemStack(Items.DIRT));
+            folk.getInventory().setItem(8, personalPick.copy());
+        }
         var target=h.absolutePos(ore);
         var pastOre=h.absolutePos(new BlockPos(10,1,6));
         String actor=owner.getUUID().toString();
@@ -462,6 +468,11 @@ public class MiningApproachTests {
             h.assertTrue(folk.getInventory().items.stream().filter(s->ItemStack.isSameItemSameTags(s,personal)).mapToInt(ItemStack::getCount).sum()==2
                 && WayfolkTests.count(name,Items.RAW_IRON)==4,"original plain or named raw iron changed");
             h.assertTrue(folk.getInventory().items.stream().anyMatch(s->s.is(Items.IRON_PICKAXE)&&s.getDamageValue()==1),"single observed tool use missing");
+            var tool = folk.getInventory().getItem(named ? 8 : 2);
+            h.assertTrue(tool.is(Items.IRON_PICKAXE) && !tool.hasCustomHoverName() && tool.getDamageValue() == 1,
+                "the physical cut did not use the ordinary bag pick in the expected hotbar slot");
+            h.assertTrue(named ? ItemStack.matches(folk.getInventory().getItem(9), personalPick)
+                : folk.getInventory().getItem(9).isEmpty(), "the bag did not retain the exact hotbar swap result");
             h.assertBlockPresent(Blocks.AIR,ore);
             h.assertBlockPresent(Blocks.POLISHED_ANDESITE,protectedFloor);
             h.assertTrue(WayfolkTests.lua(name,"""

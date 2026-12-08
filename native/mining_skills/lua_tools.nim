@@ -2,18 +2,46 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, lua_values],
+  ../[lua53, lua_fields, lua_values, tool_skills],
+  ../tool_skills/lua_hotbar,
   ./tools
 
-proc luaHarvestItems(L: PState): seq[string] =
+proc luaHarvestItems(L: PState, index: cint = 1): seq[string] =
   ## Keep the Minecraft harvest list's original fallback order.
-  if L.kind(1) != TTABLE: return
+  if L.kind(index) != TTABLE: return
   var row = 1
-  while L.geti(1, row) == TSTRING:
+  while L.geti(index, row) == TSTRING:
     result.add L.toString(-1)
     L.pop()
     inc row
   L.pop()
+
+proc luaCarriedMiningSlot(L: PState): cint {.cdecl.} =
+  ## Combine the actor's inventory and harvest list with outstanding counts.
+  let inventory = L.observedTools(true)
+  if inventory.isNone: return L.pushSlot(none(int))
+  let harvest = L.luaHarvestItems(2)
+  var outstanding: Table[string, int]
+  for item in harvest:
+    let amount = L.intField(3, item.cstring)
+    if amount.isSome: outstanding[item] = amount.get()
+  L.pushSlot(carriedMiningSlot(inventory.get(), harvest, outstanding, L.toNumber(4), L.toNumber(5)))
+
+proc luaMiningToolHotbar(L: PState): cint {.cdecl.} =
+  ## Find the hotbar destination using physically occupied inventory slots.
+  let inventory = L.observedTools(false)
+  if inventory.isNone: return L.pushSlot(none(int))
+  L.pushSlot(miningToolHotbar(inventory.get(), L.toInt(2).int))
+
+proc luaHeldMiningTool(L: PState): cint {.cdecl.} =
+  ## Read the current stack and its matching inspection metadata.
+  let
+    stack = ObservedTool(slot: L.intField(1, "slot").get(-1), item: L.textField(1, "item"),
+      count: L.intField(1, "count"), durability: L.durabilityAt(2))
+    outstanding = if L.kind(6) == TNUMBER: L.toInt(6).int else: -1
+  L.pushbool(heldMiningTool(stack, L.toInt(3).int, L.toInt(4).int, L.luaHarvestItems(5),
+    outstanding, L.toNumber(7), L.toNumber(8)))
+  1
 
 proc luaMiningOptions(L: PState): cint {.cdecl.} =
   ## Present actual alternatives in existing stocked and crafting preference order.
@@ -87,6 +115,9 @@ proc luaConfirmMiningUse(L: PState): cint {.cdecl.} =
 
 proc registerMiningTools*(L: PState) =
   ## Bind the typed plans while each player host obtains the selected actual tool.
+  L.register("nativeCarriedMiningSlot", luaCarriedMiningSlot)
+  L.register("nativeMiningToolHotbar", luaMiningToolHotbar)
+  L.register("nativeHeldMiningTool", luaHeldMiningTool)
   L.register("nativeMiningOptions", luaMiningOptions)
   L.register("nativePilotMiningTool", luaPilotMiningTool)
   L.register("nativeBindMiningUse", luaBindMiningUse)
