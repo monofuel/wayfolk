@@ -2,8 +2,9 @@
 
 import
   std/options,
-  ../[lua53, lua_fields],
+  ../[lua53, lua_fields, lua_values, terrain_skills],
   ../observations/queries,
+  ../placement_skills/lua_placement,
   ./[lua_wire, stations]
 
 proc tableCell(L: PState, index: cint): Option[BlockPosition] =
@@ -117,6 +118,63 @@ proc luaStationSurveyWindow(L: PState): cint {.cdecl.} =
   L.pushRecord(stationSurveyWindow(L.numberField(1, "x"), L.numberField(1, "y"), L.numberField(1, "z")))
   1
 
+proc luaWorkstationProbe(L: PState): cint {.cdecl.} =
+  ## Advance the shared candidate cursor with one fresh floor observation.
+  let floor = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  L.pushRecord(workstationProbe(L.tableCells(1), L.toInt(2).int, floor))
+  1
+
+proc stationCoordinate(L: PState; index: cint; key: cstring): Option[float] =
+  ## Read a retained coordinate without interpreting a missing field as zero.
+  if L.getfield(index, key) == TNUMBER: result = some(L.toNumber(-1))
+  L.pop()
+
+proc stationFeet(L: PState, index: cint): Option[Feet] =
+  ## Preserve the exact fractional standing point for walking and aiming.
+  if L.kind(index) != TTABLE: return
+  let
+    fixed = L.absIndex(index)
+    x = L.stationCoordinate(fixed, "x")
+    y = L.stationCoordinate(fixed, "y")
+    z = L.stationCoordinate(fixed, "z")
+  if x.isSome and y.isSome and z.isSome:
+    result = some(Feet(x: x.get(), y: y.get(), z: z.get()))
+
+proc luaFieldStationApproach(L: PState): cint {.cdecl.} =
+  ## Return the exact saved walking leg or no leg when the stance is missing.
+  discard L.getfield(1, "stand")
+  let feet = L.stationFeet(-1)
+  if feet.isNone: return 0
+  L.pushRecord(fieldStationApproach(feet.get()))
+  1
+
+proc luaStationPlacementWindow(L: PState): cint {.cdecl.} =
+  ## Request the existing bounded survey around the actual placement target.
+  let cell = L.tableCell(1)
+  if cell.isNone: return 0
+  L.pushRecord(stationPlacementWindow(cell.get()))
+  1
+
+proc luaSameFieldStationFloor(L: PState): cint {.cdecl.} =
+  ## Refuse to approve an unobserved or changed support before placement.
+  let
+    expected = if L.kind(1) == TSTRING: some(L.toString(1)) else: none(string)
+    observed = if L.kind(2) == TSTRING: some(L.toString(2)) else: none(string)
+  L.pushbool(sameFieldStationFloor(expected, observed))
+  1
+
+proc luaFieldStationPlacementReady(L: PState): cint {.cdecl.} =
+  ## Validate the actor's current ray to the saved station cell using the actual survey.
+  let observed = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  let expected = L.optionalTextField(2, "floor")
+  discard L.getfield(2, "cell")
+  let
+    cell = L.tableCell(-1)
+    feet = L.stationFeet(3)
+  L.pushbool(cell.isSome and feet.isSome and fieldStationPlacementReady(cell.get(), feet.get(),
+    L.toNumber(4), L.observedSolidCells(), expected, observed))
+  1
+
 proc luaStageStation(L: PState): cint {.cdecl.} =
   ## Save the before-count on the actor's own pending layout without changing its chosen site.
   let
@@ -149,5 +207,10 @@ proc registerCraftingStations*(L: PState) =
   L.register("nativeRecoverStation", luaRecoverStation)
   L.register("nativeSettleStation", luaSettleStation)
   L.register("nativeStationSurveyWindow", luaStationSurveyWindow)
+  L.register("nativeWorkstationProbe", luaWorkstationProbe)
+  L.register("nativeFieldStationApproach", luaFieldStationApproach)
+  L.register("nativeStationPlacementWindow", luaStationPlacementWindow)
+  L.register("nativeSameFieldStationFloor", luaSameFieldStationFloor)
+  L.register("nativeFieldStationPlacementReady", luaFieldStationPlacementReady)
   L.register("nativeStageStation", luaStageStation)
   L.register("nativeStationReserves", luaStationReserves)

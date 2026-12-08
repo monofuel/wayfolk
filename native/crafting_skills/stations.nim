@@ -2,7 +2,7 @@
 
 import
   std/[math, options, tables],
-  ../crafting_skills,
+  ../[crafting_skills, placement_skills, terrain_skills],
   ../observations/queries
 
 type
@@ -30,20 +30,56 @@ type
   StationSurveyWindow* = object
     x0*, y0*, z0*, x1*, y1*, z1*: int
 
+  WorkstationProbe* = object
+    ordinal*: int
+    cell*: Option[BlockPosition]
+    floor*: Option[string]
+
+  FieldStationApproach* = object
+    x*, y*, z*, radius*: float
+    ticks*: int
+
 const
   StationSurveyRadius = 3
   RequestTablePreparationPasses = 2
+  FieldStationEyeHeight = 1.27
+  FieldStationWalkRadius = 0.3
+  FieldStationWalkTicks = 900
+
+proc stationPlacementWindow*(cell: BlockPosition): StationSurveyWindow =
+  ## Scan the original corridor around the retained field station cell.
+  StationSurveyWindow(x0: cell.x - StationSurveyRadius, y0: cell.y - 1,
+    z0: cell.z - StationSurveyRadius, x1: cell.x + StationSurveyRadius,
+    y1: cell.y + 2, z1: cell.z + StationSurveyRadius)
 
 proc stationSurveyWindow*(x, y, z: float64): StationSurveyWindow =
   ## Use the actor's block column and the existing immediate placement survey.
-  let
-    blockX = floor(x).int
-    blockY = floor(y + 0.05).int
-    blockZ = floor(z).int
-  StationSurveyWindow(x0: blockX - StationSurveyRadius, y0: blockY - 1,
-    z0: blockZ - StationSurveyRadius, x1: blockX + StationSurveyRadius,
-    y1: blockY + 2, z1: blockZ + StationSurveyRadius)
+  stationPlacementWindow(BlockPosition(x: floor(x).int, y: floor(y + 0.05).int, z: floor(z).int))
 
+proc workstationProbe*(cells: openArray[BlockPosition]; observedOrdinal: int;
+    observedFloor: Option[string]): WorkstationProbe =
+  ## Retain the first confirmed floor while visiting candidates in their observed order.
+  if observedOrdinal < 0 or observedOrdinal > cells.len: return
+  if observedOrdinal > 0 and observedFloor.get("") != "":
+    return WorkstationProbe(ordinal: observedOrdinal, cell: some(cells[observedOrdinal - 1]), floor: observedFloor)
+  if observedOrdinal < cells.len:
+    result = WorkstationProbe(ordinal: observedOrdinal + 1, cell: some(cells[observedOrdinal]))
+
+proc fieldStationApproach*(feet: Feet): FieldStationApproach =
+  ## Walk to the previously chosen stance with the existing reach and time allowances.
+  FieldStationApproach(x: feet.x, y: feet.y, z: feet.z, radius: FieldStationWalkRadius,
+    ticks: FieldStationWalkTicks)
+
+proc sameFieldStationFloor*(expected, observed: Option[string]): bool =
+  ## Require an actual nonempty same-cell support observation.
+  expected.get("") != "" and expected == observed
+
+proc fieldStationPlacementReady*(cell: BlockPosition; feet: Feet; reach: float;
+    solid: SolidCell; expected, observed: Option[string]): bool =
+  ## Require the retained floor and a visible face below the same target.
+  sameFieldStationFloor(expected, observed) and placementFace(solid,
+    [feet.x, feet.y + FieldStationEyeHeight, feet.z], (cell.x, cell.y, cell.z),
+    reach, 0, visible = true, belowOnly = true).isSome
 
 proc tableObservation*(cell, remembered: Option[BlockPosition], blockName: Option[string]): TableObservation =
   ## An unknown read preserves a remembered table as a navigation hint.

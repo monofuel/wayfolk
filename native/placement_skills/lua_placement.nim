@@ -14,7 +14,7 @@ proc point(L: PState; start: cint): PlacementPoint =
 proc position(L: PState; start: cint): TerrainCell =
   (L.toInt(start).int, L.toInt(start + 1).int, L.toInt(start + 2).int)
 
-proc observedSolidCells(L: PState): SolidCell =
+proc observedSolidCells*(L: PState): SolidCell =
   ## Look up each relevant cell without copying the actor's sparse site.
   result = proc(cell: TerrainCell): bool =
     let key = $cell.x & "," & $cell.y & "," & $cell.z

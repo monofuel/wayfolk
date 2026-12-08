@@ -2825,6 +2825,15 @@ function goalSkills.stationSites(stand,preferred,excluded,bounds)
   return site,nativeWorkstationSites(site.bounds,site.cells,stand,REACH,preferred,excluded,bounds)
 end
 
+function goalSkills.observeStationSite(cells,naturalOnly)
+  local probe=nativeWorkstationProbe(cells)
+  while probe.cell and not probe.floor do
+    local floor=goalSkills.stationGround(probe.cell,'air',naturalOnly)
+    probe=nativeWorkstationProbe(cells,probe.ordinal,floor)
+  end
+  return probe.cell,probe.floor
+end
+
 function goalSkills.stationInventory(item,held,slot)
   local live,why=inspectInventory()
   if not live or type(live.items)~="table" then return nil,why end
@@ -2842,18 +2851,14 @@ local function findFieldStation(label,heldCell,bounds)
   end
   local site,cells=goalSkills.stationSites(stand,nil,heldCell,bounds)
   if not site then return nil,'the field '..label..' surroundings are unavailable' end
-  for _,cell in ipairs(cells) do
-    local floor=fieldStationGround(cell)
-    if floor then
-      return {cell=cell,floor=floor,stand=stand}
-    end
-  end
+  local cell,floor=goalSkills.observeStationSite(cells)
+  if cell then return {cell=cell,floor=floor,stand=stand} end
   return nil,'there is no empty unprotected ground nearby for a field '..label
 end
 
 local function approachFieldStation(work,label)
-  local p=work.stand
-  if p and goTo(p.x,p.z,.3,900,nil,p.y) then return true end
+  local p=nativeFieldStationApproach(work)
+  if p and goTo(p.x,p.z,p.radius,p.ticks,nil,p.y) then return true end
   return false,'the retained field '..label..' approach is blocked'
 end
 
@@ -2862,8 +2867,12 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm,metalW
   local reached,why=approachFieldStation(work,label)
   if not reached then return false,why end
   local site=Site.new()
-  if not site:scan(c.x-3,c.y-1,c.z-3,c.x+3,c.y+2,c.z+3) or fieldStationGround(c)~=work.floor or
-      not placementFrom(site,me.x,me.y+1.27,me.z,c.x,c.y,c.z,nil,true,true) then
+  local area=nativeStationPlacementWindow(c)
+  if not area or not site:scan(area.x0,area.y0,area.z0,area.x1,area.y1,area.z1) then
+    return false,'the field '..label..' has no safe placement face from the retained approach'
+  end
+  local floor=fieldStationGround(c)
+  if not nativeFieldStationPlacementReady(site.cells,work,me,REACH,floor) then
     return false,'the field '..label..' has no safe placement face from the retained approach'
   end
   local slot,why=goalSkills.plainSlot(item)
@@ -2872,14 +2881,15 @@ local function placeFieldStation(work,item,label,retained,reserve,confirm,metalW
   if not nativeStageStation(work,c,have) then return false,why or 'no ordinary unreserved field '..label..' is confirmed' end
   reserve({[item]=1})
   local function verify(selected)
-    return fieldStationGround(c)==work.floor and goalSkills.stationSupply(item,have,retained(item),selected)
+    return nativeSameFieldStationFloor(work.floor,fieldStationGround(c)) and
+      goalSkills.stationSupply(item,have,retained(item),selected)
   end
   local function reservedFloor() return retained(item) end
   local function place(selected)
     return placeOrdinaryAt(site,c.x,c.y,c.z,item,selected,reservedFloor,{belowOnly=true,verify=verify})
   end
   local placed,failure=place(slot)
-  if not placed and failure=='the ordinary block supply changed' then
+  if nativeOrdinaryPlacementNeedsSlotRefresh(placed,failure) then
     slot,failure=goalSkills.plainSlot(item)
     if slot then placed,failure=place(slot) end
   end

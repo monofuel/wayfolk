@@ -759,11 +759,7 @@ station=function(r,item,depth)
   end
   local site,cells=goalSkills.stationSites(me,pending)
   if not site then return nil,'the nearby workstation site is unavailable' end
-  local selected,floor
-  for _,cell in ipairs(cells) do
-    floor=goalSkills.stationGround(cell,'air',false)
-    if floor then selected=cell;break end
-  end
+  local selected,floor=goalSkills.observeStationSite(cells,false)
   if not selected then return nil,'no empty supported nearby site fits the '..crafting.label(item) end
   local slot,why=goalSkills.plainSlot(item)
   if not slot then return nil,why end
@@ -772,7 +768,7 @@ station=function(r,item,depth)
   save(r)
   phase(r,'working','Setting up a '..crafting.label(item)..' for this goal.')
   local function verify(chosen)
-    return goalSkills.stationGround(selected,'air',false)==floor and
+    return nativeSameFieldStationFloor(floor,goalSkills.stationGround(selected,'air',false)) and
       goalSkills.stationSupply(item,selected.before,0,chosen)
   end
   if not placeAt(site,selected.x,selected.y,selected.z,'^'..item..'$',
