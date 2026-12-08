@@ -152,6 +152,19 @@ do
   assert(nativeRoadWalkingHeight(bottom,{block='stone'})==nil)
   assert(nativeRoadWalkingHeight(bottom,nil)==nil)
   assert(nativeRoadWalkingHeight({block='dirt_path',y=63},{block='dirt_path'})==64)
+  local lane=cells[3]
+  local dry={block='oak_slab',slabType='bottom',waterlogged=false}
+  local goal=nativeRoadWalkTarget(lane,dry)
+  assert(goal.x==lane.x+.5 and goal.y==63.5 and goal.z==lane.z+.5)
+  assert(nativeRoadWalkTarget(lane,{block='oak_slab',slabType='bottom'})==nil)
+  assert(nativeRoadWalkTarget({x=lane.x+1,z=lane.z,surface=bottom},dry)==nil)
+  local feet={x=goal.x,y=goal.y,z=goal.z,onGround=true}
+  assert(nativeRoadWalkArrived(lane,dry,feet,true,'oak_slab','oak_slab','stone'))
+  assert(not nativeRoadWalkArrived(lane,dry,feet,false,'oak_slab','oak_slab','stone'))
+  assert(not nativeRoadWalkArrived(lane,{block='birch_slab',slabType='bottom',waterlogged=false},
+    feet,true,'birch_slab','birch_slab','stone'))
+  feet.onGround=false
+  assert(not nativeRoadWalkArrived(lane,dry,feet,true,'oak_slab','oak_slab','stone'))
 end
 
 do

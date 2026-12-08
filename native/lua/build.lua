@@ -2926,8 +2926,15 @@ function settlement.buildRoad(destination,repairNetwork)
   for _,cell in ipairs(nativeRoadWalkCells(road)) do
     local x,z,surface=cell.x,cell.z,cell.surface
     local seen=surface and inspectBlock(x,surface.y,z)
-    local feet=nativeRoadWalkingHeight(surface,seen)
-    if not feet or not goTo(x+0.5,z+0.5,0.2,200,feet) then
+    local target=nativeRoadWalkTarget(cell,seen)
+    local arrived=false
+    if target and goTo(target.x,target.z,target.radius,200,target.y) then
+      seen=inspectBlock(x,surface.y,z)
+      local offset=math.floor(target.y)-math.floor(me.y)
+      arrived=nativeRoadWalkArrived(cell,seen,me,true,blocks.name(0,0,0),
+        blocks.name(0,offset,0),blocks.name(0,offset-1,0))
+    end
+    if not arrived then
       log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
       return false,"both road lanes are not continuously walkable"
     end

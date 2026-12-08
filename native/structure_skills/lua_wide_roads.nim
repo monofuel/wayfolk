@@ -4,6 +4,7 @@ import
   std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
+  ../terrain_skills,
   ../terrain_skills/[lua_box, survey_windows],
   ./[building, lua_plan, lua_protection, lua_road_endpoints, lua_road_records, lua_road_restoration,
     road_grade, road_materials, road_records, road_traversal, wide_roads]
@@ -357,6 +358,35 @@ proc luaRoadWalkingHeight(L: PState): cint {.cdecl.} =
     L.boolField(2, "waterlogged")))
   1
 
+proc readRoadWalkTarget(L: PState; cell, observed: cint): Option[RoadWalkTarget] =
+  ## Bind the result of the exact cell inspection to the selected lane position.
+  if L.kind(cell) != TTABLE or L.kind(observed) != TTABLE: return
+  let x = L.intField(cell, "x")
+  let z = L.intField(cell, "z")
+  if x.isNone or z.isNone or L.getfield(cell, "surface") != TTABLE: return
+  let
+    (sx, sy, sz) = L.roadPosition(L.gettop())
+    surface = SavedRoadTile(x: sx, y: sy, z: sz, `block`: L.textField(-1, "block"),
+      double: some(L.boolField(-1, "double")))
+  roadWalkTarget(RoadWalkCell(x: x.get(), z: z.get(), surface: some(surface)),
+    L.textField(observed, "block"), L.textField(observed, "slabType"), L.provenFalse(observed, "waterlogged"))
+
+proc luaRoadWalkTarget(L: PState): cint {.cdecl.} =
+  ## Project the next walking destination from its fresh physical surface.
+  L.pushRecord(L.readRoadWalkTarget(1, 2))
+  1
+
+proc luaRoadWalkArrived(L: PState): cint {.cdecl.} =
+  ## Credit the exact surface again after the walk, with a currently grounded actor at that height.
+  let target = L.readRoadWalkTarget(1, 2)
+  if target.isNone or L.kind(3) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let feet = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
+  L.pushbool(roadWalkArrived(target.get(), feet, L.boolField(3, "onGround"), L.toBool(4),
+    L.toString(5), L.toString(6), L.toString(7)))
+  1
+
 proc luaWideningObservations(L: PState): cint {.cdecl.} =
   ## Project actual surveyed slabs and eligible owned obstructions without modifying live blocks.
   var
@@ -684,6 +714,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)
   L.register("nativeRoadWalkCells", luaRoadWalkCells)
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
+  L.register("nativeRoadWalkTarget", luaRoadWalkTarget)
+  L.register("nativeRoadWalkArrived", luaRoadWalkArrived)
   L.register("nativeRoadSourcePlan", luaRoadSourcePlan)
   L.register("nativeRoadSourceStandable", luaRoadSourceStandable)
   L.register("nativeLowerRoadCells", luaLowerRoadCells)

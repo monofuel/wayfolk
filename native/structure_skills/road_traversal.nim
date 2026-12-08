@@ -3,6 +3,7 @@
 import
   std/[algorithm, math, options, sets, strformat, strutils, tables],
   ../terrain_skills,
+  ../navigation/[recorded_routes, walking_motion],
   ../observations/queries,
   ./[road_materials, road_records]
 
@@ -10,6 +11,9 @@ type
   RoadWalkCell* = object
     x*, z*: int
     surface*: Option[SavedRoadTile]
+
+  RoadWalkTarget* = object
+    x*, y*, z*, radius*: float64
 
   RoadStepPlan* = object
     steps*: seq[string]
@@ -64,6 +68,7 @@ type
     source*: BlockPosition
 
 const
+  RoadWalkRadius = 0.2
   RoadSourceRange* = 24
   RoadSourceRise = 8
   RoadSourceChecks = 4
@@ -252,6 +257,23 @@ proc roadWalkingHeight*(surface: SavedRoadTile, actual, slabType: string, waterl
   let double = surface.double.get(false)
   if waterlogged or slabType != (if double: "double" else: "bottom"): return
   some(surface.y.float64 + (if double: 1.0 else: 0.5))
+
+proc roadWalkTarget*(cell: RoadWalkCell; actual, slabType: string; dry: bool): Option[RoadWalkTarget] =
+  ## Ask the actor to walk to the current exact surface in this lane, including the observed slab height.
+  if cell.surface.isNone: return
+  let surface = cell.surface.get()
+  if surface.x != cell.x or surface.z != cell.z: return
+  let height = roadWalkingHeight(surface, actual, slabType, not dry)
+  if height.isSome:
+    result = some(RoadWalkTarget(x: cell.x.float64 + 0.5, y: height.get(),
+      z: cell.z.float64 + 0.5, radius: RoadWalkRadius))
+
+proc roadWalkArrived*(target: RoadWalkTarget; actual: Feet; grounded, walked: bool;
+    blockName, levelBlock, support: string): bool =
+  ## Confirm actual supported feet after movement using the same partial-height footing as navigation.
+  walked and reachedRouteEndpoint((actual.x, actual.y, actual.z), (target.x, target.y, target.z),
+    target.radius, grounded, exactLevel = false) and
+    reachedWalkingLevel(actual, grounded, target.y, false, blockName, levelBlock, support)
 
 proc roadSourceStandable*(surface: SavedRoadTile, actual, slabType, body, head: string,
     waterlogged: bool): bool =
