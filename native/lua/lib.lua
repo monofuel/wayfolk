@@ -3404,44 +3404,39 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
       local rejected
       for _,pattern in ipairs(step.patterns or {'*'..step.item..'_ore'}) do
         for _,p in ipairs(findBlocks(pattern,12) or {}) do
-          if not (request.reservedBlocks or {})[p.x..','..p.y..','..p.z] and
-              (not request.origin or goalSkills.searchInside(request.origin,p)) and
-              (not step.mineOrigin or mining.inDomain(step.mineOrigin,p.x+.5,p.y,p.z+.5)) and
-              not goalSkills.routeSupport(request,p.x,p.y,p.z) then
+          if nativeResourceCandidateEligible(request,step,p,goalSkills.searchRange,goalSkills.searchDepth,
+              mining.explore.range,mining.explore.depth) then
             local seen=inspectBlock(p.x,p.y,p.z)
-            if seen and match(seen,p,true) then
-              local why=mining.hazard(seen)
-              if not why then
-                local sourceApproach=nativeRetainResourceApproach(step,p,seen,goalPoint())
-                persist(request)
-                local prepared,reason=prepare(seen.harvestTools)
-                if not prepared then return false,reason end
-                if not nativeResourceApproachReached(me,sourceApproach.feet) then
-                  local returned,why=approach(sourceApproach.feet,.3,900,p,returnAfterTool)
-                  if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
-                end
-                local issue=nativeReleaseResourceApproach(step,sourceApproach)
-                if issue~='' then return false,issue end
-                persist(request)
-                local site=Site.new()
-                if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
-                  for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
-                    if i>6 then break end
-                    if approach({x=spot.x+.5,y=spot.y,z=spot.z+.5},.2,180,p) and
-                        not goalSkills.routeSupport(request,p.x,p.y,p.z) then
-                      local fresh=inspectBlock(p.x,p.y,p.z)
-                      if fresh and fresh.block==seen.block and match(fresh,p) and not mining.hazard(fresh) and
-                          aimResource(p.x,p.y,p.z,spot.aimY) then
-                        local firstStance
-                        selected,firstStance=nativeSelectResourceCut(step,p,fresh,spot.aimY,goalPoint())
-                        if firstStance then persist(request) end
-                        break
-                      end
+            local ready,why=nativeResourceFace(seen,seen and match(seen,p,true))
+            if ready then
+              local sourceApproach=nativeRetainResourceApproach(step,p,seen,goalPoint())
+              persist(request)
+              local prepared,reason=prepare(seen.harvestTools)
+              if not prepared then return false,reason end
+              if not nativeResourceApproachReached(me,sourceApproach.feet) then
+                local returned,why=approach(sourceApproach.feet,.3,900,p,returnAfterTool)
+                if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
+              end
+              local issue=nativeReleaseResourceApproach(step,sourceApproach)
+              if issue~='' then return false,issue end
+              persist(request)
+              local site=Site.new()
+              if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
+                for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
+                  if i>6 then break end
+                  if approach({x=spot.x+.5,y=spot.y,z=spot.z+.5},.2,180,p) and
+                      not goalSkills.routeSupport(request,p.x,p.y,p.z) then
+                    local fresh=inspectBlock(p.x,p.y,p.z)
+                    if nativeResourceFace(fresh,fresh and match(fresh,p),seen.block) and aimResource(p.x,p.y,p.z,spot.aimY) then
+                      local firstStance
+                      selected,firstStance=nativeSelectResourceCut(step,p,fresh,spot.aimY,goalPoint())
+                      if firstStance then persist(request) end
+                      break
                     end
                   end
                 end
-              else rejected=why end
-            end
+              end
+            elseif why then rejected=why end
           end
           if selected then break end
         end
@@ -3460,9 +3455,9 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
       local seen=inspectBlock(active.x,active.y,active.z)
       if not seen then return false,'the retained mining block is unavailable' end
       if seen.block==active.block then
-        if (request.reservedBlocks or {})[active.x..','..active.y..','..active.z] then return false,'the retained mining block belongs to the accepted structure' end
+        if nativeReservedResourceCell(request,active) then return false,'the retained mining block belongs to the accepted structure' end
         if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
-        if not match(seen,active) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
+        if not nativeResourceFace(seen,match(seen,active),active.block) then return false,'the retained mining block is no longer safe' end
         local stand=active.stand
         if stand and not nativeResourceApproachReached(me,stand,true) then
           local reached,why=approach(stand,.08,900,active)

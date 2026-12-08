@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields, lua_values, terrain_skills, work_requests],
-  ../navigation/recorded_route_lua,
+  ../navigation/[passage_search, recorded_route_lua, resource_search],
   ../observations/mining_requests,
   ../terrain_skills/pickup,
   ./[block_break, observed_block, ore_kinds, receipts]
@@ -177,6 +177,59 @@ proc luaMatchesResourceInput(L: PState): cint {.cdecl.} =
   L.pushbool(L.readMineral(2).matchesResourceInput(L.toString(1), L.toBool(3)))
   1
 
+proc resourceCell(L: PState, index: cint): Option[TerrainCell] =
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
+
+proc reservedResourceCell(L: PState, request: cint, cell: TerrainCell): bool =
+  if L.getfield(request, "reservedBlocks") == TTABLE:
+    discard L.getfield(-1, cell.passageKey().cstring)
+    result = L.toBool(-1)
+    L.pop()
+  L.pop()
+
+proc luaReservedResourceCell(L: PState): cint {.cdecl.} =
+  let cell = L.resourceCell(2)
+  L.pushbool(cell.isSome and L.reservedResourceCell(1, cell.get()))
+  1
+
+proc withinResourceDomain(L: PState, request: cint, cell: TerrainCell, radius, depth: float): bool =
+  let kind = L.getfield(request, "origin")
+  let origin = L.observedRoutePoint(L.absIndex(-1))
+  L.pop()
+  kind == TNIL or (origin.isSome and resourceInside(Feet(x: cell.x.float, y: cell.y.float, z: cell.z.float),
+    Feet(x: origin.get().x, y: origin.get().y, z: origin.get().z), radius, depth))
+
+proc withinResourceMine(L: PState, step: cint, cell: TerrainCell, radius, depth: float): bool =
+  let kind = L.getfield(step, "mineOrigin")
+  let origin = L.observedRoutePoint(L.absIndex(-1))
+  L.pop()
+  if kind == TNIL: return true
+  if origin.isNone: return false
+  let point = origin.get()
+  let domain = PassageDomain(center: Feet(x: point.x, y: point.y, z: point.z), radius: radius, depth: depth)
+  domain.contains(Feet(x: cell.x.float + 0.5, y: cell.y.float, z: cell.z.float + 0.5))
+
+proc luaResourceCandidateEligible(L: PState): cint {.cdecl.} =
+  ## Apply the two existing mining scopes and live route protections before inspecting a candidate.
+  let cell = L.resourceCell(3)
+  L.pushbool(cell.isSome and not L.reservedResourceCell(1, cell.get()) and
+    L.withinResourceDomain(1, cell.get(), L.toNumber(4), L.toNumber(5)) and
+    L.withinResourceMine(2, cell.get(), L.toNumber(6), L.toNumber(7)) and
+    not L.routeSupport(1, cell.get().x, cell.get().y, cell.get().z))
+  1
+
+proc luaResourceFace(L: PState): cint {.cdecl.} =
+  ## Classify the observed face only after the caller confirms its requested material.
+  let seen = L.readBreakObservation(1)
+  let matched = L.kind(1) == TTABLE and L.toBool(2) and
+    (L.kind(3) != TSTRING or seen.blockName == L.toString(3))
+  let issue = if matched: seen.breakHazard() else: ""
+  L.pushbool(matched and issue == "")
+  if issue == "": L.pushnil()
+  else: L.pushstring(issue)
+  2
+
 proc registerMineralObservations*(L: PState) =
   ## Share the mineral selectors while preserving each actor's observed facts.
   L.pushRecord(OreDropsIncomplete)
@@ -193,3 +246,6 @@ proc registerMineralObservations*(L: PState) =
   L.register("nativeExplicitMiningFace", luaExplicitMiningFace)
   L.register("nativeResourcePatterns", luaResourcePatterns)
   L.register("nativeMatchesResourceInput", luaMatchesResourceInput)
+  L.register("nativeResourceCandidateEligible", luaResourceCandidateEligible)
+  L.register("nativeReservedResourceCell", luaReservedResourceCell)
+  L.register("nativeResourceFace", luaResourceFace)

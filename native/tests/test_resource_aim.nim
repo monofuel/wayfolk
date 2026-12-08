@@ -76,5 +76,33 @@ assert(why=='the retained mining block belongs to the accepted structure' and s.
 inspectBlock=oldInspect
 return fixtureInv[1].count==3 and fixtureInv[2].damage==1 and fixtureInv[3].count==2
 """)=="true"
+doAssert lua("""
+local candidate={x=45,y=65,z=3}
+local request={origin={x=.5,y=64,z=.5}}
+local step={mineOrigin={x=6.5,y=64,z=3.5}}
+local function eligible() return nativeResourceCandidateEligible(request,step,candidate,96,96,40,24) end
+assert(eligible(),'a candidate past the former local observation window is still within the accepted domain')
+step.mineOrigin.x=5
+assert(not eligible(),'the retained mine domain uses the actual block center')
+step.mineOrigin.x=6.5
+request.travel={nodes={base={x=45.5,y=66,z=3.5}}}
+assert(not eligible(),'a reached route supports feet above the candidate')
+request.travel=nil
+request.origin.x=-60
+assert(not eligible(),'the wider accepted origin still bounds this specific trip')
+request.origin.x=.5
+assert(eligible())
+local seen={block='obsidian',fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+assert(nativeResourceFace(seen,true,'obsidian'))
+local unknown,why=nativeResourceFace(nil,true,'obsidian')
+assert(not unknown and why==nil)
+seen.block='crying_obsidian'
+local changed,reason=nativeResourceFace(seen,true,'obsidian')
+assert(not changed and reason==nil)
+seen.fluidAdjacent=true
+local wet,issue=nativeResourceFace(seen,true)
+assert(not wet and issue=='fluid beside it')
+return true
+""")=="true"
 policy.shutdown()
 echo "PASS shared extraction: rejected occluded actual pose, used next existing standing cell, exact one break/pickup/tool use"
