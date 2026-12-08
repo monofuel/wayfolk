@@ -442,21 +442,20 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
     let ny = if descending: by - 1 else: by
     let nz = bz + task.mineDirZ
 
-    # Safety check: abort direction on lava, water, bedrock, or player buildings in the 3x5x3 shell
-    # (ignoring our own placed torches/cobble bridges and the cell we already stand on).
+    # Safety check: check the exact blocks that would be exposed when carving (nx, ny..by+1, nz)
+    # (the 6 face-neighbors of each carved cell, not far diagonals that would lock all 4 turns).
     var hazard = false
-    for dx in -1..1:
+    for cy in ny .. (by + 1):
       if hazard: break
-      for dz in -1..1:
-        for dy in -1..3:
-          let p: BlockPos = (nx + dx, ny + dy, nz + dz)
-          let b = blocks.getOrDefault(p)
-          if isUnsafeFluid(b) or (dx == 0 and dz == 0 and dy in 0..2 and b == "bedrock"):
-            hazard = true
-            break
-          if p != (bx, by, bz) and isShaftBuildingHazard(b):
-            hazard = true
-            break
+      for (dx, dy, dz) in [(0,0,0), (1,0,0), (-1,0,0), (0,0,1), (0,0,-1), (0,1,0), (0,-1,0)]:
+        let p: BlockPos = (nx + dx, cy + dy, nz + dz)
+        let b = blocks.getOrDefault(p)
+        if isUnsafeFluid(b) or (dx == 0 and dz == 0 and dy == 0 and b == "bedrock"):
+          hazard = true
+          break
+        if p != (bx, by, bz) and isShaftBuildingHazard(b):
+          hazard = true
+          break
     if hazard:
       let oldX = task.mineDirX
       task.mineDirX = -task.mineDirZ
@@ -496,7 +495,8 @@ proc handleMineReply*(task: var BotTask, view: ActorView, kind, reply: string) =
         for dy in 0..2:
           let p: BlockPos = (nx + dx, ny + dy, nz + dz)
           let b = blocks.getOrDefault(p)
-          if b in task.mineBlocks and p notin task.clearCells:
+          let bonusOre = b in ["iron_ore", "deepslate_iron_ore", "diamond_ore", "deepslate_diamond_ore"]
+          if (b in task.mineBlocks or bonusOre) and p notin task.clearCells:
             var oreSafe = true
             for ox in -1..1:
               for oy in -1..1:
