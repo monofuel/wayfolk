@@ -73,13 +73,21 @@ proc parseRegionMap(reply: string): Table[BlockPos, string] =
         discard
 
 proc equipDigTool(view: ActorView, blockName: string, minTier: int, input: var ActorInput) =
-  ## Select the best shovel for soft blocks or best valid pickaxe for stone/ores.
+  ## Select the best shovel for soft blocks, or conserve iron/diamond pickaxes by using
+  ## a carried stone pickaxe on ordinary stone/deepslate/coal/iron while saving iron+ for rare ores.
   let slot = if isSoftDigBlock(blockName):
     let sh = view.findBestShovel()
     if sh >= 0: sh else: view.findBestPickaxe()
   else:
-    let pk = view.findPickaxeOfTier(minTier)
-    if pk >= 0: pk else: view.findBestPickaxe()
+    let needsHighTier = blockName in ["diamond_ore", "deepslate_diamond_ore", "gold_ore",
+      "deepslate_gold_ore", "redstone_ore", "deepslate_redstone_ore", "emerald_ore",
+      "deepslate_emerald_ore", "obsidian"]
+    let stoneSlot = view.findSlot("stone_pickaxe")
+    if not needsHighTier and blockName != "" and stoneSlot >= 0:
+      stoneSlot
+    else:
+      let pk = view.findPickaxeOfTier(minTier)
+      if pk >= 0: pk else: view.findBestPickaxe()
   if slot >= 0 and slot < 9 and view.selectedSlot != slot:
     input.selectSlot = slot.int8
   elif slot >= 9:
@@ -888,6 +896,14 @@ proc stepMiningResource*(task: var BotTask, view: ActorView, input: var ActorInp
       if task.mineBypassSteps > 0: dec task.mineBypassSteps
       let curPos: BlockPos = (floor(view.x).int, floor(view.y).int, floor(view.z).int)
       if task.mineSteps mod 4 == 0:
+        task.mineWaypoints.add curPos
+      # Turn 90 degrees every 16 steps while descending (spiral staircase stays inside a 20x20
+      # loaded-chunk footprint right under base!) and every 20 steps while branch-mining.
+      let turnPeriod = if curPos.y > task.mineTargetY: 16 else: 20
+      if task.mineSteps mod turnPeriod == 0:
+        let oldX = task.mineDirX
+        task.mineDirX = -task.mineDirZ
+        task.mineDirZ = oldX
         task.mineWaypoints.add curPos
       if task.mineGained >= task.targetCount or task.mineSteps >= 400:
         transitionToSurfaceReturn(task, view)
