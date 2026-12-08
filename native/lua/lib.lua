@@ -2671,17 +2671,13 @@ function goalSkills.craftOrdinaryTool(item,preparedMetal,upgrade,declined)
   local plain=crafting.plainCount(item)
   if plain==nil then return false,'ordinary tool metadata is unavailable' end
   work=work or {item=item,target=countItem('^'..item..'$')+1,plainTarget=plain+1,reserve={},upgrade=upgrade}
-  local names,available={},{}
-  for _,stack in ipairs(inventory) do names[stack.item]=true end
-  for name in pairs(supplies) do names[name]=true end
+  local available
   do
     local observed=goalSkills.reservationSnapshot()
-    for name in pairs(names) do
-      local n=crafting.plainCount(name)
-      if n==nil then return false,'ordinary tool ingredient metadata is unavailable' end
-      available[name]=math.max(0,n+(supplies[name] and supplies[name].count or 0)-retained(name,observed))
-    end
+    available=nativeObservedRecipeBudget(inventory,supplies,crafting.plainCount,
+      function(name) return retained(name,observed) end)
   end
+  if not available then return false,'ordinary tool ingredient metadata is unavailable' end
   if work.timber and not work.timber.returned then
     local ok,why=finishRecipeTimber(work,saveToolTimber,item=='wooden_pickaxe')
     if not ok then return false,why end
@@ -4329,19 +4325,11 @@ local function craftWorkshopWood(item,wanted,supplies,input,inputCount)
   local have,why=storage.workshopAvailable(item)
   if have==nil then return false,why end
   if have>=wanted then return true end
-  local names,available={},{}
   local function floor(ingredient)
     return storage.workshopReserve(ingredient)+(ingredient==input and inputCount or 0)
   end
-  for _,stack in ipairs(inventory) do names[stack.item]=true end
-  for name in pairs(supplies) do names[name]=true end
-  for name in pairs(names) do
-    if name~=item and (name:match("_planks$") or name:match("_log$") or name=="stick") then
-      local plain=crafting.plainCount(name)
-      if plain==nil then return false,"the ordinary wood ingredients are unverified" end
-      available[name]=math.max(0,plain+(supplies[name] and supplies[name].count or 0)-floor(name))
-    end
-  end
+  local available=nativeObservedRecipeBudget(inventory,supplies,crafting.plainCount,floor,item)
+  if not available then return false,"the ordinary wood ingredients are unverified" end
   local missing="need ordinary unreserved supplies for "..crafting.label(item)
   local steps,_,reason=goalSkills.recipePlan(item,wanted-have,available)
   if not steps then return false,reason or missing end

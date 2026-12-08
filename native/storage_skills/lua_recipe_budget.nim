@@ -1,7 +1,7 @@
 ## Adapt the current carried stack metadata and loaded recipe supply observations.
 
 import
-  std/[options, tables],
+  std/[options, sets, strutils, tables],
   ../[lua53, lua_fields, lua_values],
   ./recipe_budget
 
@@ -45,9 +45,51 @@ proc luaRecipeStockBudget(L: PState): cint {.cdecl.} =
   L.pushRecord(recipeStockBudget(stocks, mode))
   1
 
+proc recipeAmount(L: PState, observer: cint, item: string): Option[int] =
+  ## Call a synchronous actor observation without holding a snapshot across world IO.
+  L.pushvalue(observer)
+  L.pushstring(item)
+  let issue = L.call(1, 1)
+  if issue != "": raise newException(LuaError, issue)
+  if L.kind(-1) == TNUMBER: result = some(L.toInt(-1).int)
+  L.pop()
+
+proc luaObservedRecipeBudget(L: PState): cint {.cdecl.} =
+  ## Combine live ordinary counts, observed loaded supplies and the caller's existing reserve floor.
+  if L.kind(1) != TTABLE or L.kind(2) != TTABLE or L.kind(3) != TFUNCTION or L.kind(4) != TFUNCTION:
+    return 0
+  var items: HashSet[string]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    let item = L.textField(L.gettop(), "item")
+    if item != "": items.incl item
+    L.pop()
+    inc index
+  L.pop()
+  L.pushnil()
+  while L.next(2) != 0:
+    if L.kind(-2) == TSTRING: items.incl L.toString(-2)
+    L.pop()
+  let woodOutput = L.toString(5)
+  var stocks: Table[string, RecipeStock]
+  for item in items:
+    if woodOutput != "" and
+        (item == woodOutput or not (item == "stick" or item.endsWith("_planks") or item.endsWith("_log"))):
+      continue
+    let carried = L.recipeAmount(3, item)
+    if carried.isNone: return 0
+    let retained = L.recipeAmount(4, item)
+    if retained.isNone: return 0
+    let stored = if L.getfield(2, item.cstring) == TTABLE: L.intField(-1, "count").get(0) else: 0
+    L.pop()
+    stocks[item] = RecipeStock(carried: carried.get(), stored: stored, retained: retained.get())
+  L.pushRecord(recipeStockBudget(stocks, reserveCombined))
+  1
+
 proc registerRecipeBudget*(L: PState) =
   ## Share exact recipe inventory decisions with the actor's bindings.
   L.register("nativeCarriedStock", luaCarriedStock)
   L.register("nativeRecipeReserveMode", luaRecipeReserveMode)
   L.register("nativeWorkingStockFloor", luaWorkingStockFloor)
   L.register("nativeRecipeStockBudget", luaRecipeStockBudget)
+  L.register("nativeObservedRecipeBudget", luaObservedRecipeBudget)

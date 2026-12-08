@@ -2,7 +2,7 @@
 
 import
   std/sets,
-  ../[lua53, lua_fields, lua_values],
+  ../[lua53, lua_fields],
   ./request_reservations
 
 proc addItemField(L: PState, row: cint, field: cstring, items: var HashSet[string]) =

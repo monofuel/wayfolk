@@ -55,6 +55,25 @@ end
 function update() inventory=fixtureInventory;tasks.step() end
 task('tool reservation read pass',function()
  if caseMode=='equivalence' then
+  local probes={}
+  local stock={{item='oak_log'},{item='oak_log'},{item='birch_planks'},{item='stone'}}
+  local sources={oak_log={count=3},stick={count=4},iron_ingot={count=6}}
+  local ordinary={oak_log=5,birch_planks=0,stone=2}
+  local function counts(item)
+    probes[item]=(probes[item] or 0)+1
+    return ordinary[item] or 0
+  end
+  local function holds(item) return item=='oak_log' and 6 or 0 end
+  local all=nativeObservedRecipeBudget(stock,sources,counts,holds)
+  assert(all.oak_log==2 and all.birch_planks==0 and all.stone==2 and all.iron_ingot==6 and all.stick==4)
+  assert(probes.oak_log==1 and probes.birch_planks==1 and probes.stick==1)
+  local wood=nativeObservedRecipeBudget(stock,sources,counts,holds,'stick')
+  assert(wood.oak_log==2 and wood.birch_planks==0 and not wood.stone and not wood.iron_ingot and not wood.stick)
+  assert(probes.oak_log==2 and probes.stone==1 and probes.stick==1)
+  local unknown=nativeObservedRecipeBudget(stock,sources,function(item)
+    if item~='oak_log' then return counts(item) end
+  end,holds,'stick')
+  assert(unknown==nil)
   fixtureInventory={{slot=0,item='raw_iron',count=9},{slot=1,item='oak_fence',count=10},{slot=2,item='obsidian',count=4},{slot=3,item='cobblestone',count=9}}
   inventory=fixtureInventory
   memory.set('requests',{
