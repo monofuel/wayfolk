@@ -105,6 +105,29 @@ do
 end
 
 do
+  local supply={item='oak_slab',held=3,reserved=3}
+  local stepKeys={['-1,63,0']=true}
+  local road={id='branch',block='oak_slab',route='0,63,0;1,64,0',shoulder='0,63,1;1,64,1',
+    target={x=2,y=65,z=1},widthPlan=2,steps=stepKeys,slabSupply=supply,progress=4}
+  assert(nativeCommitRoadEndpoint(road) and road.endpointPaved)
+  local shoulder='0,63,1,oak_slab;1,64,1,oak_slab;2,64,1,oak_slab'
+  assert(road.shoulder==shoulder and not nativeCommitRoadEndpoint(road) and road.shoulder==shoulder)
+  local older={id='older',block='oak_slab',route='0,63,0'}
+  local network={road,older}
+  assert(nativeCommitRoadSteps(road,network)=='roadStepsNeedReplan')
+  assert(road.widthPlan==nil and road.stepsPlanned==nil and road.progress==4)
+  assert(road.steps==stepKeys and stepKeys['-1,63,0'] and not stepKeys['0,63,0'])
+  assert(road.slabSupply==supply and road.route=='0,63,0;1,64,0' and road.shoulder==shoulder)
+  older.steps={['0,63,0']=true}
+  assert(nativeCommitRoadSteps(road,network)=='roadStepsPlanned')
+  assert(road.stepsPlanned and road.steps==stepKeys and stepKeys['0,63,0'] and stepKeys['0,63,1'])
+  assert(nativeCommitRoadSteps(road,network)=='roadStepsUnchanged')
+  local retained={block='oak_slab',route='0,63,0',shoulder='0,63,1',retained='2,63,1,birch_slab',target=road.target}
+  assert(nativeCommitRoadEndpoint(retained) and retained.shoulder=='0,63,1,oak_slab')
+  assert(retained.retained=='2,63,1,birch_slab')
+end
+
+do
   local cell={x=7,y=64,z=2,block='dirt_path'}
   local observed={['7,63,2']='stone',['7,64,2']='podzol'}
   assert(nativeRoadTileWork(cell,observed).action=='flattenRoadPath')

@@ -307,6 +307,14 @@ public final class RoadNetworkTests {
             String[] before = planned[0].split("\\|"), after = done.split("\\|");
             for (int i = 0; i < 4; i++) h.assertTrue(before[i].equals(after[i]), "road identity changed across reload: " + planned[0] + " -> " + done);
             h.assertTrue(after[4].equals("complete") && after[5].equals("2"), "branch road is not a completed two-wide road: " + done);
+            String endpoint = WayfolkTests.lua(name, "local r=settlement.get().roads['" + after[0] + "']; "
+                + "if r.endpointPaved and r.stepsPlanned then for _,n in ipairs(settlement.recordedRoadNodes(r)) do "
+                + "if n.x==r.target.x and n.y==r.target.y-1 and n.z==r.target.z then return n.block end end end return ''");
+            h.assertTrue(endpoint.equals("oak_slab"), "finished road lost the paved destination in its saved plan");
+            String[] target = after[2].split(",");
+            var belowEntrance = new BlockPos(Integer.parseInt(target[0]), Integer.parseInt(target[1]) - 1, Integer.parseInt(target[2]));
+            h.assertTrue(h.getLevel().getBlockState(belowEntrance).is(Blocks.OAK_SLAB),
+                "the road did not reach the actual entrance of the requested storage building");
             h.assertTrue("true".equals(WayfolkTests.lua(name, "local r=memory.get('requests')[1]; local b=settlement.get().buildings[r.buildingId]; "
                 + "return r.error==nil and r.phase=='complete' and r.buildingId=='" + ID + "' and b.state=='complete' and b.plan.material=='cobblestone'")),
                 "request lost its building or phase");

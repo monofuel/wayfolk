@@ -14,6 +14,9 @@ type
     steps*: seq[string]
     replan*: bool
 
+  RoadStepCommit* = enum
+    roadStepsUnchanged, roadStepsPlanned, roadStepsNeedReplan
+
   RoadSourceLink* = object
     complete*: bool
     source*: Option[TerrainCell]
@@ -86,6 +89,14 @@ proc protectedRoadSteps*(shared: openArray[SavedRoadTile]): HashSet[string] =
   ## A doubly laid step from an existing road must stay undisturbed.
   for tile in shared:
     if tile.double.get(false): result.incl tile.positionKey()
+
+proc roadEndpointShoulder*(nodes, shoulder: openArray[SavedRoadTile],
+    target: TerrainCell, material: string): seq[SavedRoadTile] =
+  ## Extend the shoulder below the destination only if its column has no recorded surface.
+  result = @shoulder
+  for tile in nodes:
+    if (tile.x, tile.z) == (target.x, target.z): return
+  result.add SavedRoadTile(x: target.x, y: target.y - 1, z: target.z, `block`: material)
 
 proc planRoadSteps*(nodes, shared: openArray[SavedRoadTile]): RoadStepPlan =
   ## Carry over existing steps and identify the foot of each one-block rise.

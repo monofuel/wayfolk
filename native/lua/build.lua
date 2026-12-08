@@ -3043,26 +3043,12 @@ function settlement.buildRoad(destination,repairNetwork)
     wide,reason=settlement.levelRoad(road)
     if not wide then return false,reason end
   end
-  if not road.endpointPaved then
-    local shoulder=decodeRoadNodes(road.shoulder,road.block)
-    local found=false
-    for _,node in ipairs(roadNodes(road)) do if node.x==road.target.x and node.z==road.target.z then found=true; break end end
-    if not found then shoulder[#shoulder+1]={x=road.target.x,y=road.target.y-1,z=road.target.z,block=road.block} end
-    road.shoulder,road.endpointPaved=encodeRoadNodes(shoulder),true
-    saveRoad(road)
-  end
-  if not road.stepsPlanned and road.state~="complete" then
-    local plan=nativePlanRoadSteps(road,settlement.get().roads)
-    road.steps=road.steps or {}
-    for _,key in ipairs(plan.steps) do road.steps[key]=true end
-    if plan.replan then
-      road.widthPlan=nil
-      saveRoad(road)
-      return false,"replanning the height change to preserve the shared road surface"
-    end
-    road.stepsPlanned=true
-    saveRoad(road)
-  end
+  local endpoint,why=nativeCommitRoadEndpoint(road)
+  if endpoint==nil then return false,why end
+  if endpoint then saveRoad(road) end
+  local steps=nativeCommitRoadSteps(road,settlement.get().roads)
+  if steps~="roadStepsUnchanged" then saveRoad(road) end
+  if steps=="roadStepsNeedReplan" then return false,"replanning the height change to preserve the shared road surface" end
   local nodes=nativeRoadMaterialTiles(roadNodes(road),nativeProtectedRoadSteps(road.id,settlement.get().roads))
   local approach=nativeRoadMaterialApproach(nodes,road,me)
   if approach.needed then

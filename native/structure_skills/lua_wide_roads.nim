@@ -189,8 +189,62 @@ proc otherRoads(L: PState, index: cint, id: string): seq[SavedRoadTile] =
       result.add L.recordedRoad(-1)
     L.pop()
 
+proc luaCommitRoadEndpoint(L: PState): cint {.cdecl.} =
+  ## Store the exact destination-column shoulder once, preserving the other lanes.
+  if L.boolField(1, "endpointPaved"):
+    L.pushbool(false)
+    return 1
+  let target = L.roadPointField(1, "target")
+  if target.isNone:
+    L.pushnil()
+    L.pushstring("road destination is unavailable")
+    return 2
+  let material = L.optionalTextField(1, "block")
+  try:
+    let shoulder = readRoadTiles([L.textField(1, "shoulder")], material)
+    let planned = roadEndpointShoulder(L.recordedRoad(1), shoulder, target.get(), material.get(""))
+    L.pushstring(writeRoadTiles(planned))
+    L.setfield(1, "shoulder")
+  except ValueError as failure:
+    L.pushnil()
+    L.pushstring(failure.msg)
+    return 2
+  L.pushbool(true)
+  L.setfield(1, "endpointPaved")
+  L.pushbool(true)
+  1
+
+proc roadStepPlan(L: PState): RoadStepPlan =
+  ## Share the existing step geometry between the planner and durable road adapter.
+  planRoadSteps(L.recordedRoad(1), L.otherRoads(2, L.textField(1, "id")))
+
 proc luaPlanRoadSteps(L: PState): cint {.cdecl.} =
-  L.pushRecord(planRoadSteps(L.recordedRoad(1), L.otherRoads(2, L.textField(1, "id"))))
+  ## Preview the steps without changing the saved road.
+  L.pushRecord(L.roadStepPlan())
+  1
+
+proc luaCommitRoadSteps(L: PState): cint {.cdecl.} =
+  ## Retain step keys and invalidate the width plan when a shared surface requires a new route.
+  if L.boolField(1, "stepsPlanned") or L.textField(1, "state") == "complete":
+    L.pushRecord(roadStepsUnchanged)
+    return 1
+  let plan = L.roadStepPlan()
+  if L.getfield(1, "steps") != TTABLE:
+    L.pop()
+    L.createtable(0, plan.steps.len.cint)
+    L.pushvalue(-1)
+    L.setfield(1, "steps")
+  for key in plan.steps:
+    L.pushbool(true)
+    L.setfield(-2, key.cstring)
+  if plan.replan:
+    L.pushnil()
+    L.setfield(1, "widthPlan")
+    L.pushRecord(roadStepsNeedReplan)
+  else:
+    L.pushbool(true)
+    L.setfield(1, "stepsPlanned")
+    L.pushRecord(roadStepsPlanned)
   1
 
 proc luaProtectedRoadSteps(L: PState): cint {.cdecl.} =
@@ -467,6 +521,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)
+  L.register("nativeCommitRoadEndpoint", luaCommitRoadEndpoint)
+  L.register("nativeCommitRoadSteps", luaCommitRoadSteps)
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)
   L.register("nativeRoadWalkCells", luaRoadWalkCells)
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
