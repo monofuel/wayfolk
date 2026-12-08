@@ -2807,6 +2807,11 @@ local roadTileActions={
   end,
 }
 
+local function observeRoadFooting(target)
+  local read=nativeRoadWalkFooting(target,me)
+  return blocks.name(0,read.body,0),blocks.name(0,read.level,0),blocks.name(0,read.support,0)
+end
+
 function settlement.buildRoad(destination,repairNetwork)
   if not destination then return true end
   local road,reason=settlement.planRoad(destination)
@@ -2878,30 +2883,31 @@ function settlement.buildRoad(destination,repairNetwork)
   local verification=nativeBeginRoadVerification(road)
   if not verification then return false,"cannot verify the retained road destination" end
   if not goTo(road.source.x + 0.5, road.source.z + 0.5, 0.2, 600) then return false, "cannot verify the road from its starting point" end
-  for _,cell in ipairs(verification.cells) do
+  local cell=nativeNextRoadWalkCell(verification)
+  while cell do
     local x,z,surface=cell.x,cell.z,cell.surface
     local seen=surface and inspectBlock(x,surface.y,z)
     local target=nativeRoadWalkTarget(cell,seen)
     local arrived=false
     if target and goTo(target.x,target.z,target.radius,200,target.y) then
       seen=inspectBlock(x,surface.y,z)
-      local offset=math.floor(target.y)-math.floor(me.y)
-      arrived=nativeRoadWalkArrived(cell,seen,me,true,blocks.name(0,0,0),
-        blocks.name(0,offset,0),blocks.name(0,offset-1,0),verification)
+      local body,level,support=observeRoadFooting(target)
+      arrived=nativeRoadWalkArrived(cell,seen,me,true,body,level,support,verification)
     end
     if not arrived then
       log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
       return false,"both road lanes are not continuously walkable"
     end
     jobs.checkpoint({phase="walking both road lanes",road=road.id})
+    cell=nativeNextRoadWalkCell(verification)
   end
   local destination=nativeRoadWalkDestination(verification)
   if not destination or not goTo(destination.x,destination.z,destination.radius,200,destination.y) then
     return false,"cannot reach the road destination"
   end
-  local offset=math.floor(destination.y)-math.floor(me.y)
-  if not nativeConfirmRoadWalkDestination(verification,me,true,blocks.name(0,0,0),
-      blocks.name(0,offset,0),blocks.name(0,offset-1,0)) then return false,"cannot reach the road destination" end
+  if not nativeConfirmRoadWalkDestination(verification,me,true,observeRoadFooting(destination)) then
+    return false,"cannot reach the road destination"
+  end
   local retired
   retired,reason=retireRoadSpur(road)
   if not retired then return false,reason end

@@ -403,11 +403,21 @@ proc roadWalkProgress(L: PState; walk: cint): RoadWalkProgress =
   RoadWalkProgress(visited: L.intField(walk, "visited").get(-1), count: L.intField(walk, "count").get(-1),
     destinationReached: L.boolField(walk, "destinationReached"))
 
+proc pushNextRoadWalkCell(L: PState, walk: cint): Option[int] =
+  ## Leave the exact borrowed lane cell on top of the stack with its ordinal.
+  let next = nextRoadWalkCell(L.roadWalkProgress(walk))
+  if next.isNone or L.getfield(walk, "cells") != TTABLE: return
+  if L.geti(-1, next.get()) == TTABLE: result = next
+
+proc luaNextRoadWalkCell(L: PState): cint {.cdecl.} =
+  ## Ask the actor to read the next cell without crediting it or skipping a retained gap.
+  if L.pushNextRoadWalkCell(1).isNone: L.pushnil()
+  1
+
 proc recordWalkCell(L: PState; walk, cell: cint): bool =
   ## Advance only the next retained cell after the actual current surface and feet were verified.
-  let next = nextRoadWalkCell(L.roadWalkProgress(walk))
-  if next.isNone or L.getfield(walk, "cells") != TTABLE: return false
-  discard L.geti(-1, next.get())
+  let next = L.pushNextRoadWalkCell(walk)
+  if next.isNone: return false
   if L.rawEqual(-1, cell) == 0: return false
   L.pushinteger(next.get())
   L.setfield(walk, "visited")
@@ -439,6 +449,11 @@ proc luaRoadWalkTarget(L: PState): cint {.cdecl.} =
   L.pushRecord(L.readRoadWalkTarget(1, 2))
   1
 
+proc luaRoadWalkFooting(L: PState): cint {.cdecl.} =
+  ## Give the actor the exact relative block reads after its physical move.
+  L.pushRecord(roadWalkFooting(L.numberField(1, "y"), L.numberField(2, "y")))
+  1
+
 proc luaRoadWalkArrived(L: PState): cint {.cdecl.} =
   ## Credit the exact surface again after the walk, with a currently grounded actor at that height.
   let tracking = L.kind(8) == TTABLE
@@ -454,23 +469,17 @@ proc luaRoadWalkArrived(L: PState): cint {.cdecl.} =
 
 proc luaRoadWalkDestination(L: PState): cint {.cdecl.} =
   ## Only request the retained destination after every previously checked lane position.
-  let progress = L.roadWalkProgress(1)
-  let cell = L.roadPointField(1, "target")
-  if progress.visited != progress.count or cell.isNone:
-    L.pushnil()
-  else:
-    L.pushRecord(roadEndpointTarget(cell.get()))
+  L.pushRecord(roadWalkDestination(L.roadWalkProgress(1), L.roadPointField(1, "target")))
   1
 
 proc luaConfirmRoadWalkDestination(L: PState): cint {.cdecl.} =
   ## Record the grounded destination before the actor proceeds to obsolete-spur cleanup.
-  let progress = L.roadWalkProgress(1)
-  let cell = L.roadPointField(1, "target")
-  if progress.visited != progress.count or cell.isNone or L.kind(2) != TTABLE:
+  let target = roadWalkDestination(L.roadWalkProgress(1), L.roadPointField(1, "target"))
+  if target.isNone or L.kind(2) != TTABLE:
     L.pushbool(false)
     return 1
   let feet = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
-  let reached = roadWalkArrived(roadEndpointTarget(cell.get()), feet, L.boolField(2, "onGround"),
+  let reached = roadWalkArrived(target.get(), feet, L.boolField(2, "onGround"),
     L.toBool(3), L.toString(4), L.toString(5), L.toString(6))
   if reached:
     L.pushbool(true)
@@ -857,8 +866,10 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadWalkCells", luaRoadWalkCells)
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)
   L.register("nativeRoadWalkTarget", luaRoadWalkTarget)
+  L.register("nativeRoadWalkFooting", luaRoadWalkFooting)
   L.register("nativeRoadWalkArrived", luaRoadWalkArrived)
   L.register("nativeBeginRoadVerification", luaBeginRoadVerification)
+  L.register("nativeNextRoadWalkCell", luaNextRoadWalkCell)
   L.register("nativeRoadWalkDestination", luaRoadWalkDestination)
   L.register("nativeConfirmRoadWalkDestination", luaConfirmRoadWalkDestination)
   L.register("nativeFinishRoadVerification", luaFinishRoadVerification)

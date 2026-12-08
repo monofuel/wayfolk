@@ -15,6 +15,9 @@ type
   RoadWalkTarget* = object
     x*, y*, z*, radius*: float64
 
+  RoadWalkFooting* = object
+    body*, level*, support*: int
+
   RoadTileCheckpoint* = object
     phase*, road*: string
     tile*: int
@@ -341,6 +344,11 @@ proc roadWalkTarget*(cell: RoadWalkCell; actual, slabType: string; dry: bool): O
     result = some(RoadWalkTarget(x: cell.x.float64 + 0.5, y: height.get(),
       z: cell.z.float64 + 0.5, radius: RoadWalkRadius))
 
+proc roadWalkFooting*(targetY, actorY: float64): RoadWalkFooting =
+  ## Read the actor's current cell and the target level and support relative to those feet.
+  let level = floor(targetY).int - floor(actorY).int
+  RoadWalkFooting(body: 0, level: level, support: level - 1)
+
 proc roadWalkArrived*(target: RoadWalkTarget; actual: Feet; grounded, walked: bool;
     blockName, levelBlock, support: string): bool =
   ## Confirm actual supported feet after movement using the same partial-height footing as navigation.
@@ -367,6 +375,11 @@ proc roadWalkComplete*(progress: RoadWalkProgress): bool =
 proc roadEndpointTarget*(cell: TerrainCell): RoadWalkTarget =
   ## Keep the planned destination block and the standard walking tolerance for its feet.
   RoadWalkTarget(x: cell.x.float64 + 0.5, y: cell.y.float64, z: cell.z.float64 + 0.5, radius: RoadWalkRadius)
+
+proc roadWalkDestination*(progress: RoadWalkProgress; cell: Option[TerrainCell]): Option[RoadWalkTarget] =
+  ## Expose the original destination for observation only after all lane reads are credited.
+  if progress.count >= 0 and progress.visited == progress.count and cell.isSome:
+    result = some(roadEndpointTarget(cell.get()))
 
 proc roadSourceStandable*(surface: SavedRoadTile, actual, slabType, body, head: string,
     waterlogged: bool): bool =
