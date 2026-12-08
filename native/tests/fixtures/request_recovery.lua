@@ -1,4 +1,18 @@
 do
+  local road={id=30,kind='road',status='working',sender='Owner',actor='owner',recipient='owner',
+    destination='workshop',repairNetwork=true,retryClock=1700000020}
+  local blocker='the road floor changed; preserving the new block'
+  local notice=nativeFinishRequestedRoad(road,false,blocker,nil,100)
+  assert(notice=='Owner, The road is unfinished: '..blocker..". I'll keep its progress and retry.")
+  assert(road.status=='blocked' and road.error==blocker and road.blockedAt==100 and road.retryAt==700)
+  assert(not nativeFinishRequestedRoad(road,false,blocker,nil,101) and road.retryAt==701)
+  assert(road.id==30 and road.destination=='workshop' and road.actor=='owner' and road.recipient=='owner')
+  assert(road.retryClock==1700000020 and road.repairNetwork)
+  assert(nativeFinishRequestedRoad(road,true,nil,{purpose='the Workshop'},701)=='The road to the Workshop is ready.')
+  assert(road.status=='done' and road.error==nil and road.destination=='workshop')
+end
+
+do
   local output={item='shears',count=2,delivered=1}
   local original={id=7,kind='craft',status='working',actor='owner',recipient='owner',
     outputs={output},retryClock=8600,requestedDestination='Tool Order'}

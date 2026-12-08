@@ -5,10 +5,9 @@ import
   game_skills_lua, lua53,
   policy/[actors, world_queries]
 
-const
-  RecoveryScenario = staticRead("fixtures/request_recovery.lua")
-  Scenario = staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
-    RecoveryScenario & staticRead("fixtures/upkeep_facts.lua") & staticRead("fixtures/portal_contact.lua") &
+const Scenarios = [staticRead("fixtures/request_recovery.lua") & "\nreturn 'passed'",
+  staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
+    staticRead("fixtures/upkeep_facts.lua") & staticRead("fixtures/portal_contact.lua") &
     staticRead("fixtures/resource_preparation.lua") & staticRead("fixtures/road_traversal.lua") &
     staticRead("fixtures/pasture_observations.lua") & staticRead("fixtures/cane_planning.lua") &
     staticRead("fixtures/dirt_recovery.lua") & staticRead("fixtures/smelting_request.lua") &
@@ -1001,7 +1000,7 @@ assert(not noRecipe and reason == 'has more recipe data than I could read' and n
 local probes = nativeRecipeCandidates({stripped_spruce_log=3, oak_planks=1}, true)
 assert(table.concat(probes, ' ') == 'stripped_spruce_log oak_planks cobblestone spruce_planks stick')
 return 'passed'
-"""
+"""]
 
 proc main() =
   ## Verify exact recipe consumption, missing metadata and observed tree target selection.
@@ -1009,8 +1008,9 @@ proc main() =
   defer: vm.close()
   vm.openSandbox()
   vm.registerGameSkills()
-  let result = vm.eval(Scenario)
-  doAssert result == "passed", result
+  for scenario in Scenarios:
+    let result = vm.eval(scenario)
+    doAssert result == "passed", result
 
 proc worldRequestWire() =
   ## Exercise the actual Lua callbacks and preserve the Java request contract.

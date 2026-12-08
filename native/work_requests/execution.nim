@@ -30,6 +30,10 @@ type
     phase*: Option[string]
     notice*: string
 
+  RequestedRoadOutcome* = object
+    work*: WorkOutcome
+    notice*: string
+
 const ConnectingRoad = "connecting road"
 
 proc acceptedWorkStart*(present: bool, kind, status: string, recoverFoodOnly: bool): WorkStart =
@@ -91,3 +95,13 @@ proc requestedBuildingOutcome*(kind: string, roadFinished: bool, blocker: Option
     let reason = blocker.get(fallback)
     result.work = acceptedWorkOutcome(false, some(reason), tick, 600)
     result.notice = "The " & kind & " request is unfinished: " & reason & ". I'll keep its progress and retry."
+
+proc requestedRoadOutcome*(finished: bool; blocker, purpose: Option[string]; tick: int): RequestedRoadOutcome =
+  ## Settle an actual road result using the existing retry cadence and player-facing notice.
+  if finished:
+    result.work = acceptedWorkOutcome(true, none(string), tick, 600)
+    result.notice = "The road to " & purpose.get("the farm") & " is ready."
+  else:
+    let reason = blocker.get("the road is unfinished")
+    result.work = acceptedWorkOutcome(false, some(reason), tick, 600)
+    result.notice = "The road is unfinished: " & reason & ". I'll keep its progress and retry."

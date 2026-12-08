@@ -1917,15 +1917,9 @@ local function requestJob(payload)
   end
   if request.kind=="road" then
     local ok,reason=settlement.buildRoad(request.destination,request.repairNetwork)
-    if ok then
-      nativeFinishAcceptedWork(request,true,nil,tick,600)
-      local b=settlement.get().buildings[request.destination]
-      say("The road to "..(b and b.purpose or "the farm").." is ready.")
-    else
-      nativeFinishAcceptedWork(request,false,reason or "the road is unfinished",tick,600)
-      local notice="The road is unfinished: "..request.error..". I'll keep its progress and retry."
-      if request.notice~=notice then request.notice=notice; say(request.sender..", "..notice) end
-    end
+    local building=ok and settlement.get().buildings[request.destination]
+    local notice=nativeFinishRequestedRoad(request,ok,reason,building,tick)
+    if notice then say(notice) end
     saveRequest(request)
     return true
   end

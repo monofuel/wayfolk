@@ -213,6 +213,23 @@ proc luaFinishAcceptedWork(L: PState): cint {.cdecl.} =
   let reason = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
   L.applyWorkOutcome(acceptedWorkOutcome(L.toBool(2), reason, L.toInt(4).int, L.toInt(5).int))
 
+proc luaFinishRequestedRoad(L: PState): cint {.cdecl.} =
+  ## Update the original accepted row and return only a notice that should be sent.
+  let finished = L.toBool(2)
+  let blocker = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  let purpose = if L.kind(4) == TTABLE: L.optionalTextField(4, "purpose") else: none(string)
+  let outcome = requestedRoadOutcome(finished, blocker, purpose, L.toInt(5).int)
+  L.applyWorkOutcome(outcome.work)
+  if finished:
+    L.pushstring(outcome.notice)
+  elif L.textField(1, "notice") != outcome.notice:
+    L.pushstring(outcome.notice)
+    L.setfield(1, "notice")
+    L.pushstring(L.textField(1, "sender") & ", " & outcome.notice)
+  else:
+    L.pushnil()
+  1
+
 proc luaRequestedBuildingWork(L: PState): cint {.cdecl.} =
   ## Load only the existing request's building identity and phase.
   let kind = L.textField(1, "kind")
@@ -459,6 +476,7 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeOwnedToolPreparation", luaOwnedToolPreparation)
   L.register("nativeBeginAcceptedWork", luaBeginAcceptedWork)
   L.register("nativeFinishAcceptedWork", luaFinishAcceptedWork)
+  L.register("nativeFinishRequestedRoad", luaFinishRequestedRoad)
   L.register("nativeMiningAttemptStart", luaMiningAttemptStart)
   L.register("nativeFinishMiningWork", luaFinishMiningWork)
   L.register("nativeRequestedBuildingWork", luaRequestedBuildingWork)
