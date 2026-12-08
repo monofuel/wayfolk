@@ -91,7 +91,7 @@ do
     'observeArrival,exitArrival,beginOutsideWait,waitOutside,advance')
   assert(table.concat(nativePortalTripWork('cooldown',nether,true).actions,',')=='exitArrival,waitOutside,advance')
   assert(nativePortalTripWork('cooldown',over,true).issue~='')
-  assert(table.concat(nativePortalTripWork('home',over,true).actions,',')=='exitReturn,reachDeparture,advance')
+  assert(table.concat(nativePortalTripWork('home',over,true).actions,',')=='exitReturn,reachDeparture,confirmDeparture')
   assert(nativePortalReturnStep('nether_portal')=='leaveReturnPortal')
   assert(nativePortalReturnStep('air')=='continueHome' and nativePortalReturnStep(nil)=='returnPositionUnknown')
   assert(#nativePortalTripWork('complete',over,true).actions==0)

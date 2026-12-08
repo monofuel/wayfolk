@@ -160,13 +160,13 @@ end
 function goalSkills.visitPortal(r)
   local dim,why=tripDimension()
   if not dim then return false,why or 'the current dimension is unknown' end
-  if not r.trip then
-    local initial=nativePortalTripAdvance('',dim)
-    if initial.issue~='' then return false,initial.issue end
-    r.trip={stage=initial.stage,home={x=me.x,y=me.y,z=me.z,grounded=me.onGround}}
-    portal.save(r)
-  end
+  local latest=nativeReadAcceptedRequest(memory.get('requests') or {},r.id)
+  local retained,issue,created=nativeRetainPortalDeparture(r,latest,dim,me)
+  if not retained then return false,issue end
+  r=latest
+  if created then portal.save(r) end
   local t=r.trip
+  local walkedHome
   local function cross(frame,from,to)
     local ok;ok,why,dim=tripCross(frame,from,to)
     return ok,why
@@ -226,20 +226,30 @@ function goalSkills.visitPortal(r)
       return portalStanding(t.returnArrival)
     end,
     reachDeparture=function()
-      return goTo(t.home.x,t.home.z,.3,1200,nil,t.home.y) and nativePortalReached(me,t.home,.35,.3),
-        'the final supported route back to the recorded departure is blocked'
+      local work=nativePortalDepartureWalk(r)
+      if not work.target then return false,work.issue end
+      local home=work.target
+      walkedHome=goTo(home.x,home.z,work.distance,work.ticks,nil,home.y)
+      return true
+    end,
+    confirmDeparture=function()
+      if walkedHome then dim,why=tripDimension() end
+      return updateTrip(nativeConfirmPortalDeparture,dim,me,walkedHome)
     end,
     advance=advance,
   }
-  while t.stage~='complete' do
-    local work=nativePortalTripWork(t.stage,dim,t.arrival~=nil)
-    if work.issue~='' then return false,why or work.issue end
-    if #work.actions==0 then break end
-    for _,action in ipairs(work.actions) do
-      local ok,issue,notice=actions[action]()
+  local cursor
+  while true do
+    local step=nativeNextPortalVisitStep(t,dim,cursor,why)
+    cursor=step.cursor
+    if step.issue then return false,step.issue end
+    if step.readDimension then
+      dim,why=tripDimension()
+    elseif step.action then
+      local ok,issue,notice=actions[step.action]()
       if not ok then return false,issue,notice end
+    else
+      return step.complete
     end
-    if t.stage~='complete' then dim,why=tripDimension() end
   end
-  return t.entered==true and t.returned==true
 end

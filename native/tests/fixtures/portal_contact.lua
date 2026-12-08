@@ -174,7 +174,9 @@ do
   assert(current.trip.remaining==0 and not nativeSavedPortalCooldownCheckpoint(current.trip))
   assert(nativeAdvanceSavedPortalTrip(current,current,nether) and current.trip.stage=='return')
   assert(nativeAdvanceSavedPortalTrip(current,current,over) and current.trip.stage=='home')
-  assert(nativeAdvanceSavedPortalTrip(current,current,over) and current.trip.stage=='complete' and current.trip.returned)
+  assert(not nativeAdvanceSavedPortalTrip(current,current,over) and current.trip.stage=='home')
+  assert(nativeConfirmPortalDeparture(current,current,over,{x=4.5,y=64,z=5.25,onGround=true},true)
+    and current.trip.stage=='complete' and current.trip.returned)
   assert(current.trip.remaining==0 and current.trip.home.z==5.25)
 end
 
@@ -220,4 +222,62 @@ do
   assert(nativeRecordPortalTripFrame(prior,current,'returnArrival',over,exit,{x=5.5,y=65,z=10.5}))
   assert(current.trip.returnArrival.z==9 and current.trip.returnArrival.axis=='z')
   assert(current.trip.entry.x==11 and current.trip.arrival.x==3 and current.trip.home.z==5.25)
+end
+
+do
+  local over,nether='minecraft:overworld','minecraft:the_nether'
+  local function visit()
+    return {kind='portal',id=44,status='working',actor='owner',recipient='owner',
+      target={x=12,y=64,z=4},materials={obsidian={used=14}}}
+  end
+  local prior,current=visit(),visit()
+  local start={x=2.25,y=64,z=-4.5,onGround=false}
+  assert(not nativeRetainPortalDeparture(prior,current,nether,start))
+  assert(not nativeRetainPortalDeparture(prior,current,over,{x=2,y=64}))
+  current.recipient='other'
+  assert(not nativeRetainPortalDeparture(prior,current,over,start))
+  current.recipient='owner'
+  local ok,why,created=nativeRetainPortalDeparture(prior,current,over,start)
+  assert(ok and not why and created and not prior.trip)
+  local trip=current.trip
+  assert(trip.stage=='prepare' and trip.home.z==-4.5 and trip.home.grounded==false)
+  ok,why,created=nativeRetainPortalDeparture(prior,current,nether,{x=7,y=72,z=4,onGround=true})
+  assert(ok and not why and not created and current.trip==trip and trip.home.x==2.25)
+  assert(current.materials.obsidian.used==14 and current.target.x==12)
+
+  trip.stage='arrival'
+  local next=nativeNextPortalVisitStep(trip,nether)
+  assert(next.action=='observeArrival')
+  trip.arrival={x=3,y=65,z=7,axis='z'}
+  next=nativeNextPortalVisitStep(trip,nether,next.cursor)
+  assert(next.action=='exitArrival')
+  next=nativeNextPortalVisitStep(trip,nether,next.cursor)
+  assert(next.action=='beginOutsideWait')
+  trip.stage='cooldown'
+  next=nativeNextPortalVisitStep(trip,nether,next.cursor)
+  assert(next.action=='waitOutside')
+  next=nativeNextPortalVisitStep(trip,nether,next.cursor)
+  assert(next.action=='advance')
+  trip.stage='return'
+  next=nativeNextPortalVisitStep(trip,nether,next.cursor)
+  assert(next.readDimension and not next.action and not next.cursor)
+  assert(nativeNextPortalVisitStep(trip,nether).action=='crossReturn')
+  assert(nativeNextPortalVisitStep({stage='home'},nether,nil,'changed dimension').issue=='changed dimension')
+  assert(nativeNextPortalVisitStep({stage='unknown',entered=true,returned=true},over).issue)
+
+  trip.stage='home'
+  local walk=nativePortalDepartureWalk(current)
+  assert(walk.target.x==2.25 and walk.target.z==-4.5 and walk.distance==0.3 and walk.ticks==1200)
+  local at={x=2.25,y=64,z=-4.5,onGround=true}
+  assert(not nativeConfirmPortalDeparture(current,current,over,at,true))
+  trip.entered=true
+  assert(not nativeConfirmPortalDeparture(current,current,over,at,false))
+  assert(not nativeConfirmPortalDeparture(current,current,nether,at,true))
+  assert(not nativeConfirmPortalDeparture(current,current,over,{x=2.25,y=64,z=-4.5,onGround=false},true))
+  assert(not nativeConfirmPortalDeparture(current,current,over,{x=2.25,y=64,z=-3.5,onGround=true},true))
+  assert(trip.stage=='home' and not trip.returned)
+  assert(nativeConfirmPortalDeparture(current,current,over,at,true))
+  assert(trip.stage=='complete' and trip.returned and trip.home.grounded==false)
+  next=nativeNextPortalVisitStep(trip,over)
+  assert(next.complete and not next.action and not next.readDimension)
 end

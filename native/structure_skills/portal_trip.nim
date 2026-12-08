@@ -11,6 +11,8 @@ const
   CrossingApproachTicks = 600.0
   CrossingObservations = 120
   CrossingExhausted = "no natural portal dimension transition was observed"
+  DepartureBlocked = "the final supported route back to the recorded departure is blocked"
+  DepartureUnconfirmed* = "the grounded return to the original departure has not been confirmed"
 
 type
   PortalTransition* = object
@@ -27,6 +29,7 @@ type
     actor*, recipient*, sender*: Option[string]
     status*: string
     home*: PortalPose
+    homeGrounded*: Option[bool]
     exact*: bool
     target*: Option[PortalPose]
 
@@ -38,6 +41,11 @@ type
     ptEntryFrame = "entry"
     ptArrivalFrame = "arrival"
     ptReturnFrame = "returnArrival"
+
+  PortalTripStart* = object
+    stage*, issue*: string
+    home*: PortalPose
+    grounded*: Option[bool]
 
   PortalCooldownCheckpoint* = object
     phase*: string
@@ -59,10 +67,28 @@ type
     ptCrossReturn = "crossReturn"
     ptExitReturn = "exitReturn"
     ptReachDeparture = "reachDeparture"
+    ptConfirmDeparture = "confirmDeparture"
     ptAdvance = "advance"
 
   PortalTripWork* = object
     actions*: seq[PortalTripAction]
+    issue*: string
+
+  PortalTripCursor* = object
+    stage*, dimension*: string
+    hasArrival*: bool
+    index*: int
+
+  PortalVisitStep* = object
+    action*: Option[PortalTripAction]
+    cursor*: Option[PortalTripCursor]
+    readDimension*, complete*: bool
+    issue*: Option[string]
+
+  PortalDepartureWalk* = object
+    target*: Option[PortalPose]
+    distance*: float64
+    ticks*: int
     issue*: string
 
   PortalDimensionRead* = enum portalOrigin, portalDestination, unexpectedDimension
@@ -156,8 +182,23 @@ proc portalTripWork*(stage, dimension: string, hasArrival: bool): PortalTripWork
     result.actions = @[ptCrossReturn, ptAdvance]
   of "home":
     if dimension != Overworld: result.issue = "the return dimension is not the Overworld"
-    else: result.actions = @[ptExitReturn, ptReachDeparture, ptAdvance]
+    else: result.actions = @[ptExitReturn, ptReachDeparture, ptConfirmDeparture]
   else: discard
+
+proc nextPortalVisitStep*(trip: PortalTrip; dimension: string; prior: Option[PortalTripCursor];
+    failure: Option[string]): PortalVisitStep =
+  ## Keep the current batch intact as its actions advance the retained phase.
+  if trip.stage == "complete":
+    result.complete = trip.entered == some(true) and trip.returned == some(true)
+    return
+  var cursor = prior.get(PortalTripCursor(stage: trip.stage, dimension: dimension, hasArrival: trip.arrival.isSome))
+  let work = portalTripWork(cursor.stage, cursor.dimension, cursor.hasArrival)
+  if work.issue.len != 0: return PortalVisitStep(issue: some(failure.get(work.issue)))
+  if work.actions.len == 0: return PortalVisitStep(issue: some("the saved Nether visit has no recognized phase"))
+  if cursor.index >= work.actions.len: return PortalVisitStep(readDimension: true)
+  result.action = some(work.actions[cursor.index])
+  inc cursor.index
+  result.cursor = some(cursor)
 
 proc portalTripPending*(stage: string, entered, returned: bool): bool =
   ## An accepted trip outside the preparation phase still owns its return.
@@ -195,6 +236,13 @@ proc portalTripAdvance*(stage, dimension: string, remaining: Option[int]): Porta
       result.returned = some(true)
     else: result.issue = "the return dimension is not the Overworld"
   else: result.issue = "the saved Nether visit has no recognized phase"
+
+proc startPortalTrip*(dimension: string; actor: Option[PortalPose]; grounded: Option[bool]): PortalTripStart =
+  ## Record the actual Overworld departure once, preserving its precise position and footing.
+  let initial = portalTripAdvance("", dimension, none(int))
+  if initial.issue.len != 0: return PortalTripStart(issue: initial.issue)
+  if actor.isNone: return PortalTripStart(issue: "the portal departure position is unavailable")
+  PortalTripStart(stage: initial.stage, home: actor.get(), grounded: grounded)
 
 proc portalOutsideWait*(dimension: string, outside: bool, remaining: int): PortalWait =
   ## Count only an actual wait slice away from the portal in the correct dimension.
@@ -270,3 +318,17 @@ proc portalReached*(position, expected: PortalPose, grounded: bool,
     dz = position.z - expected.z
   grounded and abs(position.y - expected.y) <= vertical and
     dx * dx + dz * dz <= horizontal * horizontal
+
+proc portalDepartureWalk*(visit: PortalTripSnapshot): PortalDepartureWalk =
+  ## Use the original recorded departure and existing vanilla approach budget.
+  if visit.trip.stage != "home": return PortalDepartureWalk(issue: DepartureUnconfirmed)
+  PortalDepartureWalk(target: some(visit.owner.home), distance: 0.3, ticks: 1200)
+
+proc confirmPortalDeparture*(visit: PortalTripSnapshot; dimension: string; walked, grounded: bool;
+    actor: Option[PortalPose]): PortalTransition =
+  ## Settle the terminal receipt only after the same visit physically reaches its departure.
+  if visit.trip.stage != "home" or visit.trip.entered != some(true):
+    return PortalTransition(issue: DepartureUnconfirmed)
+  if not walked or actor.isNone or not portalReached(actor.get(), visit.owner.home, grounded, 0.35, 0.3):
+    return PortalTransition(issue: DepartureBlocked)
+  portalTripAdvance(visit.trip.stage, dimension, visit.trip.remaining)

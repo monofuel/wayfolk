@@ -36,11 +36,22 @@ proc observedPose(L: PState, index: cint): Option[PortalPose] =
     if not present: return
   some(PortalPose(x: L.numberField(pose, "x"), y: L.numberField(pose, "y"), z: L.numberField(pose, "z")))
 
-proc tripSnapshot(L: PState, request: cint): Option[PortalTripSnapshot] =
-  ## Bind the journal row and exact departure to its retained progress.
+proc requestTripOwner(L: PState, request: cint): Option[PortalTripOwner] =
+  ## Read the accepted owner, lifecycle state and original requested target.
   if L.kind(request) != TTABLE or L.textField(request, "kind") != "portal": return
   let id = L.intField(request, "id")
   if id.isNone: return
+  discard L.getfield(request, "target")
+  let target = L.observedPose(-1)
+  L.pop()
+  result = some(PortalTripOwner(id: id.get(), status: L.textField(request, "status"),
+    actor: L.optionalTextField(request, "actor"), recipient: L.optionalTextField(request, "recipient"),
+    sender: L.optionalTextField(request, "sender"), exact: L.boolField(request, "exact"), target: target))
+
+proc tripSnapshot(L: PState, request: cint): Option[PortalTripSnapshot] =
+  ## Bind the journal row and exact departure to its retained progress.
+  let accepted = L.requestTripOwner(request)
+  if accepted.isNone: return
   let top = L.gettop()
   defer: L.settop(top)
   if L.getfield(request, "trip") != TTABLE: return
@@ -48,11 +59,9 @@ proc tripSnapshot(L: PState, request: cint): Option[PortalTripSnapshot] =
   discard L.getfield(-1, "home")
   let home = L.observedPose(-1)
   if home.isNone: return
-  discard L.getfield(request, "target")
-  let target = L.observedPose(-1)
-  let owner = PortalTripOwner(id: id.get(), status: L.textField(request, "status"),
-    actor: L.optionalTextField(request, "actor"), recipient: L.optionalTextField(request, "recipient"),
-    sender: L.optionalTextField(request, "sender"), home: home.get(), exact: L.boolField(request, "exact"), target: target)
+  var owner = accepted.get()
+  owner.homeGrounded = L.savedBool(L.absIndex(-1), "grounded")
+  owner.home = home.get()
   result = some(PortalTripSnapshot(owner: owner, trip: trip))
 
 proc matchingTrip(L: PState): Option[PortalTripSnapshot] =
@@ -89,9 +98,67 @@ proc applyTripProgress(L: PState, progress: PortalTransition): cint =
 proc luaAdvanceSavedPortalTrip(L: PState): cint {.cdecl.} =
   ## Apply the transition to the exact accepted row from the observed dimension.
   let visit = L.matchingTrip()
-  let progress = if visit.isSome: portalTripAdvance(visit.get().trip.stage, L.toString(3), visit.get().trip.remaining)
-    else: PortalTransition(issue: TripChanged)
-  L.applyTripProgress(progress)
+  if visit.isNone: return L.applyTripProgress(PortalTransition(issue: TripChanged))
+  let trip = visit.get().trip
+  if trip.stage == "home": return L.applyTripProgress(PortalTransition(issue: DepartureUnconfirmed))
+  L.applyTripProgress(portalTripAdvance(trip.stage, L.toString(3), trip.remaining))
+
+proc luaRetainPortalDeparture(L: PState): cint {.cdecl.} =
+  ## Save the initial observed home once on the same accepted visit.
+  let prior = L.requestTripOwner(1)
+  if prior.isNone or prior != L.requestTripOwner(2):
+    return L.applyTripProgress(PortalTransition(issue: TripChanged))
+  let priorKind = L.getfield(1, "trip")
+  L.pop()
+  let currentKind = L.getfield(2, "trip")
+  L.pop()
+  if currentKind == TTABLE:
+    let same = if priorKind == TNIL: L.tripSnapshot(2).isSome else: L.matchingTrip().isSome
+    if not same: return L.applyTripProgress(PortalTransition(issue: TripChanged))
+    L.pushbool(true)
+    return 1
+  if priorKind != TNIL or currentKind != TNIL:
+    return L.applyTripProgress(PortalTransition(issue: TripChanged))
+  let grounded = if L.kind(4) == TTABLE: L.savedBool(4, "onGround") else: none(bool)
+  let start = startPortalTrip(L.toString(3), L.observedPose(4), grounded)
+  if start.issue.len != 0: return L.applyTripProgress(PortalTransition(issue: start.issue))
+  L.createtable(0, 2)
+  L.pushstring(start.stage)
+  L.setfield(-2, "stage")
+  L.pushRecord(start.home)
+  L.pushRecord(start.grounded)
+  L.setfield(-2, "grounded")
+  L.setfield(-2, "home")
+  L.setfield(2, "trip")
+  L.pushbool(true)
+  L.pushnil()
+  L.pushbool(true)
+  3
+
+proc luaNextPortalVisitStep(L: PState): cint {.cdecl.} =
+  ## Keep the original phase actions in order while their actor inputs yield.
+  let
+    prior = if L.kind(3) == TTABLE:
+      some(PortalTripCursor(stage: L.textField(3, "stage"), dimension: L.textField(3, "dimension"),
+        hasArrival: L.boolField(3, "hasArrival"), index: L.intField(3, "index").get(0)))
+    else: none(PortalTripCursor)
+    failure = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  L.pushRecord(nextPortalVisitStep(L.tripProgress(1), L.toString(2), prior, failure))
+  1
+
+proc luaPortalDepartureWalk(L: PState): cint {.cdecl.} =
+  ## Return the target and walking allowance from the retained departure.
+  let visit = L.tripSnapshot(1)
+  let walk = if visit.isSome: portalDepartureWalk(visit.get()) else: PortalDepartureWalk(issue: TripChanged)
+  L.pushRecord(walk)
+  1
+
+proc luaConfirmPortalDeparture(L: PState): cint {.cdecl.} =
+  ## Commit completion only from fresh grounded arrival in the original dimension.
+  let visit = L.matchingTrip()
+  if visit.isNone: return L.applyTripProgress(PortalTransition(issue: TripChanged))
+  let grounded = L.kind(4) == TTABLE and L.boolField(4, "onGround")
+  L.applyTripProgress(confirmPortalDeparture(visit.get(), L.toString(3), L.toBool(5), grounded, L.observedPose(4)))
 
 proc luaSavedPortalCooldownCheckpoint(L: PState): cint {.cdecl.} =
   ## Retain the existing checkpoint between outside wait slices.
@@ -133,6 +200,10 @@ proc luaRecordPortalTripFrame(L: PState): cint {.cdecl.} =
 proc registerSavedPortalTrip*(L: PState) =
   ## Expose retained trip edits while leaving observation and persistence to the actor.
   L.register("nativeAdvanceSavedPortalTrip", luaAdvanceSavedPortalTrip)
+  L.register("nativeRetainPortalDeparture", luaRetainPortalDeparture)
+  L.register("nativeNextPortalVisitStep", luaNextPortalVisitStep)
+  L.register("nativePortalDepartureWalk", luaPortalDepartureWalk)
+  L.register("nativeConfirmPortalDeparture", luaConfirmPortalDeparture)
   L.register("nativeSavedPortalCooldownCheckpoint", luaSavedPortalCooldownCheckpoint)
   L.register("nativePlanPortalCooldown", luaPlanPortalCooldown)
   L.register("nativeSettlePortalCooldown", luaSettlePortalCooldown)
