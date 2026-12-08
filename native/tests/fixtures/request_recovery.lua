@@ -280,6 +280,19 @@ do
   assert(nativeOldPostComponent('torch','air')=='oldPostCleared')
   assert(nativeOldPostComponent('torch','torch')=='oldPostPresent')
   assert(nativeOldPostComponent('torch','lantern')=='oldPostChanged')
+  local old={x=4,y=65,z=-3,fence='oak_fence'}
+  local oldWork=nativeOldRoadPostWork(old,2)
+  assert(oldWork.dropRadius==6 and #oldWork.cuts==2)
+  assert(oldWork.cuts[1].original=='torch' and oldWork.cuts[1].post==2 and oldWork.cuts[1].y==66)
+  assert(oldWork.cuts[2].original=='oak_fence' and oldWork.cuts[2].y==65)
+  assert(oldWork.cuts[1].kind=='recovering owned torch post')
+  local around={['5,64,-3']='stone',['4,64,-2']='stone',['4,66,-2']='bricks',['4,64,-4']='dirt'}
+  local stances=nativeOldRoadPostStances(around,old)
+  assert(#stances==2 and stances[1].x==5 and stances[2].z==-4)
+  assert(nativeOldRoadPostDropsPresent(old,{{item='torch',x=10.5,z=-2.5}}))
+  assert(not nativeOldRoadPostDropsPresent(old,{{item='torch',x=10.6,z=-2.5},
+    {item='spruce_fence',x=4.5,z=-2.5}}))
+  assert(nativeOldRoadPostDropsPresent(old,{{item='oak_fence'}}))
   local layout={roads={path={}},streetlights={{x=0,y=65,z=0,fence='oak_fence',
     relocation={x=2,y=65,z=0,lit=true,recovery={}}}}}
   local pending={post=1,item='oak_fence',x=0,y=65,z=0}

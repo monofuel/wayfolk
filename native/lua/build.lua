@@ -2430,13 +2430,14 @@ local function relocateRoadLights(road)
         if not ok then return false,reason end
       end
       if not goTo(p.x+0.5,p.z+0.5,2.2,400) then return false,"cannot reach the old torch post for recovery" end
-      for _,cell in ipairs({{y=p.y+1,block="torch"},{y=p.y,block=p.fence}}) do
-        local seen=inspectBlock(p.x,cell.y,p.z)
+      local oldWork=nativeOldRoadPostWork(p,index)
+      for _,cut in ipairs(oldWork.cuts) do
+        local seen=inspectBlock(cut.x,cut.y,cut.z)
         if not seen then return false,"old torch post is unavailable" end
-        local component=nativeOldPostComponent(cell.block,seen.block)
+        local component=nativeOldPostComponent(cut.original,seen.block)
         if component~="oldPostCleared" then
           if component~="oldPostPresent" then return false,"old torch post was changed during relocation" end
-          if cell.block==p.fence then
+          if cut.original==p.fence then
             tools.observe()
             local work=bestTool("axe")
             if not work then return false,"need an axe to recover the old torch post" end
@@ -2444,27 +2445,24 @@ local function relocateRoadLights(road)
             if slot>=9 then swapSlots(slot,8); waitTicks(2); slot=8 end
             selectSlot(slot); waitTicks(2)
           end
-          jobs.intent({kind="recovering owned torch post",post=index,original=cell.block,x=p.x,y=cell.y,z=p.z})
+          jobs.intent(cut)
           local oldSite=Site.new()
           if not oldSite:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+2,p.z+2) then jobs.intent(nil); return false,"cannot survey old torch recovery" end
-          for _,d in ipairs({{1,0},{-1,0},{0,1},{0,-1}}) do
-            local x,z=p.x+d[1],p.z+d[2]
-            if not roadProtected(x,z) and oldSite:solid(x,p.y-1,z) and
-                replaceableSite(oldSite:get(x,p.y,z)) and replaceableSite(oldSite:get(x,p.y+1,z)) and
-                goTo(x+0.5,z+0.5,0.2,300) and mineAt(p.x,cell.y,p.z,200,cell.block) then break end
+          local stances,why=nativeOldRoadPostStances(oldSite.cells,p)
+          if not stances then jobs.intent(nil); return false,why end
+          for _,stance in ipairs(stances) do
+            if not roadProtected(stance.x,stance.z) and goTo(stance.x+0.5,stance.z+0.5,0.2,300) and
+                mineAt(cut.x,cut.y,cut.z,200,cut.original) then break end
           end
-          local after,why=inspectBlock(p.x,cell.y,p.z)
+          local after,why=inspectBlock(cut.x,cut.y,cut.z)
           if not after then return false,why end
           jobs.intent(nil)
-          if nativeOldPostComponent(cell.block,after.block)~="oldPostCleared" then
+          if nativeOldPostComponent(cut.original,after.block)~="oldPostCleared" then
             return false,"cannot recover the old torch post"
           end
         end
       end
-      -- The torch pops inside the fence's taller collision box and vanilla
-      -- can push it about four blocks from the post, past the working cell.
-      local dropZone=6
-      collectDrops(dropZone,120,{torch=true,[p.fence]=true},{x=p.x+0.5,z=p.z+0.5})
+      collectDrops(oldWork.dropRadius,120,{torch=true,[p.fence]=true},{x=p.x+0.5,z=p.z+0.5})
       local recovery=next.recovery
       local torches,fences,why=observeRoadPostStock(p.fence,recovery)
       if torches==nil or fences==nil then return false,why or "cannot confirm recovered road-post materials" end
@@ -2478,11 +2476,7 @@ local function relocateRoadLights(road)
         -- total forever; neither inventory nor the conservation checks change.
         if not goTo(p.x+0.5,p.z+0.5,2.2,400) then return false,"cannot inspect the old torch-post recovery site" end
         waitTicks(2)
-        for _,drop in ipairs(drops) do
-          if (drop.item=="torch" or drop.item==p.fence) and (drop.x-p.x-0.5)^2+(drop.z-p.z-0.5)^2<=dropZone^2 then
-            return false,"old torch-post drops still need recovery"
-          end
-        end
+        if nativeOldRoadPostDropsPresent(p,drops) then return false,"old torch-post drops still need recovery" end
         local base=inspectBlock(p.x,p.y,p.z)
         local top=inspectBlock(p.x,p.y+1,p.z)
         if not base or not top or base.block~="air" or top.block~="air" then return false,"cannot confirm the old torch post is clear" end

@@ -47,6 +47,14 @@ type
     at*, torchShortfall*, fenceShortfall*: int
     reason*: string
 
+  OldRoadPostCut* = object
+    kind*, original*: string
+    post*, x*, y*, z*: int
+
+  OldRoadPostWork* = object
+    cuts*: seq[OldRoadPostCut]
+    dropRadius*: int
+
   RoadLightComponent* = enum lightPresent, lightReplaceable, lightObstructed
   OldPostComponent* = enum oldPostUnknown, oldPostCleared, oldPostPresent, oldPostChanged
 
@@ -54,6 +62,8 @@ const
   LightStride = 6
   TorchLight = 14
   PostRecoveryTicks = 6000
+  # A freed torch can be pushed sideways by the fence collision box.
+  OldPostDropRadius = 6
 
 proc roadPostTarget*(base: RoadPost; fence, item: string): Option[RoadPost] =
   ## Address the recorded fence cell or the standing torch immediately above it.
@@ -86,6 +96,28 @@ proc oldPostComponent*(original, observed: string): OldPostComponent =
   if observed == "air": return oldPostCleared
   if observed == original: return oldPostPresent
   oldPostChanged
+
+proc oldRoadPostWork*(base: RoadPost; fence: string; index: int): OldRoadPostWork =
+  ## Address the torch before cutting its fence so both have individual receipts.
+  result.dropRadius = OldPostDropRadius
+  for (y, item) in [(base.y + 1, "torch"), (base.y, fence)]:
+    result.cuts.add OldRoadPostCut(kind: "recovering owned torch post", original: item,
+      post: index, x: base.x, y: y, z: base.z)
+
+proc oldRoadPostStances*(blocks: Table[TerrainCell, string]; base: RoadPost): seq[RoadPost] =
+  ## Offer the existing cardinal approaches where the observed actor can stand.
+  let y = base.y
+  for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+    let (x, z) = (base.x + dx, base.z + dz)
+    let floor = blocks.getOrDefault((x, y - 1, z))
+    if floor == "" or floor.passableBody: continue
+    if blocks.getOrDefault((x, y, z)).replaceableSite and blocks.getOrDefault((x, y + 1, z)).replaceableSite:
+      result.add RoadPost(x: x, y: y, z: z)
+
+proc inOldRoadPostDropScope*(base: RoadPost; x, z: float): bool =
+  ## Keep the same horizontal drop scope centered on the old post.
+  let (dx, dz) = (x - base.x.float - 0.5, z - base.z.float - 0.5)
+  dx * dx + dz * dz <= (OldPostDropRadius * OldPostDropRadius).float
 
 proc planRoadPostRecovery*(previous: Option[RoadPostRecovery]; fence, base, top: string;
     torches, fences: int): Option[RoadPostRecovery] =

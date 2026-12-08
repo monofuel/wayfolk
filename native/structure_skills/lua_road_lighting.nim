@@ -295,6 +295,44 @@ proc luaOldPostComponent(L: PState): cint {.cdecl.} =
   L.pushRecord(oldPostComponent(L.toString(1), L.toString(2)))
   1
 
+proc luaOldRoadPostWork(L: PState): cint {.cdecl.} =
+  ## Provide ordered cut intents for the retained original post.
+  L.pushRecord(oldRoadPostWork(L.readPost(1), L.textField(1, "fence"), L.toInt(2).int))
+  1
+
+proc luaOldRoadPostStances(L: PState): cint {.cdecl.} =
+  ## Filter the original side approaches against the scanned footing and clearance.
+  try:
+    L.pushRecord(oldRoadPostStances(L.readSparseCells(1), L.readPost(2)))
+  except ValueError:
+    L.pushnil()
+    L.pushstring(getCurrentExceptionMsg())
+    return 2
+  1
+
+proc observedOldPostDrop(L: PState; old: RoadPost; fence: string): bool =
+  ## Retain a matching drop while its location is unresolved.
+  if L.textField(-1, "item") notin ["torch", fence]: return false
+  let drop = L.absIndex(-1)
+  let knownX = L.getfield(drop, "x") == TNUMBER
+  let knownZ = L.getfield(drop, "z") == TNUMBER
+  result = not knownX or not knownZ or old.inOldRoadPostDropScope(L.toNumber(-2), L.toNumber(-1))
+  L.pop(2)
+
+proc luaOldRoadPostDropsPresent(L: PState): cint {.cdecl.} =
+  ## Look for actual matching drops within the retained pickup scope.
+  let old = L.readPost(1)
+  let fence = L.textField(1, "fence")
+  for row in 1..L.rawLen(2).int:
+    discard L.geti(2, row)
+    let matches = L.observedOldPostDrop(old, fence)
+    L.pop()
+    if matches:
+      L.pushbool(true)
+      return 1
+  L.pushbool(false)
+  1
+
 proc luaPlanRoadPostRecovery(L: PState): cint {.cdecl.} =
   ## Journal the two old components using the actor's physical inventory observation.
   let previous = if L.kind(1) == TTABLE: some(L.readRoadPostRecovery(1)) else: none(RoadPostRecovery)
@@ -365,6 +403,9 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeMatchesRoadPostIntent", luaMatchesRoadPostIntent)
   L.register("nativeRoadPostReceipt", luaRoadPostReceipt)
   L.register("nativeOldPostComponent", luaOldPostComponent)
+  L.register("nativeOldRoadPostWork", luaOldRoadPostWork)
+  L.register("nativeOldRoadPostStances", luaOldRoadPostStances)
+  L.register("nativeOldRoadPostDropsPresent", luaOldRoadPostDropsPresent)
   L.register("nativePlanRoadPostRecovery", luaPlanRoadPostRecovery)
   L.register("nativeRoadPostShortfall", luaRoadPostShortfall)
   L.register("nativeRetryRoadPostRecovery", luaRetryRoadPostRecovery)
