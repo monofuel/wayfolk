@@ -18,6 +18,104 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_mine_history_return")
 @PrefixGameTestTemplate(false)
 public class MineHistoryReturnTests {
+    @GameTest(template="empty16",timeoutTicks=4500,batch="mine_frontier_reload")
+    public static void interruptedForwardWalkCreditsOneReachedFrontier(GameTestHelper h) {
+        WayfolkTests.floor(h);
+        for (int x=0; x<=34; x++) for (int z=0; z<=8; z++) {
+            h.setBlock(x,0,z,Blocks.STONE);
+            h.setBlock(x,4,z,Blocks.BEDROCK);
+            for (int y=1; y<=3; y++) {
+                boolean passage = x>0 && x<34 && (z==4 || x<=7 && z>=2 && z<=6);
+                h.setBlock(x,y,z,passage ? Blocks.AIR : Blocks.BEDROCK);
+            }
+        }
+        var chest = new BlockPos(3,1,2);
+        var ore = new BlockPos(26,2,5);
+        h.setBlock(chest,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,chest,"Frontier Store");
+        h.setBlock(ore,Blocks.IRON_ORE);
+        var owner = NewOwnerWoodTests.player(h,"FrontierOwner",new BlockPos(4,1,4));
+        String actor = owner.getUUID().toString();
+        String policy = OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
+            "{items={{item='raw_iron',count=1}},destination='Frontier Store'}") + """
+            local checkpoint=jobs.checkpoint
+            jobs.checkpoint=function(progress)
+              checkpoint(progress)
+              if progress and progress.phase=='exploring the mine' and not memory.get('fixture_frontier_wait') then
+                memory.set('fixture_frontier_wait',true)
+                while not memory.get('fixture_frontier_resume') do
+                  checkpoint(progress)
+                  coroutine.yield()
+                end
+              end
+            end
+            local finish=nativeFinishMineFrontier
+            nativeFinishMineFrontier=function(request,...)
+              local result=finish(request,...)
+              if result=='mineFrontierReached' and not memory.get('fixture_frontier_receipt') then
+                local e=request.explore
+                memory.set('fixture_frontier_receipt',{point=e.visited[2],visits=#e.visited,route=e.route[2],
+                  hops=e.hops,work=e.workHops,clear=e.pending==nil,feet={x=me.x,y=me.y,z=me.z,grounded=me.onGround}})
+              end
+              return result
+            end
+            """;
+        var name = WayfolkTests.spawn(h,new BlockPos(4,1,4),policy);
+        var folk = Folks.get(name);
+        folk.getInventory().setItem(0,new ItemStack(Items.STONE_PICKAXE));
+        folk.getInventory().setItem(1,new ItemStack(Items.RAW_IRON,2));
+        h.runAfterDelay(3,()->{
+            var server = h.getLevel().getServer();
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"fixture owner setup failed");
+            ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),
+                "Mine one raw iron here and put it in Frontier Store.",actor);
+        });
+        int[] generation = {-1};
+        boolean[] arrived = {false};
+        h.onEachTick(()->{
+            if (generation[0]<0 && "true".equals(WayfolkTests.lua(name,"""
+                local r=(memory.get('requests') or {})[1]
+                local e=r and r.explore
+                if not (memory.get('fixture_frontier_wait') and e and e.pending and e.pending.tries==1 and e.hops==0) then return false end
+                memory.set('fixture_frontier',e.pending)
+                return true
+                """))) {
+                h.assertBlockPresent(Blocks.IRON_ORE,ore);
+                generation[0]=ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"frontier reload was not admitted");
+                return;
+            }
+            if (generation[0]>=0 && !arrived[0] && WayfolkTests.reloaded(h,folk,generation[0])) {
+                arrived[0]="true".equals(WayfolkTests.lua(name,"""
+                    if not memory.get('fixture_frontier_resume') then memory.set('fixture_frontier_resume',true) end
+                    local saved=memory.get('fixture_frontier')
+                    local e=memory.get('fixture_frontier_receipt')
+                    local p=e and e.point
+                    local feet=e and e.feet
+                    return p and saved and p.x==saved.x and p.y==saved.y and p.z==saved.z
+                      and e.visits==2 and e.hops==1 and e.work==1 and e.route==2 and e.clear
+                      and feet.grounded and (feet.x-p.x-.5)^2+(feet.z-p.z-.5)^2<=1.69 and math.abs(feet.y-p.y)<=1.2
+                    """));
+            }
+        });
+        h.succeedWhen(()->{
+            var state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status or 'pending'");
+            if (state.equals("blocked")) h.fail("frontier request blocked: "+
+                WayfolkTests.lua(name,"return memory.get('requests')[1].error"));
+            h.assertTrue(arrived[0] && state.equals("done"),"the saved frontier or its original ore delivery has not finished");
+            h.assertBlockPresent(Blocks.AIR,ore);
+            h.assertTrue(WayfolkTests.stored(h,chest,Items.RAW_IRON)==1 && WayfolkTests.count(name,Items.RAW_IRON)==2
+                && folk.getInventory().getItem(0).getDamageValue()==1,"actual ore, custody or tool use changed");
+            h.assertTrue("true".equals(WayfolkTests.lua(name,"""
+                local r=memory.get('requests')[1]
+                return r.count==1 and r.minedBlocks==1 and r.stored.raw_iron==1 and not r.active
+                  and r.requestedDestination=='Frontier Store' and r.actor=='%s' and r.recipient=='%s'
+                """.formatted(actor,actor))),"the original explicit mining goal changed");
+            WayfolkTests.despawn(h,name);
+        });
+    }
+
     @GameTest(template="empty16",timeoutTicks=12000)
     public static void fullHistoryReturnsOnlyAlongActuallyReachedRoute(GameTestHelper h) throws Exception {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))

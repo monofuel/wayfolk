@@ -404,6 +404,119 @@ proc luaFinishMineBacktrack(L: PState): cint {.cdecl.} =
   L.pushRecord(L.finishMineBacktrack())
   1
 
+proc optionalSurveyCell(L: PState, row: cint): Option[TerrainCell] =
+  ## Missing coordinates cannot supply a frontier or a recorded refusal.
+  if L.kind(row) != TTABLE: return
+  let (x, y, z) = (L.intField(row, "x"), L.intField(row, "y"), L.intField(row, "z"))
+  if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
+
+proc readMineFrontier(L: PState, row: cint): Option[MineFrontierAttempt] =
+  ## Read the exact interrupted attempt using the existing saved row.
+  let cell = L.optionalSurveyCell(row)
+  if cell.isNone: return
+  let tries = L.intField(row, "tries")
+  if tries.isSome:
+    let (x, y, z) = cell.get()
+    result = some(MineFrontierAttempt(x: x, y: y, z: z, tries: tries.get()))
+
+proc rememberMineCell(L: PState, rows: cint, cell: TerrainCell, limit: int) =
+  ## Keep the original chronological limit while preserving each retained row.
+  if limit < 1: return
+  let size = L.rawLen(rows).int
+  let retireOldest = size >= limit
+  if retireOldest:
+    for index in 1 ..< size:
+      discard L.geti(rows, index + 1)
+      L.seti(rows, index)
+  let (x, y, z) = cell
+  L.pushRecord(BlockPosition(x: x, y: y, z: z))
+  L.seti(rows, size + 1 - ord(retireOldest))
+
+proc luaRememberMineCell(L: PState): cint {.cdecl.} =
+  ## Append a known reached or attempted cell from the actor's survey flow.
+  let cell = L.optionalSurveyCell(2)
+  if L.kind(1) == TTABLE and cell.isSome: L.rememberMineCell(1, cell.get(), L.toInt(3).int)
+  0
+
+proc luaBeginMineFrontier(L: PState): cint {.cdecl.} =
+  ## Persist the selected frontier and its retry before the physical walk.
+  let cell = L.optionalSurveyCell(2)
+  if cell.isSome and L.getfield(1, "explore") == TTABLE:
+    let
+      explore = L.gettop()
+      limit = L.toInt(3).int
+      route = L.requestMineRoute(1, explore, limit)
+    if route.isSome and L.getfield(explore, "visited") == TTABLE and L.rawLen(-1).int < limit:
+      discard L.getfield(explore, "pending")
+      let attempt = nextMineFrontierAttempt(cell.get(), L.readMineFrontier(L.gettop()))
+      if attempt.tries > L.toInt(4).int:
+        if L.getfield(explore, "blocked") == TTABLE:
+          L.rememberMineCell(L.gettop(), attempt.cell, limit)
+          L.pushnil()
+          L.setfield(explore, "pending")
+          L.pushRecord(mineFrontierSpent)
+          L.pushRecord(attempt)
+          return 2
+      else:
+        L.pushRecord(mineFrontierPlanned)
+        L.pushRecord(attempt)
+        L.pushvalue(-1)
+        L.setfield(explore, "pending")
+        L.pushRecord(route.get().indices)
+        return 3
+  L.pushRecord(mineFrontierStale)
+  1
+
+proc sameMineRoute(L: PState, indices: cint, route: MineSurveyRoute): bool =
+  ## Do not append a reached cell onto a different active prefix after a yield.
+  if L.kind(indices) != TTABLE or L.rawLen(indices).int != route.indices.len: return false
+  for offset, expected in route.indices:
+    let matches = L.geti(indices, offset + 1) == TNUMBER and L.toInt(-1).int == expected
+    L.pop()
+    if not matches: return false
+  true
+
+proc finishMineFrontier(L: PState): MineFrontierOutcome =
+  ## Apply one observed movement to the original pending attempt and route.
+  let pending = L.readMineFrontier(2)
+  if pending.isNone or L.getfield(1, "explore") != TTABLE: return mineFrontierStale
+  let
+    explore = L.gettop()
+    limit = L.toInt(6).int
+    path = L.requestMineRoute(1, explore, limit)
+  discard L.getfield(explore, "pending")
+  if L.readMineFrontier(L.gettop()) != pending or path.isNone or not L.sameMineRoute(3, path.get()):
+    return mineFrontierStale
+  let
+    attempt = pending.get()
+    actual = L.observedFeet(4)
+    reached = actual.isSome and reachedMineFrontier(attempt, actual.get(), L.boolField(4, "onGround"), L.toBool(5))
+  if not reached:
+    if L.getfield(explore, "blocked") != TTABLE: return mineFrontierStale
+    L.rememberMineCell(L.gettop(), attempt.cell, limit)
+    result = mineFrontierFailed
+  else:
+    if L.getfield(explore, "visited") != TTABLE or L.rawLen(-1).int >= limit: return mineFrontierStale
+    let
+      history = L.gettop()
+      next = L.rawLen(history).int + 1
+      center = BlockPosition(x: attempt.x, y: attempt.y, z: attempt.z)
+    L.rememberMineCell(history, attempt.cell, limit)
+    L.writeMineRoute(explore, path.get().indices & @[next])
+    L.pushRecord(center)
+    L.setfield(explore, "center")
+    for field in ["hops", "workHops"]:
+      L.pushinteger(L.intField(explore, field.cstring).get(0) + 1)
+      L.setfield(explore, field.cstring)
+    result = mineFrontierReached
+  L.pushnil()
+  L.setfield(explore, "pending")
+
+proc luaFinishMineFrontier(L: PState): cint {.cdecl.} =
+  ## Report actual completion, failure, or a superseded attempt to the adapter.
+  L.pushRecord(L.finishMineFrontier())
+  1
+
 proc luaMineReturnBaseFloor(L: PState): cint {.cdecl.} =
   ## Request fresh support on the recorded home floor without consulting chest state.
   if L.kind(1) != TTABLE:
@@ -491,6 +604,9 @@ proc registerPassages*(L: PState) =
   L.register("nativeBeginMineBacktrack", luaBeginMineBacktrack)
   L.register("nativeMineBacktrackTarget", luaMineBacktrackTarget)
   L.register("nativeFinishMineBacktrack", luaFinishMineBacktrack)
+  L.register("nativeRememberMineCell", luaRememberMineCell)
+  L.register("nativeBeginMineFrontier", luaBeginMineFrontier)
+  L.register("nativeFinishMineFrontier", luaFinishMineFrontier)
   L.register("nativeMineReturnBaseFloor", luaMineReturnBaseFloor)
   L.register("nativePlanResourceBacktrack", luaPlanResourceBacktrack)
   L.register("nativeCommitResourceBacktrack", luaCommitResourceBacktrack)

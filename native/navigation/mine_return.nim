@@ -24,9 +24,17 @@ type
   MineBacktrackOutcome* = enum
     mineJunctionChanged, mineParentBlocked, mineParentReached
 
+  MineFrontierAttempt* = object
+    x*, y*, z*, tries*: int
+
+  MineFrontierOutcome* = enum
+    mineFrontierStale, mineFrontierPlanned, mineFrontierSpent, mineFrontierFailed, mineFrontierReached
+
 const
   MineParentRadius* = 0.8
   MineParentHeight* = 0.6
+  MineFrontierRadius = 1.3
+  MineFrontierHeight = 1.2
 
 proc mineSurveyRoute*(entrance: Feet, survey: MineSurvey, historyLimit: int): Option[MineSurveyRoute] =
   ## Coverage includes abandoned branches. Only the active reached prefix leads home.
@@ -80,6 +88,20 @@ proc mineBacktrackOutcome*(route: MineSurveyRoute, pending: MineBacktrack,
       not groundedResourcePoint(actual.get(), target, grounded, MineParentRadius, MineParentHeight):
     return mineParentBlocked
   mineParentReached
+
+proc cell*(attempt: MineFrontierAttempt): TerrainCell =
+  ## Recover the coordinate of the existing saved attempt.
+  (attempt.x, attempt.y, attempt.z)
+
+proc nextMineFrontierAttempt*(target: TerrainCell, previous: Option[MineFrontierAttempt]): MineFrontierAttempt =
+  ## A different observed frontier starts its own attempt count.
+  let tries = if previous.isSome and previous.get().cell == target: previous.get().tries + 1 else: 1
+  MineFrontierAttempt(x: target.x, y: target.y, z: target.z, tries: tries)
+
+proc reachedMineFrontier*(attempt: MineFrontierAttempt, actual: Feet, grounded, moved: bool): bool =
+  ## Confirm the same physical position within the existing frontier tolerances.
+  let target = Feet(x: attempt.x.float + 0.5, y: attempt.y.float, z: attempt.z.float + 0.5)
+  moved and groundedResourcePoint(actual, target, grounded, MineFrontierRadius, MineFrontierHeight)
 
 proc distance(a, b: Feet): float =
   ## Use the actual block height when comparing routes out of a shaft.

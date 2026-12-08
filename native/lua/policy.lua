@@ -1338,11 +1338,6 @@ function mineReturn.run(returnToBase)
   return true
 end
 
-local function exploreRemember(list,cell)
-  if #list>=mining.explore.memory then table.remove(list,1) end
-  list[#list+1]={x=cell.x,y=cell.y,z=cell.z}
-end
-
 -- Re-enter only through this request's actually reached passage cells. A
 -- surface-to-deep shortcut can exceed the native vertical path-query bound.
 -- The cursor survives interruption; a return to base starts from the entrance.
@@ -1448,41 +1443,26 @@ end
 local function advanceFrontier(request,frontier)
   request=loadRequest(request.id)
   local explore=request.explore
-  if #explore.visited>=mining.explore.memory then return request,false end
-  if not surveyRoute(request,explore) then return request,false end
-  local pending=explore.pending
-  local same=pending and pending.x==frontier.x and pending.y==frontier.y and pending.z==frontier.z
-  local tries=(same and pending.tries or 0)+1
-  if tries>mining.explore.tries then
-    exploreRemember(explore.blocked,frontier)
-    explore.pending=nil
-    saveRequest(request)
-    log("mining request "..request.id..": passage cell "..frontier.x..","..frontier.y..","..frontier.z.." was not reached after "..(tries-1).." approaches")
+  local action,pending,route=nativeBeginMineFrontier(request,frontier,mining.explore.memory,mining.explore.tries)
+  if action=="mineFrontierStale" then return request,false end
+  saveRequest(request)
+  if action=="mineFrontierSpent" then
+    log("mining request "..request.id..": passage cell "..frontier.x..","..frontier.y..","..frontier.z.." was not reached after "..(pending.tries-1).." approaches")
     return request,false
   end
-  explore.pending={x=frontier.x,y=frontier.y,z=frontier.z,tries=tries}
-  saveRequest(request)
   status("following the mine passage")
   log("mining request "..request.id..": following the passage to "..frontier.x..","..frontier.y..","..frontier.z..
     " (hop "..(explore.hops+1)..")")
   jobs.checkpoint({phase="exploring the mine",request=request.id,frontier={x=frontier.x,y=frontier.y,z=frontier.z}})
-  local reached=goTo(frontier.x+0.5,frontier.z+0.5,0.8,1200,nil,frontier.y) and
-    distanceTo(frontier.x+0.5,frontier.z+0.5)<=1.3 and math.abs(me.y-frontier.y)<=1.2
+  local moved=goTo(frontier.x+0.5,frontier.z+0.5,0.8,1200,nil,frontier.y)
+  if moved and not me.onGround then waitUntil(function() return me.onGround end,20) end
   request=loadRequest(request.id)
-  explore=request.explore
-  explore.pending=nil
+  local outcome=nativeFinishMineFrontier(request,pending,route,me,moved,mining.explore.memory)
+  if outcome=="mineFrontierStale" then return request,false end
+  local reached=outcome=="mineFrontierReached"
   if reached then
-    local route=surveyRoute(request,explore)
-    if not route then return request,false end
-    explore.center={x=frontier.x,y=frontier.y,z=frontier.z}
-    explore.hops=explore.hops+1
-    explore.workHops=(explore.workHops or 0)+1
-    exploreRemember(explore.visited,frontier)
-    route[#route+1]=#explore.visited
-    explore.route,explore.pathSchema=route,1
-    mineReturn.capture(request,explore)
+    mineReturn.capture(request,request.explore)
   else
-    exploreRemember(explore.blocked,frontier)
     log("mining request "..request.id..": no walking route to passage cell "..frontier.x..","..frontier.y..","..frontier.z)
   end
   saveRequest(request)
@@ -1496,7 +1476,7 @@ local function exploreMine(request,site,reach)
   local explore=request.explore or {visited={},blocked={},hops=0,workHops=0}
   if #explore.visited==0 then
     local t=request.target
-    exploreRemember(explore.visited,{x=math.floor(t.x),y=math.floor(t.y+0.5),z=math.floor(t.z)})
+    nativeRememberMineCell(explore.visited,{x=math.floor(t.x),y=math.floor(t.y+0.5),z=math.floor(t.z)},mining.explore.memory)
   end
   request.explore=explore
   saveRequest(request)
@@ -1668,7 +1648,7 @@ local function mineRequestJob(request)
           -- The saved passage cell is no longer walkable; resume from the
           -- entrance and never choose that cell again in this attempt.
           request=loadRequest(request.id)
-          exploreRemember(request.explore.blocked,t)
+          nativeRememberMineCell(request.explore.blocked,t,mining.explore.memory)
           request.explore.center=nil
           saveRequest(request)
           log("mining request "..request.id..": no walking route back to passage cell "..t.x..","..t.y..","..t.z)

@@ -48,6 +48,41 @@ do
 end
 
 do
+  local entrance={x=0,y=64,z=0,mark='entrance'}
+  local center={x=0,y=64,z=3}
+  local rejected={x=8,y=64,z=3}
+  local nextCell={x=0,y=63,z=6}
+  local explore={center=center,visited={entrance,center},route={1,2},pathSchema=1,
+    hops=1,workHops=1,blocked={}}
+  local request={target={x=.5,y=64,z=.5},explore=explore}
+  local action,attempt,indices=nativeBeginMineFrontier(request,rejected,3,2)
+  assert(action=='mineFrontierPlanned' and attempt.tries==1 and explore.pending==attempt and indices[2]==2)
+  local replaced={x=8,y=64,z=3,tries=2}
+  explore.pending=replaced
+  assert(nativeFinishMineFrontier(request,attempt,indices,{x=8.5,y=64,z=3.5,onGround=true},true,3)=='mineFrontierStale')
+  local stale={1,3}
+  assert(nativeFinishMineFrontier(request,replaced,stale,{x=8.5,y=64,z=3.5,onGround=true},true,3)=='mineFrontierStale')
+  assert(explore.pending==replaced and #explore.blocked==0 and explore.workHops==1)
+  action,attempt=nativeBeginMineFrontier(request,rejected,3,2)
+  assert(action=='mineFrontierSpent' and attempt.tries==3 and not explore.pending and explore.blocked[1].x==8)
+
+  action,attempt,indices=nativeBeginMineFrontier(request,nextCell,3,2)
+  assert(action=='mineFrontierPlanned' and attempt.tries==1)
+  assert(nativeFinishMineFrontier(request,attempt,indices,{x=.5,y=63,z=6.5,onGround=false},true,3)=='mineFrontierFailed')
+  assert(explore.blocked[2].z==6 and not explore.pending and #explore.visited==2 and explore.hops==1)
+
+  local safe={x=1,y=63,z=6}
+  action,attempt,indices=nativeBeginMineFrontier(request,safe,3,2)
+  local saved={x=attempt.x,y=attempt.y,z=attempt.z,tries=attempt.tries}
+  assert(action=='mineFrontierPlanned' and nativeFinishMineFrontier(request,saved,indices,
+    {x=1.5,y=63,z=6.5,onGround=true},true,3)=='mineFrontierReached')
+  assert(not explore.pending and explore.center.x==1 and explore.visited[1]==entrance and #explore.visited==3
+    and #explore.route==3 and explore.route[3]==3 and explore.hops==2 and explore.workHops==2)
+  assert(nativeFinishMineFrontier(request,saved,indices,{x=1.5,y=63,z=6.5,onGround=true},true,3)=='mineFrontierStale')
+  assert(nativeBeginMineFrontier(request,rejected,3,2)=='mineFrontierStale' and explore.hops==2)
+end
+
+do
   local first={x=0,y=64,z=0}
   local abandoned={x=3,y=64,z=0}
   local junction={x=0,y=64,z=3,tag='original'}
