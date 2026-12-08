@@ -27,6 +27,19 @@ for kind in ["small","grown","building","route","shoulder","retained","cane","fa
   policy.start("")
   addFolk("Probe",7)
   step()
+  if kind=="small":
+    doAssert lua("""
+    local registry={buildings={workshop={footprint={x0=1,x1=2,z0=0,z1=2}}},roads={road={route='1,63,2'}}}
+    local before=nativeProtectionInputs(registry,nil,{})
+    registry.buildings.workshop.purpose='changed description'
+    assert(nativeProtectionInputs(registry,nil,{})==before)
+    registry.buildings.workshop.footprint.x0=1.0000000000000002
+    assert(nativeProtectionInputs(registry,nil,{})~=before)
+    registry.buildings.workshop.footprint.x0=1
+    registry.roads.road.shoulder=''
+    assert(nativeProtectionInputs(registry,nil,{})~=before)
+    return true
+    """)=="true"
   discard lua("""
   tasks.cancel();update=function() end;say=function() end
   accessCase='%CASE%';changed=false;refreshInFlight=false

@@ -4,7 +4,7 @@ import
   std/[math, options, sequtils, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/[passage_search, recorded_route_lua, recorded_routes, resource_search],
-  ../structure_skills/[building, lua_protection],
+  ../structure_skills/lua_protection,
   ../terrain_skills/lua_box,
   ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds, visible_access]
 
@@ -15,19 +15,6 @@ proc cellAt(L: PState, index: cint): TerrainCell =
 proc feetAt(L: PState, index: cint): Feet =
   ## Preserve fractional player and mine-domain positions.
   Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
-
-proc protectedMineColumn(L: PState, lookup, outsideLookup: cint, x, z: int): bool =
-  ## Use cached protection inside the scan and the current recorded geometry outside it.
-  let plan = HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)
-  let known = L.protectionAt(lookup, plan)
-  if known.isSome: return known.get()
-  L.pushvalue(outsideLookup)
-  L.pushvalue(lookup)
-  L.pushRecord(plan)
-  let issue = L.call(2, 1)
-  if issue != "": raise newException(LuaError, issue)
-  result = L.toBool(-1)
-  L.pop()
 
 proc visibleActor(L: PState, actor, eyeHeight, reach: cint): VisibleAccessActor =
   ## Bind exact feet and reach from the current actor rather than the survey anchor.
@@ -54,7 +41,7 @@ proc luaVisibleAccessSurvey(L: PState): cint {.cdecl.} =
     let kind = L.getfield(2, key.cstring)
     result = if kind == TNIL: "air" else: L.toString(-1)
     L.pop(),
-    proc(x, z: int): bool = L.protectedMineColumn(10, 11, x, z))
+    proc(x, z: int): bool = L.protectedSurveyColumn(10, 11, x, z))
   L.pushRecord(candidate.face)
   L.pushinteger(candidate.pauseTicks)
   2
@@ -78,7 +65,7 @@ proc liveAccessBlock(L: PState, cell, origin: TerrainCell, observe: cint): strin
 proc luaVisibleAccessLive(L: PState): cint {.cdecl.} =
   ## Recheck the saved face against the current native grid before breaking it.
   let (x, y, z) = L.cellAt(1)
-  if L.protectedMineColumn(8, 9, x, z):
+  if L.protectedSurveyColumn(8, 9, x, z):
     L.pushbool(false)
     L.pushstring("the mine face is protected")
     return 2
@@ -112,7 +99,7 @@ proc protectedMiningApproach(L: PState, survey: ObservedBox, ore: TerrainCell, e
   ## Rank stances from the scanned terrain and retain those outside protected columns.
   result = survey.miningApproaches(ore, eyeHeight, reach, pickup)
   result.positions.keepIf(proc(spot: MiningStance): bool =
-    not L.protectedMineColumn(lookup, outsideLookup, spot.x, spot.z))
+    not L.protectedSurveyColumn(lookup, outsideLookup, spot.x, spot.z))
 
 proc luaMiningApproaches(L: PState): cint {.cdecl.} =
   ## Return ordered unprotected stances and the established scanning pauses.
@@ -146,7 +133,7 @@ proc luaSurveyOreApproach(L: PState): cint {.cdecl.} =
   ## Record one exposed face before yielding to the next part of the observed survey.
   let ore = L.cellAt(3)
   var pauses = 0
-  if L.protectedMineColumn(6, 7, ore.x, ore.z):
+  if L.protectedSurveyColumn(6, 7, ore.x, ore.z):
     L.countApproach(9, "protected")
   else:
     let approach = L.protectedMiningApproach(L.readBox(1, 2), ore, L.toNumber(4), L.toNumber(5), false, 6, 7)

@@ -3457,11 +3457,7 @@ function mining.frontiers(site,reach,explore,target,registry,walkOnly)
     explore.visited or {},explore.blocked or {},mining.explore.spacing,walkOnly)
   if walkOnly then return ranked end
   local protection=mining.protection(site,registry)
-  local result={}
-  for _,p in ipairs(ranked) do
-    if not settlement.protectedBy(protection,{x0=p.x,x1=p.x,z0=p.z,z1=p.z}) then result[#result+1]=p end
-  end
-  return result
+  return nativeUnprotectedSurveyColumns(ranked,protection,settlement.protectedBy)
 end
 
 
@@ -3493,29 +3489,8 @@ end
 -- every recorded road during an uninterrupted swing. This snapshot is local
 -- to one block; a changed input still rebuilds and revalidates before mining.
 local function prospectProtectionInputs(registry)
-  local out={}
-  local function add(value) if value==nil then value=false end;out[#out+1]=value end
-  local function keys(map)
-    local ids={};for id in pairs(map) do ids[#ids+1]=id end;table.sort(ids);add(#ids);return ids
-  end
-  local function rect(p) add(p.x0);add(p.x1);add(p.z0);add(p.z1) end
-  for _,id in ipairs(keys(registry.buildings)) do add(id);rect(registry.buildings[id].footprint) end
-  for _,id in ipairs(keys(registry.roads)) do
-    local road=registry.roads[id]
-    add(id);add(road.route);add(road.shoulder);add(road.retained);add(road.block)
-  end
   local cane=memory.get("sugar_cane_patch")
-  local cells=cane and cane.cells or {};add(#cells)
-  for _,cell in ipairs(cells) do add(cell.x);add(cell.z) end
-  local farms=farmPlots();add(#farms)
-  for _,farm in ipairs(farms) do rect(farm) end
-  return out
-end
-
-local function sameProspectProtection(a,b)
-  if #a~=#b then return false end
-  for i,value in ipairs(a) do if value~=b[i] then return false end end
-  return true
+  return nativeProtectionInputs(registry,cane and cane.cells,farmPlots())
 end
 
 function mining.openProspect(point,target,site)
@@ -3525,7 +3500,7 @@ function mining.openProspect(point,target,site)
   local function refresh(registry)
     local before=prospectProtectionInputs(registry)
     local lookup=mining.protection(site,registry)
-    if not sameProspectProtection(before,prospectProtectionInputs(settlement.get())) then
+    if before~=prospectProtectionInputs(settlement.get()) then
       return false,"the mine's protected areas changed during inspection"
     end
     protection,inputs=lookup,before
@@ -3536,7 +3511,7 @@ function mining.openProspect(point,target,site)
   local function validate(checkpoint)
     if checkpoint then
       local registry=settlement.get()
-      if not sameProspectProtection(inputs,prospectProtectionInputs(registry)) then
+      if inputs~=prospectProtectionInputs(registry) then
         local fresh,why=refresh(registry);if not fresh then return false,why end
       end
     end
@@ -3557,10 +3532,7 @@ function mining.pickupApproach(site,ore,domain)
     mining.explore.depth,EYE_HEIGHT,REACH)
   if coroutine.isyieldable() then for _=1,pauses do coroutine.yield() end end
   local protection=mining.protection(site,settlement.get())
-  for _,spot in ipairs(spots) do
-    if not settlement.protectedBy(protection,{x0=spot.x,x1=spot.x,z0=spot.z,z1=spot.z}) then return true end
-  end
-  return false
+  return #nativeUnprotectedSurveyColumns(spots,protection,settlement.protectedBy,true)>0
 end
 
 -- A carried healthy plain tool the server accepts for the ore, lowest

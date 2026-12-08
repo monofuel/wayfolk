@@ -1,9 +1,21 @@
 ## Read settlement facts and expose the same protection rules to both surveys.
 
 import
-  std/options,
+  std/[algorithm, options],
+  jsony,
   ../[lua53, lua_fields, lua_values],
   ./[building, protection, road_records]
+
+type
+  FootprintInput = tuple[x0, x1, z0, z1: Option[float]]
+  BuildingInput = tuple[id: string, footprint: FootprintInput]
+  RoadInput = tuple[id: string, route, shoulder, retained, material: Option[string]]
+  CaneInput = tuple[x, z: Option[float]]
+  ProtectionInputs = object
+    buildings: seq[BuildingInput]
+    roads: seq[RoadInput]
+    cane: seq[CaneInput]
+    farms: seq[FootprintInput]
 
 proc horizontalBounds*(L: PState, index: cint): HorizontalBounds =
   ## Preserve fractional requests; the road lookup decides whether it covers them.
@@ -144,6 +156,96 @@ proc luaProtectedBySurvey(L: PState): cint {.cdecl.} =
   L.pushRecord(L.protectionAt(1, L.horizontalBounds(2)))
   1
 
+proc protectedSurveyColumn*(L: PState, lookup, outsideLookup: cint, x, z: int): bool =
+  ## Use cached protection inside the scan and current recorded geometry outside it.
+  let plan = HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)
+  let known = L.protectionAt(lookup, plan)
+  if known.isSome: return known.get()
+  L.pushvalue(outsideLookup)
+  L.pushvalue(lookup)
+  L.pushRecord(plan)
+  let issue = L.call(2, 1)
+  if issue != "": raise newException(LuaError, issue)
+  result = L.toBool(-1)
+  L.pop()
+
+proc luaUnprotectedSurveyColumns(L: PState): cint {.cdecl.} =
+  ## Keep ranked excavation or pickup rows in order, retaining their original observations.
+  let firstOnly = L.toBool(4)
+  L.createtable(0, 0)
+  let kept = L.absIndex(-1)
+  var count = 0
+  for row in 1..L.rawLen(1).int:
+    discard L.geti(1, row)
+    let candidate = L.absIndex(-1)
+    let x = L.intField(candidate, "x").get()
+    let z = L.intField(candidate, "z").get()
+    let protected = L.protectedSurveyColumn(2, 3, x, z)
+    if protected:
+      L.pop()
+      continue
+    inc count
+    L.seti(kept, count)
+    if firstOnly: break
+  1
+
+proc recordedCoordinate(L: PState, index: cint, key: cstring): Option[float] =
+  ## Keep an omitted coordinate distinct from a known value of zero.
+  if L.getfield(index, key) == TNUMBER:
+    let value = L.toNumber(-1)
+    result = some(if value == 0: 0.0 else: value)
+  L.pop()
+
+proc footprintInput(L: PState, index: cint): FootprintInput =
+  ## Capture only horizontal geometry that can affect a protection query.
+  (L.recordedCoordinate(index, "x0"), L.recordedCoordinate(index, "x1"),
+    L.recordedCoordinate(index, "z0"), L.recordedCoordinate(index, "z1"))
+
+proc buildingInputs(L: PState, index: cint): seq[BuildingInput] =
+  ## Order building inputs by saved identity independently of map iteration.
+  L.pushnil()
+  while L.next(index) != 0:
+    let id = L.toString(-2)
+    if L.getfield(-1, "footprint") != TTABLE:
+      raise newException(LuaError, "building has no footprint")
+    result.add (id, L.footprintInput(L.absIndex(-1)))
+    L.pop(2)
+  result.sort(proc(a, b: BuildingInput): int = cmp(a.id, b.id))
+
+proc roadInputs(L: PState, index: cint): seq[RoadInput] =
+  ## Keep all original lane encodings and legacy material without decoding the tiles.
+  L.pushnil()
+  while L.next(index) != 0:
+    let
+      id = L.toString(-2)
+      road = L.absIndex(-1)
+    result.add (id, L.optionalTextField(road, "route"), L.optionalTextField(road, "shoulder"),
+      L.optionalTextField(road, "retained"), L.optionalTextField(road, "block"))
+    L.pop()
+  result.sort(proc(a, b: RoadInput): int = cmp(a.id, b.id))
+
+proc luaProtectionInputs(L: PState): cint {.cdecl.} =
+  ## Capture an exact transient geometry value across protection refreshes and checkpoints.
+  var inputs: ProtectionInputs
+  discard L.getfield(1, "buildings")
+  inputs.buildings = L.buildingInputs(L.absIndex(-1))
+  L.pop()
+  discard L.getfield(1, "roads")
+  inputs.roads = L.roadInputs(L.absIndex(-1))
+  L.pop()
+  if L.kind(2) == TTABLE:
+    for row in 1..L.rawLen(2).int:
+      discard L.geti(2, row)
+      let cell = L.absIndex(-1)
+      inputs.cane.add (L.recordedCoordinate(cell, "x"), L.recordedCoordinate(cell, "z"))
+      L.pop()
+  for row in 1..L.rawLen(3).int:
+    discard L.geti(3, row)
+    inputs.farms.add L.footprintInput(L.absIndex(-1))
+    L.pop()
+  L.pushstring(inputs.toJson())
+  1
+
 proc luaRoadWideningProtected(L: PState): cint {.cdecl.} =
   ## Preserve exact buildings and crops; widening can reuse other observed road tiles.
   let
@@ -164,4 +266,6 @@ proc registerProtection*(L: PState) =
   L.register("nativeProtectionFootprints", luaProtectionFootprints)
   L.register("nativeIndexProtectedRoad", luaIndexProtectedRoad)
   L.register("nativeProtectedBySurvey", luaProtectedBySurvey)
+  L.register("nativeUnprotectedSurveyColumns", luaUnprotectedSurveyColumns)
+  L.register("nativeProtectionInputs", luaProtectionInputs)
   L.register("nativeRoadWideningProtected", luaRoadWideningProtected)

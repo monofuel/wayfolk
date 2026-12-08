@@ -74,6 +74,9 @@ task('prospect_checks',function()
  results.pickupWindow=not mining.pickupApproach(window,ore)
  window:set(1,66,0,'air');window:set(2,66,0,'air')
  results.pickupConnected=mining.pickupApproach(window,ore)
+ registry={buildings={workshop={footprint={x0=2,x1=2,z0=0,z1=0}}},roads={}}
+ results.pickupProtected=not mining.pickupApproach(window,ore)
+ registry={buildings={},roads={}}
  results.oreRange=not mining.pickupApproach(window,ore,{x=-38.5,y=64,z=0.5})
  results.oreRangeBoundary=mining.pickupApproach(window,ore,{x=-37.5,y=64,z=0.5})
  local high=scene();high:set(0,66,0,'air');high:set(1,65,0,'air');high:set(1,66,0,'iron_ore');high:set(1,67,0,'air')
@@ -109,7 +112,7 @@ for i in 0..<1000:
   inc tick;w.write(HeaderTick,tick);policy.tick(w,a)
   if lua("results.done")=="true":break
 doAssert lua("results.done")=="true","visible-face checks did not finish"
-for name in ["visible","noSite","noOracle","attempted","protected","water","lava","sand","gravel","torch","chest","oak_slab","oak_wall_sign","knownAir","unknown","floor","ceiling","support","airborne","range","rangeBoundary","depth","depthBoundary","limits","pickupWindow","pickupConnected","oreRange","oreRangeBoundary","oreDepth","oreDepthBoundary","pickupFluid","nativeUnknown","displaced","changedFluid","changedProtection"]:
+for name in ["visible","noSite","noOracle","attempted","protected","water","lava","sand","gravel","torch","chest","oak_slab","oak_wall_sign","knownAir","unknown","floor","ceiling","support","airborne","range","rangeBoundary","depth","depthBoundary","limits","pickupWindow","pickupConnected","pickupProtected","oreRange","oreRangeBoundary","oreDepth","oreDepthBoundary","pickupFluid","nativeUnknown","displaced","changedFluid","changedProtection"]:
   doAssert lua("results."&name)=="true","visible-face constraint failed: "&name
 policy.shutdown()
 echo "PASS visible-face geometry/unknown/hazard/protection/domain/guard controls; no physical or main-world claim."
