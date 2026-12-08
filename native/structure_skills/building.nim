@@ -56,6 +56,10 @@ type
     approach*: Option[BlockPosition]
     inside*: BlockPosition
 
+  HouseDoorPlacement* = object
+    lower*, upper*, inside*, outside*: BlockPosition
+    existing*: bool
+
   BuildingShellMode* = enum shellBuild, shellCheck
 
   BuildingShellJob* = object
@@ -152,6 +156,24 @@ proc doorInward*(plan: BuildingPlan): tuple[x, z: int] =
   result.x = if plan.doorX == plan.x0: 1 elif plan.doorX == plan.x1: -1 else: 0
   result.z = if plan.doorZ == plan.z0: 1 elif plan.doorZ == plan.z1: -1 else: 0
 
+proc existingHouseDoor*(lower: string): bool =
+  ## Preserve a door already hanging in the opening, including player-chosen materials.
+  lower.contains("_door")
+
+proc sameHouseDoor*(plan: BuildingPlan; lower, upper: string): bool =
+  ## Require both parts of the exact door material for completion.
+  plan.door.len > 0 and lower == plan.door and upper == plan.door
+
+proc houseDoorPlacement*(plan: BuildingPlan; observedLower: string): HouseDoorPlacement =
+  ## Keep the original two-block inward and outward waypoints and the saved opening height.
+  let inward = plan.doorInward
+  HouseDoorPlacement(
+    lower: BlockPosition(x: plan.doorX, y: plan.floorY + 1, z: plan.doorZ),
+    upper: BlockPosition(x: plan.doorX, y: plan.floorY + 2, z: plan.doorZ),
+    inside: BlockPosition(x: plan.doorX + inward.x * 2, y: plan.floorY, z: plan.doorZ + inward.z * 2),
+    outside: BlockPosition(x: plan.doorX - inward.x * 2, y: plan.floorY, z: plan.doorZ - inward.z * 2),
+    existing: observedLower.existingHouseDoor)
+
 proc buildingEntry*(id, purpose, state: string; plan: BuildingPlan): BuildingEntry =
   ## Derive the original protection and public entrance from the exact chosen shell.
   let inward = plan.doorInward
@@ -225,9 +247,9 @@ proc shellComplete*(survey: ObservedBox, plan: BuildingPlan): bool =
     if cell.floor.get(false):
       if not actual.naturalFloor: return false
     elif actual != material: return false
-  for y in plan.floorY + 1..plan.floorY + 2:
-    if survey.blocks.getOrDefault((plan.doorX, y, plan.doorZ)) != plan.door: return false
-  true
+  sameHouseDoor(plan,
+    survey.blocks.getOrDefault((plan.doorX, plan.floorY + 1, plan.doorZ)),
+    survey.blocks.getOrDefault((plan.doorX, plan.floorY + 2, plan.doorZ)))
 
 proc buildingShellMode*(state: string): BuildingShellMode =
   ## A retained shell or complete building must be checked without rebuilding it.

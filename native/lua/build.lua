@@ -391,17 +391,24 @@ end
 
 -- Yielding: hang the door from inside the house, on the floor block.
 function placeDoor(site, plan, options)
-  local y = plan.floorY + 1
-  local cur = site:get(plan.doorX, y, plan.doorZ) or ""
-  if cur:find("_door", 1, true) then return true end
-  local dx,dz = nativeHouseDoorInward(plan)
-  -- Stand two blocks in, facing the doorway.
-  local sx, sz = plan.doorX + dx * 2, plan.doorZ + dz * 2
-  if not walkSite(site, sx + 0.5, sz + 0.5, plan.floorY) then return false end
-  if not placeAt(site, plan.doorX, y, plan.doorZ, "^" .. plan.door .. "$", options) then
-    return false
+  local work=nativeHouseDoorPlacement(plan,site.cells)
+  if work.existing then return true end
+  local lower,upper,stand=work.lower,work.upper,work.inside
+  if not walkSite(site,stand.x+0.5,stand.z+0.5,stand.y) then return false end
+  local function observe()
+    local blocks=regionBlocks(lower.x,lower.y,lower.z,upper.x,upper.y,upper.z)
+    return nativeObserveHouseDoor(plan,blocks)
   end
-  site:set(plan.doorX, y + 1, plan.doorZ, site:get(plan.doorX, y, plan.doorZ))
+  local before=observe()
+  if not before then return false end
+  if before.existing then return true end
+  if not before.clear then return false end
+  site:set(lower.x,lower.y,lower.z,before.lower)
+  site:set(upper.x,upper.y,upper.z,before.upper)
+  if not placeAt(site,lower.x,lower.y,lower.z,"^"..plan.door.."$",options) then return false end
+  local after=observe()
+  if not after or not after.confirmed then return false end
+  site:set(upper.x,upper.y,upper.z,after.upper)
   return true
 end
 
@@ -421,9 +428,9 @@ function buildHouse(plan)
   status("building the house")
   -- Get inside through the doorway before the walls go up around us.
   if not inside(plan, math.floor(me.x), math.floor(me.z)) then
-    local dx,dz = nativeHouseDoorInward(plan)
-    goTo(plan.doorX + 0.5 - dx * 2, plan.doorZ + 0.5 - dz * 2, 0.6, 400)
-    goTo(plan.doorX + 0.5 + dx * 2, plan.doorZ + 0.5 + dz * 2, 0.6, 400)
+    local door=nativeHouseDoorPlacement(plan)
+    goTo(door.outside.x+0.5,door.outside.z+0.5,0.6,400)
+    goTo(door.inside.x+0.5,door.inside.z+0.5,0.6,400)
   end
   if not scanSite(site, plan) then return false end
   log("house: building")

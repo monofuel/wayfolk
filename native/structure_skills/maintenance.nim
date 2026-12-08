@@ -266,8 +266,9 @@ proc assessBuilding*(plan: BuildingPlan, observed, edits: Table[TerrainCell, str
     lower = observed.getOrDefault((plan.doorX, plan.floorY + 1, plan.doorZ))
     upper = observed.getOrDefault((plan.doorX, plan.floorY + 2, plan.doorZ))
   result.doorEdited = plan.doorEdited(edits)
-  if lower == plan.door and upper == plan.door: result.doorPresent = true
-  elif lower.replaceableSite and upper.replaceableSite:
+  let doorway = houseDoorObservation(plan, lower, upper)
+  if doorway.confirmed: result.doorPresent = true
+  elif doorway.clear:
     if result.doorEdited: result.human += 2
     elif truth.door: result.door = true
     else: result.openings += 2

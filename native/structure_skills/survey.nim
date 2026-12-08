@@ -9,6 +9,10 @@ type
   SurveyState* = enum
     siteClear, needsSlabObservation, unsupportedFloor, occupiedSpace
 
+  HouseDoorObservation* = object
+    lower*, upper*: Option[string]
+    existing*, clear*, confirmed*: bool
+
   SiteSurvey* = object
     state*: SurveyState
     position*: TerrainCell
@@ -31,6 +35,14 @@ type
 proc replaceableSite*(name: string): bool =
   ## Recognize the air and thin vegetation the placement adapter can clear.
   name in ["", "air", "snow", "grass", "tall_grass", "fern", "large_fern", "dead_bush"]
+
+proc houseDoorObservation*(plan: BuildingPlan; lower, upper: string): HouseDoorObservation =
+  ## Classify both exact cells before using an ordinary door and after vanilla placement.
+  if lower.len > 0: result.lower = some(lower)
+  if upper.len > 0: result.upper = some(upper)
+  result.existing = lower.existingHouseDoor
+  result.clear = lower.replaceableSite and upper.replaceableSite
+  result.confirmed = plan.sameHouseDoor(lower, upper)
 
 proc expectedBuilding*(plan: BuildingPlan, furniture: openArray[FurnishedCell],
     labels: openArray[TerrainCell]): Table[TerrainCell, string] =

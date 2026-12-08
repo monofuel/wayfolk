@@ -98,6 +98,31 @@ proc luaDoorInward(L: PState): cint {.cdecl.} =
   L.pushinteger(offset.z)
   2
 
+proc luaHouseDoorPlacement(L: PState): cint {.cdecl.} =
+  ## Return the original opening and approach from the retained plan and current site.
+  let plan = L.plan(1)
+  let key = &"{plan.doorX},{plan.floorY + 1},{plan.doorZ}"
+  let lower = if L.kind(2) == TTABLE: L.textField(2, key.cstring) else: ""
+  L.pushRecord(houseDoorPlacement(plan, lower))
+  1
+
+proc luaObserveHouseDoor(L: PState): cint {.cdecl.} =
+  ## Treat omitted cells as air only in a successful bounded two-block read.
+  if L.kind(2) != TTABLE:
+    L.pushnil()
+    return 1
+  let plan = L.plan(1)
+  var lower, upper: string
+  for index in 1..L.rawLen(2).int:
+    if L.geti(2, index) == TTABLE:
+      let (x, y, z) = (L.intField(-1, "x").get(), L.intField(-1, "y").get(), L.intField(-1, "z").get())
+      if plan.doorCell(x, y, z):
+        if y == plan.floorY + 1: lower = L.textField(-1, "block")
+        else: upper = L.textField(-1, "block")
+    L.pop()
+  L.pushRecord(houseDoorObservation(plan, lower, upper))
+  1
+
 proc luaOverlaps(L: PState): cint {.cdecl.} =
   ## Compare two retained structures using the original requested margin.
   L.pushbool(overlaps(L.horizontalBounds(1), L.horizontalBounds(2), L.toNumber(3)))
@@ -682,6 +707,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeHousePlan", luaHousePlan)
   L.register("nativeHouseInside", luaInside)
   L.register("nativeHouseDoorInward", luaDoorInward)
+  L.register("nativeHouseDoorPlacement", luaHouseDoorPlacement)
+  L.register("nativeObserveHouseDoor", luaObserveHouseDoor)
   L.register("nativeInsideEntrance", luaInsideEntrance)
   L.register("nativeResourceDeparture", luaResourceDeparture)
   L.register("nativeFurniturePoint", luaFurniturePoint)
