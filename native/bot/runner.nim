@@ -3,7 +3,7 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, forestry, nav, types]
+  ./[blueprints, builder, crafting, forestry, nav, types]
 
 export types, blueprints
 
@@ -59,19 +59,10 @@ proc startPlaceBlock*(task: var BotTask, view: ActorView, pos: BlockPos, item: s
     replyRecipient: recipient
   )
 
-proc startCraft*(task: var BotTask, view: ActorView, item: string, count = 1, recipient = "") =
-  ## Craft an item (walking to a nearby crafting table if needed).
-  var clean = item.strip().toLowerAscii()
-  clean.removePrefix("minecraft:")
-  task = BotTask(
-    kind: tkCraft,
-    status: &"crafting {count} {clean}",
-    startedTick: view.tick,
-    deadlineTick: view.tick + 600,
-    targetItem: clean,
-    targetCount: clamp(count, 1, 64),
-    replyRecipient: recipient
-  )
+proc startCraft*(task: var BotTask, view: ActorView, item: string, count = 1,
+    deliverPlayer = "", recipient = "") =
+  ## Craft an item (pulling missing ingredients from ordinary chests and delivering if requested).
+  startCrafting(task, view, item, count, deliverPlayer, recipient)
 
 proc startChestTransfer*(task: var BotTask, view: ActorView, pos: BlockPos,
     item: string, count: int, deposit: bool, recipient = "") =
@@ -136,18 +127,7 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
       else:
         doc{"error"}.getStr("could not transfer items")
   of tkCraft:
-    if kind == "path":
-      applyPathReply(task.nav, reply, view.tick)
-    elif kind == "findBlocks":
-      try:
-        let doc = parseJson(reply)
-        if doc{"rows"} != nil and doc["rows"].kind == JArray and doc["rows"].len > 0:
-          let row = doc["rows"][0]
-          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
-          task.tablePos = some(p)
-          task.nav = initNav(p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5, 3.0)
-      except CatchableError:
-        discard
+    handleCraftReply(task, view, kind, reply)
   of tkHarvestTrees:
     handleForestryReply(task, view, kind, reply)
   of tkBuild:
@@ -239,37 +219,7 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
     outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
 
   of tkCraft:
-    if task.waitingQueryId != 0: return
-    let id = itemIds.getOrDefault(task.targetItem, 0)
-    if id <= 0:
-      task.finished = true
-      task.ok = false
-      task.message = &"Unknown craft item: {task.targetItem}"
-      return
-    # Walk to crafting table if we located one.
-    if task.tablePos.isSome:
-      let tp = task.tablePos.get()
-      if dist3(view.x, view.y + EyeHeight, view.z, tp.x.float64 + 0.5, tp.y.float64 + 0.5, tp.z.float64 + 0.5) > 4.2:
-        discard stepNav(view, task.nav, input, outQuery)
-        return
-    let before = view.countCarried(task.targetItem)
-    if before >= task.targetCount and task.craftBatchesDone > 0:
-      task.finished = true
-      task.ok = true
-      task.message = &"Crafted {task.targetItem} (now carrying {before})."
-      return
-    input.craft = true
-    input.craftItem = id
-    inc task.craftBatchesDone
-    if task.craftBatchesDone >= 3 and before == 0 and task.tablePos.isNone:
-      # Maybe a 3x3 recipe needs a crafting table nearby; search once.
-      task.craftNeedsTable = true
-      outQuery = some(BotQueryReq(kind: "findBlocks", payload: "crafting_table", radius: 24))
-    elif task.craftBatchesDone > task.targetCount + 4:
-      task.finished = true
-      task.ok = before > 0
-      task.message = if before > 0: &"Crafted {before} {task.targetItem}."
-        else: &"Couldn't craft {task.targetItem} (missing ingredients or crafting table)."
+    stepCrafting(task, view, input, outQuery, itemIds)
 
   of tkChestTransfer:
     if task.waitingQueryId != 0: return
@@ -352,8 +302,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
     of "craft", "craft_item":
       let item = doc{"item"}.getStr()
       let count = doc{"count"}.getInt(1)
+      let deliver = doc{"deliver_to"}.getStr(doc{"player"}.getStr())
       if item == "": return (false, "Specify an item to craft.")
-      startCraft(task, view, item, count, recipient)
+      startCraft(task, view, item, count, deliver, recipient)
       return (true, &"Crafting {count} {item}.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())

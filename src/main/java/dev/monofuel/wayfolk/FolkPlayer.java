@@ -487,6 +487,7 @@ public class FolkPlayer extends ServerPlayer {
                     case "ignitePortal" -> PortalInteraction.ignite(this, level, target, request);
                     case "placeOrdinaryBlock" -> PlacementInteraction.place(this, level, target, pos, request.getAsJsonObject("placement"));
                     case "transfer" -> result.addProperty("moved", transfer(pos, request));
+                    case "dropItem" -> result.addProperty("dropped", dropCarriedItem(request));
                     case "harvest" -> {
                         if (!(state.getBlock() instanceof CropBlock crop) || !crop.isMaxAge(state)) {
                             throw new IllegalArgumentException("crop is not mature");
@@ -822,6 +823,34 @@ public class FolkPlayer extends ServerPlayer {
             swing(InteractionHand.MAIN_HAND, true);
         }
         return moved;
+    }
+
+    /**
+     * Tosses carried items forward along the folk's look direction, like a
+     * player pressing Q to hand an item to a friend.
+     */
+    private int dropCarriedItem(JsonObject request) {
+        if (!request.has("item")) throw new IllegalArgumentException("dropItem requires item");
+        String itemName = request.get("item").getAsString();
+        int want = Math.max(1, request.has("count") ? request.get("count").getAsInt() : 1);
+        ResourceLocation id = ResourceLocation.tryParse(itemName.contains(":") ? itemName : "minecraft:" + itemName);
+        if (id == null) return 0;
+        Item target = BuiltInRegistries.ITEM.get(id);
+        if (target == Items.AIR) return 0;
+        int dropped = 0;
+        Inventory inv = getInventory();
+        for (int i = 0; i < inv.getContainerSize() && dropped < want; i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty() || stack.getItem() != target) continue;
+            int take = Math.min(want - dropped, stack.getCount());
+            ItemStack part = stack.split(take);
+            if (drop(part, false, true) != null) {
+                dropped += take;
+                swing(InteractionHand.MAIN_HAND, true);
+            }
+        }
+        if (dropped > 0) inv.setChanged();
+        return dropped;
     }
 
     /**

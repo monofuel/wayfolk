@@ -15,8 +15,9 @@ const
   ChatPrompt* = staticRead("../prompts/conversation.md")
   MaxReplyLen = 256
   MaxReplyTokens = 256
-  MaxToolRounds = 4
+  MaxToolRounds = 6
   MaxToolCalls = 8
+  MaxToolFormatRetries = 2
 
 proc cleanReply*(text: string): string =
   ## Join reply lines and bound the length, ending an overlong reply at its
@@ -142,6 +143,7 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
   var gameActionSubmitted=false
   var gameReply=""
   var emptyRetried=false
+  var toolFormatRetries=0
   var selfObservation: ActorStatus
 
   var selfOutputIndex= -1
@@ -200,18 +202,36 @@ proc ask*(api: ModelConnection, cfg: WorkerConfig, job: Job,
         rendered.output.add item
     transcript=before & "\n## Round " & $(round+1) & "\n\n" & body.toMarkdown(rendered) & exactRequest & responseMetadata & exactResponse
     if toolCalls.len==0:
+      if "<tool_call>" in text or "<function=" in text:
+        if toolFormatRetries < MaxToolFormatRetries and round < MaxToolRounds - 1:
+          inc toolFormatRetries
+          body.input.get().add message("assistant", text)
+          body.input.get().add message("user",
+            "Error: your previous message emitted raw tool-call XML as plain text instead of a structured tool call. " &
+            "Either invoke a declared tool via the tool API, or answer the player directly in plain text without XML markup.")
+          transcript.add "\n## Malformed tool call recovery\n\nRetry " & $toolFormatRetries & " within the original exchange deadline.\n"
+          writeChatDump(path, transcript)
+          continue
+        let fallback = if gameReply != "": gameReply
+          else: "My tool call errored out—please try asking again."
+        toolEvidence.entries = evidence
+        result = fallback
+        writeChatDump(path, transcript & "\n## Invalid tool text\n\n" & fallback & "\n")
+        return
       if companion:
-        let line = if "<tool_call>" in text or "<function=" in text: "I couldn't check that just now."
-          elif text.strip.len==0 and gameReply!="": gameReply
-          elif text.strip.len==0: "I couldn't answer that just now."
+        if text.strip.len == 0 and gameReply == "" and not emptyRetried and round < MaxToolRounds - 1:
+          emptyRetried = true
+          body.input.get().add message("user",
+            "The previous response contained no answer. Answer the player's original message now using the tool results already returned.")
+          transcript.add "\n## Empty answer recovery\n\nRetry once within the original exchange deadline.\n"
+          writeChatDump(path, transcript)
+          continue
+        let line = if text.strip.len==0 and gameReply!="": gameReply
+          elif text.strip.len==0: "I didn't get a reply back from my model—try asking again."
           else: cleanReply(text)
         toolEvidence.entries = evidence
         result = line
         writeChatDump(path, transcript & "\n## Chat text\n\n" & line & "\n")
-        return
-      if "<tool_call>" in text or "<function=" in text:
-        result="I couldn't check that just now."
-        writeChatDump(path,transcript & "\n## Invalid tool text\n\n" & result & "\n")
         return
       if job.requireObservation and not job.memoryOnly and (calls==0 or not answered or (worldAttempted and not worldAnswered)):
         result="I couldn't check that just now."

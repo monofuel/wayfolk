@@ -83,11 +83,12 @@ proc luaBotBuild(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotCraft(L: PState): cint {.cdecl.} =
-  ## bot.craft(item, [count]) -> craft an item using inventory (and nearby crafting table if needed).
+  ## bot.craft(item, [count], [deliver_to]) -> craft an item (pulling from ordinary chests as needed).
   let item = L.toString(1)
   let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 1
+  let deliver = if L.gettop() >= 3 and L.kind(3) == TSTRING: L.toString(3) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
-  startCraft(cur.task, cur.lastView, item, count, recip)
+  startCraft(cur.task, cur.lastView, item, count, deliver, recip)
   L.pushbool(true)
   1
 

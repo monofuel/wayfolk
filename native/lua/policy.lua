@@ -5,7 +5,7 @@
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees, pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
   build_building = "Construct a survival building using real materials (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, or storage_building. Optional x, y, z.",
-  craft_item = "Craft requested Minecraft items using carried supplies (and a nearby crafting table if needed). Set items to [{item, count}].",
+  craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
@@ -94,8 +94,8 @@ function on_agent_action(turnKey, choice, args)
     if item == "" then
       say("Tell me which item you'd like me to craft.")
     else
-      bot.craft(item, count)
-      say("Crafting " .. tostring(count) .. " " .. item .. ".")
+      bot.craft(item, count, speakerName)
+      say("On it — crafting " .. tostring(count) .. " " .. item .. " and bringing it over.")
     end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName

@@ -87,6 +87,9 @@ type
     bsSurveySite, bsCheckChests, bsGatherWood, bsWalkChest, bsWithdraw, bsCraftMissing,
     bsClearWalk, bsClearMine, bsPlaceWalk, bsPlaceBlock
 
+  CraftPhase* = enum
+    cfCheckChests, cfFindTable, cfWalkChest, cfWithdraw, cfWalkTable, cfCraft, cfWalkPlayer, cfDrop
+
   BotQueryReq* = object
     kind*, payload*: string
     radius*: int
@@ -107,8 +110,11 @@ type
     targetItem*: string
     targetCount*: int
     transferDeposit*: bool
+    craftPhase*: CraftPhase
     craftBatchesDone*: int
     craftNeedsTable*: bool
+    craftStartCount*: int
+    deliverPlayer*: string
     tablePos*: Option[BlockPos]
     # Forestry
     forestPhase*: ForestryPhase
