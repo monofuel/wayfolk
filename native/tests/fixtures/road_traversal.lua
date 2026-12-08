@@ -100,9 +100,6 @@ do
   assert(nativeRoadGradeObservation(sharedStep,{x=0,y=64,z=2})==nil)
   assert(#allowed==1 and allowed[1].owner=='mill' and allowed[1].canObserve)
   assert(not nativeRoadGradeChecks(cells,shared,steps,kept,64)[1].canObserve)
-  assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=false})=='')
-  assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=true})~='')
-  assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='bottom',waterlogged=false})~='')
   local indexed,full={},{}
   local marked={x=low.x,y=low.y,z=low.z,double=true}
   local cursor,examined=nativeIndexGradeRoad({marked,own},'mill',indexed,full,1,255)
@@ -111,21 +108,33 @@ do
   assert(cursor==nil and examined==257 and indexed['0,63,4']=='mill' and full['-1,63,4'])
   nativeIndexGradeRoad({low},'branch',indexed,full,1,examined)
   assert(indexed['-1,63,4']=='branch' and full['-1,63,4'])
-  local dry,confirmed={},{}
-  local issue,key=nativeAcceptRoadGradeStep(low,{block='spruce_slab',slabType='double',waterlogged=false},dry,confirmed)
-  assert(issue and key=='-1,63,4' and next(dry)==nil and #confirmed==0)
-  assert(nativeAcceptRoadGradeStep(low,{block='oak_slab',slabType='double',waterlogged=false},dry,confirmed)==nil)
-  assert(dry['-1,63,4'] and confirmed[1]==low)
-  assert(nativeRoadGradeSlope(nodes,cells,{low},steps,nil,64)=='')
-  assert(nativeRoadGradeSlope({low,own,roof},cells,{low},steps,nil,64):find('full block below'))
+  local check=allowed[1]
+  local dry={block='oak_slab',slabType='double',waterlogged=false}
+  local issue,key=nativeAcceptRoadGradeStep(check,{block='spruce_slab',slabType='double',waterlogged=false})
+  assert(issue and key=='-1,63,4' and not check.confirmed)
+  assert(nativeAcceptRoadGradeStep(check,{block='oak_slab',slabType='double',waterlogged=true}) and not check.confirmed)
+  assert(nativeAcceptRoadGradeStep(check,{block='oak_slab',slabType='bottom',waterlogged=false}) and not check.confirmed)
+  local savedOverlap=nativeRoadGradeChecks(cells,shared,steps,kept,64)[1]
+  assert(nativeAcceptRoadGradeStep(savedOverlap,dry) and not savedOverlap.confirmed)
+  local road={id='branch',block='oak_slab',route='-1,63,4;0,63,4',
+    shoulder='0,63,5,spruce_slab',retained='0,63,6,oak_slab',steps=steps,retired={},progress=2}
+  assert(nativeAdmitRoadGrade(road,nodes,cells,allowed,steps,64) and not road.grade)
+  assert(nativeAcceptRoadGradeStep(check,dry)==nil and check.confirmed)
+  assert(nativeAdmitRoadGrade(road,{low,own,roof},cells,allowed,steps,64):find('full block below') and not road.grade)
   local deeper={x=0,y=61,z=4,block='oak_slab'}
-  assert(nativeRoadGradeSlope(nodes,{low,deeper},{low},steps,nil,64):find('more than one block'))
-  local grade=nativePlanRoadGrade(nodes,kept,64)
-  assert(grade['-1,63,4']==nil and grade['0,63,4'].y==63)
+  assert(nativeAdmitRoadGrade(road,nodes,{low,deeper},allowed,steps,64):find('more than one block') and not road.grade)
+  local problem,admitted,staged=nativeAdmitRoadGrade(road,nodes,cells,allowed,steps,64)
+  assert(not problem and staged and admitted['-1,63,4'])
+  assert(road.grade['-1,63,4']==nil and road.grade['0,63,4'].y==63)
+  local legacy={block='oak_slab',route=road.route}
+  local legacyKept,legacyConfirmed={},{}
+  assert(nativeAcceptRoadGradeStep(low,dry,legacyKept,legacyConfirmed)==nil)
+  assert(legacyKept['-1,63,4'] and legacyConfirmed[1]==low)
+  assert(nativeRoadGradeSlope(nodes,cells,legacyConfirmed,steps,road.steps,64)=='')
+  assert(nativeStageRoadGrade(legacy,legacyKept,64) and not legacy.grade['-1,63,4'])
+  assert(not nativeStageRoadGrade(legacy,{},64) and legacy.grade['0,63,4'].y==63)
   local levelled=nativeLevelRoadTiles(nodes,kept,64)
   assert(levelled[1].y==63 and levelled[2].y==64)
-  local road={id='branch',block='oak_slab',route='-1,63,4;0,63,4',
-    shoulder='0,63,5,spruce_slab',retained='0,63,6,oak_slab',steps=steps,grade=grade,retired={},progress=2}
   assert(nativeRecordRestoredRoadCell(road,own,false).road=='branch')
   assert(road.grade['0,63,4'].done and not road.levelled and road.progress==2)
   assert(nativeFinishRoadRestorations(road,false,kept,64))

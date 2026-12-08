@@ -2659,9 +2659,9 @@ end
 function settlement.levelRoad(road)
   local floor=nativeRoadGradeFloor(road)
   if floor==nil then return true end
-  local blocked,kept=settlement.gradeBlocker(road,floor)
+  local blocked,kept,staged=settlement.prepareGrade(road,floor)
   if blocked then return false,blocked end
-  if nativeStageRoadGrade(road,kept,floor) then saveRoad(road) end
+  if staged then saveRoad(road) end
   local ok,why=restoreRoadCells(road,false)
   if not ok then return false,why end
   assert(nativeFinishRoadRestorations(road,false,kept,floor))

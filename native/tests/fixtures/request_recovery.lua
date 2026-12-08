@@ -558,11 +558,23 @@ do
   local graded={block='oak_slab',source={x=1,y=4,z=1},target={x=4,y=4,z=1},
     route='1,2,1,oak_slab;2,2,1,oak_slab;3,3,1,oak_slab'}
   assert(nativeRoadGradeFloor(graded)==3 and not nativeStageRoadSpur(graded))
-  assert(nativeStageRoadGrade(graded,{['1,2,1']=true},3))
+  local nodes=nativeRoadTiles(graded.block,graded.route)
+  local marks={['1,2,1']=true}
+  local shared={['1,2,1']='neighbor'}
+  local cells=nativeLowerRoadCells(nodes,graded.grade,3)
+  local checks=nativeRoadGradeChecks(cells,shared,marks,graded.grade,3)
+  local slab={block='oak_slab',slabType='double',waterlogged=false}
+  assert(nativeAcceptRoadGradeStep(checks[1],slab)==nil)
+  local issue,kept,staged=nativeAdmitRoadGrade(graded,nodes,cells,checks,marks,3)
+  assert(not issue and staged and kept['1,2,1'])
   assert(not graded.grade['1,2,1'] and graded.grade['2,2,1'].done==false and not graded.grade['3,3,1'])
   local savedGrade=graded.grade
   savedGrade['2,2,1'].done=true
-  assert(not nativeStageRoadGrade(graded,{},3) and graded.grade==savedGrade and savedGrade['2,2,1'].done)
+  cells=nativeLowerRoadCells(nodes,graded.grade,3)
+  checks=nativeRoadGradeChecks(cells,shared,marks,graded.grade,3)
+  assert(nativeAcceptRoadGradeStep(checks[1],slab)==nil)
+  issue,kept,staged=nativeAdmitRoadGrade(graded,nodes,cells,checks,marks,3)
+  assert(not issue and not staged and kept['1,2,1'] and graded.grade==savedGrade and savedGrade['2,2,1'].done)
   graded.target.y=5
   assert(nativeRoadGradeFloor(graded)==nil)
   assert(nativeStageRoadSpur(road) and type(road.retired)=='table')

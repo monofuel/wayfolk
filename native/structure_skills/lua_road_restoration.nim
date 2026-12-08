@@ -309,15 +309,15 @@ proc luaRoadGradeFloor(L: PState): cint {.cdecl.} =
   1
 
 proc luaStageRoadGrade(L: PState): cint {.cdecl.} =
-  ## Create the original lower-cell journal once, retaining already reached cells on resume.
+  ## Apply the previous bundle's checked plan during native-first reload.
   discard L.getfield(1, "grade")
-  if L.toBool(-1):
-    L.pushbool(false)
-    return 1
-  let grade = planRoadGrade(L.recordedRoad(1), L.roadKeySet(2), L.toInt(3).int)
-  L.pushRecord(grade)
-  L.setfield(1, "grade")
-  L.pushbool(true)
+  let alreadyRecorded = L.toBool(-1)
+  L.pop()
+  if not alreadyRecorded:
+    let grade = planRoadGrade(L.recordedRoad(1), L.roadKeySet(2), L.toInt(3).int)
+    L.pushRecord(grade)
+    L.setfield(1, "grade")
+  L.pushbool(not alreadyRecorded)
   1
 
 proc luaStageRoadSpur(L: PState): cint {.cdecl.} =

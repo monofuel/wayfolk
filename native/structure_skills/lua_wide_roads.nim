@@ -759,46 +759,71 @@ proc readGradeTile(L: PState, index: cint): SavedRoadTile =
   let (x, y, z) = L.roadPosition(index)
   SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(index, "block"))
 
-proc gradeStepIssue(L: PState, cell: SavedRoadTile, observed: cint): string =
-  ## Confirm the original dry full slab by its actual observed identifying fields.
-  if L.kind(observed) == TTABLE:
-    roadGradeStepProblem(cell, L.textField(observed, "block"), L.textField(observed, "slabType"),
-      L.provenFalse(observed, "waterlogged"))
-  else:
-    roadGradeStepProblem(cell, "", "", false)
-
-proc luaRoadGradeStepProblem(L: PState): cint {.cdecl.} =
-  ## Return the original grade conflict when this full step no longer matches.
-  L.pushstring(L.gradeStepIssue(L.readGradeTile(1), 2))
-  1
+proc readRoadGradeCheck(L: PState, index: cint): RoadGradeCheck =
+  ## Read one transient shared-step check without changing the saved road journal.
+  let row = L.absIndex(index)
+  discard L.getfield(row, "cell")
+  result = RoadGradeCheck(cell: L.readGradeTile(-1), owner: L.textField(row, "owner"),
+    canObserve: L.boolField(row, "canObserve"), confirmed: L.boolField(row, "confirmed"))
+  L.pop()
 
 proc luaAcceptRoadGradeStep(L: PState): cint {.cdecl.} =
-  ## Keep this observed full slab for the later slope check and unchanged road record.
-  let
-    cell = L.readGradeTile(1)
-    issue = L.gradeStepIssue(cell, 2)
-    key = cell.positionKey()
+  ## Attach the genuine slab observation to the exact planned shared-step check.
+  # Native reload can run the previous Lua bundle before the new bundle commits.
+  let legacy = L.kind(3) == TTABLE
+  var check = if legacy: RoadGradeCheck(cell: L.readGradeTile(1), canObserve: true)
+    else: L.readRoadGradeCheck(1)
+  let issue = if L.kind(2) == TTABLE:
+      check.confirmRoadGradeStep(L.textField(2, "block"), L.textField(2, "slabType"),
+        L.provenFalse(2, "waterlogged"))
+    else:
+      check.confirmRoadGradeStep("", "", false)
+  if not legacy:
+    L.pushbool(check.confirmed)
+    L.setfield(1, "confirmed")
   if issue != "":
     L.pushstring(issue)
-    L.pushstring(key)
+    L.pushstring(check.cell.positionKey())
     return 2
-  L.pushbool(true)
-  L.setfield(3, key.cstring)
-  L.pushvalue(1)
-  L.seti(4, L.rawLen(4).int + 1)
+  if legacy:
+    L.pushbool(true)
+    L.setfield(3, check.cell.positionKey().cstring)
+    L.pushvalue(1)
+    L.seti(4, L.rawLen(4).int + 1)
   L.pushnil()
   1
 
 proc luaRoadGradeSlope(L: PState): cint {.cdecl.} =
-  ## Validate height transitions only after the physical shared steps have been observed.
+  ## Validate the previous bundle's already confirmed heights during native-first reload.
   L.pushstring(roadGradeSlope(L.observedRoadTiles(1), L.observedRoadTiles(2),
     L.observedRoadTiles(3), L.roadKeySet(4), L.roadKeySet(5), L.toInt(6).int))
   1
 
-proc luaPlanRoadGrade(L: PState): cint {.cdecl.} =
-  ## Create the exact initial floor-restoration journal.
-  L.pushRecord(planRoadGrade(L.observedRoadTiles(1), L.roadKeySet(2), L.toInt(3).int))
-  1
+proc luaAdmitRoadGrade(L: PState): cint {.cdecl.} =
+  ## Validate confirmed steps and apply only a new journal before any material is spent.
+  var checks: seq[RoadGradeCheck]
+  for row in 1 .. L.rawLen(4).int:
+    discard L.geti(4, row)
+    checks.add L.readRoadGradeCheck(-1)
+    L.pop()
+  discard L.getfield(1, "steps")
+  let ownSteps = L.roadKeySet(L.absIndex(-1))
+  L.pop()
+  discard L.getfield(1, "grade")
+  let alreadyRecorded = L.toBool(-1)
+  L.pop()
+  let admitted = admitRoadGrade(L.observedRoadTiles(2), L.observedRoadTiles(3), checks,
+    L.roadKeySet(5), ownSteps, L.toInt(6).int, alreadyRecorded)
+  if admitted.problem != "":
+    L.pushstring(admitted.problem)
+    return 1
+  if admitted.journal.isSome:
+    L.pushRecord(admitted.journal.get())
+    L.setfield(1, "grade")
+  L.pushnil()
+  L.pushRecord(admitted.kept)
+  L.pushbool(admitted.journal.isSome)
+  3
 
 proc luaLevelRoadTiles(L: PState): cint {.cdecl.} =
   ## Return the adjusted route without rewriting the shared physical steps.
@@ -851,7 +876,6 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadGradeChecks", luaRoadGradeChecks)
   L.register("nativeIndexGradeRoad", luaIndexGradeRoad)
   L.register("nativeAcceptRoadGradeStep", luaAcceptRoadGradeStep)
-  L.register("nativeRoadGradeStepProblem", luaRoadGradeStepProblem)
   L.register("nativeRoadGradeSlope", luaRoadGradeSlope)
-  L.register("nativePlanRoadGrade", luaPlanRoadGrade)
+  L.register("nativeAdmitRoadGrade", luaAdmitRoadGrade)
   L.register("nativeLevelRoadTiles", luaLevelRoadTiles)

@@ -2708,19 +2708,11 @@ function settlement.connectedRoadSource(value,destination,home,target)
   return nil,"I couldn't find an intact reachable connection among the nearby road tiles I checked"
 end
 
--- Levelling replaces each lower cell with dirt and raises this road's record.
--- A cell that is also a tile of another recorded road would lose that road's
--- surface and leave its record a block too high, so the whole grade, saved or
--- not yet planned, is refused before anything is saved, fetched or mined.
--- The exception is another road's recorded step one block below the floor:
--- an observed dry full slab already reaches the floor's walking height, so it
--- is kept at its height in both records, never graded. It must stay within a
--- half step of every neighbouring tile of this road once levelled. Returns
--- the blocker, or nil and the set of kept cells.
-function settlement.gradeBlocker(road,floor)
+-- Observe shared steps before the grade is admitted, yielding during the road index.
+function settlement.prepareGrade(road,floor)
   local nodes=settlement.recordedRoadNodes(road)
   local cells=nativeLowerRoadCells(nodes,road.grade,floor)
-  if #cells==0 then return nil,{} end
+  if #cells==0 then return nativeAdmitRoadGrade(road,nodes,cells,{},{},floor) end
   local shared,steps,count={},{},0
   for _,other in pairs(settlement.get().roads) do
     local tiles,owner=nativeRoadGradeNeighbor(other,road.id)
@@ -2735,8 +2727,8 @@ function settlement.gradeBlocker(road,floor)
       return owner
     end
   end
-  local kept,confirmed={},{}
-  for _,check in ipairs(nativeRoadGradeChecks(cells,shared,steps,road.grade,floor)) do
+  local checks=nativeRoadGradeChecks(cells,shared,steps,road.grade,floor)
+  for _,check in ipairs(checks) do
     local cell,approach=nativeRoadGradeObservation(check,me)
     local seen
     if cell then
@@ -2745,15 +2737,13 @@ function settlement.gradeBlocker(road,floor)
       seen,reason=inspectBlock(cell.x,cell.y,cell.z)
       if not seen then return reason or "cannot inspect the shared road step" end
     end
-    local problem,key=nativeAcceptRoadGradeStep(check.cell,seen,kept,confirmed)
+    local problem,key=nativeAcceptRoadGradeStep(check,seen)
     if problem then
       log("road grade for "..road.id..": "..key.." belongs to "..check.owner)
       return problem
     end
   end
-  local problem=nativeRoadGradeSlope(nodes,cells,confirmed,steps,road.steps,floor)
-  if problem~="" then return problem end
-  return nil,kept
+  return nativeAdmitRoadGrade(road,nodes,cells,checks,steps,floor)
 end
 
 function storage.rememberMaterials(entry,field,item,saveBuilding,spendWorking)

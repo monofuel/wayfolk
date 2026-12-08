@@ -8,11 +8,16 @@ type
   RoadGradeCheck* = object
     cell*: SavedRoadTile
     owner*: string
-    canObserve*: bool
+    canObserve*, confirmed*: bool
 
   RoadGradeCell* = object
     x*, y*, z*: int
     done*: bool
+
+  RoadGradeAdmission* = object
+    kept*: Table[string, bool]
+    journal*: Option[Table[string, RoadGradeCell]]
+    problem*: string
 
   RoadRestoreStep* = enum
     restoreUnreadable, restorePreserve, restoreCut, restoreComplete, restoreProtected, restoreSkip
@@ -57,10 +62,16 @@ proc roadGradeChecks*(cells: openArray[SavedRoadTile]; shared: Table[string, str
     result.add RoadGradeCheck(cell: cell, owner: owner,
       canObserve: key in steps and cell.y == floor - 1 and key notin saved)
 
-proc roadGradeStepProblem*(cell: SavedRoadTile; blockName, slabType: string; dry: bool): string =
-  ## Refuse to replace a shared surface unless the observed full slab is still in place.
-  if cell.`block` == "" or cell.`block` != blockName or slabType != "double" or not dry:
-    return "levelling the road would replace another road's tile at " & $cell.x & ", " & $cell.z & "; preserving it"
+proc roadGradeStepProblem(cell: SavedRoadTile): string =
+  ## Identify the shared surface whose existing height must be preserved.
+  "levelling the road would replace another road's tile at " & $cell.x & ", " & $cell.z & "; preserving it"
+
+proc confirmRoadGradeStep*(check: var RoadGradeCheck; blockName, slabType: string; dry: bool): string =
+  ## Keep only an eligible step positively observed as the same dry, full slab.
+  check.confirmed = check.canObserve and check.cell.`block` != "" and
+    check.cell.`block` == blockName and slabType == "double" and dry
+  if not check.confirmed: check.cell.roadGradeStepProblem()
+  else: ""
 
 proc roadGradeSlope*(nodes, cells, kept: openArray[SavedRoadTile];
     steps, ownSteps: HashSet[string]; floor: int): string =
@@ -96,6 +107,26 @@ proc planRoadGrade*(nodes: openArray[SavedRoadTile]; kept: HashSet[string];
     let key = node.positionKey()
     if node.y < floor and key notin kept:
       result[key] = RoadGradeCell(x: node.x, y: node.y, z: node.z)
+
+proc admitRoadGrade*(nodes, cells: openArray[SavedRoadTile]; checks: openArray[RoadGradeCheck];
+    steps, ownSteps: HashSet[string]; floor: int; alreadyRecorded: bool): RoadGradeAdmission =
+  ## Admit a grade only after all shared steps and their neighboring heights agree.
+  ## Use the saved journal, including completed cells, whenever one exists.
+  var
+    confirmed: seq[SavedRoadTile]
+    keys: HashSet[string]
+  for check in checks:
+    if not check.confirmed or not check.canObserve:
+      return RoadGradeAdmission(problem: check.cell.roadGradeStepProblem())
+    let key = check.cell.positionKey()
+    if key notin keys:
+      keys.incl key
+      confirmed.add check.cell
+  if cells.len > 0:
+    result.problem = roadGradeSlope(nodes, cells, confirmed, steps, ownSteps, floor)
+    if result.problem != "": return
+  for key in keys: result.kept[key] = true
+  if not alreadyRecorded: result.journal = some(planRoadGrade(nodes, keys, floor))
 
 proc levelRoadTiles*(nodes: openArray[SavedRoadTile]; kept: HashSet[string];
     floor: int): seq[SavedRoadTile] =
