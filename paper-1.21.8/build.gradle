@@ -1,0 +1,152 @@
+plugins {
+    id 'java'
+    id 'io.papermc.paperweight.userdev' version "${paperweight_version}"
+}
+
+version = project.mod_version
+group = project.maven_group
+
+base {
+    archivesName = project.archives_base_name
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+def rootRepoDir = rootProject.file('..')
+
+repositories {
+    mavenCentral()
+    maven {
+        name = 'PaperMC'
+        url = 'https://repo.papermc.io/repository/maven-public/'
+    }
+}
+
+dependencies {
+    paperweight.paperDevBundle("${project.paper_version}")
+}
+
+def buildNative = tasks.register('buildNative', Exec) {
+    inputs.files new File(rootRepoDir, 'config.nims'), new File(rootRepoDir, 'nimby.lock')
+    inputs.dir new File(rootRepoDir, 'native')
+    inputs.files fileTree(new File(rootRepoDir, 'knowledge')) { include '*.md' }
+    inputs.dir new File(rootRepoDir, '../genny/src')
+    outputs.dir new File(rootRepoDir, 'build/reload-v1')
+    outputs.dir new File(rootRepoDir, 'build/genny')
+    workingDir rootRepoDir
+    commandLine 'nim', 'c', 'native/wayfolk.nim'
+    doLast {
+        def reloadDir = new File(rootRepoDir, 'build/reload-v1')
+        def bytes = new File(reloadDir, 'candidate.tmp.so').bytes
+        def buildId = java.security.MessageDigest.getInstance('SHA-256').digest(bytes).encodeHex().toString()
+        def dir = reloadDir.toPath()
+        def immutable = dir.resolve("libwayfolk-${buildId}.so")
+        if (!java.nio.file.Files.exists(immutable)) {
+            java.nio.file.Files.move(dir.resolve('candidate.tmp.so'), immutable,
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE)
+        } else {
+            java.nio.file.Files.deleteIfExists(dir.resolve('candidate.tmp.so'))
+        }
+        java.nio.file.Files.copy(immutable, dir.resolve('bundled.tmp.so'),
+            java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        java.nio.file.Files.move(dir.resolve('bundled.tmp.so'), dir.resolve('libwayfolk.so'),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        def manifest = groovy.json.JsonOutput.toJson([schema: 1, buildId: buildId,
+            library: immutable.fileName.toString()])
+        java.nio.file.Files.writeString(dir.resolve('manifest.tmp.json'), manifest)
+        java.nio.file.Files.move(dir.resolve('manifest.tmp.json'), dir.resolve('current.json'),
+            java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+    }
+}
+
+def buildNativeLoader = tasks.register('buildNativeLoader', Exec) {
+    dependsOn buildNative
+    inputs.dir new File(rootRepoDir, 'build/genny')
+    outputs.file new File(rootRepoDir, 'build/reload-v1/libwayfolk_loader.so')
+    workingDir rootRepoDir
+    def javaHome = System.getenv('JAVA_HOME')
+    commandLine 'cc', '-shared', '-fPIC', '-O2', '-DGENNY_JAVA_HOT_RELOAD',
+        "-I${javaHome}/include", "-I${javaHome}/include/linux",
+        'build/genny/wayfolk_jni.c', '-ldl', '-o', 'build/reload-v1/libwayfolk_loader.so'
+}
+
+def buildVoice = tasks.register('buildVoice', Exec) {
+    inputs.file new File(rootRepoDir, 'config.nims')
+    inputs.dir new File(rootRepoDir, 'native/voice')
+    inputs.file new File(rootRepoDir, 'native/prompts/transcription.md')
+    inputs.file new File(rootRepoDir, 'nimby.lock')
+    inputs.dir new File(rootRepoDir, '../genny/src')
+    outputs.file new File(rootRepoDir, 'build/native/libwayfolk_voice.so')
+    outputs.dir new File(rootRepoDir, 'build/genny-voice')
+    workingDir rootRepoDir
+    commandLine 'nim', 'c', 'native/voice/wayfolk_voice.nim'
+}
+
+def buildMcp = tasks.register('buildMcp', Exec) {
+    inputs.file new File(rootRepoDir, 'config.nims')
+    inputs.files fileTree(new File(rootRepoDir, 'native')) { include '**/*.nim'; exclude 'tests/**' }
+    inputs.file new File(rootRepoDir, 'nimby.lock')
+    inputs.dir new File(rootRepoDir, '../genny/src')
+    outputs.file new File(rootRepoDir, 'build/native/libwayfolk_mcp.so')
+    outputs.dir new File(rootRepoDir, 'build/genny-mcp')
+    workingDir rootRepoDir
+    commandLine 'nim', 'c', 'native/devmcp/wayfolk_mcp.nim'
+}
+
+sourceSets {
+    main {
+        java {
+            srcDir new File(rootRepoDir, 'build/genny/java')
+            srcDir new File(rootRepoDir, 'build/genny-voice/java')
+            srcDir new File(rootRepoDir, 'build/genny-mcp/java')
+        }
+    }
+}
+
+tasks.named('compileJava') {
+    dependsOn buildNative, buildVoice, buildMcp
+    options.release = 21
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('processResources', ProcessResources) {
+    inputs.property 'version', project.version
+
+    filesMatching('plugin.yml') {
+        expand(version: project.version)
+    }
+
+    dependsOn buildNative, buildNativeLoader, buildVoice
+    from(new File(rootRepoDir, 'LICENSE'))
+    from(new File(rootRepoDir, 'build/reload-v1')) {
+        include 'libwayfolk.so', 'libwayfolk_loader.so'
+        into 'natives/linux-x86_64'
+    }
+    from(new File(rootRepoDir, 'build/native')) {
+        include 'libwayfolk_voice.so'
+        into 'natives/linux-x86_64'
+    }
+}
+
+tasks.named('jar', Jar) {
+    manifest {
+        attributes 'paperweight-mappings-namespace': 'mojang'
+    }
+}
+
+tasks.register('devJar', Jar) {
+    dependsOn tasks.named('classes'), buildMcp
+    archiveClassifier = 'dev'
+    from sourceSets.main.output
+    from(new File(rootRepoDir, 'build/native')) {
+        include 'libwayfolk_mcp.so'
+        into 'natives/linux-x86_64'
+    }
+    manifest {
+        attributes 'paperweight-mappings-namespace': 'mojang', 'Wayfolk-Dev': 'true'
+    }
+}

@@ -1,0 +1,12 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        maven {
+            name = 'PaperMC'
+            url = 'https://repo.papermc.io/repository/maven-public/'
+        }
+        mavenCentral()
+    }
+}
+
+rootProject.name = 'wayfolk-paper-1.21.8'
