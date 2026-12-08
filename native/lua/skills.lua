@@ -2794,16 +2794,8 @@ end
 
 function crafting.materialRecipe(output,ingredient,count)
   local observation,why=lookupRecipe(output,{ingredient})
-  if not observation or observation.complete==false or observation.remainders_reported~=true then
-    return nil,nil,why or 'cannot inspect the building recipe for '..crafting.label(output)
-  end
-  local plan,reason=crafting.choose(observation,count,{},output,true)
-  if not plan or plan.incomplete then return nil,nil,reason or 'cannot plan '..crafting.label(output) end
-  local units=0
-  for _,missing in ipairs(plan.missing) do
-    if not missing.accepted[ingredient] then return nil,nil,'the recipe uses different ingredients' end
-    units=units+missing.count
-  end
+  local units,reason=nativeBuildingRecipeUnits(observation,output,ingredient,count)
+  if units==nil then return nil,nil,why or reason end
   return observation,units
 end
 
@@ -2812,10 +2804,9 @@ function crafting.makeMaterials(observation,output,count,supply,required,otherUs
   local plan,why=crafting.choose(observation,count,{[item]=required},output,true)
   if not plan or plan.incomplete or #plan.missing>0 then return false,why or 'the building recipe is incomplete' end
   local function floor(ingredient)
-    if ingredient==item then
-      return supply.held+otherUse+math.max(0,storage.materialReserve(item)-supply.reserved)
-    end
-    return storage.materialReserve(ingredient)
+    local reserved=storage.materialReserve(ingredient)
+    if ingredient==item then return nativeMaterialCraftFloor(supply,reserved,otherUse) end
+    return reserved
   end
   local target=countItem('^'..output..'$')+count
   return crafting.make(output,target,plan,{},nil,nil,floor,true)

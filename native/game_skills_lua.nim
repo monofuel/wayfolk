@@ -157,60 +157,6 @@ proc luaClearSupport(L: PState): cint {.cdecl.} =
   L.pushbool(clearSupport(L.toString(1)))
   1
 
-proc readConstraint(L: PState, idx: cint, visiting: var HashSet[pointer]): IngredientConstraint =
-  ## Decode an observed fixed item, tag or set of alternative ingredients.
-  let idx = L.absIndex(idx)
-  if L.kind(idx) != TTABLE: return nil
-  result = IngredientConstraint(item: L.textField(idx, "item"), tag: L.textField(idx, "tag"))
-  if result.item != "" or result.tag != "": return
-  let identity = L.toPointer(idx)
-  if identity in visiting: raise newException(ValueError, "recipe constraints cannot contain cycles")
-  visiting.incl identity
-  defer: visiting.excl identity
-  L.pushnil()
-  while L.next(idx) != 0:
-    result.alternatives.add L.readConstraint(-1, visiting)
-    L.pop()
-
-proc readSlot(L: PState, idx: cint): RecipeSlot =
-  ## Decode one occupied recipe slot and its confirmed ingredient candidates.
-  let idx = L.absIndex(idx)
-  var visiting: HashSet[pointer]
-  discard L.getfield(idx, "constraint")
-  result.constraint = L.readConstraint(-1, visiting)
-  L.pop()
-  if L.getfield(idx, "candidates") == TTABLE:
-    var names: seq[string]
-    let list = L.absIndex(-1)
-    L.pushnil()
-    while L.next(list) != 0:
-      if L.kind(-2) == TNUMBER and L.kind(-1) == TSTRING: names.add L.toString(-1)
-      L.pop()
-    result.candidates = some(names)
-  L.pop()
-  if L.getfield(idx, "remainders") == TTABLE:
-    let remaining = L.absIndex(-1)
-    L.pushnil()
-    while L.next(remaining) != 0:
-      result.remainders[L.toString(-2)] = L.toString(-1)
-      L.pop()
-  L.pop()
-
-proc readRecipe(L: PState, idx: cint): CraftRecipe =
-  ## Read the game recipe shape, allowing holes in its grid without losing occupied cells.
-  result = CraftRecipe(id: L.textField(idx, "id"), kind: L.textField(idx, "type"),
-    outputCount: L.intField(idx, "output_count").get(0),
-    cookingTicks: L.intField(idx, "cooking_ticks").get(0),
-    ingredientsComplete: L.boolField(idx, "ingredients_complete"),
-    requiresTable: L.boolField(idx, "requires_crafting_table"))
-  if L.getfield(idx, "slots") == TTABLE:
-    let slots = L.absIndex(-1)
-    L.pushnil()
-    while L.next(slots) != 0:
-      if L.kind(-1) == TTABLE: result.slots.add L.readSlot(-1)
-      L.pop()
-  L.pop()
-
 proc luaCraftIngredients(L: PState): cint {.cdecl.} =
   ## Return a grouped read-only ingredient description for the current recipe.
   let grouped = ingredients(L.readRecipe(1), L.toBool(2))
@@ -396,22 +342,6 @@ proc luaPlayerFurnaceProbes(L: PState): cint {.cdecl.} =
   ## Select registry probes without losing a previously accepted prerequisite.
   L.pushRecord(playerFurnaceProbes(L.itemCounts(1), L.toString(2), L.toString(3), L.toString(4)))
   1
-
-proc readRecipeObservation(L: PState, index: cint): RecipeObservation =
-  ## Treat a failed or incomplete recipe lookup as unusable.
-  let row = L.absIndex(index)
-  if L.kind(row) != TTABLE or L.provenFalse(row, "complete") or
-      not L.boolField(row, "remainders_reported"): return
-  result.usable = true
-  if L.getfield(row, "recipes") == TTABLE:
-    let recipes = L.absIndex(-1)
-    var slot = 1
-    while L.geti(recipes, slot) == TTABLE:
-      result.recipes.add L.readRecipe(-1)
-      L.pop()
-      inc slot
-    L.pop()
-  L.pop()
 
 proc luaCraftChain(L: PState): cint {.cdecl.} =
   ## Run the typed planner with observations collected by the yielding adapter.
@@ -963,6 +893,7 @@ proc registerGameSkills*(L: PState) =
   L.register("nativeRequiredFuel", luaRequiredFuel)
   L.register("nativeRemainingHeat", luaRemainingHeat)
   L.register("nativeChooseRecipe", luaChooseRecipe)
+  L.register("nativeBuildingRecipeUnits", luaBuildingRecipeUnits)
   L.register("nativeRecipeCandidates", luaRecipeCandidates)
   L.register("nativeCraftChain", luaCraftChain)
   L.register("nativeStructureGeometry", luaStructureGeometry)

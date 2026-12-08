@@ -305,6 +305,8 @@ do
   assert(nativeMaterialShortfall({held=3},9,12)==0)
   assert(nativeMaterialShortfall({held=3},9,2)==nil)
   assert(nativeMaterialShortfall({held=3},9,nil)==nil)
+  assert(nativeMaterialCraftFloor({held=3,reserved=6},9,2)==8)
+  assert(nativeMaterialCraftFloor({held=3,reserved=6},4,2)==5)
 end
 do
   local bins={spruce_planks={count=2},oak_planks={count=4},oak_log={count=19},cobblestone={count=7},torch={count=2}}
@@ -343,9 +345,21 @@ do
   assert(missing.slabs==3 and missing.reason~='')
   assert(nativeRoadMaterialSurvey(plan,slab,nil,'oak_slab').reason=='road terrain is unavailable')
   assert(nativeRoadMaterialSurvey(plan,slab,{{x=26,y=64,z=0,block='oak_slab'}},'oak_slab').reason=='road terrain is unavailable')
-  local timber=nativeRoadTimber('dark_oak_slab')
+  assert(nativeRoadSlabWork('dark_oak_slab',0)==nil)
+  local work=nativeRoadSlabWork('dark_oak_slab',7)
+  assert(work.item=='dark_oak_slab' and work.count==7)
+  local timber=work.timber
   assert(timber.planks=='dark_oak_planks' and timber.ingredient=='dark_oak_log'
     and timber.field=='slabPlanks' and timber.logField=='slabLogs')
+  local plank={constraint={item='minecraft:dark_oak_planks'},candidates={'minecraft:dark_oak_planks'}}
+  local recipe={id='minecraft:dark_oak_slab',type='minecraft:crafting',
+    ingredients_complete=true,output_count=6,slots={plank,plank,plank}}
+  local recipes={complete=true,remainders_reported=true,recipes={recipe}}
+  assert(nativeBuildingRecipeUnits(recipes,work.item,work.timber.planks,work.count)==6)
+  local units,reason=nativeBuildingRecipeUnits(recipes,work.item,'spruce_planks',work.count)
+  assert(units==nil and reason=='the recipe uses different ingredients')
+  recipes.remainders_reported=false
+  assert(nativeBuildingRecipeUnits(recipes,work.item,work.timber.planks,work.count)==nil)
 end
 do
   local work={recipeQuarry={trip={exhausted=true,returned=true},step={}}}

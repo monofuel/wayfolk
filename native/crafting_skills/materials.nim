@@ -5,13 +5,32 @@ import
   ../crafting_skills,
   ../furnace_skills/[batch, workshop],
   ../mining_skills/ore_kinds,
-  ./request_plan
+  ./[chain_planner, request_plan]
 
 type
   MaterialWork* = object
     item*: string
     count*: int
     smelt*: bool
+
+  MaterialRecipeUnits* = object
+    count*: Option[int]
+    reason*: string
+
+proc materialRecipeUnits*(observed: RecipeObservation; output, ingredient: string; needed: int;
+    registered: bool): MaterialRecipeUnits =
+  ## Count a physical recipe's whole batches without crediting other stock or ingredients.
+  if not observed.usable:
+    return MaterialRecipeUnits(reason: "cannot inspect the building recipe for " & output.itemLabel())
+  let choice = chooseRecipe(observed.recipes, needed, initTable[string, int](), output, "", true, true, registered)
+  if choice.plan.isNone or choice.plan.get().incomplete:
+    return MaterialRecipeUnits(reason: if choice.reason != "": choice.reason else: "cannot plan " & output.itemLabel())
+  var units = 0
+  for missing in choice.plan.get().missing:
+    if not missing.accepted.getOrDefault(ingredient):
+      return MaterialRecipeUnits(reason: "the recipe uses different ingredients")
+    units += missing.count
+  MaterialRecipeUnits(count: some(units))
 
 proc materialProbes*(ordinary: Table[string, int], observed: seq[string], acquire: bool): seq[string] =
   ## Add supported recipe probes without crediting them as carried or stored.

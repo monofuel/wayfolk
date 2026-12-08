@@ -3030,14 +3030,14 @@ local function prepareRoadSlabs(road,needed,save)
   if not supply then return false,why end
   local missing;missing,why=storage.acquireMaterials(supply,needed)
   if missing==nil then return false,why end
-  if missing==0 then return true end
-  local inputs=nativeRoadTimber(road.block)
-  local recipe,plankCount,why=crafting.materialRecipe(road.block,inputs.planks,missing)
+  local work=nativeRoadSlabWork(supply.item,missing)
+  if not work then return true end
+  local recipe,plankCount,why=crafting.materialRecipe(work.item,work.timber.planks,work.count)
   if not recipe then return false,why end
   findCraftingTable()
-  local wood;wood,why=crafting.preparePlanks(road,inputs,plankCount,save)
+  local wood;wood,why=crafting.preparePlanks(road,work.timber,plankCount,save)
   if not wood then return false,why end
-  return crafting.makeMaterials(recipe,road.block,missing,wood,plankCount,0)
+  return crafting.makeMaterials(recipe,work.item,work.count,wood,plankCount,0)
 end
 
 function settlement.buildRoad(destination,repairNetwork)

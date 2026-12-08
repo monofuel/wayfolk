@@ -32,6 +32,11 @@ type
   RoadTimber* = object
     planks*, ingredient*, field*, logField*: string
 
+  RoadSlabWork* = object
+    item*: string
+    count*: int
+    timber*: RoadTimber
+
   RoadStock* = object
     carried*, stored*, reserved*: int
 
@@ -225,8 +230,10 @@ proc roadMaterialApproach*(tiles: openArray[RoadMaterialTile]; route: openArray[
       if route.len > 0: result.middle = some(route[(route.len - 1) div 2])
       return
 
-proc roadTimber*(slab: string): RoadTimber =
-  ## Retain the input receipts for the same chosen road material.
-  let planks = if slab.endsWith("_slab"): slab[0..^6] & "_planks" else: slab
+proc roadSlabWork*(material: string, shortfall: int): Option[RoadSlabWork] =
+  ## Plan only the slabs left after ordinary withdrawal, using this road's retained timber receipts.
+  if shortfall <= 0: return
+  let planks = if material.endsWith("_slab"): material[0..^6] & "_planks" else: material
   let log = if planks.endsWith("_planks"): planks[0..^8] & "_log" else: planks
-  RoadTimber(planks: planks, ingredient: log, field: "slabPlanks", logField: "slabLogs")
+  let timber = RoadTimber(planks: planks, ingredient: log, field: "slabPlanks", logField: "slabLogs")
+  some(RoadSlabWork(item: material, count: shortfall, timber: timber))

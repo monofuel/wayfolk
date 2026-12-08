@@ -59,6 +59,10 @@ proc materialShortfall*(wanted, carried, held: int): Option[int] =
   if held < 0 or carried < held: return none(int)
   some(max(0, wanted - (carried - held)))
 
+proc materialCraftFloor*(supply: MaterialSupply; reserved, otherUse: int): int =
+  ## Leave the retained carried stock and any newly reserved quantity untouched.
+  supply.held + otherUse + max(0, reserved - supply.reserved)
+
 proc stockRestock*(target, stored, available: int): StockRestock =
   ## Fill the observed shortage using ordinary surplus before producing more.
   result.deliver = max(0, target - stored)

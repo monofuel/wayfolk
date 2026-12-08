@@ -42,6 +42,12 @@ proc luaMaterialShortfall(L: PState): cint {.cdecl.} =
   else: L.pushRecord(materialShortfall(L.toInt(2).int, carried.get(), held.get()))
   1
 
+proc luaMaterialCraftFloor(L: PState): cint {.cdecl.} =
+  ## Apply the current reservation to the same retained ordinary supply.
+  let supply = MaterialSupply(held: L.intField(1, "held").get(), reserved: L.intField(1, "reserved").get())
+  L.pushRecord(materialCraftFloor(supply, L.toInt(2).int, L.toInt(3).int))
+  1
+
 proc luaOrdinaryInventory(L: PState): cint {.cdecl.} =
   ## Return the carried quantity by item from the current physical slots.
   let counts = L.readMaterialStacks().ordinaryStockCounts()
@@ -219,6 +225,7 @@ proc registerSupply*(L: PState) =
   L.register("nativeMaterialSlotReady", luaMaterialSlotReady)
   L.register("nativeMaterialSlotCount", luaMaterialSlotCount)
   L.register("nativeMaterialShortfall", luaMaterialShortfall)
+  L.register("nativeMaterialCraftFloor", luaMaterialCraftFloor)
   L.register("nativeOrdinaryInventory", luaOrdinaryInventory)
   L.register("nativePillarMaterial", luaPillarMaterial)
   L.register("nativeStockRestock", luaStockRestock)

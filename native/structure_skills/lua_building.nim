@@ -470,8 +470,9 @@ proc luaRoadMaterialSurvey(L: PState): cint {.cdecl.} =
   L.pushRecord(roadMaterialSurvey(previous, surface, L.toString(4), detailed))
   1
 
-proc luaRoadTimber(L: PState): cint {.cdecl.} =
-  L.pushRecord(roadTimber(L.toString(1)))
+proc luaRoadSlabWork(L: PState): cint {.cdecl.} =
+  ## Plan the retained timber only when verified ordinary slabs fell short.
+  L.pushRecord(roadSlabWork(L.toString(1), L.toInt(2).int))
   1
 
 proc halfStepState(L: PState): RoadHalfStepState =
@@ -685,7 +686,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadMaterialTiles", luaRoadMaterialTiles)
   L.register("nativeRoadMaterialApproach", luaRoadMaterialApproach)
   L.register("nativeRoadMaterialSurvey", luaRoadMaterialSurvey)
-  L.register("nativeRoadTimber", luaRoadTimber)
+  L.register("nativeRoadSlabWork", luaRoadSlabWork)
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)
