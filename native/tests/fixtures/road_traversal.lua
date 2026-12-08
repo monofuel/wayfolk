@@ -197,6 +197,31 @@ do
 end
 
 do
+  local source={x=0,y=64,z=0}
+  local target={x=2,y=64,z=0}
+  local centre={x=0,y=63,z=0,block='oak_slab'}
+  local original={centre,{x=3,y=63,z=0,block='spruce_slab'}}
+  local cells={centre,{x=1,y=63,z=0,block='oak_slab'},
+    {x=0,y=63,z=1,block='oak_slab'},{x=1,y=63,z=1,block='oak_slab'},
+    {x=3,y=63,z=0,block='spruce_slab'},{x=4,y=63,z=0,block='oak_slab'},
+    {x=3,y=63,z=1,block='oak_slab'},{x=4,y=63,z=1,block='oak_slab'}}
+  local bounds={0,62,0,4,66,1}
+  local attempt={target=target,dx=1,dz=1}
+  local best=nativeConsiderWideRoad(bounds,cells,source,attempt,original)
+  assert(best.target.x==2 and best.dx==1 and best.dz==1)
+  assert(nativeConsiderWideRoad(bounds,cells,source,attempt,original,best)==nil)
+  local invalid,blocker=nativeConsiderWideRoad(bounds,cells,source,{target=target,dx=-1,dz=1},original)
+  assert(invalid==nil and blocker:find('-1,1 at ',1,true))
+  local supply={item='oak_slab',reserved=2,held=2}
+  local road={id='unchanged',destination='farm',block='oak_slab',progress=4,retained='0,63,2',slabSupply=supply}
+  assert(nativeApplyWideRoad(road,best,original,{['0,63,0']='oak_slab',['3,63,0']='spruce_slab'}))
+  assert(road.id=='unchanged' and road.destination=='farm' and road.target.x==2)
+  assert(road.widthPlan==2 and road.state=='widening' and road.progress==0 and road.offset.z==1)
+  assert(road.route=='0,63,0,oak_slab;3,63,0,spruce_slab' and road.retained=='0,63,2,oak_slab')
+  assert(road.shoulder:find('1,63,1,oak_slab',1,true) and road.slabSupply==supply)
+end
+
+do
   local node={x=0,y=64,z=0}
   assert(nativeExistingLightPost(node,{{x=1,y=79,z=0},{x=4,y=65,z=1}})==2)
   assert(nativeExistingLightPost(node,{{x=3,y=75,z=0}})==nil)

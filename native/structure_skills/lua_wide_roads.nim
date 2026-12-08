@@ -323,27 +323,44 @@ proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
       double: L.boolField(8, key.cstring) or (hasSteps and L.boolField(steps, key.cstring)))
   L.pushRecord(wideRoadSurface((L.toInt(2).int, L.toInt(3).int), band, blockAt, knownAt))
   1
-proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
-  ## Compare one orientation between observations or cooperative yields.
+proc roadSurvey(L: PState): WideRoadSurvey =
+  ## Decode the observed surface for each column of one widening survey.
   let bounds = L.readBounds(1)
-  var
-    survey = WideRoadSurvey(low: bounds.low, high: bounds.high)
-    row = 1
+  result = WideRoadSurvey(low: bounds.low, high: bounds.high)
+  var row = 1
   while L.geti(2, row) == TTABLE:
     let
       index = L.absIndex(-1)
       (x, y, z) = L.roadPosition(index)
-    survey.surfaces[(x, z)] = RoadTile(x: x, y: y, z: z, `block`: L.textField(index, "block"),
+    result.surfaces[(x, z)] = RoadTile(x: x, y: y, z: z, `block`: L.textField(index, "block"),
       actual: L.textField(index, "actual"), double: L.boolField(index, "double"),
       sharedBottom: L.boolField(index, "sharedBottom"), preferred: L.boolField(index, "preferred"))
     L.pop()
     inc row
   L.pop()
-  let choice = wideRoadChoice(survey, L.roadPosition(3), L.roadPosition(4), L.roadPositions(5),
+
+proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
+  ## Compare one orientation without applying any geometry.
+  let choice = wideRoadChoice(L.roadSurvey(), L.roadPosition(3), L.roadPosition(4), L.roadPositions(5),
     L.toInt(6).int, L.toInt(7).int, L.toBool(8))
   L.pushRecord(choice.plan)
   L.pushstring(choice.blocked)
   2
+
+proc luaConsiderWideRoad(L: PState): cint {.cdecl.} =
+  ## Rank one observed alignment at a time and retain its actual blocker for the original target.
+  let target = L.roadPointField(4, "target").get()
+  let attempt = WideRoadAttempt(target: RoadSurveyPoint(x: target.x, y: target.y, z: target.z),
+    dx: L.intField(4, "dx").get(), dz: L.intField(4, "dz").get(), reroute: L.boolField(4, "reroute"))
+  let choice = wideRoadChoice(L.roadSurvey(), L.roadPosition(3), target, L.roadPositions(5),
+    attempt.dx, attempt.dz, attempt.reroute)
+  let previousCost = if L.kind(6) == TTABLE: L.intField(6, "cost") else: none(int)
+  L.pushRecord(selectedWideRoad(choice, attempt, previousCost))
+  if choice.plan.isNone and not attempt.reroute:
+    let blocked = if choice.blocked == "": "nil" else: choice.blocked
+    L.pushstring($attempt.dx & "," & $attempt.dz & " at " & blocked)
+    return 2
+  1
 
 proc roadKeySet(L: PState, row: cint): HashSet[string] =
   ## Keep exact cell keys from a retained working or shared road.
@@ -352,6 +369,34 @@ proc roadKeySet(L: PState, row: cint): HashSet[string] =
   while L.next(row) != 0:
     if L.toBool(-1): result.incl L.toString(-2)
     L.pop()
+
+proc roadTileField(L: PState, row: cint, name: cstring): seq[SavedRoadTile] =
+  ## Read one selected lane without re-deciding its geometry.
+  discard L.getfield(row, name)
+  result = L.observedRoadTiles(L.gettop())
+  L.pop()
+
+proc luaApplyWideRoad(L: PState): cint {.cdecl.} =
+  ## Update the saved road using the selected lanes and preserve unrelated receipt fields.
+  let point = L.roadPointField(2, "target").get()
+  var retained: seq[SavedRoadTile]
+  try:
+    retained = readRoadTiles([L.textField(1, "retained")], L.optionalTextField(1, "block"))
+  except ValueError as failure:
+    L.pushnil()
+    L.pushstring(failure.msg)
+    return 2
+  let update = wideRoadUpdate(L.roadTileField(2, "route"), L.roadTileField(2, "shoulder"),
+    retained, L.observedRoadTiles(3), L.roadKeySet(4),
+    RoadSurveyPoint(x: point.x, y: point.y, z: point.z),
+    L.intField(2, "dx").get(), L.intField(2, "dz").get())
+  L.pushRecord(update)
+  let fields = L.gettop()
+  L.pushnil()
+  while L.next(fields) != 0:
+    L.setfield(1, L.toString(-2).cstring)
+  L.pushbool(true)
+  1
 
 proc luaLowerRoadCells(L: PState): cint {.cdecl.} =
   ## Read each previously journaled floor cell alongside the current route.
@@ -573,6 +618,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeWideRoadSurface", luaWideRoadSurface)
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
+  L.register("nativeConsiderWideRoad", luaConsiderWideRoad)
+  L.register("nativeApplyWideRoad", luaApplyWideRoad)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)
   L.register("nativeRequestedRoadId", luaRequestedRoadId)
   L.register("nativeSavedRoadPlan", luaSavedRoadPlan)

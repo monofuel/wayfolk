@@ -27,6 +27,7 @@ type
   WideRoadPlan* = object
     route*, shoulder*: seq[RoadTile]
     dx*, dz*, cost*: int
+    target*: Option[RoadSurveyPoint]
 
   WideRoadChoice* = object
     plan*: Option[WideRoadPlan]
@@ -45,6 +46,15 @@ type
     target*: RoadSurveyPoint
     dx*, dz*: int
     reroute*: bool
+
+  WideRoadUpdate* = object
+    route*, shoulder*, retained*, state*: string
+    target*: RoadSurveyPoint
+    offset*: RoadColumnOffset
+    widthPlan*, progress*: int
+
+  RoadColumnOffset* = object
+    x*, z*: int
 
 const
   SurveyMargin = 3
@@ -125,6 +135,25 @@ proc retainRoadSurfaces*(retained, original: openArray[SavedRoadTile];
   for tile in original:
     let key = tile.positionKey()
     if key in observed and key notin centre: result.add tile
+
+proc selectedWideRoad*(choice: WideRoadChoice, attempt: WideRoadAttempt,
+    previousCost: Option[int]): Option[WideRoadPlan] =
+  ## Prefer an earlier equal-cost alignment and bind a winning plan to this exact attempted destination.
+  if choice.plan.isNone: return
+  var candidate = choice.plan.get()
+  if previousCost.isSome and candidate.cost >= previousCost.get(): return
+  candidate.target = some(attempt.target)
+  some(candidate)
+
+proc wideRoadUpdate*(route, shoulder, retained, original: openArray[SavedRoadTile];
+    observed: HashSet[string]; target: RoadSurveyPoint; dx, dz: int): WideRoadUpdate =
+  ## Keep observed original surfaces outside the new centre and write the selected two lanes together.
+  var centre: HashSet[string]
+  for tile in route: centre.incl tile.positionKey()
+  let kept = retainRoadSurfaces(retained, original, centre, observed)
+  WideRoadUpdate(route: writeRoadTiles(route), shoulder: writeRoadTiles(shoulder),
+    retained: writeRoadTiles(kept), target: target, offset: RoadColumnOffset(x: dx, z: dz),
+    widthPlan: 2, state: "widening")
 
 proc position(tile: RoadTile): RouteCell =
   ## Address one physical road surface at its exact elevation.

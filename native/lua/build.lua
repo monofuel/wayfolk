@@ -2164,10 +2164,6 @@ local function recessibleGround(site,x,y,z)
   return nativeRoadRecessibleGround(site.cells,x,y,z)
 end
 
-local function encodeRoadNodes(nodes)
-  return nativeRoadEncoding(nodes)
-end
-
 function settlement.planWideRoad(road)
   if road.widthPlan==2 or road.width==2 then return true end
   local original=decodeRoadNodes(road.route,road.block)
@@ -2241,13 +2237,9 @@ function settlement.planWideRoad(road)
   local best
   local originalBlockers={}
   local function compare(attempt)
-    local target,dx,dz,reroute=attempt.target,attempt.dx,attempt.dz,attempt.reroute
-    local plan,blocked=nativeWideRoadChoice(bounds,surfaces,road.source,target,original,dx,dz,reroute)
-    if not plan then
-      if not reroute then originalBlockers[#originalBlockers+1]=dx..","..dz.." at "..(blocked~="" and blocked or "nil") end
-    elseif not best or plan.cost<best.cost then
-      plan.target=target;best=plan
-    end
+    local preferred,blocked=nativeConsiderWideRoad(bounds,surfaces,road.source,attempt,original,best)
+    if preferred then best=preferred end
+    if blocked then originalBlockers[#originalBlockers+1]=blocked end
     coroutine.yield()
   end
   for _,attempt in ipairs(nativeWideRoadAttempts({road.target},false)) do compare(attempt) end
@@ -2258,10 +2250,8 @@ function settlement.planWideRoad(road)
     log("road widening blocked: "..road.id.."; "..table.concat(originalBlockers,"; "))
     return false,"no supported two-wide corridor preserves buildings and farmland"
   end
-  road.retained=nativeRetainRoadSurfaces(road.retained,road.block,original,best.route,existing)
-  road.route,road.shoulder=encodeRoadNodes(best.route),encodeRoadNodes(best.shoulder)
-  road.target,road.offset,road.widthPlan=best.target,{x=best.dx,z=best.dz},2
-  road.state,road.progress="widening",0
+  local applied,why=nativeApplyWideRoad(road,best,original,existing)
+  if not applied then return false,why end
   saveRoad(road)
   jobs.checkpoint({phase="planning wider road",road=road.id})
   return true
