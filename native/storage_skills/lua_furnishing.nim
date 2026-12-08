@@ -12,7 +12,8 @@ proc receipt(L: PState, row: cint): Option[FurnishStock] =
   if L.kind(row) != TTABLE: return
   some(FurnishStock(key: L.textField(row, "key"), item: L.textField(row, "item"),
     sig: L.textField(row, "sig"), all: L.requiredInt(row, "all").int,
-    plain: L.requiredInt(row, "plain").int, left: L.requiredInt(row, "left").int))
+    plain: L.requiredInt(row, "plain").int, left: L.requiredInt(row, "left").int,
+    ordinaryHeld: L.intField(row, "ordinaryHeld"), reserve: L.intField(row, "reserve")))
 
 proc readMarks(L: PState, rows: cint, item: string): seq[FixtureMark] =
   ## Read only currently actionable output and ordinary placement commitments.
@@ -69,13 +70,54 @@ proc luaFurnishPlan(L: PState): cint {.cdecl.} =
   1
 
 proc luaFurnishTarget(L: PState): cint {.cdecl.} =
+  ## Keep the earlier target calculation available to mounted Lua callers.
   let stock = FixtureStock(total: L.toInt(2).int, ordinary: L.toInt(6).int)
   let budget = furnishTarget(L.toInt(1).int, stock, L.toInt(3).int, L.toInt(4).int, L.toInt(5).int)
   L.pushinteger(budget.target)
   L.pushinteger(budget.held)
   2
 
+proc luaSettleFurnishStock(L: PState): cint {.cdecl.} =
+  ## Update only the balance fields and leave other saved receipt fields in place.
+  let stock = FixtureStock(ordinary: L.toInt(3).int, total: L.toInt(4).int)
+  let settled = settleFurnishStock(L.receipt(1), L.receipt(2), stock, L.toInt(5).int,
+    L.toInt(6).int, L.toInt(7).int, L.toInt(8).int, L.toInt(9).int)
+  if settled.problem != "":
+    L.pushnil()
+    L.pushstring(settled.problem)
+    return 2
+  L.pushinteger(settled.held)
+  L.setfield(1, "ordinaryHeld")
+  L.pushinteger(L.toInt(10))
+  L.setfield(1, "reserve")
+  L.pushinteger(settled.target)
+  1
+
+proc luaFinishFurnishStock(L: PState): cint {.cdecl.} =
+  ## Match the owner of a zero-demand fixture receipt.
+  L.pushbool(finishFurnishStock(L.receipt(1), L.toString(2), L.toString(3)))
+  1
+
+proc luaFurnishPlacementFloor(L: PState): cint {.cdecl.} =
+  ## Refuse a different receipt before the final ordinary placement.
+  L.pushRecord(furnishPlacementFloor(L.receipt(1), L.receipt(2),
+    L.toString(3), L.toString(4), L.toInt(5).int))
+  1
+
+proc luaFurnishPlacementLeft(L: PState): cint {.cdecl.} =
+  ## Update the actual current receipt without re-encoding its other fields.
+  let left = furnishPlacementLeft(L.receipt(1), L.receipt(2), L.toString(3), L.toString(4))
+  if left.isSome:
+    L.pushinteger(left.get())
+    L.setfield(1, "left")
+  L.pushRecord(left)
+  1
+
 proc registerFurnishing*(L: PState) =
   L.register("nativeFixtureStock", luaFixtureStock)
   L.register("nativeFurnishPlan", luaFurnishPlan)
   L.register("nativeFurnishTarget", luaFurnishTarget)
+  L.register("nativeSettleFurnishStock", luaSettleFurnishStock)
+  L.register("nativeFinishFurnishStock", luaFinishFurnishStock)
+  L.register("nativeFurnishPlacementFloor", luaFurnishPlacementFloor)
+  L.register("nativeFurnishPlacementLeft", luaFurnishPlacementLeft)

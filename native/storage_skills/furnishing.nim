@@ -15,11 +15,16 @@ type
   FurnishStock* = object
     key*, item*, sig*: string
     all*, plain*, left*: int
+    ordinaryHeld*, reserve*: Option[int]
 
   FurnishPlan* = object
     receipt*: FurnishStock
     changed*: bool
     enough*, held*, missingReserve*, floor*, ordinaryFloor*: int
+
+  FurnishSettlement* = object
+    target*, held*: int
+    problem*: string
 
 proc fixtureStock*(inventory: openArray[ObservedTool], item: string): Option[FixtureStock] =
   ## Count both the ordinary copies and all copies needed by older receipts.
@@ -63,3 +68,31 @@ proc furnishTarget*(want: int, stock: FixtureStock, usable, moved, uncovered: in
   ## Cover the true deficit after ordinary withdrawals and unresolved holds.
   let spendable = max(0, usable + moved - uncovered)
   (want + stock.total - spendable, max(0, stock.ordinary - spendable))
+
+proc settleFurnishStock*(current, expected: Option[FurnishStock], stock: FixtureStock;
+    before, want, usable, moved, uncovered: int): FurnishSettlement =
+  ## Only a fresh ordinary count and the same outstanding batch settle a withdrawal.
+  if current.isNone or current != expected:
+    return FurnishSettlement(problem: "the furnishing material checkpoint changed")
+  if stock.ordinary < before + moved:
+    return FurnishSettlement(problem: "stored " & current.get().item & " changed during withdrawal; preserving custom items")
+  (result.target, result.held) = furnishTarget(want, stock, usable, moved, uncovered)
+
+proc finishFurnishStock*(current: Option[FurnishStock], key, item: string): bool =
+  ## A zero-demand observation can release only the same fixture batch.
+  current.isSome and current.get().key == key and current.get().item == item
+
+proc furnishPlacementFloor*(current, expected: Option[FurnishStock]; key, item: string;
+    reserved: int): Option[int] =
+  ## Keep the original reservation through approach, aim and slot retries.
+  if current != expected: return
+  if current.isNone: return some(reserved)
+  let batch = current.get()
+  if batch.key != key or batch.item != item: return
+  if batch.ordinaryHeld.isNone: return some(reserved)
+  some(batch.ordinaryHeld.get() + max(0, reserved - batch.reserve.get(0)))
+
+proc furnishPlacementLeft*(current, expected: Option[FurnishStock]; key, item: string): Option[int] =
+  ## Retire a single fixture only after its actual placement was acknowledged.
+  if current == expected and finishFurnishStock(current, key, item) and current.get().left > 0:
+    result = some(current.get().left - 1)

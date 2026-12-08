@@ -186,7 +186,9 @@ end
 function ordinaryPlacementOptions(item,held,options)
   options.perform=function(selected,replaces,x,y,z)
     -- Request custody can change while this actor approaches and aims.
-    local floor=type(held)=="function" and held() or held
+    local floor,reason=held,nil
+    if type(held)=="function" then floor,reason=held() end
+    if floor==nil then return false,reason end
     return interactBlock("placeOrdinaryBlock",x,y,z,
       {placement={item=item,slot=selected,held=floor,replaces=replaces}})
   end
@@ -1751,7 +1753,7 @@ function settlement.furnish(entry)
       ok, reason = enterBuilding(entry)
       if not ok then return false, reason end
       local site = Site.new()
-      if not scanSite(site, plan) or not storage.placeFixture(site,cell) then
+      if not scanSite(site, plan) or not storage.placeFixture(site,cell,entry.id) then
         return false, "cannot place " .. cell.item .. " in " .. entry.purpose
       end
       seen, reason = inspectBlock(cell.x, cell.y, cell.z)
@@ -4144,7 +4146,7 @@ function settlement.maintain(id)
             ok, reason = false, "cannot replace " .. cell.item .. " in " .. entry.purpose
           elseif humanEdits()[cellKey(cell)] then
             preserved = true
-          elseif not storage.placeFixture(site, cell) then
+          elseif not storage.placeFixture(site, cell,storage.fixtureRepairKey(cell)) then
             ok, reason = false, "cannot replace " .. cell.item .. " in " .. entry.purpose
           end
         end

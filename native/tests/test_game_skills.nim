@@ -752,6 +752,26 @@ do
   assert(not resumed.changed and resumed.receipt.plain==2 and resumed.enough==1)
   local target,held=nativeFurnishTarget(1,4,resumed.enough,0,0,3)
   assert(target==4 and held==2)
+  local receipt={}
+  for key,value in pairs(resumed.receipt) do receipt[key]=value end
+  receipt.extension='preserve'
+  assert(not nativeSettleFurnishStock(receipt,resumed.receipt,2,4,2,1,0,1,0,1))
+  assert(not receipt.ordinaryHeld and receipt.extension=='preserve')
+  assert(not nativeFinishFurnishStock(receipt,'room','torch'))
+  assert(nativeFurnishPlacementFloor(receipt,resumed.receipt,'room','chest',3)==3)
+  assert(nativeSettleFurnishStock(receipt,resumed.receipt,3,4,2,1,0,1,0,1)==4)
+  assert(receipt.ordinaryHeld==2 and receipt.reserve==1 and receipt.extension=='preserve')
+  local expected={}
+  for key,value in pairs(receipt) do expected[key]=value end
+  assert(nativeFurnishPlacementFloor(receipt,expected,'room','chest',3)==4)
+  receipt.key='other'
+  assert(not nativeFurnishPlacementFloor(receipt,expected,'room','chest',3))
+  assert(not nativeFurnishPlacementLeft(receipt,expected,'room','chest') and receipt.left==1)
+  receipt.key='room'
+  assert(not nativeFurnishPlacementLeft(receipt,expected,'room','torch') and receipt.left==1)
+  assert(nativeFurnishPlacementLeft(receipt,expected,'room','chest')==0)
+  assert(receipt.left==0 and receipt.extension=='preserve')
+  assert(not nativeFurnishPlacementLeft(receipt,expected,'room','chest'))
   assert(nativeFreeInventorySlots({{slot=0},{slot=0},{slot=9},{slot=40}})==34)
   assert(nativeFreeInventorySlots({{item='oak_log'}})==nil)
 end

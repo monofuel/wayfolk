@@ -2326,7 +2326,7 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
   local want=remaining[item] or 0
   local s=memory.get("furnish_stock")
   if want<=0 then
-    if s and s.key==key then memory.set("furnish_stock",nil) end
+    if nativeFinishFurnishStock(s,key,item) then memory.set("furnish_stock",nil) end
     return true
   end
   local seen,reason,plain,all=storage.fixtureInventory(item)
@@ -2361,19 +2361,14 @@ function storage.fixtures(remaining,key,item,ownedExpansion)
     hold=uncovered
   end
   local before=plain
+  if moved>0 then waitTicks(2) end
   seen,reason,plain,all=storage.fixtureInventory(item)
   if not seen then return false,reason end
-  if plain<before+moved then return false,"stored "..item.." changed during withdrawal; preserving custom items" end
-  if moved>0 then waitTicks(2) end
-  -- Reservations the storage scan could not cover remain on carried copies.
-  local kept
-  remaining[item],kept=nativeFurnishTarget(want,all,usable,moved,hold,plain)
   local receipt=memory.get("furnish_stock")
-  if not receipt or receipt.key~=key or receipt.sig~=plan.receipt.sig then
-    return false,"the furnishing material checkpoint changed"
-  end
-  receipt.ordinaryHeld,receipt.reserve=kept,reserved
+  local target,why=nativeSettleFurnishStock(receipt,plan.receipt,plain,all,before,want,usable,moved,hold,reserved)
+  if not target then return false,why end
   memory.set("furnish_stock",receipt)
+  remaining[item]=target
   log("furnishing reuses "..moved.." stored "..item.."; reserved "..reserved..", held "..plan.held..
     ", receipt floor "..plan.floor.."/plain "..plan.ordinaryFloor.." from "..plan.receipt.all.."/"..plan.receipt.plain..
     ", kept carried "..(remaining[item]-want))
@@ -2434,28 +2429,34 @@ end
 
 -- Yielding: places an ordinary fixture from its exact carried slot.
 -- A placed chest retires one chest of the current `furnish_stock` batch.
-function storage.placeFixture(site,cell)
+function storage.placeFixture(site,cell,key)
   local pattern="^"..cell.item.."$"
   if cell.item~="chest" and cell.item~="crafting_table" and cell.item~="furnace" and cell.item~="torch" then
     return placeFurniture(site,cell.x,cell.y,cell.z,pattern)
   end
+  local expected=cell.item=="chest" and memory.get("furnish_stock") or nil
   local function held()
     if cell.item=="torch" then return storage.lightingReserve() end
     if cell.item~="chest" then return storage.workshopReserve(cell.item) end
-    local current=storage.reserved(cell.item)
     local receipt=memory.get("furnish_stock")
-    if not receipt or receipt.ordinaryHeld==nil then return current end
-    return receipt.ordinaryHeld+math.max(0,current-(receipt.reserve or 0))
+    return nativeFurnishPlacementFloor(receipt,expected,key,cell.item,storage.reserved(cell.item)),
+      "the furnishing material checkpoint changed"
   end
   local options=ordinaryFixtureOptions(cell.item,held)
   if not options then return false end
-  local placed=placeFurniture(site,cell.x,cell.y,cell.z,pattern,nil,nil,options)
-  local s=memory.get("furnish_stock")
-  if placed and cell.item=="chest" and s then
-    s.left=s.left-1
-    memory.set("furnish_stock",s.left>0 and s or nil)
+  if cell.item=="chest" and expected then
+    local perform=options.perform
+    options.perform=function(...)
+      local placed,reason=perform(...)
+      if placed then
+        local receipt=memory.get("furnish_stock")
+        local left=nativeFurnishPlacementLeft(receipt,expected,key,cell.item)
+        if left then memory.set("furnish_stock",left>0 and receipt or nil) end
+      end
+      return placed,reason
+    end
   end
-  return placed
+  return placeFurniture(site,cell.x,cell.y,cell.z,pattern,nil,nil,options)
 end
 
 function storage.materialReserve(item,spendWorking)
@@ -2482,10 +2483,14 @@ end
 -- Yielding: materials for repairing one building furniture cell with `make`
 -- (the builder's absolute-count crafter). A chest uses the same receipt-safe
 -- stock reuse as furnishing, so only the plain, unreserved deficit is crafted.
+function storage.fixtureRepairKey(cell)
+  return "repair "..cell.x..","..cell.y..","..cell.z
+end
+
 function storage.fixtureMaterials(cell,plan,make)
   local need={[cell.item]=1}
   if cell.item=="chest" then
-    local ok,why=storage.fixtures(need,"repair "..cell.x..","..cell.y..","..cell.z)
+    local ok,why=storage.fixtures(need,storage.fixtureRepairKey(cell))
     if not ok then return false,why end
   end
   return make(cell,plan,need[cell.item])
