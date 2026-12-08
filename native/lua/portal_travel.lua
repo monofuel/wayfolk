@@ -84,33 +84,34 @@ local function observedPortal(point)
   return nativeExactObservedPortal(point,site.cells)
 end
 local function portalStanding(f)
-  local site=Site.new()
-  if not site:scan(f.x-2,f.y-2,f.z-2,f.x+3,f.y+2,f.z+3) then return false,'the portal exit terrain is unavailable' end
-  local deadline=tick+600
-  for _,p in ipairs(nativePortalExits(f,site.bounds,site.cells)) do
-    if tick>=deadline then return false,'the supported portal exit time expired' end
-    local reached=goTo(p.x+.5,p.z+.5,.15,deadline-tick,nil,p.y)
-    if reached and nativePortalReached(me,{x=p.x+.5,y=p.y,z=p.z+.5},.2,.2) and
-        blocks.name(0,0,0)~='nether_portal' then return true end
+  local b,site=nativePortalExitBounds(f),Site.new()
+  if not site:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) then return false,'the portal exit terrain is unavailable' end
+  local exits=nativePortalExits(f,site.bounds,site.cells)
+  local step=nativeNextPortalExit(exits,nil,tick)
+  while step.target do
+    local p=step.target
+    local walked=goTo(p.x,p.z,.15,step.walkTicks,nil,p.y)
+    if nativePortalExitReached(walked,me,p,walked and blocks.name(0,0,0)) then return true end
+    step=nativeNextPortalExit(exits,step,tick)
   end
-  return false,'no observed supported exit from the portal was actually reached'
+  return false,step.reason
 end
 local function tripCross(f,from,to)
   local dim,why=tripDimension()
-  local observed=nativePortalDimensionRead(dim,from,to)
-  if observed=='portalDestination' then return true,nil,dim end
-  if observed=='unexpectedDimension' then return false,why or 'the trip dimension is not the expected portal side' end
-  local ok;ok,why=goalSkills.enterPortal(f,from,tick+600)
-  if not ok then return false,why end
-  for _=1,120 do
-    dim,why=tripDimension()
-    local observed=nativePortalDimensionRead(dim,from,to)
-    if observed=='portalDestination' then return true,nil,dim end
-    if observed=='unexpectedDimension' then return false,why or 'the portal led to an unexpected dimension' end
-    jobs.checkpoint({phase='waiting for the actual portal dimension transition'})
-    coroutine.yield()
+  local step=nativeBeginPortalCrossing(dim,from,to,why,tick)
+  if step.action=='approach' then
+    local ok;ok,why=goalSkills.enterPortal(f,from,step.deadline)
+    if not ok then return false,why end
+    while step.remaining do
+      dim,why=tripDimension()
+      step=nativeObservePortalCrossing(step.remaining,dim,from,to,why)
+      if step.action=='waiting' then
+        jobs.checkpoint({phase='waiting for the actual portal dimension transition'})
+        coroutine.yield()
+      end
+    end
   end
-  return false,'no natural portal dimension transition was observed'
+  return step.action=='arrived',step.reason,step.dimension
 end
 function goalSkills.portalTripPending()
   return nativePortalTripPending(memory.get('requests') or {})

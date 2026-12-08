@@ -49,6 +49,12 @@ type
     accepted*: bool
     reason*: string
 
+  PortalExitStep* = object
+    index*: int
+    deadline*, walkTicks*: float64
+    target*: Option[PortalPose]
+    reason*: string
+
 const
   ContactTolerance* = 0.2
   ApproachHorizontal = 6.0
@@ -56,6 +62,7 @@ const
   ApproachLegTicks = 180.0
   DimensionReadTicks = 5.0
   ApproachExpired = "the portal approach time expired"
+  ExitWalkTicks = 600.0
 
 proc validPortalContact*(frame: Option[PortalFrame], dimension: string, deadline: Option[float64], tick: float64): bool =
   ## A crossing starts with a real frame axis, a current dimension and time to make contact.
@@ -81,6 +88,30 @@ proc portalApproach*(frame: PortalFrame, actor: PortalPose): Option[PortalFootpr
   some(PortalFootprint(x0: frame.x - 3, y0: frame.y - 2, z0: frame.z - 3,
     x1: frame.x + (if frame.axis == "x": 4 else: 3),
     y1: frame.y + 4, z1: frame.z + (if frame.axis == "z": 4 else: 3)))
+
+proc portalExitBounds*(frame: PortalFrame): PortalFootprint =
+  ## Survey the same supported exit volume around the observed aperture.
+  PortalFootprint(x0: frame.x - 2, y0: frame.y - 2, z0: frame.z - 2,
+    x1: frame.x + 3, y1: frame.y + 2, z1: frame.z + 3)
+
+proc nextPortalExit*(candidate: Option[PortalPoint]; index: int; previousDeadline: Option[float64];
+    tick: float64): PortalExitStep =
+  ## Try the next ordered supported cell within the one shared exit budget.
+  result.deadline = previousDeadline.get(tick + ExitWalkTicks)
+  result.index = index
+  if candidate.isNone:
+    result.reason = "no observed supported exit from the portal was actually reached"
+  elif tick >= result.deadline:
+    result.reason = "the supported portal exit time expired"
+  else:
+    let cell = candidate.get()
+    result.target = some(PortalPose(x: cell.x.float64 + 0.5, y: cell.y.float64, z: cell.z.float64 + 0.5))
+    result.walkTicks = result.deadline - tick
+
+proc portalExitReached*(walked, grounded: bool; actor, expected: PortalPose; feet: string): bool =
+  ## Confirm actual grounded footing outside the membrane at this same candidate.
+  walked and portalReached(actor, expected, grounded, ContactTolerance, ContactTolerance) and
+    portalReturnStep(feet) == continueHome
 
 proc portalPathLegs*(frame: PortalFrame, path: openArray[PortalPose],
     observed: Table[TerrainCell, string]): seq[PortalLeg] =

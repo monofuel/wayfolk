@@ -7,6 +7,9 @@ import
 const
   Overworld* = "minecraft:overworld"
   Nether* = "minecraft:the_nether"
+  CrossingApproachTicks = 600.0
+  CrossingObservations = 120
+  CrossingExhausted = "no natural portal dimension transition was observed"
 
 type
   PortalTransition* = object
@@ -37,6 +40,18 @@ type
 
   PortalDimensionRead* = enum portalOrigin, portalDestination, unexpectedDimension
 
+  PortalCrossAction* = enum
+    pcApproachFrame = "approach"
+    pcWaitForCrossing = "waiting"
+    pcCrossed = "arrived"
+    pcCrossBlocked = "blocked"
+
+  PortalCrossStep* = object
+    action*: PortalCrossAction
+    dimension*, reason*: Option[string]
+    deadline*: Option[float64]
+    remaining*: Option[int]
+
   PortalReturnStep* = enum returnPositionUnknown, leaveReturnPortal, continueHome
 
 proc portalReturnStep*(feet: string): PortalReturnStep =
@@ -51,6 +66,35 @@ proc portalDimensionRead*(current, origin, destination: string): PortalDimension
   if current == destination: portalDestination
   elif current == origin: portalOrigin
   else: unexpectedDimension
+
+proc beginPortalCrossing*(current, origin, destination: string; failure: Option[string];
+    tick: float64): PortalCrossStep =
+  ## Accept an already-observed destination or approach from the exact origin.
+  case portalDimensionRead(current, origin, destination)
+  of portalDestination:
+    PortalCrossStep(action: pcCrossed, dimension: some(current))
+  of portalOrigin:
+    PortalCrossStep(action: pcApproachFrame, deadline: some(tick + CrossingApproachTicks),
+      remaining: some(CrossingObservations))
+  of unexpectedDimension:
+    PortalCrossStep(action: pcCrossBlocked, reason: some(failure.get("the trip dimension is not the expected portal side")))
+
+proc observePortalCrossing*(remaining: int; current, origin, destination: string;
+    failure: Option[string]): PortalCrossStep =
+  ## Decide from one actual post-contact observation and retain the exact read allowance.
+  if remaining <= 0:
+    return PortalCrossStep(action: pcCrossBlocked, reason: some(CrossingExhausted))
+  case portalDimensionRead(current, origin, destination)
+  of portalDestination:
+    PortalCrossStep(action: pcCrossed, dimension: some(current))
+  of portalOrigin:
+    if remaining > 1:
+      PortalCrossStep(action: pcWaitForCrossing, remaining: some(remaining - 1))
+    else:
+      # The final origin observation still checkpoints and yields before reporting exhaustion.
+      PortalCrossStep(action: pcWaitForCrossing, reason: some(CrossingExhausted))
+  of unexpectedDimension:
+    PortalCrossStep(action: pcCrossBlocked, reason: some(failure.get("the portal led to an unexpected dimension")))
 
 proc reusablePortalEntry*(frame: PortalFrame, actor: PortalPose, completed, lit: bool,
     requested: Option[PortalPose] = none(PortalPose)): bool =

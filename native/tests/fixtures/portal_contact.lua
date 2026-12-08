@@ -70,3 +70,52 @@ do
   assert(not nativeNextPortalPathStep({}, {deadline=400},105).accepted)
   assert(nativeNextPortalPathStep({legs[1],legs[2]},cursor,400).accepted)
 end
+
+do
+  local over,nether='minecraft:overworld','minecraft:the_nether'
+  local step=nativeBeginPortalCrossing(nether,over,nether,nil,100)
+  assert(step.action=='arrived' and step.dimension==nether and not step.deadline and not step.remaining)
+  step=nativeBeginPortalCrossing(nil,over,nether,'dimension query failed',100)
+  assert(step.action=='blocked' and step.reason=='dimension query failed')
+  step=nativeBeginPortalCrossing(over,over,nether,nil,100)
+  assert(step.action=='approach' and step.deadline==700 and step.remaining==120)
+  for attempt=1,120 do
+    assert(step.remaining==121-attempt)
+    step=nativeObservePortalCrossing(step.remaining,over,over,nether)
+    assert(step.action=='waiting')
+  end
+  assert(not step.remaining and step.reason=='no natural portal dimension transition was observed')
+  assert(nativeObservePortalCrossing(0,nether,over,nether).action=='blocked')
+  step=nativeObservePortalCrossing(1,over,nether,over)
+  assert(step.action=='arrived' and step.dimension==over and not step.remaining)
+  step=nativeObservePortalCrossing(1,'minecraft:the_end',nether,over)
+  assert(step.action=='blocked' and step.reason=='the portal led to an unexpected dimension' and not step.remaining)
+end
+
+do
+  local frame={x=8,y=64,z=2,axis='x'}
+  local b=nativePortalExitBounds(frame)
+  assert(b.x0==6 and b.y0==62 and b.z0==0 and b.x1==11 and b.y1==66 and b.z1==5)
+  local exits=nativePortalExits(frame,{b.x0,b.y0,b.z0,b.x1,b.y1,b.z1},{
+    ['8,63,1']='stone',['8,62,3']='dirt'
+  })
+  assert(#exits==2)
+  local first=nativeNextPortalExit(exits,nil,100)
+  assert(first.index==1 and first.deadline==700 and first.walkTicks==600)
+  assert(first.target.x==8.5 and first.target.y==64 and first.target.z==1.5)
+  local second=nativeNextPortalExit(exits,first,165)
+  local target=second.target
+  assert(second.index==2 and second.deadline==700 and second.walkTicks==535)
+  assert(target.x==8.5 and target.y==63 and target.z==3.5)
+  local arrived={x=target.x,y=target.y,z=target.z,onGround=true}
+  assert(nativePortalExitReached(true,arrived,target,'air'))
+  assert(not nativePortalExitReached(false,arrived,target,'air'))
+  assert(not nativePortalExitReached(true,arrived,target,'nether_portal'))
+  assert(not nativePortalExitReached(true,arrived,target,nil))
+  assert(not nativePortalExitReached(true,arrived,target,''))
+  assert(not nativePortalExitReached(true,arrived,first.target,'air'))
+  arrived.onGround=false
+  assert(not nativePortalExitReached(true,arrived,target,'air'))
+  assert(nativeNextPortalExit(exits,first,700).reason=='the supported portal exit time expired')
+  assert(nativeNextPortalExit(exits,second,700).reason=='no observed supported exit from the portal was actually reached')
+end

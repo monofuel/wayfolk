@@ -48,6 +48,18 @@ proc luaPortalDimensionRead(L: PState): cint {.cdecl.} =
   L.pushRecord(portalDimensionRead(L.toString(1), L.toString(2), L.toString(3)))
   1
 
+proc luaBeginPortalCrossing(L: PState): cint {.cdecl.} =
+  ## Admit contact only from the observed origin and retain the crossing allowance.
+  let failure = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  L.pushRecord(beginPortalCrossing(L.toString(1), L.toString(2), L.toString(3), failure, L.toNumber(5)))
+  1
+
+proc luaObservePortalCrossing(L: PState): cint {.cdecl.} =
+  ## Consume one actual dimension read after contact and report the next action.
+  let failure = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  L.pushRecord(observePortalCrossing(L.toInt(1).int, L.toString(2), L.toString(3), L.toString(4), failure))
+  1
+
 proc luaReusablePortalEntry(L: PState): cint {.cdecl.} =
   let completed = L.textField(1, "kind") == "portal" and L.textField(1, "status") == "done"
   var requested: Option[PortalPose]
@@ -297,6 +309,31 @@ proc luaPortalExits(L: PState): cint {.cdecl.} =
   L.pushRecord(portalExits(L.readFrame(1), L.readBox(2, 3)))
   1
 
+proc luaPortalExitBounds(L: PState): cint {.cdecl.} =
+  ## Keep the exit survey tied to the original observed aperture.
+  L.pushRecord(portalExitBounds(L.readFrame(1)))
+  1
+
+proc luaNextPortalExit(L: PState): cint {.cdecl.} =
+  ## Advance only to the next supported cell in the original survey.
+  let
+    prior = L.kind(2) == TTABLE
+    index = if prior: L.intField(2, "index").get() + 1 else: 1
+    deadline = if prior: some(L.numberField(2, "deadline")) else: none(float64)
+    candidate = if L.geti(1, index) == TTABLE:
+      let (x, y, z) = L.portalCell(-1)
+      some(PortalPoint(x: x, y: y, z: z))
+    else: none(PortalPoint)
+  L.pop()
+  L.pushRecord(nextPortalExit(candidate, index, deadline, L.toNumber(3)))
+  1
+
+proc luaPortalExitReached(L: PState): cint {.cdecl.} =
+  ## Verify the actor's current footing after the physical walk.
+  L.pushbool(portalExitReached(L.toBool(1), L.boolField(2, "onGround"),
+    L.portalPose(2), L.portalPose(3), L.toString(4)))
+  1
+
 proc luaPortalTripAdvance(L: PState): cint {.cdecl.} =
   ## Check the phase using the observed crossing or supported exit result.
   let remaining = if L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
@@ -445,6 +482,8 @@ proc registerPortals*(L: PState) =
   L.register("nativePortalContactShifted", luaPortalContactShifted)
   L.register("nativeObservedPortalContact", luaObservedPortalContact)
   L.register("nativePortalDimensionRead", luaPortalDimensionRead)
+  L.register("nativeBeginPortalCrossing", luaBeginPortalCrossing)
+  L.register("nativeObservePortalCrossing", luaObservePortalCrossing)
   L.register("nativeReusablePortalEntry", luaReusablePortalEntry)
   ## Expose portal decisions without performing movement or world mutations.
   L.register("nativePortalCover", luaPortalCover)
@@ -468,6 +507,9 @@ proc registerPortals*(L: PState) =
   L.register("nativeExactObservedPortal", luaExactObservedPortal)
   L.register("nativeArrivalPortal", luaArrivalPortal)
   L.register("nativePortalExits", luaPortalExits)
+  L.register("nativePortalExitBounds", luaPortalExitBounds)
+  L.register("nativeNextPortalExit", luaNextPortalExit)
+  L.register("nativePortalExitReached", luaPortalExitReached)
   L.register("nativePortalTripAdvance", luaPortalTripAdvance)
   L.register("nativePortalTripWork", luaPortalTripWork)
   L.register("nativePortalReturnStep", luaPortalReturnStep)
