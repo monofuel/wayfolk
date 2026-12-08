@@ -73,6 +73,17 @@ do
   local kept={['-1,63,4']=true}
   local cells=nativeLowerRoadCells(nodes,nil,64)
   local allowed=nativeRoadGradeChecks(cells,shared,steps,nil,64)
+  local neighbor={id='neighbor',block='oak_slab',route='1,63,2,oak_slab',steps={['1,63,2']=true}}
+  assert(nativeRoadGradeNeighbor(neighbor,'neighbor')==nil)
+  local tiles,owner=nativeRoadGradeNeighbor(neighbor,'workshop')
+  assert(owner=='neighbor' and #tiles==1 and tiles[1].y==63 and tiles[1].double)
+  local sharedStep={cell=tiles[1],canObserve=true}
+  local cell,approach=nativeRoadGradeObservation(sharedStep,{x=-20,y=64,z=2})
+  assert(cell.x==1 and cell.y==63 and cell.z==2 and approach)
+  cell,approach=nativeRoadGradeObservation(sharedStep,{x=-19,y=64,z=2})
+  assert(cell.y==63 and not approach)
+  sharedStep.canObserve=false
+  assert(nativeRoadGradeObservation(sharedStep,{x=0,y=64,z=2})==nil)
   assert(#allowed==1 and allowed[1].owner=='mill' and allowed[1].canObserve)
   assert(not nativeRoadGradeChecks(cells,shared,steps,kept,64)[1].canObserve)
   assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=false})=='')

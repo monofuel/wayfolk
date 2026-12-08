@@ -3,6 +3,8 @@
 import
   std/options,
   ../[lua53, lua_fields, lua_values],
+  ../observations/queries,
+  ../terrain_skills,
   ./[lua_road_records, road_grade, road_materials, road_records]
 
 proc roadFloorMatches(L: PState; road, edit: cint; kind: RoadFloorEditKind; material: string): bool =
@@ -266,6 +268,32 @@ proc luaStageRoadSpur(L: PState): cint {.cdecl.} =
   L.pushbool(active)
   1
 
+proc luaRoadGradeNeighbor(L: PState): cint {.cdecl.} =
+  ## Decode one other lane at a time so the actor keeps its original per-road yields.
+  let owner = L.textField(1, "id")
+  if owner == L.toString(2):
+    L.pushnil()
+    return 1
+  try:
+    L.pushRecord(L.recordedRoad(1))
+  except ValueError as failure:
+    L.pushnil()
+    L.pushstring(failure.msg)
+    return 2
+  L.pushstring(owner)
+  2
+
+proc luaRoadGradeObservation(L: PState): cint {.cdecl.} =
+  ## Give the actor an exact retained step to inspect only when that shared cell can be verified.
+  if not L.boolField(1, "canObserve") or L.getfield(1, "cell") != TTABLE:
+    L.pushnil()
+    return 1
+  let cell = L.roadPosition(L.gettop())
+  let actor = Feet(x: L.numberField(2, "x"), y: L.numberField(2, "y"), z: L.numberField(2, "z"))
+  L.pushRecord(BlockPosition(x: cell.x, y: cell.y, z: cell.z))
+  L.pushbool(needsRoadStepApproach(cell, actor))
+  2
+
 proc registerRoadRestoration*(L: PState) =
   ## Bind the same saved floor and grade operations used by the road executor.
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
@@ -282,3 +310,5 @@ proc registerRoadRestoration*(L: PState) =
   L.register("nativeRoadGradeFloor", luaRoadGradeFloor)
   L.register("nativeStageRoadGrade", luaStageRoadGrade)
   L.register("nativeStageRoadSpur", luaStageRoadSpur)
+  L.register("nativeRoadGradeNeighbor", luaRoadGradeNeighbor)
+  L.register("nativeRoadGradeObservation", luaRoadGradeObservation)

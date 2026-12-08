@@ -2726,26 +2726,30 @@ function settlement.gradeBlocker(road,floor)
   local cells=nativeLowerRoadCells(nodes,road.grade,floor)
   if #cells==0 then return nil,{} end
   local shared,steps,count={},{},0
-  for _,other in pairs(settlement.get().roads) do if other.id~=road.id then
-    local tiles=settlement.recordedRoadNodes(other)
-    local index=1
-    while index do
-      index,count=nativeIndexGradeRoad(tiles,other.id,shared,steps,index,count)
-      if index then coroutine.yield() end
+  for _,other in pairs(settlement.get().roads) do
+    local tiles,owner=nativeRoadGradeNeighbor(other,road.id)
+    if tiles then
+      local index=1
+      while index do
+        index,count=nativeIndexGradeRoad(tiles,owner,shared,steps,index,count)
+        if index then coroutine.yield() end
+      end
+      coroutine.yield()
+    elseif owner then
+      return owner
     end
-    coroutine.yield()
-  end end
+  end
   local kept,confirmed={},{}
   for _,check in ipairs(nativeRoadGradeChecks(cells,shared,steps,road.grade,floor)) do
-    local cell=check.cell
+    local cell,approach=nativeRoadGradeObservation(check,me)
     local seen
-    if check.canObserve then
-      if distanceTo(cell.x,cell.z)>20 and not goTo(cell.x+0.5,cell.z+0.5,3,1200) then return "cannot approach the shared road step" end
+    if cell then
+      if approach and not goTo(cell.x+0.5,cell.z+0.5,3,1200) then return "cannot approach the shared road step" end
       local reason
       seen,reason=inspectBlock(cell.x,cell.y,cell.z)
       if not seen then return reason or "cannot inspect the shared road step" end
     end
-    local problem,key=nativeAcceptRoadGradeStep(cell,seen,kept,confirmed)
+    local problem,key=nativeAcceptRoadGradeStep(check.cell,seen,kept,confirmed)
     if problem then
       log("road grade for "..road.id..": "..key.." belongs to "..check.owner)
       return problem

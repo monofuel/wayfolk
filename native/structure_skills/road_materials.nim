@@ -122,6 +122,14 @@ type
     clearIntent*: bool
     reason*: Option[string]
 
+const RoadStepObservationRange = 20.0
+
+proc needsRoadStepApproach*(cell: TerrainCell; actor: Feet): bool =
+  ## Walk closer when an actual road step is outside the local observation approach.
+  let dx = cell.x.float - actor.x
+  let dz = cell.z.float - actor.z
+  dx * dx + dz * dz > RoadStepObservationRange * RoadStepObservationRange
+
 proc roadFloorReceipt*(name: string): RoadFloorReceipt =
   ## Missing and unrecognized observations keep the pending road work.
   for receipt in RoadFloorReceipt:
@@ -218,11 +226,9 @@ proc roadHalfStepEdit*(tile: RoadMaterialTile; before: int): RoadHalfStepEdit =
 
 proc roadHalfStepApproach*(tile: RoadMaterialTile; actor: Feet): RoadHalfStepApproach =
   ## Approach the recorded bottom slab and aim just below its visible upper face.
-  const ApproachDistance = 20.0
-  let dx = tile.x.float - actor.x
-  let dz = tile.z.float - actor.z
-  result.distant = dx * dx + dz * dz > ApproachDistance * ApproachDistance
-  result.aim = topUseAim((tile.x, tile.y, tile.z), ordinary = true, height = 0.49)
+  let cell: TerrainCell = (tile.x, tile.y, tile.z)
+  result.distant = needsRoadStepApproach(cell, actor)
+  result.aim = topUseAim(cell, ordinary = true, height = 0.49)
   for (x, z) in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
     result.sides.add BlockPosition(x: tile.x + x, y: tile.y, z: tile.z + z)
 
@@ -488,12 +494,9 @@ proc roadMaterialSurvey*(previous: RoadMaterialSurvey, surface: RoadSurface,
 proc roadMaterialApproach*(tiles: openArray[RoadMaterialTile]; route: openArray[SavedRoadTile];
     actor: Feet): RoadMaterialApproach =
   ## Survey distant steps from the middle of the same recorded lane.
-  const StepObservationRange = 20.0
   for tile in tiles:
     if not tile.double and not tile.sharedStep: continue
-    let dx = tile.x.float - actor.x
-    let dz = tile.z.float - actor.z
-    if dx * dx + dz * dz > StepObservationRange * StepObservationRange:
+    if needsRoadStepApproach((tile.x, tile.y, tile.z), actor):
       result.needed = true
       if route.len > 0: result.middle = some(route[(route.len - 1) div 2])
       return
