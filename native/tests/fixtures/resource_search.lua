@@ -193,6 +193,49 @@ do
 end
 
 do
+  local entrance={x=.4,y=69,z=.5}
+  local feet={x=.5,y=51,z=.5,onGround=true}
+  local waypoint={x=5.5,y=56,z=.5}
+  local function mine(id,status,dimension,returned)
+    return {id=id,kind='mine_ore',status=status,dimension=dimension or 'minecraft:overworld',
+      target=entrance,returnedFromMine=returned,count=4,minedBlocks=0,recipient='owner'}
+  end
+  local older,selected=mine(41,'done'),mine(42,'blocked')
+  local rows={mine(50,'done',nil,true),selected,mine(51,'active'),older,mine(52,'blocked','minecraft:the_nether')}
+  local function saved()
+    return nativeLegacyMineExit(rows,feet,51,4,40)
+  end
+  local route,current=saved(),saved()
+  assert(route.request==42 and route.at==51 and route.legacy and route.steps==0 and route.entrance.x==.4)
+  assert(selected.status=='blocked' and selected.count==4 and selected.minedBlocks==0)
+  assert(not nativeLegacyMineExit(rows,{x=.5,y=51},51,4,40))
+  local plan,direct=nativePlanLegacyMineAscent(route,feet,2)
+  assert(plan=='mineAscentObserve' and not direct)
+  assert(nativeStageLegacyMineAscent(route,current,waypoint,2))
+  local pending=current.pending
+  local restarted=saved()
+  restarted.pending={x=pending.x,y=pending.y,z=pending.z}
+  plan,direct=nativePlanLegacyMineAscent(restarted,{x=.5,y=60,z=.5,onGround=true},2)
+  assert(plan=='mineAscentResume' and direct.x==waypoint.x and direct.y==waypoint.y)
+  assert(not nativeStageLegacyMineAscent(current,restarted,entrance,2))
+  restarted.at=52
+  assert(nativeCommitLegacyMineAscent(current,restarted,feet,false)=='mineExitChanged')
+  restarted.at=51
+  assert(nativeCommitLegacyMineAscent(current,restarted,{x=5.5,y=56,z=.5,onGround=false},true)=='mineExitBlocked')
+  assert(restarted.steps==0 and restarted.blocked[1].x==waypoint.x and not restarted.pending)
+  assert(not nativeMineExitCurrent(current,restarted,24) and not nativeCompleteMineExit(rows,current,restarted,24))
+  local reached=saved()
+  reached.pending=pending
+  assert(nativeCommitLegacyMineAscent(current,reached,{x=5.5,y=56,z=.5,onGround=true},true)=='mineExitReached')
+  assert(reached.steps==1 and not reached.pending and #reached.blocked==0)
+  assert(nativeCommitLegacyMineAscent(current,reached,feet,true)=='mineExitChanged')
+  plan,direct=nativePlanLegacyMineAscent(reached,feet,1)
+  assert(plan=='mineAscentFinish' and not direct)
+  plan,direct=nativePlanLegacyMineAscent(reached,{x=.5,y=57,z=.5,onGround=true},1)
+  assert(plan=='mineAscentFinish' and direct.x==entrance.x)
+end
+
+do
   local origin={x=5.5,y=64,z=4.5,onGround=true}
   local here={x=32.54,y=60,z=4.5,onGround=true}
   local a={returnTo=origin,search={workHops=6,flatHops=4,visited={origin,here}},step={count=3,harvested=1}}

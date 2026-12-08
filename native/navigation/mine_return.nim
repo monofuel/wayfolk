@@ -4,7 +4,7 @@ import
   std/[math, options, sets],
   ../structure_skills/building,
   ../terrain_skills,
-  ./[passage_search, resource_search]
+  ./[passage_search, recorded_routes, resource_search]
 
 type
   MineSurvey* = object
@@ -54,6 +54,24 @@ type
 
   MineExitOutcome* = enum
     mineExitChanged, mineExitBlocked, mineExitReached
+
+  LegacyMineAnchor* = object
+    request*: int
+    status*, dimension*: string
+    returned*: bool
+    entrance*: Feet
+
+  LegacyMineExit* = object
+    schema*, request*, at*: int
+    dimension*: string
+    entrance*: Feet
+    legacy*: bool
+    steps*: int
+    blocked*: seq[Feet]
+    pending*: Option[Feet]
+
+  MineAscentPlan* = enum
+    mineAscentUnknown, mineAscentObserve, mineAscentResume, mineAscentFinish
 
 const
   MineParentRadius* = 0.8
@@ -176,6 +194,47 @@ proc settleMineExitLeg*(expected: RecordedMineExit, current: var RecordedMineExi
   if target.isNone: return mineExitChanged
   if not reachedMineApproach(actual, target.get(), grounded, moved): return mineExitBlocked
   dec current.next
+  mineExitReached
+
+proc legacyMineExit*(anchors: openArray[LegacyMineAnchor], current: Feet,
+    at: int, depth, radius: float): Option[LegacyMineExit] =
+  ## Recover the latest qualifying accepted Overworld entrance without reopening its job.
+  for anchor in anchors:
+    if anchor.status notin ["blocked", "done"] or anchor.returned or anchor.dimension != "minecraft:overworld":
+      continue
+    let (dx, dz) = (current.x - anchor.entrance.x, current.z - anchor.entrance.z)
+    if current.y >= anchor.entrance.y - depth or dx * dx + dz * dz > radius * radius: continue
+    if result.isNone or anchor.request > result.get().request:
+      result = some(LegacyMineExit(schema: 1, request: anchor.request, at: at,
+        dimension: anchor.dimension, entrance: anchor.entrance, legacy: true))
+
+proc planLegacyMineAscent*(route: LegacyMineExit, current: Option[Feet],
+    limit: int): tuple[plan: MineAscentPlan, target: Option[Feet]] =
+  ## Resume a real pending waypoint or offer the entrance only within the native vertical span.
+  if route.steps < limit and route.pending.isSome: return (mineAscentResume, route.pending)
+  if current.isNone: return (mineAscentUnknown, none(Feet))
+  let direct = if abs(route.entrance.y - current.get().y) <= RecordedLocalSpan: some(route.entrance) else: none(Feet)
+  if route.steps >= limit: (mineAscentFinish, direct)
+  else: (mineAscentObserve, direct)
+
+proc stageLegacyMineAscent*(expected: LegacyMineExit, current: var LegacyMineExit,
+    waypoint: Feet, limit: int): bool =
+  ## Keep the existing waypoint across interruption and refuse to replace a newer route.
+  if current != expected or current.steps >= limit or current.pending.isSome and current.pending != some(waypoint):
+    return false
+  current.pending = some(waypoint)
+  true
+
+proc settleLegacyMineAscent*(expected: LegacyMineExit, current: var LegacyMineExit,
+    actual: Option[Feet], grounded, moved: bool): MineExitOutcome =
+  ## Record a refusal without spending a step, or count one exact grounded arrival.
+  if current != expected or current.pending.isNone: return mineExitChanged
+  let point = current.pending.get()
+  current.pending = none(Feet)
+  if not reachedMineApproach(actual, point, grounded, moved):
+    current.blocked.add point
+    return mineExitBlocked
+  inc current.steps
   mineExitReached
 
 proc distance(a, b: Feet): float =

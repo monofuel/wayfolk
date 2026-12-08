@@ -18,6 +18,11 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_mine_history_return")
 @PrefixGameTestTemplate(false)
 public class MineHistoryReturnTests {
+    @GameTest(template="empty16",timeoutTicks=12000,batch="legacy_mine_ascent_reload")
+    public static void resumesTheLegacyAscentBeforeThePrivateDelivery(GameTestHelper h) throws java.io.IOException {
+        MineReturnTests.run(h,true,true);
+    }
+
     @GameTest(template="empty16",timeoutTicks=4500,batch="mine_frontier_reload")
     public static void interruptedForwardWalkCreditsOneReachedFrontier(GameTestHelper h) {
         WayfolkTests.floor(h);

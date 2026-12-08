@@ -1223,13 +1223,13 @@ end
 -- Observe connected ascending cells locally: a single native query cannot
 -- target a floor more than twelve blocks above the bot. No buried ore chooses
 -- an exit waypoint and no movement is inferred from the observation.
-local function exitAscending(target,route)
+local function exitAscending(route)
   local x,y,z=math.floor(me.x),math.floor(me.y+0.5),math.floor(me.z)
   local site=Site.new()
   if not site:scan(x-mining.radius,y-mining.below,z-mining.radius,
       x+mining.radius,y+mining.above,z+mining.radius) then return nil,"I can't observe the passage back out of the mine" end
   local reach=mining.reachable(site)
-  local nextPoint=nativeAscendingMineReturn(reach,me,target,route.blocked or {})
+  local nextPoint=nativeAscendingMineReturn(reach,me,route)
   return nextPoint,not nextPoint and "I can't find a connected ascending passage back to the mine entrance" or nil
 end
 
@@ -1240,21 +1240,12 @@ function mineReturn.run(returnToBase)
   end
   local route=memory.get("mine_exit")
   if not route then
-    -- Compatibility with an already blocked/completed old mining job. Never
-    -- unpark or replay it, and never substitute a nearby remembered building.
-    local previous
-    for _,r in ipairs(memory.get("requests") or {}) do
-      local t=r.target
-      if r.kind=="mine_ore" and (r.status=="blocked" or r.status=="done") and not r.returnedFromMine and t and
-          r.dimension=="minecraft:overworld" and me.y<t.y-mining.below and
-          (me.x-t.x)^2+(me.z-t.z)^2<=mining.explore.range^2 and (not previous or r.id>previous.id) then previous=r end
-    end
-    if not previous then return true end
+    route=nativeLegacyMineExit(memory.get("requests") or {},me,tick,mining.below,mining.explore.range)
+    if not route then return true end
     local view=survival.refresh()
     if not view then return false,"I can't confirm the mine's return dimension yet" end
-    if view.dimension~=previous.dimension then return otherDimension() end
-    route={schema=1,request=previous.id,at=tick,dimension=previous.dimension,
-      entrance={x=previous.target.x,y=previous.target.y,z=previous.target.z},legacy=true,steps=0,blocked={}}
+    if view.dimension~=route.dimension then return otherDimension() end
+    if memory.get("mine_exit") then return false,"the mine's return route changed" end
     memory.set("mine_exit",route)
   end
   local view=survival.refresh()
@@ -1303,31 +1294,37 @@ function mineReturn.run(returnToBase)
       memory.set("mine_exit",route)
     end
   else
-    while (route.steps or 0)<mining.explore.hops do
-      if not route.pending and math.abs(route.entrance.y-me.y)<=12 then
-        local reached=walk(route.entrance)
+    local limit=mining.explore.hops
+    while true do
+      local plan,point=nativePlanLegacyMineAscent(route,me,limit)
+      if plan=="mineAscentUnknown" then return false,"the mine's recorded return waypoint is unavailable" end
+      if plan=="mineAscentFinish" then
+        if point and walk(point) then return exitClear(route) end
+        return false,"I couldn't find a walking route back to the mine entrance"
+      end
+      if plan=="mineAscentObserve" and point then
+        local reached=walk(point)
         if not exitCurrent(route) then return false,"the mine's return route changed" end
         if reached then return exitClear(route) end
       end
-      local point,reason=route.pending
-      if not point then point,reason=exitAscending(route.entrance,route) end
-      if not point then return false,reason end
-      route.pending=point
+      if plan=="mineAscentObserve" then
+        local reason
+        point,reason=exitAscending(route)
+        if not point then return false,reason end
+      end
+      local current=memory.get("mine_exit")
+      if not nativeStageLegacyMineAscent(route,current,point,limit) then return false,"the mine's return route changed" end
+      route=current
       memory.set("mine_exit",route)
       local reached=walk(point)
-      if not exitCurrent(route) then return false,"the mine's return route changed" end
-      if not reached then
-        route.blocked[#route.blocked+1]=point
-        route.pending=nil
-        memory.set("mine_exit",route)
+      current=memory.get("mine_exit")
+      local outcome=nativeCommitLegacyMineAscent(route,current,me,reached)
+      if outcome=="mineExitChanged" then return false,"the mine's return route changed" end
+      route=current
+      memory.set("mine_exit",route)
+      if outcome=="mineExitBlocked" then
         return false,"the observed ascending passage back out of the mine is blocked"
       end
-      route.pending=nil
-      route.steps=(route.steps or 0)+1
-      memory.set("mine_exit",route)
-    end
-    if math.abs(route.entrance.y-me.y)>12 or not walk(route.entrance) then
-      return false,"I couldn't find a walking route back to the mine entrance"
     end
   end
   return exitClear(route)

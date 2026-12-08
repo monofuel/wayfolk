@@ -226,11 +226,6 @@ proc luaGroundedResourcePoint(L: PState): cint {.cdecl.} =
     L.toNumber(3), heightTolerance))
   1
 
-proc luaAscendingMineReturn(L: PState): cint {.cdecl.} =
-  ## Present one connected ascent to the adapter that performs the actual walk.
-  L.pushRecord(ascendingMineReturn(L.passagesAt(1), L.feetAt(2), L.feetAt(3), L.pointList(4)))
-  1
-
 proc observedCoordinate(L: PState, table: cint, key: cstring): float =
   defer: L.pop()
   if L.getfield(table, key) != TNUMBER: raise newException(LuaError, "missing mine entrance coordinate")
@@ -373,6 +368,110 @@ proc mineExitIdentity(L: PState, index: cint): Option[MineExitIdentity] =
   let (id, at) = (L.intField(index, "request"), L.intField(index, "at"))
   if id.isSome and at.isSome: result = some((id.get(), at.get()))
 
+proc readLegacyMineExit(L: PState, index: cint): Option[LegacyMineExit] =
+  ## Read the existing legacy shape without rounding its waypoints or mutating memory.
+  let top = L.gettop()
+  defer: L.settop(top)
+  let identity = L.mineExitIdentity(index)
+  if identity.isNone or not L.boolField(index, "legacy") or L.intField(index, "schema") != some(1): return
+  let (dimension, steps) = (L.optionalTextField(index, "dimension"), L.intField(index, "steps").get(0))
+  discard L.getfield(index, "entrance")
+  let entrance = L.observedFeet(L.gettop())
+  if dimension.isNone or steps < 0 or entrance.isNone: return
+  let pendingKind = L.getfield(index, "pending")
+  let pending = L.observedFeet(L.gettop())
+  if pendingKind != TNIL and pending.isNone: return
+  let id = identity.get()
+  var route = LegacyMineExit(schema: 1, request: id.request, at: id.at, dimension: dimension.get(),
+    entrance: entrance.get(), legacy: true, steps: steps, pending: pending)
+  case L.getfield(index, "blocked")
+  of TTABLE:
+    let rows = L.gettop()
+    for i in 1 .. L.rawLen(rows).int:
+      discard L.geti(rows, i)
+      let point = L.observedFeet(L.gettop())
+      if point.isNone: return
+      route.blocked.add point.get()
+      L.pop()
+  of TNIL: discard
+  else: return
+  some(route)
+
+proc luaLegacyMineExit(L: PState): cint {.cdecl.} =
+  ## Recover an existing request's real entrance when there is no recorded route.
+  let feet = L.observedFeet(2)
+  if feet.isNone or L.kind(1) != TTABLE:
+    L.pushnil()
+    return 1
+  var anchors: seq[LegacyMineAnchor]
+  for i in 1 .. L.rawLen(1).int:
+    if L.geti(1, i) == TTABLE:
+      let row = L.gettop()
+      let id = L.intField(row, "id")
+      if id.isSome and L.textField(row, "kind") == "mine_ore":
+        discard L.getfield(row, "target")
+        let entrance = L.observedFeet(L.gettop())
+        if entrance.isSome:
+          anchors.add LegacyMineAnchor(request: id.get(), entrance: entrance.get(),
+            status: L.textField(row, "status"), dimension: L.textField(row, "dimension"),
+            returned: L.boolField(row, "returnedFromMine"))
+        L.pop()
+    L.pop()
+  L.pushRecord(legacyMineExit(anchors, feet.get(), L.toInt(3).int, L.toNumber(4), L.toNumber(5)))
+  1
+
+proc luaPlanLegacyMineAscent(L: PState): cint {.cdecl.} =
+  ## Offer a pending climb or a direct entrance attempt within the actual path span.
+  let route = L.readLegacyMineExit(1)
+  let (plan, point) = if route.isSome: planLegacyMineAscent(route.get(), L.observedFeet(2), L.toInt(3).int)
+    else: (mineAscentUnknown, none(Feet))
+  L.pushRecord(plan)
+  L.pushRecord(point)
+  2
+
+proc luaAscendingMineReturn(L: PState): cint {.cdecl.} =
+  ## Choose a connected uphill waypoint from the observed volume and retained refusals.
+  let (current, route) = (L.observedFeet(2), L.readLegacyMineExit(3))
+  let point = if current.isSome and route.isSome:
+      ascendingMineReturn(L.passagesAt(1), current.get(), route.get().entrance, route.get().blocked)
+    else: none(Feet)
+  L.pushRecord(point)
+  1
+
+proc luaStageLegacyMineAscent(L: PState): cint {.cdecl.} =
+  ## Stage the observed waypoint on the still current request before starting the walk.
+  let (expected, live, point) = (L.readLegacyMineExit(1), L.readLegacyMineExit(2), L.observedFeet(3))
+  var ok = false
+  if expected.isSome and live.isSome and point.isSome:
+    var route = live.get()
+    ok = stageLegacyMineAscent(expected.get(), route, point.get(), L.toInt(4).int)
+    if ok:
+      L.pushRecord(route.pending.get())
+      L.setfield(2, "pending")
+  L.pushbool(ok)
+  1
+
+proc luaCommitLegacyMineAscent(L: PState): cint {.cdecl.} =
+  ## Record the real result on the same pending climb while keeping other memory fields.
+  let (expected, live) = (L.readLegacyMineExit(1), L.readLegacyMineExit(2))
+  var outcome = mineExitChanged
+  if expected.isSome and live.isSome:
+    var route = live.get()
+    outcome = settleLegacyMineAscent(expected.get(), route, L.observedFeet(3), L.boolField(3, "onGround"), L.toBool(4))
+    case outcome
+    of mineExitChanged: discard
+    of mineExitBlocked:
+      L.pushRecord(route.blocked)
+      L.setfield(2, "blocked")
+    of mineExitReached:
+      L.pushinteger(route.steps)
+      L.setfield(2, "steps")
+    if outcome != mineExitChanged:
+      L.pushnil()
+      L.setfield(2, "pending")
+  L.pushRecord(outcome)
+  1
+
 proc readRecordedMineExit(L: PState, index: cint, limit: int): Option[RecordedMineExit] =
   ## Read the exact reverse route and cursor from the existing schema-one record.
   let top = L.gettop()
@@ -402,8 +501,8 @@ proc sameMineExit(L: PState, expected, current: cint, limit: int): bool =
   ## Require the same owned and reached exit after a yielding observation or walk.
   if L.kind(expected) != TTABLE or L.kind(current) != TTABLE: return false
   if L.boolField(expected, "legacy"):
-    let owner = L.mineExitIdentity(expected)
-    return L.boolField(current, "legacy") and owner.isSome and owner == L.mineExitIdentity(current)
+    let route = L.readLegacyMineExit(expected)
+    return route.isSome and route == L.readLegacyMineExit(current)
   let route = L.readRecordedMineExit(expected, limit)
   route.isSome and route == L.readRecordedMineExit(current, limit)
 
@@ -777,6 +876,10 @@ proc registerPassages*(L: PState) =
   L.register("nativeRecordResourceLeg", luaRecordResourceLeg)
   L.register("nativeGroundedResourcePoint", luaGroundedResourcePoint)
   L.register("nativeAscendingMineReturn", luaAscendingMineReturn)
+  L.register("nativeLegacyMineExit", luaLegacyMineExit)
+  L.register("nativePlanLegacyMineAscent", luaPlanLegacyMineAscent)
+  L.register("nativeStageLegacyMineAscent", luaStageLegacyMineAscent)
+  L.register("nativeCommitLegacyMineAscent", luaCommitLegacyMineAscent)
   L.register("nativeCaptureMineExit", luaCaptureMineExit)
   L.register("nativeMineExitCurrent", luaMineExitCurrent)
   L.register("nativeMineExitWaypoint", luaMineExitWaypoint)
