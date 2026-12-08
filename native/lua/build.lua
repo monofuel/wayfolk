@@ -2420,11 +2420,25 @@ local function roadFloorAvailable(road)
   local receipt,why=observeRoadFloor(conflict)
   if not receipt then return false,why end
   local value=settlement.get()
-  if nativeReconcileRoadFloorConflict(road,value.roads,conflict,receipt,true)~="floorConflictCleared" then
-    return false,"the road floor changed; preserving the new block"
-  end
+  local outcome,reason=nativeReconcileRoadFloorConflict(road,value.roads,conflict,receipt,true)
+  if outcome~="floorConflictCleared" then return false,reason end
   memory.set("settlement",value)
   return true
+end
+
+local function admitRoadRefill(road,cell,pending,recovery)
+  local x,y,z=cell.x,cell.y,cell.z
+  local site=Site.new()
+  if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then
+    return "floorWait","cannot inspect the opened road floor and its support"
+  end
+  local decision=nativeRoadRefillAdmission(cell,site.cells,roadProtected(x,z),pending~=nil)
+  if decision.action~="floorContinue" then return decision.action,decision.reason end
+  local receipt,why=observeRoadFloor(pending)
+  if not receipt then return "floorWait",why end
+  local action,reason=applyRoadFloorReceipt(road,pending,receipt,why,recovery)
+  if action=="floorRefill" then return "floorWait","the road opening changed during the support survey" end
+  return action,reason
 end
 
 function settlement.recoverRoadFloor(record)
@@ -2440,9 +2454,9 @@ function settlement.recoverRoadFloor(record)
   local action,reason=applyRoadFloorReceipt(road,pending,receipt,why,true)
   if action=="floorComplete" or action=="floorPreserve" then return true end
   if action~="floorRefill" then return false,reason end
-  local site=Site.new()
-  if not site:scan(x-1,y-3,z-1,x+1,y+1,z+1) then return false,"cannot inspect the opened road floor and its support" end
-  if roadProtected(x,z) or not recessibleGround(site,x,y,z) then return false,"the road opening no longer has safe dry support" end
+  action,reason=admitRoadRefill(road,pending,pending,true)
+  if action=="floorComplete" or action=="floorPreserve" then return true end
+  if action~="floorRefill" then return false,reason end
   local supply,reclaim=nativeRoadFloorRefillSupply(road,pending)
   if not supply then
     return false,"the recorded ordinary road refill supply is unavailable"
@@ -2453,18 +2467,14 @@ end
 
 local function recessRoadTile(site,node,road)
   local supply=road.slabSupply
-  local above=site:get(node.x,node.y+1,node.z) or "air"
-  local plan=nativeRoadRecession(node.block,above,site:get(node.x,node.y,node.z),road.raised)
+  local plan=nativeRoadRecession(node,site.cells,road.raised)
   if plan.finished then return true end
-  if plan.blocked then
-    return false,"road has an unexpected "..above.." above "..node.x..","..node.y..","..node.z
-  end
+  if plan.reason then return false,plan.reason end
   local old=plan.raisedMaterial
   if old~="" then
     local ok,reason=ensureTool("axe")
     if not ok then return false,reason end
   end
-  if not recessibleGround(site,node.x,node.y,node.z) then return false,"road replacement needs dry support and no adjacent fluid" end
   if plan.tool~="" then
     local ok,reason=ensureTool(plan.tool)
     if not ok then return false,reason end
@@ -2477,12 +2487,9 @@ local function recessRoadTile(site,node,road)
   local standing
   for i,spot in ipairs(stances) do if reach(spot) then standing=i;break end end
   if not standing then return false,"cannot reach a safe standing spot beside road "..node.x..","..node.y..","..node.z.."; feet "..me.x..","..me.y..","..me.z end
-  if old~="" then
-    local fresh,reason=inspectBlock(node.x,node.y+1,node.z)
-    if not fresh then return false,reason end
-    above=fresh.block
-  end
-  local raised=nativeRaisedRoadWork(node,old,above)
+  local above,why=inspectBlock(node.x,node.y+1,node.z)
+  if not above then return false,why end
+  local raised=nativeRaisedRoadWork(node,old,above.block)
   if raised.reason~="" then return false,raised.reason end
   if raised.edit then
     local slot=toHotbar("_"..raised.tool.."$")
@@ -2531,6 +2538,9 @@ local function recessRoadTile(site,node,road)
       local action,reason=applyRoadFloorReceipt(road,pending,receipt)
       if action~="floorRefill" then return false,reason end
     end
+    local action,reason=admitRoadRefill(road,node,work.edit,false)
+    if action=="floorComplete" then return true end
+    if action~="floorRefill" then return false,reason end
     jobs.confirmExcavation(node.x,node.y,node.z,node.block,supply)
     if not refillPits({{x=node.x,y=node.y,z=node.z,replacement=node.block,supply=supply}},site) then return false,"cannot restore the owned road opening" end
     collectDrops(3,120)

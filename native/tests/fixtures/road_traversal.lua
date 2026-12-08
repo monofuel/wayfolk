@@ -33,12 +33,26 @@ do
   assert(not nativeRoadRecessibleGround(base,1,63,2))
   assert(nativeRoadClearance('spruce_wall_sign') and nativeRoadClearance(nil))
   assert(not nativeRoadClearance('oak_planks'))
-  local raised=nativeRoadRecession('oak_slab','oak_planks','stone',true)
-  assert(raised.raisedMaterial=='oak_planks' and raised.tool=='pickaxe' and not raised.blocked)
-  assert(nativeRoadRecession('oak_slab','oak_planks','stone',false).blocked)
-  assert(nativeRoadRecession('oak_slab','air','oak_slab',false).finished)
-  assert(not nativeRoadRecession('oak_slab','snow','oak_slab',false).finished)
   local tile={x=-1,y=64,z=2,block='oak_slab'}
+  local site={['-1,63,2']='stone',['-1,64,2']='stone',['-1,65,2']='oak_planks'}
+  local raised=nativeRoadRecession(tile,site,true)
+  assert(raised.raisedMaterial=='oak_planks' and raised.tool=='pickaxe' and not raised.reason)
+  assert(nativeRoadRecession(tile,site,false).reason:find('unexpected oak_planks',1,true))
+  site['-1,65,2']=nil
+  site['-1,64,2']='oak_slab'
+  assert(nativeRoadRecession(tile,site,false).finished)
+  site['-1,65,2']='snow'
+  assert(not nativeRoadRecession(tile,site,false).finished)
+  site['-1,64,2']=nil
+  assert(nativeRoadRefillAdmission(tile,site,false,true).action=='floorRefill')
+  site['0,64,2']='water'
+  assert(nativeRoadRefillAdmission(tile,site,false,true).reason:find('safe dry support',1,true))
+  site['0,64,2']=nil
+  site['-1,64,2']='snow'
+  assert(nativeRoadRefillAdmission(tile,site,false,false).action=='floorRefill')
+  assert(nativeRoadRefillAdmission(tile,site,false,true).action=='floorContinue')
+  assert(nativeRoadRefillAdmission(tile,nil,false,true).action=='floorWait')
+  assert(nativeRaisedRoadWork(tile,'','spruce_planks').action=='refuseRoadBlock')
   local cut=nativeRaisedRoadWork(tile,'oak_planks','oak_planks')
   assert(cut.action=='cutRoadBlock' and cut.tool=='axe' and cut.edit.kind=='remove raised road')
   assert(cut.edit.y==65 and cut.edit.material=='oak_slab' and cut.edit.original=='oak_planks')

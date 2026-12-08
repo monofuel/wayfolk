@@ -1,7 +1,7 @@
 ## Determine the materials still needed by a recorded road from actual surfaces.
 
 import
-  std/[options, strutils],
+  std/[options, strformat, strutils],
   ../[placement_skills, terrain_skills],
   ../observations/queries,
   ./[building, road_records, survey]
@@ -56,8 +56,9 @@ type
     boardwalk*: bool
 
   RoadRecession* = object
-    finished*, blocked*: bool
+    finished*: bool
     raisedMaterial*, tool*: string
+    reason*: Option[string]
 
   RaisedRoadRenovation* = object
     route*, shoulder*, retained*: Option[string]
@@ -290,6 +291,22 @@ proc roadRecessibleGround*(cell: TerrainCell; blockAt: proc(cell: TerrainCell): 
         return false
   true
 
+proc roadRefillAdmission*(cell: TerrainCell, protected, recovering: bool,
+    blockAt: proc(cell: TerrainCell): string): RoadFloorDecision =
+  ## Admit refills from the same loaded read as the footing. An altered pending
+  ## edit needs a detailed receipt before deciding whether to retire it.
+  let floor = blockAt(cell)
+  if floor == "":
+    return RoadFloorDecision(action: floorWait, reason: some("cannot inspect the opened road floor and its support"))
+  if floor != "air" and (recovering or floor != "snow"):
+    if recovering: return RoadFloorDecision(action: floorContinue)
+    return RoadFloorDecision(action: floorWait,
+      reason: some("the road opening changed before refill"))
+  if protected or not roadRecessibleGround(cell, blockAt):
+    return RoadFloorDecision(action: floorWait,
+      reason: some("the road opening no longer has safe dry support"))
+  RoadFloorDecision(action: floorRefill)
+
 proc roadSoilColumn*(column: RoadColumn; low, high: int;
     blockAt: proc(cell: TerrainCell): string): int =
   ## Count observed path soil with actual room to walk above it.
@@ -361,13 +378,25 @@ proc recessedRoadPlan*(route, shoulder, retained: openArray[SavedRoadTile]; mate
   some(RaisedRoadRenovation(route: mainLane, shoulder: sideLane, retained: oldLane,
     `block`: surface, state: "renovating", raised: true, recessed: true))
 
-proc roadRecession*(slab, above, floor: string, raised: bool): RoadRecession =
-  ## Identify the original raised plank, finished surface, and required floor tool.
-  let old = roadRaisedMaterial(slab)
+proc roadRecession*(tile: RoadMaterialTile, raised: bool, blockAt: proc(cell: TerrainCell): string): RoadRecession =
+  ## Plan from the original tile's observed clearance and dry footing.
+  let
+    cell: TerrainCell = (tile.x, tile.y, tile.z)
+    floor = blockAt(cell)
+    above = blockAt((tile.x, tile.y + 1, tile.z))
+    slab = tile.`block`
+    old = roadRaisedMaterial(slab)
+  if floor == "" or above == "":
+    return RoadRecession(reason: some("cannot inspect the road floor and its clearance"))
+  if floor == slab and above.roadClearance and above != "snow":
+    return RoadRecession(finished: true)
   if raised and above == old: result.raisedMaterial = old
-  result.finished = floor == slab and above.roadClearance and above != "snow"
-  result.blocked = not above.roadClearance and result.raisedMaterial == ""
-  if floor != slab and floor notin ["", "snow"]: result.tool = floor.roadGroundTool()
+  if not above.roadClearance and result.raisedMaterial == "":
+    result.reason = some(&"road has an unexpected {above} above {tile.x},{tile.y},{tile.z}")
+  elif not roadRecessibleGround(cell, blockAt):
+    result.reason = some("road replacement needs dry support and no adjacent fluid")
+  elif floor notin [slab, "air", "snow"]:
+    result.tool = floor.roadGroundTool()
 
 proc raisedRoadWork*(tile: RoadMaterialTile; original, above: string): RoadRecessWork =
   ## Resume the raised-road cut only if the same plank is still observed.
@@ -378,8 +407,8 @@ proc raisedRoadWork*(tile: RoadMaterialTile; original, above: string): RoadReces
       let edit = RoadFloorEdit(kind: roadEditRaised, x: tile.x, y: tile.y + 1, z: tile.z,
         material: tile.`block`, original: original)
       return RoadRecessWork(action: cutRoadBlock, edit: some(edit), tool: "axe")
-    if not above.replaceableSite:
-      return RoadRecessWork(action: refuseRoadBlock, reason: "the raised road changed; preserving the new block")
+  if (if original == "": not above.roadClearance else: not above.replaceableSite):
+    return RoadRecessWork(action: refuseRoadBlock, reason: "the raised road changed; preserving the new block")
   if above == "snow": RoadRecessWork(action: clearRoadSnow)
   else: RoadRecessWork(action: keepRoadBlock)
 

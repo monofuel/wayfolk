@@ -25,7 +25,8 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public final class OrdinaryRoadSlabsTests {
     private enum InterruptedEdit {
         NONE(""), HALF_STEP("complete road half-step"), HALF_STEP_REPLACED("complete road half-step"), FLOOR_OPENING("replace road ground"),
-        FLOOR_REPLACED("replace road ground"), REFILL("restore excavated surface"),
+        FLOOR_REPLACED("replace road ground"), FLOOR_REPLACED_DURING_SURVEY("replace road ground"),
+        REFILL("restore excavated surface"),
         PATH_SOIL("flattening road soil"), PATH_REPLACED("flattening road soil"),
         RAISED_REMOVAL("remove raised road"), RAISED_REPLACED("remove raised road");
 
@@ -69,6 +70,12 @@ public final class OrdinaryRoadSlabsTests {
         batch = "road_replaced_floor")
     public static void preservesAReplacementInAnInterruptedRoadOpening(GameTestHelper h) {
         verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_REPLACED);
+    }
+
+    @GameTest(templateNamespace = "wayfolk_road_floor_recovery", template = "empty64x16", timeoutTicks = 6000,
+        batch = "road_floor_changed_during_support_survey")
+    public static void preservesAReplacementBetweenOpeningAndSupportReads(GameTestHelper h) {
+        verifyRoad(h, false, false, false, InterruptedEdit.FLOOR_REPLACED_DURING_SURVEY);
     }
 
     @GameTest(templateNamespace = "wayfolk_road_refill_recovery", template = "empty64x16", timeoutTicks = 6000,
@@ -121,6 +128,7 @@ public final class OrdinaryRoadSlabsTests {
     private static void verifyRoad(GameTestHelper h, boolean craft, boolean fresh, boolean halfStep,
                                    InterruptedEdit interruptedEdit, boolean changedSurvey) {
         boolean interruptedHalfStep = interruptedEdit == InterruptedEdit.HALF_STEP || interruptedEdit == InterruptedEdit.HALF_STEP_REPLACED;
+        boolean changesDuringSupport = interruptedEdit == InterruptedEdit.FLOOR_REPLACED_DURING_SURVEY;
         boolean dirtPath = interruptedEdit == InterruptedEdit.PATH_SOIL || interruptedEdit == InterruptedEdit.PATH_REPLACED;
         boolean raised = interruptedEdit == InterruptedEdit.RAISED_REMOVAL || interruptedEdit == InterruptedEdit.RAISED_REPLACED;
         String material = dirtPath ? "dirt_path" : "oak_slab";
@@ -263,7 +271,8 @@ public final class OrdinaryRoadSlabsTests {
               return done(name,ok,result,payload)
             end
             """;
-        if (interruptedEdit == InterruptedEdit.FLOOR_OPENING || interruptedEdit == InterruptedEdit.FLOOR_REPLACED) policy += """
+        if (interruptedEdit == InterruptedEdit.FLOOR_OPENING || interruptedEdit == InterruptedEdit.FLOOR_REPLACED
+            || changesDuringSupport) policy += """
             local actual=inspectBlock
             inspectBlock=function(x,y,z,...)
               local result,why=actual(x,y,z,...)
@@ -274,6 +283,20 @@ public final class OrdinaryRoadSlabsTests {
                 pauseAfterEdit(job)
               end
               return result,why
+            end
+            """;
+        if (changesDuringSupport) policy += """
+            local read=regionBlocks
+            regionBlocks=function(x0,y0,z0,x1,y1,z1)
+              local job=memory.get('__job')
+              local p=job and job.pending
+              if memory.get('fixture_resume_road_edit') and p and p.kind=='replace road ground'
+                  and x0==p.x-1 and y0==p.y-3 and z0==p.z-1 and x1==p.x+1 and y1==p.y+1 and z1==p.z+1
+                  and not memory.get('fixture_opening_changed') then
+                memory.set('fixture_support_read',true)
+                while not memory.get('fixture_opening_changed') do coroutine.yield() end
+              end
+              return read(x0,y0,z0,x1,y1,z1)
             end
             """;
         if (dirtPath) policy += """
@@ -350,6 +373,7 @@ public final class OrdinaryRoadSlabsTests {
         int previous = ReloadCoordinator.generation();
         boolean[] reloaded = {false};
         boolean[] released = {false};
+        boolean[] supportChanged = {false};
         long[] roadRetryObserved = {-1};
         h.onEachTick(() -> {
             if (changedSurvey && !released[0]) {
@@ -361,6 +385,14 @@ public final class OrdinaryRoadSlabsTests {
                 return;
             }
             if (interruptedEdit != InterruptedEdit.NONE) {
+                if (changesDuringSupport && released[0] && !supportChanged[0]
+                    && "true".equals(WayfolkTests.lua(name, "memory.get('fixture_support_read')==true"))) {
+                    h.assertBlockPresent(Blocks.AIR, new BlockPos(3, 0, 6));
+                    h.assertBlockPresent(Blocks.STONE, new BlockPos(3, -1, 6));
+                    h.setBlock(3, 0, 6, Blocks.POLISHED_ANDESITE);
+                    WayfolkTests.lua(name, "memory.set('fixture_opening_changed',true)");
+                    supportChanged[0] = true;
+                }
                 if (reloaded[0] && !released[0]) {
                     if (!WayfolkTests.reloaded(h, folk, previous)) return;
                     h.assertTrue("true".equals(WayfolkTests.lua(name, """
@@ -459,8 +491,9 @@ public final class OrdinaryRoadSlabsTests {
                 WayfolkTests.despawn(h, name);
                 return;
             }
-            if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED || interruptedEdit == InterruptedEdit.PATH_REPLACED
+            if (interruptedEdit == InterruptedEdit.FLOOR_REPLACED || changesDuringSupport || interruptedEdit == InterruptedEdit.PATH_REPLACED
                 || interruptedEdit == InterruptedEdit.RAISED_REPLACED) {
+                if (changesDuringSupport) h.assertTrue(supportChanged[0], "the intervening block must arrive during the support read");
                 h.assertTrue(released[0] && state.equals("blocked"), "the original road did not report the changed floor");
                 h.assertTrue(WayfolkTests.lua(name, "return memory.get('requests')[2].error")
                     .contains("the road floor changed; preserving the new block"), "the original road reported the wrong blocker");

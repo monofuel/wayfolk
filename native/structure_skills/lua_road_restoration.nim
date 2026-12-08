@@ -1,11 +1,39 @@
 ## Stage, survey and settle the exact retained road floor work.
 
 import
-  std/options,
+  std/[options, strformat],
   ../[lua53, lua_fields, lua_values],
   ../observations/queries,
   ../terrain_skills,
   ./[lua_road_records, road_grade, road_materials, road_records]
+
+proc roadSiteReader(L: PState; index: cint): proc(cell: TerrainCell): string =
+  ## Read one sparse site map after a successful whole-box observation.
+  result = proc(cell: TerrainCell): string =
+    if L.kind(index) != TTABLE: return ""
+    let key = &"{cell.x},{cell.y},{cell.z}"
+    discard L.getfield(index, key.cstring)
+    result = if L.kind(-1) == TNIL: "air" else: L.toString(-1)
+    L.pop()
+
+proc luaRoadRecessibleGround(L: PState): cint {.cdecl.} =
+  ## Match the observed foundation under this exact floor coordinate.
+  let cell: TerrainCell = (L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)
+  L.pushbool(roadRecessibleGround(cell, L.roadSiteReader(1)))
+  1
+
+proc luaRoadRecession(L: PState): cint {.cdecl.} =
+  ## Plan the fresh cut using one floor and support observation.
+  let tile = RoadMaterialTile(x: L.intField(1, "x").get(), y: L.intField(1, "y").get(),
+    z: L.intField(1, "z").get(), `block`: L.textField(1, "block"))
+  L.pushRecord(roadRecession(tile, L.toBool(3), L.roadSiteReader(2)))
+  1
+
+proc luaRoadRefillAdmission(L: PState): cint {.cdecl.} =
+  ## Confirm that the snapshot still shows this opening and its support.
+  let cell: TerrainCell = (L.intField(1, "x").get(), L.intField(1, "y").get(), L.intField(1, "z").get())
+  L.pushRecord(roadRefillAdmission(cell, L.toBool(3), L.toBool(4), L.roadSiteReader(2)))
+  1
 
 proc roadFloorMatches(L: PState; road, edit: cint; kind: RoadFloorEditKind; material: string): bool =
   ## Bind a floor edit or its raised plank to one recorded road tile.
@@ -157,6 +185,7 @@ proc currentRoadFloorEdit(L: PState; edit: cint): Option[RoadFloorEdit] =
 
 proc luaReconcileRoadFloorConflict(L: PState): cint {.cdecl.} =
   ## Use the current saved road and exact observed edit before mutating its conflict.
+  const ChangedRoadFloor = "the road floor changed; preserving the new block"
   let
     id = L.textField(1, "id")
     hasRoads = L.kind(2) == TTABLE
@@ -164,7 +193,9 @@ proc luaReconcileRoadFloorConflict(L: PState): cint {.cdecl.} =
     receipt = roadFloorReceipt(L.toString(4))
   if id == "" or not hasRoads or L.getfield(2, id.cstring) != TTABLE:
     L.pushRecord(floorConflictPending)
-    return 1
+    if checking: L.pushstring(ChangedRoadFloor)
+    else: L.pushnil()
+    return 2
   let road = L.gettop()
   let conflictKind = L.getfield(road, "floorConflict")
   let
@@ -187,7 +218,10 @@ proc luaReconcileRoadFloorConflict(L: PState): cint {.cdecl.} =
     L.pushnil()
     L.setfield(1, "floorConflict")
   L.pushRecord(outcome)
-  1
+  if checking and outcome != floorConflictCleared:
+    L.pushstring(ChangedRoadFloor)
+  else: L.pushnil()
+  2
 
 proc luaResolveRoadHalfStep(L: PState): cint {.cdecl.} =
   ## Match this road's exact saved full-step cell before observing the outcome.
@@ -297,6 +331,9 @@ proc luaRoadGradeObservation(L: PState): cint {.cdecl.} =
 
 proc registerRoadRestoration*(L: PState) =
   ## Bind the same saved floor and grade operations used by the road executor.
+  L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
+  L.register("nativeRoadRecession", luaRoadRecession)
+  L.register("nativeRoadRefillAdmission", luaRoadRefillAdmission)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)
   L.register("nativeRoadRestorations", luaRoadRestorations)
   L.register("nativeRecordRestoredRoadCell", luaRecordRestoredRoadCell)

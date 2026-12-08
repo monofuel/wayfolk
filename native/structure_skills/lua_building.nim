@@ -777,23 +777,6 @@ proc luaRoadClearance(L: PState): cint {.cdecl.} =
   L.pushbool(roadClearance(L.toString(1)))
   1
 
-proc luaRoadRecessibleGround(L: PState): cint {.cdecl.} =
-  ## Query only the required cells from the current sparse site observation.
-  let target: TerrainCell = (L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)
-  proc observed(cell: TerrainCell): string =
-    ## Read a single surveyed block. An absent entry provides no support.
-    let key = &"{cell.x},{cell.y},{cell.z}"
-    discard L.getfield(1, key.cstring)
-    result = L.toString(-1)
-    L.pop()
-  L.pushbool(roadRecessibleGround(target, observed))
-  1
-
-proc luaRoadRecession(L: PState): cint {.cdecl.} =
-  ## Return the retained slab conversion plan before any digging.
-  L.pushRecord(roadRecession(L.toString(1), L.toString(2), L.toString(3), L.toBool(4)))
-  1
-
 proc luaRoadGroundTool(L: PState): cint {.cdecl.} =
   ## Select the cut tool from the freshly observed floor.
   L.pushstring(roadGroundTool(L.toString(1)))
@@ -981,8 +964,6 @@ proc registerBuilding*(L: PState) =
   L.register("nativeObserveRoadFloor", luaObserveRoadFloor)
   L.register("nativeRoadFloorRefillSupply", luaRoadFloorRefillSupply)
   L.register("nativeRoadClearance", luaRoadClearance)
-  L.register("nativeRoadRecessibleGround", luaRoadRecessibleGround)
-  L.register("nativeRoadRecession", luaRoadRecession)
   L.register("nativeRoadGroundTool", luaRoadGroundTool)
   L.register("nativeRoadSoilWork", luaRoadSoilWork)
   L.register("nativePendingBuildingLayer", luaPendingLayer)
