@@ -30,6 +30,19 @@ type
   MineFrontierOutcome* = enum
     mineFrontierStale, mineFrontierPlanned, mineFrontierSpent, mineFrontierFailed, mineFrontierReached
 
+  MineApproachPlan* = enum
+    mineApproachReady, mineApproachUnavailable, mineApproachJunctionChanged, mineApproachExitOwned, mineApproachWalk
+
+  MineApproachOutcome* = enum
+    mineApproachChanged, mineApproachExitChanged, mineApproachBlocked, mineApproachReached
+
+  MineApproachLeg* = object
+    request*, leg*: int
+    point*: Feet
+    indices*: seq[int]
+    backtrack*: Option[MineBacktrack]
+    returned*: bool
+
 const
   MineParentRadius* = 0.8
   MineParentHeight* = 0.6
@@ -102,6 +115,33 @@ proc reachedMineFrontier*(attempt: MineFrontierAttempt, actual: Feet, grounded, 
   ## Confirm the same physical position within the existing frontier tolerances.
   let target = Feet(x: attempt.x.float + 0.5, y: attempt.y.float, z: attempt.z.float + 0.5)
   moved and groundedResourcePoint(actual, target, grounded, MineFrontierRadius, MineFrontierHeight)
+
+proc mineApproachLimit*(route: MineSurveyRoute, backtrack: Option[MineBacktrack]): int =
+  ## Use the parent prefix while a saved leaf still has a pending backtrack.
+  if backtrack.isNone: return route.indices.len
+  if route.mineBacktrackTarget(backtrack.get()).isSome: return route.indices.len - 1
+
+proc planMineApproach*(route: MineSurveyRoute, backtrack: Option[MineBacktrack],
+    actual: Option[Feet], grounded, exitOwned, returned: bool, cursor: int,
+    surveyRadius, surveyDepth: float): tuple[plan: MineApproachPlan, first, last: int] =
+  ## Skip the walk when the actor can already work, or start at its saved prefix.
+  let last = route.mineApproachLimit(backtrack)
+  if last == 0: return (mineApproachJunctionChanged, 0, 0)
+  if actual.isSome:
+    let feet = actual.get()
+    # The departing leaf can take its parent leg directly. An actor coming
+    # from outside this branch instead needs the reached prefix.
+    if backtrack.isSome and groundedResourcePoint(feet, route.points[^1], grounded, MineParentRadius, MineParentHeight):
+      return (mineApproachReady, 0, 0)
+    if groundedResourcePoint(feet, route.points[last - 1], true, surveyRadius, surveyDepth):
+      return (mineApproachReady, 0, 0)
+  if not exitOwned: return (mineApproachExitOwned, 0, 0)
+  let first = if returned: 1 else: clamp(cursor, 1, last)
+  (mineApproachWalk, first, last)
+
+proc reachedMineApproach*(actual: Option[Feet], target: Feet, grounded, moved: bool): bool =
+  ## Advance the cursor only for an observed grounded arrival on this leg.
+  moved and actual.isSome and groundedResourcePoint(actual.get(), target, grounded, MineParentRadius, MineParentHeight)
 
 proc distance(a, b: Feet): float =
   ## Use the actual block height when comparing routes out of a shaft.

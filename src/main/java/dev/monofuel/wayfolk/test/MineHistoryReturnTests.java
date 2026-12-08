@@ -118,6 +118,15 @@ public class MineHistoryReturnTests {
 
     @GameTest(template="empty16",timeoutTicks=12000)
     public static void fullHistoryReturnsOnlyAlongActuallyReachedRoute(GameTestHelper h) throws Exception {
+        fullHistoryReturn(h,false);
+    }
+
+    @GameTest(template="empty16",timeoutTicks=12000,batch="mine_approach_reload")
+    public static void reentryResumesTheOriginalWaypoint(GameTestHelper h) throws Exception {
+        fullHistoryReturn(h,true);
+    }
+
+    private static void fullHistoryReturn(GameTestHelper h, boolean reentry) throws Exception {
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("history preparation requires its owned GameTest world");
         WayfolkTests.floor(h);
@@ -143,6 +152,7 @@ public class MineHistoryReturnTests {
         nodes.append('}');
         String setup="""
             local points=%s
+            local reentry=%s
             jobs.register('r78_history_stage',function()
               local visited,route={},{}
               local function arrive(p)
@@ -156,6 +166,12 @@ public class MineHistoryReturnTests {
               route[1]=1
               for i=20,24 do arrive(points[i]);route[#route+1]=i end
               memory.set('r78_history',{visited=visited,route=route})
+              if reentry then
+                for i=#route-1,1,-1 do
+                  local p=points[route[i]]
+                  assert(goTo(p.x+.5,p.z+.5,.2,1200,nil,p.y),'fixture outgoing walk failed')
+                end
+              end
               memory.set('r78_ready',true)
               return true
             end)
@@ -183,6 +199,7 @@ public class MineHistoryReturnTests {
                 local leaf=s.visited[24]
                 r.explore={visited=s.visited,route=s.route,pathSchema=1,center=leaf,blocked={},hops=23,workHops=0}
                 r.status,r.returnedFromMine='working',nil
+                if reentry then r.returnedFromMine=true;r.explore.approachNext=6 end
                 memory.set('requests',rows)
                 on_agent_reply(key,{text=''})
               end
@@ -191,11 +208,27 @@ public class MineHistoryReturnTests {
             local checkpoint=jobs.checkpoint
             jobs.checkpoint=function(p)
               checkpoint(p)
-              if p and p.phase=='returning to a recorded mine junction' and not memory.get('r78_reload_boundary') then
+              if reentry and p and p.phase=='following the recorded mine passage' and p.leg==2
+                  and not memory.get('fixture_approach_wait') then
+                memory.set('fixture_approach_wait',p.target)
+                while not memory.get('fixture_approach_resume') do checkpoint(p);coroutine.yield() end
+              elseif not reentry and p and p.phase=='returning to a recorded mine junction' and not memory.get('r78_reload_boundary') then
                 memory.set('r78_reload_boundary',true);waitTicks(5);checkpoint(p)
               end
             end
-            """.formatted(nodes);
+            if reentry then
+              local finish=nativeFinishMineApproach
+              nativeFinishMineApproach=function(r,leg,...)
+                local result=finish(r,leg,...)
+                if result=='mineApproachReached' and leg.leg==2 and not memory.get('fixture_approach_receipt') then
+                  local e=r.explore
+                  memory.set('fixture_approach_receipt',{target=leg.point,feet={x=me.x,y=me.y,z=me.z,grounded=me.onGround},
+                    next=e.approachNext,visits=#e.visited,route=e.route[2],hops=e.hops,work=e.workHops,clear=e.approachBlocked==nil})
+                end
+                return result
+              end
+            end
+            """.formatted(nodes,reentry);
         String name=WayfolkTests.spawn(h,new BlockPos(2,2,2),WayfolkTests.normalPolicy("wait")+setup);
         var folk=Folks.get(name);
         folk.getInventory().setItem(0,new ItemStack(Items.STONE_PICKAXE));
@@ -204,7 +237,8 @@ public class MineHistoryReturnTests {
         folk.getInventory().setItem(2,named);
         var player=NewOwnerWoodTests.player(h,"HistoryCheck",new BlockPos(2,2,2));
         Vec3 anchor=h.absoluteVec(new Vec3(2.5,2,2.5));
-        boolean[] ordered={false},reloading={false},parentSeen={false},finished={false};int[] generation={0};
+        boolean[] ordered={false},reloading={false},parentSeen={false},finished={false},approachSeen={!reentry};
+        int[] generation={0};
         h.runAfterDelay(3,()->{
             var server=h.getLevel().getServer();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
@@ -216,14 +250,39 @@ public class MineHistoryReturnTests {
             if(!ordered[0]) {
                 if(!"true".equals(WayfolkTests.lua(name,"return memory.get('r78_ready')==true"))) return;
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local s=memory.get('r78_history');return #s.visited==24 and #s.route==6 and s.route[2]==20 and s.route[6]==24")),"history preparation lost actual reached legs");
-                h.assertTrue(h.relativeVec(folk.position()).distanceTo(new Vec3(37.5,2,2.5))<.5,"preparation did not physically reach the leaf");
+                Vec3 expected = new Vec3(reentry?2.5:37.5,2,2.5);
+                h.assertTrue(h.relativeVec(folk.position()).distanceTo(expected)<.5,"preparation did not finish the original route");
                 ordered[0]=true;
                 ReloadCoordinator.privateChat(name,player.getId(),"HistoryCheck",
                     "Mine four raw iron here and put it in Mine Return.",player.getStringUUID());
                 return;
             }
             String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status or 'pending'");
-            if("true".equals(WayfolkTests.lua(name,"return memory.get('r78_reload_boundary')==true"))&&!reloading[0]) {
+            if(reentry && !reloading[0] && "true".equals(WayfolkTests.lua(name,"""
+                local p=memory.get('fixture_approach_wait')
+                local e=memory.get('requests')[1].explore
+                local exit=memory.get('mine_exit')
+                return p and e.approachNext==2 and e.route[2]==20 and exit.request==1 and exit.next==1
+                  and p.x==exit.points[2].x and p.y==exit.points[2].y and p.z==exit.points[2].z
+                """))) {
+                h.assertTrue(h.relativeVec(folk.position()).distanceTo(new Vec3(2.5,2,2.5))<.5,"reload request came after the second physical leg");
+                generation[0]=ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"approach reload was not admitted");
+                reloading[0]=true;
+            }
+            if(reentry && reloading[0] && !approachSeen[0] && WayfolkTests.reloaded(h,folk,generation[0])) {
+                approachSeen[0]="true".equals(WayfolkTests.lua(name,"""
+                    if not memory.get('fixture_approach_resume') then memory.set('fixture_approach_resume',true) end
+                    local p=memory.get('fixture_approach_wait')
+                    local r=memory.get('fixture_approach_receipt')
+                    if not r then return false end
+                    local a,t=r.feet,r.target
+                    return t.x==p.x and t.y==p.y and t.z==p.z and a.grounded and
+                      (a.x-p.x)^2+(a.z-p.z)^2<=.64 and math.abs(a.y-p.y)<=.6 and
+                      r.visits==24 and r.route==20 and r.next==3 and r.hops==23 and r.work==0 and r.clear
+                    """));
+            }
+            if(!reentry && "true".equals(WayfolkTests.lua(name,"return memory.get('r78_reload_boundary')==true"))&&!reloading[0]) {
                 generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("lua");reloading[0]=true;
             }
             if(state.equals("blocked")) h.fail("same full-history request blocked: "+WayfolkTests.lua(name,"memory.get('requests')[1].error"));
@@ -233,7 +292,7 @@ public class MineHistoryReturnTests {
                 h.setBlock(37,2,2,Blocks.BEDROCK);h.setBlock(37,3,2,Blocks.BEDROCK);parentSeen[0]=true;
             }
             if(!state.equals("done")) return;
-            h.assertTrue(parentSeen[0]&&reloading[0]&&ReloadCoordinator.generation()>generation[0]&&ReloadCoordinator.status().get("phase").getAsString().equals("committed"),"pending-leg reload or grounded parent was not observed");
+            h.assertTrue(approachSeen[0]&&parentSeen[0]&&reloading[0]&&ReloadCoordinator.generation()>generation[0]&&ReloadCoordinator.status().get("phase").getAsString().equals("committed"),"pending-leg reload or grounded arrival was not observed");
             for(int x=25;x<=28;x++) h.assertBlockPresent(Blocks.AIR,new BlockPos(x,2,0));
             h.assertBlockPresent(Blocks.BEDROCK,new BlockPos(37,2,2));
             for(int x=1;x<=40;x++) for(int z=1;z<=29;z++) h.assertBlockPresent(Blocks.STONE,new BlockPos(x,1,z));
@@ -242,7 +301,7 @@ public class MineHistoryReturnTests {
             h.assertTrue(plain==2&&custom==2&&folk.getInventory().getItem(0).getDamageValue()==4,"original stock or actual four-break tool conservation changed");
             h.assertTrue(h.relativeVec(folk.position()).distanceTo(new Vec3(4.5,2,4.5))<5,"delivery did not actually return to base storage");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local rows=memory.get('requests');local r=rows[1];return #rows==1 and r.id==1 and r.count==4 and r.minedBlocks==4 and r.yield.raw_iron==4 and r.stored.raw_iron==4 and r.original.raw_iron==2 and r.actor=='"+player.getUUID()+"' and r.recipient==r.actor and r.target.x=="+anchor.x+" and r.target.y=="+anchor.y+" and r.target.z=="+anchor.z+" and r.explore==nil and memory.get('mine_exit')==nil and memory.get('__transfer')==nil")),"same private receipt/anchor/terminal custody changed");
-            org.slf4j.LoggerFactory.getLogger("WayfolkHistoryReturn").info("PASS full-history actual return: all24history physically reached, current6leg route/parent grounded, pending reload committed, history24/work<=6/domain retained, ore4/freshStore4/plain2+named2/toolWear4/base return, discarded leaf still blocked");
+            org.slf4j.LoggerFactory.getLogger("WayfolkHistoryReturn").info("PASS {}: current6leg route/parent grounded, pending reload committed, history24/work<=6/domain retained, ore4/freshStore4/plain2+named2/toolWear4/base return, discarded leaf still blocked",reentry?"original waypoint re-entry":"full-history actual return");
             finished[0]=true;player.server.getPlayerList().remove(player);WayfolkTests.despawn(h,name);h.succeed();
         });
     }

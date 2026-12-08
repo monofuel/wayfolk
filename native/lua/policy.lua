@@ -1342,59 +1342,33 @@ end
 -- surface-to-deep shortcut can exceed the native vertical path-query bound.
 -- The cursor survives interruption; a return to base starts from the entrance.
 local function approachSurvey(request)
-  local explore=request.explore
-  if not explore or not explore.center then return request,true end
-  local indices,points=surveyRoute(request,explore)
-  if not indices then return request,false,"the recorded approach to the mine survey is unavailable" end
-  local limit=#indices
-  if explore.backtrack then
-    if limit<2 or explore.backtrack.from~=indices[limit] or explore.backtrack.parent~=indices[limit-1] then
-      return request,false,"the recorded mine junction changed"
-    end
-    -- An outbound cursor says nothing about a new leaf reached this segment.
-    -- Grounded feet at that owned leaf can take its recorded parent leg;
-    -- base/displaced re-entry still follows the reached-prefix cursor below.
-    local leaf=points[limit]
-    if me.onGround and distanceTo(leaf.x,leaf.z)<=0.8 and math.abs(me.y-leaf.y)<=0.6 then return request,true end
-    limit=limit-1
-  end
-  local center=points[limit]
-  if distanceTo(center.x,center.z)<=mining.radius-2 and math.abs(me.y-center.y)<=mining.below then return request,true end
-  local route=memory.get("mine_exit")
-  if route and route.request~=request.id then return request,false,"the earlier mine's return passage is still needed" end
-  local cursor=request.returnedFromMine and 1 or (explore.approachNext or 1)
-  cursor=math.min(cursor,limit)
-  while cursor<=limit do
+  local limit=mining.explore.memory
+  local plan,first,last=nativePlanMineApproach(request,me,memory.get("mine_exit"),limit,mining.radius-2,mining.below)
+  if plan=="mineApproachReady" then return request,true end
+  if plan=="mineApproachUnavailable" then return request,false,"the recorded approach to the mine survey is unavailable" end
+  if plan=="mineApproachJunctionChanged" then return request,false,"the recorded mine junction changed" end
+  if plan=="mineApproachExitOwned" then return request,false,"the earlier mine's return passage is still needed" end
+  for cursor=first,last do
     local priority=readyRequest()
     if priority and priority.id~=request.id then return request,nil end
-    local p=points[cursor]
-    local x,y,z=p.x,p.y,p.z
-    explore.approachNext=cursor
-    request.explore=explore
+    local leg=nativeBeginMineApproach(request,cursor,limit)
+    if not leg then return request,false,"the mine's recorded approach changed" end
+    local p=leg.point
     saveRequest(request)
     status("following the recorded mine passage")
-    jobs.checkpoint({phase="following the recorded mine passage",request=request.id,leg=cursor,target={x=x,y=y,z=z}})
-    local reached=goTo(x,z,0.2,1200,nil,y)
+    jobs.checkpoint({phase="following the recorded mine passage",request=request.id,leg=cursor,target=p})
+    local reached=goTo(p.x,p.z,0.2,1200,nil,p.y)
     if reached and not me.onGround then waitUntil(function() return me.onGround end,20) end
     request=loadRequest(request.id)
-    explore=request.explore
-    if not explore then return request,false,"the mine's recorded approach changed" end
-    local current=surveyRoute(request,explore)
-    if not current or #current~=#indices or current[cursor]~=indices[cursor] then
-      return request,false,"the mine's recorded approach changed"
-    end
-    local actual=memory.get("mine_exit")
-    if actual and actual.request~=request.id then return request,false,"the mine's return route changed" end
-    if not reached or not me.onGround or distanceTo(x,z)>0.8 or math.abs(me.y-y)>0.6 then
-      explore.approachBlocked={leg=cursor,x=x,y=y,z=z}
+    local result=nativeFinishMineApproach(request,leg,me,reached,memory.get("mine_exit"),limit)
+    if result=="mineApproachChanged" then return request,false,"the mine's recorded approach changed" end
+    if result=="mineApproachExitChanged" then return request,false,"the mine's return route changed" end
+    if result=="mineApproachBlocked" then
       saveRequest(request)
-      log("mining request "..request.id..": recorded approach leg "..cursor.." is blocked at "..x..","..y..","..z)
+      log("mining request "..request.id..": recorded approach leg "..cursor.." is blocked at "..p.x..","..p.y..","..p.z)
       return request,false,"the recorded approach to the mine survey is blocked"
     end
-    cursor=cursor+1
-    explore.approachNext=cursor
-    explore.approachBlocked=nil
-    mineReturn.capture(request,explore,cursor-1)
+    mineReturn.capture(request,request.explore,cursor)
     saveRequest(request)
   end
   return request,true

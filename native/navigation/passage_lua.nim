@@ -476,6 +476,98 @@ proc sameMineRoute(L: PState, indices: cint, route: MineSurveyRoute): bool =
     if not matches: return false
   true
 
+proc mineExitOwned(L: PState, idx, request: cint): bool =
+  ## Let an empty exit or this request's own exit carry the next confirmed leg.
+  if L.kind(idx) == TNIL: return true
+  if L.kind(idx) != TTABLE: return false
+  let owner = L.intField(idx, "request")
+  owner.isSome and owner == L.intField(request, "id")
+
+proc pushMineApproach(L: PState, plan: MineApproachPlan, first = 0, last = 0): cint =
+  ## Pass the walk range to the actor adapter only when movement is needed.
+  L.pushRecord(plan)
+  if plan != mineApproachWalk: return 1
+  L.pushinteger(first)
+  L.pushinteger(last)
+  3
+
+proc luaPlanMineApproach(L: PState): cint {.cdecl.} =
+  ## Plan re-entry on the request's actual current prefix and recorded cursor.
+  if L.getfield(1, "explore") != TTABLE: return L.pushMineApproach(mineApproachReady)
+  let explore = L.gettop()
+  if L.getfield(explore, "center") == TNIL: return L.pushMineApproach(mineApproachReady)
+  let route = L.requestMineRoute(1, explore, L.toInt(4).int)
+  if route.isNone: return L.pushMineApproach(mineApproachUnavailable)
+  let pendingKind = L.getfield(explore, "backtrack")
+  let backtrack = L.readMineBacktrack(L.gettop())
+  if pendingKind != TNIL and backtrack.isNone: return L.pushMineApproach(mineApproachJunctionChanged)
+  let (plan, first, last) = route.get().planMineApproach(backtrack, L.observedFeet(2),
+    L.boolField(2, "onGround"), L.mineExitOwned(3, 1), L.boolField(1, "returnedFromMine"),
+    L.intField(explore, "approachNext").get(1), L.toNumber(5), L.toNumber(6))
+  L.pushMineApproach(plan, first, last)
+
+proc beginMineApproach(L: PState): Option[MineApproachLeg] =
+  ## Keep the old saved cursor and retain the leg identity for the upcoming walk.
+  if L.getfield(1, "explore") != TTABLE: return
+  let explore = L.gettop()
+  let (id, route) = (L.intField(1, "id"), L.requestMineRoute(1, explore, L.toInt(3).int))
+  if id.isNone or route.isNone: return
+  let cursor = L.toInt(2).int
+  let pendingKind = L.getfield(explore, "backtrack")
+  let backtrack = L.readMineBacktrack(L.gettop())
+  if pendingKind != TNIL and backtrack.isNone: return
+  let path = route.get()
+  if cursor notin 1 .. path.mineApproachLimit(backtrack): return
+  L.pushinteger(cursor)
+  L.setfield(explore, "approachNext")
+  some(MineApproachLeg(request: id.get(), leg: cursor, point: path.points[cursor - 1],
+    indices: path.indices, backtrack: backtrack, returned: L.boolField(1, "returnedFromMine")))
+
+proc luaBeginMineApproach(L: PState): cint {.cdecl.} =
+  ## Store the departure cursor before letting the adapter yield.
+  L.pushRecord(L.beginMineApproach())
+  1
+
+proc finishMineApproach(L: PState): MineApproachOutcome =
+  ## Apply an observed walk only to its original request, waypoint and pending cursor.
+  if L.kind(2) != TTABLE or L.getfield(1, "explore") != TTABLE: return mineApproachChanged
+  let explore = L.gettop()
+  let id = L.intField(2, "request")
+  let leg = L.intField(2, "leg")
+  if id.isNone or L.intField(1, "id") != id or leg.isNone or L.intField(explore, "approachNext") != leg or
+      L.boolField(1, "returnedFromMine") != L.boolField(2, "returned"):
+    return mineApproachChanged
+  let route = L.requestMineRoute(1, explore, L.toInt(6).int)
+  if route.isNone: return mineApproachChanged
+  discard L.getfield(2, "indices")
+  if not L.sameMineRoute(L.gettop(), route.get()): return mineApproachChanged
+  discard L.getfield(2, "backtrack")
+  let backtrack = L.readMineBacktrack(L.gettop())
+  let pendingKind = L.getfield(explore, "backtrack")
+  if (pendingKind != TNIL and backtrack.isNone) or L.readMineBacktrack(L.gettop()) != backtrack:
+    return mineApproachChanged
+  let cursor = leg.get()
+  if cursor notin 1 .. route.get().mineApproachLimit(backtrack): return mineApproachChanged
+  let target = route.get().points[cursor - 1]
+  discard L.getfield(2, "point")
+  if L.observedFeet(L.gettop()) != some(target): return mineApproachChanged
+  if not L.mineExitOwned(5, 1): return mineApproachExitChanged
+  if not reachedMineApproach(L.observedFeet(3), target, L.boolField(3, "onGround"), L.toBool(4)):
+    L.pushRecord(target)
+    L.keyNumber("leg", cursor)
+    L.setfield(explore, "approachBlocked")
+    return mineApproachBlocked
+  L.pushinteger(cursor + 1)
+  L.setfield(explore, "approachNext")
+  L.pushnil()
+  L.setfield(explore, "approachBlocked")
+  mineApproachReached
+
+proc luaFinishMineApproach(L: PState): cint {.cdecl.} =
+  ## Return the actual waypoint result for publication and exit capture.
+  L.pushRecord(L.finishMineApproach())
+  1
+
 proc finishMineFrontier(L: PState): MineFrontierOutcome =
   ## Apply one observed movement to the original pending attempt and route.
   let pending = L.readMineFrontier(2)
@@ -604,6 +696,9 @@ proc registerPassages*(L: PState) =
   L.register("nativeBeginMineBacktrack", luaBeginMineBacktrack)
   L.register("nativeMineBacktrackTarget", luaMineBacktrackTarget)
   L.register("nativeFinishMineBacktrack", luaFinishMineBacktrack)
+  L.register("nativePlanMineApproach", luaPlanMineApproach)
+  L.register("nativeBeginMineApproach", luaBeginMineApproach)
+  L.register("nativeFinishMineApproach", luaFinishMineApproach)
   L.register("nativeRememberMineCell", luaRememberMineCell)
   L.register("nativeBeginMineFrontier", luaBeginMineFrontier)
   L.register("nativeFinishMineFrontier", luaFinishMineFrontier)

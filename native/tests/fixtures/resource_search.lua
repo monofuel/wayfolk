@@ -120,6 +120,41 @@ do
 end
 
 do
+  local entrance={x=.4,y=64,z=.5,onGround=true}
+  local junction={x=9.5,y=61,z=.5,onGround=true}
+  local leaf={x=17.5,y=58,z=.5,onGround=true}
+  local backtrack={from=4,parent=3}
+  local request={id=41,target=entrance,returnedFromMine=true,explore={
+    visited={{x=0,y=64,z=0},{x=0,y=61,z=5},{x=9,y=61,z=0},{x=17,y=58,z=0}},
+    route={1,3,4},pathSchema=1,center={x=17,y=58,z=0},backtrack=backtrack,
+    hops=3,workHops=2,approachNext=3}}
+  local e=request.explore
+  assert(nativePlanMineApproach(request,leaf,nil,24,4,3)=='mineApproachReady')
+  assert(nativePlanMineApproach(request,entrance,{request=7},24,4,3)=='mineApproachExitOwned')
+  local plan,first,last=nativePlanMineApproach(request,entrance,nil,24,4,3)
+  assert(plan=='mineApproachWalk' and first==1 and last==2 and not nativeBeginMineApproach(request,3,24))
+  local step=nativeBeginMineApproach(request,1,24)
+  assert(step.point.x==.4 and e.approachNext==1)
+  assert(nativeFinishMineApproach(request,step,entrance,true,nil,24)=='mineApproachReached')
+  request.returnedFromMine=nil -- The actor captures its own exit after the arrival.
+  assert(e.approachNext==2 and not e.approachBlocked)
+  local nextLeg=nativeBeginMineApproach(request,2,24)
+  assert(nextLeg.point.x==9.5 and nextLeg.indices[2]==3)
+  assert(nativeFinishMineApproach(request,nextLeg,junction,true,{request=7},24)=='mineApproachExitChanged')
+  e.visited[3].x=8 -- Same index with a different physical endpoint after the yield.
+  assert(nativeFinishMineApproach(request,nextLeg,junction,true,{request=41},24)=='mineApproachChanged')
+  e.visited[3].x=9
+  assert(e.approachNext==2 and not e.approachBlocked)
+  assert(nativeFinishMineApproach(request,nextLeg,{x=9.5,y=61},true,nil,24)=='mineApproachBlocked')
+  assert(e.approachBlocked.leg==2 and e.approachBlocked.x==9.5 and e.approachNext==2)
+  assert(nativeFinishMineApproach(request,nextLeg,{x=9.5,y=61,z=.5,onGround=false},true,nil,24)=='mineApproachBlocked')
+  assert(nativeFinishMineApproach(request,nextLeg,junction,true,{request=41},24)=='mineApproachReached')
+  assert(nativeFinishMineApproach(request,nextLeg,junction,true,{request=41},24)=='mineApproachChanged')
+  assert(e.approachNext==3 and not e.approachBlocked and e.backtrack==backtrack
+    and #e.visited==4 and #e.route==3 and e.hops==3 and e.workHops==2)
+end
+
+do
   local origin={x=5.5,y=64,z=4.5,onGround=true}
   local here={x=32.54,y=60,z=4.5,onGround=true}
   local a={returnTo=origin,search={workHops=6,flatHops=4,visited={origin,here}},step={count=3,harvested=1}}
