@@ -2104,7 +2104,6 @@ function settlement.planWideRoad(road)
   local survey=nativeWideRoadSurveyPlan(road.source,road.target,original,
     road.destination=="farm" and memory.get("farm") or nil)
   if survey.problem~="" then return false,survey.problem end
-  local floor=road.source.y-1
   local lowFloor,highFloor=survey.lowFloor,survey.highFloor
   local x0,x1,z0,z1=survey.x0,survey.x1,survey.z0,survey.z1
   if not goTo(road.source.x+0.5,road.source.z+0.5,0.2,600) then return false,"cannot reach the road starting point" end
@@ -2121,16 +2120,9 @@ function settlement.planWideRoad(road)
   local existing=observed.existing
   for _,cell in ipairs(observed.clear) do site:set(cell.x,cell.y,cell.z,nil) end
   for x=x0,x1 do
-    for z=z0,z1 do
-      local key=x..","..floor..","..z
-      if site:get(x,floor,z)==road.block and road.block:match("_slab$") and
-          not roadProtected(x,z,protection) then
-        local seen=inspectBlock(x,floor,z)
-        if nativeRoadHalfStepState(road.block,seen)=="halfStepBottom" then
-          existing[key]=road.block
-        else
-          existing[key]=nil
-        end
+    for _,cell in ipairs(nativeWideRoadSlabReads(survey,site.cells,road,x)) do
+      if not roadProtected(cell.x,cell.z,protection) then
+        nativeRecordWideRoadSlab(existing,cell,inspectBlock(cell.x,cell.y,cell.z),road.block)
       end
     end
     coroutine.yield()
@@ -2138,12 +2130,9 @@ function settlement.planWideRoad(road)
   end
   local surfaces,bounds={}, {x0,lowFloor,z0,x1,highFloor+2,z1}
   for x=x0,x1 do
-    for z=z0,z1 do
-      if not roadProtected(x,z,protection) then
-        local surface=nativeWideRoadSurface(survey,x,z,site.cells,road,existing,observed.sharedBottom,observed.sharedDouble)
-        if surface then surfaces[#surfaces+1]=surface end
-      end
-    end
+    local cane=memory.get("sugar_cane_patch")
+    nativeAppendWideRoadSurfaces(surfaces,survey,x,site.cells,road,observed,
+      protection.buildings,cane and cane.cells,memory.get("farm_plots"),protection.farm)
     coroutine.yield()
   end
   local best

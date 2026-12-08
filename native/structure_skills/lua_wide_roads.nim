@@ -5,13 +5,16 @@ import
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
   ../terrain_skills/[lua_box, survey_windows],
-  ./[building, lua_plan, lua_road_endpoints, road_grade, road_materials, road_records, road_traversal, wide_roads]
+  ./[building, lua_plan, lua_protection, lua_road_endpoints, road_grade, road_materials, road_records, road_traversal, wide_roads]
 
-type RoadSourcePlan = object
-  source: Option[BlockPosition]
-  road: string
-  roads, count, approachRange: int
-  candidates: seq[RoadSourceCandidate]
+type
+  RoadSourcePlan = object
+    source: Option[BlockPosition]
+    road: string
+    roads, count, approachRange: int
+    candidates: seq[RoadSourceCandidate]
+
+  WideningLandUse = tuple[buildings, cane, farms, farm: cint]
 
 proc luaPendingRoadDestination(L: PState): cint {.cdecl.} =
   ## Read the same saved road order and currently known destination IDs used for homestead work.
@@ -451,27 +454,78 @@ proc luaProjectRoadTerrainColumn(L: PState): cint {.cdecl.} =
     L.setfield(2, surveyCellKey((x, edit.y, z)).cstring)
   0
 
-proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
-  ## Read only this column and its nearby footing from the actor's sparse survey.
-  let source = L.roadPointField(5, "source")
-  if source.isNone:
-    L.pushnil()
-    return 1
-  let band = WideRoadSurfaceBand(low: L.intField(1, "lowFloor").get(), high: L.intField(1, "highFloor").get(),
-    sourceFloor: source.get().y - 1, material: L.textField(5, "block"), raised: L.boolField(5, "raised"),
-    dirtPath: L.textField(5, "surface") == "dirt_path")
-  let hasSteps = L.getfield(5, "steps") == TTABLE
+proc wideRoadSurfaceRow(L: PState; survey, cells, road, existing, sharedBottom, sharedDouble: cint;
+    x, firstZ, lastZ: int; protection: Option[WideningLandUse]): seq[RoadTile] =
+  ## Select actual supported surfaces without changing either the survey or the saved road.
+  let source = L.roadPointField(road, "source")
+  if source.isNone: return
+  let band = WideRoadSurfaceBand(low: L.intField(survey, "lowFloor").get(), high: L.intField(survey, "highFloor").get(),
+    sourceFloor: source.get().y - 1, material: L.textField(road, "block"), raised: L.boolField(road, "raised"),
+    dirtPath: L.textField(road, "surface") == "dirt_path")
+  let hasSteps = L.getfield(road, "steps") == TTABLE
   let steps = L.gettop()
   proc blockAt(cell: RouteCell): string =
     ## Keep an absent observed block empty so it cannot prove support.
-    L.textField(4, cell.surveyCellKey().cstring)
+    L.textField(cells, cell.surveyCellKey().cstring)
   proc knownAt(cell: RouteCell): ObservedRoadSurface =
     ## Reuse recorded material only where the observed surface matched it.
     let key = cell.surveyCellKey()
-    ObservedRoadSurface(existing: L.textField(6, key.cstring), sharedBottom: L.boolField(7, key.cstring),
-      double: L.boolField(8, key.cstring) or (hasSteps and L.boolField(steps, key.cstring)))
-  L.pushRecord(wideRoadSurface((L.toInt(2).int, L.toInt(3).int), band, blockAt, knownAt))
+    ObservedRoadSurface(existing: L.textField(existing, key.cstring), sharedBottom: L.boolField(sharedBottom, key.cstring),
+      double: L.boolField(sharedDouble, key.cstring) or (hasSteps and L.boolField(steps, key.cstring)))
+  for z in firstZ..lastZ:
+    if protection.isSome:
+      let
+        area = HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)
+        use = protection.get()
+      if L.roadWideningProtected(area, use.buildings, use.cane, use.farms, use.farm): continue
+    let surface = wideRoadSurface((x, z), band, blockAt, knownAt)
+    if surface.isSome: result.add surface.get()
+  L.pop()
+
+proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
+  ## Project a single selected column for the previously mounted bundle.
+  let z = L.toInt(3).int
+  let row = L.wideRoadSurfaceRow(1, 4, 5, 6, 7, 8, L.toInt(2).int, z, z, none(WideningLandUse))
+  if row.len == 0: L.pushnil()
+  else: L.pushRecord(row[0])
   1
+
+proc luaWideRoadSlabReads(L: PState): cint {.cdecl.} =
+  ## List only the snapshot cells that need an actual detailed slab read.
+  let source = L.roadPointField(3, "source")
+  if source.isNone: return 0
+  proc blockAt(cell: RouteCell): string =
+    ## Look up the selected row without inventing any unobserved cells.
+    L.textField(2, cell.surveyCellKey().cstring)
+  L.pushRecord(wideRoadSlabReads(L.toInt(4).int, source.get().y - 1, L.intField(1, "z0").get(),
+    L.intField(1, "z1").get(), L.textField(3, "block"), blockAt))
+  1
+
+proc luaRecordWideRoadSlab(L: PState): cint {.cdecl.} =
+  ## Record only the exact detailed result for this physical inspection.
+  let seen = L.kind(3) == TTABLE
+  let observed = if seen: observedWideRoadSlab(L.toString(4), L.textField(3, "block"),
+    L.textField(3, "slabType"), L.provenFalse(3, "waterlogged")) else: none(string)
+  L.pushRecord(observed)
+  L.setfield(1, L.roadPosition(2).surveyCellKey().cstring)
+  0
+
+proc luaAppendWideRoadSurfaces(L: PState): cint {.cdecl.} =
+  ## Append one bounded row of unprotected, actually observed surfaces in order.
+  let protection: WideningLandUse = (7.cint, 8.cint, 9.cint, 10.cint)
+  let observed = L.absIndex(6)
+  discard L.getfield(observed, "existing")
+  discard L.getfield(observed, "sharedBottom")
+  discard L.getfield(observed, "sharedDouble")
+  let last = L.gettop()
+  let surfaces = L.wideRoadSurfaceRow(2, 4, 5, last - 2, last - 1, last, L.toInt(3).int,
+    L.intField(2, "z0").get(), L.intField(2, "z1").get(), some(protection))
+  var index = L.rawLen(1).int
+  for surface in surfaces:
+    inc index
+    L.pushRecord(surface)
+    L.seti(1, index)
+  0
 proc roadSurvey(L: PState): WideRoadSurvey =
   ## Decode the observed surface for each column of one widening survey.
   let bounds = L.readBounds(1)
@@ -815,6 +869,9 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)
   L.register("nativeWideRoadSurface", luaWideRoadSurface)
+  L.register("nativeWideRoadSlabReads", luaWideRoadSlabReads)
+  L.register("nativeRecordWideRoadSlab", luaRecordWideRoadSlab)
+  L.register("nativeAppendWideRoadSurfaces", luaAppendWideRoadSurfaces)
   L.register("nativeWideningObservations", luaWideningObservations)
   L.register("nativeRoadSoilColumn", luaRoadSoilColumn)
   L.register("nativeProjectRoadTerrainColumn", luaProjectRoadTerrainColumn)

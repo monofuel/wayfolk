@@ -251,18 +251,19 @@ proc luaProtectionInputs(L: PState): cint {.cdecl.} =
   L.pushstring(inputs.toJson())
   1
 
-proc luaRoadWideningProtected(L: PState): cint {.cdecl.} =
+proc roadWideningProtected*(L: PState, plan: HorizontalBounds, buildings, cane, farms, farm: cint): bool =
   ## Preserve exact buildings and crops; widening can reuse other observed road tiles.
-  let
-    plan = L.horizontalBounds(1)
-    purpose = widenRoad
-  for area in L.buildingFootprints(2, none(string)):
-    if plan.overlaps(area, purpose.margin(buildingGround).float):
-      L.pushbool(true)
-      return 1
-  L.pushbool(L.sawCane(3, plan, purpose.margin(caneGround)) or
-    L.sawFields(4, plan, purpose.margin(farmGround)) or
-    (L.kind(5) == TTABLE and plan.overlaps(L.horizontalBounds(5), purpose.margin(farmGround).float)))
+  for area in L.buildingFootprints(buildings, none(string)):
+    if plan.overlaps(area, widenRoad.margin(buildingGround).float):
+      L.pop(2)
+      return true
+  L.sawCane(cane, plan, widenRoad.margin(caneGround)) or
+    L.sawFields(farms, plan, widenRoad.margin(farmGround)) or
+    (L.kind(farm) == TTABLE and plan.overlaps(L.horizontalBounds(farm), widenRoad.margin(farmGround).float))
+
+proc luaRoadWideningProtected(L: PState): cint {.cdecl.} =
+  ## Check a proposed width against the current saved buildings and occupied plots.
+  L.pushbool(L.roadWideningProtected(L.horizontalBounds(1), 2, 3, 4, 5))
   1
 
 proc registerProtection*(L: PState) =

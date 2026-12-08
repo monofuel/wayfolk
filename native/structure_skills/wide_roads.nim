@@ -158,6 +158,21 @@ proc wideRoadSurface*(column: RoadColumn; band: WideRoadSurfaceBand;
       return some(RoadTile(x: x, y: y, z: z, `block`: material, actual: ground,
         preferred: preferred, sharedBottom: known.sharedBottom, double: known.double))
 
+proc wideRoadSlabReads*(x, floor, firstZ, lastZ: int; material: string;
+    blockAt: proc(cell: TerrainCell): string): seq[RoadSurveyPoint] =
+  ## Keep detailed slab queries on the matching source-floor blocks in this surveyed row.
+  if not material.endsWith("_slab"): return
+  for z in firstZ..lastZ:
+    let cell: TerrainCell = (x, floor, z)
+    if blockAt(cell) == material: result.add cell.surveyPoint()
+
+proc observedWideRoadSlab*(material, actual, shape: string; dry: bool): Option[string] =
+  ## Prefer only a freshly confirmed dry bottom slab of the intended original material.
+  if dry and roadHalfStepState(material, actual, shape, false) == halfStepBottom:
+    some(material)
+  else:
+    none(string)
+
 proc retainRoadSurfaces*(retained, original: openArray[SavedRoadTile];
     centre, observed: HashSet[string]): seq[SavedRoadTile] =
   ## Keep physical tiles of the original route even when they fall off its new center.

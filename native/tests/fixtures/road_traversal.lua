@@ -294,6 +294,32 @@ do
 end
 
 do
+  local survey={x0=1,x1=1,z0=2,z1=7,lowFloor=63,highFloor=63}
+  local road={source={x=1,y=64,z=2},block='oak_slab',surface='boardwalk'}
+  local cells={}
+  for z=2,7 do
+    cells['1,63,'..z]='grass_block'
+    if z<7 then cells['1,62,'..z]='stone' end
+  end
+  cells['1,63,2']='oak_slab'
+  local reads=nativeWideRoadSlabReads(survey,cells,road,1)
+  assert(#reads==1 and reads[1].x==1 and reads[1].y==63 and reads[1].z==2)
+  local observed={existing={},sharedBottom={},sharedDouble={}}
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='bottom',waterlogged=false},road.block)
+  assert(observed.existing['1,63,2']=='oak_slab')
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='birch_slab',slabType='bottom',waterlogged=false},road.block)
+  assert(observed.existing['1,63,2']==nil)
+  nativeRecordWideRoadSlab(observed.existing,reads[1],{block='oak_slab',slabType='bottom'},road.block)
+  assert(observed.existing['1,63,2']==nil)
+  local function at(z) return {x0=1,x1=1,z0=z,z1=z} end
+  local surfaces={}
+  nativeAppendWideRoadSurfaces(surfaces,survey,1,cells,road,observed,
+    {workshop={footprint=at(2)}},{{x=1,z=3}},{at(4)},at(5))
+  assert(#surfaces==1 and surfaces[1].x==1 and surfaces[1].y==63 and surfaces[1].z==6)
+  assert(surfaces[1].actual=='grass_block' and surfaces[1].block=='oak_slab')
+end
+
+do
   local cells={['1,63,1']='oak_slab',['2,63,1']='birch_slab',['3,63,1']='bricks',
     ['0,64,0']='oak_fence',['0,65,0']='torch',['0,64,1']='birch_fence',['0,65,1']='torch',
     ['4,64,1']='oak_planks',['5,64,1']='spruce_planks'}
