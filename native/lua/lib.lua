@@ -287,8 +287,7 @@ end
 function jobs.confirmExcavation(x, y, z, replacement, supply, reclaim)
   if not current or not current.job then return end
   local record = jobRecord()
-  record.excavations[x .. "," .. y .. "," .. z] = {x = x, y = y, z = z, replacement = replacement, supply = supply, reclaim = reclaim}
-  record.pending = nil
+  nativeConfirmExcavation(record,x,y,z,replacement,supply,reclaim)
   memory.set("__job", record)
 end
 
@@ -303,8 +302,7 @@ end
 function jobs.forgetExcavation(key)
   if not current or not current.job then return end
   local record = jobRecord()
-  record.excavations[key] = nil
-  record.pending = nil
+  nativeForgetExcavation(record,key)
   memory.set("__job", record)
 end
 

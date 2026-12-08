@@ -65,7 +65,32 @@ proc luaPendingExcavation(L: PState): cint {.cdecl.} =
     L.pushnil()
   1
 
-proc luaExcavationRestoration(L: PState): cint {.cdecl.} =
+proc clearPendingEdit(L: PState) =
+  L.pushnil()
+  L.setfield(1, "pending")
+
+proc luaConfirmExcavation(L: PState): cint {.cdecl.} =
+  ## Store the exact opened cell and its retained supply before clearing the cut intent.
+  let cell = pillarCell(L.toInt(2).int, L.toInt(3).int, L.toInt(4).int)
+  let replacement = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  let reclaim = if L.kind(7) == TSTRING: some(L.toString(7)) else: none(string)
+  discard L.getfield(1, "excavations")
+  L.pushRecord(ExcavationReceipt(x: cell.x, y: cell.y, z: cell.z, replacement: replacement, reclaim: reclaim))
+  L.pushvalue(6)
+  L.setfield(-2, "supply")
+  L.setfield(-2, cell.key.cstring)
+  L.clearPendingEdit()
+  0
+
+proc luaForgetExcavation(L: PState): cint {.cdecl.} =
+  ## Settle the known cell without altering other openings or the job's progress.
+  discard L.getfield(1, "excavations")
+  L.pushnil()
+  L.setfield(-2, L.toString(2).cstring)
+  L.clearPendingEdit()
+  0
+
+proc observedExcavation(L: PState): ExcavationRestoration =
   ## Read the existing excavation and distinguish an absent block from a failed survey.
   let cell = pillarCell(L.intField(1, "x").get(), L.intField(1, "y").get(), L.intField(1, "z").get())
   var observed: Option[string]
@@ -76,8 +101,19 @@ proc luaExcavationRestoration(L: PState): cint {.cdecl.} =
     elif L.kind(-1) == TNIL:
       observed = some("air")
     L.pop()
-  L.pushRecord(excavationRestoration(cell, L.textField(1, "replacement"), observed))
+  excavationRestoration(cell, L.textField(1, "replacement"), observed)
+
+proc luaExcavationRestoration(L: PState): cint {.cdecl.} =
+  L.pushRecord(L.observedExcavation())
   1
+
+proc luaExcavationRefillRecovery(L: PState): cint {.cdecl.} =
+  ## Use the confirmed cell's key for any deletion from the excavation journal.
+  let work = L.observedExcavation()
+  discard L.getfield(1, "reclaim")
+  L.pushRecord(excavationRefillRecovery(work.disposition, L.toBool(-1)))
+  L.pushstring(work.cell.key)
+  2
 
 proc luaTemporaryBlockMatches(L: PState): cint {.cdecl.} =
   L.pushbool(temporaryBlockMatches(L.toString(1), L.toString(2), L.toBool(3)))
@@ -98,6 +134,9 @@ proc registerPillarMotion*(L: PState) =
   L.register("nativePillarPlacementCover", luaPillarPlacementCover)
   L.register("nativeTemporarySoilCells", luaTemporarySoilCells)
   L.register("nativePendingExcavation", luaPendingExcavation)
+  L.register("nativeConfirmExcavation", luaConfirmExcavation)
+  L.register("nativeForgetExcavation", luaForgetExcavation)
   L.register("nativeExcavationRestoration", luaExcavationRestoration)
+  L.register("nativeExcavationRefillRecovery", luaExcavationRefillRecovery)
   L.register("nativeTemporaryBlockMatches", luaTemporaryBlockMatches)
   L.register("nativeTemporaryRecoveryStances", luaTemporaryRecoveryStances)

@@ -638,9 +638,10 @@ end
 function jobs.recoverExcavationRefill(record)
   local p=nativePendingExcavation(record.excavations,record.pending)
   if not p then return false,"the pending refill no longer matches the recorded excavation" end
-  local work=nativeExcavationRestoration(p,regionBlocks(p.x,p.y,p.z,p.x,p.y,p.z))
-  if work.disposition=="unavailable" then return false,"the excavated surface is unavailable" end
-  if work.disposition=="alreadyFilled" and not p.reclaim then jobs.forgetExcavation(work.cell.key)
+  local observed=regionBlocks(p.x,p.y,p.z,p.x,p.y,p.z)
+  local outcome,key=nativeExcavationRefillRecovery(p,observed)
+  if outcome=="waitForRefillObservation" then return false,"the excavated surface is unavailable" end
+  if outcome=="finishRefillRecovery" then jobs.forgetExcavation(key)
   else jobs.intent(nil) end
   return true
 end

@@ -6,8 +6,15 @@ import
   ./pillars
 
 type
+  ExcavationReceipt* = object
+    x*, y*, z*: int
+    replacement*, reclaim*: Option[string]
+
   ExcavationDisposition* = enum
     unavailable, alreadyFilled, fillOpening
+
+  ExcavationRefillRecovery* = enum
+    waitForRefillObservation, finishRefillRecovery, retainExcavation
 
   ExcavationRestoration* = object
     disposition*: ExcavationDisposition
@@ -26,6 +33,14 @@ proc excavationRestoration*(cell: PillarCell, replacement: string,
   result.disposition = fillOpening
   result.material = if replacement.len > 0: replacement else: "dirt"
   result.standingLevels = @[cell.y, cell.y + 1, cell.y + 2]
+
+proc excavationRefillRecovery*(disposition: ExcavationDisposition; reclaim: bool): ExcavationRefillRecovery =
+  ## An observed filled floor can close the refill, but still-owned drops need reconciliation.
+  case disposition
+  of unavailable: waitForRefillObservation
+  of alreadyFilled:
+    if reclaim: retainExcavation else: finishRefillRecovery
+  of fillOpening: retainExcavation
 
 proc temporaryBlockMatches*(expected, observed: string, strict: bool): bool =
   ## Only ordinary soil cleanup accepts a placed dirt block that has grown grass.

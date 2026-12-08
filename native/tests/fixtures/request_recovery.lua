@@ -338,6 +338,25 @@ do
   assert(nativePendingExcavation({['-2,64,1']=excavation},pending)==excavation)
   assert(nativePendingExcavation({['-2,64,1']={x=-2,y=63,z=1}},pending)==nil)
   assert(nativePendingExcavation({},pending)==nil)
+  local other={x=2,y=64,z=1}
+  local job={id='original',excavations={['2,64,1']=other},pending=pending}
+  local supply={item='dirt',held=2,reserved=2,spendWorking=true}
+  nativeConfirmExcavation(job,-2,64,1,'dirt',supply,'oak_slab')
+  local owned=job.excavations['-2,64,1']
+  assert(job.pending==nil and job.id=='original' and job.excavations['2,64,1']==other)
+  assert(nativePendingExcavation(job.excavations,pending)==owned)
+  assert(owned.replacement=='dirt' and owned.supply==supply and owned.reclaim=='oak_slab')
+  assert(nativeExcavationRefillRecovery(owned,nil)=='waitForRefillObservation')
+  assert(nativeExcavationRefillRecovery(owned,{})=='retainExcavation')
+  assert(nativeExcavationRefillRecovery(owned,{{block='dirt'}})=='retainExcavation')
+  local outcome,key=nativeExcavationRefillRecovery(excavation,{{block='oak_slab'}})
+  assert(outcome=='finishRefillRecovery' and key=='-2,64,1')
+  job.pending=pending
+  nativeForgetExcavation(job,key)
+  assert(job.pending==nil and job.excavations[key]==nil and job.excavations['2,64,1']==other)
+  nativeConfirmExcavation(job,3,64,1,nil,nil,nil)
+  local soil=job.excavations['3,64,1']
+  assert(soil.x==3 and soil.y==64 and soil.z==1 and not soil.replacement and not soil.supply and not soil.reclaim)
 end
 
 do
