@@ -2,7 +2,8 @@
 
 import
   std/options,
-  ../[request_schedule, work_requests]
+  ../[request_schedule, work_requests],
+  ./building_spec
 
 type
   WorkEntry* = enum
@@ -42,6 +43,16 @@ type
   RequestedBuildingRoad* = object
     phase*, building*: string
 
+  RequestedBuildingAction* = object
+    kind*, requestKind*: string
+    needsSpec*: bool
+
+  RequestedBuildingOrder* = object
+    kind*, locationSource*: string
+    target*: RequestedBuildingPoint
+    material*: Option[string]
+    siteStrict*: bool
+
   RequestedBuildingOutcome* = object
     work*: WorkOutcome
     phase*: Option[string]
@@ -52,6 +63,23 @@ type
     notice*: string
 
 const ConnectingRoad = "connecting road"
+
+proc requestedBuildingAction*(choice: string): Option[RequestedBuildingAction] =
+  ## Interpret only the already selected building action, retaining its accepted request kind.
+  case choice
+  of "build_storage": some(RequestedBuildingAction(kind: "storage", requestKind: "storage_building", needsSpec: true))
+  of "build_house": some(RequestedBuildingAction(kind: "house", requestKind: "house_building", needsSpec: true))
+  of "build_farm": some(RequestedBuildingAction(kind: "farm", requestKind: "farm_building"))
+  else: none(RequestedBuildingAction)
+
+proc requestedBuildingOrder*(action: RequestedBuildingAction; target: RequestTarget;
+    locationSource: string; spec: Option[BuildingSpec]): Option[RequestedBuildingOrder] =
+  ## Keep the accepted location and explicit material without inventing a house spec for a farm.
+  if action.needsSpec and spec.isNone: return
+  let constraints = spec.get(BuildingSpec(strict: true))
+  let point = RequestedBuildingPoint(x: target.x.float64, y: target.y.float64, z: target.z.float64)
+  some(RequestedBuildingOrder(kind: action.requestKind, locationSource: locationSource, target: point,
+    material: constraints.material, siteStrict: constraints.strict))
 
 proc acceptedWorkStart*(present: bool, kind, status: string, recoverFoodOnly: bool): WorkStart =
   ## Choose whether to begin work or only settle a held food transfer in idle mode.

@@ -258,6 +258,21 @@ do
   assert(r.actor=='owner' and r.recipient=='owner' and r.retryClock==1700000030)
 
   local source={text='Build a stone storage building here'}
+  local chosen=nativeRequestedBuildingAction('build_house')
+  assert(chosen.kind=='house' and chosen.requestKind=='house_building' and chosen.needsSpec)
+  assert(not nativeRequestedBuildingAction('status'))
+  local order=nativeRequestedBuildingOrder('build_storage',site,'explicit coordinates',spec,source)
+  assert(order.kind=='storage_building' and order.source==source and order.locationSource=='explicit coordinates')
+  assert(order.target.x==64.5 and order.target.y==70 and order.target.z==82.5)
+  assert(order.material=='stone_bricks' and order.siteStrict)
+  local farmOrder=nativeRequestedBuildingOrder('build_farm',site,'captured speaker position',nil,source)
+  assert(farmOrder.kind=='farm_building' and farmOrder.source==source and farmOrder.siteStrict and not farmOrder.material)
+  assert(not nativeRequestedBuildingOrder('build_storage',site,'explicit coordinates',nil,source))
+  assert(not nativeRequestedBuildingOrder('build_farm',nil,'captured speaker position',nil,source))
+  local legacy={kind='house_building',id=22,target=site,source=source,actor='owner',material='stone_bricks'}
+  work=nativeSetRequestedBuildingSpec(legacy,{material='oak_planks',strict=false})
+  assert(work.material=='stone_bricks' and not work.strict and not work.needsSpec)
+  assert(legacy.source==source and legacy.target==site and legacy.actor=='owner')
   local retained={kind='storage_building',id=20,target=site,source=source,actor='owner',recipient='owner',
     locationSource='explicit coordinates',retryClock=1700000080}
   work=nativeBeginRequestedBuilding(retained)

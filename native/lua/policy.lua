@@ -2670,11 +2670,11 @@ function on_agent_action(key,choice,details)
     end
     return
   end
-  if choice=="build_storage" or choice=="build_house" or choice=="build_farm" then
-    local kind=choice=="build_house" and "house" or choice=="build_farm" and "farm" or "storage"
-    local requestKind=kind=="storage" and "storage_building" or kind.."_building"
-    local spec,materialError={strict=true},nil
-    if kind~="farm" then spec,materialError=settlement.buildSpec({text=requestText(chat),target=chat and chat.target},details) end
+  local construction=nativeRequestedBuildingAction(choice)
+  if construction then
+    local kind=construction.kind
+    local spec,materialError
+    if construction.needsSpec then spec,materialError=settlement.buildSpec({text=requestText(chat),target=chat and chat.target},details) end
     if materialError then askClarification(chat,materialError); return end
     if chat and chat.targetError then askClarification(chat,chat.targetError); return end
     local target,locationSource,placeQuestion=requestedPlace(chat,details)
@@ -2683,8 +2683,8 @@ function on_agent_action(key,choice,details)
       askClarification(chat,"I need the location for the "..kind.."; I couldn't observe where you were when you asked.")
       return
     end
-    local order={kind=requestKind,target={x=target.x,y=target.y,z=target.z},material=spec.material,siteStrict=spec.strict,locationSource=locationSource,
-        source=requestSource(chat,{recoveredFrom=chat.recoveredFrom})}
+    local order=nativeRequestedBuildingOrder(choice,target,locationSource,spec,requestSource(chat,{recoveredFrom=chat.recoveredFrom}))
+    if not order then askClarification(chat,"I couldn't observe the requested "..kind.." site."); return end
     for _,request in ipairs(memory.get("requests") or {}) do
       if sameScope(request,chat) and nativeRepeatsBuilding(request,order) then
         if request.status=="blocked" then request.retryAt=tick; saveRequest(request) end
@@ -2693,7 +2693,7 @@ function on_agent_action(key,choice,details)
       end
     end
     if not enqueueRequest(chat,order) then return end
-    order.buildingId=nativeRequestedBuildingWork(order).buildingId
+    nativeBeginRequestedBuilding(order)
     saveRequest(order)
     local recent=memory.get("recent_construction") or {}
     recent[chat.actor or chat.sender]=order.buildingId

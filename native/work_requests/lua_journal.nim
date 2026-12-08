@@ -280,6 +280,28 @@ proc luaRequestedBuildingSpec(L: PState): cint {.cdecl.} =
   L.pushRecord(outcome.reason)
   2
 
+proc luaRequestedBuildingAction(L: PState): cint {.cdecl.} =
+  ## Project only the kind chosen by the adapter's actual building tool.
+  L.pushRecord(requestedBuildingAction(L.toString(1)))
+  1
+
+proc luaRequestedBuildingOrder(L: PState): cint {.cdecl.} =
+  ## Bind the resolved site/spec and retain the original chat source table for admission.
+  let action = requestedBuildingAction(L.toString(1))
+  let target = L.requestEndpoint(2)
+  if action.isNone or target.isNone:
+    L.pushnil()
+    return 1
+  let spec = if L.kind(4) == TTABLE:
+      some(BuildingSpec(material: L.optionalTextField(4, "material"), strict: L.boolField(4, "strict")))
+    else: none(BuildingSpec)
+  let order = requestedBuildingOrder(action.get(), target.get(), L.toString(3), spec)
+  L.pushRecord(order)
+  if order.isSome:
+    L.pushvalue(5)
+    L.setfield(-2, "source")
+  1
+
 proc luaBeginRequestedBuilding(L: PState): cint {.cdecl.} =
   ## Attach the generated building identity exactly once while retaining an older saved identity.
   let work = L.readRequestedBuilding()
@@ -294,8 +316,9 @@ proc luaSetRequestedBuildingSpec(L: PState): cint {.cdecl.} =
   let work = L.readRequestedBuilding()
   if work.isSome and work.get().needsSpec and L.kind(2) == TTABLE:
     let strict = L.boolField(2, "strict")
-    L.pushRecord(L.optionalTextField(2, "material"))
-    L.setfield(1, "material")
+    if work.get().material.isNone:
+      L.pushRecord(L.optionalTextField(2, "material"))
+      L.setfield(1, "material")
     L.pushbool(strict)
     L.setfield(1, "siteStrict")
   L.pushRecord(L.readRequestedBuilding())
@@ -544,6 +567,8 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeFinishMiningWork", luaFinishMiningWork)
   L.register("nativeRequestedBuildingWork", luaRequestedBuildingWork)
   L.register("nativeRequestedBuildingSpec", luaRequestedBuildingSpec)
+  L.register("nativeRequestedBuildingAction", luaRequestedBuildingAction)
+  L.register("nativeRequestedBuildingOrder", luaRequestedBuildingOrder)
   L.register("nativeBeginRequestedBuilding", luaBeginRequestedBuilding)
   L.register("nativeSetRequestedBuildingSpec", luaSetRequestedBuildingSpec)
   L.register("nativeStageRequestedBuildingRoad", luaStageRequestedBuildingRoad)
