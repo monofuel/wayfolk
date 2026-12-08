@@ -25,6 +25,41 @@ do
 end
 
 do
+  local home={x=0,y=64,z=10}
+  local far={x=32,y=64,z=10}
+  local branch={x=23,y=64,z=10}
+  local remembered={id='retained',destination='workshop',source=branch,sourceRoad='home:mill',
+    target=far,route='24,63,10',floorConflict={x=24,y=63,z=10},slabSupply={held=3}}
+  local value={roads={retained=remembered}}
+  local endpoints={home=home,workshop=far,field={x=5,y=64,z=10},other={x=32,y=64,z=11}}
+  assert(nativeRoadPlanAdmission(value,endpoints,'workshop').road==remembered)
+  local repair=nativeRoadPlanAdmission(value,endpoints,'workshop',remembered)
+  assert(repair.source==branch and repair.sourceRoad=='home:mill' and repair.target==far and not repair.connect)
+  assert(remembered.route=='24,63,10' and remembered.floorConflict.x==24 and remembered.slabSupply.held==3)
+  local connection=nativeRoadPlanAdmission(value,endpoints,'other')
+  assert(connection.connect and connection.source==home and connection.target==endpoints.other)
+  assert(not nativeRoadPlanAdmission(value,endpoints,'field').connect)
+  local invalid,why=nativeRoadPlanAdmission(value,{workshop=far},'workshop')
+  assert(invalid==nil and why=='road endpoints are not remembered')
+
+  local function phases(repairRequested,version)
+    local work={}
+    local road={networkRouting=version}
+    local name,cursor=nativeNextRoadPreparation(nil,road,repairRequested)
+    while name do
+      work[#work+1]=name
+      if name=='roadPrepReplan' then road={networkRouting=2} end
+      name,cursor=nativeNextRoadPreparation(cursor,road,repairRequested)
+    end
+    return table.concat(work,',')
+  end
+  local original='roadPrepFloor,roadPrepRecord,roadPrepWiden,roadPrepLights,roadPrepGrade,'
+  local finish='roadPrepEndpoint,roadPrepSteps'
+  assert(phases(true,2)==original..finish and phases(false,nil)==original..finish)
+  assert(phases(true,nil)==original..'roadPrepReplan,roadPrepWidenRepair,roadPrepGradeRepair,'..finish)
+end
+
+do
   local base={['1,62,2']='gravel',['1,61,2']='sand',['1,60,2']='stone'}
   assert(nativeRoadRecessibleGround(base,1,63,2))
   base['2,64,2']='water'
@@ -230,6 +265,8 @@ do
   local older={id='older',block='oak_slab',route='0,63,0'}
   local network={road,older}
   assert(nativeCommitRoadSteps(road,network)=='roadStepsNeedReplan')
+  local blocked=nativePrepareRoadSteps(road,network)
+  assert(blocked.save and blocked.reason=='replanning the height change to preserve the shared road surface')
   assert(road.widthPlan==nil and road.stepsPlanned==nil and road.progress==4)
   assert(road.steps==stepKeys and stepKeys['-1,63,0'] and not stepKeys['0,63,0'])
   assert(road.slabSupply==supply and road.route=='0,63,0;1,64,0' and road.shoulder==shoulder)
@@ -237,6 +274,8 @@ do
   assert(nativeCommitRoadSteps(road,network)=='roadStepsPlanned')
   assert(road.stepsPlanned and road.steps==stepKeys and stepKeys['0,63,0'] and stepKeys['0,63,1'])
   assert(nativeCommitRoadSteps(road,network)=='roadStepsUnchanged')
+  local settled=nativePrepareRoadSteps(road,network)
+  assert(not settled.save and settled.reason==nil)
   local retained={block='oak_slab',route='0,63,0',shoulder='0,63,1',retained='2,63,1,birch_slab',target=road.target}
   assert(nativeCommitRoadEndpoint(retained) and retained.shoulder=='0,63,1,oak_slab')
   assert(retained.retained=='2,63,1,birch_slab')

@@ -299,11 +299,10 @@ proc luaPlanRoadSteps(L: PState): cint {.cdecl.} =
   L.pushRecord(L.roadStepPlan())
   1
 
-proc luaCommitRoadSteps(L: PState): cint {.cdecl.} =
+proc commitRoadSteps(L: PState): RoadStepCommit =
   ## Retain step keys and invalidate the width plan when a shared surface requires a new route.
   if L.boolField(1, "stepsPlanned") or L.textField(1, "state") == "complete":
-    L.pushRecord(roadStepsUnchanged)
-    return 1
+    return roadStepsUnchanged
   let plan = L.roadStepPlan()
   if L.getfield(1, "steps") != TTABLE:
     L.pop()
@@ -316,12 +315,31 @@ proc luaCommitRoadSteps(L: PState): cint {.cdecl.} =
   if plan.replan:
     L.pushnil()
     L.setfield(1, "widthPlan")
-    L.pushRecord(roadStepsNeedReplan)
+    roadStepsNeedReplan
   else:
     L.pushbool(true)
     L.setfield(1, "stepsPlanned")
-    L.pushRecord(roadStepsPlanned)
+    roadStepsPlanned
+
+proc luaCommitRoadSteps(L: PState): cint {.cdecl.} =
+  ## Return the durable step decision for callers on an older Lua bundle.
+  L.pushRecord(L.commitRoadSteps())
   1
+
+proc luaPrepareRoadSteps(L: PState): cint {.cdecl.} =
+  ## Return the save and failure receipt for the builder's final preparation step.
+  L.pushRecord(preparedRoadSteps(L.commitRoadSteps()))
+  1
+
+proc luaNextRoadPreparation(L: PState): cint {.cdecl.} =
+  ## Select the next physical operation using the actual road after the previous operation.
+  let ordinal = L.toInt(1).int
+  if ordinal notin ord(low(RoadPreparation))..ord(high(RoadPreparation)): return 0
+  let next = nextRoadPreparation(RoadPreparation(ordinal), L.toBool(3), L.intField(2, "networkRouting"))
+  if next == roadPrepReady: return 0
+  L.pushRecord(next)
+  L.pushinteger(ord(next))
+  2
 
 proc luaProtectedRoadSteps(L: PState): cint {.cdecl.} =
   let keys = protectedRoadSteps(L.otherRoads(2, L.toString(1)))
@@ -833,6 +851,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeSavedRoadPlan", luaSavedRoadPlan)
   L.register("nativeCommitRoadEndpoint", luaCommitRoadEndpoint)
   L.register("nativeCommitRoadSteps", luaCommitRoadSteps)
+  L.register("nativePrepareRoadSteps", luaPrepareRoadSteps)
+  L.register("nativeNextRoadPreparation", luaNextRoadPreparation)
   L.register("nativeProtectedRoadSteps", luaProtectedRoadSteps)
   L.register("nativeRoadWalkCells", luaRoadWalkCells)
   L.register("nativeRoadWalkingHeight", luaRoadWalkingHeight)

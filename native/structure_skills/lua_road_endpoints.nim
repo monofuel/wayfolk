@@ -4,7 +4,7 @@ import
   std/options,
   ../[lua53, lua_fields],
   ../observations/queries,
-  ./road_traversal
+  ./[lua_road_records, road_traversal]
 
 proc findRoad(L: PState, roads: cint, destination: string): bool =
   ## Leave the matched road and its key on the stack so callers can retain the exact table.
@@ -19,6 +19,40 @@ proc luaRoadForDestination(L: PState): cint {.cdecl.} =
   let destination = L.toString(2)
   discard L.getfield(1, "roads")
   if not L.findRoad(L.gettop(), destination): L.pushnil()
+  1
+
+proc luaRoadPlanAdmission(L: PState): cint {.cdecl.} =
+  ## Select the original saved road table or the exact entrances for a physical survey.
+  let
+    destination = L.toString(3)
+    source = L.roadPointField(2, "home")
+    target = L.roadPointField(2, destination.cstring)
+    repair = L.kind(4) == TTABLE
+  discard L.getfield(1, "roads")
+  let remembered = not repair and L.findRoad(L.gettop(), destination)
+  let rememberedRoad = L.gettop()
+  let action = roadPlanAdmission(source, target, remembered, repair)
+  if action == roadPlanMissingEndpoints:
+    L.pushnil()
+    L.pushstring("road endpoints are not remembered")
+    return 2
+  L.createtable(0, 4)
+  let plan = L.gettop()
+  if action == roadPlanReuse:
+    L.pushvalue(rememberedRoad)
+    L.setfield(plan, "road")
+    return 1
+  if not repair or L.getfield(4, "source") != TTABLE:
+    if repair: L.pop()
+    discard L.getfield(2, "home")
+  L.setfield(plan, "source")
+  discard L.getfield(2, destination.cstring)
+  L.setfield(plan, "target")
+  if repair:
+    discard L.getfield(4, "sourceRoad")
+    L.setfield(plan, "sourceRoad")
+  L.pushbool(action == roadPlanConnect)
+  L.setfield(plan, "connect")
   1
 
 proc farmEntrance(L: PState, index: cint, requested: bool): Option[BlockPosition] =
@@ -102,5 +136,6 @@ proc luaChosenRoadSource(L: PState): cint {.cdecl.} =
 proc registerRoadEndpoints*(L: PState) =
   ## Bind road destinations to existing settlement records for all callers.
   L.register("nativeRoadForDestination", luaRoadForDestination)
+  L.register("nativeRoadPlanAdmission", luaRoadPlanAdmission)
   L.register("nativeRoadEndpoints", luaRoadEndpoints)
   L.register("nativeChosenRoadSource", luaChosenRoadSource)

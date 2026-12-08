@@ -30,6 +30,18 @@ type
   RoadStepCommit* = enum
     roadStepsUnchanged, roadStepsPlanned, roadStepsNeedReplan
 
+  RoadPlanAdmission* = enum
+    roadPlanMissingEndpoints, roadPlanReuse, roadPlanSurvey, roadPlanConnect
+
+  RoadPreparation* = enum
+    roadPrepStart, roadPrepFloor, roadPrepRecord, roadPrepWiden, roadPrepLights,
+    roadPrepGrade, roadPrepReplan, roadPrepWidenRepair, roadPrepGradeRepair,
+    roadPrepEndpoint, roadPrepSteps, roadPrepReady
+
+  RoadPreparedSteps* = object
+    save*: bool
+    reason*: Option[string]
+
   RoadRequestPlan* = object
     destination*, label*, surface*, material*: string
     source*, target*: TerrainCell
@@ -86,6 +98,7 @@ const
   RoadSourceRise = 8
   RoadSourceChecks = 4
   MaxRequestedRoadSteps = 128
+  ConnectedRoadRoutingVersion = 2
 
 proc requestedRoadId*(destination: string; source, target: TerrainCell): string =
   ## Retain the established road identity for its destination and exact endpoints.
@@ -113,7 +126,7 @@ proc savedRoadPlan*(request: RoadRequestPlan; route: openArray[TerrainCell];
   some(SavedRoadPlan(id: requestedRoadId(request.destination, request.source, request.target),
     source: source, target: target, destination: request.destination, recessed: true,
     label: request.label, surface: request.surface, route: writeRoadTiles(tiles), `block`: request.material,
-    state: "planned", networkRouting: 2, sourceRoad: request.sourceRoad, previousRoute: request.previousRoute,
+    state: "planned", networkRouting: ConnectedRoadRoutingVersion, sourceRoad: request.sourceRoad, previousRoute: request.previousRoute,
     previousShoulder: request.previousShoulder, previousRetained: request.previousRetained))
 
 proc requestedRoadRouteFits*(steps: int): bool =
@@ -133,6 +146,29 @@ proc roadSurveyWindow*(source, target: TerrainCell): Option[RoadSurveyWindow] =
   some(RoadSurveyWindow(x0: min(source.x, target.x) - marginX, x1: max(source.x, target.x) + marginX,
     z0: min(source.z, target.z) - marginZ, z1: max(source.z, target.z) + marginZ,
     y0: max(min(source.y, target.y) - 4, y1 - 15), y1: y1))
+
+proc roadPlanAdmission*(source, target: Option[TerrainCell]; remembered, repair: bool): RoadPlanAdmission =
+  ## Reuse the existing road or survey the requested endpoints, preserving a repair's source.
+  if source.isNone or target.isNone: return roadPlanMissingEndpoints
+  if repair: return roadPlanSurvey
+  if remembered: return roadPlanReuse
+  if roadSurveyWindow(source.get(), target.get()).isNone: roadPlanConnect
+  else: roadPlanSurvey
+
+proc nextRoadPreparation*(previous: RoadPreparation; repair: bool; networkRouting: Option[int]): RoadPreparation =
+  ## Order physical preparation before a requested legacy replan and before admitting the endpoint.
+  case previous
+  of roadPrepGrade:
+    if repair and networkRouting != some(ConnectedRoadRoutingVersion): roadPrepReplan
+    else: roadPrepEndpoint
+  of roadPrepReady: roadPrepReady
+  else: succ(previous)
+
+proc preparedRoadSteps*(outcome: RoadStepCommit): RoadPreparedSteps =
+  ## Save the actual step change before reporting a protected shared step that needs a replan.
+  result.save = outcome != roadStepsUnchanged
+  if outcome == roadStepsNeedReplan:
+    result.reason = some("replanning the height change to preserve the shared road surface")
 
 proc roadSurveySoilRow*(window: RoadSurveyWindow; x: int; protectedAt: proc(x, z: int): bool;
     blockAt: proc(cell: TerrainCell): string): int =

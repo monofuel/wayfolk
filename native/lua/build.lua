@@ -2292,14 +2292,11 @@ end
 
 function settlement.planRoad(destination, repair)
   local value = settlement.get()
-  local endpoints = settlement.endpoints()
-  local source, target = endpoints.home, endpoints[destination]
-  if not source or not target then return nil, "road endpoints are not remembered" end
-  local remembered=nativeRoadForDestination(value,destination)
-  if remembered and not repair then return remembered end
-  local sourceRoad
-  if repair then source,sourceRoad=repair.source or source,repair.sourceRoad
-  elseif not nativeRoadSurveyWindow(source,target) then
+  local admission,why=nativeRoadPlanAdmission(value,settlement.endpoints(value),destination,repair)
+  if not admission then return nil,why end
+  if admission.road then return admission.road end
+  local source,target,sourceRoad=admission.source,admission.target,admission.sourceRoad
+  if admission.connect then
     source,sourceRoad=settlement.connectedRoadSource(value,destination,source,target)
     if not source then return nil,sourceRoad end
   end
@@ -2745,36 +2742,51 @@ local function prepareRoadSlabs(road,needed,save)
   return crafting.makeMaterials(recipe,work.item,work.count,wood,plankCount,0)
 end
 
+local function prepareRoad(road,destination,repairNetwork)
+  local actions={
+    roadPrepFloor=roadFloorAvailable,
+    roadPrepRecord=function(current)
+      jobs.plan({road=current.id})
+      return true
+    end,
+    roadPrepWiden=settlement.planWideRoad,
+    roadPrepLights=relocateRoadLights,
+    roadPrepGrade=settlement.levelRoad,
+    roadPrepReplan=function(previous)
+      local repaired,why=settlement.planRoad(destination,previous)
+      if not repaired then return false,why end
+      road=repaired
+      return true
+    end,
+    roadPrepWidenRepair=settlement.planWideRoad,
+    roadPrepGradeRepair=settlement.levelRoad,
+    roadPrepEndpoint=function(current)
+      local changed,why=nativeCommitRoadEndpoint(current)
+      if changed==nil then return false,why end
+      if changed then saveRoad(current) end
+      return true
+    end,
+    roadPrepSteps=function(current)
+      local receipt=nativePrepareRoadSteps(current,settlement.get().roads)
+      if receipt.save then saveRoad(current) end
+      return not receipt.reason,receipt.reason
+    end,
+  }
+  local action,cursor=nativeNextRoadPreparation(nil,road,repairNetwork)
+  while action do
+    local ok,why=actions[action](road)
+    if not ok then return nil,why end
+    action,cursor=nativeNextRoadPreparation(cursor,road,repairNetwork)
+  end
+  return road
+end
+
 function settlement.buildRoad(destination,repairNetwork)
   if not destination then return true end
-  local road, reason = settlement.planRoad(destination)
-  if not road then return false, reason end
-  local available
-  available,reason=roadFloorAvailable(road)
-  if not available then return false,reason end
-  jobs.plan({road=road.id})
-  local wide
-  wide,reason=settlement.planWideRoad(road)
-  if not wide then return false,reason end
-  wide,reason=relocateRoadLights(road)
-  if not wide then return false,reason end
-  wide,reason=settlement.levelRoad(road)
-  if not wide then return false,reason end
-  if repairNetwork and road.networkRouting~=2 then
-    local previous=road
-    road,reason=settlement.planRoad(destination,previous)
-    if not road then return false,reason end
-    wide,reason=settlement.planWideRoad(road)
-    if not wide then return false,reason end
-    wide,reason=settlement.levelRoad(road)
-    if not wide then return false,reason end
-  end
-  local endpoint,why=nativeCommitRoadEndpoint(road)
-  if endpoint==nil then return false,why end
-  if endpoint then saveRoad(road) end
-  local steps=nativeCommitRoadSteps(road,settlement.get().roads)
-  if steps~="roadStepsUnchanged" then saveRoad(road) end
-  if steps=="roadStepsNeedReplan" then return false,"replanning the height change to preserve the shared road surface" end
+  local road,reason=settlement.planRoad(destination)
+  if not road then return false,reason end
+  road,reason=prepareRoad(road,destination,repairNetwork)
+  if not road then return false,reason end
   local nodes=nativeRoadMaterialTiles(roadNodes(road),nativeProtectedRoadSteps(road.id,settlement.get().roads))
   local approach=nativeRoadMaterialApproach(nodes,road,me)
   if approach.needed then
@@ -2872,8 +2884,9 @@ function settlement.buildRoad(destination,repairNetwork)
   local offset=math.floor(destination.y)-math.floor(me.y)
   if not nativeConfirmRoadWalkDestination(verification,me,true,blocks.name(0,0,0),
       blocks.name(0,offset,0),blocks.name(0,offset-1,0)) then return false,"cannot reach the road destination" end
-  wide,reason=retireRoadSpur(road)
-  if not wide then return false,reason end
+  local retired
+  retired,reason=retireRoadSpur(road)
+  if not retired then return false,reason end
   if not nativeFinishRoadVerification(road,verification) then return false,"the road changed before completion" end
   saveRoad(road)
   log("road complete: "..road.id..", both lanes walked")
