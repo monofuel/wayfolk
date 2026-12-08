@@ -285,7 +285,7 @@ local function chooseHomestead(stock,loadedSupplies)
   local wheatMet=storage.foodReserveMet("wheat",loadedSupplies)
   local caneMet=cane and cane.upper>0 and storage.foodReserveMet("sugar_cane",loadedSupplies) or false
   local mature,empty=observeWheat()
-  local labelsDue=not memory.get("storage_labeled") or memory.get("storage_label_style")~="wall" or next(storage.labelQueue())~=nil
+  local labelsDue=nativeStorageLabelsDue(storage.labelQueue(),memory.get("storage_labeled"),memory.get("storage_label_style"))
   local foodBlocked=(memory.get("storage_capacity_needed") or {}).food
   local expansionDue=mature~=nil and not expanding and not foodBlocked and not wheatMet and farmExpansionDue(farm)
   local toolNeeds,toolSummary=tools.upkeepNeeds()

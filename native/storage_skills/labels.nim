@@ -2,7 +2,8 @@
 
 import
   std/[algorithm, options, strutils, tables],
-  ../[storage_skills, terrain_skills]
+  ../[storage_skills, terrain_skills],
+  ../terrain_skills/survey_windows
 
 type
   LabelStance* = object
@@ -13,8 +14,56 @@ type
 
   LabelState* = enum labelUnknown, labelEmpty, labelExact, labelCustom, labelOther
 
+  ChestLabel* = object
+    x*, y*, z*: int
+    category*: string
+    storageId*, reason*: Option[string]
+    tick*: Option[int64]
+
+  ChestLabelTargetState* = enum labelTargetReady, labelTargetMissing, labelTargetReplaced
+
 const ChestSides = [(0, 1, 3, "south"), (-1, 0, 4, "west"),
   (0, -1, 2, "north"), (1, 0, 5, "east")]
+
+proc labelKey*(label: ChestLabel): string =
+  ## Keep the existing coordinate key for a pending or planned label.
+  surveyCellKey((label.x, label.y, label.z))
+
+proc storageLabelsDue*(queued, labeled: bool, style: string): bool =
+  ## Retry retained labels and finish storage that has not adopted wall labels.
+  queued or not labeled or style != "wall"
+
+proc chestLabelTargetState*(target: ChestLabel, blockName: string,
+    observedId: Option[string]): ChestLabelTargetState =
+  ## Check that label work still addresses the same physical chest.
+  if blockName != "chest": return labelTargetMissing
+  if target.storageId.isSome and target.storageId != observedId: return labelTargetReplaced
+  labelTargetReady
+
+proc sameLabelTarget(saved, target: ChestLabel): bool =
+  ## Older receipts without an identity still match their exact cell and category.
+  saved.labelKey == target.labelKey and saved.category == target.category and
+    (saved.storageId.isNone or saved.storageId == target.storageId)
+
+proc updateLabelRetry*(current, expected: Option[ChestLabel], target: ChestLabel): bool =
+  ## A completed attempt or retry cannot supersede a newer or different receipt.
+  current == expected and (current.isNone or sameLabelTarget(current.get(), target))
+
+proc orderedLabelTargets*(planned, queued: openArray[ChestLabel], only: Option[ChestLabel],
+    categories: openArray[string]): seq[ChestLabel] =
+  ## Retain queue precedence at a cell and the original category and coordinate order.
+  var targets: Table[string, ChestLabel]
+  if only.isSome:
+    targets[only.get().labelKey] = only.get()
+  else:
+    for label in planned: targets[label.labelKey] = label
+    for label in queued: targets[label.labelKey] = label
+  var keys: seq[string]
+  for key in targets.keys: keys.add key
+  keys.sort()
+  for category in categories:
+    for key in keys:
+      if targets[key].category == category: result.add targets[key]
 
 proc labelStances*(site: ObservedBox, chest: TerrainCell, feet: Feet,
     preferredFace = none(int)): seq[LabelStance] =

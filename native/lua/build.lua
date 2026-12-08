@@ -659,21 +659,25 @@ function storage.labelQueue()
   return memory.get("storage_label_retry") or {}
 end
 
-function storage.queueLabel(category,chest,reason)
+function storage.queueLabel(category,chest,reason,expected,retrying)
   local queue=storage.labelQueue()
-  queue[chest.x..","..chest.y..","..chest.z]={x=chest.x,y=chest.y,z=chest.z,category=category,
-    storageId=chest.storageId,reason=reason,tick=tick}
-  memory.set("storage_label_retry",queue)
-  memory.set("storage_labeled",nil)
+  if nativeQueueChestLabel(queue,chest,category,reason,tick,expected,retrying) then
+    memory.set("storage_label_retry",queue)
+    memory.set("storage_labeled",nil)
+  end
 end
 
-local function labelDone(chest)
+local function labelDone(chest,expected)
   local queue=memory.get("storage_label_retry")
-  local key=chest.x..","..chest.y..","..chest.z
-  if queue and queue[key] then
-    queue[key]=nil
+  if nativeFinishChestLabel(queue,chest,expected) then
     memory.set("storage_label_retry",queue)
   end
+end
+
+local function labelTargetIssue(chest,seen)
+  local state=nativeChestLabelTargetState(chest,seen)
+  if state=="labelTargetMissing" then return "labeled chest is missing" end
+  if state=="labelTargetReplaced" then return "the chest awaiting its label was replaced" end
 end
 
 -- Yielding: label one chest on a side that is clear or already carries its
@@ -687,10 +691,10 @@ local function labelChest(category,chest,species,plans)
     current,why=inspectBlock(x,y,z)
   end
   if not current then return false,why end
-  if current.block~="chest" then return false,"labeled chest is missing",true end
-  if chest.storageId and current.storageId~=chest.storageId then return false,"the chest awaiting its label was replaced",true end
+  local issue=labelTargetIssue(chest,current)
+  if issue then return false,issue,true end
   chest.storageId=current.storageId
-  local key=x..","..y..","..z
+  local key=nativeChestLabelKey(chest)
   local lines=nativeLabelLines(category,storage.labels[category] or "")
   local tried={}
   local blocked
@@ -738,9 +742,8 @@ local function labelChest(category,chest,species,plans)
         if not goTo(p.x+0.5,p.z+0.5,0.2,600,nil,p.standY) then return false,"cannot return to chest label",true end
         local target,why=inspectBlock(x,y,z)
         if not target then return false,why end
-        if target.block~="chest" or target.storageId~=chest.storageId then
-          return false,"the chest awaiting its label was replaced",true
-        end
+        local issue=labelTargetIssue(chest,target)
+        if issue then return false,issue,true end
         local slot,why=goalSkills.plainSlot(signItem)
         if not slot then return false,why end
         jobs.intent({kind="chest side sign",x=p.x,y=p.y,z=p.z})
@@ -801,40 +804,23 @@ end
 -- Finish planned labels and retry local failures without changing other signs.
 function labelStorage(house,only)
   local queue=storage.labelQueue()
-  if not only and next(queue)==nil and memory.get("storage_labeled") and memory.get("storage_label_style")=="wall" then return true end
+  if not only and not nativeStorageLabelsDue(queue,memory.get("storage_labeled"),memory.get("storage_label_style")) then return true end
   local species=(house or {}).wood or "oak"
   local plans=memory.get("storage_signs") or {}
   local failed
-  local targets={}
-  if only then
-    targets[only.x..","..only.y..","..only.z]=only
-  else
-    for _,entry in pairs(settlement.get().buildings) do
-      for _,cell in ipairs(entry.furniture or {}) do
-        if cell.item=="chest" and cell.category then targets[cell.x..","..cell.y..","..cell.z]=cell end
-      end
-    end
-    for key,chest in pairs(queue) do targets[key]=chest end
-  end
-  local keys={}
-  for key in pairs(targets) do keys[#keys+1]=key end
-  table.sort(keys)
-  for _,category in ipairs(storage.categories) do
-    for _,key in ipairs(keys) do
-      local chest=targets[key]
-      if chest.category==category then
-        local ok,reason,local_=labelChest(category,chest,species,plans)
-        if ok then labelDone(chest)
-        else
-          storage.queueLabel(category,chest,reason)
-          if not local_ then return false,reason end
-          failed=failed or reason
-        end
-      end
+  local buildings=not only and settlement.get().buildings
+  for _,chest in ipairs(nativeStorageLabelTargets(buildings,queue,only,storage.categories)) do
+    local expected=queue[nativeChestLabelKey(chest)]
+    local ok,reason,local_=labelChest(chest.category,chest,species,plans)
+    if ok then labelDone(chest,expected)
+    else
+      storage.queueLabel(chest.category,chest,reason,expected,true)
+      if not local_ then return false,reason end
+      failed=failed or reason
     end
   end
   if failed then return false,failed end
-  if not only then
+  if not only and next(storage.labelQueue())==nil then
     memory.set("storage_labeled",true)
     memory.set("storage_label_style","wall")
   end

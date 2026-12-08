@@ -184,7 +184,7 @@ tasks.named('processResources') {
     from('src/main/resources/data/wayfolk/structures/empty16.nbt') {
         into 'data/wayfolk_stock_model/structures'
     }
-    ["wayfolk_discovery", "wayfolk_sight_model", "wayfolk_capacity_replan"].each { namespace ->
+    ["wayfolk_discovery", "wayfolk_sight_model", "wayfolk_capacity_replan", "wayfolk_storage_label_queue"].each { namespace ->
         from("src/main/resources/data/wayfolk/structures/empty16.nbt") {
             into "data/${namespace}/structures"
         }
