@@ -2351,7 +2351,7 @@ end
 
 local function airBlock(seen) return nativeAccessFaceKind(seen)=='openAccess' end
 
-local function recordMiningUse(receipt,slot,save)
+function goalSkills.recordMiningUse(receipt,slot,save)
   for _,stack in ipairs(inventory) do
     if stack.slot==slot then
       local ok,changed=nativeBindMiningUse(receipt,slot,tools.carried(stack))
@@ -2464,10 +2464,10 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       local held,selected=mining.hold(tool)
       if not held then return false,'the ordinary access tool is not held' end
       local cut=dig.pending or {x=p.x,y=p.y,z=p.z,block=seen.block}
-      local bound,why=recordMiningUse(cut,selected)
+      local bound,why=goalSkills.recordMiningUse(cut,selected)
       if not bound then return false,why end
       dig.pending=cut;persist(request)
-      local function bindTool(slot) return recordMiningUse(cut,slot,function() persist(request) end) end
+      local function bindTool(slot) return goalSkills.recordMiningUse(cut,slot,function() persist(request) end) end
       local _,blocked
       if prepared=='cutAccessSoil' then
         local aim={x=p.x+.5,y=p.y+.5,z=p.z+.5}
@@ -3473,7 +3473,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
         if not aimResource(active.x,active.y,active.z,active.aimY) then
           return false,'the retained resource is no longer in clear sight; its block receipt is preserved'
         end
-        local function bindTool(slot) return recordMiningUse(active,slot,function() persist(request) end) end
+        local function bindTool(slot) return goalSkills.recordMiningUse(active,slot,function() persist(request) end) end
         local ok,why=mining.breakBlock(active.x,active.y,active.z,active.block,300,active.harvest,active.aimY,'mining requested resource',nil,bindTool)
         if not ok then return false,why end
       end

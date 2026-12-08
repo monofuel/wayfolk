@@ -74,7 +74,7 @@ proc observedMiningUse(L: PState, index: cint, slot: int): Option[MiningToolUse]
   miningToolUse(slot, L.textField(index, "item"), L.intField(index, "count").get(0),
     L.provenFalse(index, "custom"), L.intField(index, "damage"), L.intField(index, "maxDamage"))
 
-proc retainedMiningUse(L: PState, index: cint): Option[MiningToolUse] =
+proc retainedMiningUse*(L: PState, index: cint): Option[MiningToolUse] =
   ## Older checkpoints can lack a slot or durability and are then unverified.
   if L.kind(index) != TTABLE: return
   miningToolUse(L.intField(index, "toolSlot").get(-1), L.textField(index, "tool"), 1, true,

@@ -105,6 +105,51 @@ proc readMinedCell(L: PState, index: cint): MinedCell =
   MinedCell(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(), z: L.intField(index, "z").get(),
     `block`: L.textField(index, "block"), tool: L.optionalTextField(index, "tool"))
 
+proc sameMiningCut(L: PState, current, pending: cint): bool =
+  ## Compare the persisted cut expected before the actor's yielding observations.
+  L.kind(current) == TTABLE and L.kind(pending) == TTABLE and
+    L.readMinedCell(current) == L.readMinedCell(pending) and
+    L.readMiningPickup(current) == L.readMiningPickup(pending) and
+    L.retainedMiningUse(current) == L.retainedMiningUse(pending) and
+    L.boolField(current, "broken") == L.boolField(pending, "broken")
+
+proc luaSettleMiningCut(L: PState): cint {.cdecl.} =
+  ## Preserve old drops and established breaks; verify new ones against the live cut and tool.
+  discard L.getfield(1, "active")
+  let cut = L.gettop()
+  var
+    work = pickupUnknown
+    reason: string
+    changed = false
+  if not L.sameMiningCut(cut, 2):
+    reason = "the pending mining cut changed during observation"
+  else:
+    let observed = if L.kind(3) == TTABLE: L.optionalTextField(3, "block") else: none(string)
+    work = miningPickupWork(L.textField(cut, "phase") == "preexisting", L.boolField(cut, "broken"),
+      L.textField(cut, "block"), observed)
+    case work
+    of pickupUnknown:
+      reason = "cannot observe the ore being mined"
+    of pickupUncut:
+      L.pushnil()
+      L.setfield(1, "active")
+      changed = true
+    of pickupConfirmCut:
+      let state = miningCutState(L.textField(cut, "block"), observed.get())
+      reason = resourceCutIssue(state, state == accessCutOpen and L.confirmedMiningUse(cut, 4))
+      if reason == "":
+        L.pushbool(true)
+        L.setfield(cut, "broken")
+        changed = true
+      else:
+        work = pickupUnknown
+    of pickupOld, pickupRecordedCut:
+      discard
+  L.pushRecord(work)
+  L.pushstring(reason)
+  L.pushbool(changed)
+  3
+
 proc luaMiningPickupUpdate(L: PState): cint {.cdecl.} =
   ## Read typed balances from the exact open receipt and return its persisted update.
   L.pushRecord(miningPickupUpdate(L.readMiningPickup(1), L.mineCounts(2), L.mineCounts(3), L.mineCounts(4),
@@ -172,8 +217,7 @@ proc luaCommitResourceCut(L: PState): cint {.cdecl.} =
     reason = "the pending extraction changed before pickup"
   elif L.textField(cut, "stage") == "breaking":
     let observed = if L.kind(3) == TTABLE: L.textField(3, "block") else: ""
-    let state = if observed == "void_air": accessCutUnobserved
-      else: accessCutState(L.textField(cut, "block"), observed)
+    let state = miningCutState(L.textField(cut, "block"), observed)
     reason = resourceCutIssue(state, state == accessCutOpen and L.confirmedMiningUse(cut, 4))
     if reason == "":
       L.pushstring("pickup")
@@ -343,5 +387,6 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeResourceReturnReached", luaResourceReturnReached)
   L.register("nativeResourceSourceReentry", luaResourceSourceReentry)
   L.register("nativeMiningPickupWork", luaMiningPickupWork)
+  L.register("nativeSettleMiningCut", luaSettleMiningCut)
   L.register("nativeMiningPickupUpdate", luaMiningPickupUpdate)
   L.register("nativeApplyMiningPickup", luaApplyMiningPickup)

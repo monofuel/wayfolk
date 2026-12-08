@@ -166,6 +166,11 @@ proc resourceCutIssue*(state: AccessCutState, confirmedUse: bool): string =
     if confirmedUse: ""
     else: "the missing block has no confirmed tool-use receipt; preserving the request without claiming extraction"
 
+proc miningCutState*(original, observed: string): AccessCutState =
+  ## A void observation cannot prove a previously loaded ore face opened.
+  if observed == "void_air": accessCutUnobserved
+  else: accessCutState(original, observed)
+
 proc miningPickupUpdate*(receipt: MiningPickup, ordinary, total, ground, previous: MineCounts,
     complete: bool, target: MinedCell, minedBlocks, recordedCells: int): MiningPickupUpdate =
   ## Publish one ledger update only after the shared pickup check confirms the physical result.

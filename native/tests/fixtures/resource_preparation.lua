@@ -512,6 +512,34 @@ do
 end
 
 do
+  local cut={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},
+    toolSlot=1,damage=0,maxDamage=131}
+  local request={active=cut,destinations={raw_iron={x=5,y=64,z=3}},stored={raw_iron=2}}
+  local pick={slot=1,item='stone_pickaxe',count=1,custom=false,damage=1,maxDamage=131}
+  local pending={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},
+    toolSlot=2,damage=0,maxDamage=131}
+  local work,issue,changed=nativeSettleMiningCut(request,pending,{block='air'},{pick})
+  assert(work=='pickupUnknown' and not changed and issue:find('pending mining cut changed',1,true))
+  work,issue,changed=nativeSettleMiningCut(request,cut,{block='granite'},{pick})
+  assert(work=='pickupUnknown' and not changed and issue:find('changed before',1,true))
+  work,issue,changed=nativeSettleMiningCut(request,cut,{block='air'},nil)
+  assert(work=='pickupUnknown' and not changed and issue:find('tool-use',1,true) and not cut.broken)
+  pending.toolSlot=1
+  work,issue,changed=nativeSettleMiningCut(request,pending,{block='cave_air'},{pick})
+  assert(work=='pickupConfirmCut' and issue=='' and changed and request.active==cut and cut.broken)
+  assert(request.stored.raw_iron==2 and request.destinations.raw_iron.x==5)
+
+  local legacy={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},broken=true}
+  request.active=legacy
+  assert(nativeSettleMiningCut(request,legacy,{block='granite'},nil)=='pickupRecordedCut')
+  legacy.phase='preexisting'
+  assert(nativeSettleMiningCut(request,legacy,{block='iron_ore'},nil)=='pickupOld')
+  legacy.phase=nil;legacy.broken=nil
+  assert(nativeSettleMiningCut(request,legacy,{block='air'},nil)=='pickupUnknown')
+  assert(nativeSettleMiningCut(request,legacy,{block='iron_ore'},nil)=='pickupUncut' and request.active==nil)
+end
+
+do
   local cut={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},broken=true}
   local request={active=cut,minedBlocks=64,yield={raw_iron=64},cells={note='retained'},
     requestedDestination='Blue Crate',stored={raw_iron=60},other={name='retained'}}
