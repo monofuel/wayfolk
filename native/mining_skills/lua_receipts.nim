@@ -2,7 +2,7 @@
 
 import
   std/[options, tables],
-  ../[lua53, lua_fields, lua_values, terrain_skills],
+  ../[lua53, lua_fields, lua_values, storage_skills, terrain_skills],
   ../navigation/[recorded_route_lua, recorded_routes],
   ./[access, lua_tools, receipts, resource_trip]
 
@@ -39,6 +39,81 @@ proc luaMiningOwed(L: PState): cint {.cdecl.} =
   let stock = MiningStock(mined: L.countField(1, "yield"), stored: L.countField(1, "stored"))
   L.pushinteger(stock.owed(L.toString(2)))
   1
+
+proc miningDepositIssue(L: PState, request: cint): string =
+  ## A pending cut owns its pickup baseline until that effect settles.
+  if L.kind(request) != TTABLE: return "the mining request is unavailable"
+  if L.getfield(request, "active") == TTABLE: result = "the current block's collection is still unconfirmed"
+  L.pop()
+
+proc luaPendingMiningDeliveries(L: PState): cint {.cdecl.} =
+  ## Expose only undelivered confirmed items, without touching the request.
+  let issue = L.miningDepositIssue(1)
+  let items = if issue == "": pendingMiningDeliveries(L.miningStock(1)) else: @[]
+  L.pushRecord(items)
+  L.pushRecord(issue)
+  2
+
+proc observedDepositStock(L: PState, index: cint, item: string): seq[ObservedStockSlot] =
+  ## Read matching slots with contemporaneous metadata from the actor adapter.
+  for i in 1 .. L.rawLen(index).int:
+    if L.geti(index, i) == TTABLE:
+      let row = L.absIndex(-1)
+      if L.textField(row, "item") == item:
+        var custom: Option[bool]
+        if L.getfield(row, "metadata") == TTABLE:
+          if L.getfield(-1, "custom") == TBOOLEAN: custom = some(L.toBool(-1))
+          L.pop()
+        L.pop()
+        result.add ObservedStockSlot(item: item, slot: L.intField(row, "slot"), count: L.intField(row, "count"),
+          custom: custom)
+    L.pop()
+
+proc luaPlanMiningDeposit(L: PState): cint {.cdecl.} =
+  ## Stage a single ordinary deposit from the latest observed inventory and request.
+  var issue = L.miningDepositIssue(1)
+  var plan: Option[MiningDeposit]
+  let id = if issue == "": L.intField(1, "id") else: none(int)
+  if id.isSome and L.kind(3) == TTABLE:
+    let
+      item = L.toString(2)
+      stock = L.miningStock(1)
+      budget = miningDeliveryBudget(stock, item, L.toInt(4).int, L.observedDepositStock(3, item))
+    issue = budget.issue
+    if issue == "":
+      plan = planMiningDeposit(stock, item, id.get(), budget)
+      if plan.isNone: issue = "the ordinary mined stack is unavailable"
+  elif issue == "":
+    issue = "carried mining metadata is unavailable"
+  L.pushRecord(plan)
+  L.pushRecord(issue)
+  2
+
+proc luaCheckMiningDeposit(L: PState): cint {.cdecl.} =
+  ## Recheck quantities after the walk, before the final Minecraft slot check.
+  var issue = L.miningDepositIssue(1)
+  if issue == "" and L.kind(2) == TTABLE and L.kind(3) == TTABLE:
+    let count = L.intField(2, "count").get(0)
+    if L.getfield(2, "payload") == TTABLE:
+      let
+        payload = L.absIndex(-1)
+        item = L.textField(payload, "item")
+        stock = L.miningStock(1)
+      if item == "" or L.intField(1, "id").get(0) != L.intField(payload, "id").get(-1) or
+          L.intField(payload, "stored") != some(stock.stored.getOrDefault(item)) or count <= 0:
+        issue = "the mining delivery changed while I was walking"
+      else:
+        let budget = miningDeliveryBudget(stock, item, L.toInt(4).int, L.observedDepositStock(3, item))
+        issue = budget.issue
+        if issue == "" and budget.count < count:
+          issue = "the confirmed ordinary stock changed while I was walking"
+    else:
+      issue = "the planned mining delivery is unavailable"
+  elif issue == "":
+    issue = "carried mining metadata is unavailable"
+  L.pushbool(issue == "")
+  L.pushRecord(issue)
+  2
 
 proc luaMiningStartingStock(L: PState): cint {.cdecl.} =
   ## Record only the first physically observed baseline for each mined item.
@@ -372,6 +447,9 @@ proc registerMiningReceipts*(L: PState) =
   ## Let the actor adapters retain queries and world actions; the ledger is shared.
   L.register("nativeMiningProgress", luaMiningProgress)
   L.register("nativeMiningOwed", luaMiningOwed)
+  L.register("nativePendingMiningDeliveries", luaPendingMiningDeliveries)
+  L.register("nativePlanMiningDeposit", luaPlanMiningDeposit)
+  L.register("nativeCheckMiningDeposit", luaCheckMiningDeposit)
   L.register("nativeMiningStartingStock", luaMiningStartingStock)
   L.register("nativeMiningIncidentalStock", luaMiningIncidentalStock)
   L.register("nativeReconcileMiningCarry", luaReconcileMiningCarry)

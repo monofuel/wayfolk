@@ -540,6 +540,33 @@ do
 end
 
 do
+  local request={id=18,yield={raw_iron=5,copper_ingot=1},stored={raw_iron=2,copper_ingot=1},
+    original={raw_iron=2},preexisting={raw_iron=1},requestedDestination='Blue Crate'}
+  local stacks={{item='raw_iron',slot=0,count=4,metadata={custom=true}},
+    {item='raw_iron',slot=2,count=5,metadata={custom=false}},
+    {item='raw_iron',slot=3,count=2,metadata={custom=false}}}
+  local items,issue=nativePendingMiningDeliveries(request)
+  assert(issue=='' and #items==1 and items[1]=='raw_iron')
+  local plan,why=nativePlanMiningDeposit(request,'raw_iron',stacks,5)
+  assert(why=='' and plan.slot==2 and plan.count==2 and plan.payload.id==18
+    and plan.payload.item=='raw_iron' and plan.payload.stored==2)
+  assert(nativeCheckMiningDeposit(request,plan,stacks,5))
+  assert(not nativeCheckMiningDeposit(request,plan,stacks,6))
+  request.stored.raw_iron=3
+  assert(not nativeCheckMiningDeposit(request,plan,stacks,5))
+  request.stored.raw_iron=2
+  stacks[3].metadata=nil
+  plan,why=nativePlanMiningDeposit(request,'raw_iron',stacks,0)
+  assert(not plan and why=='carried mining metadata is unavailable')
+  stacks[3].metadata={custom=false}
+  plan=nativePlanMiningDeposit(request,'raw_iron',stacks,0)
+  assert(plan.count==3 and plan.slot==2 and plan.payload.stored==2)
+  request.active={before=2}
+  items,issue=nativePendingMiningDeliveries(request)
+  assert(#items==0 and issue~='' and not nativeCheckMiningDeposit(request,plan,stacks,0))
+end
+
+do
   local cut={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},broken=true}
   local request={active=cut,minedBlocks=64,yield={raw_iron=64},cells={note='retained'},
     requestedDestination='Blue Crate',stored={raw_iron=60},other={name='retained'}}

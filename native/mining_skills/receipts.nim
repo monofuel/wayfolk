@@ -2,6 +2,8 @@
 
 import
   std/[algorithm, options, tables],
+  ../storage_skills,
+  ../storage_skills/supply,
   ./access
 
 type
@@ -9,6 +11,19 @@ type
 
   MiningStock* = object
     original*, preexisting*, mined*, stored*, lost*: MineCounts
+
+  MiningDepositReceipt* = object
+    id*, stored*: int
+    item*: string
+
+  MiningDeposit* = object
+    payload*: MiningDepositReceipt
+    slot*, count*: int
+
+  MiningDeliveryBudget* = object
+    count*, held*: int
+    ordinary*: seq[MaterialStack]
+    issue*: string
 
   MiningDrop* = object
     x*, z*: float
@@ -52,6 +67,37 @@ type
 proc owed*(stock: MiningStock, item: string): int =
   ## A confirmed transfer satisfies mined stock once.
   stock.mined.getOrDefault(item) - stock.stored.getOrDefault(item)
+
+proc pendingMiningDeliveries*(stock: MiningStock): seq[string] =
+  ## Visit only the items whose confirmed mined quantity still needs delivery.
+  for item in stock.mined.keys:
+    if stock.owed(item) > 0: result.add item
+  result.sort()
+
+proc miningDeliveryBudget*(stock: MiningStock, item: string, reserved: int,
+    observed: openArray[ObservedStockSlot]): MiningDeliveryBudget =
+  ## Limit each movement to owed ordinary items above both retained-stock floors.
+  let ordinary = selectOrdinaryInventory(observed)
+  if not ordinary.complete:
+    result.issue = "carried mining metadata is unavailable"
+    return
+  let old = stock.original.getOrDefault(item) + stock.preexisting.getOrDefault(item)
+  result.held = max(old, reserved)
+  result.count = min(stock.owed(item), ordinary.total - result.held)
+  if result.count <= 0:
+    result.issue = if ordinary.total == 0: "the mined stock is no longer in ordinary carried inventory"
+      else: "the remaining carried stock is reserved or predates this mining request"
+    return
+  for row in ordinary.rows:
+    result.ordinary.add MaterialStack(item: row.item, slot: row.slot.get(), count: row.count.get(), plain: true)
+
+proc planMiningDeposit*(stock: MiningStock, item: string, request: int, budget: MiningDeliveryBudget): Option[MiningDeposit] =
+  ## Bind the exact observed slot and movement amount to the current delivered baseline.
+  let slot = ordinaryDepositSlot(budget.ordinary, item, budget.count, budget.held)
+  if slot.isNone: return
+  let selected = slot.get()
+  some(MiningDeposit(slot: selected.slot, count: selected.count,
+    payload: MiningDepositReceipt(id: request, item: item, stored: stock.stored.getOrDefault(item))))
 
 proc accountStartingStock*(stock: MiningStock, ordinary: MineCounts): MineCounts =
   ## Preserve every old starting baseline, including an explicitly recorded zero.

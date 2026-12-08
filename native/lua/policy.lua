@@ -971,10 +971,9 @@ local function deliverMined(request)
   -- The active block compares carried totals with its saved baseline. Moving
   -- earlier yield before settling that receipt would invalidate the baseline
   -- and make a later real pickup look like zero gain after interruption.
-  if request.active then return request,false,"the current block's collection is still unconfirmed" end
-  local owed=false
-  for item in pairs(request.yield or {}) do if mineOwed(request,item)>0 then owed=true;break end end
-  if not owed then return request,true end
+  local items,issue=nativePendingMiningDeliveries(request)
+  if issue~="" then return request,false,issue end
+  if #items==0 then return request,true end
   if memory.get("mine_exit") then
     local returned,why=mineReturn.run()
     request=loadRequest(request.id)
@@ -984,23 +983,32 @@ local function deliverMined(request)
   local destinations,unavailable=storage.loadedDestinations()
   if not destinations then return request,false,unavailable or "I couldn't inspect loaded chests for the mined items" end
   local title=request.requestedDestination
-  for _,item in ipairs(sortedKeys(request.yield)) do
+  for _,item in ipairs(items) do
     local category=storage.category(item) or "inbox"
     local retained=title and (request.destinations or {})[item] or nil
     local chests=storage.destinations(category,title,destinations,retained)
     for _,chest in ipairs(chests) do
-      local verify=verifyNamedDestination(category,title,chest)
+      local verifyLabel=verifyNamedDestination(category,title,chest)
       for _=1,16 do
         request=loadRequest(request.id)
         local pending=mineOwed(request,item)
         if pending<=0 then break end
         if not tools.observe() then return request,false,"carried mining metadata is unavailable" end
-        local stack=storage.plainStack(item)
-        if not stack then return request,false,"the mined "..crafting.label(item).." is no longer in ordinary carried inventory" end
-        local amount=math.min(pending,stack.count)
+        local plan,why=nativePlanMiningDeposit(request,item,tools.slotObservations(item),storage.materialCommitments(item,request.id))
+        if not plan then return request,false,why end
+        local function verify()
+          if verifyLabel then
+            local ok,reason=verifyLabel()
+            if not ok then return false,reason end
+          end
+          if not tools.observe() then return false,"carried mining metadata is unavailable" end
+          local current=loadRequest(plan.payload.id)
+          if current and current.requestedDestination~=title then return false,"the requested mining destination changed" end
+          return nativeCheckMiningDeposit(current,plan,tools.slotObservations(item),storage.materialCommitments(item,plan.payload.id))
+        end
         status("storing mined "..crafting.label(item))
-        local moved,error=jobs.transfer("mining_delivery",chest,item,"deposit",amount,nil,
-          {id=request.id,item=item,stored=(request.stored or {})[item] or 0},stack.slot,true,verify)
+        local moved,error=jobs.transfer("mining_delivery",chest,item,"deposit",plan.count,nil,
+          plan.payload,plan.slot,true,verify)
         if error then reason=error end
         if memory.get("__transfer") then return loadRequest(request.id),false,reason or "a storage transfer is still unconfirmed" end
         if moved==0 then break end
@@ -1017,9 +1025,9 @@ local function deliverMined(request)
     end
   end
   request=loadRequest(request.id)
-  for _,item in ipairs(sortedKeys(request.yield)) do
-    if mineOwed(request,item)>0 then return request,false,reason or "storage is missing, full or out of reach" end
-  end
+  local remaining,result=nativePendingMiningDeliveries(request)
+  if result~="" then return request,false,result end
+  if #remaining>0 then return request,false,reason or "storage is missing, full or out of reach" end
   return request,true
 end
 

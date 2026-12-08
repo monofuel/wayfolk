@@ -24,6 +24,110 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_mining_delivery_custody")
 @PrefixGameTestTemplate(false)
 public class MiningDeliveryCustodyTests {
+    @GameTest(templateNamespace = "wayfolk_mined_partial_delivery", template = "empty16",
+        timeoutTicks = 4500, batch = "mining_delivery_partial")
+    public static void privateMiningKeepsThePartlyFilledNamedDestinationAcrossReload(GameTestHelper h) {
+        var server = h.getLevel().getServer();
+        h.assertTrue(server instanceof GameTestServer, "requires an isolated test world");
+        h.getLevel().getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
+        WayfolkTests.floor(h);
+        var chosen = new BlockPos(9,1,5);
+        var alternate = new BlockPos(2,1,10);
+        for (var chest : new BlockPos[]{chosen,alternate}) {
+            h.setBlock(chest,Blocks.CHEST);
+            NewOwnerWoodTests.label(h,chest,"Ore Order");
+        }
+        for (int x=8; x<=11; x++) h.setBlock(x,1,8,Blocks.IRON_ORE);
+        var selected = (Container) h.getBlockEntity(chosen);
+        selected.setItem(0,new ItemStack(Items.RAW_IRON,62));
+        for (int slot=1; slot<selected.getContainerSize(); slot++) {
+            selected.setItem(slot,new ItemStack(Items.DIRT,64));
+        }
+        var owner = NewOwnerWoodTests.player(h,"PartialOreOwner",new BlockPos(8,1,6));
+        var actor = owner.getStringUUID();
+        var policy = OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
+            "{items={{item='raw_iron',count=4}},destination='Ore Order'}") + """
+            local transfer=jobs.transfer
+            jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot,...)
+              local moved,reason=transfer(handler,target,item,direction,count,slot,payload,fromSlot,...)
+              if handler=='mining_delivery' and moved>0 and not memory.get('fixture_partial') then
+                memory.set('fixture_partial',{moved=moved,requested=count,slot=fromSlot,stored=payload.stored})
+                local progress={phase='after physical partial ore deposit',request=payload.id}
+                while not memory.get('fixture_partial_resume') do
+                  jobs.checkpoint(progress)
+                  coroutine.yield()
+                end
+              end
+              return moved,reason
+            end
+            """;
+        var name = WayfolkTests.spawn(h,new BlockPos(9,1,6),policy);
+        var folk = Folks.get(name);
+        var named = new ItemStack(Items.RAW_IRON,2);
+        named.setHoverName(Component.literal("Keep named iron"));
+        folk.getInventory().setItem(0,new ItemStack(Items.STONE_PICKAXE));
+        folk.getInventory().setItem(1,new ItemStack(Items.RAW_IRON,2));
+        folk.getInventory().setItem(2,named.copy());
+        h.runAfterDelay(3,()->{
+            h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
+                "wayfolk owner "+name+" "+owner.getGameProfile().getName())==1,"fixture owner setup failed");
+            ReloadCoordinator.privateChat(name,owner.getId(),owner.getGameProfile().getName(),
+                "Mine four raw iron here and put it in Ore Order.",actor);
+        });
+        int[] generation={-1};
+        boolean[] restored={false},reopened={false};
+        var target = h.absolutePos(chosen);
+        String retainsChosen = """
+            local r=memory.get('requests')[1];local d=r.destinations.raw_iron
+            return r.recipient=='%s' and r.requestedDestination=='Ore Order' and r.count==4 and r.minedBlocks==4
+              and r.yield.raw_iron==4 and r.original.raw_iron==2 and d.x==%d and d.y==%d and d.z==%d
+              and not r.active and not memory.get('__transfer')
+            """.formatted(actor,target.getX(),target.getY(),target.getZ());
+        h.onEachTick(()->{
+            String state=WayfolkTests.lua(name,"local r=(memory.get('requests') or {})[1];return r and r.status or 'pending'");
+            if(generation[0]<0 && "true".equals(WayfolkTests.lua(name,"return memory.get('fixture_partial')~=nil"))) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name,"""
+                    local p=memory.get('fixture_partial')
+                    return p.moved==2 and p.requested==4 and p.stored==0
+                      and memory.get('requests')[1].stored.raw_iron==2
+                    """)) && "true".equals(WayfolkTests.lua(name,retainsChosen)),"physical partial transfer did not pin the actual chosen chest");
+                h.assertTrue(WayfolkTests.stored(h,chosen,Items.RAW_IRON)==64 && WayfolkTests.stored(h,alternate,Items.RAW_IRON)==0,
+                    "the first chest did not physically accept only its remaining capacity");
+                generation[0]=ReloadCoordinator.generation();
+                h.assertTrue(ReloadCoordinator.request("native").startsWith("reload requested"),"partial mining reload was not admitted");
+                return;
+            }
+            if(generation[0]>=0 && !restored[0] && WayfolkTests.reloaded(h,folk,generation[0])) {
+                h.assertTrue("true".equals(WayfolkTests.lua(name,retainsChosen)),"reload lost delivery custody");
+                WayfolkTests.lua(name,"memory.set('fixture_partial_resume',true)");
+                restored[0]=true;
+            }
+            if(!state.equals("blocked") || reopened[0]) return;
+            h.assertTrue(restored[0] && "true".equals(WayfolkTests.lua(name,"""
+                local r=memory.get('requests')[1]
+                return r.stored.raw_iron==2 and r.error:find('room',1,true)~=nil and r.retryAt>tick
+                """)),"the full named chest did not leave the genuine remainder and retry");
+            h.assertTrue(WayfolkTests.stored(h,chosen,Items.RAW_IRON)==64 && WayfolkTests.stored(h,alternate,Items.RAW_IRON)==0
+                && WayfolkTests.count(name,Items.RAW_IRON)==6,"the full chest changed the remaining, old or alternate stock");
+            selected.setItem(1,ItemStack.EMPTY); // Free one real slot in the same fixture chest.
+            reopened[0]=true;
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(reopened[0] && "true".equals(WayfolkTests.lua(name,"""
+                local r=memory.get('requests')[1]
+                return r.status=='done' and r.stored.raw_iron==4
+                """)) && "true".equals(WayfolkTests.lua(name,retainsChosen)),"the original pending quantity is not yet delivered");
+            for(int x=8; x<=11; x++) h.assertBlockPresent(Blocks.AIR,new BlockPos(x,1,8));
+            h.assertTrue(WayfolkTests.stored(h,chosen,Items.RAW_IRON)==66 && WayfolkTests.stored(h,alternate,Items.RAW_IRON)==0
+                && WayfolkTests.count(name,Items.RAW_IRON)==4 && ItemStack.matches(folk.getInventory().getItem(2),named)
+                && folk.getInventory().getItem(0).getDamageValue()==4,"the named remainder, old stock or physical mining changed");
+            org.slf4j.LoggerFactory.getLogger("WayfolkMiningDelivery").info(
+                "PASS two-plus-two physical mined delivery across reload and full-chest retry at one named chest");
+            server.getPlayerList().remove(owner);
+            WayfolkTests.despawn(h,name);
+        });
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 3000, batch = "mining_delivery_custody")
     public static void privateMiningPreservesChangedSlotAndStoresFreshOre(GameTestHelper h) {
         var server = h.getLevel().getServer();
