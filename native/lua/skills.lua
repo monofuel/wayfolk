@@ -1340,27 +1340,29 @@ jobs.registerTransfer("smelt_supply",function() end)
 -- Use the same loaded inventories for planning and for locating ingredients.
 -- Exact ordinary slots and current reservations are rechecked after walking.
 function storage.fetchSmeltInput(names,limit,supplies,key,declined)
-  limit=math.min(8,limit or 8)
+  limit=nativeSmeltWithdrawalLimit(limit)
   if limit<=0 then return end
   local reason
   if not supplies then supplies,reason=storage.loadedIngredients() end
   if not supplies then return nil,nil,reason,"input_unavailable" end
-  for _,item in ipairs(names) do
-    local stock=supplies[item]
-    if stock and stock.count>0 then
-      local retained=storage.metalRetained(item,key)
-      if not tools.observe() then return nil,nil,"cannot inspect carried smelting supplies","input_unavailable" end
-      local plain=crafting.plainCount(item)
-      if type(plain)~="number" then return nil,nil,"cannot count carried smelting supplies","input_unavailable" end
-      local keep=math.max(0,retained-plain)
-      local function keepsReserve()
-        return storage.metalRetained(item,key)<=retained
-      end
-      local left,why=storage.transferOrdinaryStock(item,limit,keep,keepsReserve,"smelt_supply",supplies,declined)
-      if left==nil then return nil,nil,why,"input_unavailable" end
-      if left<limit then return item,limit-left end
-      reason=why or reason or ("could not withdraw ordinary "..crafting.label(item).." from the observed chest stock")
+  local index=0
+  while true do
+    index=nativeNextLoadedSmeltCandidate(names,supplies,index)
+    if not index then break end
+    local item=names[index]
+    local retained=storage.metalRetained(item,key)
+    if not tools.observe() then return nil,nil,"cannot inspect carried smelting supplies","input_unavailable" end
+    local plain=crafting.plainCount(item)
+    if plain==nil then return nil,nil,"cannot count carried smelting supplies","input_unavailable" end
+    local keep=nativeWorkshopStockBalance(plain,retained).keepStored
+    local function keepsReserve()
+      return storage.metalRetained(item,key)<=retained
     end
+    local receipt=nativeSmeltWithdrawalReceipt(limit,
+      storage.transferOrdinaryStock(item,limit,keep,keepsReserve,"smelt_supply",supplies,declined))
+    if receipt.state=="smeltSupplyUnavailable" then return nil,nil,receipt.problem,"input_unavailable" end
+    if receipt.state=="smeltSupplyConfirmed" then return item,receipt.count end
+    reason=receipt.problem or reason or ("could not withdraw ordinary "..crafting.label(item).." from the observed chest stock")
   end
   return nil,nil,reason,"input_unavailable"
 end

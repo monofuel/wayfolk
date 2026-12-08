@@ -133,6 +133,58 @@ proc furnaceNames(L: PState): seq[string] =
     inc index
   L.pop()
 
+proc optionalSmeltCount(L: PState, index: cint): Option[int] =
+  ## Read an optional numeric quantity without interpreting an unavailable read as zero.
+  if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
+
+proc smeltProblem(L: PState, index: cint): Option[string] =
+  ## Keep an absent diagnosis distinct from a reported problem.
+  if L.kind(index) == TSTRING: some(L.toString(index)) else: none(string)
+
+proc luaCarriedSmeltCandidates(L: PState): cint {.cdecl.} =
+  ## Identify carried recipe items for a fresh ordinary-metadata read.
+  var counts: Table[string, int]
+  var slot = 1
+  while L.geti(2, slot) == TTABLE:
+    counts.mgetOrPut(L.textField(-1, "item"), 0) += L.intField(-1, "count").get(0)
+    L.pop()
+    inc slot
+  L.pop()
+  L.pushRecord(smeltSupplyCandidates(L.furnaceNames(), counts))
+  1
+
+proc luaNextLoadedSmeltCandidate(L: PState): cint {.cdecl.} =
+  ## Read the current census after any earlier candidate removed inaccessible sources.
+  proc count(name: string): int =
+    ## Read only the item currently considered in the recipe's preference order.
+    if L.getfield(2, name.cstring) == TTABLE:
+      result = L.intField(-1, "count").get(0)
+    L.pop()
+
+  L.pushRecord(nextLoadedSmeltCandidate(L.furnaceNames(), L.toInt(3).int, count))
+  1
+
+proc luaSmeltWithdrawalLimit(L: PState): cint {.cdecl.} =
+  ## Cap a single ordinary stock withdrawal at the normal smelting batch size.
+  L.pushinteger(smeltWithdrawalLimit(L.optionalSmeltCount(1)))
+  1
+
+proc luaSmeltWithdrawalReceipt(L: PState): cint {.cdecl.} =
+  ## Classify the exact remainder reported by the existing physical transfer.
+  L.pushRecord(smeltWithdrawalReceipt(L.toInt(1).int, L.optionalSmeltCount(2), L.smeltProblem(3)))
+  1
+
+proc luaSmeltInputReceipt(L: PState): cint {.cdecl.} =
+  ## Classify a carried or fetched candidate using its observed current count.
+  L.pushRecord(smeltInputReceipt(L.optionalSmeltCount(1), L.smeltProblem(2),
+    L.optionalSmeltCount(3).get(SmeltBatchCapacity)))
+  1
+
+proc luaFieldSmeltStockAfterFetch(L: PState): cint {.cdecl.} =
+  ## Reconcile a supply withdrawal with the fresh ordinary carried-stock observation.
+  L.pushRecord(fieldSmeltStockAfterFetch(L.optionalSmeltCount(1), L.smeltProblem(2), L.smeltProblem(3)))
+  1
+
 proc luaFieldWoodFuelNames(L: PState): cint {.cdecl.} =
   ## Present field fuel candidates derived from observed ordinary materials.
   L.pushRecord(fieldWoodFuelNames(L.furnaceNames()))
@@ -306,6 +358,12 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeMetalFuelStep", luaMetalFuelStep)
   L.register("nativeMetalRecipeInputs", luaMetalRecipeInputs)
   L.register("nativeSmeltSupplyNeed", luaSmeltSupplyNeed)
+  L.register("nativeCarriedSmeltCandidates", luaCarriedSmeltCandidates)
+  L.register("nativeNextLoadedSmeltCandidate", luaNextLoadedSmeltCandidate)
+  L.register("nativeSmeltWithdrawalLimit", luaSmeltWithdrawalLimit)
+  L.register("nativeSmeltWithdrawalReceipt", luaSmeltWithdrawalReceipt)
+  L.register("nativeSmeltInputReceipt", luaSmeltInputReceipt)
+  L.register("nativeFieldSmeltStockAfterFetch", luaFieldSmeltStockAfterFetch)
   L.register("nativeFieldWoodFuelNames", luaFieldWoodFuelNames)
   L.register("nativeObservedFuelNeeds", luaObservedFuelNeeds)
   L.register("nativePrepareMetalBatch", luaPrepareMetalBatch)

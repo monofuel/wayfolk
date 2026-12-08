@@ -13,11 +13,12 @@ const Scenarios = [staticRead("fixtures/request_recovery.lua") & "\nreturn 'pass
   staticRead("fixtures/field_station_placement.lua"),
   staticRead("fixtures/field_station_material_budget.lua"),
   staticRead("fixtures/field_furnace_budget.lua"),
+  staticRead("fixtures/smelting_request.lua"),
   staticRead("fixtures/walking.lua") & staticRead("fixtures/block_break.lua") & staticRead("fixtures/snow_placement.lua") &
     staticRead("fixtures/upkeep_facts.lua") & staticRead("fixtures/portal_contact.lua") &
     staticRead("fixtures/resource_preparation.lua") & staticRead("fixtures/road_traversal.lua") &
     staticRead("fixtures/pasture_observations.lua") & staticRead("fixtures/cane_planning.lua") &
-    staticRead("fixtures/dirt_recovery.lua") & staticRead("fixtures/smelting_request.lua") &
+    staticRead("fixtures/dirt_recovery.lua") &
     staticRead("fixtures/resource_search.lua") & staticRead("fixtures/workshop_wood.lua") &
     staticRead("fixtures/workshop_stock.lua") & """
 local room={id='workshop',plan={x0=-4,x1=2,z0=-4,z1=2,floorY=63},

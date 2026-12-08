@@ -3838,7 +3838,7 @@ function storage.smeltAvailable(item,key)
   if not observed then return nil,reason end
   local plain=mining.plainCount(item)
   if plain==nil then return nil,"carried metal metadata is unavailable" end
-  return math.max(0,plain-storage.metalRetained(item,key))
+  return nativeWorkshopStockBalance(plain,storage.metalRetained(item,key)).available
 end
 
 function storage.depositMetal(operation,target,item,count,slot,key)
@@ -3915,12 +3915,10 @@ end
 
 -- A known carried batch needs no global absence proof from remote storage.
 function storage.carriedSmeltInput(names,key)
-  for _,name in ipairs(names) do
-    if countItem("^"..name.."$")>0 then
-      local available,why=storage.smeltAvailable(name,key)
-      if available==nil then return nil,nil,why end
-      if available>0 then return name,math.min(8,available) end
-    end
+  for _,item in ipairs(nativeCarriedSmeltCandidates(names,inventory)) do
+    local receipt=nativeSmeltInputReceipt(storage.smeltAvailable(item,key))
+    if receipt.state=="smeltSupplyUnavailable" then return nil,nil,receipt.problem end
+    if receipt.state=="smeltSupplyConfirmed" then return item,receipt.count end
   end
 end
 
@@ -3929,27 +3927,27 @@ function storage.fieldMetalRecipe(output,limit,supplies,key,declined)
   local function available(item,count,rejected)
     local carried,why=storage.smeltAvailable(item,key)
     if carried==nil then return nil,why end
-    local shared=(supplies[item] or {}).count or 0
-    if carried<count and shared>0 then
-      local retained=storage.metalRetained(item,key)
-      local plain=mining.plainCount(item)
-      local fetch=nativeSmeltSupplyNeed(count,carried,shared,retained,plain)
-      if fetch==0 then return carried end
-      local _,_,blocked=storage.fetchSmeltInput({item},fetch,supplies,key,rejected)
-      carried,why=storage.smeltAvailable(item,key)
-      if carried==nil or carried==0 and blocked then return nil,why or blocked end
-    end
-    return carried
+    local fetch=nativeSmeltSupplyNeed(count,carried,(supplies[item] or {}).count or 0,
+      storage.metalRetained(item,key),mining.plainCount(item))
+    if fetch==0 then return carried end
+    local _,_,blocked=storage.fetchSmeltInput({item},fetch,supplies,key,rejected)
+    carried,why=storage.smeltAvailable(item,key)
+    local receipt=nativeFieldSmeltStockAfterFetch(carried,why,blocked)
+    if receipt.state=="smeltSupplyUnavailable" then return nil,receipt.problem end
+    return receipt.count
   end
   local item,amount,why=storage.carriedSmeltInput(names,key)
   if item and amount<limit then
     local n=available(item,limit,declined)
-    amount=n and math.max(amount,n) or amount
-  elseif not item and not why then
+    if n~=nil then amount=n end
+    if amount==0 then item=nil end
+  end
+  if not item and not why then
     for _,source in ipairs(names) do
       local n,blocked=available(source,limit,declined)
-      if n and n>0 then item,amount=source,n;break end
-      if blocked then why=blocked end
+      local receipt=nativeSmeltInputReceipt(n,blocked,limit)
+      if receipt.state=="smeltSupplyConfirmed" then item,amount=source,receipt.count;break end
+      why=receipt.problem or why
     end
   end
   if not item then return nil,why or "need ordinary unreserved raw metal for the field furnace" end

@@ -15,6 +15,33 @@ do
 end
 
 do
+  local names={'iron_ore','raw_iron','deepslate_iron_ore'}
+  local carried={{item='raw_iron',count=2},{item='iron_ore',count=1}}
+  assert(table.concat(nativeCarriedSmeltCandidates(names,carried),',')=='iron_ore,raw_iron')
+  local supplies={iron_ore={count=2},raw_iron={count=7},deepslate_iron_ore={count=3}}
+  local first=nativeNextLoadedSmeltCandidate(names,supplies,0)
+  assert(first==1)
+  supplies.raw_iron.count=0
+  assert(nativeNextLoadedSmeltCandidate(names,supplies,first)==3)
+  assert(nativeNextLoadedSmeltCandidate(names,supplies,3)==nil)
+  assert(nativeSmeltWithdrawalLimit()==8 and nativeSmeltWithdrawalLimit(12)==8)
+  assert(nativeSmeltWithdrawalLimit(2)==2 and nativeSmeltWithdrawalLimit(0)==0)
+
+  local moved=nativeSmeltWithdrawalReceipt(8,5,'the second source is unavailable')
+  assert(moved.state=='smeltSupplyConfirmed' and moved.count==3)
+  local skipped=nativeSmeltWithdrawalReceipt(8,8,'ordinary stock changed')
+  assert(skipped.state=='smeltSupplyEmpty' and skipped.problem=='ordinary stock changed')
+  assert(nativeSmeltWithdrawalReceipt(8,nil,'transfer could not be read').state=='smeltSupplyUnavailable')
+  assert(nativeSmeltWithdrawalReceipt(8,9).state=='smeltSupplyUnavailable')
+  assert(nativeSmeltInputReceipt(11).count==8 and nativeSmeltInputReceipt(11,nil,3).count==3)
+  assert(nativeSmeltInputReceipt(0).state=='smeltSupplyEmpty')
+  assert(nativeSmeltInputReceipt(nil,'unknown metadata').problem=='unknown metadata')
+  assert(nativeFieldSmeltStockAfterFetch(2,nil,'the second chest was moved').count==2)
+  assert(nativeFieldSmeltStockAfterFetch(0,nil,'the chest was moved').problem=='the chest was moved')
+  assert(nativeFieldSmeltStockAfterFetch(nil,'metadata unavailable','the chest was moved').problem=='metadata unavailable')
+end
+
+do
   local order={requestedCount=11,delivered=8}
   local next=nativeRequestedSmeltStep(order,true,1)
   assert(next.nextBatch and not next.ok)
@@ -54,3 +81,5 @@ do
   assert(nativeWorkshopCollection(furnace,batch).problem:find("unverified output",1,true))
   assert(not nativeOrdinaryMetalOutput(output))
 end
+
+return 'passed'
