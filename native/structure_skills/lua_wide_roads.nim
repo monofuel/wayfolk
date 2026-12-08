@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
   ../terrain_skills/[lua_box, survey_windows],
-  ./[building, lua_plan, road_grade, road_materials, road_records, road_traversal, wide_roads]
+  ./[building, lua_plan, lua_road_endpoints, road_grade, road_materials, road_records, road_traversal, wide_roads]
 
 type RoadSourcePlan = object
   source: Option[BlockPosition]
@@ -799,6 +799,7 @@ proc luaRoadRestoreStep(L: PState): cint {.cdecl.} =
 
 proc registerWideRoads*(L: PState) =
   L.register("nativePendingRoadDestination", luaPendingRoadDestination)
+  L.registerRoadEndpoints()
   ## Bind the route planner while the adapter retains walking and world queries.
   L.register("nativeRoadTiles", luaRoadTiles)
   L.register("nativeRoadFloorMatches", luaRoadFloorMatches)

@@ -1355,10 +1355,6 @@ end
 
 function settlement.recordedRoadNodes(road) return roadNodes(road) end
 
-local function roadForDestination(value,destination)
-  for _,road in pairs(value.roads) do if road.destination==destination then return road end end
-end
-
 local function buildingEntry(id, purpose, plan, state)
   local inwardX,inwardZ = nativeHouseDoorInward(plan)
   local dx,dz = -inwardX,-inwardZ
@@ -2082,23 +2078,7 @@ function settlement.rememberHome(player)
 end
 
 function settlement.endpoints(value)
-  value=value or settlement.get()
-  local endpoints = {}
-  for id, building in pairs(value.buildings) do
-    if building.entrance and (building.state == "existing" or building.state == "shell" or building.state == "complete") then
-      endpoints[id] = building.entrance
-    end
-  end
-  local farm = memory.get("farm")
-  for _,plot in ipairs(memory.get("farm_plots") or {}) do
-    if plot.requested and plot.state=="complete" then endpoints[plot.id]={x=math.floor((plot.x0+plot.x1)/2),y=plot.floorY+1,z=plot.z0-1} end
-  end
-  if farm then
-    local road=roadForDestination(value,"farm")
-    endpoints.farm=road and road.widthPlan==2 and road.target or
-      {x=farm.x0-1,y=farm.floorY+1,z=math.floor((farm.z0+farm.z1)/2)}
-  end
-  return endpoints
+  return nativeRoadEndpoints(value or settlement.get(),memory.get("farm"),memory.get("farm_plots"))
 end
 
 function settlement.pendingRoad()
@@ -2421,7 +2401,7 @@ function settlement.planRoad(destination, repair)
   local endpoints = settlement.endpoints()
   local source, target = endpoints.home, endpoints[destination]
   if not source or not target then return nil, "road endpoints are not remembered" end
-  local remembered=roadForDestination(value,destination)
+  local remembered=nativeRoadForDestination(value,destination)
   if remembered and not repair then return remembered end
   local sourceRoad
   if repair then source,sourceRoad=repair.source or source,repair.sourceRoad

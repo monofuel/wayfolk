@@ -1,7 +1,7 @@
 ## Verify both lanes using retained road cells and newly observed surfaces.
 
 import
-  std/[algorithm, options, sets, strformat, strutils, tables],
+  std/[algorithm, math, options, sets, strformat, strutils, tables],
   ../terrain_skills,
   ../observations/queries,
   ./[road_materials, road_records]
@@ -58,6 +58,10 @@ type
   RoadSourceSurvey* = object
     count*: int
     candidates*: seq[RoadSourceCandidate]
+
+  RoadSourceChoice* = object
+    destination*, road*: string
+    source*: BlockPosition
 
 const
   RoadSourceRange* = 24
@@ -130,6 +134,22 @@ proc roadSurfaceLedger*(lanes: openArray[ReachedRoadLane]; repair: openArray[Sav
 proc roadSurfaceCandidate*(blockName: string): bool =
   ## Select surfaces whose reuse needs a detailed read at the same position.
   blockName == "dirt_path" or blockName.endsWith("_slab")
+
+proc roadBuildingReady*(state: string): bool =
+  ## Count the original entrance as available once its recorded shell exists.
+  state in ["existing", "shell", "complete"]
+
+proc farmRoadEntrance*(x0, x1, z0, z1, floor: int; requested: bool): BlockPosition =
+  ## Retain the default main farm entry and the north entry of completed requested plots.
+  if requested:
+    BlockPosition(x: floorDiv(x0 + x1, 2), y: floor + 1, z: z0 - 1)
+  else:
+    BlockPosition(x: x0 - 1, y: floor + 1, z: floorDiv(z0 + z1, 2))
+
+proc chosenRoadSource*(road, destination: string; tile: BlockPosition): RoadSourceChoice =
+  ## Record where the checked lane supports the actor's feet.
+  RoadSourceChoice(destination: destination, road: road,
+    source: BlockPosition(x: tile.x, y: tile.y + 1, z: tile.z))
 
 proc looseRoadSurface*(blockName, slabType: string; dry: bool): bool =
   ## Reuse a fresh path or a proven dry bottom slab.

@@ -1,4 +1,30 @@
 do
+  local shell={x=-2,y=64,z=3}
+  local target={x=-9,y=64,z=-2}
+  local original={destination='farm',widthPlan=2,target=target}
+  local value={buildings={mill={state='shell',entrance=shell},unfinished={state='reserved',entrance=target}},
+    roads={field=original}}
+  local main={x0=-7,z0=-4,z1=-1,floorY=63}
+  local completed={id='farm_plot_2',requested=true,state='complete',x0=-6,x1=-3,z0=8,floorY=64}
+  local pending={id='farm_plot_3',requested=true,state='reserved'}
+  assert(nativeRoadForDestination(value,'farm')==original and nativeRoadForDestination(value,'mill')==nil)
+  local endpoints=nativeRoadEndpoints(value,main,{completed,pending})
+  assert(endpoints.mill==shell and endpoints.unfinished==nil and endpoints.farm==target)
+  assert(endpoints.farm_plot_2.x==-5 and endpoints.farm_plot_2.y==65 and endpoints.farm_plot_2.z==7)
+  assert(endpoints.farm_plot_3==nil and nativeRoadEndpoints(value).farm==nil)
+  original.widthPlan=nil
+  endpoints=nativeRoadEndpoints(value,main)
+  assert(endpoints.farm.x==-8 and endpoints.farm.y==64 and endpoints.farm.z==-3)
+  assert(nativeRoadEndpoints(value,{x0=-7}).farm==nil)
+  local candidate={road='branch',node={x=-9,y=63,z=-2}}
+  assert(nativeChosenRoadSource(candidate,'mill',shell,nil)==nil)
+  assert(nativeChosenRoadSource(candidate,'mill',shell,{reached=false})==nil)
+  local choice=nativeChosenRoadSource(candidate,'mill',shell,{reached=true})
+  assert(choice.target==shell and choice.road=='branch' and choice.destination=='mill')
+  assert(choice.source.x==-9 and choice.source.y==64 and choice.source.z==-2)
+end
+
+do
   local base={['1,62,2']='gravel',['1,61,2']='sand',['1,60,2']='stone'}
   assert(nativeRoadRecessibleGround(base,1,63,2))
   base['2,64,2']='water'

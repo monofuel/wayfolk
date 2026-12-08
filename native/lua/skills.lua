@@ -2699,11 +2699,11 @@ function settlement.connectedRoadSource(value,destination,home,target)
     local ground,body,head=inspectBlock(n.x,n.y,n.z),inspectBlock(n.x,n.y+1,n.z),inspectBlock(n.x,n.y+2,n.z)
     if nativeRoadSourceStandable(n,ground,body,head) then
       local path=minecraftPath(n.x+0.5,n.z+0.5,1,nil,n.y+1)
-      if path and path.reached then
-        local source={x=n.x,y=n.y+1,z=n.z}
-        memory.set("road_source_choice",{destination=destination,target=target,source=source,road=c.road})
+      local choice=nativeChosenRoadSource(c,destination,target,path)
+      if choice then
+        memory.set("road_source_choice",choice)
         log("road source for "..destination..": "..c.road.." tile "..n.x..","..n.y..","..n.z.." after "..checks.." checks of "..plan.count)
-        return source,c.road
+        return choice.source,choice.road
       end
     end
     coroutine.yield()
