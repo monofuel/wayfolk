@@ -185,6 +185,7 @@ proc luaPlanRoadPostRelocation(L: PState): cint {.cdecl.} =
   1
 
 proc luaRoadLightNeeds(L: PState): cint {.cdecl.} =
+  ## Read the prior bundle's ordered fence and torch observations during native-first reload.
   var observed: seq[RoadPostRead]
   var row = 1
   while L.geti(1, row) == TTABLE:
@@ -194,6 +195,81 @@ proc luaRoadLightNeeds(L: PState): cint {.cdecl.} =
     inc row
   L.pop()
   L.pushRecord(roadLightNeeds(observed))
+  1
+
+proc roadLightSurvey(L: PState; lights, posts: cint): Option[seq[RoadLightSurveyRow]] =
+  ## Resolve every index against its current post, in the order saved for the road.
+  if L.kind(lights) != TTABLE or L.kind(posts) != TTABLE: return
+  var survey: seq[RoadLightSurveyRow]
+  for ordinal in 1..L.rawLen(lights).int:
+    discard L.geti(lights, ordinal)
+    let index = L.toInt(-1).int
+    L.pop()
+    discard L.geti(posts, index)
+    let base = L.observedPost(-1)
+    if index <= 0 or base.isNone:
+      L.pop()
+      return
+    survey.add roadLightSurveyRow(index, base.get(), L.textField(-1, "fence"))
+    L.pop()
+  some(survey)
+
+proc luaRoadLightSurvey(L: PState): cint {.cdecl.} =
+  ## Hand the actor only the two real reads for each retained post, leaving the plan untouched.
+  let survey = L.roadLightSurvey(1, 2)
+  if survey.isNone:
+    L.pushnil()
+    L.pushstring("cannot inspect a torch post")
+    return 2
+  if survey.get().len == 0:
+    L.pushnil()
+    L.pushstring("no unobstructed roadside site for torch posts")
+    return 2
+  L.pushRecord(survey.get())
+  1
+
+proc luaRoadLightApproach(L: PState): cint {.cdecl.} =
+  ## Recheck the approach from the latest feet before either surveying or placing that post.
+  L.pushRecord(roadLightApproach(L.readPost(1), L.numberField(2, "x"), L.numberField(2, "z")))
+  1
+
+proc roadLightSurveyNeeds(L: PState): RoadLightNeeds =
+  ## Calculate stock demand only for the whole survey of the exact current post plan.
+  let survey = L.roadLightSurvey(1, 2)
+  if survey.isNone: return RoadLightNeeds(reason: "cannot inspect a torch post")
+  let rows = survey.get()
+  if L.rawLen(3).int != rows.len or L.rawLen(4).int != rows.len:
+    return RoadLightNeeds(reason: "cannot inspect a torch post")
+  var observed: seq[RoadPostRead]
+  for i, row in rows:
+    if L.geti(3, i + 1) != TTABLE:
+      return RoadLightNeeds(reason: "cannot inspect a torch post")
+    let planned = L.gettop()
+    discard L.getfield(planned, "base")
+    let base = L.observedPost(-1)
+    L.pop()
+    discard L.getfield(planned, "lamp")
+    let lamp = L.observedPost(-1)
+    L.pop()
+    if L.intField(planned, "index").get(0) != row.index or base != some(row.base) or
+        lamp != some(row.lamp) or L.textField(planned, "fence") != row.fence:
+      return RoadLightNeeds(reason: "the roadside post changed during the supply survey")
+    L.pop()
+    if L.geti(4, i + 1) != TTABLE:
+      return RoadLightNeeds(reason: "cannot inspect a torch post")
+    let receipt = L.gettop()
+    let fenceName = if L.geti(receipt, 1) == TTABLE: L.textField(-1, "block") else: ""
+    L.pop()
+    let lampName = if L.geti(receipt, 2) == TTABLE: L.textField(-1, "block") else: ""
+    L.pop(2)
+    let read = roadLightRead(row, fenceName, lampName)
+    if read.isNone: return RoadLightNeeds(reason: "cannot inspect a torch post")
+    observed.add read.get()
+  roadLightNeeds(observed)
+
+proc luaRoadLightSurveyNeeds(L: PState): cint {.cdecl.} =
+  ## Publish exact ordered fence and torch shortfalls, or the reason the survey is unresolved.
+  L.pushRecord(L.roadLightSurveyNeeds())
   1
 
 proc luaRoadPostTarget(L: PState): cint {.cdecl.} =
@@ -446,6 +522,9 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativeBindRoadLight", luaBindRoadLight)
   L.register("nativePlanRoadPostRelocation", luaPlanRoadPostRelocation)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
+  L.register("nativeRoadLightSurvey", luaRoadLightSurvey)
+  L.register("nativeRoadLightApproach", luaRoadLightApproach)
+  L.register("nativeRoadLightSurveyNeeds", luaRoadLightSurveyNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)
   L.register("nativeRoadLightComponent", luaRoadLightComponent)
   L.register("nativeConfirmRoadPost", luaConfirmRoadPost)

@@ -695,6 +695,35 @@ do
 end
 
 do
+  local posts={{x=3,y=64,z=0,fence='oak_fence',relocation={x=3,y=64,z=1}},
+    {x=-3,y=65,z=2,fence='spruce_fence'}, {x=1,y=64,z=4,fence='oak_fence'}}
+  local order={2,1,3}
+  local survey=assert(nativeRoadLightSurvey(order,posts))
+  assert(#survey==3 and survey[1].index==2 and survey[1].fence=='spruce_fence')
+  assert(survey[1].base.x==-3 and survey[1].base.y==65 and survey[1].lamp.y==66 and survey[1].lamp.z==2)
+  assert(survey[2].index==1 and survey[2].base.z==0 and survey[2].lamp.z==0)
+  assert(not nativeRoadLightApproach(survey[1].base,{x=-22.5,z=2.5}))
+  local approach=nativeRoadLightApproach(survey[1].base,{x=-22.51,z=2.5})
+  assert(approach.x==-2.5 and approach.z==2.5 and approach.y==65)
+
+  local observed={{{block='air'},{block='torch'}}, {{block='air'},{block='air'}},
+    {{block='oak_fence'},{block='wall_torch'}}}
+  local needs=nativeRoadLightSurveyNeeds(order,posts,survey,observed)
+  assert(needs.reason=='' and needs.torches==2 and #needs.fences==2)
+  assert(needs.fences[1].item=='spruce_fence' and needs.fences[1].count==1)
+  assert(needs.fences[2].item=='oak_fence' and needs.fences[2].count==1)
+  needs=nativeRoadLightSurveyNeeds({1,2,3},posts,survey,observed)
+  assert(needs.reason:find('changed') and #needs.fences==0 and needs.torches==0)
+  posts[2].y=64
+  needs=nativeRoadLightSurveyNeeds(order,posts,survey,observed)
+  assert(needs.reason:find('changed') and #needs.fences==0 and needs.torches==0)
+  posts[2].y=65
+  observed[3][2]=nil
+  needs=nativeRoadLightSurveyNeeds(order,posts,survey,observed)
+  assert(needs.reason=='cannot inspect a torch post' and #needs.fences==0 and needs.torches==0)
+end
+
+do
   local roads={wide={block='oak_slab',route='-1,63,0;-1,64,0',
     shoulder='-3,64,0,oak_slab',retained='0,62,3,oak_slab',
     source={x=-5,y=70,z=1},target={x=5,y=66,z=-1}}}

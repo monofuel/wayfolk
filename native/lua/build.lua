@@ -2919,6 +2919,11 @@ function settlement.pendingLighting()
   return nativePendingLighting(settlement.get().roads)
 end
 
+local function approachRoadLight(post)
+  local approach=nativeRoadLightApproach(post,me)
+  return not approach or goTo(approach.x,approach.z,3,1200,nil,approach.y)
+end
+
 function settlement.lightRoad(id)
   local value=settlement.get()
   local road=value.roads[id]
@@ -2948,19 +2953,18 @@ function settlement.lightRoad(id)
     memory.set("settlement",value)
     jobs.checkpoint({phase="planning road lights",road=id})
   end
-  if #road.lights==0 then return false,"no unobstructed roadside site for torch posts" end
+  local survey,why=nativeRoadLightSurvey(road.lights,value.streetlights)
+  if not survey then return false,why end
   local observed={}
-  for _,k in ipairs(road.lights) do
-    local p=value.streetlights[k]
-    if distanceTo(p.x+0.5,p.z+0.5)>20 and not goTo(p.x+0.5,p.z+0.5,3,1200,nil,p.y) then
-      return false,"cannot reach the roadside lights to inspect their supplies"
-    end
-    local seen=inspectBlock(p.x,p.y,p.z)
-    local lamp=inspectBlock(p.x,p.y+1,p.z)
-    if not seen or not lamp then return false,"cannot inspect a torch post" end
-    observed[#observed+1]={plannedFence=p.fence,fence=seen.block,lamp=lamp.block}
+  for i,read in ipairs(survey) do
+    if not approachRoadLight(read.base) then return false,"cannot reach the roadside lights to inspect their supplies" end
+    local base,lamp=read.base,read.lamp
+    local seen=inspectBlock(base.x,base.y,base.z)
+    local top=inspectBlock(lamp.x,lamp.y,lamp.z)
+    if not seen or not top then return false,"cannot inspect a torch post" end
+    observed[i]={seen,top}
   end
-  local needs=nativeRoadLightNeeds(observed)
+  local needs=nativeRoadLightSurveyNeeds(road.lights,value.streetlights,survey,observed)
   if needs.reason~="" then return false,needs.reason end
   for _,fence in ipairs(needs.fences) do
     local ok,reason=storage.prepareRoadFences(fence.item,fence.count)
@@ -2970,9 +2974,7 @@ function settlement.lightRoad(id)
   if not ok then return false,reason end
   for _,k in ipairs(road.lights) do
     local p=value.streetlights[k]
-    if distanceTo(p.x+0.5,p.z+0.5)>20 and not goTo(p.x+0.5,p.z+0.5,3,1200,nil,p.y) then
-      return false,"cannot reach the roadside lighting site"
-    end
+    if not approachRoadLight(p) then return false,"cannot reach the roadside lighting site" end
     local site=Site.new()
     if not site:scan(p.x-2,p.y-1,p.z-2,p.x+2,p.y+2,p.z+2) then return false,"torch post site is unavailable" end
     local allowed=function(x,z)

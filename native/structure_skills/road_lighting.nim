@@ -21,6 +21,15 @@ type
   RoadPostRead* = object
     plannedFence*, fence*, lamp*: string
 
+  RoadLightSurveyRow* = object
+    index*: int
+    base*, lamp*: RoadPost
+    fence*: string
+
+  RoadLightApproach* = object
+    x*, z*: float
+    y*: int
+
   RoadPostPlacementIntent* = object
     kind*, item*, replaced*: string
     post*, x*, y*, z*, before*: int
@@ -70,6 +79,7 @@ type
 const
   LightStride = 6
   TorchLight = 14
+  RoadLightApproachDistance = 20.0
   PostRecoveryTicks = 6000
   # A freed torch can be pushed sideways by the fence collision box.
   OldPostDropRadius = 6
@@ -79,6 +89,25 @@ proc roadPostTarget*(base: RoadPost; fence, item: string): Option[RoadPost] =
   if fence == "": return
   if item == fence: return some(base)
   if item == "torch": return some(RoadPost(x: base.x, y: base.y + 1, z: base.z))
+
+proc roadLightSurveyRow*(index: int; base: RoadPost; fence: string): RoadLightSurveyRow =
+  ## Request a read of the saved fence position and the standing lamp immediately above it.
+  RoadLightSurveyRow(index: index, base: base, lamp: RoadPost(x: base.x, y: base.y + 1, z: base.z), fence: fence)
+
+proc roadLightApproach*(base: RoadPost; actorX, actorZ: float): Option[RoadLightApproach] =
+  ## Keep the existing approach to the center of the post column when it is farther away.
+  let
+    x = base.x.float + 0.5
+    z = base.z.float + 0.5
+    dx = x - actorX
+    dz = z - actorZ
+  if dx * dx + dz * dz > RoadLightApproachDistance * RoadLightApproachDistance:
+    result = some(RoadLightApproach(x: x, y: base.y, z: z))
+
+proc roadLightRead*(row: RoadLightSurveyRow; fence, lamp: string): Option[RoadPostRead] =
+  ## Accept a pair of observed block names, preserving unavailable reads as unknown.
+  if fence != "" and lamp != "":
+    result = some(RoadPostRead(plannedFence: row.fence, fence: fence, lamp: lamp))
 
 proc roadLightComponent*(item, observed: string): RoadLightComponent =
   ## Classify a cell in a successful site survey, whose sparse air cells have no name.
