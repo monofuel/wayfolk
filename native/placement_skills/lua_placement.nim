@@ -58,6 +58,39 @@ proc luaPlacementHit(L: PState): cint {.cdecl.} =
     L.textField(1, "block").replaceableSite))
   1
 
+proc luaTopUseAim(L: PState): cint {.cdecl.} =
+  ## Return the aim and finite slot attempt count for this physical use.
+  L.pushRecord(topUseAim(L.position(1), L.toBool(4)))
+  1
+
+proc luaTopUseHit(L: PState): cint {.cdecl.} =
+  ## Check the actual observed ray before the actor uses a selected item.
+  if L.kind(1) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let
+    x = L.intField(1, "x")
+    y = L.intField(1, "y")
+    z = L.intField(1, "z")
+    original = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  L.pushbool(x.isSome and y.isSome and z.isSome and topUseHit(L.position(2), (x.get(), y.get(), z.get()),
+    L.intField(1, "face").get(-1), L.textField(1, "block"), original))
+  1
+
+proc luaOrdinaryTopUseOutcome(L: PState): cint {.cdecl.} =
+  ## Interpret only the reported ordinary placement result and reason.
+  let reported = if L.kind(1) == TTABLE: some(L.textField(1, "block")) else: none(string)
+  L.pushRecord(ordinaryTopUseOutcome(reported, L.toString(2), L.toString(3)))
+  1
+
+proc luaPlacementReadOffset(L: PState): cint {.cdecl.} =
+  ## Use the current feet for offsets after the actor has yielded.
+  let offset = placementReadOffset(L.point(1), L.position(4))
+  L.pushinteger(offset.x)
+  L.pushinteger(offset.y)
+  L.pushinteger(offset.z)
+  3
+
 proc luaBodyOverlaps(L: PState): cint {.cdecl.} =
   ## Check the real current actor bounds against the intended placement cell.
   L.pushbool(bodyOverlaps(L.point(1), L.position(4)))
@@ -86,6 +119,10 @@ proc registerPlacement*(L: PState) =
   L.register("nativePlacementRayClear", luaPlacementRayClear)
   L.register("nativePlacementAims", luaPlacementAims)
   L.register("nativePlacementHit", luaPlacementHit)
+  L.register("nativeTopUseAim", luaTopUseAim)
+  L.register("nativeTopUseHit", luaTopUseHit)
+  L.register("nativeOrdinaryTopUseOutcome", luaOrdinaryTopUseOutcome)
+  L.register("nativePlacementReadOffset", luaPlacementReadOffset)
   L.register("nativeSnowPlacementProbe", luaSnowPlacementProbe)
   L.register("nativeSnowRayContinues", luaSnowRayContinues)
   L.register("bodyOverlaps", luaBodyOverlaps)

@@ -482,15 +482,16 @@ local function prepareFarmSeeds(wanted)
 end
 
 local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed, original)
-  for _=1,ordinarySeed and 2 or 1 do
+  local aim=nativeTopUseAim(x,y,z,ordinarySeed)
+  for _=1,aim.attempts do
     local slot
     if ordinarySeed then slot=goalSkills.plainSlot(WheatSeeds)
     else slot=toHotbar(item) end
     if not slot then return false end
     if not waitUntil(function()
       selectSlot(slot)
-      lookAt(x + 0.5, y + 0.9, z + 0.5)
-      return lookingAt(x, y, z) and me.look.face == 1 and (not original or me.look.block==original)
+      lookAt(aim.x,aim.y,aim.z)
+      return nativeTopUseHit(me.look,x,y,z,original)
     end, 20) then
       local hit = me.look
       log("planting aim failed: target " .. x .. "," .. y .. "," .. z .. " feet " .. me.x .. "," .. me.y .. "," .. me.z ..
@@ -500,15 +501,16 @@ local function useOnTop(x, y, z, item, resultY, expected, ordinarySeed, original
     if ordinarySeed then
       local planted,reason=interactBlock("placeOrdinaryBlock",x,resultY,z,
         {placement={item=WheatSeeds,slot=slot,held=farmSeedReserve(),replaces="air"}})
-      if planted then return planted.block==expected end
-      if reason~="the ordinary block supply changed" then return false end
+      local outcome=nativeOrdinaryTopUseOutcome(planted,expected,reason)
+      if outcome~="topUseRetry" then return outcome=="topUseApplied" end
     else
       use()
       coroutine.yield()
-      local used = waitUntil(function()
-        return blocks.name(x - math.floor(me.x), resultY - math.floor(me.y), z - math.floor(me.z)) == expected
-      end, 10)
-      if not used then log("planting confirmation failed: " .. tostring(blocks.name(x - math.floor(me.x), resultY - math.floor(me.y), z - math.floor(me.z)))) end
+      local function resultBlock()
+        return blocks.name(nativePlacementReadOffset(me.x,me.y,me.z,x,resultY,z))
+      end
+      local used=waitUntil(function() return resultBlock()==expected end,10)
+      if not used then log("planting confirmation failed: "..tostring(resultBlock())) end
       return used
     end
   end

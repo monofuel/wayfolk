@@ -111,6 +111,24 @@ do
   assert(nativePlacementHit({x=2,y=64,z=0,face=face,block='fern'},2,64,0,x,y,z,face))
   assert(not nativePlacementHit({x=2,y=64,z=0,face=face,block='chest'},2,64,0,x,y,z,face))
 end
+
+do
+  local aim=nativeTopUseAim(-4,63,6,true)
+  assert(aim.x==-3.5 and aim.y==63.9 and aim.z==6.5 and aim.attempts==2)
+  assert(nativeTopUseAim(-4,63,6,false).attempts==1)
+  local ground={x=-4,y=63,z=6,face=1,block='dirt'}
+  assert(nativeTopUseHit(ground,-4,63,6,'dirt'))
+  assert(not nativeTopUseHit(ground,-4,63,6,'grass_block'))
+  assert(not nativeTopUseHit(ground,-4,63,7,nil))
+  assert(not nativeTopUseHit({x=-4,y=63,z=6,face=2},-4,63,6,nil))
+  assert(not nativeTopUseHit(nil,-4,63,6,nil))
+  local dx,dy,dz=nativePlacementReadOffset(-3.2,64.7,5.99,-4,64,6)
+  assert(dx==0 and dy==0 and dz==1)
+  assert(nativeOrdinaryTopUseOutcome({block='wheat'},'wheat',nil)=='topUseApplied')
+  assert(nativeOrdinaryTopUseOutcome({block='air'},'wheat','the ordinary block supply changed')=='topUseFailed')
+  assert(nativeOrdinaryTopUseOutcome(nil,'wheat','the ordinary block supply changed')=='topUseRetry')
+  assert(nativeOrdinaryTopUseOutcome(nil,'wheat','the observed placement cell changed or is out of reach')=='topUseFailed')
+end
 site['1,64,0']='oak_leaves'
 assert(not nativePlacementRayClear(site,.5,65.27,.5,ax,ay,az,x,y,z,4.5))
 assert(not nativePlacementFrom(site,.5,65.27,.5,2,64,0,4.5,nil,true,true))

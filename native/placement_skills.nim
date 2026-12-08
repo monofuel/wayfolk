@@ -16,6 +16,13 @@ type
     x*, y*, z*: float64
     axis*, target*, behind*: int
 
+  TopUseAim* = object
+    x*, y*, z*: float64
+    attempts*: int
+
+  OrdinaryTopUseOutcome* = enum
+    topUseApplied, topUseRetry, topUseFailed
+
 proc rayClear*(solid: SolidCell, eye, aim: PlacementPoint, support: TerrainCell, reach: float): bool =
   ## Follow the voxel crossings up to the selected block face or first obstruction.
   let delta = [aim[0] - eye[0], aim[1] - eye[1], aim[2] - eye[2]]
@@ -85,6 +92,25 @@ proc placementHit*(target, support, seen: TerrainCell; wantedFace, actualFace: i
     replaceable: bool): bool =
   ## Accept the actual support face or a hit on the replaceable target itself.
   (seen == support and actualFace == wantedFace) or (seen == target and replaceable)
+
+proc topUseAim*(target: TerrainCell; ordinary: bool): TopUseAim =
+  ## Preserve the top-face aim and allow one slot refresh for ordinary placement.
+  TopUseAim(x: target.x.float + 0.5, y: target.y.float + 0.9, z: target.z.float + 0.5,
+    attempts: if ordinary: 2 else: 1)
+
+proc topUseHit*(target, seen: TerrainCell; face: int; actual: string; original: Option[string]): bool =
+  ## Require the exact block and its top, including the old material for a retained edit.
+  seen == target and face == 1 and (original.isNone or actual == original.get())
+
+proc ordinaryTopUseOutcome*(reported: Option[string]; expected, reason: string): OrdinaryTopUseOutcome =
+  ## Confirm the game result or permit a fresh slot only for a supply change.
+  if reported.isSome:
+    return if reported.get() == expected: topUseApplied else: topUseFailed
+  if reason == "the ordinary block supply changed": topUseRetry else: topUseFailed
+
+proc placementReadOffset*(feet: PlacementPoint; target: TerrainCell): TerrainCell =
+  ## Read the same world cell from the current actor-relative block snapshot.
+  (target.x - floor(feet[0]).int, target.y - floor(feet[1]).int, target.z - floor(feet[2]).int)
 
 proc bodyOverlaps*(feet: PlacementPoint, cell: TerrainCell): bool =
   ## Test the standing actor's collision box against a full block.
