@@ -2,14 +2,23 @@
 
 import
   std/[math, options, sets, strutils, tables],
-  ../navigation,
-  ./[building, road_records]
+  ../[navigation, terrain_skills],
+  ./[building, road_materials, road_records]
 
 type
   RoadTile* = object
     x*, y*, z*: int
     `block`*, actual*: string
     double*, sharedBottom*, preferred*: bool
+
+  WideRoadSurfaceBand* = object
+    low*, high*, sourceFloor*: int
+    material*: string
+    raised*, dirtPath*: bool
+
+  ObservedRoadSurface* = object
+    existing*: string
+    double*, sharedBottom*: bool
 
   WideRoadSurvey* = object
     low*, high*: RouteCell
@@ -83,6 +92,31 @@ proc wideRoadAttempts*(targets: openArray[RouteCell], reroute: bool): seq[WideRo
   for target in targets:
     for (dx, dz) in RoadAlignments:
       result.add WideRoadAttempt(target: target.surveyPoint(), dx: dx, dz: dz, reroute: reroute)
+
+proc wideRoadSurface*(column: RoadColumn; band: WideRoadSurfaceBand;
+    blockAt: proc(cell: TerrainCell): string;
+    knownAt: proc(cell: TerrainCell): ObservedRoadSurface): Option[RoadTile] =
+  ## Select the highest dry, supported surface in the surveyed band and retain shared slab details.
+  let (x, z) = column
+  for y in countdown(band.high, band.low):
+    let
+      cell: TerrainCell = (x, y, z)
+      ground = blockAt(cell)
+      known = knownAt(cell)
+      preferred = known.existing != ""
+    if band.raised and y > band.sourceFloor and not preferred: continue
+    if not (ground.naturalFloor or ground == "dirt_path" or preferred): continue
+    if not (blockAt((x, y + 1, z)).roadClearance and blockAt((x, y + 2, z)).roadClearance and
+        roadRecessibleGround(cell, blockAt)):
+      continue
+    let material =
+      if preferred: known.existing
+      elif not band.dirtPath: band.material
+      elif ground.pathSoil: "dirt_path"
+      else: ground
+    if material != "":
+      return some(RoadTile(x: x, y: y, z: z, `block`: material, actual: ground,
+        preferred: preferred, sharedBottom: known.sharedBottom, double: known.double))
 
 proc retainRoadSurfaces*(retained, original: openArray[SavedRoadTile];
     centre, observed: HashSet[string]): seq[SavedRoadTile] =

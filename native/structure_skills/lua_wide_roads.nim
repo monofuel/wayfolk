@@ -4,7 +4,7 @@ import
   std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, navigation],
   ../observations/queries,
-  ../terrain_skills/lua_box,
+  ../terrain_skills/[lua_box, survey_windows],
   ./[building, lua_plan, road_grade, road_materials, road_records, road_traversal, wide_roads]
 
 type RoadSourcePlan = object
@@ -271,6 +271,27 @@ proc luaRoadWalkingHeight(L: PState): cint {.cdecl.} =
     L.boolField(2, "waterlogged")))
   1
 
+proc luaWideRoadSurface(L: PState): cint {.cdecl.} =
+  ## Read only this column and its nearby footing from the actor's sparse survey.
+  let source = L.roadPointField(5, "source")
+  if source.isNone:
+    L.pushnil()
+    return 1
+  let band = WideRoadSurfaceBand(low: L.intField(1, "lowFloor").get(), high: L.intField(1, "highFloor").get(),
+    sourceFloor: source.get().y - 1, material: L.textField(5, "block"), raised: L.boolField(5, "raised"),
+    dirtPath: L.textField(5, "surface") == "dirt_path")
+  let hasSteps = L.getfield(5, "steps") == TTABLE
+  let steps = L.gettop()
+  proc blockAt(cell: RouteCell): string =
+    ## Keep an absent observed block empty so it cannot prove support.
+    L.textField(4, cell.surveyCellKey().cstring)
+  proc knownAt(cell: RouteCell): ObservedRoadSurface =
+    ## Reuse recorded material only where the observed surface matched it.
+    let key = cell.surveyCellKey()
+    ObservedRoadSurface(existing: L.textField(6, key.cstring), sharedBottom: L.boolField(7, key.cstring),
+      double: L.boolField(8, key.cstring) or (hasSteps and L.boolField(steps, key.cstring)))
+  L.pushRecord(wideRoadSurface((L.toInt(2).int, L.toInt(3).int), band, blockAt, knownAt))
+  1
 proc luaWideRoadChoice(L: PState): cint {.cdecl.} =
   ## Compare one orientation between observations or cooperative yields.
   let bounds = L.readBounds(1)
@@ -518,6 +539,7 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadEncoding", luaRoadEncoding)
   L.register("nativeWideRoadSurveyPlan", luaWideRoadSurveyPlan)
   L.register("nativeWideRoadAttempts", luaWideRoadAttempts)
+  L.register("nativeWideRoadSurface", luaWideRoadSurface)
   L.register("nativeRetainRoadSurfaces", luaRetainRoadSurfaces)
   L.register("nativeWideRoadChoice", luaWideRoadChoice)
   L.register("nativePlanRoadSteps", luaPlanRoadSteps)

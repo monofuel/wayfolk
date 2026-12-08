@@ -2232,30 +2232,13 @@ function settlement.planWideRoad(road)
     coroutine.yield()
     jobs.checkpoint({phase="checking existing road surfaces",road=road.id})
   end
-  local function cell(x,z)
-    if x<x0 or x>x1 or z<z0 or z>z1 or roadProtected(x,z,protection) then return nil end
-    -- Find the actual supported surface at either endpoint's elevation. A new
-    -- upper terrace is valid ground even before it contains a recorded road.
-    for y=highFloor,lowFloor,-1 do
-      local key=x..","..y..","..z
-      local ground=site:get(x,y,z)
-      local head=site:get(x,y+2,z)
-      local block=existing[key] or road.block
-      if not existing[key] and road.surface=="dirt_path" then block=pathSoil(ground) and "dirt_path" or ground end
-      if (not road.raised or y<=floor or existing[key]) and block and (naturalFloor(ground) or ground=="dirt_path" or existing[key]) and
-          roadClearance(site:get(x,y+1,z)) and roadClearance(head) and
-          recessibleGround(site,x,y,z) then
-        return {x=x,y=y,z=z,block=block,actual=ground,preferred=existing[key]~=nil,
-          sharedBottom=sharedBottom[key],double=sharedDouble[key] or road.steps and road.steps[key]}
-      end
-    end
-    return nil
-  end
   local surfaces,bounds={}, {x0,lowFloor,z0,x1,highFloor+2,z1}
   for x=x0,x1 do
     for z=z0,z1 do
-      local surface=cell(x,z)
-      if surface then surfaces[#surfaces+1]=surface end
+      if not roadProtected(x,z,protection) then
+        local surface=nativeWideRoadSurface(survey,x,z,site.cells,road,existing,sharedBottom,sharedDouble)
+        if surface then surfaces[#surfaces+1]=surface end
+      end
     end
     coroutine.yield()
   end

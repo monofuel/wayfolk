@@ -152,6 +152,30 @@ do
 end
 
 do
+  local band={lowFloor=63,highFloor=64}
+  local road={source={x=1,y=64,z=2},block='oak_slab',surface='boardwalk'}
+  local cells={['1,64,2']='grass_block',['1,63,2']='stone',['1,62,2']='stone'}
+  local terrain,sharedBottom,sharedDouble={},{},{}
+  local function surface()
+    return nativeWideRoadSurface(band,1,2,cells,road,terrain,sharedBottom,sharedDouble)
+  end
+  assert(surface().y==64 and surface().block=='oak_slab' and not surface().preferred)
+  road.surface='dirt_path'
+  assert(surface().block=='dirt_path')
+  road.raised=true
+  assert(surface()==nil)
+  cells['1,64,2']='birch_slab'
+  terrain['1,64,2']='birch_slab'
+  sharedDouble['1,64,2']=true
+  assert(surface().preferred and surface().double and surface().block=='birch_slab')
+  cells['2,64,2']='water'
+  assert(surface()==nil)
+  cells['2,64,2']=nil
+  cells['1,63,2']=nil
+  assert(surface()==nil)
+end
+
+do
   local node={x=0,y=64,z=0}
   assert(nativeExistingLightPost(node,{{x=1,y=79,z=0},{x=4,y=65,z=1}})==2)
   assert(nativeExistingLightPost(node,{{x=3,y=75,z=0}})==nil)
