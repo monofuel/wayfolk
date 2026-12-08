@@ -24,6 +24,9 @@ proc lua(code:string):string =
   ## Evaluate one expression in the fixture actor and fail the test on a Lua error.
   result=evalLua("Probe",code)
   doAssert not result.startsWith("error:"),result
+proc consumeLogs():string =
+  ## Drain policy diagnostics for the fixture's real dispatcher checks.
+  while pendingLogs()>0: result.add takeLog() & "\n"
 w.write(HeaderFolkCount,1'i32)
 w.write(folkSlot(0)+FolkEntityId,7'i32)
 w.write(folkSlot(0)+FolkPosY,64.0)
@@ -277,14 +280,30 @@ end
 survival.refresh=function() return {dimension='minecraft:overworld'} end
 survival.guard=function() end
 tools.observe=function() return true end
+pickDamage=0
 tools.carried=function(stack)
-  return {item=stack.item,count=stack.count,custom=stack.custom==true,damage=0,maxDamage=stack.item=='stone_pickaxe' and 131 or 0}
+  local pick=stack.item=='stone_pickaxe'
+  return {item=stack.item,count=stack.count,custom=stack.custom==true,damage=pick and pickDamage or 0,maxDamage=pick and 131 or 0}
+end
+inspectInventory=function()
+ local items={}
+ for _,stack in ipairs(inv) do
+  local observed=tools.carried(stack)
+  observed.slot=stack.slot
+  items[#items+1]=observed
+ end
+ return {items=items}
 end
 mining.hold=function() return true,0 end
 events,walks,frontierTries={},{},{}
-mining.breakBlock=function(x,y,z)
+mining.breakBlock=function(x,y,z,block,timeout,harvest,aimY,phase,validate,beforeSwing)
+ if beforeSwing then
+  local bound,why=beforeSwing(0)
+  assert(bound,why)
+ end
  events[#events+1]='break '..x..','..y..','..z
  world[x..','..y..','..z]='air'
+ pickDamage=pickDamage+1
  return true
 end
 mining.collect=function()
@@ -306,7 +325,7 @@ jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot
    s.count=s.count-moved
    if s.count==0 then table.remove(inv,i) end
    stored=stored+moved
-   jobs.transfers[handler]({direction='deposit',item=item,target=target,payload=payload},moved)
+   jobs.transfers[handler]({handler=handler,direction='deposit',item=item,target=target,payload=payload},moved)
    return moved
   end
  end
@@ -405,13 +424,13 @@ for _,road in pairs(settlement.get().roads) do nodes=nodes+#settlement.recordedR
 return a.status=='done' and a.failures==2 and a.minedBlocks==4 and a.yield.raw_iron==4 and a.stored.raw_iron==4 and a.original.raw_iron==1 and
  a.count==4 and a.item=='raw_iron' and a.unit=='items' and a.placeName=='mine entrance' and a.actor=='""" & Actor & """' and
  a.recipient=='""" & Actor & """' and a.source.text==source.text and a.target.x==2.5 and a.target.y==65 and a.target.z==6.5 and
- a.explore==nil and a.active==nil and stored==4 and plain==1 and custom==2 and breaks==4 and not crossed and
+ a.explore==nil and a.active==nil and stored==4 and plain==1 and custom==2 and breaks==4 and pickDamage==4 and not crossed and
  #frontierTries==1 and frontierTries[1]==1 and surveys>=4 and #dispatched==3 and dispatched[3]==10 and
  cellAt(12,65,7)=='air' and cellAt(15,65,7)=='air' and cellAt(11,64,0)=='iron_ore' and cellAt(11,63,4)=='water' and
  cellAt(14,65,5)=='iron_ore' and cellAt(14,66,5)=='sand' and cellAt(6,65,11)=='iron_ore' and cellAt(9,65,5)=='iron_ore' and
  memory.get('__transfer')==nil and b.status=='blocked' and b.retryAt==1000000 and b.failures==nil and nodes==423 and #notes==1
 """
-doAssert lua(explored)=="true",lua("local r=memory.get('requests')[1];return tostring(r.status)..' '..tostring(r.error)..' '..tostring(r.failures)..' '..table.concat(events,';')..' notes='..#notes")
+doAssert lua(explored)=="true",lua("local r=memory.get('requests')[1];return tostring(r.status)..' '..tostring(r.error)..' '..tostring(r.failures)..' '..table.concat(events,';')..' notes='..#notes") & "\n" & consumeLogs()
 # The first break happens only after the bot reached the passage frontier.
 doAssert lua("""
 local walked=false
@@ -426,9 +445,6 @@ return false
 # First observe a fresh request without pending custody; then an explicit
 # synthetic recovery snapshot with one carried yield and an unconfirmed
 # transfer/owned block. Those are controlled INPUTS, not claimed new harvest.
-proc consumeLogs():string =
-  ## Drain policy diagnostics so the test can inspect the latest run's evidence.
-  while pendingLogs()>0: result.add takeLog() & "\n"
 discard consumeLogs()
 discard lua("""
 tasks.cancel()

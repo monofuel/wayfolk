@@ -3407,14 +3407,9 @@ end
 -- `registry` is a settlement registry or a lookup from mining.protection.
 -- Inside a task it yields after bounded batches of sight checks.
 function mining.spots(site,x,y,z,registry,pickup)
-  local spots={}
   local protection=mining.protection(site,registry)
-  local candidates,pauses=nativeMiningApproaches(site.bounds,site.cells,x,y,z,EYE_HEIGHT,REACH,pickup)
-  for _,spot in ipairs(candidates) do
-    if not settlement.protectedBy(protection,{x0=spot.x,x1=spot.x,z0=spot.z,z1=spot.z}) then
-      spots[#spots+1]=spot
-    end
-  end
+  local spots,pauses=nativeMiningApproaches(site.bounds,site.cells,x,y,z,EYE_HEIGHT,REACH,pickup,
+    protection,settlement.protectedBy)
   if coroutine.isyieldable() then for _=1,pauses do coroutine.yield() end end
   return spots
 end
@@ -3433,13 +3428,9 @@ function mining.survey(target)
   local found,counts={},{ores=survey.ores,exposed=#survey.faces,protected=0,unreachable=0}
   for _=1,survey.pauseTicks do coroutine.yield() end
   for index,ore in ipairs(survey.faces) do
-    if settlement.protectedBy(protection,{x0=ore.x,x1=ore.x,z0=ore.z,z1=ore.z}) then
-      counts.protected=counts.protected+1
-    else
-      ore.spots=mining.spots(site,ore.x,ore.y,ore.z,protection)
-      if #ore.spots==0 then counts.unreachable=counts.unreachable+1
-      else found[#found+1]=ore end
-    end
+    local pauses=nativeSurveyOreApproach(site.bounds,site.cells,ore,EYE_HEIGHT,REACH,
+      protection,settlement.protectedBy,found,counts)
+    for _=1,pauses do coroutine.yield() end
     if index%4==0 then coroutine.yield() end
   end
   return found,counts,site

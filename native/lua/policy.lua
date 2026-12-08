@@ -1624,15 +1624,9 @@ local function mineRequestJob(request)
     if exploring then
       reach=mining.reachable(site,request.target)
       local kept={}
-      for _,candidate in ipairs(candidates) do
-        local spots={}
-        for _,spot in ipairs(candidate.spots) do
-          if reach[spot.x..","..spot.y..","..spot.z] then spots[#spots+1]=spot end
-        end
-        if #spots>0 then
-          candidate.spots=spots
-          kept[#kept+1]=candidate
-        else counts.unreachable=counts.unreachable+1 end
+      for index,candidate in ipairs(candidates) do
+        nativeKeepConnectedOreApproach(candidate,reach,kept,counts)
+        if index%4==0 then coroutine.yield() end
       end
       candidates=kept
     end

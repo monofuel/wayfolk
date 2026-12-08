@@ -1,9 +1,10 @@
 ## Adapt actual snapshot coordinates to the common mining approach planner.
 
 import
-  std/[options, sets],
+  std/[options, sequtils, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/[passage_search, recorded_route_lua, recorded_routes, resource_search],
+  ../structure_skills/[building, lua_protection],
   ../terrain_skills/lua_box,
   ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds]
 
@@ -28,11 +29,40 @@ proc luaMiningSight(L: PState): cint {.cdecl.} =
   L.pushbool(clear)
   1
 
+proc protectedMineColumn(L: PState, lookup, outsideLookup: cint, x, z: int): bool =
+  ## Use cached protection inside the scan and the current recorded geometry outside it.
+  let plan = HorizontalBounds(x0: x.float, x1: x.float, z0: z.float, z1: z.float)
+  let known = L.protectionAt(lookup, plan)
+  if known.isSome: return known.get()
+  L.pushvalue(outsideLookup)
+  L.pushvalue(lookup)
+  L.pushRecord(plan)
+  let issue = L.call(2, 1)
+  if issue != "": raise newException(LuaError, issue)
+  result = L.toBool(-1)
+  L.pop()
+
+proc miningStances(L: PState, index: cint): seq[MiningStance] =
+  ## Read ranked stances without losing their exact aim or score.
+  for row in 1..L.rawLen(index).int:
+    discard L.geti(index, row)
+    let at = L.absIndex(-1)
+    let (x, y, z) = L.cellAt(at)
+    result.add MiningStance(x: x, y: y, z: z, aimY: L.numberField(at, "aimY"),
+      score: L.numberField(at, "score"))
+    L.pop()
+
+proc protectedMiningApproach(L: PState, survey: ObservedBox, ore: TerrainCell, eyeHeight, reach: float64, pickup: bool,
+    lookup, outsideLookup: cint): MiningApproach =
+  ## Rank stances from the scanned terrain and retain those outside protected columns.
+  result = survey.miningApproaches(ore, eyeHeight, reach, pickup)
+  result.positions.keepIf(proc(spot: MiningStance): bool =
+    not L.protectedMineColumn(lookup, outsideLookup, spot.x, spot.z))
+
 proc luaMiningApproaches(L: PState): cint {.cdecl.} =
-  ## Return ordered candidate stances and the established scanning pauses.
-  let survey = L.readBox(1, 2)
+  ## Return ordered unprotected stances and the established scanning pauses.
   let ore: TerrainCell = (L.toInt(3).int, L.toInt(4).int, L.toInt(5).int)
-  let approach = survey.miningApproaches(ore, L.toNumber(6), L.toNumber(7), L.toBool(8))
+  let approach = L.protectedMiningApproach(L.readBox(1, 2), ore, L.toNumber(6), L.toNumber(7), L.toBool(8), 9, 10)
   L.pushRecord(approach.positions)
   L.pushinteger(approach.pauseTicks)
   2
@@ -41,6 +71,47 @@ proc luaObservedOreFaces(L: PState): cint {.cdecl.} =
   ## Select candidates from the same loaded observation used for safe approaches.
   L.pushRecord(observedOreFaces(L.readBox(1, 2), L.feetAt(3)))
   1
+
+proc countApproach(L: PState, tally: cint, field: cstring) =
+  ## Add one rejected face to the current survey tally.
+  L.pushinteger(L.intField(tally, field).get(0) + 1)
+  L.setfield(tally, field)
+
+proc recordOreApproach(L: PState, face, found, tally: cint, spots: seq[MiningStance]) =
+  ## Record one reachable face with its remaining stances, or count that face once.
+  if spots.len == 0:
+    L.countApproach(tally, "unreachable")
+    return
+  L.pushRecord(spots)
+  L.setfield(face, "spots")
+  L.pushvalue(face)
+  L.seti(found, L.rawLen(found).int + 1)
+
+proc luaSurveyOreApproach(L: PState): cint {.cdecl.} =
+  ## Record one exposed face before yielding to the next part of the observed survey.
+  let ore = L.cellAt(3)
+  var pauses = 0
+  if L.protectedMineColumn(6, 7, ore.x, ore.z):
+    L.countApproach(9, "protected")
+  else:
+    let approach = L.protectedMiningApproach(L.readBox(1, 2), ore, L.toNumber(4), L.toNumber(5), false, 6, 7)
+    L.recordOreApproach(3, 8, 9, approach.positions)
+    pauses = approach.pauseTicks
+  L.pushinteger(pauses)
+  1
+
+proc luaKeepConnectedOreApproach(L: PState): cint {.cdecl.} =
+  ## Keep only stances reached by the current passage scan, preserving their order.
+  discard L.getfield(1, "spots")
+  var spots = L.miningStances(L.absIndex(-1))
+  L.pop()
+  spots.keepIf(proc(spot: MiningStance): bool =
+    let key = passageKey((spot.x, spot.y, spot.z))
+    discard L.getfield(2, key.cstring)
+    result = L.toBool(-1)
+    L.pop())
+  L.recordOreApproach(1, 3, 4, spots)
+  0
 
 proc luaPickupApproaches(L: PState): cint {.cdecl.} =
   ## Read a fresh copy of the complete physical observation before a predicted cut.
@@ -54,17 +125,8 @@ proc luaPickupApproaches(L: PState): cint {.cdecl.} =
   2
 
 proc luaNearestMiningStances(L: PState): cint {.cdecl.} =
-  var
-    positions: seq[MiningStance]
-    row = 1
-  while L.geti(1, row) == TTABLE:
-    let at = L.absIndex(-1)
-    let (x, y, z) = L.cellAt(at)
-    positions.add MiningStance(x: x, y: y, z: z, aimY: L.numberField(at, "aimY"),
-      score: L.numberField(at, "score"))
-    L.pop()
-    inc row
-  L.pop()
+  ## Re-rank the same observed stances from the actor's current feet.
+  var positions = L.miningStances(1)
   positions.nearestMiningStances(L.feetAt(2))
   L.pushRecord(positions)
   1
@@ -375,6 +437,8 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeMiningSight", luaMiningSight)
   L.register("nativeMiningApproaches", luaMiningApproaches)
   L.register("nativeObservedOreFaces", luaObservedOreFaces)
+  L.register("nativeSurveyOreApproach", luaSurveyOreApproach)
+  L.register("nativeKeepConnectedOreApproach", luaKeepConnectedOreApproach)
   L.register("nativePickupApproaches", luaPickupApproaches)
   L.register("nativeNearestMiningStances", luaNearestMiningStances)
   L.register("nativeMiningBlockHazard", luaMiningBlockHazard)

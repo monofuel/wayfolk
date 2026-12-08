@@ -154,6 +154,41 @@ do
   assert(survey.ores==3 and #survey.faces==2 and survey.faces[1].x==2 and survey.faces[2].x==3)
 end
 do
+  local bounds={0,63,0,12,68,8}
+  local cells={}
+  for x=0,12 do for z=0,8 do cells[x..',63,'..z]='stone' end end
+  cells['5,64,4']='iron_ore'
+  cells['8,64,4']='iron_ore'
+  cells['10,68,7']='iron_ore'
+  local lookup={bounds={x0=0,x1=12,z0=0,z1=8},roads={[7]={[4]=true}}}
+  local function expectCovered() error('the survey lookup already covers every column') end
+  local survey=nativeObservedOreFaces(bounds,cells,{x=3.5,y=64,z=4.5})
+  local found,counts={},{protected=0,unreachable=0}
+  for _,face in ipairs(survey.faces) do
+    nativeSurveyOreApproach(bounds,cells,face,1.62,4.5,lookup,expectCovered,found,counts)
+  end
+  assert(#found==1 and found[1].x==5 and #found[1].spots>1 and counts.protected==1 and counts.unreachable==1)
+  for _,spot in ipairs(found[1].spots) do
+    assert(math.abs(spot.x-7)>1 or math.abs(spot.z-4)>1)
+  end
+  local retained=found[1].spots[2]
+  local connected={}
+  nativeKeepConnectedOreApproach(found[1],{[retained.x..','..retained.y..','..retained.z]=retained},connected,counts)
+  assert(#connected==1 and #connected[1].spots==1 and connected[1].spots[1].score==retained.score)
+  nativeKeepConnectedOreApproach(connected[1],{},{},counts)
+  assert(counts.unreachable==2 and counts.protected==1)
+
+  local narrow={bounds={x0=5,x1=5,z0=4,z1=4}}
+  local outside=0
+  local spots=nativeMiningApproaches(bounds,cells,5,64,4,1.62,4.5,false,narrow,function(cache,plan)
+    assert(cache==narrow and plan.x0==plan.x1 and plan.z0==plan.z1)
+    outside=outside+1
+    return plan.x0>5
+  end)
+  assert(outside>0 and #spots>0)
+  for _,spot in ipairs(spots) do assert(spot.x<=5) end
+end
+do
   local wheat={
     {x=4,y=65,z=2,soil='farmland'},{x=3,y=65,z=2,soil='farmland'},
     {x=2,y=65,z=2},{x=1,y=65,z=2,soil='farmland'},{x=0,y=65,z=2,soil='farmland'},
