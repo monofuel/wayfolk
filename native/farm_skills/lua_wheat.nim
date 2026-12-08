@@ -109,6 +109,19 @@ proc luaWheatPlotCenter(L: PState): cint {.cdecl.} =
     L.pushnil()
   1
 
+proc luaWheatTorchCell(L: PState): cint {.cdecl.} =
+  ## Expose the existing light column at the plot's crop height.
+  let plot = L.readWheatPlot(1)
+  if plot.isSome: L.pushRecord(wheatTorchCell(plot.get()))
+  else: L.pushnil()
+  1
+
+proc luaWheatFieldWork(L: PState): cint {.cdecl.} =
+  ## Decide from the actor's actual initial or post-supply survey.
+  let observed = L.kind(1) == TTABLE and L.boolField(1, "observed")
+  L.pushRecord(wheatFieldWork(observed, observed and L.boolField(1, "lit"), L.toBool(2)))
+  1
+
 proc readRequestedWheatStudy(L: PState, row: cint): WheatPlotStudy =
   if L.kind(row) != TTABLE: return
   WheatPlotStudy(observed: L.boolField(row, "observed"), occupied: L.boolField(row, "occupied"),
@@ -307,10 +320,16 @@ proc luaFarmWheatStorageFloor(L: PState): cint {.cdecl.} =
   L.pushinteger(farmWheatStorageFloor(L.readWheatHarvest(1), L.toInt(2).int, L.toInt(3).int))
   1
 
-proc luaWheatPlantActions(L: PState): cint {.cdecl.} =
-  ## Decode an already eligible seedbed from the current crop or plot study.
-  let seedbed = WheatPlanting(ready: true, clearSnow: L.boolField(1, "clearSnow"), till: L.boolField(1, "till"))
-  L.pushRecord(wheatPlantActions(seedbed, L.toBool(2)))
+proc luaWheatPlantSteps(L: PState): cint {.cdecl.} =
+  ## Bind an eligible seedbed from the current crop or plot study to its soil position.
+  if L.kind(4) != TTABLE:
+    L.createtable(0, 0)
+    return 1
+  let
+    floor = BlockPosition(x: L.toInt(1).int, y: L.toInt(2).int, z: L.toInt(3).int)
+    seedbed = WheatPlanting(ready: not L.provenFalse(4, "ready"),
+      clearSnow: L.boolField(4, "clearSnow"), till: L.boolField(4, "till"))
+  L.pushRecord(wheatPlantSteps(floor, seedbed, L.toBool(5)))
   1
 
 proc readWheatCounts(L: PState, row: cint): WheatCropCounts =
@@ -346,6 +365,8 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatPlotStudy", luaWheatPlotStudy)
   L.register("nativeRequestedWheatPlan", luaRequestedWheatPlan)
   L.register("nativeWheatPlotCenter", luaWheatPlotCenter)
+  L.register("nativeWheatTorchCell", luaWheatTorchCell)
+  L.register("nativeWheatFieldWork", luaWheatFieldWork)
   L.register("nativeRequestedWheatSupplies", luaRequestedWheatSupplies)
   L.register("nativeCompleteRequestedWheat", luaCompleteRequestedWheat)
   L.register("nativeWheatGrowthScope", luaWheatGrowthScope)
@@ -360,7 +381,7 @@ proc registerWheat*(L: PState) =
   L.register("nativeWheatCare", luaWheatCare)
   L.register("nativeSettleWheatCut", luaSettleWheatCut)
   L.register("nativeWheatPlanting", luaWheatPlanting)
-  L.register("nativeWheatPlantActions", luaWheatPlantActions)
+  L.register("nativeWheatPlantSteps", luaWheatPlantSteps)
   L.register("nativeCombineWheatCounts", luaCombineWheatCounts)
   L.register("nativeNextWheatCell", luaNextWheatCell)
   L.register("nativeFarmStockOutputs", luaFarmStockOutputs)

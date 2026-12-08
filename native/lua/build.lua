@@ -526,17 +526,19 @@ end
 
 local function plantWheatCell(x,y,z,seedbed,supplyHoe,radius,timeout)
   if not goTo(x+.5,z+.5,radius,timeout) then return false,"cannot reach farm cell" end
-  for _,action in ipairs(nativeWheatPlantActions(seedbed,supplyHoe)) do
-    if action=="clearSeedbed" then
-      if not mineAt(x,y+1,z,100,"snow") then return false,"cannot plant through snow" end
-    elseif action=="prepareHoe" then
+  for _,step in ipairs(nativeWheatPlantSteps(x,y,z,seedbed,supplyHoe)) do
+    local cell=step.target
+    if step.action=="clearSeedbed" then
+      if not mineAt(cell.x,cell.y,cell.z,100,"snow") then return false,"cannot plant through snow" end
+    elseif step.action=="prepareHoe" then
       local ok,reason=ensureTool("hoe")
       if not ok then return false,reason end
-      if not goTo(x+.5,z+.5,radius,timeout) then return false,"cannot prepare farm soil" end
-    elseif action=="tillSeedbed" then
-      if not useOnTop(x,y,z,"_hoe$",y,"farmland") then return false,"cannot prepare farm soil" end
-    elseif action=="sowWheat" and not useOnTop(x,y,z,"^wheat_seeds$",y+1,"wheat",true) then
-      return false,"cannot replant farm cell"
+      if not goTo(cell.x+.5,cell.z+.5,radius,timeout) then return false,"cannot prepare farm soil" end
+    else
+      local top=step.top
+      if not useOnTop(cell.x,cell.y,cell.z,top.pattern,top.resultY,top.expected,top.ordinarySeed) then
+        return false,step.action=="tillSeedbed" and "cannot prepare farm soil" or "cannot replant farm cell"
+      end
     end
   end
   return true
@@ -544,29 +546,29 @@ end
 
 function beginFarm(plan)
   jobs.plan(plan)
-  local y = plan.floorY
-  local torchX = plan.torchX or math.floor((plan.x0 + plan.x1) / 2)
-  local torchZ = plan.torchZ or math.floor((plan.z0 + plan.z1) / 2)
-  if not goTo(torchX + 0.5, torchZ + 0.5, 2, 600) then return false end
+  local light=nativeWheatTorchCell(plan)
+  if not light or not goTo(light.x+.5,light.z+.5,2,600) then return false end
   local observed,site=surveyWheatPlot(plan,1)
-  if not observed then return false,"cannot inspect the farm's planting cells" end
-  if not observed.lit then
+  local work=nativeWheatFieldWork(observed,false)
+  if work.problem~="" then return false,work.problem end
+  if work.action=="wheatFetchTorch" then
     local ready,why=storage.prepareTorches(1,storage.lightingReserve)
     if not ready then return false,why end
-    if not goTo(torchX+.5,torchZ+.5,2,600) then return false,"cannot return to the farm with the torch" end
+    if not goTo(light.x+.5,light.z+.5,2,600) then return false,"cannot return to the farm with the torch" end
     observed,site=surveyWheatPlot(plan,1)
-    if not observed then return false,"cannot recheck the farm's planting cells" end
-    if not observed.lit then
+    work=nativeWheatFieldWork(observed,true)
+    if work.problem~="" then return false,work.problem end
+    if work.action=="wheatPlaceTorch" then
       local options,why=ordinaryFixtureOptions("torch",storage.lightingReserve)
       if not options then return false,why end
-      local placed,reason=placeAt(site,torchX,y+1,torchZ,"^torch$",options)
+      local placed,reason=placeAt(site,light.x,light.y,light.z,"^torch$",options)
       if not placed then return false,reason or "cannot place the ordinary torch in the farm" end
     end
   end
   local planted=observed.wheat
   for _,cell in ipairs(observed.cells) do
-    if (farmSeedStock() or 0)<=farmSeedReserve() then break end
-    local ok,why=plantWheatCell(cell.x,y,cell.z,cell,false,2,300)
+    if nativePlantingSupply(farmSeedStock() or 0,1,farmSeedReserve()).missing>0 then break end
+    local ok,why=plantWheatCell(cell.x,plan.floorY,cell.z,cell,false,2,300)
     if not ok then return false,why end
     planted=planted+1
     jobs.checkpoint({phase="planting",planted=planted})

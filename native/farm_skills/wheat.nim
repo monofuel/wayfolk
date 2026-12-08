@@ -3,7 +3,7 @@
 import
   std/[options, tables],
   ../[crafting_skills, terrain_skills],
-  ../observations/wheat_read,
+  ../observations/[queries, wheat_read],
   ../structure_skills/survey
 
 type
@@ -31,6 +31,13 @@ type
     observed*, newSite*, lit*, occupied*: bool
     siteBlocker*: string
 
+  WheatFieldAction* = enum
+    wheatInspectFailed, wheatFetchTorch, wheatPlaceTorch, wheatStartPlanting
+
+  WheatFieldWork* = object
+    action*: WheatFieldAction
+    problem*: string
+
   WheatCropCounts* = object
     ok*: bool
     mature*, empty*: int
@@ -51,6 +58,16 @@ type
 
   WheatPlantAction* = enum clearSeedbed, prepareHoe, tillSeedbed, sowWheat
 
+  WheatTopUse* = object
+    pattern*, expected*: string
+    resultY*: int
+    ordinarySeed*: bool
+
+  WheatPlantStep* = object
+    action*: WheatPlantAction
+    target*: BlockPosition
+    top*: Option[WheatTopUse]
+
   FarmStockOutput* = object
     item*: string
     count*: int
@@ -69,6 +86,18 @@ proc requestedWheatPlot*(id: string; floor: TerrainCell): RequestedWheatPlot =
 proc wheatPlotCenter*(plot: WheatPlot): TerrainCell =
   ## Use the actual crop height when returning to a retained requested field.
   (plot.x0 + (plot.x1 - plot.x0) div 2, plot.floorY + 1, plot.z0 + (plot.z1 - plot.z0) div 2)
+
+proc wheatTorchCell*(plot: WheatPlot): BlockPosition =
+  ## Preserve the recorded light position, including after the field expands.
+  BlockPosition(x: plot.torchX, y: plot.floorY + 1, z: plot.torchZ)
+
+proc wheatFieldWork*(observed, lit, afterSupply: bool): WheatFieldWork =
+  ## Use a fresh observation after the torch trip and leave an existing light in place.
+  if not observed:
+    return WheatFieldWork(action: wheatInspectFailed, problem:
+      if afterSupply: "cannot recheck the farm's planting cells" else: "cannot inspect the farm's planting cells")
+  if lit: return WheatFieldWork(action: wheatStartPlanting)
+  WheatFieldWork(action: if afterSupply: wheatPlaceTorch else: wheatFetchTorch)
 
 proc requestedWheatSupplies*(observed: WheatPlotStudy): RequestedWheatSupplies =
   ## Only the observed remaining plants and light account for a supply trip.
@@ -116,14 +145,18 @@ proc wheatPlanting*(crop, soil: string): WheatPlanting =
   if crop notin ["air", "snow"] or not soil.farmSoil: return
   WheatPlanting(ready: true, clearSnow: crop == "snow", till: soil != "farmland")
 
-proc wheatPlantActions*(seedbed: WheatPlanting; supplyHoe: bool): seq[WheatPlantAction] =
-  ## List the actions for an eligible seedbed, including any required hoe acquisition.
+proc wheatPlantSteps*(floor: BlockPosition; seedbed: WheatPlanting; supplyHoe: bool): seq[WheatPlantStep] =
+  ## Keep snow removal, hoeing and ordinary sowing on the same observed block column.
   if not seedbed.ready: return
-  if seedbed.clearSnow: result.add clearSeedbed
+  let cropY = floor.y + 1
+  if seedbed.clearSnow:
+    result.add WheatPlantStep(action: clearSeedbed, target: BlockPosition(x: floor.x, y: cropY, z: floor.z))
   if seedbed.till:
-    if supplyHoe: result.add prepareHoe
-    result.add tillSeedbed
-  result.add sowWheat
+    if supplyHoe: result.add WheatPlantStep(action: prepareHoe, target: floor)
+    result.add WheatPlantStep(action: tillSeedbed, target: floor,
+      top: some(WheatTopUse(pattern: "_hoe$", expected: "farmland", resultY: floor.y)))
+  result.add WheatPlantStep(action: sowWheat, target: floor,
+    top: some(WheatTopUse(pattern: "^wheat_seeds$", expected: "wheat", resultY: cropY, ordinarySeed: true)))
 
 proc nextWheatCell*(plot: WheatPlot; previous: Option[TerrainCell]): Option[TerrainCell] =
   ## Visit the original plot one column at a time, preserving its x-then-z order.

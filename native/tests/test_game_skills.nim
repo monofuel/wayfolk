@@ -185,76 +185,7 @@ assert(applied.problem=='' and applied.remaining==5 and applied.inputRemaining==
 furnace.remaining,furnace.inputRemaining=applied.remaining,applied.inputRemaining
 assert(nativeConfirmFurnaceTransfer(furnace,load,2).remaining==5)
 assert(nativeConfirmFurnaceTransfer(furnace,load,3).problem~='')
-local field = {x0=-3,x1=-1,z0=-3,z1=-1,floorY=63}
-local fieldBounds = {-3,63,-3,-1,65,-1}
-local soil = {}
-for x=-3,-1 do for z=-3,-1 do soil[x..',63,'..z]='dirt' end end
-local empty = nativeWheatPlotStudy(fieldBounds,soil,field)
-assert(empty.observed and empty.newSite and empty.missing==8 and #empty.cells==8 and not empty.lit)
-assert(empty.cells[1].till and not empty.cells[1].clearSnow)
-soil['-3,63,-3']='farmland'
-soil['-3,64,-3']='snow'
-local lightSnow = nativeWheatPlotStudy(fieldBounds,soil,field)
-assert(lightSnow.cells[1].clearSnow and not lightSnow.cells[1].till)
-do
-  assert(table.concat(nativeWheatPlantActions(empty.cells[1],true),',')=='prepareHoe,tillSeedbed,sowWheat')
-  assert(table.concat(nativeWheatPlantActions(empty.cells[1],false),',')=='tillSeedbed,sowWheat')
-  assert(table.concat(nativeWheatPlantActions(lightSnow.cells[1],true),',')=='clearSeedbed,sowWheat')
-  local a={ok=true,mature=3,empty=6}
-  local b={ok=true,mature=0,empty=1}
-  local combined=nativeCombineWheatCounts(a,b)
-  assert(combined.ok and combined.mature==3 and combined.empty==7)
-  assert(nativeCombineWheatCounts(combined,{ok=false,error='unloaded'}).error=='unloaded')
-  local small={x0=-1,x1=0,z0=1,z1=2,floorY=63}
-  local cursor,coordinates=nativeNextWheatCell(small),{}
-  while cursor do
-    coordinates[#coordinates+1]=cursor.x..':'..cursor.y..':'..cursor.z
-    cursor=nativeNextWheatCell(small,cursor)
-  end
-  assert(table.concat(coordinates,',')=='-1:64:1,-1:64:2,0:64:1,0:64:2')
-  assert(nativeNextWheatCell(small,{x=0,y=65,z=1})==nil)
-end
-soil['-3,63,-3']='dirt'
-soil['-3,64,-3']=nil
-do
-  soil['-3,65,-3']='gravel'
-  local covered=nativeWheatPlotStudy(fieldBounds,soil,field)
-  assert(not covered.newSite and covered.siteBlocker=='gravel blocks the space above the crop at -3, 65, -3')
-  soil['-3,65,-3']=nil
-end
-soil['-2,64,-2']='torch'
-soil['-3,64,-3']='wheat'
-soil['-3,64,-2']='fern'
-soil['-1,64,-1']='chest'
-local resumed = nativeWheatPlotStudy(fieldBounds,soil,field)
-assert(resumed.lit and resumed.wheat==1 and resumed.missing==7 and resumed.occupied)
-assert(#resumed.cells==5 and #resumed.vegetation==1 and resumed.vegetation[1].crop=='fern')
-assert(not nativeWheatPlotStudy({-3,63,-3,-1,64,-1},soil,field).observed)
-do
-  local other={id='farm_1',state='complete'}
-  local plan,retained=nativeRequestedWheatPlan({other},'farm_2',{x=-2,y=63,z=-2})
-  assert(not retained and plan.requested and plan.state=='reserved' and plan.id=='farm_2')
-  assert(plan.x0==-3 and plan.x1==-1 and plan.z0==-3 and plan.z1==-1 and plan.floorY==63)
-  local plots={other,plan}
-  local existing,found=nativeRequestedWheatPlan(plots,'farm_2',{x=5,y=66,z=4})
-  assert(found and existing==plan)
-  local centre=nativeWheatPlotCenter(existing)
-  assert(centre.x==-2 and centre.y==64 and centre.z==-2)
-  local supplies=nativeRequestedWheatSupplies(empty)
-  assert(supplies.problem=='' and supplies.seeds==8 and supplies.torch)
-  assert(nativeRequestedWheatSupplies(nil).problem=='cannot inspect the requested field')
-  assert(nativeRequestedWheatSupplies(resumed).problem:find('preserving its contents'))
-  assert(not nativeCompleteRequestedWheat(plots,plan,resumed) and plan.state=='reserved')
-  local finalSoil={}
-  for x=-3,-1 do for z=-3,-1 do
-    finalSoil[x..',63,'..z]='farmland'
-    finalSoil[x..',64,'..z]='wheat'
-  end end
-  finalSoil['-2,64,-2']='torch'
-  local finished=nativeWheatPlotStudy(fieldBounds,finalSoil,plan)
-  assert(not nativeCompleteRequestedWheat({other},plan,finished) and plan.state=='reserved')
-  assert(nativeCompleteRequestedWheat(plots,plan,finished) and plots[2].state=='complete' and plots[1]==other)
-end
+""" & staticRead("fixtures/wheat_field.lua") & """
 do
   local function observed(x,y,z)
     if y==-1 then return 'stone' end
