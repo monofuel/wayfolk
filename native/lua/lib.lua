@@ -3360,17 +3360,16 @@ end
 -- Extract only visible matching blocks using the existing tool, sight, hazard,
 -- path and pickup skills. The host supplies the resource-identity predicate;
 -- clients cannot claim to have inspected server-only loot tables.
-local function aimResource(x,y,z,height)
-  local deadline,confirmed=tick+20,0
-  while tick<deadline do
-    lookAt(x+.5,height or y+.5,z+.5)
-    if lookingAt(x,y,z) then
-      confirmed=confirmed+1
-      if confirmed>=2 then return true end
-    else confirmed=0 end
+local function aimResource(ore,height)
+  local aim,window=nativeStartOreAim(ore,height,tick)
+  if not aim then return false end
+  while true do
+    local turn=nativeOreAimTurn(ore,window,tick,me.look)
+    if turn=='oreAimExpired' then return false end
+    lookAt(aim.x,aim.y,aim.z)
+    if turn=='oreAimConfirmed' then return true end
     coroutine.yield()
   end
-  return false
 end
 
 function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterTool)
@@ -3427,7 +3426,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
                   if approach({x=spot.x+.5,y=spot.y,z=spot.z+.5},.2,180,p) and
                       not goalSkills.routeSupport(request,p.x,p.y,p.z) then
                     local fresh=inspectBlock(p.x,p.y,p.z)
-                    if nativeResourceFace(fresh,fresh and match(fresh,p),seen.block) and aimResource(p.x,p.y,p.z,spot.aimY) then
+                    if nativeResourceFace(fresh,fresh and match(fresh,p),seen.block) and aimResource(p,spot.aimY) then
                       local firstStance
                       selected,firstStance=nativeSelectResourceCut(step,p,fresh,spot.aimY,goalPoint())
                       if firstStance then persist(request) end
@@ -3464,7 +3463,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
           if not reached then return false,why or 'the retained clear mining pose is no longer reachable' end
         end
         if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
-        if not aimResource(active.x,active.y,active.z,active.aimY) then
+        if not aimResource(active,active.aimY) then
           return false,'the retained resource is no longer in clear sight; its block receipt is preserved'
         end
         local function bindTool(slot) return goalSkills.recordMiningUse(active,slot,function() persist(request) end) end

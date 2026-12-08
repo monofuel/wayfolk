@@ -24,6 +24,21 @@ do
   assert(nativeBreakAction(1,64,2,nil,{},false,19).kind=='missed')
 
   local tick=76543210 -- server can outlive the limits of a block coordinate
+  local aim,window=nativeStartOreAim(trunk,64.15,tick)
+  assert(aim.x==1.5 and aim.y==64.15 and aim.z==2.5)
+  assert(not nativeStartOreAim(trunk,65,tick))
+  assert(nativeOreAimTurn(trunk,window,tick,trunk)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick,trunk)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick+1,nil)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick+2,trunk)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick+3,leaf)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick+4,trunk)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick+6,trunk)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,window,tick+7,trunk)=='oreAimConfirmed')
+  local _,lateWindow=nativeStartOreAim(trunk,nil,tick)
+  assert(nativeOreAimTurn(trunk,lateWindow,tick+19,trunk)=='oreAimPending')
+  assert(nativeOreAimTurn(trunk,lateWindow,tick+20,trunk)=='oreAimExpired')
+
   local ore=nativeStartBreakCadence(tick,nil,true)
   assert(nativeBreakTurn(ore,tick)=='breakCheckpoint')
   nativeBreakCheckpointDone(ore,tick+17)

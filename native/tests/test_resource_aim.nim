@@ -21,7 +21,7 @@ discard lua("""
 fixtureInv={{slot=0,item='obsidian',count=2,custom=false,damage=0,maxDamage=0},
  {slot=1,item='diamond_pickaxe',count=1,custom=false,damage=0,maxDamage=1561},
  {slot=2,item='obsidian',count=2,custom=true,damage=0,maxDamage=0}}
-simX,simZ=.5,.5;fixtureBroken=false;fixtureMoves=0;fixtureLog=''
+simX,simZ=.5,.5;fixtureBroken=false;fixtureMoves=0;fixtureBlockedLooks=0;fixtureLog=''
 log=function(s) fixtureLog=fixtureLog..'\n'..s end
 inspectInventory=function() return {items=fixtureInv} end
 tools.observe=function() inventory=fixtureInv;return true end;tools.carried=function(s) return s end
@@ -30,10 +30,14 @@ findBlocks=function() return {{x=3,y=65,z=3}} end
 inspectBlock=function() return {block=fixtureBroken and 'air' or 'obsidian',ore=false,oreDrops={'obsidian'},
  harvestTools={'diamond_pickaxe'},fluidAdjacent=false,fallingAbove=false,neighborsStable=true} end
 mining.spots=function() return {{x=2,y=64,z=2,aimY=65.5},{x=3,y=64,z=2,aimY=65.5}} end
-lookAt=function() end
-lookingAt=function() return simX==3.5 and simZ==2.5 end
+local targetRay={x=3,y=65,z=3,block='obsidian'}
+local blockedRay={x=2,y=65,z=3,block='stone'}
+lookAt=function(x,y,z)
+ assert(x==3.5 and y==65.5 and z==3.5)
+ if fixtureMoves==1 then fixtureBlockedLooks=fixtureBlockedLooks+1 end
+end
 mining.breakBlock=function(_,_,_,_,_,_,_,_,_,beforeSwing)
- assert(lookingAt(3,65,3),'committed a target from the occluded actual standing pose')
+ assert(me.look==targetRay and fixtureMoves==2,'committed a target from the occluded actual standing pose')
  assert(beforeSwing(1),'the selected plain tool slot must be bound before the break')
  fixtureBroken=true;fixtureInv[2].damage=fixtureInv[2].damage+1;return true
 end
@@ -48,7 +52,14 @@ jobs.register('resource_aim',function()
  local ok,why=goalSkills.extract(r,s,function() end,function(v) return v.block=='obsidian' end,function() return true end,move)
  memory.set('fixture_result',{ok=ok,why=why,step=s})
 end)
-update=function() inventory=fixtureInv;me.x,me.y,me.z,me.onGround=simX,64,simZ,true;tasks.step() end
+update=function()
+ inventory=fixtureInv;me.x,me.y,me.z,me.onGround=simX,64,simZ,true
+ if fixtureMoves==2 then me.look=targetRay
+ elseif tick%4==1 then me.look=targetRay
+ elseif tick%4==3 then me.look=blockedRay
+ else me.look=nil end
+ tasks.step()
+end
 jobs.start('resource_aim',{})
 """)
 for _ in 0..<100:
@@ -60,7 +71,7 @@ return tostring(r and r.ok)..':'..fixtureMoves..':'..fixtureInv[2].damage..':'..
 """)
 doAssert lua("""
 local r=memory.get('fixture_result')
-return r and r.ok and r.step.breaks==1 and r.step.harvested==1 and not r.step.cut and fixtureMoves==2 and
+return r and r.ok and r.step.breaks==1 and r.step.harvested==1 and not r.step.cut and fixtureMoves==2 and fixtureBlockedLooks==20 and
  fixtureInv[1].count==3 and fixtureInv[2].damage==1 and fixtureInv[3].count==2
 """)=="true",result
 doAssert lua("""

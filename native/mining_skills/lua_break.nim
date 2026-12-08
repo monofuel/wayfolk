@@ -13,6 +13,22 @@ proc feetAt(L: PState, index: cint): Feet =
   ## Preserve the actor's fractional position and the exact surveyed aim.
   Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
 
+proc observedBreakCell(L: PState, index: cint): Option[TerrainCell] =
+  ## Decode a full actor ray or target cell without supplying missing coordinates.
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome: result = some((x.get(), y.get(), z.get()))
+
+proc observedBreakHit(L: PState, index: cint): Option[BreakHit] =
+  ## Keep a missing or incomplete ray distinct from a hit.
+  let cell = L.observedBreakCell(index)
+  if cell.isSome: result = some(BreakHit(cell: cell.get(), blockName: L.textField(index, "block")))
+
+proc optionalTick(L: PState, index: cint, name: cstring): Option[float64] =
+  ## Keep an absent clock reading distinct from tick zero.
+  if L.getfield(index, name) == TNUMBER: result = some(L.toNumber(-1))
+  L.pop()
+
 proc luaStartBreakCadence(L: PState): cint {.cdecl.} =
   ## Start a transient break clock without persisting or rebasing the request's deadlines.
   let duration = if L.toBool(2): some(L.toNumber(2)) else: none(float)
@@ -79,12 +95,38 @@ proc luaBreakAimSamples(L: PState): cint {.cdecl.} =
   L.pushRecord(breakAimSamples(at))
   1
 
-proc luaOreBreakAim(L: PState): cint {.cdecl.} =
+proc readOreAim(L: PState, at: TerrainCell, height: cint): Option[Feet] =
   ## Decode the optional exact ore height and preserve invalid observations as a missing aim.
+  if L.kind(height) == TNUMBER: oreBreakAim(at, some(L.toNumber(height)))
+  elif L.kind(height) <= TNIL: oreBreakAim(at, none(float64))
+  else: none(Feet)
+
+proc luaOreBreakAim(L: PState): cint {.cdecl.} =
+  ## Read the same exact block aim used by the pre-cut sight check.
   let at: TerrainCell = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
-  if L.kind(4) == TNUMBER: L.pushRecord(oreBreakAim(at, some(L.toNumber(4))))
-  elif L.gettop() < 4 or L.kind(4) == TNIL: L.pushRecord(oreBreakAim(at, none(float64)))
-  else: L.pushnil()
+  L.pushRecord(L.readOreAim(at, 4))
+  1
+
+proc luaStartOreAim(L: PState): cint {.cdecl.} =
+  ## Return the exact aim and transient window for one surveyed stance.
+  let target = L.observedBreakCell(1)
+  let aim = if target.isSome: L.readOreAim(target.get(), 2) else: none(Feet)
+  L.pushRecord(aim)
+  L.pushRecord(startOreAimWindow(L.toNumber(3)))
+  2
+
+proc luaOreAimTurn(L: PState): cint {.cdecl.} =
+  ## Advance the same window with the current actor ray, without issuing input or crediting a cut.
+  let target = L.observedBreakCell(1)
+  let deadline = L.optionalTick(2, "deadline")
+  if target.isNone or deadline.isNone:
+    L.pushRecord(oreAimExpired)
+    return 1
+  var window = OreAimWindow(deadline: deadline.get(), lastHitTick: L.optionalTick(2, "lastHitTick"))
+  let turn = window.oreAimTurn(target.get(), L.toNumber(3), L.observedBreakHit(4))
+  L.pushRecord(window.lastHitTick)
+  L.setfield(2, "lastHitTick")
+  L.pushRecord(turn)
   1
 
 proc luaOreBelowFeet(L: PState): cint {.cdecl.} =
@@ -98,15 +140,8 @@ proc luaOreBelowFeet(L: PState): cint {.cdecl.} =
 proc luaBreakAction(L: PState): cint {.cdecl.} =
   ## Choose the next step from the actor's current ray hit.
   let at = (L.toInt(1).int, L.toInt(2).int, L.toInt(3).int)
-  var hit: Option[BreakHit]
-  if L.kind(4) == TTABLE:
-    let
-      x = L.intField(4, "x")
-      y = L.intField(4, "y")
-      z = L.intField(4, "z")
-    if x.isSome and y.isSome and z.isSome:
-      hit = some(BreakHit(cell: (x.get(), y.get(), z.get()), blockName: L.textField(4, "block")))
-  L.pushRecord(breakAction(at, hit, L.toBool(5), BreakAttempt(aimed: L.toBool(6), misses: L.toInt(7).int)))
+  L.pushRecord(breakAction(at, L.observedBreakHit(4), L.toBool(5),
+    BreakAttempt(aimed: L.toBool(6), misses: L.toInt(7).int)))
   1
 
 proc registerBlockBreaking*(L: PState) =
@@ -121,5 +156,7 @@ proc registerBlockBreaking*(L: PState) =
   L.register("nativeBreakAim", luaBreakAim)
   L.register("nativeBreakAimSamples", luaBreakAimSamples)
   L.register("nativeOreBreakAim", luaOreBreakAim)
+  L.register("nativeStartOreAim", luaStartOreAim)
+  L.register("nativeOreAimTurn", luaOreAimTurn)
   L.register("nativeOreBelowFeet", luaOreBelowFeet)
   L.register("nativeBreakAction", luaBreakAction)

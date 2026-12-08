@@ -37,6 +37,13 @@ type
   BreakCellOutcome* = enum
     breakKeepAiming, breakCellDone, breakChangedBeforeAim
 
+  OreAimWindow* = object
+    deadline*: float64
+    lastHitTick*: Option[float64]
+
+  OreAimTurn* = enum
+    oreAimPending, oreAimConfirmed, oreAimExpired
+
 const
   ConfirmDisplacedRayTicks = 3
   InitialMissTicks = 20
@@ -45,6 +52,7 @@ const
   DefaultBlockBreakTicks = 600.0
   DefaultOreBreakTicks = 300.0
   OreCheckInterval = 10.0
+  OreAimConfirmationTicks = 20
 
 proc startBreakCadence*(tick: float, duration: Option[float], ore: bool): BreakCadence =
   ## Measure the original timeout before tool preparation or any yielding action.
@@ -91,6 +99,21 @@ proc oreBreakAim*(at: TerrainCell; height: Option[float64]): Option[Feet] =
   if y > at.y.float64 and y < at.y.float64 + 1:
     some(breakAim(at, "", some(y)))
   else: none(Feet)
+
+proc startOreAimWindow*(tick: float64): OreAimWindow =
+  ## Start a fresh, transient sight check without touching the mining receipt.
+  OreAimWindow(deadline: tick + OreAimConfirmationTicks)
+
+proc oreAimTurn*(window: var OreAimWindow, target: TerrainCell, tick: float64, hit: Option[BreakHit]): OreAimTurn =
+  ## Confirm two consecutive tick observations of the same cell before the original deadline.
+  if tick >= window.deadline: return oreAimExpired
+  if hit.isSome and hit.get().cell == target:
+    let confirmed = window.lastHitTick == some(tick - 1)
+    window.lastHitTick = some(tick)
+    if confirmed: return oreAimConfirmed
+  else:
+    window.lastHitTick = none(float64)
+  oreAimPending
 
 proc oreBelowFeet*(ore: TerrainCell; feet: Feet): bool =
   ## Protect the actor's standing column before an approach or a resumed swing.
