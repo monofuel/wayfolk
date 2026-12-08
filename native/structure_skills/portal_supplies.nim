@@ -31,6 +31,9 @@ type
     before*, attempts*: int
     exhausted*: bool
 
+  PortalMiningToolBlocker* = object
+    reason*, notice*: string
+
 const PortalMaterialNeeds* = [
   PortalMaterialNeed(item: "obsidian", count: 14),
   PortalMaterialNeed(item: "dirt", count: 3),
@@ -86,3 +89,15 @@ proc nextPortalObsidianPass*(recovery: PortalSupplyRecovery; target: int;
   if attempts >= 2:
     return PortalObsidianPass(problem: some("the bounded obsidian work has not supplied the full portal yet"))
   PortalObsidianPass(quantity: some(portalSupplyDeficit(target, count)), before: count, attempts: attempts + 1)
+
+proc portalObsidianTools*(active, returned: bool): Option[seq[string]] =
+  ## Resume the owned mining work before starting another tool prerequisite.
+  if not active or returned: result = some(@["diamond_pickaxe", "netherite_pickaxe"])
+
+proc portalMiningToolBlocker*(reason: Option[string]; exhaustedReason, ingredient: string;
+    exhausted, returned: bool): PortalMiningToolBlocker =
+  ## Mention a diamond shortage only after that prerequisite search actually returned exhausted.
+  result.reason = reason.get("cannot prepare a healthy diamond or netherite pickaxe for obsidian")
+  result.notice = "I still need a usable diamond or netherite pickaxe to mine obsidian for the portal."
+  if reason == some(exhaustedReason) and ingredient == "diamond" and exhausted and returned:
+    result.notice = "The portal still needs obsidian. I couldn't find enough diamonds in the area I checked to make a pickaxe that can mine it."

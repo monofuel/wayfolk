@@ -33,4 +33,43 @@ assert(nativeNextPortalObsidianPass('readSupplies',16,nil,first).problem:find('u
 local restock=nativeNextPortalObsidianPass('restockAfterReturn',16,15)
 assert(restock.exhausted and not restock.quantity)
 assert(not nativeNextPortalObsidianPass('restockAfterReturn',16,16).exhausted)
+
+local allowed=nativePortalObsidianTools(nil)
+assert(#allowed==2 and allowed[1]=='diamond_pickaxe' and allowed[2]=='netherite_pickaxe')
+local cut={stage='pickup',before=3}
+local work={step={item='obsidian',cut=cut}}
+assert(not nativePortalObsidianTools(work))
+work.returned=true
+assert(#nativePortalObsidianTools(work)==2)
+work.returned=nil
+
+local target={x=1.25,y=64,z=-8.75,source='accepted'}
+local frame={x=2,y=64,z=-7,lit=false}
+local request={target=target,portal=frame,materials={obsidian={fetched=5,used=2}},portalMining=work}
+nativeRetainPortalMiningOrigin(request)
+request.target={x=3.5,y=65,z=9}
+nativeRetainPortalMiningOrigin(request)
+assert(request.materialOrigin==target and target.source=='accepted' and request.portal==frame)
+local receipt=request.materials.obsidian
+nativeRecordPortalMinedStock(request)
+assert(receipt.mined==0 and receipt.fetched==5 and receipt.used==2 and work.step.cut==cut)
+work.step.harvested=4
+nativeRecordPortalMinedStock(request)
+nativeRecordPortalMinedStock(request)
+assert(receipt.mined==4 and receipt.fetched==5 and receipt.used==2)
+work.step.harvested=nil
+nativeRecordPortalMinedStock(request)
+work.step.item,work.step.harvested='diamond',7
+nativeRecordPortalMinedStock(request)
+assert(receipt.mined==4 and work.step.cut==cut)
+
+local exhausted='test resource search returned exhausted'
+local tool={toolAcquisition={step={item='diamond'},trip={exhausted=true,returned=false}}}
+local blocker=nativePortalMiningToolBlocker(exhausted,exhausted,tool)
+assert(blocker.reason==exhausted and blocker.notice:find('need a usable',1,true))
+tool.toolAcquisition.trip.returned=true
+blocker=nativePortalMiningToolBlocker(exhausted,exhausted,tool)
+assert(blocker.notice:find("couldn't find enough diamonds",1,true))
+blocker=nativePortalMiningToolBlocker('metadata is unavailable',exhausted,tool)
+assert(blocker.reason=='metadata is unavailable' and blocker.notice:find('need a usable',1,true))
 return 'passed'

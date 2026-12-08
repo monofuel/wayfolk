@@ -504,6 +504,30 @@ proc luaResourceApproachReached(L: PState): cint {.cdecl.} =
     resourceApproachReached(L.resourceFeet(1), L.resourceFeet(2), L.toBool(3)))
   1
 
+proc retainResourceOrigin*(L: PState; request, candidate: cint) =
+  ## Keep the original accepted origin record, including any older observation fields.
+  let fallback = L.absIndex(candidate)
+  discard L.getfield(request, "materialOrigin")
+  let retained = L.toBool(-1)
+  L.pop()
+  if not retained:
+    L.pushvalue(fallback)
+    L.setfield(request, "materialOrigin")
+
+proc ownedResourceHarvest*(L: PState; work: cint; wanted: string;
+    initial: Option[int]): Option[int] =
+  ## Read only the measured carried gain from the work step that owns this material.
+  if L.kind(work) != TTABLE: return
+  if L.getfield(work, "step") == TTABLE and L.textField(-1, "item") == wanted:
+    case L.getfield(-1, "harvested")
+    of TNIL: result = initial
+    of TNUMBER:
+      let harvested = L.toInt(-1).int
+      if harvested >= 0: result = some(harvested)
+    else: discard
+    L.pop()
+  L.pop()
+
 proc rememberResourceWork(L: PState, key: string) =
   ## Start one material subtask without changing a previously chosen request origin.
   let step = resourceWorkStep(L.toString(4), L.toWholeNumber(5))
@@ -512,12 +536,10 @@ proc rememberResourceWork(L: PState, key: string) =
   let feet = Feet(x: point.x, y: point.y, z: point.z)
   L.createtable(0, 4)
   let work = L.gettop()
+  L.pushRecord(feet)
+  L.retainResourceOrigin(1, -1)
+  L.pop()
   discard L.getfield(1, "materialOrigin")
-  if not L.toBool(-1):
-    L.pop()
-    L.pushRecord(feet)
-    L.pushvalue(-1)
-    L.setfield(1, "materialOrigin")
   L.setfield(work, "origin")
   L.pushRecord(feet)
   L.setfield(work, "returnTo")

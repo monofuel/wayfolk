@@ -1933,26 +1933,19 @@ function goalSkills.acquireResource(request,output,raw,count,persist,key,decline
 end
 
 function goalSkills.portalObsidian(request,needed)
-  local previous=request.portalMining
-  if not previous or previous.returned then
-    local ready,why=mining.prepareTool({'diamond_pickaxe','netherite_pickaxe'},true)
+  local harvest=nativePortalObsidianTools(request.portalMining)
+  if harvest then
+    local ready,why=mining.prepareTool(harvest,true)
     if not ready then
       log('portal mining preparation: '..tostring(why))
-      local notice="I still need a usable diamond or netherite pickaxe to mine obsidian for the portal."
       local _,tool=jobs.toolPreparation()
-      local input=tool and tool.toolAcquisition
-      if why==RESOURCE_SEARCH_EXHAUSTED and input and input.step and input.step.item=='diamond' and
-          input.trip and input.trip.exhausted and input.trip.returned then
-        notice="The portal still needs obsidian. I couldn't find enough diamonds in the area I checked to make a pickaxe that can mine it."
-      end
-      return false,why or 'cannot prepare a healthy diamond or netherite pickaxe for obsidian',notice
+      local blocker=nativePortalMiningToolBlocker(why,RESOURCE_SEARCH_EXHAUSTED,tool)
+      return false,blocker.reason,blocker.notice
     end
   end
-  request.materialOrigin=request.materialOrigin or request.target
+  nativeRetainPortalMiningOrigin(request)
   local function persist()
-    local work=request.portalMining
-    local material=request.materials.obsidian
-    if work and material then material.mined=work.step.harvested or 0 end
+    nativeRecordPortalMinedStock(request)
     portal.save(request)
   end
   return goalSkills.acquireResource(request,request,'obsidian',needed,persist,'portalMining')

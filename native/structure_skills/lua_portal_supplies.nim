@@ -3,6 +3,7 @@
 import
   std/options,
   ../[lua53, lua_fields, lua_values],
+  ../mining_skills/lua_receipts,
   ./portal_supplies
 
 proc portalFieldPresent(L: PState, index: cint, field: cstring): bool =
@@ -90,6 +91,43 @@ proc luaNextPortalObsidianPass(L: PState): cint {.cdecl.} =
   L.pushRecord(nextPortalObsidianPass(recovery, L.toInt(2).int, carried, prior))
   1
 
+proc luaPortalObsidianTools(L: PState): cint {.cdecl.} =
+  let active = L.kind(1) == TTABLE
+  L.pushRecord(portalObsidianTools(active, active and L.portalFieldPresent(1, "returned")))
+  1
+
+proc luaPortalMiningToolBlocker(L: PState): cint {.cdecl.} =
+  let reason = if L.kind(1) == TSTRING: some(L.toString(1)) else: none(string)
+  var ingredient: string
+  var exhausted, returned: bool
+  if L.kind(3) == TTABLE and L.getfield(3, "toolAcquisition") == TTABLE:
+    if L.getfield(-1, "step") == TTABLE: ingredient = L.textField(-1, "item")
+    L.pop()
+    if L.getfield(-1, "trip") == TTABLE:
+      exhausted = L.boolField(-1, "exhausted")
+      returned = L.boolField(-1, "returned")
+    L.pop()
+  L.pushRecord(portalMiningToolBlocker(reason, L.toString(2), ingredient, exhausted, returned))
+  1
+
+proc luaRetainPortalMiningOrigin(L: PState): cint {.cdecl.} =
+  discard L.getfield(1, "target")
+  L.retainResourceOrigin(1, -1)
+  0
+
+proc luaRecordPortalMinedStock(L: PState): cint {.cdecl.} =
+  ## Copy the cumulative observed gain without counting fetched, spent or pending material.
+  if L.getfield(1, "materials") != TTABLE or L.getfield(-1, "obsidian") != TTABLE: return 0
+  let ledger = L.absIndex(-1)
+  let initial = if L.getfield(ledger, "mined") == TNIL: some(0) else: none(int)
+  L.pop()
+  discard L.getfield(1, "portalMining")
+  let mined = L.ownedResourceHarvest(L.absIndex(-1), "obsidian", initial)
+  if mined.isSome:
+    L.pushinteger(mined.get())
+    L.setfield(ledger, "mined")
+  0
+
 proc ignitionTool(L: PState, index: cint): Option[PortalIgnition] =
   ## Bind an ordinary flint and steel to its actual current slot and wear.
   let
@@ -154,4 +192,8 @@ proc registerPortalSupplies*(L: PState) =
   L.register("nativePreparePortalMaterial", luaPreparePortalMaterial)
   L.register("nativePortalSupplyDeficit", luaPortalSupplyDeficit)
   L.register("nativeNextPortalObsidianPass", luaNextPortalObsidianPass)
+  L.register("nativePortalObsidianTools", luaPortalObsidianTools)
+  L.register("nativePortalMiningToolBlocker", luaPortalMiningToolBlocker)
+  L.register("nativeRetainPortalMiningOrigin", luaRetainPortalMiningOrigin)
+  L.register("nativeRecordPortalMinedStock", luaRecordPortalMinedStock)
   L.register("nativePortalIgnitionCount", luaPortalIgnitionCount)
