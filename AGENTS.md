@@ -361,10 +361,17 @@ profiles. The client profile has separate symbols because both libraries can run
 The sibling `../wayfolk-server/` is a persistent human play world. Read its
 README before server operations.
 
+**Always prefer Nim and Lua hot reloading over server restarts.** When iterating
+against a running server or client, keep `WAYFOLK_DEV_NATIVE` enabled and activate
+Nim changes via `nix develop -c ./gradlew buildNative` (plus `scripts/wf reload native`
+if needed) and Lua changes through the reload coordinator (`scripts/wf reload lua`
+or the MCP Lua publisher) without disconnecting players. Only stop/restart the
+server and install a new JAR when Java code, JNI bindings, or mod resources change.
+
 **Ready for live testing means the live server is running the update.** When
 the user asks for an update they can test on the live server, build and verify
-the intended change, then deploy it. Use the documented hot-reload workflow
-when it can activate the whole update. If the update needs a restart, stop the
+the intended change, then deploy it. Use hot reload whenever the change is Nim
+or Lua only. If the update touches Java/JNI and needs a restart, stop the
 server, install the verified artifact, and start it again. The live-testing
 request already authorizes that restart. Do not wait for players to disconnect
 or ask for approval again. Source-only work does not authorize deployment.
