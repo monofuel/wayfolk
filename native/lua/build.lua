@@ -2793,21 +2793,24 @@ function settlement.buildRoad(destination,repairNetwork)
     local middle=approach.middle
     if not middle or not goTo(middle.x+0.5,middle.z+0.5,1,1200) then return false,"cannot approach the road step survey" end
   end
-  local demand = {}
-  for _, node in ipairs(nodes) do
-    demand=nativeRoadMaterialSurvey(demand,node,regionBlocks(node.x,node.y,node.z,node.x,node.y,node.z),road.block)
-    if demand.inspect then
-      local seen,reason=inspectBlock(node.x,node.y,node.z)
-      if not seen then return false,reason end
-      demand=nativeRoadMaterialSurvey(demand,node,seen,road.block,true)
+  local survey=nativeBeginRoadMaterialScan(nodes,road.block)
+  while survey.read do
+    local read=survey.read
+    local seen,why
+    if read.detailed then
+      seen,why=inspectBlock(read.x,read.y,read.z)
+    else
+      seen=regionBlocks(read.x,read.y,read.z,read.x,read.y,read.z)
     end
-    if demand.reason~="" then return false,demand.reason end
+    nativeAdvanceRoadMaterialScan(survey,seen,why)
   end
+  local demand=survey.cursor
+  if demand.failed then return false,demand.reason end
   if demand.shovel then
     local ok,reason=ensureTool("shovel")
     if not ok then return false, reason end
   end
-  if (demand.slabs or 0)>0 then
+  if demand.slabs>0 then
     local ok,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
     if not ok then return false,reason end
   end

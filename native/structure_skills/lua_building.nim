@@ -8,8 +8,9 @@ import
   ../observations/queries,
   ../storage_skills/physical_chests,
   ../tree_skills/ground,
-  ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection, lua_road_lighting, lua_road_records, lua_wide_roads,
-    placement, request_sites, road_materials, road_records, survey, workstation_site]
+  ./[blueprint, building, clearance, furniture, level_sites, lua_plan, lua_portals, lua_protection,
+    lua_road_lighting, lua_road_materials, lua_road_records, lua_wide_roads, placement,
+    request_sites, road_materials, survey, workstation_site]
 
 proc readStructureSpec*(L: PState, index: cint): StructureSpec =
   ## Decode the same requested shape and dimensions for preview and construction.
@@ -538,87 +539,6 @@ proc luaRoadSurface(L: PState): cint {.cdecl.} =
     L.roadStock(6), L.roadStock(7), L.roadStock(8)))
   1
 
-proc roadMaterialTile(L: PState, node: cint): RoadMaterialTile =
-  ## Read a planned surface and its saved step flags.
-  RoadMaterialTile(x: L.intField(node, "x").get(), y: L.intField(node, "y").get(), z: L.intField(node, "z").get(),
-    `block`: L.textField(node, "block"), double: L.boolField(node, "double"), sharedStep: L.boolField(node, "sharedStep"))
-
-proc luaRoadMaterialTiles(L: PState): cint {.cdecl.} =
-  ## Resolve the protected shared step once for each retained road tile.
-  var tiles: seq[RoadMaterialTile]
-  for row in 1..L.rawLen(1).int:
-    discard L.geti(1, row)
-    var tile = L.roadMaterialTile(-1)
-    L.pop()
-    let key = SavedRoadTile(x: tile.x, y: tile.y, z: tile.z).positionKey()
-    discard L.getfield(2, key.cstring)
-    tile.sharedStep = L.toBool(-1)
-    L.pop()
-    tiles.add tile
-  L.pushRecord(tiles)
-  1
-
-proc luaRoadMaterialApproach(L: PState): cint {.cdecl.} =
-  ## Identify the approach for the planned detailed reads without moving the actor.
-  var tiles: seq[RoadMaterialTile]
-  for row in 1..L.rawLen(1).int:
-    discard L.geti(1, row)
-    tiles.add L.roadMaterialTile(-1)
-    L.pop()
-  let route = readRoadTiles([L.textField(2, "route")], L.optionalTextField(2, "block"))
-  let actor = Feet(x: L.numberField(3, "x"), y: L.numberField(3, "y"), z: L.numberField(3, "z"))
-  L.pushRecord(roadMaterialApproach(tiles, route, actor))
-  1
-
-proc roadSurveyBlock(L: PState, rows: cint, tile: RoadMaterialTile): string =
-  ## Recognize observed air only from a successful single-cell region query.
-  if L.kind(rows) != TTABLE: return ""
-  if L.rawLen(rows) == 0: return "air"
-  if L.rawLen(rows) != 1: return ""
-  if L.geti(rows, 1) == TTABLE:
-    let cell = L.observedPosition(-1)
-    if cell == some(BlockPosition(x: tile.x, y: tile.y, z: tile.z)):
-      result = L.textField(-1, "block")
-  L.pop()
-
-proc luaRoadMaterialSurvey(L: PState): cint {.cdecl.} =
-  ## Count confirmed demand while keeping the ordinary region and slab reads distinct.
-  var previous = RoadMaterialSurvey()
-  if L.kind(1) == TTABLE:
-    previous = RoadMaterialSurvey(slabs: L.intField(1, "slabs").get(0),
-      shovel: L.boolField(1, "shovel"), reason: L.textField(1, "reason"))
-  let tile = L.roadMaterialTile(2)
-  let detailed = L.toBool(5)
-  let actual = if detailed:
-    (if L.kind(3) == TTABLE: L.textField(3, "block") else: "")
-  else:
-    L.roadSurveyBlock(3, tile)
-  if actual == "":
-    previous.reason = "road terrain is unavailable"
-    L.pushRecord(previous)
-    return 1
-  let surface = RoadSurface(material: tile.`block`, actual: actual, double: tile.double, sharedStep: tile.sharedStep,
-    slabType: (if detailed: L.textField(3, "slabType") else: ""), waterlogged: detailed and L.boolField(3, "waterlogged"))
-  L.pushRecord(roadMaterialSurvey(previous, surface, L.toString(4), detailed))
-  1
-
-proc luaRoadSlabWork(L: PState): cint {.cdecl.} =
-  ## Plan the retained timber only when verified ordinary slabs fell short.
-  L.pushRecord(roadSlabWork(L.toString(1), L.toInt(2).int))
-  1
-
-proc luaRoadTileWork(L: PState): cint {.cdecl.} =
-  ## Read the exact planned cell and its vertical neighbors from the successful site scan.
-  let tile = L.roadMaterialTile(1)
-  proc blockAt(y: int): string =
-    let key = SavedRoadTile(x: tile.x, y: y, z: tile.z).positionKey()
-    L.textField(2, key.cstring)
-
-  let observed = RoadTileObservation(surface: blockAt(tile.y), floor: blockAt(tile.y - 1),
-    body: blockAt(tile.y + 1), head: blockAt(tile.y + 2))
-  L.pushRecord(roadTileWork(tile.`block`, observed))
-  1
-
 proc luaFinishRoadBuild(L: PState): cint {.cdecl.} =
   ## Settle the recorded road after both lanes, destination and obsolete spur are physically handled.
   L.completeRoadBuild(1)
@@ -924,11 +844,7 @@ proc registerBuilding*(L: PState) =
   L.register("nativeSurveyBuilding", luaSurveyBuilding)
   L.register("nativeRoadSoil", luaRoadSoil)
   L.register("nativeRoadSurface", luaRoadSurface)
-  L.register("nativeRoadMaterialTiles", luaRoadMaterialTiles)
-  L.register("nativeRoadMaterialApproach", luaRoadMaterialApproach)
-  L.register("nativeRoadMaterialSurvey", luaRoadMaterialSurvey)
-  L.register("nativeRoadSlabWork", luaRoadSlabWork)
-  L.register("nativeRoadTileWork", luaRoadTileWork)
+  L.registerRoadMaterials()
   L.register("nativeFinishRoadBuild", luaFinishRoadBuild)
   L.register("nativeRaisedRoadWork", luaRaisedRoadWork)
   L.register("nativeRecessedRoadGroundWork", luaRecessedRoadGroundWork)

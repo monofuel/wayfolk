@@ -27,6 +27,15 @@ type
     `block`*: string
     double*, sharedStep*: bool
 
+  RoadMaterialCursor* = object
+    ordinal*, slabs*: int
+    shovel*, detailed*, failed*: bool
+    reason*: Option[string]
+
+  RoadMaterialRead* = object
+    x*, y*, z*: int
+    detailed*: bool
+
   RoadMaterialApproach* = object
     needed*: bool
     middle*: Option[SavedRoadTile]
@@ -132,7 +141,9 @@ type
     clearIntent*: bool
     reason*: Option[string]
 
-const RoadStepObservationRange = 20.0
+const
+  RoadStepObservationRange = 20.0
+  RoadTerrainUnavailable* = "road terrain is unavailable"
 
 proc needsRoadStepApproach*(cell: TerrainCell; actor: Feet): bool =
   ## Walk closer when an actual road step is outside the local observation approach.
@@ -571,6 +582,33 @@ proc roadMaterialSurvey*(previous: RoadMaterialSurvey, surface: RoadSurface,
   result.reason = demand.reason
   result.slabs += demand.slabs
   result.shovel = result.shovel or demand.shovel
+
+proc roadMaterialRead*(cursor: RoadMaterialCursor; tile: RoadMaterialTile): RoadMaterialRead =
+  ## Address the current retained tile using its next required level of observation.
+  RoadMaterialRead(x: tile.x, y: tile.y, z: tile.z, detailed: cursor.detailed)
+
+proc advanceRoadMaterialCursor*(cursor: var RoadMaterialCursor; surface: RoadSurface;
+    material: string; replied: bool; issue: Option[string]) =
+  ## Count each observed tile once and stop on the original read or surface failure.
+  if cursor.failed: return
+  if cursor.detailed and not replied:
+    cursor.failed = true
+    cursor.reason = issue
+    return
+  if surface.actual == "":
+    cursor.failed = true
+    cursor.reason = some(RoadTerrainUnavailable)
+    return
+  let demand = roadMaterialSurvey(RoadMaterialSurvey(slabs: cursor.slabs, shovel: cursor.shovel),
+    surface, material, cursor.detailed)
+  cursor.slabs = demand.slabs
+  cursor.shovel = demand.shovel
+  if demand.reason != "":
+    cursor.failed = true
+    cursor.reason = some(demand.reason)
+    return
+  cursor.detailed = demand.inspect
+  if not cursor.detailed: inc cursor.ordinal
 
 proc roadMaterialApproach*(tiles: openArray[RoadMaterialTile]; route: openArray[SavedRoadTile];
     actor: Feet): RoadMaterialApproach =
