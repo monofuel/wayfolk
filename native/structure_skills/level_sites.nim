@@ -26,6 +26,17 @@ type
     x*, y*, z*, d*: int
     protection*: Footprint
 
+  LevelSiteProgress* = object
+    page*, window*, paths*, reached*: int
+    pendingPath*: bool
+
+  LevelSitePath* = object
+    x*, z*, tolerance*: float
+    y*: int
+
+  ReachedLevelSite* = object
+    x*, y*, z*, d*: int
+
   BuildingLot* = object
     x*, z*: int
     dx*, dz*, y*: Option[int]
@@ -54,6 +65,42 @@ const
   LevelSiteHeadroom = 5
   LevelSitePage = 16
   LevelSitePathChecks* = 8
+  LevelSiteResultLimit* = 4
+
+proc nextLevelSitePage*(progress: var LevelSiteProgress, count: int): Option[int] =
+  ## Advance even when a page could not be loaded; its absence supplies no blocks.
+  if progress.page < count:
+    inc progress.page
+    result = some(progress.page)
+
+proc nextLevelSiteWindow*(progress: var LevelSiteProgress; windows, limit: int): Option[int] =
+  ## Keep the ranked order and let each protected or attempted window use one tick slice.
+  if not progress.pendingPath and progress.window < windows and progress.reached < limit and
+      progress.paths < LevelSitePathChecks:
+    inc progress.window
+    result = some(progress.window)
+
+proc levelSitePath*(progress: var LevelSiteProgress; site: LevelSiteCandidate;
+    protected: bool): Option[LevelSitePath] =
+  ## A protected footprint spends no path budget. Other probes use the real standing height.
+  if protected or progress.pendingPath or progress.paths >= LevelSitePathChecks: return
+  inc progress.paths
+  progress.pendingPath = true
+  some(LevelSitePath(x: site.x.float + 0.5, z: site.z.float + 0.5, y: site.y + 1, tolerance: 1.5))
+
+proc recordLevelSitePath*(progress: var LevelSiteProgress; site: LevelSiteCandidate;
+    reached: bool): Option[ReachedLevelSite] =
+  ## A missing or failed probe spends its path check without admitting a site.
+  if not progress.pendingPath: return
+  progress.pendingPath = false
+  if reached:
+    inc progress.reached
+    result = some(ReachedLevelSite(x: site.x, y: site.y, z: site.z, d: site.d))
+
+proc levelSiteSurveySummary*(center: TerrainCell; windows: int; progress: LevelSiteProgress): string =
+  let (x, y, z) = center
+  "building site survey near " & $x & "," & $y & "," & $z & ": " & $windows & " level windows, " &
+    $progress.paths & " path checks, " & $progress.reached & " reachable"
 
 const
   HomesteadBuildingSpokes = [(-1, 0), (0, -1), (1, 0), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)]

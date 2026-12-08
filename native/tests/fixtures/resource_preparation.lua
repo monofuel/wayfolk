@@ -150,6 +150,36 @@ do
   rows[#rows+1]={x=p.x,y=p.y+1,z=p.z,block='snow'}
   local windows,paths=nativeLevelSiteWindows('portal',p,site.search,{rows})
   assert(#windows==1 and windows[1].x==p.x and windows[1].z==p.z and paths==8)
+  local function surveyed()
+    local survey=nativeBeginLevelSiteSurvey('portal',p,site.search,8)
+    local pages=nativeLevelSiteRegions(p,site.search)
+    for i,expected in ipairs(pages) do
+      local page=nativeNextLevelSitePage(survey)
+      assert(page.x0==expected.x0 and page.z0==expected.z0 and page.y1==expected.y1)
+      nativeRecordLevelSitePage(survey,i==#pages and rows or nil)
+    end
+    assert(not nativeNextLevelSitePage(survey))
+    nativeRankLevelSites(survey)
+    local window=nativeNextLevelSiteWindow(survey)
+    assert(window.x==p.x and window.z==p.z and window.protection.x1==p.x+site.search.x1)
+    return survey
+  end
+  local protected=surveyed()
+  assert(not nativeLevelSitePath(protected,true))
+  assert(not nativeNextLevelSiteWindow(protected))
+  local reached,summary=nativeFinishLevelSiteSurvey(protected)
+  assert(#reached==0 and summary:find('0 path checks',1,true))
+  for _,confirmed in ipairs({false,true}) do
+    local survey=surveyed()
+    local path=nativeLevelSitePath(survey,false)
+    assert(path.x==p.x+.5 and path.z==p.z+.5 and path.y==p.y+1 and path.tolerance==1.5)
+    assert(not nativeNextLevelSiteWindow(survey))
+    nativeRecordLevelSitePath(survey,confirmed and {reached=true} or nil)
+    nativeRecordLevelSitePath(survey,{reached=true})
+    reached,summary=nativeFinishLevelSiteSurvey(survey)
+    assert(#reached==(confirmed and 1 or 0) and summary:find('1 path checks',1,true))
+    if confirmed then assert(reached[1].x==p.x and reached[1].y==p.y and reached[1].d==0) end
+  end
   rows[#rows+1]={x=p.x,y=p.y+2,z=p.z,block='glass'}
   assert(#nativeLevelSiteWindows('portal',p,site.search,{rows})==0)
 end

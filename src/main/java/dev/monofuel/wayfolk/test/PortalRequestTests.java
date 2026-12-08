@@ -23,7 +23,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_portal_request")
 @PrefixGameTestTemplate(false)
 public class PortalRequestTests {
-    private enum PortalChallenge { NONE, IGNITION_SLOT, FRAME, MATERIAL_SLOT }
+    private enum PortalChallenge { NONE, IGNITION_SLOT, FRAME, MATERIAL_SLOT, FLEXIBLE_SITE }
 
     @GameTest(template="empty16",timeoutTicks=12000)
     public static void ordinaryPrivateRequestBuildsLightsAndRetainsPortalAcrossReload(GameTestHelper h) {
@@ -63,6 +63,9 @@ public class PortalRequestTests {
     }
     static void mineToolMaterials(GameTestHelper h) {run(h,false,false,true,false,true,true);}
     static void restockAfterSearch(GameTestHelper h) {run(h,true,false,false,false,false,false,true);}
+    static void nearBase(GameTestHelper h) {
+        run(h,false,false,false,false,false,false,false,PortalChallenge.FLEXIBLE_SITE);
+    }
     private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool) {
         run(h,remote,covered,mineSupplies,trip,craftDiamond,mineTool,false);
     }
@@ -72,9 +75,18 @@ public class PortalRequestTests {
     private static void run(GameTestHelper h,boolean remote,boolean covered,boolean mineSupplies,boolean trip,boolean craftDiamond,boolean mineTool,boolean restocked,PortalChallenge challenge) {
         boolean swapIgnition = challenge == PortalChallenge.IGNITION_SLOT;
         boolean swapMaterial = challenge == PortalChallenge.MATERIAL_SLOT;
+        boolean flexibleSite = challenge == PortalChallenge.FLEXIBLE_SITE;
         if(!(h.getLevel().getServer() instanceof net.minecraft.gametest.framework.GameTestServer))
             throw new IllegalStateException("isolated world required");
         WayfolkTests.floor(h);
+        if (flexibleSite) {
+            // The enclosure must leave the whole vertical survey observable.
+            for (int x = -1; x <= 16; x++) for (int z = -1; z <= 16; z++) {
+                h.setBlock(x,11,z,Blocks.BEDROCK);
+                boolean wall = x == -1 || x == 16 || z == -1 || z == 16;
+                for (int y = 9; y <= 10; y++) h.setBlock(x,y,z,wall ? Blocks.BEDROCK : Blocks.AIR);
+            }
+        }
         if(remote) {
             for(int x=16;x<=36;x++) for(int z=0;z<16;z++) {
                 h.setBlock(x,0,z,Blocks.STONE);
@@ -94,7 +106,8 @@ public class PortalRequestTests {
             }
             for(int z=3;z<=5;z++)h.setBlock(24,1,z,Blocks.DIAMOND_ORE);
         }
-        BlockPos source=new BlockPos(remote?30:1,1,1),target=new BlockPos(7,1,7);
+        BlockPos source=new BlockPos(remote?30:1,1,1),target=new BlockPos(flexibleSite?12:7,1,7);
+        if (flexibleSite) h.setBlock(target,Blocks.GLASS);
         BlockPos available = new BlockPos(34, 1, 1);
         int reservedObsidian = restocked ? 16 : 2;
         h.setBlock(source,Blocks.CHEST);
@@ -221,7 +234,14 @@ public class PortalRequestTests {
                 var b=h.absolutePos(table);
                 WayfolkTests.lua(name,"memory.set('crafting_table',{x="+b.getX()+",y="+b.getY()+",z="+b.getZ()+"});local q=memory.get('requests');q[1].outputs[1].ingredientReserve.diamond=2;q[1].outputs[2]={item='stone_shovel',count=1,delivered=0,ingredientReserve={stick=2,cobblestone=1}};memory.set('requests',q)");
             }
-            ReloadCoordinator.privateChat(name,42,"Alice",(trip?"Please visit the Nether and return to my departure, using our base at ":"Please build and light a Nether portal at ")+t.getX()+", "+t.getY()+", "+t.getZ(),owner);
+            if (flexibleSite) {
+                WayfolkTests.lua(name,"memory.set('house',{x0="+t.getX()+",x1="+t.getX()+",z0="+t.getZ()
+                    +",z1="+t.getZ()+",floorY="+(t.getY()-1)+",wood='oak',door='west'})");
+            }
+            String message = flexibleSite ? "Please build and light a Nether portal near our base"
+                : (trip?"Please visit the Nether and return to my departure, using our base at ":"Please build and light a Nether portal at ")
+                    +t.getX()+", "+t.getY()+", "+t.getZ();
+            ReloadCoordinator.privateChat(name,42,"Alice",message,owner);
             sent[0]=true;
         };
         if(covered) h.onEachTick(()->{
@@ -337,7 +357,17 @@ public class PortalRequestTests {
                 generation[0]=ReloadCoordinator.generation();ReloadCoordinator.request("native");last[0]=true;return;
             }
             if(ReloadCoordinator.generation()<=generation[0] || !ReloadCoordinator.status().get("phase").getAsString().equals("committed")) return;
-            BlockPos t=h.absolutePos(target);int frame=0,opening=0;
+            BlockPos t=h.absolutePos(target);
+            if (flexibleSite) {
+                h.assertBlockPresent(Blocks.GLASS,target);
+                var savedSite = WayfolkTests.lua(name,"local r=memory.get('requests')[2];local p=r.portal;"
+                    +"assert(not r.exact and r.target.x=="+t.getX()+" and r.target.y=="+t.getY()+" and r.target.z=="+t.getZ()+");"
+                    +"return p.x..','..p.y..','..p.z");
+                h.assertTrue(!savedSite.startsWith("error:"),"the flexible request lost its original base");
+                var cell=savedSite.split(",");
+                t=new BlockPos(Integer.parseInt(cell[0]),Integer.parseInt(cell[1]),Integer.parseInt(cell[2]));
+            }
+            int frame=0,opening=0;
             for(int x=0;x<4;x++) for(int y=0;y<5;y++) {
                 var b=h.getLevel().getBlockState(t.offset(x,y,0));
                 if(x==0||x==3||y==0||y==4) {h.assertTrue(b.is(Blocks.OBSIDIAN),"actual frame cell missing");frame++;}
@@ -380,8 +410,11 @@ public class PortalRequestTests {
                 if(s.is(Items.FLINT_AND_STEEL)&&!s.hasCustomHoverName()&&s.getDamageValue()==1) usableTool+=s.getCount();
             }
             h.assertTrue(ordinaryObsidian==2&&usableTool==1&&WayfolkTests.count(name,Items.RAW_IRON)==2&&WayfolkTests.count(name,Items.DIRT)==5&&stock.getItem(3).is(Items.DIRT)&&stock.getItem(3).getCount()==8,"plain reserve/tool-wear/raw custody changed");
-            for(int x=5;x<=12;x++) for(int z=4;z<=10;z++) for(int y=1;y<=5;y++)
-                if(z!=7) h.assertTrue(h.getBlockState(new BlockPos(x,y,z)).isAir()||(covered&&y==1&&h.getBlockState(new BlockPos(x,y,z)).is(Blocks.SNOW)),"owned portal scaffold was not recovered");
+            for(int x=-2;x<=5;x++) for(int z=-3;z<=3;z++) for(int y=0;y<=4;y++)
+                if(z!=0) {
+                    var block=h.getLevel().getBlockState(t.offset(x,y,z));
+                    h.assertTrue(block.isAir()||(covered&&y==0&&block.is(Blocks.SNOW)),"owned portal scaffold was not recovered");
+                }
             h.assertTrue(folk.isAlive()&&folk.getHealth()==20&&folk.onGround()&&folk.getZ()<t.getZ()-.5&&Math.abs(folk.getY()-t.getY())<.3,"safe grounded approach/health not physically reached");
             h.assertTrue("true".equals(WayfolkTests.lua(name,"local r=memory.get('requests')[2];local other=memory.get('requests')[1];return r.id==35 and r.kind=='portal' and r.status=='done' and r.actor=='"+owner+"' and r.recipient==r.actor and r.portal.lit and r.materials.obsidian.used==14 and r.materials.obsidian.fetched=="+(mineSupplies?0:14)+" and memory.get('__transfer')==nil and other.id==34 and other.recipient=='22222222-2222-2222-2222-222222222222' and other.retryClock==memory.get('portal_other_clock') and other.outputs[1].ingredientReserve.obsidian=="+reservedObsidian)),"request/private/other-receipt/custody changed");
             if(restocked) {

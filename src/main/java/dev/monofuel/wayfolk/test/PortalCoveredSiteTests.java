@@ -8,6 +8,11 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_portal_cover")
 @PrefixGameTestTemplate(false)
 public class PortalCoveredSiteTests {
+    @GameTest(template="empty16",timeoutTicks=14000,batch="portal_surveys_near_base")
+    public static void privatePortalRequestUsesAReachableSiteNearTheOriginalBase(GameTestHelper h) {
+        PortalRequestTests.nearBase(h);
+    }
+
     @GameTest(template="empty16",timeoutTicks=14000)
     public static void ordinaryCoveredSiteBuildsWithoutChangingCropsWaterOrOtherSnow(GameTestHelper h) {
         PortalRequestTests.run(h,false,true);

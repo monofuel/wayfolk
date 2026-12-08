@@ -2623,26 +2623,28 @@ settlement=settlement or {}
 -- windows reachable by Minecraft's PathFinder come first. settlement.reserve
 -- still performs the authoritative survey.
 function settlement.levelSites(cx,cz,y,kind,limit,shape)
-  local center={x=cx,y=y,z=cz}
-  local pages={}
-  for _,r in ipairs(nativeLevelSiteRegions(center,shape)) do
-    local found=regionBlocks(r.x0,r.y0,r.z0,r.x1,r.y1,r.z1)
-    if found then pages[#pages+1]=found end
+  local survey=nativeBeginLevelSiteSurvey(kind,{x=cx,y=y,z=cz},shape,limit)
+  while true do
+    local page=nativeNextLevelSitePage(survey)
+    if not page then break end
+    local observed=regionBlocks(page.x0,page.y0,page.z0,page.x1,page.y1,page.z1)
+    nativeRecordLevelSitePage(survey,observed)
     coroutine.yield()
   end
-  local windows,pathLimit=nativeLevelSiteWindows(kind,center,shape,pages)
-  local out,paths={},0
-  for _,s in ipairs(windows) do
-    if #out>=(limit or 4) or paths>=pathLimit then break end
-    if not settlement.protected(s.protection) then
-      paths=paths+1
-      local path=minecraftPath(s.x+0.5,s.z+0.5,1.5,nil,s.y+1)
-      if path and path.reached then out[#out+1]={x=s.x,y=s.y,z=s.z,d=s.d} end
+  nativeRankLevelSites(survey)
+  while true do
+    local window=nativeNextLevelSiteWindow(survey)
+    if not window then break end
+    local check=nativeLevelSitePath(survey,settlement.protected(window.protection))
+    if check then
+      local observed=minecraftPath(check.x,check.z,check.tolerance,nil,check.y)
+      nativeRecordLevelSitePath(survey,observed)
     end
     coroutine.yield()
   end
-  log("building site survey near "..cx..","..y..","..cz..": "..#windows.." level windows, "..paths.." path checks, "..#out.." reachable")
-  return out
+  local reached,summary=nativeFinishLevelSiteSurvey(survey)
+  log(summary)
+  return reached
 end
 
 -- A destination beyond the home survey range branches from the recorded road
