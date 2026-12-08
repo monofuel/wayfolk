@@ -19,7 +19,13 @@ type
   RoadRestorationProgress* = object
     phase*, road*: string
 
-const CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+const
+  CardinalOffsets = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+  RoadGradeYieldTiles = 256
+
+proc roadGradeBatchSize*(examined: int): int =
+  ## Keep the original cooperative yield after each group of indexed road cells.
+  RoadGradeYieldTiles - examined mod RoadGradeYieldTiles
 
 proc lowerRoadCells*(nodes, saved: openArray[SavedRoadTile]; floor: int): seq[SavedRoadTile] =
   ## Preserve the cells already journaled even if the original route has since changed.

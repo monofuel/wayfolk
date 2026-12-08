@@ -2727,19 +2727,17 @@ function settlement.gradeBlocker(road,floor)
   if #cells==0 then return nil,{} end
   local shared,steps,count={},{},0
   for _,other in pairs(settlement.get().roads) do if other.id~=road.id then
-    for _,n in ipairs(settlement.recordedRoadNodes(other)) do
-      local key=n.x..","..n.y..","..n.z
-      shared[key]=other.id
-      if n.double then steps[key]=true end
-      count=count+1
-      if count%256==0 then coroutine.yield() end
+    local tiles=settlement.recordedRoadNodes(other)
+    local index=1
+    while index do
+      index,count=nativeIndexGradeRoad(tiles,other.id,shared,steps,index,count)
+      if index then coroutine.yield() end
     end
     coroutine.yield()
   end end
   local kept,confirmed={},{}
   for _,check in ipairs(nativeRoadGradeChecks(cells,shared,steps,road.grade,floor)) do
     local cell=check.cell
-    local key=cell.x..","..cell.y..","..cell.z
     local seen
     if check.canObserve then
       if distanceTo(cell.x,cell.z)>20 and not goTo(cell.x+0.5,cell.z+0.5,3,1200) then return "cannot approach the shared road step" end
@@ -2747,13 +2745,11 @@ function settlement.gradeBlocker(road,floor)
       seen,reason=inspectBlock(cell.x,cell.y,cell.z)
       if not seen then return reason or "cannot inspect the shared road step" end
     end
-    local problem=nativeRoadGradeStepProblem(cell,seen)
-    if problem~="" then
+    local problem,key=nativeAcceptRoadGradeStep(cell,seen,kept,confirmed)
+    if problem then
       log("road grade for "..road.id..": "..key.." belongs to "..check.owner)
       return problem
     end
-    kept[key]=true
-    confirmed[#confirmed+1]=cell
   end
   local problem=nativeRoadGradeSlope(nodes,cells,confirmed,steps,road.steps,floor)
   if problem~="" then return problem end

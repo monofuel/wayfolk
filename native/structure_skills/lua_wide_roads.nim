@@ -569,17 +569,65 @@ proc luaRoadGradeChecks(L: PState): cint {.cdecl.} =
   L.pushRecord(roadGradeChecks(L.observedRoadTiles(1), shared, L.roadKeySet(3), L.roadKeySet(4), L.toInt(5).int))
   1
 
-proc luaRoadGradeStepProblem(L: PState): cint {.cdecl.} =
+proc luaIndexGradeRoad(L: PState): cint {.cdecl.} =
+  ## Index the next bounded batch of exact neighboring cells and preserve any earlier full-step marker.
+  let
+    start = L.toInt(5).int
+    examined = L.toInt(6).int
+    batch = roadGradeBatchSize(examined)
+  for offset in 0..<batch:
+    if L.geti(1, start + offset) != TTABLE:
+      L.pop()
+      L.pushnil()
+      L.pushinteger(examined + offset)
+      return 2
+    let
+      row = L.gettop()
+      (x, y, z) = L.roadPosition(row)
+      key = SavedRoadTile(x: x, y: y, z: z).positionKey()
+    L.pushvalue(2)
+    L.setfield(3, key.cstring)
+    if L.boolField(row, "double"):
+      L.pushbool(true)
+      L.setfield(4, key.cstring)
+    L.pop()
+  L.pushinteger(start + batch)
+  L.pushinteger(examined + batch)
+  2
+
+proc readGradeTile(L: PState, index: cint): SavedRoadTile =
+  ## Read the original shared tile position and expected material.
+  let (x, y, z) = L.roadPosition(index)
+  SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(index, "block"))
+
+proc gradeStepIssue(L: PState, cell: SavedRoadTile, observed: cint): string =
   ## Confirm the original dry full slab by its actual observed identifying fields.
-  let (x, y, z) = L.roadPosition(1)
-  let cell = SavedRoadTile(x: x, y: y, z: z, `block`: L.textField(1, "block"))
-  var issue: string
-  if L.kind(2) == TTABLE:
-    issue = roadGradeStepProblem(cell, L.textField(2, "block"), L.textField(2, "slabType"),
-      L.provenFalse(2, "waterlogged"))
+  if L.kind(observed) == TTABLE:
+    roadGradeStepProblem(cell, L.textField(observed, "block"), L.textField(observed, "slabType"),
+      L.provenFalse(observed, "waterlogged"))
   else:
-    issue = roadGradeStepProblem(cell, "", "", false)
-  L.pushstring(issue)
+    roadGradeStepProblem(cell, "", "", false)
+
+proc luaRoadGradeStepProblem(L: PState): cint {.cdecl.} =
+  ## Return the original grade conflict when this full step no longer matches.
+  L.pushstring(L.gradeStepIssue(L.readGradeTile(1), 2))
+  1
+
+proc luaAcceptRoadGradeStep(L: PState): cint {.cdecl.} =
+  ## Keep this observed full slab for the later slope check and unchanged road record.
+  let
+    cell = L.readGradeTile(1)
+    issue = L.gradeStepIssue(cell, 2)
+    key = cell.positionKey()
+  if issue != "":
+    L.pushstring(issue)
+    L.pushstring(key)
+    return 2
+  L.pushbool(true)
+  L.setfield(3, key.cstring)
+  L.pushvalue(1)
+  L.seti(4, L.rawLen(4).int + 1)
+  L.pushnil()
   1
 
 proc luaRoadGradeSlope(L: PState): cint {.cdecl.} =
@@ -788,6 +836,8 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadSourceStandable", luaRoadSourceStandable)
   L.register("nativeLowerRoadCells", luaLowerRoadCells)
   L.register("nativeRoadGradeChecks", luaRoadGradeChecks)
+  L.register("nativeIndexGradeRoad", luaIndexGradeRoad)
+  L.register("nativeAcceptRoadGradeStep", luaAcceptRoadGradeStep)
   L.register("nativeRoadGradeStepProblem", luaRoadGradeStepProblem)
   L.register("nativeRoadGradeSlope", luaRoadGradeSlope)
   L.register("nativePlanRoadGrade", luaPlanRoadGrade)

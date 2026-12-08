@@ -52,6 +52,19 @@ do
   assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=false})=='')
   assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='double',waterlogged=true})~='')
   assert(nativeRoadGradeStepProblem(low,{block='oak_slab',slabType='bottom',waterlogged=false})~='')
+  local indexed,full={},{}
+  local marked={x=low.x,y=low.y,z=low.z,double=true}
+  local cursor,examined=nativeIndexGradeRoad({marked,own},'mill',indexed,full,1,255)
+  assert(cursor==2 and examined==256 and not indexed['0,63,4'])
+  cursor,examined=nativeIndexGradeRoad({marked,own},'mill',indexed,full,cursor,examined)
+  assert(cursor==nil and examined==257 and indexed['0,63,4']=='mill' and full['-1,63,4'])
+  nativeIndexGradeRoad({low},'branch',indexed,full,1,examined)
+  assert(indexed['-1,63,4']=='branch' and full['-1,63,4'])
+  local dry,confirmed={},{}
+  local issue,key=nativeAcceptRoadGradeStep(low,{block='spruce_slab',slabType='double',waterlogged=false},dry,confirmed)
+  assert(issue and key=='-1,63,4' and next(dry)==nil and #confirmed==0)
+  assert(nativeAcceptRoadGradeStep(low,{block='oak_slab',slabType='double',waterlogged=false},dry,confirmed)==nil)
+  assert(dry['-1,63,4'] and confirmed[1]==low)
   assert(nativeRoadGradeSlope(nodes,cells,{low},steps,nil,64)=='')
   assert(nativeRoadGradeSlope({low,own,roof},cells,{low},steps,nil,64):find('full block below'))
   local deeper={x=0,y=61,z=4,block='oak_slab'}
