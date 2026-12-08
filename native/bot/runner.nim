@@ -363,3 +363,68 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       return (false, "unknown action: " & action)
   except CatchableError as e:
     return (false, e.msg)
+
+proc serializeTask*(task: BotTask): JsonNode =
+  ## Serialize an active, resumable Nim task into compact JSON for restart persistence.
+  if task.kind == tkNone or task.finished:
+    return nil
+  case task.kind
+  of tkHarvestTrees:
+    let remaining = max(1, task.logsWanted - task.logsGained)
+    %*{"kind": "harvest_trees", "count": remaining, "species": task.species,
+       "chestHint": task.chestHint, "recipient": task.replyRecipient}
+  of tkBuild:
+    %*{"kind": "build", "building": task.buildingKind,
+       "originX": task.origin.x, "originY": task.origin.y, "originZ": task.origin.z,
+       "recipient": task.replyRecipient}
+  of tkCraft:
+    %*{"kind": "craft", "item": task.targetItem, "count": task.targetCount,
+       "deliverPlayer": task.deliverPlayer, "recipient": task.replyRecipient}
+  of tkSmelt:
+    let remaining = max(1, task.targetCount - task.smeltCollected)
+    %*{"kind": "smelt", "item": task.targetItem, "count": remaining,
+       "recipient": task.replyRecipient}
+  of tkFollow:
+    %*{"kind": "follow", "player": task.targetPlayer, "recipient": task.replyRecipient}
+  of tkGoto:
+    %*{"kind": "goto", "x": task.nav.targetX, "y": task.nav.targetY, "z": task.nav.targetZ,
+       "radius": task.nav.radius, "recipient": task.replyRecipient}
+  else:
+    nil
+
+proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
+  ## Restart a persisted Nim task cleanly on the first live tick after a server restart.
+  if saved == nil or saved.kind != JObject: return false
+  let kind = saved{"kind"}.getStr()
+  let recip = saved{"recipient"}.getStr()
+  case kind
+  of "harvest_trees":
+    startHarvest(task, view, saved{"count"}.getInt(8), saved{"species"}.getStr(),
+      saved{"chestHint"}.getStr(), recip)
+    true
+  of "build":
+    let ox = if saved.hasKey("originX"): some(saved["originX"].getInt()) else: none(int)
+    let oy = if saved.hasKey("originY"): some(saved["originY"].getInt()) else: none(int)
+    let oz = if saved.hasKey("originZ"): some(saved["originZ"].getInt()) else: none(int)
+    startBuilding(task, view, saved{"building"}.getStr("house"), ox, oy, oz, recip)
+    true
+  of "craft":
+    let item = saved{"item"}.getStr()
+    if item == "": return false
+    startCraft(task, view, item, saved{"count"}.getInt(1), saved{"deliverPlayer"}.getStr(), recip)
+    true
+  of "smelt":
+    let item = saved{"item"}.getStr("charcoal")
+    startSmelt(task, view, item, saved{"count"}.getInt(8), recip)
+    true
+  of "follow":
+    let player = saved{"player"}.getStr()
+    if player == "": return false
+    startFollow(task, view, player, recip)
+    true
+  of "goto":
+    startGoto(task, view, saved{"x"}.getFloat(view.x), saved{"y"}.getFloat(view.y),
+      saved{"z"}.getFloat(view.z), saved{"radius"}.getFloat(1.5), recip)
+    true
+  else:
+    false

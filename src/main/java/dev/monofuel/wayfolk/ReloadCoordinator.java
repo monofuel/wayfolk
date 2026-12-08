@@ -586,6 +586,8 @@ public final class ReloadCoordinator {
         Wayfolk.requestDispose();
         while (!Wayfolk.disposed()) Thread.onSpinWait();
         Wayfolk.shutdown(); drainWrites();
+        try { IO.submit(() -> {}).get(2, TimeUnit.SECONDS); }
+        catch (Exception e) { DevLog.info("shutdown persistence flush warning: " + e.getMessage()); }
         if (activated) {
             Wayfolk.rollbackReload(); activated = false; preparedNative = false;
         } else if (preparedNative) {

@@ -39,6 +39,8 @@ type
     task*: BotTask
     lastView*: ActorView
     lastHealth*: float32
+    pendingResume*: bool
+    lastSavedTask*: string
 
 var
   cur*: Folk

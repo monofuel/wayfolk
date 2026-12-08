@@ -64,6 +64,23 @@ proc saveMemory(folk: Folk) =
   writes.add memoryWrite(luaDir, folk.name, folk.memory)
   folk.memoryDirty = false
 
+proc syncTaskMemory(folk: Folk) =
+  ## Persist or clear the actor's active Nim task in JSON memory so jobs survive restarts.
+  if folk.memory == nil or folk.memory.kind != JObject: return
+  let saved = serializeTask(folk.task)
+  let sig = if saved == nil: "" else: $saved
+  if sig == folk.lastSavedTask: return
+  folk.lastSavedTask = sig
+  if saved == nil:
+    if folk.memory.hasKey("active_task"):
+      folk.memory.delete("active_task")
+      folk.memoryDirty = true
+      folk.saveMemory()
+  else:
+    folk.memory["active_task"] = saved
+    folk.memoryDirty = true
+    folk.saveMemory()
+
 proc pendingWrites*(): int =
   ## Count queued host writes waiting to be sent.
   writes.len
@@ -263,6 +280,7 @@ proc shutdown*() =
   ## Persist dirty memory, close all Lua states, and reset engine globals.
   resetObservations()
   for folk in folkByName.values:
+    folk.syncTaskMemory()
     folk.saveMemory()
     if folk.L != nil: folk.L.close()
   folkByName = default(OrderedTable[string, Folk])
@@ -296,6 +314,10 @@ proc addFolk*(name: string, entityId: int32, displayName = "") =
   if displayName != "":
     folk.memory["display_name"] = %displayName
     folk.memoryDirty = true
+  if folk.memory != nil and folk.memory.kind == JObject and
+      folk.memory.hasKey("active_task") and folk.memory["active_task"].kind == JObject:
+    folk.pendingResume = true
+    folk.lastSavedTask = $folk.memory["active_task"]
   folk.rebuild()
   folkByName[name] = folk
 
@@ -303,6 +325,7 @@ proc removeFolk*(name: string) =
   ## Detach a despawned actor and save its memory.
   if name in folkByName:
     let folk = folkByName[name]
+    folk.syncTaskMemory()
     folk.saveMemory()
     if luaDir != "": despawnedMemory[name] = folk.memory.copy()
     if folk.L != nil: folk.L.close()
@@ -419,6 +442,7 @@ proc checkpoint*(): PolicySnapshot =
     copyMem(bytes[0].addr, world, bytes.len)
     result.world = encode(bytes)
   for folk in folkByName.values:
+    folk.syncTaskMemory()
     result.folks.add SavedFolk(name: folk.name, entityId: folk.entityId, memory: folk.memory,
       override: folk.policyOverride, events: folk.events, pending: folk.pending,
       agentChats: folk.agentChats, remoteLease: folk.remoteLease)
@@ -462,6 +486,9 @@ proc restoreStep*(): bool =
       pending: value.pending.filterIt(it.startsWith("agent:")),
       events: value.events.filterIt(it.kind != ekAgentReply or it.key.startsWith("agent:")),
       remoteLease: value.remoteLease)
+    if folk.memory.hasKey("active_task") and folk.memory["active_task"].kind == JObject:
+      folk.pendingResume = true
+      folk.lastSavedTask = $folk.memory["active_task"]
     for key, event in value.agentChats:
       if key.startsWith("agent:"): folk.agentChats[key] = event
     if world != nil:
@@ -550,6 +577,16 @@ proc runFolk(folk: Folk, playerCount: int) =
   let L = folk.L
   folk.lastView = readActorView(world, folk.slot, playerCount, tickNow, folk.name,
     folk.entityId, blockNames, itemNames, playerNames)
+  if folk.pendingResume:
+    folk.pendingResume = false
+    if folk.task.kind == tkNone and folk.memory != nil and folk.memory.kind == JObject and
+        folk.memory.hasKey("active_task"):
+      if resumeTask(folk.task, folk.lastView, folk.memory["active_task"]):
+        log(folk.name & ": resumed task " & $folk.task.kind & " (" & folk.task.status & ") after restart")
+      else:
+        folk.memory.delete("active_task")
+        folk.lastSavedTask = ""
+        folk.memoryDirty = true
   folk.action = Action(
     yaw: folk.lastView.yaw,
     pitch: folk.lastView.pitch,
@@ -577,6 +614,7 @@ proc runFolk(folk: Folk, playerCount: int) =
     if taskDoneNow and folk.task.message != "" and not folk.memory{"__remote"}.getBool():
       folks.say(folk.name, folk.task.message, folk.task.replyRecipient)
       clearTask(folk.task)
+    folk.syncTaskMemory()
     return
 
   cur = folk
@@ -709,6 +747,7 @@ proc runFolk(folk: Folk, playerCount: int) =
   if L.gettop() != 0:
     folk.fail("Lua stack left unbalanced (" & $L.gettop() & ")")
     L.settop(0)
+  folk.syncTaskMemory()
   cur = nil
 
 proc memorySnapshot*(folkName: string): JsonNode =
