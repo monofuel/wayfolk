@@ -82,9 +82,24 @@ do
   assert(nativePendingLighting(roads)=='lower')
   local marks=nativeRoadLightAnchors({node,{x=1,y=64,z=0},{x=2,y=64,z=0}})
   assert(#marks==2 and marks[1].x==0 and marks[2].x==2)
-  local site=nativeRoadLightSites({-2,64,-2,2,67,2},
-    {['0,64,1']='stone',['0,66,1']='glass',['1,64,0']='dirt'},node)
-  assert(#site==1 and site[1].x==1 and site[1].y==65)
+  local bounds={-2,64,-2,2,67,2}
+  local cells={['0,64,1']='stone',['0,66,1']='glass',['0,64,-1']='dirt',
+    ['1,64,0']='dirt',['-1,64,0']='dirt'}
+  local occupied={['0,-1']=true}
+  local function protected(x,z) return x==1 and z==0 end
+  local site=assert(nativeSelectRoadLightSite(bounds,cells,node,occupied,protected))
+  assert(site.x==-1 and site.y==65 and site.z==0)
+  assert(nativeSelectRoadLightSite(bounds,cells,node,{['0,-1']=true,['-1,0']=true},protected)==nil)
+  local retained={x=3,y=64,z=0,state='complete',relocation={x=3,y=64,z=-1}}
+  local posts,lights={retained},{}
+  assert(nativeBindRoadLight(lights,posts,1))
+  assert(nativeBindRoadLight(lights,posts,1))
+  assert(nativeBindRoadLight(lights,posts,nil,site,'oak_fence'))
+  assert(#lights==2 and lights[1]==1 and lights[2]==2 and #posts==2)
+  assert(posts[1]==retained and retained.relocation.z==-1 and posts[2].fence=='oak_fence')
+  for i=3,32 do posts[i]={x=i,y=64,z=0} end
+  local ok,reason=nativeBindRoadLight(lights,posts,nil,{x=0,y=65,z=1},'oak_fence')
+  assert(not ok and reason=='road lighting registry is full' and #posts==32 and #lights==2)
   local needs=nativeRoadLightNeeds({{plannedFence='oak_fence',fence='oak_fence',lamp='air'},
     {plannedFence='spruce_fence',fence='air',lamp='air'},
     {plannedFence='spruce_fence',fence='air',lamp='torch'}})

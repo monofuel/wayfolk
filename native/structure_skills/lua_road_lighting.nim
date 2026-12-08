@@ -75,11 +75,54 @@ proc luaExistingLightPost(L: PState): cint {.cdecl.} =
   L.pushRecord(existingLightPost(L.readPost(1), posts))
   1
 
-proc luaRoadLightSites(L: PState): cint {.cdecl.} =
+proc luaSelectRoadLightSite(L: PState): cint {.cdecl.} =
+  proc unavailable(column: RoadColumn): bool =
+    discard L.getfield(4, column.columnKey().cstring)
+    let occupied = L.toBool(-1)
+    L.pop()
+    if occupied: return true
+    L.pushvalue(5)
+    L.pushRecord(column.x)
+    L.pushRecord(column.z)
+    let issue = L.call(2, 1)
+    if issue != "": raise newException(LuaError, issue)
+    result = L.toBool(-1)
+    L.pop()
+
   try:
-    L.pushRecord(roadLightSites(L.readBox(1, 2), L.readPost(3)))
-  except ValueError:
-    L.pushRecord(newSeq[RoadPost]())
+    L.pushRecord(selectRoadLightSite(L.readBox(1, 2), L.readPost(3), unavailable))
+  except ValueError, LuaError:
+    L.pushnil()
+    L.pushstring(getCurrentExceptionMsg())
+    return 2
+  1
+
+proc luaBindRoadLight(L: PState): cint {.cdecl.} =
+  ## Keep saved post rows intact and record each selected index once for the road.
+  let count = L.rawLen(2).int
+  var index = L.toInt(3).int
+  if index == 0 and L.kind(4) == TTABLE:
+    if count >= 32:
+      L.pushbool(false)
+      L.pushstring("road lighting registry is full")
+      return 2
+    L.pushvalue(5)
+    L.setfield(4, "fence")
+    index = count + 1
+    L.pushvalue(4)
+    L.seti(2, index)
+  if index > 0:
+    let bound = L.rawLen(1).int
+    for row in 1..bound:
+      discard L.geti(1, row)
+      let same = L.toInt(-1).int == index
+      L.pop()
+      if same:
+        L.pushbool(true)
+        return 1
+    L.pushRecord(index)
+    L.seti(1, bound + 1)
+  L.pushbool(true)
   1
 
 proc luaRoadPostRelocationSites(L: PState): cint {.cdecl.} =
@@ -163,7 +206,8 @@ proc registerRoadLighting*(L: PState) =
   L.register("nativePendingLighting", luaPendingLighting)
   L.register("nativeRoadLightAnchors", luaRoadLightAnchors)
   L.register("nativeExistingLightPost", luaExistingLightPost)
-  L.register("nativeRoadLightSites", luaRoadLightSites)
+  L.register("nativeSelectRoadLightSite", luaSelectRoadLightSite)
+  L.register("nativeBindRoadLight", luaBindRoadLight)
   L.register("nativeRoadPostRelocationSites", luaRoadPostRelocationSites)
   L.register("nativeRoadLightNeeds", luaRoadLightNeeds)
   L.register("nativeRoadPostTarget", luaRoadPostTarget)

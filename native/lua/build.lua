@@ -3227,26 +3227,22 @@ function settlement.lightRoad(id)
   local occupied=roadOccupied(value)
   if not road.lights then
     road.lights={}
-    local added={}
     for _,node in ipairs(nativeRoadLightAnchors(roadNodes(road))) do
       local chosen=nativeExistingLightPost(node,value.streetlights)
+      local post,fence
       if not chosen then
         if distanceTo(node.x+0.5,node.z+0.5)>20 and not goTo(node.x+0.5,node.z+0.5,3,1200,nil,node.y+1) then
           return false,"cannot reach the road to survey its lighting"
         end
         local site=Site.new()
         if not site:scan(node.x-2,node.y,node.z-2,node.x+2,node.y+3,node.z+2) then return false,"cannot survey road lighting" end
-        for _,post in ipairs(nativeRoadLightSites(site.bounds,site.cells,node)) do
-          if not occupied[post.x..","..post.z] and not roadProtected(post.x,post.z) then
-            if #value.streetlights>=32 then return false,"road lighting registry is full" end
-            post.fence=(memory.get("house").wood or "oak").."_fence"
-            value.streetlights[#value.streetlights+1]=post
-            chosen=#value.streetlights
-            break
-          end
-        end
+        local reason
+        post,reason=nativeSelectRoadLightSite(site.bounds,site.cells,node,occupied,roadProtected)
+        if reason then return false,reason end
+        if post then fence=(memory.get("house").wood or "oak").."_fence" end
       end
-      if chosen and not added[chosen] then road.lights[#road.lights+1]=chosen; added[chosen]=true end
+      local ok,reason=nativeBindRoadLight(road.lights,value.streetlights,chosen,post,fence)
+      if not ok then return false,reason end
     end
     memory.set("settlement",value)
     jobs.checkpoint({phase="planning road lights",road=id})

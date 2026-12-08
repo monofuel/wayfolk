@@ -109,8 +109,9 @@ proc existingLightPost*(anchor: RoadPost, posts: openArray[RoadPost]): Option[in
     if dx * dx + dz * dz <= 25 and dx + abs(post.y - anchor.y) + dz < TorchLight:
       return some(i + 1)
 
-proc roadLightSites*(box: ObservedBox, anchor: RoadPost): seq[RoadPost] =
-  ## Offer only surveyed support and headroom beside the road.
+proc selectRoadLightSite*(box: ObservedBox, anchor: RoadPost;
+    unavailable: proc(column: RoadColumn): bool): Option[RoadPost] =
+  ## Keep the first supported site outside occupied roads and protected ground.
   let y = anchor.y
   for (dx, dz) in [(0, 1), (0, -1), (1, 0), (-1, 0)]:
     let (x, z) = (anchor.x + dx, anchor.z + dz)
@@ -120,8 +121,8 @@ proc roadLightSites*(box: ObservedBox, anchor: RoadPost): seq[RoadPost] =
     if box.blocks.getOrDefault((x, y, z)).naturalFloor and
         box.blocks.getOrDefault((x, y + 1, z)).replaceableSite and
         box.blocks.getOrDefault((x, y + 2, z)).replaceableSite and
-        box.blocks.getOrDefault((x, y + 3, z)).replaceableSite:
-      result.add RoadPost(x: x, y: y + 1, z: z)
+        box.blocks.getOrDefault((x, y + 3, z)).replaceableSite and not unavailable((x, z)):
+      return some(RoadPost(x: x, y: y + 1, z: z))
 
 proc roadPostRelocationSites*(box: ObservedBox; posts: openArray[RoadPostSites]; moving: int;
     occupied: proc(column: RoadColumn): bool): seq[RoadPost] =
