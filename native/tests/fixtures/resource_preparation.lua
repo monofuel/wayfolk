@@ -512,6 +512,41 @@ do
 end
 
 do
+  local cut={x=2,y=64,z=3,block='iron_ore',tool='stone_pickaxe',baseline={raw_iron=2},broken=true}
+  local request={active=cut,minedBlocks=64,yield={raw_iron=64},cells={note='retained'},
+    requestedDestination='Blue Crate',stored={raw_iron=60},other={name='retained'}}
+  for i=1,64 do request.cells[i]={x=i,extension={marker=i}} end
+  local retained=request.cells[2]
+  assert(nativeApplyMiningPickup(request,cut,{raw_iron=3},{},{},false)~='')
+  assert(request.active==cut and request.yield.raw_iron==64 and #request.cells==64)
+  local other={x=3,y=64,z=3,block='iron_ore',baseline={raw_iron=2},broken=true}
+  assert(nativeApplyMiningPickup(request,other,{raw_iron=3},{},{},true)~='')
+  assert(request.active==cut and request.cells[2]==retained)
+  local issue,credited=nativeApplyMiningPickup(request,cut,{raw_iron=3},{},{},true)
+  assert(issue=='' and credited.gained.raw_iron==1 and request.active==nil)
+  assert(request.cells[1]==retained and retained.extension.marker==2 and request.cells.note=='retained')
+  assert(#request.cells==64 and request.cells[64].gained.raw_iron==1 and request.minedBlocks==65)
+  assert(request.yield.raw_iron==65 and request.stored.raw_iron==60 and request.requestedDestination=='Blue Crate'
+    and request.other.name=='retained')
+  assert(nativeApplyMiningPickup(request,cut,{raw_iron=3},{},{},true)=='')
+  assert(request.minedBlocks==65 and #request.cells==64 and request.yield.raw_iron==65)
+  local old={x=2,y=64,z=3,block='iron_ore',phase='preexisting',baseline={raw_iron=3},
+    totalBaseline={raw_iron=4},expected={raw_iron=2}}
+  request.active=old
+  assert(nativeApplyMiningPickup(request,old,{raw_iron=5},{raw_iron=6},{},true)=='')
+  assert(request.preexisting.raw_iron==2 and request.active==nil and request.minedBlocks==65
+    and request.yield.raw_iron==65 and #request.cells==64)
+
+  local pending={before=3,stage='pickup'}
+  local step={cut=pending,harvested=6,breaks=2,count=10,returnTo={x=3}}
+  assert(nativeApplyResourcePickup(step,pending,5,{},false)~='' and step.cut==pending and step.harvested==6)
+  assert(nativeApplyResourcePickup(step,{before=3,stage='pickup'},5,{},true)~='' and step.cut==pending)
+  assert(nativeApplyResourcePickup(step,pending,5,{},true)=='' and step.cut==nil and step.harvested==8)
+  assert(nativeApplyResourcePickup(step,pending,5,{},true)=='' and step.harvested==8)
+  assert(step.breaks==2 and step.count==10 and step.returnTo.x==3)
+end
+
+do
   local target={x=0,y=64,z=0}
   local view={block='chest',containerSlots=2,items={
     {item='oak_log',count=62,maxCount=64,custom=false},

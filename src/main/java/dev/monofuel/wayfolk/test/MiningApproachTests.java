@@ -279,15 +279,20 @@ public class MiningApproachTests {
 
     @GameTest(templateNamespace="wayfolk_explicit_mining_tool",template="empty16",timeoutTicks=2500)
     public static void explicitMineCraftsItsPickWithoutSpendingAnotherRequestsStock(GameTestHelper h) {
-        explicitMineWithToolPreparation(h, false);
+        explicitMineWithToolPreparation(h, false, false);
     }
 
     @GameTest(templateNamespace="wayfolk_explicit_mining_tool",template="empty16",timeoutTicks=4600,batch="explicit_quarry")
     public static void explicitMineQuarriesStoneForItsPickAndReturns(GameTestHelper h) {
-        explicitMineWithToolPreparation(h, true);
+        explicitMineWithToolPreparation(h, true, false);
     }
 
-    private static void explicitMineWithToolPreparation(GameTestHelper h, boolean quarry) {
+    @GameTest(templateNamespace="wayfolk_explicit_mining_tool",template="empty16",timeoutTicks=3000,batch="explicit_mine_old_stock")
+    public static void explicitMineKeepsLooseOreSeparateFromFreshOre(GameTestHelper h) {
+        explicitMineWithToolPreparation(h, false, true);
+    }
+
+    private static void explicitMineWithToolPreparation(GameTestHelper h, boolean quarry, boolean oldGround) {
         WayfolkTests.floor(h);
         var ore = new BlockPos(10,1,8);
         var destination = new BlockPos(5,1,10);
@@ -298,8 +303,18 @@ public class MiningApproachTests {
         h.setBlock(destination, Blocks.CHEST);
         NewOwnerWoodTests.label(h, destination, "Blue Crate");
         var at = h.absolutePos(ore);
+        ItemEntity oldDrop = null;
+        if (oldGround) {
+            oldDrop = new ItemEntity(h.getLevel(), at.getX() + 3.5, at.getY(), at.getZ() + .5,
+                new ItemStack(Items.RAW_IRON, 3));
+            oldDrop.setDeltaMovement(Vec3.ZERO);
+            oldDrop.setNoGravity(true);
+            h.getLevel().addFreshEntity(oldDrop);
+        }
+        var looseOre = oldDrop;
         String message = "Mine one raw iron at %d %d %d and put it in Blue Crate.".formatted(at.getX(), at.getY(), at.getZ());
-        var owner = NewOwnerWoodTests.player(h, quarry ? "QuarryToolOwner" : "MineToolOwner", new BlockPos(3,1,9));
+        String ownerName = quarry ? "QuarryToolOwner" : oldGround ? "LooseIronOwner" : "MineToolOwner";
+        var owner = NewOwnerWoodTests.player(h, ownerName, new BlockPos(3,1,9));
         String actor = owner.getUUID().toString();
         var name = WayfolkTests.spawn(h, new BlockPos(4,1,7), OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
             "{items={{item='raw_iron',count=1}},destination='Blue Crate'}"));
@@ -312,6 +327,7 @@ public class MiningApproachTests {
         named.setHoverName(Component.literal("Keepsake cobblestone"));
         inventory.setItem(2, named.copy());
         BlockPos[] returnSupport = {null};
+        boolean[] observedOldGround = {false};
         h.runAfterDelay(3, () -> {
             var server = h.getLevel().getServer();
             h.assertTrue(server.getCommands().performPrefixedCommand(server.createCommandSourceStack(),
@@ -325,6 +341,14 @@ public class MiningApproachTests {
             ReloadCoordinator.privateChat(name, owner.getId(), owner.getGameProfile().getName(), message, actor);
         });
         h.onEachTick(() -> {
+            if (looseOre != null && !observedOldGround[0] && "true".equals(WayfolkTests.lua(name, """
+                local r=(memory.get('requests') or {})[2];local p=r and r.active
+                return p and p.phase=='preexisting' and p.expected.raw_iron==3 or false
+                """))) {
+                h.assertTrue(looseOre.isAlive() && looseOre.getItem().getCount() == 3,
+                    "the pre-existing receipt did not observe the original three loose iron");
+                observedOldGround[0] = true;
+            }
             if (quarry && returnSupport[0] == null) {
                 String[] position = WayfolkTests.lua(name, """
                     local r=(memory.get('requests') or {})[2]
@@ -357,6 +381,16 @@ public class MiningApproachTests {
                 """.formatted(actor, actor, at.getX(), at.getY(), at.getZ()))), "the original explicit order or waiting receipt did not finish correctly");
             h.assertBlockPresent(Blocks.AIR, ore);
             h.assertTrue(WayfolkTests.stored(h, destination, Items.RAW_IRON) == 1, "the named destination did not receive one fresh iron");
+            if (looseOre != null) {
+                h.assertTrue(observedOldGround[0] && !looseOre.isAlive() && WayfolkTests.count(name, Items.RAW_IRON) == 3,
+                    "the three pre-existing iron did not remain carried separately");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local r=memory.get('requests')[2]
+                    return r.original.raw_iron==0 and r.preexisting.raw_iron==3 and r.yield.raw_iron==1
+                        and #r.cells==1 and r.active==nil
+                    """)), "old loose stock added a cut or changed the fresh yield");
+                System.out.println("PASS three old loose raw iron retained separately and one fresh iron delivered to Blue Crate");
+            }
             h.assertTrue(inventory.items.stream().anyMatch(stack -> stack.is(Items.STONE_PICKAXE) && stack.getDamageValue() == 1),
                 "the new stone pick did not make the physical cut");
             if (quarry) {

@@ -3511,10 +3511,9 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
     end
     mining.collect(active,wanted)
     local ground,complete=pickup.oreDrops(active,wanted)
-    local receipt=nativeConfirmResourcePickup(active.before,plain(),ground,complete,step.harvested)
-    if receipt.reason~='' then return false,receipt.reason..' The pickup is saved.' end
-    step.harvested=receipt.harvested
-    step.cut=nil;persist(request)
+    local issue=nativeApplyResourcePickup(step,active,plain(),ground,complete)
+    if issue~='' then return false,issue..' The pickup is saved.' end
+    persist(request)
     jobs.checkpoint({phase='collecting requested resource',item=step.item,confirmed=step.harvested})
   end
   return step.harvested>=step.count,'the bounded resource attempt did not supply the requested amount'

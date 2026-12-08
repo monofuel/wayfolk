@@ -84,23 +84,103 @@ proc luaPickupGroundState(L: PState): cint {.cdecl.} =
   L.pushRecord(pickupGroundState(L.mineCounts(1), L.toBool(2)))
   1
 
+proc pickupCount(L: PState, index: cint): Option[int] =
+  ## Keep unobserved inventory quantities distinct from an observed zero.
+  if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
+
 proc luaConfirmResourcePickup(L: PState): cint {.cdecl.} =
-  let
-    before = if L.kind(1) == TNUMBER: some(L.toInt(1).int) else: none(int)
-    carried = if L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
-  L.pushRecord(confirmResourcePickup(before, carried, L.mineCounts(3), L.toBool(4), L.toInt(5).int))
+  ## Report the observed pickup without editing a caller's retained state.
+  L.pushRecord(confirmResourcePickup(L.pickupCount(1), L.pickupCount(2), L.mineCounts(3), L.toBool(4), L.toInt(5).int))
   1
+
+proc readMiningPickup(L: PState, index: cint): MiningPickup =
+  ## Keep the old loose-stock baseline separate from actual cut receipts.
+  MiningPickup(preexisting: L.textField(index, "phase") == "preexisting",
+    baseline: L.countField(index, "baseline"), totalBaseline: L.countField(index, "totalBaseline"),
+    expected: L.countField(index, "expected"))
+
+proc readMinedCell(L: PState, index: cint): MinedCell =
+  ## Read the exact retained cut without rewriting its saved observations.
+  MinedCell(x: L.intField(index, "x").get(), y: L.intField(index, "y").get(), z: L.intField(index, "z").get(),
+    `block`: L.textField(index, "block"), tool: L.optionalTextField(index, "tool"))
 
 proc luaMiningPickupUpdate(L: PState): cint {.cdecl.} =
   ## Read typed balances from the exact open receipt and return its persisted update.
-  let
-    pickup = MiningPickup(preexisting: L.textField(1, "phase") == "preexisting",
-      baseline: L.countField(1, "baseline"), totalBaseline: L.countField(1, "totalBaseline"),
-      expected: L.countField(1, "expected"))
-    cell = MinedCell(x: L.intField(1, "x").get(), y: L.intField(1, "y").get(), z: L.intField(1, "z").get(),
-      `block`: L.textField(1, "block"), tool: L.optionalTextField(1, "tool"))
-  L.pushRecord(miningPickupUpdate(pickup, L.mineCounts(2), L.mineCounts(3), L.mineCounts(4),
-    L.mineCounts(5), L.toBool(6), cell, L.toInt(7).int, L.toInt(8).int))
+  L.pushRecord(miningPickupUpdate(L.readMiningPickup(1), L.mineCounts(2), L.mineCounts(3), L.mineCounts(4),
+    L.mineCounts(5), L.toBool(6), L.readMinedCell(1), L.toInt(7).int, L.toInt(8).int))
+  1
+
+proc appendMiningHistory(L: PState, history: cint, count: int; cut: MinedCell; retireOldest: bool) =
+  ## Retain original row objects and append the typed cut in chronological order.
+  if retireOldest:
+    for row in 1..<count:
+      discard L.geti(history, row + 1)
+      L.seti(history, row)
+  L.pushRecord(cut)
+  L.seti(history, count + 1 - ord(retireOldest))
+
+proc luaApplyMiningPickup(L: PState): cint {.cdecl.} =
+  ## Update the exact pending cut and return its confirmed row for logging.
+  discard L.getfield(1, "active")
+  let active = L.gettop()
+  var reason: string
+  var cut: Option[MinedCell]
+  if L.kind(active) == TTABLE:
+    let
+      pickup = L.readMiningPickup(active)
+      cell = L.readMinedCell(active)
+    if L.kind(2) != TTABLE or cell != L.readMinedCell(2) or pickup != L.readMiningPickup(2):
+      reason = "the pending mining receipt changed during pickup"
+    elif not pickup.preexisting and not L.boolField(active, "broken"):
+      reason = "the retained ore cut is still unconfirmed"
+    else:
+      let balance = if pickup.preexisting: "preexisting" else: "yield"
+      discard L.getfield(1, "cells")
+      let hasHistory = L.kind(-1) == TTABLE
+      if not hasHistory and L.toBool(-1):
+        raise newException(LuaError, "invalid saved mining history")
+      let count = if hasHistory: L.rawLen(-1).int else: 0
+      let update = miningPickupUpdate(pickup, L.mineCounts(3), L.mineCounts(4), L.mineCounts(5),
+        L.countField(1, balance.cstring), L.toBool(6), cell, L.intField(1, "minedBlocks").get(0), count)
+      reason = update.reason
+      if reason == "":
+        cut = update.cut
+        if cut.isSome:
+          if not hasHistory:
+            L.pop()
+            L.createtable(1, 0)
+          L.appendMiningHistory(L.gettop(), count, cut.get(), update.retireOldest)
+          L.setfield(1, "cells")
+          L.pushinteger(update.minedBlocks)
+          L.setfield(1, "minedBlocks")
+        L.pushRecord(update.quantities)
+        L.setfield(1, balance.cstring)
+        L.pushnil()
+        L.setfield(1, "active")
+  L.pushstring(reason)
+  L.pushRecord(cut)
+  2
+
+proc luaApplyResourcePickup(L: PState): cint {.cdecl.} =
+  ## Credit ordinary gain once and clear the exact pending extraction on the same saved step.
+  discard L.getfield(1, "cut")
+  let cut = L.gettop()
+  var reason: string
+  if L.kind(cut) == TTABLE:
+    if L.rawEqual(cut, 2) == 0:
+      reason = "The pending extraction changed during pickup."
+    elif L.textField(cut, "stage") == "breaking":
+      reason = "The retained extraction cut is still unconfirmed."
+    else:
+      let receipt = confirmResourcePickup(L.intField(cut, "before"), L.pickupCount(3), L.mineCounts(4),
+        L.toBool(5), L.intField(1, "harvested").get(0))
+      reason = receipt.reason
+      if reason == "":
+        L.pushinteger(receipt.harvested)
+        L.setfield(1, "harvested")
+        L.pushnil()
+        L.setfield(1, "cut")
+  L.pushstring(reason)
   1
 
 proc luaResourceTripAction(L: PState): cint {.cdecl.} =
@@ -138,8 +218,10 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
   L.register("nativePickupGroundState", luaPickupGroundState)
   L.register("nativeConfirmResourcePickup", luaConfirmResourcePickup)
+  L.register("nativeApplyResourcePickup", luaApplyResourcePickup)
   L.register("nativeResourceTripAction", luaResourceTripAction)
   L.register("nativeResourceReturnReached", luaResourceReturnReached)
   L.register("nativeResourceSourceReentry", luaResourceSourceReentry)
   L.register("nativeMiningPickupWork", luaMiningPickupWork)
   L.register("nativeMiningPickupUpdate", luaMiningPickupUpdate)
+  L.register("nativeApplyMiningPickup", luaApplyMiningPickup)

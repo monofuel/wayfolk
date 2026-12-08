@@ -947,32 +947,17 @@ local function settleMinedBlock(request)
   local ground,complete=pickup.oreDrops(active,wanted)
   if not tools.observe() then return request,false,"carried mining metadata is unavailable" end
   request=loadRequest(request.id)
-  active=request.active
   local ordinary=miningOrdinaryStock(active.items)
   if not ordinary then return request,false,"carried mining metadata is unavailable" end
   local total={}
   if preexisting then for item in pairs(active.expected or {}) do total[item]=countItem("^"..item.."$") end end
-  local previous=request.yield
-  if preexisting then previous=request.preexisting end
-  local receipt=nativeMiningPickupUpdate(active,ordinary,total,ground,previous,complete,
-    request.minedBlocks or 0,#(request.cells or {}))
-  if receipt.reason~="" then return request,false,receipt.reason end
-  if not receipt.cut then
-    request.preexisting=receipt.quantities
-    request.active=nil
-    saveRequest(request)
-    return request,true
-  end
-  request.yield=receipt.quantities
-  local gained=receipt.cut.gained
-  request.minedBlocks=receipt.minedBlocks
-  request.cells=request.cells or {}
-  if receipt.retireOldest then table.remove(request.cells,1) end
-  request.cells[#request.cells+1]=receipt.cut
-  request.active=nil
+  local issue,cut=nativeApplyMiningPickup(request,active,ordinary,total,ground,complete)
+  if issue~="" then return request,false,issue end
   saveRequest(request)
+  if not cut then return request,true end
+  local gained=minedSummary(cut.gained)
   log("mining request "..request.id..": mined "..active.block.." at "..active.x..","..active.y..","..active.z..
-    " with "..tostring(active.tool).."; collected "..(minedSummary(gained)~="" and minedSummary(gained) or "nothing"))
+    " with "..tostring(active.tool).."; collected "..(gained~="" and gained or "nothing"))
   return request,true
 end
 
