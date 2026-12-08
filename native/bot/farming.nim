@@ -1,0 +1,287 @@
+## Survival crop-farming skill in Nim.
+## Finds mature wheat/carrots/potatoes/beetroots, harvests them, picks up drops,
+## replants right away, stores surplus harvest in an ordinary nearby chest,
+## and schedules a periodic background check in SQLite.
+
+import
+  std/[json, math, options, strformat, times],
+  ./[job_store, nav, types]
+
+const
+  CropBlockTypes = ["wheat", "carrots", "potatoes", "beetroots"]
+
+proc seedForCrop(cropBlock: string): string =
+  ## Map a Minecraft crop block ID to its planting item ID.
+  case cropBlock
+  of "wheat": "wheat_seeds"
+  of "carrots": "carrot"
+  of "potatoes": "potato"
+  of "beetroots": "beetroot_seeds"
+  else: "wheat_seeds"
+
+proc harvestItemForCrop(cropBlock: string): string =
+  ## Map a Minecraft crop block ID to its harvested produce item ID.
+  case cropBlock
+  of "wheat": "wheat"
+  of "carrots": "carrot"
+  of "potatoes": "potato"
+  of "beetroots": "beetroot"
+  else: "wheat"
+
+proc startFarming*(task: var BotTask, view: ActorView, recipient = "", silent = false) =
+  ## Start a survival crop-harvesting and replanting pass.
+  task = BotTask(
+    kind: tkTendCrops,
+    status: "checking nearby crops",
+    startedTick: view.tick,
+    deadlineTick: view.tick + 2400,
+    farmPhase: fmScan,
+    mineScanIdx: 0,
+    farmHarvested: 0,
+    farmSilent: silent,
+    replyRecipient: recipient
+  )
+
+proc finishFarming(task: var BotTask, view: ActorView, depositedChest = false) =
+  ## Wrap up a farming pass and schedule the next background crop check in SQLite.
+  discard upsertCropWatch(view.name, floor(view.x).int, floor(view.y).int, floor(view.z).int,
+    getTime().toUnix() + 300, task.replyRecipient)
+  task.finished = true
+  task.ok = true
+  if task.farmSilent and task.farmHarvested == 0:
+    task.message = ""
+  elif task.farmHarvested > 0:
+    task.message = if depositedChest:
+      &"Harvested and replanted {task.farmHarvested} mature crops and put the extras in the chest."
+    else:
+      &"Harvested and replanted {task.farmHarvested} mature crops."
+  else:
+    task.message = "Checked the farm—no crops are ripe yet. I'll keep an eye on them."
+
+proc handleFarmReply*(task: var BotTask, view: ActorView, kind, reply: string) =
+  ## Process one async query reply for crop tending.
+  if kind == "path":
+    applyPathReply(task.nav, reply, view.tick)
+    return
+
+  case task.farmPhase
+  of fmScan:
+    task.candidates.setLen(0)
+    task.candidateIdx = 0
+    try:
+      let doc = parseJson(reply)
+      if doc{"rows"} != nil and doc["rows"].kind == JArray:
+        for row in doc["rows"]:
+          let p: BlockPos = (row{"x"}.getInt(), row{"y"}.getInt(), row{"z"}.getInt())
+          if p notin task.skippedTrees:
+            task.candidates.add p
+    except CatchableError:
+      discard
+    if task.candidates.len == 0:
+      inc task.mineScanIdx
+      if task.mineScanIdx >= CropBlockTypes.len:
+        if task.farmHarvested > 0:
+          task.farmPhase = fmFindChestOut
+        else:
+          finishFarming(task, view)
+    else:
+      task.farmPhase = fmInspect
+
+  of fmInspect:
+    if task.candidateIdx >= task.candidates.len:
+      task.farmPhase = fmScan
+      return
+    let pos = task.candidates[task.candidateIdx]
+    var mature = false
+    var blk = ""
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool():
+        blk = doc{"block"}.getStr()
+        let age = doc{"age"}.getInt(-1)
+        let maxAge = doc{"maxAge"}.getInt(-1)
+        mature = age >= 0 and maxAge > 0 and age >= maxAge
+    except CatchableError:
+      discard
+    if mature:
+      task.farmCropPos = some(pos)
+      task.farmSeedItem = seedForCrop(blk)
+      task.targetItem = harvestItemForCrop(blk)
+      task.nav = initNav(pos.x.float64 + 0.5, pos.y.float64, pos.z.float64 + 0.5, 2.8)
+      task.status = &"harvesting mature {blk}"
+      task.farmPhase = fmWalk
+    else:
+      task.skippedTrees.add pos
+      inc task.candidateIdx
+      if task.candidateIdx >= task.candidates.len:
+        inc task.mineScanIdx
+        if task.mineScanIdx >= CropBlockTypes.len:
+          if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
+          else: finishFarming(task, view)
+        else:
+          task.farmPhase = fmScan
+
+  of fmHarvest:
+    var ok = false
+    try:
+      ok = parseJson(reply){"ok"}.getBool()
+    except CatchableError:
+      discard
+    if ok:
+      inc task.farmHarvested
+    task.pickupTicks = 0
+    task.farmPhase = fmPickup
+
+  of fmReplant:
+    if task.farmCropPos.isSome:
+      task.skippedTrees.add task.farmCropPos.get()
+    inc task.candidateIdx
+    if task.farmHarvested >= 24:
+      task.farmPhase = fmFindChestOut
+    elif task.candidateIdx < task.candidates.len:
+      task.farmPhase = fmInspect
+    else:
+      inc task.mineScanIdx
+      if task.mineScanIdx >= CropBlockTypes.len:
+        if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
+        else: finishFarming(task, view)
+      else:
+        task.farmPhase = fmScan
+
+  of fmFindChestOut:
+    var best: Option[BlockPos]
+    var bestDist = 1e18
+    try:
+      let doc = parseJson(reply)
+      if doc{"ok"}.getBool() and doc{"chests"} != nil and doc["chests"].kind == JArray:
+        for c in doc["chests"]:
+          let p: BlockPos = (c{"x"}.getInt(), c{"y"}.getInt(), c{"z"}.getInt())
+          let d = dist3(view.x, view.y, view.z, p.x.float64 + 0.5, p.y.float64, p.z.float64 + 0.5)
+          if d <= 40.0 and d < bestDist:
+            bestDist = d
+            best = some(p)
+    except CatchableError:
+      discard
+    if best.isSome:
+      let cp = best.get()
+      task.targetChest = best
+      task.nav = initNav(cp.x.float64 + 0.5, cp.y.float64, cp.z.float64 + 0.5, 3.0)
+      task.farmPhase = fmWalkChestOut
+    else:
+      finishFarming(task, view, depositedChest = false)
+
+  of fmDepositOut:
+    finishFarming(task, view, depositedChest = true)
+
+  else:
+    discard
+
+proc stepFarming*(task: var BotTask, view: ActorView, input: var ActorInput,
+    outQuery: var Option[BotQueryReq]) =
+  ## Advance crop tending by one game tick.
+  if view.tick >= task.deadlineTick:
+    finishFarming(task, view)
+    return
+  if task.waitingQueryId != 0: return
+
+  case task.farmPhase
+  of fmScan:
+    if task.mineScanIdx >= CropBlockTypes.len:
+      if task.farmHarvested > 0: task.farmPhase = fmFindChestOut
+      else: finishFarming(task, view)
+      return
+    outQuery = some(BotQueryReq(kind: "findBlocks", payload: CropBlockTypes[task.mineScanIdx], radius: 32))
+
+  of fmInspect:
+    if task.candidateIdx >= task.candidates.len:
+      task.farmPhase = fmScan
+      return
+    let c = task.candidates[task.candidateIdx]
+    let req = %*{"x": c.x, "y": c.y, "z": c.z}
+    outQuery = some(BotQueryReq(kind: "inspect", payload: $req, radius: 0))
+
+  of fmWalk:
+    if task.farmCropPos.isNone:
+      task.farmPhase = fmScan
+      return
+    let p = task.farmCropPos.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z,
+      p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5)
+    if d <= 3.8 or stepNav(view, task.nav, input, outQuery):
+      task.farmPhase = fmHarvest
+    elif task.nav.failed:
+      task.skippedTrees.add p
+      inc task.candidateIdx
+      task.farmPhase = if task.candidateIdx < task.candidates.len: fmInspect else: fmScan
+
+  of fmHarvest:
+    let p = task.farmCropPos.get()
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.5, p.z.float64 + 0.5, input)
+    let req = %*{"action": "harvest", "x": p.x, "y": p.y, "z": p.z}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of fmPickup:
+    inc task.pickupTicks
+    var bestDrop: Option[DropInfo]
+    var bestDist = 5.0
+    for d in view.drops:
+      if d.item in ["wheat", "wheat_seeds", "carrot", "potato", "beetroot", "beetroot_seeds"]:
+        let dist = dist3(view.x, view.y, view.z, d.x, d.y, d.z)
+        if dist < bestDist:
+          bestDist = dist
+          bestDrop = some(d)
+    if bestDrop.isSome and task.pickupTicks < 30:
+      let d = bestDrop.get()
+      task.nav = initNav(d.x, d.y, d.z, 0.8)
+      discard stepNav(view, task.nav, input, outQuery)
+      return
+    task.farmPhase = fmReplant
+
+  of fmReplant:
+    if task.farmCropPos.isNone or view.countCarried(task.farmSeedItem) <= 0:
+      if task.farmCropPos.isSome:
+        task.skippedTrees.add task.farmCropPos.get()
+      inc task.candidateIdx
+      task.farmPhase = if task.candidateIdx < task.candidates.len: fmInspect else: fmScan
+      return
+    let p = task.farmCropPos.get()
+    aimAt(view, p.x.float64 + 0.5, p.y.float64 + 0.2, p.z.float64 + 0.5, input)
+    let req = %*{"action": "placeBlock", "x": p.x, "y": p.y, "z": p.z, "item": task.farmSeedItem}
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))
+
+  of fmFindChestOut:
+    outQuery = some(BotQueryReq(kind: "chestDestinations", payload: "{}", radius: 0))
+
+  of fmWalkChestOut:
+    if task.targetChest.isNone:
+      finishFarming(task, view, depositedChest = false)
+      return
+    let cp = task.targetChest.get()
+    let d = dist3(view.x, view.y + EyeHeight, view.z,
+      cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5)
+    if d <= 4.0 or stepNav(view, task.nav, input, outQuery):
+      task.farmPhase = fmDepositOut
+    elif task.nav.failed:
+      finishFarming(task, view, depositedChest = false)
+
+  of fmDepositOut:
+    let cp = task.targetChest.get()
+    aimAt(view, cp.x.float64 + 0.5, cp.y.float64 + 0.5, cp.z.float64 + 0.5, input)
+    # Deposit surplus harvest (keep up to 8 edible carrots/potatoes for hunger/replanting).
+    var depositItem = ""
+    var depositCount = 0
+    for item in ["wheat", "beetroot", "carrot", "potato"]:
+      let have = view.countCarried(item)
+      let keep = if item in ["carrot", "potato"]: 8 else: 0
+      if have - keep > depositCount:
+        depositItem = item
+        depositCount = clamp(have - keep, 1, 64)
+    if depositCount <= 0:
+      finishFarming(task, view, depositedChest = false)
+      return
+    let req = %*{
+      "action": "transfer", "direction": "deposit",
+      "x": cp.x, "y": cp.y, "z": cp.z,
+      "item": "minecraft:" & depositItem, "count": depositCount
+    }
+    outQuery = some(BotQueryReq(kind: "interact", payload: $req, radius: 0))

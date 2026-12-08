@@ -4,12 +4,15 @@
 
 local ACTIONS = {
   harvest_trees = "Chop nearby natural trees (never player buildings), pick up logs/saplings, replant if carrying saplings, and drop logs in an ordinary nearby chest if one exists (no chest registration or permissions needed). Optional: count, name (log species), destination (chest label).",
-  build_building = "Construct a survival building using real materials (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, or storage_building. Optional x, y, z.",
-  craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
-  smelt_item = "Smelt items in a nearby furnace (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal. Set items to [{item, count}] or name + count.",
+  build_building = "Construct a survival building on a flat open spot avoiding existing buildings and water (pulling from ordinary chests, crafting, or harvesting trees if short). Set building to house, crafting_building, or storage_building. Optional x, y, z.",
+  craft_item = "Craft requested Minecraft items (pulling ingredients from ordinary nearby chests, using coal or charcoal for torches, and crafting planks/sticks/crafting table as needed, then bringing it to the player). Set items to [{item, count}].",
+  smelt_item = "Smelt items in a nearby furnace in the background (e.g. charcoal, iron_ingot, glass, cooked_beef), pulling materials/fuel from ordinary chests or harvesting trees for charcoal, and collecting output periodically. Set items to [{item, count}] or name + count.",
+  mine_resource = "Safely mine nearby exposed natural stone, cobblestone, coal, iron, copper, gold, diamond, sand, or dirt (avoiding lava, water, and player buildings). Set items to [{item, count}] or name + count.",
+  tend_crops = "Harvest nearby mature wheat, carrots, potatoes, or beetroots, replant immediately, store extras in an ordinary chest, and keep checking the farm periodically.",
   follow = "Follow the requesting player continuously until asked to stop.",
   come = "Walk over to the requesting player once and wait.",
   stay = "Stop the current task and wait where you are.",
+  cancel_all = "Stop the current task, clear all queued tasks, and cancel background watches.",
   choose_name = "Pick a new Minecraft name for yourself (supply the new name in name).",
   set_name = "Change your Minecraft name to the exact name requested (supply it in name).",
   run_lua = "Run a short Lua snippet against the bot.* API for custom reflexive behavior or quick world actions. Put Lua in code.",
@@ -74,14 +77,24 @@ function on_chat(senderId, sender, text, key, recipient, actor)
 
   local task = bot.task()
   local jobs = bot.jobs() or {}
+  local queued = bot.queued() or {}
   local jobSummary = ""
   if #jobs > 0 then
     local parts = {}
     for _, j in ipairs(jobs) do
-      parts[#parts + 1] = string.format("%s (%d/%d collected at %d,%d,%d)",
-        j.output or j.kind, j.collected or 0, j.loaded or 0, j.x or 0, j.y or 0, j.z or 0)
+      if j.kind == "crop_tend" then
+        parts[#parts + 1] = "watching crops nearby"
+      else
+        parts[#parts + 1] = string.format("%s (%d/%d collected at %d,%d,%d)",
+          j.output or j.kind, j.collected or 0, j.loaded or 0, j.x or 0, j.y or 0, j.z or 0)
+      end
     end
-    jobSummary = " Active background jobs: " .. table.concat(parts, "; ") .. "."
+    jobSummary = jobSummary .. " Active background jobs: " .. table.concat(parts, "; ") .. "."
+  end
+  if #queued > 0 then
+    local qparts = {}
+    for _, q in ipairs(queued) do qparts[#qparts + 1] = q.summary end
+    jobSummary = jobSummary .. " Queued next: " .. table.concat(qparts, " -> ") .. "."
   end
   local hint = string.format(
     "You are %s talking to player %s. Your position is (%.1f, %.1f, %.1f). Current task: %s (%s).%s " ..
@@ -97,6 +110,9 @@ end
 function on_agent_action(turnKey, choice, args)
   args = args or {}
   local speakerName = lastSpeaker and lastSpeaker.name or ""
+  local curTask = bot.task()
+  local busy = curTask and curTask.active and curTask.kind ~= "tkFollow" and curTask.kind ~= "tkNone"
+
   if choice == "harvest_trees" then
     local count = args.count or (args.items and args.items[1] and args.items[1].count) or 8
     local species = (args.items and args.items[1] and args.items[1].item) or args.name or ""
@@ -104,26 +120,42 @@ function on_agent_action(turnKey, choice, args)
       species = ""
     end
     local chest = args.destination or ""
-    bot.harvest_trees(count, species, chest)
-    actionInFlight = true
-    deferredDone = nil
-    say("Heading out now to chop about " .. tostring(count) .. " logs.")
+    if busy then
+      bot.queue({ action = "harvest_trees", count = count, species = species, chest = chest }, "chop " .. tostring(count) .. " logs")
+      say("I'll finish what I'm doing first, then go chop " .. tostring(count) .. " logs.")
+    else
+      bot.harvest_trees(count, species, chest)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading out now to chop about " .. tostring(count) .. " logs.")
+    end
   elseif choice == "build_building" then
     local kind = args.building or args.name or "house"
-    if args.x and args.y and args.z then
-      bot.build(kind, args.x, args.y, args.z)
+    local label = kind:gsub("_", " ")
+    if busy then
+      local payload = { action = "build_building", building = kind, anchor_player = speakerName }
+      if args.x and args.y and args.z then payload.x, payload.y, payload.z = args.x, args.y, args.z end
+      bot.queue(payload, "build a " .. label)
+      say("Added building a " .. label .. " to my queue right after this.")
     else
-      bot.build(kind)
+      if args.x and args.y and args.z then
+        bot.build(kind, args.x, args.y, args.z)
+      else
+        bot.build(kind, speakerName)
+      end
+      actionInFlight = true
+      deferredDone = nil
+      say("Starting on the " .. label .. " now.")
     end
-    actionInFlight = true
-    deferredDone = nil
-    say("Starting on the " .. kind:gsub("_", " ") .. " now.")
   elseif choice == "craft_item" then
     local entry = args.items and args.items[1]
     local item = (entry and entry.item) or args.name or ""
     local count = (entry and entry.count) or args.count or 1
     if item == "" then
       say("Which item do you want me to craft?")
+    elseif busy then
+      bot.queue({ action = "craft_item", item = item, count = count, deliver_to = speakerName }, "craft " .. tostring(count) .. " " .. item:gsub("_", " "))
+      say("Queued up crafting " .. tostring(count) .. " " .. item:gsub("_", " ") .. " right after I finish this.")
     else
       bot.craft(item, count, speakerName)
       actionInFlight = true
@@ -134,10 +166,38 @@ function on_agent_action(turnKey, choice, args)
     local entry = args.items and args.items[1]
     local item = (entry and entry.item) or args.name or "charcoal"
     local count = (entry and entry.count) or args.count or 8
-    bot.smelt(item, count)
-    actionInFlight = true
-    deferredDone = nil
-    say("On it, heading over to smelt " .. tostring(count) .. " " .. item:gsub("_", " ") .. ".")
+    if busy then
+      bot.queue({ action = "smelt_item", item = item, count = count }, "smelt " .. tostring(count) .. " " .. item:gsub("_", " "))
+      say("Queued up smelting " .. tostring(count) .. " " .. item:gsub("_", " ") .. " right after this.")
+    else
+      bot.smelt(item, count)
+      actionInFlight = true
+      deferredDone = nil
+      say("On it, heading over to smelt " .. tostring(count) .. " " .. item:gsub("_", " ") .. ".")
+    end
+  elseif choice == "mine_resource" then
+    local entry = args.items and args.items[1]
+    local item = (entry and entry.item) or args.name or "cobblestone"
+    local count = (entry and entry.count) or args.count or 16
+    if busy then
+      bot.queue({ action = "mine_resource", item = item, count = count }, "mine " .. tostring(count) .. " " .. item:gsub("_", " "))
+      say("Queued up mining " .. tostring(count) .. " " .. item:gsub("_", " ") .. " next.")
+    else
+      bot.mine_resource(item, count)
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading out to mine " .. tostring(count) .. " " .. item:gsub("_", " ") .. ".")
+    end
+  elseif choice == "tend_crops" then
+    if busy then
+      bot.queue({ action = "tend_crops" }, "tend the crops")
+      say("I'll check and harvest the crops right after I finish this.")
+    else
+      bot.tend_crops()
+      actionInFlight = true
+      deferredDone = nil
+      say("Heading over to check on the crops now.")
+    end
   elseif choice == "follow" then
     local target = (args.name and args.name ~= "" and args.name) or speakerName
     if target ~= "" then
@@ -158,6 +218,9 @@ function on_agent_action(turnKey, choice, args)
   elseif choice == "stay" then
     bot.stop()
     say("Okay, stopping here.")
+  elseif choice == "cancel_all" then
+    bot.cancel_all()
+    say("Stopped everything and cleared my queue.")
   elseif choice == "choose_name" or choice == "set_name" then
     local newName = args.name or ""
     if newName ~= "" then

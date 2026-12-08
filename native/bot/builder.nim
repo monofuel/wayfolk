@@ -27,17 +27,21 @@ proc chooseOrigin(view: ActorView, explicitX, explicitY, explicitZ: Option[int],
 
 proc startBuild*(task: var BotTask, view: ActorView, kind: string,
     explicitX, explicitY, explicitZ: Option[int], recipient: string,
-    customBlueprint = none(Blueprint)) =
+    customBlueprint = none(Blueprint), anchorPlayer = "") =
   ## Start a survival construction task from a named or custom blueprint.
   let wood = view.findAnyWoodPrefix()
   let bp = if customBlueprint.isSome: customBlueprint.get() else: resolveBlueprint(kind, wood)
+  let hasExplicit = explicitX.isSome and explicitY.isSome and explicitZ.isSome
   let origin = chooseOrigin(view, explicitX, explicitY, explicitZ, bp)
   task = BotTask(
     kind: tkBuild,
-    status: &"planning {bp.name} at {origin.x} {origin.y} {origin.z}",
+    status: (if hasExplicit: &"planning {bp.name} at {origin.x} {origin.y} {origin.z}"
+      else: &"picking a flat clear spot for {bp.name}"),
     startedTick: view.tick,
     deadlineTick: view.tick + 6000,
-    buildPhase: bsCheckChests,
+    buildPhase: (if hasExplicit: bsCheckChests else: bsPickSite),
+    buildHasExplicitOrigin: hasExplicit,
+    buildAnchorPlayer: anchorPlayer.strip(),
     buildingKind: bp.name,
     blueprint: bp,
     origin: origin,
@@ -164,6 +168,86 @@ proc planSupplies(task: var BotTask, view: ActorView) =
   else:
     task.buildPhase = bsSurveySite
 
+proc isHazardFluid(name: string): bool =
+  ## Identify water/lava blocks that shouldn't be built on top of.
+  name in ["water", "lava", "flowing_water", "flowing_lava", "ice", "farmland", "wheat", "carrots", "potatoes", "beetroots"]
+
+proc pickFlatClearSite(task: var BotTask, view: ActorView, reply: string) =
+  ## Score nearby candidate footprints and pick the flattest open spot avoiding buildings and water.
+  var blocks: Table[BlockPos, string]
+  if not reply.startsWith("error:") and reply.len > 0:
+    for entry in reply.split(';'):
+      let parts = entry.split(',')
+      if parts.len == 4:
+        try:
+          blocks[(parseInt(parts[0]), parseInt(parts[1]), parseInt(parts[2]))] = parts[3]
+        except ValueError:
+          discard
+  var ax = floor(view.x).int
+  var ay = floor(view.y).int
+  var az = floor(view.z).int
+  if task.buildAnchorPlayer != "":
+    for p in view.players:
+      if p.name.cmpIgnoreCase(task.buildAnchorPlayer) == 0 and
+          dist3(view.x, view.y, view.z, p.x, p.y, p.z) <= 24.0:
+        ax = floor(p.x).int
+        ay = floor(p.y).int
+        az = floor(p.z).int
+        break
+
+  let bp = task.blueprint
+  var bestScore = 1e18
+  var bestOrigin = task.origin
+  var foundAny = false
+
+  for ox in countup(ax - 8, ax + 8 - bp.width, 2):
+    for oz in countup(az - 8, az + 8 - bp.depth, 2):
+      var blocked = false
+      var minGround = 99999
+      var maxGround = -99999
+      var clearPenalty = 0
+      # Check footprint plus 1-block margin for existing player buildings or farms/water.
+      for dx in -1 .. bp.width:
+        if blocked: break
+        for dz in -1 .. bp.depth:
+          for y in (ay - 3) .. (ay + 4):
+            let b = blocks.getOrDefault((ox + dx, y, oz + dz))
+            if isBuildingBlock(b) or (dx in 0 ..< bp.width and dz in 0 ..< bp.depth and isHazardFluid(b)):
+              blocked = true
+              break
+      if blocked: continue
+
+      for dx in 0 ..< bp.width:
+        for dz in 0 ..< bp.depth:
+          var groundY = ay - 1
+          for y in countdown(ay + 3, ay - 3):
+            let b = blocks.getOrDefault((ox + dx, y, oz + dz))
+            if b != "" and not isReplaceable(b) and not b.endsWith("_leaves"):
+              groundY = y
+              break
+          minGround = min(minGround, groundY)
+          maxGround = max(maxGround, groundY)
+          if groundY > ay:
+            clearPenalty += groundY - ay
+
+      let slope = maxGround - minGround
+      if slope > 3: continue
+      let cx = ox.float64 + bp.width.float64 * 0.5
+      let cz = oz.float64 + bp.depth.float64 * 0.5
+      let d = dist2(ax.float64, az.float64, cx, cz)
+      # Avoid standing directly on top of the anchor player (prefer 3..8 blocks away).
+      let distPen = if d < 3.0: (3.0 - d) * 6.0 else: d * 0.5
+      let score = slope.float64 * 20.0 + clearPenalty.float64 * 2.0 + distPen
+      if score < bestScore:
+        bestScore = score
+        bestOrigin = (ox, maxGround + 1, oz)
+        foundAny = true
+
+  if foundAny:
+    task.origin = bestOrigin
+  task.status = &"planning {bp.name} at {task.origin.x} {task.origin.y} {task.origin.z}"
+  task.buildPhase = bsCheckChests
+
 proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) =
   ## Process one async query reply for the active construction job.
   if kind == "path":
@@ -171,6 +255,9 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
     return
 
   case task.buildPhase
+  of bsPickSite:
+    pickFlatClearSite(task, view, reply)
+
   of bsCheckChests:
     task.chests.setLen(0)
     try:
@@ -225,6 +312,21 @@ proc handleBuildReply*(task: var BotTask, view: ActorView, kind, reply: string) 
                 break
             if not matches:
               task.clearCells.add p
+    # Fill 1-block slope gaps directly underneath the floor (dy = -1) using carried dirt/cobble/planks.
+    var fillerItem = ""
+    if view.countCarried("dirt") > 0: fillerItem = "dirt"
+    elif view.countCarried("cobblestone") > 0: fillerItem = "cobblestone"
+    elif view.countCarried(task.woodPrefix & "_planks") > 8: fillerItem = task.woodPrefix & "_planks"
+    if fillerItem != "":
+      var foundations: seq[BlueprintCell]
+      for dx in 0 ..< task.blueprint.width:
+        for dz in 0 ..< task.blueprint.depth:
+          let below: BlockPos = (task.origin.x + dx, task.origin.y - 1, task.origin.z + dz)
+          let b = existing.getOrDefault(below)
+          if b == "" or isReplaceable(b) or isHazardFluid(b):
+            foundations.add BlueprintCell(dx: dx, dy: -1, dz: dz, item: fillerItem)
+      if foundations.len > 0:
+        task.blueprint.cells = foundations & task.blueprint.cells
     task.placeIdx = 0
     task.placedCount = 0
     task.placeRetries = 0
@@ -284,6 +386,21 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
   if task.waitingQueryId != 0: return
 
   case task.buildPhase
+  of bsPickSite:
+    var ax = floor(view.x).int
+    var ay = floor(view.y).int
+    var az = floor(view.z).int
+    if task.buildAnchorPlayer != "":
+      for p in view.players:
+        if p.name.cmpIgnoreCase(task.buildAnchorPlayer) == 0 and
+            dist3(view.x, view.y, view.z, p.x, p.y, p.z) <= 24.0:
+          ax = floor(p.x).int
+          ay = floor(p.y).int
+          az = floor(p.z).int
+          break
+    let box = &"{ax - 9},{ay - 3},{az - 9},{ax + 9},{ay + 4},{az + 9}"
+    outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
+
   of bsCheckChests:
     outQuery = some(BotQueryReq(kind: "craftIngredients", payload: "{}", radius: 0))
 
@@ -361,7 +478,7 @@ proc stepBuild*(task: var BotTask, view: ActorView, input: var ActorInput,
   of bsSurveySite:
     let o = task.origin
     let bp = task.blueprint
-    let box = &"{o.x},{o.y},{o.z},{o.x + bp.width - 1},{o.y + bp.height - 1},{o.z + bp.depth - 1}"
+    let box = &"{o.x},{o.y - 1},{o.z},{o.x + bp.width - 1},{o.y + bp.height - 1},{o.z + bp.depth - 1}"
     outQuery = some(BotQueryReq(kind: "region", payload: box, radius: 0))
 
   of bsClearWalk:

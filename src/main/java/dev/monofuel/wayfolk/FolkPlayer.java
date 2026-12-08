@@ -187,11 +187,49 @@ public class FolkPlayer extends ServerPlayer {
         return true;
     }
 
+    private int eatCooldown;
+
     @Override
     public void tick() {
         applyActions();
+        tickHungerUpkeep();
         super.tick();
         doTick();
+    }
+
+    /** Automatically eat safe carried food when hungry or hurt, obeying vanilla pacing. */
+    private void tickHungerUpkeep() {
+        if (eatCooldown > 0) {
+            eatCooldown--;
+            return;
+        }
+        var food = getFoodData();
+        if (!food.needsFood()) return;
+        if (food.getFoodLevel() > 16 && getHealth() >= getMaxHealth() - 2.0f) return;
+        Inventory inv = getInventory();
+        int bestSlot = -1;
+        int bestNutrition = 0;
+        for (int i = 0; i < inv.items.size(); i++) {
+            ItemStack stack = inv.items.get(i);
+            if (stack.isEmpty() || !stack.isEdible()) continue;
+            var props = stack.getFoodProperties(this);
+            if (props == null) continue;
+            String path = BuiltInRegistries.ITEM.getKey(stack.getItem()).getPath();
+            if (path.equals("rotten_flesh") || path.equals("spider_eye") || path.equals("pufferfish")
+                    || path.equals("poisonous_potato") || path.equals("chorus_fruit") || path.equals("suspicious_stew")) {
+                continue;
+            }
+            if (props.getNutrition() > bestNutrition) {
+                bestNutrition = props.getNutrition();
+                bestSlot = i;
+            }
+        }
+        if (bestSlot < 0) return;
+        ItemStack foodStack = inv.items.get(bestSlot);
+        ItemStack after = eat(serverLevel(), foodStack);
+        inv.items.set(bestSlot, after);
+        inv.setChanged();
+        eatCooldown = 40;
     }
 
     float miningProgress() {

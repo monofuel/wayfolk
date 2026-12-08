@@ -46,6 +46,22 @@ proc main() =
   clearActiveTask("Wayfarer")
   doAssert loadActiveTask("Wayfarer") == ""
 
-  echo "PASS job_store SQLite/Debby persistence and async job scheduling"
+  # 4. FIFO task queue + crop watch persistence across reopen.
+  discard enqueueTask("Wayfarer", "chop 8 logs", """{"action":"harvest_trees","count":8}""")
+  discard enqueueTask("Wayfarer", "smelt 16 charcoal", """{"action":"smelt_item","item":"charcoal","count":16}""")
+  discard upsertCropWatch("Wayfarer", 4, 70, 2, 5000, "")
+  closeJobStore()
+  openJobStore(tmpDir)
+
+  let q = listQueuedTasks("Wayfarer")
+  doAssert q.len == 2 and q[0].summary == "chop 8 logs" and q[1].summary == "smelt 16 charcoal"
+  let first = popQueuedTask("Wayfarer")
+  doAssert first.isSome and first.get().summary == "chop 8 logs"
+  let second = popQueuedTask("Wayfarer")
+  doAssert second.isSome and second.get().summary == "smelt 16 charcoal"
+  doAssert popQueuedTask("Wayfarer").isNone
+  doAssert dueAsyncJob("Wayfarer", 5000).isSome and dueAsyncJob("Wayfarer", 5000).get().kind == "crop_tend"
+
+  echo "PASS job_store SQLite/Debby persistence, FIFO queue, and async job scheduling"
 
 main()

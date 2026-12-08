@@ -603,13 +603,23 @@ proc runFolk(folk: Folk, playerCount: int) =
           folk.memory.delete("active_task")
           folk.memoryDirty = true
         folk.lastSavedTask = ""
-  # Poll due background async jobs (e.g. burning furnaces) when the actor is idle.
+  # Pop the next FIFO queued task from SQLite when idle, before checking background watches.
+  if folk.task.kind == tkNone and not folk.memory{"__remote"}.getBool():
+    let nextQ = popQueuedTask(folk.name)
+    if nextQ.isSome:
+      let q = nextQ.get()
+      let (ok, msg) = dispatchActionJson(folk.task, folk.lastView, q.payload, "")
+      if ok:
+        log(folk.name & ": starting queued task (" & q.summary & "): " & msg)
+  # Poll due background async jobs (burning furnaces, crop watches) when idle.
   if folk.task.kind == tkNone and tickNow mod 20 == 0 and not folk.memory{"__remote"}.getBool():
     let dueOpt = dueAsyncJob(folk.name, getTime().toUnix())
     if dueOpt.isSome:
       let job = dueOpt.get()
       if job.kind == "furnace_smelt":
         startCollectFurnace(folk.task, folk.lastView, job)
+      elif job.kind == "crop_tend":
+        startFarming(folk.task, folk.lastView, job.recipient, silent = true)
   folk.action = Action(
     yaw: folk.lastView.yaw,
     pitch: folk.lastView.pitch,

@@ -79,13 +79,13 @@ type
 
   TaskKind* = enum
     tkNone, tkGoto, tkFollow, tkMine, tkPlace, tkCraft, tkSmelt, tkCollectFurnace,
-    tkChestTransfer, tkHarvestTrees, tkBuild
+    tkMineResource, tkTendCrops, tkChestTransfer, tkHarvestTrees, tkBuild
 
   ForestryPhase* = enum
     fsScan, fsInspectTrunk, fsWalk, fsChop, fsPickup, fsReplant, fsFindChest, fsWalkChest, fsDeposit
 
   BuildPhase* = enum
-    bsSurveySite, bsCheckChests, bsGatherWood, bsWalkChest, bsWithdraw, bsCraftMissing,
+    bsPickSite, bsSurveySite, bsCheckChests, bsGatherWood, bsWalkChest, bsWithdraw, bsCraftMissing,
     bsClearWalk, bsClearMine, bsPlaceWalk, bsPlaceBlock
 
   CraftPhase* = enum
@@ -94,6 +94,13 @@ type
   SmeltPhase* = enum
     smCheckChests, smFindFurnace, smGatherWood, smWalkChest, smWithdraw,
     smWalkFurnace, smLoadInput, smLoadFuel, smCollect, smFindChestOut, smWalkChestOut, smDepositOut
+
+  MinePhase* = enum
+    mnCheckChests, mnWalkChest, mnWithdraw, mnScan, mnInspect, mnWalk, mnMine, mnPickup,
+    mnFindChestOut, mnWalkChestOut, mnDepositOut
+
+  FarmPhase* = enum
+    fmScan, fmInspect, fmWalk, fmHarvest, fmPickup, fmReplant, fmFindChestOut, fmWalkChestOut, fmDepositOut
 
   BotQueryReq* = object
     kind*, payload*: string
@@ -131,6 +138,18 @@ type
     smeltJobDone*: bool
     asyncJobId*: int
     furnacePos*: Option[BlockPos]
+    # Mining & Farming
+    minePhase*: MinePhase
+    mineBlocks*: seq[string]
+    mineDropItem*: string
+    mineGained*: int
+    mineStartCount*: int
+    mineScanIdx*: int
+    farmPhase*: FarmPhase
+    farmCropPos*: Option[BlockPos]
+    farmSeedItem*: string
+    farmHarvested*: int
+    farmSilent*: bool
     # Forestry
     forestPhase*: ForestryPhase
     species*: string
@@ -147,6 +166,8 @@ type
     targetChest*: Option[BlockPos]
     # Builder
     buildPhase*: BuildPhase
+    buildHasExplicitOrigin*: bool
+    buildAnchorPlayer*: string
     buildingKind*: string
     blueprint*: Blueprint
     origin*: BlockPos
@@ -295,3 +316,27 @@ proc readActorView*(world: Buffer, slot, playerCount: int, tick: int64, name: st
       )
       info.lookBlock = short(blockNames, world.read[:int32](p + PlayerLookBlock))
     result.players.add info
+
+proc isBuildingBlock*(name: string): bool =
+  ## Detect player-placed structural blocks so forestry, mining, and site selection protect player builds.
+  if name == "" or name in ["air", "cave_air", "void_air", "snow", "grass", "tall_grass", "fern", "large_fern"]:
+    return false
+  if name.endsWith("_planks") or name.endsWith("_stairs") or name.endsWith("_slab") or
+     name.endsWith("_door") or name.endsWith("_trapdoor") or name.endsWith("_fence") or
+     name.endsWith("_fence_gate") or name.endsWith("_wall") or name.endsWith("_glass") or
+     name.endsWith("_glass_pane") or name.endsWith("_bed") or name.endsWith("_sign") or
+     name.endsWith("_wall_sign") or name.endsWith("_wool") or name.endsWith("_carpet") or
+     name.startsWith("stripped_"):
+    return true
+  name in ["cobblestone", "mossy_cobblestone", "stone_bricks", "bricks", "glass", "glass_pane",
+    "crafting_table", "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
+    "torch", "wall_torch", "lantern", "soul_lantern", "bookshelf", "ladder", "campfire",
+    "anvil", "enchanting_table", "brewing_stand", "iron_bars"]
+
+proc findBestShovel*(view: ActorView): int =
+  ## Return slot index of best carried shovel, or -1 if none.
+  const tiers = ["netherite_shovel", "diamond_shovel", "iron_shovel", "stone_shovel", "golden_shovel", "wooden_shovel"]
+  for t in tiers:
+    for entry in view.inventory:
+      if entry.item == t: return entry.slot
+  -1

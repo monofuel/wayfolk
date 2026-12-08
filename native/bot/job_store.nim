@@ -30,6 +30,13 @@ type
     recipient*: string
     updatedAt*: int64
 
+  QueuedTaskRow* = ref object
+    id*: int
+    folk*: string
+    summary*: string
+    payload*: string
+    createdAt*: int64
+
 var
   db: Db
   dbOpen = false
@@ -52,6 +59,8 @@ proc openJobStore*(baseDir: string) =
     db.createTable(ActiveTaskRow)
   if not db.tableExists(AsyncJobRow):
     db.createTable(AsyncJobRow)
+  if not db.tableExists(QueuedTaskRow):
+    db.createTable(QueuedTaskRow)
 
 proc closeJobStore*() =
   ## Close the SQLite state database cleanly on shutdown.
@@ -178,3 +187,62 @@ proc cancelAsyncJobs*(folk: string) =
     row.status = "cancelled"
     row.updatedAt = now
     db.update(row)
+
+proc upsertCropWatch*(folk: string, x, y, z: int, nextCheckAt: int64, recipient: string): int =
+  ## Schedule or refresh a periodic background crop-tending watch near (x, y, z).
+  if not dbOpen or folk == "": return 0
+  let now = getTime().toUnix()
+  let existing = db.filter(AsyncJobRow,
+    it.folk == folk and it.status == "active" and it.kind == "crop_tend")
+  if existing.len > 0:
+    let row = existing[0]
+    row.x = x; row.y = y; row.z = z
+    row.nextCheckAt = nextCheckAt
+    row.recipient = recipient
+    row.updatedAt = now
+    db.update(row)
+    return row.id
+  let row = AsyncJobRow(
+    folk: folk, kind: "crop_tend", status: "active",
+    x: x, y: y, z: z, outputItem: "crops",
+    nextCheckAt: nextCheckAt, recipient: recipient, updatedAt: now
+  )
+  db.insert(row)
+  row.id
+
+proc enqueueTask*(folk, summary, payload: string): int =
+  ## Append a task JSON command to the actor's persistent SQLite FIFO queue.
+  if not dbOpen or folk == "" or payload == "": return 0
+  let row = QueuedTaskRow(
+    folk: folk,
+    summary: summary,
+    payload: payload,
+    createdAt: getTime().toUnix()
+  )
+  db.insert(row)
+  row.id
+
+proc listQueuedTasks*(folk: string): seq[QueuedTaskRow] =
+  ## Return all queued tasks for one actor in FIFO order (by ascending id).
+  if not dbOpen or folk == "": return @[]
+  result = db.filter(QueuedTaskRow, it.folk == folk)
+  # Ensure strict ascending id order.
+  for i in 1 ..< result.len:
+    var j = i
+    while j > 0 and result[j - 1].id > result[j].id:
+      swap(result[j - 1], result[j])
+      dec j
+
+proc popQueuedTask*(folk: string): Option[QueuedTaskRow] =
+  ## Pop and delete the oldest queued task for one actor, if any.
+  let rows = listQueuedTasks(folk)
+  if rows.len == 0: return none(QueuedTaskRow)
+  let first = rows[0]
+  db.delete(first)
+  some(first)
+
+proc clearQueuedTasks*(folk: string) =
+  ## Remove all pending queued tasks for one actor.
+  if not dbOpen or folk == "": return
+  for row in db.filter(QueuedTaskRow, it.folk == folk):
+    db.delete(row)

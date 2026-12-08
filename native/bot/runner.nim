@@ -3,9 +3,9 @@
 
 import
   std/[json, math, options, strformat, strutils, tables],
-  ./[blueprints, builder, crafting, forestry, job_store, nav, smelting, types]
+  ./[blueprints, builder, crafting, farming, forestry, job_store, mining, nav, smelting, types]
 
-export types, blueprints, job_store, startCollectFurnace
+export types, blueprints, job_store, startCollectFurnace, startFarming, startMiningResource
 
 proc clearTask*(task: var BotTask) =
   ## Reset the actor's active task to idle.
@@ -93,9 +93,9 @@ proc startHarvest*(task: var BotTask, view: ActorView, count = 8, species = "", 
 
 proc startBuilding*(task: var BotTask, view: ActorView, kind: string,
     x = none(int), y = none(int), z = none(int), recipient = "",
-    custom = none(Blueprint)) =
+    custom = none(Blueprint), anchorPlayer = "") =
   ## Start the survival blueprint builder skill.
-  startBuild(task, view, kind, x, y, z, recipient, custom)
+  startBuild(task, view, kind, x, y, z, recipient, custom, anchorPlayer)
 
 proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: string) =
   ## Deliver a host query answer to the active Nim task.
@@ -144,6 +144,10 @@ proc handleTaskReply*(task: var BotTask, view: ActorView, queryId: int, reply: s
       handleSmeltReply(task, view, kind, reply)
   of tkCollectFurnace:
     handleSmeltReply(task, view, kind, reply)
+  of tkMineResource:
+    handleMineReply(task, view, kind, reply)
+  of tkTendCrops:
+    handleFarmReply(task, view, kind, reply)
   of tkHarvestTrees:
     handleForestryReply(task, view, kind, reply)
   of tkBuild:
@@ -257,6 +261,12 @@ proc stepTask*(task: var BotTask, view: ActorView, input: var ActorInput,
   of tkCollectFurnace:
     stepSmelting(task, view, input, outQuery)
 
+  of tkMineResource:
+    stepMiningResource(task, view, input, outQuery)
+
+  of tkTendCrops:
+    stepFarming(task, view, input, outQuery)
+
   of tkChestTransfer:
     if task.waitingQueryId != 0: return
     let p = task.targetPos
@@ -333,8 +343,9 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let ox = if doc.hasKey("x"): some(doc["x"].getInt()) else: none(int)
       let oy = if doc.hasKey("y"): some(doc["y"].getInt()) else: none(int)
       let oz = if doc.hasKey("z"): some(doc["z"].getInt()) else: none(int)
-      startBuilding(task, view, kind, ox, oy, oz, recipient)
-      return (true, &"Starting a {task.buildingKind} at {task.origin.x}, {task.origin.y}, {task.origin.z}.")
+      let anchor = doc{"anchor_player"}.getStr(doc{"player"}.getStr())
+      startBuilding(task, view, kind, ox, oy, oz, recipient, anchorPlayer = anchor)
+      return (true, &"Starting a {task.buildingKind}.")
     of "craft", "craft_item":
       let item = doc{"item"}.getStr()
       let count = doc{"count"}.getInt(1)
@@ -347,6 +358,14 @@ proc dispatchActionJson*(task: var BotTask, view: ActorView, rawJson: string, re
       let count = doc{"count"}.getInt(8)
       startSmelt(task, view, item, count, recipient)
       return (true, &"Smelting {count} {item}.")
+    of "mine_resource", "gather_stone", "mine_ore":
+      let resource = doc{"item"}.getStr(doc{"resource"}.getStr("cobblestone"))
+      let count = doc{"count"}.getInt(16)
+      startMiningResource(task, view, resource, count, recipient)
+      return (true, &"Mining {count} {resource}.")
+    of "tend_crops", "farm", "harvest_crops":
+      startFarming(task, view, recipient)
+      return (true, "Checking nearby crops.")
     of "mine":
       let pos: BlockPos = (doc{"x"}.getInt(), doc{"y"}.getInt(), doc{"z"}.getInt())
       startMineBlock(task, view, pos, recipient)
@@ -389,6 +408,12 @@ proc serializeTask*(task: BotTask): JsonNode =
     let remaining = max(1, task.targetCount - task.smeltCollected)
     %*{"kind": "smelt", "item": task.targetItem, "count": remaining,
        "recipient": task.replyRecipient}
+  of tkMineResource:
+    let remaining = max(1, task.targetCount - task.mineGained)
+    %*{"kind": "mine_resource", "item": task.mineDropItem, "count": remaining,
+       "recipient": task.replyRecipient}
+  of tkTendCrops:
+    %*{"kind": "tend_crops", "recipient": task.replyRecipient}
   of tkFollow:
     %*{"kind": "follow", "player": task.targetPlayer, "recipient": task.replyRecipient}
   of tkGoto:
@@ -421,6 +446,12 @@ proc resumeTask*(task: var BotTask, view: ActorView, saved: JsonNode): bool =
   of "smelt":
     let item = saved{"item"}.getStr("charcoal")
     startSmelt(task, view, item, saved{"count"}.getInt(8), recip)
+    true
+  of "mine_resource":
+    startMiningResource(task, view, saved{"item"}.getStr("cobblestone"), saved{"count"}.getInt(16), recip)
+    true
+  of "tend_crops":
+    startFarming(task, view, recip)
     true
   of "follow":
     let player = saved{"player"}.getStr()

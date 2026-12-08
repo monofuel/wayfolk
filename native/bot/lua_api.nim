@@ -45,13 +45,14 @@ proc luaBotHarvestTrees(L: PState): cint {.cdecl.} =
   1
 
 proc luaBotBuild(L: PState): cint {.cdecl.} =
-  ## bot.build(kindOrCells, [x], [y], [z]) -> build house, crafting_building, storage_building, or custom cell list.
+  ## bot.build(kindOrCells, [x, y, z | anchor_player]) -> build house, crafting_building, storage_building, or custom cell list.
   let ox = if L.gettop() >= 2 and L.kind(2) == TNUMBER: some(L.toInt(2).int) else: none(int)
   let oy = if L.gettop() >= 3 and L.kind(3) == TNUMBER: some(L.toInt(3).int) else: none(int)
   let oz = if L.gettop() >= 4 and L.kind(4) == TNUMBER: some(L.toInt(4).int) else: none(int)
+  let anchor = if ox.isNone and L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: ""
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   if L.kind(1) == TSTRING:
-    startBuilding(cur.task, cur.lastView, L.toString(1), ox, oy, oz, recip)
+    startBuilding(cur.task, cur.lastView, L.toString(1), ox, oy, oz, recip, anchorPlayer = anchor)
     L.pushbool(true)
     return 1
   elif L.kind(1) == TTABLE:
@@ -98,6 +99,57 @@ proc luaBotSmelt(L: PState): cint {.cdecl.} =
   let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 8
   let recip = if cur.inChat: cur.activeChat.recipient else: ""
   startSmelt(cur.task, cur.lastView, item, count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotMineResource(L: PState): cint {.cdecl.} =
+  ## bot.mine_resource(item, [count]) -> safely mine exposed stone, coal, iron, or other natural blocks.
+  let item = if L.gettop() >= 1 and L.kind(1) == TSTRING: L.toString(1) else: "cobblestone"
+  let count = if L.gettop() >= 2 and L.kind(2) == TNUMBER: L.toInt(2).int else: 16
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startMiningResource(cur.task, cur.lastView, item, count, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotTendCrops(L: PState): cint {.cdecl.} =
+  ## bot.tend_crops() -> harvest mature crops nearby, replant, and store surplus.
+  let recip = if cur.inChat: cur.activeChat.recipient else: ""
+  startFarming(cur.task, cur.lastView, recip)
+  L.pushbool(true)
+  1
+
+proc luaBotQueue(L: PState): cint {.cdecl.} =
+  ## bot.queue(actionTable, [summary]) -> push a task onto the persistent SQLite FIFO queue.
+  if L.kind(1) != TTABLE:
+    L.pushbool(false)
+    return 1
+  let payload = $L.toJson(1)
+  let summary = if L.gettop() >= 2 and L.kind(2) == TSTRING: L.toString(2) else: payload
+  let id = enqueueTask(cur.name, summary, payload)
+  L.pushbool(id > 0)
+  1
+
+proc luaBotQueued(L: PState): cint {.cdecl.} =
+  ## bot.queued() -> array of {id, summary, payload} in FIFO order from SQLite.
+  let rows = listQueuedTasks(cur.name)
+  L.createtable(rows.len.cint, 0)
+  for i, row in rows:
+    L.createtable(0, 3)
+    L.pushinteger(row.id)
+    L.setfield(-2, "id")
+    L.pushstring(row.summary)
+    L.setfield(-2, "summary")
+    L.pushstring(row.payload)
+    L.setfield(-2, "payload")
+    L.seti(-2, i + 1)
+  1
+
+proc luaBotCancelAll(L: PState): cint {.cdecl.} =
+  ## bot.cancel_all() -> stop active task, clear FIFO queue, and cancel background jobs.
+  clearTask(cur.task)
+  clearActiveTask(cur.name)
+  clearQueuedTasks(cur.name)
+  cancelAsyncJobs(cur.name)
   L.pushbool(true)
   1
 
@@ -197,7 +249,7 @@ proc luaBotRunAction(L: PState): cint {.cdecl.} =
 
 proc registerBotApi*(L: PState) =
   ## Register the clean `bot` table for reflexive Lua policies and AI scripting.
-  L.createtable(0, 16)
+  L.createtable(0, 21)
   L.setFn("stop", luaBotStop)
   L.setFn("goto_pos", luaBotGoto)
   L.setFn("follow", luaBotFollow)
@@ -205,6 +257,11 @@ proc registerBotApi*(L: PState) =
   L.setFn("build", luaBotBuild)
   L.setFn("craft", luaBotCraft)
   L.setFn("smelt", luaBotSmelt)
+  L.setFn("mine_resource", luaBotMineResource)
+  L.setFn("tend_crops", luaBotTendCrops)
+  L.setFn("queue", luaBotQueue)
+  L.setFn("queued", luaBotQueued)
+  L.setFn("cancel_all", luaBotCancelAll)
   L.setFn("mine_block", luaBotMineBlock)
   L.setFn("place_block", luaBotPlaceBlock)
   L.setFn("chest_put", luaBotChestPut)
