@@ -17,7 +17,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("wayfolk_access_wear")
 @PrefixGameTestTemplate(false)
 public final class AccessWearTests {
-    private enum Scenario { EXTERNAL_EDIT, CONFIRMED, ALTERNATE, PARTLY_OPEN, FLUID }
+    private enum Scenario { EXTERNAL_EDIT, CONFIRMED, CHANGED_FACE, TWO_CELLS, ALTERNATE, PARTLY_OPEN, FLUID }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_unrelated_tool")
     public static void anotherWornPickDoesNotConfirmAnEditedAccessBlock(GameTestHelper h) throws Exception {
@@ -27,6 +27,16 @@ public final class AccessWearTests {
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_confirmed_tool")
     public static void aVanillaAccessCutRetainsItsToolAndPickupAcrossReload(GameTestHelper h) throws Exception {
         exercise(h, Scenario.CONFIRMED);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_changed_face")
+    public static void changedRetainedFaceRemainsIntact(GameTestHelper h) throws Exception {
+        exercise(h, Scenario.CHANGED_FACE);
+    }
+
+    @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_two_cells")
+    public static void actualFirstCutSurvivesReloadBeforeTheSecondCut(GameTestHelper h) throws Exception {
+        exercise(h, Scenario.TWO_CELLS);
     }
 
     @GameTest(template = "empty16", timeoutTicks = 2200, batch = "access_alternate_heading")
@@ -46,6 +56,9 @@ public final class AccessWearTests {
 
     private static void exercise(GameTestHelper h, Scenario scenario) throws Exception {
         boolean removedByEdit = scenario == Scenario.EXTERNAL_EDIT;
+        boolean changedFace = scenario == Scenario.CHANGED_FACE;
+        boolean edited = removedByEdit || changedFace;
+        boolean twoCells = scenario == Scenario.TWO_CELLS;
         boolean partlyOpen = scenario == Scenario.PARTLY_OPEN || scenario == Scenario.FLUID;
         boolean alternateHeading = scenario == Scenario.ALTERNATE || partlyOpen;
         boolean fluid = scenario == Scenario.FLUID;
@@ -59,7 +72,10 @@ public final class AccessWearTests {
         var water = before.south().east();
         if (fluid) h.setBlock(water, Blocks.WATER);
         h.setBlock(face, Blocks.STONE);
+        var secondFace = face.below();
+        if (twoCells) h.setBlock(secondFace, Blocks.STONE);
         var p = h.absolutePos(face);
+        var second = h.absolutePos(secondFace);
         var stand = h.absolutePos(before);
         var policy = Files.readString(Path.of(Wayfolk.luaDir()).resolve("policy.lua")) + "\n" + """
             local settleAccess=goalSkills.resolveAccess
@@ -78,6 +94,10 @@ public final class AccessWearTests {
               local function persist() memory.set('access_search',search) end
               local function prepare(harvest) return mining.carriedTool(harvest)~=nil end
               local ok,why=goalSkills.prospectLeg(payload,search,persist,prepare)
+              if %s and ok and #search.dig.opened==1 then
+                ok,why=goalSkills.prospectLeg(payload,search,persist,prepare)
+                if ok and #search.dig.opened==2 then ok,why=goalSkills.prospectLeg(payload,search,persist,prepare) end
+              end
               memory.set('access_result',{ok=ok,reason=why})
               return ok
             end)
@@ -87,7 +107,7 @@ public final class AccessWearTests {
               end
               if tasks.current() then tasks.step() end
             end
-            """.formatted(stand.getX(),stand.getY(),stand.getZ());
+            """.formatted(twoCells,stand.getX(),stand.getY(),stand.getZ());
         if (alternateHeading) {
             var failed = h.absolutePos(before.east().below(2));
             policy += """
@@ -110,7 +130,8 @@ public final class AccessWearTests {
         pack.setItem(1, worn.copy());
         h.runAfterDelay(3, () -> {
             if (removedByEdit) h.setBlock(face, Blocks.AIR);
-            String pending = removedByEdit ? """
+            if (changedFace) h.setBlock(face, Blocks.GRANITE);
+            String pending = edited ? """
                 dig.pending={x=%d,y=%d,z=%d,block='stone',tool='stone_pickaxe',toolSlot=0,damage=0,maxDamage=%d}
                 """.formatted(p.getX(),p.getY(),p.getZ(),worn.getMaxDamage()) : "";
             if (alternateHeading) pending = """
@@ -122,6 +143,7 @@ public final class AccessWearTests {
                 dig.attempted['%d,%d,%d']=true
                 dig.attempted['%d,%d,%d']=true
                 """.formatted(stand.getX()-1, stand.getY()-1, stand.getZ(), stand.getX(), stand.getY()-1, stand.getZ()-1);
+            if (twoCells) pending += "dig.cells[2]={x=%d,y=%d,z=%d}\n".formatted(second.getX(),second.getY(),second.getZ());
             String setup = """
                 local dig={steps=0,opened={},attempted={},cells={{x=%d,y=%d,z=%d}},index=1,
                   stand={x=%d+.5,y=%d,z=%d+.5},destination={x=%d+.5,y=%d,z=%d+.5}}
@@ -130,15 +152,16 @@ public final class AccessWearTests {
                 memory.set('access_search',{visited={},blocked={},dig=dig})
                 return true
                 """.formatted(p.getX(),p.getY(),p.getZ(),stand.getX(),stand.getY(),stand.getZ(),
-                    p.getX(),p.getY()-1,p.getZ(),pending,removedByEdit);
+                    p.getX(),p.getY()-1,p.getZ(),pending,edited);
             h.assertTrue("true".equals(WayfolkTests.lua(name,setup)), "access receipt setup failed");
         });
         int[] generation = {-1};
         boolean[] resumed = {false};
         h.onEachTick(() -> {
-            if (removedByEdit || resumed[0]) return;
+            if (edited || resumed[0]) return;
             if (generation[0] < 0 && "true".equals(WayfolkTests.lua(name, "return memory.get('waiting_for_access_reload')"))) {
                 h.assertBlockPresent(Blocks.AIR, face);
+                if (twoCells) h.assertBlockPresent(Blocks.STONE, secondFace);
                 h.assertTrue(pack.getItem(0).getDamageValue()==1 && ItemStack.matches(pack.getItem(1),worn),
                     "the selected ordinary tool must have taken exactly one use");
                 generation[0] = ReloadCoordinator.generation();
@@ -164,24 +187,39 @@ public final class AccessWearTests {
                 WayfolkTests.despawn(h,name);
                 return;
             }
-            h.assertTrue(removedByEdit || resumed[0], "actual access cut did not resume: " + result);
-            h.assertBlockPresent(Blocks.AIR, face);
+            h.assertTrue(edited || resumed[0], "actual access cut did not resume: " + result);
+            h.assertBlockPresent(changedFace ? Blocks.GRANITE : Blocks.AIR, face);
             h.assertTrue(ItemStack.matches(pack.getItem(1),worn), "the unrelated worn tool changed");
-            if (removedByEdit) {
-                h.assertTrue(result.contains("no confirmed tool-use receipt"),
-                    "an edit was falsely credited to the ordinary pick: " + result);
+            if (edited) {
+                h.assertTrue(result.contains(changedFace ? "changed to another block" : "no confirmed tool-use receipt"),
+                    "an intervening edit was not retained as a blocker: " + result);
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                     local dig=memory.get('access_search').dig
-                    return dig.pending~=nil and #dig.opened==0
+                    return dig.pending and dig.pending.block=='stone' and #dig.opened==0 and dig.index==1
                     """)) && pack.getItem(0).getDamageValue()==0 && WayfolkTests.count(name,Items.COBBLESTONE)==0,
                     "an unproved cut was accepted or produced credited stock");
             } else {
                 h.assertTrue(resumed[0] && result.equals("confirmed"), "actual access cut did not resume: " + result);
+                int cuts = twoCells ? 2 : 1;
                 h.assertTrue("true".equals(WayfolkTests.lua(name, """
                   local dig=memory.get('access_search').dig
-                  return not dig.pending and #dig.opened==1
-                  """)) && pack.getItem(0).getDamageValue()==1 && WayfolkTests.count(name,Items.COBBLESTONE)==1,
+                  local first=dig.opened[1]
+                  return not dig.pending and #dig.opened==%d and first.x==%d and first.y==%d and first.z==%d
+                  """.formatted(cuts,p.getX(),p.getY(),p.getZ())))
+                    && pack.getItem(0).getDamageValue()==cuts && WayfolkTests.count(name,Items.COBBLESTONE)==cuts,
                     "the real cut, pickup or tool wear was lost or counted twice");
+                if (twoCells) {
+                    h.assertBlockPresent(Blocks.AIR, secondFace);
+                    h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                        local dig=memory.get('access_search').dig
+                        local second=dig.opened[2]
+                        return second.x==%d and second.y==%d and second.z==%d
+                          and dig.index==3 and dig.steps==1 and dig.cells==nil
+                          and dig.stand.x==%d+.5 and dig.stand.z==%d+.5
+                        """.formatted(second.getX(),second.getY(),second.getZ(),stand.getX(),stand.getZ()))),
+                        "the second opening changed the saved route or was credited out of order");
+                    h.assertTrue(folk.onGround() && folk.blockPosition().equals(second), "the finished step was not physically reached");
+                }
                 if (alternateHeading) {
                     String scans = WayfolkTests.lua(name, "return memory.get('failed_heading_surveys') or 0");
                     h.assertTrue(scans.equals("0"), "the retained failed heading was surveyed again: " + scans);

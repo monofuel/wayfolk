@@ -2349,15 +2349,9 @@ function goalSkills.searchHop(request,search,mode,persist,move,allowBacktrack)
   return false,'no new supported open passage was reachable in the observed search area','blocked'
 end
 
-function goalSkills.archiveAccess(search)
-  search.access=search.access or {}
-  search.access[#search.access+1]=search.dig
-  search.dig=nil
-end
-
 function goalSkills.searchFromAccess(request,search,persist,move)
   local advanced,why,state=goalSkills.searchHop(request,search,'ore',persist,move,false)
-  if advanced then goalSkills.archiveAccess(search);persist(request) end
+  if advanced then nativeArchiveAccess(search);persist(request) end
   return advanced,why,state
 end
 
@@ -2383,21 +2377,20 @@ end
 
 -- Reconcile one already issued access cut before any new excavation. Access
 -- is not ore yield; desired resources still need the extraction receipt.
-function goalSkills.resolveAccess(request,search,persist)
+function goalSkills.resolveAccess(request,search,persist,observed)
   local dig=search.dig
   local cut=dig and dig.pending
   if not cut then return true end
-  local view,why=inspectBlock(cut.x,cut.y,cut.z)
+  local view,why=observed
+  if not view then view,why=inspectBlock(cut.x,cut.y,cut.z) end
   if not view then return false,why or 'the retained access cut is unavailable' end
-  local face=nativeAccessCutState(cut,view)
-  if face=='accessCutIntact' then return false,'the retained access cut has not finished' end
-  if face~='accessCutOpen' then return false,'the retained access cut changed to another block' end
+  local issue=nativeAccessCutIssue(cut,view)
+  if issue~='' then return false,issue end
   local inventory=inspectInventory()
-  if not nativeConfirmMiningUse(cut,inventory and inventory.items) then
-    return false,'the opened access face has no confirmed tool-use receipt'
-  end
-  dig.opened=dig.opened or {};dig.opened[#dig.opened+1]={x=cut.x,y=cut.y,z=cut.z,block=cut.block}
-  dig.pending=nil;persist(request)
+  local issue,applied=nativeApplyAccessOpening(dig,cut,view,inventory and inventory.items)
+  if issue~='' then return false,issue end
+  if not applied then return true end
+  persist(request)
   collectDrops(3,40,{cobblestone=true,cobbled_deepslate=true,dirt=true},cut)
   return true
 end
@@ -2412,8 +2405,12 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
   if #search.visited>=mining.explore.memory then return false,'the finite resource search has exhausted its reached-area budget' end
   local dig=search.dig
   if dig and dig.pending then
-    local seen=inspectBlock(dig.pending.x,dig.pending.y,dig.pending.z)
-    if airBlock(seen) then return goalSkills.resolveAccess(request,search,persist) end
+    local seen,why=inspectBlock(dig.pending.x,dig.pending.y,dig.pending.z)
+    if not seen then return false,why or 'the retained access cut is unavailable' end
+    if nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
+      return goalSkills.resolveAccess(request,search,persist,seen)
+    end
+    if not nativeAccessCutFitsPlan(dig) then return false,'the retained access cut no longer matches its planned cell' end
   end
   if not dig then
     if not me.onGround or math.abs(me.y-math.floor(me.y+.05))>.2 then return false,'prospecting needs observed grounded footing' end
@@ -2466,6 +2463,9 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       seen,why=inspectBlock(p.x,p.y,p.z)
       if not seen then return false,why end
     end
+    if dig.pending and nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
+      return goalSkills.resolveAccess(request,search,persist,seen)
+    end
     if not airBlock(seen) then
       if seen.visible~=true then return false,'the next access face is not actually visible from the reached standing cell' end
       if seen.ore==true then
@@ -2478,13 +2478,17 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       local ok,why=prepare(seen.requiresTool and seen.harvestTools or mining.prospectTools)
       if not ok then return false,why end
       if not move(dig.stand.x,dig.stand.z,.2,600,nil,dig.stand.y) then return false,'cannot return to the prepared access face' end
-      seen=inspectBlock(p.x,p.y,p.z)
-      if not seen or not accessBlock(seen) or seen.ore or mining.hazard(seen) then return false,'the access face changed during preparation' end
+      seen,why=inspectBlock(p.x,p.y,p.z)
+      if not seen then return false,why or 'the access face is unavailable after preparation' end
+      if dig.pending and nativeAccessCutState(dig.pending,seen)~='accessCutIntact' then
+        return goalSkills.resolveAccess(request,search,persist,seen)
+      end
+      if not accessBlock(seen) or seen.ore or mining.hazard(seen) then return false,'the access face changed during preparation' end
       local tool=mining.carriedTool(seen.requiresTool and seen.harvestTools or mining.prospectTools)
       if not tool then return false,'the ordinary access tool cannot be confirmed' end
       local held,selected=mining.hold(tool)
       if not held then return false,'the ordinary access tool is not held' end
-      local cut={x=p.x,y=p.y,z=p.z,block=seen.block}
+      local cut=dig.pending or {x=p.x,y=p.y,z=p.z,block=seen.block}
       local bound,why=recordMiningUse(cut,selected)
       if not bound then return false,why end
       dig.pending=cut;persist(request)
@@ -2499,9 +2503,7 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       else _,blocked=mining.breakBlock(p.x,p.y,p.z,seen.block,300,seen.harvestTools,nil,'opening goal access',nil,bindTool) end
       local view=inspectBlock(p.x,p.y,p.z)
       if not airBlock(view) then return false,blocked or 'the natural access face did not open' end
-      local resolved,why=goalSkills.resolveAccess(request,search,persist)
-      if not resolved then return false,why end
-      return true
+      return goalSkills.resolveAccess(request,search,persist,view)
     end
     dig.index=dig.index+1;persist(request)
   end
@@ -2509,14 +2511,10 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
   local site=Site.new()
   if not site:scan(math.floor(target.x)-2,target.y-1,math.floor(target.z)-2,math.floor(target.x)+2,target.y+2,math.floor(target.z)+2) or
       not mining.standable(site,math.floor(target.x),target.y,math.floor(target.z)) then return false,'the excavated step is not safely supported' end
-  if not move(target.x,target.z,.2,240,nil,target.y) or not me.onGround or math.abs(me.y-target.y)>.2 then
+  if not move(target.x,target.z,.2,240,nil,target.y) or not nativeFinishAccessStep(search,dig,goalPoint()) then
     return false,'the excavated step was not actually reached'
   end
-  dig.steps=dig.steps+1;dig.cells=nil;persist(request)
-  if dig.steps>=3 then
-    search.visited[#search.visited+1]=goalPoint();search.workHops=(search.workHops or 0)+1
-    goalSkills.archiveAccess(search);persist(request)
-  end
+  persist(request)
   return true
 end
 

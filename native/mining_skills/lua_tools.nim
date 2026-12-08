@@ -96,21 +96,22 @@ proc luaBindMiningUse(L: PState): cint {.cdecl.} =
   L.pushbool(changed)
   2
 
-proc luaConfirmMiningUse(L: PState): cint {.cdecl.} =
+proc confirmedMiningUse*(L: PState, cut, inventory: cint): bool =
   ## Recheck the same slot against the actual ordinary inventory snapshot.
-  let before = L.retainedMiningUse(1)
-  var confirmed = false
-  if before.isSome and L.kind(2) == TTABLE:
-    var row = 1
-    while L.geti(2, row) == TTABLE:
-      let observed = L.observedMiningUse(-1, L.intField(-1, "slot").get(-1))
-      L.pop()
-      if observed.isSome and confirmsMiningUse(before.get(), observed.get()):
-        confirmed = true
-        break
-      inc row
-    if not confirmed: L.pop()
-  L.pushbool(confirmed)
+  let before = L.retainedMiningUse(cut)
+  if before.isNone or L.kind(inventory) != TTABLE: return false
+  let items = L.absIndex(inventory)
+  var row = 1
+  while L.geti(items, row) == TTABLE:
+    let observed = L.observedMiningUse(-1, L.intField(-1, "slot").get(-1))
+    L.pop()
+    if observed.isSome and confirmsMiningUse(before.get(), observed.get()): return true
+    inc row
+  L.pop()
+
+proc luaConfirmMiningUse(L: PState): cint {.cdecl.} =
+  ## Return whether the retained cut's ordinary tool shows exactly one use.
+  L.pushbool(L.confirmedMiningUse(1, 2))
   1
 
 proc registerMiningTools*(L: PState) =

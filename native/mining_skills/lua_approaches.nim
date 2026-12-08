@@ -5,7 +5,7 @@ import
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/[passage_search, resource_search],
   ../terrain_skills/lua_box,
-  ./[access, lua_observed_block, observed_block, ore_kinds]
+  ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds]
 
 proc cellAt(L: PState, index: cint): TerrainCell =
   ## Read the requested ore's integral observed position.
@@ -97,6 +97,54 @@ proc luaAccessCutState(L: PState): cint {.cdecl.} =
   L.pushRecord(L.observedAccessCut(1, 2))
   1
 
+proc luaAccessCutIssue(L: PState): cint {.cdecl.} =
+  ## Return the concrete observed reason why the cut cannot be committed yet.
+  L.pushstring(accessCutIssue(L.observedAccessCut(1, 2)))
+  1
+
+proc luaAccessCutFitsPlan(L: PState): cint {.cdecl.} =
+  ## Only resume a solid pending cut at the staircase's original current cell.
+  discard L.getfield(1, "pending")
+  let pending = L.gettop()
+  let index = L.intField(1, "index").get(0)
+  var matches = false
+  if L.kind(pending) == TTABLE and index > 0 and L.getfield(1, "cells") == TTABLE:
+    if L.geti(-1, index) == TTABLE:
+      matches = L.cellAt(pending) == L.cellAt(-1)
+  L.pushbool(matches)
+  1
+
+proc accessOpeningResult(L: PState, issue: string; applied = false): cint =
+  ## Tell the actor whether this call committed a cut and left drops to collect.
+  L.pushstring(issue)
+  L.pushbool(applied)
+  2
+
+proc luaApplyAccessOpening(L: PState): cint {.cdecl.} =
+  ## Commit one physically confirmed access opening without touching the retained route.
+  discard L.getfield(1, "pending")
+  let pending = L.gettop()
+  if L.kind(pending) != TTABLE: return L.accessOpeningResult("")
+  if L.rawEqual(pending, 2) == 0:
+    return L.accessOpeningResult("the retained access cut changed during observation")
+  let issue = accessCutIssue(L.observedAccessCut(pending, 3))
+  if issue != "": return L.accessOpeningResult(issue)
+  if not L.confirmedMiningUse(pending, 4):
+    return L.accessOpeningResult("the opened access face has no confirmed tool-use receipt")
+  let (x, y, z) = L.cellAt(pending)
+  let opening = AccessOpening(x: x, y: y, z: z, `block`: L.textField(pending, "block"))
+  if L.getfield(1, "opened") != TTABLE:
+    if L.toBool(-1): raise newException(LuaError, "invalid saved access openings")
+    L.pop()
+    L.createtable(1, 0)
+  let next = L.rawLen(-1).int + 1
+  L.pushRecord(opening)
+  L.seti(-2, next)
+  L.setfield(1, "opened")
+  L.pushnil()
+  L.setfield(1, "pending")
+  L.accessOpeningResult("", true)
+
 proc luaBeginProspectOpening(L: PState): cint {.cdecl.} =
   ## Record the first attempted face before the actor issues a swing.
   if L.getfield(1, "active") != TTABLE:
@@ -175,6 +223,59 @@ proc luaReachedAccessStep(L: PState): cint {.cdecl.} =
   L.pushbool(confirmed)
   1
 
+proc archiveAccess(L: PState, search, dig: cint) =
+  ## Move the same saved staircase to chronological history without changing its observations.
+  if L.getfield(search, "access") != TTABLE:
+    if L.toBool(-1): raise newException(LuaError, "invalid saved access history")
+    L.pop()
+    L.createtable(1, 0)
+  let row = L.rawLen(-1).int + 1
+  L.pushvalue(dig)
+  L.seti(-2, row)
+  L.setfield(search, "access")
+  L.pushnil()
+  L.setfield(search, "dig")
+
+proc luaArchiveAccess(L: PState): cint {.cdecl.} =
+  ## Retain the previous staircase after an observed passage leg succeeds.
+  if L.getfield(1, "dig") == TTABLE: L.archiveAccess(1, L.gettop())
+  0
+
+proc luaFinishAccessStep(L: PState): cint {.cdecl.} =
+  ## Advance only the retained staircase after the actor reaches its settled elevation.
+  const StaircaseSteps = 3
+  if L.getfield(1, "dig") != TTABLE or L.rawEqual(-1, 2) == 0 or
+      L.getfield(2, "cells") != TTABLE or L.getfield(2, "pending") != TNIL or
+      not L.boolField(3, "grounded") or L.getfield(2, "destination") != TTABLE:
+    L.pushbool(false)
+    return 1
+  let elevation = L.intField(-1, "y")
+  if elevation.isNone or not (abs(L.numberField(3, "y") - elevation.get().float) <= 0.2):
+    L.pushbool(false)
+    return 1
+  let steps = L.intField(2, "steps").get(0) + 1
+  var visits: cint
+  if steps >= StaircaseSteps:
+    if L.getfield(1, "access") != TTABLE and L.toBool(-1):
+      raise newException(LuaError, "invalid saved access history")
+    L.pop()
+    if L.getfield(1, "visited") != TTABLE:
+      raise newException(LuaError, "invalid saved access visits")
+    visits = L.gettop()
+  L.pushinteger(steps)
+  L.setfield(2, "steps")
+  L.pushnil()
+  L.setfield(2, "cells")
+  if steps >= StaircaseSteps:
+    let visit = L.rawLen(visits).int + 1
+    L.pushvalue(3)
+    L.seti(visits, visit)
+    L.pushinteger(L.intField(1, "workHops").get(0) + 1)
+    L.setfield(1, "workHops")
+    L.archiveAccess(1, 2)
+  L.pushbool(true)
+  1
+
 proc registerMiningKinds(L: PState) =
   ## Present the same ore family names used by the typed action planner.
   L.createtable(0, MiningKinds.len.cint)
@@ -195,8 +296,13 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeOrdinarySoilCut", luaOrdinarySoilCut)
   L.register("nativeAccessFaceKind", luaAccessFaceKind)
   L.register("nativeAccessCutState", luaAccessCutState)
+  L.register("nativeAccessCutIssue", luaAccessCutIssue)
+  L.register("nativeAccessCutFitsPlan", luaAccessCutFitsPlan)
+  L.register("nativeApplyAccessOpening", luaApplyAccessOpening)
   L.register("nativeBeginProspectOpening", luaBeginProspectOpening)
   L.register("nativeFinishProspectOpening", luaFinishProspectOpening)
   L.register("nativeProspectCandidates", luaProspectCandidates)
   L.register("nativeReachedAccessStep", luaReachedAccessStep)
+  L.register("nativeArchiveAccess", luaArchiveAccess)
+  L.register("nativeFinishAccessStep", luaFinishAccessStep)
   L.registerMiningKinds()

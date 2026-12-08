@@ -17,6 +17,10 @@ type
   AccessPosition* = object
     x*, y*, z*: int
 
+  AccessOpening* = object
+    x*, y*, z*: int
+    `block`*: string
+
   AccessDestination* = object
     x*, z*: float
     y*: int
@@ -49,6 +53,14 @@ proc accessCutState*(original, observed: string): AccessCutState =
   of openAccess: accessCutOpen
   else:
     if observed == original: accessCutIntact else: accessCutChanged
+
+proc accessCutIssue*(state: AccessCutState): string =
+  ## Preserve the pending cut until the original face is observed open.
+  case state
+  of accessCutUnobserved: "the retained access cut is unavailable"
+  of accessCutIntact: "the retained access cut has not finished"
+  of accessCutChanged: "the retained access cut changed to another block"
+  of accessCutOpen: ""
 
 proc prospectCandidates*(actor: Feet, retained: Option[ProspectHeading],
     attempted: HashSet[string]): seq[AccessCandidate] =

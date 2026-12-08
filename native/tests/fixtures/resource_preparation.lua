@@ -564,6 +564,46 @@ do
 end
 
 do
+  local cut={x=2,y=64,z=3,block='stone',tool='stone_pickaxe',toolSlot=1,damage=0,maxDamage=131}
+  local dig={pending=cut,cells={{x=2,y=64,z=3},{x=2,y=63,z=3}},index=1,
+    opened={{x=1,y=64,z=3,block='stone',marker=true}},steps=0,stand={x=0.5,y=64,z=3.5}}
+  local pick={slot=1,item='stone_pickaxe',damage=1,maxDamage=131,custom=false,count=1}
+  assert(nativeAccessCutFitsPlan(dig))
+  dig.index=2
+  assert(not nativeAccessCutFitsPlan(dig))
+  dig.index=1
+  assert(nativeApplyAccessOpening(dig,cut,nil,{pick})=='the retained access cut is unavailable')
+  assert(nativeApplyAccessOpening(dig,cut,{block='granite'},{pick})=='the retained access cut changed to another block')
+  pick.slot=2
+  assert(nativeApplyAccessOpening(dig,cut,{block='air'},{pick})=='the opened access face has no confirmed tool-use receipt')
+  assert(dig.pending==cut and #dig.opened==1 and dig.index==1)
+  pick.slot=1
+  local issue,applied=nativeApplyAccessOpening(dig,cut,{block='air'},{pick})
+  assert(issue=='' and applied and dig.pending==nil and #dig.opened==2)
+  assert(dig.opened[1].marker and dig.opened[2].x==2 and dig.opened[2].block=='stone')
+  assert(dig.index==1 and dig.steps==0 and dig.stand.x==0.5)
+  issue,applied=nativeApplyAccessOpening(dig,cut,{block='air'},{pick})
+  assert(issue=='' and not applied and #dig.opened==2)
+
+  dig.steps=2
+  dig.destination={x=2.5,y=63,z=3.5}
+  local prior={steps=1}
+  local search={dig=dig,access={prior},visited={},workHops=3}
+  assert(not nativeFinishAccessStep(search,dig,{x=2.5,y=63,z=3.5,grounded=false}))
+  assert(not nativeFinishAccessStep(search,dig,{x=2.5,y=64,z=3.5,grounded=true}))
+  assert(dig.steps==2 and dig.cells and #search.visited==0 and search.workHops==3)
+  local arrived={x=2.5,y=63,z=3.5,grounded=true}
+  local initial={steps=0,cells={{x=2,y=64,z=3}},destination=dig.destination}
+  local localLeg={dig=initial,visited={}}
+  assert(nativeFinishAccessStep(localLeg,initial,arrived) and initial.steps==1 and initial.cells==nil)
+  assert(not nativeFinishAccessStep(localLeg,initial,arrived) and initial.steps==1)
+  assert(nativeFinishAccessStep(search,dig,arrived))
+  assert(search.dig==nil and search.access[1]==prior and search.access[2]==dig and #search.access==2)
+  assert(dig.steps==3 and dig.cells==nil and search.visited[1]==arrived and search.workHops==4)
+  assert(not nativeFinishAccessStep(search,dig,arrived) and #search.access==2 and search.workHops==4)
+end
+
+do
   local target={x=0,y=64,z=0}
   local view={block='chest',containerSlots=2,items={
     {item='oak_log',count=62,maxCount=64,custom=false},
