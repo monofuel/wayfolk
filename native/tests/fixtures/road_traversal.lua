@@ -74,6 +74,30 @@ do
 end
 
 do
+  local cell={x=7,y=64,z=2,block='dirt_path'}
+  local observed={['7,63,2']='stone',['7,64,2']='podzol'}
+  assert(nativeRoadTileWork(cell,observed).action=='flattenRoadPath')
+  observed['7,66,2']='bricks'
+  assert(nativeRoadTileWork(cell,observed).reason=='path soil or headroom has changed')
+  observed['7,64,2']='dirt_path'
+  assert(nativeRoadTileWork(cell,observed).action=='keepRoadTile')
+  cell.block='oak_slab'
+  assert(nativeRoadTileWork(cell,observed).action=='recessRoadSlab')
+  cell.block='oak_planks'
+  observed['7,64,2']=nil
+  observed['7,66,2']=nil
+  assert(nativeRoadTileWork(cell,observed).action=='layRoadPlanks')
+  observed['7,63,2']=nil
+  assert(nativeRoadTileWork(cell,observed).reason=='road ground or headroom has changed')
+  local road={state='building',progress=12,destination='workshop',route='7,64,2',
+    slabSupply={},slabLogs={},slabPlanks={},raised=true,restorationSupply={},steps={['7,64,2']=true}}
+  nativeFinishRoadBuild(road)
+  assert(road.state=='complete' and road.width==2 and road.progress==12 and road.destination=='workshop')
+  assert(road.route=='7,64,2' and road.steps['7,64,2'] and not road.raised and
+    not road.slabSupply and not road.slabLogs and not road.slabPlanks and not road.restorationSupply)
+end
+
+do
   local node={x=0,y=64,z=0}
   assert(nativeExistingLightPost(node,{{x=1,y=79,z=0},{x=4,y=65,z=1}})==2)
   assert(nativeExistingLightPost(node,{{x=3,y=75,z=0}})==nil)

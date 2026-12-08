@@ -475,6 +475,29 @@ proc luaRoadSlabWork(L: PState): cint {.cdecl.} =
   L.pushRecord(roadSlabWork(L.toString(1), L.toInt(2).int))
   1
 
+proc luaRoadTileWork(L: PState): cint {.cdecl.} =
+  ## Read the exact planned cell and its vertical neighbors from the successful site scan.
+  let tile = L.roadMaterialTile(1)
+  proc blockAt(y: int): string =
+    let key = SavedRoadTile(x: tile.x, y: y, z: tile.z).positionKey()
+    L.textField(2, key.cstring)
+
+  let observed = RoadTileObservation(surface: blockAt(tile.y), floor: blockAt(tile.y - 1),
+    body: blockAt(tile.y + 1), head: blockAt(tile.y + 2))
+  L.pushRecord(roadTileWork(tile.`block`, observed))
+  1
+
+proc luaFinishRoadBuild(L: PState): cint {.cdecl.} =
+  ## Settle the recorded road after both lanes, destination and obsolete spur are physically handled.
+  L.pushstring("complete")
+  L.setfield(1, "state")
+  L.pushinteger(2)
+  L.setfield(1, "width")
+  for field in ["raised", "slabSupply", "slabPlanks", "slabLogs", "restorationSupply"]:
+    L.pushnil()
+    L.setfield(1, field.cstring)
+  0
+
 proc halfStepState(L: PState): RoadHalfStepState =
   if L.kind(2) != TTABLE: return halfStepUnknown
   roadHalfStepState(L.toString(1), L.textField(2, "block"), L.textField(2, "slabType"),
@@ -687,6 +710,8 @@ proc registerBuilding*(L: PState) =
   L.register("nativeRoadMaterialApproach", luaRoadMaterialApproach)
   L.register("nativeRoadMaterialSurvey", luaRoadMaterialSurvey)
   L.register("nativeRoadSlabWork", luaRoadSlabWork)
+  L.register("nativeRoadTileWork", luaRoadTileWork)
+  L.register("nativeFinishRoadBuild", luaFinishRoadBuild)
   L.register("nativeRoadHalfStepState", luaRoadHalfStepState)
   L.register("nativeRoadHalfStepReceipt", luaRoadHalfStepReceipt)
   L.register("nativeRoadFloorReceipt", luaRoadFloorReceipt)

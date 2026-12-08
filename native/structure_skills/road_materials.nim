@@ -29,6 +29,15 @@ type
     needed*: bool
     middle*: Option[SavedRoadTile]
 
+  RoadTileObservation* = object
+    surface*, floor*, body*, head*: string
+
+  RoadTileAction* = enum keepRoadTile, recessRoadSlab, flattenRoadPath, layRoadPlanks, blockedRoadTile
+
+  RoadTileWork* = object
+    action*: RoadTileAction
+    reason*: string
+
   RoadTimber* = object
     planks*, ingredient*, field*, logField*: string
 
@@ -229,6 +238,20 @@ proc roadMaterialApproach*(tiles: openArray[RoadMaterialTile]; route: openArray[
       result.needed = true
       if route.len > 0: result.middle = some(route[(route.len - 1) div 2])
       return
+
+proc roadTileWork*(material: string, observed: RoadTileObservation): RoadTileWork =
+  ## Choose the original surface action after a successful site scan.
+  if material.endsWith("_slab"): return RoadTileWork(action: recessRoadSlab)
+  if material == observed.surface: return RoadTileWork(action: keepRoadTile)
+  let headroom = observed.body.replaceableSite and observed.head.replaceableSite
+  if material == "dirt_path":
+    if observed.surface.pathSoil and headroom: return RoadTileWork(action: flattenRoadPath)
+    return RoadTileWork(action: blockedRoadTile, reason: "path soil or headroom has changed")
+  if material.endsWith("_planks"):
+    if observed.surface.replaceableSite and observed.floor.naturalFloor and headroom:
+      return RoadTileWork(action: layRoadPlanks)
+    return RoadTileWork(action: blockedRoadTile, reason: "road ground or headroom has changed")
+  RoadTileWork(action: blockedRoadTile, reason: "road support has changed")
 
 proc roadSlabWork*(material: string, shortfall: int): Option[RoadSlabWork] =
   ## Plan only the slabs left after ordinary withdrawal, using this road's retained timber receipts.
