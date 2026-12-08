@@ -1,8 +1,9 @@
 ## Check the physical stacks and confirmed transfers of an owned smelting batch.
 
 import
-  std/[options, strformat],
+  std/[options, strformat, tables],
   ../crafting_skills,
+  ../crafting_skills/stations,
   ../observations/queries
 
 type
@@ -18,6 +19,10 @@ type
   FieldFurnaceRead* = object
     fuelIndex*: Option[int]
     problem*: string
+
+  FieldFurnaceReceipt* = object
+    finished*: int
+    reserves*: Table[string, int]
 
   FurnaceTransfer* = object
     operation*, item*, direction*: string
@@ -95,6 +100,21 @@ proc heldWorkshopStock*(batch: FurnaceBatch, item: string): int =
   if item == batch.input: result = max(result, batch.inputRemaining)
   if item == batch.fuel: result = max(result, batch.fuelRemaining)
   if item == batch.output: result = max(result, batch.collected)
+
+proc fieldFurnaceReady*(site, installed, previous: Option[BlockPosition]; floor, observedFloor: Option[string];
+    blockName: string; slots: Option[int]; burnTicks: int): bool =
+  ## Start only at the installed dry station with a verified empty inventory.
+  site.isSome and installed == site and floor.isSome and observedFloor == floor and
+    blockName == "furnace" and slots == some(0) and (burnTicks <= 0 or previous == site)
+
+proc fieldFurnaceReceipt*(batch: FurnaceBatch; owner, request: Option[int]; batchSite, site: Option[BlockPosition];
+    item: string; prior: Table[string, int]): Option[FieldFurnaceReceipt] =
+  ## Release only the output actually collected from the request's retained furnace.
+  if owner.isNone or owner != request or site.isNone or batchSite != site or item == "" or
+      batch.output != item or batch.remaining != 0 or batch.collected <= 0:
+    return
+  some(FieldFurnaceReceipt(finished: batch.collected,
+    reserves: stationReserves(prior, {item: batch.collected}.toTable)))
 
 proc readFieldFurnace*(batch: FurnaceBatch, stacks: openArray[FurnaceStack]): FieldFurnaceRead =
   ## A keyed furnace may contain only the expected ordinary input, fuel and output.

@@ -3,7 +3,9 @@
 import
   std/[options, tables],
   ../[lua53, lua_fields],
+  ../crafting_skills/lua_wire,
   ../observations/queries,
+  ../storage_skills/physical_chests,
   ./[batch, heat, player_batch, supplies, workshop]
 
 proc furnaceBatch(L: PState, index: cint): FurnaceBatch =
@@ -176,6 +178,51 @@ proc luaReadFieldFurnace(L: PState): cint {.cdecl.} =
   L.pushRecord(readFieldFurnace(L.furnaceBatch(1), L.furnaceStacks(2)))
   1
 
+proc furnacePosition(L: PState, index: cint, field: cstring): Option[BlockPosition] =
+  ## Read a recorded physical furnace or the station's chosen cell.
+  if L.kind(index) != TTABLE: return
+  discard L.getfield(index, field)
+  result = L.observedPosition(-1)
+  L.pop()
+
+proc luaFieldFurnaceReady(L: PState): cint {.cdecl.} =
+  ## Match the recorded location and floor to this exact live furnace observation.
+  var slots: Option[int]
+  if L.kind(5) == TTABLE:
+    if L.getfield(5, "items") == TTABLE: slots = some(L.rawLen(-1).int)
+    L.pop()
+  let
+    floor = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+    blockName = if L.kind(5) == TTABLE: L.textField(5, "block") else: ""
+    burn = if L.kind(5) == TTABLE: L.intField(5, "burnTicks").get(0) else: 0
+  L.pushbool(fieldFurnaceReady(L.furnacePosition(1, "cell"), L.observedPosition(2),
+    L.furnacePosition(3, "cell"), L.optionalTextField(1, "floor"), floor, blockName, slots, burn))
+  1
+
+proc luaCommitFieldFurnaceReceipt(L: PState): cint {.cdecl.} =
+  ## Stage confirmed reserves in the original request before the caller clears the batch.
+  if L.kind(3) != TTABLE:
+    L.pushbool(false)
+    return 1
+  discard L.getfield(2, "prior")
+  let prior = L.itemCounts(L.gettop())
+  L.pop()
+  let request = if L.kind(4) == TNUMBER: some(L.toInt(4).int) else: none(int)
+  let release = fieldFurnaceReceipt(L.furnaceBatch(3), L.intField(3, "owner"), request,
+    L.furnacePosition(3, "furnace"), L.furnacePosition(2, "furnace"), L.textField(2, "item"), prior)
+  if release.isSome:
+    let receipt = release.get()
+    L.pushRecord(receipt.reserves)
+    L.setfield(1, "ingredientReserve")
+    discard L.getfield(2, "station")
+    L.setfield(1, "fieldFurnace")
+    L.pushnil()
+    L.setfield(1, "preparationBlocker")
+    L.pushinteger(receipt.finished)
+    L.setfield(2, "finished")
+  L.pushbool(release.isSome)
+  1
+
 proc epochField(L: PState, index: cint; key: cstring): Option[int64] =
   if L.getfield(index, key) == TNUMBER: result = some(L.toNumber(-1).int64)
   L.pop()
@@ -268,6 +315,8 @@ proc registerFurnaceBatch*(L: PState) =
   L.register("nativeHeldSmeltingStock", luaHeldSmeltingStock)
   L.register("nativeWorkshopHeldStock", luaWorkshopHeldStock)
   L.register("nativeReadFieldFurnace", luaReadFieldFurnace)
+  L.register("nativeFieldFurnaceReady", luaFieldFurnaceReady)
+  L.register("nativeCommitFieldFurnaceReceipt", luaCommitFieldFurnaceReceipt)
   L.register("nativeConfirmFurnaceTransfer", luaConfirmFurnaceTransfer)
   L.register("nativeConfirmCharcoalTransfer", luaConfirmCharcoalTransfer)
   L.register("nativePlayerFurnaceStep", luaPlayerFurnaceStep)

@@ -2996,13 +2996,13 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
     output.preparationBlocker=why;save()
     return false,why
   end
+  local batch=storage.metalBatch(key)
+  if batch and batch.owner~=request.id then return fail('the retained field batch belongs to another request') end
   if work.finished then
     storage.saveMetalBatch(key,nil)
     output.metalPreparation=nil;save()
     return true
   end
-  local batch=storage.metalBatch(key)
-  if batch and batch.owner~=request.id then return fail('the retained field batch belongs to another request') end
   if not batch then
     local why
     local station=work.station
@@ -3088,8 +3088,7 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
       if not ok then return fail(why) end
     end
     local seen=inspectBlock(c.x,c.y,c.z)
-    if fieldStationGround(c,'furnace')~=station.floor or not seen or not seen.items or #seen.items>0 or
-        ((seen.burnTicks or 0)>0 and not output.fieldFurnace) then
+    if not nativeFieldFurnaceReady(station,work.furnace,output.fieldFurnace,fieldStationGround(c,'furnace'),seen) then
       return fail('the retained field furnace is unavailable or already in use')
     end
     recipe,why=storage.fieldMetalRecipe(work.item,work.count,{},key)
@@ -3100,13 +3099,12 @@ function goalSkills.fieldMetalInputs(request,output,supplies,persist,declined)
   local ok,why=smeltSuppliedMetals(work.item,nil,work.count,key)
   if not ok then return fail(why) end
   batch=storage.metalBatch(key)
-  if not batch or batch.collected<=0 or batch.remaining~=0 then return fail('field furnace output is not confirmed') end
-  output.ingredientReserve=nativeStationReserves(work.prior,{[batch.output]=batch.collected})
-  output.fieldFurnace=work.station
-  output.preparationBlocker=nil
+  if not nativeCommitFieldFurnaceReceipt(output,work,batch,request.id) then
+    return fail('field furnace output is not confirmed')
+  end
   -- Record the released batch before removing the transfer state. Re-entry
   -- can repeat this assignment without granting another batch of ingots.
-  work.finished=batch.collected;save()
+  save()
   storage.saveMetalBatch(key,nil)
   output.metalPreparation=nil;save()
   return true
