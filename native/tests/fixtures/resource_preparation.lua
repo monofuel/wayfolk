@@ -547,6 +547,35 @@ do
 end
 
 do
+  local stand={x=10.5,y=64,z=10.5,grounded=true}
+  local dig={attempted={},heading={1,0},steps=1,opened={{block='dirt'}}}
+  local candidates=nativeProspectCandidates(stand,dig.heading,dig.attempted)
+  local east,south=candidates[1],candidates[2]
+  local station={position={x=12,y=62,z=10}}
+  assert(nativeAccessBesideStation(east.support,{furnace=station}))
+  assert(not nativeAccessBesideStation(south.support,{furnace=station}))
+  nativeRecordAccessCandidate(dig,east,nil)
+  assert(dig.attempted[east.key] and dig.cells==nil and dig.heading[1]==1)
+  assert(nativeProspectCandidates(stand,dig.heading,dig.attempted)[1].key==south.key)
+
+  local dryStone={block='stone',fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+  local dryAir={block='cave_air',fluidAdjacent=false,fallingAbove=false,neighborsStable=true}
+  local lower=south.cells[3]
+  local request={returnTo={x=lower.x+.5,y=lower.y+1,z=lower.z+.5}}
+  assert(not nativeAccessSupport(nil) and not nativeAccessSupport(dryAir) and nativeAccessSupport(dryStone))
+  assert(not nativeAccessClearance({},lower,nil) and not nativeAccessClearance({},lower,{block='air'}))
+  assert(nativeAccessClearance({},lower,dryStone) and not nativeAccessClearance(request,lower,dryStone))
+  assert(nativeAccessClearance(request,lower,dryAir))
+  assert(not nativeAccessClearance({reservedBlocks={[south.key]=true}},lower,dryAir))
+  dryStone.fluidAdjacent=true
+  assert(not nativeAccessSupport(dryStone) and not nativeAccessClearance({},lower,dryStone))
+  nativeRecordAccessCandidate(dig,south,stand)
+  assert(dig.cells==south.cells and dig.stand==stand and dig.destination==south.destination
+    and dig.index==1 and dig.heading[2]==1 and dig.steps==1 and dig.opened[1].block=='dirt'
+    and dig.attempted[east.key] and not dig.attempted[south.key])
+end
+
+do
   local point={x=2,y=64,z=3,key='2,64,3',block='stone'}
   local prospect={attempted={},opened={'1,64,3'},work=0,unrelated='retained'}
   assert(nativeAccessCutState(point,nil)=='accessCutUnobserved')

@@ -2424,32 +2424,20 @@ function goalSkills.prospectLeg(request,search,persist,prepare,move)
       local x,z=foot.x,foot.z
       local safe=goalSkills.searchInside(request.origin,destination) and
         (not search.mineDomain or mining.inDomain(search.mineDomain,destination.x,destination.y,destination.z)) and
-        not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z})
-      for _,station in pairs(request.stations or {}) do
-        local p=station.position
-        if p and math.abs(p.x-x)<=1 and math.abs(p.z-z)<=1 then safe=false end
-      end
-      if safe then
-        local support=inspectBlock(foot.x,foot.y,foot.z)
-        safe=accessBlock(support) and not mining.hazard(support)
-      end
+        not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) and
+        not nativeAccessBesideStation(foot,request.stations) and
+        nativeAccessSupport(inspectBlock(x,foot.y,z))
       if safe then
         for _,cell in ipairs(candidate.cells) do
-          local y=cell.y
-          local view=inspectBlock(x,y,z)
-          if (request.reservedBlocks or {})[x..','..y..','..z] or not view or
-              (not airBlock(view) and not accessBlock(view)) or mining.hazard(view) or
-              not airBlock(view) and goalSkills.routeSupport(request,x,y,z) then
+          if not nativeAccessClearance(request,cell,inspectBlock(cell.x,cell.y,cell.z)) then
             safe=false
             break
           end
         end
       end
-      if safe then
-        dig.cells,dig.index,dig.destination,dig.stand,dig.heading=candidate.cells,1,destination,goalPoint(),candidate.heading
-        persist(request);break
-      end
-      dig.attempted[candidate.key]=true;persist(request)
+      nativeRecordAccessCandidate(dig,candidate,safe and goalPoint() or nil)
+      persist(request)
+      if safe then break end
     end
     if not dig.cells then return false,'no dry stable unprotected adjacent staircase fits the bounded search' end
   end

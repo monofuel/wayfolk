@@ -182,6 +182,11 @@ public final class AccessWearTests {
                 h.assertTrue(result.contains("no dry stable"), "the wet approach was not refused: " + result);
                 h.assertBlockPresent(Blocks.WATER, water);
                 h.assertBlockPresent(Blocks.STONE, face);
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local dig=memory.get('access_search').dig
+                    return not dig.cells and dig.heading[1]==1 and dig.attempted['%d,%d,%d']==true
+                    """.formatted(stand.getX(),stand.getY()-1,stand.getZ()+1))),
+                    "the wet candidate must be remembered without installing a new heading or planned cells");
                 h.assertTrue(pack.getItem(0).getDamageValue()==0 && ItemStack.matches(pack.getItem(1),worn)
                     && WayfolkTests.count(name,Items.COBBLESTONE)==0, "the wet approach changed tool or inventory");
                 WayfolkTests.despawn(h,name);
@@ -223,6 +228,12 @@ public final class AccessWearTests {
                 if (alternateHeading) {
                     String scans = WayfolkTests.lua(name, "return memory.get('failed_heading_surveys') or 0");
                     h.assertTrue(scans.equals("0"), "the retained failed heading was surveyed again: " + scans);
+                    h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                        local dig=memory.get('access_search').dig
+                        return dig.heading[1]==0 and dig.heading[2]==1 and dig.destination.z==%d+.5
+                          and dig.attempted['%d,%d,%d']==true
+                        """.formatted(stand.getZ()+1,stand.getX()+1,stand.getY()-1,stand.getZ()))),
+                        "the south candidate or the earlier refused east heading was lost across reload");
                 }
             }
             WayfolkTests.despawn(h,name);

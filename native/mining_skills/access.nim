@@ -3,7 +3,8 @@
 import
   std/[math, options, sets],
   ../terrain_skills,
-  ../navigation/passage_search
+  ../navigation/passage_search,
+  ./observed_block
 
 type
   ProspectHeading* = array[2, int]
@@ -13,6 +14,9 @@ type
 
   AccessCutState* = enum
     accessCutUnobserved, accessCutIntact, accessCutChanged, accessCutOpen
+
+  AccessClearance* = enum
+    accessObstructed, accessAir, accessNaturalBlock
 
   AccessPosition* = object
     x*, y*, z*: int
@@ -45,6 +49,19 @@ proc accessFaceKind*(blockName: string, ore: bool): AccessFaceKind =
   elif blockName in AccessStone: stoneAccess
   elif blockName in AccessSoil: soilAccess
   else: blockedAccess
+
+proc besideAccessSupport*(support: AccessPosition, stationX, stationZ: float): bool =
+  ## Stations keep their existing horizontal margin above and below the cut.
+  abs(stationX - support.x.float) <= 1 and abs(stationZ - support.z.float) <= 1
+
+proc accessClearance*(view: BreakObservation, ore: bool): AccessClearance =
+  ## Missing block or hazard observations never establish safe clearance.
+  if view.breakHazard() != "": return accessObstructed
+  case accessFaceKind(view.blockName, ore)
+  of openAccess: accessAir
+  # The actor still handles ore as a discovery, never as an access cut.
+  of stoneAccess, soilAccess, oreAccess: accessNaturalBlock
+  else: accessObstructed
 
 proc accessCutState*(original, observed: string): AccessCutState =
   ## Distinguish a successfully opened access face from a missing read or a changed solid block.

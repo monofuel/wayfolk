@@ -3,7 +3,7 @@
 import
   std/[options, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
-  ../navigation/[passage_search, resource_search],
+  ../navigation/[passage_search, recorded_route_lua, resource_search],
   ../terrain_skills/lua_box,
   ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds]
 
@@ -209,6 +209,63 @@ proc luaProspectCandidates(L: PState): cint {.cdecl.} =
   L.pushRecord(prospectCandidates(L.feetAt(1), preferred, attempted))
   1
 
+proc luaAccessBesideStation(L: PState): cint {.cdecl.} =
+  ## Read the actual retained field station locations for this request.
+  let (x, y, z) = L.cellAt(1)
+  let support = AccessPosition(x: x, y: y, z: z)
+  if L.kind(2) == TTABLE:
+    L.pushnil()
+    while L.next(2) != 0:
+      if L.getfield(-1, "position") == TTABLE:
+        let position = L.absIndex(-1)
+        if support.besideAccessSupport(L.numberField(position, "x"), L.numberField(position, "z")):
+          L.pushbool(true)
+          return 1
+      L.pop(2)
+  L.pushbool(false)
+  1
+
+proc observedAccessClearance(L: PState, view: cint): AccessClearance =
+  ## Use the host's actual face and hazard observations.
+  L.readBreakObservation(view).accessClearance(L.kind(view) == TTABLE and L.boolField(view, "ore"))
+
+proc luaAccessSupport(L: PState): cint {.cdecl.} =
+  ## Require a dry and stable natural block beneath the planned stair.
+  L.pushbool(L.observedAccessClearance(1) == accessNaturalBlock)
+  1
+
+proc luaAccessClearance(L: PState): cint {.cdecl.} =
+  ## Screen body cells against the same retained support map used for return travel.
+  let cell = L.cellAt(2)
+  let clearance = L.observedAccessClearance(3)
+  var reserved = false
+  if L.getfield(1, "reservedBlocks") == TTABLE:
+    discard L.getfield(-1, passageKey(cell).cstring)
+    reserved = L.toBool(-1)
+    L.pop()
+  L.pop()
+  let (x, y, z) = cell
+  L.pushbool(not reserved and clearance != accessObstructed and
+    (clearance == accessAir or not L.routeSupport(1, x, y, z)))
+  1
+
+proc luaRecordAccessCandidate(L: PState): cint {.cdecl.} =
+  ## Update the existing save fields after each candidate's observation.
+  if L.kind(3) == TTABLE:
+    for field in ["cells", "destination", "heading"]:
+      discard L.getfield(2, field.cstring)
+      L.setfield(1, field.cstring)
+    L.pushinteger(1)
+    L.setfield(1, "index")
+    L.pushvalue(3)
+    L.setfield(1, "stand")
+  else:
+    if L.getfield(1, "attempted") != TTABLE:
+      raise newException(LuaError, "invalid saved access attempts")
+    L.pushbool(true)
+    L.setfield(-2, L.textField(2, "key").cstring)
+  0
+
 proc luaReachedAccessStep(L: PState): cint {.cdecl.} =
   ## Recognize a physically reached, settled step before choosing another cut.
   let reached = L.kind(1) == TTABLE and L.intField(1, "steps").get(0) > 0
@@ -302,6 +359,10 @@ proc registerMiningSkills*(L: PState) =
   L.register("nativeBeginProspectOpening", luaBeginProspectOpening)
   L.register("nativeFinishProspectOpening", luaFinishProspectOpening)
   L.register("nativeProspectCandidates", luaProspectCandidates)
+  L.register("nativeAccessBesideStation", luaAccessBesideStation)
+  L.register("nativeAccessSupport", luaAccessSupport)
+  L.register("nativeAccessClearance", luaAccessClearance)
+  L.register("nativeRecordAccessCandidate", luaRecordAccessCandidate)
   L.register("nativeReachedAccessStep", luaReachedAccessStep)
   L.register("nativeArchiveAccess", luaArchiveAccess)
   L.register("nativeFinishAccessStep", luaFinishAccessStep)

@@ -129,37 +129,33 @@ proc luaRecordedReturn(L: PState): cint {.cdecl.} =
       L.seti(-2, index + 1)
   1
 
-proc luaRouteSupport(L: PState): cint {.cdecl.} =
+proc routeSupport*(L: PState, request: cint, x, y, z: int): bool =
   ## Never cut an owned return endpoint while the travel graph is still being built.
-  let
-    x = L.toInt(2).int
-    y = L.toInt(3).int
-    z = L.toInt(4).int
-    key = $x & "," & $y & "," & $z
-  if L.getfield(1, "walkedSupports") == TTABLE:
+  let top = L.gettop()
+  defer: L.settop(top)
+  let key = $x & "," & $y & "," & $z
+  if L.getfield(request, "walkedSupports") == TTABLE:
     discard L.getfield(L.absIndex(-1), key.cstring)
     let found = L.toBool(-1)
     L.pop()
-    if found:
-      L.pushbool(true)
-      return 1
+    if found: return true
   L.pop()
-  discard L.getfield(1, "returnTo")
+  discard L.getfield(request, "returnTo")
   let retained = L.point(L.absIndex(-1))
   L.pop()
-  if retained.isSome and retained.get().supportsRoutePoint(x, y, z):
-    L.pushbool(true)
-    return 1
-  if L.getfield(1, "travel") == TTABLE and L.getfield(L.absIndex(-1), "nodes") == TTABLE:
+  if retained.isSome and retained.get().supportsRoutePoint(x, y, z): return true
+  if L.getfield(request, "travel") == TTABLE and L.getfield(L.absIndex(-1), "nodes") == TTABLE:
     let nodes = L.absIndex(-1)
     L.pushnil()
     while L.next(nodes) != 0:
       let candidate = L.point(L.absIndex(-1))
-      if candidate.isSome and candidate.get().supportsRoutePoint(x, y, z):
-        L.pushbool(true)
-        return 1
+      if candidate.isSome and candidate.get().supportsRoutePoint(x, y, z): return true
       L.pop()
-  L.pushbool(false)
+  false
+
+proc luaRouteSupport(L: PState): cint {.cdecl.} =
+  ## Expose the retained support check to actor workflows.
+  L.pushbool(L.routeSupport(1, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int))
   1
 
 proc registerRecordedRoutes*(L: PState) =
