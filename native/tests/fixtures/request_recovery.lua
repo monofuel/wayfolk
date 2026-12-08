@@ -24,9 +24,9 @@ do
   assert(original.retryClock==8600 and original.error=='the work stopped unexpectedly')
   assert(nativeCommitRequestFailure(original,false,101,nil)==nil and original.failures==1)
 
-  original.status='working'
   committed,notice=nativeCommitRequestFailure(original,false,1300,nil)
   assert(committed and notice==nil and original.failures==2 and original.retryAt==3700)
+  assert(nativeCommitRequestFailure(original,false,1301,nil)==nil and original.failures==2)
   original.status='working'
   nativeCommitRequestFailure(original,false,3700,{retryAt=3700.5})
   assert(original.failures==3 and original.retryAt==3700)

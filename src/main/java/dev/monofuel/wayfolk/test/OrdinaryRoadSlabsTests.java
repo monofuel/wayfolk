@@ -254,6 +254,15 @@ public final class OrdinaryRoadSlabsTests {
               return result,why
             end
             """.formatted(interruptedEdit.pendingKind);
+        if (interruptedEdit == InterruptedEdit.HALF_STEP_REPLACED) policy += """
+            local done=on_task_done
+            on_task_done=function(name,ok,result,payload)
+              if name=='request' and not ok and payload and payload.id==2 then
+                memory.set('fixture_road_failures',(memory.get('fixture_road_failures') or 0)+1)
+              end
+              return done(name,ok,result,payload)
+            end
+            """;
         if (interruptedEdit == InterruptedEdit.FLOOR_OPENING || interruptedEdit == InterruptedEdit.FLOOR_REPLACED) policy += """
             local actual=inspectBlock
             inspectBlock=function(x,y,z,...)
@@ -341,6 +350,7 @@ public final class OrdinaryRoadSlabsTests {
         int previous = ReloadCoordinator.generation();
         boolean[] reloaded = {false};
         boolean[] released = {false};
+        long[] roadRetryObserved = {-1};
         h.onEachTick(() -> {
             if (changedSurvey && !released[0]) {
                 if (!"true".equals(WayfolkTests.lua(name, "memory.get('fixture_survey_read')==true"))) return;
@@ -437,6 +447,14 @@ public final class OrdinaryRoadSlabsTests {
                       and pending and pending.kind=='complete road half-step' and pending.material=='oak_slab'
                       and job.id==memory.get('fixture_lost_road_edit')
                     """.formatted(owner.getUUID(), owner.getUUID()))), "the original request, reserve or uncertain pending edit changed");
+                h.assertTrue("true".equals(WayfolkTests.lua(name, """
+                    local r=memory.get('requests')[2]
+                    return r.failures==2 and r.retryAt-r.blockedAt==2400
+                      and memory.get('fixture_road_failures')==2
+                    """)), "the due recovery must retry once and record the next existing cooldown");
+                if (roadRetryObserved[0] < 0) roadRetryObserved[0] = h.getTick();
+                h.assertTrue(h.getTick() - roadRetryObserved[0] >= 30,
+                    "checking that recovery remains idle in the new cooldown");
                 server.getPlayerList().remove(owner);
                 WayfolkTests.despawn(h, name);
                 return;

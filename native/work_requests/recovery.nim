@@ -50,9 +50,10 @@ proc requestLabel*(work: RequestDescription): string =
   else: "the requested work"
 
 proc requestFailure*(status: string, prior: int, recovering: bool, now: int64,
-    transferRetry: Option[float64], work: RequestDescription): Option[RequestFailure] =
-  ## Return a retry only for work still active or parked with food in custody.
-  if not recovering and status notin ["working", "queued"]: return
+    retryDeadline, transferRetry: Option[float64], work: RequestDescription): Option[RequestFailure] =
+  ## Recovery can fail before a due blocked request returns to working.
+  let attemptedRetry = status == "blocked" and retryDeadline.isSome and retryDeadline.get() <= now.float64
+  if not recovering and not attemptedRetry and status notin ["working", "queued"]: return
   let
     failures = prior + 1
     retryAt = if transferRetry.get(now.float64) > now.float64: now

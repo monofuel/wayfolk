@@ -31,8 +31,10 @@ proc luaCommitRequestFailure(L: PState): cint {.cdecl.} =
   if L.kind(4) == TTABLE:
     if L.getfield(4, "retryAt") == TNUMBER: retry = some(L.toNumber(-1))
     L.pop()
+  let deadline = if L.getfield(1, "retryAt") == TNUMBER: some(L.toNumber(-1)) else: none(float64)
+  L.pop()
   let update = requestFailure(L.textField(1, "status"), L.intField(1, "failures").get(0),
-    L.toBool(2), L.toInt(3), retry, L.requestDescription(1))
+    L.toBool(2), L.toInt(3), deadline, retry, L.requestDescription(1))
   if update.isNone: return 0
   let
     outcome = update.get()
