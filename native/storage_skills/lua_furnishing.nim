@@ -113,6 +113,16 @@ proc luaFurnishPlacementLeft(L: PState): cint {.cdecl.} =
   L.pushRecord(left)
   1
 
+proc luaCapacityFurnishAvailable(L: PState): cint {.cdecl.} =
+  L.pushbool(capacityFurnishAvailable(L.receipt(1), L.toString(2)))
+  1
+
+proc luaCapacityFurnishReady(L: PState): cint {.cdecl.} =
+  let stock = FixtureStock(total: L.toInt(4).int, ordinary: L.toInt(5).int)
+  let target = L.intField(6, "chestTarget")
+  L.pushbool(capacityFurnishReady(L.receipt(1), L.receipt(2), L.toString(3), stock, target))
+  1
+
 proc registerFurnishing*(L: PState) =
   L.register("nativeFixtureStock", luaFixtureStock)
   L.register("nativeFurnishPlan", luaFurnishPlan)
@@ -121,3 +131,5 @@ proc registerFurnishing*(L: PState) =
   L.register("nativeFinishFurnishStock", luaFinishFurnishStock)
   L.register("nativeFurnishPlacementFloor", luaFurnishPlacementFloor)
   L.register("nativeFurnishPlacementLeft", luaFurnishPlacementLeft)
+  L.register("nativeCapacityFurnishAvailable", luaCapacityFurnishAvailable)
+  L.register("nativeCapacityFurnishReady", luaCapacityFurnishReady)

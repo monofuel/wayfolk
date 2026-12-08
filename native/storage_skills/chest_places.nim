@@ -3,7 +3,8 @@
 import
   std/[algorithm, math, options, sets, strutils, tables],
   ../[crafting_skills, placement_skills, terrain_skills],
-  ../structure_skills/survey
+  ../structure_skills/survey,
+  ./furnishing
 
 type
   ChestCell* = object
@@ -31,6 +32,15 @@ type
     candidates*: seq[ChestCandidate]
     missingTable*: bool
 
+  CapacityChestStand* = tuple[x, y, z: Option[int]]
+
+  CapacityChestPlan* = object
+    category*, building*, floor*, overflowFrom*, phase*: string
+    x*, y*, z*: Option[int]
+    raised*, labelsComplete*: bool
+    schema*, target*, beforeTotal*, beforeOrdinary*, attempts*: Option[int]
+    stand*: CapacityChestStand
+
 const Directions = [(1, 0), (0, 1), (-1, 0), (0, -1)]
 
 proc requestedChestDeficit*(requested, placed, initial, carried: int): int =
@@ -45,9 +55,50 @@ proc requestedChestPlacement*(blockName: string, empty: bool, slots, index: int,
   if resultState == wpConfirmed and (not empty or slots != expectedSlots): wpUnknown
   else: resultState
 
-proc capacityChestFloor*(target, total, ordinary: int): int =
+proc capacityChestFloor*(target, total, ordinary: int; reserved = 0; currentReserve = 0): int =
   ## The furnishing target includes custom stacks, which cannot cover ordinary holds.
-  max(0, target - 1 - (total - ordinary))
+  max(0, target - 1 - (total - ordinary)) + max(0, currentReserve - reserved)
+
+proc capacityChestKey*(plan: CapacityChestPlan): string =
+  ## Keep the saved furnishing batch key for this exact expansion cell.
+  if plan.x.isNone or plan.y.isNone or plan.z.isNone: return
+  "capacity " & plan.category & "@" & $plan.x.get() & "," & $plan.y.get() & "," & $plan.z.get()
+
+proc capacityChestReserve*(reserved, requested, workshop, balancing: int): int =
+  ## Exclude the expansion's own chest while keeping other outstanding work.
+  max([0, reserved - 1, requested, workshop, balancing])
+
+proc capacityChestCanPlace*(plan: CapacityChestPlan, stock: FixtureStock, reserved, currentReserve: int): string =
+  ## The same placement must still have both observed inventory counts.
+  if plan.beforeTotal != some(stock.total) or plan.beforeOrdinary != some(stock.ordinary):
+    return "the expansion chest inventory changed before placement"
+  if currentReserve > reserved:
+    return "another chest reservation changed"
+
+proc capacityChestStarted*(plan: var CapacityChestPlan, stand: CapacityChestStand, stock: FixtureStock): bool =
+  ## The action can only start with the original planned chest and fresh counts.
+  if plan.phase != "planned" or plan.target.isNone or stock.total < plan.target.get() or stock.ordinary < 1:
+    return false
+  plan.schema = some(1)
+  plan.phase = "placing"
+  plan.stand = stand
+  plan.beforeTotal = some(stock.total)
+  plan.beforeOrdinary = some(stock.ordinary)
+  true
+
+proc capacityChestSettled*(plan: var CapacityChestPlan, outcome: WorkstationPlacement): bool =
+  ## Confirm a chest or reopen an untouched plan without losing other fields.
+  case outcome
+  of wpConfirmed:
+    plan.phase = "placed"
+    plan.attempts = none(int)
+  of wpUnchanged:
+    plan.phase = "planned"
+  of wpUnknown:
+    return false
+  plan.beforeTotal = none(int)
+  plan.beforeOrdinary = none(int)
+  true
 
 proc capacityChestReceipt*(blockName: string, empty: bool, slots: int,
     beforeTotal, currentTotal: int64, beforeOrdinary: Option[int], currentOrdinary: int): WorkstationPlacement =

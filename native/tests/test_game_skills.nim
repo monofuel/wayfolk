@@ -744,6 +744,32 @@ do
   assert(nativeCapacityChestReceipt(placement,chest,true,2,2)=='wpUnknown')
   assert(nativeCapacityChestReceipt(placement,{block='snow'},false,3,2)=='wpUnchanged')
   assert(nativeCapacityChestReceipt({beforeChests=3},chest,true,2)=='wpConfirmed')
+  local expansion={category='food',building='home',x=2,y=65,z=4,phase='planned',chestTarget=3,
+    attempts=1,extension='preserve'}
+  local key=nativeCapacityChestKey(expansion)
+  assert(key=='capacity food@2,65,4' and nativeCapacityChestReserve(2,0,1,3)==3)
+  assert(not nativeStartCapacityChest(expansion,{x=3,y=65,z=4},3,0))
+  local batch=nativeFurnishPlan({},nil,key,'chest',1,2,3,0).receipt
+  local other=nativeFurnishPlan({},nil,key,'torch',1,2,3,0).receipt
+  assert(nativeCapacityFurnishAvailable(batch,key) and not nativeCapacityFurnishAvailable(other,key))
+  assert(nativeCapacityFurnishReady(batch,batch,key,3,2,expansion))
+  assert(not nativeCapacityFurnishReady(other,batch,key,3,2,expansion))
+  assert(nativeStartCapacityChest(expansion,{x=3,y=65,z=4},3,2))
+  assert(expansion.schema==1 and expansion.phase=='placing' and expansion.stand.x==3)
+  assert(nativeVerifyCapacityChest(expansion,3,2,1,1))
+  assert(not nativeVerifyCapacityChest(expansion,3,1,1,1) and not nativeVerifyCapacityChest(expansion,3,2,1,2))
+  assert(nativeCapacityChestFloor(3,3,2,1,2)==2)
+  local retained={}
+  for k,v in pairs(expansion) do retained[k]=v end
+  assert(nativeSameCapacityChestPlan(expansion,retained))
+  retained.x=4
+  assert(not nativeSameCapacityChestPlan(expansion,retained))
+  assert(not nativeSettleCapacityChest(expansion,'wpUnknown') and expansion.beforePlain==2)
+  assert(nativeSettleCapacityChest(expansion,'wpUnchanged') and expansion.attempts==1)
+  assert(expansion.phase=='planned' and not expansion.beforeChests)
+  assert(nativeStartCapacityChest(expansion,{x=3,y=65,z=4},3,2))
+  assert(nativeSettleCapacityChest(expansion,'wpConfirmed') and expansion.phase=='placed')
+  assert(not expansion.beforePlain and not expansion.attempts and expansion.extension=='preserve')
   local custody={{kind='place_chests',status='working',count=2,chestConsumed=1,
     chestBaseline=2,chestPlainBaseline=1}}
   local furnishing=nativeFurnishPlan(custody,nil,'room','chest',1,2,3,1)

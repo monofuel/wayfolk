@@ -922,7 +922,6 @@ local function adoptStorage(pending,view)
   end
   storage.queueLabel(pending.category,pending,"new storage needs a label")
   surveyBlocked(pending.category,nil)
-  pending.phase,pending.beforeChests,pending.beforePlain,pending.attempts="placed",nil,nil,nil
   memory.set("storage_expansion",pending)
 end
 
@@ -944,12 +943,13 @@ function storage.resolvePlacement()
     seen,why,ordinary,carried=storage.fixtureInventory()
     if not seen then return false,why end
   end
+  local current=memory.get("storage_expansion")
+  if not nativeSameCapacityChestPlan(current,pending) then return false,"the storage placement checkpoint changed" end
+  pending=current
   local receipt=nativeCapacityChestReceipt(pending,view,view.items and #view.items==0,carried,ordinary)
-  if receipt=="wpConfirmed" then
-    adoptStorage(pending,view)
-  elseif receipt=="wpUnchanged" then
-    pending.phase,pending.beforeChests,pending.beforePlain="planned",nil,nil
-    memory.set("storage_expansion",pending)
+  if nativeSettleCapacityChest(pending,receipt) then
+    if receipt=="wpConfirmed" then adoptStorage(pending,view)
+    else memory.set("storage_expansion",pending) end
   else
     holdUnresolvedStorage(pending,"storage placement at "..pending.x..","..pending.y..","..pending.z..
       " is ambiguous ("..tostring(view.block)..", "..carried.." chests carried, "..pending.beforeChests..
@@ -1108,6 +1108,9 @@ function storage.expand(category,replanned)
   if not site then return false,stand end
   local wanted,materialError=storage.capacityFixtures(pending)
   if not wanted then return false,materialError end
+  local current=memory.get("storage_expansion")
+  if not nativeSameCapacityChestPlan(current,pending) then return false,"the storage placement checkpoint changed" end
+  pending=current
   pending.chestTarget=wanted
   memory.set("storage_expansion",pending)
   if countItem("^chest$")<wanted then
@@ -1139,29 +1142,38 @@ function storage.expand(category,replanned)
   end
   if not site then return false,here end
   if here.x~=stand.x or here.z~=stand.z then return storageSiteAttempt(pending,"storage standing space changed") end
-  local slot,slotError,ordinary,total=storage.capacityFixtureSlot(pending)
+  local allocation=memory.get("furnish_stock")
+  local slot,slotError,ordinary,total=storage.capacityFixtureSlot(pending,allocation)
   if not slot then return false,slotError end
-  local floor=nativeCapacityChestFloor(pending.chestTarget,total,ordinary)
   local reserved=storage.capacityChestReserve()
-  pending.schema,pending.stand,pending.phase=1,stand,"placing"
-  pending.beforeChests,pending.beforePlain=total,ordinary
+  local key=storage.capacityFixtureKey(pending)
+  local function sameAllocation(plain,count)
+    return nativeCapacityFurnishReady(memory.get("furnish_stock"),allocation,key,count,plain,pending)
+  end
+  local function samePlan()
+    return nativeSameCapacityChestPlan(memory.get("storage_expansion"),pending)
+  end
+  if not samePlan() or not sameAllocation(ordinary,total) or not nativeStartCapacityChest(pending,stand,total,ordinary) then
+    return false,"the storage placement checkpoint changed"
+  end
   memory.set("storage_expansion",pending)
   jobs.intent({kind="storage expansion placement",x=pending.x,y=pending.y,z=pending.z})
   local function verify()
     local seen,why,plain,count=storage.fixtureInventory()
     if not seen then return false,why end
-    if plain~=ordinary or count~=total then return false,"the expansion chest inventory changed before placement" end
-    if storage.capacityChestReserve()>reserved then return false,"another chest reservation changed" end
-    return true
+    if not samePlan() or not sameAllocation(plain,count) then return false,"the storage placement checkpoint changed" end
+    return nativeVerifyCapacityChest(pending,count,plain,reserved,storage.capacityChestReserve())
   end
   local function held()
-    return floor+math.max(0,storage.capacityChestReserve()-reserved)
+    if not samePlan() or not sameAllocation(ordinary,total) then return nil,"the storage placement checkpoint changed" end
+    return nativeCapacityChestFloor(pending.chestTarget,total,ordinary,reserved,storage.capacityChestReserve())
   end
   local function refreshSlot()
-    return storage.capacityFixtureSlot(pending)
+    return storage.capacityFixtureSlot(pending,allocation)
   end
   local _,placementError=placeOrdinaryAt(site,pending.x,pending.y,pending.z,"chest",slot,held,
     {crouch=true,belowOnly=true,verify=verify,refreshSlot=refreshSlot})
+  if not samePlan() then return false,"the storage placement checkpoint changed" end
   resolved,reason=storage.resolvePlacement()
   if resolved then jobs.intent(nil) end
   if not resolved then return false,reason end

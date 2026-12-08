@@ -2296,11 +2296,9 @@ function storage.fixtureInventory(item)
 end
 
 function storage.capacityChestReserve()
-  local reserved=math.max(0,storage.reserved("chest")-1,
-    storage.requestedOutstanding("chest",true),storage.workshopReserved("chest"))
   local balance=memory.get("storage_balance")
-  if balance and balance.item=="chest" then reserved=math.max(reserved,balance.collected-balance.stored) end
-  return reserved
+  return nativeCapacityChestReserve(storage.reserved("chest"),storage.requestedOutstanding("chest",true),
+    storage.workshopReserved("chest"),balance and balance.item=="chest" and balance.collected-balance.stored)
 end
 
 -- Yielding: reuse ordinary finished fixtures from the actual loaded chests
@@ -2396,7 +2394,7 @@ function tools.plainSlot(seen,item,usable)
 end
 
 function storage.capacityFixtureKey(pending)
-  return "capacity "..pending.category.."@"..pending.x..","..pending.y..","..pending.z
+  return nativeCapacityChestKey(pending)
 end
 
 -- Use the existing ordinary fixture allocation and receipt floors before
@@ -2404,18 +2402,19 @@ end
 function storage.capacityFixtures(pending)
   local key=storage.capacityFixtureKey(pending)
   local held=memory.get("furnish_stock")
-  if held and held.key~=key and (held.left or 0)>0 then return nil,"earlier building work still owns its chest supplies" end
+  if not nativeCapacityFurnishAvailable(held,key) then return nil,"earlier building work still owns its chest supplies" end
   local need={chest=1}
   local ok,why=storage.fixtures(need,key,"chest",true)
   if not ok then return nil,why end
   return need.chest
 end
 
-function storage.capacityFixtureSlot(pending)
+function storage.capacityFixtureSlot(pending,expected)
+  expected=expected or memory.get("furnish_stock")
   local seen,why,plain,total=storage.fixtureInventory()
   if not seen then return nil,why end
   local held=memory.get("furnish_stock")
-  if not held or held.key~=storage.capacityFixtureKey(pending) or total<(pending.chestTarget or math.huge) then
+  if not nativeCapacityFurnishReady(held,expected,storage.capacityFixtureKey(pending),total,plain,pending) then
     return nil,"need an ordinary unreserved chest for the additional storage"
   end
   local slot,reason=tools.plainSlot(seen,"chest")
@@ -2424,7 +2423,7 @@ end
 
 function storage.finishCapacityFixture(pending)
   local held=memory.get("furnish_stock")
-  if held and held.key==storage.capacityFixtureKey(pending) then memory.set("furnish_stock",nil) end
+  if nativeFinishFurnishStock(held,storage.capacityFixtureKey(pending),"chest") then memory.set("furnish_stock",nil) end
 end
 
 -- Yielding: places an ordinary fixture from its exact carried slot.

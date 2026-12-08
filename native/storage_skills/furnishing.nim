@@ -82,6 +82,16 @@ proc finishFurnishStock*(current: Option[FurnishStock], key, item: string): bool
   ## A zero-demand observation can release only the same fixture batch.
   current.isSome and current.get().key == key and current.get().item == item
 
+proc capacityFurnishAvailable*(current: Option[FurnishStock], key: string): bool =
+  ## An unfinished building's materials keep their original purpose.
+  current.isNone or current.get().left <= 0 or finishFurnishStock(current, key, "chest")
+
+proc capacityFurnishReady*(current, expected: Option[FurnishStock], key: string, stock: FixtureStock,
+    target: Option[int]): bool =
+  ## Require the same owned ordinary chest allocation before choosing a slot.
+  current == expected and finishFurnishStock(current, key, "chest") and current.get().left > 0 and
+    target.isSome and stock.total >= target.get() and stock.ordinary > 0
+
 proc furnishPlacementFloor*(current, expected: Option[FurnishStock]; key, item: string;
     reserved: int): Option[int] =
   ## Keep the original reservation through approach, aim and slot retries.
