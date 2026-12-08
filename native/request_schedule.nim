@@ -13,6 +13,26 @@ type
     retryAt*: float64
     blockedAt*, retryClock*, retryClockTick*: Option[float64]
 
+  MiningAttemptProgress* = object
+    blocks*, opened*: int
+
+  MiningRetry* = object
+    opened*, noProgress*, delay*: int
+
+const
+  ProductiveMineRetryTicks = 600
+  IdleMineRetryTicks = 6000
+  MaxMineRetryDoublings = 3
+
+proc miningRetry*(started, observed: MiningAttemptProgress, noProgress: int): MiningRetry =
+  ## Retry sooner only for newly confirmed ore blocks or newly opened access faces.
+  result.opened = max(0, observed.opened - started.opened)
+  if observed.blocks > started.blocks or result.opened > 0:
+    result.delay = ProductiveMineRetryTicks
+  else:
+    result.noProgress = max(0, noProgress) + (if noProgress < int.high: 1 else: 0)
+    result.delay = IdleMineRetryTicks shl min(MaxMineRetryDoublings, result.noProgress - 1)
+
 proc restoreRetry*(saved: RetryCheckpoint, tick: float64, wallTime: Option[float64]): RetryCheckpoint =
   ## Rebind uptime ticks while retaining the original observed wall deadline.
   result = saved

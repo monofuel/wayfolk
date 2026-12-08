@@ -120,6 +120,8 @@ public final class ResourceCutReceiptTests {
                 if %s then
                   return r.status=='blocked' and r.active and not r.active.broken and r.active.toolSlot==0
                     and r.minedBlocks==0 and not r.yield.raw_iron and r.error:find('changed before',1,true)~=nil
+                    and r.noProgress==1 and r.retryAt-r.blockedAt==6000
+                    and r.retryClockTick==r.retryAt and r.retryClock>wallClock()
                 end
                 return r.status=='done' and not r.active and r.minedBlocks==1 and r.stored.raw_iron==1
                 """.formatted(actor,actor,replace));

@@ -1113,14 +1113,9 @@ end
 
 local function finishMineRequest(request,outcome,detail,started)
   request=loadRequest(request.id)
-  local opened=math.max(0,#(request.prospect and request.prospect.opened or {})-started.opened)
-  local progressed=(request.minedBlocks or 0)>started.blocks or opened>0
+  local opened,destination=nativeFinishMiningWork(request,outcome=="done",detail and detail.reason,started,tick)
   local stored=minedSummary(request.stored or {})
   if outcome=="done" then
-    request.status,request.error,request.noProgress="done",nil,0
-    request.retryAt,request.blockedAt,request.notice,request.explore=nil,nil,nil,nil
-    request.prospect=nil
-    local destination=request.destinations and (request.destinations[request.item] or request.destinations[sortedKeys(request.destinations)[1]])
     local where=destination and (" in "..nativeStorageAddress(destination,request.requestedDestination)) or ""
     local notice="I mined "..(request.minedBlocks or 0).." "..oreLabel(request).." block"..((request.minedBlocks or 0)==1 and "" or "s")..
       " at "..minePlace(request).." and stored "..(stored~="" and stored or "no collected drops")..where.."."
@@ -1128,9 +1123,6 @@ local function finishMineRequest(request,outcome,detail,started)
     saveRequest(request)
     return true
   end
-  request.noProgress=progressed and 0 or (request.noProgress or 0)+1
-  request.status,request.error,request.blockedAt="blocked",detail.reason,tick
-  request.retryAt=tick+(progressed and 600 or 6000*math.min(8,2^(request.noProgress-1)))
   local sofar=(request.minedBlocks or 0)>0 and ("So far I've mined "..request.minedBlocks.." "..oreLabel(request)..
     " block"..(request.minedBlocks==1 and "" or "s")..(stored~="" and (" and stored "..stored) or "")..". ") or ""
   if opened>0 then sofar="I verified "..opened.." newly opened mine access face"..(opened==1 and "" or "s")..". "..sofar end
@@ -1512,12 +1504,7 @@ local function mineRequestJob(request)
   -- The same owned checkpoint retains its starting counts across reload;
   -- a genuinely new job takes a fresh baseline, never crediting old openings.
   local job=memory.get("__job")
-  local startProgress=goalSkills.requestId(job)==request.id and
-    type(job.plan)=="table" and job.plan.mining==request.id and job.plan.mineStart
-  if type(startProgress)~="table" or type(startProgress.blocks)~="number" or not math.tointeger(startProgress.blocks) or
-      startProgress.blocks<0 or type(startProgress.opened)~="number" or not math.tointeger(startProgress.opened) or startProgress.opened<0 then
-    startProgress={blocks=request.minedBlocks or 0,opened=#(request.prospect and request.prospect.opened or {})}
-  end
+  local startProgress=nativeMiningAttemptStart(request,job and job.plan,goalSkills.requestId(job))
   jobs.plan({quarry=true,mining=request.id,mineStart=startProgress})
   local resolved,reason=jobs.resolveTransfer()
   request=loadRequest(request.id)

@@ -106,6 +106,8 @@ public class MiningDeliveryCustodyTests {
             h.assertTrue(restored[0] && "true".equals(WayfolkTests.lua(name,"""
                 local r=memory.get('requests')[1]
                 return r.stored.raw_iron==2 and r.error:find('room',1,true)~=nil and r.retryAt>tick
+                  and r.noProgress==0 and r.retryAt-r.blockedAt==600
+                  and r.retryClockTick==r.retryAt and r.retryClock>wallClock()
                 """)),"the full named chest did not leave the genuine remainder and retry");
             h.assertTrue(WayfolkTests.stored(h,chosen,Items.RAW_IRON)==64 && WayfolkTests.stored(h,alternate,Items.RAW_IRON)==0
                 && WayfolkTests.count(name,Items.RAW_IRON)==6,"the full chest changed the remaining, old or alternate stock");

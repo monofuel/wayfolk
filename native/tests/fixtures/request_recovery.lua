@@ -117,6 +117,41 @@ do
 end
 
 do
+  local route,cut={visited={{x=5,y=60,z=6}}},{x=9,y=58,z=7,block='iron_ore'}
+  local mine={id=18,item='raw_iron',status='working',minedBlocks=3,noProgress=4,explore=route,active=cut,
+    prospect={opened={'one','two'}},stored={raw_iron=2},
+    destinations={raw_copper={x=2,y=64,z=2},raw_iron={x=8,y=64,z=2},coal={x=4,y=64,z=2}}}
+  local plan={mining=18,mineStart={blocks=3,opened=1}}
+  local started=nativeMiningAttemptStart(mine,plan,18)
+  assert(started.blocks==3 and started.opened==1)
+  assert(nativeMiningAttemptStart(mine,plan,19).opened==2)
+  assert(nativeMiningAttemptStart(mine,{mining=18,mineStart={blocks=1.5,opened=1}},18).blocks==3)
+  local opened,destination=nativeFinishMiningWork(mine,false,'no room',nil,40000000)
+  assert(opened==0 and destination==nil and mine.noProgress==5 and mine.retryAt==40048000)
+  opened=nativeFinishMiningWork(mine,false,'the chest is full',started,40000000)
+  assert(opened==1 and mine.noProgress==0 and mine.status=='blocked' and mine.retryAt==40000600
+    and mine.blockedAt==40000000 and mine.active==cut and mine.explore==route and mine.stored.raw_iron==2)
+  started=nativeMiningAttemptStart(mine,nil,nil)
+  for index,delay in ipairs({6000,12000,24000,48000,48000}) do
+    opened=nativeFinishMiningWork(mine,false,'the chest is full',started,1000)
+    assert(opened==0 and mine.retryAt==1000+delay and mine.noProgress==index and mine.active==cut)
+  end
+  local old={id=18,status='blocked',retryAt=mine.retryAt,retryClockTick=mine.retryAt,retryClock=1700000120.5}
+  nativeCommitAcceptedRequest({old},mine,1000,1700000000,0,false)
+  assert(mine.retryClock==1700000120.5 and mine.retryClockTick==mine.retryAt)
+  mine.active=nil
+  mine.minedBlocks=4
+  nativeFinishMiningWork(mine,false,'the chest is full',started,1100)
+  assert(mine.noProgress==0 and mine.retryAt==1700)
+  opened,destination=nativeFinishMiningWork(mine,true,nil,started,1200)
+  assert(destination.x==8 and mine.status=='done' and mine.error==nil and mine.noProgress==0
+    and mine.retryAt==nil and mine.blockedAt==nil and mine.notice==nil and not mine.explore and not mine.prospect)
+  mine.destinations.raw_iron=nil
+  opened,destination=nativeFinishMiningWork(mine,true,nil,started,1200)
+  assert(destination.x==4 and mine.stored.raw_iron==2)
+end
+
+do
   local site={x=64.5,y=70,z=82.5}
   local r={kind='storage_building',id=19,actor='owner',recipient='owner',
     target=site,material='cobblestone',status='working',retryClock=1700000030}

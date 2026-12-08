@@ -1,7 +1,7 @@
 ## Adapt accepted-request table references without rewriting domain receipts.
 
 import
-  std/options,
+  std/[math, options],
   ../[lua53, lua_fields, lua_values, request_schedule, work_requests],
   ./[execution, journal]
 
@@ -178,7 +178,8 @@ proc luaRequestedBuildingWork(L: PState): cint {.cdecl.} =
     L.textField(1, "phase"), L.intField(1, "id").get(0), strict))
   1
 
-proc buildingEndpoint(L: PState, index: cint): Option[RequestTarget] =
+proc requestEndpoint(L: PState, index: cint): Option[RequestTarget] =
+  ## Read a recorded endpoint without replacing absent coordinates with zero.
   if L.kind(index) != TTABLE: return
   let
     x = L.optionalNumberField(index, "x")
@@ -188,11 +189,100 @@ proc buildingEndpoint(L: PState, index: cint): Option[RequestTarget] =
     result = some(RequestTarget(x: RequestCoordinate(x.get()), y: RequestCoordinate(y.get()),
       z: RequestCoordinate(z.get())))
 
+proc miningCount(L: PState, index: cint, field: cstring): Option[int] =
+  ## Accept only an exact retained count, independent of the coordinate range.
+  discard L.getfield(index, field)
+  defer: L.pop()
+  try:
+    let value = L.numberAt(-1)
+    if value.isSome:
+      let amount = value.get()
+      if amount >= 0 and amount < int.high.float64 and floor(amount) == amount:
+        result = some(amount.int)
+  except LuaError:
+    discard
+
+proc observedMiningProgress(L: PState, request: cint): MiningAttemptProgress =
+  ## Observe confirmed mined blocks and previously opened faces in the request.
+  let blocks = L.miningCount(request, "minedBlocks").get(0)
+  var opened = 0
+  if L.getfield(request, "prospect") == TTABLE:
+    if L.getfield(-1, "opened") == TTABLE: opened = L.rawLen(-1).int
+    L.pop()
+  L.pop()
+  MiningAttemptProgress(blocks: blocks, opened: opened)
+
+proc miningAttemptStart(L: PState, index: cint): Option[MiningAttemptProgress] =
+  ## Restore both counters together from the existing owned job plan.
+  if L.kind(index) != TTABLE: return
+  let (blocks, opened) = (L.miningCount(index, "blocks"), L.miningCount(index, "opened"))
+  if blocks.isSome and opened.isSome:
+    some(MiningAttemptProgress(blocks: blocks.get(), opened: opened.get()))
+  else:
+    none(MiningAttemptProgress)
+
+proc luaMiningAttemptStart(L: PState): cint {.cdecl.} =
+  ## Reuse a baseline only for the same live request and its own job checkpoint.
+  let id = L.optionalNumberField(1, "id")
+  var start: Option[MiningAttemptProgress]
+  if L.kind(2) == TTABLE and id.isSome and L.numberAt(3) == id and L.optionalNumberField(2, "mining") == id:
+    discard L.getfield(2, "mineStart")
+    start = L.miningAttemptStart(L.gettop())
+    L.pop()
+  L.pushRecord(start.get(L.observedMiningProgress(1)))
+  1
+
+proc miningDestination(L: PState, request: cint): Option[JobPose] =
+  ## Describe the requested item's confirmed chest, then the first recorded item by name.
+  var endpoint: Option[RequestTarget]
+  if L.getfield(request, "destinations") == TTABLE:
+    let destinations = L.gettop()
+    let item = L.textField(request, "item")
+    discard L.getfield(destinations, item.cstring)
+    let primary = L.toBool(-1)
+    if primary: endpoint = L.requestEndpoint(L.gettop())
+    L.pop()
+    if not primary:
+      var first: Option[string]
+      L.pushnil()
+      while L.next(destinations) != 0:
+        if L.kind(-2) == TSTRING:
+          let key = L.toString(-2)
+          if first.isNone or key < first.get(): first = some(key)
+        L.pop()
+      if first.isSome:
+        discard L.getfield(destinations, first.get().cstring)
+        endpoint = L.requestEndpoint(L.gettop())
+        L.pop()
+  L.pop()
+  if endpoint.isSome:
+    let p = endpoint.get()
+    result = some(JobPose(x: p.x.float64, y: p.y.float64, z: p.z.float64))
+
+proc luaFinishMiningWork(L: PState): cint {.cdecl.} =
+  ## Commit only completion or retry fields and return the observed summary for player speech.
+  let completed = L.toBool(2)
+  let reason = if L.kind(3) == TSTRING: some(L.toString(3)) else: none(string)
+  let observed = L.observedMiningProgress(1)
+  let started = L.miningAttemptStart(4).get(observed)
+  let outcome = miningWorkOutcome(completed, reason, L.toNumber(5).int, started, observed,
+    L.miningCount(1, "noProgress").get(0))
+  L.applyWorkOutcome(outcome.work)
+  L.pushRecord(outcome.noProgress)
+  L.setfield(1, "noProgress")
+  if completed:
+    for field in ["retryAt".cstring, "blockedAt", "notice", "explore", "prospect"]:
+      L.pushnil()
+      L.setfield(1, field)
+  L.pushRecord(outcome.opened)
+  L.pushRecord(if completed: L.miningDestination(1) else: none(JobPose))
+  2
+
 proc luaFinishRequestedBuilding(L: PState): cint {.cdecl.} =
   ## Keep an incomplete road tied to its original structure and blocked request.
   let blocker = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
   let outcome = requestedBuildingOutcome(L.toString(2), L.toBool(3), blocker,
-    L.buildingEndpoint(5), L.toInt(6).int)
+    L.requestEndpoint(5), L.toInt(6).int)
   L.applyWorkOutcome(outcome.work)
   if outcome.phase.isSome:
     L.pushRecord(outcome.phase)
@@ -322,6 +412,8 @@ proc registerAcceptedJournal*(L: PState) =
   L.register("nativeReadAcceptedRequest", luaReadAcceptedRequest)
   L.register("nativeBeginAcceptedWork", luaBeginAcceptedWork)
   L.register("nativeFinishAcceptedWork", luaFinishAcceptedWork)
+  L.register("nativeMiningAttemptStart", luaMiningAttemptStart)
+  L.register("nativeFinishMiningWork", luaFinishMiningWork)
   L.register("nativeRequestedBuildingWork", luaRequestedBuildingWork)
   L.register("nativeFinishRequestedBuilding", luaFinishRequestedBuilding)
   L.register("nativeCommitAcceptedRequest", luaCommitAcceptedRequest)

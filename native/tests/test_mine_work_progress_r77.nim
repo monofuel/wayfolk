@@ -49,7 +49,13 @@ for kind in ["opened","alreadyOpened","foreignCheckpoint","protected","failedSwi
    me.x,me.y,me.z=x,targetY or 64,z;me.onGround=true;return true
   end
   blocks.name=function(dx,dy,dz) return cellAt(math.floor(me.x)+dx,math.floor(me.y)+dy,math.floor(me.z)+dz) end
-  lookAt=function() end;lookingAt=function() return wall=='stone' end;selectSlot=function() end
+  lookAt=function(x,y,z)
+   -- Supply the same block-hit snapshot consumed by the shared break action.
+   if math.floor(x)==1 and math.floor(y)==65 and math.floor(z)==0 and wall=='stone' then
+    me.look={x=1,y=65,z=0,block=wall}
+   else me.look=nil end
+  end
+  selectSlot=function() end
   mine=function() swings=swings+1;if caseKind~='failedSwing' then wall='air';broken=broken+1 end end
   inv={{slot=0,item='stone_pickaxe',count=1},{slot=1,item='raw_iron',count=2},{slot=2,item='raw_iron',count=2,custom=true}}
   jobs.transfer=function() error('no ore was mined: no stock transfer is authorized') end

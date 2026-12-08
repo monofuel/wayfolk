@@ -2,7 +2,7 @@
 
 import
   std/options,
-  ../work_requests
+  ../[request_schedule, work_requests]
 
 type
   WorkEntry* = enum
@@ -16,6 +16,10 @@ type
     status*: string
     reason*: Option[string]
     retryAt*, blockedAt*: Option[int]
+
+  MiningWorkOutcome* = object
+    work*: WorkOutcome
+    opened*, noProgress*: int
 
   RequestedBuildingWork* = object
     kind*, buildingId*, roadPhase*: string
@@ -45,6 +49,17 @@ proc acceptedWorkOutcome*(completed: bool, reason: Option[string], tick, retryDe
     result.status = "blocked"
     result.blockedAt = some(tick)
     result.retryAt = some(tick + retryDelay)
+
+proc miningWorkOutcome*(completed: bool, reason: Option[string], tick: int,
+    started, observed: MiningAttemptProgress, noProgress: int): MiningWorkOutcome =
+  ## Reuse the accepted-work outcome, preserving the mining-specific progress and retry cadence.
+  if completed:
+    result.work = acceptedWorkOutcome(true, none(string), tick, 0)
+  else:
+    let retry = miningRetry(started, observed, noProgress)
+    result.work = acceptedWorkOutcome(false, reason, tick, retry.delay)
+    result.opened = retry.opened
+    result.noProgress = retry.noProgress
 
 proc requestedBuildingWork*(kind, buildingId, phase: string, id: int,
     strict: Option[bool]): Option[RequestedBuildingWork] =
