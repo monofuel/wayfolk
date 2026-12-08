@@ -91,8 +91,9 @@ public class MineAccessTests {
         }
         if(wetFace) h.setBlock(5,2,3,Blocks.WATER);
         h.setBlock(metal,Blocks.CHEST);h.setBlock(tools,Blocks.CHEST);
+        NewOwnerWoodTests.label(h,metal,"Access Ore");
         String policy=OrdinaryCraftSupplyTests.requestPolicy("mine_ore",
-            "{name='',items={{item='raw_iron',count="+expectedOre+"}}}");
+            "{name='',destination='Access Ore',items={{item='raw_iron',count="+expectedOre+"}}}");
         if(checkpointWalk) policy += "\nlocal priorCheckpoint=jobs.checkpoint\n"+
             "jobs.checkpoint=function(p) priorCheckpoint(p);"+
             "if p.phase=='mining exposed ore' and (memory.get('r74_checkpoint_walks') or 0)<"+checkpointDisplacements+" then "+
@@ -127,7 +128,6 @@ public class MineAccessTests {
         Vec3 entrance=h.absoluteVec(new Vec3(3.5,1,3.5));player.teleportTo(h.getLevel(),entrance.x,entrance.y,entrance.z,0,0);
         boolean[] reloaded={false},finished={false};int[] generation={0};
         h.runAfterDelay(3,()->{
-            WayfolkTests.lua(name,WayfolkTests.legacyChestHint(h,"metals",metal)+WayfolkTests.legacyChestHint(h,"tools",tools));
             if(grownAccess) {
                 h.assertTrue("true".equals(WayfolkTests.lua(name,MiningRehearsalTests.largeRegistry(h))),"grown registry setup failed");
                 h.assertTrue("true".equals(WayfolkTests.lua(name,"local s=settlement.get();local b,r,n=0,0,0;for _ in pairs(s.buildings) do b=b+1 end;for _,v in pairs(s.roads) do r=r+1;n=n+#settlement.recordedRoadNodes(v) end;return b==9 and r==9 and n==447")),"grown synthetic protection inputs changed");
@@ -136,7 +136,7 @@ public class MineAccessTests {
                 BlockPos p=h.absolutePos(access);
                 WayfolkTests.lua(name,"local s=settlement.get();s.buildings.protected_access={purpose='house',footprint={x0="+p.getX()+",x1="+p.getX()+",z0="+p.getZ()+",z1="+p.getZ()+",y0="+p.getY()+",y1="+(p.getY()+1)+"}};memory.set('settlement',s)");
             }
-            player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+" Mine "+(singleOre?"one":"four")+" raw iron here and put the collected ore in shared storage.");
+            player.server.getCommands().performPrefixedCommand(player.createCommandSourceStack(),"tell "+name+" Mine "+(singleOre?"one":"four")+" raw iron here and put the collected ore in Access Ore.");
         });
         h.onEachTick(()->{
             if(finished[0]) return;

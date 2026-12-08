@@ -1,12 +1,12 @@
 ## Adapt actual snapshot coordinates to the common mining approach planner.
 
 import
-  std/[options, sequtils, sets],
+  std/[math, options, sequtils, sets],
   ../[lua53, lua_fields, lua_values, mining_skills, terrain_skills],
   ../navigation/[passage_search, recorded_route_lua, recorded_routes, resource_search],
   ../structure_skills/[building, lua_protection],
   ../terrain_skills/lua_box,
-  ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds]
+  ./[access, lua_observed_block, lua_tools, observed_block, ore_kinds, visible_access]
 
 proc cellAt(L: PState, index: cint): TerrainCell =
   ## Read the requested ore's integral observed position.
@@ -15,19 +15,6 @@ proc cellAt(L: PState, index: cint): TerrainCell =
 proc feetAt(L: PState, index: cint): Feet =
   ## Preserve fractional player and mine-domain positions.
   Feet(x: L.numberField(index, "x"), y: L.numberField(index, "y"), z: L.numberField(index, "z"))
-
-proc luaMiningSight(L: PState): cint {.cdecl.} =
-  ## Check one ray without copying the rest of the survey for each visible face.
-  let bounds = L.readBounds(1)
-  let eye = Feet(x: L.toNumber(3), y: L.toNumber(4), z: L.toNumber(5))
-  let ore: TerrainCell = (L.toInt(6).int, L.toInt(7).int, L.toInt(8).int)
-  let clear = bounds.miningRayClear(eye, ore, L.toNumber(9), proc(cell: TerrainCell): string =
-    let key = passageKey(cell)
-    discard L.getfield(2, key.cstring)
-    result = L.toString(-1)
-    L.pop())
-  L.pushbool(clear)
-  1
 
 proc protectedMineColumn(L: PState, lookup, outsideLookup: cint, x, z: int): bool =
   ## Use cached protection inside the scan and the current recorded geometry outside it.
@@ -41,6 +28,74 @@ proc protectedMineColumn(L: PState, lookup, outsideLookup: cint, x, z: int): boo
   if issue != "": raise newException(LuaError, issue)
   result = L.toBool(-1)
   L.pop()
+
+proc visibleActor(L: PState, actor, eyeHeight, reach: cint): VisibleAccessActor =
+  ## Bind exact feet and reach from the current actor rather than the survey anchor.
+  VisibleAccessActor(feet: L.feetAt(actor), grounded: L.boolField(actor, "onGround"),
+    eyeHeight: L.toNumber(eyeHeight), reach: L.toNumber(reach))
+
+proc visibleDomain(L: PState, target, radius, depth: cint): PassageDomain =
+  ## Keep the requested mine and its existing domain bounds.
+  PassageDomain(center: L.feetAt(target), radius: L.toNumber(radius), depth: L.toNumber(depth))
+
+proc luaVisibleAccessSurvey(L: PState): cint {.cdecl.} =
+  ## Select from one completed region scan where omitted cells inside the bounds are air.
+  let bounds = L.readBounds(1)
+  let actor = L.visibleActor(3, 6, 7)
+  let domain = L.visibleDomain(4, 8, 9)
+  var attempted: HashSet[string]
+  if L.kind(5) == TTABLE:
+    for row in 1..L.rawLen(5).int:
+      if L.geti(5, row) == TSTRING: attempted.incl L.toString(-1)
+      L.pop()
+  let candidate = visibleAccessSurvey(bounds, actor, domain, attempted, proc(cell: TerrainCell): string =
+    if not bounds.contains(cell): return ""
+    let key = passageKey(cell)
+    let kind = L.getfield(2, key.cstring)
+    result = if kind == TNIL: "air" else: L.toString(-1)
+    L.pop(),
+    proc(x, z: int): bool = L.protectedMineColumn(10, 11, x, z))
+  L.pushRecord(candidate.face)
+  L.pushinteger(candidate.pauseTicks)
+  2
+
+proc luaVisibleAccessInBounds(L: PState): cint {.cdecl.} =
+  ## Keep a retained face within the actual survey before checking its live terrain.
+  L.pushbool(L.readBounds(1).contains(L.cellAt(2)))
+  1
+
+proc liveAccessBlock(L: PState, cell, origin: TerrainCell, observe: cint): string =
+  ## Read one cell from the actor's synchronous block grid, keeping absent cells unknown.
+  L.pushvalue(observe)
+  L.pushinteger(cell.x - origin.x)
+  L.pushinteger(cell.y - origin.y)
+  L.pushinteger(cell.z - origin.z)
+  let issue = L.call(3, 1)
+  if issue != "": raise newException(LuaError, issue)
+  result = L.toString(-1)
+  L.pop()
+
+proc luaVisibleAccessLive(L: PState): cint {.cdecl.} =
+  ## Recheck the saved face against the current native grid before breaking it.
+  let (x, y, z) = L.cellAt(1)
+  if L.protectedMineColumn(8, 9, x, z):
+    L.pushbool(false)
+    L.pushstring("the mine face is protected")
+    return 2
+  discard L.getfield(1, "aimY")
+  let aimY = if L.toBool(-1): L.toNumber(-1) else: y.float + 0.5
+  L.pop()
+  let
+    actor = L.visibleActor(2, 4, 5)
+    domain = L.visibleDomain(3, 6, 7)
+    origin: TerrainCell = (floor(actor.feet.x).int, floor(actor.feet.y).int, floor(actor.feet.z).int)
+    face = VisibleAccessFace(x: x, y: y, z: z, `block`: L.textField(1, "block"), aimY: aimY)
+    safe = actor.visibleAccessSafe(face, domain,
+      proc(cell: TerrainCell): string = L.liveAccessBlock(cell, origin, 10))
+  L.pushbool(safe)
+  if safe: return 1
+  L.pushstring("the visible mine face is no longer safe")
+  2
 
 proc miningStances(L: PState, index: cint): seq[MiningStance] =
   ## Read ranked stances without losing their exact aim or score.
@@ -434,7 +489,9 @@ proc registerMiningKinds(L: PState) =
 proc registerMiningSkills*(L: PState) =
   ## Bind the same prospect aim, normal mining and projected pickup decisions for each actor.
   L.registerMineralObservations()
-  L.register("nativeMiningSight", luaMiningSight)
+  L.register("nativeVisibleAccessSurvey", luaVisibleAccessSurvey)
+  L.register("nativeVisibleAccessInBounds", luaVisibleAccessInBounds)
+  L.register("nativeVisibleAccessLive", luaVisibleAccessLive)
   L.register("nativeMiningApproaches", luaMiningApproaches)
   L.register("nativeObservedOreFaces", luaObservedOreFaces)
   L.register("nativeSurveyOreApproach", luaSurveyOreApproach)

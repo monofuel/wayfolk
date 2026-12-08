@@ -3360,8 +3360,6 @@ function settlement.protectedBy(lookup,plan)
   return settlement.protected(plan,lookup.except,lookup.registry)
 end
 
-local MINING_NEIGHBORS={{0,-1,0},{0,1,0},{0,0,-1},{0,0,1},{-1,0,0},{1,0,0}}
-
 -- Exposed-resource mining at a known place. The bot removes ore or obsidian it
 -- can see from a supported standing cell, with a tool the server accepts for
 -- their drops. It never tunnels, excavates other blocks, places scaffolds or
@@ -3377,21 +3375,12 @@ mining.kinds = nativeMiningKinds
 -- An ore block item counts mined blocks; a drop item counts collected items.
 mining.unit=nativeMiningMeasure
 mining.resource=nativeMineralResource
-local oreName=nativeMiningBlockName
-
-local function inside(site,x,y,z)
-  local b=site.bounds
-  return b and x>=b[1] and x<=b[4] and y>=b[2] and y<=b[5] and z>=b[3] and z<=b[6]
-end
-
 -- Whether a server observation of an ore block matches the request.
 mining.matches=nativeMatchesMiningRequest
 
 -- Why removing an observed ore is unsafe, or nil. Fluids, a falling block
 -- above, attached/partial neighbours and containers all stay untouched.
 mining.hazard=nativeMiningBlockHazard
-
-local ORE_AIM_HEIGHTS={0.5,0.1,0.9}
 
 -- The protection lookup for a scanned site: an existing lookup is reused,
 -- otherwise one is built from the registry (or current settlement) for the
@@ -3445,8 +3434,6 @@ function mining.inDomain(target,x,y,z)
   return nativePassageDomain(target,x,y,z,mining.explore.range,mining.explore.depth)
 end
 
-local harmfulName=nativeTerrainHazard
-
 function mining.standable(site,x,y,z)
   return nativePassageStand(site.bounds,site.cells,x,y,z)
 end
@@ -3480,74 +3467,25 @@ end
 
 -- This access selector sees only nearby visible natural stone. Buried ore
 -- never ranks a face or supplies a destination; the original mine domain stays.
-local PROSPECT_STONE={stone=true,deepslate=true,granite=true,diorite=true,andesite=true,tuff=true}
 mining.prospectTools={"wooden_pickaxe","stone_pickaxe","iron_pickaxe","diamond_pickaxe","netherite_pickaxe","golden_pickaxe"}
-local function stableMineName(name)
-  return name and (PROSPECT_STONE[name] or name=="bedrock" or oreName(name))
-end
-local function prospectAir(name) return name=="air" or name=="cave_air" or name=="void_air" end
-
-local function prospectSafe(get,point,target)
-  local fy=math.floor(me.y+0.5)
-  if not me.onGround or math.abs(me.y-fy)>0.2 or point.y<fy or point.y>fy+1 or not PROSPECT_STONE[point.block] then return false end
-  if not mining.inDomain(target,point.x+0.5,point.y,point.z+0.5) or not mining.inDomain(target,me.x,me.y,me.z) then return false end
-  if eyeDistance(point.x+0.5,point.aimY or point.y+0.5,point.z+0.5)>REACH-0.3 then return false end
-  local fx,fz=math.floor(me.x),math.floor(me.z)
-  if not prospectAir(get(fx,fy,fz)) or not prospectAir(get(fx,fy+1,fz)) or not stableMineName(get(fx,fy-1,fz)) then return false end
-  local present=get(point.x,point.y,point.z)
-  if present~=point.block and not prospectAir(present) then return false end
-  for _,d in ipairs(MINING_NEIGHBORS) do
-    local beside=get(point.x+d[1],point.y+d[2],point.z+d[3])
-    if not prospectAir(beside) and not stableMineName(beside) then return false end
-    for dy=0,1 do
-      local body=get(fx+d[1],fy+dy+d[2],fz+d[3])
-      if body==nil or harmfulName(body) then return false end
-    end
-  end
-  return true
-end
 
 function mining.prospectSpot(site,target,attempted)
-  if type(site)~="table" or type(site.get)~="function" or type(site.bounds)~="table" then return end
-  local rejected={}
-  for _,key in ipairs(attempted or {}) do rejected[key]=true end
+  if type(site)~="table" or type(site.cells)~="table" or type(site.bounds)~="table" then return end
   local protection=mining.protection(site,settlement.get())
-  local fx,fy,fz=math.floor(me.x),math.floor(me.y+0.5),math.floor(me.z)
-  if settlement.protectedBy(protection,{x0=fx,x1=fx,z0=fz,z1=fz}) then return end
-  local list,checked={},0
-  local function get(x,y,z)
-    if not inside(site,x,y,z) then return nil end
-    return site:get(x,y,z) or "air" -- completed region scans omit known air
-  end
-  for x=fx-3,fx+3 do for y=fy,fy+1 do for z=fz-3,fz+3 do
-    local block=site:get(x,y,z)
-    local key=x..","..y..","..z
-    if PROSPECT_STONE[block] and not rejected[key] and not settlement.protectedBy(protection,{x0=x,x1=x,z0=z,z1=z}) then
-      for _,height in ipairs(ORE_AIM_HEIGHTS) do
-        local point={x=x,y=y,z=z,block=block,key=key,aimY=y+height}
-        if prospectSafe(get,point,target) and nativeMiningSight(site.bounds,site.cells,me.x,me.y+EYE_HEIGHT,me.z,x,y,z,height) then
-          point.score=eyeDistance(x+0.5,point.aimY,z+0.5)
-          list[#list+1]=point;break
-        end
-      end
-      checked=checked+1
-      if checked%8==0 and coroutine.isyieldable() then coroutine.yield() end
-    end
-  end end end
-  table.sort(list,function(a,b) if a.score~=b.score then return a.score<b.score end;return a.key<b.key end)
-  return list[1]
+  local point,pauses=nativeVisibleAccessSurvey(site.bounds,site.cells,me,target,attempted,EYE_HEIGHT,REACH,
+    mining.explore.range,mining.explore.depth,protection,settlement.protectedBy)
+  if coroutine.isyieldable() then for _=1,pauses do coroutine.yield() end end
+  return point
 end
 
 local function prospectLive(point,target,protection)
-  if settlement.protectedBy(protection,{x0=point.x,x1=point.x,z0=point.z,z1=point.z}) then return false,"the mine face is protected" end
-  local function get(x,y,z) return blocks.name(x-math.floor(me.x),y-math.floor(me.y),z-math.floor(me.z)) end
-  if not prospectSafe(get,point,target) then return false,"the visible mine face is no longer safe" end
-  return true
+  return nativeVisibleAccessLive(point,me,target,EYE_HEIGHT,REACH,mining.explore.range,mining.explore.depth,
+    protection,settlement.protectedBy,blocks.name)
 end
 
 function mining.prospectReady(point,target,site)
   if type(site)~="table" or type(site.bounds)~="table" then return false,"the mine-face observation is unavailable" end
-  if not inside(site,point.x,point.y,point.z) then return false,"the mine face is outside the observed site" end
+  if not nativeVisibleAccessInBounds(site.bounds,point) then return false,"the mine face is outside the observed site" end
   return prospectLive(point,target,mining.protection(site,settlement.get()))
 end
 

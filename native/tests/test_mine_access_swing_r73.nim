@@ -48,9 +48,15 @@ for kind in ["small","grown","building","route","shoulder","retained","cane","fa
   accessSite:set(0,64,0,'air');accessSite:set(0,65,0,'air');accessSite:set(1,65,0,'granite')
   local tool={slot=2,item='stone_pickaxe',count=1}
   inventory={tool};mining.carriedTool=function() return tool end;mining.hold=function() return true,2 end
-  tools.carriedCondition=function() return 'healthy' end;storage.requestedOutstanding=function() return 0 end
+  tools.carried=function(s)
+   return {item=s.item,count=s.count,custom=false,damage=0,maxDamage=131}
+  end
+  storage.requestedOutstanding=function() return 0 end
   blocks.name=function(dx,dy,dz) return accessSite:get(math.floor(me.x)+dx,math.floor(me.y)+dy,math.floor(me.z)+dz) end
-  lookAt=function() end;lookingAt=function() return true end
+  lookAt=function(x,y,z)
+   local cell=accessSite:get(math.floor(x),math.floor(y),math.floor(z))
+   me.look=cell=='granite' and {x=math.floor(x),y=math.floor(y),z=math.floor(z),block=cell} or nil
+  end
   survival.guard=function() end
   local checkpoint=jobs.checkpoint
   jobs.checkpoint=function(p)

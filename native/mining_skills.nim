@@ -38,7 +38,7 @@ const
   AimHeights = [0.5, 0.1, 0.9]
   NaturalStone = ["stone", "deepslate", "granite", "diorite", "andesite", "tuff"]
 
-proc contains(box: ObservedBox, cell: TerrainCell): bool =
+proc contains*(box: ObservedBox, cell: TerrainCell): bool =
   ## Check the full support or ray point against the observed volume.
   cell.x in box.low.x..box.high.x and cell.y in box.low.y..box.high.y and cell.z in box.low.z..box.high.z
 
