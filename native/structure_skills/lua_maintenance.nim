@@ -3,6 +3,8 @@
 import
   std/[options, strutils, tables],
   ../[lua53, lua_fields, lua_values],
+  ../crafting_skills/materials,
+  ../storage_skills/lua_supply,
   ../terrain_skills/lua_box,
   ./[building, lua_plan, maintenance, survey]
 
@@ -212,6 +214,44 @@ proc luaBuildingRepairPlankTarget(L: PState): cint {.cdecl.} =
     L.toInt(5).int, L.toInt(6).int))
   1
 
+proc luaPlanBuildingRepairSupplies(L: PState): cint {.cdecl.} =
+  ## Expose the original repair's ordered supply actions without changing its cells.
+  L.pushRecord(repairSupplyPlan(L.plan(1), L.repairCells(2, RepairsPerPass), L.toBool(3), L.furnishings(4)))
+  1
+
+proc luaBuildingRepairLabelShortfall(L: PState): cint {.cdecl.} =
+  ## Use the actor's observed label count for the existing best-effort fetch.
+  L.pushinteger(repairLabelShortfall(L.intField(1, "labels").get(0), L.toInt(2).int))
+  1
+
+proc luaBuildingRepairStockReceipt(L: PState): cint {.cdecl.} =
+  ## Read the observed ordinary withdrawal while retaining the next exact recipe request.
+  let
+    kind = if L.textField(1, "kind") == "repairDoorStock": repairDoorStock else: repairWallStock
+    action = RepairSupplyAction(kind: kind, item: L.textField(1, "item"), count: L.intField(1, "count").get(0))
+    failure = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+  L.pushRecord(repairSupplyReceipt(action, L.toString(2), L.retainedMaterialSupply(3), L.materialCount(4), failure))
+  1
+
+proc luaBuildingRepairJoinery(L: PState): cint {.cdecl.} =
+  ## Derive the combined timber target and the hold that a door recipe cannot consume.
+  var recipe: Option[MaterialRecipeWork]
+  if L.kind(3) == TTABLE:
+    recipe = some(MaterialRecipeWork(item: L.textField(3, "item"), ingredient: L.textField(3, "ingredient"),
+      count: L.intField(3, "count").get(0), units: L.intField(3, "units").get(0)))
+  var work = RepairSupplyPlan(door: L.textField(1, "door"), planks: L.textField(1, "planks"), log: L.textField(1, "log"))
+  if L.getfield(1, "need") == TTABLE:
+    work.need = RepairMaterials(shell: L.textField(-1, "shell"), plankCells: L.intField(-1, "plankCells").get(0),
+      high: L.boolField(-1, "high"))
+  L.pop()
+  L.pushRecord(repairJoinery(work, L.furnishings(2), recipe, L.toInt(4).int, L.toInt(5).int, L.toInt(6).int))
+  1
+
+proc luaConfirmBuildingRepairDoor(L: PState): cint {.cdecl.} =
+  ## Check stock above the retained hold before returning the crafted door to maintenance.
+  L.pushRecord(confirmRepairDoor(L.retainedMaterialSupply(1), L.toString(2), L.materialCount(3), L.materialCount(4)))
+  1
+
 proc registerBuildingMaintenance*(L: PState) =
   L.register("nativeMaintenanceSignature", luaMaintenanceSignature)
   L.register("nativeMaintenanceDoorEdits", luaMaintenanceDoorEdits)
@@ -227,3 +267,8 @@ proc registerBuildingMaintenance*(L: PState) =
   L.register("nativeBuildingRepairTargets", luaBuildingRepairTargets)
   L.register("nativeBuildingRepairMaterials", luaBuildingRepairMaterials)
   L.register("nativeBuildingRepairPlankTarget", luaBuildingRepairPlankTarget)
+  L.register("nativePlanBuildingRepairSupplies", luaPlanBuildingRepairSupplies)
+  L.register("nativeBuildingRepairLabelShortfall", luaBuildingRepairLabelShortfall)
+  L.register("nativeBuildingRepairStockReceipt", luaBuildingRepairStockReceipt)
+  L.register("nativeBuildingRepairJoinery", luaBuildingRepairJoinery)
+  L.register("nativeConfirmBuildingRepairDoor", luaConfirmBuildingRepairDoor)

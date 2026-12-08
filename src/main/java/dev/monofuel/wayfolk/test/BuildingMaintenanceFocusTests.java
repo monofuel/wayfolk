@@ -18,6 +18,11 @@ public final class BuildingMaintenanceFocusTests {
         HumanEditsMaintenanceTests.lateDoorEditDuringRepairIsPreserved(h, true);
     }
 
+    @GameTest(template = "empty16", timeoutTicks = 3500, batch = "interrupted_repair_joinery")
+    public static void repairedDoorAndWallUseTheOriginalStockAcrossReload(GameTestHelper h) {
+        HumanEditsMaintenanceTests.repairJoineryAcrossReload(h);
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 600)
     public static void inspectsLoadedIntactBuildingWithoutWalking(GameTestHelper h) {
         HumanEditsMaintenanceTests.inspectIntactBuildingFromHere(h);

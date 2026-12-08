@@ -484,6 +484,77 @@ public class HumanEditsMaintenanceTests {
             }).thenSucceed();
     }
 
+    static void repairJoineryAcrossReload(GameTestHelper h) {
+        floor(h);
+        shell(h, 8, 8, 12, 12);
+        var supply = new BlockPos(3, 1, 10);
+        var wall = new BlockPos(12, 3, 11);
+        var door = new BlockPos(12, 1, 10);
+        h.setBlock(supply, Blocks.CHEST);
+        ((Container) h.getBlockEntity(supply)).setItem(0, new ItemStack(Items.OAK_PLANKS, 16));
+        h.setBlock(9, 1, 9, Blocks.CRAFTING_TABLE);
+        String gate = """
+            local normalMake=crafting.makeMaterials
+            crafting.makeMaterials=function(recipe,supply,keep)
+              local made,why=normalMake(recipe,supply,keep)
+              if made and recipe.item=='oak_door' and not memory.get('repair_door_crafted') then
+                memory.set('repair_door_crafted',keep)
+                while true do coroutine.yield() end
+              end
+              return made,why
+            end
+            """;
+        String name = spawn(h, new BlockPos(5, 1, 10), policy(MAINTAIN_WORKSHOP) + "\n" + gate);
+        FolkPlayer folk = Folks.get(name);
+        var keepsake = new ItemStack(Items.OAK_PLANKS);
+        keepsake.setHoverName(Component.literal("Keep this plank"));
+        folk.getInventory().setItem(0, keepsake.copy());
+        folk.getInventory().add(new ItemStack(Items.DIRT, 8));
+        int generation = ReloadCoordinator.generation();
+        h.startSequence()
+            .thenExecuteAfter(2, () -> lua(name, building(h, "workshop", "communal workshop", 8, 8, 12, 12, "")
+                + "memory.set('crafting_table'," + abs(h, 9, 1, 9) + "); memory.set('go',true)"))
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.setBlock(wall, Blocks.AIR);
+                h.setBlock(door, Blocks.AIR);
+                h.setBlock(door.above(), Blocks.AIR);
+                rerun(name, "repair");
+            })
+            .thenWaitUntil(() -> {
+                String failure = lua(name, "memory.get('failure')");
+                if (!failure.equals("nil")) h.fail(failure);
+                h.assertTrue("1".equals(lua(name, "memory.get('repair_door_crafted')")),
+                    "the genuine door craft did not retain the wall plank");
+            })
+            .thenExecute(() -> {
+                h.assertTrue(air(h, 12, 3, 11) && air(h, 12, 1, 10) && count(name, Items.OAK_DOOR) == 3,
+                    "the door batch was not crafted before the repair edits");
+                h.assertTrue(stored(h, supply, Items.OAK_PLANKS) + count(name, Items.OAK_PLANKS) == 11,
+                    "the door recipe did not spend exactly six ordinary planks");
+                lua(name, "memory.set('go',false);tasks.cancel()");
+                h.getLevel().getServer().saveEverything(true, false, true);
+                ReloadCoordinator.request("native");
+            })
+            .thenWaitUntil(() -> h.assertTrue(reloaded(h, folk, generation), "repair material reload pending"))
+            .thenExecute(() -> lua(name, "memory.set('go',true);memory.set('done',nil)"))
+            .thenWaitUntil(() -> assertDone(h, name))
+            .thenExecute(() -> {
+                h.assertBlockPresent(Blocks.OAK_PLANKS, wall);
+                h.assertBlockPresent(Blocks.OAK_DOOR, door);
+                h.assertBlockPresent(Blocks.OAK_DOOR, door.above());
+                h.assertTrue(count(name, Items.OAK_DOOR) == 2 && count(name, Items.DIRT) == 8
+                    && stored(h, supply, Items.OAK_PLANKS) + count(name, Items.OAK_PLANKS) == 10,
+                    "the resumed repair repeated the door batch or changed wall or scaffold custody");
+                h.assertTrue(ItemStack.matches(keepsake, folk.getInventory().getItem(0)),
+                    "the resumed repair changed the named plank");
+                h.assertTrue("nil".equals(lua(name, "memory.get('due_after')")), "completed repair was left pending");
+                assertNoScaffold(h);
+                System.out.println("PASS real door and wall repair across reload after the exact door craft");
+                Folks.despawn(h.getLevel().getServer(), name);
+            }).thenSucceed();
+    }
+
     @GameTest(template = "empty16", timeoutTicks = 12000, batch = "human_edits_events")
     public static void humanEditsAfterBaselineSurviveReloadWhileBotEditsAreRepaired(GameTestHelper h) {
         floor(h);

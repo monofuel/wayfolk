@@ -3952,47 +3952,38 @@ local function leaveOtherBuilding(target)
 end
 
 local function repairMaterials(plan, cells, door, furniture)
-  local required=nativeBuildingRepairMaterials(plan,cells,furniture)
-  local signs=required.labels-countItem("^"..required.sign.."$")
-  if signs>0 then storage.fetch(nil,"^"..required.sign.."$",signs) end
-
+  local supplies=nativePlanBuildingRepairSupplies(plan,cells,door,furniture)
+  local signs=nativeBuildingRepairLabelShortfall(supplies.need,countItem(supplies.labelPattern))
+  if signs>0 then storage.fetch(nil,supplies.labelPattern,signs) end
   local work={}
-  local why
-  if #cells>0 and required.shell~=plan.planks then
-    local source
-    source,why=storage.rememberMaterials(work,"shellSupply",required.shell)
-    if not source then return nil,why end
-    local missing
-    missing,why=storage.acquireMaterials(source,#cells)
-    if missing==nil then return nil,why end
-    if missing>0 then return nil,why or ("need "..missing.." more ordinary "..crafting.label(required.shell).." for the repair") end
-  end
-  local recipe,units=nil,0
-  if door then
-    local supply
-    supply,why=storage.rememberMaterials(work,"doorSupply",plan.door)
+  local recipe
+  for _,action in ipairs(supplies.stock) do
+    local supply,why=storage.rememberMaterials(work,action.field,action.item)
     if not supply then return nil,why end
-    local missing
-    missing,why=storage.acquireMaterials(supply,1)
-    if missing==nil then return nil,why end
-    if missing>0 then
-      recipe,why=crafting.materialRecipe(plan.door,plan.planks,1)
+    local receipt=nativeBuildingRepairStockReceipt(action,supplies.planks,supply,
+      storage.acquireMaterials(supply,action.count,action.item))
+    if receipt.problem then return nil,receipt.problem end
+    local quote=receipt.recipe
+    if quote then
+      recipe,why=crafting.materialRecipe(quote.item,quote.ingredient,quote.count)
       if not recipe then return nil,why end
-      units=recipe.units
       findCraftingTable()
     end
   end
-  local target=nativeBuildingRepairPlankTarget(required,furniture,units,
+  local joinery=nativeBuildingRepairJoinery(supplies,furniture,recipe,
     countItem("^dirt$"),countItem("^chest$"),countItem("^crafting_table$"))
-  if target>0 then
-    local field=required.shell==plan.planks and "shellSupply" or "joinerySupply"
-    local supply
-    supply,why=crafting.preparePlanks(work,{planks=plan.planks,ingredient=plan.log,field=field,logField="logSupply"},target)
+  if joinery.problem then return nil,joinery.problem end
+  if joinery.timber then
+    local supply,why=crafting.preparePlanks(work,joinery.timber,joinery.count)
     if not supply then return nil,why end
     if recipe then
-      local made
-      made,why=crafting.makeMaterials(recipe,supply,target-units)
+      local made,why=crafting.makeMaterials(recipe,supply,joinery.keep)
       if not made then return nil,why end
+      local owed=work.doorSupply
+      local carried=tools.observe() and crafting.plainCount(recipe.item)
+      local problem=nativeConfirmBuildingRepairDoor(owed,recipe.item,carried,
+        storage.materialReserve(recipe.item,owed.spendWorking))
+      if problem then return nil,problem end
     end
   end
   return work

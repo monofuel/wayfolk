@@ -2,7 +2,9 @@
 
 import
   std/[options, strutils, tables],
-  ../terrain_skills,
+  ../[crafting_skills, terrain_skills],
+  ../crafting_skills/materials,
+  ../storage_skills/supply,
   ./[building, survey]
 
 type
@@ -53,6 +55,34 @@ type
     shell*, sign*: string
     labels*, plankCells*: int
     high*: bool
+
+  RepairSupplyKind* = enum repairWallStock, repairDoorStock
+
+  RepairSupplyAction* = object
+    kind*: RepairSupplyKind
+    field*, item*: string
+    count*: int
+
+  RepairSupplyPlan* = object
+    need*: RepairMaterials
+    labelPattern*, door*, planks*, log*: string
+    stock*: seq[RepairSupplyAction]
+
+  RepairDoorRecipe* = object
+    item*, ingredient*: string
+    count*: int
+
+  RepairSupplyReceipt* = object
+    recipe*: Option[RepairDoorRecipe]
+    problem*: Option[string]
+
+  RepairTimber* = object
+    planks*, ingredient*, field*, logField*: string
+
+  RepairJoinery* = object
+    timber*: Option[RepairTimber]
+    count*, keep*: int
+    problem*: Option[string]
 
 const
   MaintenanceInterval = 24000
@@ -110,6 +140,64 @@ proc repairPlankTarget*(need: RepairMaterials, furniture: openArray[FurnishedCel
     if cell.item == "chest" and chests == 0: result += 8
     elif cell.item == "crafting_table" and tables == 0: result += 4
   result = min(result, 64)
+
+proc repairSupplyPlan*(plan: BuildingPlan; cells: openArray[BlueprintCell]; missingDoor: bool;
+    furniture: openArray[FurnishedCell]): RepairSupplyPlan =
+  ## Order the original wall stock before the optional matching door; labels remain best-effort.
+  let need = repairMaterials(plan, cells, furniture)
+  result = RepairSupplyPlan(need: need, labelPattern: "^" & need.sign & "$", door: plan.door,
+    planks: plan.planks, log: plan.log)
+  if cells.len > 0 and need.shell != plan.planks:
+    result.stock.add RepairSupplyAction(kind: repairWallStock, field: "shellSupply", item: need.shell, count: cells.len)
+  if missingDoor:
+    result.stock.add RepairSupplyAction(kind: repairDoorStock, field: "doorSupply", item: plan.door, count: 1)
+
+proc repairLabelShortfall*(need, carried: int): int =
+  ## Fetch only the outstanding labels and let actual furnishing settle placement later.
+  max(0, need - carried)
+
+proc repairSupplyReceipt*(action: RepairSupplyAction; planks: string; stock: Option[MaterialSupply];
+    remaining: Option[int]; failure: Option[string]): RepairSupplyReceipt =
+  ## Keep the matching wall material and use a live door recipe only after an observed shortfall.
+  if stock.isNone or stock.get().item != action.item:
+    return RepairSupplyReceipt(problem: some("the retained repair supply changed"))
+  let observed = materialStockReceipt(action.item, remaining, failure)
+  case observed.state
+  of materialStockReady: discard
+  of materialStockUnavailable:
+    result.problem = some(observed.problem.get("cannot confirm the ordinary repair supplies"))
+  of materialStockShort:
+    case action.kind
+    of repairWallStock:
+      let shortage = "need " & $observed.remaining & " more ordinary " & action.item.itemLabel() & " for the repair"
+      result.problem = some(failure.get(shortage))
+    of repairDoorStock:
+      result.recipe = some(RepairDoorRecipe(item: action.item, ingredient: planks, count: action.count))
+
+proc repairJoinery*(plan: RepairSupplyPlan; furniture: openArray[FurnishedCell];
+    recipe: Option[MaterialRecipeWork]; dirt, chests, tables: int): RepairJoinery =
+  ## Hold the original wall, fixture and scaffold allowance back when crafting the door.
+  var doorUnits = 0
+  if recipe.isSome:
+    let chosen = recipe.get()
+    if chosen.item != plan.door or chosen.ingredient != plan.planks or chosen.count != 1 or chosen.units <= 0:
+      return RepairJoinery(problem: some("the observed door recipe no longer matches the repair"))
+    doorUnits = chosen.units
+  let count = repairPlankTarget(plan.need, furniture, doorUnits, dirt, chests, tables)
+  if count > 0:
+    let field = if plan.need.shell == plan.planks: "shellSupply" else: "joinerySupply"
+    result = RepairJoinery(timber: some(RepairTimber(planks: plan.planks, ingredient: plan.log,
+      field: field, logField: "logSupply")), count: count, keep: count - doorUnits)
+
+proc confirmRepairDoor*(supply: Option[MaterialSupply]; door: string; carried, reserved: Option[int]): Option[string] =
+  ## Require an ordinary crafted door above the original held stock before handing off the repair.
+  if supply.isNone or supply.get().item != door or carried.isNone:
+    return some("cannot confirm the ordinary repair door")
+  let held = supply.get()
+  if reserved.isNone or not materialReservationCurrent(some(held.reserved), reserved.get()):
+    return some("the repair door reserve changed")
+  if materialShortfall(1, carried.get(), held.held) != some(0):
+    return some("no ordinary door is available to rehang")
 
 proc key(cell: TerrainCell): string =
   $cell.x & "," & $cell.y & "," & $cell.z
