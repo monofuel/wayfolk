@@ -570,8 +570,8 @@ proc runFolk(folk: Folk, playerCount: int) =
         folk.task.waitingQueryId = qid
         folk.task.waitingQueryKind = q.kind
     folks.setStatus(folk.name, folk.task.status)
-    if folk.task.finished:
-      taskDoneNow = true
+  if folk.task.kind != tkNone and folk.task.finished:
+    taskDoneNow = true
 
   if L == nil:
     if taskDoneNow and folk.task.message != "" and not folk.memory{"__remote"}.getBool():
