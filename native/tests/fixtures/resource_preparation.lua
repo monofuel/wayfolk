@@ -720,6 +720,37 @@ do
 end
 
 do
+  local source={x=18,y=63,z=5}
+  local feet={x=17.5,y=63,z=4.5,grounded=true}
+  local seen={block='iron_ore',harvestTools={'stone_pickaxe'}}
+  local step={item='raw_iron',count=4,harvested=1}
+  local approach=nativeRetainResourceApproach(step,source,seen,feet)
+  assert(approach==step.sourceApproach and approach.feet==feet and approach.block=='iron_ore')
+  assert(nativeResourceApproachReached({x=18.5,y=63,z=4.5},feet))
+  assert(not nativeResourceApproachReached({x=18.5,y=63,z=4.5},feet,true))
+  assert(not nativeResourceApproachReached({x=17.5,y=64,z=4.5},feet))
+  assert(nativeReleaseResourceApproach(step,approach,nil):find('unavailable',1,true) and step.sourceApproach==approach)
+  assert(nativeReleaseResourceApproach(step,{},seen):find('changed',1,true) and step.sourceApproach==approach)
+  assert(nativeReleaseResourceApproach(step,approach,{block='granite'})=='' and step.sourceApproach==nil)
+  assert(not nativeResourceNeedsWalk(nil,feet,{x=18.5,y=63,z=4.5}))
+  assert(nativeResourceNeedsWalk(nil,feet,{x=117.5,y=63,z=4.5}))
+
+  local cut,first=nativeSelectResourceCut(step,source,seen,63.1,feet)
+  assert(first and step.mineOrigin~=feet and step.mineOrigin.x==feet.x and step.mineOrigin.grounded)
+  assert(cut.x==18 and cut.aimY==63.1 and cut.stand==feet and cut.harvest[1]=='stone_pickaxe')
+  local _,second=nativeSelectResourceCut(step,{x=20,y=63,z=5},seen,63.5,{x=19.5,y=63,z=4.5})
+  assert(not second and step.mineOrigin.x==feet.x)
+  assert(nativeResourceCutGroundIssue({raw_iron=2},false,'raw iron'):find('existing loose raw iron',1,true))
+  assert(nativeResourceCutGroundIssue({},false,'raw iron'):find('could not check',1,true))
+  assert(nativeResourceCutGroundIssue({},true,'raw iron')=='')
+  assert(nativeStageResourceCut(step,cut,nil,nil):find('inventory',1,true) and step.cut==nil and cut.before==nil)
+  assert(nativeStageResourceCut(step,cut,0,nil):find('tool',1,true) and step.cut==nil and cut.stage==nil)
+  assert(nativeStageResourceCut(step,cut,0,{slot=2})=='' and step.cut==cut and cut.before==0 and cut.stage=='breaking')
+  assert(nativeStageResourceCut(step,{},2,{slot=2}):find('pending',1,true) and step.cut==cut)
+  assert(step.item=='raw_iron' and step.count==4 and step.harvested==1)
+end
+
+do
   local cut={x=2,y=64,z=3,block='iron_ore',stage='breaking',before=2,tool='stone_pickaxe',
     toolSlot=1,damage=0,maxDamage=131,stand={x=.5,y=64,z=2.5}}
   local step={cut=cut,breaks=2,harvested=5,count=8,mineOrigin={x=1,y=64,z=2}}

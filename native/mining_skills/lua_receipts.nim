@@ -204,6 +204,17 @@ proc luaPickupGroundState(L: PState): cint {.cdecl.} =
   L.pushRecord(pickupGroundState(L.mineCounts(1), L.toBool(2)))
   1
 
+proc luaResourceCutGroundIssue(L: PState): cint {.cdecl.} =
+  ## Keep old drops and unobserved ground distinct before an extraction can start.
+  let issue = case pickupGroundState(L.mineCounts(1), L.toBool(2))
+    of remainingDrops:
+      "existing loose " & L.toString(3) & " makes fresh mining yield ambiguous; no new block was broken"
+    of unobservedDrops:
+      "I could not check for old drops at the selected cut; the block was left alone."
+    of clearGround: ""
+  L.pushstring(issue)
+  1
+
 proc pickupCount(L: PState, index: cint): Option[int] =
   ## Keep unobserved inventory quantities distinct from an observed zero.
   if L.kind(index) == TNUMBER: some(L.toInt(index).int) else: none(int)
@@ -487,6 +498,83 @@ proc luaResourceSourceReentry(L: PState): cint {.cdecl.} =
     L.intField(2, "count").get(), L.resourceFeet(3), L.resourceFeet(4)))
   1
 
+proc luaResourceApproachReached(L: PState): cint {.cdecl.} =
+  ## Compare the actor with the retained source or exact cut stance before moving.
+  L.pushbool(L.observedRoutePoint(1).isSome and L.observedRoutePoint(2).isSome and
+    resourceApproachReached(L.resourceFeet(1), L.resourceFeet(2), L.toBool(3)))
+  1
+
+proc observedResourceCell(L: PState, position, observation: cint): MinedCell =
+  ## Bind an actual cell to the block freshly observed at that position.
+  MinedCell(x: L.intField(position, "x").get(), y: L.intField(position, "y").get(),
+    z: L.intField(position, "z").get(), `block`: L.textField(observation, "block"))
+
+proc luaRetainResourceApproach(L: PState): cint {.cdecl.} =
+  ## Record the source and exact feet before tool preparation can move or yield.
+  L.pushRecord(L.observedResourceCell(2, 3))
+  L.pushvalue(4)
+  L.setfield(-2, "feet")
+  L.pushvalue(-1)
+  L.setfield(1, "sourceApproach")
+  1
+
+proc luaReleaseResourceApproach(L: PState): cint {.cdecl.} =
+  ## Release only the same saved source after re-entry, keeping it on an unavailable read.
+  let missingRead = L.gettop() >= 3 and L.kind(3) != TTABLE
+  discard L.getfield(1, "sourceApproach")
+  let sameSource = L.kind(-1) == TTABLE and L.rawEqual(-1, 2) != 0
+  L.pop()
+  if not sameSource:
+    L.pushstring("the retained resource approach changed during return")
+  elif missingRead:
+    L.pushstring("the retained observed resource is unavailable")
+  else:
+    L.pushnil()
+    L.setfield(1, "sourceApproach")
+    L.pushstring("")
+  1
+
+proc luaSelectResourceCut(L: PState): cint {.cdecl.} =
+  ## Bind fresh face, observed harvest list and reached stance after the actual aim succeeds.
+  discard L.getfield(1, "mineOrigin")
+  let firstStance = not L.toBool(-1)
+  L.pop()
+  if firstStance:
+    L.pushRecord(L.resourceFeet(5))
+    discard L.getfield(5, "grounded")
+    L.setfield(-2, "grounded")
+    L.setfield(1, "mineOrigin")
+  L.pushRecord(L.observedResourceCell(2, 3))
+  discard L.getfield(3, "harvestTools")
+  L.setfield(-2, "harvest")
+  L.pushvalue(4)
+  L.setfield(-2, "aimY")
+  L.pushvalue(5)
+  L.setfield(-2, "stand")
+  L.pushbool(firstStance)
+  2
+
+proc luaStageResourceCut(L: PState): cint {.cdecl.} =
+  ## Record one new cut from the observed ordinary baseline and available tool.
+  discard L.getfield(1, "cut")
+  let pending = L.toBool(-1)
+  L.pop()
+  if pending:
+    L.pushstring("the previous resource cut is still pending")
+  elif L.kind(3) != TNUMBER:
+    L.pushstring("ordinary mining inventory metadata is unavailable")
+  elif not L.toBool(4):
+    L.pushstring("the required mining tool cannot be observed")
+  else:
+    L.pushvalue(3)
+    L.setfield(2, "before")
+    L.pushstring("breaking")
+    L.setfield(2, "stage")
+    L.pushvalue(2)
+    L.setfield(1, "cut")
+    L.pushstring("")
+  1
+
 proc registerMiningReceipts*(L: PState) =
   ## Let the actor adapters retain queries and world actions; the ledger is shared.
   L.register("nativeMiningProgress", luaMiningProgress)
@@ -500,6 +588,7 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeReconcileMiningCarry", luaReconcileMiningCarry)
   L.register("nativeMiningDropCounts", luaMiningDropCounts)
   L.register("nativePickupGroundState", luaPickupGroundState)
+  L.register("nativeResourceCutGroundIssue", luaResourceCutGroundIssue)
   L.register("nativeConfirmResourcePickup", luaConfirmResourcePickup)
   L.register("nativeCommitResourceCut", luaCommitResourceCut)
   L.register("nativeApplyResourcePickup", luaApplyResourcePickup)
@@ -509,6 +598,11 @@ proc registerMiningReceipts*(L: PState) =
   L.register("nativeCommitResourceTravel", luaCommitResourceTravel)
   L.register("nativeResourceReturnReached", luaResourceReturnReached)
   L.register("nativeResourceSourceReentry", luaResourceSourceReentry)
+  L.register("nativeResourceApproachReached", luaResourceApproachReached)
+  L.register("nativeRetainResourceApproach", luaRetainResourceApproach)
+  L.register("nativeReleaseResourceApproach", luaReleaseResourceApproach)
+  L.register("nativeSelectResourceCut", luaSelectResourceCut)
+  L.register("nativeStageResourceCut", luaStageResourceCut)
   L.register("nativeMiningPickupWork", luaMiningPickupWork)
   L.register("nativeSettleMiningCut", luaSettleMiningCut)
   L.register("nativeMiningPickupUpdate", luaMiningPickupUpdate)

@@ -13,7 +13,10 @@ type
   ResourceTravelLeg* = enum
     parkTrip, resumeTrip, returnMaterials
 
-const ReturnHeightTolerance = 0.2
+const
+  ReturnHeightTolerance = 0.2
+  SourceReentryDistanceSquared = 1.0
+  CutStanceDistanceSquared = 0.01
 
 proc resourceTripAction*(state: ResourceTripState): ResourceTripAction =
   ## Resume only the action warranted by the previous return and active job.
@@ -30,14 +33,23 @@ proc permitsResourceTravel*(state: ResourceTripState, leg: ResourceTravelLeg): b
   of resumeTrip: state.exists and state.returned and not state.exhausted and not state.finishing
   of returnMaterials: state.finishing and not state.exists
 
-proc resourcePositionNear*(feet, target: Feet, radius: float): bool =
+proc withinResourcePosition(feet, target: Feet, distanceSquared: float): bool =
   ## Compare the recorded horizontal and vertical positions without issuing movement.
   let
     dx = feet.x - target.x
     dz = feet.z - target.z
-  abs(feet.y - target.y) <= ReturnHeightTolerance and dx * dx + dz * dz <= radius * radius
+  abs(feet.y - target.y) <= ReturnHeightTolerance and dx * dx + dz * dz <= distanceSquared
+
+proc resourcePositionNear*(feet, target: Feet, radius: float): bool =
+  ## Compare an observed position with the supplied return radius.
+  withinResourcePosition(feet, target, radius * radius)
+
+proc resourceApproachReached*(feet, target: Feet, precise: bool): bool =
+  ## Retain the original source-return and exact-cut stance tolerances.
+  let distanceSquared = if precise: CutStanceDistanceSquared else: SourceReentryDistanceSquared
+  withinResourcePosition(feet, target, distanceSquared)
 
 proc resourceSourceReentry*(returning: bool, harvested, requested: int,
     feet, source: Feet): bool =
   ## Do not interrupt a return or re-enter after collecting the requested count.
-  not returning and harvested < requested and not resourcePositionNear(feet, source, 1)
+  not returning and harvested < requested and not resourceApproachReached(feet, source, false)

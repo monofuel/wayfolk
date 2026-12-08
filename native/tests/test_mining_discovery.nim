@@ -37,7 +37,7 @@ fixtureInv={{slot=0,item='diamond',count=2,custom=false},{slot=1,item='diamond',
 tools.observe=function() inventory=fixtureInv;return true end
 tools.carried=function(s) return s end
 survival.refresh=function() return {dimension='minecraft:overworld'} end
-storage.chests=function(category) return category=='metals' and {{x=1,y=64,z=1}} or {} end
+storage.loadedDestinations=function() return {{x=1,y=64,z=1}} end
 calls,stored=0,0
 goalSkills.acquireResource=function(request,holder,item,count,persist,key)
  assert(request.id==1 and holder==request and item=='diamond' and count==1 and key=='discovery')
@@ -48,7 +48,7 @@ end
 jobs.transfer=function(handler,target,item,direction,count,slot,payload,fromSlot)
  assert(handler=='mining_delivery' and item=='diamond' and direction=='deposit' and count==1 and fromSlot==0)
  fixtureInv[1].count=fixtureInv[1].count-count;stored=stored+count
- jobs.transfers[handler]({item=item,direction=direction,target=target,payload=payload},count)
+ jobs.transfers[handler]({handler=handler,item=item,direction=direction,target=target,payload=payload},count)
  return count
 end
 update=function() inventory=fixtureInv;tasks.step() end

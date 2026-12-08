@@ -129,6 +129,15 @@ proc luaRecordedReturn(L: PState): cint {.cdecl.} =
       L.seti(-2, index + 1)
   1
 
+proc luaResourceNeedsWalk(L: PState): cint {.cdecl.} =
+  ## Use the supplied route walker only beyond a local leg and without a recorded connection.
+  let (feet, target) = (L.observedRoutePoint(2), L.observedRoutePoint(3))
+  let connected = feet.isSome and target.isSome and
+    (localRouteLeg(feet.get(), target.get()) or
+      (L.kind(1) == TTABLE and returnWaypoints(L.route(1), feet.get(), target.get()).len > 0))
+  L.pushbool(not connected)
+  1
+
 proc routeSupport*(L: PState, request: cint, x, y, z: int): bool =
   ## Never cut an owned return endpoint while the travel graph is still being built.
   let top = L.gettop()
@@ -166,4 +175,5 @@ proc registerRecordedRoutes*(L: PState) =
   L.register("nativeRememberWalkedLeg", luaRememberWalkedLeg)
   L.register("nativeLastLocalWaypoint", luaLastLocalWaypoint)
   L.register("nativeRecordedReturn", luaRecordedReturn)
+  L.register("nativeResourceNeedsWalk", luaResourceNeedsWalk)
   L.register("nativeRouteSupport", luaRouteSupport)

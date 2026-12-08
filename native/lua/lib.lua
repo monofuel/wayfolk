@@ -3377,12 +3377,8 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
   move=move or goTo
   step.harvested=step.harvested or 0
   local function approach(p,radius,timeout,ore,walk)
-    local avoidSupport={x=ore.x,y=ore.y,z=ore.z}
-    local feet=walk and goalPoint()
-    if feet and not localLeg(feet,p) and (not request.travel or not nativeRecordedReturn(request.travel,feet,p)) then
-      return walk(p.x,p.z,radius,timeout,nil,p.y,nil,nil,nil,avoidSupport)
-    end
-    return move(p.x,p.z,radius,timeout,nil,p.y,nil,nil,nil,avoidSupport)
+    local mover=walk and nativeResourceNeedsWalk(request.travel,goalPoint(),p) and walk or move
+    return mover(p.x,p.z,radius,timeout,nil,p.y,nil,nil,nil,{x=ore.x,y=ore.y,z=ore.z})
   end
   local function plain()
     if not tools.observe() then return nil end
@@ -3396,13 +3392,13 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
       local retained=step.sourceApproach
       if retained then
         local p=retained.feet
-        if math.abs(me.y-p.y)>.2 or (me.x-p.x)^2+(me.z-p.z)^2>1 then
+        if not nativeResourceApproachReached(me,p) then
           local ok,why=approach(p,.3,900,retained,returnAfterTool)
           if not ok then return false,why or 'the retained observed resource approach is blocked' end
         end
-        local seen=inspectBlock(retained.x,retained.y,retained.z)
-        if not seen then return false,'the retained observed resource is unavailable' end
-        step.sourceApproach=nil;persist(request)
+        local issue=nativeReleaseResourceApproach(step,retained,inspectBlock(retained.x,retained.y,retained.z))
+        if issue~='' then return false,issue end
+        persist(request)
       end
       local selected
       local rejected
@@ -3416,15 +3412,17 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
             if seen and match(seen,p,true) then
               local why=mining.hazard(seen)
               if not why then
-                local sourceFeet=goalPoint()
-                step.sourceApproach={x=p.x,y=p.y,z=p.z,block=seen.block,feet=sourceFeet};persist(request)
+                local sourceApproach=nativeRetainResourceApproach(step,p,seen,goalPoint())
+                persist(request)
                 local prepared,reason=prepare(seen.harvestTools)
                 if not prepared then return false,reason end
-                if math.abs(me.y-sourceFeet.y)>.2 or (me.x-sourceFeet.x)^2+(me.z-sourceFeet.z)^2>1 then
-                  local returned,why=approach(sourceFeet,.3,900,p,returnAfterTool)
+                if not nativeResourceApproachReached(me,sourceApproach.feet) then
+                  local returned,why=approach(sourceApproach.feet,.3,900,p,returnAfterTool)
                   if not returned then return false,why or 'the observed resource has no currently supported return route after tool preparation' end
                 end
-                step.sourceApproach=nil;persist(request)
+                local issue=nativeReleaseResourceApproach(step,sourceApproach)
+                if issue~='' then return false,issue end
+                persist(request)
                 local site=Site.new()
                 if site:scan(p.x-4,p.y-3,p.z-4,p.x+4,p.y+4,p.z+4) then
                   for i,spot in ipairs(mining.spots(site,p.x,p.y,p.z,settlement.get())) do
@@ -3434,8 +3432,10 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
                       local fresh=inspectBlock(p.x,p.y,p.z)
                       if fresh and fresh.block==seen.block and match(fresh,p) and not mining.hazard(fresh) and
                           aimResource(p.x,p.y,p.z,spot.aimY) then
-                        if not step.mineOrigin then step.mineOrigin=goalPoint();persist(request) end
-                        selected={x=p.x,y=p.y,z=p.z,block=seen.block,harvest=fresh.harvestTools,aimY=spot.aimY,stand=goalPoint()};break
+                        local firstStance
+                        selected,firstStance=nativeSelectResourceCut(step,p,fresh,spot.aimY,goalPoint())
+                        if firstStance then persist(request) end
+                        break
                       end
                     end
                   end
@@ -3449,13 +3449,12 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
       end
       if not selected then return false,rejected or 'no visible safely reachable source of '..crafting.label(step.item)..' was found in the received nearby world','source_missing' end
       local ground,complete=pickup.oreDrops(selected,wanted)
-      local evidence=nativePickupGroundState(ground,complete)
-      if evidence=='remainingDrops' then return false,'existing loose '..crafting.label(step.item)..' makes fresh mining yield ambiguous; no new block was broken' end
-      if evidence=='unobservedDrops' then return false,'I could not check for old drops at the selected cut; the block was left alone.' end
-      selected.before=plain()
-      if selected.before==nil then return false,'ordinary mining inventory metadata is unavailable' end
-      if not mining.carriedTool(selected.harvest) then return false,'the required mining tool cannot be observed' end
-      selected.stage='breaking';step.cut=selected;persist(request);active=selected
+      local issue=nativeResourceCutGroundIssue(ground,complete,crafting.label(step.item))
+      if issue~='' then return false,issue end
+      local before=plain()
+      issue=nativeStageResourceCut(step,selected,before,before and mining.carriedTool(selected.harvest))
+      if issue~='' then return false,issue end
+      persist(request);active=selected
     end
     if active.stage=='breaking' then
       local seen=inspectBlock(active.x,active.y,active.z)
@@ -3465,7 +3464,7 @@ function goalSkills.extract(request,step,persist,match,prepare,move,returnAfterT
         if goalSkills.routeSupport(request,active.x,active.y,active.z) then return false,'the retained mining block now supports an actually walked return route' end
         if not match(seen,active) or mining.hazard(seen) then return false,'the retained mining block is no longer safe' end
         local stand=active.stand
-        if stand and (math.abs(me.y-stand.y)>.2 or (me.x-stand.x)^2+(me.z-stand.z)^2>.01) then
+        if stand and not nativeResourceApproachReached(me,stand,true) then
           local reached,why=approach(stand,.08,900,active)
           if not reached then return false,why or 'the retained clear mining pose is no longer reachable' end
         end
