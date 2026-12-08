@@ -3783,7 +3783,8 @@ function storage.transferOrdinaryStock(item,count,keep,retained,handler,supplies
   local function move(source,take,verify)
     local moved,why=jobs.transfer(handler,source,item,"withdraw",take.count,take.slot,nil,nil,true,verify)
     if why then return nil,why end
-    remaining=remaining-moved
+    remaining=nativeConfirmedStockDifference(remaining,moved)
+    if remaining==nil then return nil,"the ordinary withdrawal could not be confirmed" end
     return remaining
   end
   return storage.withdrawLoadedOrdinary(item,remaining,keep,retained,move,supplies,nil,declined)
@@ -4255,7 +4256,7 @@ function storage.workshopAvailable(item,held)
   local plain=crafting.plainCount(item)
   if plain==nil then return nil,"the ordinary workshop supplies are unverified" end
   local floor=held and held() or storage.workshopReserve(item)
-  return math.max(0,plain-floor)
+  return nativeWorkshopStockBalance(plain,floor).available
 end
 
 local function fetchWorkshopSupply(pattern,count,floor)
@@ -4268,10 +4269,11 @@ local function fetchWorkshopSupply(pattern,count,floor)
     local reserve=floor or storage.workshopReserve
     local reserved=reserve(item)
     local function keepsReserve() return reserve(item)<=reserved end
-    local left,why=storage.transferOrdinaryStock(item,count,math.max(0,reserved-plain),keepsReserve,
-      "workshop_restock",supplies)
-    if left==nil then return nil,nil,why end
-    if left<count then return item,count-left,why end
+    local keep=nativeWorkshopStockBalance(plain,reserved).keepStored
+    local left,why=storage.transferOrdinaryStock(item,count,keep,keepsReserve,"workshop_restock",supplies)
+    local moved=nativeConfirmedStockDifference(count,left)
+    if moved==nil then return nil,nil,why end
+    if moved>0 then return item,moved,why end
     reason=reason or why
   end
   return nil,0,reason
@@ -4291,16 +4293,8 @@ end
 
 function storage.prepareCharcoalLogs(wanted)
   if not tools.observe() then return nil,nil,"cannot inspect the carried logs" end
-  local item,count=nil,0
-  for _,stack in ipairs(inventory) do
-    if stack.item:match("_log$") then
-      local plain=crafting.plainCount(stack.item)
-      if plain==nil then return nil,nil,"the ordinary carried logs are unverified" end
-      local usable=plain-storage.workshopReserve(stack.item)
-      if usable>count then item,count=stack.item,usable end
-    end
-  end
-  if count>0 then return item,math.min(wanted,count) end
+  local item,count,why=nativeCharcoalCarriedLogs(tools.slotObservations(),wanted,storage.workshopReserve)
+  if item or why then return item,count,why end
   return fetchWorkshopSupply("_log$",wanted)
 end
 

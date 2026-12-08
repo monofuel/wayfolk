@@ -5,22 +5,24 @@ import
   ../[lua53, lua_fields, lua_values],
   ./recipe_budget
 
-proc luaCarriedStock(L: PState): cint {.cdecl.} =
-  ## Keep missing custom metadata distinct from an observed named stack.
-  var entries: seq[CarriedStockEntry]
+proc readCarriedStock(L: PState; rows: cint): seq[CarriedStockEntry] =
+  ## Read physical slots in their observed order without inventing missing item metadata.
   var i = 1
-  while L.geti(1, i) == TTABLE:
+  while L.geti(rows, i) == TTABLE:
     let row = L.absIndex(-1)
     var entry = CarriedStockEntry(item: L.textField(row, "item"), count: L.intField(row, "count").get(0))
     if L.getfield(row, "metadata") == TTABLE:
       if L.getfield(-1, "custom") == TBOOLEAN: entry.ordinary = some(not L.toBool(-1))
       L.pop()
     L.pop()
-    if entry.item != "": entries.add entry
+    if entry.item != "": result.add entry
     L.pop()
     inc i
   L.pop()
-  L.pushRecord(carriedStock(entries))
+
+proc luaCarriedStock(L: PState): cint {.cdecl.} =
+  ## Keep missing custom metadata distinct from an observed named stack.
+  L.pushRecord(carriedStock(L.readCarriedStock(1)))
   1
 
 proc luaRecipeReserveMode(L: PState): cint {.cdecl.} =
@@ -53,6 +55,28 @@ proc recipeAmount(L: PState, observer: cint, item: string): Option[int] =
   if issue != "": raise newException(LuaError, issue)
   if L.kind(-1) == TNUMBER: result = some(L.toInt(-1).int)
   L.pop()
+
+proc luaWorkshopStockBalance(L: PState): cint {.cdecl.} =
+  ## Split known ordinary stock between usable carried items and holds still left in storage.
+  L.pushRecord(workshopStockBalance(L.toWholeNumber(1).int, L.toWholeNumber(2).int))
+  1
+
+proc luaCharcoalCarriedLogs(L: PState): cint {.cdecl.} =
+  ## Select from the latest slot observations and the synchronous workshop reserve reader.
+  proc reserve(item: string): Option[int] =
+    ## Read the existing material commitment for this family in the current actor snapshot.
+    L.recipeAmount(3, item)
+
+  let choice = charcoalCarriedLogs(L.readCarriedStock(1), L.toInt(2).int, reserve)
+  if choice.item == "":
+    L.pushnil()
+    L.pushnil()
+    if choice.issue.len > 0: L.pushstring(choice.issue)
+    else: L.pushnil()
+    return 3
+  L.pushstring(choice.item)
+  L.pushinteger(choice.count)
+  2
 
 proc luaObservedRecipeBudget(L: PState): cint {.cdecl.} =
   ## Combine live ordinary counts, observed loaded supplies and the caller's existing reserve floor.
@@ -93,3 +117,5 @@ proc registerRecipeBudget*(L: PState) =
   L.register("nativeWorkingStockFloor", luaWorkingStockFloor)
   L.register("nativeRecipeStockBudget", luaRecipeStockBudget)
   L.register("nativeObservedRecipeBudget", luaObservedRecipeBudget)
+  L.register("nativeWorkshopStockBalance", luaWorkshopStockBalance)
+  L.register("nativeCharcoalCarriedLogs", luaCharcoalCarriedLogs)

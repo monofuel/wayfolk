@@ -63,6 +63,10 @@ proc validTransferConfirmation*(moved, requested: int): bool =
   ## A Minecraft receipt cannot credit negative items or more than this action sent.
   moved >= 0 and moved <= requested
 
+proc confirmedStockDifference*(requested, accounted: int): Option[int] =
+  ## Split the submitted quantity only when the accounted portion is within the exact action.
+  if validTransferConfirmation(accounted, requested): result = some(requested - accounted)
+
 proc recoverTransfer*(receipt: PendingTransfer, carried: int): TransferRecovery =
   ## A saved confirmation is authoritative. A new inventory delta also needs a live container read.
   if receipt.count.get(0) <= 0 or receipt.direction notin ["deposit", "withdraw"] or

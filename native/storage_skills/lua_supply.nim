@@ -187,6 +187,12 @@ proc luaValidTransferConfirmation(L: PState): cint {.cdecl.} =
     validTransferConfirmation(L.toInt(1).int, L.toInt(2).int))
   1
 
+proc luaConfirmedStockDifference(L: PState): cint {.cdecl.} =
+  ## Preserve unavailable receipts while splitting a known withdrawal into its exact parts.
+  if L.kind(2) != TNUMBER: L.pushnil()
+  else: L.pushRecord(confirmedStockDifference(L.toWholeNumber(1).int, L.toWholeNumber(2).int))
+  1
+
 proc luaRecoveryContainerIssue(L: PState): cint {.cdecl.} =
   ## Test inventory availability and any actual retained container identity.
   let hasItems = L.getfield(2, "items") == TTABLE
@@ -243,5 +249,6 @@ proc registerSupply*(L: PState) =
   L.register("nativeTransferRetryAt", luaTransferRetryAt)
   L.register("nativeTransferGate", luaTransferGate)
   L.register("nativeValidTransferConfirmation", luaValidTransferConfirmation)
+  L.register("nativeConfirmedStockDifference", luaConfirmedStockDifference)
   L.register("nativeRecoveryContainerIssue", luaRecoveryContainerIssue)
   L.register("nativeConfirmedMovement", luaConfirmedMovement)

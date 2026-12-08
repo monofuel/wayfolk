@@ -1,7 +1,7 @@
 ## Combine ordinary carried stock, loaded supplies and active recipe holds.
 
 import
-  std/[options, tables]
+  std/[options, sets, strutils, tables]
 
 type
   CarriedStockEntry* = object
@@ -18,12 +18,41 @@ type
 
   RecipeReserveMode* = enum reserveCarried, reserveCombined, reserveTool
 
+  WorkshopStockBalance* = object
+    available*, keepStored*: int
+
+  CharcoalLogChoice* = object
+    item*, issue*: string
+    count*: int
+
 proc carriedStock*(entries: openArray[CarriedStockEntry]): CarriedStock =
   ## Count the ordinary items without interpreting missing metadata as a named copy.
   for entry in entries:
     discard result.counts.mgetOrPut(entry.item, 0)
     if entry.ordinary.isNone: result.unverified[entry.item] = true
     elif entry.ordinary.get(): result.counts[entry.item] += entry.count
+
+proc workshopStockBalance*(ordinary, retained: int): WorkshopStockBalance =
+  ## Keep any part of the reserve that is not already carried in the loaded stock.
+  WorkshopStockBalance(available: max(0, ordinary - retained), keepStored: max(0, retained - ordinary))
+
+proc charcoalCarriedLogs*(entries: openArray[CarriedStockEntry]; wanted: int;
+    reserve: proc(item: string): Option[int]): CharcoalLogChoice =
+  ## Choose the largest observed unreserved log family, keeping the first carried family on ties.
+  let stock = carriedStock(entries)
+  var seen: HashSet[string]
+  for entry in entries:
+    let item = entry.item
+    if not item.endsWith("_log") or item in seen: continue
+    seen.incl item
+    if stock.unverified.getOrDefault(item):
+      return CharcoalLogChoice(issue: "the ordinary carried logs are unverified")
+    let retained = reserve(item)
+    if retained.isNone:
+      return CharcoalLogChoice(issue: "the ordinary carried logs are unverified")
+    let usable = workshopStockBalance(stock.counts.getOrDefault(item), retained.get()).available
+    if usable > result.count: result = CharcoalLogChoice(item: item, count: usable)
+  result.count = min(wanted, result.count)
 
 proc recipeReserveMode*(kind: string; tool: bool): RecipeReserveMode =
   ## Retain the existing recipe scope when applying material holds.
