@@ -3,6 +3,7 @@
 import
   std/[options, tables],
   ../[crafting_skills, lua53, lua_fields, lua_values],
+  ../storage_skills/recipe_budget,
   ./[execution, lua_routines, lua_wire, materials, request_plan]
 
 proc pendingQuarry(L: PState): Option[QuarryPreparation] =
@@ -53,6 +54,40 @@ proc luaRequestRecipeStep(L: PState): cint {.cdecl.} =
 
 proc luaRetainedRecipeIngredients(L: PState): cint {.cdecl.} =
   L.pushItemMap(retainedRecipeIngredients(L.itemCounts(1), L.itemCounts(2)))
+  1
+
+proc luaStationMaterialBudget(L: PState): cint {.cdecl.} =
+  ## Project only what the station may spend without consuming original recipe holds.
+  L.pushItemMap(stationMaterialBudget(L.itemCounts(1), L.itemCounts(2)))
+  1
+
+proc luaRestoreStationMaterials(L: PState): cint {.cdecl.} =
+  ## Restore the observed amounts previously withheld from the construction budget.
+  L.pushItemMap(restoreStationMaterials(L.itemCounts(1), L.itemCounts(2), L.itemCounts(3)))
+  1
+
+proc luaFieldStationTimberStep(L: PState): cint {.cdecl.} =
+  ## Read the retained timber receipt and whether a refreshed source view needs a timber fallback.
+  let recipe = if L.kind(2) == TBOOLEAN: some(L.toBool(2)) else: none(bool)
+  var rejected = false
+  if L.kind(3) == TTABLE:
+    L.pushnil()
+    rejected = L.next(3) != 0
+    if rejected: L.pop(2)
+  let pending = L.getfield(1, "timber") == TTABLE and not L.boolField(-1, "returned")
+  L.pop()
+  L.pushRecord(fieldStationTimberStep(pending, recipe, rejected))
+  1
+
+proc luaFieldStationRecipeProblem(L: PState): cint {.cdecl.} =
+  ## Check the two real recipe searches and the observed station prerequisite steps.
+  let issue = fieldStationRecipeProblem(L.readCraftSteps(1, 1), L.toBool(2), L.toBool(3))
+  if issue == "": L.pushnil() else: L.pushstring(issue)
+  1
+
+proc luaFieldStationCraftReceipt(L: PState): cint {.cdecl.} =
+  ## Interpret the actual craft and changed-source result from the transfer adapter.
+  L.pushRecord(fieldStationCraftReceipt(L.toBool(1), L.toBool(2)))
   1
 
 proc luaRecipeTimberProjection(L: PState): cint {.cdecl.} =
@@ -188,6 +223,11 @@ proc registerRequestPlanning*(L: PState) =
   L.register("nativeRecipePreparation", luaRecipePreparation)
   L.register("nativeRequestRecipeStep", luaRequestRecipeStep)
   L.register("nativeRetainedRecipeIngredients", luaRetainedRecipeIngredients)
+  L.register("nativeStationMaterialBudget", luaStationMaterialBudget)
+  L.register("nativeRestoreStationMaterials", luaRestoreStationMaterials)
+  L.register("nativeFieldStationTimberStep", luaFieldStationTimberStep)
+  L.register("nativeFieldStationRecipeProblem", luaFieldStationRecipeProblem)
+  L.register("nativeFieldStationCraftReceipt", luaFieldStationCraftReceipt)
   L.register("nativeRecipeTimberProjection", luaRecipeTimberProjection)
   L.register("nativeRecipeTimberNeed", luaRecipeTimberNeed)
   L.register("nativeRecipePrerequisite", luaRecipePrerequisite)

@@ -2940,7 +2940,7 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
     end
   end
   local function saveTimber() reserve(bench.ingredientReserve) end
-  if bench.timber and not bench.timber.returned then
+  if nativeFieldStationTimberStep(bench)=="resumeStationTimber" then
     return goalSkills.craftTimber(request,bench,saveTimber)
   end
   if fieldStationGround(c)~=work.floor then return false,'the retained field table site changed' end
@@ -2948,11 +2948,11 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
   if type(have)~='number' then return false,'ordinary field table inventory is unavailable' end
   unavailableSources=unavailableSources or {}
   while have<=retained(item) do
-    local budget={}
-    for name,n in pairs(available) do budget[name]=math.max(0,n-(work.prior[name] or 0)) end
+    local budget=nativeStationMaterialBudget(available,work.prior)
     local chain,after=goalSkills.recipePlan(item,1,budget)
-    if not chain then
-      if next(unavailableSources) then
+    local timber=nativeFieldStationTimberStep(bench,not not chain,unavailableSources)
+    if timber~="useStationRecipe" then
+      if timber=="returnForStationTimber" then
         local reached,why=goalSkills.reachRecipeOrigin(work.stand)
         if not reached then return false,why end
       end
@@ -2960,28 +2960,21 @@ function goalSkills.fieldStation(request,output,supplies,available,following,per
       if ok then return true end
       return false,why or 'the field table needs four ordinary unreserved planks'
     end
-    -- The held inputs were excluded from station spending. They still belong
-    -- to the following recipe, including inputs fetched before a failed walk.
-    for name,n in pairs(work.prior) do after[name]=(after[name] or 0)+math.min(n,available[name] or 0) end
-    if not crafting.chain(following,after,crafting.candidates(after),output.item) and
-        crafting.chain(following,available,crafting.candidates(available),output.item) then
-      return false,'making the field table would spend materials needed for the accepted recipe'
-    end
-    for _,step in ipairs(chain) do
-      if step.table or step.gather then return false,'the field table needs a table-free ordinary recipe' end
-    end
+    after=nativeRestoreStationMaterials(after,available,work.prior)
+    local projected=crafting.chain(following,after,crafting.candidates(after),output.item)
+    local original=not projected and crafting.chain(following,available,crafting.candidates(available),output.item)
+    local problem=nativeFieldStationRecipeProblem(chain,projected,original)
+    if problem then return false,problem end
     local replan
     for index,step in ipairs(chain) do
       local future=goalSkills.futureInputs(chain,index)
       local target=countItem('^'..step.item..'$')+step.batches*step.output_count
       local ok,why,removed=crafting.make(step.item,target,step,supplies,function(remaining)
-        local need={}
-        for name,n in pairs(future) do need[name]=n end
-        for name,n in pairs(remaining) do need[name]=(need[name] or 0)+n end
-        reserve(need)
+        reserve(nativeStationReserves(future,remaining))
       end,true,function(name) return retained(name)+(future[name] or 0) end,true,nil,unavailableSources)
-      if not ok then
-        if not removed then return false,why end
+      local receipt=nativeFieldStationCraftReceipt(ok,removed)
+      if receipt=="stationStepBlocked" then return false,why end
+      if receipt=="stationRecheckSources" then
         replan=true
         break
       end

@@ -105,7 +105,8 @@ proc readCraftStep*(L: PState; index: cint): CraftStep =
   else:
     discard L.getfield(row, "use")
     result.plan = some(CraftPlan(batches: L.intField(row, "batches").get(0),
-      output_count: L.intField(row, "output_count").get(0), use: L.itemCounts(L.absIndex(-1))))
+      output_count: L.intField(row, "output_count").get(0), table: L.boolField(row, "table"),
+      use: L.itemCounts(L.absIndex(-1))))
     L.pop()
 
 proc readCraftSteps*(L: PState; rows: cint; first: int): seq[CraftStep] =

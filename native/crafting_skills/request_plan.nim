@@ -2,7 +2,8 @@
 
 import
   std/[options, tables],
-  ../crafting_skills
+  ../crafting_skills,
+  ./chain_planner
 
 type
   QuarryPreparation* = object
@@ -27,6 +28,13 @@ type
   RecipePrerequisite* = object
     label*: string
     work*: Option[RecipeInputTarget]
+
+  FieldStationTimberStep* = enum
+    resumeStationTimber, inspectStationRecipe, useStationRecipe,
+    returnForStationTimber, prepareStationTimber
+
+  FieldStationCraftReceipt* = enum
+    stationStepCrafted, stationRecheckSources, stationStepBlocked
 
 proc recipePreparation*(fieldSmelting: bool; quarry: Option[QuarryPreparation]): RecipePreparation =
   ## Reconcile the preparation already in progress before planning fresh stock.
@@ -59,6 +67,28 @@ proc retainedRecipeIngredients*(remaining, later: Table[string, int]): Table[str
     if count > 0: result[item] = count
   for item, count in later:
     if count > 0: result.mgetOrPut(item, 0) += count
+
+proc fieldStationTimberStep*(pending: bool; recipe: Option[bool]; sourceRejected: bool): FieldStationTimberStep =
+  ## Finish the retained timber before a fresh recipe, returning to the known stance on a failed supply plan.
+  if recipe.isNone:
+    return if pending: resumeStationTimber else: inspectStationRecipe
+  if recipe.get(): return useStationRecipe
+  if sourceRejected: return returnForStationTimber
+  prepareStationTimber
+
+proc fieldStationRecipeProblem*(steps: openArray[CraftStep]; projected, original: bool): string =
+  ## Preserve the accepted recipe first, then admit only steps that can run before the field table exists.
+  if not projected and original:
+    return "making the field table would spend materials needed for the accepted recipe"
+  for step in steps:
+    if step.plan.isNone or step.plan.get().table:
+      return "the field table needs a table-free ordinary recipe"
+
+proc fieldStationCraftReceipt*(crafted, sourcesChanged: bool): FieldStationCraftReceipt =
+  ## Refresh the budget only when the actor discovered a material-source change.
+  if crafted: stationStepCrafted
+  elif sourcesChanged: stationRecheckSources
+  else: stationStepBlocked
 
 proc recipeTimberProjection*(ordinary: Table[string, int], log: string, observed: int): Table[string, int] =
   ## Trial planning can use the selected trunk without crediting it as carried stock.

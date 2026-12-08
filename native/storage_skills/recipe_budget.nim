@@ -78,6 +78,17 @@ proc recipeStockBudget*(stocks: Table[string, RecipeStock]; mode: RecipeReserveM
       of reserveCarried: max(0, stock.carried - stock.retained) + stock.stored
       of reserveCombined, reserveTool: max(0, stock.carried + stock.stored - stock.retained)
 
+proc stationMaterialBudget*(available, prior: Table[string, int]): Table[string, int] =
+  ## Leave the original recipe's held ingredients outside the station's spending plan.
+  for item, count in available:
+    result[item] = max(0, count - prior.getOrDefault(item))
+
+proc restoreStationMaterials*(projected, available, prior: Table[string, int]): Table[string, int] =
+  ## Restore only the portion of prior holds actually available to the following recipe.
+  result = projected
+  for item, count in prior:
+    result.mgetOrPut(item, 0) += min(count, available.getOrDefault(item))
+
 proc requestRecipeBudget*(carried: CarriedStock; loaded: Table[string, int]; output: string;
     mode: RecipeReserveMode; retained: proc(item: string): int): Option[RequestRecipeBudget] =
   ## Budget all observed ingredient names except this output, preserving unknown carried metadata.
