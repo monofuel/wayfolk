@@ -18,11 +18,6 @@ type
     retry*: Option[int]
     problem*: Option[string]
 
-  PortalLightingOwner* = object
-    id*: int
-    buildingId*: string
-    bottom*: PortalPoint
-
 proc portalIgnitionWindow*(previous: Option[float64], tick: float64): PortalIgnitionWindow =
   ## A refreshed tool shares the first attempt's deadline.
   result.deadline = previous.get(tick + 40)
@@ -51,7 +46,7 @@ proc portalConstructionResult*(observed: Option[PortalConstructionCheck];
   if requireLit and result.issue.len == 0 and not result.lit:
     result.issue = "the portal is not confirmed lit"
 
-proc portalLitReceipt*(owner, current: Option[PortalLightingOwner];
+proc portalLitReceipt*(owner, current: Option[PortalConstructionOwner];
     observed: PortalConstructionCheck): string =
   ## Apply the lit observation only to the same accepted construction.
   result = portalConstructionResult(some(observed), true).issue

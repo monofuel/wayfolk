@@ -35,9 +35,27 @@ proc observedFrame*(L: PState, index: cint): Option[PortalFrame] =
   except LuaError:
     discard
 
+proc observedPoint(L: PState, index: cint): Option[PortalPoint] =
+  ## Read complete block coordinates from a retained cell or the issued observation plan.
+  if L.kind(index) != TTABLE: return
+  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
+  if x.isSome and y.isSome and z.isSome: result = some(PortalPoint(x: x.get(), y: y.get(), z: z.get()))
+
+proc readPortalOwner*(L: PState, index: cint): Option[PortalConstructionOwner] =
+  ## Read the original request and exact frame origin without requiring newer saved fields.
+  if L.kind(index) != TTABLE or L.textField(index, "kind") != "portal": return
+  let
+    id = L.intField(index, "id")
+    buildingId = L.textField(index, "buildingId")
+  discard L.getfield(index, "portal")
+  let bottom = L.observedPoint(-1)
+  L.pop()
+  if id.isSome and bottom.isSome:
+    result = some(PortalConstructionOwner(id: id.get(), buildingId: buildingId, bottom: bottom.get()))
+
 proc frameCell(L: PState, index: int): cint =
   ## Leave the accepted portal and its indexed cell on the stack.
-  if index <= 0 or L.getfield(1, "portal") != TTABLE: return 0
+  if index <= 0 or L.kind(1) != TTABLE or L.getfield(1, "portal") != TTABLE: return 0
   let portal = L.gettop()
   if L.getfield(portal, "cells") == TTABLE and L.geti(-1, index) == TTABLE:
     result = portal
@@ -86,6 +104,14 @@ proc luaStagePortalFramePlacement(L: PState): cint {.cdecl.} =
     index = L.toInt(2).int
     slot = L.observedCount(3)
     before = L.observedCount(4)
+    checkOwner = L.kind(5) == TTABLE
+    owner = L.readPortalOwner(5)
+    expectedCell = L.observedPoint(6)
+  if checkOwner and (owner.isNone or owner != L.readPortalOwner(1)):
+    L.pushnil()
+    L.pushstring("the portal placement has no matching accepted request")
+    return 2
+  let
     held = L.heldFrameStock(before)
   if slot.isNone or slot.get() notin 0..8 or held.isNone:
     L.pushnil()
@@ -95,17 +121,15 @@ proc luaStagePortalFramePlacement(L: PState): cint {.cdecl.} =
     L.pushnil()
     L.pushstring("the portal placement has no matching unplaced frame cell")
     return 2
-  let (x, y, z) = L.portalCell(-1)
-  let cell = PortalPoint(x: x, y: y, z: z)
+  let point = L.observedPoint(-1)
+  if point.isNone or (checkOwner and point != expectedCell):
+    L.pushnil()
+    L.pushstring("the accepted portal frame cell changed during approach")
+    return 2
+  let cell = point.get()
   L.pushRecord(PortalFramePlacement(cell: cell, slot: slot.get(), held: held.get(),
     pending: portalPendingPlacement(L.intField(1, "id").get(), index, before.get(), cell)))
   1
-
-proc observedPoint(L: PState, index: cint): Option[PortalPoint] =
-  ## Read complete block coordinates from a retained cell or the issued observation plan.
-  if L.kind(index) != TTABLE: return
-  let (x, y, z) = (L.intField(index, "x"), L.intField(index, "y"), L.intField(index, "z"))
-  if x.isSome and y.isSome and z.isSome: result = some(PortalPoint(x: x.get(), y: y.get(), z: z.get()))
 
 proc readPendingPlacement(L: PState, index: cint): PortalPendingPlacement =
   ## Accept the older request-and-index wire and validate coordinates when retained.
@@ -224,6 +248,24 @@ proc luaPortalScaffoldOutcome(L: PState): cint {.cdecl.} =
   L.pushRecord(portalScaffoldOutcome(L.intField(1, "lift").get(), L.toBool(2), L.toBool(3), problem))
   1
 
+proc luaNextPortalFrameApproach(L: PState): cint {.cdecl.} =
+  ## Settle the actual side attempt before exposing the next retained approach.
+  let
+    recovered = if L.kind(3) == TBOOLEAN: some(L.toBool(3)) else: none(bool)
+    problem = if L.kind(5) == TSTRING: some(L.toString(5)) else: none(string)
+    lift = L.intField(1, "lift").get()
+    previous = L.toInt(2).int
+    placed = L.toBool(4)
+  var approaches: seq[PortalPose]
+  if L.getfield(1, "approaches") == TTABLE:
+    let poses = L.gettop()
+    for index in 1..L.rawLen(poses).int:
+      if L.geti(poses, index) == TTABLE:
+        approaches.add PortalPose(x: L.numberField(-1, "x"), y: L.numberField(-1, "y"), z: L.numberField(-1, "z"))
+      L.pop()
+  L.pushRecord(nextPortalFrameApproach(approaches, lift, previous, recovered, placed, problem))
+  1
+
 proc registerPortalFrame*(L: PState) =
   L.register("nativeNextPortalFrameCell", luaNextPortalFrameCell)
   L.register("nativeAdmitPortalFrameCell", luaAdmitPortalFrameCell)
@@ -237,3 +279,4 @@ proc registerPortalFrame*(L: PState) =
   L.register("nativePortalScaffoldDirtReserve", luaPortalScaffoldDirtReserve)
   L.register("nativeRememberPortalScaffoldBlock", luaRememberPortalScaffoldBlock)
   L.register("nativePortalScaffoldOutcome", luaPortalScaffoldOutcome)
+  L.register("nativeNextPortalFrameApproach", luaNextPortalFrameApproach)

@@ -46,10 +46,12 @@ jobs.registerTransfer('portal_material',function(receipt,moved)
   assert(ok,why)
   if changed then portal.save(r) end
 end)
-function portal.observeConstruction(p,work,requireLit)
+local function observeConstructionVolume(work)
   local b,map=work.bounds,Site.new()
-  local cells=map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) and map.cells
-  local observed=nativeCheckPortalConstruction(p,cells,requireLit)
+  return map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) and map.cells
+end
+function portal.observeConstruction(p,work,requireLit)
+  local observed=nativeCheckPortalConstruction(p,observeConstructionVolume(work),requireLit)
   if observed.issue~='' then return nil,observed.issue end
   return observed
 end
@@ -66,23 +68,22 @@ function portal.verify(r,record)
   return true
 end
 
-local function placeFrameCell(r,index,map)
+local function placeFrameCell(accepted,index,cell,map)
   local attempt=1
   while true do
     local seen=inspectInventory()
     local slot=seen and tools.plainSlot(seen,'obsidian')
     local before=slot and tools.observe() and crafting.plainCount('obsidian')
-    local placement,why=nativeStagePortalFramePlacement(r,index,slot,before)
-    if not placement then return r,false,why end
+    local placement,why=nativeStagePortalFramePlacement(portalOrder(accepted.id),index,slot,before,accepted,cell)
+    if not placement then return false,why end
     local c=placement.cell
     jobs.intent(placement.pending)
     local _,reason=placeOrdinaryAt(map,c.x,c.y,c.z,'obsidian',placement.slot,placement.held,{crouch=false})
-    local ok,why=portal.resolvePlacement(placement.pending,r.id)
+    local ok,why=portal.resolvePlacement(placement.pending,accepted.id)
     sneak(false)
-    if not ok then return r,false,why end
-    r=portalOrder(r.id)
-    local outcome=nativePortalFrameOutcome(r,index,attempt,reason)
-    if not outcome.retry then return r,outcome.placed,outcome.problem end
+    if not ok then return false,why end
+    local outcome=nativePortalFrameOutcome(portalOrder(accepted.id),index,attempt,reason)
+    if not outcome.retry then return outcome.placed,outcome.problem end
     attempt=outcome.retry
   end
 end
@@ -103,7 +104,27 @@ local function raisePortalScaffold(step,retainDirt)
   return owned,true
 end
 
+local function buildFrameCell(accepted,index,cell,step,retainDirt)
+  local side=nativeNextPortalFrameApproach(step)
+  while side.position do
+    local approach=side.position
+    local recovered,placed,problem
+    if goTo(approach.x,approach.z,.15,600,nil,approach.y) then
+      local pillar,raised=raisePortalScaffold(step,retainDirt)
+      local b,map=step.bounds,Site.new()
+      if raised and map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) then
+        placed,problem=placeFrameCell(accepted,index,cell,map)
+      end
+      recovered=pillarDown(pillar)
+    end
+    side=nativeNextPortalFrameApproach(step,side.side,recovered,placed,problem)
+    if side.collect then collectDrops(3) end
+  end
+  return side.problem
+end
+
 function portal.build(r)
+  local accepted=r
   local p=r.portal
   if settlement.protected(p.footprint,r.buildingId) then return false,'the portal site now overlaps protected work' end
   local function retainScaffoldDirt(item)
@@ -120,34 +141,25 @@ function portal.build(r)
     if work.step then
       local carried=tools.observe() and crafting.plainCount('obsidian')
       if nativePortalFrameHeld(r,carried)==nil then return false,'need more ordinary unreserved obsidian' end
-      local placed=false
-      local step=work.step
-      for _,approach in ipairs(step.approaches) do
-        if goTo(approach.x,approach.z,.15,600,nil,approach.y) then
-          local pillar,raised=raisePortalScaffold(step,retainScaffoldDirt)
-          local b,map=step.bounds,Site.new()
-          local problem
-          if raised and map:scan(b.x0,b.y0,b.z0,b.x1,b.y1,b.z1) then
-            r,placed,problem=placeFrameCell(r,i,map)
-            p=r.portal
-          end
-          local outcome=nativePortalScaffoldOutcome(step,pillarDown(pillar),placed,problem)
-          if outcome.collect then collectDrops(3) end
-          if outcome.problem then return false,outcome.problem end
-          if outcome.placed then break end
-        end
-      end
-      if not placed then return false,'cannot reach a safe visible face for the portal frame' end
+      local problem=buildFrameCell(accepted,i,c,work.step,retainScaffoldDirt)
+      if problem then return false,problem end
+      r=portalOrder(accepted.id)
     end
     jobs.checkpoint(work.checkpoint)
   end
-  p.framed=true;portal.save(r);return true
+  local cells=observeConstructionVolume(nativePortalConstruction(p))
+  local latest=portalOrder(accepted.id)
+  local observed,why=nativeCommitPortalFramed(accepted,latest,cells)
+  if not observed then return false,why end
+  portal.save(latest)
+  return true,nil,observed
 end
 portal.usableIgnition=nativePortalIgnitionTool
-function portal.light(r)
+function portal.light(r,observed)
   local p=r.portal
   local work=nativePortalConstruction(p)
-  local observed,why=portal.observeConstruction(p,work)
+  local why
+  if not observed then observed,why=portal.observeConstruction(p,work) end
   if not observed then return false,why end
   if observed.lit then return confirmLit(r,observed) end
   if storage.requestedOutstanding('flint_and_steel',true,r.id)>0 then return false,'the ignition tool is reserved for other work' end
@@ -186,9 +198,10 @@ function portal.run(r)
   local notice
   ok,why,notice=portal.prepare(r);if not ok then return false,why,notice end
   r=portalOrder(r.id)
-  ok,why=portal.build(r);if not ok then return false,why end
+  local framed
+  ok,why,framed=portal.build(r);if not ok then return false,why end
   r=portalOrder(r.id)
-  ok,why=portal.light(r);if not ok then return false,why end
+  ok,why=portal.light(r,framed);if not ok then return false,why end
   local approach=nativePortalConstruction(r.portal).approach
   if not goTo(approach.x,approach.z,.15,600,nil,approach.y) then return false,'the lit portal still needs a verified safe approach' end
   local recorded=portalOrder(r.id)

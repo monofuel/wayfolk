@@ -49,6 +49,11 @@ type
     lit*: bool
     issue*: string
 
+  PortalConstructionOwner* = object
+    id*: int
+    buildingId*: string
+    bottom*: PortalPoint
+
   PortalFrameStep* = object
     approaches*: seq[PortalPose]
     baseY*, lift*: int
@@ -60,6 +65,12 @@ type
 
   PortalScaffoldOutcome* = object
     collect*, placed*: bool
+    problem*: Option[string]
+
+  PortalFrameApproach* = object
+    side*: int
+    position*: Option[PortalPose]
+    collect*: bool
     problem*: Option[string]
 
   PortalFrameCheckpoint* = object
@@ -168,6 +179,19 @@ proc checkPortalConstruction*(bottom: TerrainCell, placed: HashSet[TerrainCell],
   if not result.lit and air != 6:
     result.issue = "the portal opening changed; leaving it untouched"
 
+proc portalFramedReceipt*(owner, current: Option[PortalConstructionOwner]; placed: HashSet[TerrainCell];
+    used: Option[int]; observed: Option[Table[TerrainCell, string]]): PortalConstructionCheck =
+  ## Finish only the same accepted frame, with observed blocks and exact placement debits.
+  if owner.isNone or owner != current:
+    return PortalConstructionCheck(issue: "the confirmed portal no longer matches the accepted request")
+  if observed.isNone:
+    return PortalConstructionCheck(issue: "the portal frame observation is unavailable")
+  let point = owner.get().bottom
+  let bottom = (point.x, point.y, point.z)
+  result = checkPortalConstruction(bottom, placed, observed.get())
+  if result.issue.len == 0 and (used != some(placed.len) or placed.len != bottom.portalConstruction.frame.len):
+    result.issue = "the portal frame's ordinary obsidian debits are unconfirmed"
+
 proc portalCover*(name: string): bool =
   ## Restrict site clearing to air and the existing removable thin vegetation.
   name.portalAir or name.replaceableSite
@@ -207,6 +231,20 @@ proc portalScaffoldOutcome*(lift: int; recovered, placed: bool;
     return PortalScaffoldOutcome(problem: some("the owned portal scaffold still needs recovery"))
   PortalScaffoldOutcome(collect: lift > 0, placed: placed,
     problem: if placed: none(string) else: problem)
+
+proc nextPortalFrameApproach*(approaches: openArray[PortalPose]; lift, previous: int;
+    recovered: Option[bool]; placed: bool; problem: Option[string]): PortalFrameApproach =
+  ## Settle attempted scaffold work before advancing to the alternate approach or accepting placement.
+  if recovered.isSome:
+    let outcome = portalScaffoldOutcome(lift, recovered.get(), placed, problem)
+    result.collect = outcome.collect
+    result.problem = outcome.problem
+    if outcome.placed or outcome.problem.isSome: return
+  if previous < 0 or previous >= approaches.len:
+    result.problem = some("cannot reach a safe visible face for the portal frame")
+  else:
+    result.side = previous + 1
+    result.position = some(approaches[previous])
 
 proc portalFrameAdmission*(bottom, cell: TerrainCell; index: int; placed: bool;
     observed, failure: Option[string]): tuple[work: Option[PortalFrameAdmission], problem: string] =

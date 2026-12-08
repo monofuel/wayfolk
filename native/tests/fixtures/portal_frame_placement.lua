@@ -48,10 +48,28 @@ descent=nativePortalScaffoldOutcome(step,true,false)
 assert(not descent.placed and descent.collect and not descent.problem)
 descent=nativePortalScaffoldOutcome(step,true,true)
 assert(descent.placed and descent.collect and not descent.problem)
+local approach=nativeNextPortalFrameApproach(step)
+assert(approach.side==1 and approach.position.z==5.5 and not approach.collect)
+local alternate=nativeNextPortalFrameApproach(step,approach.side)
+assert(alternate.side==2 and alternate.position.z==9.5 and not alternate.collect)
+local exhausted=nativeNextPortalFrameApproach(step,alternate.side)
+assert(not exhausted.position and exhausted.problem:find('cannot reach a safe visible face',1,true))
+local reclaimed=nativeNextPortalFrameApproach(step,approach.side,true,false)
+assert(reclaimed.collect and reclaimed.side==2 and reclaimed.position.z==9.5)
+local held=nativeNextPortalFrameApproach(step,approach.side,false,true)
+assert(not held.position and not held.collect and held.problem=='the owned portal scaffold still needs recovery')
+local refused=nativeNextPortalFrameApproach(step,approach.side,true,false,'placement failed')
+assert(not refused.position and refused.collect and refused.problem=='placement failed')
+local finished=nativeNextPortalFrameApproach(step,approach.side,true,true)
+assert(not finished.position and finished.collect and not finished.problem)
 assert(not nativePortalFrameHeld(r,false) and not nativePortalFrameHeld(r,2) and nativePortalFrameHeld(r,3)==2)
 assert(not nativeStagePortalFramePlacement(r,1,0,3))
 assert(not nativeStagePortalFramePlacement(r,2,nil,3))
 local placement=nativeStagePortalFramePlacement(r,2,0,3)
+local wrong={id=35,kind='portal',buildingId='changed',portal=r.portal,materials=r.materials}
+assert(not nativeStagePortalFramePlacement(wrong,2,0,3,r,upper))
+assert(not nativeStagePortalFramePlacement(r,2,0,3,r,bottom))
+assert(nativeStagePortalFramePlacement(r,2,0,3,r,upper).cell.x==8)
 local pending=placement.pending
 assert(placement.slot==0 and placement.cell.x==8 and placement.cell.y==68 and placement.held==2)
 assert(pending.kind=='portal placement' and pending.id==35 and pending.index==2 and pending.before==3)
@@ -123,6 +141,23 @@ assert(nativeCheckPortalConstruction(first.portal,nil,true).issue:find('observat
 local unlit=nativeCheckPortalConstruction(first.portal,blocks,true)
 assert(unlit.issue=='the portal is not confirmed lit' and not nativeCommitPortalLit(first,latest,unlit))
 assert(not latest.portal.lit)
+local obsidian=latest.materials.obsidian
+obsidian.used=13
+local framed,issue=nativeCommitPortalFramed(first,latest,blocks)
+assert(not framed and issue=='the portal frame\'s ordinary obsidian debits are unconfirmed')
+obsidian.used=14
+assert(not nativeCommitPortalFramed(first,latest,nil))
+local frameKey=lighting.frame[1].x..','..lighting.frame[1].y..','..lighting.frame[1].z
+blocks[frameKey]='gold_block'
+framed,issue=nativeCommitPortalFramed(first,latest,blocks)
+assert(not framed and issue:find('frame changed',1,true))
+blocks[frameKey]='obsidian'
+latest.id=36
+assert(not nativeCommitPortalFramed(first,latest,blocks) and not latest.portal.framed)
+latest.id=35
+framed=nativeCommitPortalFramed(first,latest,blocks)
+assert(framed.issue=='' and not framed.lit and latest.portal.framed and not first.portal.framed)
+assert(obsidian.used==14 and obsidian.mined==4 and obsidian.fetched==10 and latest.notice=='keep')
 for x=6,7 do for y=65,67 do blocks[x..','..y..',7']='nether_portal' end end
 local lit=nativeCheckPortalConstruction(first.portal,blocks,true)
 assert(lit.lit and lit.issue=='')

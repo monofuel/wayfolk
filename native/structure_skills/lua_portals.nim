@@ -1,7 +1,7 @@
 ## Pass observed portal volumes and saved frame coordinates to the shared skill.
 
 import
-  std/[options, sets],
+  std/[options, sets, tables],
   ../[lua53, lua_fields, lua_values, terrain_skills],
   ../terrain_skills/lua_box,
   ./[lua_portal_frame, lua_portal_supplies, lua_portal_trip, portal_contact, portal_ignition, portal_trip, portals]
@@ -161,25 +161,54 @@ proc luaPortalConstruction(L: PState): cint {.cdecl.} =
   L.pushRecord(portalConstruction(L.portalCell(1)))
   1
 
-proc luaCheckPortalConstruction(L: PState): cint {.cdecl.} =
-  ## Compare the saved placement receipts with a fresh, complete sparse survey.
-  if L.kind(2) != TTABLE:
-    L.pushRecord(portalConstructionResult(none(PortalConstructionCheck), L.toBool(3)))
-    return 1
-  let kind = L.getfield(1, "cells")
-  var placed: HashSet[TerrainCell]
+proc placedPortalCells(L: PState; portal: cint): HashSet[TerrainCell] =
+  ## Read the actual saved and committed placement flags.
+  let kind = L.getfield(portal, "cells")
   if kind == TTABLE:
     let cells = L.absIndex(-1)
     var index = 1
     while L.geti(cells, index) == TTABLE:
       let point = L.absIndex(-1)
-      if L.boolField(point, "placed"): placed.incl L.portalCell(point)
+      if L.boolField(point, "placed"): result.incl L.portalCell(point)
       L.pop()
       inc index
     L.pop()
   L.pop()
+
+proc luaCheckPortalConstruction(L: PState): cint {.cdecl.} =
+  ## Compare the saved placement receipts with a fresh, complete sparse survey.
+  if L.kind(2) != TTABLE:
+    L.pushRecord(portalConstructionResult(none(PortalConstructionCheck), L.toBool(3)))
+    return 1
+  let placed = L.placedPortalCells(1)
   let observed = checkPortalConstruction(L.portalCell(1), placed, L.readSparseCells(2))
   L.pushRecord(portalConstructionResult(some(observed), L.toBool(3)))
+  1
+
+proc luaCommitPortalFramed(L: PState): cint {.cdecl.} =
+  ## Finish the original accepted frame from its current flags, debit and real world survey.
+  let
+    owner = L.readPortalOwner(1)
+    current = L.readPortalOwner(2)
+    observed = if L.kind(3) == TTABLE: some(L.readSparseCells(3)) else: none(Table[TerrainCell, string])
+  var
+    placed: HashSet[TerrainCell]
+    used: Option[int]
+    portal: cint
+  if current.isSome:
+    discard L.getfield(2, "portal")
+    portal = L.gettop()
+    placed = L.placedPortalCells(portal)
+    if L.getfield(2, "materials") == TTABLE and L.getfield(-1, "obsidian") == TTABLE:
+      used = L.intField(-1, "used")
+  let receipt = portalFramedReceipt(owner, current, placed, used, observed)
+  if receipt.issue.len > 0:
+    L.pushnil()
+    L.pushstring(receipt.issue)
+    return 2
+  L.pushbool(true)
+  L.setfield(portal, "framed")
+  L.pushRecord(receipt)
   1
 
 proc luaPortalIgnitionWindow(L: PState): cint {.cdecl.} =
@@ -192,24 +221,13 @@ proc luaPortalIgnitionOutcome(L: PState): cint {.cdecl.} =
   L.pushRecord(portalIgnitionOutcome(L.toInt(1).int, L.toBool(2), reason))
   1
 
-proc lightingOwner(L: PState, index: cint): Option[PortalLightingOwner] =
-  ## Decode the same accepted order and stable frame origin after the physical survey.
-  if L.kind(index) != TTABLE or L.textField(index, "kind") != "portal": return
-  let id = L.intField(index, "id")
-  let kind = L.getfield(index, "portal")
-  defer: L.pop()
-  if id.isNone or kind != TTABLE: return
-  let (x, y, z) = L.portalCell(-1)
-  result = some(PortalLightingOwner(id: id.get(), buildingId: L.textField(index, "buildingId"),
-    bottom: PortalPoint(x: x, y: y, z: z)))
-
 proc luaCommitPortalLit(L: PState): cint {.cdecl.} =
   ## Retain the existing lit wire field, leaving newer unrelated request fields in place.
   let observed = if L.kind(3) == TTABLE:
     PortalConstructionCheck(lit: L.boolField(3, "lit"), issue: L.textField(3, "issue"))
   else:
     portalConstructionResult(none(PortalConstructionCheck), true)
-  let issue = portalLitReceipt(L.lightingOwner(1), L.lightingOwner(2), observed)
+  let issue = portalLitReceipt(L.readPortalOwner(1), L.readPortalOwner(2), observed)
   let confirmed = issue.len == 0
   if confirmed:
     discard L.getfield(2, "portal")
@@ -463,6 +481,7 @@ proc registerPortals*(L: PState) =
   L.register("nativeCompletePortalSite", luaCompletePortalSite)
   L.register("nativePortalConstruction", luaPortalConstruction)
   L.register("nativeCheckPortalConstruction", luaCheckPortalConstruction)
+  L.register("nativeCommitPortalFramed", luaCommitPortalFramed)
   L.register("nativePortalIgnitionWindow", luaPortalIgnitionWindow)
   L.register("nativePortalIgnitionOutcome", luaPortalIgnitionOutcome)
   L.register("nativeCommitPortalLit", luaCommitPortalLit)
