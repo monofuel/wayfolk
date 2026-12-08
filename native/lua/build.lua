@@ -2877,19 +2877,15 @@ local function observeRoadFooting(target)
   return blocks.name(0,read.body,0),blocks.name(0,read.level,0),blocks.name(0,read.support,0)
 end
 
-function settlement.buildRoad(destination,repairNetwork)
-  if not destination then return true end
-  local road,reason=settlement.planRoad(destination)
-  if not road then return false,reason end
-  road,reason=prepareRoad(road,destination,repairNetwork)
-  if not road then return false,reason end
-  local nodes=nativeRoadMaterialTiles(roadNodes(road),nativeProtectedRoadSteps(road.id,settlement.get().roads))
-  local approach=nativeRoadMaterialApproach(nodes,road,me)
+local function surveyRoadConstruction(run)
+  local road=run.road
+  run.nodes=nativeRoadMaterialTiles(roadNodes(road),nativeProtectedRoadSteps(road.id,settlement.get().roads))
+  local approach=nativeRoadMaterialApproach(run.nodes,road,me)
   if approach.needed then
     local middle=approach.middle
     if not middle or not goTo(middle.x+0.5,middle.z+0.5,1,1200) then return false,"cannot approach the road step survey" end
   end
-  local survey=nativeBeginRoadMaterialScan(nodes,road.block)
+  local survey=nativeBeginRoadMaterialScan(run.nodes,road.block)
   while survey.read do
     local read=survey.read
     local seen,why
@@ -2900,86 +2896,114 @@ function settlement.buildRoad(destination,repairNetwork)
     end
     nativeAdvanceRoadMaterialScan(survey,seen,why)
   end
-  local demand=survey.cursor
-  if demand.failed then return false,demand.reason end
-  if demand.shovel then
-    local ok,reason=ensureTool("shovel")
-    if not ok then return false, reason end
-  end
-  if demand.slabs>0 then
-    road,reason=prepareRoadSlabs(road,demand.slabs,saveRoad)
-    if not road then return false,reason end
-  end
-  nativeBeginRoadBuild(road)
-  saveRoad(road)
-  jobs.plan({road = road.id})
-  for i, node in ipairs(nodes) do
-    local cane=memory.get("sugar_cane_patch")
-    local read=nativeRoadTileReadPlan(node,settlement.get().buildings,cane and cane.cells,
-      memory.get("farm_plots"),memory.get("farm"))
-    if read.reason then return false,read.reason end
-    local reachedSurface,why
-    if read.shared then
-      reachedSurface,why=inspectBlock(node.x,node.y,node.z)
-      if not reachedSurface then return false,why end
-      local shared=nativeRoadMaterialSurvey(nil,node,reachedSurface,road.block,true)
-      if shared.reason~="" then return false,shared.reason end
-    else
-      local site = Site.new()
-      if not site:scan(table.unpack(read.bounds)) then return false,"road site is unavailable" end
-      local work=nativeRoadTileWork(node,site.cells)
-      if work.reason~="" then return false,work.reason end
-      local ok,reason=roadTileActions[work.action](site,node,road,work,destination)
-      if not ok then return false,reason end
-      if work.followUp then
-        ok,reason=roadTileActions[work.followUp](site,node,road,work,destination)
-        if not ok then return false,reason end
-      end
-    end
-    if not reachedSurface then
-      reachedSurface,why=inspectBlock(node.x,node.y,node.z)
-      if not reachedSurface then return false,why end
-    end
-    local checkpoint=nativeRoadTileCheckpoint(road,nodes,i,reachedSurface)
-    if not checkpoint then return false,"the road tile changed before its completed surface could be confirmed" end
-    saveRoad(road)
-    jobs.checkpoint(checkpoint)
-  end
-  local verification=nativeBeginRoadVerification(road)
-  if not verification then return false,"cannot verify the retained road destination" end
-  if not goTo(road.source.x + 0.5, road.source.z + 0.5, 0.2, 600) then return false, "cannot verify the road from its starting point" end
-  local cell=nativeNextRoadWalkCell(verification)
-  while cell do
-    local x,z,surface=cell.x,cell.z,cell.surface
-    local seen=surface and inspectBlock(x,surface.y,z)
-    local target=nativeRoadWalkTarget(cell,seen)
-    local arrived=false
-    if target and goTo(target.x,target.z,target.radius,200,target.y) then
-      seen=inspectBlock(x,surface.y,z)
-      local body,level,support=observeRoadFooting(target)
-      arrived=nativeRoadWalkArrived(cell,seen,me,true,body,level,support,verification)
-    end
-    if not arrived then
-      log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
-      return false,"both road lanes are not continuously walkable"
-    end
-    jobs.checkpoint({phase="walking both road lanes",road=road.id})
-    cell=nativeNextRoadWalkCell(verification)
-  end
-  local destination=nativeRoadWalkDestination(verification)
-  if not destination or not goTo(destination.x,destination.z,destination.radius,200,destination.y) then
-    return false,"cannot reach the road destination"
-  end
-  if not nativeConfirmRoadWalkDestination(verification,me,true,observeRoadFooting(destination)) then
-    return false,"cannot reach the road destination"
-  end
-  local retired
-  retired,reason=retireRoadSpur(road)
-  if not retired then return false,reason end
-  if not nativeFinishRoadVerification(road,verification) then return false,"the road changed before completion" end
-  saveRoad(road)
-  log("road complete: "..road.id..", both lanes walked")
+  run.demand=survey.cursor
   return true
+end
+
+local function editRoadConstructionTile(run,step)
+  local road,node=run.road,run.nodes[step.tile]
+  local cane=memory.get("sugar_cane_patch")
+  local read=nativeRoadTileReadPlan(node,settlement.get().buildings,cane and cane.cells,
+    memory.get("farm_plots"),memory.get("farm"))
+  if read.reason then return false,read.reason end
+  local seen,why
+  if read.shared then
+    seen,why=inspectBlock(node.x,node.y,node.z)
+    if not seen then return false,why end
+    local shared=nativeRoadMaterialSurvey(nil,node,seen,road.block,true)
+    if shared.reason~="" then return false,shared.reason end
+  else
+    local site=Site.new()
+    if not site:scan(table.unpack(read.bounds)) then return false,"road site is unavailable" end
+    local work=nativeRoadTileWork(node,site.cells)
+    if not work.actions then return false,work.reason end
+    for _,action in ipairs(work.actions) do
+      local ok,issue=roadTileActions[action](site,node,road,work,run.destination)
+      if not ok then return false,issue end
+    end
+    seen,why=inspectBlock(node.x,node.y,node.z)
+    if not seen then return false,why end
+  end
+  local checkpoint=nativeRoadTileCheckpoint(road,run.nodes,step.tile,seen)
+  if not checkpoint then return false,"the road tile changed before its completed surface could be confirmed" end
+  saveRoad(road)
+  jobs.checkpoint(checkpoint)
+  return true
+end
+
+local function walkRoadConstructionLane(run,_,cell)
+  if not cell then return false,"both road lanes are not continuously walkable" end
+  local x,z,surface=cell.x,cell.z,cell.surface
+  local seen=surface and inspectBlock(x,surface.y,z)
+  local target=nativeRoadWalkTarget(cell,seen)
+  if target and goTo(target.x,target.z,target.radius,200,target.y) then
+    seen=inspectBlock(x,surface.y,z)
+    local body,level,support=observeRoadFooting(target)
+    if nativeRoadWalkArrived(cell,seen,me,true,body,level,support,run.verification) then
+      jobs.checkpoint({phase="walking both road lanes",road=run.road.id})
+      return true
+    end
+  end
+  log("road walk failed at "..x..","..tostring(surface and surface.y)..","..z.." feet="..me.x..","..me.y..","..me.z.." observed="..tostring(seen and seen.block))
+  return false,"both road lanes are not continuously walkable"
+end
+
+local roadConstructionActions={
+  roadPlan=function(run)
+    local road,why=settlement.planRoad(run.destination)
+    run.road=road
+    return road~=nil,why
+  end,
+  roadPrepare=function(run)
+    local road,why=prepareRoad(run.road,run.destination,run.repairNetwork)
+    run.road=road
+    return road~=nil,why
+  end,
+  roadSurvey=surveyRoadConstruction,
+  roadShovel=function() return ensureTool("shovel") end,
+  roadSlabs=function(run,step)
+    local road,why=prepareRoadSlabs(run.road,step.slabs,saveRoad)
+    run.road=road
+    return road~=nil,why
+  end,
+  roadBeginTiles=function(run)
+    nativeBeginRoadBuild(run.road)
+    saveRoad(run.road)
+    jobs.plan({road=run.road.id})
+    return true
+  end,
+  roadEditTile=editRoadConstructionTile,
+  roadStartWalk=function(run,step)
+    run.verification=nativeBeginRoadVerification(run.road)
+    if not run.verification then return false,"cannot verify the retained road destination" end
+    local at=step.target
+    return goTo(at.x,at.z,at.radius,600),"cannot verify the road from its starting point"
+  end,
+  roadWalkLane=walkRoadConstructionLane,
+  roadWalkEnd=function(run,step)
+    local at=step.target
+    local arrived=goTo(at.x,at.z,at.radius,200,at.y) and
+      nativeConfirmRoadWalkDestination(run.verification,me,true,observeRoadFooting(at))
+    return arrived,"cannot reach the road destination"
+  end,
+  roadRetireSpur=function(run) return retireRoadSpur(run.road) end,
+  roadComplete=function(run)
+    if not nativeFinishRoadVerification(run.road,run.verification) then return false,"the road changed before completion" end
+    saveRoad(run.road)
+    log("road complete: "..run.road.id..", both lanes walked")
+    return true
+  end,
+}
+
+function settlement.buildRoad(destination,repairNetwork)
+  local run={destination=destination,repairNetwork=repairNetwork}
+  local step,cell
+  local ok,why=true
+  while true do
+    step,cell=nativeNextRoadConstruction(run,step,ok,why)
+    if not step.action then return step.done,step.problem end
+    ok,why=roadConstructionActions[step.action](run,step,cell)
+  end
 end
 
 function settlement.pendingLighting()

@@ -7,7 +7,7 @@ import
   ../terrain_skills,
   ../terrain_skills/[lua_box, survey_windows],
   ./[building, lua_plan, lua_protection, lua_road_endpoints, lua_road_records, lua_road_restoration,
-    lua_road_survey, road_grade, road_materials, road_records, road_traversal, wide_roads]
+    lua_road_survey, road_construction, road_grade, road_materials, road_records, road_traversal, wide_roads]
 
 type
   RoadSourcePlan = object
@@ -399,6 +399,42 @@ proc pushNextRoadWalkCell(L: PState, walk: cint): Option[int] =
 proc luaNextRoadWalkCell(L: PState): cint {.cdecl.} =
   ## Ask the actor to read the next cell without crediting it or skipping a retained gap.
   if L.pushNextRoadWalkCell(1).isNone: L.pushnil()
+  1
+
+proc luaNextRoadConstruction(L: PState): cint {.cdecl.} =
+  ## Issue the next real road action while leaving road records and observation tables with the actor.
+  var facts: RoadConstructionFacts
+  discard L.getfield(1, "destination")
+  facts.requested = L.toBool(-1)
+  L.pop()
+  if L.getfield(1, "road") == TTABLE:
+    facts.source = L.roadPointField(L.absIndex(-1), "source")
+  L.pop()
+  if L.getfield(1, "nodes") == TTABLE: facts.tiles = L.rawLen(-1).int
+  L.pop()
+  if L.getfield(1, "demand") == TTABLE:
+    let demand = L.absIndex(-1)
+    facts.demand = some(RoadMaterialCursor(slabs: L.intField(demand, "slabs").get(0),
+      shovel: L.boolField(demand, "shovel"), failed: L.boolField(demand, "failed"),
+      reason: L.optionalTextField(demand, "reason")))
+  L.pop()
+  let walk = if L.getfield(1, "verification") == TTABLE: L.absIndex(-1) else: 0
+  if walk > 0:
+    facts.walk = some(L.roadWalkProgress(walk))
+    facts.destination = L.roadPointField(walk, "target")
+  let previous = if L.kind(2) == TTABLE: L.intField(2, "ordinal").get(0) else: 0
+  let tile = if L.kind(2) == TTABLE: L.intField(2, "tile").get(0) else: 0
+  let failure = if L.kind(4) == TSTRING: some(L.toString(4)) else: none(string)
+  let step = nextRoadConstruction(previous, tile, L.toBool(3), failure, facts)
+  L.pushRecord(step)
+  if step.action == some(roadWalkLane):
+    let top = L.gettop()
+    if L.pushNextRoadWalkCell(walk).isSome:
+      # Return the original Lua cell so physical verification can confirm its identity.
+      L.pushvalue(top)
+      L.pushvalue(-2)
+      return 2
+    L.settop(top)
   1
 
 proc recordWalkCell(L: PState; walk, cell: cint): bool =
@@ -857,6 +893,7 @@ proc registerWideRoads*(L: PState) =
   L.register("nativeRoadWalkArrived", luaRoadWalkArrived)
   L.register("nativeBeginRoadVerification", luaBeginRoadVerification)
   L.register("nativeNextRoadWalkCell", luaNextRoadWalkCell)
+  L.register("nativeNextRoadConstruction", luaNextRoadConstruction)
   L.register("nativeRoadWalkDestination", luaRoadWalkDestination)
   L.register("nativeConfirmRoadWalkDestination", luaConfirmRoadWalkDestination)
   L.register("nativeFinishRoadVerification", luaFinishRoadVerification)

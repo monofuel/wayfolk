@@ -208,7 +208,13 @@ proc luaRoadTileWork(L: PState): cint {.cdecl.} =
   ## Keep the actual tile action bound to the observed site.
   let tile = L.roadMaterialTile(1)
   let observed = L.roadTileObservation(2, tile)
-  L.pushRecord(roadTileWork(tile, observed))
+  let work = roadTileWork(tile, observed)
+  L.pushRecord(work)
+  if work.reason.len == 0:
+    var actions = @[work.action]
+    if work.followUp.isSome: actions.add work.followUp.get()
+    L.pushRecord(actions)
+    L.setfield(-2, "actions")
   1
 
 proc luaNextRoadPlankApproach(L: PState): cint {.cdecl.} =
