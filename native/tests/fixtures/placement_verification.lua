@@ -44,6 +44,26 @@ local slots={{item='crafting_table',slot=3,count=2,custom=false},
   {item='crafting_table',slot=4,count=5,custom=true},{item='crafting_table',slot=5,count=7}}
 assert(nativeOrdinaryInventory(slots).crafting_table==2)
 do
+  local workshop={id='original_workshop'}
+  local chest={x=8,y=65,z=9,item='chest',category='wood'}
+  local station={x=6,y=65,z=9,item='crafting_table'}
+  assert(nativeFurnitureObservation(chest,nil)=='fixtureUnknown')
+  assert(nativeFurnitureObservation(chest,{block='spruce_planks'})=='fixtureOccupied')
+  assert(nativeFurnitureObservation(chest,{block='snow'})=='fixturePlaceable')
+  assert(not nativeFurnitureReceipt(workshop,chest,{block='air'}) and not chest.storageId)
+  local settled=nativeFurnitureReceipt(workshop,chest,{block='chest',storageId='physical-chest'})
+  assert(settled.checkpoint.building=='original_workshop' and settled.checkpoint.item=='chest')
+  assert(not settled.station and chest.storageId=='physical-chest')
+  local table=nativeFurnitureReceipt(workshop,station,{block='crafting_table'})
+  assert(table.station.key=='crafting_table' and table.station.position.x==6)
+  assert(not nativeFurnitureReceipt({id='requested',requestedKind='house'},station,{block='crafting_table'}).station)
+  local remaining=nativeFurnitureRemaining({{item='chest',block='air'},{item='chest',block='chest'},{item='torch',block='grass'}})
+  assert(remaining.chest==1 and remaining.torch==1 and not remaining.crafting_table)
+  assert(not nativeFurnitureRemaining({{item='chest'}}))
+  local budget=nativeFurnitureBudget(3,1,5,2,0)
+  assert(budget.planks==24 and budget.signBatches==1)
+end
+do
   local anchor={x=8.5,y=64.5,z=12.5}
   local near={x=4.5,y=64,z=12.5}
   local far={x=4.4,y=64,z=12.5}

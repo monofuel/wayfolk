@@ -1,16 +1,72 @@
 ## Choose furniture cells within the retained building and its actual doorway.
 
 import
-  std/[math, options],
+  std/[math, options, tables],
   ../terrain_skills,
-  building
+  ../observations/queries,
+  ./[building, survey]
 
-type FurnitureCell* = object
-  x*, y*, z*: int
-  item*: string
-  category*: Option[string]
+type
+  FurnitureCell* = object
+    x*, y*, z*: int
+    item*: string
+    category*: Option[string]
+
+  FurnitureRead* = object
+    item*: string
+    blockName*: Option[string]
+
+  FixtureObservation* = enum fixtureUnknown, fixturePresent, fixturePlaceable, fixtureOccupied
+
+  FurnitureCheckpoint* = object
+    phase*, building*, item*: string
+
+  FurnitureStation* = object
+    key*: string
+    position*: BlockPosition
+
+  FurnitureReceipt* = object
+    checkpoint*: FurnitureCheckpoint
+    station*: Option[FurnitureStation]
+
+  FurnitureBudget* = object
+    planks*, signBatches*: int
 
 const RoomEntranceHeightTolerance = 3.0
+
+proc fixtureObservation*(read: FurnitureRead): FixtureObservation =
+  ## Only an actual block observation can establish the fixture or a placeable cell.
+  if read.blockName.isNone: return fixtureUnknown
+  let name = read.blockName.get()
+  if name == read.item: fixturePresent
+  elif name.replaceableSite: fixturePlaceable
+  else: fixtureOccupied
+
+proc furnitureRemaining*(reads: openArray[FurnitureRead]): Option[Table[string, int]] =
+  ## Count unfinished furniture without advancing past an unavailable cell.
+  var remaining: Table[string, int]
+  for read in reads:
+    case read.fixtureObservation
+    of fixtureUnknown: return
+    of fixturePresent: discard
+    of fixturePlaceable, fixtureOccupied: inc remaining.mgetOrPut(read.item, 0)
+  some(remaining)
+
+proc furnitureBudget*(chests, heldChests, labels, heldSigns, sticks: int): FurnitureBudget =
+  ## Retain the exact batch sizes of the ordinary chest, sign and stick recipes.
+  result.signBatches = (max(0, labels - heldSigns) + 2) div 3
+  result.planks = 8 * max(0, chests - heldChests) + 6 * result.signBatches +
+    2 * ((max(0, result.signBatches - sticks) + 3) div 4)
+
+proc furnitureReceipt*(building: string, cell: FurnitureCell, read: FurnitureRead,
+    requested: bool): Option[FurnitureReceipt] =
+  ## Record only the fixture confirmed on the observed cell.
+  if read.item != cell.item or read.fixtureObservation != fixturePresent: return
+  var receipt = FurnitureReceipt(checkpoint: FurnitureCheckpoint(phase: "furnishing building",
+    building: building, item: cell.item))
+  if cell.category.isNone and (cell.item == "furnace" or (cell.item == "crafting_table" and not requested)):
+    receipt.station = some(FurnitureStation(key: cell.item, position: BlockPosition(x: cell.x, y: cell.y, z: cell.z)))
+  some(receipt)
 
 proc insideEntrance*(outer: TerrainCell, bounds: Footprint): TerrainCell =
   ## Reserve the first cell after crossing the recorded doorway.

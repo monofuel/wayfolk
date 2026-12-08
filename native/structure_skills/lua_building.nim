@@ -366,6 +366,43 @@ proc luaFurniturePlan(L: PState): cint {.cdecl.} =
     return 2
   1
 
+proc furnitureRead(L: PState, cell, seen: cint): FurnitureRead =
+  result.item = L.textField(cell, "item")
+  if L.kind(seen) == TTABLE: result.blockName = L.optionalTextField(seen, "block")
+
+proc luaFurnitureObservation(L: PState): cint {.cdecl.} =
+  ## Classify the just-observed original cell before any placement.
+  L.pushRecord(L.furnitureRead(1, 2).fixtureObservation)
+  1
+
+proc luaFurnitureRemaining(L: PState): cint {.cdecl.} =
+  ## Tally unfinished furniture from the current block observations.
+  var reads: seq[FurnitureRead]
+  var index = 1
+  while L.geti(1, index) == TTABLE:
+    reads.add FurnitureRead(item: L.textField(-1, "item"), blockName: L.optionalTextField(-1, "block"))
+    L.pop()
+    inc index
+  L.pop()
+  L.pushRecord(furnitureRemaining(reads))
+  1
+
+proc luaFurnitureBudget(L: PState): cint {.cdecl.} =
+  L.pushRecord(furnitureBudget(L.toInt(1).int, L.toInt(2).int, L.toInt(3).int, L.toInt(4).int, L.toInt(5).int))
+  1
+
+proc luaFurnitureReceipt(L: PState): cint {.cdecl.} =
+  ## Add the optional actual chest identity without making it a supply prerequisite.
+  let (x, y, z) = L.surveyedCell(2)
+  let cell = FurnitureCell(x: x, y: y, z: z, item: L.textField(2, "item"), category: L.optionalTextField(2, "category"))
+  let receipt = furnitureReceipt(L.textField(1, "id"), cell, L.furnitureRead(2, 3),
+    L.optionalTextField(1, "requestedKind").isSome)
+  if receipt.isSome and cell.category.isSome:
+    discard L.getfield(3, "storageId")
+    L.setfield(2, "storageId")
+  L.pushRecord(receipt)
+  1
+
 proc luaSurveyBuilding(L: PState): cint {.cdecl.} =
   ## Keep slab shape observations and world scanning in the host adapter.
   var
@@ -872,6 +909,10 @@ proc registerBuilding*(L: PState) =
   L.register("nativeResourceDeparture", luaResourceDeparture)
   L.register("nativeFurniturePoint", luaFurniturePoint)
   L.register("nativeFurniturePlan", luaFurniturePlan)
+  L.register("nativeFurnitureObservation", luaFurnitureObservation)
+  L.register("nativeFurnitureRemaining", luaFurnitureRemaining)
+  L.register("nativeFurnitureBudget", luaFurnitureBudget)
+  L.register("nativeFurnitureReceipt", luaFurnitureReceipt)
   L.register("nativeWorkstationSites", luaWorkstationSites)
   L.register("nativeWorkstationOccupied", luaWorkstationOccupied)
   L.register("nativeLevelWorkstationStance", luaLevelWorkstationStance)

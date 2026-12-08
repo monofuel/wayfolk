@@ -1675,7 +1675,7 @@ local function furnishMaterials(cell, plan, wanted)
   storage.fetch("wood", "^" .. plan.planks .. "$", math.max(0, needed - countItem("^" .. plan.planks .. "$")))
   if countItem("^" .. plan.planks .. "$") < needed then
     storage.fetch("wood", "^" .. plan.log .. "$", math.ceil((needed - countItem("^" .. plan.planks .. "$")) / 4))
-    if not craftItem(plan.planks, needed) then return false, "need shared wood for building furniture "..cell.item..
+    if not craftItem(plan.planks, needed) then return false, "need wood for building furniture "..cell.item..
       "; carried planks="..countItem("^"..plan.planks.."$")..", doors="..countItem("^"..plan.door.."$")..", chests="..countItem("^chest$") end
   end
   if not craftItem(cell.item, wanted) then return false, "cannot craft " .. cell.item end
@@ -1684,22 +1684,23 @@ end
 
 function settlement.furnish(entry)
   local plan = entry.plan
-  local y = plan.floorY + 1
   if not entry.furniture then
     local furniture,why=goalSkills.newFurniture(entry)
     if not furniture then return false,why end
     entry.furniture=furniture
     saveBuilding(entry)
   end
-  local remaining={}
+  local observed={}
   for _,cell in ipairs(entry.furniture) do
     local seen=inspectBlock(cell.x,cell.y,cell.z)
     if not seen then return false,"cannot inspect building furniture supplies" end
-    if seen.block~=cell.item then remaining[cell.item]=(remaining[cell.item] or 0)+1 end
+    observed[#observed+1]={item=cell.item,block=seen.block}
   end
+  local remaining=nativeFurnitureRemaining(observed)
+  if not remaining then return false,"cannot inspect building furniture supplies" end
   local ok,why=storage.fixtures(remaining,entry.id)
   if not ok then return false,why end
-  local planks=math.max(0,(remaining.chest or 0)-countItem("^chest$"))*8
+  local heldChests=countItem("^chest$")
   local signItem=((memory.get("house") or {}).wood or "oak").."_sign"
   local signNeed=0
   local signs=memory.get("storage_signs") or {}
@@ -1712,8 +1713,8 @@ function settlement.furnish(entry)
     end
   end
   if signNeed>countItem("^"..signItem.."$") then storage.fetch("wood","^"..signItem.."$",signNeed-countItem("^"..signItem.."$")) end
-  local signBatches=math.ceil(math.max(0,signNeed-countItem("^"..signItem.."$"))/3)
-  planks=planks+signBatches*6+2*math.ceil(math.max(0,signBatches-countItem("^stick$"))/4)
+  local budget=nativeFurnitureBudget(remaining.chest or 0,heldChests,signNeed,countItem("^"..signItem.."$"),countItem("^stick$"))
+  local planks=budget.planks
   if planks>countItem("^"..plan.planks.."$") then
     storage.fetch("wood","^"..plan.planks.."$",planks-countItem("^"..plan.planks.."$"))
     if countItem("^"..plan.planks.."$")<planks then
@@ -1721,7 +1722,7 @@ function settlement.furnish(entry)
       if not craftUpTo(plan.planks,planks) then return false,"need wood for the remaining building furniture" end
     end
   end
-  if signBatches>0 and not ensureSticks(signBatches) then return false,"need sticks for the building's chest labels" end
+  if budget.signBatches>0 and not ensureSticks(budget.signBatches) then return false,"need sticks for the building's chest labels" end
   if (remaining.crafting_table or 0)>0 then
     for _,cell in ipairs(entry.furniture) do
       if cell.item=="crafting_table" then
@@ -1755,9 +1756,10 @@ function settlement.furnish(entry)
   if not reached then return false, reason end
   for _, cell in ipairs(entry.furniture) do
     local seen, reason = inspectBlock(cell.x, cell.y, cell.z)
-    if not seen then return false, reason end
-    if seen.block ~= cell.item then
-      if not replaceableSite(seen.block) then return false, "building furniture site is occupied" end
+    local state=nativeFurnitureObservation(cell,seen)
+    if state=="fixtureUnknown" then return false,reason or "cannot inspect the building furniture" end
+    if state=="fixtureOccupied" then return false,"building furniture site is occupied" end
+    if state=="fixturePlaceable" then
       local ok
       ok, reason = furnishMaterials(cell, plan)
       if not ok then return false, reason end
@@ -1768,13 +1770,11 @@ function settlement.furnish(entry)
         return false, "cannot place " .. cell.item .. " in " .. entry.purpose
       end
       seen, reason = inspectBlock(cell.x, cell.y, cell.z)
-      if not seen or seen.block ~= cell.item then return false, reason or "building furniture was not confirmed" end
     end
-    if cell.category then
-      cell.storageId=seen.storageId
-    elseif cell.item == "furnace" then memory.set("furnace", {x = cell.x, y = cell.y, z = cell.z})
-    elseif cell.item == "crafting_table" and not entry.requestedKind then memory.set("crafting_table", {x = cell.x, y = cell.y, z = cell.z}) end
-    jobs.checkpoint({phase = "furnishing building", building = entry.id, item = cell.item})
+    local receipt=nativeFurnitureReceipt(entry,cell,seen)
+    if not receipt then return false,reason or "building furniture was not confirmed" end
+    if receipt.station then memory.set(receipt.station.key,receipt.station.position) end
+    jobs.checkpoint(receipt.checkpoint)
   end
   saveBuilding(entry)
   for _, cell in ipairs(entry.furniture) do
